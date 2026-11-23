@@ -1,3 +1,9 @@
+> **STATUS (23 Nov 2026): PROTOTYPE.** The frame transport, HTTP/SSE coordinator,
+> Ed25519 tokens and GGUF parser are real and tested. **Inference is simulated:**
+> `engine.rs::step_forward` echoes its input and `pipeline.ts` emits hardcoded words.
+> No real model execution, P2P worker ring or mDNS discovery yet. See
+> `AUDIT_ADDENDUM_CLUSTER_2026-11-23.md`.
+
 <h1 align="center">Dirgha</h1>
 
 <p align="center"><strong>Open-source local coding agent, governance gate, and open GPU compute router for developers, enterprises, and robotics teams.</strong></p>
