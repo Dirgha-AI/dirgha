@@ -13,4 +13,7 @@ pub use discovery::{ClusterAuth, ClusterNode, ClusterTopology, ComputeBackend};
 pub use engine::{ClusterEngine, ClusterRole, ClusterStatus};
 pub use gguf::{GgufError, GgufMetadataValue, GgufModelSummary, GgufReader, GgufTensorInfo, GGUF_MAGIC};
 pub use partitioner::{partition_layers, LayerRange, NodePartition};
-pub use transport::{PacketType, TensorFrame, DIRGHA_MAGIC, HEADER_SIZE, PROTOCOL_VERSION};
+pub use transport::{
+    connect, recv_frame, send_frame, PacketType, TensorFrame, TransportError, TcpAcceptor,
+    DIRGHA_MAGIC, HEADER_SIZE, MAX_PAYLOAD_BYTES, PROTOCOL_VERSION,
+};
