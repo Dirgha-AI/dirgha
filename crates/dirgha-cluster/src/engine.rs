@@ -136,7 +136,7 @@ impl ClusterEngine {
     }
 
     pub fn step_forward(&self, session_id: u64, sequence_nonce: u64, step_index: u32, input_activation: &[u8]) -> TensorFrame {
-        // Simulates passing the activation through the locally assigned layer slice
+        // SIMULATION ONLY: echoes the input. Use step_forward_real for GGUF inference.
         let assigned = self.active_partitions
             .iter()
             .find(|p| p.node_id == self.local_node.node_id)
@@ -152,6 +152,31 @@ impl ClusterEngine {
             hidden_dimension: 8192,
             tensor_payload: input_activation.to_vec(),
         }
+    }
+
+    /// Real local GGUF generation through llama-server. The input bytes are
+    /// interpreted as a UTF-8 prompt; output bytes are the generated text.
+    /// This is NOT layer-slice execution — pipeline-parallel weights still need
+    /// a native binding. Honest label: "local prompt execution".
+    pub fn step_forward_real(
+        &self,
+        session_id: u64,
+        sequence_nonce: u64,
+        step_index: u32,
+        input_activation: &[u8],
+        backend: &crate::backend::LlamaHttpBackend,
+        max_tokens: u32,
+    ) -> Result<TensorFrame, crate::backend::BackendError> {
+        let generated = backend.forward(input_activation, max_tokens)?;
+        Ok(TensorFrame {
+            packet_type: PacketType::ActivationResult,
+            session_id,
+            sequence_nonce,
+            step_index,
+            layer_index: 0,
+            hidden_dimension: 0,
+            tensor_payload: generated.content.into_bytes(),
+        })
     }
 }
 

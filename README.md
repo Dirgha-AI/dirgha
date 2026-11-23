@@ -1,8 +1,14 @@
 > **STATUS (23 Nov 2026): PROTOTYPE.** The frame transport, HTTP/SSE coordinator,
-> Ed25519 tokens and GGUF parser are real and tested. **Inference is simulated:**
-> `engine.rs::step_forward` echoes its input and `pipeline.ts` emits hardcoded words.
-> No real model execution, P2P worker ring or mDNS discovery yet. See
-> `AUDIT_ADDENDUM_CLUSTER_2026-11-23.md`.
+> Ed25519 tokens, signed UDP discovery, P2P handshake/ring and GGUF parser are real
+> and tested. **Real GGUF prompt execution works** via `backend.rs` against a local
+> llama-server (`cargo run -p dirgha-cluster --example llama_smoke`). It is NOT
+> pipeline-parallel layer execution: `step_forward` still echoes input and
+> `pipeline.ts` emits hardcoded words. See `AUDIT_ADDENDUM_CLUSTER_2026-11-23.md`.
+>
+> Local model setup: llama.cpp at `D:/Programs/llama.cpp` (build b12359), tiny model
+> `D:/Programs/models/SmolLM2-135M-Instruct-Q4_K_M.gguf` (101 MB). Start with
+> `llama-server.exe -m <model> --host 127.0.0.1 --port 54130 -t 2`; backend defaults
+> to `DIRGHA_LLAMA_HOST` / `DIRGHA_LLAMA_PORT`.
 
 <h1 align="center">Dirgha</h1>
 

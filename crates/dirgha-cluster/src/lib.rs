@@ -3,6 +3,7 @@
 //! Provides zero-dependency memory pooling and pipeline-parallel model execution across
 //! developer workstations and private on-premise data centers.
 
+pub mod backend;
 pub mod discovery;
 pub mod engine;
 pub mod gguf;
@@ -10,6 +11,7 @@ pub mod partitioner;
 pub mod ring;
 pub mod transport;
 
+pub use backend::{BackendError, Generation, LlamaHttpBackend};
 pub use discovery::{
     ClusterAuth, ClusterNode, ClusterTopology, ComputeBackend, DiscoveryAnnouncement,
     DiscoveryService, DISCOVERY_PORT,
