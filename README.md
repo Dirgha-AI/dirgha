@@ -6,9 +6,12 @@
 > `pipeline.ts` emits hardcoded words. See `AUDIT_ADDENDUM_CLUSTER_2026-11-23.md`.
 >
 > Local model setup: llama.cpp at `D:/Programs/llama.cpp` (build b12359), tiny model
-> `D:/Programs/models/SmolLM2-135M-Instruct-Q4_K_M.gguf` (101 MB). Start with
-> `llama-server.exe -m <model> --host 127.0.0.1 --port 54130 -t 2`; backend defaults
-> to `DIRGHA_LLAMA_HOST` / `DIRGHA_LLAMA_PORT`.
+> `D:/Programs/models/SmolLM2-135M-Instruct-Q4_K_M.gguf` (101 MB). Secure front end:
+> `llama-server.exe -m <model> --host 127.0.0.1 --port 54130 -t 2 --rpc 127.0.0.1:50052
+> -ngl 15 --api-key-file <keyfile>`; Rust backend sends `DIRGHA_LLAMA_API_KEY`.
+> The RPC endpoint is bound to 127.0.0.1 only; unauthenticated /completion and /v1/models
+> return HTTP 401. Cross-machine tunneling research:
+> `D:/Projects/Public/dirgha robotics/teleops/research/13_SECURE_TUNNEL_RESEARCH.md`.
 
 <h1 align="center">Dirgha</h1>
 

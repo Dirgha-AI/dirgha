@@ -57,9 +57,13 @@ impl LlamaHttpBackend {
     fn request(&self, path: &str, body: &str) -> Result<String, BackendError> {
         let mut stream = TcpStream::connect((self.host.as_str(), self.port))?;
         stream.set_read_timeout(Some(Duration::from_secs(120)))?;
+        let auth = env::var("DIRGHA_LLAMA_API_KEY")
+            .map(|k| format!("Authorization: Bearer {}\r\n", k))
+            .unwrap_or_default();
         let req = format!(
-            "POST {path} HTTP/1.1\r\nHost: {host}:{port}\r\nContent-Type: application/json\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n{body}",
-            path = path, host = self.host, port = self.port, len = body.len(), body = body
+            "POST {path} HTTP/1.1\r\nHost: {host}:{port}\r\nContent-Type: application/json\r\nContent-Length: {len}\r\n{auth}Connection: close\r\n\r\n{body}",
+            path = path, host = self.host, port = self.port, len = body.len(),
+            auth = auth, body = body
         );
         stream.write_all(req.as_bytes())?;
         stream.flush()?;
@@ -77,8 +81,11 @@ impl LlamaHttpBackend {
     pub fn health(&self) -> Result<bool, BackendError> {
         let mut stream = TcpStream::connect((self.host.as_str(), self.port))?;
         stream.set_read_timeout(Some(Duration::from_secs(5)))?;
-        let req = format!("GET /health HTTP/1.1\r\nHost: {}:{}\r\nConnection: close\r\n\r\n",
-                          self.host, self.port);
+        let auth = env::var("DIRGHA_LLAMA_API_KEY")
+            .map(|k| format!("Authorization: Bearer {}\r\n", k))
+            .unwrap_or_default();
+        let req = format!("GET /health HTTP/1.1\r\nHost: {}:{}\r\n{}Connection: close\r\n\r\n",
+                          self.host, self.port, auth);
         stream.write_all(req.as_bytes())?;
         let mut raw = Vec::new();
         stream.read_to_end(&mut raw)?;
