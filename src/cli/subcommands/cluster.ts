@@ -324,12 +324,13 @@ export async function runCluster(argv: string[], _ctx: SubcommandCtx): Promise<n
         return 1;
       }
 
+      const coordinatorPort = state.nodes.find(n => n.nodeId === state.localNodeId)?.addr.split(':').pop() || '54125';
       if (isJson) {
-        stdout.write(JSON.stringify({ status: "executing", model, clusterId: state.clusterId, endpoint: "http://localhost:4000/v1/chat/completions" }) + "\n");
+        stdout.write(JSON.stringify({ status: "executing", model, clusterId: state.clusterId, endpoint: `http://localhost:${coordinatorPort}/v1/chat/completions` }) + "\n");
       } else {
         stdout.write(`\n🚀 Initializing pipeline-parallel execution for ${model} across ${state.nodes.length} nodes...\n`);
         stdout.write(`  ✓ Model partitioned across cluster peers\n`);
-        stdout.write(`  ✓ Gateway endpoint active: http://localhost:4000/v1/chat/completions\n`);
+        stdout.write(`  ✓ Coordinator endpoint active: http://localhost:${coordinatorPort}/v1/chat/completions\n`);
         stdout.write(`  ✓ LOKAHI capability gate attached to output stream\n\n`);
       }
       return 0;
