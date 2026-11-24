@@ -2,7 +2,8 @@ import json
 
 import pytest
 
-from app_server import AppServer, PluginCatalog, RpcError
+from app_server import AppServer, ArtifactStore, PluginCatalog, RpcError
+from app_server.workflow import WorkflowRunner
 
 
 @pytest.fixture()
@@ -122,3 +123,44 @@ def test_server_dispatches_plugin_methods(server, catalog):
          "params": {"pluginId": "ghost"}}
     )
     assert missing["error"]["code"] == -32602
+
+
+def test_workflow_start_gates_on_plugin_actions(plugins_dir, tmp_path):
+    from app_server import ArtifactStore
+    from app_server.workflow import WorkflowRunner
+
+    catalog = PluginCatalog(plugins_dir, state_path=tmp_path / "state.json")
+    runner = WorkflowRunner(ArtifactStore(tmp_path / "artifacts"), plugins=catalog)
+    noop = lambda method, payload: None  # noqa: E731
+
+    # sim-pack declares cmd:sim in its manifest triggers
+    runner.start(
+        {"threadId": "t1", "source": "demo", "kind": "cmd:sim", "pluginId": "sim-pack"},
+        noop,
+    )
+    with pytest.raises(RpcError, match="does not declare"):
+        runner.start(
+            {
+                "threadId": "t1",
+                "source": "demo",
+                "kind": "cmd:other",
+                "pluginId": "sim-pack",
+            },
+            noop,
+        )
+    catalog.set_enabled("sim-pack", False)
+    with pytest.raises(RpcError, match="plugin disabled"):
+        runner.start(
+            {"threadId": "t1", "source": "demo", "kind": "cmd:sim", "pluginId": "sim-pack"},
+            noop,
+        )
+
+
+def test_workflow_start_without_plugin_id_runs_ungated(plugins_dir, tmp_path):
+    from app_server import ArtifactStore
+    from app_server.workflow import WorkflowRunner
+
+    catalog = PluginCatalog(plugins_dir, state_path=tmp_path / "state.json")
+    runner = WorkflowRunner(ArtifactStore(tmp_path / "artifacts"), plugins=catalog)
+    result = runner.start({"threadId": "t1", "source": "plain"}, lambda m, p: None)
+    assert result["workflow"]["status"] == "completed"

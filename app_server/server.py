@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from .errors import RpcError
+from .kernel import KernelClient
 from .plugins import PluginCatalog
 from .store import ArtifactStore
 from .workflow import Notifier, WorkflowRunner
@@ -27,11 +28,12 @@ class AppServer:
         store: ArtifactStore,
         sink: Any = None,
         plugins: PluginCatalog | None = None,
+        kernel: KernelClient | None = None,
     ) -> None:
         self._store = store
         self._sink = sink or sys.stdout
-        self._runner = WorkflowRunner(store)
         self._plugins = plugins or PluginCatalog(Path("plugins"))
+        self._runner = WorkflowRunner(store, plugins=self._plugins, kernel=kernel)
 
     def _notify(self) -> Notifier:
         def send(method: str, payload: dict[str, Any]) -> None:

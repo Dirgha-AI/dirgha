@@ -42,9 +42,9 @@ def test_workflow_records_kernel_verdicts_in_document(store):
          "sourceType": "requirement", "source": "kernel run"},
         lambda method, payload: seen.append((method, payload)),
     )
-    # One gate per stage, recorded in the checkpoint.
+    # One gate per stage, plus the codegen output and its verification.
     assert sorted(snapshot["workflow"]["checkpoint"]) == [
-        "gate:implement", "gate:parse", "gate:verify",
+        "codegen", "gate:implement", "gate:parse", "gate:verify", "verify",
     ]
     read = server.handle_request(
         {"jsonrpc": "2.0", "id": 1, "method": "artifact/read",
@@ -75,4 +75,5 @@ def test_workflow_without_kernel_still_completes(store):
         lambda m, p: None,
     )
     assert snapshot["workflow"]["status"] == "completed"
-    assert snapshot["workflow"]["checkpoint"] == {}
+    # Codegen ran without the kernel: the module was generated and verified.
+    assert snapshot["workflow"]["checkpoint"]["verify"]["passed"] is True
