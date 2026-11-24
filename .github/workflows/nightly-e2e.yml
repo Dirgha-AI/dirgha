@@ -1,0 +1,74 @@
+# Nightly e2e: live provider probes and GPU provider certification, with
+# alerting on failure. Runs after the daily rate window in UTC and on demand.
+
+name: Nightly e2e
+
+on:
+  schedule:
+    - cron: "30 2 * * *" # 02:30 UTC daily
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  live-provider-probes:
+    name: Live provider probes
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@6044e13b5db4789a24bfb09fda4ff7d98eb25930 # v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Probe providers with keys configured
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          CEREBRAS_API_KEY: ${{ secrets.CEREBRAS_API_KEY }}
+        run: node scripts/e2e-live-probe.mjs
+
+  gpu-provider-certification:
+    name: GPU provider certification
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@6044e13b5db4789a24bfb09fda4ff7d98eb25930 # v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Offline schema certification (example manifest)
+        run: node bin/dirgha.mjs gpu certify examples/gpu-provider-starter/manifest.example.json --offline --json
+      - name: Live certification (only when an endpoint key is configured)
+        if: env.SOVEREIGN_CLOUD_API_KEY != ''
+        env:
+          SOVEREIGN_CLOUD_API_KEY: ${{ secrets.SOVEREIGN_CLOUD_API_KEY }}
+        run: node bin/dirgha.mjs gpu certify examples/gpu-provider-starter/manifest.example.json --live --json
+
+  alert:
+    name: Alert on failure
+    needs: [live-provider-probes, gpu-provider-certification]
+    if: failure()
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Notify Slack webhook
+        if: env.SLACK_WEBHOOK_URL != ''
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          GH_REPOSITORY: ${{ github.repository }}
+          GH_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          curl -sS -X POST -H 'Content-type: application/json' --data "{
+            \"text\": \"dirgha nightly e2e FAILED on ${GH_REPOSITORY}\n${GH_RUN_URL}\"
+          }" "$SLACK_WEBHOOK_URL"
+      - name: Fail the run visibly
+        run: |
+          echo "Nightly e2e failed. See the job logs above."
+          exit 1
