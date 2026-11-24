@@ -72,7 +72,7 @@ Priority order for the next contributor:
 9. [ ] Finish enterprise cluster auth: SSO/OIDC for `dirgha cluster`, RBAC roles, and signed peer enrollment.
 10. [ ] Publish the Terraform modules and signed OCI Helm chart referenced under Next Milestones.
 11. [ ] Replace the remaining `"simulated": true` robotics tools with real adapters behind S2 approvals.
-12. [ ] Add a nightly e2e job (live provider probes + GPU provider certification) with alerting on failure.
+12. [x] Add a nightly e2e job (live provider probes + GPU provider certification) with alerting on failure.
 
 ## Constraints
 
