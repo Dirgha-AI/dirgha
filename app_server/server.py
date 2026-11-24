@@ -10,6 +10,7 @@ from typing import Any
 
 from .errors import RpcError
 from .store import ArtifactStore
+from .workflow import Notifier, WorkflowRunner
 
 MAX_FRAME_BYTES = 4 * 1024 * 1024
 
@@ -23,6 +24,21 @@ class AppServer:
     def __init__(self, store: ArtifactStore, sink: Any = None) -> None:
         self._store = store
         self._sink = sink or sys.stdout
+        self._runner = WorkflowRunner(store)
+
+    def _notify(self) -> Notifier:
+        def send(method: str, payload: dict[str, Any]) -> None:
+            # Notifications ride the same stdio channel as responses.
+            self._emit({"jsonrpc": "2.0", "method": method, "params": payload})
+
+        return send
+
+    def _workflow(
+        self, params: dict[str, Any], notify: Notifier | None = None
+    ) -> dict[str, Any]:
+        if "threadId" not in params:
+            raise RpcError(-32602, "workflow/start requires threadId")
+        return self._runner.start(params, notify or self._notify())
 
     # -- dispatch ---------------------------------------------------------
 
@@ -55,6 +71,8 @@ class AppServer:
     def _dispatch(self, method: str | None, params: dict[str, Any]) -> Any:
         if method == "initialize":
             return {"serverInfo": SERVER_INFO, "protocol": PROTOCOL_NAME}
+        if method == "workflow/start":
+            return self._workflow(params)
         if method == "artifact/list":
             return {"artifacts": self._store.list(
                 params.get("threadId"), params.get("workflowRunId")
