@@ -11,10 +11,12 @@ it unmodified.
 from __future__ import annotations
 
 import itertools
+import json
 import re
 import time
 from typing import Any, Callable
 
+from .kernel import KernelClient
 from .store import ArtifactStore, _now
 
 Notifier = Callable[[str, dict[str, Any]], None]
@@ -43,8 +45,9 @@ def slugify(text: str, limit: int = 32) -> str:
 
 
 class WorkflowRunner:
-    def __init__(self, store: ArtifactStore) -> None:
+    def __init__(self, store: ArtifactStore, kernel: KernelClient | None = None) -> None:
         self._store = store
+        self._kernel = kernel or KernelClient()
         self._runs: dict[str, dict[str, Any]] = {}
 
     def start(self, params: dict[str, Any], notify: Notifier) -> dict[str, Any]:
@@ -91,13 +94,31 @@ class WorkflowRunner:
                 _event("workflow.updated", thread_id, turn_id, {"workflow": dict(workflow)}),
             )
 
-        # The paper2code kernel lands here; until it is wired in, the run's
-        # deliverable is the source brief rendered as the result document.
+            # Each stage runs a kernel gate check; the verdict lands in the
+            # checkpoint. Without the kernel binary the stage still passes
+            # and the run stays useful offline.
+            gate = self._kernel.call(
+                "dirgha_gate_check",
+                {"workspace_id": run_id, "profile": stage},
+            )
+            if gate is not None:
+                workflow["checkpoint"][f"gate:{stage}"] = gate
+
         title = slugify(source, 48)
+        gate_rows = "".join(
+            f"<li>{key}: <code>{json.dumps(value)}</code></li>"
+            for key, value in sorted(workflow["checkpoint"].items())
+        )
         document = (
-            f"<h1>Paper2Code brief</h1>"
+            "<h1>Paper2Code brief</h1>"
             f"<p>{source}</p>"
             f"<p>Stages completed: {', '.join(STAGES)}</p>"
+            "<h2>Kernel gate verdicts</h2>"
+            + (
+                f"<ul>{gate_rows}</ul>"
+                if gate_rows
+                else "<p>Kernel unavailable; stages ran locally.</p>"
+            )
         ).encode("utf-8")
         artifact = self._store.write(
             thread_id,
