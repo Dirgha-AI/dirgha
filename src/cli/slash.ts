@@ -98,7 +98,6 @@ export class SlashRegistry {
     // afterwards so a buffer of just the slash + ws still no-ops.
     const stripped = line
       .slice(1)
-      // eslint-disable-next-line no-control-regex
       .replace(/[\x00-\x1F\x7F]+/g, "")
       .trim();
     if (stripped.length === 0) return { handled: false };

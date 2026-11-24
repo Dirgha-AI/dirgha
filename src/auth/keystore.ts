@@ -10,7 +10,7 @@
 
 import { chmod, mkdir, readFile, writeFile, rename } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, dirname } from "node:path";
 import { randomBytes } from "node:crypto";
 
 export interface KeyStore {
@@ -62,7 +62,7 @@ export async function saveKey(
 ): Promise<void> {
   const store = await readKeyStore(path);
   store[envVar] = value;
-  await mkdir(join(homedir(), ".dirgha"), { recursive: true });
+  await mkdir(dirname(path), { recursive: true });
   const tmp = `${path}.tmp-${randomBytes(4).toString("hex")}`;
   await writeFile(tmp, JSON.stringify(store, null, 2) + "\n", "utf8");
   try {

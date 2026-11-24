@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * `@dirgha/code` 2.0.1: unified CLI, TUI & Sovereign Rust Kernel Entry Point.
+ * `@dirgha/code`: unified CLI, TUI & Sovereign Rust Kernel Entry Point.
  *
  * Unifies:
  * 1. All 38 existing `@dirgha/code` v1.43.3 coding subcommands (`ask`, `chat`, `fleet`, `orchestra`,
@@ -23,6 +23,15 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, "..");
+
+/** Single source of truth for the version: the published manifest. */
+const PKG_VERSION = (() => {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(rootDir, "package.json"), "utf8")).version;
+  } catch {
+    return "0.0.0-unknown";
+  }
+})();
 
 /** Verbs handled directly by the v2.0 Rust Micro-Kernel (`dirgha-native-host`). */
 const V2_KERNEL_VERBS = new Set([
@@ -176,8 +185,8 @@ export async function runDoctor() {
 
   const report = {
     status: wasmCheck.redTeamPassed === 50 && wasmCheck.cAbiVerified ? "HEALTHY" : "DEGRADED",
-    package: "@dirgha/code@2.0.1",
-    kernel_version: "2.0.1",
+    package: `@dirgha/code@${PKG_VERSION}`,
+    kernel_version: PKG_VERSION,
     platform: `${process.platform}-${process.arch}`,
     node_version: process.version,
     v1_coding_cli_integrated: v1DistPresent,
@@ -212,7 +221,7 @@ async function main() {
   const cmd = args[0];
 
   if (cmd === "--version" || cmd === "-v" || cmd === "-V") {
-    console.log("@dirgha/code 2.0.1");
+    console.log(`@dirgha/code ${PKG_VERSION}`);
     return;
   }
 
@@ -308,7 +317,7 @@ async function main() {
           {
             status: passed ? "PASS" : "FAIL",
             mode: "PORTABLE_WASM_FALLBACK",
-            version: "2.0.1",
+            version: PKG_VERSION,
             lokahi_50_red_team: `${wasmCheck.redTeamPassed}/50 PASS`,
             c_abi_verified: wasmCheck.cAbiVerified,
             native_host_present: false,
@@ -345,9 +354,18 @@ async function main() {
   }
 }
 
-const isMain =
-  process.argv[1] &&
-  path.resolve(process.argv[1]).toLowerCase() === path.resolve(fileURLToPath(import.meta.url)).toLowerCase();
+const isMain = (() => {
+  const invoked = process.argv[1];
+  if (!invoked) return false;
+  const selfPath = fileURLToPath(import.meta.url);
+  try {
+    // `npm i -g` and `npx` execute the bin through a `.bin` symlink, so the
+    // resolved real paths — not the raw argv strings — are what must match.
+    return fs.realpathSync(invoked).toLowerCase() === fs.realpathSync(selfPath).toLowerCase();
+  } catch {
+    return path.resolve(invoked).toLowerCase() === path.resolve(selfPath).toLowerCase();
+  }
+})();
 
 if (isMain) {
   main().catch((err) => {

@@ -28,8 +28,8 @@ const hasReleaseBin = fs.existsSync(releaseBin);
 console.log(
   JSON.stringify(
     {
-      package: "@dirgha/cli@2.0.0",
-      version: "2.0.0",
+      package: "@dirgha/code@2.0.2",
+      version: "2.0.2",
       wasm_gate_path: "extensions/firefox-mv3/lokahi_gate.wasm",
       wasm_gate_size_kb: Number(wasmSizeKb),
       native_binary_present: hasReleaseBin,

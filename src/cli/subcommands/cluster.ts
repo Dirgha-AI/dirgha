@@ -12,9 +12,9 @@
  * Licensed under the Apache License, Version 2.0.
  */
 
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { stdout, stderr } from "node:process";
 import type { Subcommand, SubcommandCtx } from "./index.js";
 import { parseFlags } from "../flags.js";
@@ -56,6 +56,7 @@ function loadClusterState(): ClusterState | null {
 }
 
 function saveClusterState(state: ClusterState): void {
+  mkdirSync(dirname(CLUSTER_CONFIG_PATH), { recursive: true });
   writeFileSync(CLUSTER_CONFIG_PATH, JSON.stringify(state, null, 2), "utf-8");
 }
 
