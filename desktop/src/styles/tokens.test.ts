@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 import { describe, expect, it } from "vitest";
@@ -10,12 +10,26 @@ import {
   LIGHT_IMPORTED_THEME_BASE,
 } from "../app/importedTheme";
 
-// Vitest runs from the Vite root (desktop/); jsdom leaves import.meta.url as
-// a non-file URL, so resolve against the project root instead.
+// Vitest may run from the repository root (`--root desktop`) or from the
+// project folder (desktop/); jsdom leaves import.meta.url as a non-file URL,
+// so walk up from the working directory until the stylesheet is found.
+function projectFile(relative: string): string {
+  let dir = process.cwd();
+  for (;;) {
+    for (const prefix of ["", "desktop/"]) {
+      const candidate = resolve(dir, prefix + relative);
+      if (existsSync(candidate)) return candidate;
+    }
+    const parent = resolve(dir, "..");
+    if (parent === dir) throw new Error(`${relative} not found`);
+    dir = parent;
+  }
+}
+
 // Comments are stripped first: the declaration regex below is not a CSS parser,
 // so a `word:` inside prose swallows everything up to the next real semicolon —
 // and with it the declaration that followed.
-const CSS = readFileSync(resolve("src/styles/tokens.css"), "utf8").replace(
+const CSS = readFileSync(projectFile("src/styles/tokens.css"), "utf8").replace(
   /\/\*[\s\S]*?\*\//g,
   "",
 );
@@ -143,7 +157,7 @@ describe("terminal palette", () => {
   // tokens, and the two had already drifted apart — the panel green (#171b19),
   // the terminal blue (#171a20) — leaving a visible seam between them.
   const TERMINAL = readFileSync(
-    resolve("src/features/workbench/TerminalPanel.tsx"),
+    projectFile("src/features/workbench/TerminalPanel.tsx"),
     "utf8",
   );
   const rootDeclarations = declarationsAfter(":root {");
