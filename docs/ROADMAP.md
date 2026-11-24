@@ -37,6 +37,7 @@ The shipped state and the binding contract for what comes next.
 - ✓ `workflow/start`: walks the paper2code stages, writes the deliverable through the versioned store, and emits `workflow.started`/`workflow.updated`/`artifact.created`/`workflow.completed` as `Event` envelopes the desktop already reduces in `workspaceState`.
 - ✓ Kernel gate verification: stages call `dirgha_gate_check` on the real `dirgha-native-host` binary; Lokahi verdicts land in the checkpoint and the deliverable.
 - ✓ Dev wiring: the Tauri shell launches the sidecar in dev sessions; sandboxed `ArtifactPreview` renders artifacts in place.
+- ✓ Plugin catalog + host-owned permission gateway in the sidecar: `plugins/list`/`add`/`set-enabled`/`remove` read `plugin.toml` manifests; enabled state and per-action authorization (`triggers` + `safety_mapping` tiers) live server-side in a state file plugins cannot write.
 - [ ] **paper2code codegen half** — runs deliver the rendered brief today; only gate verification uses the kernel. Real code generation must come from the kernel/agent loop.
 - [ ] **Live Tauri session wiring** — surface the new notifications in a packaged desktop run (dev paths are exercised; a full end-to-end Tauri session is not yet verified).
 
@@ -66,11 +67,12 @@ Priority order for the next contributor:
 4. [x] Ship the artifact server endpoints the desktop preview needs (`app_server/` sidecar: versioned store, `artifact/list`/`artifact/read`, workflow runs, kernel gate checks).
 5. [ ] Wire the paper2code codegen half through the kernel so workflow runs produce generated code, not only the rendered brief.
 6. [ ] Verify one end-to-end packaged Tauri session: launch, workflow run, notifications surfacing in the inspector.
-7. [ ] Run the offline suite on Windows (Git Bash) and confirm the launcher symlink and process-tree tests skip or pass deliberately.
-8. [ ] Finish enterprise cluster auth: SSO/OIDC for `dirgha cluster`, RBAC roles, and signed peer enrollment.
-9. [ ] Publish the Terraform modules and signed OCI Helm chart referenced under Next Milestones.
-10. [ ] Replace the remaining `"simulated": true` robotics tools with real adapters behind S2 approvals.
-11. [ ] Add a nightly e2e job (live provider probes + GPU provider certification) with alerting on failure.
+7. [ ] Route plugin tool invocations (workflow triggers, skill packs) through `PluginCatalog.authorize` so the gateway enforces at call time, not only at configure time.
+8. [ ] Run the offline suite on Windows (Git Bash) and confirm the launcher symlink and process-tree tests skip or pass deliberately.
+9. [ ] Finish enterprise cluster auth: SSO/OIDC for `dirgha cluster`, RBAC roles, and signed peer enrollment.
+10. [ ] Publish the Terraform modules and signed OCI Helm chart referenced under Next Milestones.
+11. [ ] Replace the remaining `"simulated": true` robotics tools with real adapters behind S2 approvals.
+12. [ ] Add a nightly e2e job (live provider probes + GPU provider certification) with alerting on failure.
 
 ## Constraints
 
