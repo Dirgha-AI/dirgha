@@ -1,5 +1,4 @@
 import { describe, it, expect, vi } from "vitest";
-import { detectPaste } from "../tui/ink/components/PasteCollapse.js";
 
 /**
  * ModelPicker key-handler logic extracted for unit testing.

@@ -10,20 +10,26 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   publish-npm:
     name: Publish @dirgha/code to npm
+    # Never publish before the kernel and gate artifacts build.
+    needs: [build-native, build-wasm]
     runs-on: ubuntu-latest
     environment: npm
     permissions:
       contents: read
       id-token: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 22
+          node-version: 24
           registry-url: https://registry.npmjs.org
 
       - name: Use npm 11 (trusted publishing and the lock file need it)
@@ -36,9 +42,24 @@ jobs:
           if [ "$TAG" != "$PKG" ]; then echo "tag $TAG != package.json $PKG"; exit 1; fi
 
       - run: npm ci
+      - run: npm run lint
       - run: npm run typecheck
       - run: npm run build
       - run: npm test
+      - name: Packaged-install smoke test
+        run: npm run test:pack
+
+      - name: Generate CycloneDX and SPDX SBOMs
+        run: |
+          npm sbom --sbom-format cyclonedx > sbom.cdx.json
+          npm sbom --sbom-format spdx > sbom.spdx.json
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: sbom
+          path: |
+            sbom.cdx.json
+            sbom.spdx.json
 
       - name: Publish with OIDC provenance
         run: npm publish --provenance --access public
@@ -63,9 +84,9 @@ jobs:
             ext: ".exe"
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           targets: ${{ matrix.target }}
 
@@ -88,7 +109,7 @@ jobs:
             (cd release-artifacts && shasum -a 256 "$(basename "$OUT")" > "$(basename "$OUT").sha256")
           fi
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: dirgha-native-host-${{ matrix.label }}
           path: release-artifacts/*
@@ -97,9 +118,9 @@ jobs:
     name: Build LOKAHI Gate WASM
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           targets: wasm32-unknown-unknown
 
@@ -112,7 +133,7 @@ jobs:
           cp target/wasm32-unknown-unknown/release/lokahi_gate.wasm release-artifacts/lokahi_gate.wasm
           (cd release-artifacts && sha256sum lokahi_gate.wasm > lokahi_gate.wasm.sha256)
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: lokahi-gate-wasm
           path: release-artifacts/*
@@ -123,8 +144,13 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: all-artifacts
           merge-multiple: true
@@ -135,11 +161,19 @@ jobs:
           cat *.sha256 > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
+      - name: Sign SBOMs and checksums (keyless OIDC)
+        run: |
+          cd all-artifacts
+          for f in SHA256SUMS.txt sbom.cdx.json sbom.spdx.json; do
+            cosign sign-blob --yes --output-signature "$f.sig" --output-certificate "$f.pem" "$f"
+          done
+
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG_NAME: ${{ github.ref_name }}
         run: |
           gh release create "$TAG_NAME" all-artifacts/* \
+            --repo "${{ github.repository }}" \
             --title "Dirgha $TAG_NAME" \
             --generate-notes

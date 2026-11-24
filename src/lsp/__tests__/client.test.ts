@@ -8,7 +8,7 @@ import {
   detectInstalledServers,
   KNOWN_SERVERS,
 } from "../detector.js";
-import { getLspManager, LspManager } from "../index.js";
+import { getLspManager } from "../index.js";
 import { spawn } from "node:child_process";
 import { builtInTools } from "../../tools/index.js";
 

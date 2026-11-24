@@ -306,17 +306,16 @@ export async function runCrashReport(opts: {
   const { readTelemetryConfig } =
     await import("../cli/subcommands/telemetry.js");
   const cfg = readTelemetryConfig();
-  // Crash endpoint = telemetry endpoint + '/crash' if it's the default
-  // Posthog one; otherwise the user's configured endpoint as-is.
-  const endpoint = cfg.endpoint.includes("posthog")
-    ? cfg.endpoint // Posthog accepts the same payload shape via /i/v0/e/
-    : cfg.endpoint;
+  // Send the bundle to the configured endpoint as-is: the default PostHog
+  // ingestion URL accepts the same JSON body, and a self-hosted collector
+  // defines its own path.
+  const endpoint = cfg.endpoint;
 
   const bundle = buildBundle(version);
   stdout.write(previewBundle(bundle) + "\n");
   stdout.write(`Send to ${endpoint}? [y/N/c=copy/q=quit] `);
 
-  if (!stdin.isTTY) {
+  if (!stdin.isTTY && !yes) {
     stdout.write(
       "(non-TTY: cancelling — pass --yes to send non-interactively)\n",
     );
@@ -355,7 +354,7 @@ export async function runCrashReport(opts: {
     const text = JSON.stringify(bundle, null, 2);
     if (copyToClipboard(text))
       stdout.write(
-        `✓ copied to clipboard (${text.length} chars). Paste into a GitHub issue at https://github.com/Dirgha-AI/dirgha-code/issues\n`,
+        `✓ copied to clipboard (${text.length} chars). Paste into a GitHub issue at https://github.com/Dirgha-AI/dirgha/issues\n`,
       );
     else
       stdout.write(

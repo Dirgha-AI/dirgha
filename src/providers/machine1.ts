@@ -298,15 +298,23 @@ async function* streamLlamaCli(
         }
       }
 
-      if (emitUpTo > 0) {
-        const text = outBuffer.slice(0, emitUpTo);
+      // Hold back a short tail so an end token spanning two chunks is still
+      // caught; on a completed turn nothing needs holding back.
+      const cut = Math.max(0, emitUpTo - (done ? 0 : 16));
+      if (cut > 0) {
+        const text = outBuffer.slice(0, cut);
         yield { type: 'text_delta', delta: text };
         outputTokens += Math.ceil(text.length / 4);
       }
 
-      // Retain tail to catch tokens spanning chunk boundaries (max token len ~14)
-      outBuffer = done ? '' : outBuffer.slice(Math.max(0, emitUpTo - 16));
+      outBuffer = done ? '' : outBuffer.slice(cut);
       if (done) break;
+    }
+    // Flush the retained tail when the model stops without an end token.
+    if (!done && outBuffer.length > 0) {
+      yield { type: 'text_delta', delta: outBuffer };
+      outputTokens += Math.ceil(outBuffer.length / 4);
+      outBuffer = '';
     }
   } finally {
     clearTimeout(timer);

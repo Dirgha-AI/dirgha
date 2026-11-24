@@ -4,6 +4,7 @@
 
 # Python virtual environments & caches
 /harness/.venv/
+/.venv/
 **/__pycache__/
 *.pyc
 
@@ -33,4 +34,7 @@ data/*.jsonl
 .env
 .env.*
 !.env.example
+*.tgz
+coverage/
+.nyc_output/
 .playwright-cli/

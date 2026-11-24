@@ -1,10 +1,4 @@
-import { defineConfig } from "vitest/config";
-
-export default defineConfig({
-  test: {
-    // Main test suite runs from src/ (npm test -- --dir src).
-    // The sandbox-test/ dir uses CommonJS + mocha-style globals;
-    // we exclude it from the default run and configure it separately.
-    exclude: ["node_modules", "dist", "sandbox-test"],
-  },
-});
+// The default config is the offline config: deterministic, serial, and with
+// `*.e2e.test.ts` excluded. `npx vitest` and editor integrations must never
+// reach the network; live probes belong to vitest.e2e.config.ts.
+export { default } from "./vitest.offline.config";

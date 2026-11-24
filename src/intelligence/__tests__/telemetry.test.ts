@@ -1,9 +1,5 @@
-import { describe, it, expect, vi } from "vitest";
-import type {
-  Telemetry,
-  TelemetryEvent,
-  TelemetryOptions,
-} from "../intelligence/telemetry.js";
+import { describe, it, expect } from "vitest";
+import type { TelemetryEvent } from "../intelligence/telemetry.js";
 
 // Dynamic import to avoid hoisting issues
 const { createTelemetry } = await import("../telemetry.js");

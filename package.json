@@ -24,6 +24,7 @@
     "bin/dirgha.mjs",
     "bin/build-native.mjs",
     "dist/",
+    "!dist/**/*.map",
     "scaffold-templates/",
     "vendor/",
     "specs/GPU_PROVIDER_SCHEMA.json",
@@ -41,6 +42,7 @@
     "CREDITS.md",
     "LICENSE",
     "NOTICE",
+    "SECURITY.md",
     "THIRD_PARTY_NOTICES.md"
   ],
   "scripts": {
@@ -49,13 +51,15 @@
     "build": "tsc -p tsconfig.json && node scripts/postbuild.mjs && node scripts/patch-ink-text-input.mjs",
     "build:native": "node ./bin/build-native.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "lint": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint src bin",
     "test": "npm run test:offline",
     "test:offline": "vitest run --dir src --config vitest.offline.config.ts && node --test ./bin/dirgha.test.mjs",
+    "test:coverage": "vitest run --dir src --config vitest.offline.config.ts --coverage",
     "test:e2e": "vitest run --dir src --config vitest.e2e.config.ts",
+    "test:pack": "node scripts/pack-smoke.mjs",
     "doctor": "node ./bin/dirgha.mjs doctor",
     "verify:exa": "node scripts/verify-exa-mcp.mjs",
-    "prepublishOnly": "npm run build && npm test"
+    "prepublishOnly": "npm run lint && npm run typecheck && npm run build && npm test && npm run test:pack"
   },
   "optionalDependencies": {
     "@xenova/transformers": "^2.17.2",
@@ -100,9 +104,11 @@
   },
   "devDependencies": {
     "@types/better-sqlite3": "7.6.13",
-    "@types/node": "20.11.5",
+    "@types/node": "^22.12.0",
     "@types/react": "^19.2.0",
+    "@vitest/coverage-v8": "^3.2.4",
     "eslint": "9.39.4",
+    "jsdom": "^31.0.1",
     "license-checker": "25.0.1",
     "playwright": "^1.59.1",
     "typescript": "^5.9.3",

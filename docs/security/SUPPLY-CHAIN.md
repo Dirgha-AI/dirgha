@@ -43,8 +43,8 @@ The controls below collectively raise the bar so that this attack path requires 
 
 | Control | Status |
 |---|---|
-| GitHub Actions pinned to commit SHAs (with major-version comment) | `publish.yml` (highest blast radius — id-token: write) ✓; other workflows still on major-version tags. Dependabot PR-bumps the SHA. |
-| Workflow permissions: `read` by default | yes — only `publish.yml` and `release-please.yml` get write |
+| GitHub Actions pinned to commit SHAs (with major-version comment) | `ci.yml` and `publish.yml` ✓; `.github/dependabot.yml` PR-bumps the pins weekly. |
+| Workflow permissions: `read` by default | yes — only `publish.yml` gets write |
 | `id-token: write` only on `publish.yml` and `scorecard.yml` | yes |
 | OIDC authentication for npm publish (no NPM_TOKEN) | Trusted Publisher live since v1.7.7 |
 | OIDC authentication for cosign (no signing keys to manage) | live since v1.7.14 |

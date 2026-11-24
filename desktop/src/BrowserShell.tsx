@@ -17,7 +17,9 @@ export function BrowserShell() {
   const [runtime] = useState(
     () =>
       new BrowserRuntime({
-        buildId: __WEB_BUILD_ID__,
+        // The build id is a web-mode define; the dev server runs without it.
+        buildId:
+          typeof __WEB_BUILD_ID__ === "undefined" ? "dev" : __WEB_BUILD_ID__,
         chooseDirectory: () =>
           new Promise((resolve) => {
             setPicker({ resolve });

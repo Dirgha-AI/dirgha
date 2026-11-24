@@ -13,10 +13,12 @@ import { useTranslation } from "react-i18next";
 import type {
   Approval,
   ApprovalDecision,
+  Artifact,
   GoalOutcome,
   Item,
   Turn,
 } from "../../generated/app-server";
+import type { ClientRuntime } from "../../rpc/contracts";
 import type { TurnPlanState } from "../../app/workspaceState";
 import type { DesktopInspectorTab } from "../../app/useDesktopUi";
 import { buildConversationTurns, historyBatchStart } from "./conversationModel";
@@ -42,6 +44,9 @@ interface ThreadConversationProps {
   onRespondToApproval(approvalId: string, decision: ApprovalDecision): void;
   onRetryTurn(turnId: string): void;
   onCancelQueuedTurn(turnId: string): void;
+  /** RPC runtime + thread artifacts, so artifact chips can render in place. */
+  runtime?: ClientRuntime;
+  artifacts?: Artifact[];
 }
 
 // How near the end still counts as at the end: room for a small nudge and for
@@ -67,6 +72,8 @@ export function ThreadConversation({
   onRespondToApproval,
   onRetryTurn,
   onCancelQueuedTurn,
+  runtime,
+  artifacts,
 }: ThreadConversationProps) {
   const { t } = useTranslation();
   const scrollViewportRef = useRef<HTMLDivElement | null>(null);
@@ -285,6 +292,8 @@ export function ThreadConversation({
               onRespondToApproval={onRespondToApproval}
               onRetryTurn={onRetryTurn}
               onCancelQueuedTurn={onCancelQueuedTurn}
+              runtime={runtime}
+              artifacts={artifacts}
             />
           ))}
         </div>

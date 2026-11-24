@@ -26,11 +26,14 @@ import { useTranslation } from "react-i18next";
 import type {
   Approval,
   ApprovalDecision,
+  Artifact,
   GoalOutcome,
   Item,
   Turn,
 } from "../../generated/app-server";
+import type { ClientRuntime } from "../../rpc/contracts";
 import type { DesktopInspectorTab } from "../../app/useDesktopUi";
+import { artifactIdFromPayload, ArtifactPreview } from "../inspector/ArtifactPreview";
 import { ApprovalCard } from "../execution/ApprovalCard";
 import { effortLabel } from "../execution/effortLabel";
 import { GoalOutcomeView } from "../goal/GoalOutcomeView";
@@ -74,6 +77,9 @@ interface TurnBlockProps {
   onRespondToApproval(approvalId: string, decision: ApprovalDecision): void;
   onRetryTurn(turnId: string): void;
   onCancelQueuedTurn(turnId: string): void;
+  /** The thread's artifacts, so artifact chips can render in place. */
+  runtime?: ClientRuntime;
+  artifacts?: Artifact[];
 }
 
 const activeTurnStatuses = new Set(["queued", "running", "waiting_approval"]);
@@ -90,6 +96,17 @@ interface SkillInvocationView {
   name: string;
   revision?: string;
   invocation?: string;
+}
+
+/** The artifact an artifact Item points at: by payload id, else the one artifact its turn produced. */
+function inlineArtifactFor(item: Item, artifacts: Artifact[]): Artifact | null {
+  const fromPayload = artifactIdFromPayload(item.payload as Record<string, unknown>);
+  if (fromPayload) {
+    const match = artifacts.find((artifact) => artifact.id === fromPayload);
+    if (match) return match;
+  }
+  const forTurn = artifacts.filter((artifact) => artifact.turnId === item.turnId);
+  return forTurn.length === 1 ? forTurn[0] : null;
 }
 
 function itemSkills(item: Item): SkillInvocationView[] {
@@ -215,6 +232,8 @@ function ActivityItem({
   onOpenInspector,
   onRespondToApproval,
   transcriptMode,
+  runtime,
+  artifacts,
 }: {
   item: Item;
   approval: Approval | undefined;
@@ -224,6 +243,8 @@ function ActivityItem({
   onOpenInspector(tab?: DesktopInspectorTab): void;
   onRespondToApproval(approvalId: string, decision: ApprovalDecision): void;
   transcriptMode: TranscriptMode;
+  runtime?: ClientRuntime;
+  artifacts?: Artifact[];
 }) {
   const { t } = useTranslation();
   const folder = useSessionFolder();
@@ -307,7 +328,84 @@ function ActivityItem({
   }
 
   const markdownDetail = item.kind === "plan";
-  return (
+  const inlineArtifact =
+    item.kind === "artifact" && runtime && artifacts
+      ? inlineArtifactFor(item, artifacts)
+      : null;
+  const inlineViewer =
+    inlineArtifact && runtime ? (
+      <details className={styles.artifactInline}>
+        <summary>
+          <ChevronDown size={12} />
+          {t(
+            "turn.artifact.expand",
+            "Render this artifact in place",
+          )}
+        </summary>
+        <div className={styles.artifactInlineBody}>
+          <ArtifactPreview runtime={runtime} artifact={inlineArtifact} />
+        </div>
+      </details>
+    ) : null;
+
+  if (!hasBody) {
+    return inlineViewer ? (
+      <div className={styles.artifactStepRow}>
+        <div
+          className={styles.runStep}
+          data-active={active}
+          data-status={item.status}
+          data-warning={warning || undefined}
+        >
+          {heading}
+        </div>
+        {inlineViewer}
+      </div>
+    ) : (
+      <div
+        className={styles.runStep}
+        data-active={active}
+        data-status={item.status}
+        data-warning={warning || undefined}
+      >
+        {heading}
+      </div>
+    );
+  }
+  return inlineViewer ? (
+    <>
+      <details
+        className={styles.runStep}
+        data-active={active}
+        data-status={item.status}
+        data-warning={warning || undefined}
+        open={
+          item.status === "in_progress" ||
+          active ||
+          transcriptMode === "verbose"
+        }
+      >
+        <summary>{heading}</summary>
+        <div className={styles.runStepDetail}>
+          {markdownDetail ? (
+            <MarkdownContent compact>{body ?? ""}</MarkdownContent>
+          ) : (
+            <pre>{body}</pre>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              onSelectItem(item.id);
+              onOpenInspector("details");
+            }}
+          >
+            {t("turn.inspectDetails", "Inspect details")}
+          </button>
+        </div>
+      </details>
+      {inlineViewer}
+    </>
+  ) : (
     <details
       className={styles.runStep}
       data-active={active}
@@ -659,6 +757,8 @@ export function TurnBlock({
   transcriptMode,
   following,
   goalOutcome,
+  runtime,
+  artifacts,
 }: TurnBlockProps) {
   const { t } = useTranslation();
   const queued = group.turn?.status === "queued";
@@ -712,6 +812,8 @@ export function TurnBlock({
       onOpenInspector={onOpenInspector}
       onRespondToApproval={onRespondToApproval}
       transcriptMode={transcriptMode}
+      runtime={runtime}
+      artifacts={artifacts}
     />
   );
   const renderItem = (item: Item) => {

@@ -355,7 +355,7 @@ export const PALETTES: Record<ThemeName, Palette> = {
 };
 
 export function paletteFor(name: string | undefined): Palette {
-  if (name && name in PALETTES) return PALETTES[name as ThemeName];
+  if (name && Object.hasOwn(PALETTES, name)) return PALETTES[name as ThemeName];
   return PALETTES.dark;
 }
 
@@ -392,7 +392,7 @@ export const themes: Record<ThemeName, Theme> = {
 
 /** Look up a theme by name; unknown names fall back to dark. */
 export function getTheme(name: string | undefined): Theme {
-  if (name && name in themes) return themes[name as ThemeName];
+  if (name && Object.hasOwn(themes, name)) return themes[name as ThemeName];
   return darkTheme;
 }
 

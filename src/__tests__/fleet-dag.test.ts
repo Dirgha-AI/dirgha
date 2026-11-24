@@ -1,18 +1,15 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect } from "vitest";
 import { runDag } from "../fleet/dag.js";
 import type { ProviderRegistry } from "../providers/index.js";
-import type { ToolRegistry } from "../tools/registry.js";
 import type { DirghaConfig } from "../cli/config.js";
 import type {
   Provider,
   StreamRequest,
   AgentEvent,
-  ImageGenRequest,
-  ImageGenResult,
 } from "../kernel/types.js";
 import { createToolRegistry } from "../tools/index.js";
 
-function makeMockProvider(modelName = "test-model"): Provider {
+function makeMockProvider(_modelName = "test-model"): Provider {
   return {
     id: "test",
     supportsTools: () => true,
