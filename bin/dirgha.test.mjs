@@ -2,8 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import * as net from "node:net";
+import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runDoctor, runWasmSelfCheck, resolveNativeBinary } from "./dirgha.mjs";
@@ -53,7 +54,8 @@ test("dirgha doctor reports HEALTHY, v1 coding CLI integrated, and <25 MB native
 
 test("unified CLI routes both v1 coding commands (hardware, gpu, status) and v2 kernel commands (--self-test, cockpit)", () => {
   const ver = execFileSync(process.execPath, [cliPath, "--version"], { encoding: "utf8" }).trim();
-  assert.equal(ver, "@dirgha/code 2.0.1");
+  const pkgVersion = JSON.parse(readFileSync(path.join(__dirname, "..", "package.json"), "utf8")).version;
+  assert.equal(ver, `@dirgha/code ${pkgVersion}`);
 
   // Verify v1 subcommand (`dirgha hardware --json`) routes cleanly through `dist/cli/main.js`
   const hwRaw = execFileSync(process.execPath, [cliPath, "hardware", "--json"], { encoding: "utf8" });
@@ -216,4 +218,29 @@ test("experimental native gateway is explicitly labelled and never the default",
   assert.match(output, /\[EXPERIMENTAL\] Native gateway prototype/);
   assert.match(output, /does not proxy upstream LLM traffic/);
   assert.doesNotMatch(output, /Dirgha Agent Gateway active/);
+});
+
+test("CLI launches through a .bin-style symlink and reports the manifest version", () => {
+  // npm and npx run the entry point through a symlink in node_modules/.bin.
+  // Comparing raw argv paths made isMain false there, so the CLI exited 0
+  // having printed nothing at all.
+  if (process.platform === "win32") return;
+
+  const dir = mkdtempSync(path.join(tmpdir(), "dirgha-bin-"));
+  try {
+    const linked = path.join(dir, "dirgha");
+    symlinkSync(cliPath, linked);
+    const out = execFileSync(process.execPath, [linked, "--version"], { encoding: "utf8" }).trim();
+    const pkgVersion = JSON.parse(readFileSync(path.join(__dirname, "..", "package.json"), "utf8")).version;
+    assert.equal(out, `@dirgha/code ${pkgVersion}`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("doctor reports the manifest version, not a hard-coded literal", async () => {
+  const rep = await runDoctor();
+  const pkgVersion = JSON.parse(readFileSync(path.join(__dirname, "..", "package.json"), "utf8")).version;
+  assert.equal(rep.package, `@dirgha/code@${pkgVersion}`);
+  assert.equal(rep.kernel_version, pkgVersion);
 });

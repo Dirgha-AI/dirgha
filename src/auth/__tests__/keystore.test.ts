@@ -1,0 +1,103 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { mkdtempSync, mkdirSync, rmSync, statSync, writeFileSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  hydrateEnvFromKeyStore,
+  readKeyStore,
+  saveKey,
+} from "../keystore.js";
+
+let dir = "";
+let path = "";
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "dirgha-keystore-"));
+  path = join(dir, "nested", "keys.json");
+});
+
+afterEach(() => {
+  rmSync(dir, { recursive: true, force: true });
+});
+
+describe("readKeyStore", () => {
+  it("returns an empty object for a missing file, empty file and corrupt JSON", async () => {
+    expect(await readKeyStore(path)).toEqual({});
+    mkdirSync(join(dir, "nested"), { recursive: true });
+    writeFileSync(path, "", "utf8");
+    expect(await readKeyStore(path)).toEqual({});
+    writeFileSync(path, "{oops", "utf8");
+    expect(await readKeyStore(path)).toEqual({});
+  });
+
+  it("parses a valid store verbatim", async () => {
+    mkdirSync(join(dir, "nested"), { recursive: true });
+    writeFileSync(path, JSON.stringify({ A_API_KEY: "one" }), "utf8");
+    expect(await readKeyStore(path)).toEqual({ A_API_KEY: "one" });
+  });
+});
+
+describe("saveKey", () => {
+  it("creates the parent directory of the given path and writes mode 0600", async () => {
+    await saveKey("OPENROUTER_API_KEY", "sk-or", path);
+    expect(statSync(path).mode & 0o777).toBe(0o600);
+    expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({
+      OPENROUTER_API_KEY: "sk-or",
+    });
+  });
+
+  it("merges with existing keys and hydrates process.env", async () => {
+    await saveKey("A_API_KEY", "a", path);
+    await saveKey("B_API_KEY", "b", path);
+    expect(await readKeyStore(path)).toEqual({ A_API_KEY: "a", B_API_KEY: "b" });
+    expect(process.env.A_API_KEY).toBe("a");
+    expect(process.env.B_API_KEY).toBe("b");
+    delete process.env.A_API_KEY;
+    delete process.env.B_API_KEY;
+  });
+
+  it("leaves no temporary files behind", async () => {
+    await saveKey("A_API_KEY", "a", path);
+    delete process.env.A_API_KEY;
+    expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ A_API_KEY: "a" });
+    const { readdirSync } = await import("node:fs");
+    expect(readdirSync(join(dir, "nested"))).toEqual(["keys.json"]);
+  });
+});
+
+describe("hydrateEnvFromKeyStore", () => {
+  it("never overrides a shell value, but fills unset and empty ones", async () => {
+    mkdirSync(join(dir, "nested"), { recursive: true });
+    writeFileSync(
+      path,
+      JSON.stringify({ SET: "file", UNSET: "file", EMPTY: "file", BLANK: " " }),
+      "utf8"
+    );
+    const env: NodeJS.ProcessEnv = { SET: "shell", EMPTY: "" };
+
+    const hydrated = await hydrateEnvFromKeyStore(env, path);
+
+    expect(env).toMatchObject({
+      SET: "shell",
+      UNSET: "file",
+      EMPTY: "file",
+      BLANK: " ",
+    });
+    expect(hydrated.sort()).toEqual(["BLANK", "EMPTY", "UNSET"]);
+  });
+
+  it("ignores non-string values", async () => {
+    mkdirSync(join(dir, "nested"), { recursive: true });
+    writeFileSync(path, JSON.stringify({ NUM: 42, OK: "v" }), "utf8");
+    const env: NodeJS.ProcessEnv = {};
+    expect(await hydrateEnvFromKeyStore(env, path)).toEqual(["OK"]);
+    expect(env.NUM).toBeUndefined();
+  });
+
+  it("does not warn on stderr when the store is unreadable", async () => {
+    const write = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    expect(await hydrateEnvFromKeyStore({}, path)).toEqual([]);
+    expect(write).not.toHaveBeenCalled();
+    write.mockRestore();
+  });
+});

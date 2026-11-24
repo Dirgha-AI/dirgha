@@ -367,7 +367,6 @@ describe('Test G: fallback chain activation', () => {
     ]);
 
     const session = makeSession();
-    const collected = collectEvents(session.events);
 
     const result = await runAgentLoop({
       ...session,

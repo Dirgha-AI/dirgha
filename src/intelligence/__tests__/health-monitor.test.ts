@@ -277,7 +277,7 @@ describe("T07 probe_during_cooldown_succeeds_clears_cooldown", () => {
 // ---------------------------------------------------------------------------
 describe("T08 persistence_round_trip", () => {
   it("persists and reloads state correctly", async () => {
-    const { recordSuccess, recordFailure, getAllHealth, resetHealth } = await loadHealth();
+    const { recordSuccess, recordFailure, getAllHealth } = await loadHealth();
     const provider1 = "p1";
     const model1 = "m1";
     const provider2 = "p2";
@@ -366,7 +366,7 @@ describe("T11 multiple_callers_same_key_race", () => {
 // ---------------------------------------------------------------------------
 describe("T12 legacy_then_persist_does_not_bleed", () => {
   it("loads legacy file, adds new entry, persists, reload shows only new entry", async () => {
-    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
 
     // Write a legacy file with two providers (one with non-string provider)
     const dir = join(currentTmp, ".dirgha");

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { ConversationProjection } from '../projection.js';
 import type { SessionEntry } from '../session.js';
-import type { Message, UsageTotal } from '../../kernel/types.js';
+import type { Message } from '../../kernel/types.js';
 
 function makeMsg(ts: string, role: string, content: string): SessionEntry {
   return {

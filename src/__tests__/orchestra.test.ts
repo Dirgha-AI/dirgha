@@ -317,7 +317,6 @@ describe("orchestra agent manager", () => {
 
   it("spawnAgent creates an agent slot", async () => {
     const s = registry.create({ active: true });
-    const { spawnAgent } = await import("../orchestra/agent/manager.js");
     registry.addAgent(s.id, {
       id: "test-agent", label: "Test", task: "hello", adapter: "dirgha",
       pid: 0, status: "spawning", exitCode: null, startedAt: Date.now(),

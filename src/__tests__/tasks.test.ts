@@ -6,7 +6,6 @@ import {
   deleteTask,
   getTask,
   taskSummary,
-  type Task,
 } from "../context/tasks.js";
 import { mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

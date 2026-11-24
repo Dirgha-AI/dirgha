@@ -129,15 +129,6 @@ function isSqliteVecAvailable(): boolean {
   }
 }
 
-function isXenovaAvailable(): boolean {
-  try {
-    _require("@xenova/transformers");
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 // ---------------------------------------------------------------------------
 // HOME redirect: openDb() reads ~/.dirgha at module-load time. To safely
 // touch the production openDb without polluting the user's real home dir

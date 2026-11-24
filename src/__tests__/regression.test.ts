@@ -11,9 +11,8 @@
  *
  * Add new blocks at the bottom.
  */
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect } from "vitest";
 import { randomUUID } from "node:crypto";
-import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { Provider, AgentEvent } from "../kernel/types.js";
 
@@ -106,7 +105,7 @@ describe("regression: reasoning_content echo-back (deepseek-v4-flash multi-turn)
 
 describe("regression: YOLO mode tool blocking", () => {
   it("--yolo autoApprove=true bypasses approval for shell tool", async () => {
-    const { createToolRegistry, createToolExecutor, builtInTools } =
+    const { createToolRegistry, createToolExecutor } =
       await import("../tools/index.js");
     const { shellTool } = await import("../tools/shell.js");
 
@@ -169,7 +168,6 @@ describe("regression: /keys set hydrates process.env", () => {
     await saveKey(keyName, "file-value");
 
     // Hydrate — should NOT overwrite because env is already set
-    const originalEnv = { ...process.env };
     const hydrated = await hydrateEnvFromKeyStore();
 
     if (hydrated.includes(keyName)) {

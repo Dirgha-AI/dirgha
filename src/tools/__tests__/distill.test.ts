@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { distillToolResult } from '../distill.js';
 import * as fs from 'fs';
 import * as os from 'os';
