@@ -15,9 +15,20 @@ The shipped state and the binding contract for what comes next.
 - ✓ Production release & deployment engineering: cross-platform Rust kernel + `lokahi_gate.wasm` + SHA-256 GitHub Release workflow (`.github/workflows/publish.yml`), Docker Compose private stack (`docker-compose.private-stack.yml`), and hardened Kubernetes manifests (`deploy/k8s/dirgha-enterprise.yaml`)
 - ✓ Multi-provider agent loop: 14+ provider families + any OpenAI-compatible/Ollama endpoint, BYOK pool with priority + LRU + cooldown + 4-tier failover cascade
 - ✓ Ink TUI with streaming markdown, tool approvals, paste collapse, and virtualized transcript
-- ✓ 29 built-in tools & 38 subcommands across `act`/`plan`/`verify`/`ask` modes
+- ✓ 29 built-in tools & 40 subcommands across `act`/`plan`/`verify`/`ask` modes
 - ✓ Fleet parallel git-worktree agents, DAG chaining, sub-agent pool, session persistence, checkpoints, ledger search, LSP lookups, skills, and ESM extensions
 - ✓ Physical AI MuJoCo evaluation harness with honest sidecar failure reporting (zero fabricated SAT passes)
+
+## Hardening shipped (v2.0.2)
+
+- ✓ Launcher corrected with `realpath` so `npx @dirgha/code`, global installs and `.bin` symlinks actually run; version read from the manifest.
+- ✓ Offline suites run with a throwaway `HOME` (`src/__tests__/setup/hermetic-home.ts`) and never touch `~/.dirgha`; `cluster init` creates its config directory on a fresh machine.
+- ✓ `npm run lint` (ESLint over `src/` and `bin/`), typecheck, build, offline tests and `npm run test:pack` are the required gates, enforced in CI and in `prepublishOnly`.
+- ✓ Release chain ordered: npm publish waits for the native hosts and WASM gate; releases carry SHA-256 manifests, CycloneDX and SPDX SBOMs, cosign keyless signatures, and use `gh release --repo`.
+- ✓ Coverage added for the fail-closed gate verdicts, provider HTTP/SSE framing, retry classification, rate limiter and circuit breaker, failover cascade, family fallback, tool registry, key pool and keystore, the secret scanner, skill prompt-injection scanner and S2 approval bus, plus context compaction and the OpenAI-compatible adapter's request mapping and event assembly.
+- ✓ Coverage gate: `@vitest/coverage-v8` runs alongside the offline suite (`npm run test:coverage`) and fails CI when `src/safety/`, `src/auth/`, `src/providers/` or `src/security/` drop below their recorded floors.
+- ✓ Packaging trimmed to 829 files / ~863 KB: no source maps, `SECURITY.md` included, no `.env` or `node_modules`.
+- ✓ Repository docs: `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, corrected install/flag/subcommand references, `@types/node` aligned with Node 22+ so SBOM generation works.
 
 ## Next Milestones (v2.1+)
 
@@ -33,6 +44,19 @@ The shipped state and the binding contract for what comes next.
 - **Theme token upgrade** — semantic tokens replacing flat Palette; 11 baked-in themes from Gemini CLI's Apache-2.0 source.
 - **Provider extensibility skill** — `/provider add <name>` slash command with 6-step recipe.
 - **Sub-agent orchestration patterns** — consensus voting, divide-and-conquer beyond current fleet/DAG shapes.
+
+## Task list
+
+Priority order for the next contributor:
+
+1. [ ] Tag `v2.0.2` and run the release workflow end to end; verify the npm provenance attestation, the cosign signatures and both SBOMs on the GitHub release.
+2. [x] Pin every GitHub Action to a commit SHA (checkout, setup-node, upload/download-artifact, rust-toolchain, cosign-installer) and add Dependabot for `npm`, `cargo` and `github-actions`.
+3. [x] Add a coverage gate: `@vitest/coverage-v8` with thresholds for `src/safety/`, `src/auth/`, `src/providers/`, wired into CI.
+4. [ ] Run the offline suite on Windows (Git Bash) and confirm the launcher symlink and process-tree tests skip or pass deliberately.
+5. [ ] Finish enterprise cluster auth: SSO/OIDC for `dirgha cluster`, RBAC roles, and signed peer enrollment.
+6. [ ] Publish the Terraform modules and signed OCI Helm chart referenced under Next Milestones.
+7. [ ] Replace the remaining `"simulated": true` robotics tools with real adapters behind S2 approvals.
+8. [ ] Add a nightly e2e job (live provider probes + GPU provider certification) with alerting on failure.
 
 ## Constraints
 

@@ -67,7 +67,12 @@ Switch profiles per run (`--profile team`, `--lokahi`, `--arniko`), turn modules
 **Requirements:** Node.js 22 or later. Rust stable is optional and only needed if you compile the native kernel from source.
 
 ### 1. Install and build
+
 ```bash
+# Try it without installing
+npx @dirgha/code doctor
+
+# Or from source
 git clone https://github.com/Dirgha-AI/dirgha.git
 cd dirgha
 npm ci
@@ -102,7 +107,7 @@ node bin/dirgha.mjs --profile enterprise "audit deployment scripts"
 node bin/dirgha.mjs scan --builtin --sarif > arniko.sarif
 
 # Find compliant GPUs or scaffold a third-party GPU provider manifest
-node bin/dirgha.mjs gpu find --min-vram=24 --jurisdiction=EU --compliance=soc2,gdpr
+node bin/dirgha.mjs gpu find --vram=24 --jurisdiction=EU --compliance=soc2,gdpr
 node bin/dirgha.mjs gpu init-manifest --id=my-cloud --name="My Sovereign GPU" --endpoint=https://gpu.example/v1
 
 # Verify live Exa MCP web search connectivity

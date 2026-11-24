@@ -17,7 +17,7 @@ If you're on Windows and hit installation issues, see the [Windows installation 
 
 ## Filing a bug report
 
-Go to: **[github.com/Dirgha-AI/dirgha-code/issues](https://github.com/Dirgha-AI/dirgha-code/issues)**
+Go to: **[github.com/Dirgha-AI/dirgha/issues](https://github.com/Dirgha-AI/dirgha/issues)**
 
 A good bug report includes:
 
@@ -36,9 +36,9 @@ Redact any API keys or secrets from logs before pasting.
 
 | I want to... | Go here |
 |---|---|
-| Ask "how do I..." | [GitHub Discussions](https://github.com/Dirgha-AI/dirgha-code/discussions) |
-| Report a bug | [Open an issue](https://github.com/Dirgha-AI/dirgha-code/issues/new?template=bug.md) |
-| Request a feature | [Open an issue](https://github.com/Dirgha-AI/dirgha-code/issues/new?template=feature.md) |
+| Ask "how do I..." | [GitHub Discussions](https://github.com/Dirgha-AI/dirgha/discussions) |
+| Report a bug | [Open an issue](https://github.com/Dirgha-AI/dirgha/issues/new?template=bug.md) |
+| Request a feature | [Open an issue](https://github.com/Dirgha-AI/dirgha/issues/new?template=feature.md) |
 | Report a security vulnerability | See [SECURITY.md](../SECURITY.md) — do not use public issues |
 | Enterprise / commercial | `enterprise@dirgha.ai` |
 

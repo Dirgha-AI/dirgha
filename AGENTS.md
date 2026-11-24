@@ -10,15 +10,18 @@ Dirgha 2.0: a TypeScript coding agent (`src/`) and a Rust kernel (`crates/`) beh
 
 ```bash
 npm ci                              # Node 22+, npm 11 (the lock file is written by npm 11)
+npm run lint                        # ESLint over src/ and bin/; must report 0 errors
 npm run typecheck                   # must report 0 errors
 npm run build                       # TypeScript -> dist/
 npm test                            # offline unit + gateway + launcher tests
+npm run test:pack                   # packs the tarball, installs it into a temp dir, runs the bin through its .bin symlink
+npm run test:coverage               # offline suite under v8 coverage; fails below the floors set for src/safety, src/auth, src/providers and src/security
 npm run test:e2e                    # live APIs, npm registry, symlink privileges
 cargo test --workspace              # Rust tests
 cargo build --release -p native-host
 ```
 
-CI runs all of these on every push to `main` (Rust on Linux and Windows, TypeScript on Linux). `npm test` is the required offline floor and must not modify `data/`. Environment-dependent tests live in `*.e2e.test.ts` and run through `npm run test:e2e`; some of those are slow or require privileges Windows does not grant by default.
+CI (Node 24) runs lint, typecheck, build, `npm test`, `npm run test:coverage` and `npm run test:pack` on every push to `main` (plus Rust on Linux and Windows). `npm test` is the required offline floor and must not modify `data/` or the real `~/.dirgha`: unit tests run with `HOME` pointed at a temp dir by `src/__tests__/setup/hermetic-home.ts`, and `src/__tests__/hermetic-home.test.ts` guards it. Environment-dependent tests live in `*.e2e.test.ts` and run through `npm run test:e2e`; some of those are slow or require privileges Windows does not grant by default.
 
 ## Layout
 

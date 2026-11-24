@@ -37,7 +37,7 @@ dirgha --lokahi "deploy migration script"
 dirgha --lokahi-mode=advisory "audit network calls"
 
 # Run with Arniko SARIF scanning
-dirgha scan --sarif -o security-report.sarif
+dirgha scan --sarif > security-report.sarif
 
 # Explicitly disable governance or GPU cloud dispatch
 dirgha --no-lokahi --no-arniko "local prototype"
@@ -90,7 +90,7 @@ Cloud providers can onboard to Dirgha's GPU market without forking the codebase:
 dirgha gpu init-manifest --id=my-cloud --name="My Sovereign GPU" --endpoint=https://gpu.mycloud.example/v1
 dirgha gpu certify ./my-cloud-provider.json --probe
 dirgha gpu register ./my-cloud-provider.json
-dirgha gpu find --min-vram=24 --jurisdiction=EU --compliance=soc2,gdpr --max-price=2.50
+dirgha gpu find --vram=24 --jurisdiction=EU --compliance=soc2,gdpr --max-price=2.50
 dirgha gpu chargeback --csv > gpu-chargeback.csv
 ```
 
@@ -117,7 +117,7 @@ See `docs/gpu-cloud-market.md` for the full provider certification guide.
 
 | Tier | Licensing & Delivery | Included Capabilities |
 |---|---|---|
-| **Open Core (OSS)** | Apache-2.0 (`@dirgha/code`) | Full coding CLI/TUI, 29 tools, 38 subcommands, 24-tool Rust MCP kernel, local WASM gate, Open GPU Cloud Market SDK |
+| **Open Core (OSS)** | Apache-2.0 (`@dirgha/code`) | Full coding CLI/TUI, 29 tools, 40 subcommands, 24-tool Rust MCP kernel, local WASM gate, Open GPU Cloud Market SDK |
 | **Team** | Commercial Support & Rule Packs | Curated LOKAHI policy packs, Arniko pre-commit hooks & CI SARIF templates, multi-provider GPU budget & chargeback CSVs |
 | **Enterprise Sovereign** | Private Stack (`docker-compose.private-stack.yml` + `deploy/k8s/`) | Org Policy Lock rollout, Ed25519 manifest signing, air-gapped local LLM + private GPU cluster routing, auditor evidence exports |
 | **Robotics Integrator (SAT)** | Enterprise + Physical-AI Pack | MuJoCo CI harnesses, hardware S2 approval workflows, Control Plane mobile approvals, custom actuator/VLA adapters |
@@ -127,7 +127,7 @@ See `docs/gpu-cloud-market.md` for the full provider certification guide.
 
 ```bash
 # Docker Compose (single host / workstation / VM)
-cp .env.example .env
+cp .env.example .env   # only if your deployment ships one; otherwise export DIRGHA_API_KEY directly
 docker compose -f docker-compose.private-stack.yml up -d
 # With optional local Ollama + Arniko scanner worker:
 docker compose -f docker-compose.private-stack.yml --profile local-llm --profile security up -d

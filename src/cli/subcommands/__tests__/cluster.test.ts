@@ -4,21 +4,22 @@ import { existsSync, unlinkSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-const CLUSTER_CONFIG_PATH = join(homedir(), '.dirgha', 'cluster-state.json');
+const clusterConfigPath = () =>
+  join(homedir(), ".dirgha", "cluster-state.json");
 
 describe('dirgha cluster CLI subcommand', () => {
   beforeEach(() => {
-    if (existsSync(CLUSTER_CONFIG_PATH)) {
+    if (existsSync(clusterConfigPath())) {
       try {
-        unlinkSync(CLUSTER_CONFIG_PATH);
+        unlinkSync(clusterConfigPath());
       } catch {}
     }
   });
 
   afterEach(() => {
-    if (existsSync(CLUSTER_CONFIG_PATH)) {
+    if (existsSync(clusterConfigPath())) {
       try {
-        unlinkSync(CLUSTER_CONFIG_PATH);
+        unlinkSync(clusterConfigPath());
       } catch {}
     }
   });
@@ -26,7 +27,7 @@ describe('dirgha cluster CLI subcommand', () => {
   it('runs cluster init and persists cluster state', async () => {
     const code = await runCluster(['init', '--name=test-cluster', '--json'], { cwd: process.cwd() });
     expect(code).toBe(0);
-    expect(existsSync(CLUSTER_CONFIG_PATH)).toBe(true);
+    expect(existsSync(clusterConfigPath())).toBe(true);
   });
 
   it('runs cluster status when active', async () => {

@@ -34,9 +34,9 @@ A running log of audits performed on Dirgha Code (`@dirgha/code`) and decisions 
 | Control | State |
 |---|---|
 | Workflow permissions | `default_workflow_permissions: write` + `can_approve_pull_request_reviews: true` (org + repo level) |
-| Actions in `publish.yml` pinned to commit SHA | yes (5 actions: checkout, setup-node, upload-artifact, cosign-installer, action-gh-release) |
-| Actions in other workflows pinned | NOT YET — still on `@v4`/`@v3` major-version tags. Dependabot's `github-actions` ecosystem auto-PRs the SHA bumps. |
-| `id-token: write` scope | `publish.yml` (npm OIDC + cosign) and `scorecard.yml` only |
+| Actions in `publish.yml` pinned to commit SHA | yes (checkout, setup-node, upload-artifact, download-artifact, rust-toolchain, cosign-installer) |
+| Actions in other workflows pinned | yes — `ci.yml` is pinned too; `.github/dependabot.yml` PR-bumps the pins weekly |
+| `id-token: write` scope | `publish.yml` (npm OIDC + cosign) and `scorecard.yml` (keyless result publishing) only |
 | OIDC trusted publisher for npm | live since v1.7.7 |
 | Cosign keyless OIDC for SBOMs | live since v1.7.14 |
 
@@ -100,7 +100,7 @@ One Windows-only test is currently skipped (`skills_install_test`) with a docume
 
 ### I. Remaining ratchets (NOT done — require future work)
 
-- Pin all workflows to SHAs (only `publish.yml` done; rest tracked by Dependabot)
+- ~~Pin all workflows to SHAs~~ done in v2.0.2 — `ci.yml` and `publish.yml` are pinned; Dependabot keeps the pins current
 - Require signed commits on `main` (would block contributors without GPG/SSH signing — wait until project has more contributors)
 - Add CodeQL static analysis weekly (free for public repos)
 - Reproducible builds (npm + Node make this hard; deterministic timestamps possible)

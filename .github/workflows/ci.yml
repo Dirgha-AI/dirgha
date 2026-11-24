@@ -5,6 +5,13 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   rust:
     name: Rust kernel (${{ matrix.os }})
@@ -12,29 +19,50 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       - name: Tests
         run: cargo test --workspace
       - name: Release build
         run: cargo build --release -p native-host
 
-  typescript:
-    name: TypeScript CLI
+  wasm:
+    name: LOKAHI gate WASM
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
-          node-version: 22
+          targets: wasm32-unknown-unknown
+      - name: Build lokahi_gate.wasm
+        run: cargo build --release --target wasm32-unknown-unknown -p lokahi-gate
+
+  typescript:
+    name: TypeScript CLI (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
       - name: Use npm 11 (the lock file is written by npm 11)
         run: npm install -g npm@11
       - run: npm ci
+      - name: Lint
+        run: npm run lint
       - name: Typecheck
         run: npm run typecheck
       - name: Build
         run: npm run build
       - name: Offline unit, gateway and launcher tests
         run: npm test
+      - name: Coverage gate (safety, auth, providers)
+        run: npm run test:coverage
+      - name: Packaged-install smoke test
+        run: npm run test:pack
