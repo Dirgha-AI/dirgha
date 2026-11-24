@@ -131,7 +131,11 @@ export function createToolExecutor(opts: ToolExecutorOptions): ToolExecutor {
         sandbox,
         sandboxMode:
           opts.sandboxMode ??
-          ((process.env.DIRGHA_SANDBOX_MODE as SandboxMode) || "auto"),
+          (["off", "auto", "strict"].includes(
+            process.env.DIRGHA_SANDBOX_MODE ?? "",
+          )
+            ? (process.env.DIRGHA_SANDBOX_MODE as SandboxMode)
+            : "off"),
         autoApprove: opts.autoApprove,
         log: opts.log,
         onProgress: opts.onProgress
