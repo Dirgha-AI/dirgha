@@ -279,6 +279,12 @@ details.runStep {
   display: block;
 }
 
+/* An artifact chip stacked over its inline rendered preview. */
+.artifactStepRow {
+  display: grid;
+  gap: 2px;
+}
+
 .runStep summary {
   padding: 4px 8px;
   cursor: pointer;

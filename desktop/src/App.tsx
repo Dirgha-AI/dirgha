@@ -419,6 +419,8 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
                       selectedItemId={state.selectedItemId}
                       transcriptMode={transcript.mode}
                       busy={state.busy}
+                      runtime={runtime}
+                      artifacts={state.artifacts}
                       onSelectItem={controller.selectItem}
                       onOpenInspector={ui.openInspector}
                       onRespondToApproval={(approvalId, decision) =>

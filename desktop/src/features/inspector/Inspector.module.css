@@ -491,6 +491,94 @@
   line-height: 1.5;
 }
 
+/* The chrome above a preview: media type + size, view toggle, actions. */
+.artifactPreviewBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  flex-wrap: wrap;
+}
+
+.artifactPreviewActions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.artifactPreviewActions button {
+  min-height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-xs);
+  color: var(--text-tertiary);
+  font: var(--text-2xs) var(--font-ui);
+}
+
+.artifactPreviewActions button:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.artifactViewToggle {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-xs);
+}
+
+.artifactViewToggle button {
+  border: none;
+}
+
+.artifactViewToggle button[data-active="true"] {
+  background: var(--surface-selected);
+  color: var(--text-primary);
+}
+
+/* The rendered artifact itself: an iframe or an image, framed like the
+   source view so the two states read as the same object. */
+.artifactRender {
+  display: block;
+  width: 100%;
+  min-height: 220px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+}
+
+.artifactNotice {
+  margin: 0 0 8px;
+}
+
+.artifactInline {
+  margin: 6px 0 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+}
+
+.artifactInline > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 10px;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  font: var(--text-2xs) var(--font-ui);
+}
+
+.artifactInline > summary:hover {
+  color: var(--text-primary);
+}
+
+.artifactInlineBody {
+  padding: 0 10px 10px;
+}
+
 .testList {
   display: grid;
   gap: 9px;
