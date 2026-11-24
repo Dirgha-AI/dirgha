@@ -44,6 +44,7 @@ The shipped state and the binding contract for what comes next.
 - **Theme token upgrade** — semantic tokens replacing flat Palette; 11 baked-in themes from Gemini CLI's Apache-2.0 source.
 - **Provider extensibility skill** — `/provider add <name>` slash command with 6-step recipe.
 - **Sub-agent orchestration patterns** — consensus voting, divide-and-conquer beyond current fleet/DAG shapes.
+- **Artifact server endpoints** — the desktop `ArtifactPreview` (sandboxed render, source toggle, copy/download) calls `artifact/read`, but no backend in `src/` or `crates/` implements `artifact/read`/`artifact/list` yet; the protocol schema (`protocol/app-server.schema.json`) is also absent from the tree. Server-side artifact storage, per-attempt version history and progressive streaming must land there before the preview works against a live run.
 
 ## Task list
 
