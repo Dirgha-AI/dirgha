@@ -79,7 +79,13 @@ class AppServer:
 
     def _dispatch(self, method: str | None, params: dict[str, Any]) -> Any:
         if method == "initialize":
-            return {"serverInfo": SERVER_INFO, "protocol": PROTOCOL_NAME}
+            return {
+                "serverInfo": SERVER_INFO,
+                "protocol": PROTOCOL_NAME,
+                "protocolVersion": "1.0",
+            }
+        if method == "shutdown":
+            return {"ok": True}
         if method == "workflow/start":
             return self._workflow(params)
         if method == "artifact/list":

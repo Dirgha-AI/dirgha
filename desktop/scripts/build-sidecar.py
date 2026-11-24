@@ -45,6 +45,10 @@ BUNDLED_DATA = (
         REPOSITORY_ROOT / "core" / "harness" / "code_mode" / "_runner.py",
         "core/harness/code_mode",
     ),
+    (
+        REPOSITORY_ROOT / "tools" / "document_conversion",
+        "tools/document_conversion",
+    ),
 )
 # Nothing imports the helper scripts, so name them for analysis: their own
 # imports (ctypes.wintypes, ...) must be in the bundle.
@@ -193,7 +197,7 @@ def main() -> int:
         if not source.exists():
             raise RuntimeError(f"required sidecar resource is missing: {source}")
         command.extend(("--add-data", f"{source}{os.pathsep}{destination}"))
-    command.append(str(REPOSITORY_ROOT / "app_server" / "__main__.py"))
+    command.append(str(BUILD_ROOT / "entry_stub.py"))
     DIST_ROOT.mkdir(parents=True, exist_ok=True)
     subprocess.run(command, cwd=REPOSITORY_ROOT, check=True)
     binary = APP_SERVER_ROOT / (

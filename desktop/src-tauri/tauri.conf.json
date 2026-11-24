@@ -32,7 +32,9 @@
     "active": true,
     "resources": {
       "../../THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md",
-      "../../docs/ARCHITECTURE.md": "ARCHITECTURE.md"
+      "../../docs/ARCHITECTURE.md": "ARCHITECTURE.md",
+      "../../docs/privacy/PRIVACY_AND_DIAGNOSTICS.md": "PRIVACY_AND_DIAGNOSTICS.md",
+      "../build/sidecar/dist/deepcode-app-server/": "app-server/"
     }
   },
   "plugins": {
