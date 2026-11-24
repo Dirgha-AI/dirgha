@@ -39,9 +39,9 @@ def test_workflow_start_emits_lifecycle_and_artifact(store):
         "artifact.created",
         "workflow.completed",
     ]
-    started = seen[0][1]["workflow"]
+    started = seen[0][1]["payload"]["workflow"]
     assert started["status"] == "running" and started["attempt"] == 1
-    completed = seen[-1][1]["workflow"]
+    completed = seen[-1][1]["payload"]["workflow"]
     assert completed["status"] == "completed"
     assert completed["progressCurrent"] == completed["progressTotal"] == 3
 

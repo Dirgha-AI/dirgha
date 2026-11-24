@@ -3,12 +3,14 @@
 A run starts from a source (requirement text, local file, URL or
 repository), walks its stages, writes its result through the artifact
 store (versioned per attempt), and reports progress as JSON-RPC
-notifications (`workflow.started`, `workflow.updated`,
-`artifact.created`, `workflow.completed`).
+notifications. Each notification carries a full desktop `Event`
+envelope (event/sequence/type/payload) so `workspaceState` can consume
+it unmodified.
 """
 
 from __future__ import annotations
 
+import itertools
 import re
 import time
 from typing import Any, Callable
@@ -18,6 +20,21 @@ from .store import ArtifactStore, _now
 Notifier = Callable[[str, dict[str, Any]], None]
 
 STAGES = ("parse", "implement", "verify")
+
+_sequences = itertools.count(1)
+
+
+def _event(event_type: str, thread_id: str, turn_id: str | None, payload: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "eventId": f"evt-{next(_sequences)}-{event_type}",
+        "sequence": next(_sequences),
+        "type": event_type,
+        "threadId": thread_id,
+        "turnId": turn_id,
+        "itemId": None,
+        "timestamp": _now(),
+        "payload": payload,
+    }
 
 
 def slugify(text: str, limit: int = 32) -> str:
@@ -60,13 +77,19 @@ class WorkflowRunner:
             "errorMessage": None,
         }
         self._runs[run_id] = workflow
-        notify("workflow.started", {"workflow": dict(workflow)})
+        notify(
+            "workflow.started",
+            _event("workflow.started", thread_id, turn_id, {"workflow": dict(workflow)}),
+        )
 
         for index, stage in enumerate(STAGES):
             workflow["currentStage"] = stage
             workflow["progressCurrent"] = index
             workflow["updatedAt"] = _now()
-            notify("workflow.updated", {"workflow": dict(workflow)})
+            notify(
+                "workflow.updated",
+                _event("workflow.updated", thread_id, turn_id, {"workflow": dict(workflow)}),
+            )
 
         # The paper2code kernel lands here; until it is wired in, the run's
         # deliverable is the source brief rendered as the result document.
@@ -86,7 +109,10 @@ class WorkflowRunner:
             workflow_run_id=run_id,
             turn_id=turn_id,
         )
-        notify("artifact.created", {"artifact": artifact})
+        notify(
+            "artifact.created",
+            _event("artifact.created", thread_id, turn_id, {"artifact": artifact}),
+        )
 
         workflow["status"] = "completed"
         workflow["progressCurrent"] = len(STAGES)
@@ -94,7 +120,10 @@ class WorkflowRunner:
         workflow["completedAt"] = _now()
         workflow["updatedAt"] = _now()
         workflow["result"] = {"artifactId": artifact["id"]}
-        notify("workflow.completed", {"workflow": dict(workflow)})
+        notify(
+            "workflow.completed",
+            _event("workflow.completed", thread_id, turn_id, {"workflow": dict(workflow)}),
+        )
         return {"workflow": workflow, "turn": self._turn(workflow), "items": [], "artifacts": [artifact]}
 
     @staticmethod
