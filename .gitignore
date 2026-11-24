@@ -4,6 +4,7 @@
 
 # Python virtual environments & caches
 /harness/.venv/
+/.venv/
 **/__pycache__/
 *.pyc
 
