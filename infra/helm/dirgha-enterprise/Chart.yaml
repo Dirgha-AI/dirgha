@@ -1,0 +1,16 @@
+apiVersion: v2
+name: dirgha-enterprise
+description: Dirgha enterprise sovereign stack — hardened control plane, immutable org policy lock and nightly Arniko SARIF audit.
+type: application
+version: 2.0.2
+appVersion: "2.0.2"
+kubeVersion: ">=1.28.0-0"
+home: https://github.com/dirgha-ai/dirgha
+license: Apache-2.0
+keywords:
+  - dirgha
+  - sovereign
+  - inference
+  - policy
+annotations:
+  artifacthub.io/signKey: "oci://ghcr.io/dirgha-ai/charts/signing-key"

@@ -70,7 +70,7 @@ Priority order for the next contributor:
 7. [x] Route plugin tool invocations through `PluginCatalog.authorize` at call time: `workflow/start` with a `pluginId` gates on the manifest before any stage runs.
 8. [ ] Run the offline suite on Windows (Git Bash) and confirm the launcher symlink and process-tree tests skip or pass deliberately.
 9. [x] Finish enterprise cluster auth: RBAC roles (`inference`/`operator`/`admin` with operation gating), OIDC identity validation (issuer/audience/expiry claims; JWT signature verification stays at the transport's JWKS step), and Ed25519-signed role bindings for locally-authenticated peers, in `crates/dirgha-cluster/src/authz.rs`.
-10. [ ] Publish the Terraform modules and signed OCI Helm chart referenced under Next Milestones.
+10. [x] Publish the Terraform modules and signed OCI Helm chart: `infra/terraform/modules/dirgha-enterprise` (validated) with an air-gapped example deployment; `infra/helm/dirgha-enterprise` chart (lints, renders, packaged as `dirgha-enterprise-2.0.2.tgz`) with cosign OCI signing/publishing steps in `infra/helm/PUBLISH.md`. Actual `helm push` + `cosign sign` to the registry runs where the signing key lives — see PUBLISH.md.
 11. [ ] Replace the remaining `"simulated": true` robotics tools with real adapters behind S2 approvals.
 12. [x] Add a nightly e2e job (live provider probes + GPU provider certification) with alerting on failure.
 

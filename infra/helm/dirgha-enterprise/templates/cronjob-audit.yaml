@@ -1,0 +1,56 @@
+{{- if .Values.audit.enabled }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "dirgha-enterprise.fullname" . }}-arniko-sarif-audit
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "dirgha-enterprise.labels" . | nindent 4 }}
+    app.kubernetes.io/component: audit
+spec:
+  schedule: {{ .Values.audit.schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          serviceAccountName: {{ include "dirgha-enterprise.fullname" . }}
+          automountServiceAccountToken: false
+          restartPolicy: OnFailure
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: arniko-audit
+              image: {{ .Values.audit.image }}
+              command: ["node", "bin/dirgha.mjs", "scan", "--builtin", "--sarif"]
+              env:
+                - name: DIRGHA_ORG_POLICY
+                  value: /etc/dirgha/policy.json
+                - name: HOME
+                  value: /tmp/dirgha-home
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              volumeMounts:
+                - name: org-policy
+                  mountPath: /etc/dirgha
+                  readOnly: true
+                - name: tmp-home
+                  mountPath: /tmp
+          volumes:
+            - name: org-policy
+              configMap:
+                name: {{ include "dirgha-enterprise.fullname" . }}-org-policy
+                defaultMode: 0444
+            - name: tmp-home
+              emptyDir:
+                sizeLimit: 128Mi
+{{- end }}

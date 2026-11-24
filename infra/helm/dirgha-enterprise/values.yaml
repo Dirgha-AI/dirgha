@@ -1,0 +1,37 @@
+# Default values for the dirgha-enterprise chart.
+# The org policy is rendered into an immutable, read-only ConfigMap.
+
+nameOverride: ""
+fullnameOverride: ""
+
+namespaceLabels:
+  pod-security.kubernetes.io/enforce: restricted
+
+controlPlane:
+  image: ghcr.io/dirgha-ai/dirgha-code:2.0.2
+  replicas: 2
+  port: 3000
+  # Name of an EXISTING Secret with provider API keys
+  # (OPENAI_API_KEY, ANTHROPIC_API_KEY, RUNPOD_API_KEY as optional keys).
+  # Create it out of band or via External Secrets Operator / Vault.
+  providerSecretName: dirgha-provider-secrets
+  resources:
+    requests:
+      cpu: 250m
+      memory: 256Mi
+    limits:
+      cpu: 1000m
+      memory: 1Gi
+
+orgPolicy:
+  orgName: enterprise-sovereign-cluster
+  locked: true
+  minLokahiMode: enforce
+  requireArniko: true
+  allowedJurisdictions: ["EU", "IN", "US"]
+  maxGpuBudgetUsd: 250
+
+audit:
+  enabled: true
+  schedule: "0 2 * * *"
+  image: ghcr.io/dirgha-ai/dirgha-code:2.0.2
