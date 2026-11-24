@@ -12,6 +12,8 @@ pub enum DiscoveryError {
     InvalidTokenFormat,
     #[error("Node not found in topology: {0}")]
     NodeNotFound(String),
+    #[error("Token expired")]
+    TokenExpired,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
