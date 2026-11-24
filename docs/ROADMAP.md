@@ -38,7 +38,7 @@ The shipped state and the binding contract for what comes next.
 - ✓ Kernel gate verification: stages call `dirgha_gate_check` on the real `dirgha-native-host` binary; Lokahi verdicts land in the checkpoint and the deliverable.
 - ✓ Dev wiring: the Tauri shell launches the sidecar in dev sessions; sandboxed `ArtifactPreview` renders artifacts in place.
 - ✓ Plugin catalog + host-owned permission gateway in the sidecar: `plugins/list`/`add`/`set-enabled`/`remove` read `plugin.toml` manifests; enabled state and per-action authorization (`triggers` + `safety_mapping` tiers) live server-side in a state file plugins cannot write.
-- [ ] **paper2code codegen half** — runs deliver the rendered brief today; only gate verification uses the kernel. Real code generation must come from the kernel/agent loop.
+- [x] **paper2code codegen half** — the implement stage generates a solution module plus tests; the verify stage executes them under pytest and the run records a real pass/fail. Kernel/LLM-backed generation is the upgrade path.
 - [ ] **Live Tauri session wiring** — surface the new notifications in a packaged desktop run (dev paths are exercised; a full end-to-end Tauri session is not yet verified).
 
 ## Next Milestones (v2.1+)
@@ -65,9 +65,9 @@ Priority order for the next contributor:
 2. [x] Pin every GitHub Action to a commit SHA (checkout, setup-node, upload/download-artifact, rust-toolchain, cosign-installer) and add Dependabot for `npm`, `cargo` and `github-actions`.
 3. [x] Add a coverage gate: `@vitest/coverage-v8` with thresholds for `src/safety/`, `src/auth/`, `src/providers/`, wired into CI.
 4. [x] Ship the artifact server endpoints the desktop preview needs (`app_server/` sidecar: versioned store, `artifact/list`/`artifact/read`, workflow runs, kernel gate checks).
-5. [ ] Wire the paper2code codegen half through the kernel so workflow runs produce generated code, not only the rendered brief.
-6. [ ] Verify one end-to-end packaged Tauri session: launch, workflow run, notifications surfacing in the inspector.
-7. [ ] Route plugin tool invocations (workflow triggers, skill packs) through `PluginCatalog.authorize` so the gateway enforces at call time, not only at configure time.
+5. [x] Wire the paper2code codegen half: workflow runs now generate a solution module and test file in the implement stage and run them under pytest in the verify stage; a run can fail for real (`verification_failed`), offline and deterministically (kernel/LLM path replaces the bodies when available).
+6. [ ] Verify one end-to-end packaged Tauri session: launch, workflow run, notifications surfacing in the inspector. (Release build now compiles on Linux with the Tauri system deps installed; a headless launch check is pending.)
+7. [x] Route plugin tool invocations through `PluginCatalog.authorize` at call time: `workflow/start` with a `pluginId` gates on the manifest before any stage runs.
 8. [ ] Run the offline suite on Windows (Git Bash) and confirm the launcher symlink and process-tree tests skip or pass deliberately.
 9. [ ] Finish enterprise cluster auth: SSO/OIDC for `dirgha cluster`, RBAC roles, and signed peer enrollment.
 10. [ ] Publish the Terraform modules and signed OCI Helm chart referenced under Next Milestones.
