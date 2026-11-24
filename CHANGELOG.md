@@ -11,6 +11,14 @@ Findings of record for this round are in [`AUDIT_FINDINGS_2026-11-23.md`](AUDIT_
 - Replaced the deprecated `url.parse()` in `src/gateway/server.ts` with the WHATWG `URL` constructor (Node DEP0169).
 - Version drift: `package.json`, the gateway health payload, `lokahi-crypto.ts` and `arniko-bridge.ts` reported 2.0.1 while this changelog recorded 2.0.2.
 
+### Added
+
+- Desktop sidecar (`app_server/`): stdio JSON-RPC 2.0 server speaking the desktop contract (`initialize` handshake, `artifact/list`, `artifact/read`) with a versioned artifact store — one version directory per write, per-attempt history, base64 binary reads and 128 KiB truncation (`app_server/server.py`).
+- Progressive artifact streaming: `artifact/read` accepts an offset so the desktop renders large artifacts incrementally.
+- Workflow runs over the sidecar (`app_server/workflow.py`): `workflow/start` walks the paper2code stages, writes the deliverable through the versioned store, and emits `workflow.started`, `workflow.updated`, `artifact.created` and `workflow.completed` notifications as full `Event` envelopes (`eventId`, monotonic `sequence`, `type`, thread id) so the desktop's existing subscription reduces them without desktop changes.
+- Kernel gate verification inside workflow stages: stages call `dirgha_gate_check` against the built Rust kernel binary (`dirgha-native-host`) and record real Lokahi verdicts (with trace ids) in the checkpoint and the deliverable document; runs still complete offline when the binary is absent.
+- Sandboxed artifact preview in the desktop (`desktop/src/features/inspector/ArtifactPreview.tsx`): in-place render with a source toggle, copy and download.
+
 ## [2.0.2] - 2026-11-23
 
 Gateway stabilization, test isolation, hardened 413 request limits, and vault resealing.

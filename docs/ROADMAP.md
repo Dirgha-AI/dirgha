@@ -30,6 +30,16 @@ The shipped state and the binding contract for what comes next.
 - ✓ Packaging trimmed to 829 files / ~863 KB: no source maps, `SECURITY.md` included, no `.env` or `node_modules`.
 - ✓ Repository docs: `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, corrected install/flag/subcommand references, `@types/node` aligned with Node 22+ so SBOM generation works.
 
+## Desktop app & sidecar (current wave, unreleased)
+
+- ✓ Python sidecar (`app_server/`) speaking the desktop's generated JSON-RPC contract over stdio: `initialize` handshake, `artifact/list`, `artifact/read` (base64 binaries, 128 KiB truncation).
+- ✓ Versioned artifact store: one version directory per write, per-attempt history preserved, offset-based progressive reads.
+- ✓ `workflow/start`: walks the paper2code stages, writes the deliverable through the versioned store, and emits `workflow.started`/`workflow.updated`/`artifact.created`/`workflow.completed` as `Event` envelopes the desktop already reduces in `workspaceState`.
+- ✓ Kernel gate verification: stages call `dirgha_gate_check` on the real `dirgha-native-host` binary; Lokahi verdicts land in the checkpoint and the deliverable.
+- ✓ Dev wiring: the Tauri shell launches the sidecar in dev sessions; sandboxed `ArtifactPreview` renders artifacts in place.
+- [ ] **paper2code codegen half** — runs deliver the rendered brief today; only gate verification uses the kernel. Real code generation must come from the kernel/agent loop.
+- [ ] **Live Tauri session wiring** — surface the new notifications in a packaged desktop run (dev paths are exercised; a full end-to-end Tauri session is not yet verified).
+
 ## Next Milestones (v2.1+)
 
 - **Real robotics policy & hardware adapters**: replace remaining `"simulated": true` demo tools with real VLA inference, LeRobot Hub push, and hardware CAD/manufacturing integrations behind S2 approvals.
@@ -44,7 +54,7 @@ The shipped state and the binding contract for what comes next.
 - **Theme token upgrade** — semantic tokens replacing flat Palette; 11 baked-in themes from Gemini CLI's Apache-2.0 source.
 - **Provider extensibility skill** — `/provider add <name>` slash command with 6-step recipe.
 - **Sub-agent orchestration patterns** — consensus voting, divide-and-conquer beyond current fleet/DAG shapes.
-- **Artifact server endpoints** — the desktop `ArtifactPreview` (sandboxed render, source toggle, copy/download) calls `artifact/read`, but no backend in `src/` or `crates/` implements `artifact/read`/`artifact/list` yet; the protocol schema (`protocol/app-server.schema.json`) is also absent from the tree. Server-side artifact storage, per-attempt version history and progressive streaming must land there before the preview works against a live run.
+- ~~**Artifact server endpoints**~~ — done: the `app_server` sidecar implements `artifact/read`/`artifact/list` with per-attempt version history and offset streaming; remaining work (codegen half, packaged-run wiring) is tracked under "Desktop app & sidecar".
 
 ## Task list
 
@@ -53,11 +63,14 @@ Priority order for the next contributor:
 1. [ ] Tag `v2.0.2` and run the release workflow end to end; verify the npm provenance attestation, the cosign signatures and both SBOMs on the GitHub release.
 2. [x] Pin every GitHub Action to a commit SHA (checkout, setup-node, upload/download-artifact, rust-toolchain, cosign-installer) and add Dependabot for `npm`, `cargo` and `github-actions`.
 3. [x] Add a coverage gate: `@vitest/coverage-v8` with thresholds for `src/safety/`, `src/auth/`, `src/providers/`, wired into CI.
-4. [ ] Run the offline suite on Windows (Git Bash) and confirm the launcher symlink and process-tree tests skip or pass deliberately.
-5. [ ] Finish enterprise cluster auth: SSO/OIDC for `dirgha cluster`, RBAC roles, and signed peer enrollment.
-6. [ ] Publish the Terraform modules and signed OCI Helm chart referenced under Next Milestones.
-7. [ ] Replace the remaining `"simulated": true` robotics tools with real adapters behind S2 approvals.
-8. [ ] Add a nightly e2e job (live provider probes + GPU provider certification) with alerting on failure.
+4. [x] Ship the artifact server endpoints the desktop preview needs (`app_server/` sidecar: versioned store, `artifact/list`/`artifact/read`, workflow runs, kernel gate checks).
+5. [ ] Wire the paper2code codegen half through the kernel so workflow runs produce generated code, not only the rendered brief.
+6. [ ] Verify one end-to-end packaged Tauri session: launch, workflow run, notifications surfacing in the inspector.
+7. [ ] Run the offline suite on Windows (Git Bash) and confirm the launcher symlink and process-tree tests skip or pass deliberately.
+8. [ ] Finish enterprise cluster auth: SSO/OIDC for `dirgha cluster`, RBAC roles, and signed peer enrollment.
+9. [ ] Publish the Terraform modules and signed OCI Helm chart referenced under Next Milestones.
+10. [ ] Replace the remaining `"simulated": true` robotics tools with real adapters behind S2 approvals.
+11. [ ] Add a nightly e2e job (live provider probes + GPU provider certification) with alerting on failure.
 
 ## Constraints
 
