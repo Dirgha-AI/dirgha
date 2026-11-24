@@ -64,6 +64,7 @@ class AppServer:
                 params["artifactId"],
                 max_bytes=params.get("maxBytes"),
                 version=params.get("version"),
+                offset=params.get("offset"),
             )
         raise RpcError(-32601, f"method not found: {method}")
 

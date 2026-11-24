@@ -103,7 +103,11 @@ class ArtifactStore:
         return records
 
     def read(
-        self, artifact_id: str, max_bytes: int | None = None, version: int | None = None
+        self,
+        artifact_id: str,
+        max_bytes: int | None = None,
+        version: int | None = None,
+        offset: int | None = None,
     ) -> dict[str, Any]:
         meta_paths = sorted(self.root.glob(f"*/{_safe_id(artifact_id, 'artifactId')}/meta.json"))
         if not meta_paths:
@@ -118,22 +122,30 @@ class ArtifactStore:
         content_path = version_dir / record["name"]
         content = content_path.read_bytes()
         limit = min(max_bytes or self.max_bytes, self.max_bytes)
-        truncated = len(content) > limit
+        start = offset or 0
+        if start < 0 or start > len(content):
+            raise RpcError(-32602, f"offset out of range: {start}")
+        window = content[start : start + limit]
+        next_offset: int | None = start + len(window)
+        if next_offset >= len(content):
+            next_offset = None
+        truncated = next_offset is not None
 
         directory = record.get("metadata", {}).get("directory", False)
         binary = record["mediaType"].startswith(BINARY_MEDIA) and not record[
             "mediaType"
         ].endswith("svg+xml")
         if binary:
-            encoded = base64.b64encode(content[:limit]).decode("ascii")
+            encoded = base64.b64encode(window).decode("ascii")
         else:
-            encoded = content[:limit].decode("utf-8", errors="replace")
+            encoded = window.decode("utf-8", errors="replace")
 
         return {
             "artifact": record | {"version": requested},
             "content": encoded,
             "directory": directory,
             "truncated": truncated,
+            "nextOffset": next_offset,
         }
 
     # -- helpers -----------------------------------------------------------

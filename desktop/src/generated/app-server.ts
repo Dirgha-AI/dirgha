@@ -736,6 +736,8 @@ export interface WorkflowRespondParams {
 export interface ArtifactReadParams {
   artifactId: string;
   maxBytes?: number;
+  /** Resume position for progressive reads; omitted starts a fresh read. */
+  offset?: number;
 }
 export interface ApprovalRespondParams {
   approvalId: string;
@@ -1031,6 +1033,7 @@ export interface MethodResults {
     content: string | null;
     truncated: boolean;
     directory: boolean;
+    nextOffset?: number | null;
   };
   "approval/respond": {
     approval: Approval;

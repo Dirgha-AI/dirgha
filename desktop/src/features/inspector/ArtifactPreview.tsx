@@ -20,6 +20,7 @@ type PreviewResult = {
   artifact: Artifact;
   content: string | null;
   directory: boolean;
+  /** True while more chunks are still arriving; cleared on the final chunk. */
   truncated: boolean;
 };
 
@@ -75,23 +76,37 @@ export function ArtifactPreview({
     setLoading(true);
     setError(null);
     setResult(null);
-    runtime
-      .request("artifact/read", { artifactId: artifact.id })
-      .then((response) => {
-        if (cancelled) return;
-        setResult({
-          artifact,
-          content: response.content,
-          directory: response.directory,
-          truncated: response.truncated,
+
+    const readChunk = (offset: number): Promise<void> =>
+      runtime
+        .request("artifact/read", { artifactId: artifact.id, offset })
+        .then((response) => {
+          if (cancelled) return;
+          setResult((current) => {
+            const chunk = response.content;
+            const content =
+              current?.content != null && chunk != null
+                ? current.content + chunk
+                : chunk;
+            return {
+              artifact,
+              content,
+              directory: response.directory,
+              truncated: response.truncated,
+            } satisfies PreviewResult;
+          });
+          setLoading(false);
+          return response.nextOffset != null
+            ? readChunk(response.nextOffset)
+            : Promise.resolve();
+        })
+        .catch((cause: unknown) => {
+          if (cancelled) return;
+          setError(cause instanceof Error ? cause.message : String(cause));
+          setLoading(false);
         });
-        setLoading(false);
-      })
-      .catch((cause: unknown) => {
-        if (cancelled) return;
-        setError(cause instanceof Error ? cause.message : String(cause));
-        setLoading(false);
-      });
+
+    void readChunk(0);
     return () => {
       cancelled = true;
     };
@@ -227,8 +242,8 @@ export function ArtifactPreview({
             <pre>{result.content}</pre>
           )}
           {result.truncated ? (
-            <small>
-              {t("inspector.artifacts.truncated", "Preview truncated at 128 KiB.")}
+            <small role="status">
+              {t("inspector.artifacts.streaming", "Streaming more content…")}
             </small>
           ) : null}
         </>
