@@ -153,11 +153,11 @@ mod tests {
 
         // Verify contiguous layer ranges from 0 to 79
         assert_eq!(parts[0].layer_range.start_layer, 0);
-        assert_eq!(parts[0].is_first, true);
+        assert!(parts[0].is_first);
         assert_eq!(parts[1].layer_range.start_layer, parts[0].layer_range.end_layer + 1);
         assert_eq!(parts[2].layer_range.start_layer, parts[1].layer_range.end_layer + 1);
         assert_eq!(parts[2].layer_range.end_layer, 79);
-        assert_eq!(parts[2].is_last, true);
+        assert!(parts[2].is_last);
 
         let total_assigned: usize = parts.iter().map(|p| p.layer_range.layer_count()).sum();
         assert_eq!(total_assigned, 80);

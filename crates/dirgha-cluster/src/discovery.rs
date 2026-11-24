@@ -47,7 +47,7 @@ pub struct ClusterTopology {
 
 impl ClusterTopology {
     pub fn new(cluster_name: &str, leader: ClusterNode) -> Self {
-        let cluster_id = format!("cluster_{}", blake3::hash(cluster_name.as_bytes()).to_hex().as_str()[..16].to_string());
+        let cluster_id = format!("cluster_{}", &blake3::hash(cluster_name.as_bytes()).to_hex().as_str()[..16]);
         let leader_id = leader.node_id.clone();
         let created_at_unix_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -119,12 +119,11 @@ impl ClusterAuth {
         let pubkey_bytes = hex::decode(pubkey_hex).map_err(|_| DiscoveryError::InvalidTokenFormat)?;
         let pubkey_arr: [u8; 32] = pubkey_bytes.try_into().map_err(|_| DiscoveryError::InvalidTokenFormat)?;
 
-        if let Some(trusted) = trusted_leader_pubkey {
-            if &pubkey_arr != trusted {
-                return Err(DiscoveryError::VerificationFailed("Untrusted leader public key".into()));
-            }
+        if let Some(trusted) = trusted_leader_pubkey
+            && &pubkey_arr != trusted
+        {
+            return Err(DiscoveryError::VerificationFailed("Untrusted leader public key".into()));
         }
-
         let verifying_key = VerifyingKey::from_bytes(&pubkey_arr).map_err(|e| DiscoveryError::VerificationFailed(e.to_string()))?;
 
         let sig_bytes = hex::decode(sig_hex).map_err(|_| DiscoveryError::InvalidTokenFormat)?;
