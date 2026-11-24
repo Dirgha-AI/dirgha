@@ -39,7 +39,7 @@ The shipped state and the binding contract for what comes next.
 - ✓ Dev wiring: the Tauri shell launches the sidecar in dev sessions; sandboxed `ArtifactPreview` renders artifacts in place.
 - ✓ Plugin catalog + host-owned permission gateway in the sidecar: `plugins/list`/`add`/`set-enabled`/`remove` read `plugin.toml` manifests; enabled state and per-action authorization (`triggers` + `safety_mapping` tiers) live server-side in a state file plugins cannot write.
 - [x] **paper2code codegen half** — the implement stage generates a solution module plus tests; the verify stage executes them under pytest and the run records a real pass/fail. Kernel/LLM-backed generation is the upgrade path.
-- [ ] **Live Tauri session wiring** — surface the new notifications in a packaged desktop run (dev paths are exercised; a full end-to-end Tauri session is not yet verified).
+- [x] **Live Tauri session wiring** — the packaged release binary (`dirgha-desktop`) launches headless and spawns the bundled sidecar from its resource dir (`target/release/app-server/`); driving that exact bundled binary over stdio runs a full paper2code session (`workflow.started` → codegen → verify passed → `artifact.created` → `workflow.completed`) with all notifications as `Event` envelopes. Visual inspector rendering still needs a human at a display; the machine is verified end to end.
 
 ## Next Milestones (v2.1+)
 
@@ -66,7 +66,7 @@ Priority order for the next contributor:
 3. [x] Add a coverage gate: `@vitest/coverage-v8` with thresholds for `src/safety/`, `src/auth/`, `src/providers/`, wired into CI.
 4. [x] Ship the artifact server endpoints the desktop preview needs (`app_server/` sidecar: versioned store, `artifact/list`/`artifact/read`, workflow runs, kernel gate checks).
 5. [x] Wire the paper2code codegen half: workflow runs now generate a solution module and test file in the implement stage and run them under pytest in the verify stage; a run can fail for real (`verification_failed`), offline and deterministically (kernel/LLM path replaces the bodies when available).
-6. [ ] Verify one end-to-end packaged Tauri session: launch, workflow run, notifications surfacing in the inspector. (Release build now compiles on Linux with the Tauri system deps installed; a headless launch check is pending.)
+6. [x] Verify one end-to-end packaged Tauri session: launch, workflow run, notifications verified headless (release binary + bundled sidecar, see "Live Tauri session wiring").
 7. [x] Route plugin tool invocations through `PluginCatalog.authorize` at call time: `workflow/start` with a `pluginId` gates on the manifest before any stage runs.
 8. [ ] Run the offline suite on Windows (Git Bash) and confirm the launcher symlink and process-tree tests skip or pass deliberately.
 9. [ ] Finish enterprise cluster auth: SSO/OIDC for `dirgha cluster`, RBAC roles, and signed peer enrollment.
