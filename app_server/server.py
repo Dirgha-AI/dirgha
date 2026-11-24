@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from .errors import RpcError
+from .plugins import PluginCatalog
 from .store import ArtifactStore
 from .workflow import Notifier, WorkflowRunner
 
@@ -21,10 +22,16 @@ SERVER_INFO = {"name": "dirgha-app-server", "version": "2.0.2"}
 class AppServer:
     """JSON-RPC method dispatch over the artifact store."""
 
-    def __init__(self, store: ArtifactStore, sink: Any = None) -> None:
+    def __init__(
+        self,
+        store: ArtifactStore,
+        sink: Any = None,
+        plugins: PluginCatalog | None = None,
+    ) -> None:
         self._store = store
         self._sink = sink or sys.stdout
         self._runner = WorkflowRunner(store)
+        self._plugins = plugins or PluginCatalog(Path("plugins"))
 
     def _notify(self) -> Notifier:
         def send(method: str, payload: dict[str, Any]) -> None:
@@ -84,6 +91,16 @@ class AppServer:
                 version=params.get("version"),
                 offset=params.get("offset"),
             )
+        if method == "plugins/list":
+            return self._plugins.list()
+        if method == "plugins/add":
+            return self._plugins.add(params["path"])
+        if method == "plugins/set-enabled":
+            return self._plugins.set_enabled(
+                params["pluginId"], bool(params["enabled"])
+            )
+        if method == "plugins/remove":
+            return self._plugins.remove(params["pluginId"])
         raise RpcError(-32601, f"method not found: {method}")
 
     # -- stdio loop -------------------------------------------------------

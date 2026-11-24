@@ -4,6 +4,9 @@ All notable changes are tracked here. Format loosely follows [Keep a Changelog](
 
 ## [Unreleased]
 
+### Added
+- Plugin catalog and host-owned permission gateway in the app server: `plugins/list`, `plugins/add`, `plugins/set-enabled` and `plugins/remove` now answer from `plugin.toml` manifests; enabled state, linked directories and per-action authorization (`PluginCatalog.authorize` over `triggers` and `safety_mapping` tiers) live server-side in a state file plugins cannot write.
+
 Findings of record for this round are in [`AUDIT_FINDINGS_2026-11-23.md`](AUDIT_FINDINGS_2026-11-23.md).
 
 ### Fixed
