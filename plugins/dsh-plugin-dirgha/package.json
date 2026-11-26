@@ -1,6 +1,6 @@
 {
   "name": "dsh-plugin-dirgha",
-  "version": "0.2.0",
+  "version": "2.0.2",
   "description": "DeepSeek Harness (dsh) Cordis bundle mounting Dirgha v2 Lokahi WASM Firewall, Arniko SARIF Auditor, and PrivacyFlow Secret Masking.",
   "license": "Apache-2.0",
   "keywords": [
@@ -14,5 +14,6 @@
   "dsh": {
     "bundle": "./cordis.patch.yml"
   },
-  "main": "./index.ts"
+  "main": "./index.ts",
+"type": "module"
 }

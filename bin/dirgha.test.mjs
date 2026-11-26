@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import * as net from "node:net";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
@@ -52,6 +52,49 @@ test("dirgha doctor reports HEALTHY, v1 coding CLI integrated, and <25 MB native
   assert.equal("opencode_catalog_providers" in rep.provider_router, false);
 });
 
+test("resolveNativeBinary ignores a fake binary under caller cwd when the install root has none", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "dirgha-native-cwd-"));
+  const previousCwd = process.cwd();
+  try {
+    const installRoot = path.join(dir, "package");
+    const callerRoot = path.join(dir, "caller");
+    const exe = process.platform === "win32" ? "dirgha-native-host.exe" : "dirgha-native-host";
+    const callerBinary = path.join(callerRoot, "target", "release", exe);
+    mkdirSync(installRoot, { recursive: true });
+    mkdirSync(path.dirname(callerBinary), { recursive: true });
+    writeFileSync(callerBinary, "fake native host");
+
+    process.chdir(callerRoot);
+    assert.equal(resolveNativeBinary(installRoot), null);
+  } finally {
+    process.chdir(previousCwd);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("resolveNativeBinary rejects a package candidate symlink escaping the install root", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "dirgha-native-symlink-"));
+  try {
+    const installRoot = path.join(dir, "package");
+    const exe = process.platform === "win32" ? "dirgha-native-host.exe" : "dirgha-native-host";
+    const candidate = path.join(installRoot, "bin", "native", exe);
+    const outsideTarget = path.join(dir, "outside-host");
+    mkdirSync(path.dirname(candidate), { recursive: true });
+    if (process.platform === "win32") {
+      // Directory junctions exercise the same canonical-path boundary without symlink privileges.
+      mkdirSync(outsideTarget);
+      symlinkSync(outsideTarget, candidate, "junction");
+    } else {
+      writeFileSync(outsideTarget, "outside native host");
+      symlinkSync(outsideTarget, candidate, "file");
+    }
+
+    assert.equal(resolveNativeBinary(installRoot), null);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("unified CLI routes both v1 coding commands (hardware, gpu, status) and v2 kernel commands (--self-test, cockpit)", () => {
   const ver = execFileSync(process.execPath, [cliPath, "--version"], { encoding: "utf8" }).trim();
   const pkgVersion = JSON.parse(readFileSync(path.join(__dirname, "..", "package.json"), "utf8")).version;
@@ -67,6 +110,8 @@ test("unified CLI routes both v1 coding commands (hardware, gpu, status) and v2 
     const selfTestRaw = execFileSync(process.execPath, [cliPath, "--self-test"], { encoding: "utf8" });
     const parsed = JSON.parse(selfTestRaw);
     assert.equal(parsed.status, "PASS");
+    assert.equal(parsed.scope, "focused-native-runtime-self-test");
+    assert.equal(parsed.cluster_crate_exercised, false);
     assert.equal(parsed.lokahi_50_all_passed, true);
     assert.equal(parsed.mcp_tools_registered, 24);
 

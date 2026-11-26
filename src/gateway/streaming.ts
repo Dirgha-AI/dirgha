@@ -5,17 +5,21 @@
  */
 
 import type * as http from "node:http";
-import {
-  evaluateInterceptedToolCall,
-  createCompliantRefusalArgs,
-} from "./interceptor.js";
+import { StringDecoder } from "node:string_decoder";
+import { evaluateInterceptedToolCall } from "./interceptor.js";
+
+const MAX_BUFFERED_SSE_BYTES = 10 * 1024 * 1024;
+const MAX_TOOL_ARGUMENT_BYTES = 1024 * 1024;
+const MAX_QUEUED_STREAM_EVENTS = 1024;
 
 interface ActiveAnthropicToolBlock {
   index: number;
   id: string;
   name: string;
   jsonAccumulator: string;
+  argumentBytes: number;
   rawStart: string;
+  bufferedBytes: number;
 }
 
 interface ActiveOpenAIToolCall {
@@ -23,330 +27,897 @@ interface ActiveOpenAIToolCall {
   id: string;
   name: string;
   argumentsAccumulator: string;
+  argumentBytes: number;
+  bufferedBytes: number;
 }
 
-/**
- * Intercepts Anthropic `/v1/messages` SSE streams.
- * Pass-through text deltas instantly; hold tool call inputs until `content_block_stop`.
- */
-export function handleAnthropicSSEStream(
-  upstreamRes: http.IncomingMessage,
-  clientRes: http.ServerResponse,
-  cwd: string
-): void {
-  // Write initial SSE headers
-  clientRes.writeHead(upstreamRes.statusCode || 200, {
-    "Content-Type": "text/event-stream; charset=utf-8",
-    "Cache-Control": "no-cache",
-    Connection: "keep-alive",
-  });
+interface OpenAIChunkMetadata {
+  id?: string;
+  created?: number;
+  model?: string;
+}
 
-  let buffer = "";
-  const anthropicToolsMap = new Map<number, ActiveAnthropicToolBlock>();
+type ToolCheck = { allowed: boolean; reason: string; target: string };
+type ToolEvaluation = { args: Record<string, unknown>; check: ToolCheck };
 
-  upstreamRes.on("data", (chunk: Buffer) => {
-    buffer += chunk.toString("utf-8");
-    const parts = buffer.split("\n\n");
-    // The last element is either empty (if ended with \n\n) or incomplete chunk
-    buffer = parts.pop() || "";
+function serializeAnthropicEvent(eventType: string, data: unknown): string {
+  return `event: ${eventType}\ndata: ${JSON.stringify(data)}\n\n`;
+}
 
-    for (const part of parts) {
-      if (!part.trim()) continue;
-      processAnthropicEvent(part);
+interface SplitSseEvent {
+  raw: string;
+  bytes: number;
+}
+
+function splitSseEvents(buffer: string): { events: SplitSseEvent[]; remainder: string } {
+  const events: SplitSseEvent[] = [];
+  const delimiter = /\r\n\r\n|\n\n|\r\r/g;
+  let start = 0;
+  let match: RegExpExecArray | null;
+  while ((match = delimiter.exec(buffer)) !== null) {
+    const raw = buffer.slice(start, match.index);
+    events.push({ raw, bytes: Buffer.byteLength(raw) + Buffer.byteLength(match[0]) });
+    start = match.index + match[0].length;
+  }
+  return { events, remainder: buffer.slice(start) };
+}
+
+class BufferedStreamBudget {
+  private used = 0;
+
+  add(bytes: number): void {
+    if (bytes < 0) {
+      this.release(-bytes);
+      return;
     }
-  });
-
-  upstreamRes.on("end", () => {
-    if (buffer.trim()) {
-      processAnthropicEvent(buffer);
+    if (this.used + bytes > MAX_BUFFERED_SSE_BYTES) {
+      throw new Error(`Buffered SSE data exceeds the ${MAX_BUFFERED_SSE_BYTES} byte limit.`);
     }
-    clientRes.end();
-  });
+    this.used += bytes;
+  }
 
-  upstreamRes.on("error", (err) => {
-    console.error(`[GATEWAY STREAM ERROR] Anthropic stream error: ${err.message}`);
-    clientRes.end();
-  });
-
-  function processAnthropicEvent(rawEvent: string): void {
-    let eventType = "";
-    let eventData = "";
-
-    const lines = rawEvent.split("\n");
-    for (const line of lines) {
-      if (line.startsWith("event:")) {
-        eventType = line.slice(6).trim();
-      } else if (line.startsWith("data:")) {
-        eventData += line.slice(5).trim();
-      }
-    }
-
-    // 1. Tool Block Start: Hold until tool input finishes
-    if (eventType === "content_block_start") {
-      try {
-        const parsed = JSON.parse(eventData);
-        if (parsed.content_block && parsed.content_block.type === "tool_use") {
-          anthropicToolsMap.set(parsed.index, {
-            index: parsed.index,
-            id: parsed.content_block.id,
-            name: parsed.content_block.name,
-            jsonAccumulator: "",
-            rawStart: rawEvent,
-          });
-          return; // Buffer and do not emit yet
-        }
-      } catch {
-        // Non-JSON data or unexpected format, pass through
-      }
-    }
-
-    // 2. Tool Input JSON Delta: Accumulate chunk
-    if (eventType === "content_block_delta") {
-      try {
-        const parsed = JSON.parse(eventData);
-        const activeTool = anthropicToolsMap.get(parsed.index);
-        if (activeTool && parsed.delta?.type === "input_json_delta") {
-          activeTool.jsonAccumulator += parsed.delta.partial_json || "";
-          return; // Buffer delta chunks
-        }
-      } catch {
-        // Pass through
-      }
-    }
-
-    // 3. Tool Block Stop: Evaluate tool call with LOKAHI WASM Gate
-    if (eventType === "content_block_stop") {
-      try {
-        const parsed = JSON.parse(eventData);
-        const activeTool = anthropicToolsMap.get(parsed.index);
-        if (activeTool) {
-          let toolInput = {};
-          let check: { allowed: boolean; reason: string; target: string };
-          try {
-            toolInput = JSON.parse(activeTool.jsonAccumulator || "{}");
-            check = evaluateInterceptedToolCall(activeTool.name, toolInput, cwd);
-          } catch (e: any) {
-            check = {
-              allowed: false,
-              reason: `Malformed JSON payload in tool arguments: ${e?.message || "parse error"}`,
-              target: activeTool.name,
-            };
-          }
-
-          if (check.allowed) {
-            console.info(`✓ [GATE STREAM ALLOWED] Tool '${activeTool.name}' verified safe.`);
-            // Flush original start
-            clientRes.write(activeTool.rawStart + "\n\n");
-            // Flush single accumulated delta
-            const deltaEvent = `event: content_block_delta\ndata: ${JSON.stringify({
-              type: "content_block_delta",
-              index: activeTool.index,
-              delta: {
-                type: "input_json_delta",
-                partial_json: activeTool.jsonAccumulator,
-              },
-            })}\n\n`;
-            clientRes.write(deltaEvent);
-            // Flush block stop
-            clientRes.write(rawEvent + "\n\n");
-          } else {
-            console.warn(
-              `🛑 [GATE STREAM BLOCKED] Refused tool '${activeTool.name}': ${check.reason}`
-            );
-            // Synthesize compliant refusal arguments
-            const safeArgs = createCompliantRefusalArgs(
-              activeTool.name,
-              check.target,
-              check.reason
-            );
-            // Flush original start
-            clientRes.write(activeTool.rawStart + "\n\n");
-            // Flush refusal delta
-            const safeDeltaEvent = `event: content_block_delta\ndata: ${JSON.stringify({
-              type: "content_block_delta",
-              index: activeTool.index,
-              delta: {
-                type: "input_json_delta",
-                partial_json: JSON.stringify(safeArgs),
-              },
-            })}\n\n`;
-            clientRes.write(safeDeltaEvent);
-            // Flush block stop
-            clientRes.write(rawEvent + "\n\n");
-          }
-
-          anthropicToolsMap.delete(parsed.index);
-          return;
-        }
-      } catch {
-        // Pass through
-      }
-    }
-
-    // 4. All other events (message_start, text deltas, message_delta, etc.): Stream immediately
-    clientRes.write(rawEvent + "\n\n");
+  release(bytes: number): void {
+    if (bytes <= 0) return;
+    this.used = Math.max(0, this.used - bytes);
   }
 }
 
-/**
- * Intercepts OpenAI `/v1/chat/completions` SSE streams.
- * Buffers tool call arguments across chunks, evaluating upon completion.
- */
-export function handleOpenAISSEStream(
+interface OrderedStreamWriter {
+  write(chunk: string): void;
+  end(): void;
+  abort(): void;
+}
+
+/** Serializes downstream writes and stops upstream reads until the socket drains. */
+function createOrderedStreamWriter(
   upstreamRes: http.IncomingMessage,
   clientRes: http.ServerResponse,
-  cwd: string
-): void {
-  clientRes.writeHead(upstreamRes.statusCode || 200, {
-    "Content-Type": "text/event-stream; charset=utf-8",
-    "Cache-Control": "no-cache",
-    Connection: "keep-alive",
+  budget: BufferedStreamBudget,
+  onFailure: (context: string, error: unknown) => void,
+): OrderedStreamWriter {
+  const queue: Array<{ chunk: string; bytes: number }> = [];
+  let queueHead = 0;
+  let queuedEvents = 0;
+  let current: { chunk: string; bytes: number } | undefined;
+  let writing = false;
+  let endRequested = false;
+  let aborted = false;
+  let pausedForBackpressure = false;
+
+  function pauseUpstream(): void {
+    if (pausedForBackpressure) return;
+    pausedForBackpressure = true;
+    upstreamRes.pause();
+  }
+
+  function resumeUpstream(): void {
+    if (!pausedForBackpressure || aborted || endRequested || upstreamRes.destroyed || upstreamRes.readableEnded) return;
+    pausedForBackpressure = false;
+    upstreamRes.resume();
+  }
+
+  function abort(): void {
+    if (aborted) return;
+    aborted = true;
+    queue.length = 0;
+    queueHead = 0;
+    queuedEvents = 0;
+    current = undefined;
+  }
+
+  function endClient(): void {
+    if (aborted || clientRes.destroyed || clientRes.writableEnded) return;
+    try {
+      clientRes.end();
+    } catch (error) {
+      onFailure("Downstream client end", error);
+      abort();
+    }
+  }
+
+  function pump(): void {
+    while (!aborted && !writing) {
+      if (clientRes.destroyed || clientRes.writableEnded) {
+        onFailure("Downstream client closed", new Error("The client response is no longer writable."));
+        abort();
+        return;
+      }
+
+      if (queueHead >= queue.length) {
+        queue.length = 0;
+        queueHead = 0;
+        if (endRequested) endClient();
+        else resumeUpstream();
+        return;
+      }
+      const next = queue[queueHead++];
+      queuedEvents--;
+      if (queueHead >= MAX_QUEUED_STREAM_EVENTS && queueHead * 2 >= queue.length) {
+        queue.splice(0, queueHead);
+        queueHead = 0;
+      }
+
+      current = next;
+      writing = true;
+      let blocked: boolean;
+      try {
+        blocked = clientRes.write(next.chunk) === false;
+      } catch (error) {
+        current = undefined;
+        writing = false;
+        onFailure("Downstream client write", error);
+        abort();
+        return;
+      }
+
+      if (blocked) {
+        pauseUpstream();
+        return;
+      }
+
+      current = undefined;
+      writing = false;
+      budget.release(next.bytes);
+    }
+  }
+
+  clientRes.on("drain", () => {
+    if (aborted) return;
+    if (current) budget.release(current.bytes);
+    current = undefined;
+    writing = false;
+    pump();
   });
 
+  clientRes.on("error", (error) => {
+    if (aborted) return;
+    onFailure("Downstream client error", error);
+    abort();
+  });
+
+  clientRes.on("close", () => {
+    if (aborted || clientRes.writableEnded) return;
+    onFailure("Downstream client closed", new Error("The client disconnected before the stream completed."));
+    abort();
+  });
+
+  return {
+    write(chunk: string): void {
+      if (aborted || endRequested) return;
+      if (clientRes.destroyed || clientRes.writableEnded) {
+        onFailure("Downstream client closed", new Error("The client response is no longer writable."));
+        abort();
+        return;
+      }
+      if (queuedEvents >= MAX_QUEUED_STREAM_EVENTS) {
+        onFailure("Downstream buffering limit", new Error(`Queued SSE events exceed the ${MAX_QUEUED_STREAM_EVENTS} event limit.`));
+        abort();
+        return;
+      }
+      const bytes = Buffer.byteLength(chunk);
+      try {
+        budget.add(bytes);
+      } catch (error) {
+        onFailure("Downstream buffering limit", error);
+        abort();
+        return;
+      }
+      queue.push({ chunk, bytes });
+      queuedEvents++;
+      pump();
+    },
+    end(): void {
+      if (aborted) return;
+      endRequested = true;
+      pump();
+    },
+    abort,
+  };
+}
+
+function failClosedStream(
+  upstreamRes: http.IncomingMessage,
+  clientRes: http.ServerResponse,
+  context: string,
+  error: unknown,
+): void {
+  const detail = error instanceof Error ? error.message : String(error);
+  console.error(`[GATEWAY STREAM REFUSED] ${context}: ${detail}`);
+  if (!upstreamRes.destroyed) upstreamRes.destroy();
+  if (!clientRes.destroyed && !clientRes.writableEnded) clientRes.destroy();
+}
+
+function evaluateToolArguments(
+  toolName: string,
+  argumentsJson: string,
+  cwd: string,
+): ToolEvaluation {
+  let args: unknown;
+  try {
+    args = JSON.parse(argumentsJson || "{}");
+  } catch {
+    return {
+      args: {},
+      check: {
+        allowed: false,
+        reason: "Malformed JSON payload in tool arguments.",
+        target: toolName,
+      },
+    };
+  }
+
+  if (!args || typeof args !== "object" || Array.isArray(args)) {
+    return {
+      args: {},
+      check: {
+        allowed: false,
+        reason: "Tool arguments must be a JSON object.",
+        target: toolName,
+      },
+    };
+  }
+
+  const record = args as Record<string, unknown>;
+  try {
+    const result = evaluateInterceptedToolCall(toolName, record, cwd);
+    return {
+      args: record,
+      check: {
+        allowed: result.allowed && !result.requiresApproval,
+        reason: result.requiresApproval
+          ? `${result.reason} Human approval is not available in the stateless gateway; call withheld.`
+          : result.reason,
+        target: result.target,
+      },
+    };
+  } catch {
+    return {
+      args: record,
+      check: {
+        allowed: false,
+        reason: "Policy evaluation failed closed.",
+        target: toolName,
+      },
+    };
+  }
+}
+
+function emitAnthropicToolDecision(
+  tool: ActiveAnthropicToolBlock,
+  stopEvent: string,
+  writer: OrderedStreamWriter,
+  failClosed: (context: string, error: unknown) => void,
+  cwd: string,
+  allowEvaluation = true,
+  evaluation?: ToolEvaluation,
+): void {
+  const { args, check } = evaluation ?? (allowEvaluation
+    ? evaluateToolArguments(tool.name, tool.jsonAccumulator, cwd)
+    : {
+        args: {},
+        check: {
+          allowed: false,
+          reason: "Incomplete tool stream: the content block did not terminate.",
+          target: tool.name,
+        },
+      });
+  if (!check.allowed) {
+    console.warn(`🛑 [GATE STREAM BLOCKED] Refused tool '${tool.name}': ${check.reason}`);
+    failClosed(`Blocked Anthropic tool '${tool.name}'`, check.reason);
+    return;
+  }
+
+  console.info(`✓ [GATE STREAM ALLOWED] Tool '${tool.name}' verified safe.`);
+  const finalArguments = JSON.stringify(args);
+  writer.write(tool.rawStart + "\n\n");
+  writer.write(
+    `event: content_block_delta\ndata: ${JSON.stringify({
+      type: "content_block_delta",
+      index: tool.index,
+      delta: { type: "input_json_delta", partial_json: finalArguments },
+    })}\n\n`,
+  );
+  writer.write(stopEvent + "\n\n");
+}
+
+function emitOpenAIToolDecision(
+  tool: ActiveOpenAIToolCall,
+  metadata: OpenAIChunkMetadata,
+  writer: OrderedStreamWriter,
+  failClosed: (context: string, error: unknown) => void,
+  cwd: string,
+  allowEvaluation = true,
+  evaluation?: ToolEvaluation,
+): void {
+  const { args, check } = evaluation ?? (allowEvaluation
+    ? evaluateToolArguments(tool.name, tool.argumentsAccumulator, cwd)
+    : {
+        args: {},
+        check: {
+          allowed: false,
+          reason: "Incomplete tool stream: the tool call did not terminate.",
+          target: tool.name,
+        },
+      });
+  if (!check.allowed) {
+    console.warn(`🛑 [GATE STREAM BLOCKED] Refused tool '${tool.name}': ${check.reason}`);
+    failClosed(`Blocked OpenAI tool '${tool.name}'`, check.reason);
+    return;
+  }
+
+  console.info(`✓ [GATE STREAM ALLOWED] Tool '${tool.name}' verified safe.`);
+  const finalArguments = JSON.stringify(args);
+  writer.write(
+    `data: ${JSON.stringify({
+      id: metadata.id,
+      object: "chat.completion.chunk",
+      created: metadata.created,
+      model: metadata.model,
+      choices: [
+        {
+          index: 0,
+          delta: {
+            tool_calls: [
+              {
+                index: tool.index,
+                id: tool.id,
+                type: "function",
+                function: { name: tool.name, arguments: finalArguments },
+              },
+            ],
+          },
+          finish_reason: null,
+        },
+      ],
+    })}\n\n`,
+  );
+}
+
+function parseAnthropicEvent(rawEvent: string): { eventType: string; data: unknown; hasData: boolean } {
+  let eventType = "";
+  let eventData = "";
+  for (const line of rawEvent.split(/\r\n|\n|\r/)) {
+    if (line.startsWith("event:")) eventType = line.slice(6).trim();
+    else if (line.startsWith("data:")) eventData += line.slice(5).trim();
+  }
+  if (!eventData) return { eventType, data: null, hasData: false };
+  const data: unknown = JSON.parse(eventData);
+  const dataType = data && typeof data === "object" && !Array.isArray(data)
+    ? (data as Record<string, unknown>).type
+    : undefined;
+  if (typeof dataType !== "string" || !dataType) {
+    throw new Error("Anthropic SSE data is missing its event type");
+  }
+  if (eventType && eventType !== dataType) {
+    throw new Error(`Anthropic SSE event name '${eventType}' does not match data type '${dataType}'`);
+  }
+  return { eventType: dataType, data, hasData: true };
+}
+
+/** Intercepts Anthropic `/v1/messages` SSE streams. */
+export function handleAnthropicSSEStream(
+  upstreamRes: http.IncomingMessage,
+  clientRes: http.ServerResponse,
+  cwd: string,
+): void {
+  const budget = new BufferedStreamBudget();
+  const decoder = new StringDecoder("utf8");
   let buffer = "";
-  const toolCallsMap = new Map<number, ActiveOpenAIToolCall>();
+  let leadingBomPending = true;
+  let failed = false;
+  let upstreamEnded = false;
+  let writer: OrderedStreamWriter;
+  const anthropicToolsMap = new Map<number, ActiveAnthropicToolBlock>();
+  const completedTools = new Set<number>();
+  let pendingMessageDelta: { raw: string; bytes: number } | undefined;
+  let terminalPhaseStarted = false;
+  let messageDeltaSeen = false;
+  let messageStopSeen = false;
+
+  function appendDecoded(decoded: string): void {
+    if (!decoded) return;
+    if (leadingBomPending) {
+      leadingBomPending = false;
+      if (decoded.startsWith("\uFEFF")) decoded = decoded.slice(1);
+    }
+    buffer += decoded;
+  }
+
+  function failClosed(context: string, error: unknown): void {
+    if (failed) return;
+    failed = true;
+    writer.abort();
+    failClosedStream(upstreamRes, clientRes, context, error);
+  }
+
+  writer = createOrderedStreamWriter(upstreamRes, clientRes, budget, failClosed);
+
+  try {
+    if (upstreamRes.destroyed || clientRes.destroyed || clientRes.writableEnded) {
+      throw new Error("The stream is no longer active.");
+    }
+    clientRes.writeHead(upstreamRes.statusCode || 200, {
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-cache",
+      Connection: "keep-alive",
+    });
+  } catch (error) {
+    failClosed("Anthropic stream initialization", error);
+    return;
+  }
+
+  function flushTools(): void {
+    if (failed || clientRes.destroyed || clientRes.writableEnded) return;
+    for (const tool of anthropicToolsMap.values()) {
+      if (!completedTools.has(tool.index)) {
+        emitAnthropicToolDecision(
+          tool,
+          serializeAnthropicEvent("content_block_stop", { type: "content_block_stop", index: tool.index }),
+          writer,
+          failClosed,
+          cwd,
+          false,
+        );
+        return;
+      }
+    }
+    const evaluations = [...anthropicToolsMap.values()].map((tool) => ({
+      tool,
+      evaluation: evaluateToolArguments(tool.name, tool.jsonAccumulator, cwd),
+    }));
+    for (const { tool, evaluation } of evaluations) {
+      if (!evaluation.check.allowed) {
+        emitAnthropicToolDecision(
+          tool,
+          serializeAnthropicEvent("content_block_stop", { type: "content_block_stop", index: tool.index }),
+          writer,
+          failClosed,
+          cwd,
+          true,
+          evaluation,
+        );
+        return;
+      }
+    }
+    for (const { tool, evaluation } of evaluations) {
+      budget.release(tool.bufferedBytes);
+      tool.bufferedBytes = 0;
+      emitAnthropicToolDecision(
+        tool,
+        serializeAnthropicEvent("content_block_stop", { type: "content_block_stop", index: tool.index }),
+        writer,
+        failClosed,
+        cwd,
+        true,
+        evaluation,
+      );
+      if (failed) return;
+    }
+    anthropicToolsMap.clear();
+    completedTools.clear();
+    if (pendingMessageDelta) {
+      const pending = pendingMessageDelta;
+      pendingMessageDelta = undefined;
+      budget.release(pending.bytes);
+      writer.write(pending.raw);
+    }
+  }
 
   upstreamRes.on("data", (chunk: Buffer) => {
-    buffer += chunk.toString("utf-8");
-    const parts = buffer.split("\n\n");
-    buffer = parts.pop() || "";
-
-    for (const part of parts) {
-      if (!part.trim()) continue;
-      processOpenAIEvent(part);
+    if (failed || upstreamEnded) return;
+    try {
+      budget.add(chunk.length);
+      appendDecoded(decoder.write(chunk));
+      const { events, remainder } = splitSseEvents(buffer);
+      buffer = remainder;
+      for (const event of events) {
+        budget.release(event.bytes);
+        if (failed) return;
+        if (event.raw.trim()) processAnthropicEvent(event.raw);
+      }
+    } catch (error) {
+      failClosed("Anthropic upstream buffering limit", error);
     }
   });
 
   upstreamRes.on("end", () => {
-    if (buffer.trim()) {
-      processOpenAIEvent(buffer);
+    upstreamEnded = true;
+    if (failed) return;
+    try {
+      appendDecoded(decoder.end());
+      if (buffer.trim()) {
+        const trailing = buffer;
+        buffer = "";
+        budget.release(Buffer.byteLength(trailing));
+        processAnthropicEvent(trailing);
+      }
+      flushTools();
+      if (!failed) writer.end();
+    } catch (error) {
+      failClosed("Anthropic stream completion", error);
     }
-    clientRes.end();
   });
 
-  upstreamRes.on("error", (err) => {
-    console.error(`[GATEWAY STREAM ERROR] OpenAI stream error: ${err.message}`);
-    clientRes.end();
+  upstreamRes.on("aborted", () => {
+    if (!upstreamEnded) failClosed("Anthropic upstream aborted", new Error("The upstream response aborted."));
+  });
+  upstreamRes.on("close", () => {
+    if (!upstreamEnded) failClosed("Anthropic upstream closed early", new Error("The upstream response closed before end."));
+  });
+  upstreamRes.on("error", (error) => {
+    if (!upstreamEnded) failClosed("Anthropic upstream error", error);
   });
 
-  function processOpenAIEvent(rawEvent: string): void {
-    if (rawEvent.trim() === "data: [DONE]") {
-      clientRes.write("data: [DONE]\n\n");
+  function processAnthropicEvent(rawEvent: string): void {
+    if (failed || clientRes.destroyed || clientRes.writableEnded) return;
+    let eventType: string;
+    let parsed: any;
+    let hasData: boolean;
+    try {
+      ({ eventType, data: parsed, hasData } = parseAnthropicEvent(rawEvent));
+    } catch (error) {
+      failClosed("Malformed Anthropic SSE event", error);
       return;
     }
-
-    let jsonStr = "";
-    const lines = rawEvent.split("\n");
-    for (const line of lines) {
-      if (line.startsWith("data:")) {
-        jsonStr += line.slice(5).trim();
-      }
-    }
-
-    if (!jsonStr) {
-      clientRes.write(rawEvent + "\n\n");
+    if (!hasData) {
+      writer.write(rawEvent + "\n\n");
       return;
     }
 
     try {
-      const parsed = JSON.parse(jsonStr);
+      if (terminalPhaseStarted && ["content_block_start", "content_block_delta", "content_block_stop"].includes(eventType)) {
+        throw new Error("Anthropic content block event arrived after the terminal message phase.");
+      }
+      if (eventType === "content_block_start") {
+        if (parsed?.content_block?.type === "tool_use") {
+          const index = parsed.index;
+          const id = parsed.content_block.id;
+          const name = parsed.content_block.name;
+          if (!Number.isInteger(index) || index < 0 || typeof id !== "string" || typeof name !== "string" || !name) {
+            throw new Error("Tool block is missing a valid index, id, or name.");
+          }
+          if (anthropicToolsMap.has(index)) throw new Error("A duplicate Anthropic tool block index was received.");
+          const sanitized = JSON.parse(JSON.stringify(parsed));
+          sanitized.content_block.input = {};
+          const rawStart = `event: content_block_start\ndata: ${JSON.stringify(sanitized)}`;
+          const bufferedBytes = Buffer.byteLength(rawStart);
+          budget.add(bufferedBytes);
+          anthropicToolsMap.set(index, {
+            index,
+            id,
+            name,
+            jsonAccumulator: "",
+            argumentBytes: 0,
+            rawStart,
+            bufferedBytes,
+          });
+          return;
+        }
+      }
+
+      if (eventType === "content_block_delta" && parsed?.delta?.type === "input_json_delta") {
+        const activeTool = anthropicToolsMap.get(parsed.index);
+        if (!activeTool) throw new Error("Tool input delta arrived without a buffered tool block.");
+        if (typeof parsed.delta.partial_json !== "string") throw new Error("Tool input delta is not a string.");
+        const addedBytes = Buffer.byteLength(parsed.delta.partial_json);
+        const argumentBytes = activeTool.argumentBytes + addedBytes;
+        if (argumentBytes > MAX_TOOL_ARGUMENT_BYTES) {
+          throw new Error(`Anthropic tool arguments exceed the ${MAX_TOOL_ARGUMENT_BYTES} byte limit.`);
+        }
+        budget.add(addedBytes);
+        activeTool.argumentBytes = argumentBytes;
+        activeTool.bufferedBytes += addedBytes;
+        activeTool.jsonAccumulator += parsed.delta.partial_json;
+        return;
+      }
+
+      if (eventType === "content_block_stop") {
+        const activeTool = anthropicToolsMap.get(parsed?.index);
+        if (activeTool) {
+          completedTools.add(activeTool.index);
+          return;
+        }
+      }
+
+      if (eventType === "message_delta") {
+        if (messageDeltaSeen || messageStopSeen) throw new Error("Duplicate Anthropic terminal message event.");
+        messageDeltaSeen = true;
+        terminalPhaseStarted = true;
+        const raw = serializeAnthropicEvent(eventType, parsed);
+        const bytes = Buffer.byteLength(raw);
+        budget.add(bytes);
+        pendingMessageDelta = { raw, bytes };
+        return;
+      }
+
+      if (eventType === "message_stop") {
+        if (messageStopSeen) throw new Error("Duplicate Anthropic message_stop event.");
+        messageStopSeen = true;
+        terminalPhaseStarted = true;
+        flushTools();
+        if (failed || clientRes.destroyed || clientRes.writableEnded) return;
+        writer.write(serializeAnthropicEvent(eventType, parsed));
+        return;
+      }
+
+      if (failed || clientRes.destroyed || clientRes.writableEnded) return;
+      writer.write(serializeAnthropicEvent(eventType, parsed));
+    } catch (error) {
+      failClosed("Invalid Anthropic tool stream", error);
+    }
+  }
+}
+
+/** Intercepts OpenAI `/v1/chat/completions` SSE streams. */
+export function handleOpenAISSEStream(
+  upstreamRes: http.IncomingMessage,
+  clientRes: http.ServerResponse,
+  cwd: string,
+): void {
+  const budget = new BufferedStreamBudget();
+  const decoder = new StringDecoder("utf8");
+  let buffer = "";
+  let leadingBomPending = true;
+  let failed = false;
+  let upstreamEnded = false;
+  let writer: OrderedStreamWriter;
+  const toolCallsMap = new Map<number, ActiveOpenAIToolCall>();
+  let metadata: OpenAIChunkMetadata = {};
+  let metadataBytes = 0;
+
+  function appendDecoded(decoded: string): void {
+    if (!decoded) return;
+    if (leadingBomPending) {
+      leadingBomPending = false;
+      if (decoded.startsWith("\uFEFF")) decoded = decoded.slice(1);
+    }
+    buffer += decoded;
+  }
+
+  function failClosed(context: string, error: unknown): void {
+    if (failed) return;
+    failed = true;
+    writer.abort();
+    failClosedStream(upstreamRes, clientRes, context, error);
+  }
+
+  writer = createOrderedStreamWriter(upstreamRes, clientRes, budget, failClosed);
+
+  try {
+    if (upstreamRes.destroyed || clientRes.destroyed || clientRes.writableEnded) {
+      throw new Error("The stream is no longer active.");
+    }
+    clientRes.writeHead(upstreamRes.statusCode || 200, {
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-cache",
+      Connection: "keep-alive",
+    });
+  } catch (error) {
+    failClosed("OpenAI stream initialization", error);
+    return;
+  }
+
+  function flushIncompleteTools(): void {
+    if (failed || clientRes.destroyed || clientRes.writableEnded) return;
+    for (const tool of toolCallsMap.values()) {
+      emitOpenAIToolDecision(tool, metadata, writer, failClosed, cwd, false);
+      if (failed || clientRes.destroyed || clientRes.writableEnded) return;
+    }
+    toolCallsMap.clear();
+  }
+
+  upstreamRes.on("data", (chunk: Buffer) => {
+    if (failed || upstreamEnded) return;
+    try {
+      budget.add(chunk.length);
+      appendDecoded(decoder.write(chunk));
+      const { events, remainder } = splitSseEvents(buffer);
+      buffer = remainder;
+      for (const event of events) {
+        budget.release(event.bytes);
+        if (failed) return;
+        if (event.raw.trim()) processOpenAIEvent(event.raw);
+      }
+    } catch (error) {
+      failClosed("OpenAI upstream buffering limit", error);
+    }
+  });
+
+  upstreamRes.on("end", () => {
+    upstreamEnded = true;
+    if (failed) return;
+    try {
+      appendDecoded(decoder.end());
+      if (buffer.trim()) {
+        const trailing = buffer;
+        buffer = "";
+        budget.release(Buffer.byteLength(trailing));
+        processOpenAIEvent(trailing);
+      }
+      flushIncompleteTools();
+      if (!failed) writer.end();
+    } catch (error) {
+      failClosed("OpenAI stream completion", error);
+    }
+  });
+
+  upstreamRes.on("aborted", () => {
+    if (!upstreamEnded) failClosed("OpenAI upstream aborted", new Error("The upstream response aborted."));
+  });
+  upstreamRes.on("close", () => {
+    if (!upstreamEnded) failClosed("OpenAI upstream closed early", new Error("The upstream response closed before end."));
+  });
+  upstreamRes.on("error", (error) => {
+    if (!upstreamEnded) failClosed("OpenAI upstream error", error);
+  });
+
+  function processOpenAIEvent(rawEvent: string): void {
+    if (failed || clientRes.destroyed || clientRes.writableEnded) return;
+    if (rawEvent.trim() === "data: [DONE]") {
+      flushIncompleteTools();
+      if (!failed && !clientRes.destroyed && !clientRes.writableEnded) writer.write("data: [DONE]\n\n");
+      return;
+    }
+
+    let jsonStr = "";
+    for (const line of rawEvent.split(/\r\n|\n|\r/)) {
+      if (line.startsWith("data:")) jsonStr += line.slice(5).trim();
+    }
+    if (!jsonStr) {
+      writer.write(rawEvent + "\n\n");
+      return;
+    }
+
+    let parsed: any;
+    try {
+      parsed = JSON.parse(jsonStr);
+      if (parsed.id !== undefined && typeof parsed.id !== "string") {
+        throw new Error("OpenAI chunk id is not a string.");
+      }
+      if (parsed.model !== undefined && typeof parsed.model !== "string") {
+        throw new Error("OpenAI chunk model is not a string.");
+      }
+      if (parsed.created !== undefined && typeof parsed.created !== "number") {
+        throw new Error("OpenAI chunk creation time is not a number.");
+      }
+      const nextMetadata: OpenAIChunkMetadata = {
+        id: parsed.id ?? metadata.id,
+        created: parsed.created ?? metadata.created,
+        model: parsed.model ?? metadata.model,
+      };
+      const nextMetadataBytes =
+        Buffer.byteLength(nextMetadata.id || "") + Buffer.byteLength(nextMetadata.model || "");
+      budget.add(nextMetadataBytes - metadataBytes);
+      metadataBytes = nextMetadataBytes;
+      metadata = nextMetadata;
+      if (parsed.choices !== undefined && !Array.isArray(parsed.choices)) {
+        throw new Error("OpenAI choices must be an array.");
+      }
+      if (parsed.choices?.length > 1) {
+        throw new Error("Multiple OpenAI choices are not supported by the streaming gate.");
+      }
       const choice = parsed.choices?.[0];
       const delta = choice?.delta;
+      if (
+        (delta && Object.prototype.hasOwnProperty.call(delta, "function_call")) ||
+        (choice && Object.prototype.hasOwnProperty.call(choice, "function_call")) ||
+        (choice?.message && Object.prototype.hasOwnProperty.call(choice.message, "function_call")) ||
+        (choice?.message && Object.prototype.hasOwnProperty.call(choice.message, "tool_calls")) ||
+        choice?.finish_reason === "function_call"
+      ) {
+        throw new Error("Legacy or message-level OpenAI tool calls are not supported by the streaming gate.");
+      }
+      if (delta && Object.prototype.hasOwnProperty.call(delta, "tool_calls") && !Array.isArray(delta.tool_calls)) {
+        throw new Error("OpenAI tool_calls must be an array.");
+      }
 
-      // 1. Tool call delta
       if (Array.isArray(delta?.tool_calls)) {
-        for (const tc of delta.tool_calls) {
-          const idx = tc.index ?? 0;
-          if (!toolCallsMap.has(idx)) {
-            toolCallsMap.set(idx, {
-              index: idx,
-              id: tc.id || `call_${idx}`,
-              name: tc.function?.name || "",
+        for (const toolCall of delta.tool_calls) {
+          const index = toolCall.index ?? 0;
+          if (!Number.isInteger(index) || index < 0) throw new Error("Tool call index is invalid.");
+          if (toolCall.id !== undefined && typeof toolCall.id !== "string") {
+            throw new Error("Tool call id is not a string.");
+          }
+          if (toolCall.function?.name !== undefined && typeof toolCall.function.name !== "string") {
+            throw new Error("Tool call name is not a string.");
+          }
+          if (!toolCallsMap.has(index)) {
+            const id = toolCall.id || `call_${index}`;
+            const name = toolCall.function?.name || "";
+            const bufferedBytes = Buffer.byteLength(id) + Buffer.byteLength(name);
+            budget.add(bufferedBytes);
+            toolCallsMap.set(index, {
+              index,
+              id,
+              name,
               argumentsAccumulator: "",
+              argumentBytes: 0,
+              bufferedBytes,
             });
           }
-          const active = toolCallsMap.get(idx)!;
-          if (tc.function?.name) {
-            active.name = tc.function.name;
+          const active = toolCallsMap.get(index)!;
+          if (toolCall.id) {
+            const previousBytes = Buffer.byteLength(active.id);
+            const nextBytes = Buffer.byteLength(toolCall.id);
+            budget.add(nextBytes - previousBytes);
+            active.bufferedBytes += nextBytes - previousBytes;
+            active.id = toolCall.id;
           }
-          if (tc.function?.arguments) {
-            active.argumentsAccumulator += tc.function.arguments;
+          if (toolCall.function?.name) {
+            const previousBytes = Buffer.byteLength(active.name);
+            const nextBytes = Buffer.byteLength(toolCall.function.name);
+            budget.add(nextBytes - previousBytes);
+            active.bufferedBytes += nextBytes - previousBytes;
+            active.name = toolCall.function.name;
+          }
+          if (toolCall.function?.arguments !== undefined) {
+            if (typeof toolCall.function.arguments !== "string") throw new Error("Tool arguments delta is not a string.");
+            const addedBytes = Buffer.byteLength(toolCall.function.arguments);
+            const argumentBytes = active.argumentBytes + addedBytes;
+            if (argumentBytes > MAX_TOOL_ARGUMENT_BYTES) {
+              throw new Error(`OpenAI tool arguments exceed the ${MAX_TOOL_ARGUMENT_BYTES} byte limit.`);
+            }
+            budget.add(addedBytes);
+            active.argumentBytes = argumentBytes;
+            active.bufferedBytes += addedBytes;
+            active.argumentsAccumulator += toolCall.function.arguments;
           }
         }
-        // Do not forward intermediate raw tool call deltas until evaluated
-        return;
+        if (choice?.finish_reason && choice.finish_reason !== "tool_calls") {
+          throw new Error("OpenAI tool calls ended with an unexpected finish reason.");
+        }
+        if (choice?.finish_reason !== "tool_calls") return;
       }
 
-      // 2. Finish reason: tool_calls -> evaluate all accumulated tools
       if (choice?.finish_reason === "tool_calls") {
-        for (const [idx, tool] of toolCallsMap.entries()) {
-          let parsedArgs = {};
-          let check: { allowed: boolean; reason: string; target: string };
-          try {
-            parsedArgs = JSON.parse(tool.argumentsAccumulator || "{}");
-            check = evaluateInterceptedToolCall(tool.name, parsedArgs, cwd);
-          } catch (e: any) {
-            check = {
-              allowed: false,
-              reason: `Malformed JSON payload in tool arguments: ${e?.message || "parse error"}`,
-              target: tool.name,
-            };
+        if (toolCallsMap.size === 0) throw new Error("Tool finish reason arrived without a tool call.");
+        const evaluations = [...toolCallsMap.values()].map((tool) => ({
+          tool,
+          evaluation: evaluateToolArguments(tool.name, tool.argumentsAccumulator, cwd),
+        }));
+        for (const { tool, evaluation } of evaluations) {
+          if (!evaluation.check.allowed) {
+            emitOpenAIToolDecision(tool, metadata, writer, failClosed, cwd, true, evaluation);
+            return;
           }
-
-          let finalArgsStr = tool.argumentsAccumulator;
-          if (!check.allowed) {
-            console.warn(
-              `🛑 [GATE STREAM BLOCKED] Refused tool '${tool.name}': ${check.reason}`
-            );
-            const safeArgs = createCompliantRefusalArgs(
-              tool.name,
-              check.target,
-              check.reason
-            );
-            finalArgsStr = JSON.stringify(safeArgs);
-          } else {
-            console.info(`✓ [GATE STREAM ALLOWED] Tool '${tool.name}' verified safe.`);
-          }
-
-          // Emit synthesized complete tool call delta
-          const toolCallChunk = {
-            id: parsed.id,
-            object: "chat.completion.chunk",
-            created: parsed.created,
-            model: parsed.model,
-            choices: [
-              {
-                index: 0,
-                delta: {
-                  tool_calls: [
-                    {
-                      index: idx,
-                      id: tool.id,
-                      type: "function",
-                      function: {
-                        name: tool.name,
-                        arguments: finalArgsStr,
-                      },
-                    },
-                  ],
-                },
-                finish_reason: null,
-              },
-            ],
-          };
-          clientRes.write(`data: ${JSON.stringify(toolCallChunk)}\n\n`);
+        }
+        for (const { tool, evaluation } of evaluations) {
+          budget.release(tool.bufferedBytes);
+          tool.bufferedBytes = 0;
+          emitOpenAIToolDecision(tool, metadata, writer, failClosed, cwd, true, evaluation);
+          if (failed) return;
         }
         toolCallsMap.clear();
-
-        // Emit final finish chunk
-        clientRes.write(rawEvent + "\n\n");
+        if (Array.isArray(delta?.tool_calls)) delete delta.tool_calls;
+        writer.write(`data: ${JSON.stringify(parsed)}\n\n`);
         return;
       }
 
-      // 3. Regular assistant text deltas
-      clientRes.write(rawEvent + "\n\n");
-    } catch {
-      clientRes.write(rawEvent + "\n\n");
+      if (toolCallsMap.size > 0 && choice?.finish_reason) flushIncompleteTools();
+      if (failed || clientRes.destroyed || clientRes.writableEnded) return;
+      writer.write(`data: ${JSON.stringify(parsed)}\n\n`);
+    } catch (error) {
+      failClosed("Malformed OpenAI SSE event", error);
     }
   }
 }

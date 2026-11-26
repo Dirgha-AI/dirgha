@@ -38,3 +38,7 @@ data/*.jsonl
 coverage/
 .nyc_output/
 .playwright-cli/
+
+# Local release evidence and generated Windows metadata
+/verification/
+/Microsoft/

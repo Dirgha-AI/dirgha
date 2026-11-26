@@ -22,6 +22,7 @@ export interface RequestOptions {
   headers?: Record<string, string>;
   signal?: AbortSignal;
   timeoutMs?: number;
+  allowPrivateFetch?: boolean;
 }
 
 export async function jsonRequest<T>(opts: RequestOptions): Promise<T> {
@@ -38,7 +39,9 @@ export async function jsonRequest<T>(opts: RequestOptions): Promise<T> {
 
   let response: Response;
   try {
-    assertSafeFetchUrl(url);
+    if (!opts.allowPrivateFetch) {
+      assertSafeFetchUrl(url);
+    }
     response = await fetch(url, {
       method: opts.method ?? 'GET',
       headers,
@@ -78,7 +81,9 @@ export async function sseRequest(opts: RequestOptions): Promise<AsyncIterable<st
 
   let response: Response;
   try {
-    assertSafeFetchUrl(url);
+    if (!opts.allowPrivateFetch) {
+      assertSafeFetchUrl(url);
+    }
     response = await fetch(url, {
       method: opts.method ?? 'GET',
       headers,

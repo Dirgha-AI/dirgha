@@ -23,6 +23,7 @@ import type {
   StopReason,
   Provider,
   ToolExecutor,
+  ToolPermissionDecision,
   ApprovalBus,
   ErrorClassifier,
   AgentHooks,
@@ -1125,38 +1126,69 @@ async function executeToolCalls(
         return { call, result };
       }
     }
-    if (
-      cfg.approvalBus?.requiresApproval(call.name, input) &&
-      !cfg.autoApprove
-    ) {
-      // Race against abort so Esc while an approval prompt is showing
-      // doesn't leave the TUI frozen with busy=true forever.
-      // IMPORTANT: the abort listener must be removed after the race resolves
-      // to prevent listener leaks on cfg.signal across long autonomous runs.
+    const effectiveCall = { ...call, input };
+    let permissionDecision: ToolPermissionDecision | undefined;
+    try {
+      permissionDecision = cfg.toolExecutor.checkPermission?.(effectiveCall);
+    } catch (error) {
+      const result: ToolResult = {
+        content: `[MODE BLOCK] Permission evaluation failed closed: ${error instanceof Error ? error.message : String(error)}`,
+        isError: true,
+      };
+      events.emit({ type: "tool_exec_start", id: call.id, name: call.name, input });
+      events.emit({ type: "tool_exec_end", id: call.id, output: result.content, isError: true, durationMs: 0 });
+      return { call, result };
+    }
+
+    let approvalRequired = permissionDecision?.allowed !== false && permissionDecision?.requiresApproval === true;
+    try {
+      approvalRequired ||= cfg.approvalBus?.requiresApproval(call.name, input) === true;
+    } catch (error) {
+      const result: ToolResult = {
+        content: `[MODE BLOCK] Approval policy failed closed: ${error instanceof Error ? error.message : String(error)}`,
+        isError: true,
+      };
+      events.emit({ type: "tool_exec_start", id: call.id, name: call.name, input });
+      events.emit({ type: "tool_exec_end", id: call.id, output: result.content, isError: true, durationMs: 0 });
+      return { call, result };
+    }
+
+    let permissionApproved = cfg.autoApprove === true;
+    if (approvalRequired && !permissionApproved) {
       const removeApprovalAbort: { fn: (() => void) | null } = { fn: null };
-      const decision = await Promise.race([
-        cfg.approvalBus.request({
-          id: call.id,
-          tool: call.name,
-          summary: `${call.name}: ${truncateForSummary(input)}`,
-        }),
-        new Promise<"deny">((res) => {
-          if (cfg.signal?.aborted) {
-            res("deny");
-            return;
-          }
-          const handler = (): void => res("deny");
-          cfg.signal!.addEventListener("abort", handler, { once: true });
-          removeApprovalAbort.fn = () => {
-            cfg.signal!.removeEventListener("abort", handler);
-          };
-        }),
-      ]);
-      // Clean up the abort listener — it was never meant to persist past
-      // the approval decision. Left unchecked, it accumulates across every
-      // tool call in long-horizon autonomous runs.
+      let decision: "approve" | "deny" | "approve_once" | "deny_always" = "deny";
+      if (cfg.approvalBus) {
+        try {
+          decision = cfg.signal
+            ? await Promise.race([
+                cfg.approvalBus.request({
+                  id: call.id,
+                  tool: call.name,
+                  summary: `${call.name}: ${truncateForSummary(input)}`,
+                }),
+                new Promise<"deny">((res) => {
+                  if (cfg.signal!.aborted) {
+                    res("deny");
+                    return;
+                  }
+                  const handler = (): void => res("deny");
+                  cfg.signal!.addEventListener("abort", handler, { once: true });
+                  removeApprovalAbort.fn = () => {
+                    cfg.signal!.removeEventListener("abort", handler);
+                  };
+                }),
+              ])
+            : await cfg.approvalBus.request({
+                id: call.id,
+                tool: call.name,
+                summary: `${call.name}: ${truncateForSummary(input)}`,
+              });
+        } catch {
+          decision = "deny";
+        }
+      }
       removeApprovalAbort.fn?.();
-      if (decision === "deny" || decision === "deny_always") {
+      if (decision !== "approve" && decision !== "approve_once") {
         const result: ToolResult = {
           content: `[MODE BLOCK] Tool call ${call.name} denied by user.`,
           isError: true,
@@ -1165,7 +1197,7 @@ async function executeToolCalls(
           type: "tool_exec_start",
           id: call.id,
           name: call.name,
-          input: call.input,
+          input,
         });
         events.emit({
           type: "tool_exec_end",
@@ -1176,6 +1208,7 @@ async function executeToolCalls(
         });
         return { call, result };
       }
+      permissionApproved = true;
     }
 
     events.emit({
@@ -1197,7 +1230,7 @@ async function executeToolCalls(
     let result: ToolResult;
     let toolTimedOut = false;
     try {
-      result = await cfg.toolExecutor.execute({ ...call, input }, toolSignal);
+      result = await cfg.toolExecutor.execute(effectiveCall, toolSignal, { permissionApproved });
     } catch (err) {
       if (toolTimeoutCtrl.signal.aborted) {
         result = {

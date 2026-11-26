@@ -1,6 +1,6 @@
-# Dirgha 2.0 Enterprise Stack — Kubernetes Operator Guide
+# Dirgha 2.0 Enterprise Stack — Experimental Kubernetes Templates
 
-Production-hardened Kubernetes manifests complementing `docker-compose.private-stack.yml` for Amazon EKS, Google GKE, Azure AKS, and air-gapped on-premises clusters.
+These Kubernetes templates complement `docker-compose.private-stack.yml` for evaluation on Amazon EKS, Google GKE, Azure AKS, and air-gapped on-premises clusters. They are experimental and are not a production-support or certification claim.
 
 ## Security Posture Included Out of the Box
 

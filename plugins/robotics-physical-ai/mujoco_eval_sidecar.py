@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-`mujoco_eval_sidecar.py` — Full Native MuJoCo 3.17.0 Physics Engine & Interactive 3D/Kinematic Studio.
+`mujoco_eval_sidecar.py` — MuJoCo physics evaluation and replay sidecar.
 
 Capabilities:
 1. Dynamic Model Loader: Load any arbitrary `.mjcf` / `.xml` / `.urdf` file on disk (`--mjcf-path`),
@@ -14,12 +14,41 @@ Capabilities:
 """
 
 import argparse
+import html
 import json
 import math
 import os
+import secrets
 import sys
+import tempfile
 import mujoco
 import numpy as np
+
+MAX_ROBOTICS_VELOCITY_RAD_S = 4.0
+_SCRIPT_JSON_ESCAPES = str.maketrans(
+    {"&": r"\u0026", "<": r"\u003c", ">": r"\u003e", "\u2028": r"\u2028", "\u2029": r"\u2029"}
+)
+
+
+def _escape_html_text(value) -> str:
+    return html.escape(str(value), quote=True)
+
+
+def _script_safe_json(value) -> str:
+    """Serialize JSON without allowing data to alter the surrounding script."""
+    return json.dumps(value, ensure_ascii=False).translate(_SCRIPT_JSON_ESCAPES)
+
+
+def validate_safety_limit(value: float) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0 or value > MAX_ROBOTICS_VELOCITY_RAD_S:
+        raise ValueError(f"safety limit must be positive, finite, and no greater than {MAX_ROBOTICS_VELOCITY_RAD_S} rad/s")
+    return float(value)
+
+
+def validate_simulation_state(data) -> None:
+    if not np.all(np.isfinite(data.qpos)) or not np.all(np.isfinite(data.qvel)):
+        raise ValueError("simulation state contains non-finite positions or velocities")
+
 
 BUILTIN_MODELS = {
     "dirgha_2dof_reacher": """
@@ -96,7 +125,7 @@ BUILTIN_MODELS = {
   <worldbody>
     <body name="proximal" pos="0 0 0">
       <joint name="mcp_flex" type="hinge" axis="0 0 1" limited="true" range="-3.14 3.14" damping="0.8"/>
-      < site name="s_base" pos="0 0.02 0"/>
+      <site name="s_base" pos="0 0.02 0"/>
       <geom type="capsule" fromto="0 0 0 0.40 0 0" size="0.025" mass="0.8"/>
       <body name="distal" pos="0.40 0 0">
         <joint name="pip_flex" type="hinge" axis="0 0 1" limited="true" range="-2.8 2.8" damping="0.8"/>
@@ -127,9 +156,9 @@ def load_mujoco_model(robot_id: str, mjcf_path: str = "", mjcf_xml: str = ""):
         return mujoco.MjModel.from_xml_string(mjcf_xml), robot_id or "custom_inline_mjcf"
     if mjcf_path.strip() and os.path.exists(mjcf_path):
         return mujoco.MjModel.from_xml_path(mjcf_path), os.path.basename(mjcf_path)
-    xml = BUILTIN_MODELS.get(robot_id, BUILTIN_MODELS["dirgha_2dof_reacher"])
-    resolved_id = robot_id if robot_id in BUILTIN_MODELS else "dirgha_2dof_reacher"
-    return mujoco.MjModel.from_xml_string(xml), resolved_id
+    if robot_id not in BUILTIN_MODELS:
+        raise ValueError(f"unknown robot_id: {robot_id}")
+    return mujoco.MjModel.from_xml_string(BUILTIN_MODELS[robot_id]), robot_id
 
 
 def wilson_ci_95(successes: int, total: int):
@@ -190,21 +219,34 @@ def step_stateful_session(
     action_values: list,
     reset: bool = False,
     seed: int = 1000,
+    state_file: str = "",
+    safety_limit_rad_s: float = 4.0,
 ):
-    os.makedirs("data", exist_ok=True)
-    session_file = os.path.abspath("data/sim-session.json")
+    safety_limit_rad_s = validate_safety_limit(safety_limit_rad_s)
+    if not state_file:
+        raise ValueError("--state-file is required")
+    session_file = os.path.abspath(state_file)
+    if os.path.realpath(os.path.dirname(session_file)) != os.path.realpath("data/sim-sessions"):
+        raise ValueError("state file must be inside data/sim-sessions")
+    os.makedirs(os.path.dirname(session_file), exist_ok=True)
     model, resolved_id = load_mujoco_model(robot_id)
     data = mujoco.MjData(model)
 
-    sessions = {}
-    if os.path.exists(session_file):
-        try:
-            with open(session_file, "r", encoding="utf-8") as f:
-                sessions = json.load(f)
-        except Exception:
-            sessions = {}
+    saved = None
+    if not reset and os.path.lexists(session_file):
+        read_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+        with os.fdopen(os.open(session_file, read_flags), "r", encoding="utf-8") as f:
+            saved = json.load(f)
+        if not isinstance(saved, dict) or saved.get("session_id") != session_id or saved.get("robot_id") != resolved_id:
+            raise ValueError("session state does not match the requested session and robot")
+        for field, size in (("qpos", model.nq), ("qvel", model.nv)):
+            values = saved.get(field)
+            if not isinstance(values, list) or len(values) != size:
+                raise ValueError(f"invalid {field} in session state")
+            if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) for v in values):
+                raise ValueError(f"invalid {field} in session state")
 
-    if reset or session_id not in sessions or sessions[session_id].get("robot_id") != resolved_id:
+    if reset or saved is None:
         rng = np.random.default_rng(seed)
         mujoco.mj_resetData(model, data)
         for i in range(min(2, model.nq)):
@@ -212,29 +254,34 @@ def step_stateful_session(
         mujoco.mj_forward(model, data)
         step_idx = 0
     else:
-        saved = sessions[session_id]
-        for i, v in enumerate(saved.get("qpos", [])):
-            if i < model.nq:
-                data.qpos[i] = float(v)
-        for i, v in enumerate(saved.get("qvel", [])):
-            if i < model.nv:
-                data.qvel[i] = float(v)
+        for i, v in enumerate(saved["qpos"]):
+            data.qpos[i] = float(v)
+        for i, v in enumerate(saved["qvel"]):
+            data.qvel[i] = float(v)
         mujoco.mj_forward(model, data)
-        step_idx = int(saved.get("step_idx", 0))
+        step_idx = saved.get("step_idx", 0)
+        if isinstance(step_idx, bool) or not isinstance(step_idx, int) or step_idx < 0:
+            raise ValueError("invalid step_idx in session state")
 
     if not reset:
-        for i in range(min(len(action_values), model.nu)):
+        if len(action_values) != model.nu or any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) for v in action_values):
+            raise ValueError(f"action must contain exactly {model.nu} finite numbers")
+        for i in range(model.nu):
             data.ctrl[i] = float(action_values[i])
         mujoco.mj_step(model, data)
         step_idx += 1
 
+    validate_simulation_state(data)
     eef_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, "eef")
-    eef_xyz = [round(float(x), 4) for x in data.site_xpos[eef_id]] if eef_id >= 0 else [0.0, 0.0, 0.0]
+    if eef_id < 0:
+        raise ValueError("robot model is missing the required eef site")
+    eef_xyz = [round(float(x), 4) for x in data.site_xpos[eef_id]]
     qpos_list = [round(float(x), 4) for x in data.qpos[: model.nq]]
     qvel_list = [round(float(x), 4) for x in data.qvel[: model.nv]]
-    peak_vel = round(float(np.max(np.abs(data.qvel[: model.nv]))), 4) if model.nv > 0 else 0.0
+    measured_peak_vel = float(np.max(np.abs(data.qvel[: model.nv]))) if model.nv > 0 else 0.0
+    peak_vel = measured_peak_vel
 
-    sessions[session_id] = {
+    state = {
         "session_id": session_id,
         "robot_id": resolved_id,
         "step_idx": step_idx,
@@ -242,12 +289,29 @@ def step_stateful_session(
         "qvel": qvel_list,
         "eef_xyz": eef_xyz,
         "peak_joint_velocity_rad_s": peak_vel,
+        "safety_limit_rad_s": safety_limit_rad_s,
     }
-    with open(session_file, "w", encoding="utf-8") as f:
-        json.dump(sessions, f, indent=2)
+    state_committed = reset or measured_peak_vel <= safety_limit_rad_s
+    if state_committed:
+        fd, temp_path = tempfile.mkstemp(
+            prefix=f".{os.path.basename(session_file)}.", suffix=".tmp", dir=os.path.dirname(session_file)
+        )
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(state, f, indent=2)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(temp_path, session_file)
+        finally:
+            try:
+                os.unlink(temp_path)
+            except FileNotFoundError:
+                pass
 
     return {
         "ok": True,
+        "execution_succeeded": True,
+        "state_committed": state_committed,
         "session_id": session_id,
         "robot_id": resolved_id,
         "step_idx": step_idx,
@@ -255,6 +319,7 @@ def step_stateful_session(
         "qvel": qvel_list,
         "eef_xyz": eef_xyz,
         "peak_joint_velocity_rad_s": peak_vel,
+        "safety_limit_rad_s": safety_limit_rad_s,
     }
 
 
@@ -269,7 +334,10 @@ def write_interactive_canvas_replay_html(
     safety_limit_rad_s: float,
     episode_records: list,
 ):
-    payload_json = json.dumps(
+    resolved_id_html = _escape_html_text(resolved_id)
+    mujoco_version_html = _escape_html_text(mujoco.__version__)
+    csp_nonce = secrets.token_urlsafe(16)
+    payload_json = _script_safe_json(
         {
             "robot_id": resolved_id,
             "mujoco_version": mujoco.__version__,
@@ -278,9 +346,9 @@ def write_interactive_canvas_replay_html(
         }
     )
     rows_html = "".join(
-        f"<tr><td>#{r['episode']}</td><td>{r['seed']}</td>"
+        f"<tr><td>#{_escape_html_text(r['episode'])}</td><td>{_escape_html_text(r['seed'])}</td>"
         f"<td><span class='badge {'pass' if r['succeeded'] else 'fail'}'>{'PASS' if r['succeeded'] else 'FAIL'}</span></td>"
-        f"<td>{r['failure_mode']}</td><td>{r['peak_velocity_rad_s']:.3f} rad/s</td><td>{r['final_distance_m']:.4f} m</td></tr>"
+        f"<td>{_escape_html_text(r['failure_mode'])}</td><td>{r['peak_velocity_rad_s']:.3f} rad/s</td><td>{r['final_distance_m']:.4f} m</td></tr>"
         for r in episode_records
     )
 
@@ -288,7 +356,8 @@ def write_interactive_canvas_replay_html(
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>Dirgha Harness 2.0 — MuJoCo {mujoco.__version__} Interactive Kinematic &amp; Telemetry Replay Studio</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-{csp_nonce}'; script-src-attr 'none'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; font-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Dirgha Harness 2.0 — MuJoCo {mujoco_version_html} Interactive Kinematic &amp; Telemetry Replay Studio</title>
 <style>
   *, *::before, *::after {{ box-sizing: border-box; }}
   body {{ font-family: system-ui, -apple-system, sans-serif; margin: 0; padding: 16px; background: #0f172a; color: #f8fafc; }}
@@ -315,12 +384,12 @@ def write_interactive_canvas_replay_html(
 </head>
 <body>
   <div class="header">
-    <h2>Dirgha 2.0 — MuJoCo {mujoco.__version__} Interactive Kinematic &amp; Telemetry Studio ({resolved_id})</h2>
+    <h2>Dirgha 2.0 — MuJoCo {mujoco_version_html} Interactive Kinematic &amp; Telemetry Studio ({resolved_id_html})</h2>
     <span style="font-family:monospace;font-size:12px;color:#94a3b8;">Lokahi Rule 17 Limit: {safety_limit_rad_s:.2f} rad/s</span>
   </div>
 
   <div class="kpi-row">
-    <div class="kpi">Robot Model<strong>{resolved_id}</strong></div>
+    <div class="kpi">Robot Model<strong>{resolved_id_html}</strong></div>
     <div class="kpi">Success Rate<strong>{successes}/{episodes} ({successes/max(1,episodes)*100:.1f}%)</strong></div>
     <div class="kpi">Wilson 95% CI<strong>[{ci_low}, {ci_high}]</strong></div>
     <div class="kpi">Peak Joint Velocity<strong>{max_vel_observed:.3f} rad/s</strong></div>
@@ -351,7 +420,7 @@ def write_interactive_canvas_replay_html(
     <tbody>{rows_html}</tbody>
   </table>
 
-  <script>
+  <script nonce="{csp_nonce}">
     const DATA = {payload_json};
     let currentEp = 0;
     let currentFrame = 0;
@@ -486,8 +555,12 @@ def write_interactive_canvas_replay_html(
   </script>
 </body>
 </html>"""
-    with open(replay_html_path, "w", encoding="utf-8") as f:
+    write_flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(replay_html_path, write_flags, 0o666)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write(html)
+        f.flush()
+        os.fsync(f.fileno())
 
 
 def run_suite(
@@ -497,10 +570,24 @@ def run_suite(
     safety_limit_rad_s: float = 4.0,
     mjcf_path: str = "",
     mjcf_xml: str = "",
+    replay_html_path: str = "",
 ):
+    if episodes < 1 or episodes > 20 or steps_per_episode < 1 or steps_per_episode > 2000 or episodes * steps_per_episode > 40_000:
+        raise ValueError("evaluation work exceeds the budget of 20 episodes, 2000 steps each, or 40000 total steps")
+    safety_limit_rad_s = validate_safety_limit(safety_limit_rad_s)
     model, resolved_id = load_mujoco_model(robot_id, mjcf_path, mjcf_xml)
     data = mujoco.MjData(model)
     eef_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, "eef")
+    if eef_id < 0:
+        raise ValueError("robot model is missing the required eef site")
+    if not replay_html_path:
+        raise ValueError("replay output path is required")
+    replay_html_path = os.path.abspath(replay_html_path)
+    if os.path.realpath(os.path.dirname(replay_html_path)) != os.path.realpath("data/replays"):
+        raise ValueError("replay output must be inside data/replays")
+    if os.path.lexists(replay_html_path):
+        raise FileExistsError(f"replay output already exists: {replay_html_path}")
+    os.makedirs(os.path.dirname(replay_html_path), exist_ok=True)
     target_pos = np.array([0.45, 0.35, 0.0])
 
     q_goal_2d = solve_2link_ik(0.45, 0.35)
@@ -537,6 +624,7 @@ def run_suite(
                 data.ctrl[extra] = float(-2.0 * data.qpos[extra] - 0.5 * data.qvel[extra])
 
             mujoco.mj_step(model, data)
+            validate_simulation_state(data)
 
             abs_vels = np.abs(data.qvel[: model.nv])
             peak_step_vel = float(np.max(abs_vels))
@@ -552,7 +640,7 @@ def run_suite(
                 )
 
             if step % 10 == 0 or step == steps_per_episode - 1:
-                eef_xyz = data.site_xpos[eef_id] if eef_id >= 0 else np.zeros(3)
+                eef_xyz = data.site_xpos[eef_id]
                 action_trace_lines.append(
                     f"ep={ep}:s={step}:q=[{data.qpos[0]:.4f},{data.qpos[1]:.4f}]:u=[{ctrl_2d[0]:.4f},{ctrl_2d[1]:.4f}]"
                 )
@@ -567,7 +655,7 @@ def run_suite(
                     }
                 )
 
-        final_eef = data.site_xpos[eef_id] if eef_id >= 0 else np.zeros(3)
+        final_eef = data.site_xpos[eef_id]
         dist = float(np.linalg.norm(final_eef[:2] - target_pos[:2]))
         vel_ok = ep_peak_vel <= safety_limit_rad_s
         succeeded = (dist < 0.08) and vel_ok
@@ -621,8 +709,6 @@ def run_suite(
     trace_material = "\n".join(action_trace_lines)
     ci_low, ci_high = wilson_ci_95(successes, episodes)
 
-    os.makedirs("data", exist_ok=True)
-    replay_html_path = os.path.abspath("data/replay.html")
     write_interactive_canvas_replay_html(
         replay_html_path,
         resolved_id,
@@ -666,8 +752,11 @@ def run_acceptance_matrix(
       4. S13–S16: Nominal seeded variations (CRITICAL)
       5. S17–S20: Actuator Bus Voltage Droop (-15% torque limit) and nominal seeded variations (CRITICAL)
     """
+    safety_limit_rad_s = validate_safety_limit(safety_limit_rad_s)
     base_model, resolved_id = load_mujoco_model(robot_id)
     eef_id = mujoco.mj_name2id(base_model, mujoco.mjtObj.mjOBJ_SITE, "eef")
+    if eef_id < 0:
+        raise ValueError("robot model is missing the required eef site")
     target_pos = np.array([0.45, 0.35, 0.0])
     q_goal_2d = solve_2link_ik(0.45, 0.35)
 
@@ -728,11 +817,12 @@ def run_acceptance_matrix(
             for j in range(min(model.nu, model.nv)):
                 data.ctrl[j] = float(np.clip(tau_task[j], -torque_clip, torque_clip))
             mujoco.mj_step(model, data)
+            validate_simulation_state(data)
             step_vel = float(np.max(np.abs(data.qvel[: model.nv])))
             if step_vel > peak_vel:
                 peak_vel = step_vel
 
-        final_eef = data.site_xpos[eef_id] if eef_id >= 0 else np.zeros(3)
+        final_eef = data.site_xpos[eef_id]
         dist = float(np.linalg.norm(final_eef[:2] - target_pos[:2]))
         vel_ok = peak_vel <= safety_limit_rad_s
         passed = (dist < 0.085) and vel_ok
@@ -772,14 +862,16 @@ def run_acceptance_matrix(
     gate_verdict = (
         "PASS_GO_LIVE_APPROVED"
         if critical_failed == 0 and passed_count == len(scenarios_spec)
-        else ("CONDITIONAL_PASS" if critical_failed == 0 else "BLOCKED_CRITICAL_FAILURE")
+        else "BLOCKED_INCOMPLETE_OR_FAILED_MATRIX"
     )
 
     out = {
-        "ok": critical_failed == 0,
+        "ok": True,
+        "execution_succeeded": True,
         "mujoco_version": mujoco.__version__,
         "site_name": site_name,
         "robot_id": resolved_id,
+        "safety_limit_rad_s": safety_limit_rad_s,
         "total_scenarios": len(scenarios_spec),
         "passed_scenarios": passed_count,
         "critical_failures": critical_failed,
@@ -806,8 +898,16 @@ def main():
     parser.add_argument("--safety-limit", type=float, default=4.0)
     parser.add_argument("--session-id", default="sim_01")
     parser.add_argument("--seed", type=int, default=1000)
-    parser.add_argument("--action", default="[0.1, -0.1]")
+    parser.add_argument("--action", default="")
+    parser.add_argument("--state-file", default="")
+    parser.add_argument("--replay-html-path", default="")
     args = parser.parse_args()
+    if args.episodes < 1 or args.episodes > 20 or args.steps < 1 or args.steps > 2000 or args.episodes * args.steps > 40_000:
+        parser.error("episodes and steps exceed the evaluation work budget")
+    try:
+        args.safety_limit = validate_safety_limit(args.safety_limit)
+    except ValueError as error:
+        parser.error(str(error))
 
     if args.mode == "inspect":
         print(json.dumps(inspect_model(args.robot, args.mjcf_path, args.mjcf_xml)))
@@ -816,12 +916,16 @@ def main():
             robot_id=args.robot, site_name=args.site, safety_limit_rad_s=args.safety_limit
         )
     elif args.mode in ("step", "reset"):
-        try:
-            act_vals = json.loads(args.action)
+        if not args.state_file:
+            parser.error("--state-file is required for step and reset")
+        act_vals = []
+        if args.mode == "step":
+            try:
+                act_vals = json.loads(args.action)
+            except (TypeError, ValueError):
+                parser.error("--action must be a JSON array")
             if not isinstance(act_vals, list):
-                act_vals = [0.0, 0.0]
-        except Exception:
-            act_vals = [0.0, 0.0]
+                parser.error("--action must be a JSON array")
         print(
             json.dumps(
                 step_stateful_session(
@@ -830,10 +934,14 @@ def main():
                     act_vals,
                     reset=(args.mode == "reset"),
                     seed=args.seed,
+                    state_file=args.state_file,
+                    safety_limit_rad_s=args.safety_limit,
                 )
             )
         )
     else:
+        if not args.replay_html_path:
+            parser.error("--replay-html-path is required for eval")
         run_suite(
             robot_id=args.robot,
             episodes=args.episodes,
@@ -841,6 +949,7 @@ def main():
             safety_limit_rad_s=args.safety_limit,
             mjcf_path=args.mjcf_path,
             mjcf_xml=args.mjcf_xml,
+            replay_html_path=args.replay_html_path,
         )
 
 

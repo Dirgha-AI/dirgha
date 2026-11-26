@@ -203,6 +203,36 @@ describe("extractToolIntent & LOKAHI Runtime Permission Engine", () => {
     expect(ssrfBlocked.allowed).toBe(false);
   });
 
+  it("evaluates canonical permission checks through the public check seam", () => {
+    const cwd = makeTempDir();
+    const request = { tool: "fs_read", action: "read" as const, target: "README.md" };
+    const offEngine = createRuntimePermissionEngine({ cwd, modules: PROFILE_PRESETS.developer });
+    expect(offEngine.check(request)).toMatchObject({ allowed: true, requiresApproval: false });
+
+    const enforceEngine = createRuntimePermissionEngine({ cwd, modules: PROFILE_PRESETS.enterprise });
+    expect(enforceEngine.check({ tool: "shell", action: "exec", target: "sudo rm -fr /" }).allowed).toBe(false);
+  });
+
+  it("preserves non-critical approvals and fails critical shell closed", () => {
+    const cwd = makeTempDir();
+    const engine = createRuntimePermissionEngine({
+      cwd,
+      modules: PROFILE_PRESETS.enterprise,
+    });
+
+    for (const call of [
+      { id: "write", name: "fs_write", input: { path: "inside.txt", content: "x" } },
+      { id: "network", name: "browser", input: { action: "goto", url: "https://example.com" } },
+    ]) {
+      expect(engine.checkCall(call)).toMatchObject({ allowed: true, requiresApproval: true });
+    }
+    expect(engine.checkCall({
+      id: "shell",
+      name: "shell",
+      input: { command: "echo approved-only" },
+    })).toMatchObject({ allowed: false, requiresApproval: false });
+  });
+
   it("fails closed in enforce mode when WASM gate is missing, throws, or returns unknown verdict", () => {
     const cwd = makeTempDir();
     const safeCall = { id: "s1", name: "shell", input: { command: "echo hello" } };
@@ -322,5 +352,46 @@ describe("extractToolIntent & LOKAHI Runtime Permission Engine", () => {
     expect(executed).toBe(false);
     expect(result.isError).toBe(true);
     expect(result.content).toContain("Permission denied");
+  });
+
+  it("blocks approval-required tool execution until a one-shot approval is supplied", async () => {
+    const cwd = makeTempDir();
+    let executed = 0;
+    const registry = createToolRegistry();
+    registry.register({
+      name: "fs_write",
+      description: "stub write",
+      inputSchema: { type: "object", properties: { path: { type: "string" } } },
+      execute: async () => {
+        executed += 1;
+        return { content: "wrote", isError: false };
+      },
+    });
+    const permission = {
+      checkCall: () => ({ allowed: true, reason: "write requires approval", requiresApproval: true }),
+    };
+    const executor = createToolExecutor({
+      registry,
+      cwd,
+      env: {},
+      sessionId: "approval-test",
+      permission,
+    });
+    const call = { id: "write-1", name: "fs_write", input: { path: "inside.txt" } };
+    const signal = new AbortController().signal;
+
+    expect(executor.checkPermission?.(call)).toEqual({
+      allowed: true,
+      reason: "write requires approval",
+      requiresApproval: true,
+    });
+    const blocked = await executor.execute(call, signal);
+    expect(blocked.isError).toBe(true);
+    expect(blocked.content).toContain("Approval required");
+    expect(executed).toBe(0);
+
+    const approved = await executor.execute(call, signal, { permissionApproved: true });
+    expect(approved.isError).toBe(false);
+    expect(executed).toBe(1);
   });
 });

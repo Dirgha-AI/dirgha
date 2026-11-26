@@ -12,7 +12,7 @@
  */
 
 import { stdin, stdout } from "node:process";
-import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
@@ -22,6 +22,7 @@ import {
   startDeviceAuth,
 } from "../../integrations/device-auth.js";
 import { defaultTheme, style } from "../../tui/theme.js";
+import { writePrivateFile } from "../../utils/fs.js";
 import type { Subcommand } from "./index.js";
 
 const PROVIDER_ENV: Record<string, string> = {
@@ -63,16 +64,7 @@ async function readKeys(): Promise<Record<string, string>> {
 
 async function writeKeys(store: Record<string, string>): Promise<void> {
   await mkdir(join(homedir(), ".dirgha"), { recursive: true });
-  await writeFile(
-    keyStorePath(),
-    JSON.stringify(store, null, 2) + "\n",
-    "utf8",
-  );
-  try {
-    await chmod(keyStorePath(), 0o600);
-  } catch {
-    /* non-POSIX */
-  }
+  await writePrivateFile(keyStorePath(), JSON.stringify(store, null, 2) + "\n");
 }
 
 async function promptHidden(prompt: string): Promise<string> {

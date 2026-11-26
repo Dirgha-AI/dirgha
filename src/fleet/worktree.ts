@@ -15,13 +15,22 @@
  */
 
 import { execFile, execFileSync } from 'node:child_process';
-import { existsSync, readdirSync, rmSync, symlinkSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { existsSync, readdirSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
+import { join, normalize, relative } from 'node:path';
 import { promisify } from 'node:util';
 import { safeEnvironment } from '../utils/env.js';
 import type { WorktreeHandle } from './types.js';
 
 const pexec = promisify(execFile);
+
+function canonicalPath(path: string): string {
+  const normalized = /^[A-Za-z]:[\\/]/.test(path) ? normalize(path) : path;
+  try {
+    return realpathSync.native(normalized);
+  } catch {
+    return normalized;
+  }
+}
 
 /**
  * Best-effort symlink every node_modules directory found up to 4 levels deep
@@ -48,7 +57,7 @@ function linkNodeModules(repoRoot: string, worktreePath: string): void {
           const parentDir = join(linkPath, '..');
           try {
             if (existsSync(parentDir) && !existsSync(linkPath)) {
-              symlinkSync(sourcePath, linkPath, 'dir');
+              symlinkSync(sourcePath, linkPath, process.platform === 'win32' ? 'junction' : 'dir');
             }
           } catch {
             // best effort
@@ -114,7 +123,7 @@ export async function createWorktree(
   branch: string,
   opts: CreateWorktreeOptions,
 ): Promise<WorktreeHandle> {
-  const { repoRoot } = opts;
+  const repoRoot = canonicalPath(opts.repoRoot);
   const base = opts.base ?? 'HEAD';
   const worktreeBase = opts.worktreeBase ?? '.fleet';
   const safeName = branch.replace(/\//g, '_');
@@ -216,7 +225,7 @@ export function parseWorktreePorcelain(stdout: string, repoRoot: string): Worktr
     const head = /^HEAD (.+)$/m.exec(block)?.[1] ?? '';
     const branch = (/^branch (.+)$/m.exec(block)?.[1] ?? '').replace(/^refs\/heads\//, '');
     if (!path) continue;
-    out.push({ path, branch: branch || '(detached)', repoRoot, baseCommit: head });
+    out.push({ path: canonicalPath(path), branch: branch || '(detached)', repoRoot, baseCommit: head });
   }
   return out;
 }

@@ -17,8 +17,8 @@ concurrency:
 jobs:
   publish-npm:
     name: Publish @dirgha/code to npm
-    # Never publish before the kernel and gate artifacts build.
-    needs: [build-native, build-wasm]
+    # Publish only after the tagged Release, checksums and signatures exist.
+    needs: [github-release]
     runs-on: ubuntu-latest
     environment: npm
     permissions:
@@ -48,18 +48,6 @@ jobs:
       - run: npm test
       - name: Packaged-install smoke test
         run: npm run test:pack
-
-      - name: Generate CycloneDX and SPDX SBOMs
-        run: |
-          npm sbom --sbom-format cyclonedx > sbom.cdx.json
-          npm sbom --sbom-format spdx > sbom.spdx.json
-
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: sbom
-          path: |
-            sbom.cdx.json
-            sbom.spdx.json
 
       - name: Publish with OIDC provenance
         run: npm publish --provenance --access public
@@ -138,9 +126,28 @@ jobs:
           name: lokahi-gate-wasm
           path: release-artifacts/*
 
+  build-sbom:
+    name: Generate CycloneDX and SPDX SBOMs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - name: Generate SBOMs from the locked dependency tree
+        run: |
+          npm sbom --sbom-format cyclonedx > sbom.cdx.json
+          npm sbom --sbom-format spdx > sbom.spdx.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: sbom
+          path: |
+            sbom.cdx.json
+            sbom.spdx.json
+
   github-release:
     name: Create GitHub Release with Signed Checksums
-    needs: [publish-npm, build-native, build-wasm]
+    needs: [build-native, build-wasm, build-sbom]
     runs-on: ubuntu-latest
     permissions:
       contents: write

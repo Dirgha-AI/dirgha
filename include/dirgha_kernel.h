@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * Provides zero-copy C-ABI bindings for C/C++, Python (`ctypes` / `PyO3`), and Node.js (`N-API` / `ffi-rs`)
- * to invoke `lokahi-gate` (`wasm32-wasip1` & native `cdylib`).
+ * to invoke `lokahi-gate` (`wasm32-unknown-unknown` & native `cdylib`).
  */
 
 #ifndef DIRGHA_KERNEL_H
@@ -25,7 +25,7 @@ int32_t lokahi_wasm_run_red_team_50(void);
 /**
  * Evaluate a UTF-8 command or tool payload buffer `(ptr, len)` against the 18 Lokahi
  * safety rules (shell flag permutation tokenizer, base64 pipe decoder, cloud metadata SSRF,
- * path traversal, Shannon entropy secret check, and Rule 14/18 S2 hardware gating) in `<1 ms`.
+ * path traversal, Shannon entropy secret check, and Rule 14/18 S2 hardware gating) with a bounded evaluator.
  *
  * @param ptr            Pointer to UTF-8 payload bytes.
  * @param len            Byte length of `ptr`.

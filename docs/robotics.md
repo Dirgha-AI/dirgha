@@ -1,5 +1,7 @@
 # Robotics and physical AI
 
+> **Experimental:** excluded from the Dirgha 2.0.2 RC supported scope.
+
 Dirgha runs robot work through the same harness and gate as code. Today that means simulation in MuJoCo. Real-robot adapters are on the roadmap.
 
 ## Requirements

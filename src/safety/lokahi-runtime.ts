@@ -397,12 +397,14 @@ export function createRuntimePermissionEngine(
       }
     }
 
+    let policyRequiresApproval = false;
     if (!denyReason) {
       // Also run policy rules (e.g., write-outside-cwd)
       const polDecision =
         opts.wasmLoader === undefined
           ? policyEngine.evaluate(req)
           : defaultEngine.check(req);
+      policyRequiresApproval = polDecision.requiresApproval;
       if (!polDecision.allowed) {
         denyReason = polDecision.reason;
       }
@@ -423,7 +425,11 @@ export function createRuntimePermissionEngine(
       };
     }
 
-    return defaultEngine.check(req);
+    const decision = defaultEngine.check(req);
+    return {
+      ...decision,
+      requiresApproval: decision.requiresApproval || policyRequiresApproval,
+    };
   };
 
   return {

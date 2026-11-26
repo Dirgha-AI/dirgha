@@ -1,13 +1,17 @@
 # Dirgha Enterprise Stack — Commercial & Sovereign Deployment Guide
 
+> **Experimental:** excluded from the Dirgha 2.0.2 RC supported scope.
+
 Dirgha 2.0 is designed around **progressive governance**: solo developers get a fast, zero-friction local coding agent out of the box, while security teams, regulated enterprises, and robotics integrators can turn on **LOKAHI** policy enforcement, **Arniko** supply-chain scanning, **Ahimsa AI** impact manifests, and **Open GPU Cloud Market** data-residency controls using standard profiles or an IT-managed organization lock.
+
+> **Evaluation boundary:** This guide maps implemented controls to deployment workflows. It is not a security certification, regulatory conformity assessment, production support commitment, or physical-hardware deployment claim. Provider compliance metadata is provider-declared until independently attested, and Dirgha has not completed an independent third-party penetration test.
 
 ## 1. Unified Stack Architecture
 
 | Layer | Component | Default in `developer` | Purpose |
 |---|---|---|---|
 | **Run** | **Dirgha 2.0** (`@dirgha/code`) | Always On | Coding CLI/TUI, 29 built-in tools, fleet/DAG worktrees, 24-tool Rust MCP kernel, MuJoCo robotics harness |
-| **Compute** | **Open GPU Cloud Market** (`src/gpu/`) | On | Multi-cloud GPU routing (RunPod, Modal, Lambda, Vast.ai + third-party certified providers via `specs/GPU_PROVIDER_SCHEMA.json`) with spend caps & jurisdiction filters |
+| **Compute** | **Open GPU Cloud Market** (`src/gpu/`) | On | Multi-cloud GPU routing (RunPod, Modal, Lambda, Vast.ai + custom manifests via `specs/GPU_PROVIDER_SCHEMA.json`) with spend caps, jurisdiction filters, and provider-declared compliance metadata |
 | **Enforce** | **LOKAHI** (`lokahi_gate.wasm` + manifest policy) | Off (Opt-in) | Fail-closed capability firewall (`off` / `advisory` / `enforce`), S2 Ed25519 human approvals, signed hash-chained evidence |
 | **Scan** | **Arniko Bridge** (`dirgha scan`) | Off (Opt-in) | Secret, SAST, and SBOM/CVE scanning (`gitleaks`, `semgrep`, `trivy`) with OASIS SARIF v2.1.0 output |
 | **Assess** | **Ahimsa AI Bridge** (`src/safety/ahimsa-bridge.ts`) | Off (Opt-in) | Validates Ahimsa impact/consent manifests and compiles them into LOKAHI tool + GPU residency policies |
@@ -83,7 +87,7 @@ Behavior guarantees:
 Cloud providers can onboard to Dirgha's GPU market without forking the codebase:
 
 1. Scaffold a compliant manifest or run the zero-dependency reference partner server (`examples/gpu-provider-starter/server.mjs`) implementing `specs/GPU_PROVIDER_SCHEMA.json` (`/catalog`, `/instances`, `/instances/{id}`).
-2. Certify and register the provider locally (with automatic schema validation + SSRF/DNS checks).
+2. Validate and register the provider locally (with automatic schema validation + SSRF/DNS checks). This is not a third-party security attestation.
 3. Route workloads to the cheapest compliant GPU across all built-in + third-party providers and export RFC-4180 finance chargeback CSVs:
 
 ```bash
@@ -94,23 +98,25 @@ dirgha gpu find --vram=24 --jurisdiction=EU --compliance=soc2,gdpr --max-price=2
 dirgha gpu chargeback --csv > gpu-chargeback.csv
 ```
 
-See `docs/gpu-cloud-market.md` for the full provider certification guide.
+See `docs/gpu-cloud-market.md` for the provider schema and endpoint validation guide.
 
 ## 5. LOKAHI Cryptography, Conformance & Arniko Automation
 
-- **Signed Boundary Manifests (`dirgha policy`)**: RFC-8785 JCS canonicalization + Ed25519 signing/verification (`dirgha policy keygen|init|sign|verify|evidence`) and dual-control S2 approval tickets (`dirgha policy approve --ttl=45` honoring the 45-second Ahimsa window with replay nonce defense).
+- **Signed Boundary Manifests (`dirgha policy`)**: RFC-8785 JCS canonicalization + Ed25519 signing/verification (`dirgha policy keygen|init|sign|verify|evidence`) and S2 approval tickets from one configured trusted approver distinct from the agent key (`dirgha policy approve --ttl=45` honoring the 45-second Ahimsa window with replay nonce defense). Multi-steward and k-of-n routing are not shipped.
 - **LOKAHI v1.1 Conformance & Argument Rules**: Regex, glob, exact, and forbidden (`null`) argument-level policies enforced in `src/safety/lokahi-runtime.ts`, plus an SSRF-guarded external HTTP gateway client (`src/safety/lokahi-conformance.ts`).
 - **Opt-in Arniko Runtime Hooks**: Zero-friction in `developer` profile; in `team` and `enterprise` profiles, `onAgentOutput` blocks hardcoded secrets on file writes and `onPreCommit` scans workspaces before `git commit`/`push` via `dirgha-builtin-secrets` (plus optional `gitleaks`/`semgrep`/`trivy` CLIs with OASIS SARIF v2.1.0 output).
 - **Enterprise Control Plane UI**: `npm run dev` serves the 4-tab Governance, GPU Market Certifier, Arniko SARIF Scanner, and Physical AI Cockpit on port `3000`.
 
-## 6. Regulatory & Standards Alignment
+## 6. Regulatory & Standards Control Mapping
+
+The table identifies controls that may support an assessment; it does not assert certification or conformity with any standard or regulation.
 
 | Standard / Regulation | Dirgha Stack Capability |
 |---|---|
 | **EU AI Act (High-Risk & GPAI)** | LOKAHI fail-closed capability gate, human-in-the-loop S2 Ed25519 approvals, Ahimsa risk/consent manifests, Compliance Evidence Packs (`dirgha policy evidence`) |
 | **NIST AI RMF 1.0 (Govern / Map / Measure / Manage)** | Profiled governance controls, Arniko SARIF vulnerability measurement, reproducible MuJoCo evaluation |
-| **ISO/IEC 42001 (AIMS)** | Org-wide immutable `/etc/dirgha/policy.json`, signed decision ledger, verifiable tool & argument boundaries |
-| **EU Cyber Resilience Act (CRA)** | CycloneDX SBOM & OpenVEX (`sbom-vex`), Arniko SARIF v2.1.0 scanning, OS-CSPRNG cryptographic keys |
+| **ISO/IEC 42001 (AIMS)** | IT-managed read-only `/etc/dirgha/policy.json` lock, signed decision ledger, verifiable tool & argument boundaries |
+| **EU Cyber Resilience Act (CRA)** | Caller-signed CycloneDX SBOM & CSAF/VEX (`sbom-vex`) with an external Ed25519 key, plus Arniko SARIF v2.1.0 scanning; conformity assessment remains separate |
 | **India DPDP / GDPR Data Residency** | Local-first BYOK + Ollama/llama.cpp offline execution, GPU provider jurisdiction & compliance routing (`soc2`, `iso27001`, `dpdp`, `gdpr`) |
 
 ## 7. Commercial Packaging Tiers
@@ -119,9 +125,9 @@ See `docs/gpu-cloud-market.md` for the full provider certification guide.
 |---|---|---|
 | **Open Core (OSS)** | Apache-2.0 (`@dirgha/code`) | Full coding CLI/TUI, 29 tools, 40 subcommands, 24-tool Rust MCP kernel, local WASM gate, Open GPU Cloud Market SDK |
 | **Team** | Commercial Support & Rule Packs | Curated LOKAHI policy packs, Arniko pre-commit hooks & CI SARIF templates, multi-provider GPU budget & chargeback CSVs |
-| **Enterprise Sovereign** | Private Stack (`docker-compose.private-stack.yml` + `deploy/k8s/`) | Org Policy Lock rollout, Ed25519 manifest signing, air-gapped local LLM + private GPU cluster routing, auditor evidence exports |
-| **Robotics Integrator (SAT)** | Enterprise + Physical-AI Pack | MuJoCo CI harnesses, hardware S2 approval workflows, Control Plane mobile approvals, custom actuator/VLA adapters |
-| **GPU Cloud Partner Program** | Certified Provider Listing | Reference starter server (`examples/gpu-provider-starter/`), certification against `specs/GPU_PROVIDER_SCHEMA.json`, marketplace listing |
+| **Enterprise Sovereign** | Private Stack (`docker-compose.private-stack.yml` + `deploy/k8s/`) | Org Policy Lock rollout, Ed25519 manifest signing, air-gapped local LLM + experimental private GPU market routing, auditor evidence exports; production cluster orchestration is not shipped |
+| **Robotics Integrator (SAT)** | Enterprise + Physical-AI Pack | MuJoCo CI harnesses, simulation S2 approval workflows, Control Plane mobile approvals; physical actuator deployment and custom hardware adapters are not shipped |
+| **GPU Cloud Partner Program** | Provider Schema Validation Listing | Reference starter server (`examples/gpu-provider-starter/`), local validation against `specs/GPU_PROVIDER_SCHEMA.json`, marketplace listing; independent compliance attestation remains separate |
 
 ## 8. Quickstart Private Stack Deployment (Docker Compose & Kubernetes)
 

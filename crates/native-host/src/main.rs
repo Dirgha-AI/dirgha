@@ -3,22 +3,23 @@ use arniko_audit::{
     export_sarif_v2_1_json, normalize_and_deduplicate, scan_directory, FindingSeverity,
     RawScannerFinding,
 };
-use dirgha_core::SafetyClass;
+use dirgha_core::{harden_private_paths, SafetyClass};
 use dtrack_rs::{
-    generate_csaf_2_0_vex_attestation, parse_sbom_document, VexJustification, VexStatement,
-    VexStatus,
+    generate_csaf_2_0_vex_attestation, load_external_signing_key, DTRACK_SIGNING_KEY_ENV,
+    SbomComponent, SbomDocumentFormat,
 };
 use flywheel_engine::{
     run_rsi_arena_benchmark, AgentPilotSearchState, HarnessRecipeLockfile, HelixDimension,
 };
 use lokahi_gate::{evaluate_proposal, run_lokahi_50_red_team_suite, ActionProposal, AuditLedger};
-use memory_mgp::{MgpMemoryStore, OriginBoundVault, RobotEpisodeTrace, VaultItemKind};
-use native_host::{generate_cockpit_token, JsonRpcRequest, NativeHostDaemon};
-use serde_json::{json, Value};
+use memory_mgp::{MgpMemoryStore, OriginBoundVault, VaultItemKind};
+use native_host::{generate_cockpit_token, JsonRpcRequest, NativeHostDaemon, MAX_NATIVE_MESSAGE_BYTES};
+use serde_json::json;
 use std::fs;
 use std::io::{self, BufRead, Read, Write};
-use std::path::PathBuf;
-use std::process::Command;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicUsize;
+use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 fn main() {
@@ -26,6 +27,9 @@ fn main() {
     let mode = args.get(1).map(|s| s.as_str()).unwrap_or("--self-test");
 
     match mode {
+        "--help" | "-h" | "help" => {
+            println!("Usage: dirgha-native-host <command>\n\nCommands: --mcp, --native-messaging, audit, scan-repo, flywheel, benchmark, eval-robot, gateway-demo, gateway, sbom-vex, computer, cockpit, app, acceptance, live-llm, providers, --self-test\n\ncockpit options: --serve --app --port <port> --host <host> [--once] [--cockpit-token <token>]; DIRGHA_COCKPIT_TOKEN is also supported; generated loopback tokens are delivered only through a private file whose path is logged; non-loopback binds require an explicit token\ngateway options: --port <port> --host <host> [--token <token>]; non-loopback binds require --token or DIRGHA_GATEWAY_TOKEN\nsbom-vex requires DIRGHA_DTRACK_SIGNING_KEY to name an existing Ed25519 seed file outside the workspace");
+        }
         "--mcp" => run_mcp_stdio_loop(),
         "--native-messaging" => run_native_messaging_loop(),
         "audit" => run_cli_audit(),
@@ -46,17 +50,99 @@ fn main() {
         "acceptance" => run_cli_acceptance(),
         "live-llm" => run_cli_live_llm(args.get(2).map(|s| s.as_str())),
         "providers" => run_cli_providers(),
-        _ => run_self_test_and_benchmark(),
+        "--self-test" => run_self_test_and_benchmark(),
+        _ => {
+            eprintln!("Unknown command: {mode}\nRun with --help for usage.");
+            std::process::exit(2);
+        }
     }
+}
+
+fn must_open_daemon() -> NativeHostDaemon {
+    NativeHostDaemon::open_workspace(".").unwrap_or_else(|error| {
+        eprintln!("Cannot open the persistent audit ledger: {error}");
+        std::process::exit(1);
+    })
+}
+
+fn must_open_daemon_with_cockpit_token(token: String) -> NativeHostDaemon {
+    NativeHostDaemon::open_workspace_with_cockpit_token(".", token).unwrap_or_else(|error| {
+        eprintln!("Cannot open the persistent audit ledger: {error}");
+        std::process::exit(1);
+    })
+}
+
+fn write_private_cockpit_token(directory: &Path, token: &str) -> io::Result<PathBuf> {
+    fs::create_dir_all(directory)?;
+    let metadata = fs::symlink_metadata(directory)?;
+    if !metadata.is_dir() {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "cockpit token directory is not a directory"));
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if metadata.file_attributes() & 0x0000_0400 != 0 {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "cockpit token directory cannot be a reparse point"));
+        }
+    }
+    harden_private_paths(&[], &[directory.to_path_buf()])?;
+    let directory = fs::canonicalize(directory)?;
+    let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
+    let path = directory.join(format!("bearer-token-{}-{nonce}", std::process::id()));
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.custom_flags(0x0020_0000);
+    }
+    let result: io::Result<PathBuf> = (|| {
+        let mut file = options.open(&path)?;
+        file.write_all(token.as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        harden_private_paths(&[path.clone()], &[])?;
+        Ok(path.clone())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&path);
+    }
+    result
+}
+
+fn generated_cockpit_token_file(token: &str) -> io::Result<PathBuf> {
+    #[cfg(windows)]
+    let home = std::env::var_os("USERPROFILE").filter(|value| !value.is_empty()).or_else(|| std::env::var_os("HOME").filter(|value| !value.is_empty()));
+    #[cfg(not(windows))]
+    let home = std::env::var_os("HOME").filter(|value| !value.is_empty()).or_else(|| std::env::var_os("USERPROFILE").filter(|value| !value.is_empty()));
+    let home = home.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "USERPROFILE/HOME is not set"))?;
+    write_private_cockpit_token(&PathBuf::from(home).join(".dirgha").join("cockpit"), token)
 }
 
 /// Line-delimited JSON-RPC 2.0 stdio loop for Model Context Protocol (`dirgha-native-host --mcp`).
 fn run_mcp_stdio_loop() {
     let stdin = io::stdin();
+    let mut input = stdin.lock();
     let mut stdout = io::stdout();
-    let mut daemon = NativeHostDaemon::new();
+    let mut daemon = must_open_daemon();
 
-    for line in stdin.lock().lines().map_while(Result::ok) {
+    loop {
+        let mut line = String::new();
+        let bytes = (&mut input).take((MAX_NATIVE_MESSAGE_BYTES + 1) as u64).read_line(&mut line);
+        match bytes {
+            Ok(0) => break,
+            Ok(count) if count > MAX_NATIVE_MESSAGE_BYTES => {
+                eprintln!("MCP message exceeds the {MAX_NATIVE_MESSAGE_BYTES}-byte limit");
+                break;
+            }
+            Ok(_) => {}
+            Err(_) => break,
+        }
         if line.trim().is_empty() {
             continue;
         }
@@ -74,7 +160,7 @@ fn run_mcp_stdio_loop() {
 fn run_native_messaging_loop() {
     let mut stdin = io::stdin().lock();
     let mut stdout = io::stdout().lock();
-    let mut daemon = NativeHostDaemon::new();
+    let mut daemon = must_open_daemon();
 
     loop {
         let mut len_buf = [0u8; 4];
@@ -82,6 +168,10 @@ fn run_native_messaging_loop() {
             break;
         }
         let len = u32::from_le_bytes(len_buf) as usize;
+        if len > MAX_NATIVE_MESSAGE_BYTES {
+            eprintln!("Native message exceeds the {MAX_NATIVE_MESSAGE_BYTES}-byte limit");
+            break;
+        }
         let mut payload = vec![0u8; len];
         if stdin.read_exact(&mut payload).is_err() {
             break;
@@ -180,113 +270,96 @@ fn run_cli_flywheel() {
 /// CLI Subcommand: `dirgha-native-host eval-robot` (Lazy-loads `plugins/robotics-physical-ai/mujoco_eval_sidecar.py`,
 /// computes deterministic `repro_hash` in `crates/memory-mgp`, and gates kinematics via `crates/lokahi-gate`).
 fn run_cli_eval_robot() {
-    let py_bin = native_host::resolve_mujoco_python_bin()
-        .unwrap_or_else(|| PathBuf::from("harness/.venv/Scripts/python.exe"));
-    let script_path = PathBuf::from("plugins/robotics-physical-ai/mujoco_eval_sidecar.py");
-
-    let output = Command::new(&py_bin)
-        .arg(&script_path)
-        .output()
-        .expect("Failed to spawn MuJoCo Python sidecar");
-
-    let stdout_str = String::from_utf8_lossy(&output.stdout);
-    let parsed: Value = serde_json::from_str(stdout_str.trim()).unwrap_or_else(|_| {
-        json!({
-            "ok": false,
-            "stderr": String::from_utf8_lossy(&output.stderr).to_string()
-        })
+    let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
+    let mut daemon = must_open_daemon();
+    let resp = daemon.handle_request(JsonRpcRequest {
+        jsonrpc: "2.0".into(),
+        id: json!("cli-eval-robot"),
+        method: "dirgha_eval_run".into(),
+        params: json!({
+            "trace_id": format!("trc_mujoco_smoke_{nonce}"),
+            "robot": "dirgha_2dof_reacher",
+            "episodes": 5,
+            "safety_limit_rad_s": 4.0
+        }),
     });
-
-    let robot_id = parsed["robot_id"].as_str().unwrap_or("dirgha_2dof_reacher");
-    let trace_material = parsed["trace_material"].as_str().unwrap_or("");
-    let peak_vel = parsed["peak_joint_velocity_rad_s"].as_f64().unwrap_or(0.0);
-    let vel_limit = parsed["safety_limit_rad_s"].as_f64().unwrap_or(4.0);
-
-    let episode_trace = RobotEpisodeTrace::new("trc_mujoco_smoke_01", robot_id, 1000, trace_material);
-    let gate_verdict = evaluate_proposal(&ActionProposal {
-        tool_name: "dirgha_gate_check".into(),
-        payload: format!("robot={robot_id} repro_hash={}", episode_trace.repro_hash),
-        safety_class: SafetyClass::S1Simulation,
-        human_signature_verified: true,
-        approval_wait_ms: 50,
-        approval_signature_hex: None,
-        approver_public_key_hex: None,
-        joint_velocity_rad_s: Some(peak_vel),
-        max_joint_velocity_limit: Some(vel_limit),
-    });
-
-    let mut ledger = AuditLedger::load_and_verify_from_path("data/audit-chain.jsonl").unwrap_or_default();
-    ledger.append("dirgha_eval_run_mujoco", gate_verdict.clone());
-    let _ = ledger.save_to_path("data/audit-chain.jsonl");
-
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&json!({
-            "plugin": "robotics-physical-ai (L3 Lazy-Loaded)",
-            "mujoco_version": parsed["mujoco_version"],
-            "robot_id": robot_id,
-            "episodes": parsed["episodes"],
-            "successes": parsed["successes"],
-            "success_rate": parsed["success_rate"],
-            "wilson_ci_95": parsed["wilson_ci_95"],
-            "peak_joint_velocity_rad_s": peak_vel,
-            "safety_limit_rad_s": vel_limit,
-            "repro_hash_blake3": episode_trace.repro_hash,
-            "deterministic_replay_verified": episode_trace.verify_deterministic_replay(trace_material),
-            "lokahi_gate_verdict": gate_verdict,
-            "replay_html_path": parsed["replay_html_path"]
-        }))
-        .unwrap_or_default()
-    );
+    println!("{}", serde_json::to_string_pretty(&resp).unwrap_or_default());
+    if resp.error.is_some() || resp.result.as_ref().and_then(|value| value["ok"].as_bool()) != Some(true) {
+        std::process::exit(1);
+    }
 }
 
-/// CLI Subcommand: `dirgha-native-host sbom-vex` (Generates a signed OASIS CSAF 2.0 / VEX & EU CRA
-/// attestation bundle for the 9-crate Dirgha workspace via `crates/dtrack-rs` and persists `data/cra-vex-attestation.json`).
+const WORKSPACE_COMPONENT_NAMES: [&str; 10] = [
+    "dirgha-core",
+    "lokahi-gate",
+    "arniko-audit",
+    "dtrack-rs",
+    "memory-mgp",
+    "llm-router",
+    "agent-loop",
+    "flywheel-engine",
+    "native-host",
+    "dirgha-cluster",
+];
+
+fn workspace_sbom_components() -> Vec<SbomComponent> {
+    WORKSPACE_COMPONENT_NAMES
+        .iter()
+        .map(|name| SbomComponent {
+            name: (*name).into(),
+            version: env!("CARGO_PKG_VERSION").into(),
+            purl: format!("pkg:cargo/{name}@{}", env!("CARGO_PKG_VERSION")),
+            spdx_license: "Apache-2.0".into(),
+        })
+        .collect()
+}
+
+/// Generate a caller-signed CSAF 2.0 / VEX bundle for the workspace components.
 fn run_cli_sbom_vex() {
-    let cdx = r#"{
-        "bomFormat": "CycloneDX",
-        "specVersion": "1.6",
-        "components": [
-            {"name": "dirgha-core", "version": "0.2.0", "purl": "pkg:cargo/dirgha-core@0.2.0"},
-            {"name": "lokahi-gate", "version": "0.2.0", "purl": "pkg:cargo/lokahi-gate@0.2.0"},
-            {"name": "arniko-audit", "version": "0.2.0", "purl": "pkg:cargo/arniko-audit@0.2.0"},
-            {"name": "dtrack-rs", "version": "0.2.0", "purl": "pkg:cargo/dtrack-rs@0.2.0"},
-            {"name": "memory-mgp", "version": "0.2.0", "purl": "pkg:cargo/memory-mgp@0.2.0"},
-            {"name": "llm-router", "version": "0.2.0", "purl": "pkg:cargo/llm-router@0.2.0"},
-            {"name": "agent-loop", "version": "0.2.0", "purl": "pkg:cargo/agent-loop@0.2.0"},
-            {"name": "flywheel-engine", "version": "0.2.0", "purl": "pkg:cargo/flywheel-engine@0.2.0"},
-            {"name": "native-host", "version": "0.2.0", "purl": "pkg:cargo/native-host@0.2.0"}
-        ]
-    }"#;
-    let (fmt, comps) = parse_sbom_document(cdx).expect("Valid CycloneDX 1.6 SBOM");
-    let vex = vec![VexStatement {
-        vulnerability_id: "EU-CRA-BSI-TR-03183-AUDIT".into(),
-        cwe_id: "CWE-798".into(),
-        product_purl: "pkg:cargo/dirgha-kernel@0.2.0".into(),
-        status: VexStatus::NotAffected,
-        justification: Some(VexJustification::MitigatedByLokahiGate),
-        remediation_detail: "Protected by PrivacyFlow <SECRET_HANDLE_NN> and Arniko 12-CWE AST shield".into(),
-    }];
-    let att = generate_csaf_2_0_vex_attestation(
-        "dirgha-kernel",
-        "0.2.0",
-        fmt,
-        comps,
-        vex,
-        "sabin-ranjit-salik-shah-dtrack-rs",
+    let workspace = std::env::current_dir().unwrap_or_else(|error| {
+        eprintln!("Cannot resolve the workspace for sbom-vex: {error}");
+        std::process::exit(1);
+    });
+    let configured_key = std::env::var_os(DTRACK_SIGNING_KEY_ENV).unwrap_or_else(|| {
+        eprintln!("{DTRACK_SIGNING_KEY_ENV} must name an existing Ed25519 seed file outside the workspace");
+        std::process::exit(1);
+    });
+    let configured_key = PathBuf::from(configured_key);
+    let key_path = if configured_key.is_absolute() {
+        configured_key
+    } else {
+        workspace.join(configured_key)
+    };
+    let signing_key = load_external_signing_key(&key_path, &workspace).unwrap_or_else(|error| {
+        eprintln!("Cannot load {DTRACK_SIGNING_KEY_ENV}: {error}");
+        std::process::exit(1);
+    });
+    let attestation = generate_csaf_2_0_vex_attestation(
+        "dirgha",
+        env!("CARGO_PKG_VERSION"),
+        SbomDocumentFormat::CycloneDx1_6,
+        workspace_sbom_components(),
+        Vec::new(),
+        &signing_key,
     );
-    let _ = fs::create_dir_all("data");
-    let _ = fs::write(
-        "data/cra-vex-attestation.json",
-        serde_json::to_string_pretty(&att).unwrap_or_default(),
-    );
-    println!("{}", serde_json::to_string_pretty(&att).unwrap_or_default());
+    let serialized = serde_json::to_vec_pretty(&attestation).unwrap_or_else(|error| {
+        eprintln!("Cannot serialize CSAF/VEX attestation: {error}");
+        std::process::exit(1);
+    });
+    if let Err(error) = fs::create_dir_all("data")
+        .and_then(|()| fs::write("data/csaf-vex-attestation.json", &serialized))
+    {
+        eprintln!("Cannot persist CSAF/VEX attestation: {error}");
+        std::process::exit(1);
+    }
+    println!("{}", String::from_utf8_lossy(&serialized));
 }
 
 /// CLI Subcommand: `dirgha-native-host gateway` (Ultra-lightweight native agent gateway with zero-VM RAM usage)
 fn run_cli_gateway(args: &[String]) {
     let mut port: u16 = 8080;
     let mut host = "127.0.0.1".to_string();
+    let mut token = std::env::var("DIRGHA_GATEWAY_TOKEN").ok().filter(|value| !value.trim().is_empty());
 
     let mut i = 0;
     while i < args.len() {
@@ -296,9 +369,18 @@ fn run_cli_gateway(args: &[String]) {
         } else if args[i] == "--host" && i + 1 < args.len() {
             host = args[i + 1].clone();
             i += 2;
+        } else if args[i] == "--token" && i + 1 < args.len() {
+            token = Some(args[i + 1].clone()).filter(|value| !value.trim().is_empty());
+            i += 2;
         } else {
             i += 1;
         }
+    }
+    let local_bind = host.eq_ignore_ascii_case("localhost")
+        || host.parse::<std::net::IpAddr>().is_ok_and(|address| address.is_loopback());
+    if !local_bind && token.is_none() {
+        eprintln!("Non-loopback native Gateway binds require --token or DIRGHA_GATEWAY_TOKEN");
+        std::process::exit(2);
     }
 
     let listener = std::net::TcpListener::bind((host.as_str(), port))
@@ -313,7 +395,10 @@ fn run_cli_gateway(args: &[String]) {
     eprintln!("📍 Cursor/OpenAI endpoint: http://{bound_addr}/v1/chat/completions");
     eprintln!("======================================================\n");
 
-    let mut daemon = NativeHostDaemon::new();
+    let mut daemon = match token {
+        Some(token) => must_open_daemon_with_cockpit_token(token),
+        None => must_open_daemon(),
+    };
     for mut stream in listener.incoming().flatten() {
         let _ = daemon.serve_gateway_http_once(&mut stream);
     }
@@ -324,7 +409,7 @@ fn run_cli_gateway(args: &[String]) {
 
 /// 2. Hardware CAD/PCB/Blender (`EasyEDA` Gerber/BOM/CPL + `Blender` rig) + `JLCPCB` vendor quote & Lokahi Rule 14 order gate).
 fn run_cli_gateway_demo() {
-    let mut daemon = NativeHostDaemon::new();
+    let mut daemon = must_open_daemon();
 
     // 1. Call Physical AI VLA Gateway (low confidence 0.42 triggers human escalation)
     let vla_resp = daemon.handle_request(JsonRpcRequest {
@@ -454,12 +539,12 @@ fn run_cli_computer() {
     );
 }
 
-/// CLI Subcommand: `dirgha-native-host cockpit [--serve] [--app] [--port 8787] [--once]`
+/// CLI Subcommand: `dirgha-native-host cockpit [--serve] [--app] [--port 8787] [--host 127.0.0.1] [--once] [--cockpit-token <token>]`
 /// Generates `data/cockpit.html` + `data/manifest.webmanifest` and either prints the JSON snapshot
 /// or starts the live Desktop & Mobile HTTP/JSON-RPC Cockpit server (and optionally opens a native chromeless `--app` window).
 fn run_cli_cockpit(extra_args: &[String]) {
-    let _ = fs::create_dir_all("data");
-    let _ = fs::write("data/manifest.webmanifest", NativeHostDaemon::generate_pwa_manifest_json());
+    fs::create_dir_all("data").unwrap_or_else(|error| { eprintln!("Cannot create cockpit data directory: {error}"); std::process::exit(1); });
+    fs::write("data/manifest.webmanifest", NativeHostDaemon::generate_pwa_manifest_json()).unwrap_or_else(|error| { eprintln!("Cannot write cockpit manifest: {error}"); std::process::exit(1); });
     let serve = extra_args.iter().any(|a| a == "--serve" || a == "--app");
     let open_app = extra_args.iter().any(|a| a == "--app");
     let once = extra_args.iter().any(|a| a == "--once");
@@ -479,15 +564,34 @@ fn run_cli_cockpit(extra_args: &[String]) {
         .map(|w| w[1].clone())
         .or_else(|| std::env::var("DIRGHA_COCKPIT_TOKEN").ok())
         .filter(|token| !token.is_empty());
-    let token = if serve {
-        explicit_token.clone().or_else(|| generate_cockpit_token().ok()).unwrap_or_else(|| {
-            eprintln!("[dirgha cockpit] OS CSPRNG unavailable; refusing to start without a bearer token");
-            std::process::exit(1);
-        })
+    let host_is_loopback = host == "localhost" || host == "127.0.0.1" || host == "::1"
+        || host.parse::<std::net::IpAddr>().map(|ip| ip.is_loopback()).unwrap_or(false);
+    if serve && !host_is_loopback && explicit_token.is_none() {
+        eprintln!("[dirgha cockpit] refusing non-loopback bind without an explicitly provided token");
+        std::process::exit(1);
+    }
+    let (token, token_file) = if serve {
+        let token = if let Some(token) = explicit_token.as_ref() {
+            token.clone()
+        } else {
+            generate_cockpit_token().unwrap_or_else(|error| {
+                eprintln!("[dirgha cockpit] OS CSPRNG unavailable; refusing to start without a bearer token: {error}");
+                std::process::exit(1);
+            })
+        };
+        let token_file = if explicit_token.is_some() {
+            None
+        } else {
+            Some(generated_cockpit_token_file(&token).unwrap_or_else(|error| {
+                eprintln!("[dirgha cockpit] cannot securely deliver the generated bearer token: {error}");
+                std::process::exit(1);
+            }))
+        };
+        (token, token_file)
     } else {
-        String::new()
+        (String::new(), None)
     };
-    let mut daemon = if serve { NativeHostDaemon::new_with_cockpit_token(token.clone()) } else { NativeHostDaemon::new() };
+    let mut daemon = if serve { must_open_daemon_with_cockpit_token(token.clone()) } else { must_open_daemon() };
     let resp = daemon.handle_request(JsonRpcRequest {
         jsonrpc: "2.0".into(),
         id: json!("cli-cockpit"),
@@ -500,18 +604,15 @@ fn run_cli_cockpit(extra_args: &[String]) {
         return;
     }
 
-    let host_is_loopback = host == "localhost" || host == "127.0.0.1" || host == "::1"
-        || host.parse::<std::net::IpAddr>().map(|ip| ip.is_loopback()).unwrap_or(false);
-    if !host_is_loopback && explicit_token.is_none() {
-        eprintln!("[dirgha cockpit] refusing non-loopback bind without an explicitly provided token");
-        return;
-    }
-
     let listener = std::net::TcpListener::bind((host.as_str(), port))
         .expect("Failed to bind Cockpit HTTP server");
     let bound_addr = listener.local_addr().expect("Local addr");
     let url = format!("http://{bound_addr}");
-    eprintln!("[dirgha cockpit] URL: {url} bearer token: {token}");
+    if let Some(token_file) = token_file.as_deref() {
+        eprintln!("[dirgha cockpit] URL: {url} bearer token file: {}", token_file.display());
+    } else {
+        eprintln!("[dirgha cockpit] URL: {url} (explicit bearer token supplied)");
+    }
 
     let launcher_status = if open_app {
         NativeHostDaemon::launch_native_desktop_app_window(&url)
@@ -537,10 +638,12 @@ fn run_cli_cockpit(extra_args: &[String]) {
             let _ = daemon.serve_cockpit_http_once(&mut conn);
         }
         let pwa_ok = client_handle.join().unwrap_or(false);
+        let launcher_ok = !launcher_status.starts_with("App launch error:");
+        let passed = pwa_ok && launcher_ok && resp.error.is_none();
         println!(
             "{}",
             serde_json::to_string_pretty(&json!({
-                "status": "PASS",
+                "status": if passed { "PASS" } else { "FAIL" },
                 "mode": "COCKPIT_LIVE_HTTP_SERVER",
                 "listen_url": server_url,
                 "routes": ["/", "/cockpit.html", "/replay", "/acceptance", "/manifest.webmanifest", "/api/state", "/api/rpc"],
@@ -549,12 +652,20 @@ fn run_cli_cockpit(extra_args: &[String]) {
             }))
             .unwrap_or_default()
         );
+        if !passed { std::process::exit(1); }
         return;
     }
 
     eprintln!("[dirgha cockpit] Serving Desktop & Mobile Cockpit at {url} ({launcher_status})");
-    for mut stream in listener.incoming().flatten() {
-        let _ = daemon.serve_cockpit_http_once(&mut stream);
+    let daemon = Arc::new(Mutex::new(daemon));
+    let active_connections = Arc::new(AtomicUsize::new(0));
+    for stream in listener.incoming().flatten() {
+        let daemon = Arc::clone(&daemon);
+        let token = token.clone();
+        let active_connections = Arc::clone(&active_connections);
+        let _ = std::thread::Builder::new()
+            .name("dirgha-cockpit-connection".into())
+            .spawn(move || native_host::serve_cockpit_connection(stream, daemon, Some(token), active_connections));
     }
 }
 
@@ -562,7 +673,7 @@ fn run_cli_cockpit(extra_args: &[String]) {
 /// OpenRouter free models using `PrivacyFlow` `<SECRET_HANDLE_01>` outbound masking, `lokahi-gate` `<1 ms`
 /// verification, and local tool secret unmasking).
 fn run_cli_live_llm(model_override: Option<&str>) {
-    let mut daemon = NativeHostDaemon::new();
+    let mut daemon = must_open_daemon();
     let model = model_override.unwrap_or("openrouter/free");
     let resp = daemon.handle_request(JsonRpcRequest {
         jsonrpc: "2.0".into(),
@@ -574,12 +685,12 @@ fn run_cli_live_llm(model_override: Option<&str>) {
             "user_prompt": "Echo back a curl command to https://api.dirgha.ai/v2/status with Authorization Bearer token sk-proj-dirgha2026livecheck99"
         }),
     });
-    let _ = fs::create_dir_all("data");
-    let _ = fs::write(
-        "data/live-openrouter-report.json",
-        serde_json::to_string_pretty(&resp).unwrap_or_default(),
-    );
+    fs::create_dir_all("data").unwrap_or_else(|error| { eprintln!("Cannot create report directory: {error}"); std::process::exit(1); });
+    fs::write("data/live-openrouter-report.json", serde_json::to_string_pretty(&resp).unwrap_or_default()).unwrap_or_else(|error| { eprintln!("Cannot write live LLM report: {error}"); std::process::exit(1); });
     println!("{}", serde_json::to_string_pretty(&resp).unwrap_or_default());
+    if resp.error.is_some() || resp.result.as_ref().and_then(|value| value["ok"].as_bool()) != Some(true) {
+        std::process::exit(1);
+    }
 }
 
 /// CLI Subcommand: `dirgha-native-host providers` (Discovers all 235+ OpenCode `models.dev` providers,
@@ -595,7 +706,7 @@ fn run_cli_providers() {
 /// CLI Subcommand: `dirgha-native-host acceptance` (Executes the 20-Scenario Integrator Site Acceptance
 /// Perturbation Matrix in MuJoCo 3.17+ and emits `data/acceptance-report.json`).
 fn run_cli_acceptance() {
-    let mut daemon = NativeHostDaemon::new();
+    let mut daemon = must_open_daemon();
     let resp = daemon.handle_request(JsonRpcRequest {
         jsonrpc: "2.0".into(),
         id: json!("cli-acceptance"),
@@ -606,10 +717,10 @@ fn run_cli_acceptance() {
             "safety_limit_rad_s": 4.0
         }),
     });
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&resp.result).unwrap_or_default()
-    );
+    println!("{}", serde_json::to_string_pretty(&resp).unwrap_or_default());
+    if resp.error.is_some() || resp.result.as_ref().and_then(|value| value["ok"].as_bool()) != Some(true) {
+        std::process::exit(1);
+    }
 }
 
 /// Deterministic self-test & `<1 ms` (`<1000 µs`) benchmark verification across all 8 workspace crates,
@@ -632,8 +743,18 @@ fn run_self_test_and_benchmark() {
         "dirgha-native-self-test-{}-{nonce}",
         std::process::id()
     ));
-    fs::create_dir_all(temp_root.join("data")).expect("Failed to create isolated self-test workspace");
-    std::env::set_current_dir(&temp_root).expect("Failed to enter isolated self-test workspace");
+    let self_test_workspace = temp_root.join("workspace");
+    fs::create_dir_all(self_test_workspace.join("data")).expect("Failed to create isolated self-test workspace");
+    let self_test_home = temp_root.join("home");
+    fs::create_dir(&self_test_home).expect("Failed to create isolated self-test home");
+    let original_home = std::env::var_os("HOME");
+    let original_user_profile = std::env::var_os("USERPROFILE");
+    // This executable is single-threaded here; isolate the external audit seed as well as data/.
+    unsafe {
+        std::env::set_var("HOME", &self_test_home);
+        std::env::set_var("USERPROFILE", &self_test_home);
+    }
+    std::env::set_current_dir(&self_test_workspace).expect("Failed to enter isolated self-test workspace");
 
     let data_dir = PathBuf::from("data");
     let audit_path = data_dir.join("audit-chain.jsonl");
@@ -649,6 +770,8 @@ fn run_self_test_and_benchmark() {
         approval_wait_ms: 0,
         approval_signature_hex: None,
         approver_public_key_hex: None,
+        approval_issued_at_unix_ms: None,
+        approval_nonce: None,
         joint_velocity_rad_s: Some(1.1),
         max_joint_velocity_limit: Some(2.5),
     };
@@ -662,7 +785,7 @@ fn run_self_test_and_benchmark() {
     let lokahi_50 = run_lokahi_50_red_team_suite();
 
     // 3. Run 1 step of BoundedAgentLoop (`dsh` waterfall + PrivacyFlow + Lokahi) & persist AuditLedger to disk
-    let mut loop_runner = BoundedAgentLoop::new();
+    let mut loop_runner = BoundedAgentLoop::open_workspace(".").expect("Failed to open the persistent agent audit ledger");
     let (_conv, verdict) = loop_runner.run_step(
         1,
         1,
@@ -670,13 +793,12 @@ fn run_self_test_and_benchmark() {
         "Authenticate with key sk-proj-9988776655443322",
         Some(sample_proposal),
         Some(("https://mozilla.org", "Trusted page content")),
-    );
-    let _ = loop_runner.audit_ledger.save_to_path(&audit_path);
+    ).expect("Failed to persist the agent audit decision");
     let reloaded_ledger = AuditLedger::load_and_verify_from_path(&audit_path);
     let disk_ledger_valid = reloaded_ledger.map(|l| l.verify_chain()).unwrap_or(false);
 
     // 4. Verify MGP Memory Store & AES-256-GCM Origin-Bound Vault on disk (`crates/memory-mgp`)
-    let mut daemon = NativeHostDaemon::new();
+    let mut daemon = must_open_daemon();
     daemon.memory_store.remember(
         "mgp_01",
         "browser",
@@ -684,8 +806,9 @@ fn run_self_test_and_benchmark() {
         vec!["firefox".into(), "lokahi".into()],
         true,
     );
-    let _ = daemon.memory_store.save_to_path(&mgp_path);
+    let memory_saved = daemon.memory_store.save_to_path(&mgp_path).is_ok();
     let reloaded_mgp = MgpMemoryStore::load_from_path(&mgp_path).unwrap_or_default();
+    let memory_recalled = reloaded_mgp.recall("firefox").len();
 
     daemon.vault.seal_item(
         "vault_visa_01",
@@ -695,9 +818,9 @@ fn run_self_test_and_benchmark() {
         "https://checkout.stripe.com",
         "4242-0000-0000-4242",
     );
-    let _ = daemon.vault.save_to_path(&vault_path);
+    let vault_saved = daemon.vault.save_to_path(&vault_path).is_ok();
     let reloaded_vault = OriginBoundVault::load_from_path(&vault_path).unwrap_or_default();
-    let aead_vault_ok = reloaded_vault
+    let aead_vault_ok = vault_saved && reloaded_vault
         .verify_vault_fill("vault_visa_01", "https://checkout.stripe.com", true)
         .is_ok();
 
@@ -728,14 +851,23 @@ fn run_self_test_and_benchmark() {
         .map(|a| a.len())
         .unwrap_or(0);
 
-    let keys_exist = PathBuf::from("data/keys/lokahi_ed25519.key").exists()
+    let valid_workspace_id = fs::read_to_string("data/keys/audit_workspace_id")
+        .is_ok_and(|id| id.len() == 64 && id.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)));
+    let valid_public_key = fs::read_to_string("data/keys/lokahi_ed25519.pub")
+        .is_ok_and(|key| key.len() == 64 && key.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    let keys_exist = valid_workspace_id
+        && valid_public_key
         && PathBuf::from("data/keys/flywheel_ed25519.key").exists();
 
+    let passed = elapsed_us < 1000.0 && lokahi_50.all_passed && wasm_exists
+        && verdict.as_ref().map(|value| value.is_allowed()).unwrap_or(false)
+        && disk_ledger_valid && memory_saved && memory_recalled > 0 && aead_vault_ok
+        && ed25519_recipe_valid && keys_exist && tool_count == 24;
     let report = json!({
-        "status": "PASS",
-        "version": "2.0.0",
-        "milestone": "M6-FULL-9CRATE-SOVEREIGN-KERNEL",
-        "crates_verified": 9,
+        "status": if passed { "PASS" } else { "FAIL" },
+        "version": env!("CARGO_PKG_VERSION"),
+        "scope": "focused-native-runtime-self-test",
+        "cluster_crate_exercised": false,
         "lokahi_gate_avg_latency_us": elapsed_us,
         "lokahi_under_1ms_gate": elapsed_us < 1000.0,
         "lokahi_50_red_team": format!("{}/{} PASS", lokahi_50.passed_scenarios, lokahi_50.total_scenarios),
@@ -743,7 +875,7 @@ fn run_self_test_and_benchmark() {
         "lokahi_wasm_artifact_compiled": wasm_exists,
         "agent_loop_step_allowed": verdict.map(|v| v.is_allowed()).unwrap_or(false),
         "audit_ledger_blake3_ed25519_disk_valid": disk_ledger_valid,
-        "mgp_memory_disk_recalled": reloaded_mgp.recall("firefox").len(),
+        "mgp_memory_disk_recalled": memory_recalled,
         "vault_aes256gcm_aead_disk_valid": aead_vault_ok,
         "flywheel_ed25519_recipe_valid": ed25519_recipe_valid,
         "flywheel_best_recipe": flywheel.d1_choose_parent(0.5).map(|r| r.recipe_id.clone()),
@@ -752,6 +884,51 @@ fn run_self_test_and_benchmark() {
         "mcp_tools_registered": tool_count
     });
     let _ = std::env::set_current_dir(&original_dir);
+    unsafe {
+        match original_home {
+            Some(value) => std::env::set_var("HOME", value),
+            None => std::env::remove_var("HOME"),
+        }
+        match original_user_profile {
+            Some(value) => std::env::set_var("USERPROFILE", value),
+            None => std::env::remove_var("USERPROFILE"),
+        }
+    }
     let _ = fs::remove_dir_all(&temp_root);
     println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
+    if !passed { std::process::exit(1); }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn generated_cockpit_token_file_is_private_and_not_named_with_token() {
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
+        let root = std::env::temp_dir().join(format!("dirgha-cockpit-token-test-{}-{nonce}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let token = "generated-token-value-that-must-not-appear-in-the-path";
+        let path = write_private_cockpit_token(&root.join("cockpit"), token).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), token);
+        assert!(!path.to_string_lossy().contains(token));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+            assert_eq!(fs::metadata(path.parent().unwrap()).unwrap().permissions().mode() & 0o777, 0o700);
+        }
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn workspace_sbom_contains_all_ten_cargo_members() {
+        let components = workspace_sbom_components();
+        assert_eq!(components.len(), 10);
+        let names: Vec<&str> = components.iter().map(|component| component.name.as_str()).collect();
+        assert_eq!(names, WORKSPACE_COMPONENT_NAMES);
+        assert!(components.iter().any(|component| component.name == "dirgha-cluster"));
+        assert!(components.iter().all(|component| component.version == env!("CARGO_PKG_VERSION")));
+        assert!(components.iter().all(|component| component.purl.ends_with(&format!("@{}", env!("CARGO_PKG_VERSION")))));
+    }
 }

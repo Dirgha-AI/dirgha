@@ -1,6 +1,6 @@
 //! `native-host` — Firefox/Chrome MV3 Native Messaging & MCP JSON-RPC 2.0 Daemon.
 //!
-//! Unites all 8 crates of `crates/dirgha-kernel` into a single `<1 MB` binary:
+//! Unites the Dirgha native runtime crates into a single host binary:
 //! - `lokahi_verify_action` (`crates/lokahi-gate`)
 //! - `arniko_scan_sarif` (`crates/arniko-audit`)
 //! - `privacy_mask_text` (`crates/llm-router`)
@@ -9,20 +9,21 @@
 
 use arniko_audit::{normalize_and_deduplicate, scan_directory, RawScannerFinding};
 use dirgha_core::{
-    evaluate_robotics_skill, AcceptanceScenarioResult, BomLineItem,
-    CadToolKind, CompactAgentDomSnapshot, HardwareDesignArtifact, HardwareVendor,
+    evaluate_robotics_skill, load_trusted_verifying_key, AcceptanceScenarioResult, BomLineItem,
+    CadToolKind, HardwareDesignArtifact, HardwareVendor,
     PunchListItem, RoboticsSkillId, SafetyClass, SiteAcceptanceDossier,
     VendorOrderQuote,
 };
 use dtrack_rs::{
-    generate_csaf_2_0_vex_attestation, parse_lockfile_to_components, parse_sbom_document,
-    SbomDocumentFormat, VexJustification, VexStatement, VexStatus,
+    generate_csaf_2_0_vex_attestation, load_external_signing_key, parse_lockfile_to_components,
+    parse_sbom_document, DTRACK_SIGNING_KEY_ENV, SbomDocumentFormat, VexStatement,
 };
 use llm_router::{
-    dispatch_openrouter_https_chat, route_physical_ai_vla_inference, LeRobotDatasetBundle,
-    PhysicalAiProvider, PrivacyFlowProxy, VlaInferenceRequest,
+    build_masked_openrouter_chat_payload, dispatch_openrouter_https_chat_payload,
+    route_physical_ai_vla_inference, LeRobotDatasetBundle, PhysicalAiProvider, PrivacyFlowProxy,
+    VlaInferenceRequest,
 };
-use lokahi_gate::{evaluate_proposal, evaluate_proposal_with_context, ActionProposal, AuditLedger, GateContext, GateVerdict};
+use lokahi_gate::{ActionProposal, AuditLedger, GateContext, GateVerdict};
 use memory_mgp::{
     EpisodeFailureDiagnostic, MgpMemoryStore, OriginBoundVault, RobotEpisodeTrace,
 };
@@ -48,28 +49,143 @@ fn hex_encode(bytes: &[u8]) -> String {
     out
 }
 
+fn sidecar_path_argument(path: &Path) -> String {
+    let value = path.to_string_lossy();
+    #[cfg(windows)]
+    if let Some(unc) = value.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{unc}");
+    } else if let Some(absolute) = value.strip_prefix(r"\\?\") {
+        return absolute.to_owned();
+    }
+    value.into_owned()
+}
+
 use std::io::{Read, Write};
 use std::net::TcpStream;
-use std::path::PathBuf;
-use std::process::Command;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-/// Resolve the Python interpreter containing `mujoco` (checks `DIRGHA_PYTHON`, then repo-local `.venv` across POSIX & Windows).
+pub const MAX_NATIVE_MESSAGE_BYTES: usize = 1024 * 1024;
+const MAX_SIDECAR_OUTPUT_BYTES: usize = 4 * 1024 * 1024;
+const MAX_ROBOTICS_VELOCITY_RAD_S: f64 = 4.0;
+const MAX_EVAL_EPISODES: u64 = 20;
+
+fn default_installation_root() -> PathBuf {
+    std::env::var_os("DIRGHA_INSTALL_ROOT")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join(".."))
+}
+
+fn user_home_directory() -> std::io::Result<PathBuf> {
+    #[cfg(windows)]
+    let home = std::env::var_os("USERPROFILE").filter(|value| !value.is_empty()).or_else(|| std::env::var_os("HOME").filter(|value| !value.is_empty()));
+    #[cfg(not(windows))]
+    let home = std::env::var_os("HOME").filter(|value| !value.is_empty()).or_else(|| std::env::var_os("USERPROFILE").filter(|value| !value.is_empty()));
+    home.map(PathBuf::from).ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "USERPROFILE/HOME is not set"))
+}
+
+/// Resolve the Python interpreter containing `mujoco` within the explicit installation root.
 pub fn resolve_mujoco_python_bin() -> Option<PathBuf> {
+    let root = std::env::var_os("DIRGHA_INSTALL_ROOT").map(PathBuf::from).unwrap_or_else(default_installation_root);
     if let Ok(explicit) = std::env::var("DIRGHA_PYTHON") {
-        let p = PathBuf::from(explicit.trim());
-        if p.exists() {
-            return Some(p);
+        let explicit = PathBuf::from(explicit.trim());
+        let candidate = if explicit.is_absolute() { explicit } else { root.join(explicit) };
+        if candidate.is_file() {
+            return fs::canonicalize(candidate).ok();
         }
     }
-    let candidates = [
-        PathBuf::from("harness/.venv/bin/python"),
-        PathBuf::from("harness/.venv/bin/python3"),
-        PathBuf::from("harness/.venv/Scripts/python.exe"),
-        PathBuf::from(".venv/bin/python"),
-        PathBuf::from(".venv/bin/python3"),
-        PathBuf::from(".venv/Scripts/python.exe"),
-    ];
-    candidates.into_iter().find(|p| p.exists())
+    [
+        "harness/.venv/bin/python",
+        "harness/.venv/bin/python3",
+        "harness/.venv/Scripts/python.exe",
+        ".venv/bin/python",
+        ".venv/bin/python3",
+        ".venv/Scripts/python.exe",
+    ].into_iter().map(|relative| root.join(relative)).find(|candidate| candidate.is_file()).and_then(|path| fs::canonicalize(path).ok())
+}
+
+fn assert_no_reparse_segments(root: &Path, segments: &[&str]) -> std::io::Result<PathBuf> {
+    let mut current = fs::canonicalize(root)?;
+    if !fs::metadata(&current)?.is_dir() {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "installation or workspace root is not a directory"));
+    }
+    for segment in segments {
+        if segment.is_empty() || *segment == "." || *segment == ".." || segment.contains('/') || segment.contains('\\') {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "unsafe path segment"));
+        }
+        current = current.join(segment);
+        let metadata = fs::symlink_metadata(&current)?;
+        #[cfg(windows)]
+        let reparse = {
+            use std::os::windows::fs::MetadataExt;
+            metadata.file_attributes() & 0x400 != 0
+        };
+        #[cfg(not(windows))]
+        let reparse = metadata.file_type().is_symlink();
+        if reparse {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, format!("linked path segment is not allowed: {}", current.display())));
+        }
+    }
+    Ok(current)
+}
+
+fn ensure_directory_no_links(root: &Path, segments: &[&str]) -> std::io::Result<PathBuf> {
+    let mut current = fs::canonicalize(root)?;
+    for segment in segments {
+        if segment.is_empty() || *segment == "." || *segment == ".." || segment.contains('/') || segment.contains('\\') {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "unsafe path segment"));
+        }
+        current = current.join(segment);
+        match fs::symlink_metadata(&current) {
+            Ok(metadata) => {
+                #[cfg(windows)]
+                let reparse = {
+                    use std::os::windows::fs::MetadataExt;
+                    metadata.file_attributes() & 0x400 != 0
+                };
+                #[cfg(not(windows))]
+                let reparse = metadata.file_type().is_symlink();
+                if reparse || !metadata.is_dir() {
+                    return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, format!("linked or invalid directory: {}", current.display())));
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => fs::create_dir(&current)?,
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(current)
+}
+
+fn generate_run_id(prefix: &str) -> std::io::Result<String> {
+    let mut random = [0u8; 12];
+    lokahi_gate::fill_random_bytes(&mut random).map_err(|error| std::io::Error::other(error.to_string()))?;
+    let timestamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
+    Ok(format!("{prefix}_{timestamp}_{}", hex::encode(random)))
+}
+
+fn validate_identifier(value: &str, label: &str) -> Result<(), String> {
+    if value.is_empty()
+        || value.len() > 128
+        || !value.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+    {
+        return Err(format!("{label} must be 1-128 ASCII letters, digits, underscores, or hyphens"));
+    }
+    Ok(())
+}
+
+fn effective_safety_limit(params: &Value) -> Result<f64, String> {
+    let limit = match params.get("safety_limit_rad_s") {
+        None => MAX_ROBOTICS_VELOCITY_RAD_S,
+        Some(value) => value.as_f64().ok_or_else(|| "safety_limit_rad_s must be a number".to_string())?,
+    };
+    if !limit.is_finite() || limit <= 0.0 || limit > MAX_ROBOTICS_VELOCITY_RAD_S {
+        return Err(format!("safety_limit_rad_s must be positive, finite, and no greater than {MAX_ROBOTICS_VELOCITY_RAD_S}"));
+    }
+    Ok(limit)
 }
 
 /// Standard JSON-RPC 2.0 Request envelope.
@@ -111,6 +227,9 @@ pub fn decode_native_messaging_frame(frame: &[u8]) -> Result<JsonRpcRequest, Str
         return Err("Frame shorter than 4-byte length prefix".into());
     }
     let len = u32::from_le_bytes([frame[0], frame[1], frame[2], frame[3]]) as usize;
+    if len > MAX_NATIVE_MESSAGE_BYTES {
+        return Err(format!("Native message exceeds the {MAX_NATIVE_MESSAGE_BYTES}-byte limit"));
+    }
     if frame.len() < 4 + len {
         return Err(format!("Incomplete frame: expected {len} bytes, got {}", frame.len() - 4));
     }
@@ -118,25 +237,513 @@ pub fn decode_native_messaging_frame(frame: &[u8]) -> Result<JsonRpcRequest, Str
 }
 
 /// Stateful Native Host & MCP Dispatcher holding `AuditLedger`, `PrivacyFlowProxy`, `MgpMemoryStore`, `OriginBoundVault`, and `RobotEpisodeTrace`s.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct NativeHostDaemon {
     pub ledger: AuditLedger,
     pub privacy_proxy: PrivacyFlowProxy,
     pub memory_store: MgpMemoryStore,
     pub vault: OriginBoundVault,
     pub robot_traces: BTreeMap<String, RobotEpisodeTrace>,
+    robot_replay_hashes: BTreeMap<String, String>,
+    workspace: PathBuf,
+    home: PathBuf,
+    installation_root: PathBuf,
     cockpit_token: Option<String>,
 }
 
-impl NativeHostDaemon {
-    pub fn new() -> Self {
-        Self::default()
+fn read_sidecar_stream<R: Read + Send + 'static>(reader: R) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let _ = reader.take((MAX_SIDECAR_OUTPUT_BYTES + 1) as u64).read_to_end(&mut bytes);
+    bytes
+}
+
+fn read_bounded_regular_file(path: &Path, maximum: usize) -> std::io::Result<Vec<u8>> {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.custom_flags(0x0020_0000);
+    }
+    let file = options.open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "artifact is not a regular file"));
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if metadata.file_attributes() & 0x400 != 0 {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "reparse-point artifacts are not allowed"));
+        }
+    }
+    if metadata.len() > maximum as u64 {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "artifact exceeds the size limit"));
+    }
+    let mut bytes = Vec::new();
+    (&file).take((maximum + 1) as u64).read_to_end(&mut bytes)?;
+    if bytes.len() > maximum {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "artifact exceeds the size limit"));
+    }
+    Ok(bytes)
+}
+
+const MAX_HTTP_HEADER_BYTES: usize = 16 * 1024;
+const HTTP_IO_TIMEOUT: Duration = Duration::from_secs(10);
+
+struct HttpRequestHead {
+    method: String,
+    path: String,
+    authorization: Option<String>,
+    content_length: usize,
+    body: Vec<u8>,
+    deadline: Instant,
+}
+
+struct CockpitHttpResponse {
+    status: &'static str,
+    content_type: &'static str,
+    body: Vec<u8>,
+}
+
+enum HttpReadError {
+    Empty,
+    Io(String),
+    Timeout,
+    HeaderTooLarge,
+    PayloadTooLarge,
+    Invalid(String),
+}
+
+fn set_http_read_timeout(stream: &TcpStream, deadline: Instant) -> Result<(), HttpReadError> {
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.is_zero() {
+        return Err(HttpReadError::Timeout);
+    }
+    stream.set_read_timeout(Some(remaining)).map_err(|error| HttpReadError::Io(error.to_string()))
+}
+
+fn read_http_request_head(stream: &mut TcpStream, max_body_bytes: usize) -> Result<HttpRequestHead, HttpReadError> {
+    stream.set_write_timeout(Some(HTTP_IO_TIMEOUT)).map_err(|error| HttpReadError::Io(error.to_string()))?;
+    let deadline = Instant::now() + HTTP_IO_TIMEOUT;
+    let mut raw_bytes = Vec::with_capacity(4096);
+    let mut chunk = [0u8; 4096];
+    let header_end = loop {
+        if let Some(pos) = raw_bytes.windows(4).position(|window| window == b"\r\n\r\n") {
+            let end = pos + 4;
+            if pos > MAX_HTTP_HEADER_BYTES {
+                return Err(HttpReadError::HeaderTooLarge);
+            }
+            break end;
+        }
+        if raw_bytes.len() > MAX_HTTP_HEADER_BYTES {
+            return Err(HttpReadError::HeaderTooLarge);
+        }
+        set_http_read_timeout(stream, deadline)?;
+        let count = stream.read(&mut chunk).map_err(|error| {
+            if matches!(error.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) {
+                HttpReadError::Timeout
+            } else {
+                HttpReadError::Io(error.to_string())
+            }
+        })?;
+        if count == 0 {
+            return if raw_bytes.is_empty() { Err(HttpReadError::Empty) } else { Err(HttpReadError::Invalid("incomplete HTTP headers".into())) };
+        }
+        raw_bytes.extend_from_slice(&chunk[..count]);
+    };
+
+    let header_text = std::str::from_utf8(&raw_bytes[..header_end - 4])
+        .map_err(|_| HttpReadError::Invalid("HTTP headers must be valid UTF-8".into()))?;
+    let mut lines = header_text.split("\r\n");
+    let request_line = lines.next().unwrap_or_default();
+    let mut request_parts = request_line.split_whitespace();
+    let method = request_parts.next().unwrap_or("").to_string();
+    let path = request_parts.next().unwrap_or("").to_string();
+    let version = request_parts.next().unwrap_or("");
+    if method.is_empty() || path.is_empty() || !version.starts_with("HTTP/1.") || request_parts.next().is_some() {
+        return Err(HttpReadError::Invalid("malformed HTTP request line".into()));
     }
 
-    pub fn new_with_cockpit_token(token: impl Into<String>) -> Self {
-        let mut daemon = Self::new();
+    let mut authorization = None;
+    let mut content_length = None;
+    for line in lines {
+        let (name, value) = line.split_once(':').ok_or_else(|| HttpReadError::Invalid("malformed HTTP header".into()))?;
+        if name.is_empty() || name.bytes().any(|byte| byte <= b' ' || byte >= 0x7f) {
+            return Err(HttpReadError::Invalid("invalid HTTP header name".into()));
+        }
+        let value = value.trim();
+        if name.eq_ignore_ascii_case("transfer-encoding") {
+            return Err(HttpReadError::Invalid("transfer-encoding is not supported".into()));
+        }
+        if name.eq_ignore_ascii_case("content-length") {
+            if content_length.is_some() {
+                return Err(HttpReadError::Invalid("duplicate content-length".into()));
+            }
+            if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
+                return Err(HttpReadError::Invalid("invalid content-length".into()));
+            }
+            content_length = Some(value.parse::<usize>().map_err(|_| HttpReadError::Invalid("invalid content-length".into()))?);
+        }
+        if name.eq_ignore_ascii_case("authorization") {
+            authorization = Some(value.to_string());
+        }
+    }
+    let content_length = content_length.unwrap_or(0);
+    if content_length > max_body_bytes || raw_bytes.len().saturating_sub(header_end) > max_body_bytes {
+        return Err(HttpReadError::PayloadTooLarge);
+    }
+    Ok(HttpRequestHead {
+        method,
+        path,
+        authorization,
+        content_length,
+        body: raw_bytes[header_end..].to_vec(),
+        deadline,
+    })
+}
+
+fn read_http_request_body(stream: &mut TcpStream, head: &mut HttpRequestHead) -> Result<(), HttpReadError> {
+    if head.body.len() > head.content_length {
+        head.body.truncate(head.content_length);
+    }
+    let mut chunk = [0u8; 8192];
+    while head.body.len() < head.content_length {
+        let remaining = head.content_length - head.body.len();
+        set_http_read_timeout(stream, head.deadline)?;
+        let read_len = remaining.min(chunk.len());
+        let count = stream.read(&mut chunk[..read_len]).map_err(|error| {
+            if matches!(error.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) {
+                HttpReadError::Timeout
+            } else {
+                HttpReadError::Io(error.to_string())
+            }
+        })?;
+        if count == 0 {
+            return Err(HttpReadError::Invalid("truncated HTTP request body".into()));
+        }
+        head.body.extend_from_slice(&chunk[..count]);
+    }
+    head.body.truncate(head.content_length);
+    Ok(())
+}
+
+fn write_http_response(stream: &mut TcpStream, status: &str, content_type: &str, body: &[u8]) -> Result<(), String> {
+    let header = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    stream.write_all(header.as_bytes()).map_err(|error| error.to_string())?;
+    stream.write_all(body).map_err(|error| error.to_string())?;
+    stream.flush().map_err(|error| error.to_string())
+}
+
+fn write_http_read_error(stream: &mut TcpStream, error: HttpReadError) -> Result<(), String> {
+    match error {
+        HttpReadError::Empty => Ok(()),
+        HttpReadError::Timeout => write_http_response(stream, "408 Request Timeout", "text/plain; charset=utf-8", b"Request Timeout"),
+        HttpReadError::HeaderTooLarge => write_http_response(stream, "431 Request Header Fields Too Large", "text/plain; charset=utf-8", b"Request Header Fields Too Large"),
+        HttpReadError::PayloadTooLarge => write_http_response(stream, "413 Payload Too Large", "text/plain; charset=utf-8", b"Payload Too Large"),
+        HttpReadError::Invalid(message) => write_http_response(stream, "400 Bad Request", "text/plain; charset=utf-8", message.as_bytes()),
+        HttpReadError::Io(message) => Err(message),
+    }
+}
+
+fn request_bearer_token(value: &str) -> Option<&str> {
+    let value = value.trim();
+    value.strip_prefix("Bearer ").or_else(|| value.strip_prefix("bearer "))
+}
+
+fn read_cockpit_http_request(
+    stream: &mut TcpStream,
+    token: Option<&str>,
+) -> Result<Option<HttpRequestHead>, String> {
+    let mut head = match read_http_request_head(stream, 1024 * 1024) {
+        Ok(head) => head,
+        Err(error) => return write_http_read_error(stream, error).map(|()| None),
+    };
+    if head.path.starts_with("/api/")
+        || head.path.starts_with("/replay")
+        || head.path.starts_with("/acceptance")
+    {
+        let authorized = token
+            .zip(head.authorization.as_deref().and_then(request_bearer_token))
+            .is_some_and(|(expected, provided)| NativeHostDaemon::constant_time_token_eq(expected, provided));
+        if !authorized {
+            let body = b"Unauthorized";
+            let header = format!("HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Bearer\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+            stream.write_all(header.as_bytes()).map_err(|error| error.to_string())?;
+            stream.write_all(body).map_err(|error| error.to_string())?;
+            stream.flush().map_err(|error| error.to_string())?;
+            return Ok(None);
+        }
+    }
+    if let Err(error) = read_http_request_body(stream, &mut head) {
+        return write_http_read_error(stream, error).map(|()| None);
+    }
+    Ok(Some(head))
+}
+
+pub const MAX_COCKPIT_CONNECTIONS: usize = 64;
+
+struct CockpitConnectionGuard(Arc<AtomicUsize>);
+
+impl Drop for CockpitConnectionGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+#[doc(hidden)]
+pub fn serve_cockpit_connection(
+    mut stream: TcpStream,
+    daemon: Arc<Mutex<NativeHostDaemon>>,
+    token: Option<String>,
+    active_connections: Arc<AtomicUsize>,
+) {
+    if active_connections.fetch_add(1, Ordering::SeqCst) >= MAX_COCKPIT_CONNECTIONS {
+        active_connections.fetch_sub(1, Ordering::SeqCst);
+        let _ = write_http_response(
+            &mut stream,
+            "503 Service Unavailable",
+            "text/plain; charset=utf-8",
+            b"Too many concurrent cockpit connections",
+        );
+        return;
+    }
+    let _guard = CockpitConnectionGuard(active_connections);
+    let head = match read_cockpit_http_request(&mut stream, token.as_deref()) {
+        Ok(Some(head)) => head,
+        Ok(None) => return,
+        Err(error) => {
+            let _ = write_http_response(&mut stream, "500 Internal Server Error", "text/plain; charset=utf-8", error.as_bytes());
+            return;
+        }
+    };
+    let response = match daemon.lock() {
+        Ok(mut daemon) => daemon.cockpit_http_response(head),
+        Err(_) => CockpitHttpResponse {
+            status: "500 Internal Server Error",
+            content_type: "text/plain; charset=utf-8",
+            body: b"Cockpit state unavailable".to_vec(),
+        },
+    };
+    let _ = write_http_response(&mut stream, response.status, response.content_type, &response.body);
+}
+
+impl NativeHostDaemon {
+    pub fn open_workspace(workspace: impl AsRef<Path>) -> std::io::Result<Self> {
+        Self::open_workspace_with_paths(workspace, user_home_directory()?, default_installation_root())
+    }
+
+    pub fn open_workspace_with_paths(
+        workspace: impl AsRef<Path>,
+        home: impl AsRef<Path>,
+        installation_root: impl AsRef<Path>,
+    ) -> std::io::Result<Self> {
+        let workspace = fs::canonicalize(workspace)?;
+        let home = fs::canonicalize(home)?;
+        let installation_root = fs::canonicalize(installation_root)?;
+        if !workspace.is_dir() || !home.is_dir() || !installation_root.is_dir() {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "workspace, home, and installation root must be directories"));
+        }
+        Ok(Self {
+            ledger: AuditLedger::open_workspace_with_home(&workspace, &home)?,
+            privacy_proxy: PrivacyFlowProxy::default(),
+            memory_store: MgpMemoryStore::default(),
+            vault: OriginBoundVault::default(),
+            robot_traces: BTreeMap::new(),
+            robot_replay_hashes: BTreeMap::new(),
+            workspace,
+            home,
+            installation_root,
+            cockpit_token: None,
+        })
+    }
+
+    pub fn open_workspace_with_cockpit_token(workspace: impl AsRef<Path>, token: impl Into<String>) -> std::io::Result<Self> {
+        let mut daemon = Self::open_workspace(workspace)?;
         daemon.cockpit_token = Some(token.into());
-        daemon
+        Ok(daemon)
+    }
+
+    fn robotics_sidecar(&self) -> std::io::Result<PathBuf> {
+        let path = assert_no_reparse_segments(
+            &self.installation_root,
+            &["plugins", "robotics-physical-ai", "mujoco_eval_sidecar.py"],
+        )?;
+        if !path.is_file() || !path.starts_with(&self.installation_root) {
+            return Err(std::io::Error::new(std::io::ErrorKind::NotFound, "packaged MuJoCo sidecar is missing"));
+        }
+        Ok(path)
+    }
+
+    fn run_sidecar(&self, arguments: &[&str]) -> Result<Value, (i32, String)> {
+        self.run_sidecar_with_evidence(arguments).map(|(value, _)| value)
+    }
+
+    fn run_sidecar_with_evidence(&self, arguments: &[&str]) -> Result<(Value, Vec<u8>), (i32, String)> {
+        let script = self.robotics_sidecar().map_err(|error| (-32004, format!("sidecar_not_found: {error}")))?;
+        let python = resolve_mujoco_python_bin().ok_or_else(|| (-32004, "sidecar_not_found: MuJoCo Python interpreter is unavailable".to_string()))?;
+        let mut child = Command::new(python)
+            .arg(sidecar_path_argument(&script))
+            .args(arguments)
+            .current_dir(&self.workspace)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|error| (-32005, format!("sidecar_failed: {error}")))?;
+        let stdout_reader = child.stdout.take().expect("piped sidecar stdout");
+        let stderr_reader = child.stderr.take().expect("piped sidecar stderr");
+        let stdout_thread = std::thread::spawn(move || read_sidecar_stream(stdout_reader));
+        let stderr_thread = std::thread::spawn(move || read_sidecar_stream(stderr_reader));
+        let timeout = if arguments.get(1).is_some_and(|mode| matches!(*mode, "eval" | "acceptance")) {
+            Duration::from_secs(120)
+        } else {
+            Duration::from_secs(15)
+        };
+        let started = Instant::now();
+        let status = loop {
+            if let Some(status) = child.try_wait().map_err(|error| (-32005, format!("sidecar_failed: {error}")))? {
+                break status;
+            }
+            if started.elapsed() >= timeout {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = stdout_thread.join();
+                let _ = stderr_thread.join();
+                return Err((-32005, "sidecar_timeout: MuJoCo sidecar exceeded its execution budget".into()));
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let stdout = stdout_thread.join().map_err(|_| (-32005, "sidecar_failed: stdout reader panicked".to_string()))?;
+        let stderr = stderr_thread.join().map_err(|_| (-32005, "sidecar_failed: stderr reader panicked".to_string()))?;
+        if stdout.len() > MAX_SIDECAR_OUTPUT_BYTES || stderr.len() > MAX_SIDECAR_OUTPUT_BYTES {
+            return Err((-32006, "sidecar_invalid_output: output exceeds the 4 MiB limit".into()));
+        }
+        if !status.success() {
+            let detail = String::from_utf8_lossy(&stderr).chars().take(512).collect::<String>();
+            return Err((-32005, format!("sidecar_failed: process exited with {status}: {detail}")));
+        }
+        let parsed: Value = serde_json::from_slice(&stdout)
+            .map_err(|error| (-32006, format!("sidecar_invalid_output: {error}")))?;
+        if parsed.get("ok").and_then(Value::as_bool) != Some(true) {
+            return Err((-32006, "sidecar_invalid_output: sidecar reported ok=false".to_string()));
+        }
+        Ok((parsed, stdout))
+    }
+
+    fn evaluate_and_persist(&mut self, proposal: &ActionProposal) -> Result<GateVerdict, String> {
+        self.ledger
+            .evaluate_and_append_persisted(
+                proposal,
+                &GateContext::from_configured_environment(),
+            )
+            .map_err(|error| format!("Audit persistence failed: {error}"))
+    }
+
+    fn preauthorize(&mut self, proposal: ActionProposal) -> Result<GateVerdict, String> {
+        self.evaluate_and_persist(&proposal)
+    }
+
+    fn preauthorize_request(
+        &mut self,
+        tool_name: &str,
+        safety_class: SafetyClass,
+        params: &Value,
+    ) -> Result<GateVerdict, String> {
+        self.preauthorize(ActionProposal {
+            tool_name: tool_name.to_string(),
+            payload: params.to_string(),
+            safety_class,
+            human_signature_verified: false,
+            approval_wait_ms: 0,
+            approval_signature_hex: None,
+            approver_public_key_hex: None,
+                        approval_issued_at_unix_ms: None,
+                        approval_nonce: None,
+            joint_velocity_rad_s: None,
+            max_joint_velocity_limit: None,
+        })
+    }
+
+    fn workspace_directory(&self, segments: &[&str]) -> std::io::Result<PathBuf> {
+        let mut current = self.workspace.clone();
+        for segment in segments {
+            if segment.is_empty() || *segment == "." || *segment == ".." || segment.contains('/') || segment.contains('\\') {
+                return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "unsafe workspace directory segment"));
+            }
+            current = current.join(segment);
+            match fs::symlink_metadata(&current) {
+                Ok(metadata) => {
+                    #[cfg(windows)]
+                    let reparse = {
+                        use std::os::windows::fs::MetadataExt;
+                        metadata.file_attributes() & 0x400 != 0
+                    };
+                    #[cfg(not(windows))]
+                    let reparse = metadata.file_type().is_symlink();
+                    if reparse || !metadata.is_dir() {
+                        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, format!("workspace directory is linked or invalid: {}", current.display())));
+                    }
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => fs::create_dir(&current)?,
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(current)
+    }
+
+    fn write_new_artifact(&self, directory: &[&str], file_name: &str, contents: &[u8]) -> std::io::Result<PathBuf> {
+        if file_name.is_empty() || file_name.len() > 160 || file_name == "." || file_name == ".." || file_name.contains('/') || file_name.contains('\\') {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "unsafe artifact file name"));
+        }
+        let directory = self.workspace_directory(directory)?;
+        let path = directory.join(file_name);
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&path)?;
+        file.write_all(contents)?;
+        file.sync_all()?;
+        Ok(path)
+    }
+
+    fn session_state_path(&self, session_id: &str) -> std::io::Result<PathBuf> {
+        validate_identifier(session_id, "session_id").map_err(std::io::Error::other)?;
+        let directory = self.workspace_directory(&["data", "sim-sessions"])?;
+        let path = directory.join(format!("{session_id}.json"));
+        match fs::symlink_metadata(&path) {
+            Ok(_) => { assert_no_reparse_segments(&directory, &[&format!("{session_id}.json")])?; }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        Ok(path)
+    }
+
+    fn dossier_key_directory(&self) -> std::io::Result<PathBuf> {
+        let workspace_id = fs::read_to_string(self.workspace.join("data").join("keys").join("audit_workspace_id"))?;
+        if workspace_id.len() != 64 || !workspace_id.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "audit workspace identity is invalid"));
+        }
+        let base = ensure_directory_no_links(&self.home, &[".dirgha", "sat-dossier-keys"])?;
+        if base.starts_with(&self.workspace) || self.workspace.starts_with(&base) {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "SAT dossier key directory must remain outside the workspace"));
+        }
+        let directory = ensure_directory_no_links(&base, &[&workspace_id])?;
+        if directory.starts_with(&self.workspace) || self.workspace.starts_with(&directory) {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "SAT dossier key directory must remain outside the workspace"));
+        }
+        Ok(directory)
     }
 
     /// Return the MCP `tools/list` schema manifest (6 core governance, audit, memory & DOM tools).
@@ -155,8 +762,10 @@ impl NativeHostDaemon {
                             "safety_class": { "type": "string", "enum": ["S0ReadOnly", "S1Simulation", "S2HardwareOrCritical"] },
                             "human_signature_verified": { "type": "boolean", "description": "Ignored; kept for compatibility. S2 approval needs a valid signature." },
                             "approval_wait_ms": { "type": "integer", "minimum": 0, "description": "Deprecated caller field; the gate owns timeout state" },
-                            "approval_signature_hex": { "type": ["string", "null"] },
+                            "approval_signature_hex": { "type": ["string", "null"], "description": "Hex Ed25519 signature over the workspace-bound canonical action digest" },
                             "approver_public_key_hex": { "type": ["string", "null"] },
+                            "approval_issued_at_unix_ms": { "type": ["integer", "null"], "description": "Signed approval issuance time in Unix milliseconds" },
+                            "approval_nonce": { "type": ["string", "null"], "pattern": "^[0-9a-f]{32}$" },
                             "joint_velocity_rad_s": { "type": ["number", "null"] },
                             "max_joint_velocity_limit": { "type": ["number", "null"] }
                         }
@@ -164,12 +773,17 @@ impl NativeHostDaemon {
                 },
                 {
                     "name": "arniko_scan_sarif",
-                    "description": "Normalize and deduplicate multi-scanner findings (Semgrep, Trivy, Gitleaks, DTrackAuditor) into OASIS SARIF v2.1.0 with deterministic symbolic AST patches.",
+                    "description": "Normalize findings into SARIF or run a budget-bounded scan confined to an existing workspace directory.",
                     "inputSchema": {
                         "type": "object",
-                        "required": ["findings"],
+                        "anyOf": [
+                            { "required": ["findings"] },
+                            { "required": ["scan_path"] }
+                        ],
                         "properties": {
-                            "findings": { "type": "array" }
+                            "findings": { "type": "array" },
+                            "scan_path": { "type": "string" },
+                            "package_purl": { "type": "string" }
                         }
                     }
                 },
@@ -186,7 +800,7 @@ impl NativeHostDaemon {
                 },
                 {
                     "name": "dom_verify_target",
-                    "description": "Fail-closed check that an agent's target (requested_generation, idx) matches the live Firefox/Chrome MV3 Compact Agent-DOM snapshot.",
+                    "description": "Disabled until an authoritative browser snapshot provider is wired; caller-supplied DOM snapshots are never certified as live.",
                     "inputSchema": {
                         "type": "object",
                         "required": ["snapshot", "requested_generation", "idx"],
@@ -264,11 +878,22 @@ impl NativeHostDaemon {
                 {
                     "name": "dirgha_gate_check",
                     "description": "[L3 Robotics Plugin] Evaluate a release gate against an eval run via Lokahi Rule 14/17/18.",
-                    "inputSchema": { "type": "object", "required": ["workspace_id", "profile"], "properties": { "workspace_id": { "type": "string" }, "profile": { "type": "string" } } }
+                    "inputSchema": {
+                        "type": "object",
+                        "required": ["workspace_id", "profile"],
+                        "properties": {
+                            "workspace_id": { "type": "string" },
+                            "profile": { "type": "string", "description": "sim-release or simulation uses S1; every other profile requires S2 approval" },
+                            "approval_signature_hex": { "type": ["string", "null"] },
+                            "approver_public_key_hex": { "type": ["string", "null"] },
+                            "approval_issued_at_unix_ms": { "type": ["integer", "null"] },
+                            "approval_nonce": { "type": ["string", "null"], "pattern": "^[0-9a-f]{32}$" }
+                        }
+                    }
                 },
                 {
                     "name": "dtrack_generate_vex",
-                    "description": "[dtrack-rs / EU CRA] Parse a CycloneDX 1.6, SPDX 3.0, Cargo.lock, or package-lock.json and emit a BLAKE3 + Ed25519 signed OASIS CSAF 2.0 / VEX attestation bundle.",
+                    "description": "[dtrack-rs] Parse a CycloneDX 1.6, SPDX 3.0, Cargo.lock, or package-lock.json and emit a caller-signed CSAF 2.0 / VEX bundle. DIRGHA_DTRACK_SIGNING_KEY must name an external Ed25519 seed; external trust requires an independently trusted public key.",
                     "inputSchema": {
                         "type": "object",
                         "required": ["project_name"],
@@ -277,7 +902,12 @@ impl NativeHostDaemon {
                             "project_version": { "type": "string" },
                             "sbom_json": { "type": "string" },
                             "lockfile_text": { "type": "string" },
-                            "lockfile_path": { "type": "string" }
+                            "lockfile_path": { "type": "string" },
+                            "vex_statements": {
+                                "type": "array",
+                                "description": "Caller-supplied VexStatement objects; no vulnerability statements are invented by default.",
+                                "items": { "type": "object" }
+                            }
                         }
                     }
                 },
@@ -320,10 +950,10 @@ impl NativeHostDaemon {
                         "type": "object",
                         "required": ["artifact_id", "tool_kind", "component_name"],
                         "properties": {
-                            "artifact_id": { "type": "string" },
+                            "artifact_id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$" },
                             "tool_kind": { "type": "string", "enum": ["cad_query_step", "free_cad_parametric", "blender_mesh_rig", "easy_eda_pcb", "ki_cad_pcb"] },
-                            "component_name": { "type": "string" },
-                            "params_summary": { "type": "string" }
+                            "component_name": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$" },
+                            "params_summary": { "type": "string", "maxLength": 512 }
                         }
                     }
                 },
@@ -447,33 +1077,44 @@ impl NativeHostDaemon {
             }
             "lokahi_verify_action" => match serde_json::from_value::<ActionProposal>(req.params) {
                 Ok(proposal) => {
-                    let tool = proposal.tool_name.clone();
-                    let verdict = evaluate_proposal_with_context(&proposal, &GateContext::from_configured_environment());
-                    let entry = self.ledger.append(tool, verdict.clone()).clone();
-                    JsonRpcResponse {
-                        jsonrpc: "2.0".into(),
-                        id: req.id,
-                        result: Some(json!({
-                            "allowed": verdict.is_allowed(),
-                            "verdict": verdict,
-                            "audit_entry": entry,
-                            "chain_valid": self.ledger.verify_chain(),
-                        })),
-                        error: None,
+                    match self.evaluate_and_persist(&proposal) {
+                        Ok(verdict) => JsonRpcResponse {
+                            jsonrpc: "2.0".into(),
+                            id: req.id,
+                            result: Some(json!({
+                                "allowed": verdict.is_allowed(),
+                                "verdict": verdict,
+                                "audit_entry": self.ledger.latest_entry(),
+                                "chain_valid": self.ledger.verify_chain(),
+                            })),
+                            error: None,
+                        },
+                        Err(error) => Self::error_resp(req.id, -32603, &format!("Audit persistence failed: {error}")),
                     }
                 }
                 Err(e) => Self::error_resp(req.id, -32602, &format!("Invalid ActionProposal: {e}")),
             },
             "arniko_scan_sarif" => {
                 if let Some(scan_path) = req.params.get("scan_path").and_then(|v| v.as_str()) {
+                    let scan_root = match fs::canonicalize(scan_path) {
+                        Ok(path) if path.starts_with(&self.workspace) && path.is_dir() => path,
+                        Ok(_) => return Self::error_resp(req.id, -32602, "Scan path must be an existing directory inside the workspace"),
+                        Err(error) => return Self::error_resp(req.id, -32602, &format!("Invalid scan path: {error}")),
+                    };
+                    let gate_params = json!({ "scan_path": scan_root.to_string_lossy() });
+                    match self.preauthorize_request("arniko_scan_sarif", SafetyClass::S0ReadOnly, &gate_params) {
+                        Ok(verdict) if verdict.is_allowed() => {}
+                        Ok(_) => return Self::error_resp(req.id, -32001, "Scan path denied by LOKAHI policy"),
+                        Err(error) => return Self::error_resp(req.id, -32001, &error),
+                    }
                     let purl = req.params.get("package_purl").and_then(|v| v.as_str());
-                    let normalized = scan_directory(scan_path, purl);
+                    let normalized = scan_directory(&scan_root, purl);
                     return JsonRpcResponse {
                         jsonrpc: "2.0".into(),
                         id: req.id,
                         result: Some(json!({
                             "sarif_version": arniko_audit::SARIF_VERSION,
-                            "scanned_path": scan_path,
+                            "scanned_path": scan_root.to_string_lossy(),
                             "deduplicated_count": normalized.len(),
                             "findings": normalized,
                         })),
@@ -509,23 +1150,11 @@ impl NativeHostDaemon {
                     error: None,
                 }
             }
-            "dom_verify_target" => {
-                let snap_val = req.params.get("snapshot").cloned().unwrap_or(Value::Null);
-                let req_gen = req.params.get("requested_generation").and_then(|v| v.as_u64()).unwrap_or(0);
-                let idx = req.params.get("idx").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
-                match serde_json::from_value::<CompactAgentDomSnapshot>(snap_val) {
-                    Ok(snap) => match snap.verify_target(req_gen, idx) {
-                        Ok(node) => JsonRpcResponse {
-                            jsonrpc: "2.0".into(),
-                            id: req.id,
-                            result: Some(json!({ "valid": true, "node": node })),
-                            error: None,
-                        },
-                        Err(err) => Self::error_resp(req.id, -32001, &err.to_string()),
-                    },
-                    Err(e) => Self::error_resp(req.id, -32602, &format!("Invalid DOM snapshot: {e}")),
-                }
-            }
+            "dom_verify_target" => Self::error_resp(
+                req.id,
+                -32001,
+                "Live DOM verification is unavailable: caller-supplied snapshots are not authoritative browser evidence",
+            ),
             "mgp_memory_recall" => {
                 let query = req.params.get("query").and_then(|v| v.as_str()).unwrap_or("");
                 let hits = self.memory_store.recall(query);
@@ -543,146 +1172,136 @@ impl NativeHostDaemon {
                 error: None,
             },
             "dirgha_workspace_get" => {
-                let ws_id = req.params.get("workspace_id").and_then(|v| v.as_str()).unwrap_or("default_reacher");
-                let robot = req.params.get("robot").and_then(|v| v.as_str()).unwrap_or("dirgha_2dof_reacher");
-                let script_path = PathBuf::from("plugins/robotics-physical-ai/mujoco_eval_sidecar.py");
-                let model_info = if let (Some(py_bin), true) = (resolve_mujoco_python_bin(), script_path.exists()) {
-                    Command::new(py_bin)
-                        .arg(&script_path)
-                        .args(["--mode", "inspect", "--robot", robot])
-                        .output()
-                        .ok()
-                        .and_then(|o| serde_json::from_slice::<Value>(&o.stdout).ok())
-                } else {
-                    None
-                };
-                JsonRpcResponse {
-                    jsonrpc: "2.0".into(),
-                    id: req.id,
-                    result: Some(json!({
-                        "ok": true,
-                        "data": {
-                            "workspace_id": ws_id,
-                            "plugin": "robotics-physical-ai (Full Dynamic MuJoCo Engine)",
-                            "robot": robot,
-                            "simulator": "mujoco-3.17+",
-                            "safety_limit_rad_s": 4.0,
-                            "model_inspection": model_info.unwrap_or_else(|| json!({
-                                "available_builtin_models": ["dirgha_2dof_reacher", "so101_6dof_arm", "dex_arm_01_tendon"]
-                            }))
-                        }
-                    })),
-                    error: None,
+                let ws_id = req.params.get("workspace_id").and_then(Value::as_str).unwrap_or("default_reacher");
+                let robot = req.params.get("robot").and_then(Value::as_str).unwrap_or("dirgha_2dof_reacher");
+                match self.preauthorize_request("dirgha_workspace_get", SafetyClass::S0ReadOnly, &req.params) {
+                    Ok(verdict) if verdict.is_allowed() => match self.run_sidecar(&["--mode", "inspect", "--robot", robot]) {
+                        Ok(model_info) => JsonRpcResponse { jsonrpc: "2.0".into(), id: req.id, result: Some(json!({
+                            "ok": true,
+                            "data": { "workspace_id": ws_id, "robot": robot, "simulator": "mujoco", "safety_limit_rad_s": 4.0, "model_inspection": model_info }
+                        })), error: None },
+                        Err((code, error)) => Self::error_resp(req.id, code, &error),
+                    },
+                    Ok(verdict) => JsonRpcResponse { jsonrpc: "2.0".into(), id: req.id, result: Some(json!({ "ok": false, "lokahi_verdict": verdict })), error: None },
+                    Err(error) => Self::error_resp(req.id, -32603, &error),
                 }
             }
             "dirgha_sim_reset" => {
-                let session_id = req.params.get("session_id").and_then(|v| v.as_str()).unwrap_or("sim_01");
-                let robot = req.params.get("robot").and_then(|v| v.as_str()).unwrap_or("dirgha_2dof_reacher");
-                let seed = req.params.get("seed").and_then(|v| v.as_u64()).unwrap_or(1000);
-                let script_path = PathBuf::from("plugins/robotics-physical-ai/mujoco_eval_sidecar.py");
-                let state = if let (Some(py_bin), true) = (resolve_mujoco_python_bin(), script_path.exists()) {
-                    Command::new(py_bin)
-                        .arg(&script_path)
-                        .args([
-                            "--mode",
-                            "reset",
-                            "--session-id",
-                            session_id,
-                            "--robot",
-                            robot,
-                            "--seed",
-                            &seed.to_string(),
-                        ])
-                        .output()
-                        .ok()
-                        .and_then(|o| serde_json::from_slice::<Value>(&o.stdout).ok())
-                } else {
-                    None
+                let session_id = req.params.get("session_id").and_then(Value::as_str).unwrap_or("sim_01");
+                let robot = req.params.get("robot").and_then(Value::as_str).unwrap_or("dirgha_2dof_reacher");
+                let seed = req.params.get("seed").and_then(Value::as_u64).unwrap_or(1000).to_string();
+                if let Err(error) = validate_identifier(session_id, "session_id") {
+                    return Self::error_resp(req.id, -32602, &error);
+                }
+                let safety_limit = match effective_safety_limit(&req.params) {
+                    Ok(limit) => limit,
+                    Err(error) => return Self::error_resp(req.id, -32602, &error),
                 };
-                JsonRpcResponse {
-                    jsonrpc: "2.0".into(),
-                    id: req.id,
-                    result: Some(json!({
-                        "ok": true,
-                        "data": state.unwrap_or_else(|| json!({ "session_id": session_id, "robot_id": robot, "seed": seed, "qpos": [0.0, 0.0], "qvel": [0.0, 0.0] }))
-                    })),
-                    error: None,
+                let safety_arg = safety_limit.to_string();
+                match self.preauthorize_request("dirgha_sim_reset", SafetyClass::S1Simulation, &req.params) {
+                    Ok(verdict) if verdict.is_allowed() => {
+                        let state_path = match self.session_state_path(session_id) {
+                            Ok(path) => path,
+                            Err(error) => return Self::error_resp(req.id, -32602, &error.to_string()),
+                        };
+                        let state_arg = sidecar_path_argument(&state_path);
+                        match self.run_sidecar(&["--mode", "reset", "--session-id", session_id, "--robot", robot, "--seed", &seed, "--state-file", &state_arg, "--safety-limit", &safety_arg]) {
+                            Ok(state) => {
+                                let valid = state["execution_succeeded"].as_bool() == Some(true)
+                                    && state["state_committed"].as_bool() == Some(true)
+                                    && state["session_id"].as_str() == Some(session_id)
+                                    && state["robot_id"].as_str() == Some(robot)
+                                    && state["safety_limit_rad_s"].as_f64() == Some(safety_limit)
+                                    && state["peak_joint_velocity_rad_s"].as_f64().is_some_and(|velocity| velocity.is_finite() && velocity >= 0.0 && velocity <= safety_limit);
+                                if !valid {
+                                    return Self::error_resp(req.id, -32006, "sidecar_invalid_output: reset state or safety telemetry is invalid");
+                                }
+                                JsonRpcResponse { jsonrpc: "2.0".into(), id: req.id, result: Some(json!({ "ok": true, "data": state })), error: None }
+                            }
+                            Err((code, error)) => Self::error_resp(req.id, code, &error),
+                        }
+                    }
+                    Ok(verdict) => JsonRpcResponse { jsonrpc: "2.0".into(), id: req.id, result: Some(json!({ "ok": false, "lokahi_verdict": verdict })), error: None },
+                    Err(error) => Self::error_resp(req.id, -32603, &error),
                 }
             }
             "dirgha_sim_step" => {
-                let session_id = req.params.get("session_id").and_then(|v| v.as_str()).unwrap_or("sim_01");
-                let robot = req.params.get("robot").and_then(|v| v.as_str()).unwrap_or("dirgha_2dof_reacher");
-                let tau_arr = req.params["action"]["tau"]
-                    .as_array()
-                    .cloned()
-                    .unwrap_or_else(|| vec![json!(0.1), json!(-0.1)]);
-                let action_json = serde_json::to_string(&tau_arr).unwrap_or_else(|_| "[0.1,-0.1]".into());
-                let script_path = PathBuf::from("plugins/robotics-physical-ai/mujoco_eval_sidecar.py");
-                let step_out = if let (Some(py_bin), true) = (resolve_mujoco_python_bin(), script_path.exists()) {
-                    Command::new(py_bin)
-                        .arg(&script_path)
-                        .args([
-                            "--mode",
-                            "step",
-                            "--session-id",
-                            session_id,
-                            "--robot",
-                            robot,
-                            "--action",
-                            &action_json,
-                        ])
-                        .output()
-                        .ok()
-                        .and_then(|o| serde_json::from_slice::<Value>(&o.stdout).ok())
-                } else {
-                    None
+                let session_id = req.params.get("session_id").and_then(Value::as_str).unwrap_or("sim_01");
+                let robot = req.params.get("robot").and_then(Value::as_str).unwrap_or("dirgha_2dof_reacher");
+                if let Err(error) = validate_identifier(session_id, "session_id") {
+                    return Self::error_resp(req.id, -32602, &error);
+                }
+                let Some(tau) = req.params["action"]["tau"].as_array() else {
+                    return Self::error_resp(req.id, -32602, "action.tau must be an array");
                 };
-                let observed_vel = step_out
-                    .as_ref()
-                    .and_then(|v| v["peak_joint_velocity_rad_s"].as_f64())
-                    .unwrap_or(1.5);
-                let verdict = evaluate_proposal(&ActionProposal {
-                    tool_name: "dirgha_sim_step".into(),
-                    payload: req.params.to_string(),
-                    safety_class: SafetyClass::S1Simulation,
-                    human_signature_verified: false,
-                    approval_wait_ms: 0,
-                    approval_signature_hex: None,
-                    approver_public_key_hex: None,
-                    joint_velocity_rad_s: Some(observed_vel),
-                    max_joint_velocity_limit: Some(4.0),
-                });
-                self.ledger.append("dirgha_sim_step", verdict.clone());
-                JsonRpcResponse {
-                    jsonrpc: "2.0".into(),
-                    id: req.id,
-                    result: Some(json!({
-                        "ok": verdict.is_allowed(),
-                        "data": {
-                            "session_id": session_id,
-                            "step_completed": true,
-                            "state": step_out,
-                            "lokahi_verdict": verdict
+                let action_json = match serde_json::to_string(tau) {
+                    Ok(value) => value,
+                    Err(error) => return Self::error_resp(req.id, -32602, &error.to_string()),
+                };
+                let safety_limit = match effective_safety_limit(&req.params) {
+                    Ok(limit) => limit,
+                    Err(error) => return Self::error_resp(req.id, -32602, &error),
+                };
+                let safety_arg = safety_limit.to_string();
+                match self.preauthorize_request("dirgha_sim_step", SafetyClass::S1Simulation, &req.params) {
+                    Ok(verdict) if verdict.is_allowed() => {
+                        let state_path = match self.session_state_path(session_id) {
+                            Ok(path) => path,
+                            Err(error) => return Self::error_resp(req.id, -32602, &error.to_string()),
+                        };
+                        let state_arg = sidecar_path_argument(&state_path);
+                        let step_out = match self.run_sidecar(&["--mode", "step", "--session-id", session_id, "--robot", robot, "--action", &action_json, "--state-file", &state_arg, "--safety-limit", &safety_arg]) {
+                            Ok(value) => value,
+                            Err((code, error)) => return Self::error_resp(req.id, code, &error),
+                        };
+                        let Some(observed_vel) = step_out["peak_joint_velocity_rad_s"].as_f64().filter(|v| v.is_finite() && *v >= 0.0) else {
+                            return Self::error_resp(req.id, -32006, "sidecar_invalid_output: missing finite peak_joint_velocity_rad_s");
+                        };
+                        let state_committed = match step_out["state_committed"].as_bool() {
+                            Some(value) => value,
+                            None => return Self::error_resp(req.id, -32006, "sidecar_invalid_output: missing state_committed"),
+                        };
+                        if step_out["execution_succeeded"].as_bool() != Some(true)
+                            || step_out["session_id"].as_str() != Some(session_id)
+                            || step_out["robot_id"].as_str() != Some(robot)
+                            || step_out["safety_limit_rad_s"].as_f64() != Some(safety_limit)
+                            || state_committed != (observed_vel <= safety_limit)
+                        {
+                            return Self::error_resp(req.id, -32006, "sidecar_invalid_output: state commitment or safety telemetry is inconsistent");
                         }
-                    })),
-                    error: None,
+                        let result_proposal = ActionProposal {
+                            tool_name: "dirgha_sim_step_result".into(), payload: step_out.to_string(), safety_class: SafetyClass::S1Simulation,
+                            human_signature_verified: false, approval_wait_ms: 0, approval_signature_hex: None, approver_public_key_hex: None,
+                            approval_issued_at_unix_ms: None, approval_nonce: None,
+                            joint_velocity_rad_s: Some(observed_vel), max_joint_velocity_limit: Some(safety_limit),
+                        };
+                        let final_verdict = match self.evaluate_and_persist(&result_proposal) {
+                            Ok(verdict) => verdict,
+                            Err(error) => return Self::error_resp(req.id, -32603, &error),
+                        };
+                        JsonRpcResponse { jsonrpc: "2.0".into(), id: req.id, result: Some(json!({ "ok": final_verdict.is_allowed(), "data": { "session_id": session_id, "state": step_out, "lokahi_verdict": final_verdict } })), error: None }
+                    }
+                    Ok(verdict) => JsonRpcResponse { jsonrpc: "2.0".into(), id: req.id, result: Some(json!({ "ok": false, "lokahi_verdict": verdict })), error: None },
+                    Err(error) => Self::error_resp(req.id, -32603, &error),
                 }
             }
             "dirgha_sim_observe" => {
-                let session_id = req.params.get("session_id").and_then(|v| v.as_str()).unwrap_or("sim_01");
-                let session_data = fs::read_to_string("data/sim-session.json")
-                    .ok()
-                    .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-                    .and_then(|v| v.get(session_id).cloned())
-                    .unwrap_or_else(|| json!({ "session_id": session_id, "qpos": [0.009, 1.418], "eef_xyz": [0.45, 0.35, 0.0] }));
-                JsonRpcResponse {
-                    jsonrpc: "2.0".into(),
-                    id: req.id,
-                    result: Some(json!({
-                        "ok": true,
-                        "data": session_data
-                    })),
-                    error: None,
+                let session_id = req.params.get("session_id").and_then(Value::as_str).unwrap_or("sim_01");
+                if let Err(error) = validate_identifier(session_id, "session_id") {
+                    return Self::error_resp(req.id, -32602, &error);
+                }
+                let path = match self.session_state_path(session_id) {
+                    Ok(path) => path,
+                    Err(error) => return Self::error_resp(req.id, -32602, &error.to_string()),
+                };
+                match read_bounded_regular_file(&path, MAX_NATIVE_MESSAGE_BYTES) {
+                    Ok(raw) => match serde_json::from_slice::<Value>(&raw) {
+                        Ok(data) if data["session_id"].as_str() == Some(session_id) => JsonRpcResponse { jsonrpc: "2.0".into(), id: req.id, result: Some(json!({ "ok": true, "data": data })), error: None },
+                        Ok(_) => Self::error_resp(req.id, -32006, "Invalid simulation session identity"),
+                        Err(error) => Self::error_resp(req.id, -32006, &format!("Invalid simulation session: {error}")),
+                    },
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => Self::error_resp(req.id, -32004, "Simulation session not found"),
+                    Err(error) => Self::error_resp(req.id, -32603, &error.to_string()),
                 }
             }
             "dirgha_policy_load" => {
@@ -712,248 +1331,202 @@ impl NativeHostDaemon {
                 error: None,
             },
             "dirgha_eval_run" => {
-                let robot = req.params.get("robot").and_then(|v| v.as_str()).unwrap_or("dirgha_2dof_reacher");
-                let trace_id = req.params.get("trace_id").and_then(|v| v.as_str()).unwrap_or("trc_latest").to_string();
-                let episodes_arg = req.params.get("episodes").and_then(|v| v.as_u64()).unwrap_or(5);
-                let safety_limit_arg = req.params.get("safety_limit_rad_s").and_then(|v| v.as_f64()).unwrap_or(4.0);
-                let script_path = req.params.get("sidecar_path")
-                    .and_then(|v| v.as_str())
-                    .map(PathBuf::from)
-                    .unwrap_or_else(|| PathBuf::from("plugins/robotics-physical-ai/mujoco_eval_sidecar.py"));
-                if !script_path.exists() {
-                    return Self::error_resp(
-                        req.id,
-                        -32004,
-                        &format!("sidecar_not_found: path={}", script_path.display()),
-                    );
+                let robot = req.params.get("robot").and_then(Value::as_str).unwrap_or("dirgha_2dof_reacher");
+                let trace_id = req.params.get("trace_id").and_then(Value::as_str).unwrap_or("trc_latest");
+                if let Err(error) = validate_identifier(trace_id, "trace_id") {
+                    return Self::error_resp(req.id, -32602, &error);
                 }
-                let Some(py_bin) = resolve_mujoco_python_bin() else {
-                    return Self::error_resp(
-                        req.id,
-                        -32004,
-                        &format!("sidecar_not_found: path={}", script_path.display()),
-                    );
-                };
-                let output = match Command::new(py_bin)
-                    .arg(&script_path)
-                    .args([
-                        "--mode",
-                        "eval",
-                        "--robot",
-                        robot,
-                        "--episodes",
-                        &episodes_arg.to_string(),
-                        "--safety-limit",
-                        &safety_limit_arg.to_string(),
-                    ])
-                    .output()
-                {
-                    Ok(output) if output.status.success() => output,
-                    Ok(output) => {
-                        return Self::error_resp(
-                            req.id,
-                            -32005,
-                            &format!("sidecar_failed: path={} status={}", script_path.display(), output.status),
-                        );
-                    }
-                    Err(error) => {
-                        return Self::error_resp(
-                            req.id,
-                            -32005,
-                            &format!("sidecar_failed: path={} error={error}", script_path.display()),
-                        );
-                    }
-                };
-                let parsed: Value = match serde_json::from_slice(&output.stdout) {
-                    Ok(parsed) => parsed,
-                    Err(error) => {
-                        return Self::error_resp(
-                            req.id,
-                            -32006,
-                            &format!("sidecar_invalid_output: path={} error={error}", script_path.display()),
-                        );
-                    }
-                };
-                if parsed.get("ok").and_then(Value::as_bool) != Some(true) {
-                    return Self::error_resp(
-                        req.id,
-                        -32006,
-                        &format!("sidecar_invalid_output: path={} reported ok=false", script_path.display()),
-                    );
+                if self.robot_traces.contains_key(trace_id) {
+                    return Self::error_resp(req.id, -32602, "trace_id already exists");
                 }
-                macro_rules! required {
-                    ($value:expr, $name:literal) => {
-                        match $value {
-                            Some(value) => value,
-                            None => {
-                                return Self::error_resp(
-                                    req.id.clone(),
-                                    -32006,
-                                    &format!("sidecar_invalid_output: path={} missing {}", script_path.display(), $name),
-                                )
-                            }
+                let episodes = req.params.get("episodes").and_then(Value::as_u64).unwrap_or(5);
+                if episodes < 1 || episodes > MAX_EVAL_EPISODES {
+                    return Self::error_resp(req.id, -32602, "episodes must be between 1 and 20");
+                }
+                let episodes_arg = episodes.to_string();
+                let safety_limit = match effective_safety_limit(&req.params) {
+                    Ok(limit) => limit,
+                    Err(error) => return Self::error_resp(req.id, -32602, &error),
+                };
+                let safety_limit_arg = safety_limit.to_string();
+                match self.preauthorize_request("dirgha_eval_run", SafetyClass::S1Simulation, &req.params) {
+                    Ok(verdict) if verdict.is_allowed() => {
+                        let run_id = match generate_run_id("eval") {
+                            Ok(value) => value,
+                            Err(error) => return Self::error_resp(req.id, -32603, &error.to_string()),
+                        };
+                        let replay_file = format!("{run_id}.html");
+                        let replay_path = match self.workspace_directory(&["data", "replays"]) {
+                            Ok(directory) => directory.join(&replay_file),
+                            Err(error) => return Self::error_resp(req.id, -32603, &error.to_string()),
+                        };
+                        if replay_path.exists() {
+                            return Self::error_resp(req.id, -32603, "Replay artifact collision");
                         }
-                    };
-                }
-                let trace_mat = required!(parsed["trace_material"].as_str(), "trace_material");
-                let resolved_robot = required!(parsed["robot_id"].as_str(), "robot_id");
-                let episodes = required!(parsed["episodes"].as_u64(), "episodes") as u32;
-                let successes = required!(parsed["successes"].as_u64(), "successes") as u32;
-                let ci_values = required!(parsed["wilson_ci_95"].as_array(), "wilson_ci_95");
-                if ci_values.len() != 2 {
-                    return Self::error_resp(
-                        req.id,
-                        -32006,
-                        &format!("sidecar_invalid_output: path={} wilson_ci_95 must have two values", script_path.display()),
-                    );
-                }
-                let ci_low = required!(ci_values[0].as_f64(), "wilson_ci_95[0]");
-                let ci_high = required!(ci_values[1].as_f64(), "wilson_ci_95[1]");
-                let peak_vel = required!(parsed["peak_joint_velocity_rad_s"].as_f64(), "peak_joint_velocity_rad_s");
-                let safety_lim = required!(parsed["safety_limit_rad_s"].as_f64(), "safety_limit_rad_s");
-                let failed_eps: Vec<EpisodeFailureDiagnostic> = match serde_json::from_value(
-                    parsed.get("failed_episodes").cloned().unwrap_or(Value::Null),
-                ) {
-                    Ok(failed_eps) => failed_eps,
-                    Err(error) => {
-                        return Self::error_resp(
-                            req.id,
-                            -32006,
-                            &format!("sidecar_invalid_output: path={} failed_episodes error={error}", script_path.display()),
-                        );
-                    }
-                };
-                let replay_path = required!(parsed["replay_html_path"].as_str(), "replay_html_path");
-
-                let trace = RobotEpisodeTrace::with_eval_telemetry(
-                    &trace_id,
-                    resolved_robot,
-                    1000,
-                    trace_mat,
-                    episodes,
-                    successes,
-                    [ci_low, ci_high],
-                    peak_vel,
-                    safety_lim,
-                    failed_eps,
-                    replay_path,
-                );
-                let repro_hash = trace.repro_hash.clone();
-                let baseline_diff = req
-                    .params
-                    .get("baseline_trace_id")
-                    .and_then(|v| v.as_str())
-                    .and_then(|b_id| self.robot_traces.get(b_id))
-                    .map(|b_trace| trace.compute_regression_diff(b_trace, 0.05));
-
-                self.robot_traces.insert(trace_id.clone(), trace);
-                JsonRpcResponse {
-                    jsonrpc: "2.0".into(),
-                    id: req.id,
-                    result: Some(json!({
-                        "ok": true,
-                        "data": {
-                            "run_id": format!("run_{trace_id}"),
-                            "trace_id": trace_id,
-                            "repro_hash": repro_hash,
-                            "eval_summary": parsed,
-                            "baseline_regression_diff": baseline_diff
+                        let replay_arg = sidecar_path_argument(&replay_path);
+                        let parsed = match self.run_sidecar(&["--mode", "eval", "--robot", robot, "--episodes", &episodes_arg, "--safety-limit", &safety_limit_arg, "--replay-html-path", &replay_arg]) {
+                            Ok(value) => value,
+                            Err((code, error)) => return Self::error_resp(req.id, code, &error),
+                        };
+                        macro_rules! required {
+                            ($value:expr, $name:literal) => {
+                                match $value {
+                                    Some(value) => value,
+                                    None => return Self::error_resp(req.id, -32006, &format!("sidecar_invalid_output: missing {}", $name)),
+                                }
+                            };
                         }
-                    })),
-                    error: None,
+                        let trace_mat = required!(parsed["trace_material"].as_str(), "trace_material");
+                        let resolved_robot = required!(parsed["robot_id"].as_str(), "robot_id");
+                        if trace_mat.is_empty() || resolved_robot != robot || !replay_path.is_file() {
+                            return Self::error_resp(req.id, -32006, "sidecar_invalid_output: identity, trace, or replay evidence is invalid");
+                        }
+                        if required!(parsed["replay_html_path"].as_str(), "replay_html_path") != replay_arg {
+                            return Self::error_resp(req.id, -32006, "sidecar_invalid_output: replay path does not match the allocated artifact");
+                        }
+                        let observed_episodes = required!(parsed["episodes"].as_u64(), "episodes");
+                        let successes = required!(parsed["successes"].as_u64(), "successes");
+                        if observed_episodes != episodes || successes > episodes {
+                            return Self::error_resp(req.id, -32006, "sidecar_invalid_output: inconsistent episode counts");
+                        }
+                        let ci_values = required!(parsed["wilson_ci_95"].as_array(), "wilson_ci_95");
+                        if ci_values.len() != 2 {
+                            return Self::error_resp(req.id, -32006, "sidecar_invalid_output: wilson_ci_95 must have two values");
+                        }
+                        let ci_low = required!(ci_values[0].as_f64(), "wilson_ci_95[0]");
+                        let ci_high = required!(ci_values[1].as_f64(), "wilson_ci_95[1]");
+                        let peak_vel = required!(parsed["peak_joint_velocity_rad_s"].as_f64(), "peak_joint_velocity_rad_s");
+                        let observed_limit = required!(parsed["safety_limit_rad_s"].as_f64(), "safety_limit_rad_s");
+                        if ![ci_low, ci_high, peak_vel, observed_limit].iter().all(|v| v.is_finite()) || peak_vel < 0.0 || !(0.0..=1.0).contains(&ci_low) || ci_low > ci_high || ci_high > 1.0 || observed_limit != safety_limit {
+                            return Self::error_resp(req.id, -32006, "sidecar_invalid_output: invalid telemetry bounds");
+                        }
+                        let failed_eps = match serde_json::from_value::<Vec<EpisodeFailureDiagnostic>>(parsed.get("failed_episodes").cloned().unwrap_or(Value::Null)) {
+                            Ok(value) => value,
+                            Err(error) => return Self::error_resp(req.id, -32006, &format!("sidecar_invalid_output: failed_episodes: {error}")),
+                        };
+                        if failed_eps.len() as u64 != episodes - successes {
+                            return Self::error_resp(req.id, -32006, "sidecar_invalid_output: failure diagnostics do not match successes");
+                        }
+                        let replay_bytes = match read_bounded_regular_file(&replay_path, MAX_SIDECAR_OUTPUT_BYTES) {
+                            Ok(bytes) => bytes,
+                            Err(error) => return Self::error_resp(req.id, -32006, &format!("sidecar_invalid_output: replay artifact: {error}")),
+                        };
+                        let replay_blake3 = blake3::hash(&replay_bytes).to_hex().to_string();
+                        let trace = RobotEpisodeTrace::with_eval_telemetry(trace_id, resolved_robot, 1000, trace_mat, observed_episodes as u32, successes as u32, [ci_low, ci_high], peak_vel, observed_limit, failed_eps, required!(parsed["replay_html_path"].as_str(), "replay_html_path"));
+                        let repro_hash = trace.repro_hash.clone();
+                        let result_proposal = ActionProposal {
+                            tool_name: "dirgha_eval_run_result".into(), payload: parsed.to_string(), safety_class: SafetyClass::S1Simulation,
+                            human_signature_verified: false, approval_wait_ms: 0, approval_signature_hex: None, approver_public_key_hex: None,
+                            approval_issued_at_unix_ms: None, approval_nonce: None,
+                            joint_velocity_rad_s: Some(peak_vel), max_joint_velocity_limit: Some(observed_limit),
+                        };
+                        let result_verdict = match self.evaluate_and_persist(&result_proposal) {
+                            Ok(verdict) => verdict,
+                            Err(error) => return Self::error_resp(req.id, -32603, &error),
+                        };
+                        let baseline_diff = req.params.get("baseline_trace_id").and_then(Value::as_str).and_then(|id| self.robot_traces.get(id)).map(|baseline| trace.compute_regression_diff(baseline, 0.05));
+                        self.robot_replay_hashes.insert(trace_id.to_string(), replay_blake3.clone());
+                        self.robot_traces.insert(trace_id.to_string(), trace);
+                        JsonRpcResponse { jsonrpc: "2.0".into(), id: req.id, result: Some(json!({ "ok": result_verdict.is_allowed(), "data": { "run_id": run_id, "trace_id": trace_id, "repro_hash": repro_hash, "replay_blake3": replay_blake3, "eval_summary": parsed, "baseline_regression_diff": baseline_diff, "lokahi_verdict": result_verdict } })), error: None }
+                    }
+                    Ok(verdict) => JsonRpcResponse { jsonrpc: "2.0".into(), id: req.id, result: Some(json!({ "ok": false, "lokahi_verdict": verdict })), error: None },
+                    Err(error) => Self::error_resp(req.id, -32603, &error),
                 }
             }
             "dirgha_trace_get" => {
-                let trace_id = req.params.get("trace_id").and_then(|v| v.as_str()).unwrap_or("trc_latest");
-                let trace = self.robot_traces.get(trace_id).cloned().unwrap_or_else(|| {
-                    RobotEpisodeTrace::new(trace_id, "dirgha_2dof_reacher", 1000, "step1")
-                });
-                JsonRpcResponse {
-                    jsonrpc: "2.0".into(),
-                    id: req.id,
-                    result: Some(json!({ "ok": true, "data": trace })),
-                    error: None,
+                let trace_id = req.params.get("trace_id").and_then(Value::as_str).unwrap_or("trc_latest");
+                match self.robot_traces.get(trace_id) {
+                    Some(trace) => JsonRpcResponse { jsonrpc: "2.0".into(), id: req.id, result: Some(json!({ "ok": true, "data": trace })), error: None },
+                    None => Self::error_resp(req.id, -32004, "Trace not found"),
                 }
             }
             "dirgha_replay_create" => {
-                let trace_id = req.params.get("trace_id").and_then(|v| v.as_str()).unwrap_or("trc_latest");
-                let trace = self.robot_traces.get(trace_id).cloned().unwrap_or_else(|| {
-                    RobotEpisodeTrace::new(trace_id, "dirgha_2dof_reacher", 1000, "step1")
-                });
-                JsonRpcResponse {
-                    jsonrpc: "2.0".into(),
-                    id: req.id,
-                    result: Some(json!({
-                        "ok": true,
-                        "data": {
-                            "trace_id": trace_id,
-                            "repro_hash": trace.repro_hash,
-                            "replay_url": trace.replay_html_path
+                let trace_id = req.params.get("trace_id").and_then(Value::as_str).unwrap_or("trc_latest");
+                match self.robot_traces.get(trace_id) {
+                    Some(trace) => {
+                        let Some(expected_hash) = self.robot_replay_hashes.get(trace_id) else {
+                            return Self::error_resp(req.id, -32006, "Replay artifact has no trusted digest");
+                        };
+                        let replay_bytes = match read_bounded_regular_file(Path::new(&trace.replay_html_path), MAX_SIDECAR_OUTPUT_BYTES) {
+                            Ok(bytes) => bytes,
+                            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Self::error_resp(req.id, -32004, "Replay artifact not found"),
+                            Err(error) => return Self::error_resp(req.id, -32006, &format!("Replay artifact is invalid: {error}")),
+                        };
+                        let actual_hash = blake3::hash(&replay_bytes).to_hex().to_string();
+                        if &actual_hash != expected_hash {
+                            return Self::error_resp(req.id, -32006, "Replay artifact digest mismatch");
                         }
-                    })),
-                    error: None,
+                        JsonRpcResponse { jsonrpc: "2.0".into(), id: req.id, result: Some(json!({ "ok": true, "data": { "trace_id": trace_id, "repro_hash": trace.repro_hash, "replay_blake3": actual_hash, "replay_url": trace.replay_html_path } })), error: None }
+                    }
+                    None => Self::error_resp(req.id, -32004, "Trace not found"),
                 }
             }
             "dirgha_gate_check" => {
-                let profile = req.params.get("profile").and_then(|v| v.as_str()).unwrap_or("sim-release");
-                let trace_id = req.params.get("trace_id").and_then(|v| v.as_str()).unwrap_or("trc_latest");
-                let min_success_rate = req.params.get("min_success_rate").and_then(|v| v.as_f64()).unwrap_or(0.80);
-                let is_hw = profile.contains("hardware");
-                let human_approved = req.params.get("human_signature_verified").and_then(|v| v.as_bool()).unwrap_or(!is_hw);
-
-                // Read actual trace telemetry from `self.robot_traces` (closing GAP-05)
-                let (actual_vel, limit_vel, actual_success_rate) = if let Some(t) = self.robot_traces.get(trace_id) {
-                    (
-                        req.params.get("joint_velocity_rad_s").and_then(|v| v.as_f64()).unwrap_or(t.peak_joint_velocity_rad_s),
-                        req.params.get("max_joint_velocity_limit").and_then(|v| v.as_f64()).unwrap_or(t.safety_limit_rad_s),
-                        t.success_rate,
-                    )
-                } else {
-                    (
-                        req.params.get("joint_velocity_rad_s").and_then(|v| v.as_f64()).unwrap_or(3.1837),
-                        req.params.get("max_joint_velocity_limit").and_then(|v| v.as_f64()).unwrap_or(4.0),
-                        1.0,
-                    )
+                let profile = req.params.get("profile").and_then(Value::as_str).unwrap_or("sim-release");
+                let trace_id = req.params.get("trace_id").and_then(Value::as_str).unwrap_or("trc_latest");
+                if req.params.get("joint_velocity_rad_s").is_some() || req.params.get("max_joint_velocity_limit").is_some() {
+                    return Self::error_resp(req.id, -32602, "Measured velocity and limits cannot be overridden");
+                }
+                let min_success_rate = req.params.get("min_success_rate").and_then(Value::as_f64).unwrap_or(0.80);
+                if !min_success_rate.is_finite() || !(0.0..=1.0).contains(&min_success_rate) {
+                    return Self::error_resp(req.id, -32602, "min_success_rate must be between 0 and 1");
+                }
+                let Some(trace) = self.robot_traces.get(trace_id).cloned() else {
+                    return Self::error_resp(req.id, -32004, "Trace not found");
                 };
-
-                let proposal = ActionProposal {
-                    tool_name: "dirgha_gate_check".into(),
-                    payload: format!("profile={profile} trace_id={trace_id}"),
+                let normalized_profile = profile.trim().to_ascii_lowercase();
+                let is_hw = !matches!(normalized_profile.as_str(), "sim-release" | "simulation");
+                let evidence = json!({
+                    "profile": profile, "trace_id": trace_id, "repro_hash": trace.repro_hash,
+                    "observed_peak_velocity_rad_s": trace.peak_joint_velocity_rad_s,
+                    "safety_limit_rad_s": trace.safety_limit_rad_s, "observed_success_rate": trace.success_rate,
+                    "min_success_rate": min_success_rate
+                });
+                let verdict = match self.preauthorize(ActionProposal {
+                    tool_name: "dirgha_gate_check".into(), payload: evidence.to_string(),
                     safety_class: if is_hw { SafetyClass::S2HardwareOrCritical } else { SafetyClass::S1Simulation },
-                    human_signature_verified: human_approved,
-                    approval_wait_ms: if human_approved { 100 } else { 45_000 },
-                    approval_signature_hex: req.params.get("approval_signature_hex").and_then(|v| v.as_str()).map(str::to_owned),
-                    approver_public_key_hex: req.params.get("approver_public_key_hex").and_then(|v| v.as_str()).map(str::to_owned),
-                    joint_velocity_rad_s: Some(actual_vel),
-                    max_joint_velocity_limit: Some(limit_vel),
+                    human_signature_verified: false, approval_wait_ms: 0,
+                    approval_signature_hex: req.params.get("approval_signature_hex").and_then(Value::as_str).map(str::to_owned),
+                    approver_public_key_hex: req.params.get("approver_public_key_hex").and_then(Value::as_str).map(str::to_owned),
+                    approval_issued_at_unix_ms: req.params.get("approval_issued_at_unix_ms").and_then(Value::as_i64),
+                    approval_nonce: req.params.get("approval_nonce").and_then(Value::as_str).map(str::to_owned),
+                    joint_velocity_rad_s: Some(trace.peak_joint_velocity_rad_s), max_joint_velocity_limit: Some(trace.safety_limit_rad_s),
+                }) {
+                    Ok(value) => value,
+                    Err(error) => return Self::error_resp(req.id, -32603, &error),
                 };
-                let verdict = evaluate_proposal_with_context(&proposal, &GateContext::from_configured_environment());
-                self.ledger.append("dirgha_gate_check", verdict.clone());
-                let passed = verdict.is_allowed() && (actual_success_rate >= min_success_rate);
-                JsonRpcResponse {
-                    jsonrpc: "2.0".into(),
-                    id: req.id,
-                    result: Some(json!({
-                        "ok": passed,
-                        "data": {
-                            "profile": profile,
-                            "trace_id": trace_id,
-                            "passed": passed,
-                            "observed_peak_velocity_rad_s": actual_vel,
-                            "safety_limit_rad_s": limit_vel,
-                            "observed_success_rate": actual_success_rate,
-                            "min_success_rate": min_success_rate,
-                            "verdict": verdict
-                        }
-                    })),
-                    error: None,
+                let passed = verdict.is_allowed() && trace.success_rate >= min_success_rate;
+                let decision = json!({ "evidence": evidence, "passed": passed, "verdict": verdict });
+                let decision_bytes = serde_json::to_vec(&decision).unwrap_or_default();
+                let decision_hash = blake3::hash(&decision_bytes).to_hex().to_string();
+                let run_id = match generate_run_id("gate") {
+                    Ok(value) => value,
+                    Err(error) => return Self::error_resp(req.id, -32603, &error.to_string()),
+                };
+                match self.write_new_artifact(&["data", "gate-decisions"], &format!("{run_id}.json"), &decision_bytes) {
+                    Ok(path) => JsonRpcResponse { jsonrpc: "2.0".into(), id: req.id, result: Some(json!({ "ok": passed, "data": { "profile": profile, "trace_id": trace_id, "passed": passed, "observed_peak_velocity_rad_s": trace.peak_joint_velocity_rad_s, "safety_limit_rad_s": trace.safety_limit_rad_s, "observed_success_rate": trace.success_rate, "min_success_rate": min_success_rate, "decision_hash": decision_hash, "decision_path": path, "verdict": verdict } })), error: None },
+                    Err(error) => Self::error_resp(req.id, -32603, &error.to_string()),
                 }
             }
             "dtrack_generate_vex" => {
-                let project_name = req.params.get("project_name").and_then(|v| v.as_str()).unwrap_or("dirgha-kernel");
-                let project_version = req.params.get("project_version").and_then(|v| v.as_str()).unwrap_or("0.2.0");
+                let project_name = req.params.get("project_name").and_then(|v| v.as_str()).unwrap_or("dirgha");
+                let project_version = req.params.get("project_version").and_then(|v| v.as_str()).unwrap_or(env!("CARGO_PKG_VERSION"));
                 let parsed_sbom = if let Some(lock_path) = req.params.get("lockfile_path").and_then(|v| v.as_str()) {
-                    let raw = fs::read_to_string(lock_path).unwrap_or_default();
+                    let requested = PathBuf::from(lock_path);
+                    let requested = if requested.is_absolute() { requested } else { self.workspace.join(requested) };
+                    let canonical = match fs::canonicalize(&requested) {
+                        Ok(path) if path.starts_with(&self.workspace) && path.is_file() => path,
+                        Ok(_) => return Self::error_resp(req.id, -32602, "Lockfile path must be an existing regular file inside the workspace"),
+                        Err(error) => return Self::error_resp(req.id, -32602, &format!("Invalid lockfile path: {error}")),
+                    };
+                    let bytes = match read_bounded_regular_file(&canonical, MAX_NATIVE_MESSAGE_BYTES) {
+                        Ok(bytes) => bytes,
+                        Err(error) => return Self::error_resp(req.id, -32602, &format!("Invalid lockfile: {error}")),
+                    };
+                    let raw = match String::from_utf8(bytes) {
+                        Ok(raw) => raw,
+                        Err(error) => return Self::error_resp(req.id, -32602, &format!("Lockfile is not UTF-8: {error}")),
+                    };
                     Ok((SbomDocumentFormat::CycloneDx1_6, parse_lockfile_to_components(&raw)))
                 } else if let Some(lock_txt) = req.params.get("lockfile_text").and_then(|v| v.as_str()) {
                     Ok((SbomDocumentFormat::CycloneDx1_6, parse_lockfile_to_components(lock_txt)))
@@ -961,29 +1534,39 @@ impl NativeHostDaemon {
                     let sbom_json = req.params.get("sbom_json").and_then(|v| v.as_str()).unwrap_or(r#"{"bomFormat":"CycloneDX","specVersion":"1.6","components":[]}"#);
                     parse_sbom_document(sbom_json)
                 };
+                let vex = match req.params.get("vex_statements") {
+                    None => Vec::new(),
+                    Some(value) => match serde_json::from_value::<Vec<VexStatement>>(value.clone()) {
+                        Ok(statements) => statements,
+                        Err(error) => return Self::error_resp(req.id, -32602, &format!("Invalid VEX statements: {error}")),
+                    },
+                };
+                let configured_key = match std::env::var_os(DTRACK_SIGNING_KEY_ENV) {
+                    Some(path) => PathBuf::from(path),
+                    None => return Self::error_resp(req.id, -32004, "DIRGHA_DTRACK_SIGNING_KEY must name an existing external Ed25519 seed file"),
+                };
+                let key_path = if configured_key.is_absolute() { configured_key } else { self.workspace.join(configured_key) };
+                let signing_key = match load_external_signing_key(&key_path, &self.workspace) {
+                    Ok(key) => key,
+                    Err(error) => return Self::error_resp(req.id, -32004, &error),
+                };
                 match parsed_sbom {
                     Ok((fmt, comps)) => {
-                        let vex = vec![VexStatement {
-                            vulnerability_id: "CVE-2026-0000".into(),
-                            cwe_id: "CWE-295".into(),
-                            product_purl: format!("pkg:cargo/{project_name}@{project_version}"),
-                            status: VexStatus::NotAffected,
-                            justification: Some(VexJustification::MitigatedByLokahiGate),
-                            remediation_detail: "Enforced by Lokahi Gate + Arniko symbolic AST checks".into(),
-                        }];
                         let att = generate_csaf_2_0_vex_attestation(
                             project_name,
                             project_version,
                             fmt,
                             comps,
                             vex,
-                            "dirgha-dtrack-host-seed",
+                            &signing_key,
                         );
                         JsonRpcResponse {
                             jsonrpc: "2.0".into(),
                             id: req.id,
                             result: Some(json!({
-                                "ok": att.verify_signature(),
+                                "ok": att.verify_signature_with_trusted_key(&signing_key.verifying_key()),
+                                "trust_model": "caller_signed",
+                                "external_trust_required": true,
                                 "csaf_vex_attestation": att
                             })),
                             error: None,
@@ -1058,19 +1641,67 @@ impl NativeHostDaemon {
                 }
             }
             "hardware_cad_pcb_generate" => {
-                let artifact_id = req.params.get("artifact_id").and_then(|v| v.as_str()).unwrap_or("art_hw_01");
-                let tool_str = req.params.get("tool_kind").and_then(|v| v.as_str()).unwrap_or("easy_eda_pcb");
-                let tool_kind = serde_json::from_value::<CadToolKind>(json!(tool_str)).unwrap_or(CadToolKind::EasyEdaPcb);
-                let component_name = req.params.get("component_name").and_then(|v| v.as_str()).unwrap_or("foc_bldc_driver_v2");
-                let params_summary = req.params.get("params_summary").and_then(|v| v.as_str()).unwrap_or("24V 30A CAN-FD");
-                let artifact = HardwareDesignArtifact::generate(artifact_id, tool_kind, component_name, params_summary);
+                let string_param = |name: &str, default: &str| -> Result<String, String> {
+                    match req.params.get(name) {
+                        None => Ok(default.to_string()),
+                        Some(value) => value.as_str().map(str::to_owned).ok_or_else(|| format!("{name} must be a string")),
+                    }
+                };
+                let artifact_id = match string_param("artifact_id", "art_hw_01") {
+                    Ok(value) => value,
+                    Err(error) => return Self::error_resp(req.id, -32602, &error),
+                };
+                let component_name = match string_param("component_name", "foc_bldc_driver_v2") {
+                    Ok(value) => value,
+                    Err(error) => return Self::error_resp(req.id, -32602, &error),
+                };
+                let params_summary = match string_param("params_summary", "24V 30A CAN-FD") {
+                    Ok(value) => value,
+                    Err(error) => return Self::error_resp(req.id, -32602, &error),
+                };
+                if let Err(error) = validate_identifier(&artifact_id, "artifact_id") {
+                    return Self::error_resp(req.id, -32602, &error);
+                }
+                if let Err(error) = validate_identifier(&component_name, "component_name") {
+                    return Self::error_resp(req.id, -32602, &error);
+                }
+                if params_summary.len() > 512 || params_summary.chars().any(char::is_control) {
+                    return Self::error_resp(req.id, -32602, "params_summary must be at most 512 characters without control characters");
+                }
+                let tool_str = match string_param("tool_kind", "easy_eda_pcb") {
+                    Ok(value) => value,
+                    Err(error) => return Self::error_resp(req.id, -32602, &error),
+                };
+                let tool_kind = match serde_json::from_value::<CadToolKind>(json!(tool_str)) {
+                    Ok(value) => value,
+                    Err(_) => return Self::error_resp(req.id, -32602, "unsupported tool_kind"),
+                };
+                let artifact = HardwareDesignArtifact::generate(&artifact_id, tool_kind, &component_name, &params_summary);
+                match self.preauthorize_request("hardware_cad_pcb_generate", SafetyClass::S1Simulation, &req.params) {
+                    Ok(verdict) if verdict.is_allowed() => {}
+                    Ok(verdict) => return JsonRpcResponse { jsonrpc: "2.0".into(), id: req.id, result: Some(json!({ "ok": false, "lokahi_verdict": verdict })), error: None },
+                    Err(error) => return Self::error_resp(req.id, -32603, &error),
+                }
+                let directory = ["data", "hardware", artifact_id.as_str()];
+                let mut files = vec![(artifact.primary_file_name.as_str(), artifact.primary_content.as_bytes())];
+                if let Some(content) = artifact.bom_csv.as_deref() {
+                    files.push(("bom.csv", content.as_bytes()));
+                }
+                if let Some(content) = artifact.pick_and_place_cpl_csv.as_deref() {
+                    files.push(("cpl.csv", content.as_bytes()));
+                }
+                for (file_name, content) in files {
+                    if let Err(error) = self.write_new_artifact(&directory, file_name, content) {
+                        return Self::error_resp(req.id, -32603, &format!("Cannot write hardware artifact: {error}"));
+                    }
+                }
                 JsonRpcResponse {
                     jsonrpc: "2.0".into(),
                     id: req.id,
                     result: Some(json!({
                         "ok": true,
                         "simulated": true,
-                        "note": "offline demo artifact; generated placeholder files and no vendor was contacted",
+                        "note": "offline demo artifact; placeholder files were created and no vendor was contacted",
                         "hardware_artifact": artifact
                     })),
                     error: None,
@@ -1201,94 +1832,109 @@ impl NativeHostDaemon {
                 }
             }
             "dirgha_acceptance_run" => {
-                let site_name = req
-                    .params
-                    .get("site_name")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("Addverb_Noida_Cell_04");
-                let robot_id = req
-                    .params
-                    .get("robot_id")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("so101_6dof_arm");
-                let safety_lim = req
-                    .params
-                    .get("safety_limit_rad_s")
-                    .and_then(|v| v.as_f64())
-                    .unwrap_or(4.0);
-                let script_path = PathBuf::from("plugins/robotics-physical-ai/mujoco_eval_sidecar.py");
-                let parsed = if let (Some(py_bin), true) = (resolve_mujoco_python_bin(), script_path.exists()) {
-                    Command::new(py_bin)
-                        .arg(&script_path)
-                        .args([
-                            "--mode",
-                            "acceptance",
-                            "--robot",
-                            robot_id,
-                            "--site",
-                            site_name,
-                            "--safety-limit",
-                            &safety_lim.to_string(),
-                        ])
-                        .output()
-                        .ok()
-                        .and_then(|o| serde_json::from_slice::<Value>(&o.stdout).ok())
-                } else {
-                    None
+                let site_name = req.params.get("site_name").and_then(Value::as_str).unwrap_or("Addverb_Noida_Cell_04");
+                let robot_id = req.params.get("robot_id").and_then(Value::as_str).unwrap_or("so101_6dof_arm");
+                if let Err(error) = validate_identifier(site_name, "site_name").and_then(|_| validate_identifier(robot_id, "robot_id")) {
+                    return Self::error_resp(req.id, -32602, &error);
+                }
+                let safety_limit = match effective_safety_limit(&req.params) {
+                    Ok(limit) => limit,
+                    Err(error) => return Self::error_resp(req.id, -32602, &error),
                 };
-
-                let Some(p) = parsed else {
-                    return Self::error_resp(
-                        req.id,
-                        -32004,
-                        &format!(
-                            "sidecar_unavailable: MuJoCo sidecar not available at {} (set DIRGHA_PYTHON or create harness/.venv with mujoco); refusing to fabricate a passing SAT dossier",
-                            script_path.display()
-                        ),
-                    );
+                let safety_arg = safety_limit.to_string();
+                let configured_key_path = match std::env::var("DIRGHA_SAT_TRUSTED_PUBLIC_KEY") {
+                    Ok(path) => PathBuf::from(path),
+                    Err(_) => return Self::error_resp(req.id, -32004, "DIRGHA_SAT_TRUSTED_PUBLIC_KEY must name an external trusted public key file"),
                 };
-
-                let sc: Vec<AcceptanceScenarioResult> =
-                    serde_json::from_value(p["scenarios"].clone()).unwrap_or_default();
-                let pl: Vec<PunchListItem> =
-                    serde_json::from_value(p["punch_list"].clone()).unwrap_or_default();
-                let low = p["wilson_ci_95"][0].as_f64().unwrap_or(0.0);
-                let high = p["wilson_ci_95"][1].as_f64().unwrap_or(0.0);
-                let (scenarios, punch_list, ci) = (sc, pl, [low, high]);
-
-                let dossier = SiteAcceptanceDossier::new_signed(
-                    format!("sat_{site_name}"),
-                    site_name,
-                    robot_id,
-                    ci,
-                    scenarios,
-                    punch_list,
-                    "dirgha-integrator-sat-seed",
-                );
-                let _ = fs::create_dir_all("data");
-                let _ = fs::write(
-                    "data/acceptance-report.json",
-                    serde_json::to_string_pretty(&dossier).unwrap_or_default(),
-                );
-                let _ = fs::write(
-                    "data/acceptance-report.md",
-                    dossier.to_customer_markdown_report(),
-                );
-                let _ = fs::write(
-                    "data/acceptance-report.html",
-                    dossier.to_customer_html_report(),
-                );
-                JsonRpcResponse {
-                    jsonrpc: "2.0".into(),
-                    id: req.id,
-                    result: Some(json!({
-                        "ok": dossier.verify_signature() && dossier.critical_failures == 0,
-                        "dossier_json_path": "data/acceptance-report.json",
-                        "dossier_markdown_path": "data/acceptance-report.md",
-                        "dossier_html_path": "data/acceptance-report.html",
-                        "acceptance_dossier": dossier
-                    })),
-                    error: None,
+                let trusted_key_path = match fs::canonicalize(&configured_key_path) {
+                    Ok(path) if !path.starts_with(&self.workspace) => path,
+                    Ok(_) => return Self::error_resp(req.id, -32004, "Trusted SAT key must remain outside the workspace"),
+                    Err(error) => return Self::error_resp(req.id, -32004, &format!("Trusted SAT key unavailable: {error}")),
+                };
+                let trusted_key = match load_trusted_verifying_key(&trusted_key_path) {
+                    Ok(key) => key,
+                    Err(error) => return Self::error_resp(req.id, -32004, &format!("Trusted SAT key unavailable: {error}")),
+                };
+                match self.preauthorize_request("dirgha_acceptance_run", SafetyClass::S1Simulation, &req.params) {
+                    Ok(verdict) if verdict.is_allowed() => {
+                        let (parsed, sidecar_evidence) = match self.run_sidecar_with_evidence(&["--mode", "acceptance", "--robot", robot_id, "--site", site_name, "--safety-limit", &safety_arg]) {
+                            Ok(value) => value,
+                            Err((code, error)) => return Self::error_resp(req.id, code, &error),
+                        };
+                        if parsed["execution_succeeded"].as_bool() != Some(true)
+                            || parsed["site_name"].as_str() != Some(site_name)
+                            || parsed["robot_id"].as_str() != Some(robot_id)
+                            || parsed["safety_limit_rad_s"].as_f64() != Some(safety_limit)
+                            || parsed["total_scenarios"].as_u64() != Some(20)
+                        {
+                            return Self::error_resp(req.id, -32006, "sidecar_invalid_output: acceptance identity or safety telemetry is invalid");
+                        }
+                        let sidecar_evidence_blake3 = blake3::hash(&sidecar_evidence).to_hex().to_string();
+                        let scenarios = match serde_json::from_value::<Vec<AcceptanceScenarioResult>>(parsed["scenarios"].clone()) {
+                            Ok(value) if value.len() == 20 => value,
+                            Ok(_) => return Self::error_resp(req.id, -32006, "Invalid acceptance scenarios: exactly 20 scenarios are required"),
+                            Err(error) => return Self::error_resp(req.id, -32006, &format!("Invalid acceptance scenarios: {error}")),
+                        };
+                        let punch_list = match serde_json::from_value::<Vec<PunchListItem>>(parsed["punch_list"].clone()) {
+                            Ok(value) => value,
+                            Err(error) => return Self::error_resp(req.id, -32006, &format!("Invalid punch list: {error}")),
+                        };
+                        let ci = match parsed["wilson_ci_95"].as_array().and_then(|values| {
+                            if values.len() == 2 { Some([values[0].as_f64()?, values[1].as_f64()?]) } else { None }
+                        }) {
+                            Some(value) => value,
+                            None => return Self::error_resp(req.id, -32006, "Invalid Wilson confidence interval"),
+                        };
+                        let run_id = match generate_run_id("sat") {
+                            Ok(value) => value,
+                            Err(error) => return Self::error_resp(req.id, -32603, &error.to_string()),
+                        };
+                        let key_directory = match self.dossier_key_directory() {
+                            Ok(value) => value,
+                            Err(error) => return Self::error_resp(req.id, -32603, &error.to_string()),
+                        };
+                        let dossier = match SiteAcceptanceDossier::new_signed(run_id.clone(), site_name, robot_id, 20, ci, safety_limit, sidecar_evidence_blake3, scenarios, punch_list, &key_directory) {
+                            Ok(value) => value,
+                            Err(error) => return Self::error_resp(req.id, -32006, &format!("Invalid acceptance evidence: {error}")),
+                        };
+                        if !dossier.verify_signature_with_trusted_key(&trusted_key) {
+                            return Self::error_resp(req.id, -32006, "SAT dossier failed trusted-key verification");
+                        }
+                        let passed = dossier.gate_verdict == "PASS_GO_LIVE_APPROVED";
+                        let observed_peak = dossier.scenarios.iter().fold(0.0_f64, |peak, scenario| peak.max(scenario.peak_velocity_rad_s));
+                        let result_proposal = ActionProposal {
+                            tool_name: "dirgha_acceptance_run_result".into(), payload: json!({
+                                "dossier_blake3": dossier.dossier_blake3,
+                                "sidecar_evidence_blake3": dossier.sidecar_evidence_blake3,
+                                "gate_verdict": dossier.gate_verdict,
+                            }).to_string(), safety_class: SafetyClass::S1Simulation,
+                            human_signature_verified: false, approval_wait_ms: 0, approval_signature_hex: None, approver_public_key_hex: None,
+                            approval_issued_at_unix_ms: None, approval_nonce: None,
+                            joint_velocity_rad_s: Some(observed_peak), max_joint_velocity_limit: Some(safety_limit),
+                        };
+                        if let Err(error) = self.evaluate_and_persist(&result_proposal) {
+                            return Self::error_resp(req.id, -32603, &error);
+                        }
+                        let json_bytes = match serde_json::to_vec_pretty(&dossier) {
+                            Ok(value) => value,
+                            Err(error) => return Self::error_resp(req.id, -32603, &error.to_string()),
+                        };
+                        let json_path = match self.write_new_artifact(&["data", "acceptance"], &format!("{run_id}.json"), &json_bytes) {
+                            Ok(value) => value,
+                            Err(error) => return Self::error_resp(req.id, -32603, &error.to_string()),
+                        };
+                        let markdown_path = match self.write_new_artifact(&["data", "acceptance"], &format!("{run_id}.md"), dossier.to_customer_markdown_report().as_bytes()) {
+                            Ok(value) => value,
+                            Err(error) => return Self::error_resp(req.id, -32603, &error.to_string()),
+                        };
+                        let html_path = match self.write_new_artifact(&["data", "acceptance"], &format!("{run_id}.html"), dossier.to_customer_html_report().as_bytes()) {
+                            Ok(value) => value,
+                            Err(error) => return Self::error_resp(req.id, -32603, &error.to_string()),
+                        };
+                        JsonRpcResponse { jsonrpc: "2.0".into(), id: req.id, result: Some(json!({ "ok": passed, "dossier_json_path": json_path, "dossier_markdown_path": markdown_path, "dossier_html_path": html_path, "acceptance_dossier": dossier })), error: None }
+                    }
+                    Ok(verdict) => JsonRpcResponse { jsonrpc: "2.0".into(), id: req.id, result: Some(json!({ "ok": false, "lokahi_verdict": verdict })), error: None },
+                    Err(error) => Self::error_resp(req.id, -32603, &error),
                 }
             }
             "llm_router_live_chat" => {
@@ -1308,41 +1954,77 @@ impl NativeHostDaemon {
                     .and_then(|v| v.as_str())
                     .unwrap_or("Echo back the masked handle in a curl header using token sk-proj-dirgha2026livecheck");
 
-                match dispatch_openrouter_https_chat(
+                let masked_payload = match build_masked_openrouter_chat_payload(
                     model,
                     &mut self.privacy_proxy,
                     system_prompt,
                     user_prompt,
                 ) {
-                    Ok(chat_res) => {
-                        let verdict = evaluate_proposal(&ActionProposal {
-                            tool_name: "llm_router_live_chat".into(),
-                            payload: chat_res.raw_assistant_reply.clone(),
-                            safety_class: SafetyClass::S0ReadOnly,
-                            human_signature_verified: false,
-                            approval_wait_ms: 0,
+                    Ok(payload) => payload,
+                    Err(error) => return Self::error_resp(req.id, -32603, &error),
+                };
+                let request_proposal = ActionProposal {
+                    tool_name: "llm_router_live_chat_request".into(),
+                    payload: masked_payload.clone(),
+                    safety_class: SafetyClass::S0ReadOnly,
+                    human_signature_verified: false,
+                    approval_wait_ms: 0,
                     approval_signature_hex: None,
                     approver_public_key_hex: None,
-                            joint_velocity_rad_s: None,
-                            max_joint_velocity_limit: None,
-                        });
-                        self.ledger.append("llm_router_live_chat", verdict.clone());
-                        JsonRpcResponse {
-                            jsonrpc: "2.0".into(),
-                            id: req.id,
-                            result: Some(json!({
-                                "ok": verdict.is_allowed(),
-                                "provider": "openrouter",
-                                "resolved_model": chat_res.model,
-                                "masked_request_sent": chat_res.masked_request_sent,
-                                "raw_assistant_reply": chat_res.raw_assistant_reply,
-                                "unmasked_local_tool_payload": chat_res.unmasked_local_tool_payload,
-                                "lokahi_verdict": verdict
-                            })),
-                            error: None,
-                        }
-                    }
-                    Err(e) => Self::error_resp(req.id, -32005, &e),
+                    approval_issued_at_unix_ms: None,
+                    approval_nonce: None,
+                    joint_velocity_rad_s: None,
+                    max_joint_velocity_limit: None,
+                };
+                let request_verdict = match self.preauthorize(request_proposal) {
+                    Ok(verdict) if verdict.is_allowed() => verdict,
+                    Ok(verdict) => return JsonRpcResponse { jsonrpc: "2.0".into(), id: req.id, result: Some(json!({ "ok": false, "lokahi_verdict": verdict })), error: None },
+                    Err(error) => return Self::error_resp(req.id, -32603, &error),
+                };
+                let request_digest = blake3::hash(masked_payload.as_bytes()).to_hex().to_string();
+                let dispatch_result = dispatch_openrouter_https_chat_payload(
+                    model,
+                    &mut self.privacy_proxy,
+                    &masked_payload,
+                );
+                let outcome_proposal = ActionProposal {
+                    tool_name: "llm_router_live_chat_result".into(),
+                    payload: json!({
+                        "request_digest": request_digest,
+                        "outcome": if dispatch_result.is_ok() { "success" } else { "failure" },
+                    }).to_string(),
+                    safety_class: SafetyClass::S0ReadOnly,
+                    human_signature_verified: false,
+                    approval_wait_ms: 0,
+                    approval_signature_hex: None,
+                    approver_public_key_hex: None,
+                    approval_issued_at_unix_ms: None,
+                    approval_nonce: None,
+                    joint_velocity_rad_s: None,
+                    max_joint_velocity_limit: None,
+                };
+                let verdict = match self.evaluate_and_persist(&outcome_proposal) {
+                    Ok(verdict) => verdict,
+                    Err(error) => return Self::error_resp(req.id, -32603, &error),
+                };
+                match dispatch_result {
+                    Ok(chat_res) => JsonRpcResponse {
+                        jsonrpc: "2.0".into(),
+                        id: req.id,
+                        result: Some(json!({
+                            "ok": verdict.is_allowed(),
+                            "provider": "openrouter",
+                            "resolved_model": chat_res.model,
+                            "masked_request_sent": chat_res.masked_request_sent,
+                            "request_digest": request_digest,
+                            "request_lokahi_verdict": request_verdict,
+                            "raw_assistant_reply": chat_res.raw_assistant_reply,
+                            "unmasked_local_tool_payload": chat_res.unmasked_local_tool_payload,
+                            "lokahi_verdict": verdict
+                        })),
+                        error: None,
+                    },
+                    Err(error) => Self::error_resp(req.id, -32005, &error),
                 }
             }
             _ => Self::error_resp(req.id, -32601, &format!("Method not found: {}", req.method)),
@@ -1362,93 +2044,31 @@ impl NativeHostDaemon {
         diff == 0
     }
 
-    fn request_bearer_token(raw_req: &str) -> Option<&str> {
-        raw_req.lines().skip(1).find_map(|line| {
-            let (name, value) = line.split_once(':')?;
-            if name.eq_ignore_ascii_case("authorization") {
-                let value = value.trim();
-                value.strip_prefix("Bearer ").or_else(|| value.strip_prefix("bearer "))
-            } else {
-                None
-            }
-        })
-    }
-
     /// Handle a single HTTP/1.1 connection for the Desktop & Mobile Remote Control Cockpit:
     /// - `GET /` or `GET /cockpit.html` -> serves the responsive multi-tile Cockpit UI (`text/html`)
     /// - `GET /api/state` -> serves the live `cockpit_state_snapshot` JSON
     /// - `POST /api/rpc` -> dispatches any JSON-RPC 2.0 request through `self.handle_request`
     pub fn serve_cockpit_http_once(&mut self, stream: &mut TcpStream) -> Result<(), String> {
-        const MAX_HTTP_BYTES: usize = 1024 * 1024; // 1 MiB request cap
-        let mut raw_bytes: Vec<u8> = Vec::with_capacity(4096);
-        let mut chunk = [0u8; 4096];
-        let mut header_end: Option<usize> = None;
-        let mut content_length: usize = 0;
-
-        loop {
-            let n = stream.read(&mut chunk).map_err(|e| e.to_string())?;
-            if n == 0 {
-                break;
-            }
-            raw_bytes.extend_from_slice(&chunk[..n]);
-            if raw_bytes.len() > MAX_HTTP_BYTES {
-                let body = b"Payload Too Large";
-                let header = format!(
-                    "HTTP/1.1 413 Payload Too Large\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                    body.len()
-                );
-                let _ = stream.write_all(header.as_bytes());
-                let _ = stream.write_all(body);
-                let _ = stream.flush();
-                return Ok(());
-            }
-            if header_end.is_none() {
-                if let Some(pos) = raw_bytes.windows(4).position(|w| w == b"\r\n\r\n") {
-                    let end = pos + 4;
-                    header_end = Some(end);
-                    let hdr_str = String::from_utf8_lossy(&raw_bytes[..pos]);
-                    for line in hdr_str.lines().skip(1) {
-                        if let Some((k, v)) = line.split_once(':') {
-                            if k.eq_ignore_ascii_case("content-length") {
-                                content_length = v.trim().parse::<usize>().unwrap_or(0);
-                            }
-                        }
-                    }
-                }
-            }
-            if let Some(end) = header_end {
-                if raw_bytes.len() >= end + content_length {
-                    break;
-                }
-            }
-        }
-        if raw_bytes.is_empty() {
+        let Some(head) = read_cockpit_http_request(stream, self.cockpit_token.as_deref())? else {
             return Ok(());
-        }
-        let raw_req = String::from_utf8_lossy(&raw_bytes).to_string();
-        let first_line = raw_req.lines().next().unwrap_or("GET / HTTP/1.1");
-        let parts: Vec<&str> = first_line.split_whitespace().collect();
-        let method = parts.first().copied().unwrap_or("GET");
-        let path = parts.get(1).copied().unwrap_or("/");
+        };
+        let response = self.cockpit_http_response(head);
+        write_http_response(stream, response.status, response.content_type, &response.body)
+    }
 
-        if path.starts_with("/api/") {
-            let authorized = self.cockpit_token.as_deref().zip(Self::request_bearer_token(&raw_req))
-                .is_some_and(|(expected, provided)| Self::constant_time_token_eq(expected, provided));
-            if !authorized {
-                let body = b"Unauthorized";
-                let header = format!("HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Bearer\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
-                stream.write_all(header.as_bytes()).map_err(|e| e.to_string())?;
-                stream.write_all(body).map_err(|e| e.to_string())?;
-                stream.flush().map_err(|e| e.to_string())?;
-                return Ok(());
-            }
-        }
+    fn cockpit_http_response(&mut self, head: HttpRequestHead) -> CockpitHttpResponse {
+        let method = head.method.clone();
+        let path = head.path.clone();
 
-        let (content_type, body_str) = if method == "POST" && path.starts_with("/api/rpc") {
-            let body = raw_req
-                .split_once("\r\n\r\n")
-                .map(|(_, b)| b.trim())
-                .unwrap_or("");
+        let (status, content_type, body_str) = if method == "POST" && path.starts_with("/api/rpc") {
+            let body = match std::str::from_utf8(&head.body) {
+                Ok(body) => body.trim(),
+                Err(_) => return CockpitHttpResponse {
+                    status: "400 Bad Request",
+                    content_type: "text/plain; charset=utf-8",
+                    body: b"Invalid UTF-8 request body".to_vec(),
+                },
+            };
             let rpc_req: JsonRpcRequest = match serde_json::from_str(body) {
                 Ok(parsed) => parsed,
                 Err(err) => {
@@ -1458,32 +2078,31 @@ impl NativeHostDaemon {
                         &format!("Parse error: invalid JSON-RPC payload ({err})"),
                     ))
                     .unwrap_or_else(|_| "{\"error\":\"invalid json-rpc\"}".to_string());
-                    let header = format!(
-                        "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                        err_body.len()
-                    );
-                    stream.write_all(header.as_bytes()).map_err(|e| e.to_string())?;
-                    stream.write_all(err_body.as_bytes()).map_err(|e| e.to_string())?;
-                    stream.flush().map_err(|e| e.to_string())?;
-                    return Ok(());
+                    return CockpitHttpResponse {
+                        status: "400 Bad Request",
+                        content_type: "application/json; charset=utf-8",
+                        body: err_body.into_bytes(),
+                    };
                 }
             };
             let rpc_resp = self.handle_request(rpc_req);
             (
+                "200 OK",
                 "application/json; charset=utf-8",
                 serde_json::to_string(&rpc_resp).unwrap_or_default(),
             )
         } else if path.starts_with("/manifest.webmanifest") {
             (
+                "200 OK",
                 "application/manifest+json; charset=utf-8",
                 Self::generate_pwa_manifest_json(),
             )
         } else if path.starts_with("/replay") {
             let html = fs::read_to_string("data/replay.html").unwrap_or_else(|_| Self::generate_cockpit_html());
-            ("text/html; charset=utf-8", html)
+            ("200 OK", "text/html; charset=utf-8", html)
         } else if path.starts_with("/acceptance") {
             let html = fs::read_to_string("data/acceptance-report.html").unwrap_or_else(|_| Self::generate_cockpit_html());
-            ("text/html; charset=utf-8", html)
+            ("200 OK", "text/html; charset=utf-8", html)
         } else if path.starts_with("/api/state") {
             let snap = self.handle_request(JsonRpcRequest {
                 jsonrpc: "2.0".into(),
@@ -1492,25 +2111,23 @@ impl NativeHostDaemon {
                 params: json!({}),
             });
             (
+                "200 OK",
                 "application/json; charset=utf-8",
                 serde_json::to_string(&snap).unwrap_or_default(),
             )
         } else {
             (
+                "200 OK",
                 "text/html; charset=utf-8",
                 Self::generate_cockpit_html(),
             )
         };
 
-        let resp_bytes = body_str.into_bytes();
-        let header = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-            resp_bytes.len()
-        );
-        stream.write_all(header.as_bytes()).map_err(|e| e.to_string())?;
-        stream.write_all(&resp_bytes).map_err(|e| e.to_string())?;
-        stream.flush().map_err(|e| e.to_string())?;
-        Ok(())
+        CockpitHttpResponse {
+            status,
+            content_type,
+            body: body_str.into_bytes(),
+        }
     }
 
     /// Handle a single HTTP connection for the Ultra-Lightweight Native Agent Gateway:
@@ -1518,58 +2135,12 @@ impl NativeHostDaemon {
     /// - `POST /v1/messages` -> Anthropic proxy with in-process fail-closed LOKAHI gate evaluation
     /// - `POST /v1/chat/completions` -> OpenAI/Cursor proxy with in-process fail-closed LOKAHI gate evaluation
     pub fn serve_gateway_http_once(&mut self, stream: &mut TcpStream) -> Result<(), String> {
-        const MAX_HTTP_BYTES: usize = 10 * 1024 * 1024; // 10 MiB request limit
-        let mut raw_bytes: Vec<u8> = Vec::with_capacity(4096);
-        let mut chunk = [0u8; 4096];
-        let mut header_end: Option<usize> = None;
-        let mut content_length: usize = 0;
-
-        loop {
-            let n = stream.read(&mut chunk).map_err(|e| e.to_string())?;
-            if n == 0 {
-                break;
-            }
-            raw_bytes.extend_from_slice(&chunk[..n]);
-            if raw_bytes.len() > MAX_HTTP_BYTES {
-                let body = b"Payload Too Large";
-                let header = format!(
-                    "HTTP/1.1 413 Payload Too Large\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                    body.len()
-                );
-                let _ = stream.write_all(header.as_bytes());
-                let _ = stream.write_all(body);
-                let _ = stream.flush();
-                return Ok(());
-            }
-            if header_end.is_none() {
-                if let Some(pos) = raw_bytes.windows(4).position(|w| w == b"\r\n\r\n") {
-                    let end = pos + 4;
-                    header_end = Some(end);
-                    let hdr_str = String::from_utf8_lossy(&raw_bytes[..pos]);
-                    for line in hdr_str.lines().skip(1) {
-                        if let Some((k, v)) = line.split_once(':') {
-                            if k.eq_ignore_ascii_case("content-length") {
-                                content_length = v.trim().parse::<usize>().unwrap_or(0);
-                            }
-                        }
-                    }
-                }
-            }
-            if let Some(end) = header_end {
-                if raw_bytes.len() >= end + content_length {
-                    break;
-                }
-            }
-        }
-        if raw_bytes.is_empty() {
-            return Ok(());
-        }
-
-        let raw_req = String::from_utf8_lossy(&raw_bytes).to_string();
-        let first_line = raw_req.lines().next().unwrap_or("GET /health HTTP/1.1");
-        let parts: Vec<&str> = first_line.split_whitespace().collect();
-        let method = parts.first().copied().unwrap_or("GET");
-        let path = parts.get(1).copied().unwrap_or("/health");
+        let mut head = match read_http_request_head(stream, 10 * 1024 * 1024) {
+            Ok(head) => head,
+            Err(error) => return write_http_read_error(stream, error),
+        };
+        let method = head.method.clone();
+        let path = head.path.clone();
 
         // 1. Health check endpoint (ultra-fast, zero-alloc)
         if path == "/health" || path == "/v1/health" {
@@ -1594,24 +2165,36 @@ impl NativeHostDaemon {
 
         // 2. Intercept endpoints (/v1/messages or /v1/chat/completions)
         if (path == "/v1/messages" || path == "/v1/chat/completions" || path == "/secure-claude") && method == "POST" {
-            let body_str = raw_req
-                .split_once("\r\n\r\n")
-                .map(|(_, b)| b.trim())
-                .unwrap_or("");
+            let authorized = self.cockpit_token.as_deref()
+                .zip(head.authorization.as_deref().and_then(request_bearer_token))
+                .is_some_and(|(expected, provided)| Self::constant_time_token_eq(expected, provided));
+            if self.cockpit_token.is_some() && !authorized {
+                return write_http_response(stream, "401 Unauthorized", "text/plain; charset=utf-8", b"Unauthorized");
+            }
+            if let Err(error) = read_http_request_body(stream, &mut head) {
+                return write_http_read_error(stream, error);
+            }
+            let body_str = match std::str::from_utf8(&head.body) {
+                Ok(body) => body.trim(),
+                Err(_) => return write_http_response(stream, "400 Bad Request", "text/plain; charset=utf-8", b"Invalid UTF-8 request body"),
+            };
 
-            // Parse request and evaluate against LOKAHI Rust Gate directly in-process
-            let proposal = ActionProposal {
-                tool_name: "shell".into(),
-                payload: body_str.into(),
-                safety_class: SafetyClass::S2HardwareOrCritical,
+            let verdict = match self.preauthorize(ActionProposal {
+                tool_name: "native_gateway_request".into(),
+                payload: format!("path={path} body={body_str}"),
+                safety_class: SafetyClass::S0ReadOnly,
                 human_signature_verified: false,
                 approval_wait_ms: 0,
                 approval_signature_hex: None,
                 approver_public_key_hex: None,
+                        approval_issued_at_unix_ms: None,
+                        approval_nonce: None,
                 joint_velocity_rad_s: None,
                 max_joint_velocity_limit: None,
+            }) {
+                Ok(verdict) => verdict,
+                Err(error) => return Err(error),
             };
-            let verdict = evaluate_proposal(&proposal);
 
             if !verdict.is_allowed() {
                 let reason = match &verdict {
@@ -2138,15 +2721,169 @@ impl NativeHostDaemon {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::ops::{Deref, DerefMut};
     use std::sync::Mutex;
+    use std::time::{SystemTime, UNIX_EPOCH};
 
     static NATIVE_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    struct TestDaemon {
+        daemon: NativeHostDaemon,
+        _root: PathBuf,
+    }
+
+    impl Deref for TestDaemon {
+        type Target = NativeHostDaemon;
+
+        fn deref(&self) -> &Self::Target { &self.daemon }
+    }
+
+    impl DerefMut for TestDaemon {
+        fn deref_mut(&mut self) -> &mut Self::Target { &mut self.daemon }
+    }
+
+    fn test_daemon() -> TestDaemon {
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
+        let root = std::env::temp_dir().join(format!("dirgha-native-host-test-{}-{nonce}", std::process::id()));
+        let workspace = root.join("workspace");
+        let home = root.join("home");
+        let installation_root = root.join("installation");
+        fs::create_dir_all(&workspace).unwrap();
+        fs::create_dir_all(&home).unwrap();
+        fs::create_dir_all(&installation_root).unwrap();
+        let daemon = NativeHostDaemon::open_workspace_with_paths(&workspace, &home, &installation_root).unwrap();
+        TestDaemon { daemon, _root: root }
+    }
+
+    #[test]
+    fn test_native_message_and_robotics_limits_fail_closed() {
+        let oversized = (MAX_NATIVE_MESSAGE_BYTES + 1_usize) as u32;
+        let frame = oversized.to_le_bytes();
+        assert!(decode_native_messaging_frame(&frame).unwrap_err().contains("exceeds"));
+        assert!(effective_safety_limit(&json!({ "safety_limit_rad_s": 4.01 })).is_err());
+        assert!(effective_safety_limit(&json!({ "safety_limit_rad_s": 0.0 })).is_err());
+        for malformed in [json!(null), json!(true), json!("2.0")] {
+            assert!(effective_safety_limit(&json!({ "safety_limit_rad_s": malformed })).is_err());
+        }
+        assert_eq!(effective_safety_limit(&json!({})).unwrap(), MAX_ROBOTICS_VELOCITY_RAD_S);
+        #[cfg(windows)]
+        {
+            assert_eq!(
+                sidecar_path_argument(Path::new(r"\\?\D:\dirgha\state.json")),
+                r"D:\dirgha\state.json"
+            );
+            assert_eq!(
+                sidecar_path_argument(Path::new(r"\\?\UNC\server\share\state.json")),
+                r"\\server\share\state.json"
+            );
+        }
+    }
+
+    #[test]
+    fn test_hardware_artifacts_validate_paths_and_never_overwrite() {
+        let _test_lock = NATIVE_TEST_LOCK.lock().unwrap();
+        let mut daemon = test_daemon();
+        let request = |id: i32, params: Value| JsonRpcRequest {
+            jsonrpc: "2.0".into(),
+            id: json!(id),
+            method: "hardware_cad_pcb_generate".into(),
+            params,
+        };
+        let long_id = "a".repeat(129);
+        for (index, artifact_id) in ["../escape", "..\\escape", "/tmp/escape", "C:\\temp\\escape", "a/b", "", long_id.as_str()].into_iter().enumerate() {
+            let response = daemon.handle_request(request(index as i32, json!({
+                "artifact_id": artifact_id,
+                "tool_kind": "easy_eda_pcb",
+                "component_name": "safe_component"
+            })));
+            assert_eq!(response.error.as_ref().unwrap()["code"], -32602);
+        }
+        for (index, component_name) in ["../escape", "x'y", "a/b", ""].into_iter().enumerate() {
+            let response = daemon.handle_request(request(20 + index as i32, json!({
+                "artifact_id": "art_invalid_component",
+                "tool_kind": "easy_eda_pcb",
+                "component_name": component_name
+            })));
+            assert_eq!(response.error.as_ref().unwrap()["code"], -32602);
+        }
+        let invalid_tool = daemon.handle_request(request(30, json!({
+            "artifact_id": "art_invalid_tool",
+            "tool_kind": "not_a_tool",
+            "component_name": "safe_component"
+        })));
+        assert_eq!(invalid_tool.error.as_ref().unwrap()["code"], -32602);
+        assert!(!daemon.workspace.join("data").join("hardware").exists());
+
+        let valid_params = json!({
+            "artifact_id": "art_safe_01",
+            "tool_kind": "easy_eda_pcb",
+            "component_name": "safe_component"
+        });
+        let valid = daemon.handle_request(request(40, valid_params.clone()));
+        assert!(valid.error.is_none(), "{valid:?}");
+        assert_eq!(valid.result.as_ref().unwrap()["ok"], true);
+        let directory = daemon.workspace.join("data").join("hardware").join("art_safe_01");
+        let primary = directory.join("safe_component_gerber_top.gtl");
+        assert!(primary.is_file());
+        assert!(directory.join("bom.csv").is_file());
+        assert!(directory.join("cpl.csv").is_file());
+        fs::write(&primary, b"sentinel").unwrap();
+        let duplicate = daemon.handle_request(request(41, valid_params));
+        assert_eq!(duplicate.error.as_ref().unwrap()["code"], -32603);
+        assert_eq!(fs::read(&primary).unwrap(), b"sentinel");
+
+        let script = daemon.handle_request(request(42, json!({
+            "artifact_id": "art_script_01",
+            "tool_kind": "blender_mesh_rig",
+            "component_name": "safe_rig",
+            "params_summary": "summary\nraise RuntimeError('injected')\rimport os"
+        })));
+        assert_eq!(script.error.as_ref().unwrap()["code"], -32602);
+        assert!(!daemon.workspace.join("data").join("hardware").join("art_script_01").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_dossier_key_directory_rejects_linked_ancestors_without_writes() {
+        let _test_lock = NATIVE_TEST_LOCK.lock().unwrap();
+        let mut daemon = test_daemon();
+        let real_dirgha = daemon.home.join(".dirgha-real");
+        fs::rename(daemon.home.join(".dirgha"), &real_dirgha).unwrap();
+        let outside = daemon._root.join("outside");
+        fs::create_dir_all(&outside).unwrap();
+        std::os::unix::fs::symlink(&outside, daemon.home.join(".dirgha")).unwrap();
+        assert!(daemon.dossier_key_directory().is_err());
+        assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_hardware_artifacts_reject_linked_workspace_directories() {
+        let _test_lock = NATIVE_TEST_LOCK.lock().unwrap();
+        let mut daemon = test_daemon();
+        fs::create_dir_all(daemon.workspace.join("data")).unwrap();
+        let outside = daemon._root.join("outside");
+        fs::create_dir_all(&outside).unwrap();
+        std::os::unix::fs::symlink(&outside, daemon.workspace.join("data").join("hardware")).unwrap();
+        let response = daemon.handle_request(JsonRpcRequest {
+            jsonrpc: "2.0".into(),
+            id: json!(1),
+            method: "hardware_cad_pcb_generate".into(),
+            params: json!({
+                "artifact_id": "art_safe_01",
+                "tool_kind": "easy_eda_pcb",
+                "component_name": "safe_component"
+            }),
+        });
+        assert_eq!(response.error.as_ref().unwrap()["code"], -32603);
+        assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
+    }
 
     #[test]
     fn test_mcp_initialize_tools_list_and_tools_call() {
         let _test_lock = NATIVE_TEST_LOCK.lock().unwrap();
 
-        let mut daemon = NativeHostDaemon::new();
+        let mut daemon = test_daemon();
         let init_resp = daemon.handle_request(JsonRpcRequest {
             jsonrpc: "2.0".into(),
             id: json!(1),
@@ -2182,23 +2919,26 @@ mod tests {
         assert!(content_str.contains("<SECRET_HANDLE_01>"));
 
         // Verify L3 Physical AI MCP tool (`dirgha_gate_check`) blocks unapproved hardware release via Rule 14
-        let hw_gate = daemon.handle_request(JsonRpcRequest {
-            jsonrpc: "2.0".into(),
-            id: json!(4),
-            method: "dirgha_gate_check".into(),
-            params: json!({
-                "workspace_id": "fr5_ws",
-                "profile": "hardware-release",
-                "human_signature_verified": false
-            }),
-        });
-        assert_eq!(hw_gate.result.unwrap()["ok"], json!(false));
+        daemon.robot_traces.insert("trc_latest".into(), RobotEpisodeTrace::new("trc_latest", "dirgha_2dof_reacher", 1000, "step1"));
+        for (index, profile) in ["hardware-release", "HARDWARE-release", "physical-release", ""].into_iter().enumerate() {
+            let hw_gate = daemon.handle_request(JsonRpcRequest {
+                jsonrpc: "2.0".into(),
+                id: json!(4 + index),
+                method: "dirgha_gate_check".into(),
+                params: json!({
+                    "workspace_id": "fr5_ws",
+                    "profile": profile,
+                    "human_signature_verified": false
+                }),
+            });
+            assert_eq!(hw_gate.result.unwrap()["ok"], json!(false), "profile {profile} must require S2 approval");
+        }
     }
 
     #[test]
     fn test_dirgha_eval_run_without_sidecar_returns_error() {
         let _test_lock = NATIVE_TEST_LOCK.lock().unwrap();
-        let mut daemon = NativeHostDaemon::new();
+        let mut daemon = test_daemon();
         let resp = daemon.handle_request(JsonRpcRequest {
             jsonrpc: "2.0".into(),
             id: json!(99),
@@ -2213,14 +2953,136 @@ mod tests {
         let error = resp.error.expect("missing sidecar must be an RPC error");
         assert_eq!(error["code"], json!(-32004));
         assert!(error["message"].as_str().unwrap().contains("sidecar_not_found"));
-        assert!(error["message"].as_str().unwrap().contains("missing-sidecar.py"));
         assert!(!error["message"].as_str().unwrap().contains("success_rate"));
     }
 
     #[test]
-    fn test_all_16_mcp_tools_dispatch_cleanly() {
+    fn test_robotics_evidence_is_never_fabricated_or_overridden() {
         let _test_lock = NATIVE_TEST_LOCK.lock().unwrap();
-        let mut daemon = NativeHostDaemon::new();
+        let mut daemon = test_daemon();
+        let cases = [
+            ("dirgha_sim_observe", json!({ "session_id": "missing" }), -32004),
+            ("dirgha_trace_get", json!({ "trace_id": "missing" }), -32004),
+            ("dirgha_replay_create", json!({ "trace_id": "missing" }), -32004),
+            ("dirgha_gate_check", json!({ "trace_id": "missing", "joint_velocity_rad_s": 0.1 }), -32602),
+            ("dirgha_sim_observe", json!({ "session_id": "../escape" }), -32602),
+        ];
+        for (method, params, code) in cases {
+            let resp = daemon.handle_request(JsonRpcRequest { jsonrpc: "2.0".into(), id: json!(1), method: method.into(), params });
+            assert!(resp.result.is_none(), "{method} fabricated a result");
+            assert_eq!(resp.error.unwrap()["code"], json!(code), "{method} returned the wrong error");
+        }
+        let resp = daemon.handle_request(JsonRpcRequest {
+            jsonrpc: "2.0".into(), id: json!(2), method: "dirgha_eval_run".into(),
+            params: json!({ "trace_id": "caller_script", "sidecar_path": "C:/attacker.py" }),
+        });
+        let message = resp.error.unwrap()["message"].as_str().unwrap().to_string();
+        assert!(!message.contains("attacker.py"));
+    }
+
+    #[test]
+    fn test_arniko_scan_rejects_paths_outside_workspace() {
+        let _test_lock = NATIVE_TEST_LOCK.lock().unwrap();
+        let mut daemon = test_daemon();
+        let outside = daemon._root.join("outside");
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("secret.ts"), "const token = 'sk-external-secret';\n").unwrap();
+        let response = daemon.handle_request(JsonRpcRequest {
+            jsonrpc: "2.0".into(),
+            id: json!(1),
+            method: "arniko_scan_sarif".into(),
+            params: json!({ "scan_path": outside.to_string_lossy() }),
+        });
+        let message = response.error.unwrap()["message"].as_str().unwrap().to_string();
+        assert!(message.contains("inside the workspace"));
+        assert!(!message.contains("sk-external-secret"));
+    }
+
+    #[test]
+    fn test_acceptance_rejects_trusted_key_inside_workspace() {
+        let _test_lock = NATIVE_TEST_LOCK.lock().unwrap();
+        let mut daemon = test_daemon();
+        let key_path = daemon.workspace.join("trusted.key");
+        fs::write(&key_path, "11".repeat(32)).unwrap();
+        let previous = std::env::var_os("DIRGHA_SAT_TRUSTED_PUBLIC_KEY");
+        unsafe { std::env::set_var("DIRGHA_SAT_TRUSTED_PUBLIC_KEY", &key_path) };
+        let response = daemon.handle_request(JsonRpcRequest {
+            jsonrpc: "2.0".into(),
+            id: json!(1),
+            method: "dirgha_acceptance_run".into(),
+            params: json!({ "site_name": "safe_site", "robot_id": "so101_6dof_arm" }),
+        });
+        match previous {
+            Some(value) => unsafe { std::env::set_var("DIRGHA_SAT_TRUSTED_PUBLIC_KEY", value) },
+            None => unsafe { std::env::remove_var("DIRGHA_SAT_TRUSTED_PUBLIC_KEY") },
+        }
+        let message = response.error.unwrap()["message"].as_str().unwrap().to_string();
+        assert!(message.contains("outside the workspace"));
+    }
+
+    #[test]
+    fn test_dtrack_vex_requires_external_key_and_caller_evidence() {
+        let _test_lock = NATIVE_TEST_LOCK.lock().unwrap();
+        let mut daemon = test_daemon();
+        let previous = std::env::var_os(DTRACK_SIGNING_KEY_ENV);
+        let request = |params: Value| JsonRpcRequest {
+            jsonrpc: "2.0".into(),
+            id: json!(1),
+            method: "dtrack_generate_vex".into(),
+            params,
+        };
+        let sbom = json!({
+            "project_name": "dirgha",
+            "sbom_json": "{\"bomFormat\":\"CycloneDX\",\"specVersion\":\"1.6\",\"components\":[]}"
+        });
+
+        unsafe { std::env::remove_var(DTRACK_SIGNING_KEY_ENV) };
+        let response = daemon.handle_request(request(sbom.clone()));
+        assert!(response.error.unwrap()["message"].as_str().unwrap().contains(DTRACK_SIGNING_KEY_ENV));
+
+        let workspace_key = daemon.workspace.join("dtrack.key");
+        fs::write(&workspace_key, hex::encode([7u8; 32])).unwrap();
+        unsafe { std::env::set_var(DTRACK_SIGNING_KEY_ENV, &workspace_key) };
+        let response = daemon.handle_request(request(sbom.clone()));
+        assert!(response.error.unwrap()["message"].as_str().unwrap().contains("outside the workspace"));
+
+        let external_key = daemon._root.join("dtrack.key");
+        fs::write(&external_key, hex::encode([7u8; 32])).unwrap();
+        dirgha_core::harden_private_paths(&[external_key.clone()], &[]).unwrap();
+        unsafe { std::env::set_var(DTRACK_SIGNING_KEY_ENV, &external_key) };
+        let response = daemon.handle_request(request(sbom));
+        assert!(response.error.is_none());
+        let result = response.result.unwrap();
+        assert_eq!(result["trust_model"], "caller_signed");
+        assert_eq!(result["external_trust_required"], json!(true));
+        assert_eq!(result["csaf_vex_attestation"]["vex_statements"], json!([]));
+        assert!(!result.to_string().contains("CVE-2026-0000"));
+
+        let outside_lock = daemon._root.join("outside.lock");
+        fs::write(&outside_lock, "[[package]]\nname = \"outside\"\nversion = \"1.0.0\"\n").unwrap();
+        let response = daemon.handle_request(request(json!({ "lockfile_path": outside_lock })));
+        assert!(response.error.unwrap()["message"].as_str().unwrap().contains("inside the workspace"));
+
+        fs::write(daemon.workspace.join("Cargo.lock"), "[[package]]\nname = \"inside\"\nversion = \"1.0.0\"\n").unwrap();
+        let response = daemon.handle_request(request(json!({ "lockfile_path": "Cargo.lock" })));
+        assert!(response.error.is_none());
+        assert_eq!(response.result.unwrap()["csaf_vex_attestation"]["components"].as_array().unwrap().len(), 1);
+
+        match previous {
+            Some(value) => unsafe { std::env::set_var(DTRACK_SIGNING_KEY_ENV, value) },
+            None => unsafe { std::env::remove_var(DTRACK_SIGNING_KEY_ENV) },
+        }
+    }
+
+    #[test]
+    fn test_all_24_mcp_tools_dispatch_cleanly() {
+        let _test_lock = NATIVE_TEST_LOCK.lock().unwrap();
+        let mut daemon = test_daemon();
+        let dtrack_key = daemon._root.join("dtrack.key");
+        fs::write(&dtrack_key, hex::encode([8u8; 32])).unwrap();
+        dirgha_core::harden_private_paths(&[dtrack_key.clone()], &[]).unwrap();
+        let previous_dtrack_key = std::env::var_os(DTRACK_SIGNING_KEY_ENV);
+        unsafe { std::env::set_var(DTRACK_SIGNING_KEY_ENV, &dtrack_key) };
         let calls = vec![
             (
                 "lokahi_verify_action",
@@ -2342,18 +3204,31 @@ mod tests {
                     "arguments": args
                 }),
             });
-            let is_sidecar_tool = tool_name == "dirgha_eval_run" || tool_name == "dirgha_acceptance_run";
+            if tool_name == "dom_verify_target" {
+                let message = resp.error.as_ref().unwrap()["message"].as_str().unwrap();
+                assert!(message.contains("not authoritative browser evidence"));
+                continue;
+            }
+            let is_sidecar_tool = [
+                "dirgha_workspace_get", "dirgha_sim_reset", "dirgha_sim_step", "dirgha_sim_observe",
+                "dirgha_eval_run", "dirgha_trace_get", "dirgha_replay_create", "dirgha_gate_check", "dirgha_acceptance_run",
+            ].iter().any(|name| *name == tool_name);
             assert!(
                 resp.error.is_none() || is_sidecar_tool,
                 "Tool {tool_name} returned unexpected RPC error: {:?}",
                 resp.error
             );
             if is_sidecar_tool && resp.error.is_some() {
-                assert!(resp.error.as_ref().unwrap()["message"].as_str().unwrap().contains("sidecar_"));
+                let message = resp.error.as_ref().unwrap()["message"].as_str().unwrap();
+                assert!(message.contains("sidecar_") || message.contains("not found") || message.contains("DIRGHA_SAT_TRUSTED_PUBLIC_KEY"), "Unexpected sidecar error: {message}");
                 continue;
             }
             let res = resp.result.expect("Expected result payload");
             assert_eq!(res["isError"], json!(false), "Tool {tool_name} marked isError");
+        }
+        match previous_dtrack_key {
+            Some(value) => unsafe { std::env::set_var(DTRACK_SIGNING_KEY_ENV, value) },
+            None => unsafe { std::env::remove_var(DTRACK_SIGNING_KEY_ENV) },
         }
     }
 
@@ -2369,18 +3244,27 @@ mod tests {
         let server_token = token.clone();
 
         let server = thread::spawn(move || {
-            let mut daemon = NativeHostDaemon::new_with_cockpit_token(server_token);
-            for _ in 0..4 {
+            let mut daemon = test_daemon();
+            daemon.cockpit_token = Some(server_token);
+            for index in 0..16 {
                 if let Ok((mut stream, _)) = listener.accept() {
-                    daemon.serve_cockpit_http_once(&mut stream).unwrap();
+                    if index < 14 {
+                        daemon.serve_cockpit_http_once(&mut stream).unwrap();
+                    } else {
+                        daemon.serve_gateway_http_once(&mut stream).unwrap();
+                    }
                 }
             }
         });
 
-        let request = |extra: &str| -> String {
+        let request = |method: &str, path: &str, extra: &str| -> String {
             let mut client = TcpStream::connect(addr).unwrap();
-            let body = r#"{"jsonrpc":"2.0","id":77,"method":"cockpit_state_snapshot","params":{"active_viewport":"pcb_gerber"}}"#;
-            let req = format!("POST /api/rpc HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\n{}Connection: close\r\n\r\n{}", body.len(), extra, body);
+            let body = if method == "POST" {
+                r#"{"jsonrpc":"2.0","id":77,"method":"cockpit_state_snapshot","params":{"active_viewport":"pcb_gerber"}}"#
+            } else {
+                ""
+            };
+            let req = format!("{method} {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\n{}Connection: close\r\n\r\n{}", body.len(), extra, body);
             client.write_all(req.as_bytes()).unwrap();
             let mut resp = String::new();
             client.read_to_string(&mut resp).unwrap();
@@ -2394,16 +3278,130 @@ mod tests {
         assert!(static_resp.contains("HTTP/1.1 200 OK"));
         assert!(static_resp.contains("Multi-Tile Desktop &amp; Mobile Remote Control Cockpit"));
 
-        let missing = request("");
-        assert!(missing.starts_with("HTTP/1.1 401 Unauthorized"));
-        let wrong = request("Authorization: Bearer wrong-token\r\n");
-        assert!(wrong.starts_with("HTTP/1.1 401 Unauthorized"));
-        let right = request(&format!("Authorization: Bearer {token}\r\n"));
-        assert!(right.starts_with("HTTP/1.1 200 OK"));
-        assert!(right.contains("\"mcp_tools_count\":24"));
-        assert!(!right.contains("Access-Control-Allow-Origin"));
+        let mut manifest_client = TcpStream::connect(addr).unwrap();
+        manifest_client.write_all(b"GET /manifest.webmanifest HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n").unwrap();
+        let mut manifest_resp = String::new();
+        manifest_client.read_to_string(&mut manifest_resp).unwrap();
+        assert!(manifest_resp.starts_with("HTTP/1.1 200 OK"));
+        assert!(manifest_resp.contains("Dirgha Cockpit"));
+
+        for path in ["/api/rpc", "/replay", "/acceptance"] {
+            let method = if path == "/api/rpc" { "POST" } else { "GET" };
+            let missing = request(method, path, "");
+            assert!(missing.starts_with("HTTP/1.1 401 Unauthorized"), "{path}: {missing}");
+            let wrong = request(method, path, "Authorization: Bearer wrong-token\r\n");
+            assert!(wrong.starts_with("HTTP/1.1 401 Unauthorized"), "{path}: {wrong}");
+            let right = request(method, path, &format!("Authorization: Bearer {token}\r\n"));
+            assert!(right.starts_with("HTTP/1.1 200 OK"), "{path}: {right}");
+            assert!(!right.contains("Access-Control-Allow-Origin"));
+            if path == "/api/rpc" {
+                assert!(right.contains("\"mcp_tools_count\":24"));
+            }
+        }
+
+        for path in ["/api/rpc", "/replay", "/acceptance"] {
+            let mut early_client = TcpStream::connect(addr).unwrap();
+            early_client.write_all(format!("POST {path} HTTP/1.1\r\nHost: localhost\r\nContent-Length: 100\r\nConnection: close\r\n\r\n").as_bytes()).unwrap();
+            early_client.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+            let mut early_resp = String::new();
+            early_client.read_to_string(&mut early_resp).unwrap();
+            assert!(early_resp.starts_with("HTTP/1.1 401 Unauthorized"), "{path}: {early_resp}");
+        }
+
+        let mut health_client = TcpStream::connect(addr).unwrap();
+        health_client.write_all(b"GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n").unwrap();
+        let mut health_resp = String::new();
+        health_client.read_to_string(&mut health_resp).unwrap();
+        assert!(health_resp.starts_with("HTTP/1.1 200 OK"));
+
+        let mut gateway_client = TcpStream::connect(addr).unwrap();
+        gateway_client.write_all(b"POST /v1/messages HTTP/1.1\r\nHost: localhost\r\nContent-Length: 100\r\nConnection: close\r\n\r\n").unwrap();
+        gateway_client.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let mut gateway_resp = String::new();
+        gateway_client.read_to_string(&mut gateway_resp).unwrap();
+        assert!(gateway_resp.starts_with("HTTP/1.1 401 Unauthorized"));
 
         server.join().unwrap();
+    }
+
+    #[test]
+    fn test_cockpit_slow_client_does_not_block_authenticated_request() {
+        let _test_lock = NATIVE_TEST_LOCK.lock().unwrap();
+        use std::net::TcpListener;
+        use std::thread;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let token = "test-cockpit-token".to_string();
+        let TestDaemon { daemon, _root: _test_root } = test_daemon();
+        let daemon = Arc::new(Mutex::new(daemon));
+        let active_connections = Arc::new(AtomicUsize::new(0));
+
+        let mut slow_client = TcpStream::connect(addr).unwrap();
+        let (slow_server, _) = listener.accept().unwrap();
+        slow_client.write_all(b"GET /api/state HTTP/1.1\r\nHost: localhost\r\n").unwrap();
+        let slow_daemon = Arc::clone(&daemon);
+        let slow_token = token.clone();
+        let slow_active = Arc::clone(&active_connections);
+        let slow_worker = thread::spawn(move || {
+            serve_cockpit_connection(slow_server, slow_daemon, Some(slow_token), slow_active);
+        });
+        thread::sleep(Duration::from_millis(50));
+
+        let mut fast_client = TcpStream::connect(addr).unwrap();
+        let (fast_server, _) = listener.accept().unwrap();
+        fast_client.write_all(format!("GET /api/state HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\nConnection: close\r\n\r\n").as_bytes()).unwrap();
+        serve_cockpit_connection(
+            fast_server,
+            Arc::clone(&daemon),
+            Some(token),
+            Arc::clone(&active_connections),
+        );
+        fast_client.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let mut response = String::new();
+        fast_client.read_to_string(&mut response).unwrap();
+        assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+
+        drop(slow_client);
+        slow_worker.join().unwrap();
+        assert_eq!(active_connections.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn test_http_parser_rejects_ambiguous_lengths_and_enforces_deadline() {
+        use std::net::TcpListener;
+        use std::thread;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            read_http_request_head(&mut stream, 1024)
+        });
+        let mut client = TcpStream::connect(addr).unwrap();
+        client.write_all(b"POST / HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 1\r\n\r\n").unwrap();
+        assert!(matches!(server.join().unwrap(), Err(HttpReadError::Invalid(_))));
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            read_http_request_head(&mut stream, 1024)
+        });
+        let mut client = TcpStream::connect(addr).unwrap();
+        client.write_all(b"POST / HTTP/1.1\r\nContent-Length: 1025\r\n\r\n").unwrap();
+        assert!(matches!(server.join().unwrap(), Err(HttpReadError::PayloadTooLarge)));
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            read_http_request_head(&mut stream, 1024)
+        });
+        let mut client = TcpStream::connect(addr).unwrap();
+        client.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n").unwrap();
+        assert!(matches!(server.join().unwrap(), Err(HttpReadError::Timeout)));
+        drop(client);
     }
 
 }

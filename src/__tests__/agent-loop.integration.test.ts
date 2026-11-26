@@ -16,7 +16,7 @@ import { randomUUID } from 'node:crypto';
 import { runAgentLoop } from '../kernel/agent-loop.js';
 import { createEventStream } from '../kernel/event-stream.js';
 import { enforceMode, composeHooks } from '../context/mode-enforcement.js';
-import type { AgentEvent, AgentHooks, ToolCall } from '../kernel/types.js';
+import type { AgentEvent, AgentHooks, ToolCall, ToolExecutionApproval } from '../kernel/types.js';
 import { MockProvider } from './fixtures/mock-provider.js';
 import { MockToolExecutor } from './fixtures/mock-executor.js';
 
@@ -124,7 +124,7 @@ describe('Test B: mode=plan blocks fs_write tool call', () => {
     );
 
     // When a hook blocks, the result carries a [MODE BLOCK] content marker
-    // and isError is false (policy block, not an execution error).
+    // and isError is true.
     const toolResultMessages = result.messages.filter(
       (m) => m.role === 'user',
     );
@@ -134,20 +134,24 @@ describe('Test B: mode=plan blocks fs_write tool call', () => {
         (p) =>
           p.type === 'tool_result' &&
           typeof (p as { content?: unknown }).content === 'string' &&
-          ((p as { content: string }).content.startsWith('[MODE BLOCK]') ||
-            (p as { isError?: boolean }).isError === true),
+          (p as { content: string }).content.startsWith('[MODE BLOCK]') &&
+          (p as { isError?: boolean }).isError === true,
       );
     });
     expect(hasModeBlockResult).toBe(true);
 
-    // tool_exec_end events for fs_write (if emitted) must not be "error" class.
-    const fsWriteEnd = execEndEvents.filter(
-      (ev) => (ev as unknown as { name?: string }).name === 'fs_write',
+    const fsWriteStart = collected.find(
+      (ev): ev is Extract<AgentEvent, { type: 'tool_exec_start' }> =>
+        ev.type === 'tool_exec_start' && ev.name === 'fs_write',
     );
-    for (const ev of fsWriteEnd) {
-      // Mode blocks emit isError: false — they are policy decisions, not failures.
-      expect(ev.isError).toBe(false);
-    }
+    expect(fsWriteStart).toBeDefined();
+    if (!fsWriteStart) throw new Error('Expected fs_write execution start event');
+    const fsWriteEnd = execEndEvents.find((ev) => ev.id === fsWriteStart.id);
+    expect(fsWriteEnd).toMatchObject({
+      id: fsWriteStart.id,
+      isError: true,
+      output: expect.stringContaining('[MODE BLOCK]'),
+    });
 
     expect(result.stopReason).not.toBe('error');
   });
@@ -445,5 +449,129 @@ describe('Test F: AbortController aborts the loop', () => {
     if (agentEndEvent && agentEndEvent.type === 'agent_end') {
       expect(agentEndEvent.stopReason).toBe('aborted');
     }
+  });
+});
+
+describe('runtime permission approvals', () => {
+  class ApprovalExecutor extends MockToolExecutor {
+    approvals: ToolExecutionApproval[] = [];
+
+    checkPermission() {
+      return { allowed: true, reason: 'runtime approval required', requiresApproval: true };
+    }
+
+    override async execute(call: ToolCall, signal: AbortSignal, approval?: ToolExecutionApproval) {
+      this.approvals.push(approval ?? {});
+      return super.execute(call, signal);
+    }
+  }
+
+  function toolProvider() {
+    return new MockProvider([
+      { type: 'tool_use', name: 'fs_write', input: { path: 'inside.txt', content: 'x' } },
+      { type: 'text', content: 'done' },
+    ]);
+  }
+
+  it('prompts once for a runtime approval and passes a one-shot grant', async () => {
+    const executor = new ApprovalExecutor({ fs_write: 'wrote' });
+    let requests = 0;
+    const result = await runAgentLoop({
+      ...makeSession(),
+      provider: toolProvider(),
+      toolExecutor: executor,
+      approvalBus: {
+        requiresApproval: () => false,
+        request: async () => {
+          requests += 1;
+          return 'approve_once';
+        },
+      },
+    });
+
+    expect(result.stopReason).toBe('end_turn');
+    expect(requests).toBe(1);
+    expect(executor.callCountFor('fs_write')).toBe(1);
+    expect(executor.approvals).toEqual([{ permissionApproved: true }]);
+  });
+
+  it('does not execute when the runtime approval is denied', async () => {
+    const executor = new ApprovalExecutor({ fs_write: 'wrote' });
+    const result = await runAgentLoop({
+      ...makeSession(),
+      provider: toolProvider(),
+      toolExecutor: executor,
+      approvalBus: {
+        requiresApproval: () => false,
+        request: async () => 'deny',
+      },
+    });
+
+    expect(result.stopReason).toBe('end_turn');
+    expect(executor.callCountFor('fs_write')).toBe(0);
+    expect(executor.approvals).toEqual([]);
+  });
+
+  it.each(['approve', 'approve_once'] as const)(
+    'executes with a grant only for an explicit %s decision',
+    async (answer) => {
+      const executor = new ApprovalExecutor({ fs_write: 'wrote' });
+      const result = await runAgentLoop({
+        ...makeSession(),
+        provider: toolProvider(),
+        toolExecutor: executor,
+        approvalBus: {
+          requiresApproval: () => false,
+          request: async () => answer,
+        },
+      });
+
+      expect(result.stopReason).toBe('end_turn');
+      expect(executor.callCountFor('fs_write')).toBe(1);
+      expect(executor.approvals).toEqual([{ permissionApproved: true }]);
+    },
+  );
+
+  it.each(['deny_always', 'unexpected', undefined, null])(
+    'does not execute or grant approval for %s',
+    async (answer) => {
+      const executor = new ApprovalExecutor({ fs_write: 'wrote' });
+      const result = await runAgentLoop({
+        ...makeSession(),
+        provider: toolProvider(),
+        toolExecutor: executor,
+        approvalBus: {
+          requiresApproval: () => false,
+          request: async () => answer as unknown as 'approve_once',
+        },
+      });
+
+      expect(result.stopReason).toBe('end_turn');
+      expect(executor.callCountFor('fs_write')).toBe(0);
+      expect(executor.approvals).toEqual([]);
+    },
+  );
+
+  it('preserves autoApprove without requesting runtime approval', async () => {
+    const executor = new ApprovalExecutor({ fs_write: 'wrote' });
+    let requests = 0;
+    const result = await runAgentLoop({
+      ...makeSession(),
+      provider: toolProvider(),
+      toolExecutor: executor,
+      autoApprove: true,
+      approvalBus: {
+        requiresApproval: () => true,
+        request: async () => {
+          requests += 1;
+          return 'deny';
+        },
+      },
+    });
+
+    expect(result.stopReason).toBe('end_turn');
+    expect(requests).toBe(0);
+    expect(executor.callCountFor('fs_write')).toBe(1);
+    expect(executor.approvals).toEqual([{ permissionApproved: true }]);
   });
 });

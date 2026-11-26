@@ -20,7 +20,7 @@ function fakeWasm(verdict: number, opts: FakeOptions = {}) {
       return verdict;
     },
   };
-  if (opts.allocator) wasm.lokahi_alloc = opts.allocator;
+  wasm.lokahi_alloc = opts.allocator ?? (() => 0);
   if (opts.free) wasm.lokahi_free = opts.free;
   return { wasm, calls, buffer };
 }

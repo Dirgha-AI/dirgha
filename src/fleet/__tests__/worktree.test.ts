@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtemp, rm, mkdir, writeFile, lstat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import {
   slug,
   getRepoRoot,
@@ -143,7 +143,7 @@ describe("fleet worktree", () => {
       const handle = await createWorktree("fleet/goal/1", { repoRoot: repo });
 
       expect(handle.branch).toBe("fleet/goal/1");
-      expect(handle.path).toBe(join(repo, ".fleet", "fleet_goal_1"));
+      expect(handle.path).toBe(realpathSync.native(join(repo, ".fleet", "fleet_goal_1")));
       expect(existsSync(handle.path)).toBe(true);
       expect(existsSync(join(handle.path, "README.md"))).toBe(true);
       expect(handle.baseCommit).toMatch(/^[0-9a-f]{40}$/);
@@ -203,7 +203,7 @@ describe("fleet worktree", () => {
         worktreeBase: "wt",
       });
 
-      expect(handle.path).toBe(join(repo, "wt", "fleet_goal_5"));
+      expect(handle.path).toBe(realpathSync.native(join(repo, "wt", "fleet_goal_5")));
       expect(handle.baseCommit).toBe(featureSha);
       expect(existsSync(join(handle.path, "feature.txt"))).toBe(true);
 
@@ -231,7 +231,7 @@ describe("fleet worktree", () => {
       const all = await listWorktrees(repo);
 
       const paths = all.map((w) => w.path);
-      expect(paths.some((p) => p === handle.path)).toBe(true);
+      expect(paths.some((p) => p === handle.path), JSON.stringify({ expected: handle.path, actual: paths })).toBe(true);
       expect(all.some((w) => w.branch === "main")).toBe(true);
 
       await destroyWorktree(handle, true);

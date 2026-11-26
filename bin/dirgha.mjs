@@ -53,19 +53,38 @@ const V2_KERNEL_VERBS = new Set([
 ]);
 
 /**
- * Locate the compiled `dirgha-native-host` binary across workspace `target/release`, `bin/native`, or `PATH`.
+ * Locate the compiled `dirgha-native-host` binary only within this package installation.
  */
-export function resolveNativeBinary() {
+export function resolveNativeBinary(installationRoot = rootDir) {
   const exe = process.platform === "win32" ? "dirgha-native-host.exe" : "dirgha-native-host";
+  let canonicalRoot;
+  try {
+    canonicalRoot = fs.realpathSync(installationRoot);
+  } catch {
+    return null;
+  }
+
   const candidates = [
-    path.join(rootDir, "target", "release", exe),
-    path.join(rootDir, "bin", "native", exe),
-    path.join(process.cwd(), "target", "release", exe),
+    path.join(canonicalRoot, "target", "release", exe),
+    path.join(canonicalRoot, "bin", "native", exe),
   ];
   for (const cand of candidates) {
-    if (fs.existsSync(cand)) {
-      return cand;
+    let canonicalCandidate;
+    try {
+      canonicalCandidate = fs.realpathSync(cand);
+    } catch {
+      continue;
     }
+    const relative = path.relative(canonicalRoot, canonicalCandidate);
+    if (
+      relative === "" ||
+      relative === ".." ||
+      relative.startsWith(`..${path.sep}`) ||
+      path.isAbsolute(relative)
+    ) {
+      continue;
+    }
+    return canonicalCandidate;
   }
   return null;
 }
@@ -80,22 +99,7 @@ export async function runWasmSelfCheck() {
     return { wasmFound: false, redTeamPassed: 0, cAbiVerified: false, latencyUs: null };
   }
   const bytes = fs.readFileSync(wasmPath);
-  const wasiStub = {
-    args_get: () => 0,
-    args_sizes_get: () => 0,
-    environ_get: () => 0,
-    environ_sizes_get: () => 0,
-    clock_time_get: () => 0,
-    fd_close: () => 0,
-    fd_fdstat_get: () => 0,
-    fd_seek: () => 0,
-    fd_write: () => 0,
-    proc_exit: () => {},
-    random_get: () => 0,
-  };
-  const { instance } = await WebAssembly.instantiate(bytes, {
-    wasi_snapshot_preview1: wasiStub,
-  });
+  const { instance } = await WebAssembly.instantiate(bytes, {});
   const exports = instance.exports;
 
   const t0 = performance.now();
@@ -270,8 +274,15 @@ async function main() {
         }
         nativeArgs.push(args[i]);
       }
-      const res = spawnSync(nativeBin, nativeArgs, { stdio: "inherit" });
-      process.exit(res.status ?? 0);
+      const res = spawnSync(nativeBin, nativeArgs, {
+        stdio: "inherit",
+        env: { ...process.env, DIRGHA_INSTALL_ROOT: rootDir },
+      });
+      if (res.error) {
+        console.error(`Cannot start native gateway: ${res.error.message}`);
+        process.exit(1);
+      }
+      process.exit(res.status ?? 1);
     }
 
     if (engineIdx !== -1 && engineValue !== "typescript") {
@@ -292,7 +303,12 @@ async function main() {
     const gatewayDistPath = path.join(rootDir, "dist", "gateway", "server.js");
     if (fs.existsSync(gatewayDistPath)) {
       const mod = await import(pathToFileURL(gatewayDistPath).href);
-      mod.startGatewayServer({ port, host });
+      try {
+        mod.startGatewayServer({ port, host });
+      } catch (error) {
+        console.error(`Cannot start Gateway: ${error instanceof Error ? error.message : String(error)}`);
+        process.exit(1);
+      }
       return;
     }
     console.error("Gateway dist not built. Run 'npm run build' first.");
@@ -305,9 +321,14 @@ async function main() {
     if (nativeBin) {
       const res = spawnSync(nativeBin, args, {
         stdio: "inherit",
-        cwd: fs.existsSync(path.join(process.cwd(), "Cargo.toml")) ? process.cwd() : rootDir,
+        cwd: process.cwd(),
+        env: { ...process.env, DIRGHA_INSTALL_ROOT: rootDir },
       });
-      process.exit(res.status ?? 0);
+      if (res.error) {
+        console.error(`Cannot start native host: ${res.error.message}`);
+        process.exit(1);
+      }
+      process.exit(res.status ?? 1);
     }
     if (cmd === "--self-test") {
       const wasmCheck = await runWasmSelfCheck();

@@ -5,10 +5,11 @@
  * ~/.bashrc. Values are masked on display.
  */
 
-import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { SlashCommand } from "./types.js";
+import { writePrivateFile } from "../../utils/fs.js";
 
 const KNOWN_PROVIDERS = [
   "NVIDIA_API_KEY",
@@ -50,12 +51,7 @@ async function read(): Promise<KeyStore> {
 async function write(store: KeyStore): Promise<void> {
   const path = keyPath();
   await mkdir(join(homedir(), ".dirgha"), { recursive: true });
-  await writeFile(path, JSON.stringify(store, null, 2) + "\n", "utf8");
-  try {
-    await chmod(path, 0o600);
-  } catch {
-    /* non-POSIX */
-  }
+  await writePrivateFile(path, JSON.stringify(store, null, 2) + "\n");
 }
 
 function mask(value: string): string {

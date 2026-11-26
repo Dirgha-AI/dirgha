@@ -7,7 +7,7 @@ repository.workspace = true
 authors.workspace = true
 keywords.workspace = true
 categories.workspace = true
-description = "Peer-to-peer (P2P) distributed pipeline-parallel inference engine for Dirgha sovereign clusters."
+description = "Prototype P2P cluster transport; pipeline-parallel inference is not implemented."
 
 [dependencies]
 blake3 = { workspace = true }

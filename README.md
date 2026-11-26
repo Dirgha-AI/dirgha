@@ -1,6 +1,19 @@
+> **CLUSTER STATUS: PROTOTYPE.** The frame transport, HTTP/SSE coordinator,
+> Ed25519 tokens, signed UDP discovery, P2P handshake/ring and GGUF parser are
+> implemented and tested. The optional backend can send prompts to a local
+> llama-server, but this is not pipeline-parallel layer execution: `step_forward`
+> still echoes input and the TypeScript pipeline emits fixture words. Do not treat
+> cluster benchmarks or availability claims as production evidence.
+
+> **Dirgha 2.0.2 RC scope:** local coding agent, approvals, signed audit,
+> scanning, documentation, and installation. The RC release gate is Linux-first;
+> Windows TypeScript audit and coverage remain experimental. Gateway is
+> loopback-default. Firefox native messaging, cluster, GPU market, robotics, and
+> enterprise deployment remain experimental or outside the supported RC scope.
+
 <h1 align="center">Dirgha</h1>
 
-<p align="center"><strong>Open-source local coding agent, governance gate, and open GPU compute router for developers, enterprises, and robotics teams.</strong></p>
+<p align="center"><strong>Open-source local coding agent with deterministic policy, signed approvals, and local security scanning.</strong></p>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License: Apache-2.0"></a>
@@ -9,7 +22,7 @@
   <a href="https://modelcontextprotocol.io"><img src="https://img.shields.io/badge/protocol-MCP-purple.svg" alt="Protocol: MCP"></a>
 </p>
 
-Dirgha is an Apache-2.0 agent harness that runs on your own machine with any model provider or local Ollama model. Solo developers get a fast terminal coding agent with zero governance overhead. Security and platform teams can turn on signed policy rules, secret scanning, data-residency GPU routing, and human approvals from the same binary.
+Dirgha is an Apache-2.0 agent harness that runs on your own machine with any model provider or local Ollama model. Solo developers get a fast terminal coding agent with zero governance overhead. Security and platform teams can turn on signed policy rules, secret scanning, workspace controls, and human approvals from the same binary.
 
 ```bash
 git clone https://github.com/Dirgha-AI/dirgha.git && cd dirgha
@@ -53,10 +66,10 @@ Switch profiles per run (`--profile team`, `--lokahi`, `--arniko`), turn modules
 - **Connect any MCP server:** Load local stdio or remote Streamable HTTP/SSE MCP servers, and expose Dirgha's own 24-tool Rust kernel over MCP (`dirgha-native-host --mcp`).
 
 ### For enterprises and security teams
-- **Enforce signed tool boundaries (LOKAHI):** Sign tool and argument policies with RFC-8785 canonical JSON and Ed25519 keys (`dirgha policy keygen|init|sign|verify`), require dual-control S2 approvals for irreversible actions (`dirgha policy approve`), and export auditor-ready compliance evidence packs (`dirgha policy evidence`).
+- **Enforce signed tool boundaries (LOKAHI):** Sign tool and argument policies with RFC-8785 canonical JSON and Ed25519 keys (`dirgha policy keygen|init|sign|verify`), require S2 approval for irreversible actions from one configured trusted approver distinct from the agent key (`dirgha policy approve`), and export locally verifiable evidence packs (`dirgha policy evidence`). Multi-steward and k-of-n routing are not shipped.
 - **Catch leaked secrets before they land (Arniko):** Run `dirgha scan --builtin --sarif` offline or orchestrate locally installed `gitleaks`, `semgrep`, and `trivy` binaries to emit OASIS SARIF v2.1.0 reports for GitHub, GitLab, and Azure DevOps. Missing scanner CLIs are reported honestly—never faked.
-- **Route GPU jobs across an Open GPU Cloud Market:** Find the cheapest compliant GPU across RunPod, Vast.ai, Spheron, Akash, and certified third-party clouds (`dirgha gpu find`), enforce data-residency jurisdictions and hourly caps, onboard new cloud providers via `specs/GPU_PROVIDER_SCHEMA.json`, and export RFC-4180 finance chargeback CSVs (`dirgha gpu chargeback --csv`).
-- **Deploy as a private sovereign stack:** Run the multi-tab Governance, GPU Market, Arniko SARIF, and Physical AI Control Plane locally (`npm run dev`), on Docker Compose (`docker-compose.private-stack.yml`), or on Kubernetes (`deploy/k8s/dirgha-enterprise.yaml`).
+- **Route GPU jobs across an Open GPU Cloud Market:** Find the cheapest GPU matching configured jurisdiction and provider-declared compliance metadata across RunPod, Vast.ai, Spheron, Akash, and custom provider manifests (`dirgha gpu find`), enforce data-residency jurisdictions and hourly caps, onboard new cloud providers via `specs/GPU_PROVIDER_SCHEMA.json`, and export RFC-4180 finance chargeback CSVs (`dirgha gpu chargeback --csv`). Provider metadata and local manifest checks are not third-party attestations.
+- **Evaluate private-stack deployment templates:** Run the multi-tab Governance, GPU Market, Arniko SARIF, and Physical AI Control Plane locally (`npm run dev`), on Docker Compose (`docker-compose.private-stack.yml`), or on Kubernetes (`deploy/k8s/dirgha-enterprise.yaml`). These templates are experimental and are not a production support claim.
 
 ### For robotics and physical-AI teams
 - **Evaluate in MuJoCo:** Run seeded rollouts (`dirgha eval-robot`) with confidence intervals, failure categorization, and HTML replays, or drive simulations step by step over MCP.
@@ -157,7 +170,7 @@ We would rather tell you what is production-ready and what is still a demo than 
 No. The default `developer` profile starts with LOKAHI and Arniko turned off. Governance only activates when you pass a profile/flag or when an organization installs `/etc/dirgha/policy.json`.
 
 **Where do my API keys, code, and logs go?**
-Keys live in `~/.dirgha/keys.json` or environment variables and are sent only to the model or GPU provider you choose. Session history and audit logs stay on disk under `~/.dirgha/`. Usage telemetry is off by default.
+Keys live in `~/.dirgha/keys.json` or environment variables and are sent only to the model or GPU provider you choose. Session history stays under `~/.dirgha/`; Gateway workspace audit evidence stays under the workspace's `data/` directory. Usage telemetry is off by default.
 
 **How can a new GPU cloud provider join the Open GPU Cloud Market?**
 Implement the lightweight HTTPS contract in `specs/GPU_PROVIDER_SCHEMA.json` (or adapt the starter server in `examples/gpu-provider-starter/`), generate a manifest with `dirgha gpu init-manifest`, and certify it with `dirgha gpu certify <manifest.json> --probe`.
@@ -175,7 +188,7 @@ Use the `enterprise` profile with a read-only `/etc/dirgha/policy.json` lock, si
 | [Exa search](docs/exa-search.md) | Keyless web search and clean page fetch via Exa MCP |
 | [Safety model](docs/safety.md) | Fail-closed WASM gate, S2 approvals, signed ledger |
 | [MCP tools](docs/mcp-tools.md) | Reference for all 24 kernel MCP tools |
-| [Kubernetes deployment](deploy/k8s/README.md) | Hardened private-stack deployment for EKS, GKE, AKS, and on-prem |
+| [Kubernetes deployment](deploy/k8s/README.md) | Experimental private-stack deployment templates for EKS, GKE, AKS, and on-prem |
 | [Robotics](docs/robotics.md) | MuJoCo evaluation and simulation workflows |
 | [Local models](docs/local-models.md) | Running offline with Ollama and llama.cpp |
 | [Fleet](docs/tutorials/fleet.md) and [Sub-agents](docs/tutorials/subagents.md) | Parallel git-worktree agents and task delegation |

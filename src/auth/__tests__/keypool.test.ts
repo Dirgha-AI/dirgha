@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync, readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -28,9 +29,18 @@ afterEach(() => {
 const NOW = new Date("2026-11-24T12:00:00.000Z");
 
 describe("pool storage", () => {
-  it("creates ~/.dirgha/keypool.json with mode 0600", async () => {
+  it("creates ~/.dirgha/keypool.json with private permissions", async () => {
     await addEntry("OPENROUTER_API_KEY", "sk-one", { home });
-    expect(statSync(poolPath(home)).mode & 0o777).toBe(0o600);
+    const path = poolPath(home);
+    if (process.platform === "win32") {
+      const icacls = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "icacls.exe");
+      const acl = execFileSync(icacls, [path], { encoding: "utf8" });
+      expect(acl).not.toContain("BUILTIN\\Users:");
+      expect(acl).not.toContain("Everyone:");
+      expect(acl).not.toMatch(/\(I\)/);
+    } else {
+      expect(statSync(path).mode & 0o777).toBe(0o600);
+    }
   });
 
   it("assigns default labels, priority and timestamps", async () => {

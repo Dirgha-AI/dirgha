@@ -18,7 +18,7 @@ export function createTuiApprovalBus(
     async request(req) {
       const banner = style(
         defaultTheme.warning,
-        `\n⚠ Approve ${req.tool}? (y/n/a=always/d=deny-all) [y]`,
+        `\n⚠ Approve ${req.tool}? (y/n/a=always/d=deny-all) [n]`,
       );
       process.stdout.write(`${banner}\n`);
       process.stdout.write(style(defaultTheme.muted, `  ${req.summary}\n`));
@@ -39,7 +39,7 @@ export function createTuiApprovalBus(
         case "y":
           return "approve_once";
         default:
-          return "approve_once";
+          return "deny";
       }
     },
   };
@@ -70,21 +70,31 @@ function readOneChar(): Promise<string> {
       return;
     }
     let settled = false;
+    const cleanup = (): void => {
+      process.stdin.off("data", onData);
+      process.stdin.off("error", onError);
+      process.stdin.off("end", onEnd);
+      process.stdin.off("close", onEnd);
+      try {
+        process.stdin.setRawMode(false);
+        process.stdin.pause();
+      } catch {
+        return;
+      }
+    };
+    const onEnd = (): void => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve("");
+    };
     const onData = (buf: Buffer): void => {
       if (settled) return;
       settled = true;
+      cleanup();
 
-      // Stop listening for further data events and put stdin back to normal mode.
-      process.stdin.setRawMode(false);
-      process.stdin.pause();
-      process.stdin.off("data", onData);
-      process.stdin.off("error", onError);
-
-      // Drain any bytes that were already buffered (e.g. the rest of "yes\n"
-      // after the initial 'y').  read() returns null when the internal buffer
-      // is empty.
       while (process.stdin.read() !== null) {
-        // discard – drain buffered bytes after the initial keypress.
+        // discard buffered bytes after the initial keypress
       }
 
       resolve(buf.toString("utf8"));
@@ -92,16 +102,15 @@ function readOneChar(): Promise<string> {
     const onError = (err: Error): void => {
       if (settled) return;
       settled = true;
-      process.stdin.setRawMode(false);
-      process.stdin.pause();
-      process.stdin.off("data", onData);
-      process.stdin.off("error", onError);
+      cleanup();
       reject(err);
     };
     process.stdin.setRawMode(true);
     process.stdin.resume();
     process.stdin.once("data", onData);
     process.stdin.once("error", onError);
+    process.stdin.once("end", onEnd);
+    process.stdin.once("close", onEnd);
   });
 }
 

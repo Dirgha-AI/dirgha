@@ -12,7 +12,7 @@ npm ci
 npm run build
 ```
 
-Node 22 or newer and npm 11 are required (the lock file is written by npm 11).
+Node 22 or newer and npm 10 or newer are supported for this release candidate.
 Rust stable is needed only for the kernel and the WASM gate.
 
 ## Before you open a pull request

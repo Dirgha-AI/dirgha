@@ -14,7 +14,7 @@ members = [
 resolver = "2"
 
 [workspace.package]
-version = "0.2.0"
+version = "2.0.2"
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/Dirgha-AI/dirgha"
@@ -30,6 +30,7 @@ ed25519-dalek = { version = "2.1", default-features = false, features = ["std"] 
 hex = "0.4"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+sha2 = "0.10"
 thiserror = "2.0"
 
 # Non-Negotiable <25 MB Stripped Binary Profile (Target: <12 MB)

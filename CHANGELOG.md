@@ -2,50 +2,95 @@
 
 All notable changes are tracked here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); we use [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [2.0.2] - 2026-11-26
+
+Release candidate focused on the local coding agent, approvals, signed audit, scanning, documentation, and installation. Experimental suite tracks are excluded from the supported RC scope.
 
 ### Added
 - Plugin catalog and host-owned permission gateway in the app server: `plugins/list`, `plugins/add`, `plugins/set-enabled` and `plugins/remove` now answer from `plugin.toml` manifests; enabled state, linked directories and per-action authorization (`PluginCatalog.authorize` over `triggers` and `safety_mapping` tiers) live server-side in a state file plugins cannot write.
-
-Findings of record for this round are in [`AUDIT_FINDINGS_2026-11-23.md`](AUDIT_FINDINGS_2026-11-23.md).
-
-### Fixed
-- The policy engine now marks `exec` (not only `delete`) as S2-critical when calling the LOKAHI gate, matching `src/gateway/interceptor.ts`.
-- Replaced the deprecated `url.parse()` in `src/gateway/server.ts` with the WHATWG `URL` constructor (Node DEP0169).
-- Version drift: `package.json`, the gateway health payload, `lokahi-crypto.ts` and `arniko-bridge.ts` reported 2.0.1 while this changelog recorded 2.0.2.
-
-### Added
-
 - Desktop sidecar (`app_server/`): stdio JSON-RPC 2.0 server speaking the desktop contract (`initialize` handshake, `artifact/list`, `artifact/read`) with a versioned artifact store — one version directory per write, per-attempt history, base64 binary reads and 128 KiB truncation (`app_server/server.py`).
 - Progressive artifact streaming: `artifact/read` accepts an offset so the desktop renders large artifacts incrementally.
 - Workflow runs over the sidecar (`app_server/workflow.py`): `workflow/start` walks the paper2code stages, writes the deliverable through the versioned store, and emits `workflow.started`, `workflow.updated`, `artifact.created` and `workflow.completed` notifications as full `Event` envelopes (`eventId`, monotonic `sequence`, `type`, thread id) so the desktop's existing subscription reduces them without desktop changes.
 - Kernel gate verification inside workflow stages: stages call `dirgha_gate_check` against the built Rust kernel binary (`dirgha-native-host`) and record real Lokahi verdicts (with trace ids) in the checkpoint and the deliverable document; runs still complete offline when the binary is absent.
 - Sandboxed artifact preview in the desktop (`desktop/src/features/inspector/ArtifactPreview.tsx`): in-place render with a source toggle, copy and download.
-
-## [2.0.2] - 2026-11-23
-
-Gateway stabilization, test isolation, hardened 413 request limits, and vault resealing.
-
-### Added
 - Standardized TypeScript gateway routing (`dirgha gateway` and `dirgha proxy` explicitly launch the TypeScript implementation).
 - Graceful rejection of raw experimental Rust gateway proxy with actionable guidance.
 - Clean JSON 413 payload limit enforcement for oversized client requests.
 - Test fixture isolation in `crates/native-host` avoiding state collision with user workspace files.
-- Re-sealed master AES-256-GCM vault with verified origin-binding, payment approvals, and masked credit-card returns.
+- Hardened vault storage with origin binding and approval checks.
+- Durable signed Gateway append intent and external signed high-water checkpoint. An interrupted append can recommit only the exact journaled record and only from its verified base tip; arbitrary or rolled-back ledger prefixes are rejected.
+- Windows verified-handle helper for Gateway audit append, truncate, deletion, ACL restriction, and process-start identity. The helper opens without reparse traversal, verifies final paths, returns volume/file identity, and uses absolute paths.
+- Gateway audit regressions for malformed and stale intents, unjournaled extensions, signing-key substitution, post-helper pathname replacement, process-id reuse, concurrent appenders, torn-prefix recovery, rollback, and workspace relocation.
+- Native cockpit overlapping-client regression covering an authenticated request while another client holds incomplete headers.
+- Scanner and DTrack containment regressions for linked paths, inherited ACEs, attacker-writable ancestors, executable identity, descendant cleanup, ACLs, and handle substitution.
+- Robotics sidecar regressions for replay escaping, script-safe JSON, CSP nonces, bounded evaluation, finite-state validation, and non-overwriting replay output.
+
+### Security & Hardening
+- Supersedes 2.0.1 refusal-event injection: denied, malformed, incomplete, and approval-required tool calls are withheld, and affected streams fail closed instead of forwarding executable refusal payloads.
+- Rejects OpenAI and Anthropic parser differentials, conflicting argument aliases, multiple choices, legacy function calls, and unsupported multi-completion requests; duplicate envelope keys and tool arguments are canonicalized before forwarding.
+- Bounds buffered SSE data and tool arguments, preserves downstream backpressure, and handles upstream errors and premature closes.
+- Revalidates the complete signed Gateway audit chain before every append, rejects legacy or noncanonical ledgers, detects rollback below an external signed checkpoint, and serializes writers across processes.
+- Publishes the normal audit tip before the signed high-water tip; committed-intent recovery republishes both before cleanup.
+- Writes complete cross-process audit locks to a temporary file, flushes them, and publishes with a hard link so a crash cannot expose a zero-byte live lock.
+- Compares lock file device, inode, size, and modification time without relying on Windows change time, which changes during ACL edits.
+- Protects Gateway signing keys from tool access and hardens private files with current-user/SYSTEM-only protected Windows ACLs.
+- Creates private files with exact protected descriptors, verifies the ACL before and after plaintext writes, publishes through `MoveFileEx` with write-through, and verifies the final target.
+- Validates localhost Host headers and browser Origins before injecting provider credentials; every non-loopback Gateway bind requires authentication before request-body consumption.
+- Rejects LOKAHI modules without an allocator and refuses `requiresApproval` decisions unless auto-approval is enabled or the agent loop supplies a one-shot grant after approval.
+- Firefox ribbon-only and partial approvals no longer authorize non-GET actions; complete native signed approval fields are forwarded to Rust, which remains authoritative.
+- TUI and agent-loop empty, unrecognized, denied, EOF, and hangup responses fail closed; TTY cleanup restores raw mode and removes listeners; mode-block regressions match execution events by call id.
+- Packaged dsh WASM lookup is module-relative and fails closed for missing, corrupt, incomplete, throwing, invalid-memory, and unknown-verdict inputs.
+- Rust audit V3 binds the tool name, canonical action digest, safety class, approval nonce, verdict, sequence, previous hash, content hash, public key, and signature; external trust anchors, workspace identity, replay rejection, and rollback detection are enforced.
+- DTrack private-key reads are bound to retained file handles, normalized final paths, Windows volume/file identity, handle-relative Unix traversal, and effective-user ownership. Same-user open-handle mutation and post-validation replacement remain known residuals.
+- External scanner resolution requires trusted executable identity, trusted directory ancestry, safe Windows ACL semantics, workspace-confined roots, bounded output, and descendant cleanup through Windows Job Objects or Unix process groups.
+- Native host scans are workspace-confined and bounded; forged DOM certification is disabled; SAT trusted keys must remain outside the workspace; HTTP framing is strict and authenticated before body consumption.
+- Native CSAF/VEX generation requires an existing Ed25519 seed outside the workspace, accepts caller-supplied VEX statements, emits all ten workspace components including `dirgha-cluster`, and makes no default vulnerability claims.
+- Native self-test scope is reported as `focused-native-runtime-self-test` with `cluster_crate_exercised: false`.
+- OpenRouter provider credentials are removed from process arguments and passed through private curl configuration on stdin; control characters are rejected and diagnostics are redacted.
+- Native cockpit uses bounded concurrent connection workers and performs request parsing and response writes outside the shared daemon lock. The native Gateway listener remains sequential.
+
+### Changed
+- Windows audit helper compilation now invokes the installed .NET Framework `csc.exe` directly instead of PowerShell `Add-Type`. This removed the observed 30-second compiler timeout, but the focused Windows audit smoke still took 129.9 seconds because audit ACL/private-file setup continues to launch PowerShell.
+- The Gateway audit test timeout is 300 seconds so the current Windows implementation can complete; it must be reduced after latency remediation.
+- The audit Windows helper validates the caller-supplied canonical ledger path once and reuses that absolute path for helper operations.
+- Temporary audit timing instrumentation has been removed from the test suite.
 
 ### Fixed
+- The policy engine now marks `exec` (not only `delete`) as S2-critical when calling the LOKAHI gate, matching `src/gateway/interceptor.ts`.
+- Replaced the deprecated `url.parse()` in `src/gateway/server.ts` with the WHATWG `URL` constructor (Node DEP0169).
+- Aligned package, gateway health, crypto, bridge, Cargo, desktop, and dsh plugin metadata to 2.0.2.
+- Fixed Gateway audit high-water validation to treat the tip and high-water files as siblings, preventing `ENOTDIR` failures on Unix.
+- Restored the mandatory allocator in LOKAHI verdict test fixtures while preserving fail-closed coverage for modules that omit it.
+- Removed dangling source-map references from packaged JavaScript and repaired packaged documentation links.
+- Stabilized the cluster worker-ring test by binding its listener before spawning the server, removing a Linux `ECONNREFUSED` startup race.
+- Corrected audit-ledger regressions to isolate the missing-file race and verify exact torn-prefix recovery without weakening rollback or tamper checks.
+- Removed unsupported fixed-latency claims and corrected experimental cluster/Kubernetes wording and release metadata.
 - Fixed process timeouts and atomic file locking on Windows NTFS keystore renames.
 - Fixed LSP dynamic module import timeouts by statically resolving built-in tools.
+- Corrected Windows security-descriptor length calculation, protected-DACL application, descriptor allocation ownership, and C# `out` identity returns in the audit handle helper.
+- Corrected audit helper handling of `ERROR_SUCCESS` descriptors and treats error 122 as a fail-closed race rather than a size-query protocol.
+- Binds post-helper bytes to the same `stat` identity object used for comparison, preventing pathname substitution from authorizing another file.
+- Re-queries external process-start identities instead of caching them indefinitely, preventing stale lock ownership after PID reuse; only the current process's immutable start identity is cached.
+- Prevents a stale append intent from recommissioning a rolled-back prefix after a later signed high-water tip has committed.
+- Corrects Windows scanner inheritance flags and separates direct-entry, child-replacement, file, directory, and ancestor mutation masks.
+- Caps robotics replay evaluation, escapes HTML, uses script-safe JSON and per-replay CSP nonces, validates finite-state output, and refuses to overwrite existing replay output.
+
+### Scope
+- Supported RC scope: local coding agent, approvals, signed audit, scanning, documentation, and installation.
+- The RC release gate is Linux-first; Windows TypeScript audit and coverage are not a supported-platform claim.
+- Gateway is loopback-default; non-loopback availability is not a release claim.
+- Firefox native messaging, cluster, GPU market, robotics, desktop packaging, and enterprise deployment remain experimental or outside the supported RC scope.
+- Arniko and Abundance require separate release decisions and evidence.
 
 ## [2.0.1] - 2026-11-22
 
-Enterprise Agent Gateway SSE streaming interceptor, Claude Opus-hardened multi-tool isolation, and tamper-evident Ed25519 DSSE audit ledger.
+Enterprise Agent Gateway SSE streaming interceptor, Claude Opus-hardened multi-tool isolation, and tamper-evident Ed25519-signed audit ledger.
 
 ### Added
 - Enterprise SSE streaming reverse proxy interceptor (`src/gateway/streaming.ts`) supporting OpenAI and Anthropic protocol streams.
-- Zero-latency passthrough for benign text content with real-time mid-stream interception of dangerous model tool calls.
+- Streaming passthrough for benign text content with buffered interception of model tool calls.
 - Schema-compliant refusal event injection (`[LOKAHI GATE REFUSAL]`) into active client streams on policy violations.
-- Tamper-evident append-only cryptographic audit ledger with Ed25519 DSSE signed envelopes and SHA-256 block hash chaining.
+- Tamper-evident append-only cryptographic audit ledger with Ed25519 signatures and SHA-256 hash chaining.
 - Persistent ledger chain initialization across gateway restarts (`ensureLedgerInitialized`).
 
 ### Security & Hardening
@@ -88,7 +133,7 @@ Dirgha 2.0: one harness for coding agents and robot simulation, now Apache-2.0.
 
 ### Features
 
-* **providers:** DirghaProvider — sign in once with `dirgha login`, get access to 300+ OpenRouter models without managing an API key ([`~/.dirgha/credentials.json`](src/providers/dirgha.ts))
+* **providers:** DirghaProvider — sign in once with `dirgha login` and use configured OpenRouter models without managing an API key ([source](https://github.com/Dirgha-AI/dirgha/blob/main/src/providers/dirgha.ts))
 * **cli:** cold-start wizard blocks on unconfigured installs and guides user through login or BYOK setup (`first-run.ts`, `wizard.ts`, `setup.ts`)
 
 ### Bug Fixes
@@ -640,7 +685,7 @@ Tagged but pulled when `/theme` overlay race surfaced. Fixed in 1.7.9.
 - **Multi-key BYOK pool** with priority + LRU + cooldown + atomic file lock. 17 known providers (anthropic, openai, gemini, openrouter, nvidia, fireworks, deepseek, groq, cerebras, together, deepinfra, mistral, xai, perplexity, cohere, kimi, zai). `dirgha keys pool {add,list,remove,clear}`.
 - **`dirgha login --provider=<id> [--key=…]`** interactive BYOK flow with hidden prompt fallback. Mode 0600.
 - **`dirgha update --check / --self / --packages [--yes]`** — npm registry probing, prompt-gated upgrade, audit-logged.
-- **`dirgha models refresh`** — parallel `/v1/models` fetch across configured providers, 24 h cache. Live: 499 models in <1 s.
+- **`dirgha models refresh`** — parallel `/v1/models` fetch across configured providers, 24 h cache.
 - **TypeScript / ESM extensions API** — `~/.dirgha/extensions/<name>/index.mjs` exports a default function that calls `api.registerTool / registerSlash / registerSubcommand / on(event)`. Isolated load failures.
 - **`dirgha undo [N]`** rolls back N user-turns from the most-recent session with a `.bak` snapshot. `--list / --json / --session=<id>` flags.
 - **TF-IDF cosine search over the JSONL ledger** — `dirgha ledger search` defaults to ranked, `--exact` falls back to substring.
@@ -651,7 +696,7 @@ Tagged but pulled when `/theme` overlay race surfaced. Fixed in 1.7.9.
 - **34 model aliases** — `kimi`, `opus`, `sonnet`, `haiku`, `gemini`, `flash`, `deepseek`, `llama`, `ling`, `hy3`, … resolved before routing in main + resume + ask + chat + verify + fleet.
 - **Workspace `git_state` injection** — branch + dirty + last 5 commits + staged diff (capped 4 KB) wired into the system prompt for interactive sessions.
 - **Compaction telemetry** — `[compacted] X → Y tokens (-Z%)` banner + `kind:compaction` audit entry.
-- `docs/ARCHITECTURE.md` + `docs/ROADMAP.md` + `docs/audits/HY3-AUDIT-2026-04-25.md`.
+- `docs/ARCHITECTURE.md` and public usage, safety, and support documentation.
 
 ### Fixed
 

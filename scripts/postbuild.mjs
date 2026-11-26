@@ -7,7 +7,7 @@
  * copy step. Bash `cp` doesn't work on Windows PowerShell, hence
  * this Node script — invoked from the `build` npm script.
  */
-import { cpSync, mkdirSync, readdirSync, existsSync } from 'node:fs';
+import { cpSync, mkdirSync, readdirSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 function copyFile(src, dest) {
@@ -26,10 +26,29 @@ function copyAllMd(srcDir, destDir) {
   return n;
 }
 
+function stripSourceMapComments(dir) {
+  let stripped = 0;
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      stripped += stripSourceMapComments(full);
+    } else if (entry.isFile() && entry.name.endsWith('.js')) {
+      const source = readFileSync(full, 'utf8');
+      const output = source.replace(/^\/\/# sourceMappingURL=.*(?:\r?\n|$)/gm, '');
+      if (output !== source) {
+        writeFileSync(full, output);
+        stripped += 1;
+      }
+    }
+  }
+  return stripped;
+}
+
 // 1. soul prompt
 copyFile('src/context/default-soul.md', 'dist/context/default-soul.md');
 
 // 2. skill docs (slash command reads these from the installed package)
 const skills = copyAllMd('src/skills', 'dist/skills');
+const stripped = stripSourceMapComments('dist');
 
-console.log(`postbuild: 1 soul + ${skills} skill doc(s)`);
+console.log(`postbuild: 1 soul + ${skills} skill doc(s); stripped source-map comments from ${stripped} JS file(s)`);

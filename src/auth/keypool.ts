@@ -25,7 +25,6 @@
  */
 
 import {
-  chmod,
   mkdir,
   readFile,
   writeFile,
@@ -36,6 +35,7 @@ import {
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
+import { restrictFilePermissions } from "../utils/fs.js";
 
 export interface PoolEntry {
   id: string;
@@ -104,15 +104,15 @@ async function writePool(pool: Pool, home: string = homedir()): Promise<void> {
   await mkdir(join(home, ".dirgha"), { recursive: true });
   const target = poolPath(home);
   const tmp = `${target}.tmp-${randomBytes(4).toString("hex")}`;
-  await writeFile(tmp, JSON.stringify(pool, null, 2) + "\n", "utf8");
   try {
-    await chmod(tmp, 0o600);
-  } catch {
-    if (process.platform !== "win32") {
-      process.stderr.write(`[keypool] Warning: could not set 0600 on ${tmp} — key file may be world-readable\n`);
-    }
+    await writeFile(tmp, "", { mode: 0o600 });
+    await restrictFilePermissions(tmp);
+    await writeFile(tmp, JSON.stringify(pool, null, 2) + "\n", "utf8");
+    await rename(tmp, target);
+  } catch (error) {
+    await unlink(tmp).catch(() => {});
+    throw error;
   }
-  await rename(tmp, target);
 }
 
 export async function addEntry(

@@ -9,10 +9,11 @@
  * symlink path. Run `npm run build` first; it needs dist/.
  */
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import ts from "typescript";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
@@ -27,11 +28,15 @@ function check(ok, message) {
   }
 }
 
+const npmCli = process.env.npm_execpath;
+if (!npmCli) throw new Error("pack-smoke must run through npm so npm_execpath is available");
+
 const work = mkdtempSync(join(tmpdir(), "dirgha-pack-"));
+let gatewayServer;
 try {
   const packOut = execFileSync(
-    process.platform === "win32" ? "npm.cmd" : "npm",
-    ["pack", "--json", "--pack-destination", work],
+    process.execPath,
+    [npmCli, "pack", "--json", "--pack-destination", work],
     { cwd: root, encoding: "utf8" }
   );
   const [{ filename, files }] = JSON.parse(packOut);
@@ -52,7 +57,24 @@ try {
     check(shipped.has(target), `bin "${name}" is shipped (${target})`);
   }
   check(shipped.has("dist/cli/main.js"), "tarball ships the compiled CLI");
+  check(shipped.has("dist/gateway/server.js"), "tarball ships the compiled Gateway");
+  check(shipped.has("extensions/firefox-mv3/lokahi_gate.wasm"), "tarball ships browser-target LOKAHI WASM");
+  check(shipped.has("extensions/firefox-mv3/background.js"), "tarball ships the extension background worker");
+  check(shipped.has("extensions/firefox-mv3/content-agent-dom.js"), "tarball ships the extension DOM agent");
+  check(shipped.has("plugins/dsh-plugin-dirgha/index.ts"), "tarball ships the dsh plugin");
+  check(shipped.has("plugins/dsh-plugin-dirgha/cordis.patch.yml"), "tarball ships the dsh Cordis bundle");
+  check(shipped.has("plugins/robotics-physical-ai/mujoco_eval_sidecar.py"), "tarball ships the robotics sidecar");
+  check(shipped.has("docs/safety.md"), "tarball ships linked safety documentation");
+  check(shipped.has("deploy/k8s/README.md"), "tarball ships linked deployment documentation");
+  check(shipped.has("llms.txt"), "tarball ships the linked LLM documentation index");
+  check(shipped.has("AGENTS.md"), "tarball ships the linked contributor agent guide");
+  check(!shipped.has("docs/ROADMAP.md"), "tarball excludes the strategy roadmap");
+  check(
+    !shipped.has("docs/cli/subagent-dashboard-and-delegation-fixes-2026-04-25.md"),
+    "tarball excludes the internal engineering postmortem"
+  );
   check(shipped.has("SECURITY.md"), "tarball ships SECURITY.md");
+  check(shipped.has("CONTRIBUTORS.md"), "tarball ships CONTRIBUTORS.md referenced by NOTICE");
   check(
     ![...shipped].some((p) => p.endsWith(".map")),
     "tarball ships no source maps"
@@ -61,19 +83,38 @@ try {
   // Unpack and lay it out exactly as npm does for a global/npx install.
   const unpacked = join(work, "unpacked");
   mkdirSync(unpacked, { recursive: true });
-  execFileSync("tar", ["-xzf", tarball, "-C", unpacked]);
+  const tar = process.platform === "win32"
+    ? join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe")
+    : "tar";
+  execFileSync(tar, ["-xzf", tarball, "-C", unpacked]);
+  const danglingSourceMaps = [...shipped].filter((p) => {
+    if (!p.endsWith(".js")) return false;
+    return readFileSync(join(unpacked, "package", p), "utf8").includes("sourceMappingURL=");
+  });
+  check(
+    danglingSourceMaps.length === 0,
+    `tarball ships no dangling sourceMappingURL references (found ${danglingSourceMaps.length})`,
+  );
   const installed = join(work, "app", "node_modules", "@dirgha", "code");
   mkdirSync(dirname(installed), { recursive: true });
-  symlinkSync(join(unpacked, "package"), installed, "dir");
+  symlinkSync(join(unpacked, "package"), installed, process.platform === "win32" ? "junction" : "dir");
   const binDir = join(work, "app", "node_modules", ".bin");
   mkdirSync(binDir, { recursive: true });
-  const binLink = join(binDir, "dirgha");
-  symlinkSync(join(installed, "bin", "dirgha.mjs"), binLink);
+  const binLink = join(binDir, process.platform === "win32" ? "dirgha.cmd" : "dirgha");
+  const installedBin = join(installed, "bin", "dirgha.mjs");
+  if (process.platform === "win32") {
+    writeFileSync(binLink, `@"${process.execPath}" "%~dp0..\\@dirgha\\code\\bin\\dirgha.mjs" %*\r\n`);
+  } else {
+    symlinkSync(installedBin, binLink);
+  }
 
-  const versionOut = execFileSync(process.execPath, [binLink, "--version"], {
-    cwd: join(work, "app"),
-    encoding: "utf8",
-  }).trim();
+  const versionOut = execFileSync(
+    process.platform === "win32"
+      ? join(process.env.SystemRoot ?? "C:\\Windows", "System32", "cmd.exe")
+      : process.execPath,
+    process.platform === "win32" ? ["/d", "/s", "/c", binLink, "--version"] : [binLink, "--version"],
+    { cwd: join(work, "app"), encoding: "utf8" },
+  ).trim();
   check(
     versionOut === `@dirgha/code ${pkg.version}`,
     `installed bin reports version (got ${JSON.stringify(versionOut)})`
@@ -82,7 +123,38 @@ try {
   // The packaged launcher must not print an empty success the way a broken
   // entry-point check does.
   check(versionOut.length > 0, "installed bin prints a version line");
+  const architectureDocs = readFileSync(join(installed, "docs/ARCHITECTURE.md"), "utf8");
+  check(!architectureDocs.includes("## Roadmap"), "tarball architecture docs exclude sprint planning");
+
+  const launcher = await import(pathToFileURL(installedBin).href);
+  const wasmCheck = await launcher.runWasmSelfCheck();
+  check(wasmCheck.wasmFound && wasmCheck.redTeamPassed === 50 && wasmCheck.cAbiVerified,
+    "installed WASM passes the 50-case red-team and C-ABI checks from an unrelated cwd");
+  const wasmModule = await WebAssembly.compile(readFileSync(join(installed, "extensions/firefox-mv3/lokahi_gate.wasm")));
+  check(WebAssembly.Module.imports(wasmModule).length === 0, "installed WASM has zero imports");
+
+  const pluginSource = readFileSync(join(installed, "plugins/dsh-plugin-dirgha/index.ts"), "utf8");
+  const pluginOutput = join(installed, "plugins/dsh-plugin-dirgha/index.smoke.mjs");
+  writeFileSync(pluginOutput, ts.transpileModule(pluginSource, {
+    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+  }).outputText);
+  const plugin = await import(pathToFileURL(pluginOutput).href);
+  check(await plugin.evaluateWithLokahiWasm("echo packaged", false), "installed dsh plugin loads packaged WASM by module location");
+  check(!(await plugin.evaluateWithLokahiWasm("sudo rm -fr /", true)), "installed dsh plugin denies a destructive action");
+
+  const { startGatewayServer } = await import(pathToFileURL(join(installed, "dist/gateway/server.js")).href);
+  gatewayServer = startGatewayServer({ port: 0, host: "127.0.0.1", cwd: join(work, "app") });
+  await new Promise((resolve, reject) => {
+    gatewayServer.once("listening", resolve);
+    gatewayServer.once("error", reject);
+  });
+  const address = gatewayServer.address();
+  const health = await fetch(`http://127.0.0.1:${address.port}/health`);
+  check(health.ok && (await health.json()).status === "ok", "installed Gateway starts and serves health");
 } finally {
+  if (gatewayServer?.listening) {
+    await new Promise((resolve) => gatewayServer.close(resolve));
+  }
   rmSync(work, { recursive: true, force: true });
 }
 

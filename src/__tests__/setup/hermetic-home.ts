@@ -47,7 +47,9 @@ process.env.XDG_DATA_HOME = join(sandboxHome, ".local", "share");
 process.env.XDG_STATE_HOME = join(sandboxHome, ".local", "state");
 process.env.XDG_CACHE_HOME = join(sandboxHome, ".cache");
 
-afterAll(() => {
+afterAll(async () => {
+  const { _resetForTests } = await import("../../state/db.js");
+  await _resetForTests();
   for (const [name, value] of saved) {
     if (value === undefined) delete process.env[name];
     else process.env[name] = value;

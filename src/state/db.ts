@@ -127,7 +127,17 @@ export async function _resetForTests(): Promise<void> {
     }
     _watcher = null;
   }
+  if (_db) {
+    try {
+      _db.close();
+    } catch {
+      /* swallow */
+    }
+  }
   _indexBootstrapped = false;
+  _deferredDone = false;
+  _deferredResolve = null;
+  _vecInitError = null;
   _db = null;
 }
 

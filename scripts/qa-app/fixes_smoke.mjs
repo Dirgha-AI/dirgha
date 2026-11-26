@@ -1,5 +1,5 @@
 /**
- * Unit smoke for the v1.33.19-audit fixes shipped this session.
+ * Regression smoke for mixed-content history and stable loop detection.
  *
  *   P0-2  — _stripOrphanedToolResults now handles mixed-content user messages
  *           (keeps non-orphan parts, drops orphan tool_result parts, preserves order)

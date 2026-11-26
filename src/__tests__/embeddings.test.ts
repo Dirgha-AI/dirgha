@@ -10,9 +10,10 @@
  */
 
 import { describe, test, expect, beforeEach, afterEach, vi } from "vitest";
+import { existsSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 
 import { RemoteEmbedder } from "../embeddings/remote.js";
 import {
@@ -137,7 +138,9 @@ describe("RemoteEmbedder", () => {
 });
 
 describe("LocalEmbedder", () => {
-  test.skipIf(!isLocalEmbeddingAvailable())(
+  // The offline suite uses a fresh HOME; never download the model from a test.
+  const localModelCached = existsSync(join(homedir(), ".dirgha", "models"));
+  test.skipIf(!isLocalEmbeddingAvailable() || !localModelCached)(
     "embeds two strings, vectors are length 384 with non-zero L2 norm",
     async () => {
       const adapter = new LocalEmbedder();

@@ -28,7 +28,7 @@ A good bug report includes:
 | Node.js version | `node --version` |
 | `dirgha doctor` output | paste the full output |
 | Steps to reproduce | the exact commands you ran |
-| Expected vs actual | what you expected, what happened |
+| Expected vs actual | what you expected and what happened |
 
 Redact any API keys or secrets from logs before pasting.
 
@@ -45,7 +45,3 @@ Redact any API keys or secrets from logs before pasting.
 ## Community
 
 Discord — coming soon.
-
-## More help
-
-The root-level [SUPPORT.md](../SUPPORT.md) has additional channels, response time targets, and guidelines for what makes a good report.

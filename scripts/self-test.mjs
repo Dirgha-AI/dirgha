@@ -40,6 +40,7 @@ function run(name, cmd, timeoutMs = TIMEOUT) {
       timeout: timeoutMs,
       stdio: "pipe",
       maxBuffer: 1024 * 1024,
+      cwd: ROOT,
     });
     console.log(`  ${PASS} ${name}`);
     passed++;
@@ -91,7 +92,7 @@ if (HAS_KEY) {
 
   const fread = run(
     "file read",
-    `${BIN} ask --model ${MODEL} --yolo --max-turns 3 'read /root/dirgha-code-release/package.json and report the version field'`,
+    `${BIN} ask --model ${MODEL} --yolo --max-turns 3 'read package.json and report the version field'`,
   );
   if (fread && /\d+\.\d+/.test(fread)) console.log("    ↳ file content read");
 

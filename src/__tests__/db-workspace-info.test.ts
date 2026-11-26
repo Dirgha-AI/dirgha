@@ -1,5 +1,5 @@
 /**
- * db_workspace_info tool tests (Sprint 7 — docs/cli/index/agent-db.md).
+ * db_workspace_info tool tests.
  *
  * Verifies the tool returns a string with the expected sections and
  * that the structured `data` payload includes path, version, tables,
@@ -16,9 +16,8 @@ import type { Tool } from "../tools/registry.js";
 // NOTE: db.ts captures DB_DIR/DB_PATH at module load time using
 // `homedir()`, so we set HOME *before* dynamically importing the tool
 // (matching the pattern used by kb-search.test.ts). A static top-level
-// import would resolve DB paths against the parent process's HOME and
-// silently target /root/.dirgha — which has stale schema from older
-// CLI versions.
+// import would resolve DB paths against the parent process's real home
+// directory instead of the isolated test home.
 
 function makeCtx() {
   return {

@@ -9,9 +9,9 @@ Total: 24 tools.
 | Tool | Description | Inputs |
 |---|---|---|
 | `lokahi_verify_action` | Evaluate a proposed tool call, shell command, browser click, or robot S0/S1/S2 action against the gate rules (shell, file, secret and network checks, robot joint limits, and the S2 approval check) and append the decision to the signed audit ledger. S2... | `tool_name`*, `payload`*, `safety_class`*, `human_signature_verified`*, `approval_wait_ms`*, `approval_signature_hex`, `approver_public_key_hex`, `joint_velocity_rad_s`, `max_joint_velocity_limit` |
-| `arniko_scan_sarif` | Normalize and deduplicate multi-scanner findings (Semgrep, Trivy, Gitleaks, DTrackAuditor) into OASIS SARIF v2.1.0 with deterministic symbolic AST patches. | `findings`* |
+| `arniko_scan_sarif` | Normalize findings into SARIF or run a budget-bounded scan confined to an existing workspace directory. | `findings` or `scan_path`*, `package_purl` |
 | `privacy_mask_text` | Mask raw API keys, tokens, and PII with deterministic <SECRET_HANDLE_NN> handles via PrivacyFlow before cloud LLM transmission. | `text`* |
-| `dom_verify_target` | Fail-closed check that an agent's target (requested_generation, idx) matches the live Firefox/Chrome MV3 Compact Agent-DOM snapshot. | `snapshot`*, `requested_generation`*, `idx`* |
+| `dom_verify_target` | Disabled and fails closed until an authoritative browser snapshot provider is connected; caller snapshots are not certified as live. | `snapshot`*, `requested_generation`*, `idx`* |
 | `mgp_memory_recall` | Recall verified trajectories from the HKUDS/MGP v0.1.1 lexical & LightRAG entity graph. | `query`* |
 | `vault_list_masked` | Return masked hints (e.g. 'Visa ···· 4242') and bound origins from the OS-keychain AES-256-GCM vault without exposing raw secrets. | none |
 | `dirgha_workspace_get` | [L3 Robotics Plugin] Return the resolved robot, scene, policy, simulation, eval and safety configuration. | `workspace_id`* |
@@ -24,7 +24,7 @@ Total: 24 tools.
 | `dirgha_trace_get` | [L3 Robotics Plugin] Return a summary, repro_hash, and safety events for an episode trace. | `trace_id`* |
 | `dirgha_replay_create` | [L3 Robotics Plugin] Create a standalone browser replay HTML viewer and return its path and trace hash. | `trace_id`* |
 | `dirgha_gate_check` | [L3 Robotics Plugin] Evaluate a release gate against an eval run via Lokahi Rule 14/17/18. | `workspace_id`*, `profile`* |
-| `dtrack_generate_vex` | [dtrack-rs / EU CRA] Parse a CycloneDX 1.6, SPDX 3.0, Cargo.lock, or package-lock.json and emit a BLAKE3 + Ed25519 signed OASIS CSAF 2.0 / VEX attestation bundle. | `project_name`*, `project_version`, `sbom_json`, `lockfile_text`, `lockfile_path` |
+| `dtrack_generate_vex` | [dtrack-rs] Parse a CycloneDX 1.6, SPDX 3.0, Cargo.lock, or package-lock.json and emit a caller-signed CSAF 2.0 / VEX bundle. Requires `DIRGHA_DTRACK_SIGNING_KEY` outside the workspace; external trust requires an independently trusted public key. No VEX statements are invented by default. | `project_name`*, `project_version`, `sbom_json`, `lockfile_text`, `lockfile_path`, `vex_statements` |
 | `physical_ai_vla_infer` | Demo: [Physical AI Brain & World Gateway] Generate an offline simulated action preview; no pi0/openpi, GR00T/Cosmos, Dream Labs, or LeRobot model/network call is made. | `provider`*, `model_id`*, `task_instruction`*, `joint_positions`, `min_confidence_for_autonomy` |
 | `hf_lerobot_dataset_sync` | Demo: [Hugging Face LeRobot Gateway] Package a local placeholder LeRobot v2.0 bundle; nothing is uploaded. | `repo_id`*, `robot_type`*, `fps`, `total_episodes`, `total_frames`, `dof`, `episode_trace_blake3` |
 | `hardware_cad_pcb_generate` | Demo: [Hardware CAD/PCB/Blender Gateway] Generate deterministic placeholder CAD/PCB files locally; no vendor service is contacted. | `artifact_id`*, `tool_kind`*, `component_name`*, `params_summary` |

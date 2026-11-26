@@ -12,6 +12,6 @@ description = "30+ provider cascade router integrating deepseek-recipe-core@0.2 
 [dependencies]
 blake3 = { workspace = true }
 deepseek-recipe-core = { workspace = true }
-dirgha-core = { version = "0.2.0", path = "../dirgha-core" }
+dirgha-core = { version = "2.0.2", path = "../dirgha-core" }
 serde = { workspace = true }
 serde_json = { workspace = true }

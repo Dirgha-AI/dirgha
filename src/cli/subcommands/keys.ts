@@ -9,13 +9,14 @@
  * when given `all`.
  */
 
-import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { stdout, stderr } from 'node:process';
 import { style, defaultTheme } from '../../tui/theme.js';
 import { listEnvVars, findProviderByEnv } from '../../auth/providers.js';
 import { readPool, addEntry, removeEntry, clearProvider } from '../../auth/keypool.js';
+import { writePrivateFile } from '../../utils/fs.js';
 import type { Subcommand } from './index.js';
 
 const KNOWN_PROVIDERS = listEnvVars();
@@ -35,8 +36,7 @@ async function read(): Promise<KeyStore> {
 async function write(store: KeyStore): Promise<void> {
   const path = keyPath();
   await mkdir(join(homedir(), '.dirgha'), { recursive: true });
-  await writeFile(path, JSON.stringify(store, null, 2) + '\n', 'utf8');
-  try { await chmod(path, 0o600); } catch { /* non-POSIX */ }
+  await writePrivateFile(path, JSON.stringify(store, null, 2) + '\n');
 }
 
 function mask(value: string): string {

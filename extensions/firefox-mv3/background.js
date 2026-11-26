@@ -16,22 +16,7 @@ async function getLokahiWasmExports() {
       const wasmUrl = runtimeApi?.getURL ? runtimeApi.getURL("lokahi_gate.wasm") : "lokahi_gate.wasm";
       const resp = await fetch(wasmUrl);
       const bytes = await resp.arrayBuffer();
-      const wasiStub = {
-        args_get: () => 0,
-        args_sizes_get: () => 0,
-        environ_get: () => 0,
-        environ_sizes_get: () => 0,
-        clock_time_get: () => 0,
-        fd_close: () => 0,
-        fd_fdstat_get: () => 0,
-        fd_seek: () => 0,
-        fd_write: () => 0,
-        proc_exit: () => {},
-        random_get: () => 0,
-      };
-      const { instance } = await WebAssembly.instantiate(bytes, {
-        wasi_snapshot_preview1: wasiStub,
-      });
+      const { instance } = await WebAssembly.instantiate(bytes, {});
       return instance.exports;
     } catch (_err) {
       return null;
@@ -47,12 +32,13 @@ async function getLokahiWasmExports() {
 async function evaluateLocalWasmGate(payload, isS2Critical = false) {
   try {
     const exports = await getLokahiWasmExports();
-    if (!exports || typeof exports.lokahi_c_abi_evaluate_utf8 !== "function" || !exports.memory) {
+    if (!exports || typeof exports.lokahi_c_abi_evaluate_utf8 !== "function" || !(exports.memory instanceof WebAssembly.Memory)) {
       return false;
     }
-    const encoded = new TextEncoder().encode(payload);
     const alloc = exports.lokahi_alloc || exports.alloc || exports.malloc;
-    const ptr = typeof alloc === "function" ? alloc(encoded.length) : 65536;
+    if (typeof alloc !== "function") return false;
+    const encoded = new TextEncoder().encode(payload);
+    const ptr = alloc(encoded.length);
     if (!Number.isInteger(ptr) || ptr < 0 || ptr + encoded.length > exports.memory.buffer.byteLength) {
       return false;
     }
@@ -94,12 +80,31 @@ async function callNativeKernel(method, params) {
  * Execute an authenticated in-session fetch (`fetch_via_session`, harvested from Traycer `traycer-browser`),
  * gated first by in-browser `lokahi_gate.wasm` and then logged in the Rust micro-kernel `AuditLedger`.
  */
-async function fetchViaSession(url, options = {}) {
-  const payload = `${options.method || "GET"} ${url}`;
-  const isS2 = Boolean(options.method && options.method !== "GET");
+function nativeApprovalFields(value) {
+  if (!value || typeof value !== "object") return null;
+  const { approval_signature_hex, approver_public_key_hex, approval_issued_at_unix_ms, approval_nonce } = value;
+  if (typeof approval_signature_hex !== "string" || !/^[0-9a-f]{128}$/.test(approval_signature_hex)) return null;
+  if (typeof approver_public_key_hex !== "string" || !/^[0-9a-f]{64}$/.test(approver_public_key_hex)) return null;
+  if (!Number.isSafeInteger(approval_issued_at_unix_ms) || approval_issued_at_unix_ms < 0) return null;
+  if (typeof approval_nonce !== "string" || !/^[0-9a-f]{32}$/.test(approval_nonce)) return null;
+  return { approval_signature_hex, approver_public_key_hex, approval_issued_at_unix_ms, approval_nonce };
+}
 
-  // 1. Fast `<1 ms` in-browser WASM pre-check
-  const wasmAllowed = await evaluateLocalWasmGate(payload, isS2 && !options.humanApproved);
+async function fetchViaSession(url, options = {}) {
+  const method = String(options.method || "GET").toUpperCase();
+  const payload = `${method} ${url}`;
+  const isS2 = method !== "GET";
+  const approval = isS2 ? nativeApprovalFields(options.approval) : null;
+  if (isS2 && !approval) {
+    return {
+      ok: false,
+      blocked_by_lokahi: true,
+      verdict: { Deny: { rule_id: "RULE-18-S2-APPROVAL-REQUIRED", reason: "A complete native signed S2 approval is required" } },
+    };
+  }
+
+  // 1. Fast `<1 ms` in-browser WASM payload pre-check; Rust remains the S2 authority.
+  const wasmAllowed = await evaluateLocalWasmGate(payload, false);
   if (wasmAllowed === false) {
     return {
       ok: false,
@@ -109,15 +114,21 @@ async function fetchViaSession(url, options = {}) {
   }
 
   // 2. Native Host verification + BLAKE3/Ed25519 audit ledger append
-  const gateCheck = await callNativeKernel("lokahi_verify_action", {
-    tool_name: "fetch_via_session",
-    payload,
-    safety_class: isS2 ? "S2HardwareOrCritical" : "S0ReadOnly",
-    human_signature_verified: Boolean(options.humanApproved),
-    approval_wait_ms: options.waitedMs || 0,
-    joint_velocity_rad_s: null,
-    max_joint_velocity_limit: null,
-  });
+  let gateCheck;
+  try {
+    gateCheck = await callNativeKernel("lokahi_verify_action", {
+      tool_name: "fetch_via_session",
+      payload,
+      safety_class: isS2 ? "S2HardwareOrCritical" : "S0ReadOnly",
+      human_signature_verified: false,
+      approval_wait_ms: 0,
+      ...(approval || {}),
+      joint_velocity_rad_s: null,
+      max_joint_velocity_limit: null,
+    });
+  } catch (error) {
+    return { ok: false, blocked_by_lokahi: true, error: String(error) };
+  }
 
   if (!gateCheck?.result?.allowed) {
     return {
@@ -128,7 +139,7 @@ async function fetchViaSession(url, options = {}) {
   }
 
   const resp = await fetch(url, {
-    method: options.method || "GET",
+    method,
     headers: options.headers || {},
     body: options.body,
     credentials: "include",

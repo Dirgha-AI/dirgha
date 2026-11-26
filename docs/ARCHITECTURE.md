@@ -33,7 +33,7 @@ It is **free-tier and local-first**: the same machinery runs on local Ollama / l
 ```
 bin/
 └── dirgha.mjs        unified CLI launcher (TS agent + Rust kernel + doctor)
-crates/               Rust micro-kernel (lokahi-gate, dirgha-core, native-host, memory-mgp, dtrack-rs, arniko-audit, flywheel-engine, llm-router)
+crates/               Rust workspace (dirgha-core, lokahi-gate, arniko-audit, memory-mgp, llm-router, agent-loop, flywheel-engine, dtrack-rs, native-host, dirgha-cluster)
 specs/                JSON Schemas & Rust adapter traits (incl. GPU_PROVIDER_SCHEMA.json)
 src/
 ├── kernel/           agent loop, message types, event stream, projection
@@ -151,17 +151,3 @@ dirgha skills list
 ```
 
 Compatible with the [agentskills.io](https://agentskills.io) frontmatter standard.
-
-## Roadmap
-
-| Sprint | Goal                                                               | Status      |
-| ------ | ------------------------------------------------------------------ | ----------- |
-| 1      | `dirgha update --check / --self / --packages`                      | ✓ shipped   |
-| 2      | `dirgha models refresh`                                            | ✓ shipped   |
-| 3      | TS / ESM extensions API                                            | ✓ shipped   |
-| 4      | This doc + README + ROADMAP refresh                                | ✓ shipped   |
-| 5      | Pi-package npm marketplace (`dirgha install npm:@foo/dirgha-pack`) | spec only   |
-| 6      | OAuth flows for Anthropic Pro / ChatGPT Plus                       | spec only   |
-| 7      | Web dashboard for audit + cost (live HTML view)                    | not started |
-
-The matrix file and the test sweep are the binding contract for each sprint.

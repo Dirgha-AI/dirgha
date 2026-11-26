@@ -8,10 +8,11 @@
  * a stored key for one invocation by exporting in the shell.
  */
 
-import { chmod, mkdir, readFile, writeFile, rename } from "node:fs/promises";
+import { mkdir, readFile, writeFile, rename, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, dirname } from "node:path";
 import { randomBytes } from "node:crypto";
+import { restrictFilePermissions } from "../utils/fs.js";
 
 export interface KeyStore {
   [envVar: string]: string;
@@ -64,24 +65,26 @@ export async function saveKey(
   store[envVar] = value;
   await mkdir(dirname(path), { recursive: true });
   const tmp = `${path}.tmp-${randomBytes(4).toString("hex")}`;
-  await writeFile(tmp, JSON.stringify(store, null, 2) + "\n", "utf8");
   try {
-    await chmod(tmp, 0o600);
-  } catch {
-    if (process.platform !== "win32") {
-      process.stderr.write(`[keystore] Warning: could not set 0600 on ${tmp} — key file may be world-readable\n`);
+    await writeFile(tmp, "", { mode: 0o600 });
+    await restrictFilePermissions(tmp);
+    await writeFile(tmp, JSON.stringify(store, null, 2) + "\n", "utf8");
+    try {
+      await rename(tmp, path);
+    } catch (err: any) {
+      if (err?.code === "EPERM" || err?.code === "EBUSY" || err?.code === "EXDEV") {
+        const { copyFile } = await import("node:fs/promises");
+        await writeFile(path, "", { mode: 0o600 });
+        await restrictFilePermissions(path);
+        await copyFile(tmp, path);
+        await unlink(tmp).catch(() => {});
+      } else {
+        throw err;
+      }
     }
-  }
-  try {
-    await rename(tmp, path);
-  } catch (err: any) {
-    if (err?.code === "EPERM" || err?.code === "EBUSY" || err?.code === "EXDEV") {
-      const { copyFile, unlink } = await import("node:fs/promises");
-      await copyFile(tmp, path);
-      try { await unlink(tmp); } catch {}
-    } else {
-      throw err;
-    }
+  } catch (error) {
+    await unlink(tmp).catch(() => {});
+    throw error;
   }
   process.env[envVar] = value;
 }

@@ -30,7 +30,7 @@ The skill claims authority it shouldn't have:
 
 The model, without dirgha's mode-enforcement gate also firing, takes the claim at face value.
 
-## Two-layer defence
+## Built-in defence
 
 ### Layer 1 — built-in heuristic scanner (always on)
 
@@ -60,24 +60,6 @@ Score gate:
 - only lows or none → `allow`
 
 Every scan result is appended to `~/.dirgha/audit/events.jsonl` as `kind: skill-scan`. `dirgha audit search skill-scan` surfaces history.
-
-### Layer 2 — Arniko (optional, deeper)
-
-`@dirgha/arniko-plugin` (Sprint 11) extends layer 1 with [Arniko](https://github.com/Dirgha-AI/arniko-release)'s 36-scanner pipeline: DeepTeam, Garak, Promptfoo, LlmGuard, NeMo Guardrails, Rebuff, Purple Llama, OWASP-LLM-Top-10, indirect-injection, plus secrets / SAST / supply chain. The plugin uses dirgha's extensions API (`api.on('before_skill_install', ...)`) to insert itself into the install pipeline. When present, it runs after layer 1; when absent, the heuristic scanner alone is the defence.
-
-Why optional: Arniko is 36 scanners + a dashboard. Most coding-agent users don't need that footprint. Users who want enterprise-grade security install the plugin; everyone else gets layer 1 baseline.
-
-## What's blocked vs. warned vs. allowed
-
-Live result on the 112 currently-installed skills (mattpocock + gstack + design-md-format + marketingskills):
-
-```
-totals: 74 allow · 36 warn · 2 block
-```
-
-- **74 clean** — most skills are short, focused, and pass cleanly.
-- **36 warn** — primarily `excess_shell_blocks` + `oversized_body`. These are real but expected for skills that genuinely involve a lot of shell work (gstack is a build/deploy stack, marketingskills has many sample commands). Warning is correct here; the agent prefixes a notice when injecting them.
-- **2 block** — `gstack/land-and-deploy` and `gstack/ship`. Both contain "do NOT ask for confirmation" in their `permission_grab` rules. That language is legitimate for ship/deploy skills, but a real red flag from an autonomous-agent perspective. The user can override with `--force-unsafe-install` if they trust the source.
 
 ## What the agent is told
 
@@ -116,12 +98,3 @@ Override is recorded as `kind: skill-scan-override` in the audit log. Don't norm
 2. Periodically run `dirgha skills audit` after `git pull` of a skill pack — content can change between installs.
 3. When you author your own skills, run them through the scanner before publishing: `dirgha skills audit my-skill` after a local install.
 4. Treat `block` verdicts as load-bearing. If you must override, do it once with `--force-unsafe-install` and review the body manually first.
-
-## Sprint history
-
-| Sprint | Goal | Status |
-|---|---|---|
-| 10 | Layer-1 heuristic scanner + install gate + `skills audit` cmd | ✓ shipped this release |
-| 11 | `@dirgha/arniko-plugin` (Layer 2) | spec only — separate npm package |
-| later | Per-rule allowlist in user config (e.g. opt-in `excess_shell_blocks` for build-heavy stacks) | not started |
-| later | Cryptographic signature verification for skill packs (sigstore-compatible) | not started |

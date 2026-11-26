@@ -97,4 +97,4 @@ dirgha fleet cleanup    # remove completed worktrees
 
 - Read `dirgha fleet --help` for all options
 - See [subagents tutorial](./subagents.md) for nested agent delegation
-- Check the [benchmark dashboard](../benchmarks.md) for fleet performance data
+- Inspect completed runs with `dirgha fleet list` and `dirgha fleet review`

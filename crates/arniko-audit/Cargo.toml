@@ -11,5 +11,6 @@ description = "36-scanner OASIS SARIF v2.1.0 & CycloneDX SBOM normalizer, PURL d
 
 [dependencies]
 blake3 = { workspace = true }
+libc = "0.2"
 serde = { workspace = true }
 serde_json = { workspace = true }

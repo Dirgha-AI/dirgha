@@ -19,6 +19,7 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
+use std::process::{Command, Output, Stdio};
 use std::time::Duration;
 
 /// 4-Tier routing cascade (2.0.0 §4.2 & §5).
@@ -315,12 +316,18 @@ pub fn dispatch_openrouter_https_chat(
     system_prompt: &str,
     user_prompt: &str,
 ) -> Result<HttpChatResult, String> {
-    let api_key = resolve_provider_api_key("openrouter")
-        .ok_or_else(|| "No OpenRouter API key found in OPENROUTER_API_KEY or ~/.dirgha/keys.json".to_string())?;
+    let payload = build_masked_openrouter_chat_payload(model, proxy, system_prompt, user_prompt)?;
+    dispatch_openrouter_https_chat_payload(model, proxy, &payload)
+}
 
+pub fn build_masked_openrouter_chat_payload(
+    model: &str,
+    proxy: &mut PrivacyFlowProxy,
+    system_prompt: &str,
+    user_prompt: &str,
+) -> Result<String, String> {
     let masked_sys = proxy.mask_outbound(system_prompt);
     let masked_usr = proxy.mask_outbound(user_prompt);
-
     let payload = json!({
         "model": model,
         "max_tokens": 500,
@@ -329,32 +336,140 @@ pub fn dispatch_openrouter_https_chat(
             { "role": "user", "content": masked_usr }
         ]
     });
-    let payload_str = serde_json::to_string(&payload).map_err(|e| e.to_string())?;
+    serde_json::to_string(&payload).map_err(|e| e.to_string())
+}
 
-    let curl_bin = if cfg!(windows) { "curl.exe" } else { "curl" };
-    let output = std::process::Command::new(curl_bin)
+const OPENROUTER_CHAT_URL: &str = "https://openrouter.ai/api/v1/chat/completions";
+
+/// Kept private and given a redacted `Debug` implementation because its contents are secret-bearing.
+struct OpenRouterCurlConfig {
+    header_line: String,
+}
+
+impl OpenRouterCurlConfig {
+    fn new(api_key: &str) -> Result<Self, String> {
+        if api_key.chars().any(char::is_control) {
+            return Err("OpenRouter API key must not contain control characters".to_string());
+        }
+
+        Ok(Self {
+            header_line: format!(
+                "header = \"Authorization: Bearer {}\"\n",
+                escape_curl_config_value(api_key)
+            ),
+        })
+    }
+}
+
+impl std::fmt::Debug for OpenRouterCurlConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OpenRouterCurlConfig")
+            .field("authorization", &"<redacted>")
+            .finish()
+    }
+}
+
+fn escape_curl_config_value(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len());
+    for c in value.chars() {
+        match c {
+            '\\' => escaped.push_str("\\\\"),
+            '"' => escaped.push_str("\\\""),
+            _ => escaped.push(c),
+        }
+    }
+    escaped
+}
+
+fn redact_openrouter_api_key(text: &str, api_key: &str) -> String {
+    if api_key.is_empty() {
+        return text.to_string();
+    }
+
+    // Curl diagnostics may render either the raw value or its config-file escaping.
+    let escaped_key = escape_curl_config_value(api_key);
+    text.replace(&escaped_key, "[REDACTED]")
+        .replace(api_key, "[REDACTED]")
+}
+
+fn run_openrouter_curl(
+    command: &mut Command,
+    api_key: &str,
+    payload_str: &str,
+) -> Result<Output, String> {
+    let config = OpenRouterCurlConfig::new(api_key)?;
+    let curl_bin = command.get_program().to_string_lossy().into_owned();
+    let mut child = command
         .args([
             "-sS",
             "--max-time",
             "30",
             "-X",
             "POST",
-            "https://openrouter.ai/api/v1/chat/completions",
+            OPENROUTER_CHAT_URL,
             "-H",
             "Content-Type: application/json",
-            "-H",
-            &format!("Authorization: Bearer {api_key}"),
+            "--config",
+            "-",
             "-d",
-            &payload_str,
+            payload_str,
         ])
-        .output()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .map_err(|e| format!("Failed to spawn {curl_bin}: {e}"))?;
+
+    let mut stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| format!("Failed to open {curl_bin} stdin"))?;
+
+    // Write the secret-bearing config concurrently with wait_with_output, which drains both
+    // stdout and stderr concurrently. Closing stdin also signals EOF to `curl --config -`.
+    let writer = std::thread::spawn(move || -> std::io::Result<()> {
+        stdin.write_all(config.header_line.as_bytes())?;
+        stdin.flush()
+    });
+    let output = child
+        .wait_with_output()
+        .map_err(|e| format!("Failed to wait for {curl_bin}: {e}"))?;
+    let write_result = writer
+        .join()
+        .map_err(|_| "Failed to write curl configuration".to_string())?;
+
+    if let Err(e) = write_result {
+        if output.status.success() {
+            return Err(format!("Failed to write curl configuration to {curl_bin}: {e}"));
+        }
+        // Preserve curl's exit status and diagnostics when it rejects the config early.
+    }
+
+    Ok(output)
+}
+
+fn dispatch_openrouter_https_chat_payload_with_curl(
+    model: &str,
+    proxy: &mut PrivacyFlowProxy,
+    payload_str: &str,
+    api_key: &str,
+    mut curl_command: Command,
+) -> Result<HttpChatResult, String> {
+    let masked_usr = serde_json::from_str::<Value>(payload_str)
+        .ok()
+        .and_then(|payload| payload["messages"].as_array().and_then(|messages| {
+            messages.iter().find(|message| message["role"] == "user")
+                .and_then(|message| message["content"].as_str().map(str::to_owned))
+        }))
+        .unwrap_or_default();
+
+    let output = run_openrouter_curl(&mut curl_command, api_key, payload_str)?;
 
     if !output.status.success() {
         return Err(format!(
             "curl exited with {}: {}",
             output.status,
-            String::from_utf8_lossy(&output.stderr)
+            redact_openrouter_api_key(&String::from_utf8_lossy(&output.stderr), api_key)
         ));
     }
 
@@ -363,7 +478,10 @@ pub fn dispatch_openrouter_https_chat(
         .map_err(|e| format!("Invalid JSON from OpenRouter: {e}"))?;
 
     if let Some(err_msg) = parsed.get("error").and_then(|e| e.get("message")).and_then(|m| m.as_str()) {
-        return Err(format!("OpenRouter API error: {err_msg}"));
+        return Err(format!(
+            "OpenRouter API error: {}",
+            redact_openrouter_api_key(err_msg, api_key)
+        ));
     }
 
     let resolved_model = parsed
@@ -397,6 +515,23 @@ pub fn dispatch_openrouter_https_chat(
         raw_assistant_reply: reply,
         unmasked_local_tool_payload: unmasked,
     })
+}
+
+pub fn dispatch_openrouter_https_chat_payload(
+    model: &str,
+    proxy: &mut PrivacyFlowProxy,
+    payload_str: &str,
+) -> Result<HttpChatResult, String> {
+    let api_key = resolve_provider_api_key("openrouter")
+        .ok_or_else(|| "No OpenRouter API key found in OPENROUTER_API_KEY or ~/.dirgha/keys.json".to_string())?;
+    let curl_bin = if cfg!(windows) { "curl.exe" } else { "curl" };
+    dispatch_openrouter_https_chat_payload_with_curl(
+        model,
+        proxy,
+        payload_str,
+        &api_key,
+        Command::new(curl_bin),
+    )
 }
 
 /// First-Class Physical AI Foundation Model & World Simulator Providers (`Track 1 Gateway`).
@@ -625,7 +760,167 @@ impl LeRobotDatasetBundle {
 mod tests {
     use super::*;
     use std::net::TcpListener;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::thread;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    struct TestTempDir(PathBuf);
+
+    impl TestTempDir {
+        fn new(label: &str) -> Self {
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let nonce = NEXT.fetch_add(1, Ordering::Relaxed);
+            let timestamp = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let path = std::env::temp_dir().join(format!(
+                "dirgha-llm-router-{label}-{}-{timestamp}-{nonce}",
+                std::process::id()
+            ));
+            std::fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for TestTempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn fake_curl_command(
+        temp: &TestTempDir,
+        args_path: &std::path::Path,
+        config_path: &std::path::Path,
+    ) -> Command {
+        #[cfg(windows)]
+        let (script_name, script) = (
+            "fake-curl.cmd",
+            r#"@echo off
+setlocal
+:capture_args
+if "%~1"=="" goto capture_config
+>> "%DIRGHA_CURL_ARGS%" echo %~1
+shift
+goto capture_args
+:capture_config
+set /p config_line=
+> "%DIRGHA_CURL_CONFIG%" echo %config_line%
+powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$stdout=[Console]::OpenStandardOutput();$stderr=[Console]::OpenStandardError();$stderr_bytes=[Text.Encoding]::ASCII.GetBytes(('e' * 1048576));$stdout_bytes=[Text.Encoding]::ASCII.GetBytes((' ' * 1048576));$stderr.Write($stderr_bytes,0,$stderr_bytes.Length);$stderr.Flush();$stdout.Write($stdout_bytes,0,$stdout_bytes.Length);$stdout.Flush()"
+echo {"model":"fake-model","choices":[{"message":{"content":"fake reply"}}]}
+exit /b 0
+"#,
+        );
+        #[cfg(not(windows))]
+        let (script_name, script) = (
+            "fake-curl",
+            r#"#!/bin/sh
+printf '%s\n' "$@" > "$DIRGHA_CURL_ARGS"
+cat > "$DIRGHA_CURL_CONFIG"
+i=0
+while [ "$i" -lt 16384 ]; do
+  printf '%064d\n' "$i" >&2
+  printf '%65s\n' ''
+  i=$((i + 1))
+done
+printf '%s\n' '{"model":"fake-model","choices":[{"message":{"content":"fake reply"}}]}'
+"#,
+        );
+
+        std::fs::write(temp.0.join(script_name), script).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(
+                temp.0.join(script_name),
+                std::fs::Permissions::from_mode(0o755),
+            )
+            .unwrap();
+        }
+
+        #[cfg(windows)]
+        let mut command = {
+            let mut command = Command::new("cmd.exe");
+            command.args(["/D", "/C", script_name]);
+            command
+        };
+        #[cfg(not(windows))]
+        let mut command = Command::new(format!("./{script_name}"));
+        command
+            .current_dir(&temp.0)
+            .env("DIRGHA_CURL_ARGS", args_path)
+            .env("DIRGHA_CURL_CONFIG", config_path);
+        command
+    }
+
+    #[test]
+    fn test_openrouter_curl_keeps_api_key_out_of_argv_and_drains_output() {
+        let temp = TestTempDir::new("curl-transport");
+        let args_path = temp.0.join("args.txt");
+        let config_path = temp.0.join("config.txt");
+        let command = fake_curl_command(&temp, &args_path, &config_path);
+        let api_key = "sk-or-v1-regression-secret-9f43";
+        let payload = r#"{"model":"test-model","messages":[{"role":"user","content":"hello"}]}"#;
+
+        assert!(!format!("{command:?}").contains(api_key));
+        let result = dispatch_openrouter_https_chat_payload_with_curl(
+            "test-model",
+            &mut PrivacyFlowProxy::new(),
+            payload,
+            api_key,
+            command,
+        )
+        .unwrap();
+
+        assert_eq!(result.model, "fake-model");
+        assert_eq!(result.raw_assistant_reply, "fake reply");
+        let captured_args = std::fs::read_to_string(args_path).unwrap();
+        assert!(!captured_args.contains(api_key));
+        let args: Vec<_> = captured_args.lines().collect();
+        let config_index = args
+            .iter()
+            .position(|arg| *arg == "--config")
+            .expect("curl must receive --config");
+        assert_eq!(args[config_index + 1], "-");
+        assert!(args.windows(2).any(|pair| pair == ["--max-time", "30"]));
+
+        let captured_config = std::fs::read_to_string(config_path).unwrap();
+        assert_eq!(
+            captured_config.replace("\r\n", "\n"),
+            format!("header = \"Authorization: Bearer {api_key}\"\n")
+        );
+    }
+
+    #[test]
+    fn test_openrouter_curl_config_rejects_controls_and_redacts_secrets() {
+        for api_key in [
+            "sk-test\rheader = evil",
+            "sk-test\nheader = evil",
+            "sk-test\r\nheader = evil",
+            "sk-test\0truncated",
+            "sk-test\u{1a}truncated",
+            "sk-test\u{7f}truncated",
+        ] {
+            let error = OpenRouterCurlConfig::new(api_key).unwrap_err();
+            assert_eq!(error, "OpenRouter API key must not contain control characters");
+            assert!(!error.contains(api_key));
+        }
+
+        let api_key = "sk-test\"\\secret";
+        let config = OpenRouterCurlConfig::new(api_key).unwrap();
+        assert_eq!(
+            config.header_line,
+            "header = \"Authorization: Bearer sk-test\\\"\\\\secret\"\n"
+        );
+        assert!(!format!("{config:?}").contains(api_key));
+        let diagnostic = format!("rejected {}", config.header_line);
+        let redacted = redact_openrouter_api_key(&diagnostic, api_key);
+        assert!(!redacted.contains(api_key));
+        assert!(!redacted.contains(&escape_curl_config_value(api_key)));
+        assert!(redacted.contains("[REDACTED]"));
+    }
 
     #[test]
     fn test_privacy_flow_masks_secrets_in_deepseek_recipe_conversation() {

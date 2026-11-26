@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { mkdtempSync, mkdirSync, rmSync, statSync, writeFileSync, readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -38,9 +39,17 @@ describe("readKeyStore", () => {
 });
 
 describe("saveKey", () => {
-  it("creates the parent directory of the given path and writes mode 0600", async () => {
+  it("creates the parent directory and restricts the key file to the current user", async () => {
     await saveKey("OPENROUTER_API_KEY", "sk-or", path);
-    expect(statSync(path).mode & 0o777).toBe(0o600);
+    if (process.platform === "win32") {
+      const icacls = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "icacls.exe");
+      const acl = execFileSync(icacls, [path], { encoding: "utf8" });
+      expect(acl).not.toContain("BUILTIN\\Users:");
+      expect(acl).not.toContain("Everyone:");
+      expect(acl).not.toMatch(/\(I\)/);
+    } else {
+      expect(statSync(path).mode & 0o777).toBe(0o600);
+    }
     expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({
       OPENROUTER_API_KEY: "sk-or",
     });

@@ -84,7 +84,8 @@ describe("crash report", () => {
     expect(init.redirect).toBe("manual");
     const body = JSON.parse(init.body);
     expect(body.version).toMatch(/^\d+\.\d+\.\d+/);
-    expect(body.os).toBe("linux");
+    const expectedOs = process.platform === "win32" ? "win" : process.platform === "darwin" ? "macos" : process.platform;
+    expect(body.os).toBe(expectedOs);
     expect(body.node).toMatch(/^v\d+$/);
 
     const records = sendRecords();

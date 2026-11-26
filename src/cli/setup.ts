@@ -8,13 +8,14 @@
  * without confirmation.
  */
 
-import { chmod, mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { createInterface } from "node:readline";
 import { dirname, join } from "node:path";
 import type { DirghaConfig } from "./config.js";
 import { DEFAULT_CONFIG } from "./config.js";
 import { style, defaultTheme } from "../tui/theme.js";
+import { writePrivateFile } from "../utils/fs.js";
 
 interface ProviderEntry {
   label: string;
@@ -213,11 +214,6 @@ export async function runSetup(opts: SetupOptions = {}): Promise<void> {
   };
   await writeFile(configPath, JSON.stringify(config, null, 2) + "\n", "utf8");
   await writeEnvFile(envPath, collectedKeys);
-  try {
-    await chmod(envPath, 0o600);
-  } catch {
-    /* non-POSIX fs */
-  }
 
   print(style(defaultTheme.success, "\nSetup complete."));
   print("\nTo load keys into your shell, add to ~/.bashrc or ~/.zshrc:");
@@ -276,7 +272,7 @@ async function writeEnvFile(
   const lines = Object.entries(values)
     .filter(([, value]) => value)
     .map(([key, value]) => `export ${key}=${quoteValue(value)}`);
-  await writeFile(path, lines.join("\n") + "\n", "utf8");
+  await writePrivateFile(path, lines.join("\n") + "\n");
 }
 
 function quoteValue(value: string): string {

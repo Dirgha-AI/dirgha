@@ -102,13 +102,13 @@
 
       let remaining = 45;
       const textSpan = document.createElement("span");
-      textSpan.textContent = `[Lokahi Rule 14] Approve S2 Action (${actionSummary})? Auto-deny in ${remaining}s`;
+      textSpan.textContent = `[Lokahi Rule 14] Record a demo decision (${actionSummary}); this does not authorize a native S2 action. Auto-deny in ${remaining}s`;
 
       const btnGroup = document.createElement("div");
       btnGroup.style.cssText = "display:flex;gap:8px;";
 
       const approveBtn = document.createElement("button");
-      approveBtn.textContent = "Approve (Sign)";
+      approveBtn.textContent = "Record demo approval";
       approveBtn.style.cssText = "background:#059669;color:#fff;border:none;padding:4px 10px;border-radius:4px;cursor:pointer;";
 
       const denyBtn = document.createElement("button");
@@ -117,7 +117,7 @@
 
       const timer = setInterval(() => {
         remaining -= 1;
-        textSpan.textContent = `[Lokahi Rule 14] Approve S2 Action (${actionSummary})? Auto-deny in ${remaining}s`;
+        textSpan.textContent = `[Lokahi Rule 14] Record a demo decision (${actionSummary}); this does not authorize a native S2 action. Auto-deny in ${remaining}s`;
         if (remaining <= 0) {
           clearInterval(timer);
           bar.remove();

@@ -51,21 +51,7 @@ function getLokahiWasmSync(): LokahiWasmSyncExports | null {
     }
     const bytes = readFileSync(wasmPath);
     const mod = new WasmApi.Module(bytes);
-    const inst = new WasmApi.Instance(mod, {
-      wasi_snapshot_preview1: {
-        args_get: () => 0,
-        args_sizes_get: () => 0,
-        environ_get: () => 0,
-        environ_sizes_get: () => 0,
-        clock_time_get: () => 0,
-        fd_close: () => 0,
-        fd_fdstat_get: () => 0,
-        fd_seek: () => 0,
-        fd_write: () => 0,
-        proc_exit: () => {},
-        random_get: () => 0,
-      },
-    });
+    const inst = new WasmApi.Instance(mod, {});
     cachedLokahiSync = inst.exports as unknown as LokahiWasmSyncExports;
     return cachedLokahiSync;
   } catch {
@@ -89,7 +75,10 @@ export function evaluateLokahiGateSync(
     }
     const encoded = new TextEncoder().encode(payload);
     const allocator = wasm.lokahi_alloc ?? wasm.alloc ?? wasm.malloc;
-    const pointer = allocator ? allocator(encoded.length) : 65536;
+    if (typeof allocator !== "function") {
+      return { allowed: false, reason: "lokahi_gate_allocator_unavailable" };
+    }
+    const pointer = allocator(encoded.length);
     if (!Number.isInteger(pointer) || pointer < 0 || pointer + encoded.length > wasm.memory.buffer.byteLength) {
       return { allowed: false, reason: "lokahi_gate_memory_unavailable" };
     }
@@ -100,7 +89,7 @@ export function evaluateLokahiGateSync(
       if (verdict === 0) return { allowed: false, reason: "lokahi_gate_denied" };
       return { allowed: false, reason: "lokahi_gate_unavailable" };
     } finally {
-      if (allocator && typeof wasm.lokahi_free === "function") {
+      if (typeof wasm.lokahi_free === "function") {
         try {
           wasm.lokahi_free(pointer, encoded.length);
         } catch {
@@ -202,6 +191,13 @@ export function createPolicyEngine(opts: PolicyEngineOptions): PolicyEngine {
   const rules = [...(opts.rules ?? []), ...DEFAULT_RULES];
 
   const evaluate = (req: PermissionCheck): PermissionDecision => {
+    if (isAuditCredentialPath(req, cwd)) {
+      return {
+        allowed: false,
+        requiresApproval: false,
+        reason: "audit-credential-protected: Gateway signing keys are inaccessible to tool calls",
+      };
+    }
     // The WASM capability firewall is mandatory unless the explicit local-development opt-out is set.
     // Keep the S2-critical flag in step with the interceptor: destructive edits
     // and shell execution both get the stricter gate, not deletion alone.
@@ -285,6 +281,20 @@ function decisionFor(rule: PolicyRule): PermissionDecision {
         requiresApproval: true,
       };
   }
+}
+
+function isAuditCredentialPath(req: PermissionCheck, cwd: string): boolean {
+  if (!req.target) return false;
+  if (req.action === "exec") {
+    return /(?:^|[^a-z0-9_-])data[\\/]keys(?:[\\/]|$|[\s"'`);,])/i.test(req.target) ||
+      /lokahi_ed25519\.(?:key|pub)/i.test(req.target);
+  }
+  const action = req.action as string;
+  if (action !== "read" && action !== "write" && action !== "delete" && action !== "unknown") return false;
+  const keysDir = canonicalizePath(join(cwd, "data", "keys"));
+  const target = canonicalizePath(resolve(cwd, req.target));
+  const prefix = keysDir.endsWith(sep) ? keysDir : keysDir + sep;
+  return target === keysDir || target.startsWith(prefix);
 }
 
 function isInside(root: string, target: string, cwd: string): boolean {

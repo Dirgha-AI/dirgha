@@ -227,8 +227,20 @@ export interface Provider {
   ): Promise<ImageGenResult>;
 }
 
+export interface ToolPermissionDecision {
+  allowed: boolean;
+  reason: string;
+  requiresApproval: boolean;
+}
+
+export interface ToolExecutionApproval {
+  /** One-shot internal grant produced by the agent loop after user approval. */
+  permissionApproved?: boolean;
+}
+
 export interface ToolExecutor {
-  execute(call: ToolCall, signal: AbortSignal): Promise<ToolResult>;
+  checkPermission?(call: ToolCall): ToolPermissionDecision;
+  execute(call: ToolCall, signal: AbortSignal, approval?: ToolExecutionApproval): Promise<ToolResult>;
 }
 
 export interface ApprovalBus {

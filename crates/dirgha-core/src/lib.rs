@@ -10,10 +10,16 @@ use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io;
+use std::io::{Read, Write};
 #[cfg(unix)]
-use std::io::Read;
-use std::io::Write;
-use std::path::Path;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+#[cfg(all(windows, test))]
+use std::process::Command;
+#[cfg(windows)]
+use std::os::windows::ffi::OsStrExt;
+#[cfg(windows)]
+use std::sync::OnceLock;
 use thiserror::Error;
 
 /// Fill a buffer with cryptographically secure random bytes from the OS CSPRNG.
@@ -62,16 +68,761 @@ pub fn fill_os_random_bytes(buffer: &mut [u8]) -> io::Result<()> {
     }
 }
 
-/// Load a persisted 32-byte key from `path` or generate a fresh one from the OS CSPRNG,
-/// persisting atomically with `0o600` permissions on Unix.
+#[cfg(windows)]
+struct WindowsHandle(*mut std::ffi::c_void);
+
+#[cfg(windows)]
+impl Drop for WindowsHandle {
+    fn drop(&mut self) {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn CloseHandle(handle: *mut std::ffi::c_void) -> i32;
+        }
+        unsafe {
+            CloseHandle(self.0);
+        }
+    }
+}
+
+#[cfg(windows)]
+fn windows_error(operation: &str) -> io::Error {
+    let error = io::Error::last_os_error();
+    io::Error::new(error.kind(), format!("{operation}: {error}"))
+}
+
+#[cfg(windows)]
+fn load_current_user_sid() -> io::Result<Vec<usize>> {
+    #[link(name = "advapi32")]
+    unsafe extern "system" {
+        fn OpenProcessToken(
+            process: *mut std::ffi::c_void,
+            desired_access: u32,
+            token: *mut *mut std::ffi::c_void,
+        ) -> i32;
+        fn GetTokenInformation(
+            token: *mut std::ffi::c_void,
+            information_class: i32,
+            information: *mut std::ffi::c_void,
+            information_length: u32,
+            return_length: *mut u32,
+        ) -> i32;
+        fn GetLengthSid(sid: *mut std::ffi::c_void) -> u32;
+        fn IsValidSid(sid: *mut std::ffi::c_void) -> i32;
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentProcess() -> *mut std::ffi::c_void;
+    }
+
+    const TOKEN_QUERY: u32 = 0x0000_0008;
+    const TOKEN_USER: i32 = 1;
+    let mut token = std::ptr::null_mut();
+    let opened = unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) };
+    if opened == 0 {
+        return Err(windows_error("OpenProcessToken failed"));
+    }
+    let token = WindowsHandle(token);
+    let mut required = 0u32;
+    unsafe {
+        GetTokenInformation(token.0, TOKEN_USER, std::ptr::null_mut(), 0, &mut required);
+    }
+    if required == 0 {
+        return Err(windows_error("GetTokenInformation failed"));
+    }
+    let mut storage = vec![0usize; (required as usize).div_ceil(std::mem::size_of::<usize>())];
+    let queried = unsafe {
+        GetTokenInformation(
+            token.0,
+            TOKEN_USER,
+            storage.as_mut_ptr().cast(),
+            required,
+            &mut required,
+        )
+    };
+    if queried == 0 {
+        return Err(windows_error("GetTokenInformation failed"));
+    }
+    let sid_pointer = unsafe { *storage.as_ptr() };
+    if sid_pointer == 0 {
+        return Err(io::Error::other("Windows token returned a null user SID"));
+    }
+    let sid = sid_pointer as *mut std::ffi::c_void;
+    let length = unsafe { GetLengthSid(sid) };
+    if length == 0 || u64::from(length) > storage.len() as u64 * std::mem::size_of::<usize>() as u64 {
+        return Err(windows_error("GetLengthSid failed for the current user"));
+    }
+    let mut sid_storage = vec![0usize; (length as usize).div_ceil(std::mem::size_of::<usize>())];
+    unsafe {
+        std::ptr::copy_nonoverlapping(
+            sid_pointer as *const u8,
+            sid_storage.as_mut_ptr().cast::<u8>(),
+            length as usize,
+        );
+    }
+    if unsafe { IsValidSid(sid_storage.as_mut_ptr().cast()) } == 0 {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "Windows token returned an invalid user SID"));
+    }
+    Ok(sid_storage)
+}
+
+#[cfg(windows)]
+struct WindowsLocalAllocation(*mut std::ffi::c_void);
+
+#[cfg(windows)]
+impl Drop for WindowsLocalAllocation {
+    fn drop(&mut self) {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn LocalFree(handle: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
+        }
+        unsafe {
+            LocalFree(self.0);
+        }
+    }
+}
+
+#[cfg(windows)]
+fn cached_sid(
+    cache: &'static OnceLock<std::result::Result<Vec<usize>, String>>,
+    loader: fn() -> io::Result<Vec<usize>>,
+) -> io::Result<&'static [usize]> {
+    if let Some(sid) = cache.get() {
+        return sid.as_ref().map(Vec::as_slice).map_err(|error| io::Error::other(error.clone()));
+    }
+    let result = loader().map_err(|error| error.to_string());
+    let _ = cache.set(result);
+    cache
+        .get()
+        .expect("Windows SID cache initialized")
+        .as_ref()
+        .map(Vec::as_slice)
+        .map_err(|error| io::Error::other(error.clone()))
+}
+
+#[cfg(windows)]
+fn current_user_sid() -> io::Result<&'static [usize]> {
+    static SID: OnceLock<std::result::Result<Vec<usize>, String>> = OnceLock::new();
+    cached_sid(&SID, load_current_user_sid)
+}
+
+#[cfg(windows)]
+fn current_user_sid_string() -> io::Result<&'static str> {
+    static SID_STRING: OnceLock<std::result::Result<String, String>> = OnceLock::new();
+    if let Some(sid) = SID_STRING.get() {
+        return sid.as_deref().map_err(|error| io::Error::other(error.clone()));
+    }
+    #[link(name = "advapi32")]
+    unsafe extern "system" {
+        fn ConvertSidToStringSidW(
+            sid: *mut std::ffi::c_void,
+            string: *mut *mut u16,
+        ) -> i32;
+    }
+    let sid = current_user_sid()?;
+    let mut raw = std::ptr::null_mut();
+    if unsafe { ConvertSidToStringSidW(sid.as_ptr() as *mut std::ffi::c_void, &mut raw) } == 0 {
+        return Err(windows_error("ConvertSidToStringSidW failed"));
+    }
+    let allocation = WindowsLocalAllocation(raw.cast());
+    let mut length = 0usize;
+    while unsafe { *raw.add(length) } != 0 {
+        length += 1;
+    }
+    let string = String::from_utf16(unsafe { std::slice::from_raw_parts(raw, length) })
+        .map_err(|_| io::Error::other("Windows returned an invalid SID string"))?;
+    let result = Ok(string);
+    let _ = SID_STRING.set(result);
+    drop(allocation);
+    SID_STRING
+        .get()
+        .expect("Windows SID string cache initialized")
+        .as_deref()
+        .map_err(|error| io::Error::other(error.clone()))
+}
+
+#[cfg(windows)]
+fn restrict_windows_private_path(path: &Path, directory: bool) -> io::Result<()> {
+    #[link(name = "advapi32")]
+    unsafe extern "system" {
+        fn ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            string: *const u16,
+            revision: u32,
+            descriptor: *mut *mut std::ffi::c_void,
+            length: *mut u32,
+        ) -> i32;
+        fn GetSecurityDescriptorDacl(
+            descriptor: *const std::ffi::c_void,
+            present: *mut i32,
+            dacl: *mut *mut std::ffi::c_void,
+            defaulted: *mut i32,
+        ) -> i32;
+        fn SetSecurityInfo(
+            object: *mut std::ffi::c_void,
+            object_type: i32,
+            security_information: u32,
+            owner: *const std::ffi::c_void,
+            group: *const std::ffi::c_void,
+            dacl: *const std::ffi::c_void,
+            sacl: *const std::ffi::c_void,
+        ) -> u32;
+        fn GetSecurityInfo(
+            handle: *mut std::ffi::c_void,
+            object_type: i32,
+            security_information: u32,
+            owner: *mut *mut std::ffi::c_void,
+            group: *mut *mut std::ffi::c_void,
+            dacl: *mut *mut std::ffi::c_void,
+            sacl: *mut *mut std::ffi::c_void,
+            descriptor: *mut *mut std::ffi::c_void,
+        ) -> u32;
+        fn EqualSid(first: *const std::ffi::c_void, second: *const std::ffi::c_void) -> i32;
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreateFileW(
+            file_name: *const u16,
+            desired_access: u32,
+            share_mode: u32,
+            security_attributes: *mut std::ffi::c_void,
+            creation_disposition: u32,
+            flags_and_attributes: u32,
+            template_file: *mut std::ffi::c_void,
+        ) -> *mut std::ffi::c_void;
+        fn GetFileInformationByHandleEx(
+            file: *mut std::ffi::c_void,
+            information_class: i32,
+            information: *mut std::ffi::c_void,
+            buffer_size: u32,
+        ) -> i32;
+    }
+
+    let user_sid = current_user_sid()?;
+    let user_sid_string = current_user_sid_string()?;
+    let inheritance = if directory { "OICI" } else { "" };
+    let sddl = format!(
+        "D:P(A;{inheritance};FA;;;{user_sid_string})(A;{inheritance};FA;;;S-1-5-18)"
+    );
+    let wide_sddl: Vec<u16> = sddl.encode_utf16().chain(Some(0)).collect();
+    let mut raw_descriptor = std::ptr::null_mut();
+    if unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            wide_sddl.as_ptr(),
+            1,
+            &mut raw_descriptor,
+            std::ptr::null_mut(),
+        )
+    } == 0
+    {
+        return Err(windows_error("ConvertStringSecurityDescriptorToSecurityDescriptorW failed"));
+    }
+    let descriptor = WindowsLocalAllocation(raw_descriptor);
+    let mut present = 0i32;
+    let mut dacl = std::ptr::null_mut();
+    let mut defaulted = 0i32;
+    if unsafe {
+        GetSecurityDescriptorDacl(raw_descriptor, &mut present, &mut dacl, &mut defaulted)
+    } == 0
+        || present == 0
+        || dacl.is_null()
+        || defaulted != 0
+    {
+        return Err(io::Error::other("Windows security descriptor has no explicit DACL"));
+    }
+    let object_path = fs::canonicalize(path)?;
+    let mut wide_path: Vec<u16> = object_path.as_os_str().encode_wide().collect();
+    if wide_path.iter().any(|unit| *unit == 0) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "Windows ACL path contains a NUL character"));
+    }
+    wide_path.push(0);
+    let flags = 0x0020_0000 | if directory { 0x0200_0000 } else { 0 };
+    let access = 0x0000_0080
+        | 0x0010_0000
+        | 0x0002_0000
+        | 0x0004_0000
+        | if directory { 0x0000_0001 } else { 0 };
+    let handle = unsafe {
+        CreateFileW(
+            wide_path.as_ptr(),
+            access,
+            0x0000_0001 | 0x0000_0002 | 0x0000_0004,
+            std::ptr::null_mut(),
+            3,
+            flags,
+            std::ptr::null_mut(),
+        )
+    };
+    if handle as isize == -1 {
+        let error = io::Error::last_os_error();
+        return Err(io::Error::new(
+            error.kind(),
+            format!("CreateFileW failed while restricting private permissions for {}: {error}", path.display()),
+        ));
+    }
+    let handle = WindowsHandle(handle);
+    #[repr(C)]
+    struct FileAttributeTagInfo {
+        attributes: u32,
+        reparse_tag: u32,
+    }
+    let mut attributes = FileAttributeTagInfo {
+        attributes: 0,
+        reparse_tag: 0,
+    };
+    if unsafe {
+        GetFileInformationByHandleEx(
+            handle.0,
+            9,
+            (&mut attributes as *mut FileAttributeTagInfo).cast(),
+            std::mem::size_of::<FileAttributeTagInfo>() as u32,
+        )
+    } == 0
+    {
+        return Err(windows_error("GetFileInformationByHandleEx failed"));
+    }
+    if attributes.attributes & 0x0000_0400 != 0 {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "private paths cannot be reparse points"));
+    }
+    if (attributes.attributes & 0x0000_0010 != 0) != directory {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "private path has the wrong file type"));
+    }
+    let mut owner = std::ptr::null_mut();
+    let mut owner_descriptor = std::ptr::null_mut();
+    let security_status = unsafe {
+        GetSecurityInfo(
+            handle.0,
+            1,
+            0x0000_0001,
+            &mut owner,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut owner_descriptor,
+        )
+    };
+    if security_status != 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("GetSecurityInfo failed for {}: {security_status}", path.display()),
+        ));
+    }
+    let _owner_descriptor_guard = WindowsLocalAllocation(owner_descriptor);
+    if owner.is_null() || unsafe { EqualSid(user_sid.as_ptr().cast(), owner) } == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("private path is not owned by the current user: {}", path.display()),
+        ));
+    }
+    let status = unsafe {
+        SetSecurityInfo(
+            handle.0,
+            1,
+            0x0000_0004 | 0x8000_0000,
+            std::ptr::null(),
+            std::ptr::null(),
+            dacl,
+            std::ptr::null(),
+        )
+    };
+    drop(handle);
+    drop(descriptor);
+    if status != 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("SetSecurityInfo failed for {}: {status}", path.display()),
+        ));
+    }
+    Ok(())
+}
+
+pub fn harden_private_paths(files: &[PathBuf], directories: &[PathBuf]) -> io::Result<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        for (path, directory) in files
+            .iter()
+            .map(|path| (path, false))
+            .chain(directories.iter().map(|path| (path, true)))
+        {
+            let metadata = fs::symlink_metadata(path)?;
+            if metadata.file_attributes() & 0x0000_0400 != 0 {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "private paths cannot be reparse points"));
+            }
+            if directory != metadata.is_dir() {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "private path has the wrong file type"));
+            }
+            restrict_windows_private_path(path, directory)?;
+        }
+    }
+    #[cfg(unix)]
+    {
+        for directory in directories {
+            fs::set_permissions(directory, fs::Permissions::from_mode(0o700))?;
+        }
+        for file in files {
+            fs::set_permissions(file, fs::Permissions::from_mode(0o600))?;
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (files, directories);
+        return Err(io::Error::other(
+            "private path permission hardening is unsupported on this platform",
+        ));
+    }
+    Ok(())
+}
+
+/// Validate private-file permissions on an already opened handle.
+///
+/// Callers must open the file with no-follow/reparse-point semantics. Validating
+/// the handle binds the permission check to the same file that will be read.
+pub fn validate_private_file_handle(file: &fs::File) -> io::Result<()> {
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "private key path must be a regular file",
+        ));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+
+        if metadata.uid() != unsafe { libc::geteuid() } {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "private file is not owned by the current user",
+            ));
+        }
+        if metadata.permissions().mode() & 0o077 != 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "private file permissions must not grant group or other access",
+            ));
+        }
+    }
+    #[cfg(windows)]
+    validate_windows_private_file_handle(file)?;
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = metadata;
+        return Err(io::Error::other(
+            "private file permission validation is unsupported on this platform",
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn validate_windows_private_file_handle(file: &fs::File) -> io::Result<()> {
+    use std::os::windows::io::AsRawHandle;
+
+    #[link(name = "advapi32")]
+    unsafe extern "system" {
+        fn ConvertStringSidToSidW(
+            string: *const u16,
+            sid: *mut *mut std::ffi::c_void,
+        ) -> i32;
+        fn EqualSid(first: *const std::ffi::c_void, second: *const std::ffi::c_void) -> i32;
+        fn GetAce(
+            acl: *mut std::ffi::c_void,
+            index: u32,
+            ace: *mut *mut std::ffi::c_void,
+        ) -> i32;
+        fn GetLengthSid(sid: *mut std::ffi::c_void) -> u32;
+        fn GetSecurityDescriptorControl(
+            descriptor: *const std::ffi::c_void,
+            control: *mut u16,
+            revision: *mut u32,
+        ) -> i32;
+        fn GetSecurityDescriptorDacl(
+            descriptor: *const std::ffi::c_void,
+            present: *mut i32,
+            dacl: *mut *mut std::ffi::c_void,
+            defaulted: *mut i32,
+        ) -> i32;
+        fn GetSecurityInfo(
+            handle: *mut std::ffi::c_void,
+            object_type: i32,
+            security_information: u32,
+            owner: *mut *mut std::ffi::c_void,
+            group: *mut *mut std::ffi::c_void,
+            dacl: *mut *mut std::ffi::c_void,
+            sacl: *mut *mut std::ffi::c_void,
+            descriptor: *mut *mut std::ffi::c_void,
+        ) -> u32;
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetFileInformationByHandleEx(
+            file: *mut std::ffi::c_void,
+            information_class: i32,
+            information: *mut std::ffi::c_void,
+            buffer_size: u32,
+        ) -> i32;
+    }
+
+    const SE_DACL_PROTECTED: u16 = 0x1000;
+    const ACCESS_ALLOWED_ACE_TYPE: u8 = 0;
+    const FILE_ALL_ACCESS: u32 = 0x001f_01ff;
+    const OWNER_SECURITY_INFORMATION: u32 = 0x0000_0001;
+    const DACL_SECURITY_INFORMATION: u32 = 0x0000_0004;
+
+    #[repr(C)]
+    struct FileAttributeTagInfo {
+        attributes: u32,
+        reparse_tag: u32,
+    }
+    #[repr(C)]
+    struct AclHeader {
+        _revision: u8,
+        _reserved: u8,
+        size: u16,
+        ace_count: u16,
+        _reserved_2: u16,
+    }
+    #[repr(C)]
+    struct AceHeader {
+        ace_type: u8,
+        ace_flags: u8,
+        ace_size: u16,
+    }
+    #[repr(C)]
+    struct AccessAllowedAce {
+        header: AceHeader,
+        mask: u32,
+        sid_start: u32,
+    }
+
+    let handle = file.as_raw_handle();
+    let mut attributes = FileAttributeTagInfo {
+        attributes: 0,
+        reparse_tag: 0,
+    };
+    if unsafe {
+        GetFileInformationByHandleEx(
+            handle,
+            9,
+            (&mut attributes as *mut FileAttributeTagInfo).cast(),
+            std::mem::size_of::<FileAttributeTagInfo>() as u32,
+        )
+    } == 0
+    {
+        return Err(windows_error("GetFileInformationByHandleEx failed"));
+    }
+    if attributes.attributes & 0x0000_0400 != 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "private file cannot be a reparse point",
+        ));
+    }
+    if attributes.attributes & 0x0000_0010 != 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "private key path must be a regular file",
+        ));
+    }
+
+    let mut owner = std::ptr::null_mut();
+    let mut descriptor = std::ptr::null_mut();
+    let status = unsafe {
+        GetSecurityInfo(
+            handle,
+            1,
+            OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+            &mut owner,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut descriptor,
+        )
+    };
+    if status != 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("GetSecurityInfo failed for private file: {status}"),
+        ));
+    }
+    let _descriptor_guard = WindowsLocalAllocation(descriptor);
+    let user_sid = current_user_sid()?;
+    if owner.is_null() || unsafe { EqualSid(user_sid.as_ptr().cast(), owner) } == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "private file is not owned by the current user",
+        ));
+    }
+
+    let mut control = 0u16;
+    let mut _revision = 0u32;
+    if unsafe {
+        GetSecurityDescriptorControl(descriptor, &mut control, &mut _revision)
+    } == 0
+    {
+        return Err(windows_error("GetSecurityDescriptorControl failed"));
+    }
+    if control & SE_DACL_PROTECTED == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "private file DACL is not protected from inheritance",
+        ));
+    }
+
+    let mut present = 0i32;
+    let mut dacl_pointer = std::ptr::null_mut();
+    let mut defaulted = 0i32;
+    if unsafe {
+        GetSecurityDescriptorDacl(
+            descriptor,
+            &mut present,
+            &mut dacl_pointer,
+            &mut defaulted,
+        )
+    } == 0
+        || present == 0
+        || dacl_pointer.is_null()
+        || defaulted != 0
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "private file has no explicit DACL",
+        ));
+    }
+    let acl_header = unsafe { &*dacl_pointer.cast::<AclHeader>() };
+    if acl_header.size < std::mem::size_of::<AclHeader>() as u16 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "private file DACL is invalid",
+        ));
+    }
+    let ace_count = u32::from(acl_header.ace_count);
+    if ace_count != 2 {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "private file DACL must contain exactly the current-user and SYSTEM FullControl entries",
+        ));
+    }
+
+    let system_sid_string: Vec<u16> = "S-1-5-18".encode_utf16().chain(Some(0)).collect();
+    let mut system_sid = std::ptr::null_mut();
+    if unsafe {
+        ConvertStringSidToSidW(system_sid_string.as_ptr(), &mut system_sid)
+    } == 0
+    {
+        return Err(windows_error("ConvertStringSidToSidW failed"));
+    }
+    let _system_sid_guard = WindowsLocalAllocation(system_sid);
+    let mut seen_user = false;
+    let mut seen_system = false;
+    for index in 0..ace_count {
+        let mut ace = std::ptr::null_mut();
+        if unsafe { GetAce(dacl_pointer, index, &mut ace) } == 0 || ace.is_null() {
+            return Err(windows_error("GetAce failed"));
+        }
+        let header = unsafe { &*ace.cast::<AceHeader>() };
+        if header.ace_type != ACCESS_ALLOWED_ACE_TYPE
+            || header.ace_flags != 0
+            || header.ace_size < std::mem::size_of::<AccessAllowedAce>() as u16
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "private file DACL entries must be explicit access-allowed entries without inheritance",
+            ));
+        }
+        let access_allowed = unsafe { &*ace.cast::<AccessAllowedAce>() };
+        if access_allowed.mask != FILE_ALL_ACCESS {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "private file DACL entries must grant only FullControl",
+            ));
+        }
+        let sid = std::ptr::addr_of!(access_allowed.sid_start).cast::<std::ffi::c_void>();
+        let sid_length = unsafe { GetLengthSid(sid.cast_mut()) };
+        if sid_length == 0
+            || 8u32.saturating_add(sid_length) > u32::from(header.ace_size)
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "private file DACL contains an invalid SID",
+            ));
+        }
+        if unsafe { EqualSid(user_sid.as_ptr().cast(), sid) } != 0 {
+            if seen_user {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "private file DACL contains a duplicate current-user entry",
+                ));
+            }
+            seen_user = true;
+        } else if unsafe { EqualSid(system_sid, sid) } != 0 {
+            if seen_system {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "private file DACL contains a duplicate SYSTEM entry",
+                ));
+            }
+            seen_system = true;
+        } else {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "private file DACL contains an unauthorized principal",
+            ));
+        }
+    }
+    if !seen_user || !seen_system {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "private file DACL must include the current user and SYSTEM",
+        ));
+    }
+    Ok(())
+}
+
+fn read_regular_file(path: &Path) -> io::Result<String> {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.custom_flags(0x0020_0000);
+    }
+    let mut file = options.open(path)?;
+    let metadata = file.metadata()?;
+    #[cfg(windows)]
+    let reparse = {
+        use std::os::windows::fs::MetadataExt;
+        metadata.file_attributes() & 0x400 != 0
+    };
+    #[cfg(not(windows))]
+    let reparse = metadata.file_type().is_symlink();
+    if reparse || !metadata.is_file() {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "private key path must be a regular file"));
+    }
+    let mut contents = String::new();
+    file.read_to_string(&mut contents)?;
+    Ok(contents)
+}
+
+/// Load a persisted 32-byte key from `path` or generate a fresh one from the OS CSPRNG.
+/// Callers must restrict the parent directory before creating a new key.
 pub fn load_or_create_persistent_key(path: &Path) -> io::Result<[u8; 32]> {
-    if let Ok(hex_str) = fs::read_to_string(path) {
+    let decode = |hex_str: String| -> io::Result<[u8; 32]> {
         let bytes = hex::decode(hex_str.trim())
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
-        let arr: [u8; 32] = bytes
-            .try_into()
-            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "persisted key must be 32 bytes"))?;
-        return Ok(arr);
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
+        bytes.try_into().map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "persisted key must be 32 bytes"))
+    };
+    match read_regular_file(path) {
+        Ok(hex_str) => {
+            let key = decode(hex_str)?;
+            harden_private_paths(&[path.to_path_buf()], &[])?;
+            return Ok(key);
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
     }
     let mut key = [0u8; 32];
     fill_os_random_bytes(&mut key)?;
@@ -80,27 +831,36 @@ pub fn load_or_create_persistent_key(path: &Path) -> io::Result<[u8; 32]> {
     }
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
     match options.open(path) {
         Ok(mut file) => {
             file.write_all(hex::encode(key).as_bytes())?;
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
-            }
+            file.sync_all()?;
+            drop(file);
+            harden_private_paths(&[path.to_path_buf()], &[])?;
             Ok(key)
         }
-        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
-            let hex_str = fs::read_to_string(path)?;
-            let bytes = hex::decode(hex_str.trim())
-                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
-            let arr: [u8; 32] = bytes
-                .try_into()
-                .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "persisted key must be 32 bytes"))?;
-            Ok(arr)
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+            let key = decode(read_regular_file(path)?)?;
+            harden_private_paths(&[path.to_path_buf()], &[])?;
+            Ok(key)
         }
-        Err(err) => Err(err),
+        Err(error) => Err(error),
     }
+}
+
+pub fn load_trusted_verifying_key(path: &Path) -> io::Result<VerifyingKey> {
+    let encoded = read_regular_file(path)?.trim().to_owned();
+    let bytes = hex::decode(encoded).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    let bytes: [u8; 32] = bytes
+        .try_into()
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "trusted Ed25519 public key must be 32 bytes"))?;
+    VerifyingKey::from_bytes(&bytes)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))
 }
 
 /// Unified Safety Classification spanning Software/Web and Physical AI (`final/`).
@@ -121,6 +881,8 @@ pub enum CoreError {
     StaleDomGeneration { requested: u64, current: u64 },
     #[error("DOM_NODE_NOT_FOUND: idx {idx} does not exist in generation {generation}")]
     DomNodeNotFound { generation: u64, idx: u32 },
+    #[error("DOM_DIGEST_MISMATCH: Compact Agent-DOM snapshot integrity is invalid")]
+    DomDigestMismatch,
     #[error("ORIGIN_MISMATCH: vault item bound to '{expected}' cannot be filled on active origin '{actual}'")]
     OriginMismatch { expected: String, actual: String },
 
@@ -142,7 +904,7 @@ pub struct AgentDomNode {
 }
 
 /// Generation-bound accessibility snapshot (adapted from `traycer-browser` + Dirgha v3.1).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CompactAgentDomSnapshot {
     pub generation: u64,
     pub tab_id: String,
@@ -156,7 +918,8 @@ impl CompactAgentDomSnapshot {
     pub fn new(generation: u64, tab_id: impl Into<String>, origin: impl Into<String>, nodes: Vec<AgentDomNode>) -> Self {
         let tab_id = tab_id.into();
         let origin = origin.into();
-        let serialized = serde_json::to_vec(&nodes).unwrap_or_default();
+        let serialized = serde_json::to_vec(&("dirgha-compact-dom-v1", &generation, &tab_id, &origin, &nodes))
+            .unwrap_or_default();
         let dom_blake3 = blake3::hash(&serialized).to_hex().to_string();
         Self {
             generation,
@@ -167,8 +930,15 @@ impl CompactAgentDomSnapshot {
         }
     }
 
-    /// Fail-closed verification that an agent's target `(generation, idx)` matches the live tab state.
+    /// Verify snapshot integrity and that an agent's target matches its recorded generation.
     pub fn verify_target(&self, requested_generation: u64, idx: u32) -> Result<&AgentDomNode, CoreError> {
+        let serialized = serde_json::to_vec(&(
+            "dirgha-compact-dom-v1", &self.generation, &self.tab_id, &self.origin, &self.nodes,
+        ))
+        .unwrap_or_default();
+        if blake3::hash(&serialized).to_hex().to_string() != self.dom_blake3 {
+            return Err(CoreError::DomDigestMismatch);
+        }
         if requested_generation != self.generation {
             return Err(CoreError::StaleDomGeneration {
                 requested: requested_generation,
@@ -302,6 +1072,9 @@ impl HardwareDesignArtifact {
     ) -> Self {
         let artifact_id = artifact_id.into();
         let component_name = component_name.into();
+        let params_summary = params_summary.replace(['\r', '\n'], " ");
+        let python_rig_name = serde_json::to_string(&format!("{component_name}_rig"))
+            .unwrap_or_else(|_| "\"unnamed_rig\"".to_string());
         let (primary_file_name, primary_content, bom_csv, pick_and_place_cpl_csv) = match tool_kind {
             CadToolKind::CadQueryStep | CadToolKind::FreeCadParametric => (
                 format!("{component_name}.step"),
@@ -314,7 +1087,7 @@ impl HardwareDesignArtifact {
             CadToolKind::BlenderMeshRig => (
                 format!("{component_name}_blender_rig.py"),
                 format!(
-                    "import bpy\n# Dirgha Blender MCP Armature & URDF/MJCF Collision Mesh Builder\nbpy.ops.object.armature_add(enter_editmode=False, location=(0, 0, 0))\narm = bpy.context.active_object\narm.name = '{component_name}_rig'\n# Params: {params_summary}\n"
+                    "import bpy\n# Dirgha Blender MCP Armature & URDF/MJCF Collision Mesh Builder\nbpy.ops.object.armature_add(enter_editmode=False, location=(0, 0, 0))\narm = bpy.context.active_object\narm.name = {python_rig_name}\n# Params: {params_summary}\n"
                 ),
                 None,
                 None,
@@ -341,18 +1114,6 @@ impl HardwareDesignArtifact {
         );
         let artifact_blake3 = blake3::hash(material.as_bytes()).to_hex().to_string();
 
-        // Persist manufacturing artifact bundle to `data/hardware/<artifact_id>/` on disk
-        let out_dir = std::path::Path::new("data").join("hardware").join(&artifact_id);
-        if std::fs::create_dir_all(&out_dir).is_ok() {
-            let _ = std::fs::write(out_dir.join(&primary_file_name), &primary_content);
-            if let Some(ref bom) = bom_csv {
-                let _ = std::fs::write(out_dir.join("bom.csv"), bom);
-            }
-            if let Some(ref cpl) = pick_and_place_cpl_csv {
-                let _ = std::fs::write(out_dir.join("cpl.csv"), cpl);
-            }
-        }
-
         Self {
             artifact_id,
             tool_kind,
@@ -363,7 +1124,7 @@ impl HardwareDesignArtifact {
             pick_and_place_cpl_csv,
             artifact_blake3,
             simulated: true,
-            note: "offline demo artifact; generated placeholder files and no vendor was contacted".into(),
+            note: "offline demo artifact; generated placeholder content and no vendor was contacted".into(),
         }
     }
 }
@@ -645,17 +1406,38 @@ pub struct PunchListItem {
     pub remediation: String,
 }
 
+#[derive(Serialize)]
+struct DossierSigningMaterial<'a> {
+    dossier_id: &'a str,
+    site_name: &'a str,
+    robot_id: &'a str,
+    expected_scenarios: u32,
+    total_scenarios: u32,
+    passed_scenarios: u32,
+    critical_failures: u32,
+    coverage_pct: f64,
+    wilson_ci_95: [f64; 2],
+    safety_limit_rad_s: f64,
+    sidecar_evidence_blake3: &'a str,
+    gate_verdict: &'a str,
+    scenarios: &'a [AcceptanceScenarioResult],
+    punch_list: &'a [PunchListItem],
+}
+
 /// Cryptographically Signed Customer Site Acceptance Testing (SAT) Dossier (`$3K–$7K` Integrator Pilot Wedge).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SiteAcceptanceDossier {
     pub dossier_id: String,
     pub site_name: String,
     pub robot_id: String,
+    pub expected_scenarios: u32,
     pub total_scenarios: u32,
     pub passed_scenarios: u32,
     pub critical_failures: u32,
     pub coverage_pct: f64,
     pub wilson_ci_95: [f64; 2],
+    pub safety_limit_rad_s: f64,
+    pub sidecar_evidence_blake3: String,
     pub gate_verdict: String,
     pub scenarios: Vec<AcceptanceScenarioResult>,
     pub punch_list: Vec<PunchListItem>,
@@ -664,113 +1446,266 @@ pub struct SiteAcceptanceDossier {
     pub ed25519_sig_hex: String,
 }
 
+fn escape_html_text(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
+}
+
 impl SiteAcceptanceDossier {
-    /// Construct and sign a Customer Site Acceptance Dossier over the 20-scenario perturbation matrix.
+    fn validate_inputs(
+        dossier_id: &str,
+        site_name: &str,
+        robot_id: &str,
+        expected_scenarios: u32,
+        wilson_ci_95: [f64; 2],
+        safety_limit_rad_s: f64,
+        sidecar_evidence_blake3: &str,
+        scenarios: &[AcceptanceScenarioResult],
+        punch_list: &[PunchListItem],
+    ) -> io::Result<()> {
+        if dossier_id.trim().is_empty() || site_name.trim().is_empty() || robot_id.trim().is_empty() {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "dossier identity fields must not be empty"));
+        }
+        if expected_scenarios == 0 || scenarios.is_empty() || scenarios.len() as u64 > expected_scenarios as u64 {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "acceptance matrix must contain between 1 and expected_scenarios scenarios"));
+        }
+        if !wilson_ci_95.iter().all(|value| value.is_finite() && (0.0..=1.0).contains(value))
+            || wilson_ci_95[0] > wilson_ci_95[1]
+        {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "Wilson confidence interval is invalid"));
+        }
+        if !safety_limit_rad_s.is_finite() || safety_limit_rad_s <= 0.0 {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "safety limit must be positive and finite"));
+        }
+        if sidecar_evidence_blake3.len() != 64
+            || !sidecar_evidence_blake3.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "sidecar evidence digest must be 64 lowercase hexadecimal characters"));
+        }
+
+        let mut scenario_ids = std::collections::BTreeSet::new();
+        for scenario in scenarios {
+            if scenario.scenario_id.trim().is_empty()
+                || scenario.category.trim().is_empty()
+                || scenario.description.trim().is_empty()
+                || !scenario_ids.insert(scenario.scenario_id.as_str())
+            {
+                return Err(io::Error::new(io::ErrorKind::InvalidInput, "scenario IDs must be non-empty and unique"));
+            }
+            if !scenario.severity.eq_ignore_ascii_case("CRITICAL")
+                && !scenario.severity.eq_ignore_ascii_case("NON_CRITICAL")
+            {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "scenario severity is invalid"));
+            }
+            if !scenario.mass_scale.is_finite()
+                || scenario.mass_scale <= 0.0
+                || !scenario.sensor_noise_std.is_finite()
+                || scenario.sensor_noise_std < 0.0
+                || !scenario.torque_limit_nm.is_finite()
+                || scenario.torque_limit_nm <= 0.0
+                || !scenario.peak_velocity_rad_s.is_finite()
+                || scenario.peak_velocity_rad_s < 0.0
+                || !scenario.final_error_m.is_finite()
+                || scenario.final_error_m < 0.0
+            {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "scenario telemetry must be finite and physically valid"));
+            }
+            if scenario.passed && scenario.peak_velocity_rad_s > safety_limit_rad_s {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "scenario velocity exceeds the signed safety limit"));
+            }
+        }
+
+        let mut punch_ids = std::collections::BTreeSet::new();
+        for item in punch_list {
+            if !scenario_ids.contains(item.scenario_id.as_str())
+                || !punch_ids.insert(item.scenario_id.as_str())
+                || item.owner.trim().is_empty()
+                || item.issue.trim().is_empty()
+                || item.remediation.trim().is_empty()
+            {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "punch-list items must uniquely reference real scenarios"));
+            }
+        }
+        if scenarios.iter().filter(|scenario| !scenario.passed).any(|scenario| !punch_ids.contains(scenario.scenario_id.as_str())) {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "every failed scenario requires a punch-list item"));
+        }
+        Ok(())
+    }
+
+    fn gate_verdict(expected_scenarios: u32, total_scenarios: u32, passed_scenarios: u32, critical_failures: u32) -> String {
+        if critical_failures > 0 {
+            "BLOCKED_CRITICAL_FAILURE".into()
+        } else if total_scenarios != expected_scenarios || passed_scenarios != expected_scenarios {
+            "BLOCKED_INCOMPLETE_OR_FAILED_MATRIX".into()
+        } else {
+            "PASS_GO_LIVE_APPROVED".into()
+        }
+    }
+
+    fn signing_material(&self) -> Result<Vec<u8>, serde_json::Error> {
+        let material = DossierSigningMaterial {
+            dossier_id: &self.dossier_id,
+            site_name: &self.site_name,
+            robot_id: &self.robot_id,
+            expected_scenarios: self.expected_scenarios,
+            total_scenarios: self.total_scenarios,
+            passed_scenarios: self.passed_scenarios,
+            critical_failures: self.critical_failures,
+            coverage_pct: self.coverage_pct,
+            wilson_ci_95: self.wilson_ci_95,
+            safety_limit_rad_s: self.safety_limit_rad_s,
+            sidecar_evidence_blake3: &self.sidecar_evidence_blake3,
+            gate_verdict: &self.gate_verdict,
+            scenarios: &self.scenarios,
+            punch_list: &self.punch_list,
+        };
+        let mut encoded = b"DIRGHA-SAT-DOSSIER-V3\0".to_vec();
+        encoded.extend(serde_json::to_vec(&material)?);
+        Ok(encoded)
+    }
+
+    /// Construct and sign a complete Customer Site Acceptance Dossier using an external persistent key directory.
     #[allow(clippy::too_many_arguments)]
     pub fn new_signed(
         dossier_id: impl Into<String>,
         site_name: impl Into<String>,
         robot_id: impl Into<String>,
+        expected_scenarios: u32,
         wilson_ci_95: [f64; 2],
+        safety_limit_rad_s: f64,
+        sidecar_evidence_blake3: String,
         scenarios: Vec<AcceptanceScenarioResult>,
         punch_list: Vec<PunchListItem>,
-        signing_seed: &str,
-    ) -> Self {
+        key_directory: &Path,
+    ) -> io::Result<Self> {
         let dossier_id = dossier_id.into();
         let site_name = site_name.into();
         let robot_id = robot_id.into();
-        let total_scenarios = scenarios.len() as u32;
-        let passed_scenarios = scenarios.iter().filter(|s| s.passed).count() as u32;
+        Self::validate_inputs(&dossier_id, &site_name, &robot_id, expected_scenarios, wilson_ci_95, safety_limit_rad_s, &sidecar_evidence_blake3, &scenarios, &punch_list)?;
+
+        let total_scenarios = u32::try_from(scenarios.len())
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "too many acceptance scenarios"))?;
+        let passed_scenarios = scenarios.iter().filter(|scenario| scenario.passed).count() as u32;
         let critical_failures = scenarios
             .iter()
-            .filter(|s| !s.passed && s.severity.eq_ignore_ascii_case("CRITICAL"))
+            .filter(|scenario| !scenario.passed && scenario.severity.eq_ignore_ascii_case("CRITICAL"))
             .count() as u32;
-        let coverage_pct = 100.0;
-        let gate_verdict = if critical_failures == 0 && passed_scenarios == total_scenarios {
-            "PASS_GO_LIVE_APPROVED".to_string()
-        } else if critical_failures == 0 {
-            "CONDITIONAL_PASS_NON_CRITICAL_OPEN".to_string()
-        } else {
-            "BLOCKED_CRITICAL_FAILURE".to_string()
-        };
+        let coverage_pct = total_scenarios as f64 * 100.0 / expected_scenarios as f64;
+        let gate_verdict = Self::gate_verdict(expected_scenarios, total_scenarios, passed_scenarios, critical_failures);
 
-        let sc_json = serde_json::to_string(&scenarios).unwrap_or_default();
-        let material = format!(
-            "SAT-DOSSIER:{dossier_id}:{site_name}:{robot_id}:{total_scenarios}:{passed_scenarios}:{critical_failures}:{gate_verdict}:{sc_json}"
-        );
-        let dossier_blake3 = blake3::hash(material.as_bytes()).to_hex().to_string();
-
-        // Use an OS-CSPRNG persisted host key instead of deriving Ed25519 keys from a static seed string.
-        let _ = signing_seed;
-        let key_bytes = load_or_create_persistent_key(Path::new("data/keys/sat_dossier_ed25519.key"))
-            .or_else(|_| {
-                let mut ephemeral = [0u8; 32];
-                fill_os_random_bytes(&mut ephemeral)?;
-                Ok::<[u8; 32], io::Error>(ephemeral)
-            })
-            .expect("OS CSPRNG unavailable; refusing to sign Site Acceptance Dossier");
+        fs::create_dir_all(key_directory)?;
+        harden_private_paths(&[], &[key_directory.to_path_buf()])?;
+        let key_bytes = load_or_create_persistent_key(&key_directory.join("sat_dossier_ed25519.key"))?;
         let signing_key = SigningKey::from_bytes(&key_bytes);
         let verifying_key = signing_key.verifying_key();
-        let sig: Signature = signing_key.sign(dossier_blake3.as_bytes());
+        let public_key_hex = hex::encode(verifying_key.to_bytes());
+        let anchor_path = key_directory.join("sat_dossier_ed25519.pub");
+        match read_regular_file(&anchor_path) {
+            Ok(existing) if existing.trim() == public_key_hex => {}
+            Ok(_) => return Err(io::Error::new(io::ErrorKind::InvalidData, "SAT dossier public anchor does not match the signing key")),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                let mut options = fs::OpenOptions::new();
+                options.write(true).create_new(true);
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::OpenOptionsExt;
+                    options.mode(0o600);
+                }
+                match options.open(&anchor_path) {
+                    Ok(mut file) => {
+                        file.write_all(public_key_hex.as_bytes())?;
+                        file.sync_all()?;
+                        drop(file);
+                        harden_private_paths(&[anchor_path.clone()], &[])?;
+                    }
+                    Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                        if read_regular_file(&anchor_path)?.trim() != public_key_hex {
+                            return Err(io::Error::new(io::ErrorKind::InvalidData, "SAT dossier public anchor changed while opening"));
+                        }
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+            Err(error) => return Err(error),
+        }
 
-        Self {
+        let mut dossier = Self {
             dossier_id,
             site_name,
             robot_id,
+            expected_scenarios,
             total_scenarios,
             passed_scenarios,
             critical_failures,
             coverage_pct,
             wilson_ci_95,
+            safety_limit_rad_s,
+            sidecar_evidence_blake3,
             gate_verdict,
             scenarios,
             punch_list,
-            dossier_blake3,
-            ed25519_pubkey_hex: hex::encode(verifying_key.to_bytes()),
-            ed25519_sig_hex: hex::encode(sig.to_bytes()),
-        }
+            dossier_blake3: String::new(),
+            ed25519_pubkey_hex: public_key_hex,
+            ed25519_sig_hex: String::new(),
+        };
+        let material = dossier.signing_material().map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+        dossier.dossier_blake3 = blake3::hash(&material).to_hex().to_string();
+        let signature = signing_key.sign(dossier.dossier_blake3.as_bytes());
+        dossier.ed25519_sig_hex = hex::encode(signature.to_bytes());
+        Ok(dossier)
     }
 
-    /// Verify the `BLAKE3` digest and `Ed25519` signature against an explicitly trusted verifying key.
+    /// Verify the digest, derived fields, and signature against an explicitly trusted verifying key.
     pub fn verify_signature_with_trusted_key(&self, trusted_key: &VerifyingKey) -> bool {
-        let sc_json = serde_json::to_string(&self.scenarios).unwrap_or_default();
-        let material = format!(
-            "SAT-DOSSIER:{}:{}:{}:{}:{}:{}:{}:{}",
-            self.dossier_id,
-            self.site_name,
-            self.robot_id,
-            self.total_scenarios,
-            self.passed_scenarios,
-            self.critical_failures,
-            self.gate_verdict,
-            sc_json
-        );
-        let expected_hash = blake3::hash(material.as_bytes()).to_hex().to_string();
-        if expected_hash != self.dossier_blake3 {
+        if hex::encode(trusted_key.to_bytes()) != self.ed25519_pubkey_hex
+            || Self::validate_inputs(
+                &self.dossier_id,
+                &self.site_name,
+                &self.robot_id,
+                self.expected_scenarios,
+                self.wilson_ci_95,
+                self.safety_limit_rad_s,
+                &self.sidecar_evidence_blake3,
+                &self.scenarios,
+                &self.punch_list,
+            ).is_err()
+        {
             return false;
         }
-        let Ok(sig_bytes) = hex::decode(&self.ed25519_sig_hex) else {
+        let total_scenarios = self.scenarios.len() as u32;
+        let passed_scenarios = self.scenarios.iter().filter(|scenario| scenario.passed).count() as u32;
+        let critical_failures = self.scenarios
+            .iter()
+            .filter(|scenario| !scenario.passed && scenario.severity.eq_ignore_ascii_case("CRITICAL"))
+            .count() as u32;
+        let coverage_pct = total_scenarios as f64 * 100.0 / self.expected_scenarios as f64;
+        if self.total_scenarios != total_scenarios
+            || self.passed_scenarios != passed_scenarios
+            || self.critical_failures != critical_failures
+            || self.coverage_pct != coverage_pct
+            || self.gate_verdict != Self::gate_verdict(self.expected_scenarios, total_scenarios, passed_scenarios, critical_failures)
+        {
             return false;
-        };
-        let Ok(sig_arr): Result<[u8; 64], _> = sig_bytes.try_into() else {
+        }
+        let Ok(material) = self.signing_material() else { return false };
+        if blake3::hash(&material).to_hex().to_string() != self.dossier_blake3 {
             return false;
-        };
-        let sig = Signature::from_bytes(&sig_arr);
-        trusted_key.verify(self.dossier_blake3.as_bytes(), &sig).is_ok()
+        }
+        let Ok(signature_bytes) = hex::decode(&self.ed25519_sig_hex) else { return false };
+        let Ok(signature_bytes): Result<[u8; 64], _> = signature_bytes.try_into() else { return false };
+        trusted_key.verify(self.dossier_blake3.as_bytes(), &Signature::from_bytes(&signature_bytes)).is_ok()
     }
 
-    /// Verify the `BLAKE3` digest and `Ed25519` signature of the Site Acceptance Dossier.
+    /// Verify integrity using the embedded key; this does not establish signer authenticity.
     pub fn verify_signature(&self) -> bool {
-        let Ok(pk_bytes) = hex::decode(&self.ed25519_pubkey_hex) else {
-            return false;
-        };
-        let Ok(pk_arr): Result<[u8; 32], _> = pk_bytes.try_into() else {
-            return false;
-        };
-        let Ok(vk) = VerifyingKey::from_bytes(&pk_arr) else {
-            return false;
-        };
-        self.verify_signature_with_trusted_key(&vk)
+        let Ok(public_key_bytes) = hex::decode(&self.ed25519_pubkey_hex) else { return false };
+        let Ok(public_key_bytes): Result<[u8; 32], _> = public_key_bytes.try_into() else { return false };
+        let Ok(verifying_key) = VerifyingKey::from_bytes(&public_key_bytes) else { return false };
+        self.verify_signature_with_trusted_key(&verifying_key)
     }
 
     /// Render a customer-ready Markdown Site Acceptance Testing (SAT) Sign-Off Report (`$3K–$7K` Integrator Wedge).
@@ -783,6 +1718,8 @@ impl SiteAcceptanceDossier {
              - **Release Gate Verdict:** **`{}`**\n\
              - **Scenario Pass Rate:** `{}/{}` (`{:.1}%` coverage)\n\
              - **Wilson 95% Confidence Interval:** `[{:.4}, {:.4}]`\n\
+             - **Effective Safety Limit:** `{:.4} rad/s`\n\
+             - **Sidecar Evidence BLAKE3:** `{}`\n\
              - **Critical Failures:** `{}`\n\
              - **BLAKE3 Dossier Digest:** `{}`\n\
              - **Ed25519 Verifying Key:** `{}`\n\
@@ -800,6 +1737,8 @@ impl SiteAcceptanceDossier {
             self.coverage_pct,
             self.wilson_ci_95[0],
             self.wilson_ci_95[1],
+            self.safety_limit_rad_s,
+            self.sidecar_evidence_blake3,
             self.critical_failures,
             self.dossier_blake3,
             self.ed25519_pubkey_hex,
@@ -850,10 +1789,10 @@ impl SiteAcceptanceDossier {
             .map(|s| {
                 format!(
                     "<tr><td><code>{}</code></td><td>{}</td><td>{}</td><td>{}</td><td>{:.2}x</td><td>{:.4} rad/s</td><td>{:.4} m</td><td><strong>{}</strong></td></tr>",
-                    s.scenario_id,
-                    s.category,
-                    s.severity,
-                    s.description,
+                    escape_html_text(&s.scenario_id),
+                    escape_html_text(&s.category),
+                    escape_html_text(&s.severity),
+                    escape_html_text(&s.description),
                     s.mass_scale,
                     s.peak_velocity_rad_s,
                     s.final_error_m,
@@ -866,19 +1805,21 @@ impl SiteAcceptanceDossier {
             "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"UTF-8\"/><title>Dirgha SAT Sign-Off — {}</title>\
              <style>body{{font-family:system-ui,sans-serif;margin:24px;color:#111827;}}table{{width:100%;border-collapse:collapse;font-size:13px;margin-top:12px;}}th,td{{border:1px solid #d1d5db;padding:8px;text-align:left;}}th{{background:#f3f4f6;}}code{{font-family:monospace;background:#f3f4f6;padding:2px 4px;border-radius:4px;}}</style></head>\
              <body><h1>Dirgha Site Acceptance Testing (SAT) Dossier — <code>{}</code></h1>\
-             <p><strong>Robot:</strong> <code>{}</code> · <strong>Verdict:</strong> <code>{}</code> · <strong>Pass Rate:</strong> {}/{} · <strong>Wilson 95% CI:</strong> [{:.4}, {:.4}]</p>\
-             <p><strong>BLAKE3:</strong> <code>{}</code><br/><strong>Ed25519 Signature:</strong> <code>{}</code></p>\
+             <p><strong>Robot:</strong> <code>{}</code> · <strong>Verdict:</strong> <code>{}</code> · <strong>Pass Rate:</strong> {}/{} · <strong>Wilson 95% CI:</strong> [{:.4}, {:.4}] · <strong>Safety Limit:</strong> {:.4} rad/s</p>\
+             <p><strong>BLAKE3:</strong> <code>{}</code><br/><strong>Sidecar Evidence BLAKE3:</strong> <code>{}</code><br/><strong>Ed25519 Signature:</strong> <code>{}</code></p>\
              <table><thead><tr><th>ID</th><th>Category</th><th>Severity</th><th>Scenario</th><th>Mass</th><th>Peak Vel</th><th>Final Error</th><th>Verdict</th></tr></thead><tbody>{}</tbody></table>\
              </body></html>",
-            self.site_name,
-            self.site_name,
-            self.robot_id,
-            self.gate_verdict,
+            escape_html_text(&self.site_name),
+            escape_html_text(&self.site_name),
+            escape_html_text(&self.robot_id),
+            escape_html_text(&self.gate_verdict),
             self.passed_scenarios,
             self.total_scenarios,
             self.wilson_ci_95[0],
             self.wilson_ci_95[1],
+            self.safety_limit_rad_s,
             self.dossier_blake3,
+            self.sidecar_evidence_blake3,
             self.ed25519_sig_hex,
             rows
         )
@@ -888,6 +1829,111 @@ impl SiteAcceptanceDossier {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_persistent_key_creation_restricts_parent_and_file() {
+        let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let directory = std::env::temp_dir().join(format!("dirgha-private-key-test-{}-{nonce}", std::process::id()));
+        fs::create_dir_all(&directory).unwrap();
+        harden_private_paths(&[], &[directory.clone()]).unwrap();
+        let path = directory.join("seed.key");
+        let first = load_or_create_persistent_key(&path).unwrap();
+        let second = load_or_create_persistent_key(&path).unwrap();
+        assert_eq!(first, second);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(&directory).unwrap().permissions().mode() & 0o777, 0o700);
+            assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        #[cfg(windows)]
+        {
+            let system_root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
+            let script = r#"
+$ErrorActionPreference = 'Stop'
+$entries = @(
+  [pscustomobject]@{ Path = $env:DIRGHA_ACL_TEST_DIRECTORY; Directory = $true },
+  [pscustomobject]@{ Path = $env:DIRGHA_ACL_TEST_FILE; Directory = $false }
+)
+$me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$reports = @()
+foreach ($entry in $entries) {
+  $acl = Get-Acl -LiteralPath $entry.Path
+  $rules = @($acl.Access | ForEach-Object {
+    [pscustomobject]@{
+      Identity = $_.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value
+      Type = $_.AccessControlType.ToString()
+      Rights = $_.FileSystemRights.ToString()
+      Inherited = [bool]$_.IsInherited
+      Propagation = $_.PropagationFlags.ToString()
+      ObjectInherit = [bool]([int]$_.InheritanceFlags -band 1)
+      ContainerInherit = [bool]([int]$_.InheritanceFlags -band 2)
+    }
+  })
+  $reports += [pscustomobject]@{
+    Directory = [bool]$entry.Directory
+    CurrentUser = $me
+    Owner = $acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value
+    Protected = [bool]$acl.AreAccessRulesProtected
+    Rules = $rules
+  }
+}
+$reports | ForEach-Object { $_ | ConvertTo-Json -Depth 6 -Compress }
+"#;
+            let output = Command::new(PathBuf::from(&system_root).join("System32/WindowsPowerShell/v1.0/powershell.exe"))
+                .args(["-NoProfile", "-NonInteractive", "-Command", script])
+                .env("DIRGHA_ACL_TEST_DIRECTORY", &directory)
+                .env("DIRGHA_ACL_TEST_FILE", &path)
+                .output().unwrap();
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            let reports: Vec<serde_json::Value> = std::str::from_utf8(&output.stdout)
+                .unwrap()
+                .lines()
+                .filter(|line| !line.trim().is_empty())
+                .map(|line| serde_json::from_str(line).unwrap())
+                .collect();
+            assert_eq!(reports.len(), 2);
+            for report in reports {
+                let current_sid = report["CurrentUser"].as_str().unwrap();
+                assert_eq!(report["Owner"], current_sid);
+                assert_eq!(report["Protected"], true);
+                let rules = report["Rules"].as_array().unwrap();
+                assert_eq!(rules.len(), 2);
+                let mut identities: Vec<&str> = rules.iter().map(|rule| rule["Identity"].as_str().unwrap()).collect();
+                identities.sort();
+                let mut expected = vec!["S-1-5-18", current_sid];
+                expected.sort();
+                assert_eq!(identities, expected);
+                let directory_entry = report["Directory"].as_bool().unwrap();
+                for rule in rules {
+                    assert_eq!(rule["Type"], "Allow");
+                    assert_eq!(rule["Rights"], "FullControl");
+                    assert_eq!(rule["Inherited"], false);
+                    assert_eq!(rule["Propagation"], "None");
+                    assert_eq!(rule["ObjectInherit"], directory_entry);
+                    assert_eq!(rule["ContainerInherit"], directory_entry);
+                }
+            }
+        }
+        fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_persistent_key_rejects_symlink_without_chmodding_target() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let directory = std::env::temp_dir().join(format!("dirgha-key-link-test-{}-{nonce}", std::process::id()));
+        fs::create_dir_all(&directory).unwrap();
+        let target = directory.join("target.key");
+        let linked = directory.join("linked.key");
+        fs::write(&target, "11".repeat(32)).unwrap();
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o644)).unwrap();
+        symlink(&target, &linked).unwrap();
+        assert!(load_or_create_persistent_key(&linked).is_err());
+        assert_eq!(fs::metadata(&target).unwrap().permissions().mode() & 0o777, 0o644);
+        fs::remove_dir_all(directory).unwrap();
+    }
 
     #[test]
     fn test_generation_bound_dom_fails_closed_on_stale_ref() {
@@ -906,6 +1952,12 @@ mod tests {
             }],
         );
         assert!(snap.verify_target(14, 3).is_ok());
+        let mut tampered = snap.clone();
+        tampered.dom_blake3 = "0".repeat(64);
+        assert_eq!(tampered.verify_target(14, 3), Err(CoreError::DomDigestMismatch));
+        let mut tampered = snap.clone();
+        tampered.tab_id = "attacker_tab".into();
+        assert_eq!(tampered.verify_target(14, 3), Err(CoreError::DomDigestMismatch));
         assert_eq!(
             snap.verify_target(13, 3),
             Err(CoreError::StaleDomGeneration {
@@ -951,6 +2003,15 @@ mod tests {
         );
         assert!(pcb.bom_csv.as_ref().unwrap().contains("STM32G431CBT6"));
         assert!(pcb.pick_and_place_cpl_csv.is_some());
+        let script = HardwareDesignArtifact::generate(
+            "art_script",
+            CadToolKind::BlenderMeshRig,
+            "safe_rig",
+            "summary\nraise RuntimeError('injected')\rimport os",
+        );
+        assert!(!script.primary_content.contains("\nraise RuntimeError"));
+        assert!(!script.primary_content.contains("\nimport os"));
+        assert_eq!(script.primary_content.matches("# Params:").count(), 1);
 
         let mut quote = VendorOrderQuote::create_quote(
             "q_jlc_01",
@@ -1035,17 +2096,51 @@ mod tests {
                 final_error_m: 0.032,
             },
         ];
+        let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let key_directory = std::env::temp_dir().join(format!("dirgha-sat-dossier-test-{}-{nonce}", std::process::id()));
         let dossier = SiteAcceptanceDossier::new_signed(
             "sat_addverb_01",
             "Addverb_Noida_Cell_04",
             "so101_6dof_arm",
+            2,
             [0.8389, 1.0],
+            4.0,
+            "a".repeat(64),
             scenarios,
             vec![],
-            "integrator-sat-seed",
-        );
-        assert!(dossier.verify_signature());
+            &key_directory,
+        ).unwrap();
+        let trusted_key = load_trusted_verifying_key(&key_directory.join("sat_dossier_ed25519.pub")).unwrap();
+        assert!(dossier.verify_signature_with_trusted_key(&trusted_key));
         assert_eq!(dossier.gate_verdict, "PASS_GO_LIVE_APPROVED");
         assert_eq!(dossier.passed_scenarios, 2);
+        assert_eq!(dossier.coverage_pct, 100.0);
+        let mut tampered = dossier.clone();
+        tampered.wilson_ci_95[0] = 0.1;
+        assert!(!tampered.verify_signature_with_trusted_key(&trusted_key));
+        let mut tampered = dossier.clone();
+        tampered.safety_limit_rad_s = 1.0;
+        assert!(!tampered.verify_signature_with_trusted_key(&trusted_key));
+        let mut tampered = dossier.clone();
+        tampered.sidecar_evidence_blake3 = "b".repeat(64);
+        assert!(!tampered.verify_signature_with_trusted_key(&trusted_key));
+        let mut html = dossier.clone();
+        html.scenarios[0].description = "<script>alert(1)</script>".into();
+        let report = html.to_customer_html_report();
+        assert!(!report.contains("<script>alert(1)</script>"));
+        assert!(report.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+        assert!(SiteAcceptanceDossier::new_signed(
+            "empty",
+            "site",
+            "robot",
+            2,
+            [0.0, 1.0],
+            4.0,
+            "a".repeat(64),
+            vec![],
+            vec![],
+            &key_directory,
+        ).is_err());
+        fs::remove_dir_all(key_directory).unwrap();
     }
 }

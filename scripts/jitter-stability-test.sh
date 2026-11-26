@@ -33,7 +33,7 @@
 
 set -u
 
-BIN="${DIRGHA_BIN:-node /root/dirgha-code-release/dist/cli/main.js}"
+BIN="${DIRGHA_BIN:-dirgha}"
 DURATION_S="${DURATION_S:-12}"
 INTERVAL_MS="${INTERVAL_MS:-200}"
 OUT="/tmp/dirgha-jitter-$(date +%s)"

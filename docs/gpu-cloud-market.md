@@ -1,5 +1,7 @@
 # Dirgha Open GPU Cloud Market
 
+> **Experimental:** excluded from the Dirgha 2.0.2 RC supported scope.
+
 Dirgha 2.0 ships an open, multi-cloud GPU infrastructure marketplace that lets solo developers, robotics labs, and enterprises compare pricing and provision GPUs across built-in providers (**RunPod**, **Vast.ai**, **Spheron**, **Akash**) and **any third-party GPU cloud provider** that submits a standard provider manifest.
 
 When LOKAHI governance is enabled (`--profile=team|enterprise|robotics`), GPU provisioning automatically enforces **data residency jurisdictions** (e.g. `IN`, `EU`, `US`) and **hard USD spend caps**. Solo developers on the default `developer` profile use the GPU market with zero governance friction.

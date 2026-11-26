@@ -89,6 +89,28 @@ pub struct GgufModelSummary {
 
 pub struct GgufReader;
 
+impl GgufModelSummary {
+    /// Estimates total model weight bytes from tensor metadata.
+    ///
+    /// Multiplies each tensor's element count by bytes-per-element derived
+    /// from its GGUF tensor type. Quantized types (Q4_0..Q8_K, codes 2-21)
+    /// are estimated at ~1 byte/element; F16 at 2; F32 at 4. Defaults to 4
+    /// for unknown types. This is an estimate suitable for VRAM allocation
+    /// and layer-partition sizing, not an exact file-size measurement.
+    pub fn estimated_weight_bytes(&self) -> u64 {
+        self.tensors.iter().map(|t| {
+            let element_count: u64 = t.dimensions.iter().product();
+            let bytes_per_element: u64 = match t.tensor_type {
+                0 => 4, // F32
+                1 => 2, // F16
+                2..=21 => 1, // Quantized types (Q4_0..Q8_K) ~1 byte/element
+                _ => 4,   // Unknown: assume F32
+            };
+            element_count * bytes_per_element
+        }).sum()
+    }
+}
+
 impl GgufReader {
     pub fn parse_summary<R: Read + Seek>(reader: &mut R) -> Result<GgufModelSummary, GgufError> {
         let mut magic_buf = [0u8; 4];

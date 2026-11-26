@@ -18,7 +18,7 @@ import type {
   SandboxMode,
 } from "./registry.js";
 import type { SandboxAdapter } from "../safety/sandbox/iface.js";
-import type { PermissionEngine } from "./permission.js";
+import type { PermissionDecision, PermissionEngine } from "./permission.js";
 import { safeEnvironment } from "../utils/env.js";
 import { selectSandbox } from "../safety/sandbox/select.js";
 import {
@@ -100,8 +100,18 @@ export function createToolExecutor(opts: ToolExecutorOptions): ToolExecutor {
     }
   }
 
+  const checkPermission = (call: ToolCall): PermissionDecision => {
+    if (!permission) {
+      return { allowed: true, reason: "no permission engine configured", requiresApproval: false };
+    }
+    return permission.checkCall
+      ? permission.checkCall(call)
+      : permission.check(extractToolIntent(call, opts.cwd).check);
+  };
+
   return {
-    async execute(call: ToolCall, signal: AbortSignal): Promise<ToolResult> {
+    checkPermission,
+    async execute(call: ToolCall, signal: AbortSignal, approval?: { permissionApproved?: boolean }): Promise<ToolResult> {
       let tool = opts.registry.get(call.name);
       if (!tool && opts.lazyLoadPromise) {
         // MCP servers may still be loading — wait for the lazy-load to
@@ -114,13 +124,12 @@ export function createToolExecutor(opts: ToolExecutorOptions): ToolExecutor {
         const suggestions = closestMatches(call.name, available, 3);
         return toolError('tool_not_found', `Tool "${call.name}" is not registered. ${available.length} tools available. ${suggestions.length > 0 ? 'Did you mean: ' + suggestions.join(', ') + '?' : 'Use the tool registry list to see what is callable.'}`);
       }
-      if (permission) {
-        const decision = permission.checkCall
-          ? permission.checkCall(call)
-          : permission.check(extractToolIntent(call, opts.cwd).check);
-        if (!decision.allowed) {
-          return toolError('permission', `Permission denied: ${decision.reason}`);
-        }
+      const decision = checkPermission(call);
+      if (!decision.allowed) {
+        return toolError('permission', `Permission denied: ${decision.reason}`);
+      }
+      if (decision.requiresApproval && !opts.autoApprove && !approval?.permissionApproved) {
+        return toolError('permission', `Approval required: ${decision.reason}`);
       }
       const sandbox = await sandboxPromise;
       const ctx: ToolContext = {

@@ -7,14 +7,14 @@ Report vulnerabilities privately to:
 - **Salik Shah:** `security@dirgha.ai`
 - **Sabin Ranjit:** external security contributor
 
-We acknowledge vulnerability reports within **48 hours** and provide a deterministic remediation patch and CVE/CSAF advisory within **14 days**.
+Our response targets are acknowledgement within **48 hours** and a remediation status update within **14 days**. Patch, CVE, and CSAF timing depends on severity, reproducibility, and maintainer capacity; no fixed publication deadline is guaranteed.
 
 ## 2. Cryptographic & Runtime Security Invariants
 
-1. **Pre-Execution WASM Firewall (`crates/lokahi-gate`):** Every tool call, browser action, and subprocess command is evaluated in `<1 ms` against 15 normative software/web rules plus 3 Physical AI (`S0`/`S1`/`S2`) rules.
-2. **Rule 14 (Ahimsa 45-Second Timeout):** High-privilege (`S2`) actions—including payment checkouts, credential autofill, destructive filesystem operations, and physical robot hardware commands—require a verified human approval within 45 seconds. Silence equals refusal (`DENY_TIMEOUT`).
-3. **Zero-Exposure Credential Handling (`PrivacyFlow` + OS Keychain Vault):** Secrets and PII are replaced locally with `<SECRET_HANDLE_01>` before any cloud LLM request is transmitted. Saved credentials reside in an `AES-256-GCM` SQLite table sealed by the host OS keychain (Windows DPAPI, macOS Keychain, Linux `secret-tool`) and are only autofilled after verifying the active page's exact origin.
-4. **Generation-Bound DOM Integrity:** Browser actions require a matching `(generation, idx)` pair and `BLAKE3` DOM digest; stale DOM references fail closed (`STALE_DOM_GENERATION`).
+1. **Pre-Execution WASM Firewall (`crates/lokahi-gate`):** In LOKAHI enforce mode, governed tool calls are evaluated against the WebAssembly safety rules before execution. LOKAHI is off by default in the developer profile, and no fixed evaluation-latency guarantee is made.
+2. **S2 Approval Boundary:** Native Rust `S2` actions require a signed, single-use approval from one configured trusted approver, with a default 45-second lifetime. Silence, invalid signatures, and replayed nonces are refused. TypeScript approvals and native `lokahi.s2.v1` tickets are separate formats; multi-steward and k-of-n approval are not shipped.
+3. **Limited Secret Masking:** Privacy integrations replace registered secrets and a limited set of token prefixes with handles. They are not a comprehensive PII detector and do not guarantee that all sensitive data is removed before a model request.
+4. **Experimental Browser DOM Integrity:** The Firefox extension tracks DOM generations and node indices, but its DOM digest remains a client-side placeholder (`client_pending_native_hash`). Native `dom_verify_target` fails closed because no authoritative browser snapshot provider is connected; caller snapshots are not certified as live-page integrity.
 
 ## 3. Generative AI Policy & Provenance Disclosure (NLnet GenAI Policy v2.0 Compliance)
 
