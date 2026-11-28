@@ -42,9 +42,16 @@ test("v1 policy engine (dist/safety/policy.js) is upgraded with <1ms lokahi_gate
   assert.ok(blockedSsrf.reason.includes("lokahi-gate-wasm"));
 });
 
-test("dirgha doctor reports HEALTHY, v1 coding CLI integrated, and <25 MB native binary gate", async () => {
+test("dirgha doctor reports DEGRADED when the native host is missing, and <25 MB native binary gate", async () => {
   const rep = await runDoctor();
-  assert.equal(rep.status, "HEALTHY");
+  const nativePresent = resolveNativeBinary() !== null;
+  // The TypeScript CLI and WASM gate can be ready while the native kernel is not:
+  // that is a degraded install, never an unqualified HEALTHY.
+  assert.equal(rep.status, nativePresent ? "HEALTHY" : "DEGRADED");
+  if (!nativePresent) {
+    assert.match(rep.diagnosis, /native Rust kernel is not built/);
+    assert.match(rep.diagnosis, /build:native/);
+  }
   assert.equal(rep.v1_coding_cli_integrated, true);
   assert.equal(rep.lokahi_wasm_gate.lokahi_50_red_team, "50/50 PASS");
   assert.equal(rep.rust_native_host.under_25mb_gate, true);

@@ -1017,6 +1017,9 @@ Subcommands:
   gpu <list|providers|submit|certify|budget|jobs>
                                       Open GPU Cloud Market & provider onboarding
   scan [--sarif] [--scanners=...]     Opt-in Arniko security scan (OASIS SARIF 2.1)
+  policy <keygen|init|sign|verify|approve|evidence>
+                                      Sign, verify and approve LOKAHI/Ahimsa
+                                      policy manifests; run 'dirgha policy --help'
 
 Options:
   -m, --model <id>                    Model id (default from config)

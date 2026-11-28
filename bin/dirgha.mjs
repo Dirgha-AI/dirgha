@@ -188,8 +188,22 @@ export async function runDoctor() {
   const v1DistPresent = fs.existsSync(path.join(rootDir, "dist", "cli", "main.js"));
   const authenticatedProviders = discoverAuthenticatedProviders();
 
+  // Health must not claim more than was actually checked. The TypeScript CLI
+  // and the portable WASM gate can be ready while the native Rust kernel has
+  // never been built — and the native-only verbs then refuse to run. Calling
+  // that HEALTHY is how a user reads `doctor` as a green light for a command
+  // that cannot work.
+  const wasmHealthy = wasmCheck.redTeamPassed === 50 && wasmCheck.cAbiVerified;
+  const status = wasmHealthy && nativeBin ? "HEALTHY" : "DEGRADED";
+  const diagnosis = nativeBin
+    ? wasmHealthy
+      ? "TypeScript CLI, portable WASM gate and native Rust kernel are ready."
+      : "Native Rust kernel is present, but the portable WASM gate did not pass; inspect lokahi_wasm_gate."
+    : `TypeScript CLI ${v1DistPresent ? "is built and ready" : "is not built (run: npm run build)"}; the native Rust kernel is not built, so native-only verbs refuse to run. Run: npm run build:native (requires Rust: https://rustup.rs).`;
+
   const report = {
-    status: wasmCheck.redTeamPassed === 50 && wasmCheck.cAbiVerified ? "HEALTHY" : "DEGRADED",
+    status,
+    diagnosis,
     package: `@dirgha/code@${PKG_VERSION}`,
     kernel_version: PKG_VERSION,
     platform: `${process.platform}-${process.arch}`,
