@@ -21,7 +21,7 @@
 > **Part of the [Dirgha Suite](https://dirgha.ai)** — the open-source security harness and payment rail for AI, autonomous agents, and robots:
 > **Dirgha** (`v2.0.3`, runtime, gateway & host execution) · [`Arniko`](https://github.com/Dirgha-AI/arniko) (`v0.2.1`, code & supply-chain security) · [`LOKAHI`](https://github.com/Dirgha-AI/lokahi) (`v1.3.1`, deterministic policy engine) · [`Abundance`](https://github.com/Dirgha-AI/abundance-protocol) (non-custodial spend & payment rail, preview).
 
-Dirgha is an Apache-2.0 agent runtime and capability firewall that runs on your own machine with any model provider or local Ollama/llama.cpp model — or sits in front of Claude Code, Codex, OpenCode, and Gemini CLI over loopback. Solo developers get a fast terminal and desktop coding agent with zero governance overhead. Security and platform teams turn on signed LOKAHI rules, host-scoped Ed25519 grants, built-in Arniko secret scanning, and offline-verifiable receipts from the same binary.
+Dirgha is an Apache-2.0 agent runtime and capability firewall that runs on your own machine with any model provider or local Ollama/llama.cpp model — or sits in front of Claude Code, Codex, OpenCode, and Gemini CLI over loopback. Solo developers get a fast terminal and desktop coding agent with zero governance overhead. Security and platform teams turn on signed LOKAHI rules, host-scoped Ed25519 grants, built-in Arniko secret scanning, and offline-verifiable traces from the same binary.
 
 ```bash
 git clone https://github.com/Dirgha-AI/dirgha.git && cd dirgha
