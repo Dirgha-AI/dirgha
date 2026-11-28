@@ -9,12 +9,19 @@
 //! Ledger appends are strict: if the receipt cannot be written and fsynced the action fails and
 //! the caller gets an error instead of an observation. That is the opposite of the TypeScript
 //! audit writer this tree shipped before (SAL-212), which swallowed every append failure.
+//!
+//! Two modes share one action path. `serve` binds loopback and hands out an inbound port;
+//! [`dialout`] connects out to a relay, runs a Noise handshake, and opens no listening socket at
+//! all. The verification, execution and receipt code is the same for both.
+
+pub mod dialout;
 
 use dirgha_core::host::{
     host_id_for, verifying_key_from_hex, ActionEnvelope, Host, HostError, HostManifest, Observation,
     Receipt, ReceiptBody, CONTAINMENT_NONE, GENESIS_HASH, HOST_MANIFEST_SCHEMA,
 };
 use dirgha_core::verify_receipt_chain;
+use dirgha_channel::ChannelKey;
 use ed25519_dalek::SigningKey;
 use serde_json::json;
 use std::fs::{self, OpenOptions};
@@ -51,6 +58,8 @@ pub enum HostdError {
     Append(String),
     #[error("KEY_SEALING_UNAVAILABLE: {0}")]
     KeySealing(String),
+    #[error("CHANNEL: {0}")]
+    Channel(#[from] dirgha_channel::ChannelError),
 }
 
 /// One host's daemon state: what it registered, the key it signs with, where it writes.
@@ -113,11 +122,16 @@ impl HostState {
             &self.manifest.host.id, segment_seq, &receipts, &self.signing_key,
         )?)
     }
-    fn scratch_dir(&self) -> PathBuf {
+    /// Where this host keeps its keys, its pairing record and its ledger.
+    pub fn state_dir(&self) -> PathBuf {
         Path::new(&self.manifest.ledger_path)
             .parent()
             .unwrap_or_else(|| Path::new("."))
-            .join("scratch")
+            .to_path_buf()
+    }
+
+    fn scratch_dir(&self) -> PathBuf {
+        self.state_dir().join("scratch")
     }
 
     /// Append the receipt for an executed action. Strict by construction: a chain that no
@@ -180,14 +194,14 @@ fn load_or_seal_host_key(dir: &Path) -> Result<(SigningKey, &'static str), Hostd
         unseal_with_dpapi(&fs::read(&sealed_path)?)?
     } else if legacy_path.exists() {
         let seed = parse_seed(fs::read_to_string(&legacy_path)?.trim())?;
-        fs::write(&sealed_path, seal_with_dpapi(&seed)?)?;
+        fs::write(&sealed_path, dpapi_seal(&seed)?)?;
         fs::remove_file(&legacy_path)?;
         eprintln!("dirgha-hostd: migrated plaintext host.key to a DPAPI-sealed blob");
         seed
     } else {
         let mut seed = [0u8; 32];
         dirgha_core::fill_os_random_bytes(&mut seed)?;
-        fs::write(&sealed_path, seal_with_dpapi(&seed)?)?;
+        fs::write(&sealed_path, dpapi_seal(&seed)?)?;
         seed
     };
     Ok((SigningKey::from_bytes(&seed), SEALING_DPAPI))
@@ -277,7 +291,7 @@ unsafe extern "system" {
 const CRYPTPROTECT_UI_FORBIDDEN: u32 = 0x1;
 
 #[cfg(windows)]
-fn seal_with_dpapi(plain: &[u8]) -> Result<Vec<u8>, HostdError> {
+fn dpapi_seal(plain: &[u8]) -> Result<Vec<u8>, HostdError> {
     let mut out = DataBlob { cb_data: 0, pb_data: std::ptr::null_mut() };
     let input = DataBlob { cb_data: plain.len() as u32, pb_data: plain.as_ptr() as *mut u8 };
     let ok = unsafe {
@@ -301,6 +315,13 @@ fn seal_with_dpapi(plain: &[u8]) -> Result<Vec<u8>, HostdError> {
 
 #[cfg(windows)]
 fn unseal_with_dpapi(sealed: &[u8]) -> Result<[u8; 32], HostdError> {
+    dpapi_unseal(sealed)?
+        .try_into()
+        .map_err(|_| HostdError::KeySealing("unsealed key must be 32 bytes".to_string()))
+}
+
+#[cfg(windows)]
+fn dpapi_unseal(sealed: &[u8]) -> Result<Vec<u8>, HostdError> {
     let mut out = DataBlob { cb_data: 0, pb_data: std::ptr::null_mut() };
     let input = DataBlob { cb_data: sealed.len() as u32, pb_data: sealed.as_ptr() as *mut u8 };
     let mut description: *mut u16 = std::ptr::null_mut();
@@ -323,9 +344,41 @@ fn unseal_with_dpapi(sealed: &[u8]) -> Result<[u8; 32], HostdError> {
     }
     let plain = unsafe { std::slice::from_raw_parts(out.pb_data, out.cb_data as usize).to_vec() };
     unsafe { LocalFree(out.pb_data as *mut core::ffi::c_void) };
-    plain
-        .try_into()
-        .map_err(|_| HostdError::KeySealing("unsealed key must be 32 bytes".to_string()))
+    Ok(plain)
+}
+
+/// The channel's static key: its own key, sealed exactly the way K1 is. Persisted as hex halves so
+/// the host can print a fingerprint for a human to compare while no connection is open.
+pub fn load_or_create_channel_key(dir: &Path) -> Result<ChannelKey, HostdError> {
+    #[cfg(windows)]
+    {
+        let sealed = dir.join("channel.key.sealed");
+        if sealed.exists() {
+            let plain = dpapi_unseal(&fs::read(&sealed)?)?;
+            let text = String::from_utf8(plain).map_err(|e| HostdError::KeySealing(e.to_string()))?;
+            return ChannelKey::from_json(&text).map_err(|e| HostdError::KeySealing(e.to_string()));
+        }
+        let key = ChannelKey::generate().map_err(|e| HostdError::KeySealing(e.to_string()))?;
+        fs::write(&sealed, dpapi_seal(key.to_json().as_bytes())?)?;
+        Ok(key)
+    }
+    #[cfg(not(windows))]
+    {
+        if std::env::var("DIRGHA_HOSTD_ALLOW_PLAINTEXT_KEY").ok().as_deref() != Some("1") {
+            return Err(HostdError::KeySealing(
+                "no OS keystore binding exists for this platform; set DIRGHA_HOSTD_ALLOW_PLAINTEXT_KEY=1 to accept a 0600 plaintext channel key"
+                    .to_string(),
+            ));
+        }
+        let path = dir.join("channel.key");
+        if path.exists() {
+            return ChannelKey::from_json(&fs::read_to_string(&path)?)
+                .map_err(|e| HostdError::KeySealing(e.to_string()));
+        }
+        let key = ChannelKey::generate().map_err(|e| HostdError::KeySealing(e.to_string()))?;
+        fs::write(&path, key.to_json())?;
+        Ok(key)
+    }
 }
 
 /// Verify a ledger file offline with nothing but the host's public key.
@@ -442,17 +495,19 @@ fn handle_connection(stream: &mut TcpStream, state: &HostState) -> io::Result<()
     write_response(stream, status, &payload)
 }
 
-/// Verify, run, record. The order matters: nothing executes before the signature checks.
-fn handle_action(state: &HostState, body: &[u8]) -> (u16, String) {
+/// Verify, run, record. The order matters: nothing executes before the signature checks. Shared
+/// by the loopback server and the dial-out channel, so both accept exactly the same envelopes and
+/// both refuse in the same words.
+pub fn run_action(state: &HostState, body: &[u8]) -> Result<Observation, (u16, String)> {
     let envelope: ActionEnvelope = match serde_json::from_slice(body) {
         Ok(envelope) => envelope,
-        Err(e) => return (400, json!({ "error": format!("ACTION_INVALID: {e}") }).to_string()),
+        Err(e) => return Err((400, format!("ACTION_INVALID: {e}"))),
     };
     if let Err(e) = envelope.verify(&state.manifest.host, &state.manifest.authorized_signer_public_keys) {
-        return (403, json!({ "error": e.to_string() }).to_string());
+        return Err((403, e.to_string()));
     }
     if envelope.verb != VERB_RUN || !state.manifest.host.supports(VERB_RUN) {
-        return (409, json!({ "error": format!("VERB_NOT_SUPPORTED: {}", envelope.verb) }).to_string());
+        return Err((409, format!("VERB_NOT_SUPPORTED: {}", envelope.verb)));
     }
 
     let outcome = match execute_command(
@@ -461,14 +516,14 @@ fn handle_action(state: &HostState, body: &[u8]) -> (u16, String) {
         &state.scratch_dir(),
     ) {
         Ok(outcome) => outcome,
-        Err(e) => return (500, json!({ "error": e.to_string() }).to_string()),
+        Err(e) => return Err((500, e.to_string())),
     };
     let receipt = match state.append_receipt(&envelope, &outcome) {
         Ok(receipt) => receipt,
-        Err(e) => return (500, json!({ "error": e.to_string() }).to_string()),
+        Err(e) => return Err((500, e.to_string())),
     };
 
-    let observation = Observation {
+    Ok(Observation {
         action_id: envelope.action_id,
         host_id: state.manifest.host.id.clone(),
         verb: VERB_RUN.to_string(),
@@ -479,8 +534,14 @@ fn handle_action(state: &HostState, body: &[u8]) -> (u16, String) {
         timed_out: outcome.timed_out,
         duration_ms: outcome.duration_ms,
         receipt,
-    };
-    (200, serde_json::to_string(&observation).unwrap_or_default())
+    })
+}
+
+fn handle_action(state: &HostState, body: &[u8]) -> (u16, String) {
+    match run_action(state, body) {
+        Ok(observation) => (200, serde_json::to_string(&observation).unwrap_or_default()),
+        Err((status, error)) => (status, json!({ "error": error }).to_string()),
+    }
 }
 
 fn read_http_request(stream: &mut TcpStream) -> io::Result<(String, String, Vec<u8>)> {

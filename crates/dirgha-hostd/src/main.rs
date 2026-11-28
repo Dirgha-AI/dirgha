@@ -1,8 +1,10 @@
-//! `dirgha-hostd` CLI: `init`, `serve`, `host`.
+//! `dirgha-hostd` CLI: `init`, `serve`, `host`, `head`, `anchor`, `fingerprint`, `pair`, `connect`.
 //!
-//! Loopback only, no privileges, no configuration beyond a state directory.
+//! `serve` is loopback only. `connect` is dial-out only: it opens one outbound connection and no
+//! listening socket. No privileges, no configuration beyond a state directory.
 
-use dirgha_hostd::{bind, serve, HostState, LOOPBACK};
+use dirgha_hostd::dialout::{dial_out, DialOutConfig};
+use dirgha_hostd::{bind, load_or_create_channel_key, serve, HostState, LOOPBACK};
 use std::io::Write;
 use std::path::PathBuf;
 
@@ -20,6 +22,9 @@ fn main() {
             match HostState::init(&state_dir, port) {
                 Ok(state) => {
                     println!("{}", state.manifest.to_json().unwrap_or_default());
+                    if let Err(e) = print_fingerprint(&state_dir) {
+                        fail(&format!("cannot prepare the channel key: {e}"));
+                    }
                 }
                 Err(e) => fail(&format!("init failed: {e}")),
             }
@@ -55,6 +60,62 @@ fn main() {
             if let Err(e) = serve(listener, &state) {
                 fail(&format!("serve loop ended: {e}"));
             }
+        }
+        "connect" => {
+            let state = match HostState::load(&state_dir) {
+                Ok(state) => state,
+                Err(e) => fail(&format!("cannot load host state from {}: {e}", state_dir.display())),
+            };
+            let relay = match flag("--relay") {
+                Some(relay) => relay,
+                None => fail("connect needs --relay <host:port>"),
+            };
+            let slot = match flag("--slot") {
+                Some(slot) => slot,
+                None => fail("connect needs --slot <routing token agreed with the orchestrator>"),
+            };
+            let key = match load_or_create_channel_key(&state.state_dir()) {
+                Ok(key) => key,
+                Err(e) => fail(&format!("cannot load the channel key: {e}")),
+            };
+            let config = DialOutConfig {
+                relay,
+                slot,
+                pair_on_first_use: args.iter().any(|arg| arg == "--pair"),
+                expect_fingerprint: flag("--expect"),
+            };
+            if let Err(e) = dial_out(&state, &key, &config) {
+                fail(&format!("dial-out ended: {e}"));
+            }
+            let _ = std::io::stdout().flush();
+        }
+        "fingerprint" => {
+            if let Err(e) = print_fingerprint(&state_dir) {
+                fail(&format!("cannot load the channel key: {e}"));
+            }
+        }
+        "pair" => {
+            let fingerprint = match flag("--fingerprint") {
+                Some(fingerprint) => fingerprint,
+                None => fail("pair needs --fingerprint <the value read out of band>"),
+            };
+            let label = flag("--label").unwrap_or_else(|| "orchestrator".to_string());
+            let path = dirgha_channel::PairingFile::path_in(&state_dir);
+            let mut file = match dirgha_channel::PairingFile::load(&path) {
+                Ok(file) => file,
+                Err(e) => fail(&format!("cannot read {}: {e}", path.display())),
+            };
+            let normalized = dirgha_channel::normalize_fingerprint(&fingerprint);
+            if normalized.len() != 32 {
+                fail("a fingerprint is 32 hex characters (eight groups of four, dashed or not)");
+            }
+            if let Err(e) = file.record(&normalized, &label, dirgha_hostd::unix_now()) {
+                fail(&format!("cannot record the pairing: {e}"));
+            }
+            if let Err(e) = file.save(&path) {
+                fail(&format!("cannot write {}: {e}", path.display()));
+            }
+            println!("dirgha-hostd: paired with {normalized} ({label}) -> {}", path.display());
         }
         "host" => {
             let state = match HostState::load(&state_dir) {
@@ -109,9 +170,15 @@ fn main() {
     }
 }
 
+fn print_fingerprint(state_dir: &std::path::Path) -> Result<(), String> {
+    let key = load_or_create_channel_key(state_dir).map_err(|e| e.to_string())?;
+    println!("dirgha-hostd channel fingerprint: {}", key.fingerprint());
+    Ok(())
+}
+
 fn usage() {
     eprintln!(
-        "usage:\n  dirgha-hostd init  [--state <dir>] [--port <n>]\n  dirgha-hostd serve [--state <dir>] [--port <n>]\n  dirgha-hostd host  [--state <dir>]"
+        "usage:\n  dirgha-hostd init  [--state <dir>] [--port <n>]\n  dirgha-hostd serve [--state <dir>] [--port <n>]\n  dirgha-hostd host  [--state <dir>]\n  dirgha-hostd fingerprint [--state <dir>]\n  dirgha-hostd pair  [--state <dir>] --fingerprint <orch-fingerprint> [--label <name>]\n  dirgha-hostd connect [--state <dir>] --relay <host:port> --slot <hex> [--pair] [--expect <fingerprint>]"
     );
 }
 
