@@ -1,6 +1,6 @@
 # Dirgha Enterprise Stack — Commercial & Sovereign Deployment Guide
 
-> **Status (Dirgha 2.0.3):** Private deployment templates (Docker Compose, Kubernetes, Helm, Terraform) are maintained outside the public `Dirgha-AI/dirgha` repository. Contact `enterprise@dirgha.ai` for self-hosted in-VPC deployment bundles.
+> **Status (Dirgha 2.0.3):** Private deployment templates (Docker Compose, Kubernetes, Helm, Terraform) are maintained outside the public `Dirgha-AI/dirgha` repository. Contact `hello@dirgha.ai` for self-hosted in-VPC deployment bundles.
 
 Dirgha 2.0 is designed around **progressive governance**: solo developers get a fast, zero-friction local coding agent out of the box, while security teams, regulated enterprises, and robotics integrators can turn on **LOKAHI** policy enforcement, **Arniko** supply-chain scanning, **Ahimsa AI** impact manifests, and **Open GPU Cloud Market** data-residency controls using standard profiles or an IT-managed organization lock.
 
