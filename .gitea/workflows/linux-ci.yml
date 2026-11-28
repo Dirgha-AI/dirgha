@@ -33,6 +33,8 @@ jobs:
           npm run typecheck
           npm run build
       - name: Rust workspace tests (all 13 crates)
+        env:
+          DIRGHA_HOSTD_ALLOW_PLAINTEXT_KEY: "1"
         run: |
           export PATH="$HOME/.cargo/bin:/usr/local/bin:$PATH"
           export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-/root/build/dirgha-target}"

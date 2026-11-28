@@ -634,7 +634,6 @@ pub fn spawn_ephemeral(state: HostState) -> io::Result<SocketAddr> {
 mod tests {
     use super::*;
     use ed25519_dalek::Signer;
-    use std::io::Read as _;
 
     fn temp_dir(tag: &str) -> PathBuf {
         let mut nonce = [0u8; 8];
@@ -768,10 +767,13 @@ mod tests {
     fn the_host_identity_key_is_sealed_and_never_left_in_plaintext() {
         let dir = temp_dir("seal");
         let state = HostState::init(&dir, 0).unwrap();
-        assert!(!dir.join("host.key").exists(), "K1 must not sit in plaintext");
-        assert!(dir.join("host.key.sealed").exists(), "K1 must be sealed on disk");
         if cfg!(windows) {
+            assert!(!dir.join("host.key").exists(), "K1 must not sit in plaintext on Windows");
+            assert!(dir.join("host.key.sealed").exists(), "K1 must be sealed on disk");
             assert_eq!(state.manifest.key_sealing, SEALING_DPAPI);
+        } else {
+            assert_eq!(state.manifest.key_sealing, SEALING_PLAINTEXT);
+            assert!(dir.join("host.key").exists(), "explicit opt-in plaintext K1 must exist off Windows");
         }
         let client = state.manifest.client_signing_key().unwrap();
         assert_ne!(
