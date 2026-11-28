@@ -18,7 +18,7 @@ use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 #[cfg(unix)]
 use std::io::Read as _;
@@ -569,8 +569,8 @@ pub fn canonical_action_digest(proposal: &ActionProposal, approval_domain: Optio
     {
         return Err("joint velocity must be finite and the safety limit must be positive and finite");
     }
-    if approval_domain.is_some_and(|domain| !valid_workspace_id(domain)) {
-        return Err("approval domain must be a canonical audit workspace identity");
+    if approval_domain.is_some_and(|domain| !valid_approval_domain(domain)) {
+        return Err("approval domain must be a canonical workspace identity or a host:<id> domain");
     }
     let canonical = serde_json::json!({
         "tool_name": proposal.tool_name,
@@ -2263,6 +2263,425 @@ pub extern "C" fn lokahi_c_abi_evaluate_utf8(ptr: *const u8, len: usize, is_s2_c
         1
     } else {
         0
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Host-scoped policy
+//
+// The host dimension of a gate decision lives in `approval_domain`, which
+// `canonical_action_digest` already hashes and validates — not in a new field on
+// `ActionProposal`. A host domain is `host:<host_id>`, alongside the existing 64-hex workspace
+// identity, so an approval signed for one host can never verify for another: the domain is part
+// of the signed digest.
+//
+// Default is refusal. A host action needs a grant, a grant is only issued by a policy rule that
+// names the host, and the receipt records the host from the grant rather than from the request.
+// ---------------------------------------------------------------------------------------------
+
+/// Prefix that turns a host identity into an approval domain.
+pub const HOST_DOMAIN_PREFIX: &str = "host:";
+
+/// No policy rule names the host the caller wants to act on.
+pub const HOST_RULE_NO_MATCH: &str = "HOST-SCOPE-NO-RULE";
+/// No grant was issued for the presented nonce.
+pub const HOST_GRANT_NO_SUCH_GRANT: &str = "HOST-GRANT-UNKNOWN";
+/// The grant was already redeemed; a grant authorises one action.
+pub const HOST_GRANT_REPLAY: &str = "HOST-GRANT-REPLAY";
+/// The payload does not match the payload the grant was issued for.
+pub const HOST_GRANT_PAYLOAD_MISMATCH: &str = "HOST-GRANT-PAYLOAD-MISMATCH";
+/// The S2 approval was signed for a different host.
+pub const HOST_APPROVAL_MISMATCH: &str = "HOST-S2-APPROVAL-DOMAIN";
+
+/// `host:<host_id>` for an approval domain.
+pub fn host_domain(host_id: &str) -> String {
+    format!("{HOST_DOMAIN_PREFIX}{host_id}")
+}
+
+/// Canonical host identity: non-empty, at most 128 bytes of lowercase ASCII alphanumerics, `-`,
+/// `_` or `.`. Deliberately narrower than a free-form string, so a host domain can never collide
+/// with a workspace identity or carry path or query syntax.
+fn valid_host_identity(host_id: &str) -> bool {
+    !host_id.is_empty()
+        && host_id.len() <= 128
+        && host_id.bytes().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-' || byte == b'_' || byte == b'.'
+        })
+}
+
+/// An approval domain is either a canonical workspace identity or a canonical `host:<id>`.
+pub fn valid_approval_domain(domain: &str) -> bool {
+    valid_workspace_id(domain) || domain.strip_prefix(HOST_DOMAIN_PREFIX).is_some_and(valid_host_identity)
+}
+
+/// Which hosts a policy rule names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HostSelector {
+    /// Every canonical host identity.
+    Any,
+    /// Exactly these host identities.
+    Only(Vec<String>),
+}
+
+impl HostSelector {
+    fn names(&self, host_id: &str) -> bool {
+        match self {
+            Self::Any => valid_host_identity(host_id),
+            Self::Only(hosts) => hosts.iter().any(|host| host == host_id),
+        }
+    }
+}
+
+/// A policy rule that may authorise actions on a host.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostPolicyRule {
+    pub rule_id: String,
+    pub selector: HostSelector,
+}
+
+/// The gate's host policy. A host the rules do not name cannot be acted on at all.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HostPolicy {
+    rules: Vec<HostPolicyRule>,
+}
+
+impl HostPolicy {
+    pub fn new(rules: Vec<HostPolicyRule>) -> Self {
+        Self { rules }
+    }
+
+    pub fn rules(&self) -> &[HostPolicyRule] {
+        &self.rules
+    }
+
+    /// First rule that names this host, or `None` when the host is unnamed — which is a refusal,
+    /// never a fall-through.
+    pub fn rule_for(&self, host_id: &str) -> Option<&HostPolicyRule> {
+        if !valid_host_identity(host_id) {
+            return None;
+        }
+        self.rules.iter().find(|rule| rule.selector.names(host_id))
+    }
+
+    /// Issue the single-use grant that authorises one action on `claimed_host` for `payload`.
+    /// Refused when no rule names the host, so nothing dispatches.
+    pub fn grant(&self, claimed_host: &str, payload: &str, nonce: &str) -> Result<HostGrant, GateVerdict> {
+        let Some(rule) = self.rule_for(claimed_host) else {
+            return Err(GateVerdict::Deny {
+                rule_id: HOST_RULE_NO_MATCH.into(),
+                reason: format!("no host policy rule names '{claimed_host}'; host-scoped actions are refused by default"),
+            });
+        };
+        HostGrant::issue(&rule.rule_id, claimed_host, nonce, payload).map_err(|reason| GateVerdict::Deny {
+            rule_id: HOST_RULE_NO_MATCH.into(),
+            reason: reason.to_string(),
+        })
+    }
+}
+
+/// The gate's grant for one action on one host. Issued only by a policy rule that names the host.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostGrant {
+    pub rule_id: String,
+    pub host_id: String,
+    pub approval_domain: String,
+    pub nonce: String,
+    pub payload_digest: String,
+}
+
+impl HostGrant {
+    pub fn issue(rule_id: &str, host_id: &str, nonce: &str, payload: &str) -> Result<Self, &'static str> {
+        if !valid_host_identity(host_id) {
+            return Err("host identity must be canonical lowercase alphanumerics, '-', '_' or '.'");
+        }
+        if !valid_approval_nonce(nonce) {
+            return Err("grant nonce must be 32 lowercase hex characters");
+        }
+        Ok(Self {
+            rule_id: rule_id.to_string(),
+            host_id: host_id.to_string(),
+            approval_domain: host_domain(host_id),
+            nonce: nonce.to_string(),
+            payload_digest: blake3::hash(payload.as_bytes()).to_hex().to_string(),
+        })
+    }
+}
+
+/// Issued and redeemed grants. A grant authorises exactly one action.
+#[derive(Debug, Clone, Default)]
+pub struct GrantStore {
+    issued: BTreeMap<String, HostGrant>,
+    redeemed: BTreeSet<String>,
+}
+
+impl GrantStore {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn issue(&mut self, grant: HostGrant) {
+        self.issued.insert(grant.nonce.clone(), grant);
+    }
+
+    pub fn peek(&self, nonce: &str) -> Option<&HostGrant> {
+        self.issued.get(nonce)
+    }
+
+    pub fn is_redeemed(&self, nonce: &str) -> bool {
+        self.redeemed.contains(nonce)
+    }
+
+    /// Redeem a grant for exactly this payload. The replay check runs first, so a second use is
+    /// refused before the payload is examined at all.
+    pub fn redeem(&mut self, nonce: &str, payload_digest: &str) -> Result<HostGrant, GateVerdict> {
+        if self.redeemed.contains(nonce) {
+            return Err(GateVerdict::Deny {
+                rule_id: HOST_GRANT_REPLAY.into(),
+                reason: "host grant is single use and was already redeemed; the payload was not read".into(),
+            });
+        }
+        let Some(grant) = self.issued.get(nonce) else {
+            return Err(GateVerdict::Deny {
+                rule_id: HOST_GRANT_NO_SUCH_GRANT.into(),
+                reason: format!("no host grant was issued for nonce '{nonce}'"),
+            });
+        };
+        if grant.payload_digest != payload_digest {
+            return Err(GateVerdict::Deny {
+                rule_id: HOST_GRANT_PAYLOAD_MISMATCH.into(),
+                reason: "payload does not match the payload the host grant was issued for".into(),
+            });
+        }
+        let grant = grant.clone();
+        self.redeemed.insert(nonce.to_string());
+        Ok(grant)
+    }
+}
+
+/// What the gate records for an authorised host action. `host_id` comes from the grant.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostReceipt {
+    pub host_id: String,
+    pub rule_id: String,
+    pub approval_domain: String,
+    pub action_digest: String,
+    pub approval_nonce: Option<String>,
+}
+
+/// A request to act on a host. `claimed_host` is caller-supplied and therefore untrusted: it is
+/// only ever used to look up a policy rule, never recorded and never used as the receipt's host.
+#[derive(Debug, Clone)]
+pub struct HostActionRequest {
+    pub proposal: ActionProposal,
+    pub claimed_host: String,
+}
+
+/// Authorise one host action: redeem the grant named by the proposal's nonce, verify the S2
+/// approval against the grant's host domain, and return the receipt the ledger will record.
+pub fn authorize_host_action(
+    request: &HostActionRequest,
+    grants: &mut GrantStore,
+    context: &GateContext,
+) -> Result<HostReceipt, GateVerdict> {
+    let Some(nonce) = request.proposal.approval_nonce.as_deref() else {
+        return Err(GateVerdict::Deny {
+            rule_id: HOST_GRANT_NO_SUCH_GRANT.into(),
+            reason: "host actions require a grant nonce; none was presented".into(),
+        });
+    };
+    let payload_digest = blake3::hash(request.proposal.payload.as_bytes()).to_hex().to_string();
+    let grant = grants.redeem(nonce, &payload_digest)?;
+
+    if request.proposal.safety_class == SafetyClass::S2HardwareOrCritical {
+        let scoped = context.clone().with_approval_domain(grant.approval_domain.clone());
+        if !verify_s2_approval(&request.proposal, &scoped) {
+            return Err(GateVerdict::Deny {
+                rule_id: HOST_APPROVAL_MISMATCH.into(),
+                reason: format!(
+                    "S2 approval does not verify for host '{}'; an approval for another host cannot be replayed here",
+                    grant.host_id
+                ),
+            });
+        }
+    }
+
+    let digest = canonical_action_digest(&request.proposal, Some(&grant.approval_domain)).map_err(|reason| {
+        GateVerdict::Deny { rule_id: HOST_APPROVAL_MISMATCH.into(), reason: reason.to_string() }
+    })?;
+    Ok(HostReceipt {
+        host_id: grant.host_id,
+        rule_id: grant.rule_id,
+        approval_domain: grant.approval_domain,
+        action_digest: hex::encode(digest),
+        approval_nonce: Some(nonce.to_string()),
+    })
+}
+
+#[cfg(test)]
+mod host_scope_tests {
+    use super::*;
+    use std::time::Instant;
+
+    fn approver() -> SigningKey {
+        SigningKey::from_bytes(&[11u8; 32])
+    }
+
+    fn nonce(fill: char) -> String {
+        fill.to_string().repeat(32)
+    }
+
+    fn s2_proposal(payload: &str, nonce: &str) -> ActionProposal {
+        ActionProposal {
+            tool_name: "host_exec".into(),
+            payload: payload.into(),
+            safety_class: SafetyClass::S2HardwareOrCritical,
+            human_signature_verified: false,
+            approval_wait_ms: 0,
+            approval_signature_hex: None,
+            approver_public_key_hex: None,
+            approval_issued_at_unix_ms: Some(unix_time_ms()),
+            approval_nonce: Some(nonce.into()),
+            joint_velocity_rad_s: None,
+            max_joint_velocity_limit: None,
+        }
+    }
+
+    /// Sign an approval over the digest for `domain`, exactly as an approver would.
+    fn approve_for_domain(mut proposal: ActionProposal, domain: &str, key: &SigningKey) -> ActionProposal {
+        let digest = canonical_action_digest(&proposal, Some(domain)).unwrap();
+        proposal.approver_public_key_hex = Some(hex::encode(key.verifying_key().to_bytes()));
+        proposal.approval_signature_hex = Some(hex::encode(key.sign(&digest).to_bytes()));
+        proposal
+    }
+
+    fn policy_naming(hosts: &[&str]) -> HostPolicy {
+        HostPolicy::new(vec![HostPolicyRule {
+            rule_id: "HOST-EXEC-01".into(),
+            selector: HostSelector::Only(hosts.iter().map(|host| host.to_string()).collect()),
+        }])
+    }
+
+    fn context() -> GateContext {
+        GateContext::with_started_at(vec![approver().verifying_key()], Instant::now())
+    }
+
+    fn host_a() -> String {
+        "host-aaaa".into()
+    }
+
+    fn host_b() -> String {
+        "host-bbbb".into()
+    }
+
+    #[test]
+    fn host_domains_are_canonical_approval_domains() {
+        assert!(valid_approval_domain(&host_domain("host-aaaa")));
+        assert!(valid_approval_domain(&"a".repeat(64)));
+        assert!(!valid_approval_domain("host:"));
+        assert!(!valid_approval_domain("host:Host A"));
+        assert!(!valid_approval_domain("workspace:abc"));
+    }
+
+    #[test]
+    fn s2_approval_for_host_a_rejects_host_b() {
+        let payload = "{\"command\":\"move joint 1 to 0.2\"}";
+        let grant_nonce = nonce('1');
+        let mut grants = GrantStore::new();
+        grants.issue(HostGrant::issue("HOST-EXEC-01", &host_b(), &grant_nonce, payload).unwrap());
+
+        let proposal = s2_proposal(payload, &grant_nonce);
+        let signed_for_a = approve_for_domain(proposal, &host_domain(&host_a()), &approver());
+        let request = HostActionRequest { proposal: signed_for_a, claimed_host: host_a() };
+
+        let verdict = authorize_host_action(&request, &mut grants, &context()).unwrap_err();
+        match verdict {
+            GateVerdict::Deny { rule_id, reason } => {
+                assert_eq!(rule_id, HOST_APPROVAL_MISMATCH);
+                assert!(reason.contains("does not verify for host 'host-bbbb'"), "{reason}");
+            }
+            other => panic!("expected a refusal, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn host_scoped_proposal_without_matching_rule_is_refused() {
+        let policy = policy_naming(&[&host_a()]);
+        let grant_nonce = nonce('2');
+        let verdict = policy
+            .grant(&host_b(), "{\"command\":\"echo hi\"}", &grant_nonce)
+            .unwrap_err();
+        match verdict {
+            GateVerdict::Deny { rule_id, reason } => {
+                assert_eq!(rule_id, HOST_RULE_NO_MATCH);
+                assert!(reason.contains("no host policy rule names 'host-bbbb'"), "{reason}");
+            }
+            other => panic!("expected a refusal, got {other:?}"),
+        }
+
+        // Nothing dispatches: with no grant issued there is no nonce to redeem.
+        let mut grants = GrantStore::new();
+        let request = HostActionRequest {
+            proposal: s2_proposal("{\"command\":\"echo hi\"}", &grant_nonce),
+            claimed_host: host_b(),
+        };
+        let refusal = authorize_host_action(&request, &mut grants, &context()).unwrap_err();
+        assert!(matches!(refusal, GateVerdict::Deny { rule_id, .. } if rule_id == HOST_GRANT_NO_SUCH_GRANT));
+    }
+
+    #[test]
+    fn grant_is_single_use() {
+        let policy = policy_naming(&[&host_a()]);
+        let payload = "{\"command\":\"echo once\"}";
+        let grant_nonce = nonce('3');
+        let mut grants = GrantStore::new();
+        grants.issue(policy.grant(&host_a(), payload, &grant_nonce).unwrap());
+
+        let first = HostActionRequest {
+            proposal: s2_proposal(payload, &grant_nonce),
+            claimed_host: host_a(),
+        };
+        let signed = approve_for_domain(first.proposal, &host_domain(&host_a()), &approver());
+        let receipt = authorize_host_action(
+            &HostActionRequest { proposal: signed, claimed_host: host_a() },
+            &mut grants,
+            &context(),
+        )
+        .expect("first use is authorised");
+        assert_eq!(receipt.approval_nonce.as_deref(), Some(grant_nonce.as_str()));
+
+        // The replay carries a *different* payload: a payload check would report a mismatch, so a
+        // replay verdict proves the grant was refused before the payload was looked at.
+        let replay = HostActionRequest {
+            proposal: s2_proposal("not even json {{{", &grant_nonce),
+            claimed_host: host_a(),
+        };
+        let verdict = authorize_host_action(&replay, &mut grants, &context()).unwrap_err();
+        match verdict {
+            GateVerdict::Deny { rule_id, reason } => {
+                assert_eq!(rule_id, HOST_GRANT_REPLAY);
+                assert!(reason.contains("payload was not read"), "{reason}");
+            }
+            other => panic!("expected a replay refusal, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn receipt_names_the_host_from_the_grant() {
+        let policy = policy_naming(&[&host_a(), &host_b()]);
+        let payload = "{\"command\":\"echo hi\"}";
+        let grant_nonce = nonce('4');
+        let mut grants = GrantStore::new();
+        grants.issue(policy.grant(&host_a(), payload, &grant_nonce).unwrap());
+
+        // The request claims host-bbbb while the grant authorises host-aaaa.
+        let proposal = s2_proposal(payload, &grant_nonce);
+        let signed = approve_for_domain(proposal, &host_domain(&host_a()), &approver());
+        let request = HostActionRequest { proposal: signed, claimed_host: host_b() };
+
+        let receipt = authorize_host_action(&request, &mut grants, &context()).expect("granted");
+        assert_eq!(receipt.host_id, host_a());
+        assert_eq!(receipt.approval_domain, host_domain(&host_a()));
+        assert_eq!(receipt.rule_id, "HOST-EXEC-01");
     }
 }
 
