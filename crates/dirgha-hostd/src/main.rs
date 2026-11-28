@@ -115,7 +115,11 @@ fn main() {
             if let Err(e) = file.save(&path) {
                 fail(&format!("cannot write {}: {e}", path.display()));
             }
-            println!("dirgha-hostd: paired with {normalized} ({label}) -> {}", path.display());
+            println!(
+                "dirgha-hostd: paired with {} ({label}) -> {}",
+                dirgha_channel::display_fingerprint(&normalized),
+                path.display()
+            );
         }
         "host" => {
             let state = match HostState::load(&state_dir) {
