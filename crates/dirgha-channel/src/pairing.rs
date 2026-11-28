@@ -140,7 +140,10 @@ mod tests {
         let loaded = PairingFile::load(&path).unwrap();
         assert_eq!(loaded.check("abcd-1234-abcd-1234"), PairingCheck::Paired);
         assert_eq!(loaded.orchestrator.unwrap().paired_at_unix, 7);
-        assert_eq!(display_fingerprint("abcd1234abcd1234"), "abcd1234-abcd1234".to_string() + "-abcd1234");
+        assert_eq!(
+            display_fingerprint("abcd1234abcd1234abcd1234abcd1234"),
+            "abcd1234-abcd1234-abcd1234-abcd1234"
+        );
         let _ = fs::remove_file(&path);
     }
 }
