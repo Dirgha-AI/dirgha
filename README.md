@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/Dirgha-AI/.github/main/assets/dirgha_banner.png" alt="Dirgha — Open-Source Security Harness and Runtime for AI Agents" width="100%">
+  <img src="assets/banner.png" alt="Dirgha — Open-Source Security Harness and Runtime for AI Agents" width="100%">
 </p>
 
 # Dirgha
