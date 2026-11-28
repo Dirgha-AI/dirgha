@@ -1,0 +1,21 @@
+[package]
+name = "dirgha-relay"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Opaque relay for Dirgha dial-out hosts: pairs one host connection with one orchestrator connection by routing slot and copies bytes without keys."
+
+[lib]
+name = "dirgha_relay"
+path = "src/lib.rs"
+
+[[bin]]
+name = "dirgha-relay"
+path = "src/main.rs"
+
+[dependencies]
+thiserror = { workspace = true }
