@@ -15,13 +15,16 @@
 
 import type { AgentEvent, UsageTotal, Message, StopReason } from '../kernel/types.js';
 import type { EventStream } from '../kernel/event-stream.js';
+import type { HostGrant } from "./host-client.js";
 
 export type FleetAgentStatus =
   | 'pending'
   | 'running'
   | 'completed'
   | 'failed'
-  | 'cancelled';
+  | 'cancelled'
+  /** Terminal: the task's host became unreachable. It is never re-dispatched elsewhere. */
+  | 'lost';
 
 export type AgentType =
   | 'explore'
@@ -47,6 +50,10 @@ export interface FleetSubtask {
   model?: string;
   /** Explicit tool allowlist. Default: derived from `type`. */
   toolAllowlist?: string[];
+  /** Target host this subtask must run on. When set, the runner never spawns locally. */
+  host?: string;
+  /** Command dispatched to `host`. Defaults to `task`. */
+  hostCommand?: string;
 }
 
 /** Live state of a single fleet agent. */
@@ -70,6 +77,10 @@ export interface FleetAgent {
   stopReason?: StopReason;
   /** Child session id assigned by the agent loop. */
   sessionId?: string;
+  /** Host this agent was dispatched to, when the subtask named one. */
+  hostId?: string;
+  /** Why a task became `lost`; recorded so the run can say what happened. */
+  lossReason?: string;
   /** Full transcript (only populated after completion). */
   transcript?: Message[];
   /** Number of tool calls the agent successfully executed during the run.
@@ -88,6 +99,16 @@ export interface WorktreeHandle {
   repoRoot: string;
   /** HEAD commit at the time of creation. */
   baseCommit: string;
+}
+
+/** The slice of a host client the runner depends on; tests pass a stub. */
+export interface HostDispatchClient {
+  grant(hostId: string): Promise<HostGrant>;
+  dispatch(
+    grant: HostGrant,
+    command: string,
+    timeoutMs?: number,
+  ): Promise<{ stdout: string; stderr: string; exitCode: number | null }>;
 }
 
 /** Configuration for a fleet launch. */
@@ -122,6 +143,8 @@ export interface FleetConfig {
   onAgent?: (agent: FleetAgent) => void;
   /** Run ID for checkpoint files. Auto-generated if omitted. */
   runId?: string;
+  /** Client used for host-bound subtasks. Defaults to environment policy. */
+  hostClient?: HostDispatchClient;
   /** If true, worktrees are checked out from existing branches (resume mode). */
   reuseBranch?: boolean;
   /** Pre-configured team template name (e.g. "bugfix", "refactor"). When

@@ -33,6 +33,11 @@ import {
 import { openScratchpad, type ScratchpadHandle } from "./scratchpad.js";
 import { createScratchpadTools } from "./scratchpad-tools.js";
 import { createLedgerHook, fleetLedgerScope } from "./ledger-hook.js";
+import {
+  HostUnreachableError,
+  hostClientFromEnvironment,
+  type HostGrant,
+} from "./host-client.js";
 import { writeFleetState } from "./state.js";
 import {
   AGENT_TYPE_TOOLS,
@@ -42,6 +47,7 @@ import {
   type FleetEvent,
   type FleetResult,
   type FleetSubtask,
+  type HostDispatchClient,
   type WorktreeHandle,
 } from "./types.js";
 import { getTemplate, listTemplateNames } from "./templates.js";
@@ -99,7 +105,9 @@ export async function runFleet(config: FleetConfig): Promise<FleetResult> {
   const scratchpad = await openScratchpad(repoRoot, goalSlug);
   const ledgerScope = fleetLedgerScope(goalSlug);
 
-  for (const sub of subtasks) {
+  const { local: localSubtasks, host: hostSubtasks } = partitionSubtasks(subtasks);
+
+  for (const sub of localSubtasks) {
     const branch = `fleet/${goalSlug}/${sub.id}`;
     const handle = await createWorktree(branch, {
       repoRoot,
@@ -120,6 +128,22 @@ export async function runFleet(config: FleetConfig): Promise<FleetResult> {
     });
   }
 
+  for (const sub of hostSubtasks) {
+    // A host-bound task has no worktree and no branch: it runs where the host is.
+    agents.push({
+      id: sub.id,
+      subtask: sub,
+      status: "pending",
+      worktreePath: "",
+      branchName: "",
+      startedAt: 0,
+      output: "",
+      bytesWritten: 0,
+      usage: { inputTokens: 0, outputTokens: 0, cachedTokens: 0, costUsd: 0 },
+      hostId: sub.host,
+    });
+  }
+
   // Initial checkpoint before any agent runs.
   void writeFleetState(runId, goalSlug, config, agents).catch(() => {});
 
@@ -130,7 +154,7 @@ export async function runFleet(config: FleetConfig): Promise<FleetResult> {
   });
   for (const a of agents) config.onAgent?.(a);
 
-  await runWithConcurrency(agents, {
+  await runWithConcurrency(agents.filter((agent) => !agent.subtask.host), {
     providers,
     model,
     maxTurns: config.maxTurns ?? 15,
@@ -148,9 +172,16 @@ export async function runFleet(config: FleetConfig): Promise<FleetResult> {
     allAgents: agents,
   });
 
+  await runHostAgents(
+    agents.filter((agent) => Boolean(agent.subtask.host)),
+    config.hostClient ?? hostClientFromEnvironment(),
+    config.concurrency ?? 3,
+    config.timeoutMs ?? 10 * 60 * 1000,
+  );
+
   const successCount = agents.filter((a) => a.status === "completed").length;
   const failCount = agents.filter(
-    (a) => a.status === "failed" || a.status === "cancelled",
+    (a) => a.status === "failed" || a.status === "cancelled" || a.status === "lost",
   ).length;
   const durationMs = Date.now() - started;
   const totalTokens = agents.reduce<UsageTotal>(
@@ -184,9 +215,92 @@ export async function runFleet(config: FleetConfig): Promise<FleetResult> {
     durationMs,
     totalTokens,
     failed: agents.filter(
-      (a) => a.status === "failed" || a.status === "cancelled",
+      (a) => a.status === "failed" || a.status === "cancelled" || a.status === "lost",
     ),
   };
+}
+
+/* --------------------------- host dispatch ---------------------------- */
+
+/** Split subtasks by target. A hostless subtask stays on the local path, unchanged. */
+export function partitionSubtasks(subtasks: FleetSubtask[]): {
+  local: FleetSubtask[];
+  host: FleetSubtask[];
+} {
+  return {
+    local: subtasks.filter((subtask) => !subtask.host),
+    host: subtasks.filter((subtask) => Boolean(subtask.host)),
+  };
+}
+
+
+/**
+ * Dispatch one host-bound fleet task, and only that.
+ *
+ * A task whose host is gone is terminal as `lost`: it is never re-queued, never retried on
+ * another host, and never quietly run locally instead. Work does not migrate.
+ */
+export async function dispatchHostTask(
+  agent: FleetAgent,
+  client: HostDispatchClient,
+  timeoutMs?: number,
+): Promise<void> {
+  const hostId = agent.subtask.host;
+  if (!hostId) throw new Error("dispatchHostTask requires a subtask that names a host");
+  agent.hostId = hostId;
+  agent.status = "running";
+  agent.startedAt = Date.now();
+
+  let grant: HostGrant;
+  try {
+    grant = await client.grant(hostId);
+  } catch (error) {
+    // No grant, no dispatch. The denial names the rule that refused.
+    agent.status = "failed";
+    agent.completedAt = Date.now();
+    agent.error = (error as Error).message;
+    return;
+  }
+
+  try {
+    const command = agent.subtask.hostCommand ?? agent.subtask.task;
+    const result = await client.dispatch(grant, command, timeoutMs);
+    agent.output = result.stdout;
+    if (result.exitCode === 0) {
+      agent.status = "completed";
+    } else {
+      agent.status = "failed";
+      agent.error = `host command exited ${String(result.exitCode)}: ${result.stderr}`.trim();
+    }
+  } catch (error) {
+    const unreachable = error instanceof HostUnreachableError;
+    agent.status = unreachable ? "lost" : "failed";
+    agent.error = (error as Error).message;
+    if (unreachable) agent.lossReason = (error as Error).message;
+  } finally {
+    agent.completedAt = Date.now();
+  }
+}
+
+/** Run host-bound agents under the same bounded concurrency as local ones. */
+async function runHostAgents(
+  agents: FleetAgent[],
+  client: HostDispatchClient,
+  concurrency: number,
+  timeoutMs: number,
+): Promise<void> {
+  const queue = [...agents];
+  const inflight = new Set<Promise<void>>();
+  while (queue.length > 0 || inflight.size > 0) {
+    while (inflight.size < Math.max(1, concurrency) && queue.length > 0) {
+      const agent = queue.shift()!;
+      const p = dispatchHostTask(agent, client, timeoutMs).finally(() => {
+        inflight.delete(p);
+      });
+      inflight.add(p);
+    }
+    if (inflight.size > 0) await Promise.race(inflight);
+  }
 }
 
 /* --------------------------- internals ---------------------------- */
