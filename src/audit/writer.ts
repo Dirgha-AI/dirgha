@@ -41,3 +41,17 @@ export async function appendAudit(partial: { kind: string; actor?: string; summa
     await appendFile(AUDIT_FILE, JSON.stringify(entry) + '\n', 'utf8');
   } catch { /* never break the CLI run for an audit write */ }
 }
+
+/**
+ * Strict append for callers whose invariant is "the record exists, or the run fails"
+ * (SAL-212). Nothing is swallowed: a failed mkdir or write rejects and the caller must
+ * abort. Kept separate from `appendAudit` so the forgiving behaviour above stays intact for
+ * callers that treat a missing audit line as a degraded feature. The host receipt ledger does
+ * not use this module at all — `dirgha_hostd::HostState::append_receipt` is already strict.
+ */
+export async function appendAuditStrict(partial: { kind: string; actor?: string; summary?: string; [key: string]: unknown }): Promise<void> {
+  await mkdir(AUDIT_DIR, { recursive: true });
+  ensured = true;
+  const entry = { ts: new Date().toISOString(), ...partial };
+  await appendFile(AUDIT_FILE, JSON.stringify(entry) + '\n', 'utf8');
+}

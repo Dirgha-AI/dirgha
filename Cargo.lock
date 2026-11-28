@@ -264,6 +264,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "dirgha-hostd"
+version = "2.0.2"
+dependencies = [
+ "dirgha-core",
+ "ed25519-dalek",
+ "hex",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "dtrack-rs"
 version = "2.0.2"
 dependencies = [

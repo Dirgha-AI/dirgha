@@ -50,6 +50,7 @@ const V2_KERNEL_VERBS = new Set([
   "computer",
   "live-llm",
   "providers",
+  "evidence",
 ]);
 
 /**

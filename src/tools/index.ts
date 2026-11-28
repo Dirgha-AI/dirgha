@@ -28,12 +28,14 @@ import { graphNeighborsTool } from "./graph-neighbors.js";
 import { graphTraverseTool } from "./graph-traverse.js";
 import { transactionalWriteTool } from "./transactional-write.js";
 import { dbWorkspaceInfoTool } from "./db-workspace-info.js";
+import { hostExecTool } from "./host-exec.js";
 
 import { agentServerTool } from "./agent-server.js";
 import { gpuComputeTool } from "./gpu-compute.js";
 import { imageGenerateTool, videoGenerateTool, audioGenerateTool, speechToTextTool } from "./studio.js";
 
 export { createMultimodalTool } from "./multimodal.js";
+export { hostExecTool } from "./host-exec.js";
 
 export { createCronTool } from "./cron.js";
 export { createCheckpointTool } from "./checkpoint.js";
@@ -59,6 +61,7 @@ export * from "./lsp-hover.js";
 export * from "./lsp-symbols.js";
 
 export const builtInTools: Tool[] = [
+  hostExecTool,
   fsReadTool,
   fsWriteTool,
   fsEditTool,

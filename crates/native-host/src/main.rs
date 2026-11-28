@@ -49,6 +49,7 @@ fn main() {
         }
         "acceptance" => run_cli_acceptance(),
         "live-llm" => run_cli_live_llm(args.get(2).map(|s| s.as_str())),
+        "evidence" => run_cli_evidence(&args[2..]),
         "providers" => run_cli_providers(),
         "--self-test" => run_self_test_and_benchmark(),
         _ => {
@@ -931,4 +932,53 @@ mod tests {
         assert!(components.iter().all(|component| component.version == env!("CARGO_PKG_VERSION")));
         assert!(components.iter().all(|component| component.purl.ends_with(&format!("@{}", env!("CARGO_PKG_VERSION")))));
     }
+}
+
+/// CLI Subcommand: `dirgha evidence verify --receipt <ledger.jsonl> --pubkey <host.pub>`.
+///
+/// Offline by construction: it reads two files, recomputes the BLAKE3 chain, and checks every
+/// Ed25519 signature. No daemon, no socket, no network. Exit code 2 on any break.
+fn run_cli_evidence(args: &[String]) {
+    let sub = args.first().map(|s| s.as_str()).unwrap_or("verify");
+    let flag = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
+    if sub != "verify" {
+        eprintln!("usage: dirgha evidence verify --receipt <path> --pubkey <path>");
+        std::process::exit(2);
+    }
+    let (Some(receipt_path), Some(pubkey_arg)) = (flag("--receipt"), flag("--pubkey")) else {
+        eprintln!("usage: dirgha evidence verify --receipt <path> --pubkey <path>");
+        std::process::exit(2);
+    };
+
+    let pubkey_hex = fs::read_to_string(&pubkey_arg)
+        .map(|s| s.trim().to_string())
+        .unwrap_or_else(|_| pubkey_arg.trim().to_string());
+    let fail = |reason: String| -> ! {
+        println!("{}", serde_json::json!({ "verified": false, "receipt": receipt_path, "error": reason }));
+        std::process::exit(2);
+    };
+
+    let key = match dirgha_core::host::verifying_key_from_hex(&pubkey_hex) {
+        Ok(key) => key,
+        Err(e) => fail(e.to_string()),
+    };
+    let receipts = match dirgha_core::host::read_receipts(&receipt_path) {
+        Ok(receipts) => receipts,
+        Err(e) => fail(e.to_string()),
+    };
+    if let Err(e) = dirgha_core::host::verify_receipt_chain(&receipts, &key) {
+        fail(e.to_string());
+    }
+
+    let head = receipts.last().map(|r| r.entry_hash.clone()).unwrap_or_default();
+    println!(
+        "{}",
+        serde_json::json!({
+            "verified": true,
+            "receipt": receipt_path,
+            "entries": receipts.len(),
+            "host_id": receipts[0].host_id,
+            "head": head,
+        })
+    );
 }

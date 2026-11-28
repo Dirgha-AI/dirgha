@@ -6,6 +6,13 @@
 //! 3. **Sliding-Window Context Compaction** (`prepareStep` 2-image / 6-tool rule from `xiryn`).
 //! 4. **Safety Classes (`S0`/`S1`/`S2`) & L3 Lazy-Load Plugin Manifests**.
 
+
+pub mod host;
+
+pub use host::{
+    verify_receipt_chain, ActionEnvelope, Host, HostError, HostManifest, Observation as HostObservation, Receipt,
+    ReceiptBody,
+};
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use std::fs;

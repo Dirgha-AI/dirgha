@@ -1,0 +1,564 @@
+//! Host contract for Dirgha remote execution — slice 1: exactly one host.
+//!
+//! # Where the shape comes from
+//!
+//! The action/observation split is assimilated from OpenHands' runtime contract
+//! (`openhands/runtime/client/runtime.py` and
+//! `openhands/runtime/impl/action_execution/action_execution_client.py`): a backend sends an
+//! `Action` — `{"action": "run", "args": {"command": ...}}` — to an Action Execution Server
+//! co-located with the target, and receives an `Observation` back over REST. Dirgha keeps that
+//! shape verbatim (`ActionEnvelope` is the Action plus an identity, `Observation` is the
+//! Observation) and adds the two guarantees OpenHands leaves to the transport:
+//!
+//! 1. an Ed25519 signature over the envelope, checked against the key the host registered, and
+//! 2. a hash-chained `Receipt` for every action that actually ran, verifiable offline by a
+//!    third party holding nothing but the host's public key.
+//!
+//! Deliberately absent from this module: fleet scheduling, host discovery, key rotation, and
+//! any transport (see `docs/host-exec.md`).
+
+use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::Path;
+use thiserror::Error;
+
+/// Schema tag for a serialised [`Host`].
+pub const HOST_SCHEMA: &str = "dirgha.host/v1";
+/// Schema tag for a serialised [`HostManifest`].
+pub const HOST_MANIFEST_SCHEMA: &str = "dirgha.host.manifest/v1";
+/// The only containment tier this slice can honestly declare: the host runs the command as its
+/// own user with no sandbox. An unstated tier is indistinguishable from an enforced one.
+pub const CONTAINMENT_NONE: &str = "none";
+
+/// The chain's parent hash for `seq == 0`.
+pub const GENESIS_HASH: &str = "0000000000000000000000000000000000000000000000000000000000000000";
+
+/// Failures that must abort an action instead of degrading it.
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum HostError {
+    #[error("HOST_KEY_INVALID: {0}")]
+    InvalidKey(String),
+    #[error("HOST_MANIFEST_INVALID: {0}")]
+    Manifest(String),
+    #[error("HOST_ID_MISMATCH: envelope targets '{envelope}', host is '{host}'")]
+    HostMismatch { envelope: String, host: String },
+    #[error("SIGNATURE_MISMATCH: action envelope '{action_id}' did not verify against the registered host key")]
+    SignatureMismatch { action_id: String },
+    #[error("VERB_NOT_SUPPORTED: host '{host}' does not advertise verb '{verb}'")]
+    VerbNotSupported { host: String, verb: String },
+    #[error("RECEIPT_CHAIN_BROKEN: {reason} (seq {seq})")]
+    ChainBroken { seq: u64, reason: String },
+}
+
+/// A stable host id derived from the registered public key, so re-running `init` on the same
+/// key yields the same identity, and any client can derive it from the published key alone.
+pub fn host_id_for(key: &VerifyingKey) -> String {
+    format!("host-{}", &blake3::hash(&key.to_bytes()).to_hex().to_string()[..16])
+}
+
+/// A host Dirgha can act on: its identity, the key it registered, what it will run, and where
+/// its manifest lives. Serialised to JSON as the `tools/list`-visible target of `host_exec`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Host {
+    pub schema: String,
+    pub id: String,
+    pub public_key_hex: String,
+    pub capabilities: Vec<String>,
+    pub manifest_path: String,
+}
+
+impl Host {
+    pub fn new(
+        id: impl Into<String>,
+        verifying_key: &VerifyingKey,
+        capabilities: &[&str],
+        manifest_path: impl Into<String>,
+    ) -> Self {
+        Self {
+            schema: HOST_SCHEMA.to_string(),
+            id: id.into(),
+            public_key_hex: hex::encode(verifying_key.to_bytes()),
+            capabilities: capabilities.iter().map(|c| c.to_string()).collect(),
+            manifest_path: manifest_path.into(),
+        }
+    }
+
+    pub fn to_json(&self) -> Result<String, HostError> {
+        serde_json::to_string_pretty(self).map_err(|e| HostError::Manifest(e.to_string()))
+    }
+
+    pub fn from_json(raw: &str) -> Result<Self, HostError> {
+        let host: Self = serde_json::from_str(raw).map_err(|e| HostError::Manifest(e.to_string()))?;
+        host.verifying_key()?;
+        Ok(host)
+    }
+
+    pub fn verifying_key(&self) -> Result<VerifyingKey, HostError> {
+        let bytes = hex::decode(&self.public_key_hex)
+            .map_err(|e| HostError::InvalidKey(format!("public key is not hex: {e}")))?;
+        let arr: [u8; 32] = bytes
+            .try_into()
+            .map_err(|_| HostError::InvalidKey("public key must be 32 bytes".to_string()))?;
+        VerifyingKey::from_bytes(&arr).map_err(|e| HostError::InvalidKey(e.to_string()))
+    }
+
+    pub fn supports(&self, verb: &str) -> bool {
+        self.capabilities.iter().any(|c| c == verb)
+    }
+}
+
+/// What `hostd` publishes about itself: the [`Host`] (identity key K1), its loopback address,
+/// where the ledger and keys live, and which operator keys (K2) may sign actions.
+///
+/// Two keys, deliberately: K1 is the host's identity, generated by the daemon, sealed with the
+/// OS keystore and used only to sign receipts — it never leaves the host in the clear. K2 is the
+/// operator credential the kernel signs envelopes with, and the manifest names the K2 keys this
+/// host will accept. Slice 1 registers exactly one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostManifest {
+    pub schema: String,
+    pub host: Host,
+    pub listen: String,
+    pub ledger_path: String,
+    /// The operator credential the caller signs envelopes with (hex seed).
+    pub client_key_path: String,
+    pub public_key_path: String,
+    /// Public keys this host accepts envelope signatures from. Never empty.
+    pub authorized_signer_public_keys: Vec<String>,
+    /// How K1 is protected at rest: `dpapi-user` or `plaintext-file`.
+    pub key_sealing: String,
+}
+
+impl HostManifest {
+    pub fn load(path: impl AsRef<Path>) -> Result<Self, HostError> {
+        let raw = fs::read_to_string(path).map_err(|e| HostError::Manifest(e.to_string()))?;
+        let manifest: Self = serde_json::from_str(&raw).map_err(|e| HostError::Manifest(e.to_string()))?;
+        if manifest.schema != HOST_MANIFEST_SCHEMA {
+            return Err(HostError::Manifest(format!("unexpected schema '{}'", manifest.schema)));
+        }
+        if manifest.authorized_signer_public_keys.is_empty() {
+            return Err(HostError::Manifest("no authorized signer keys registered".to_string()));
+        }
+        Ok(manifest)
+    }
+
+    pub fn to_json(&self) -> Result<String, HostError> {
+        serde_json::to_string_pretty(self).map_err(|e| HostError::Manifest(e.to_string()))
+    }
+
+    /// Load the operator credential and refuse it unless the manifest registered its public key,
+    /// so a swapped key file cannot sign for a host that never accepted it.
+    pub fn client_signing_key(&self) -> Result<SigningKey, HostError> {
+        let raw = fs::read_to_string(&self.client_key_path).map_err(|e| HostError::InvalidKey(e.to_string()))?;
+        let bytes = hex::decode(raw.trim()).map_err(|e| HostError::InvalidKey(e.to_string()))?;
+        let seed: [u8; 32] = bytes
+            .try_into()
+            .map_err(|_| HostError::InvalidKey("client key must be 32 bytes".to_string()))?;
+        let key = SigningKey::from_bytes(&seed);
+        let public_hex = hex::encode(key.verifying_key().to_bytes());
+        if !self.authorized_signer_public_keys.iter().any(|k| k == &public_hex) {
+            return Err(HostError::InvalidKey(format!(
+                "client key is not registered with host '{}'",
+                self.host.id
+            )));
+        }
+        Ok(key)
+    }
+}
+
+/// The Action half of the OpenHands contract, with an identity and a signature attached.
+/// Built by the kernel, verified by `hostd` before anything runs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActionEnvelope {
+    pub action_id: String,
+    pub host_id: String,
+    /// The single non-destructive verb of this slice: `run`.
+    pub verb: String,
+    pub command: String,
+    pub timeout_ms: u64,
+    pub issued_at_unix: u64,
+    pub signer_public_key_hex: String,
+    pub signature_hex: String,
+}
+
+impl ActionEnvelope {
+    /// Build an unsigned envelope. `action_id` is 16 bytes of OS randomness, hex-encoded.
+    pub fn unsigned(
+        host: &Host,
+        verb: impl Into<String>,
+        command: impl Into<String>,
+        timeout_ms: u64,
+        issued_at_unix: u64,
+    ) -> Result<Self, HostError> {
+        let mut nonce = [0u8; 16];
+        crate::fill_os_random_bytes(&mut nonce).map_err(|e| HostError::InvalidKey(e.to_string()))?;
+        Ok(Self {
+            action_id: hex::encode(nonce),
+            host_id: host.id.clone(),
+            verb: verb.into(),
+            command: command.into(),
+            timeout_ms,
+            issued_at_unix,
+            signer_public_key_hex: String::new(),
+            signature_hex: String::new(),
+        })
+    }
+
+    /// Canonical bytes the signature covers: newline-joined fields, no JSON, so field order or
+    /// whitespace in transit can never change the meaning of a signature.
+    pub fn signing_message(&self) -> Vec<u8> {
+        format!(
+            "dirgha.host.action/v1\n{}\n{}\n{}\n{}\n{}\n{}",
+            self.action_id, self.host_id, self.verb, self.command, self.timeout_ms, self.issued_at_unix
+        )
+        .into_bytes()
+    }
+
+    /// Sign with the operator credential (K2). Any key can sign here; whether the host accepts
+    /// it is decided by the keys its manifest registered.
+    pub fn sign(mut self, key: &SigningKey) -> Result<Self, HostError> {
+        self.signer_public_key_hex = hex::encode(key.verifying_key().to_bytes());
+        self.signature_hex = hex::encode(key.sign(&self.signing_message()).to_bytes());
+        Ok(self)
+    }
+
+    /// Fail-closed signature check: the envelope must name this host and be signed by one of the
+    /// operator keys the manifest registered — never by a key the envelope merely carries.
+    pub fn verify(&self, host: &Host, authorized_signer_keys: &[String]) -> Result<(), HostError> {
+        if self.host_id != host.id {
+            return Err(HostError::HostMismatch {
+                envelope: self.host_id.clone(),
+                host: host.id.clone(),
+            });
+        }
+        if !authorized_signer_keys.iter().any(|k| k == &self.signer_public_key_hex) {
+            return Err(HostError::SignatureMismatch { action_id: self.action_id.clone() });
+        }
+        let registered = verifying_key_from_hex(&self.signer_public_key_hex)?;
+        let sig_bytes = hex::decode(&self.signature_hex)
+            .map_err(|_| HostError::SignatureMismatch { action_id: self.action_id.clone() })?;
+        let sig_arr: [u8; 64] = sig_bytes
+            .try_into()
+            .map_err(|_| HostError::SignatureMismatch { action_id: self.action_id.clone() })?;
+        registered
+            .verify(&self.signing_message(), &Signature::from_bytes(&sig_arr))
+            .map_err(|_| HostError::SignatureMismatch { action_id: self.action_id.clone() })
+    }
+}
+
+/// One ledger entry: what ran, on which host, and what came back, chained by BLAKE3 and signed
+/// with the host key so the chain is self-contained evidence.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Receipt {
+    pub schema: String,
+    pub seq: u64,
+    pub host_id: String,
+    pub action_id: String,
+    pub verb: String,
+    /// Containment tier the action ran at. `none` today, stated rather than implied.
+    pub containment: String,
+    /// BLAKE3 of the exact command string. The command itself stays out of the ledger so a
+    /// receipt can be handed to a third party without leaking arguments (tokens, paths).
+    pub command_digest: String,
+    pub exit_code: Option<i32>,
+    pub stdout_digest: String,
+    pub stderr_digest: String,
+    pub timed_out: bool,
+    pub duration_ms: u64,
+    pub completed_at_unix: u64,
+    pub prev_hash: String,
+    pub entry_hash: String,
+    pub ed25519_pubkey_hex: String,
+    pub ed25519_sig_hex: String,
+}
+
+/// Fields of a receipt the host computes before hashing; the hashes and signature are derived.
+#[derive(Debug, Clone)]
+pub struct ReceiptBody {
+    pub seq: u64,
+    pub host_id: String,
+    pub action_id: String,
+    pub verb: String,
+    pub containment: String,
+    pub command: String,
+    pub exit_code: Option<i32>,
+    pub stdout: String,
+    pub stderr: String,
+    pub timed_out: bool,
+    pub duration_ms: u64,
+    pub completed_at_unix: u64,
+    pub prev_hash: String,
+}
+
+impl Receipt {
+    /// Hash and sign a [`ReceiptBody`] into a chain entry.
+    pub fn seal(body: ReceiptBody, key: &SigningKey) -> Self {
+        let mut receipt = Self {
+            schema: "dirgha.host.receipt/v1".to_string(),
+            seq: body.seq,
+            host_id: body.host_id,
+            action_id: body.action_id,
+            verb: body.verb,
+            containment: body.containment,
+            command_digest: blake3::hash(body.command.as_bytes()).to_hex().to_string(),
+            exit_code: body.exit_code,
+            stdout_digest: blake3::hash(body.stdout.as_bytes()).to_hex().to_string(),
+            stderr_digest: blake3::hash(body.stderr.as_bytes()).to_hex().to_string(),
+            timed_out: body.timed_out,
+            duration_ms: body.duration_ms,
+            completed_at_unix: body.completed_at_unix,
+            prev_hash: body.prev_hash,
+            entry_hash: String::new(),
+            ed25519_pubkey_hex: hex::encode(key.verifying_key().to_bytes()),
+            ed25519_sig_hex: String::new(),
+        };
+        receipt.entry_hash = receipt.compute_hash();
+        receipt.ed25519_sig_hex = hex::encode(key.sign(receipt.entry_hash.as_bytes()).to_bytes());
+        receipt
+    }
+
+    fn chain_material(&self) -> String {
+        format!(
+            "dirgha.host.receipt/v1\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+            self.seq,
+            self.host_id,
+            self.action_id,
+            self.verb,
+            self.containment,
+            self.command_digest,
+            self.exit_code.map(|c| c.to_string()).unwrap_or_else(|| "null".to_string()),
+            self.stdout_digest,
+            self.stderr_digest,
+            self.timed_out,
+            self.duration_ms,
+            self.completed_at_unix,
+            self.prev_hash
+        )
+    }
+
+    pub fn compute_hash(&self) -> String {
+        blake3::hash(self.chain_material().as_bytes()).to_hex().to_string()
+    }
+
+    pub fn verify_signature(&self, key: &VerifyingKey) -> Result<(), HostError> {
+        let mismatch = || HostError::SignatureMismatch { action_id: self.action_id.clone() };
+        let sig_bytes = hex::decode(&self.ed25519_sig_hex).map_err(|_| mismatch())?;
+        let sig_arr: [u8; 64] = sig_bytes.try_into().map_err(|_| mismatch())?;
+        key.verify(self.entry_hash.as_bytes(), &Signature::from_bytes(&sig_arr))
+            .map_err(|_| mismatch())
+    }
+}
+
+/// The Observation half of the OpenHands contract: what the host saw when it ran the Action,
+/// carrying the receipt that proves it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Observation {
+    pub action_id: String,
+    pub host_id: String,
+    pub verb: String,
+    pub containment: String,
+    pub exit_code: Option<i32>,
+    pub stdout: String,
+    pub stderr: String,
+    pub timed_out: bool,
+    pub duration_ms: u64,
+    pub receipt: Receipt,
+}
+
+impl Observation {
+    /// Check the observation names the host that ran it, that its receipt belongs to this
+    /// action on this host, and that the receipt's signature is the host's.
+    pub fn verify(&self, host: &Host) -> Result<(), HostError> {
+        if self.host_id != host.id {
+            return Err(HostError::HostMismatch { envelope: self.host_id.clone(), host: host.id.clone() });
+        }
+        let broken = |reason: &str| HostError::ChainBroken { seq: self.receipt.seq, reason: reason.to_string() };
+        if self.receipt.host_id != host.id {
+            return Err(broken("receipt names a different host"));
+        }
+        if self.receipt.action_id != self.action_id {
+            return Err(broken("receipt names a different action"));
+        }
+        if self.receipt.compute_hash() != self.receipt.entry_hash {
+            return Err(broken("receipt hash does not match its contents"));
+        }
+        self.receipt.verify_signature(&host.verifying_key()?)
+    }
+}
+
+/// Read a JSONL receipt ledger from disk for offline verification. A malformed line fails the
+/// whole read: an entry that cannot be parsed is a break, not a line to skip.
+pub fn read_receipts(path: impl AsRef<Path>) -> Result<Vec<Receipt>, HostError> {
+    let raw = fs::read_to_string(path).map_err(|e| HostError::ChainBroken {
+        seq: 0,
+        reason: format!("cannot read ledger: {e}"),
+    })?;
+    let mut receipts = Vec::new();
+    for (idx, line) in raw.lines().enumerate() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let receipt: Receipt = serde_json::from_str(line).map_err(|e| HostError::ChainBroken {
+            seq: idx as u64,
+            reason: format!("unparsable entry: {e}"),
+        })?;
+        receipts.push(receipt);
+    }
+    Ok(receipts)
+}
+
+pub fn verifying_key_from_hex(hex_str: &str) -> Result<VerifyingKey, HostError> {
+    let bytes = hex::decode(hex_str.trim()).map_err(|e| HostError::InvalidKey(e.to_string()))?;
+    let arr: [u8; 32] = bytes
+        .try_into()
+        .map_err(|_| HostError::InvalidKey("public key must be 32 bytes".to_string()))?;
+    VerifyingKey::from_bytes(&arr).map_err(|e| HostError::InvalidKey(e.to_string()))
+}
+
+/// Verify a whole receipt chain offline: sequence unbroken, every `prev_hash` the previous
+/// `entry_hash`, every recomputed hash equal, every signature made by `key`. Any break fails.
+pub fn verify_receipt_chain(receipts: &[Receipt], key: &VerifyingKey) -> Result<(), HostError> {
+    if receipts.is_empty() {
+        return Err(HostError::ChainBroken { seq: 0, reason: "no receipts".to_string() });
+    }
+    let mut expected_prev = GENESIS_HASH.to_string();
+    let host_id = receipts[0].host_id.clone();
+    for (idx, receipt) in receipts.iter().enumerate() {
+        let seq = idx as u64;
+        if receipt.seq != seq {
+            return Err(HostError::ChainBroken { seq, reason: format!("out-of-order seq {}", receipt.seq) });
+        }
+        if receipt.prev_hash != expected_prev {
+            return Err(HostError::ChainBroken { seq, reason: "prev_hash does not match the previous entry".to_string() });
+        }
+        if receipt.host_id != host_id {
+            return Err(HostError::ChainBroken { seq, reason: format!("host_id '{}' mixed into a chain for '{host_id}'", receipt.host_id) });
+        }
+        if receipt.compute_hash() != receipt.entry_hash {
+            return Err(HostError::ChainBroken { seq, reason: "entry_hash does not match its contents".to_string() });
+        }
+        receipt.verify_signature(key)?;
+        expected_prev = receipt.entry_hash.clone();
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn host_and_key() -> (Host, SigningKey) {
+        let key = SigningKey::from_bytes(&[7u8; 32]);
+        let host = Host::new("loopback-1", &key.verifying_key(), &["run"], "/tmp/host.json");
+        (host, key)
+    }
+
+    fn sealed(receipt: &Receipt, command: &str, stdout: &str, seq: u64) -> Receipt {
+        Receipt::seal(
+            ReceiptBody {
+                seq,
+                host_id: receipt.host_id.clone(),
+                action_id: format!("action-{seq}"),
+                verb: "run".into(),
+                containment: CONTAINMENT_NONE.to_string(),
+                command: command.into(),
+                exit_code: Some(0),
+                stdout: stdout.into(),
+                stderr: String::new(),
+                timed_out: false,
+                duration_ms: 4,
+                completed_at_unix: 1_700_000_000 + seq,
+                prev_hash: if seq == 0 { GENESIS_HASH.to_string() } else { receipt.entry_hash.clone() },
+            },
+            &SigningKey::from_bytes(&[7u8; 32]),
+        )
+    }
+
+    #[test]
+    fn host_round_trips_through_json() {
+        let (host, _) = host_and_key();
+        let parsed = Host::from_json(&host.to_json().unwrap()).unwrap();
+        assert_eq!(parsed, host);
+        assert_eq!(parsed.id, "loopback-1");
+        assert!(parsed.supports("run"));
+    }
+
+    #[test]
+    fn signed_envelope_verifies_only_against_a_registered_operator_key() {
+        let (host, _identity) = host_and_key();
+        let operator = SigningKey::from_bytes(&[5u8; 32]);
+        let authorized = vec![hex::encode(operator.verifying_key().to_bytes())];
+
+        let envelope = ActionEnvelope::unsigned(&host, "run", "echo hi", 1_000, 1).unwrap().sign(&operator).unwrap();
+        assert!(envelope.verify(&host, &authorized).is_ok());
+
+        let mut tampered = envelope.clone();
+        tampered.command = "echo bye".into();
+        assert!(matches!(tampered.verify(&host, &authorized), Err(HostError::SignatureMismatch { .. })));
+
+        // A valid signature by a key the host never registered is refused.
+        let unregistered = SigningKey::from_bytes(&[9u8; 32]);
+        let forged = ActionEnvelope::unsigned(&host, "run", "echo hi", 1_000, 1).unwrap().sign(&unregistered).unwrap();
+        assert!(matches!(forged.verify(&host, &authorized), Err(HostError::SignatureMismatch { .. })));
+
+        // A well-signed envelope aimed at another host is refused before its signature matters.
+        let mut wrong_host = envelope.clone();
+        wrong_host.host_id = "host-elsewhere".into();
+        assert!(matches!(wrong_host.verify(&host, &authorized), Err(HostError::HostMismatch { .. })));
+    }
+
+    #[test]
+    fn receipts_record_the_containment_tier() {
+        let (host, key) = host_and_key();
+        let receipt = Receipt::seal(ReceiptBody {
+            seq: 0,
+            host_id: host.id.clone(),
+            action_id: "a0".into(),
+            verb: "run".into(),
+            containment: CONTAINMENT_NONE.to_string(),
+            command: "echo one".into(),
+            exit_code: Some(0),
+            stdout: "one".into(),
+            stderr: String::new(),
+            timed_out: false,
+            duration_ms: 1,
+            completed_at_unix: 10,
+            prev_hash: GENESIS_HASH.to_string(),
+        }, &key);
+        assert_eq!(receipt.containment, "none");
+        assert!(verify_receipt_chain(&[receipt.clone()], &key.verifying_key()).is_ok());
+        let mut edited = receipt;
+        edited.containment = "sandboxed".into();
+        assert!(verify_receipt_chain(&[edited], &key.verifying_key()).is_err(), "the tier cannot be edited after the fact");
+    }
+
+    #[test]
+    fn chain_of_two_verifies_and_one_byte_breaks_it() {
+        let (host, key) = host_and_key();
+        let first = sealed(&Receipt::seal(ReceiptBody {
+            seq: 0,
+            host_id: host.id.clone(),
+            action_id: "a0".into(),
+            verb: "run".into(),
+            containment: CONTAINMENT_NONE.to_string(),
+            command: "echo one".into(),
+            exit_code: Some(0),
+            stdout: "one".into(),
+            stderr: String::new(),
+            timed_out: false,
+            duration_ms: 1,
+            completed_at_unix: 10,
+            prev_hash: GENESIS_HASH.to_string(),
+        }, &key), "echo one", "one", 0);
+        let second = sealed(&first, "echo two", "two", 1);
+        let chain = vec![first, second];
+        assert!(verify_receipt_chain(&chain, &key.verifying_key()).is_ok());
+
+        let mut tampered = chain.clone();
+        tampered[1].stdout_digest = blake3::hash(b"three").to_hex().to_string();
+        assert!(verify_receipt_chain(&tampered, &key.verifying_key()).is_err());
+
+        assert!(verify_receipt_chain(&chain, &SigningKey::from_bytes(&[3u8; 32]).verifying_key()).is_err());
+    }
+}

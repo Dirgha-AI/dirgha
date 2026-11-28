@@ -1,0 +1,26 @@
+[package]
+name = "dirgha-hostd"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Loopback Action Execution Server for one Dirgha host: verifies signed action envelopes, runs the `run` verb, and appends hash-chained receipts."
+
+[lib]
+name = "dirgha_hostd"
+path = "src/lib.rs"
+
+[[bin]]
+name = "dirgha-hostd"
+path = "src/main.rs"
+
+[dependencies]
+dirgha-core = { version = "2.0.2", path = "../dirgha-core" }
+ed25519-dalek = { workspace = true }
+hex = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
