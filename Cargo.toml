@@ -11,6 +11,7 @@ members = [
     "crates/native-host",
     "crates/dirgha-cluster",
     "crates/dirgha-hostd",
+    "crates/dirgha-channel",
 ]
 resolver = "2"
 

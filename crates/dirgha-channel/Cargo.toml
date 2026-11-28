@@ -1,0 +1,31 @@
+[package]
+name = "dirgha-channel"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Dial-out encrypted channel for Dirgha hosts: Noise XX over one outbound TCP connection, fingerprint pairing, length-prefixed frames."
+
+[dependencies]
+dirgha-core = { version = "2.0.2", path = "../dirgha-core" }
+blake3 = { workspace = true }
+hex = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+# Noise XX with the 25519/ChaChaPoly/BLAKE2s suite, pure Rust, no C toolchain.
+#
+# Two snow features stay off on purpose:
+#   * `std` — it enables optional dependencies implicitly (`ring/std` switches ring on), and
+#     ring builds C.
+#   * `use-getrandom` — that backend needs `dlltool` on windows-gnu. Entropy comes from
+#     `dirgha-core` through a resolver in `src/noise.rs` instead; snow's own primitives stay.
+snow = { version = "0.10", default-features = false, features = [
+    "default-resolver",
+    "use-curve25519",
+    "use-chacha20poly1305",
+    "use-blake2",
+] }
