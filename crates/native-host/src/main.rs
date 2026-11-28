@@ -934,27 +934,40 @@ mod tests {
     }
 }
 
-/// CLI Subcommand: `dirgha evidence verify --receipt <ledger.jsonl> --pubkey <host.pub>`.
+/// CLI Subcommand: `dirgha evidence verify`.
 ///
-/// Offline by construction: it reads two files, recomputes the BLAKE3 chain, and checks every
-/// Ed25519 signature. No daemon, no socket, no network. Exit code 2 on any break.
+/// Two modes, both offline by construction — they read files, recompute hashes, and check
+/// Ed25519 signatures. No daemon, no socket, no network. Exit code 2 on any break.
+///
+/// * Single chain: `verify --receipt <ledger.jsonl> --pubkey <host.pub>`
+/// * Anchored run: `verify --anchor <anchor.json> --segment <host>:<seq>:<path> ...
+///   --pubkey <host>:<path-or-hex> ...`
 fn run_cli_evidence(args: &[String]) {
     let sub = args.first().map(|s| s.as_str()).unwrap_or("verify");
-    let flag = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
+    let values = |name: &str| -> Vec<String> {
+        args.iter()
+            .enumerate()
+            .filter(|(_, arg)| *arg == name)
+            .filter_map(|(index, _)| args.get(index + 1).cloned())
+            .collect()
+    };
+    let flag = |name: &str| values(name).into_iter().next();
     if sub != "verify" {
-        eprintln!("usage: dirgha evidence verify --receipt <path> --pubkey <path>");
-        std::process::exit(2);
+        evidence_usage();
     }
+    if let Some(anchor_path) = flag("--anchor") {
+        run_cli_anchored_verify(&anchor_path, &values("--segment"), &values("--pubkey"));
+    }
+
     let (Some(receipt_path), Some(pubkey_arg)) = (flag("--receipt"), flag("--pubkey")) else {
-        eprintln!("usage: dirgha evidence verify --receipt <path> --pubkey <path>");
-        std::process::exit(2);
+        evidence_usage();
     };
 
     let pubkey_hex = fs::read_to_string(&pubkey_arg)
         .map(|s| s.trim().to_string())
         .unwrap_or_else(|_| pubkey_arg.trim().to_string());
     let fail = |reason: String| -> ! {
-        println!("{}", serde_json::json!({ "verified": false, "receipt": receipt_path, "error": reason }));
+        println!("{}", json!({ "verified": false, "receipt": receipt_path, "error": reason }));
         std::process::exit(2);
     };
 
@@ -973,7 +986,7 @@ fn run_cli_evidence(args: &[String]) {
     let head = receipts.last().map(|r| r.entry_hash.clone()).unwrap_or_default();
     println!(
         "{}",
-        serde_json::json!({
+        json!({
             "verified": true,
             "receipt": receipt_path,
             "entries": receipts.len(),
@@ -981,4 +994,95 @@ fn run_cli_evidence(args: &[String]) {
             "head": head,
         })
     );
+}
+
+fn evidence_usage() -> ! {
+    eprintln!(
+        "usage:\n  dirgha evidence verify --receipt <path> --pubkey <path>\n  dirgha evidence verify --anchor <path> --segment <host>:<seq>:<path> ... --pubkey <host>:<path-or-hex> ..."
+    );
+    std::process::exit(2);
+}
+
+/// Anchored verification: the anchor is the authority on which segments the run must contain.
+fn run_cli_anchored_verify(anchor_path: &str, segment_args: &[String], key_args: &[String]) -> ! {
+    let fail = |reason: String, missing: Option<String>| -> ! {
+        println!(
+            "{}",
+            json!({ "verified": false, "anchor": anchor_path, "error": reason, "missing_host": missing })
+        );
+        std::process::exit(2);
+    };
+
+    let anchor = match fs::read_to_string(anchor_path)
+        .map_err(|e| e.to_string())
+        .and_then(|raw| dirgha_core::segment::Anchor::from_json(&raw).map_err(|e| e.to_string()))
+    {
+        Ok(anchor) => anchor,
+        Err(error) => fail(format!("ANCHOR_UNREADABLE: {error}"), None),
+    };
+
+    let mut keys = std::collections::BTreeMap::new();
+    for entry in key_args {
+        let Some((host_id, source)) = entry.split_once(':') else {
+            evidence_usage();
+        };
+        let hex = fs::read_to_string(source).map(|raw| raw.trim().to_string()).unwrap_or_else(|_| source.trim().to_string());
+        match dirgha_core::host::verifying_key_from_hex(&hex) {
+            Ok(key) => {
+                keys.insert(host_id.to_string(), key);
+            }
+            Err(error) => fail(format!("HOST_KEY_INVALID ({host_id}): {error}"), None),
+        }
+    }
+
+    let mut segments = Vec::new();
+    for entry in segment_args {
+        let Some((host_id, rest)) = entry.split_once(':') else {
+            evidence_usage();
+        };
+        let Some((segment_seq, path)) = rest.split_once(':') else {
+            evidence_usage();
+        };
+        let Ok(segment_seq) = segment_seq.parse::<u64>() else {
+            evidence_usage();
+        };
+        let receipts = match dirgha_core::host::read_receipts(path) {
+            Ok(receipts) => receipts,
+            Err(error) => fail(format!("SEGMENT_UNREADABLE ({path}): {error}"), None),
+        };
+        if let Some(foreign) = receipts.iter().find(|receipt| receipt.host_id != host_id) {
+            fail(
+                format!("SEGMENT_FOREIGN_HOST ({path}): contains receipts for '{}'", foreign.host_id),
+                None,
+            );
+        }
+        segments.push(dirgha_core::segment::Segment {
+            host_id: host_id.to_string(),
+            segment_seq,
+            receipts,
+        });
+    }
+
+    match dirgha_core::segment::verify_anchored_run(&anchor, &segments, &keys) {
+        Ok(report) => {
+            println!(
+                "{}",
+                json!({
+                    "verified": true,
+                    "anchor": anchor_path,
+                    "segments": report.segments_verified,
+                    "entries": report.entries_verified,
+                    "root": report.root,
+                })
+            );
+            std::process::exit(0);
+        }
+        Err(error) => {
+            let missing = match &error {
+                dirgha_core::host::HostError::AnchorSegmentMissing { host_id, .. } => Some(host_id.clone()),
+                _ => None,
+            };
+            fail(error.to_string(), missing);
+        }
+    }
 }

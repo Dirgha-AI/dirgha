@@ -63,6 +63,44 @@ fn main() {
             };
             println!("{}", state.manifest.host.to_json().unwrap_or_default());
         }
+        "head" => {
+            let state = match HostState::load(&state_dir) {
+                Ok(state) => state,
+                Err(e) => fail(&format!("cannot load host state from {}: {e}", state_dir.display())),
+            };
+            let segment_seq = flag("--segment").and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+            let head = match state.seal_segment_head(segment_seq) {
+                Ok(head) => head,
+                Err(e) => fail(&format!("cannot seal a segment head: {e}")),
+            };
+            match serde_json::to_string_pretty(&head) {
+                Ok(json) => println!("{json}"),
+                Err(e) => fail(&format!("cannot serialise the segment head: {e}")),
+            }
+        }
+        "anchor" => {
+            let heads: Vec<dirgha_core::segment::SegmentHead> = args
+                .iter()
+                .enumerate()
+                .filter(|(_, arg)| *arg == "--head")
+                .filter_map(|(index, _)| args.get(index + 1))
+                .filter_map(|path| match std::fs::read_to_string(path) {
+                    Ok(raw) => match serde_json::from_str::<dirgha_core::segment::SegmentHead>(&raw) {
+                        Ok(head) => Some(head),
+                        Err(e) => fail(&format!("cannot read segment head {path}: {e}")),
+                    },
+                    Err(e) => fail(&format!("cannot read segment head {path}: {e}")),
+                })
+                .collect();
+            if heads.is_empty() {
+                fail("anchor needs at least one --head <path>");
+            }
+            let anchor = dirgha_core::segment::Anchor::seal(heads);
+            match anchor.to_json() {
+                Ok(json) => println!("{json}"),
+                Err(e) => fail(&format!("cannot serialise the anchor: {e}")),
+            }
+        }
         other => {
             eprintln!("unknown command '{other}'");
             usage();

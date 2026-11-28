@@ -102,6 +102,17 @@ impl HostState {
         Ok(Self { manifest, signing_key })
     }
 
+    /// Seal this host's ledger as a segment head with K1, for an orchestrator to anchor.
+    pub fn seal_segment_head(&self, segment_seq: u64) -> Result<dirgha_core::segment::SegmentHead, HostdError> {
+        let ledger = Path::new(&self.manifest.ledger_path);
+        let receipts = if ledger.exists() { dirgha_core::host::read_receipts(ledger)? } else { Vec::new() };
+        if !receipts.is_empty() {
+            verify_receipt_chain(&receipts, &self.signing_key.verifying_key())?;
+        }
+        Ok(dirgha_core::segment::SegmentHead::seal(
+            &self.manifest.host.id, segment_seq, &receipts, &self.signing_key,
+        )?)
+    }
     fn scratch_dir(&self) -> PathBuf {
         Path::new(&self.manifest.ledger_path)
             .parent()

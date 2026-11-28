@@ -189,3 +189,39 @@ existing callers.
 - **No process-tree teardown.** On timeout the direct child is killed; grandchildren it started may
   survive (`taskkill /T` and process groups are not used).
 - **No UI.** No cockpit surface, no receipt viewer, no deploy path.
+
+## Per-host segments and anchors
+
+One host's receipts form a chain. A **segment head** summarises that chain for one host and one
+sequence number as `(host_id, segment_seq, entry_count, head_hash)`, signed by K1 — with the host id
+inside the signed bytes, so a head cannot be relabelled as another host's without that host's key.
+`dirgha-hostd head --state <dir> --segment 0` seals one offline.
+
+An **anchor** is the ordered list of heads an orchestrator accepted plus a root digest over them
+(`crates/dirgha-core/src/segment.rs`). A run verifies only when the anchor's root covers its heads,
+every head verifies under the key registered for the host it names, every anchored segment is
+present and names that host, each segment's entry count equals the anchored count, each segment
+reproduces its anchored head hash, and every receipt chain verifies. Nothing is signed on a host's
+behalf: a head is sealed only with that host's own key.
+
+```bash
+dirgha-hostd head --state <dir-a> --segment 0 > head-a.json
+dirgha-hostd anchor --head head-a.json --head head-b.json > anchor.json
+
+dirgha evidence verify --anchor anchor.json \
+  --segment host-a:0:<dir-a>/ledger.jsonl \
+  --segment host-b:0:<dir-b>/ledger.jsonl \
+  --pubkey host-a:<dir-a>/host.pub \
+  --pubkey host-b:<dir-b>/host.pub
+```
+
+Exit `0` only on a complete, anchored run. A missing segment exits `2` with
+`"missing_host": "<host id>"`; a reordered anchor fails on the root before any segment is read; a
+segment whose entry count disagrees with its anchor fails with `ANCHOR_COUNT_MISMATCH` even when the
+head hash matches a truncated prefix.
+
+What a compromised host still cannot do: it cannot produce a segment that verifies under another
+host's identity, because the head signature covers the host id and the receipt hashes cover the
+receipt's own host id; and it cannot drop its own honest entries without the loss being visible,
+because the anchor pins the entry count and head hash of every segment it committed to, so the run
+verifies as incomplete and names the host rather than passing quietly.

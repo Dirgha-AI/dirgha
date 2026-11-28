@@ -49,6 +49,14 @@ pub enum HostError {
     VerbNotSupported { host: String, verb: String },
     #[error("RECEIPT_CHAIN_BROKEN: {reason} (seq {seq})")]
     ChainBroken { seq: u64, reason: String },
+    #[error("ANCHORED_SEGMENT_MISSING: anchor names host '{host_id}' segment {segment_seq}, but the evidence does not contain it")]
+    AnchorSegmentMissing { host_id: String, segment_seq: u64 },
+    #[error("ANCHOR_COUNT_MISMATCH: host '{host_id}' segment {segment_seq} is anchored with {anchored} entries but contains {present}")]
+    AnchorCountMismatch { host_id: String, segment_seq: u64, anchored: u64, present: u64 },
+    #[error("ANCHOR_HEAD_MISMATCH: host '{host_id}' segment {segment_seq} does not reproduce its anchored head hash")]
+    AnchorHeadMismatch { host_id: String, segment_seq: u64 },
+    #[error("ANCHORED_SEGMENT_UNANCHORED: evidence contains host '{host_id}' segment {segment_seq}, which the anchor does not name")]
+    AnchorSegmentUnanchored { host_id: String, segment_seq: u64 },
 }
 
 /// A stable host id derived from the registered public key, so re-running `init` on the same
