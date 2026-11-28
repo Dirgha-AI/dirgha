@@ -18,8 +18,8 @@ name = "dirgha-hostd"
 path = "src/main.rs"
 
 [dependencies]
-dirgha-core = { version = "2.0.2", path = "../dirgha-core" }
-dirgha-channel = { version = "2.0.2", path = "../dirgha-channel" }
+dirgha-core = { version = "2.0.3", path = "../dirgha-core" }
+dirgha-channel = { version = "2.0.3", path = "../dirgha-channel" }
 ed25519-dalek = { workspace = true }
 hex = { workspace = true }
 serde = { workspace = true }
@@ -27,6 +27,6 @@ serde_json = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]
-dirgha-relay = { version = "2.0.2", path = "../dirgha-relay" }
-lokahi-gate = { version = "2.0.2", path = "../lokahi-gate" }
+dirgha-relay = { version = "2.0.3", path = "../dirgha-relay" }
+lokahi-gate = { version = "2.0.3", path = "../lokahi-gate" }
 blake3 = { workspace = true }

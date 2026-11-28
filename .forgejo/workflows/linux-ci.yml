@@ -1,8 +1,8 @@
-name: Linux RC Gate
+name: Linux 2.0.3 Gate
 
 on:
   push:
-    branches: [main, release/2.0.2-integration]
+    branches: [main, release/2.0.3]
   pull_request:
   workflow_dispatch:
 
@@ -10,13 +10,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: linux-rc-${{ github.ref }}
+  group: linux-gate-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   linux:
-    name: Linux 2.0.2 RC
-    runs-on: linux
+    name: Linux 2.0.3 Gate
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262

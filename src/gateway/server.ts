@@ -196,7 +196,7 @@ export function startGatewayServer(options: GatewayServerOptions = {}): http.Ser
           JSON.stringify({
             status: "ok",
             service: "Dirgha Agent Gateway",
-            version: "2.0.2",
+            version: "2.0.3",
             gate: "LOKAHI_WASM",
             auth_required: Boolean(authToken),
             tenant,

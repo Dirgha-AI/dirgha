@@ -1,7 +1,7 @@
 {
   "name": "@dirgha/code",
-  "version": "2.0.2",
-  "description": "Dirgha 2.0.2 release candidate: local coding agent, deterministic LOKAHI policy, signed approvals and audit, and built-in security scanning.",
+  "version": "2.0.3",
+  "description": "Dirgha — open-source local coding agent, loopback SSE gateway, host-scoped execution with offline-verifiable receipts, deterministic LOKAHI policy, and built-in Arniko security scanning.",
   "license": "Apache-2.0",
   "author": "Salik Shah",
   "repository": {
@@ -29,7 +29,6 @@
     "docs/",
     "!docs/ROADMAP.md",
     "!docs/cli/subagent-dashboard-and-delegation-fixes-2026-04-25.md",
-    "deploy/",
     "llms.txt",
     "AGENTS.md",
     "vendor/",

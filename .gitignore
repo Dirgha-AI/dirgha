@@ -42,3 +42,10 @@ coverage/
 # Local release evidence and generated Windows metadata
 /verification/
 /Microsoft/
+
+# Private deployment and infrastructure configs (never publish to public Dirgha-AI/dirgha)
+docker-compose.private-stack.yml
+deploy/k8s/
+infra/helm/
+infra/terraform/
+results/gateway-latency-benchmark.json

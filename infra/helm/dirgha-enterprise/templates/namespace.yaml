@@ -1,9 +1,0 @@
-apiVersion: v1
-kind: Namespace
-metadata:
-  name: {{ .Release.Namespace }}
-  labels:
-    {{- include "dirgha-enterprise.labels" . | nindent 4 }}
-    {{- range $k, $v := .Values.namespaceLabels }}
-    {{ $k }}: {{ $v | quote }}
-    {{- end }}

@@ -1,12 +1,14 @@
 # Dirgha
 
-> **Dirgha 2.0.2 RC scope:** local coding agent, approvals, signed audit,
-> scanning, documentation, and installation. The RC release gate is Linux-first;
-> Windows TypeScript audit and coverage remain experimental. Gateway is
-> loopback-default. Firefox native messaging, cluster, GPU market, robotics, and
-> enterprise deployment remain experimental or outside the supported RC scope.
+> **Dirgha 2.0.3 scope:** local coding agent, loopback SSE gateway, host-scoped
+> execution (`hostd`, Noise XX dial-out channel, opaque relay, offline-verifiable
+> per-host receipts), signed approvals, strict audit sink, built-in Arniko
+> scanning, desktop sidecar, and installation. The full release gate is Linux-first.
+> Gateway is loopback-default. Relay client auth (`SAL-222`), key rotation,
+> Firefox native messaging, cluster execution, GPU market, and physical robot
+> hardware remain experimental or outside the production claim.
 
-> Dirgha is an Apache-2.0 open-source local coding agent with deterministic LOKAHI policy, signed approvals and audit, and built-in security scanning. It runs on a developer's machine with BYOK model providers or local Ollama/llama.cpp models.
+> Dirgha is the open-source (Apache-2.0) security harness and runtime in the Dirgha Suite for AI, autonomous agents, and robots. It runs on a developer's machine with BYOK model providers or local Ollama/llama.cpp models, or fronts Claude Code, Codex, OpenCode, and Gemini CLI over loopback.
 
 ## Core capabilities
 - **Coding agent & TUI:** Interactive terminal UI, one-shot CLI, git-worktree parallel fleet (`dirgha fleet`), local SQLite memory, LSP code navigation, checkpoints, and ESM extensions.
@@ -15,7 +17,8 @@
 - **Arniko security scanning:** Opt-in pre-commit and agent-output secret hooks (`dirgha-builtin-secrets` with automatic value redaction) plus honest orchestration of locally installed `gitleaks`, `semgrep`, and `trivy` emitting OASIS SARIF v2.1.0.
 - **Experimental Open GPU Cloud Market:** Multi-cloud GPU discovery (`dirgha gpu find`), residency/compliance filtering (`soc2`, `iso27001`, `dpdp`, `gdpr`), RFC-4180 chargeback CSV exports, and open third-party provider onboarding (`specs/GPU_PROVIDER_SCHEMA.json` + starter server).
 - **Exa MCP search & MCP kernel:** Official keyless Exa MCP (`web_search_exa`, `web_fetch_exa`) registered in `.mcp.json`, plus a Rust native kernel (`dirgha-native-host`) serving 24 MCP tools over stdio (six robotics/hardware demo tools honestly return `"simulated": true`).
-- **Experimental private sovereign deployment:** Local Control Plane UI (`npm run dev`), Docker Compose stack (`docker-compose.private-stack.yml`), and Kubernetes manifests (`deploy/k8s/dirgha-enterprise.yaml`).
+- **Host-scoped remote execution (`hostd` + Noise XX):** Ed25519 host identity, single-use host-scoped grants (`host:<id>`), per-host anchored ledger segments, dial-out Noise XX transport with zero inbound listening sockets, and offline receipt verification (`dirgha evidence verify`). See `docs/host-exec.md` and `docs/host-transport.md`.
+- **Desktop & web surfaces:** Bundled Tauri desktop client (`desktop/`) with JSON-RPC sidecar (`app_server/`) and sandboxed artifact previews. Private deployment manifests are maintained outside this public repository.
 
 ## Start here
 - [README](https://github.com/Dirgha-AI/dirgha/blob/main/README.md): overview, pain points solved, progressive governance profiles, quick start, FAQ
@@ -31,7 +34,8 @@
 - [Exa search](https://github.com/Dirgha-AI/dirgha/blob/main/docs/exa-search.md): official Exa MCP setup and `npm run verify:exa`
 - [Safety model](https://github.com/Dirgha-AI/dirgha/blob/main/docs/safety.md): WebAssembly gate, S2 approvals, signed ledger
 - [MCP tools](https://github.com/Dirgha-AI/dirgha/blob/main/docs/mcp-tools.md): all 24 native kernel MCP tools
-- [Kubernetes deployment](https://github.com/Dirgha-AI/dirgha/blob/main/deploy/k8s/README.md): restricted Pod Security private stack deployment
+- [Host execution](https://github.com/Dirgha-AI/dirgha/blob/main/docs/host-exec.md): Ed25519 host identity, `hostd`, and offline-verifiable receipts
+- [Host transport](https://github.com/Dirgha-AI/dirgha/blob/main/docs/host-transport.md): dial-out Noise XX channel, fingerprint pairing, and opaque relay threat model
 - [Robotics](https://github.com/Dirgha-AI/dirgha/blob/main/docs/robotics.md): MuJoCo evaluation and simulation workflows
 - [Local models](https://github.com/Dirgha-AI/dirgha/blob/main/docs/local-models.md): Ollama and llama.cpp setup
 - [Fleet tutorial](https://github.com/Dirgha-AI/dirgha/blob/main/docs/tutorials/fleet.md): parallel agents in git worktrees
@@ -43,7 +47,8 @@
 - [SECURITY.md](https://github.com/Dirgha-AI/dirgha/blob/main/SECURITY.md): private vulnerability disclosure
 - [Telemetry](https://github.com/Dirgha-AI/dirgha/blob/main/docs/privacy/CLI-TELEMETRY.md): off by default
 
-## Related Dirgha AI projects
-- [LOKAHI](https://github.com/Dirgha-AI/lokahi): open rules format, signed manifests, and fail-closed gate (Apache-2.0)
-- [Arniko](https://github.com/Dirgha-AI/arniko): security scanner orchestration for AI agent code (Apache-2.0)
-- [Ahimsa AI](https://github.com/Dirgha-AI/ahimsa-ai): impact assessment that compiles to LOKAHI rules (MIT)
+## Related Dirgha Suite projects
+- [LOKAHI](https://github.com/Dirgha-AI/lokahi): deterministic MCP & VLA policy engine (`v1.3.1`, Apache-2.0)
+- [Arniko](https://github.com/Dirgha-AI/arniko): code & supply-chain security scanner (`v0.2.1`, Apache-2.0 OR MPL-2.0)
+- [Abundance Protocol](https://github.com/Dirgha-AI/abundance-protocol): non-custodial agent spend & payment rail (Preview, Apache-2.0)
+- [Ahimsa AI](https://github.com/Dirgha-AI/ahimsa-ai): impact assessment that compiles to LOKAHI rules (`v0.1.1`, Apache-2.0)

@@ -10,9 +10,9 @@ categories.workspace = true
 description = "Inspired by DTrackAuditor: CycloneDX 1.6 & SPDX 3.0 SBOM engine, OWASP Dependency-Track /api/v1/bom client, and caller-signed CSAF 2.0 VEX attestation generator."
 
 [dependencies]
-arniko-audit = { version = "2.0.2", path = "../arniko-audit" }
+arniko-audit = { version = "2.0.3", path = "../arniko-audit" }
 blake3 = { workspace = true }
-dirgha-core = { version = "2.0.2", path = "../dirgha-core" }
+dirgha-core = { version = "2.0.3", path = "../dirgha-core" }
 ed25519-dalek = { workspace = true }
 hex = { workspace = true }
 libc = "0.2"

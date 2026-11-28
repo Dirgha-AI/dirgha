@@ -1,28 +1,27 @@
-> **CLUSTER STATUS: PROTOTYPE.** The frame transport, HTTP/SSE coordinator,
-> Ed25519 tokens, signed UDP discovery, P2P handshake/ring and GGUF parser are
-> implemented and tested. The optional backend can send prompts to a local
-> llama-server, but this is not pipeline-parallel layer execution: `step_forward`
-> still echoes input and the TypeScript pipeline emits fixture words. Do not treat
-> cluster benchmarks or availability claims as production evidence.
-
-> **Dirgha 2.0.2 RC scope:** local coding agent, approvals, signed audit,
-> scanning, documentation, and installation. The RC release gate is Linux-first;
-> Windows TypeScript audit and coverage remain experimental. Gateway is
-> loopback-default. Firefox native messaging, cluster, GPU market, robotics, and
-> enterprise deployment remain experimental or outside the supported RC scope.
+> **Dirgha 2.0.3 scope:** local coding agent, loopback SSE gateway, host-scoped
+> execution (`hostd`, Noise XX dial-out channel, opaque relay, offline-verifiable
+> per-host receipts), signed approvals, strict audit sink, built-in Arniko
+> scanning, desktop sidecar, and installation. The full TS+Rust CI gate is
+> Linux-first. Gateway is loopback-default. Relay client authentication
+> (`SAL-222`), key rotation, Firefox native messaging, distributed cluster
+> execution, GPU market, and physical robot hardware remain experimental or
+> outside the production claim.
 
 <h1 align="center">Dirgha</h1>
 
-<p align="center"><strong>Open-source local coding agent with deterministic policy, signed approvals, and local security scanning.</strong></p>
+<p align="center"><strong>The open-source security harness and runtime for AI coding agents, remote hosts, and robots.</strong></p>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License: Apache-2.0"></a>
-  <a href="https://github.com/Dirgha-AI/dirgha/actions/workflows/ci.yml"><img src="https://github.com/Dirgha-AI/dirgha/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://www.npmjs.com/package/@dirgha/code"><img src="https://img.shields.io/npm/dt/@dirgha/code.svg?label=npm%20downloads" alt="npm downloads"></a>
   <a href="https://modelcontextprotocol.io"><img src="https://img.shields.io/badge/protocol-MCP-purple.svg" alt="Protocol: MCP"></a>
+  <a href="https://dirgha.ai"><img src="https://img.shields.io/badge/docs-dirgha.ai-111111.svg" alt="Docs: dirgha.ai"></a>
 </p>
 
-Dirgha is an Apache-2.0 agent harness that runs on your own machine with any model provider or local Ollama model. Solo developers get a fast terminal coding agent with zero governance overhead. Security and platform teams can turn on signed policy rules, secret scanning, workspace controls, and human approvals from the same binary.
+> **Part of the [Dirgha Suite](https://dirgha.ai)** — the open-source security harness and payment rail for AI, autonomous agents, and robots:
+> **Dirgha** (`v2.0.3`, runtime, gateway & host execution) · [`Arniko`](https://github.com/Dirgha-AI/arniko) (`v0.2.1`, code & supply-chain security) · [`LOKAHI`](https://github.com/Dirgha-AI/lokahi) (`v1.3.1`, deterministic policy engine) · [`Abundance`](https://github.com/Dirgha-AI/abundance-protocol) (non-custodial spend & payment rail, preview).
+
+Dirgha is an Apache-2.0 agent runtime and capability firewall that runs on your own machine with any model provider or local Ollama/llama.cpp model — or sits in front of Claude Code, Codex, OpenCode, and Gemini CLI over loopback. Solo developers get a fast terminal and desktop coding agent with zero governance overhead. Security and platform teams turn on signed LOKAHI rules, host-scoped Ed25519 grants, built-in Arniko secret scanning, and offline-verifiable receipts from the same binary.
 
 ```bash
 git clone https://github.com/Dirgha-AI/dirgha.git && cd dirgha
@@ -69,7 +68,8 @@ Switch profiles per run (`--profile team`, `--lokahi`, `--arniko`), turn modules
 - **Enforce signed tool boundaries (LOKAHI):** Sign tool and argument policies with RFC-8785 canonical JSON and Ed25519 keys (`dirgha policy keygen|init|sign|verify`), require S2 approval for irreversible actions from one configured trusted approver distinct from the agent key (`dirgha policy approve`), and export locally verifiable evidence packs (`dirgha policy evidence`). Multi-steward and k-of-n routing are not shipped.
 - **Catch leaked secrets before they land (Arniko):** Run `dirgha scan --builtin --sarif` offline or orchestrate locally installed `gitleaks`, `semgrep`, and `trivy` binaries to emit OASIS SARIF v2.1.0 reports for GitHub, GitLab, and Azure DevOps. Missing scanner CLIs are reported honestly—never faked.
 - **Route GPU jobs across an Open GPU Cloud Market:** Find the cheapest GPU matching configured jurisdiction and provider-declared compliance metadata across RunPod, Vast.ai, Spheron, Akash, and custom provider manifests (`dirgha gpu find`), enforce data-residency jurisdictions and hourly caps, onboard new cloud providers via `specs/GPU_PROVIDER_SCHEMA.json`, and export RFC-4180 finance chargeback CSVs (`dirgha gpu chargeback --csv`). Provider metadata and local manifest checks are not third-party attestations.
-- **Evaluate private-stack deployment templates:** Run the multi-tab Governance, GPU Market, Arniko SARIF, and Physical AI Control Plane locally (`npm run dev`), on Docker Compose (`docker-compose.private-stack.yml`), or on Kubernetes (`deploy/k8s/dirgha-enterprise.yaml`). These templates are experimental and are not a production support claim.
+- **Execute on pinned hosts with offline-verifiable receipts (`hostd` + Noise XX):** Every host is identified by its Ed25519 key (`ed25519:<fingerprint>`), never a mutable label. `hostd` dials out over a Noise XX channel (`crates/dirgha-channel`) through an opaque relay (`crates/dirgha-relay`) with zero inbound listening sockets, redeems single-use host-scoped grants (`host:<id>`), seals per-host ledger segments, and produces receipts verifiable offline (`dirgha evidence verify`). See [docs/host-exec.md](docs/host-exec.md) and [docs/host-transport.md](docs/host-transport.md).
+- **Desktop & web surfaces:** Run the bundled Tauri desktop client (`desktop/`) backed by the JSON-RPC sidecar (`app_server/`) with sandboxed artifact previews, or inspect local sessions at `dirgha.ai/docs`. Private deployment manifests are maintained outside this public repository.
 
 ### For robotics and physical-AI teams
 - **Evaluate in MuJoCo:** Run seeded rollouts (`dirgha eval-robot`) with confidence intervals, failure categorization, and HTML replays, or drive simulations step by step over MCP.

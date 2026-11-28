@@ -2,6 +2,26 @@
 
 All notable changes are tracked here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); we use [Semantic Versioning](https://semver.org/).
 
+## [2.0.3] - 2026-11-28
+
+Public suite release advancing cleanly past the 2026-11-23 `2.0.2` public changelog note. Adds end-to-end host-scoped execution with Noise XX dial-out transport, per-host anchored ledger segments, strict audit writes, and public-tree hygiene.
+
+### Added
+- **Host identity, `hostd` action server, and offline receipt verification (`crates/dirgha-core`, `crates/dirgha-hostd`, `src/tools/host-exec.ts`, `docs/host-exec.md`):** Hosts are identified by Ed25519 key fingerprint; `hostd` seals K1 via DPAPI on Windows (refusing plaintext off-Windows without explicit `DIRGHA_HOSTD_ALLOW_PLAINTEXT_KEY=1`), records containment tier inside the hashed receipt, and fsyncs receipts before returning observations.
+- **Host-scoped approval domains and single-use grants (`crates/lokahi-gate`):** Generalizes `approval_domain` to `host:<host_id>`, introduces `HostPolicy` (`Any` / `Only([...])`) with default refusal (`HOST-SCOPE-NO-RULE`) and single-use `HostGrant` redemption checked before payload parsing.
+- **Per-host anchored ledger segments:** Each host signs its own segment head; the orchestrator anchors ordered heads so a withheld, relabelled, or reordered segment fails verification (`ANCHORED_SEGMENT_MISSING`).
+- **Host-bound fleet scheduling (`src/fleet/`):** Tasks bound to a host dispatch exclusively through `host_exec` with no local fallback or migration; unreachable hosts go terminal as `lost`.
+- **Dial-out Noise XX transport and opaque relay (`crates/dirgha-channel`, `crates/dirgha-relay`, `docs/host-transport.md`):** `hostd` opens no inbound listening socket, pairs on an out-of-band human-readable four-group fingerprint, refuses unpaired hosts before parsing, and routes ciphertext through a keyless slot relay.
+- **Strict fail-closed audit sink (`src/audit/writer.ts`, `SAL-212`):** `appendAuditStrict` rejects on directory/write failure for callers requiring strict audit persistence.
+
+### Security & Hygiene
+- **Removed private deployment manifests and internal infrastructure configs from the public tree** (folding in PR `#98`): removed `docker-compose.private-stack.yml`, `deploy/k8s/`, `infra/helm/`, `infra/terraform/`, and `results/gateway-latency-benchmark.json`, added them to `.gitignore`, and dropped `deploy/` from the npm package file list.
+- **Local CI alignment:** Updated `.forgejo/workflows/linux-ci.yml` and mirrored to `.gitea/workflows/linux-ci.yml` (`runs-on: ubuntu-latest`) for self-hosted Linux verification.
+
+### Known Limits (Tracked Post-2.0.3)
+- Relay client authentication (`SAL-222`), K1/K2 key rotation, session recording, and concurrent in-flight actions per host remain tracked for upcoming milestones.
+- Cluster `step_forward` remains prototype-only; MuJoCo robotics runs in simulation.
+
 ## [2.0.2] - 2026-11-26
 
 Release candidate focused on the local coding agent, approvals, signed audit, scanning, documentation, and installation. Experimental suite tracks are excluded from the supported RC scope.

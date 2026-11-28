@@ -10,7 +10,7 @@ categories.workspace = true
 description = "Dial-out encrypted channel for Dirgha hosts: Noise XX over one outbound TCP connection, fingerprint pairing, length-prefixed frames."
 
 [dependencies]
-dirgha-core = { version = "2.0.2", path = "../dirgha-core" }
+dirgha-core = { version = "2.0.3", path = "../dirgha-core" }
 blake3 = { workspace = true }
 hex = { workspace = true }
 serde = { workspace = true }

@@ -1,0 +1,33 @@
+name: Linux 2.0.3 Gate
+
+on:
+  push:
+    branches: [main, release/2.0.3]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-gate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: Linux 2.0.3 Gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+      - name: Use npm 11
+        run: npm install -g npm@11
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: stable
+          targets: wasm32-unknown-unknown
+      - name: Run Linux release gate
+        run: bash scripts/ci-linux.sh

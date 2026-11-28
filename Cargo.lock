@@ -39,7 +39,7 @@ dependencies = [
 
 [[package]]
 name = "agent-loop"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "blake3",
  "dirgha-core",
@@ -51,7 +51,7 @@ dependencies = [
 
 [[package]]
 name = "arniko-audit"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "blake3",
  "libc",
@@ -275,7 +275,7 @@ dependencies = [
 
 [[package]]
 name = "dirgha-channel"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "blake3",
  "dirgha-core",
@@ -288,7 +288,7 @@ dependencies = [
 
 [[package]]
 name = "dirgha-cluster"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "blake3",
  "ed25519-dalek",
@@ -300,7 +300,7 @@ dependencies = [
 
 [[package]]
 name = "dirgha-core"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "blake3",
  "ed25519-dalek",
@@ -313,7 +313,7 @@ dependencies = [
 
 [[package]]
 name = "dirgha-hostd"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "blake3",
  "dirgha-channel",
@@ -329,14 +329,14 @@ dependencies = [
 
 [[package]]
 name = "dirgha-relay"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "thiserror",
 ]
 
 [[package]]
 name = "dtrack-rs"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "arniko-audit",
  "blake3",
@@ -392,7 +392,7 @@ checksum = "1c66915cc5391097de7a2b0b972e8505aa33c0df401fd3a6811dbdb32881ba48"
 
 [[package]]
 name = "flywheel-engine"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "blake3",
  "ed25519-dalek",
@@ -493,7 +493,7 @@ checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 
 [[package]]
 name = "llm-router"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "blake3",
  "deepseek-recipe-core",
@@ -504,7 +504,7 @@ dependencies = [
 
 [[package]]
 name = "lokahi-gate"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "blake3",
  "dirgha-core",
@@ -525,7 +525,7 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
 name = "memory-mgp"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "aes-gcm",
  "blake3",
@@ -538,7 +538,7 @@ dependencies = [
 
 [[package]]
 name = "native-host"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "agent-loop",
  "arniko-audit",
