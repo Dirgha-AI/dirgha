@@ -103,7 +103,7 @@ export function extractToolIntent(
   if (name === "shell") {
     const command = firstString(input, ["command", "cmd"]) ?? "";
     const isDestructive =
-      /\b(rm\s+-[a-z]*r|mkfs\.|dd\s+if=|sudo\s+|chmod\s+-R\s+777|git\s+push\s+--force|kubectl\s+delete)\b/i.test(
+      /\b(rm\s+-[a-z]*r[a-z]*|mkfs\.|dd\s+if=|sudo\s+|chmod\s+-R\s+777|git\s+push\s+--force|kubectl\s+delete)\b/i.test(
         command,
       );
     return {

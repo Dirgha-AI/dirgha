@@ -296,3 +296,27 @@ test("doctor reports the manifest version, not a hard-coded literal", async () =
   assert.equal(rep.package, `@dirgha/code@${pkgVersion}`);
   assert.equal(rep.kernel_version, pkgVersion);
 });
+
+test("dirgha demo runs the zero-key proof end to end and exits 0", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "dirgha-demo-cli-"));
+  try {
+    const out = execFileSync(
+      process.execPath,
+      [cliPath, "demo", `--out=${dir}`, "--json"],
+      { encoding: "utf8", timeout: 120_000 },
+    );
+    const result = JSON.parse(out);
+    assert.equal(result.status, "PASS");
+    assert.equal(result.verification.valid, true);
+    assert.equal(result.verification.signatureValid, true);
+    assert.equal(result.tamper.edited.valid, false);
+    assert.equal(result.tamper.rehashed.signatureValid, false);
+    const verdicts = Object.fromEntries(result.scenarios.map((s) => [s.id, s.verdict]));
+    assert.equal(verdicts["workspace-edit"], "ALLOW");
+    assert.equal(verdicts["destructive-shell"], "REFUSE");
+    assert.equal(verdicts["sensitive-push"], "ESCALATE");
+    assert.ok(result.trace.entryCount >= 7);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

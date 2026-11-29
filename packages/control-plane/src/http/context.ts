@@ -1,0 +1,58 @@
+/** The per-request context every route handler receives. */
+
+import type { IncomingMessage, ServerResponse } from "node:http";
+import type { AppConfig } from "../config.ts";
+import type { Repository } from "../db/repository.ts";
+import type { EventBus } from "../events/bus.ts";
+import type { Identity } from "../types.ts";
+import type { Router } from "./router.ts";
+
+export interface AppContext {
+  config: AppConfig;
+  repo: Repository;
+  events: EventBus;
+  router: Router;
+  now(): Date;
+}
+
+export type Query = Record<string, string>;
+
+export interface RequestContext extends AppContext {
+  req: IncomingMessage;
+  res: ServerResponse;
+  method: string;
+  pathname: string;
+  params: Record<string, string>;
+  query: Query;
+  body: unknown;
+  cookies: Record<string, string>;
+  requestId: string;
+  /** Resolved lazily by `requireIdentity`; never trusted before that. */
+  identity?: Identity;
+}
+
+import { badRequest } from "./errors.ts";
+
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** Read one required string field from a JSON body. */
+export function requireString(body: unknown, field: string, opts?: { maxLength?: number }): string {
+  const record = isRecord(body) ? body : {};
+  const value = record[field];
+  if (typeof value !== "string" || value.trim().length === 0) {
+    throw badRequest(`Field "${field}" is required`);
+  }
+  const trimmed = value.trim();
+  if (opts?.maxLength && trimmed.length > opts.maxLength) {
+    throw badRequest(`Field "${field}" exceeds ${opts.maxLength} characters`);
+  }
+  return trimmed;
+}
+
+export function optionalString(body: unknown, field: string): string | undefined {
+  const record = isRecord(body) ? body : {};
+  const value = record[field];
+  return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
+}
