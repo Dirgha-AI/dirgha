@@ -37,8 +37,33 @@ is no build step and no `dist/` to keep in sync.
 | `DIRGHA_APPROVAL_TTL_SECONDS` | `45` | Default S2 approval window (Ahimsa "silence = refusal"). |
 | `DIRGHA_SECURE_COOKIES` | `0` | Set to `1` behind TLS. |
 | `DIRGHA_CLI_ROOT` | inferred | Where `POST /api/v1/demo/run` finds a built `bin/dirgha.mjs`. Point it at your checkout. |
+| `STATIC_DIR` | *(none)* | A built `dirgha-web/dist`. Served at `/` with SPA fallback; unset means the API serves no files, exactly as before. |
+| `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | *(none)* | GitHub OAuth app. Both halves are required before `github` appears in `/api/v1/auth/providers`. |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | *(none)* | Google OAuth client, same both-or-neither rule. |
+| `OAUTH_REDIRECT_BASE` | the request origin | Public origin used to build callback URLs, e.g. `https://console.example.com`. Set it behind a reverse proxy or TLS terminator. |
+| `OAUTH_SUCCESS_PATH` | `/` when `STATIC_DIR` is set, else `/api/v1/auth/me` | Where a successful callback sends the browser. A per-attempt `?redirect=/path` overrides it; off-site values are ignored. |
+| `OAUTH_STATE_TTL_SECONDS` | `600` | Lifetime of one sign-in attempt's `state`. |
+| `RESEND_API_KEY` | *(none)* | Enables the lead confirmation email. Unset means the send is skipped and recorded as skipped on the row. |
+| `RESEND_FROM` | `Dirgha <hello@dirgha.ai>` | Sender address for that confirmation. |
+| `OLLAMA_BASE_URL` | `http://127.0.0.1:11434` | Where `/api/v1/local/models` looks for Ollama. |
+| `LLAMA_SERVER_BASE_URLS` | `http://127.0.0.1:8080,http://127.0.0.1:8081` | comma-separated llama-server roots. |
+| `VLLM_BASE_URL` | `http://127.0.0.1:8000` | vLLM root. |
+| `LOCAL_MODEL_PROBE_TIMEOUT_MS` | `250` | Hard per-provider deadline for that probe. |
 
 `DIRGHA_CP_DEBUG=1` logs a request line per call to stderr.
+
+**Credentials come from the environment only.** Nothing here reads a `.env` from
+disk at runtime, and no credential is ever committed. On the Windows build host
+there is no WSL distribution and no `/root` mount, so a path such as
+`/root/dirgha-ai/.env` is unreachable there — the OAuth and Resend settings are
+supplied as environment variables (`.env` via `node --env-file-if-exists`, or
+your shell, or the container's `environment:` block).
+
+Provider endpoints and the Resend host are also overridable
+(`GITHUB_OAUTH_AUTHORIZE_URL`, `GITHUB_OAUTH_TOKEN_URL`, `GITHUB_API_BASE`,
+`GOOGLE_OAUTH_AUTHORIZE_URL`, `GOOGLE_OAUTH_TOKEN_URL`, `GOOGLE_API_BASE`,
+`RESEND_API_BASE`). The suite uses that to run the whole OAuth flow against a
+local stand-in provider over real HTTP.
 
 ## Endpoints
 
@@ -77,6 +102,13 @@ Roles: `owner` > `admin` > `approver` > `viewer`.
 | GET | `/api/v1/scans?workspaceId=` | viewer | Findings grouped by the six evidence states. |
 | GET | `/api/v1/scans/:id` | viewer | One scan plus its downloadable evidence bundle. |
 | POST | `/api/v1/demo/run` | any | Run the real zero-key proof and store its trace. |
+| GET | `/api/v1/auth/providers` | — | Which sign-in methods are configured: `{ github, google, password: true }`. |
+| GET | `/api/auth/github` | — | Start GitHub sign-in (PKCE, single-use `state`). |
+| GET | `/api/auth/google` | — | Start Google sign-in. |
+| GET | `/api/auth/callback/github` | — | GitHub callback; verifies `state`, links the identity, issues the cookie session. |
+| GET | `/api/auth/callback/google` | — | Google callback, same contract. |
+| POST | `/api/v1/leads` | — | Lead capture, idempotent per `(email, source)`. |
+| GET | `/api/v1/local/models` | — | Discover Ollama / llama-server / vLLM on loopback. |
 
 ## From the CLI
 
@@ -109,3 +141,126 @@ tampered copy fails.
   and bundles ingested here verify offline.
 - **Approvals**: fail-closed at 45 seconds. A decision is itself Ed25519-signed,
   so an auditor can verify who approved exactly which action digest.
+- **OAuth**: authorisation-code flow with PKCE (S256) for both providers — never
+  the implicit flow. A 32-byte `state` is minted per attempt, only its SHA-256 is
+  stored, it is consumed atomically (a replay fails) and it is pinned to the
+  browser by a short-lived `HttpOnly` `dirgha_oauth` cookie. A successful
+  callback issues the session through the same `issueSession` path as password
+  login, so cookies, CSRF and `dirgha_session` semantics are identical.
+- **Account linking**: an identity is `(provider, provider_user_id)`, unique per
+  provider. Sign-in matches the identity first, then attaches to an existing
+  account with the same *provider-verified* email, and only then creates a new
+  account. An unverified address from either provider is refused with `403
+  oauth_email_unverified` — it never creates a row. Accounts created this way
+  carry a non-verifying password hash, so no password can authenticate them.
+- **Leads**: one row per `(email, source)` through a unique constraint, so a
+  double submit returns the original row (`200`, `duplicate: true`) instead of a
+  second insert. The Resend confirmation is best-effort: a failure is recorded
+  on the row (`confirmation: "failed"`, reason) and never fails the request.
+- **Local model discovery**: every target is probed in parallel under one hard
+  deadline (`250ms` by default), and only model identifiers come back. Nothing
+  is proxied and nothing else is read.
+
+## On-prem container
+
+```bash
+cd packages/control-plane
+DIRGHA_MASTER_KEY=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n') \
+  docker compose -f docker-compose.onprem.yml up -d --build
+```
+
+`Dockerfile.console` is a two-stage `node:22-alpine` build: a build stage that
+loads the whole module graph and fails fast, then a runtime stage that runs as
+the unprivileged `node` user with the SQLite file on a named volume at `/data`.
+The compose file publishes `4100`, mounts `dirgha-data:/data`, sets
+`DIRGHA_DB_PATH=/data/dirgha.db`, and passes `DIRGHA_MASTER_KEY`,
+`RESEND_API_KEY` and the OAuth variables through from the environment — no
+secret value is written into either file. Serve the console by mounting a built
+`dirgha-web/dist` and setting `STATIC_DIR` to it.
+
+## Contract delta
+
+Everything below is **new**. No existing endpoint's request or response shape
+changed in this slice, so this block is purely additive — paste it into
+`dirgha-web/src/lib/controlPlaneContract.ts` beside the existing types.
+
+```ts
+// ── auth: which sign-in methods exist on this deployment ──────────────────
+// GET /api/v1/auth/providers — no auth, no credentials needed.
+export interface AuthProvidersResponse {
+  github: boolean;
+  google: boolean;
+  password: true;
+}
+
+// OAuth is browser navigation, not fetch: navigate the window to the start
+// route. The optional `redirect` must be a same-origin path; anything else is
+// ignored and the caller lands on OAUTH_SUCCESS_PATH.
+export const oauthStartPath = (
+  provider: "github" | "google",
+  redirect?: string,
+): string =>
+  redirect
+    ? `/api/auth/${provider}?redirect=${encodeURIComponent(redirect)}`
+    : `/api/auth/${provider}`;
+
+// GET — these two paths are fixed and must not be renamed. They 303 back into
+// the app with `dirgha_session` (HttpOnly) and `dirgha_csrf` set.
+export const oauthCallbackPaths = {
+  github: "/api/auth/callback/github",
+  google: "/api/auth/callback/google",
+} as const;
+
+// ── leads ────────────────────────────────────────────────────────────────
+// POST /api/v1/leads — no auth, no CSRF (public marketing endpoint).
+export interface LeadRequest {
+  email: string;
+  /** 1-40 chars of a-z, 0-9, "-" or "_". Idempotency is per (email, source). */
+  source: string;
+}
+
+export type LeadConfirmation = "sent" | "skipped" | "failed";
+
+export interface LeadDto {
+  id: string;
+  email: string;
+  source: string;
+  createdAt: string;
+  confirmation: LeadConfirmation;
+  confirmationReason: string | null;
+}
+
+// 201 first submit, 200 when the pair already existed (duplicate: true),
+// 400 invalid email or source, 429 over 5 submissions a minute per client.
+export interface LeadResponse {
+  lead: LeadDto;
+  duplicate: boolean;
+}
+
+// ── local model discovery ────────────────────────────────────────────────
+// GET /api/v1/local/models — no auth. Read-only: identifiers only, never a
+// prompt, a model response or a proxy.
+export interface LocalModelEntry {
+  id: string;
+  name?: string;
+}
+
+export interface LocalProviderProbe {
+  /** "ollama" | "llama-server" | "vllm" — llama-server appears once per URL. */
+  id: string;
+  url: string;
+  reachable: boolean;
+  /** "connection_refused" | "connection_reset" | "timeout" | "network_error"
+   *  | "http_<status>" | "invalid_json" | "response_too_large". */
+  error?: string;
+  models: LocalModelEntry[];
+}
+
+// The whole call is bounded: every provider is probed in parallel under a
+// 250ms deadline, so this resolves in well under a second even when nothing
+// is listening.
+export interface LocalModelsResponse {
+  probedMs: number;
+  providers: LocalProviderProbe[];
+}
+```

@@ -19,7 +19,7 @@ interface FakeProfile {
   name: string;
   email: string;
   verified: boolean;
-  emails: Array<{ email: string; primary: boolean; verified: boolean }>;
+  emails?: Array<{ email: string; primary: boolean; verified: boolean }>;
 }
 
 interface FakeProvider {
@@ -38,7 +38,6 @@ async function startFakeProvider(initial: Partial<FakeProfile> = {}): Promise<Fa
       name: "Ada Lovelace",
       email: "ada@example.com",
       verified: true,
-      emails: [{ email: "ada@example.com", primary: true, verified: true }],
       ...initial,
     },
     tokenRequests: [],
@@ -79,7 +78,13 @@ async function startFakeProvider(initial: Partial<FakeProfile> = {}): Promise<Fa
         return;
       }
       if (url.pathname === "/github/user/emails") {
-        json(res, 200, profile.emails.length > 0 ? profile.emails : [{ email: profile.email, primary: true, verified: profile.verified }]);
+        // Derived from the profile unless a test pins the list, so overriding
+        // `email` alone moves the whole flow onto that address.
+        json(
+          res,
+          200,
+          profile.emails ?? [{ email: profile.email, primary: true, verified: profile.verified }],
+        );
         return;
       }
       if (url.pathname === "/google/token" && req.method === "POST") {

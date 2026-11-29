@@ -100,12 +100,13 @@ export function registerLeadRoutes(router: Router, ctx: AppContext): void {
   const limiter = new SlidingWindowLimiter(SUBMIT_LIMIT, SUBMIT_WINDOW_MS);
 
   router.post("/api/v1/leads", async (request) => {
+    // Validate before counting: a typo is answered honestly instead of spending
+    // the caller's budget, which only counts submissions we actually store.
+    const email = normalizeLeadEmail(requireString(request.body, "email", { maxLength: 254 }));
+    const source = normalizeSource(requireString(request.body, "source", { maxLength: 40 }));
     if (!limiter.take(clientIp(request), request.now().getTime())) {
       throw tooManyRequests("Too many submissions; try again in a minute");
     }
-
-    const email = normalizeLeadEmail(requireString(request.body, "email", { maxLength: 254 }));
-    const source = normalizeSource(requireString(request.body, "source", { maxLength: 40 }));
 
     const nowIso = request.now().toISOString();
     const inserted = request.repo.insertLead({ id: newId("lead"), email, source, createdAt: nowIso });

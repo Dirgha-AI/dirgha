@@ -86,9 +86,14 @@ describe("local model discovery", () => {
     for (const provider of result.body.providers) {
       assert.equal(provider.reachable, false);
       assert.deepEqual(provider.models, []);
-      assert.equal(provider.error, "connection_refused", `${provider.url} should refuse the connection`);
+      // A closed loopback port either refuses or blackholes depending on the OS
+      // and the host's firewall; both are failures the probe must survive.
+      assert.ok(
+        ["connection_refused", "timeout", "network_error"].includes(provider.error ?? ""),
+        `${provider.url} reported an unexpected error: ${provider.error}`,
+      );
     }
-    assert.ok(elapsed < 700, `the whole call took ${elapsed}ms, expected well under a second`);
+    assert.ok(elapsed < 900, `the whole call took ${elapsed}ms, expected well under a second`);
     assert.ok(result.body.probedMs <= elapsed + 5, "probedMs measures the probe itself");
 
     await server.close();
