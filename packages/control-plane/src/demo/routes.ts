@@ -193,6 +193,7 @@ export function registerDemoRoutes(router: Router, _ctx: AppContext): void {
           signerKeyFingerprint: row.signerFingerprint,
           publicKeyPem,
           entries,
+          document,
         },
         verification,
       },

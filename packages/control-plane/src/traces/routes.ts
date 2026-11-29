@@ -31,6 +31,8 @@ export interface TraceDto {
   createdAt: string;
   publicKeyPem: string;
   entries: TraceEntry[];
+  /** The full signed RFC 8785 bundle, exactly as stored. */
+  document: Record<string, unknown>;
 }
 
 function traceDto(row: TraceRow): TraceDto {
@@ -54,6 +56,7 @@ function traceDto(row: TraceRow): TraceDto {
     createdAt: row.createdAt,
     publicKeyPem: row.publicKeyPem,
     entries: parseTraceEntries(bundle),
+    document: bundle,
   };
 }
 
