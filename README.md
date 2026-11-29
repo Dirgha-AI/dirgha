@@ -1,14 +1,14 @@
-<p align="center">
+<div align="center">
   <img src="assets/banner.png" alt="Dirgha — Security, payment, and control harness for autonomous agents and robots" width="100%">
-</p>
 
-# Dirgha
+  <h1>Dirgha</h1>
 
-**Security, payment, and control harness for autonomous agents and robots.**
+  <p><strong>Security, payment, and control harness for autonomous agents and robots.</strong></p>
+</div>
 
 Dirgha is the runtime and control layer of that harness, for coding agents, remote hosts, and robotics simulators. It lets developers and engineering teams run autonomous AI agents on their own machines with any model provider (OpenRouter, Anthropic, OpenAI, Gemini, DeepSeek, or offline Ollama and llama.cpp) — or drop a local loopback gateway in front of Claude Code, Codex, OpenCode, and Gemini CLI.
 
-For solo developers, Dirgha works out of the box as a fast terminal and desktop coding agent with zero friction. When teams need hard security boundaries, the exact same binary enforces human-authored LOKAHI rules before tools execute, runs offline Arniko secret and code checks, scopes remote execution to pinned Ed25519 host keys, and writes offline-verifiable traces.
+For solo developers, Dirgha works out of the box as a fast terminal and desktop coding agent with zero friction. When teams need hard security boundaries, the exact same binary enforces human-authored Lokahi rules before tools execute, runs offline Arniko secret and code checks, scopes remote execution to pinned Ed25519 host keys, and writes offline-verifiable traces.
 
 ---
 
@@ -46,7 +46,7 @@ node bin/dirgha.mjs verify "fix parser edge case" --accept "npm test"
 
 Security in Dirgha is strictly opt-in for solo builders and lockable for organizations.
 
-| Profile | LOKAHI Policy Gate | Arniko Scan | Best for |
+| Profile | Lokahi Policy Gate | Arniko Scan | Best for |
 |---|---|---|---|
 | `developer` *(default)* | Off | Off | Solo developers who want zero overhead |
 | `safe-dev` | Advisory (log only) | Off | Visibility into tool calls without blocking |
@@ -61,7 +61,7 @@ Switch profiles per session (`--profile team`, `--lokahi`, `--arniko`), or deplo
 ## Core Capabilities
 
 - **Any model, cloud or offline:** Bring your own keys (Anthropic, OpenAI, Gemini, OpenRouter, DeepSeek, Groq, Mistral, NVIDIA NIM, or any OpenAI-compatible endpoint) or run fully offline with Ollama and llama.cpp.
-- **Loopback SSE Gateway:** Place deterministic LOKAHI policy enforcement in front of Claude Code, Codex, OpenCode, or Gemini CLI over `127.0.0.1` with zero proxy fees and no inbound ports.
+- **Loopback SSE Gateway:** Place deterministic Lokahi policy enforcement in front of Claude Code, Codex, OpenCode, or Gemini CLI over `127.0.0.1` with zero proxy fees and no inbound ports.
 - **Host-scoped remote execution (`hostd` + Noise XX):** Every host is identified by its Ed25519 key fingerprint, never a mutable hostname. `hostd` dials out over a Noise XX channel (`crates/dirgha-channel`) through a keyless opaque relay (`crates/dirgha-relay`) with no inbound listening sockets, redeems single-use `host:<id>` grants, and seals per-host ledger segments verifiable offline (`dirgha evidence verify`). See [`docs/host-exec.md`](docs/host-exec.md) and [`docs/host-transport.md`](docs/host-transport.md).
 - **24-tool Rust MCP kernel & Exa search:** Connect any local stdio or remote Streamable HTTP MCP server, expose Dirgha's native Rust kernel over MCP (`dirgha-native-host --mcp`), or use built-in keyless Exa MCP search.
 - **Built-in Arniko security scanning:** Run `dirgha scan --builtin --sarif` offline or orchestrate locally installed `gitleaks`, `semgrep`, and `trivy` to emit OASIS SARIF v2.1.0 reports. Missing binaries are reported honestly — never faked.
@@ -88,7 +88,7 @@ All in-depth guides live under [`docs/`](docs/):
 
 **Scope and known limits:**
 - Full TypeScript + Rust (`151` workspace tests across 13 crates) CI is verified on Linux.
-- Dirgha and LOKAHI are application-layer controls and do not replace OS or container isolation. An Independent Penetration Test is roadmap work, not yet obtained.
+- Dirgha and Lokahi are application-layer controls and do not replace OS or container isolation. An Independent Penetration Test is roadmap work, not yet obtained.
 - **Compliance & Audit Roadmap:** SOC 2 Type I & II (scheduled post-pilot), ISO 27001, Independent Penetration Test, and External Smart-Contract Audit are roadmap items, not yet obtained. The same status is published in the [DPA](https://dirgha.ai/dpa).
 - Relay client authentication (`SAL-222`), K1/K2 key rotation, session recording, distributed cluster execution (`step_forward`), and physical robot hardware controllers remain tracked for upcoming milestones.
 - Private deployment templates (Docker Compose, Kubernetes, Helm, Terraform) are maintained outside this public repository.
