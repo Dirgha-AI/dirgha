@@ -287,3 +287,106 @@ export interface Identity {
   /** Highest role of an API token or of a workspace session. */
   role?: Role;
 }
+
+// ── durable agents, threads, messages, memories and runs ──────────────────
+
+export interface AgentRow {
+  id: string;
+  workspaceId: string;
+  name: string;
+  role: string;
+  systemPrompt: string;
+  model: string;
+  status: string;
+  lastActiveAt: string | null;
+  createdAt: string;
+}
+
+export interface AgentThreadRow {
+  id: string;
+  workspaceId: string;
+  agentId: string;
+  title: string;
+  status: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AgentMessageRow {
+  id: string;
+  threadId: string;
+  workspaceId: string;
+  role: string;
+  content: string;
+  toolCallsJson: string;
+  artifactsJson: string;
+  recalledMemoryIdsJson: string;
+  traceId: string | null;
+  model: string | null;
+  createdAt: string;
+}
+
+export interface AgentMemoryRow {
+  id: string;
+  workspaceId: string;
+  agentId: string | null;
+  scope: string;
+  category: string;
+  content: string;
+  sourceThreadId: string | null;
+  pinned: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AgentRunRow {
+  id: string;
+  workspaceId: string;
+  agentId: string;
+  threadId: string;
+  goal: string;
+  stepsJson: string;
+  status: string;
+  createdAt: string;
+  completedAt: string | null;
+}
+
+export interface WorkspaceInstructionRow {
+  workspaceId: string;
+  scope: string;
+  content: string;
+  updatedAt: string;
+}
+
+export interface WorkspaceSkillRow {
+  id: string;
+  workspaceId: string;
+  name: string;
+  trigger: string;
+  body: string;
+  enabled: number;
+  createdAt: string;
+}
+
+export interface WorkspaceIssueRow {
+  id: string;
+  workspaceId: string;
+  key: string;
+  title: string;
+  status: string;
+  priority: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DeviceRow {
+  id: string;
+  workspaceId: string;
+  userId: string;
+  hostname: string;
+  platform: string;
+  repo: string | null;
+  branch: string | null;
+  modelsJson: string;
+  lastSeenAt: string;
+}

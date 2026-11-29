@@ -1,5 +1,5 @@
 /**
- * Persisted, Capy-parity settings.
+ * Persisted Dirgha Console settings.
  *
  * User preferences live in `user_settings`; per-workspace overrides live in
  * `workspace_settings`. GET returns defaults <- user <- active workspace.

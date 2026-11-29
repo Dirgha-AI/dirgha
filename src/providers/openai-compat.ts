@@ -178,8 +178,16 @@ function toOpenAITools(
 class StreamState {
   private textOpen = false;
   private thinkingOpen = false;
-  private toolOpen = new Map<string, { name: string; bufferedJson: string }>();
-  private toolIndexToId = new Map<number, string>();
+  /**
+   * Streamed tool calls are keyed by the protocol-level `index`, NOT by id.
+   * Several providers (notably reasoning models) send the `id` in a later
+   * SSE chunk than the function name/arguments. Keying by id used to create a
+   * second entry when the id finally arrived, duplicating the tool call and
+   * leaving the first one orphaned. The id we emit at `toolcall_start` is
+   * stable for the whole stream and echoed back to the provider on the next
+   * turn, so it must never be changed mid-stream.
+   */
+  private toolOpen = new Map<number, { id: string; name: string; nameAtStart: string; bufferedJson: string }>();
   private usageEmitted = false;
   // Buffer for inline <think>...</think> blocks that split across
   // chunks. Once we see the open tag, accumulate until the close tag
@@ -296,20 +304,15 @@ class StreamState {
     if (delta.tool_calls) {
       for (const tc of delta.tool_calls) {
         const index = tc.index ?? 0;
-        let id = this.toolIndexToId.get(index);
-        if (tc.id && tc.id.length > 0) {
-          id = tc.id;
-          this.toolIndexToId.set(index, id);
-        }
-        if (!id) {
-          id = `tc-${index}-${Date.now().toString(36)}`;
-          this.toolIndexToId.set(index, id);
-        }
-        let entry = this.toolOpen.get(id);
+        let entry = this.toolOpen.get(index);
         if (!entry) {
           const name = tc.function?.name ?? "";
-          entry = { name, bufferedJson: "" };
-          this.toolOpen.set(id, entry);
+          const id =
+            tc.id && tc.id.length > 0
+              ? tc.id
+              : `tc-${index}-${Date.now().toString(36)}`;
+          entry = { id, name, nameAtStart: name, bufferedJson: "" };
+          this.toolOpen.set(index, entry);
           if (this.textOpen) {
             yield { type: "text_end" };
             this.textOpen = false;
@@ -320,12 +323,17 @@ class StreamState {
           }
           yield { type: "toolcall_start", id, name };
         } else if (!entry.name && tc.function?.name) {
+          // Late function name: keep the same id/entry, surface the name at
+          // toolcall_end so assembleTurn can still route the call correctly.
           entry.name = tc.function.name;
         }
+        // A late `tc.id` is intentionally ignored. The id emitted at
+        // toolcall_start is the one used in toolcall_delta and echoed back on
+        // the next turn; switching it here would orphan the call.
         const argsDelta = tc.function?.arguments ?? "";
         if (argsDelta.length > 0) {
           entry.bufferedJson += argsDelta;
-          yield { type: "toolcall_delta", id, deltaJson: argsDelta };
+          yield { type: "toolcall_delta", id: entry.id, deltaJson: argsDelta };
         }
       }
     }
@@ -349,9 +357,16 @@ class StreamState {
       yield { type: "thinking_end" };
       this.thinkingOpen = false;
     }
-    for (const [id, entry] of this.toolOpen) {
+    for (const entry of this.toolOpen.values()) {
       const input = parseArguments(entry.bufferedJson);
-      yield { type: "toolcall_end", id, input };
+      // Only attach `name` when it arrived after toolcall_start, so the common
+      // case stays byte-identical for existing consumers/tests.
+      yield {
+        type: "toolcall_end",
+        id: entry.id,
+        input,
+        ...(entry.name !== entry.nameAtStart ? { name: entry.name } : {}),
+      };
     }
     this.toolOpen.clear();
   }

@@ -24,6 +24,8 @@ import { registerBillingRoutes } from "./billing/routes.ts";
 import { registerSettingsRoutes } from "./settings/routes.ts";
 import { registerSpecRoutes } from "./specs/routes.ts";
 import { registerGithubRoutes } from "./github/routes.ts";
+import { registerAgentRoutes } from "./agents/routes.ts";
+import { registerStateRoutes } from "./state/routes.ts";
 
 export function registerRoutes(router: Router, ctx: AppContext): void {
   router.get("/api/v1/health", async () => ({
@@ -54,4 +56,6 @@ export function registerRoutes(router: Router, ctx: AppContext): void {
   registerSettingsRoutes(router, ctx);
   registerSpecRoutes(router, ctx);
   registerGithubRoutes(router, ctx);
+  registerAgentRoutes(router, ctx);
+  registerStateRoutes(router, ctx);
 }

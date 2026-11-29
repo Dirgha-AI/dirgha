@@ -36,9 +36,11 @@ export class OpenAIProvider implements Provider {
     this.organization = config.organization;
   }
 
-  supportsTools(modelId: string): boolean {
-    const m = modelId.replace(/^openai\//, '');
-    return m.startsWith('gpt-') || m.startsWith('o1') || m.startsWith('o3') || m.startsWith('o4');
+  supportsTools(_modelId: string): boolean {
+    // All first-party OpenAI chat models support tools. An allowlist here
+    // silently strips `tools` from the request for newly released models and
+    // turns coding agents into markdown-emitting chatbots.
+    return true;
   }
 
   supportsThinking(modelId: string): boolean {

@@ -8,7 +8,18 @@ import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { migrate } from "./schema.ts";
+import { newId } from "../lib/crypto.ts";
+import { DEFAULT_AGENTS } from "../agents/defaults.ts";
 import type {
+  AgentMemoryRow,
+  AgentMessageRow,
+  AgentRow,
+  AgentRunRow,
+  AgentThreadRow,
+  DeviceRow,
+  WorkspaceInstructionRow,
+  WorkspaceIssueRow,
+  WorkspaceSkillRow,
   ApiTokenRow,
   ApprovalRow,
   BillingOrderRow,
@@ -318,6 +329,125 @@ function toOAuthToken(row: Row): OAuthTokenRow {
   };
 }
 
+function toAgent(row: Row): AgentRow {
+  return {
+    id: str(row.id),
+    workspaceId: str(row.workspace_id),
+    name: str(row.name),
+    role: str(row.role),
+    systemPrompt: str(row.system_prompt),
+    model: str(row.model),
+    status: str(row.status),
+    lastActiveAt: nullableStr(row.last_active_at),
+    createdAt: str(row.created_at),
+  };
+}
+
+function toThread(row: Row): AgentThreadRow {
+  return {
+    id: str(row.id),
+    workspaceId: str(row.workspace_id),
+    agentId: str(row.agent_id),
+    title: str(row.title),
+    status: str(row.status),
+    createdAt: str(row.created_at),
+    updatedAt: str(row.updated_at),
+  };
+}
+
+function toMessage(row: Row): AgentMessageRow {
+  return {
+    id: str(row.id),
+    threadId: str(row.thread_id),
+    workspaceId: str(row.workspace_id),
+    role: str(row.role),
+    content: str(row.content),
+    toolCallsJson: str(row.tool_calls_json),
+    artifactsJson: str(row.artifacts_json),
+    recalledMemoryIdsJson: str(row.recalled_memory_ids_json),
+    traceId: nullableStr(row.trace_id),
+    model: nullableStr(row.model),
+    createdAt: str(row.created_at),
+  };
+}
+
+function toMemory(row: Row): AgentMemoryRow {
+  return {
+    id: str(row.id),
+    workspaceId: str(row.workspace_id),
+    agentId: nullableStr(row.agent_id),
+    scope: str(row.scope),
+    category: str(row.category),
+    content: str(row.content),
+    sourceThreadId: nullableStr(row.source_thread_id),
+    pinned: num(row.pinned),
+    createdAt: str(row.created_at),
+    updatedAt: str(row.updated_at),
+  };
+}
+
+function toRun(row: Row): AgentRunRow {
+  return {
+    id: str(row.id),
+    workspaceId: str(row.workspace_id),
+    agentId: str(row.agent_id),
+    threadId: str(row.thread_id),
+    goal: str(row.goal),
+    stepsJson: str(row.steps_json),
+    status: str(row.status),
+    createdAt: str(row.created_at),
+    completedAt: nullableStr(row.completed_at),
+  };
+}
+
+function toInstruction(row: Row): WorkspaceInstructionRow {
+  return {
+    workspaceId: str(row.workspace_id),
+    scope: str(row.scope),
+    content: str(row.content),
+    updatedAt: str(row.updated_at),
+  };
+}
+
+function toSkill(row: Row): WorkspaceSkillRow {
+  return {
+    id: str(row.id),
+    workspaceId: str(row.workspace_id),
+    name: str(row.name),
+    trigger: str(row.trigger),
+    body: str(row.body),
+    enabled: num(row.enabled),
+    createdAt: str(row.created_at),
+  };
+}
+
+function toIssue(row: Row): WorkspaceIssueRow {
+  return {
+    id: str(row.id),
+    workspaceId: str(row.workspace_id),
+    key: str(row.key),
+    title: str(row.title),
+    status: str(row.status),
+    priority: str(row.priority),
+    createdAt: str(row.created_at),
+    updatedAt: str(row.updated_at),
+  };
+}
+
+function toDevice(row: Row): DeviceRow {
+  return {
+    id: str(row.id),
+    workspaceId: str(row.workspace_id),
+    userId: str(row.user_id),
+    hostname: str(row.hostname),
+    platform: str(row.platform),
+    repo: nullableStr(row.repo),
+    branch: nullableStr(row.branch),
+    modelsJson: str(row.models_json),
+    lastSeenAt: str(row.last_seen_at),
+  };
+}
+
 export interface CreateUserInput {
   id: string;
   email: string;
@@ -480,6 +610,23 @@ export class Repository {
 
   close(): void {
     this.db.close();
+  }
+
+  /** Synchronous transaction helper for multi-statement writes. */
+  transaction<T>(work: () => T): T {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const result = work();
+      this.db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      try {
+        this.db.exec("ROLLBACK");
+      } catch {
+        // transaction already closed
+      }
+      throw error;
+    }
   }
 
   // ── users ────────────────────────────────────────────────────────────────
@@ -1346,5 +1493,630 @@ export class Repository {
   countLeads(): number {
     const row = this.db.prepare("SELECT COUNT(*) AS total FROM leads").get() as Row | undefined;
     return num(row?.total);
+  }
+
+  // ── durable agents ───────────────────────────────────────────────────────
+  createAgent(input: {
+    id: string;
+    workspaceId: string;
+    name: string;
+    role: string;
+    systemPrompt: string;
+    model: string;
+    createdAt: string;
+  }): AgentRow {
+    this.db
+      .prepare(
+        `INSERT INTO agents (id, workspace_id, name, role, system_prompt, model, status, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'idle', ?)`,
+      )
+      .run(input.id, input.workspaceId, input.name, input.role, input.systemPrompt, input.model, input.createdAt);
+    return this.agentById(input.id) as AgentRow;
+  }
+
+  agentById(id: string): AgentRow | undefined {
+    const row = this.db.prepare("SELECT * FROM agents WHERE id = ?").get(id) as Row | undefined;
+    return row ? toAgent(row) : undefined;
+  }
+
+  listAgents(workspaceId: string): AgentRow[] {
+    const rows = this.db
+      .prepare("SELECT * FROM agents WHERE workspace_id = ? ORDER BY created_at ASC, rowid ASC")
+      .all(workspaceId) as Row[];
+    return rows.map(toAgent);
+  }
+
+  /** Seed the three Dirgha-native agents once per workspace, on first access. */
+  ensureDefaultAgents(workspaceId: string, nowIso: string): AgentRow[] {
+    const row = this.db
+      .prepare("SELECT COUNT(*) AS total FROM agents WHERE workspace_id = ?")
+      .get(workspaceId) as Row | undefined;
+    if (num(row?.total) === 0) {
+      for (const agent of DEFAULT_AGENTS) {
+        this.createAgent({
+          id: newId("agt"),
+          workspaceId,
+          name: agent.name,
+          role: agent.role,
+          systemPrompt: agent.systemPrompt,
+          model: agent.model,
+          createdAt: nowIso,
+        });
+      }
+    }
+    return this.listAgents(workspaceId);
+  }
+
+  updateAgent(
+    workspaceId: string,
+    id: string,
+    patch: { name?: string; role?: string; systemPrompt?: string; model?: string; status?: string; lastActiveAt?: string | null },
+  ): AgentRow | undefined {
+    const existing = this.agentById(id);
+    if (!existing || existing.workspaceId !== workspaceId) return undefined;
+    this.db
+      .prepare(
+        `UPDATE agents SET name = ?, role = ?, system_prompt = ?, model = ?, status = ?, last_active_at = ?
+         WHERE id = ? AND workspace_id = ?`,
+      )
+      .run(
+        patch.name ?? existing.name,
+        patch.role ?? existing.role,
+        patch.systemPrompt ?? existing.systemPrompt,
+        patch.model ?? existing.model,
+        patch.status ?? existing.status,
+        patch.lastActiveAt === undefined ? existing.lastActiveAt : patch.lastActiveAt,
+        id,
+        workspaceId,
+      );
+    return this.agentById(id);
+  }
+
+  touchAgent(id: string, at: string): void {
+    this.db.prepare("UPDATE agents SET last_active_at = ?, status = 'active' WHERE id = ?").run(at, id);
+  }
+
+  deleteAgent(workspaceId: string, id: string): boolean {
+    const result = this.db.prepare("DELETE FROM agents WHERE id = ? AND workspace_id = ?").run(id, workspaceId);
+    return Number(result.changes) > 0;
+  }
+
+  // ── durable threads & messages ───────────────────────────────────────────
+  createThread(input: {
+    id: string;
+    workspaceId: string;
+    agentId: string;
+    title: string;
+    createdAt: string;
+  }): AgentThreadRow {
+    this.db
+      .prepare(
+        `INSERT INTO agent_threads (id, workspace_id, agent_id, title, status, created_at, updated_at)
+         VALUES (?, ?, ?, ?, 'active', ?, ?)`,
+      )
+      .run(input.id, input.workspaceId, input.agentId, input.title, input.createdAt, input.createdAt);
+    return this.threadById(input.id) as AgentThreadRow;
+  }
+
+  threadById(id: string): AgentThreadRow | undefined {
+    const row = this.db.prepare("SELECT * FROM agent_threads WHERE id = ?").get(id) as Row | undefined;
+    return row ? toThread(row) : undefined;
+  }
+
+  listThreads(workspaceId: string): Array<AgentThreadRow & { messageCount: number }> {
+    const rows = this.db
+      .prepare(
+        `SELECT t.*, COUNT(m.id) AS message_count FROM agent_threads t
+         LEFT JOIN agent_messages m ON m.thread_id = t.id
+         WHERE t.workspace_id = ?
+         GROUP BY t.id
+         ORDER BY t.updated_at DESC, t.rowid DESC`,
+      )
+      .all(workspaceId) as Row[];
+    return rows.map((row) => ({ ...toThread(row), messageCount: num(row.message_count) }));
+  }
+
+  touchThread(id: string, at: string): void {
+    this.db.prepare("UPDATE agent_threads SET updated_at = ? WHERE id = ?").run(at, id);
+  }
+
+  deleteThread(workspaceId: string, id: string): boolean {
+    const tx = this.transaction(() => {
+      this.db.prepare("DELETE FROM agent_messages WHERE thread_id = ?").run(id);
+      return this.db.prepare("DELETE FROM agent_threads WHERE id = ? AND workspace_id = ?").run(id, workspaceId);
+    });
+    return Number(tx().changes) > 0;
+  }
+
+  createMessage(input: {
+    id: string;
+    threadId: string;
+    workspaceId: string;
+    role: string;
+    content: string;
+    toolCallsJson?: string;
+    artifactsJson?: string;
+    recalledMemoryIdsJson?: string;
+    traceId?: string | null;
+    model?: string | null;
+    createdAt: string;
+  }): AgentMessageRow {
+    this.db
+      .prepare(
+        `INSERT INTO agent_messages
+           (id, thread_id, workspace_id, role, content, tool_calls_json, artifacts_json,
+            recalled_memory_ids_json, trace_id, model, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        input.id,
+        input.threadId,
+        input.workspaceId,
+        input.role,
+        input.content,
+        input.toolCallsJson ?? "[]",
+        input.artifactsJson ?? "[]",
+        input.recalledMemoryIdsJson ?? "[]",
+        input.traceId ?? null,
+        input.model ?? null,
+        input.createdAt,
+      );
+    return this.messageById(input.id) as AgentMessageRow;
+  }
+
+  messageById(id: string): AgentMessageRow | undefined {
+    const row = this.db.prepare("SELECT * FROM agent_messages WHERE id = ?").get(id) as Row | undefined;
+    return row ? toMessage(row) : undefined;
+  }
+
+  /** Chronological history; `limit` keeps the most recent turns. */
+  listThreadMessages(threadId: string, limit = 200): AgentMessageRow[] {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM (
+           SELECT *, rowid AS _rowid FROM agent_messages WHERE thread_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?
+         ) ORDER BY created_at ASC, _rowid ASC`,
+      )
+      .all(threadId, Math.min(Math.max(limit, 1), 500)) as Row[];
+    return rows.map(toMessage);
+  }
+
+  // ── durable memories ─────────────────────────────────────────────────────
+  createMemory(input: {
+    id: string;
+    workspaceId: string;
+    agentId?: string | null;
+    scope?: string;
+    category?: string;
+    content: string;
+    sourceThreadId?: string | null;
+    pinned?: number;
+    createdAt: string;
+  }): AgentMemoryRow {
+    this.db
+      .prepare(
+        `INSERT INTO agent_memories
+           (id, workspace_id, agent_id, scope, category, content, source_thread_id, pinned, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        input.id,
+        input.workspaceId,
+        input.agentId ?? null,
+        input.scope ?? "workspace",
+        input.category ?? "fact",
+        input.content,
+        input.sourceThreadId ?? null,
+        input.pinned ?? 0,
+        input.createdAt,
+        input.createdAt,
+      );
+    return this.memoryById(input.id) as AgentMemoryRow;
+  }
+
+  memoryById(id: string): AgentMemoryRow | undefined {
+    const row = this.db.prepare("SELECT * FROM agent_memories WHERE id = ?").get(id) as Row | undefined;
+    return row ? toMemory(row) : undefined;
+  }
+
+  /** Case-insensitive dedupe key for automatic memory writes. */
+  findMemoryByContent(workspaceId: string, content: string, category?: string): AgentMemoryRow | undefined {
+    const sql = category
+      ? `SELECT * FROM agent_memories WHERE workspace_id = ? AND lower(trim(content)) = lower(trim(?)) AND category = ? LIMIT 1`
+      : `SELECT * FROM agent_memories WHERE workspace_id = ? AND lower(trim(content)) = lower(trim(?)) LIMIT 1`;
+    const row = (category
+      ? this.db.prepare(sql).get(workspaceId, content, category)
+      : this.db.prepare(sql).get(workspaceId, content)) as Row | undefined;
+    return row ? toMemory(row) : undefined;
+  }
+
+  listMemories(
+    workspaceId: string,
+    opts?: { q?: string; scope?: string; category?: string; limit?: number },
+  ): AgentMemoryRow[] {
+    const clauses = ["workspace_id = ?"];
+    const params: unknown[] = [workspaceId];
+    if (opts?.scope && opts.scope !== "all") {
+      clauses.push("scope = ?");
+      params.push(opts.scope);
+    }
+    if (opts?.category && opts.category !== "all") {
+      if (opts.category === "pinned") clauses.push("pinned = 1");
+      else {
+        clauses.push("category = ?");
+        params.push(opts.category);
+      }
+    }
+    if (opts?.q) {
+      const terms = opts.q.split(/\s+/).map((t) => t.trim()).filter((t) => t.length > 0).slice(0, 12);
+      for (const term of terms) {
+        clauses.push("(lower(content) LIKE ? OR lower(category) LIKE ?)");
+        params.push(`%${term.toLowerCase()}%`, `%${term.toLowerCase()}%`);
+      }
+    }
+    params.push(Math.min(Math.max(opts?.limit ?? 200, 1), 500));
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM agent_memories WHERE ${clauses.join(" AND ")}
+         ORDER BY pinned DESC, updated_at DESC, rowid DESC LIMIT ?`,
+      )
+      .all(...params) as Row[];
+    return rows.map(toMemory);
+  }
+
+  /**
+   * Recall for a turn: every pinned workspace/agent memory first, then the
+   * best keyword matches. Capped at `limit` (12 by default) and deduplicated.
+   */
+  recallMemories(workspaceId: string, agentId: string, query: string, limit = 12): AgentMemoryRow[] {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM agent_memories
+         WHERE workspace_id = ? AND (pinned = 1 OR agent_id = ? OR scope = 'workspace')
+         ORDER BY pinned DESC, updated_at DESC, rowid DESC LIMIT 400`,
+      )
+      .all(workspaceId, agentId) as Row[];
+    const memories = rows.map(toMemory);
+    const seen = new Set<string>();
+    const pinned: AgentMemoryRow[] = [];
+    for (const memory of memories) {
+      if (seen.has(memory.id)) continue;
+      if (memory.pinned === 1) {
+        seen.add(memory.id);
+        pinned.push(memory);
+      }
+    }
+    const stop = new Set([
+      "the", "and", "for", "with", "that", "this", "does", "does", "our", "you", "your", "are", "was", "were",
+      "what", "which", "when", "where", "who", "how", "tell", "please", "about", "from", "have", "has", "had",
+      "its", "it's", "was", "is", "an", "a", "to", "of", "in", "on", "at", "be", "we", "us", "use", "used",
+    ]);
+    const tokens = query
+      .toLowerCase()
+      .split(/[^a-z0-9_+#.-]+/)
+      .map((t) => t.replace(/^[.#+-]+|[.#+-]+$/g, ""))
+      .filter((t) => t.length >= 3 && !stop.has(t));
+    const ranked = memories
+      .filter((m) => !seen.has(m.id))
+      .map((memory) => {
+        const haystack = `${memory.content} ${memory.category} ${memory.scope}`.toLowerCase();
+        let score = 0;
+        for (const token of tokens) if (haystack.includes(token)) score += token.length >= 5 ? 2 : 1;
+        return { memory, score };
+      })
+      .filter((entry) => entry.score > 0)
+      .sort((a, b) => b.score - a.score || b.memory.updatedAt.localeCompare(a.memory.updatedAt));
+    for (const entry of ranked) {
+      if (pinned.length >= limit) break;
+      if (!seen.has(entry.memory.id)) {
+        seen.add(entry.memory.id);
+        pinned.push(entry.memory);
+      }
+    }
+    return pinned.slice(0, limit);
+  }
+
+  updateMemory(
+    workspaceId: string,
+    id: string,
+    patch: { content?: string; category?: string; scope?: string; pinned?: number; agentId?: string | null },
+  ): AgentMemoryRow | undefined {
+    const existing = this.memoryById(id);
+    if (!existing || existing.workspaceId !== workspaceId) return undefined;
+    this.db
+      .prepare(
+        `UPDATE agent_memories SET content = ?, category = ?, scope = ?, pinned = ?, agent_id = ?, updated_at = ?
+         WHERE id = ? AND workspace_id = ?`,
+      )
+      .run(
+        patch.content ?? existing.content,
+        patch.category ?? existing.category,
+        patch.scope ?? existing.scope,
+        patch.pinned === undefined ? existing.pinned : patch.pinned ? 1 : 0,
+        patch.agentId === undefined ? existing.agentId : patch.agentId,
+        new Date().toISOString(),
+        id,
+        workspaceId,
+      );
+    return this.memoryById(id);
+  }
+
+  deleteMemory(workspaceId: string, id: string): boolean {
+    const result = this.db.prepare("DELETE FROM agent_memories WHERE id = ? AND workspace_id = ?").run(id, workspaceId);
+    return Number(result.changes) > 0;
+  }
+
+  // ── durable run log ──────────────────────────────────────────────────────
+  createRun(input: {
+    id: string;
+    workspaceId: string;
+    agentId: string;
+    threadId: string;
+    goal: string;
+    stepsJson?: string;
+    status?: string;
+    createdAt: string;
+    completedAt?: string | null;
+  }): AgentRunRow {
+    this.db
+      .prepare(
+        `INSERT INTO agent_runs
+           (id, workspace_id, agent_id, thread_id, goal, steps_json, status, created_at, completed_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        input.id,
+        input.workspaceId,
+        input.agentId,
+        input.threadId,
+        input.goal,
+        input.stepsJson ?? "[]",
+        input.status ?? "completed",
+        input.createdAt,
+        input.completedAt ?? input.createdAt,
+      );
+    return this.runById(input.id) as AgentRunRow;
+  }
+
+  runById(id: string): AgentRunRow | undefined {
+    const row = this.db.prepare("SELECT * FROM agent_runs WHERE id = ?").get(id) as Row | undefined;
+    return row ? toRun(row) : undefined;
+  }
+
+  listRuns(workspaceId: string, limit = 100): AgentRunRow[] {
+    const rows = this.db
+      .prepare("SELECT * FROM agent_runs WHERE workspace_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?")
+      .all(workspaceId, Math.min(Math.max(limit, 1), 500)) as Row[];
+    return rows.map(toRun);
+  }
+
+  // ── real settings state ──────────────────────────────────────────────────
+  listInstructions(workspaceId: string): WorkspaceInstructionRow[] {
+    const rows = this.db
+      .prepare("SELECT * FROM workspace_instructions WHERE workspace_id = ? ORDER BY scope ASC")
+      .all(workspaceId) as Row[];
+    return rows.map(toInstruction);
+  }
+
+  saveInstruction(workspaceId: string, scope: string, content: string, updatedAt: string): WorkspaceInstructionRow {
+    this.db
+      .prepare(
+        `INSERT INTO workspace_instructions (workspace_id, scope, content, updated_at) VALUES (?, ?, ?, ?)
+         ON CONFLICT(workspace_id, scope) DO UPDATE SET content = excluded.content, updated_at = excluded.updated_at`,
+      )
+      .run(workspaceId, scope, content, updatedAt);
+    const row = this.db
+      .prepare("SELECT * FROM workspace_instructions WHERE workspace_id = ? AND scope = ?")
+      .get(workspaceId, scope) as Row;
+    return toInstruction(row);
+  }
+
+  listSkills(workspaceId: string): WorkspaceSkillRow[] {
+    const rows = this.db
+      .prepare("SELECT * FROM workspace_skills WHERE workspace_id = ? ORDER BY created_at DESC, rowid DESC")
+      .all(workspaceId) as Row[];
+    return rows.map(toSkill);
+  }
+
+  createSkill(input: {
+    id: string;
+    workspaceId: string;
+    name: string;
+    trigger: string;
+    body: string;
+    createdAt: string;
+  }): WorkspaceSkillRow {
+    this.db
+      .prepare(
+        `INSERT INTO workspace_skills (id, workspace_id, name, trigger, body, enabled, created_at)
+         VALUES (?, ?, ?, ?, ?, 1, ?)`,
+      )
+      .run(input.id, input.workspaceId, input.name, input.trigger, input.body, input.createdAt);
+    const row = this.db.prepare("SELECT * FROM workspace_skills WHERE id = ?").get(input.id) as Row;
+    return toSkill(row);
+  }
+
+  updateSkill(workspaceId: string, id: string, patch: { name?: string; trigger?: string; body?: string; enabled?: number }): WorkspaceSkillRow | undefined {
+    const row = this.db.prepare("SELECT * FROM workspace_skills WHERE id = ? AND workspace_id = ?").get(id, workspaceId) as
+      | Row
+      | undefined;
+    if (!row) return undefined;
+    const current = toSkill(row);
+    this.db
+      .prepare("UPDATE workspace_skills SET name = ?, trigger = ?, body = ?, enabled = ? WHERE id = ? AND workspace_id = ?")
+      .run(
+        patch.name ?? current.name,
+        patch.trigger ?? current.trigger,
+        patch.body ?? current.body,
+        patch.enabled === undefined ? current.enabled : patch.enabled ? 1 : 0,
+        id,
+        workspaceId,
+      );
+    const updated = this.db.prepare("SELECT * FROM workspace_skills WHERE id = ?").get(id) as Row;
+    return toSkill(updated);
+  }
+
+  deleteSkill(workspaceId: string, id: string): boolean {
+    const result = this.db.prepare("DELETE FROM workspace_skills WHERE id = ? AND workspace_id = ?").run(id, workspaceId);
+    return Number(result.changes) > 0;
+  }
+
+  listIssues(workspaceId: string): WorkspaceIssueRow[] {
+    const rows = this.db
+      .prepare("SELECT * FROM workspace_issues WHERE workspace_id = ? ORDER BY updated_at DESC, rowid DESC LIMIT 500")
+      .all(workspaceId) as Row[];
+    return rows.map(toIssue);
+  }
+
+  createIssue(input: {
+    id: string;
+    workspaceId: string;
+    key: string;
+    title: string;
+    status?: string;
+    priority?: string;
+    createdAt: string;
+  }): WorkspaceIssueRow {
+    this.db
+      .prepare(
+        `INSERT INTO workspace_issues (id, workspace_id, key, title, status, priority, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        input.id,
+        input.workspaceId,
+        input.key,
+        input.title,
+        input.status ?? "todo",
+        input.priority ?? "medium",
+        input.createdAt,
+        input.createdAt,
+      );
+    const row = this.db.prepare("SELECT * FROM workspace_issues WHERE id = ?").get(input.id) as Row;
+    return toIssue(row);
+  }
+
+  updateIssue(
+    workspaceId: string,
+    id: string,
+    patch: { title?: string; status?: string; priority?: string },
+    updatedAt: string,
+  ): WorkspaceIssueRow | undefined {
+    const row = this.db.prepare("SELECT * FROM workspace_issues WHERE id = ? AND workspace_id = ?").get(id, workspaceId) as
+      | Row
+      | undefined;
+    if (!row) return undefined;
+    const current = toIssue(row);
+    this.db
+      .prepare("UPDATE workspace_issues SET title = ?, status = ?, priority = ?, updated_at = ? WHERE id = ? AND workspace_id = ?")
+      .run(
+        patch.title ?? current.title,
+        patch.status ?? current.status,
+        patch.priority ?? current.priority,
+        updatedAt,
+        id,
+        workspaceId,
+      );
+    const updated = this.db.prepare("SELECT * FROM workspace_issues WHERE id = ?").get(id) as Row;
+    return toIssue(updated);
+  }
+
+  deleteIssue(workspaceId: string, id: string): boolean {
+    const result = this.db.prepare("DELETE FROM workspace_issues WHERE id = ? AND workspace_id = ?").run(id, workspaceId);
+    return Number(result.changes) > 0;
+  }
+
+  listDevices(workspaceId: string): DeviceRow[] {
+    const rows = this.db
+      .prepare("SELECT * FROM devices WHERE workspace_id = ? ORDER BY last_seen_at DESC, rowid DESC LIMIT 200")
+      .all(workspaceId) as Row[];
+    return rows.map(toDevice);
+  }
+
+  registerDevice(input: {
+    id: string;
+    workspaceId: string;
+    userId: string;
+    hostname: string;
+    platform: string;
+    repo?: string | null;
+    branch?: string | null;
+    modelsJson?: string;
+    lastSeenAt: string;
+  }): DeviceRow {
+    this.db
+      .prepare(
+        `INSERT INTO devices (id, workspace_id, user_id, hostname, platform, repo, branch, models_json, last_seen_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           hostname = excluded.hostname, platform = excluded.platform, repo = excluded.repo,
+           branch = excluded.branch, models_json = excluded.models_json, last_seen_at = excluded.last_seen_at`,
+      )
+      .run(
+        input.id,
+        input.workspaceId,
+        input.userId,
+        input.hostname,
+        input.platform,
+        input.repo ?? null,
+        input.branch ?? null,
+        input.modelsJson ?? "[]",
+        input.lastSeenAt,
+      );
+    const row = this.db.prepare("SELECT * FROM devices WHERE id = ?").get(input.id) as Row;
+    return toDevice(row);
+  }
+
+  deviceById(id: string): DeviceRow | undefined {
+    const row = this.db.prepare("SELECT * FROM devices WHERE id = ?").get(id) as Row | undefined;
+    return row ? toDevice(row) : undefined;
+  }
+
+  heartbeatDevice(id: string, at: string): DeviceRow | undefined {
+    this.db.prepare("UPDATE devices SET last_seen_at = ? WHERE id = ?").run(at, id);
+    return this.deviceById(id);
+  }
+
+  /** One read for the Settings usage view: every count is a real SQLite count. */
+  activityStats(workspaceId: string, userId: string): Record<string, unknown> {
+    const count = (sql: string, ...params: unknown[]): number => {
+      const row = this.db.prepare(sql).get(...params) as Row | undefined;
+      return num(row?.total);
+    };
+    const issueRows = this.db
+      .prepare("SELECT status, COUNT(*) AS total FROM workspace_issues WHERE workspace_id = ? GROUP BY status")
+      .all(workspaceId) as Row[];
+    const issuesByStatus: Record<string, number> = {
+      todo: 0,
+      in_progress: 0,
+      in_review: 0,
+      done: 0,
+      cancelled: 0,
+    };
+    for (const row of issueRows) issuesByStatus[str(row.status)] = num(row.total);
+    const providers = this.db
+      .prepare("SELECT provider FROM oauth_tokens WHERE user_id = ?")
+      .all(userId) as Row[];
+    const identities = this.db
+      .prepare("SELECT provider FROM oauth_identities WHERE user_id = ?")
+      .all(userId) as Row[];
+    const connected = new Set<string>();
+    for (const row of providers) connected.add(str(row.provider));
+    for (const row of identities) connected.add(str(row.provider));
+    return {
+      threads: count("SELECT COUNT(*) AS total FROM agent_threads WHERE workspace_id = ?", workspaceId),
+      messages: count("SELECT COUNT(*) AS total FROM agent_messages WHERE workspace_id = ?", workspaceId),
+      memories: count("SELECT COUNT(*) AS total FROM agent_memories WHERE workspace_id = ?", workspaceId),
+      runs: count("SELECT COUNT(*) AS total FROM agent_runs WHERE workspace_id = ?", workspaceId),
+      traces: count("SELECT COUNT(*) AS total FROM traces WHERE workspace_id = ?", workspaceId),
+      scans: count("SELECT COUNT(*) AS total FROM scans WHERE workspace_id = ?", workspaceId),
+      issuesByStatus,
+      devices: count("SELECT COUNT(*) AS total FROM devices WHERE workspace_id = ?", workspaceId),
+      tokens: count("SELECT COUNT(*) AS total FROM api_tokens WHERE workspace_id = ? AND revoked_at IS NULL", workspaceId),
+      connectedProviders: [...connected],
+      skills: count("SELECT COUNT(*) AS total FROM workspace_skills WHERE workspace_id = ?", workspaceId),
+      policies: count("SELECT COUNT(*) AS total FROM policies WHERE workspace_id = ?", workspaceId),
+      approvals: count("SELECT COUNT(*) AS total FROM approvals WHERE workspace_id = ?", workspaceId),
+    };
   }
 }

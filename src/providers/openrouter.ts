@@ -13,21 +13,22 @@ import { streamChatCompletions } from "./openai-compat.js";
 
 const DEFAULT_BASE = "https://openrouter.ai/api/v1";
 
-const TOOL_SUPPORT = [
-  /^inclusionai\/ling/,
-  /^inclusionai\/ring/,
-  /^anthropic\//,
-  /^openai\//,
-  /^google\/gemini/,
-  /^mistralai\//,
-  /^meta-llama\//,
-  /^qwen\//,
-  /^deepseek\//,
-  /^moonshotai\//,
-  // minimax intentionally omitted: OR's minimax emits XML tool calls (<minimax:tool_call>)
-  // instead of the standard JSON delta.tool_calls protocol, which leaks raw XML into the TUI.
-  /^z-ai\//,
-  /^tencent\//,
+/**
+ * Tool-call incompatibilities on OpenRouter. This is a DENYLIST, not an
+ * allowlist: OpenRouter adds models weekly, and every unknown model that is
+ * dropped from an allowlist silently receives `tools: undefined`, which makes
+ * the model emit Markdown code fences instead of real tool calls. That was
+ * the root cause of `dirgha verify` never editing files with
+ * `nvidia/nemotron-3.5-lightning:free`.
+ *
+ * Only models that provably cannot speak the standard OpenAI
+ * `delta.tool_calls` protocol belong here.
+ */
+const TOOL_INCOMPATIBLE = [
+  // OR's minimax emits XML tool calls (<minimax:tool_call>) instead of the
+  // standard JSON delta.tool_calls protocol, which leaks raw XML into the TUI.
+  /^minimaxai\//,
+  /^minimax\//,
 ];
 
 // free-tier models emit chain-of-thought as plain delta.content
@@ -52,7 +53,11 @@ export class OpenRouterProvider implements Provider {
     this.apiKey = config.apiKey ?? process.env.OPENROUTER_API_KEY ?? "";
     if (!this.apiKey)
       throw new ProviderError("OPENROUTER_API_KEY is required. Set it via one of: (1) export OPENROUTER_API_KEY=sk-or-... in your shell, (2) run `dirgha login --provider=openrouter --key=sk-or-...`, or (3) inside the CLI type /keys to open the keystore.", this.id);
-    this.baseUrl = (config.baseUrl ?? DEFAULT_BASE).replace(/\/+$/, "");
+    // Local mock servers / self-hosted OpenAI-compatible gateways can point
+    // the OpenRouter adapter at a different base without a config file.
+    const envBase =
+      process.env.OPENROUTER_BASE_URL ?? process.env.DIRGHA_OPENROUTER_BASE_URL;
+    this.baseUrl = (config.baseUrl ?? envBase ?? DEFAULT_BASE).replace(/\/+$/, "");
     // OR's free-tier models (hy3, ling, etc.) can take 30–60 s for the
     // first byte on long prompts; multi-turn coding sprints need more
     // headroom. 300 s leaves the timer well above legitimate latency
@@ -64,7 +69,7 @@ export class OpenRouterProvider implements Provider {
 
   supportsTools(modelId: string): boolean {
     const base = modelId.replace(/:free$/, "").replace(/^openrouter\//, "");
-    return TOOL_SUPPORT.some((rx) => rx.test(base));
+    return !TOOL_INCOMPATIBLE.some((rx) => rx.test(base));
   }
 
   supportsThinking(modelId: string): boolean {

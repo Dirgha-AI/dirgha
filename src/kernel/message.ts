@@ -131,7 +131,7 @@ export function assembleTurn(events: AgentEvent[]): AssembledTurn {
         parts.push({
           type: "tool_use",
           id: ev.id,
-          name: entry.name,
+          name: ev.name ?? entry.name,
           input,
         });
         toolJsonBuf.delete(ev.id);

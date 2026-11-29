@@ -2,7 +2,7 @@
   "name": "@dirgha/mobile",
   "version": "2.0.3",
   "private": true,
-  "description": "Capacitor 7 native wrapper for the live Dirgha Capy Mobile PWA",
+  "description": "Capacitor 7 native wrapper for the live Dirgha Mobile PWA",
   "scripts": {
     "sync": "cap sync",
     "android": "cap add android && cap sync android",

@@ -1,6 +1,6 @@
 # Dirgha Mobile (Capacitor 7)
 
-A thin native shell around the **same live Capy Mobile PWA** at
+A thin native shell around the **same live Dirgha Mobile PWA** at
 `https://dirgha.ai/app`. There is no separate mobile codebase: the WebView loads
 the hosted app from `server.url` in `capacitor.config.json`, and `cap sync`
 regenerates the native projects from that one config. An update to the PWA is

@@ -29,6 +29,10 @@ import {
 import { createEventStream } from "../../kernel/event-stream.js";
 import { runAgentLoop } from "../../kernel/agent-loop.js";
 import { renderStreamingEvents } from "../../tui/renderer.js";
+import {
+  createHeadlessPermissionEngine,
+  HEADLESS_ALLOWED_TOOLS,
+} from "../../safety/headless-policy.js";
 import { enforceMode } from "../../context/mode-enforcement.js";
 import type { Message } from "../../kernel/types.js";
 import { modePreamble, type Mode } from "../../context/mode.js";
@@ -148,8 +152,17 @@ export const askSubcommand: Subcommand = {
         renderStreamingEvents({ showThinking: config.showThinking }),
       );
 
-    const executor = createToolExecutor({ registry, cwd, sessionId });
-    const sanitized = registry.sanitize({ descriptionLimit: 200 });
+    // Headless subcommands bypass main.ts's interactive permission engine.
+    // Install the fail-closed LOKAHI-backed engine explicitly so secrets,
+    // path escapes and destructive shell remain refused in `dirgha ask`.
+    const permission = createHeadlessPermissionEngine(cwd, {
+      onAdvisory: (msg) => stderr.write(`${msg}\n`),
+    });
+    const executor = createToolExecutor({ registry, cwd, sessionId, permission });
+    const sanitized = registry.sanitize({
+      descriptionLimit: 200,
+      allowlist: HEADLESS_ALLOWED_TOOLS,
+    });
     const messages: Message[] = [];
     if (system) messages.push({ role: "system", content: system });
     messages.push({ role: "user", content: prompt });

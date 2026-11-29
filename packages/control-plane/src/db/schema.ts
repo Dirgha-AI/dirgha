@@ -283,6 +283,125 @@ export const MIGRATIONS: string[] = [
     PRIMARY KEY (user_id, provider)
   );
   `,
+  `
+  -- Durable multi-agent system. Every agent, thread, message, memory and run
+  -- lives in SQLite so a refresh, a new device or a container restart cannot
+  -- lose the conversation or what the agent was told to remember.
+  CREATE TABLE IF NOT EXISTS agents (
+    id            TEXT PRIMARY KEY,
+    workspace_id  TEXT NOT NULL,
+    name          TEXT NOT NULL,
+    role          TEXT NOT NULL,
+    system_prompt TEXT NOT NULL,
+    model         TEXT NOT NULL,
+    status        TEXT NOT NULL DEFAULT 'idle',
+    last_active_at TEXT,
+    created_at    TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS agents_workspace_idx ON agents(workspace_id, name);
+
+  CREATE TABLE IF NOT EXISTS agent_threads (
+    id           TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL,
+    agent_id     TEXT NOT NULL,
+    title        TEXT NOT NULL,
+    status       TEXT NOT NULL DEFAULT 'active',
+    created_at   TEXT NOT NULL,
+    updated_at   TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS agent_threads_workspace_idx ON agent_threads(workspace_id, updated_at DESC);
+
+  CREATE TABLE IF NOT EXISTS agent_messages (
+    id                       TEXT PRIMARY KEY,
+    thread_id                TEXT NOT NULL,
+    workspace_id             TEXT NOT NULL,
+    role                     TEXT NOT NULL,
+    content                  TEXT NOT NULL,
+    tool_calls_json          TEXT NOT NULL DEFAULT '[]',
+    artifacts_json           TEXT NOT NULL DEFAULT '[]',
+    recalled_memory_ids_json TEXT NOT NULL DEFAULT '[]',
+    trace_id                 TEXT,
+    model                    TEXT,
+    created_at               TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS agent_messages_thread_idx ON agent_messages(thread_id, created_at);
+  CREATE INDEX IF NOT EXISTS agent_messages_workspace_idx ON agent_messages(workspace_id, created_at);
+
+  CREATE TABLE IF NOT EXISTS agent_memories (
+    id              TEXT PRIMARY KEY,
+    workspace_id    TEXT NOT NULL,
+    agent_id        TEXT,
+    scope           TEXT NOT NULL DEFAULT 'workspace',
+    category        TEXT NOT NULL DEFAULT 'fact',
+    content         TEXT NOT NULL,
+    source_thread_id TEXT,
+    pinned          INTEGER NOT NULL DEFAULT 0,
+    created_at      TEXT NOT NULL,
+    updated_at      TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS agent_memories_workspace_idx ON agent_memories(workspace_id, pinned DESC, updated_at DESC);
+  CREATE INDEX IF NOT EXISTS agent_memories_scope_idx ON agent_memories(scope, category);
+
+  CREATE TABLE IF NOT EXISTS agent_runs (
+    id           TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL,
+    agent_id     TEXT NOT NULL,
+    thread_id    TEXT NOT NULL,
+    goal         TEXT NOT NULL,
+    steps_json   TEXT NOT NULL DEFAULT '[]',
+    status       TEXT NOT NULL DEFAULT 'completed',
+    created_at   TEXT NOT NULL,
+    completed_at TEXT
+  );
+  CREATE INDEX IF NOT EXISTS agent_runs_workspace_idx ON agent_runs(workspace_id, created_at DESC);
+  `,
+  `
+  -- Settings backed by real state. Nothing here is seeded with sample rows:
+  -- a fresh workspace starts at zero issues, skills and paired devices.
+  CREATE TABLE IF NOT EXISTS workspace_instructions (
+    workspace_id TEXT NOT NULL,
+    scope        TEXT NOT NULL,
+    content      TEXT NOT NULL,
+    updated_at   TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, scope)
+  );
+
+  CREATE TABLE IF NOT EXISTS workspace_skills (
+    id           TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL,
+    name         TEXT NOT NULL,
+    trigger      TEXT NOT NULL,
+    body         TEXT NOT NULL,
+    enabled      INTEGER NOT NULL DEFAULT 1,
+    created_at   TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS workspace_skills_workspace_idx ON workspace_skills(workspace_id, created_at DESC);
+
+  CREATE TABLE IF NOT EXISTS workspace_issues (
+    id           TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL,
+    key          TEXT NOT NULL,
+    title        TEXT NOT NULL,
+    status       TEXT NOT NULL DEFAULT 'todo',
+    priority     TEXT NOT NULL DEFAULT 'medium',
+    created_at   TEXT NOT NULL,
+    updated_at   TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS workspace_issues_workspace_idx ON workspace_issues(workspace_id, status, updated_at DESC);
+
+  CREATE TABLE IF NOT EXISTS devices (
+    id            TEXT PRIMARY KEY,
+    workspace_id  TEXT NOT NULL,
+    user_id       TEXT NOT NULL,
+    hostname      TEXT NOT NULL,
+    platform      TEXT NOT NULL,
+    repo          TEXT,
+    branch        TEXT,
+    models_json   TEXT NOT NULL DEFAULT '[]',
+    last_seen_at  TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS devices_workspace_idx ON devices(workspace_id, last_seen_at DESC);
+  `,
 ];
 
 export function migrate(db: DatabaseSync): void {

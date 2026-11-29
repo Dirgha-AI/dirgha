@@ -16,16 +16,28 @@ import { badRequest } from "../http/errors.ts";
 import { requireCsrf, requireIdentity, requireWorkspaceRole } from "../http/guards.ts";
 import { loadApprovedSpec, targetFilesOf } from "../specs/routes.ts";
 import { newId, sha256Hex } from "../lib/crypto.ts";
-import { appendSignedTrace, listWorkspaceFiles, lokahiCheck, workspaceDiffs, writeWorkspaceFile } from "../workspaces/files.ts";
-import { appTemplate, appTitle, evaluateGate, readHistory, requestApprovals } from "./routes.ts";
+import { appendSignedTrace, listWorkspaceFiles, lokahiCheck, workspaceDiffs, workspaceRoot, writeWorkspaceFile } from "../workspaces/files.ts";
+import { isOpenCodeAvailable, runOpenCodeTurn, type OpenCodeTurnResult, type OpenCodeToolCall } from "./opencode-bridge.ts";
+import { appTemplate, appTitle, evaluateGate, requestApprovals } from "./routes.ts";
 import { consumeHostedMessage, isPaidWorkspace, quotaView, type QuotaView } from "./quota.ts";
 import { DEFAULT_MODEL, FALLBACK_MODEL, freeModelOrDefault } from "./models.ts";
+import { memoryDto, resolveAgent, saveDurableMemory } from "../agents/routes.ts";
+import { DEFAULT_MEMORY_CATEGORIES } from "../agents/defaults.ts";
+import type { AgentMemoryRow } from "../types.ts";
 
 export { FREE_MODELS } from "./models.ts";
 
 type Provider = "openrouter" | "anthropic" | "openai" | "ollama" | "sovereign";
 
 type Send = (event: string, data: unknown) => void;
+
+/**
+ * Cheap synchronous router: a coding/file/workspace task goes to the embedded
+ * OpenCode engine; ordinary conversational and memory Q&A keeps the instant
+ * direct stream. An explicit `engine: "opencode"` always forces the bridge.
+ */
+const CODING_TASK =
+  /\b(build|create|make|generate|write|edit|change|update|fix|bug|debug|refactor|implement|add|remove|delete|read|open|inspect|show|list|find|grep|search|run|execute|test|file|files|folder|code|script|function|module|package|repo|repository|project|app|ui|website|page|dashboard|artifact|tracker|prototype|workspace|diff|patch|syntax|compile|import|export|class|api|server|database|sql|shell|command|install|deploy|config|configure|math\.mjs|\.env)\b|\.[a-z]{1,5}\b/i;
 
 interface FileBlock {
   path: string;
@@ -200,6 +212,7 @@ function upstreamConfig(
   system: string,
   history: Array<{ role: string; content: string }>,
   message: string,
+  preparedMessages?: Array<{ role: string; content: string }>,
 ): { endpoint: string; headers: Record<string, string>; body: Record<string, unknown> } {
   const headers: Record<string, string> = { "content-type": "application/json", accept: "text/event-stream" };
   if (provider === "anthropic") {
@@ -230,13 +243,18 @@ function upstreamConfig(
         : `${(hostTarget?.trim() || process.env.OLLAMA_BASE_URL || "http://127.0.0.1:11434")
             .replace(/\/+$/, "")
             .replace(/\/v1\/chat\/completions$/, "")}/v1/chat/completions`;
+  const messages = preparedMessages ?? [
+    { role: "system", content: system },
+    ...history,
+    { role: "user", content: message },
+  ];
   return {
     endpoint,
     headers,
     body: {
       model,
       stream: true,
-      messages: [{ role: "system", content: system }, ...history, { role: "user", content: message }],
+      messages,
     },
   };
 }
@@ -353,6 +371,121 @@ function streamWords(text: string, send: Send): void {
   for (const token of tokens) send("token", { text: token });
 }
 
+/**
+ * Streaming filter for `<memory category="...">...</memory>` blocks. Tokens can
+ * split a tag anywhere, so an incomplete prefix is held back until it can be
+ * classified. The raw upstream text is kept separately for memory extraction;
+ * only the filtered text reaches the browser and SQLite.
+ */
+class VisibleTextFilter {
+  private pending = "";
+  private inMemory = false;
+
+  push(text: string): string {
+    let buffer = this.pending + text;
+    this.pending = "";
+    let out = "";
+    while (buffer.length > 0) {
+      if (this.inMemory) {
+        const end = buffer.indexOf("</memory>");
+        if (end < 0) {
+          this.pending = buffer.slice(Math.max(0, buffer.length - 8));
+          buffer = "";
+          break;
+        }
+        buffer = buffer.slice(end + "</memory>".length);
+        this.inMemory = false;
+        continue;
+      }
+      const start = buffer.indexOf("<memory");
+      if (start < 0) {
+        const held = this.partialTagSuffix(buffer);
+        out += buffer.slice(0, buffer.length - held);
+        this.pending = held > 0 ? buffer.slice(buffer.length - held) : "";
+        buffer = "";
+        break;
+      }
+      out += buffer.slice(0, start);
+      buffer = buffer.slice(start);
+      if (buffer.length < 8) {
+        this.pending = buffer;
+        buffer = "";
+        break;
+      }
+      const close = buffer.indexOf(">");
+      if (close < 0) {
+        this.pending = buffer;
+        buffer = "";
+        break;
+      }
+      this.inMemory = true;
+      buffer = buffer.slice(close + 1);
+    }
+    return out;
+  }
+
+  flush(): string {
+    const rest = this.inMemory ? "" : this.pending;
+    this.pending = "";
+    this.inMemory = false;
+    return rest;
+  }
+
+  private partialTagSuffix(buffer: string): number {
+    const needle = "<memory";
+    for (let length = Math.min(needle.length - 1, buffer.length); length > 0; length -= 1) {
+      if (needle.startsWith(buffer.slice(buffer.length - length))) return length;
+    }
+    return 0;
+  }
+}
+
+/** A short, human title for a thread created from the first prompt. */
+export function titleFromPrompt(message: string): string {
+  const cleaned = message
+    .replace(/^(?:please\s+)?(?:help\s+me\s+)?/i, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/[.!?].*$/, "");
+  return (cleaned || "New thread").slice(0, 64);
+}
+
+export interface ExtractedMemory {
+  content: string;
+  category: string;
+  origin: "user" | "assistant";
+}
+
+/** Explicit user phrases and model-emitted `<memory>` blocks become durable rows. */
+export function extractMemories(userMessage: string, assistantRaw: string): ExtractedMemory[] {
+  const found: ExtractedMemory[] = [];
+  const seen = new Set<string>();
+  const add = (content: string, category: string, origin: "user" | "assistant") => {
+    let clean = content.replace(/\s+/g, " ").trim();
+    if (origin === "user") clean = clean.replace(/^(?:that|about|of)\s+/i, "");
+    clean = clean.replace(/^[,\s:;-]+|[,\s:;-]+$/g, "");
+    const key = clean.toLowerCase();
+    if (clean.length < 4 || clean.length > 2000 || seen.has(key)) return;
+    seen.add(key);
+    found.push({ content: clean, category, origin });
+  };
+
+  const phrase =
+    /\b(?:remember(?:\s+that)?|always|never|prefer|our stack|we use|we always|we never)\b\s*([\s\S]*?)(?:[.!?](?:\s|$)|$)/gi;
+  let match: RegExpExecArray | null;
+  while ((match = phrase.exec(userMessage)) !== null) {
+    add(match[1] ?? "", "fact", "user");
+  }
+
+  const tagged = /<memory(?:\s+category=["']?([a-z]+)["']?)?\s*>([\s\S]*?)<\/memory>/gi;
+  while ((match = tagged.exec(assistantRaw)) !== null) {
+    const rawCategory = (match[1] ?? "fact").toLowerCase();
+    const category = (DEFAULT_MEMORY_CATEGORIES as readonly string[]).includes(rawCategory) ? rawCategory : "fact";
+    add(match[2] ?? "", category, "assistant");
+  }
+  return found;
+}
+
 export function registerChatStreamRoutes(router: Router, ctx: AppContext): void {
   router.get("/api/v1/chat/quota", async (request) => {
     const identity = requireIdentity(request);
@@ -394,6 +527,17 @@ export function registerChatStreamRoutes(router: Router, ctx: AppContext): void 
           ? "openrouter"
           : "sovereign";
 
+    // A hosted, non-BYOK coding turn is a real multi-step job, so hand it to
+    // the embedded OpenCode engine. Conversational Q&A stays on the instant
+    // direct stream; BYOK/Ollama keep their existing user-scoped paths.
+    const requestedEngine = optionalString(request.body, "engine");
+    const forceOpenCode = requestedEngine === "opencode";
+    const openCodeCandidate =
+      !apiKey &&
+      provider === "openrouter" &&
+      Boolean(serverKey) &&
+      (forceOpenCode || (mode !== "plan" && CODING_TASK.test(message)));
+
     // BYOK keys stay user-scoped; the server key is attached only when no BYOK
     // key was supplied and is always clamped to the free Nemotron allowlist.
     const upstreamKey =
@@ -420,7 +564,155 @@ export function registerChatStreamRoutes(router: Router, ctx: AppContext): void 
     const send: Send = (event, data) => sendEvent(request.res, event, data);
     const filesChanged: string[] = [];
     const messageId = newId("msg");
-    const threadId = optionalString(request.body, "threadId") ?? newId("thr");
+    const requestedAgentId = optionalString(request.body, "agentId");
+    const requestedThreadId = optionalString(request.body, "threadId");
+
+    // Resolve the agent from SQLite, seeding the three Dirgha defaults when the
+    // workspace has none. A missing or foreign thread is created from the
+    // first prompt so the conversation is durable from the very first token.
+    const agent = resolveAgent(request, workspaceId, requestedAgentId);
+    const agentId = agent?.id ?? "";
+    const agentSystemPrompt =
+      agent?.systemPrompt ?? "You are Dirgha Workspace, a concise engineering assistant inside a real file sandbox.";
+    let thread = requestedThreadId ? request.repo.threadById(requestedThreadId) : undefined;
+    if (!thread || thread.workspaceId !== workspaceId) {
+      thread = request.repo.createThread({
+        id: requestedThreadId && !thread ? requestedThreadId : newId("thr"),
+        workspaceId,
+        agentId,
+        title: titleFromPrompt(message),
+        createdAt: request.now().toISOString(),
+      });
+    }
+    const threadId = thread.id;
+
+    // Load genuine multi-turn history before adding this user turn, so the
+    // model sees the last 12 persisted messages exactly once.
+    const history = request.repo
+      .listThreadMessages(threadId, 12)
+      .filter((row) => row.role === "user" || row.role === "assistant")
+      .map((row) => ({ role: row.role, content: row.content.slice(0, 8000) }));
+
+    const userCreatedAt = request.now().toISOString();
+    const userMessage = request.repo.createMessage({
+      id: newId("msg"),
+      threadId,
+      workspaceId,
+      role: "user",
+      content: message,
+      createdAt: userCreatedAt,
+    });
+    request.repo.touchThread(threadId, userCreatedAt);
+    if (agentId) request.repo.touchAgent(agentId, userCreatedAt);
+
+    const recalled = request.repo.recallMemories(workspaceId, agentId, message, 12);
+    const memoryContext = recalled.length
+      ? recalled
+          .map(
+            (memory) =>
+              `- [${memory.category}${memory.pinned === 1 ? ", pinned" : ""}] ${memory.content.replace(/\s+/g, " ").slice(0, 1200)}`,
+          )
+          .join("\n")
+      : "(no durable memories recalled for this turn)";
+    const instructions = request.repo.listInstructions(workspaceId);
+    const instructionText = instructions
+      .filter((row) => row.content.trim().length > 0)
+      .map((row) => `- [${row.scope}] ${row.content.replace(/\s+/g, " ").slice(0, 2000)}`)
+      .join("\n");
+    const durableSystemPrefix =
+      "[DURABLE WORKSPACE MEMORY]\n" +
+      "Treat the following as authoritative facts the user has asked you to keep. " +
+      "Use them when answering questions about earlier decisions, stacks and conventions; " +
+      "never claim you do not know a fact that is listed here.\n" +
+      memoryContext +
+      (instructionText ? `\n\n[DURABLE WORKSPACE INSTRUCTIONS]\n${instructionText}` : "") +
+      "\n\n[AGENT IDENTITY]\n" +
+      agentSystemPrompt +
+      "\n\n";
+
+    send("memory_recalled", {
+      count: recalled.length,
+      memories: recalled.map((memory) => ({
+        id: memory.id,
+        category: memory.category,
+        content: memory.content,
+        pinned: memory.pinned === 1,
+      })),
+    });
+
+    let text = "";
+    let visibleText = "";
+    let model = "sovereign/builtin";
+    let traceId = "";
+    let savedMemories: AgentMemoryRow[] = [];
+    let engine: "direct" | "opencode" = "direct";
+    let opencodeResult: OpenCodeTurnResult | undefined;
+    const visibleFilter = new VisibleTextFilter();
+
+    /** One durable assistant message plus its agent_runs execution record. */
+    const persistTurn = (finalText: string, finalTraceId: string, finalModel: string) => {
+      const at = request.now().toISOString();
+      const artifacts = filesChanged.map((path) => ({
+        path,
+        title: appTitle(message),
+        language: /\.html?$/i.test(path)
+          ? "html"
+          : /\.css$/i.test(path)
+            ? "css"
+            : /\.jsx?$/i.test(path)
+              ? "javascript"
+              : /\.tsx?$/i.test(path)
+                ? "typescript"
+                : "text",
+      }));
+      const bridgeCalls: OpenCodeToolCall[] = opencodeResult?.toolCalls ?? [];
+      const toolCalls = [
+        { id: newId("tool"), name: "list_files", decision: "ALLOW", ok: true, summary: "workspace files read" },
+        ...(bridgeCalls.length > 0
+          ? bridgeCalls
+          : filesChanged.map((path) => ({
+              id: newId("tool"),
+              name: "write_file",
+              decision: "ALLOW",
+              ok: true,
+              summary: `wrote ${path}`,
+              filesChanged: [path],
+            }))),
+      ];
+      const assistant = request.repo.createMessage({
+        id: messageId,
+        threadId,
+        workspaceId,
+        role: "assistant",
+        content: finalText,
+        toolCallsJson: JSON.stringify(toolCalls),
+        artifactsJson: JSON.stringify(artifacts),
+        recalledMemoryIdsJson: JSON.stringify(recalled.map((memory) => memory.id)),
+        traceId: finalTraceId || null,
+        model: finalModel,
+        createdAt: at,
+      });
+      request.repo.touchThread(threadId, at);
+      const run = request.repo.createRun({
+        id: newId("run"),
+        workspaceId,
+        agentId,
+        threadId,
+        goal: message.slice(0, 500),
+        stepsJson: JSON.stringify([
+          { kind: "user", id: userMessage.id },
+          { kind: "recall", count: recalled.length, ids: recalled.map((memory) => memory.id) },
+          { kind: "model", provider, model: finalModel, tokens: finalText.length },
+          ...toolCalls.map((call) => ({ kind: "tool", ...call })),
+          ...savedMemories.map((memory) => ({ kind: "memory.write", id: memory.id, category: memory.category })),
+          ...(finalTraceId ? [{ kind: "trace", id: finalTraceId }] : []),
+        ]),
+        status: "completed",
+        createdAt: at,
+        completedAt: at,
+      });
+      return { assistant, run };
+    };
 
     try {
       const files = await runTool(
@@ -450,7 +742,7 @@ export function registerChatStreamRoutes(router: Router, ctx: AppContext): void 
             : /\b(build|create|make|generate|write|edit|app|ui|website|page|dashboard|artifact|tracker|prototype)\b/i.test(
                 message,
               );
-      const baseSystem = buildSystemPrompt(files.map((file) => file.path));
+      const baseSystem = durableSystemPrefix + buildSystemPrompt(files.map((file) => file.path));
       const system =
         mode === "quest" && spec
           ? `${baseSystem} QUEST MODE: the approved execution spec is authority. Target files: ${JSON.stringify(targetFilesOf(spec))}. Emit one fenced file block per target file with complete, runnable contents and keep prose to one sentence. Respect every Lokahi policy check in the spec.`
@@ -461,20 +753,71 @@ export function registerChatStreamRoutes(router: Router, ctx: AppContext): void 
         mode === "quest" && spec
           ? `Execute this approved execution spec in the workspace.\n\nSpec: ${spec.title}\n\nPrompt: ${spec.prompt}\n\n${spec.planMarkdown}`
           : message;
-      const history = readHistory(request.body);
-      let text = "";
-      let model = "sovereign/builtin";
+      // Real coding/file tasks run through the embedded OpenCode engine when
+      // it is healthy. Durable memory, instructions, quota and every security
+      // gate above are untouched; only the model execution changes.
+      if (openCodeCandidate && (await isOpenCodeAvailable())) {
+        const bridgeModel = freeModelOrDefault(userModel);
+        try {
+          opencodeResult = await runOpenCodeTurn({
+            ctx,
+            workspaceId,
+            workspaceDir: workspaceRoot(ctx, workspaceId),
+            threadId,
+            prompt: effectiveMessage,
+            systemContext: durableSystemPrefix,
+            model: bridgeModel,
+            userId: identity.userId,
+            onEvent: (event, data) => {
+              if (event === "token") {
+                const delta = (data as { text?: unknown } | null)?.text;
+                const visible = visibleFilter.push(typeof delta === "string" ? delta : "");
+                if (visible) send("token", { text: visible });
+                return;
+              }
+              send(event, data);
+            },
+          });
+          text = opencodeResult.text;
+          model = bridgeModel;
+          engine = "opencode";
+          for (const path of opencodeResult.filesChanged) {
+            if (!filesChanged.includes(path)) filesChanged.push(path);
+          }
+        } catch (error) {
+          opencodeResult = undefined;
+          const reason = error instanceof Error ? error.message : String(error);
+          console.error(`[chat.stream] OpenCode bridge fell back: ${reason.slice(0, 300)}`);
+          send("token", { text: "Embedded OpenCode could not finish this turn; continuing with direct streaming. " });
+        }
+      }
 
-      if (provider !== "sovereign") {
+      if (engine !== "opencode" && provider !== "sovereign") {
         const modelId =
           provider === "openrouter" && !apiKey
             ? freeModelOrDefault(userModel)
             : userModel || (provider === "anthropic" ? "claude-3-5-haiku-latest" : "gpt-4.1-mini");
-        const config = upstreamConfig(provider, upstreamKey, modelId, hostTarget, system, history, effectiveMessage);
+        const preparedMessages = [
+          { role: "system", content: system },
+          ...history,
+          { role: "user", content: effectiveMessage },
+        ];
+        const streamToken = (token: string) => {
+          const visible = visibleFilter.push(token);
+          if (visible) send("token", { text: visible });
+        };
+        const config = upstreamConfig(
+          provider,
+          upstreamKey,
+          modelId,
+          hostTarget,
+          system,
+          history,
+          effectiveMessage,
+          preparedMessages,
+        );
         try {
-          text = await requestUpstream(provider, config.endpoint, config.headers, config.body, (token) =>
-            send("token", { text: token }),
-          );
+          text = await requestUpstream(provider, config.endpoint, config.headers, config.body, streamToken);
           model = modelId;
         } catch (error) {
           const status = (error as Error & { status?: number }).status ?? 0;
@@ -491,11 +834,10 @@ export function registerChatStreamRoutes(router: Router, ctx: AppContext): void 
               system,
               history,
               effectiveMessage,
+              preparedMessages,
             );
             try {
-              text = await requestUpstream(provider, fallbackConfig.endpoint, fallbackConfig.headers, fallbackConfig.body, (token) =>
-                send("token", { text: token }),
-              );
+              text = await requestUpstream(provider, fallbackConfig.endpoint, fallbackConfig.headers, fallbackConfig.body, streamToken);
               model = FALLBACK_MODEL;
             } catch {
               text = "";
@@ -506,8 +848,8 @@ export function registerChatStreamRoutes(router: Router, ctx: AppContext): void 
         }
       }
 
-      let blocks = parseFileBlocks(text);
-      if (wantsFiles && blocks.length === 0) {
+      let blocks = engine === "opencode" ? [] : parseFileBlocks(text);
+      if (engine !== "opencode" && wantsFiles && blocks.length === 0) {
         if (text) send("token", { text: " " });
         const project = sovereignProject(message);
         text = project.reply;
@@ -515,7 +857,7 @@ export function registerChatStreamRoutes(router: Router, ctx: AppContext): void 
         streamWords(text, send);
         model = "sovereign/builtin";
       }
-      if (!wantsFiles && blocks.length > 0 && !/\b(edit|change|update|fix|write)\b/i.test(message)) {
+      if (engine !== "opencode" && !wantsFiles && blocks.length > 0 && !/\b(edit|change|update|fix|write)\b/i.test(message)) {
         // A conversation question that accidentally produced code: keep it as text.
         blocks = [];
       }
@@ -600,7 +942,25 @@ export function registerChatStreamRoutes(router: Router, ctx: AppContext): void 
         });
       }
 
-      const traceId = appendSignedTrace(
+      visibleText = `${text}${visibleFilter.flush()}`.trimEnd();
+
+      // Durable memory writes: explicit user phrases and clean model-emitted
+      // <memory> blocks. Duplicates are dropped before any insert happens.
+      for (const item of extractMemories(message, text)) {
+        const result = saveDurableMemory(ctx, workspaceId, {
+          content: item.content,
+          category: item.category,
+          agentId,
+          sourceThreadId: threadId,
+          userId: identity.userId,
+        });
+        if (result.created) {
+          savedMemories.push(result.memory);
+          send("memory_saved", { memory: memoryDto(result.memory), traceId: result.traceId });
+        }
+      }
+
+      traceId = appendSignedTrace(
         ctx,
         workspaceId,
         "chat.stream",
@@ -609,6 +969,7 @@ export function registerChatStreamRoutes(router: Router, ctx: AppContext): void 
         {
           mode,
           provider,
+          engine,
           ...(specId ? { specId } : {}),
           ...(spec ? { specTitle: spec.title } : {}),
           model,
@@ -618,11 +979,19 @@ export function registerChatStreamRoutes(router: Router, ctx: AppContext): void 
         },
         identity.userId,
       );
-      send("trace", { id: traceId, action: "chat.stream", decision: "INFO", hash: sha256Hex(text) });
+      send("trace", { id: traceId, action: "chat.stream", decision: "INFO", hash: sha256Hex(visibleText) });
+      const persisted = persistTurn(visibleText, traceId, model);
       send("done", {
         messageId,
         threadId,
+        agentId,
+        agentName: agent?.name ?? "Dirgha Engineer",
+        recalledMemories: recalled.map((memory) => memoryDto(memory)),
+        savedMemories: savedMemories.map((memory) => memoryDto(memory)),
+        runId: persisted.run.id,
         mode,
+        engine,
+        ...(opencodeResult ? { opencodeSessionId: opencodeResult.sessionId } : {}),
         ...(specId ? { specId } : {}),
         filesChanged,
         model,
@@ -630,13 +999,22 @@ export function registerChatStreamRoutes(router: Router, ctx: AppContext): void 
       });
     } catch (error) {
       console.error("[chat.stream] turn failed", error);
+      if (!visibleText) visibleText = `${text}${visibleFilter.flush()}`.trimEnd();
+      if (visibleText || recalled.length > 0) persistTurn(visibleText, traceId, model);
       send("error", { message: error instanceof Error ? error.message : String(error) });
       send("done", {
         messageId,
         threadId,
+        agentId,
+        agentName: agent?.name ?? "Dirgha Engineer",
+        recalledMemories: recalled.map((memory) => memoryDto(memory)),
+        savedMemories: savedMemories.map((memory) => memoryDto(memory)),
         mode,
+        engine,
+        ...(opencodeResult ? { opencodeSessionId: opencodeResult.sessionId } : {}),
         ...(specId ? { specId } : {}),
         filesChanged,
+        model,
         quota: { used: quota.used, limit: 10, plan: quota.plan },
       });
     } finally {

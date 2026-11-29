@@ -230,4 +230,41 @@ describe("streamChatCompletions events", () => {
       { type: "text_end" },
     ]);
   });
+
+  it("accumulates chunked tool_calls emitted after reasoning_content, even when the id arrives late", async () => {
+    const { events } = await run([
+      chunk({ reasoning_content: "I need to inspect the file first. " }),
+      chunk({
+        tool_calls: [
+          { index: 0, function: { name: "fs_read", arguments: '{"pa' } },
+        ],
+      }),
+      // The id arrives in a LATER chunk than the name/arguments. Previously
+      // this created a second tool call and orphaned the first one.
+      chunk({
+        tool_calls: [
+          { index: 0, id: "call_late", function: { arguments: 'th":"math.mjs"}' } },
+        ],
+      }),
+      chunk({}, "tool_calls"),
+    ]);
+
+    const starts = events.filter((e) => e.type === "toolcall_start");
+    expect(starts).toHaveLength(1);
+    const emittedId = (starts[0] as { id: string }).id;
+    expect(String(emittedId)).toMatch(/^tc-0-/);
+
+    const deltas = events.filter((e) => e.type === "toolcall_delta");
+    expect(deltas).toHaveLength(2);
+    expect(deltas.every((d) => (d as { id: string }).id === emittedId)).toBe(true);
+    expect(
+      (events.find((e) => e.type === "toolcall_end") as { input: unknown }).input,
+    ).toEqual({ path: "math.mjs" });
+
+    const types = events.map((e) => e.type);
+    expect(types.indexOf("thinking_start")).toBeLessThan(
+      types.indexOf("toolcall_start"),
+    );
+    expect(types.filter((t) => t === "toolcall_start")).toHaveLength(1);
+  });
 });

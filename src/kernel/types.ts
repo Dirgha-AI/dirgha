@@ -73,7 +73,7 @@ export type AgentEvent =
   | { type: "thinking_end" }
   | { type: "toolcall_start"; id: string; name: string }
   | { type: "toolcall_delta"; id: string; deltaJson: string }
-  | { type: "toolcall_end"; id: string; input: unknown }
+  | { type: "toolcall_end"; id: string; input: unknown; name?: string }
   | { type: "tool_exec_start"; id: string; name: string; input: unknown }
   | { type: "tool_exec_progress"; id: string; message: string }
   | {
