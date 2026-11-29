@@ -1020,6 +1020,8 @@ Subcommands:
   policy <keygen|init|sign|verify|approve|evidence>
                                       Sign, verify and approve LOKAHI/Ahimsa
                                       policy manifests; run 'dirgha policy --help'
+  demo [--keep] [--json]              Zero-key proof: signed LOKAHI manifest,
+                                      real policy verdicts, verified trace
 
 Options:
   -m, --model <id>                    Model id (default from config)

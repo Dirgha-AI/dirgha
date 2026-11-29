@@ -66,7 +66,9 @@
     "test:pack": "node scripts/pack-smoke.mjs",
     "doctor": "node ./bin/dirgha.mjs doctor",
     "verify:exa": "node scripts/verify-exa-mcp.mjs",
-    "prepublishOnly": "npm run lint && npm run typecheck && npm run build && npm test && npm run test:pack"
+    "prepublishOnly": "npm run lint && npm run typecheck && npm run build && npm test && npm run test:pack",
+    "test:control-plane": "node --test packages/control-plane/test/*.test.ts",
+    "control-plane:dev": "node packages/control-plane/src/server.ts"
   },
   "optionalDependencies": {
     "@xenova/transformers": "^2.17.2",

@@ -1,0 +1,163 @@
+/**
+ * HTTP application: request plumbing (body, cookies, CORS, security headers,
+ * error mapping) plus the route table. Slices register their routes through
+ * `registerRoutes` and never touch this file.
+ */
+
+import { randomUUID } from "node:crypto";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { ApiError, notFound } from "./http/errors.ts";
+import { MethodNotAllowed, Router, type RouteResult } from "./http/router.ts";
+import { parseCookies } from "./http/cookies.ts";
+import type { AppContext, RequestContext } from "./http/context.ts";
+import type { AppConfig } from "./config.ts";
+import type { Repository } from "./db/repository.ts";
+import { EventBus } from "./events/bus.ts";
+import { registerRoutes } from "./routes.ts";
+
+const MAX_BODY_BYTES = 8 * 1024 * 1024;
+
+export interface CreateAppOptions {
+  config: AppConfig;
+  repo: Repository;
+  events?: EventBus;
+  now?: () => Date;
+}
+
+export interface ControlPlaneApp {
+  ctx: AppContext;
+  handle(req: IncomingMessage, res: ServerResponse): Promise<void>;
+}
+
+async function readBody(req: IncomingMessage): Promise<unknown> {
+  if (req.method === "GET" || req.method === "HEAD" || req.method === "OPTIONS") return undefined;
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array);
+    size += buffer.byteLength;
+    if (size > MAX_BODY_BYTES) {
+      throw new ApiError(413, "payload_too_large", "Request body exceeds 8 MB");
+    }
+    chunks.push(buffer);
+  }
+  if (chunks.length === 0) return undefined;
+  const text = Buffer.concat(chunks).toString("utf8").trim();
+  if (text.length === 0) return undefined;
+  const contentType = String(req.headers["content-type"] ?? "");
+  if (contentType.includes("application/x-www-form-urlencoded")) {
+    return Object.fromEntries(new URLSearchParams(text));
+  }
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    throw new ApiError(400, "invalid_json", "Request body is not valid JSON");
+  }
+}
+
+function sendJson(res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}): void {
+  const payload = JSON.stringify(body ?? null);
+  res.writeHead(status, {
+    "content-type": "application/json; charset=utf-8",
+    "content-length": Buffer.byteLength(payload),
+    ...headers,
+  });
+  res.end(payload);
+}
+
+export function createApp(options: CreateAppOptions): ControlPlaneApp {
+  const events = options.events ?? new EventBus();
+  const now = options.now ?? (() => new Date());
+  const router = new Router();
+  const ctx: AppContext = { config: options.config, repo: options.repo, events, router, now };
+  registerRoutes(router, ctx);
+
+  const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    const startedAt = Date.now();
+    const requestId = randomUUID();
+    res.setHeader("x-request-id", requestId);
+    res.setHeader("x-content-type-options", "nosniff");
+    res.setHeader("x-frame-options", "DENY");
+    res.setHeader("referrer-policy", "no-referrer");
+    res.setHeader("cache-control", "no-store");
+
+    const origin = req.headers.origin;
+    if (typeof origin === "string" && origin === options.config.corsOrigin) {
+      res.setHeader("access-control-allow-origin", origin);
+      res.setHeader("access-control-allow-credentials", "true");
+      res.setHeader("access-control-allow-headers", "content-type, authorization, x-dirgha-csrf, last-event-id");
+      res.setHeader("access-control-allow-methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
+      res.setHeader("vary", "origin");
+    }
+    if (req.method === "OPTIONS") {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+
+    const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "127.0.0.1"}`);
+    let route: ReturnType<Router["match"]>;
+    try {
+      route = router.match(req.method ?? "GET", url.pathname);
+    } catch (error) {
+      if (error instanceof MethodNotAllowed) {
+        sendJson(res, 405, { error: { code: error.code, message: error.message } });
+        return;
+      }
+      throw error;
+    }
+
+    try {
+      if (!route) throw notFound(`No route for ${req.method} ${url.pathname}`);
+      const requestCtx: RequestContext = {
+        ...ctx,
+        req,
+        res,
+        method: req.method ?? "GET",
+        pathname: url.pathname,
+        params: route.params,
+        query: Object.fromEntries(url.searchParams.entries()),
+        body: await readBody(req),
+        cookies: parseCookies(req.headers.cookie),
+        requestId,
+      };
+      const result: RouteResult = await route.handler(requestCtx);
+      if (result instanceof Response) {
+        const text = await result.text();
+        res.writeHead(result.status, {
+          "content-type": result.headers.get("content-type") ?? "application/json; charset=utf-8",
+        });
+        res.end(text);
+        return;
+      }
+      if (result && typeof result === "object" && "body" in result) {
+        sendJson(res, result.status ?? 200, result.body, result.headers ?? {});
+        return;
+      }
+      if (!res.writableEnded) {
+        res.writeHead(204);
+        res.end();
+      }
+    } catch (error) {
+      if (error instanceof ApiError) {
+        if (!res.writableEnded) sendJson(res, error.status, error.toJSON());
+        return;
+      }
+      const message = error instanceof Error ? error.message : String(error);
+      if (process.env.DIRGHA_CP_DEBUG === "1") {
+        process.stderr.write(`[control-plane] ${req.method} ${url.pathname} failed: ${message}\n`);
+      }
+      if (!res.writableEnded) {
+        sendJson(res, 500, { error: { code: "internal_error", message: "Internal server error" } });
+      }
+    } finally {
+      if (process.env.DIRGHA_CP_DEBUG === "1") {
+        process.stderr.write(
+          `[control-plane] ${req.method} ${url.pathname} ${res.statusCode} ${Date.now() - startedAt}ms\n`,
+        );
+      }
+    }
+  };
+
+  return { ctx, handle };
+}

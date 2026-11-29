@@ -15,6 +15,12 @@ export interface PermissionCheck {
   tool: string;
   action: 'read' | 'write' | 'exec' | 'delete' | 'network';
   target: string;
+  /**
+   * Caller-supplied S2 criticality, when it already extracted the real intent
+   * (see `extractToolIntent`). Omitted means "derive it from the action", which
+   * treats every `exec` as critical.
+   */
+  critical?: boolean;
 }
 
 export interface PermissionDecision {
