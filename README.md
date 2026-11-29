@@ -1,12 +1,12 @@
 <p align="center">
-  <img src="assets/banner.png" alt="Dirgha — Open-Source Security Harness and Runtime for AI Agents" width="100%">
+  <img src="assets/banner.png" alt="Dirgha — Security, payment, and control harness for autonomous agents and robots" width="100%">
 </p>
 
 # Dirgha
 
-**The open-source security harness and local runtime for AI coding agents, remote hosts, and robotics simulators.**
+**Security, payment, and control harness for autonomous agents and robots.**
 
-Dirgha lets developers and engineering teams run autonomous AI agents on their own machines with any model provider (OpenRouter, Anthropic, OpenAI, Gemini, DeepSeek, or offline Ollama and llama.cpp) — or drop a local loopback gateway in front of Claude Code, Codex, OpenCode, and Gemini CLI.
+Dirgha is the runtime and control layer of that harness, for coding agents, remote hosts, and robotics simulators. It lets developers and engineering teams run autonomous AI agents on their own machines with any model provider (OpenRouter, Anthropic, OpenAI, Gemini, DeepSeek, or offline Ollama and llama.cpp) — or drop a local loopback gateway in front of Claude Code, Codex, OpenCode, and Gemini CLI.
 
 For solo developers, Dirgha works out of the box as a fast terminal and desktop coding agent with zero friction. When teams need hard security boundaries, the exact same binary enforces human-authored LOKAHI rules before tools execute, runs offline Arniko secret and code checks, scopes remote execution to pinned Ed25519 host keys, and writes offline-verifiable traces.
 
@@ -81,14 +81,15 @@ Dirgha is part of the [Dirgha AI](https://github.com/Dirgha-AI) open-source stac
 
 ---
 
-## Documentation & Honest Scope
+## Documentation & Scope
 
 All in-depth guides live under [`docs/`](docs/):
 - [`docs/getting-started.md`](docs/getting-started.md) · [`docs/safety.md`](docs/safety.md) · [`docs/host-exec.md`](docs/host-exec.md) · [`docs/host-transport.md`](docs/host-transport.md) · [`docs/mcp-tools.md`](docs/mcp-tools.md) · [`docs/ENTERPRISE_STACK.md`](docs/ENTERPRISE_STACK.md) · [`CHANGELOG.md`](CHANGELOG.md)
 
-**Scope and known limits (`v2.0.3`):**
+**Scope and known limits:**
 - Full TypeScript + Rust (`151` workspace tests across 13 crates) CI is verified on Linux.
-- Dirgha and LOKAHI are application-layer controls and do not replace OS or container isolation; neither has completed an independent third-party penetration test yet.
+- Dirgha and LOKAHI are application-layer controls and do not replace OS or container isolation. An Independent Penetration Test is roadmap work, not yet obtained.
+- **Compliance & Audit Roadmap:** SOC 2 Type I & II (scheduled post-pilot), ISO 27001, Independent Penetration Test, and External Smart-Contract Audit are roadmap items, not yet obtained. The same status is published in the [DPA](https://dirgha.ai/dpa).
 - Relay client authentication (`SAL-222`), K1/K2 key rotation, session recording, distributed cluster execution (`step_forward`), and physical robot hardware controllers remain tracked for upcoming milestones.
 - Private deployment templates (Docker Compose, Kubernetes, Helm, Terraform) are maintained outside this public repository.
 
