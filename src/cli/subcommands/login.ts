@@ -52,6 +52,93 @@ function keyStorePath(): string {
   return join(homedir(), ".dirgha", "keys.json");
 }
 
+function controlPlaneConfigPath(): string {
+  return join(homedir(), ".dirgha", "control-plane.json");
+}
+
+interface ControlPlaneMe {
+  user?: { email?: string };
+  workspaces?: Array<{ id?: string }>;
+}
+
+/**
+ * Control-plane sign-in: `dirgha login --url <base> --token drg_...`.
+ * Verifies the token against `GET /api/v1/auth/me` before storing anything, so
+ * a bad token never lands on disk.
+ */
+async function runControlPlaneLogin(url: string, token: string): Promise<number> {
+  const base = url.trim().replace(/\/+$/, "");
+  if (!/^https?:\/\//i.test(base)) {
+    print(style(defaultTheme.danger, `\n✗ --url must be an http(s) URL, got "${url}".`));
+    return 1;
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(`${base}/api/v1/auth/me`, {
+      headers: { authorization: `Bearer ${token}`, accept: "application/json" },
+    });
+  } catch (err) {
+    print(
+      style(
+        defaultTheme.danger,
+        `\n✗ Could not reach ${base}: ${err instanceof Error ? err.message : String(err)}`,
+      ),
+    );
+    return 1;
+  }
+
+  if (response.status === 401) {
+    print(
+      style(
+        defaultTheme.danger,
+        `\n✗ ${base} rejected that token (401). Check the token and try again.`,
+      ),
+    );
+    return 1;
+  }
+  if (!response.ok) {
+    print(
+      style(
+        defaultTheme.danger,
+        `\n✗ ${base}/api/v1/auth/me returned ${response.status} — sign-in aborted.`,
+      ),
+    );
+    return 1;
+  }
+
+  let me: ControlPlaneMe;
+  try {
+    me = (await response.json()) as ControlPlaneMe;
+  } catch {
+    print(style(defaultTheme.danger, `\n✗ ${base} returned a body that is not JSON.`));
+    return 1;
+  }
+  const email = me.user?.email;
+  if (!email) {
+    print(style(defaultTheme.danger, `\n✗ ${base} did not return a user for that token.`));
+    return 1;
+  }
+
+  await mkdir(join(homedir(), ".dirgha"), { recursive: true });
+  await writePrivateFile(
+    controlPlaneConfigPath(),
+    JSON.stringify(
+      {
+        url: base,
+        token,
+        email,
+        workspaceId: me.workspaces?.[0]?.id ?? null,
+        savedAt: new Date().toISOString(),
+      },
+      null,
+      2,
+    ) + "\n",
+  );
+  print(`Signed in to ${base} as ${email}`);
+  return 0;
+}
+
 async function readKeys(): Promise<Record<string, string>> {
   const text = await readFile(keyStorePath(), "utf8").catch(() => "");
   if (!text) return {};
@@ -143,6 +230,21 @@ async function runProviderLogin(
 }
 
 export async function runLogin(argv: string[]): Promise<number> {
+  const controlPlaneUrl = parseFlag(argv, "url");
+  const controlPlaneToken = parseFlag(argv, "token");
+  if (controlPlaneUrl || controlPlaneToken) {
+    if (!controlPlaneUrl || !controlPlaneToken) {
+      print(
+        style(
+          defaultTheme.danger,
+          "\n✗ Control-plane sign-in needs both --url <http://host:port> and --token drg_...",
+        ),
+      );
+      return 1;
+    }
+    return runControlPlaneLogin(controlPlaneUrl, controlPlaneToken);
+  }
+
   const provider = parseFlag(argv, "provider");
   if (provider) return runProviderLogin(provider, argv);
 
@@ -202,7 +304,7 @@ export async function runLogin(argv: string[]): Promise<number> {
 
 export const loginSubcommand: Subcommand = {
   name: "login",
-  description: "Sign in via device-code flow",
+  description: "Sign in via device-code flow or a control-plane token (--url --token)",
   async run(argv) {
     return runLogin(argv);
   },
