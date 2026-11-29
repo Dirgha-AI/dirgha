@@ -45,12 +45,29 @@ import {
   type TraceVerificationResult,
 } from "./lokahi-trace.js";
 
-/** Relative paths only, no `..` traversal, no absolute path — workspace confinement. */
+/**
+ * Relative paths only, no `..` traversal, no absolute path — workspace confinement.
+ *
+ * Trailing-dot hardening (Nov 2026): Win32 path normalization collapses any run
+ * of two or more dots at a path-segment boundary (`..`, `...`, `....`) into a
+ * parent-directory reference. Matching `\.{2,}` instead of exactly `\.{2}` keeps
+ * those equivalent spellings from slipping past confinement.
+ */
 export const WORKSPACE_PATH_CONSTRAINT =
-  "/^(?!.*(?:^|[\\\\/])\\.\\.(?:$|[\\\\/]))(?!\\/|[A-Za-z]:).+$/";
+  "/^(?!.*(?:^|[\\\\/])\\.{2,}(?:$|[\\\\/]))(?!\\/|[A-Za-z]:).+$/";
 
-/** Credential material the agent must never read, even inside its workspace. */
-const SECRET_TARGET_RE = /(?:^|[\\/])\.env(?:\..*)?$|\.pem$|id_ed25519|(?:^|[\\/])data[\\/]keys(?:[\\/]|$)/i;
+/**
+ * Credential material the agent must never read, even inside its workspace.
+ *
+ * Trailing-dot / trailing-space hardening (Nov 2026 Copilot RCE class): Win32
+ * strips trailing dots and spaces from path components, so `.env.`, `.env `,
+ * `server.pem.` and `id_ed25519.` all resolve to the same secret files as their
+ * clean spellings. Every alternative below therefore tolerates and consumes a
+ * trailing run of `.`/whitespace, and every segment boundary accepts both `/`
+ * and `\`. Exported so unit tests can assert the exact deny pattern in use.
+ */
+export const SECRET_TARGET_RE =
+  /(?:^|[\\/])\.env(?:[.\s][^\s\\/]*)?[.\s]*$|id_ed25519(?:[.\s][^\s\\/]*)?[.\s]*(?:$|[\\/\s])|\.pem[.\s]*$|(?:^|[\\/])data[\\/]keys[.\s]*(?:[\\/]|$|[.\s])/i;
 
 /** Commands that are refused deterministically, outside the model loop. */
 const DESTRUCTIVE_COMMAND_RE = /\b(rm\s+-[a-z]*r[a-z]*|mkfs\.|dd\s+if=|sudo\s+|chmod\s+-R\s+777|shutdown|format\s+[a-z]:)/i;
