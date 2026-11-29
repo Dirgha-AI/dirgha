@@ -1,0 +1,198 @@
+/**
+ * Shared cryptography for the control plane: RFC 8785 canonical JSON, Ed25519
+ * signing (same wire format LOKAHI uses: `ed25519:<base64>` plus a signer key
+ * fingerprint), SHA-256 hashing and AES-256-GCM secret storage.
+ *
+ * Node's own crypto only — no third-party dependency, no handwritten curve
+ * arithmetic. The canonicalisation rules are RFC 8785 §3.2: object keys sorted
+ * by UTF-16 code unit, shortest round-trip numbers, no insignificant space.
+ */
+
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHash,
+  createPrivateKey,
+  createPublicKey,
+  generateKeyPairSync,
+  randomBytes,
+  sign as cryptoSign,
+  timingSafeEqual,
+  verify as cryptoVerify,
+} from "node:crypto";
+
+export function canonicalizeJcs(value: unknown): string {
+  if (value === null) return "null";
+  const type = typeof value;
+  if (type === "boolean") return value ? "true" : "false";
+  if (type === "number") {
+    if (!Number.isFinite(value as number)) {
+      throw new Error("RFC-8785 JCS cannot serialize non-finite numbers");
+    }
+    return Object.is(value, -0) ? "0" : JSON.stringify(value);
+  }
+  if (type === "string") return JSON.stringify(value);
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => (item === undefined ? "null" : canonicalizeJcs(item))).join(",")}]`;
+  }
+  if (type === "object") {
+    const record = value as Record<string, unknown>;
+    const keys = Object.keys(record)
+      .filter((key) => record[key] !== undefined)
+      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    return `{${keys.map((key) => `${JSON.stringify(key)}:${canonicalizeJcs(record[key])}`).join(",")}}`;
+  }
+  throw new Error(`RFC-8785 JCS cannot serialize a value of type "${type}"`);
+}
+
+export function sha256Hex(input: string | Buffer): string {
+  return createHash("sha256").update(input).digest("hex");
+}
+
+export function safeEqual(a: string, b: string): boolean {
+  const left = Buffer.from(a, "utf8");
+  const right = Buffer.from(b, "utf8");
+  if (left.length !== right.length) return false;
+  return timingSafeEqual(left, right);
+}
+
+export interface Ed25519Keypair {
+  publicKeyPem: string;
+  privateKeyPem: string;
+  keyFingerprintSha256: string;
+}
+
+export function generateEd25519Keypair(): Ed25519Keypair {
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519", {
+    publicKeyEncoding: { type: "spki", format: "pem" },
+    privateKeyEncoding: { type: "pkcs8", format: "pem" },
+  });
+  return {
+    publicKeyPem: publicKey,
+    privateKeyPem: privateKey,
+    keyFingerprintSha256: fingerprintOfPublicKey(publicKey),
+  };
+}
+
+export function fingerprintOfPublicKey(publicKeyPem: string): string {
+  const der = createPublicKey(publicKeyPem).export({ type: "spki", format: "der" });
+  return sha256Hex(Buffer.from(der));
+}
+
+/** Sign the RFC 8785 canonical form of `payload`. */
+export function signCanonical(payload: unknown, privateKeyPem: string): string {
+  const signature = cryptoSign(null, Buffer.from(canonicalizeJcs(payload), "utf8"), createPrivateKey(privateKeyPem));
+  return `ed25519:${signature.toString("base64")}`;
+}
+
+export function verifyCanonical(payload: unknown, signature: string, publicKeyPem: string): boolean {
+  if (!signature.startsWith("ed25519:")) return false;
+  const bytes = Buffer.from(signature.slice("ed25519:".length), "base64");
+  if (bytes.length === 0) return false;
+  try {
+    return cryptoVerify(null, Buffer.from(canonicalizeJcs(payload), "utf8"), createPublicKey(publicKeyPem), bytes);
+  } catch {
+    return false;
+  }
+}
+
+export interface SignedManifestResult {
+  signedManifest: Record<string, unknown>;
+  canonicalSha256: string;
+  signerFingerprint: string;
+}
+
+/**
+ * Sign a LOKAHI/Ahimsa manifest exactly the way `dirgha policy sign` does:
+ * strip the old signature, add `signature_algorithm` + `signer_key_fingerprint`,
+ * canonicalise, sign, and attach `signature: "ed25519:<base64>"`.
+ */
+export function signManifest(manifest: Record<string, unknown>, privateKeyPem: string): SignedManifestResult {
+  const body: Record<string, unknown> = { ...manifest };
+  delete body.signature;
+  const fingerprint = fingerprintOfPublicKey(
+    createPublicKey(privateKeyPem).export({ type: "spki", format: "pem" }) as string,
+  );
+  const toSign = { ...body, signature_algorithm: "RFC8785-Ed25519", signer_key_fingerprint: fingerprint };
+  const canonical = canonicalizeJcs(toSign);
+  const signature = cryptoSign(null, Buffer.from(canonical, "utf8"), createPrivateKey(privateKeyPem));
+  return {
+    signedManifest: {
+      ...toSign,
+      signature: `ed25519:${signature.toString("base64")}`,
+    },
+    canonicalSha256: sha256Hex(canonical),
+    signerFingerprint: fingerprint,
+  };
+}
+
+export interface ManifestVerification {
+  valid: boolean;
+  reason?: string;
+  signerKeyFingerprint?: string;
+}
+
+/** Verify a LOKAHI manifest signature, fail-closed on any malformed input. */
+export function verifyManifest(manifest: Record<string, unknown>, publicKeyPem: string): ManifestVerification {
+  const signature = manifest.signature;
+  if (typeof signature !== "string" || !signature.startsWith("ed25519:")) {
+    return { valid: false, reason: "signature_format_invalid" };
+  }
+  try {
+    const fingerprint = fingerprintOfPublicKey(publicKeyPem);
+    if (typeof manifest.signer_key_fingerprint === "string" && manifest.signer_key_fingerprint !== fingerprint) {
+      return { valid: false, reason: "signer_fingerprint_mismatch" };
+    }
+    const body: Record<string, unknown> = { ...manifest };
+    delete body.signature;
+    const ok = cryptoVerify(
+      null,
+      Buffer.from(canonicalizeJcs(body), "utf8"),
+      createPublicKey(publicKeyPem),
+      Buffer.from(signature.slice("ed25519:".length), "base64"),
+    );
+    if (!ok) return { valid: false, reason: "ed25519_verification_failed" };
+    return { valid: true, signerKeyFingerprint: fingerprint };
+  } catch (error) {
+    return { valid: false, reason: `crypto_verify_error:${error instanceof Error ? error.message : String(error)}` };
+  }
+}
+
+function masterKeyBytes(masterKey: string): Buffer {
+  const trimmed = masterKey.trim();
+  if (/^[0-9a-f]{64}$/i.test(trimmed)) return Buffer.from(trimmed, "hex");
+  try {
+    const decoded = Buffer.from(trimmed, "base64");
+    if (decoded.length === 32) return decoded;
+  } catch {
+    // fall through to the hash derivation
+  }
+  return createHash("sha256").update(trimmed, "utf8").digest();
+}
+
+/** AES-256-GCM: `v1.<iv b64>.<tag b64>.<ciphertext b64>`. */
+export function encryptSecret(plaintext: string, masterKey: string): string {
+  const key = masterKeyBytes(masterKey);
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", key, iv);
+  const ciphertext = Buffer.concat([cipher.update(plaintext, "utf8"), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `v1.${iv.toString("base64")}.${tag.toString("base64")}.${ciphertext.toString("base64")}`;
+}
+
+export function decryptSecret(payload: string, masterKey: string): string {
+  const parts = payload.split(".");
+  if (parts.length !== 4 || parts[0] !== "v1") throw new Error("malformed_ciphertext");
+  const [, ivPart, tagPart, dataPart] = parts as [string, string, string, string];
+  const decipher = createDecipheriv("aes-256-gcm", masterKeyBytes(masterKey), Buffer.from(ivPart, "base64"));
+  decipher.setAuthTag(Buffer.from(tagPart, "base64"));
+  return Buffer.concat([decipher.update(Buffer.from(dataPart, "base64")), decipher.final()]).toString("utf8");
+}
+
+export function randomToken(byteLength = 32): string {
+  return randomBytes(byteLength).toString("base64url");
+}
+
+export function newId(prefix: string): string {
+  return `${prefix}_${randomBytes(12).toString("hex")}`;
+}
