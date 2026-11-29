@@ -1,8 +1,5 @@
 {
   "bundle": {
-    "targets": ["app"],
-    "macOS": {
-      "signingIdentity": "-"
-    }
+    "targets": ["dmg", "app"]
   }
 }

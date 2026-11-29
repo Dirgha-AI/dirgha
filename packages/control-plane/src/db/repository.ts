@@ -11,18 +11,31 @@ import { migrate } from "./schema.ts";
 import type {
   ApiTokenRow,
   ApprovalRow,
+  BillingOrderRow,
+  BillingWebhookEventRow,
   ApprovalStatus,
   EventRow,
+  LeadConfirmation,
+  LeadRow,
   MembershipRow,
+  OAuthIdentityRow,
+  OAuthStateRow,
+  OAuthTokenRow,
   PolicyRow,
+  PublishedArtifactRow,
   Role,
   ScanRow,
   SessionRow,
   TraceRow,
   UserRow,
+  UserSettingsRow,
   WorkspaceKeyRow,
   WorkspaceMembershipView,
+  WorkspacePlanRow,
   WorkspaceRow,
+  WorkspaceSettingsRow,
+  WorkspaceSpecRow,
+  SpecStatus,
 } from "../types.ts";
 
 type Row = Record<string, unknown>;
@@ -182,6 +195,129 @@ function toScan(row: Row): ScanRow {
   };
 }
 
+function toPublishedArtifact(row: Row): PublishedArtifactRow {
+  return {
+    id: str(row.id),
+    workspaceId: str(row.workspace_id),
+    slug: str(row.slug),
+    title: str(row.title),
+    kind: str(row.kind),
+    language: str(row.language),
+    code: str(row.code),
+    createdBy: str(row.created_by),
+    createdAt: str(row.created_at),
+  };
+}
+
+function toWorkspacePlan(row: Row): WorkspacePlanRow {
+  return {
+    workspaceId: str(row.workspace_id),
+    plan: str(row.plan),
+    status: str(row.status),
+    provider: nullableStr(row.provider),
+    externalCustomerId: nullableStr(row.external_customer_id),
+    externalSubscriptionId: nullableStr(row.external_subscription_id),
+    updatedAt: str(row.updated_at),
+  };
+}
+
+function toBillingOrder(row: Row): BillingOrderRow {
+  return {
+    id: str(row.id),
+    workspaceId: str(row.workspace_id),
+    provider: str(row.provider),
+    kind: str(row.kind),
+    amountMinor: num(row.amount_minor),
+    currency: str(row.currency),
+    status: str(row.status),
+    externalId: nullableStr(row.external_id),
+    checkoutUrl: nullableStr(row.checkout_url),
+    createdBy: str(row.created_by),
+    createdAt: str(row.created_at),
+    updatedAt: str(row.updated_at),
+  };
+}
+
+function toOAuthIdentity(row: Row): OAuthIdentityRow {
+  return {
+    id: str(row.id),
+    userId: str(row.user_id),
+    provider: str(row.provider),
+    providerUserId: str(row.provider_user_id),
+    email: str(row.email),
+    displayName: nullableStr(row.display_name),
+    avatarUrl: nullableStr(row.avatar_url),
+    createdAt: str(row.created_at),
+    lastLoginAt: nullableStr(row.last_login_at),
+  };
+}
+
+function toOAuthState(row: Row): OAuthStateRow {
+  return {
+    stateHash: str(row.state_hash),
+    provider: str(row.provider),
+    codeVerifier: str(row.code_verifier),
+    redirectUri: str(row.redirect_uri),
+    redirectAfter: nullableStr(row.redirect_after),
+    createdAt: str(row.created_at),
+    expiresAt: str(row.expires_at),
+    consumedAt: nullableStr(row.consumed_at),
+  };
+}
+
+function toLead(row: Row): LeadRow {
+  return {
+    id: str(row.id),
+    email: str(row.email),
+    source: str(row.source),
+    createdAt: str(row.created_at),
+    confirmation: str(row.confirmation) as LeadConfirmation,
+    confirmationReason: nullableStr(row.confirmation_reason),
+  };
+}
+
+function toUserSettings(row: Row): UserSettingsRow {
+  return {
+    userId: str(row.user_id),
+    settingsJson: str(row.settings_json),
+    updatedAt: str(row.updated_at),
+  };
+}
+
+function toWorkspaceSettings(row: Row): WorkspaceSettingsRow {
+  return {
+    workspaceId: str(row.workspace_id),
+    settingsJson: str(row.settings_json),
+    updatedAt: str(row.updated_at),
+  };
+}
+
+function toSpec(row: Row): WorkspaceSpecRow {
+  return {
+    id: str(row.id),
+    workspaceId: str(row.workspace_id),
+    threadId: nullableStr(row.thread_id),
+    title: str(row.title),
+    prompt: str(row.prompt),
+    planMarkdown: str(row.plan_markdown),
+    targetFilesJson: str(row.target_files_json),
+    status: str(row.status) as SpecStatus,
+    createdAt: str(row.created_at),
+    updatedAt: str(row.updated_at),
+  };
+}
+
+function toOAuthToken(row: Row): OAuthTokenRow {
+  return {
+    userId: str(row.user_id),
+    provider: str(row.provider),
+    tokenCiphertext: str(row.token_ciphertext),
+    scope: nullableStr(row.scope),
+    createdAt: str(row.created_at),
+    updatedAt: str(row.updated_at),
+  };
+}
+
 export interface CreateUserInput {
   id: string;
   email: string;
@@ -272,6 +408,61 @@ export interface CreateScanInput {
   statesJson: string;
   evidenceJson: string;
   createdBy?: string | null;
+  createdAt: string;
+}
+
+export interface CreatePublishedArtifactInput {
+  id: string;
+  workspaceId: string;
+  slug: string;
+  title: string;
+  kind: string;
+  language: string;
+  code: string;
+  createdBy: string;
+  createdAt: string;
+}
+
+export interface CreateOAuthIdentityInput {
+  id: string;
+  userId: string;
+  provider: string;
+  providerUserId: string;
+  email: string;
+  displayName?: string | null;
+  avatarUrl?: string | null;
+  createdAt: string;
+}
+
+export interface CreateOAuthStateInput {
+  stateHash: string;
+  provider: string;
+  codeVerifier: string;
+  redirectUri: string;
+  redirectAfter?: string | null;
+  createdAt: string;
+  expiresAt: string;
+}
+
+export interface CreateBillingOrderInput {
+  id: string;
+  workspaceId: string;
+  provider: string;
+  kind: string;
+  amountMinor: number;
+  currency: string;
+  createdBy: string;
+  createdAt: string;
+}
+
+export interface CreateSpecInput {
+  id: string;
+  workspaceId: string;
+  threadId?: string | null;
+  title: string;
+  prompt: string;
+  planMarkdown: string;
+  targetFilesJson: string;
   createdAt: string;
 }
 
@@ -710,6 +901,204 @@ export class Repository {
     return rows.map(toScan);
   }
 
+  // ── published artifacts ──────────────────────────────────────────────────
+  createPublishedArtifact(input: CreatePublishedArtifactInput): PublishedArtifactRow {
+    this.db
+      .prepare(
+        `INSERT INTO published_artifacts (id, workspace_id, slug, title, kind, language, code, created_by, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        input.id,
+        input.workspaceId,
+        input.slug,
+        input.title,
+        input.kind,
+        input.language,
+        input.code,
+        input.createdBy,
+        input.createdAt,
+      );
+    return this.publishedArtifactBySlug(input.slug) as PublishedArtifactRow;
+  }
+
+  publishedArtifactBySlug(slug: string): PublishedArtifactRow | undefined {
+    const row = this.db.prepare("SELECT * FROM published_artifacts WHERE slug = ?").get(slug) as Row | undefined;
+    return row ? toPublishedArtifact(row) : undefined;
+  }
+
+  listPublishedArtifacts(workspaceId: string, limit = 100): PublishedArtifactRow[] {
+    const rows = this.db
+      .prepare("SELECT * FROM published_artifacts WHERE workspace_id = ? ORDER BY created_at DESC LIMIT ?")
+      .all(workspaceId, Math.min(Math.max(limit, 1), 500)) as Row[];
+    return rows.map(toPublishedArtifact);
+  }
+
+  deletePublishedArtifact(slug: string): boolean {
+    const result = this.db.prepare("DELETE FROM published_artifacts WHERE slug = ?").run(slug);
+    return Number(result.changes) > 0;
+  }
+
+  // ── billing plans & orders ───────────────────────────────────────────────
+  workspacePlan(workspaceId: string): WorkspacePlanRow | undefined {
+    const row = this.db.prepare("SELECT * FROM workspace_plans WHERE workspace_id = ?").get(workspaceId) as
+      | Row
+      | undefined;
+    return row ? toWorkspacePlan(row) : undefined;
+  }
+
+  /** Every workspace has a plan row; create the community default on first read. */
+  ensureWorkspacePlan(workspaceId: string, nowIso: string): WorkspacePlanRow {
+    this.db
+      .prepare(
+        `INSERT INTO workspace_plans (workspace_id, plan, status, updated_at)
+         VALUES (?, 'community', 'active', ?)
+         ON CONFLICT(workspace_id) DO NOTHING`,
+      )
+      .run(workspaceId, nowIso);
+    return this.workspacePlan(workspaceId) as WorkspacePlanRow;
+  }
+
+  upgradeWorkspacePlan(input: {
+    workspaceId: string;
+    plan: string;
+    provider: string;
+    externalCustomerId?: string | null;
+    externalSubscriptionId?: string | null;
+    updatedAt: string;
+  }): WorkspacePlanRow {
+    this.db
+      .prepare(
+        `INSERT INTO workspace_plans
+           (workspace_id, plan, status, provider, external_customer_id, external_subscription_id, updated_at)
+         VALUES (?, ?, 'active', ?, ?, ?, ?)
+         ON CONFLICT(workspace_id) DO UPDATE SET
+           plan = excluded.plan,
+           status = 'active',
+           provider = excluded.provider,
+           external_customer_id = COALESCE(excluded.external_customer_id, workspace_plans.external_customer_id),
+           external_subscription_id = COALESCE(excluded.external_subscription_id, workspace_plans.external_subscription_id),
+           updated_at = excluded.updated_at`,
+      )
+      .run(
+        input.workspaceId,
+        input.plan,
+        input.provider,
+        input.externalCustomerId ?? null,
+        input.externalSubscriptionId ?? null,
+        input.updatedAt,
+      );
+    return this.workspacePlan(input.workspaceId) as WorkspacePlanRow;
+  }
+
+  createBillingOrder(input: CreateBillingOrderInput): BillingOrderRow {
+    this.db
+      .prepare(
+        `INSERT INTO billing_orders
+           (id, workspace_id, provider, kind, amount_minor, currency, status, created_by, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`,
+      )
+      .run(
+        input.id,
+        input.workspaceId,
+        input.provider,
+        input.kind,
+        input.amountMinor,
+        input.currency,
+        input.createdBy,
+        input.createdAt,
+        input.createdAt,
+      );
+    return this.billingOrderById(input.id) as BillingOrderRow;
+  }
+
+  billingOrderById(id: string): BillingOrderRow | undefined {
+    const row = this.db.prepare("SELECT * FROM billing_orders WHERE id = ?").get(id) as Row | undefined;
+    return row ? toBillingOrder(row) : undefined;
+  }
+
+  billingOrderByExternalId(provider: string, externalId: string): BillingOrderRow | undefined {
+    const row = this.db
+      .prepare("SELECT * FROM billing_orders WHERE provider = ? AND external_id = ? ORDER BY created_at DESC LIMIT 1")
+      .get(provider, externalId) as Row | undefined;
+    return row ? toBillingOrder(row) : undefined;
+  }
+
+  listBillingOrders(workspaceId: string, limit = 100): BillingOrderRow[] {
+    const rows = this.db
+      .prepare("SELECT * FROM billing_orders WHERE workspace_id = ? ORDER BY created_at DESC LIMIT ?")
+      .all(workspaceId, Math.min(Math.max(limit, 1), 500)) as Row[];
+    return rows.map(toBillingOrder);
+  }
+
+  updateBillingOrder(input: {
+    id: string;
+    externalId?: string | null;
+    checkoutUrl?: string | null;
+    status?: string;
+    updatedAt: string;
+  }): BillingOrderRow | undefined {
+    this.db
+      .prepare(
+        `UPDATE billing_orders SET
+           external_id = COALESCE(?, external_id),
+           checkout_url = COALESCE(?, checkout_url),
+           status = COALESCE(?, status),
+           updated_at = ?
+         WHERE id = ?`,
+      )
+      .run(input.externalId ?? null, input.checkoutUrl ?? null, input.status ?? null, input.updatedAt, input.id);
+    return this.billingOrderById(input.id);
+  }
+
+  /** Transition pending → paid at most once; a second call is a no-op. */
+  markBillingOrderPaid(input: { id: string; externalId?: string | null; updatedAt: string }): BillingOrderRow | undefined {
+    this.db
+      .prepare(
+        `UPDATE billing_orders SET status = 'paid', external_id = COALESCE(?, external_id), updated_at = ?
+         WHERE id = ? AND status != 'paid'`,
+      )
+      .run(input.externalId ?? null, input.updatedAt, input.id);
+    return this.billingOrderById(input.id);
+  }
+
+  /** Durable idempotency gate: true only for the request that inserted the event. */
+  recordWebhookEvent(input: {
+    id: string;
+    provider: string;
+    eventId: string;
+    eventType: string;
+    receivedAt: string;
+  }): boolean {
+    const result = this.db
+      .prepare(
+        `INSERT INTO billing_webhook_events (id, provider, event_id, event_type, received_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(provider, event_id) DO NOTHING`,
+      )
+      .run(input.id, input.provider, input.eventId, input.eventType, input.receivedAt);
+    return Number(result.changes) > 0;
+  }
+
+  /** Roll back the dedupe marker if processing failed, so the provider can retry. */
+  deleteWebhookEvent(id: string): void {
+    this.db.prepare("DELETE FROM billing_webhook_events WHERE id = ?").run(id);
+  }
+
+  webhookEvent(provider: string, eventId: string): BillingWebhookEventRow | undefined {
+    const row = this.db
+      .prepare("SELECT * FROM billing_webhook_events WHERE provider = ? AND event_id = ?")
+      .get(provider, eventId) as Row | undefined;
+    if (!row) return undefined;
+    return {
+      id: str(row.id),
+      provider: str(row.provider),
+      eventId: str(row.event_id),
+      eventType: str(row.event_type),
+      receivedAt: str(row.received_at),
+    };
+  }
+
   // ── events ───────────────────────────────────────────────────────────────
   appendEvent(input: { id: string; workspaceId: string; type: string; payloadJson: string; createdAt: string }): EventRow {
     this.db
@@ -735,5 +1124,227 @@ export class Repository {
       payloadJson: str(row.payload_json),
       createdAt: str(row.created_at),
     }));
+  }
+
+  // ── oauth identities & authorisation state ───────────────────────────────
+  identityByProvider(provider: string, providerUserId: string): OAuthIdentityRow | undefined {
+    const row = this.db
+      .prepare("SELECT * FROM oauth_identities WHERE provider = ? AND provider_user_id = ?")
+      .get(provider, providerUserId) as Row | undefined;
+    return row ? toOAuthIdentity(row) : undefined;
+  }
+
+  identitiesForUser(userId: string): OAuthIdentityRow[] {
+    const rows = this.db
+      .prepare("SELECT * FROM oauth_identities WHERE user_id = ? ORDER BY created_at ASC")
+      .all(userId) as Row[];
+    return rows.map(toOAuthIdentity);
+  }
+
+  createIdentity(input: CreateOAuthIdentityInput): OAuthIdentityRow {
+    this.db
+      .prepare(
+        `INSERT INTO oauth_identities (id, user_id, provider, provider_user_id, email, display_name, avatar_url, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        input.id,
+        input.userId,
+        input.provider,
+        input.providerUserId,
+        input.email,
+        input.displayName ?? null,
+        input.avatarUrl ?? null,
+        input.createdAt,
+      );
+    return this.identityByProvider(input.provider, input.providerUserId) as OAuthIdentityRow;
+  }
+
+  touchIdentity(id: string, at: string): void {
+    this.db.prepare("UPDATE oauth_identities SET last_login_at = ? WHERE id = ?").run(at, id);
+  }
+
+  createOAuthState(input: CreateOAuthStateInput): void {
+    this.db
+      .prepare(
+        `INSERT INTO oauth_states (state_hash, provider, code_verifier, redirect_uri, redirect_after, created_at, expires_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        input.stateHash,
+        input.provider,
+        input.codeVerifier,
+        input.redirectUri,
+        input.redirectAfter ?? null,
+        input.createdAt,
+        input.expiresAt,
+      );
+  }
+
+  /** Single use: consumes the row atomically, so a replayed callback always fails. */
+  consumeOAuthState(stateHash: string, nowIso: string): OAuthStateRow | undefined {
+    const row = this.db.prepare("SELECT * FROM oauth_states WHERE state_hash = ?").get(stateHash) as
+      | Row
+      | undefined;
+    if (!row) return undefined;
+    const existing = toOAuthState(row);
+    if (existing.consumedAt || existing.expiresAt <= nowIso) return undefined;
+    const result = this.db
+      .prepare("UPDATE oauth_states SET consumed_at = ? WHERE state_hash = ? AND consumed_at IS NULL")
+      .run(nowIso, stateHash);
+    if (Number(result.changes) === 0) return undefined;
+    return { ...existing, consumedAt: nowIso };
+  }
+
+  pruneOAuthStates(nowIso: string): number {
+    const result = this.db.prepare("DELETE FROM oauth_states WHERE expires_at <= ?").run(nowIso);
+    return Number(result.changes);
+  }
+
+  // ── settings ─────────────────────────────────────────────────────────────
+  userSettings(userId: string): UserSettingsRow | undefined {
+    const row = this.db.prepare("SELECT * FROM user_settings WHERE user_id = ?").get(userId) as Row | undefined;
+    return row ? toUserSettings(row) : undefined;
+  }
+
+  saveUserSettings(userId: string, settingsJson: string, updatedAt: string): UserSettingsRow {
+    this.db
+      .prepare(
+        `INSERT INTO user_settings (user_id, settings_json, updated_at) VALUES (?, ?, ?)
+         ON CONFLICT(user_id) DO UPDATE SET settings_json = excluded.settings_json, updated_at = excluded.updated_at`,
+      )
+      .run(userId, settingsJson, updatedAt);
+    return this.userSettings(userId) as UserSettingsRow;
+  }
+
+  workspaceSettings(workspaceId: string): WorkspaceSettingsRow | undefined {
+    const row = this.db.prepare("SELECT * FROM workspace_settings WHERE workspace_id = ?").get(workspaceId) as
+      | Row
+      | undefined;
+    return row ? toWorkspaceSettings(row) : undefined;
+  }
+
+  saveWorkspaceSettings(workspaceId: string, settingsJson: string, updatedAt: string): WorkspaceSettingsRow {
+    this.db
+      .prepare(
+        `INSERT INTO workspace_settings (workspace_id, settings_json, updated_at) VALUES (?, ?, ?)
+         ON CONFLICT(workspace_id) DO UPDATE SET settings_json = excluded.settings_json, updated_at = excluded.updated_at`,
+      )
+      .run(workspaceId, settingsJson, updatedAt);
+    return this.workspaceSettings(workspaceId) as WorkspaceSettingsRow;
+  }
+
+  // ── specs / quests ───────────────────────────────────────────────────────
+  createSpec(input: CreateSpecInput): WorkspaceSpecRow {
+    this.db
+      .prepare(
+        `INSERT INTO workspace_specs
+           (id, workspace_id, thread_id, title, prompt, plan_markdown, target_files_json, status, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?)`,
+      )
+      .run(
+        input.id,
+        input.workspaceId,
+        input.threadId ?? null,
+        input.title,
+        input.prompt,
+        input.planMarkdown,
+        input.targetFilesJson,
+        input.createdAt,
+        input.createdAt,
+      );
+    return this.specById(input.id) as WorkspaceSpecRow;
+  }
+
+  specById(id: string): WorkspaceSpecRow | undefined {
+    const row = this.db.prepare("SELECT * FROM workspace_specs WHERE id = ?").get(id) as Row | undefined;
+    return row ? toSpec(row) : undefined;
+  }
+
+  listSpecs(workspaceId: string, limit = 100): WorkspaceSpecRow[] {
+    const rows = this.db
+      .prepare("SELECT * FROM workspace_specs WHERE workspace_id = ? ORDER BY created_at DESC LIMIT ?")
+      .all(workspaceId, limit) as Row[];
+    return rows.map(toSpec);
+  }
+
+  setSpecStatus(id: string, status: SpecStatus, updatedAt: string): WorkspaceSpecRow | undefined {
+    const result = this.db
+      .prepare("UPDATE workspace_specs SET status = ?, updated_at = ? WHERE id = ? AND status = 'draft'")
+      .run(status, updatedAt, id);
+    if (Number(result.changes) === 0) return undefined;
+    return this.specById(id);
+  }
+
+  // ── provider credentials (always encrypted at rest) ───────────────────────
+  saveOAuthToken(input: {
+    userId: string;
+    provider: string;
+    tokenCiphertext: string;
+    scope?: string | null;
+    createdAt: string;
+  }): OAuthTokenRow {
+    this.db
+      .prepare(
+        `INSERT INTO oauth_tokens (user_id, provider, token_ciphertext, scope, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(user_id, provider) DO UPDATE SET
+           token_ciphertext = excluded.token_ciphertext,
+           scope = excluded.scope,
+           updated_at = excluded.updated_at`,
+      )
+      .run(
+        input.userId,
+        input.provider,
+        input.tokenCiphertext,
+        input.scope ?? null,
+        input.createdAt,
+        input.createdAt,
+      );
+    return this.oauthToken(input.userId, input.provider) as OAuthTokenRow;
+  }
+
+  oauthToken(userId: string, provider: string): OAuthTokenRow | undefined {
+    const row = this.db.prepare("SELECT * FROM oauth_tokens WHERE user_id = ? AND provider = ?").get(userId, provider) as
+      | Row
+      | undefined;
+    return row ? toOAuthToken(row) : undefined;
+  }
+
+  // ── leads ────────────────────────────────────────────────────────────────
+  /** Idempotent per (email, source): a repeat submit returns the original row. */
+  insertLead(input: { id: string; email: string; source: string; createdAt: string }): {
+    lead: LeadRow;
+    created: boolean;
+  } {
+    const result = this.db
+      .prepare(
+        `INSERT INTO leads (id, email, source, created_at, confirmation, confirmation_reason)
+         VALUES (?, ?, ?, ?, 'skipped', 'pending')
+         ON CONFLICT(email, source) DO NOTHING`,
+      )
+      .run(input.id, input.email, input.source, input.createdAt);
+    const lead = this.leadByEmailAndSource(input.email, input.source) as LeadRow;
+    return { lead, created: Number(result.changes) > 0 };
+  }
+
+  leadByEmailAndSource(email: string, source: string): LeadRow | undefined {
+    const row = this.db
+      .prepare("SELECT * FROM leads WHERE email = ? AND source = ?")
+      .get(email, source) as Row | undefined;
+    return row ? toLead(row) : undefined;
+  }
+
+  recordLeadConfirmation(id: string, confirmation: LeadConfirmation, reason: string | null): LeadRow | undefined {
+    this.db
+      .prepare("UPDATE leads SET confirmation = ?, confirmation_reason = ? WHERE id = ?")
+      .run(confirmation, reason, id);
+    const row = this.db.prepare("SELECT * FROM leads WHERE id = ?").get(id) as Row | undefined;
+    return row ? toLead(row) : undefined;
+  }
+
+  countLeads(): number {
+    const row = this.db.prepare("SELECT COUNT(*) AS total FROM leads").get() as Row | undefined;
+    return num(row?.total);
   }
 }

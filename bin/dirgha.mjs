@@ -13,6 +13,10 @@
  *    `--mcp`, `--native-messaging`, `app`, `cockpit`, `acceptance`, `eval-robot`, `gateway-demo`,
  *    `sbom-vex`, `scan-repo`, `flywheel`, `benchmark`, `computer`, `live-llm`, `providers`)
  *    via `dirgha-native-host[.exe]` + `lokahi_gate.wasm`.
+ * 3. `connect`: the outbound-only local machine bridge (`src/connect/bridge.mjs`).
+ *    It registers this machine and sends heartbeats over outbound HTTPS only —
+ *    no inbound port is ever opened — and runs fail-closed Lokahi guard probes
+ *    before any local file or whitelisted-check operation.
  */
 
 import { spawnSync } from "node:child_process";
@@ -241,6 +245,19 @@ async function main() {
 
   if (cmd === "--version" || cmd === "-v" || cmd === "-V") {
     console.log(`@dirgha/code ${PKG_VERSION}`);
+    return;
+  }
+
+  // Phase 3: outbound-only local machine bridge. Handle `connect` here, before
+  // the generic v1 dispatch, for two reasons: (1) dist/cli/main.js would treat
+  // it as an unknown command, and (2) importing the source .mjs means the
+  // command works from a checkout without running `npm run build` first.
+  // runConnect sets its own exit code; we never call process.exit() so piped
+  // stdout is fully flushed before the process ends.
+  if (cmd === "connect") {
+    const bridgePath = path.join(rootDir, "src", "connect", "bridge.mjs");
+    const { runConnect } = await import(pathToFileURL(bridgePath).href);
+    process.exitCode = await runConnect(args.slice(1), { cwd: process.cwd() });
     return;
   }
 

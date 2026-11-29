@@ -1,0 +1,24 @@
+{
+  "appId": "ai.dirgha.console",
+  "appName": "Dirgha",
+  "webDir": "www",
+  "backgroundColor": "#F5F2EB",
+  "server": {
+    "url": "https://dirgha.ai/app",
+    "androidScheme": "https"
+  },
+  "plugins": {
+    "SplashScreen": {
+      "backgroundColor": "#F5F2EB",
+      "launchAutoHide": true,
+      "launchShowDuration": 800,
+      "launchFadeOutDuration": 300,
+      "showSpinner": false
+    },
+    "StatusBar": {
+      "backgroundColor": "#F5F2EB",
+      "style": "LIGHT",
+      "overlaysWebView": false
+    }
+  }
+}

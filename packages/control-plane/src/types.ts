@@ -149,12 +149,127 @@ export interface ScanRow {
   createdAt: string;
 }
 
+export interface PublishedArtifactRow {
+  id: string;
+  workspaceId: string;
+  slug: string;
+  title: string;
+  kind: string;
+  language: string;
+  code: string;
+  createdBy: string;
+  createdAt: string;
+}
+
 export interface EventRow {
   id: string;
   workspaceId: string;
   type: string;
   payloadJson: string;
   createdAt: string;
+}
+
+export interface OAuthIdentityRow {
+  id: string;
+  userId: string;
+  provider: string;
+  providerUserId: string;
+  email: string;
+  displayName: string | null;
+  avatarUrl: string | null;
+  createdAt: string;
+  lastLoginAt: string | null;
+}
+
+export interface OAuthStateRow {
+  stateHash: string;
+  provider: string;
+  codeVerifier: string;
+  redirectUri: string;
+  redirectAfter: string | null;
+  createdAt: string;
+  expiresAt: string;
+  consumedAt: string | null;
+}
+
+export interface WorkspacePlanRow {
+  workspaceId: string;
+  plan: string;
+  status: string;
+  provider: string | null;
+  externalCustomerId: string | null;
+  externalSubscriptionId: string | null;
+  updatedAt: string;
+}
+
+export interface BillingOrderRow {
+  id: string;
+  workspaceId: string;
+  provider: string;
+  kind: string;
+  amountMinor: number;
+  currency: string;
+  status: string;
+  externalId: string | null;
+  checkoutUrl: string | null;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface BillingWebhookEventRow {
+  id: string;
+  provider: string;
+  eventId: string;
+  eventType: string;
+  receivedAt: string;
+}
+
+export type LeadConfirmation = "sent" | "skipped" | "failed";
+
+export interface LeadRow {
+  id: string;
+  email: string;
+  source: string;
+  createdAt: string;
+  confirmation: LeadConfirmation;
+  confirmationReason: string | null;
+}
+
+export interface UserSettingsRow {
+  userId: string;
+  settingsJson: string;
+  updatedAt: string;
+}
+
+export interface WorkspaceSettingsRow {
+  workspaceId: string;
+  settingsJson: string;
+  updatedAt: string;
+}
+
+export type SpecStatus = "draft" | "approved";
+
+export interface WorkspaceSpecRow {
+  id: string;
+  workspaceId: string;
+  threadId: string | null;
+  title: string;
+  prompt: string;
+  planMarkdown: string;
+  targetFilesJson: string;
+  status: SpecStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface OAuthTokenRow {
+  userId: string;
+  provider: string;
+  tokenCiphertext: string;
+  scope: string | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export type IdentityKind = "session" | "token";

@@ -1,0 +1,49 @@
+# Self-hosted Dirgha Control Plane + console.
+#
+#   DIRGHA_MASTER_KEY=$(openssl rand -hex 32) docker compose -f docker-compose.onprem.yml up -d
+#
+# Secrets are never written here: every value is passed through from the
+# environment (or a sibling .env file) and left empty when unset, which is how
+# the server knows a feature is unconfigured.
+
+name: dirgha-console
+
+services:
+  control-plane:
+    build:
+      context: .
+      dockerfile: Dockerfile.console
+    image: dirgha/control-plane:local
+    restart: unless-stopped
+    ports:
+      - "4100:4100"
+    environment:
+      HOST: 0.0.0.0
+      PORT: "4100"
+      DIRGHA_DB_PATH: /data/dirgha.db
+      DIRGHA_MASTER_KEY: ${DIRGHA_MASTER_KEY:-}
+      DIRGHA_SECURE_COOKIES: ${DIRGHA_SECURE_COOKIES:-0}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:4100}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      RESEND_FROM: ${RESEND_FROM:-Dirgha <hello@dirgha.ai>}
+      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
+      GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      OAUTH_REDIRECT_BASE: ${OAUTH_REDIRECT_BASE:-}
+      STATIC_DIR: ${STATIC_DIR:-}
+    volumes:
+      - dirgha-data:/data
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:4100/api/v1/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  dirgha-data:

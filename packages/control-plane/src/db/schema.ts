@@ -147,6 +147,142 @@ export const MIGRATIONS: string[] = [
   );
   CREATE INDEX events_workspace_idx ON events(workspace_id, id);
   `,
+  `
+  CREATE TABLE oauth_identities (
+    id               TEXT PRIMARY KEY,
+    user_id          TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    provider         TEXT NOT NULL,
+    provider_user_id TEXT NOT NULL,
+    email            TEXT NOT NULL,
+    display_name     TEXT,
+    avatar_url       TEXT,
+    created_at       TEXT NOT NULL,
+    last_login_at    TEXT,
+    UNIQUE (provider, provider_user_id)
+  );
+  CREATE INDEX oauth_identities_user_idx ON oauth_identities(user_id);
+
+  CREATE TABLE oauth_states (
+    state_hash    TEXT PRIMARY KEY,
+    provider      TEXT NOT NULL,
+    code_verifier TEXT NOT NULL,
+    redirect_uri  TEXT NOT NULL,
+    redirect_after TEXT,
+    created_at    TEXT NOT NULL,
+    expires_at    TEXT NOT NULL,
+    consumed_at   TEXT
+  );
+  CREATE INDEX oauth_states_expiry_idx ON oauth_states(expires_at);
+
+  CREATE TABLE leads (
+    id                  TEXT PRIMARY KEY,
+    email               TEXT NOT NULL,
+    source              TEXT NOT NULL,
+    created_at          TEXT NOT NULL,
+    confirmation        TEXT NOT NULL CHECK (confirmation IN ('sent','skipped','failed')),
+    confirmation_reason TEXT,
+    UNIQUE (email, source)
+  );
+  CREATE INDEX leads_created_idx ON leads(created_at);
+  `,
+  `
+  CREATE TABLE IF NOT EXISTS published_artifacts (
+    id           TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    slug         TEXT NOT NULL UNIQUE,
+    title        TEXT NOT NULL,
+    kind         TEXT NOT NULL,
+    language     TEXT NOT NULL,
+    code         TEXT NOT NULL,
+    created_by   TEXT NOT NULL,
+    created_at   TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS published_artifacts_workspace_idx ON published_artifacts(workspace_id, created_at);
+  `,
+  `
+  CREATE TABLE IF NOT EXISTS workspace_plans (
+    workspace_id             TEXT PRIMARY KEY,
+    plan                     TEXT NOT NULL DEFAULT 'community',
+    status                   TEXT NOT NULL DEFAULT 'active',
+    provider                 TEXT,
+    external_customer_id     TEXT,
+    external_subscription_id TEXT,
+    updated_at               TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS billing_orders (
+    id            TEXT PRIMARY KEY,
+    workspace_id  TEXT NOT NULL,
+    provider      TEXT NOT NULL,
+    kind          TEXT NOT NULL,
+    amount_minor  INTEGER NOT NULL,
+    currency      TEXT NOT NULL,
+    status        TEXT NOT NULL,
+    external_id   TEXT,
+    checkout_url  TEXT,
+    created_by    TEXT NOT NULL,
+    created_at    TEXT NOT NULL,
+    updated_at    TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS billing_orders_workspace_idx ON billing_orders(workspace_id, created_at);
+  CREATE INDEX IF NOT EXISTS billing_orders_external_idx ON billing_orders(provider, external_id);
+
+  CREATE TABLE IF NOT EXISTS billing_webhook_events (
+    id           TEXT PRIMARY KEY,
+    provider     TEXT NOT NULL,
+    event_id     TEXT NOT NULL,
+    event_type   TEXT NOT NULL,
+    received_at  TEXT NOT NULL,
+    UNIQUE (provider, event_id)
+  );
+  `,
+  `
+  CREATE TABLE IF NOT EXISTS hosted_message_usage (
+    user_id    TEXT PRIMARY KEY,
+    count      INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL
+  );
+  `,
+  `
+  -- Sprint 2 control plane: persisted settings, specs/quests and encrypted
+  -- provider credentials. BYOK model keys are deliberately absent: those stay
+  -- in the browser and are never written to this database.
+  CREATE TABLE IF NOT EXISTS user_settings (
+    user_id       TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    settings_json TEXT NOT NULL,
+    updated_at    TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS workspace_settings (
+    workspace_id  TEXT PRIMARY KEY REFERENCES workspaces(id) ON DELETE CASCADE,
+    settings_json TEXT NOT NULL,
+    updated_at    TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS workspace_specs (
+    id                TEXT PRIMARY KEY,
+    workspace_id      TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    thread_id         TEXT,
+    title             TEXT NOT NULL,
+    prompt            TEXT NOT NULL,
+    plan_markdown     TEXT NOT NULL,
+    target_files_json TEXT NOT NULL,
+    status            TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','approved')),
+    created_at        TEXT NOT NULL,
+    updated_at        TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS workspace_specs_workspace_idx ON workspace_specs(workspace_id, created_at);
+
+  CREATE TABLE IF NOT EXISTS oauth_tokens (
+    user_id         TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    provider        TEXT NOT NULL,
+    token_ciphertext TEXT NOT NULL,
+    scope           TEXT,
+    created_at      TEXT NOT NULL,
+    updated_at      TEXT NOT NULL,
+    PRIMARY KEY (user_id, provider)
+  );
+  `,
 ];
 
 export function migrate(db: DatabaseSync): void {

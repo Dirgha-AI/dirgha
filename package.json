@@ -23,6 +23,7 @@
   "files": [
     "bin/dirgha.mjs",
     "bin/build-native.mjs",
+    "src/connect/bridge.mjs",
     "dist/",
     "!dist/**/*.map",
     "scaffold-templates/",

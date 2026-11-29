@@ -3,6 +3,56 @@
  * local default; nothing secret has a default.
  */
 
+export type OAuthProviderId = "github" | "google";
+
+export interface OAuthProviderConfig {
+  /** `null` when either half of the credential pair is absent — the provider is then disabled. */
+  clientId: string | null;
+  clientSecret: string | null;
+  authorizeUrl: string;
+  tokenUrl: string;
+  /** Root of the provider's REST/OpenID endpoints (user, emails, userinfo). */
+  apiBase: string;
+}
+
+export interface OAuthConfig {
+  /** Explicit public origin for callback URLs; `null` means "use the request origin". */
+  redirectBase: string | null;
+  /** Where a successful callback sends the browser when the attempt names no path. */
+  successPath: string | null;
+  stateTtlSeconds: number;
+  github: OAuthProviderConfig;
+  google: OAuthProviderConfig;
+}
+
+export interface ResendConfig {
+  apiKey: string | null;
+  apiBase: string;
+  from: string;
+}
+
+export interface LocalModelTarget {
+  /** `ollama`, `llama-server` or `vllm`. */
+  id: string;
+  baseUrl: string;
+}
+
+export interface LocalModelConfig {
+  targets: LocalModelTarget[];
+  timeoutMs: number;
+}
+
+export interface BillingConfig {
+  /** Provider API credentials. `null` disables the corresponding checkout. */
+  stripeSecretKey: string | null;
+  stripeWebhookSecret: string | null;
+  razorpayKeyId: string | null;
+  razorpayKeySecret: string | null;
+  razorpayWebhookSecret: string | null;
+  /** Public origin used for checkout return URLs. */
+  publicUrl: string;
+}
+
 export interface AppConfig {
   host: string;
   port: number;
@@ -13,6 +63,12 @@ export interface AppConfig {
   sessionTtlHours: number;
   approvalTtlSeconds: number;
   secureCookies: boolean;
+  /** A built `dirgha-web/dist`. When unset the API serves no files, exactly as before. */
+  staticDir: string | null;
+  oauth: OAuthConfig;
+  resend: ResendConfig;
+  localModels: LocalModelConfig;
+  billing: BillingConfig;
 }
 
 function intFromEnv(value: string | undefined, fallback: number): number {
@@ -20,8 +76,38 @@ function intFromEnv(value: string | undefined, fallback: number): number {
   return Number.isFinite(parsed) && parsed > 0 ? Math.trunc(parsed) : fallback;
 }
 
+function strFromEnv(value: string | undefined): string | null {
+  const trimmed = value?.trim();
+  return trimmed ? trimmed : null;
+}
+
+/** `null` unless both halves of a client credential pair are present. */
+function credentialPair(id: string | undefined, secret: string | undefined): {
+  clientId: string | null;
+  clientSecret: string | null;
+} {
+  const clientId = strFromEnv(id);
+  const clientSecret = strFromEnv(secret);
+  return clientId && clientSecret ? { clientId, clientSecret } : { clientId: null, clientSecret: null };
+}
+
+function localModelTargets(env: NodeJS.ProcessEnv): LocalModelTarget[] {
+  const targets: LocalModelTarget[] = [
+    { id: "ollama", baseUrl: strFromEnv(env.OLLAMA_BASE_URL) ?? "http://127.0.0.1:11434" },
+  ];
+  const llama = strFromEnv(env.LLAMA_SERVER_BASE_URLS);
+  for (const url of llama ? llama.split(",") : ["http://127.0.0.1:8080", "http://127.0.0.1:8081"]) {
+    const trimmed = url.trim().replace(/\/+$/, "");
+    if (trimmed) targets.push({ id: "llama-server", baseUrl: trimmed });
+  }
+  targets.push({ id: "vllm", baseUrl: strFromEnv(env.VLLM_BASE_URL) ?? "http://127.0.0.1:8000" });
+  return targets;
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const corsOrigin = env.CORS_ORIGIN?.trim() || "http://localhost:5173";
+  const github = credentialPair(env.GITHUB_CLIENT_ID, env.GITHUB_CLIENT_SECRET);
+  const google = credentialPair(env.GOOGLE_CLIENT_ID, env.GOOGLE_CLIENT_SECRET);
   return {
     host: env.HOST?.trim() || "127.0.0.1",
     port: intFromEnv(env.PORT, 4100),
@@ -31,5 +117,69 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     sessionTtlHours: intFromEnv(env.DIRGHA_SESSION_TTL_HOURS, 24 * 7),
     approvalTtlSeconds: intFromEnv(env.DIRGHA_APPROVAL_TTL_SECONDS, 45),
     secureCookies: env.DIRGHA_SECURE_COOKIES === "1",
+    staticDir: strFromEnv(env.STATIC_DIR),
+    oauth: {
+      redirectBase: strFromEnv(env.OAUTH_REDIRECT_BASE)?.replace(/\/+$/, "") ?? null,
+      successPath: strFromEnv(env.OAUTH_SUCCESS_PATH),
+      stateTtlSeconds: intFromEnv(env.OAUTH_STATE_TTL_SECONDS, 600),
+      github: {
+        ...github,
+        authorizeUrl:
+          strFromEnv(env.GITHUB_OAUTH_AUTHORIZE_URL) ?? "https://github.com/login/oauth/authorize",
+        tokenUrl: strFromEnv(env.GITHUB_OAUTH_TOKEN_URL) ?? "https://github.com/login/oauth/access_token",
+        apiBase: (strFromEnv(env.GITHUB_API_BASE) ?? "https://api.github.com").replace(/\/+$/, ""),
+      },
+      google: {
+        ...google,
+        authorizeUrl:
+          strFromEnv(env.GOOGLE_OAUTH_AUTHORIZE_URL) ?? "https://accounts.google.com/o/oauth2/v2/auth",
+        tokenUrl: strFromEnv(env.GOOGLE_OAUTH_TOKEN_URL) ?? "https://oauth2.googleapis.com/token",
+        apiBase: (strFromEnv(env.GOOGLE_API_BASE) ?? "https://openidconnect.googleapis.com").replace(
+          /\/+$/,
+          "",
+        ),
+      },
+    },
+    resend: {
+      apiKey: strFromEnv(env.RESEND_API_KEY),
+      apiBase: (strFromEnv(env.RESEND_API_BASE) ?? "https://api.resend.com").replace(/\/+$/, ""),
+      from: strFromEnv(env.RESEND_FROM) ?? "Dirgha <hello@dirgha.ai>",
+    },
+    localModels: {
+      targets: localModelTargets(env),
+      timeoutMs: intFromEnv(env.LOCAL_MODEL_PROBE_TIMEOUT_MS, 250),
+    },
+    billing: {
+      stripeSecretKey: strFromEnv(env.STRIPE_SECRET_KEY),
+      stripeWebhookSecret: strFromEnv(env.STRIPE_WEBHOOK_SECRET),
+      razorpayKeyId: strFromEnv(env.RAZORPAY_KEY_ID),
+      razorpayKeySecret: strFromEnv(env.RAZORPAY_KEY_SECRET),
+      razorpayWebhookSecret: strFromEnv(env.RAZORPAY_WEBHOOK_SECRET),
+      publicUrl: (strFromEnv(env.BILLING_PUBLIC_URL) ?? "https://dirgha.ai").replace(/\/+$/, ""),
+    },
   };
+}
+
+/** A provider is offered only when its API credentials are present. */
+export function billingCheckoutEnabled(config: AppConfig, provider: "stripe" | "razorpay"): boolean {
+  const billing = config.billing;
+  return provider === "stripe"
+    ? billing.stripeSecretKey !== null
+    : billing.razorpayKeyId !== null && billing.razorpayKeySecret !== null;
+}
+
+/** A provider's webhook endpoint is usable only with its signing secret. */
+export function billingWebhookEnabled(config: AppConfig, provider: "stripe" | "razorpay"): boolean {
+  const billing = config.billing;
+  return provider === "stripe" ? billing.stripeWebhookSecret !== null : billing.razorpayWebhookSecret !== null;
+}
+
+export function oauthProvider(config: AppConfig, id: OAuthProviderId): OAuthProviderConfig {
+  return id === "github" ? config.oauth.github : config.oauth.google;
+}
+
+/** A provider is usable only when its credentials are configured. */
+export function oauthEnabled(config: AppConfig, id: OAuthProviderId): boolean {
+  const provider = oauthProvider(config, id);
+  return provider.clientId !== null && provider.clientSecret !== null;
 }

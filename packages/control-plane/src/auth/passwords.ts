@@ -10,6 +10,13 @@ import { badRequest } from "../http/errors.ts";
 export const PASSWORD_MIN_LENGTH = 10;
 export const PASSWORD_MAX_LENGTH = 200;
 
+/**
+ * Stored for accounts that exist only through a provider identity. It is not a
+ * valid `scrypt` string, so `verifyPassword` rejects every password for such a
+ * row — there is no password to guess and none to set implicitly.
+ */
+export const NO_PASSWORD_HASH = "!oauth";
+
 const SCRYPT_N = 16384;
 const SCRYPT_R = 8;
 const SCRYPT_P = 1;

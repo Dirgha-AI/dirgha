@@ -1,0 +1,37 @@
+# syntax=docker/dockerfile:1
+#
+# Unified on-prem image for the Dirgha Control Plane.
+#
+# The API runs TypeScript directly on Node 22 (type stripping), so there is
+# nothing to compile and no npm dependency to install. The build stage exists to
+# fail fast: it loads the whole module graph, which catches a broken import or a
+# file Node cannot type-strip before an image is ever tagged.
+
+FROM node:22-alpine AS build
+WORKDIR /app
+COPY package.json ./
+COPY src ./src
+RUN node --experimental-sqlite --experimental-strip-types \
+      -e "import('./src/routes.ts').then(() => console.log('module graph loads'))"
+
+FROM node:22-alpine AS runtime
+ENV NODE_ENV=production \
+    HOST=0.0.0.0 \
+    PORT=4100 \
+    DIRGHA_DB_PATH=/data/dirgha.db
+WORKDIR /app
+
+# The SQLite file lives on a volume owned by the unprivileged runtime user.
+RUN mkdir -p /data && chown -R node:node /data
+
+COPY --from=build --chown=node:node /app/package.json ./package.json
+COPY --from=build --chown=node:node /app/src ./src
+
+USER node
+EXPOSE 4100
+VOLUME ["/data"]
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD node -e "fetch('http://127.0.0.1:' + (process.env.PORT || 4100) + '/api/v1/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+
+CMD ["node", "--experimental-sqlite", "--experimental-strip-types", "src/server.ts"]

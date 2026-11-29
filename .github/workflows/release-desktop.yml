@@ -1,0 +1,166 @@
+# Cross-platform Dirgha Desktop installers (Tauri v2).
+#
+# A `desktop-v*` tag builds native bundles for macOS (arm64 .dmg), Linux
+# (.AppImage + .deb) and Windows (.msi + NSIS .exe), uploads them to a draft
+# GitHub Release, then attaches one combined SHA256SUMS.txt. No secret is
+# required for the build; signing keys are read from secrets only when present.
+
+name: Release Dirgha Desktop (Tauri v2)
+
+on:
+  push:
+    tags: ["desktop-v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing desktop-v* tag to build (defaults to the current ref)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-desktop-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: 24
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  create-release:
+    name: Create draft release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Create draft GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $RELEASE_TAG already exists; uploading into it."
+          else
+            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+              --draft \
+              --title "Dirgha Desktop $RELEASE_TAG" \
+              --generate-notes
+          fi
+
+  build:
+    name: Build ${{ matrix.label }}
+    needs: [create-release]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: macos-aarch64
+            os: macos-latest
+            target: aarch64-apple-darwin
+          - label: linux-x64
+            os: ubuntu-22.04
+            target: ""
+          - label: windows-x64
+            os: windows-latest
+            target: ""
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Use npm 11 (the lock files are written by npm 11)
+        run: npm install -g npm@11
+
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Install Tauri system dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev build-essential curl wget file \
+            libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+
+      - name: Install desktop dependencies
+        working-directory: desktop
+        run: npm ci
+
+      - name: Build and upload native installers
+        id: tauri
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # All signing inputs are optional. Unset secrets expand to empty
+          # strings; the build still produces unsigned/ad-hoc signed bundles.
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          projectPath: desktop
+          tagName: ${{ env.RELEASE_TAG }}
+          releaseName: "Dirgha Desktop __VERSION__"
+          releaseDraft: true
+          prerelease: false
+          generateReleaseNotes: true
+          args: ${{ matrix.target != '' && format('--target {0}', matrix.target) || '' }}
+
+      - name: Stage installers for the checksum job
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p installers
+          BUNDLE="desktop/src-tauri/target/release/bundle"
+          if [ ! -d "$BUNDLE" ] && [ -n "${{ matrix.target }}" ]; then
+            BUNDLE="desktop/src-tauri/target/${{ matrix.target }}/release/bundle"
+          fi
+          find "$BUNDLE" -type f \
+            \( -name '*.dmg' -o -name '*.AppImage' -o -name '*.deb' \
+               -o -name '*.msi' -o -name '*.exe' \) \
+            -exec cp -f {} installers/ \;
+          ls -la installers
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: desktop-installers-${{ matrix.label }}
+          path: installers/*
+          if-no-files-found: error
+
+  checksums:
+    name: Publish SHA256SUMS.txt
+    needs: [build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: installers
+          pattern: desktop-installers-*
+          merge-multiple: true
+
+      - name: Generate combined checksum manifest
+        run: |
+          cd installers
+          find . -maxdepth 1 -type f -printf '%f\n' | LC_ALL=C sort | \
+            while IFS= read -r file; do sha256sum "$file"; done > ../SHA256SUMS.txt
+          cat ../SHA256SUMS.txt
+
+      - name: Attach checksums to the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "$RELEASE_TAG" SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --clobber

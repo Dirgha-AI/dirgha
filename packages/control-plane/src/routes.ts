@@ -6,13 +6,24 @@
 import type { Router } from "./http/router.ts";
 import type { AppContext } from "./http/context.ts";
 import { registerAuthRoutes } from "./auth/routes.ts";
+import { registerOAuthRoutes } from "./auth/oauth-routes.ts";
 import { registerWorkspaceRoutes } from "./workspaces/routes.ts";
+import { registerWorkspaceFileRoutes } from "./workspaces/files.ts";
 import { registerTokenRoutes } from "./tokens/routes.ts";
 import { registerPolicyRoutes } from "./policies/routes.ts";
 import { registerApprovalRoutes } from "./approvals/routes.ts";
 import { registerTraceRoutes } from "./traces/routes.ts";
 import { registerScanRoutes } from "./scans/routes.ts";
 import { registerDemoRoutes } from "./demo/routes.ts";
+import { registerLeadRoutes } from "./leads/routes.ts";
+import { registerLocalModelRoutes } from "./local/routes.ts";
+import { registerChatRoutes } from "./chat/routes.ts";
+import { registerChatStreamRoutes } from "./chat/stream.ts";
+import { registerArtifactRoutes } from "./artifacts/routes.ts";
+import { registerBillingRoutes } from "./billing/routes.ts";
+import { registerSettingsRoutes } from "./settings/routes.ts";
+import { registerSpecRoutes } from "./specs/routes.ts";
+import { registerGithubRoutes } from "./github/routes.ts";
 
 export function registerRoutes(router: Router, ctx: AppContext): void {
   router.get("/api/v1/health", async () => ({
@@ -25,11 +36,22 @@ export function registerRoutes(router: Router, ctx: AppContext): void {
   }));
 
   registerAuthRoutes(router, ctx);
+  registerOAuthRoutes(router, ctx);
   registerWorkspaceRoutes(router, ctx);
+  registerWorkspaceFileRoutes(router, ctx);
   registerTokenRoutes(router, ctx);
   registerPolicyRoutes(router, ctx);
   registerApprovalRoutes(router, ctx);
   registerTraceRoutes(router, ctx);
   registerScanRoutes(router, ctx);
   registerDemoRoutes(router, ctx);
+  registerLeadRoutes(router, ctx);
+  registerLocalModelRoutes(router, ctx);
+  registerChatRoutes(router, ctx);
+  registerChatStreamRoutes(router, ctx);
+  registerArtifactRoutes(router, ctx);
+  registerBillingRoutes(router, ctx);
+  registerSettingsRoutes(router, ctx);
+  registerSpecRoutes(router, ctx);
+  registerGithubRoutes(router, ctx);
 }

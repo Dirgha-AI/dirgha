@@ -25,6 +25,12 @@ export interface RequestContext extends AppContext {
   params: Record<string, string>;
   query: Query;
   body: unknown;
+  /**
+   * The exact UTF-8 bytes of the request body, before trimming or re-serialising.
+   * Payment provider HMACs are computed over these bytes; never JSON.stringify
+   * `body` and expect a webhook signature to verify.
+   */
+  rawBody?: string;
   cookies: Record<string, string>;
   requestId: string;
   /** Resolved lazily by `requireIdentity`; never trusted before that. */
