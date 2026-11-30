@@ -21,6 +21,7 @@ import { isOpenCodeAvailable, runOpenCodeTurn, type OpenCodeTurnResult, type Ope
 import { appTemplate, appTitle, evaluateGate, requestApprovals } from "./routes.ts";
 import { consumeHostedMessage, isPaidWorkspace, quotaView, type QuotaView } from "./quota.ts";
 import { DEFAULT_MODEL, FALLBACK_MODEL, freeModelOrDefault, isFreeModel } from "./models.ts";
+import { DIRGHA_CARD_PROMPT } from "./card-prompt.ts";
 import { memoryDto, resolveAgent, saveDurableMemory } from "../agents/routes.ts";
 import { DEFAULT_MEMORY_CATEGORIES } from "../agents/defaults.ts";
 import type { AgentMemoryRow } from "../types.ts";
@@ -207,9 +208,19 @@ export function parseFileBlocks(text: string): FileBlock[] {
   return blocks;
 }
 
-function buildSystemPrompt(files: string[]): string {
+/**
+ * The system prompt for a chat turn.
+ *
+ * `cards` is off by default: the `dirgha-card` block is a rendering capability
+ * of the web chat, so only a turn whose reply reaches that renderer is told the
+ * format exists. A caller that does not ask for it — a machine path, a harness,
+ * anything that will not draw a card — gets the plain prompt and saves the
+ * tokens. The card text is a module constant, so a turn assembles it rather
+ * than regenerating it.
+ */
+export function buildSystemPrompt(files: string[], options: { cards?: boolean } = {}): string {
   const list = files.length > 0 ? files.join(", ") : "(empty workspace)";
-  return (
+  const base =
     "You are Dirgha Workspace, a concise coding assistant with a real file sandbox. " +
     "Current workspace files: " +
     list +
@@ -217,8 +228,8 @@ function buildSystemPrompt(files: string[]): string {
     "When the user asks to build, create or edit an app or file, reply with a short human sentence and one fenced code block per file. " +
     "Put the file path in the fence info string, for example html:index.html, css:styles.css, js:app.js or file:path/to/file. " +
     "Use only paths from the current list or sensible new paths like styles.css and app.js. " +
-    "For ordinary questions, answer in clean helpful Markdown with no file blocks and no demo boilerplate."
-  );
+    "For ordinary questions, answer in clean helpful Markdown with no file blocks and no demo boilerplate.";
+  return options.cards ? `${base}\n\n${DIRGHA_CARD_PROMPT}` : base;
 }
 
 function extractDelta(parsed: unknown, provider: Provider): string {
@@ -997,7 +1008,8 @@ export function registerChatStreamRoutes(router: Router, ctx: AppContext): void 
             : /\b(build|create|make|generate|write|edit|app|ui|website|page|dashboard|artifact|tracker|prototype)\b/i.test(
                 message,
               );
-      const baseSystem = durableSystemPrefix + buildSystemPrompt(files.map((file) => file.path));
+      const baseSystem =
+        durableSystemPrefix + buildSystemPrompt(files.map((file) => file.path), { cards: true });
       const system =
         mode === "quest" && spec
           ? `${baseSystem} QUEST MODE: the approved execution spec is authority. Target files: ${JSON.stringify(targetFilesOf(spec))}. Emit one fenced file block per target file with complete, runnable contents and keep prose to one sentence. Respect every Lokahi policy check in the spec.`
