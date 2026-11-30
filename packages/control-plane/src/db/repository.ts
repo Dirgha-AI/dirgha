@@ -62,6 +62,13 @@ import type {
 
 type Row = Record<string, unknown>;
 
+/**
+ * How long a workspace's memory pool may be reused. Writes invalidate it
+ * exactly; the TTL only bounds staleness if a second process writes the same
+ * database file.
+ */
+const MEMORY_POOL_TTL_MS = 5_000;
+
 function str(value: unknown): string {
   return typeof value === "string" ? value : value === null || value === undefined ? "" : String(value);
 }
@@ -705,6 +712,13 @@ export interface CreateSpecInput {
 
 export class Repository {
   readonly db: DatabaseSync;
+
+  /**
+   * The rows `recallMemories` ranks, keyed by workspace and agent. Every chat
+   * turn needs this before the provider call, so the query sits directly on the
+   * first-token path; the pool is dropped on any memory write.
+   */
+  private readonly memoryPool = new Map<string, { at: number; rows: AgentMemoryRow[] }>();
 
   constructor(dbPath: string) {
     const resolved = dbPath === ":memory:" ? dbPath : resolve(dbPath);
@@ -2084,6 +2098,7 @@ export class Repository {
         input.createdAt,
         input.createdAt,
       );
+    this.forgetMemoryPool(input.workspaceId);
     return this.memoryById(input.id) as AgentMemoryRow;
   }
 
@@ -2142,14 +2157,22 @@ export class Repository {
    * best keyword matches. Capped at `limit` (12 by default) and deduplicated.
    */
   recallMemories(workspaceId: string, agentId: string, query: string, limit = 12): AgentMemoryRow[] {
-    const rows = this.db
-      .prepare(
-        `SELECT * FROM agent_memories
-         WHERE workspace_id = ? AND (pinned = 1 OR agent_id = ? OR scope = 'workspace')
-         ORDER BY pinned DESC, updated_at DESC, rowid DESC LIMIT 400`,
-      )
-      .all(workspaceId, agentId) as Row[];
-    const memories = rows.map(toMemory);
+    const key = `${workspaceId}|${agentId}`;
+    const cached = this.memoryPool.get(key);
+    let memories: AgentMemoryRow[];
+    if (cached && Date.now() - cached.at < MEMORY_POOL_TTL_MS) {
+      memories = cached.rows;
+    } else {
+      const rows = this.db
+        .prepare(
+          `SELECT * FROM agent_memories
+           WHERE workspace_id = ? AND (pinned = 1 OR agent_id = ? OR scope = 'workspace')
+           ORDER BY pinned DESC, updated_at DESC, rowid DESC LIMIT 400`,
+        )
+        .all(workspaceId, agentId) as Row[];
+      memories = rows.map(toMemory);
+      this.memoryPool.set(key, { at: Date.now(), rows: memories });
+    }
     const seen = new Set<string>();
     const pinned: AgentMemoryRow[] = [];
     for (const memory of memories) {
@@ -2211,12 +2234,22 @@ export class Repository {
         id,
         workspaceId,
       );
+    this.forgetMemoryPool(workspaceId);
     return this.memoryById(id);
   }
 
   deleteMemory(workspaceId: string, id: string): boolean {
     const result = this.db.prepare("DELETE FROM agent_memories WHERE id = ? AND workspace_id = ?").run(id, workspaceId);
+    this.forgetMemoryPool(workspaceId);
     return Number(result.changes) > 0;
+  }
+
+  /** Drop every cached memory pool that could contain `workspaceId`. */
+  private forgetMemoryPool(workspaceId: string): void {
+    const prefix = `${workspaceId}|`;
+    for (const key of this.memoryPool.keys()) {
+      if (key.startsWith(prefix)) this.memoryPool.delete(key);
+    }
   }
 
   // ── durable run log ──────────────────────────────────────────────────────
