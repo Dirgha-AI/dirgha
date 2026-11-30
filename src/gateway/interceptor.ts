@@ -955,13 +955,22 @@ function windowsAuditHandle(
     );
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
+    // A directory junction cannot be opened with file-read semantics, so the
+    // OS rejects it before the handle's own reparse check. Name the condition
+    // here as well so callers can distinguish a reparse attack from I/O noise.
+    let reparsePoint = false;
+    if (action !== "process-start") {
+      try { reparsePoint = fs.lstatSync(approvedFile).isSymbolicLink(); } catch {}
+    }
     const wrapped = new Error(
-      action === "process-start"
-        ? `Cannot determine Windows audit process identity for ${file}: ${detail}`
-        : `Cannot ${action} audit file through a verified Windows handle at ${approvedFile}: ${detail}`,
+      reparsePoint
+        ? `Audit pathname resolves to a reparse point: ${approvedFile} (${detail})`
+        : action === "process-start"
+          ? `Cannot determine Windows audit process identity for ${file}: ${detail}`
+          : `Cannot ${action} audit file through a verified Windows handle at ${approvedFile}: ${detail}`,
       { cause: error },
     ) as NodeJS.ErrnoException;
-    if (action !== "process-start" && /\bCreateFileW failed: 2\b/.test(detail)) wrapped.code = "ENOENT";
+    if (!reparsePoint && action !== "process-start" && /\bCreateFileW failed: 2\b/.test(detail)) wrapped.code = "ENOENT";
     throw wrapped;
   }
   let parsed: unknown;
@@ -1242,8 +1251,11 @@ function recoverStaleWorkspaceAuditLock(lockPath: string): "recovered" | "active
     lockFile = readVerifiedAuditFile(lockPath, "Audit writer lock", false);
   } catch (error) {
     // A competing appender can replace the lock between our open and the path
-    // identity check. That handoff proves another writer owns the lock: report
-    // it active so acquisition retries. Never recover or delete it.
+    // identity check, or finish and delete it outright. A replacement proves
+    // another writer owns the lock: report it active so acquisition retries.
+    // An ENOENT means the lock was already released: report it absent so the
+    // caller retries acquisition. Never recover or delete someone else's lock.
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return "absent";
     if (String(error).includes("Audit writer lock changed while being read")) return "active";
     throw error;
   }

@@ -7,11 +7,19 @@
  */
 
 import assert from "node:assert/strict";
+import { dirname, resolve } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { newId, randomToken, sha256Hex } from "../src/lib/crypto.ts";
 import { api, startTestServer, type TestServer } from "./support.ts";
 
-const REAL_CLI_ROOT = "D:/Projects/Public/release/suite-launch-2026-11-28/dirgha";
+/**
+ * The CLI checkout that ships `bin/dirgha.mjs`. An explicit DIRGHA_CLI_ROOT
+ * wins; otherwise this repository is used so the slice runs on Windows and
+ * Linux without a hard-coded drive letter.
+ */
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
+const REAL_CLI_ROOT = process.env.DIRGHA_CLI_ROOT?.trim() || REPO_ROOT;
 
 interface Seeded {
   userId: string;

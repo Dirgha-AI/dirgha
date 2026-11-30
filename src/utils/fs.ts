@@ -28,9 +28,7 @@ import {
 import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { execFile, execFileSync } from "node:child_process";
-import { promisify } from "node:util";
 
-const execFileAsync = promisify(execFile);
 const WINDOWS_SYSTEM_SID = "S-1-5-18";
 const WINDOWS_ACL_TIMEOUT_MS = 30_000;
 
@@ -51,21 +49,64 @@ function windowsSystemTool(name: string): string {
   return join(process.env.SystemRoot ?? "C:\\Windows", "System32", `${name}.exe`);
 }
 
-function parseUserIdentity(output: string): WindowsUserIdentity {
-  const match = /"((?:[^"]|"")*)","(S-1-[0-9-]+)"/.exec(output);
-  if (!match) throw new Error("Could not determine the current Windows user identity");
-  return { sid: match[2] };
+/**
+ * Promise wrapper that always resolves to `{ stdout, stderr }`.
+ *
+ * `util.promisify(execFile)` relies on Node's `util.promisify.custom` symbol.
+ * Callers (notably the offline test suites) may wrap `execFile` in a `vi.fn`,
+ * which drops that symbol; promisify then resolves to the bare stdout string
+ * and `{ stdout }` destructuring yields `undefined`. Building the promise
+ * explicitly keeps both the async and sync identity lookups consistent.
+ */
+function execFileAsync(
+  file: string,
+  args: readonly string[],
+  options: Parameters<typeof execFile>[2] = {},
+): Promise<{ stdout: string; stderr: string }> {
+  return new Promise((resolve, reject) => {
+    execFile(file, args, options, (error, stdout, stderr) => {
+      if (error) {
+        reject(error);
+        return;
+      }
+      resolve({ stdout: stdout.toString(), stderr: stderr.toString() });
+    });
+  });
 }
 
-function currentUserIdentity(): Promise<WindowsUserIdentity> {
-  userIdentityPromise ??= execFileAsync(windowsSystemTool("whoami"), ["/user", "/fo", "csv", "/nh"], {
-    encoding: "utf8",
-    windowsHide: true,
-    timeout: 10_000,
-  }).then(({ stdout }) => {
-    cachedUserIdentity = parseUserIdentity(stdout);
-    return cachedUserIdentity;
-  }).catch((error) => {
+function parseUserIdentity(output: string): WindowsUserIdentity {
+  // `whoami /user /fo csv /nh` normally emits `"domain\user","S-1-5-..."`.
+  // Locale settings, BOMs, header rows and whitespace can change everything
+  // around the SID, but the SID itself is locale-independent, so match it
+  // directly rather than depending on a strict CSV field layout.
+  const sid = /S-1-[0-9-]+/.exec(output.replace(/^\uFEFF/, ""))?.[0];
+  if (!sid) throw new Error("Could not determine the current Windows user identity");
+  return { sid };
+}
+
+const WHOAMI_ARG_SETS: readonly (readonly string[])[] = [
+  ["/user", "/fo", "csv", "/nh"],
+  ["/user"], // plain table output fallback for older/localized hosts
+];
+
+async function currentUserIdentity(): Promise<WindowsUserIdentity> {
+  userIdentityPromise ??= (async () => {
+    let lastError: unknown;
+    for (const args of WHOAMI_ARG_SETS) {
+      try {
+        const { stdout } = await execFileAsync(windowsSystemTool("whoami"), args, {
+          encoding: "utf8",
+          windowsHide: true,
+          timeout: 10_000,
+        });
+        cachedUserIdentity = parseUserIdentity(stdout);
+        return cachedUserIdentity;
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    throw lastError ?? new Error("Could not determine the current Windows user identity");
+  })().catch((error) => {
     userIdentityPromise = undefined;
     throw error;
   });
@@ -73,12 +114,21 @@ function currentUserIdentity(): Promise<WindowsUserIdentity> {
 }
 
 function currentUserIdentitySync(): WindowsUserIdentity {
-  cachedUserIdentity ??= parseUserIdentity(execFileSync(windowsSystemTool("whoami"), ["/user", "/fo", "csv", "/nh"], {
-    encoding: "utf8",
-    windowsHide: true,
-    timeout: 10_000,
-  }));
-  return cachedUserIdentity;
+  if (cachedUserIdentity) return cachedUserIdentity;
+  let lastError: unknown;
+  for (const args of WHOAMI_ARG_SETS) {
+    try {
+      cachedUserIdentity = parseUserIdentity(execFileSync(windowsSystemTool("whoami"), args, {
+        encoding: "utf8",
+        windowsHide: true,
+        timeout: 10_000,
+      }));
+      return cachedUserIdentity;
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw lastError ?? new Error("Could not determine the current Windows user identity");
 }
 
 const WINDOWS_PRIVATE_ACL_SCRIPT = `

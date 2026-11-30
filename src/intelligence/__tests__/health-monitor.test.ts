@@ -3,12 +3,32 @@ import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, mkdirSync
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
+// Vitest hoists every vi.mock() call to the top of the file, so the EXDEV
+// rename override must be declared at module scope (and gated by a flag)
+// rather than created inside a test body. The default delegates to the real
+// implementation; only T14 flips the flag while it loads the module.
+const { mockRenameState } = vi.hoisted(() => ({ mockRenameState: { exdev: false } }));
+
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  return {
+    ...actual,
+    renameSync: vi.fn((...args: Parameters<typeof actual.renameSync>) => {
+      if (mockRenameState.exdev) {
+        throw Object.assign(new Error("EXDEV"), { code: "EXDEV" });
+      }
+      return actual.renameSync(...args);
+    }),
+  };
+});
+
 // Helper to get a temporary directory path unique per test.
 let currentTmp: string;
 const OLD_HOME = process.env.HOME;
 const OLD_USERPROFILE = process.env.USERPROFILE;
 
 beforeEach(() => {
+  mockRenameState.exdev = false;
   currentTmp = mkdtempSync(join(tmpdir(), "health-test-"));
   process.env.HOME = currentTmp;
   // os.homedir() reads USERPROFILE on Windows.
@@ -446,36 +466,30 @@ describe("T13 model_name_with_colon", () => {
 // ---------------------------------------------------------------------------
 describe("T14 cross_device_rename_fallback", () => {
   it("throws EXDEV, fallback writeFileSync works, tmp file removed", async () => {
-    // Mock renameSync to throw EXDEV
-    vi.mock("node:fs", async () => {
-      const actual = await vi.importActual<typeof import("node:fs")>("node:fs");
-      return {
-        ...actual,
-        renameSync: vi.fn(() => {
-          throw Object.assign(new Error("EXDEV"), { code: "EXDEV" });
-        }),
-      };
-    });
+    mockRenameState.exdev = true;
+    try {
+      const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const { recordFailure } = await loadHealth();
+      recordFailure("cross", "device", "err");
 
-    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const { recordFailure } = await loadHealth();
-    recordFailure("cross", "device", "err");
+      // console.warn should have been called with cross-device message
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining("cross-device"),
+      );
 
-    // console.warn should have been called with cross-device message
-    expect(warnSpy).toHaveBeenCalledWith(
-      expect.stringContaining("cross-device"),
-    );
+      const healthPath = join(currentTmp, ".dirgha", "health.json");
+      expect(existsSync(healthPath)).toBe(true);
 
-    const healthPath = join(currentTmp, ".dirgha", "health.json");
-    expect(existsSync(healthPath)).toBe(true);
+      // Verify the file is valid JSON with entries
+      const raw = readFileSync(healthPath, "utf8");
+      const parsed = JSON.parse(raw);
+      expect(parsed).toHaveProperty("entries");
 
-    // Verify the file is valid JSON with entries
-    const raw = readFileSync(healthPath, "utf8");
-    const parsed = JSON.parse(raw);
-    expect(parsed).toHaveProperty("entries");
-
-    // Verify tmp file is removed
-    const tmpPath = healthPath + ".tmp";
-    expect(existsSync(tmpPath)).toBe(false);
+      // Verify tmp file is removed
+      const tmpPath = healthPath + ".tmp";
+      expect(existsSync(tmpPath)).toBe(false);
+    } finally {
+      mockRenameState.exdev = false;
+    }
   });
 });

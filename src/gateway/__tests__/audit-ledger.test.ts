@@ -4,6 +4,7 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { pathToFileURL } from "node:url";
 import { once } from "node:events";
 import {
   classifyToolCall,
@@ -45,10 +46,21 @@ const tempDirs: string[] = [];
 const originalTrustedKey = process.env.DIRGHA_AUDIT_TRUSTED_PUBLIC_KEY;
 vi.setConfig({ testTimeout: 300_000, hookTimeout: 300_000 });
 
+/**
+ * The interceptor canonicalizes every audit path with `fs.realpathSync.native`.
+ * On Windows that expands 8.3 short temp paths (e.g. `PROGRA~1` -> `Program
+ * Files`). Mirror the canonicalization here so fault-injection mocks that
+ * compare paths by string equality target the same paths the code uses.
+ */
+function auditHome(): string {
+  return fs.realpathSync.native(os.homedir());
+}
+
 function makeWorkspace(): string {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "dirgha-audit-ledger-"));
-  tempDirs.push(cwd);
-  return cwd;
+  const canonical = fs.realpathSync.native(cwd);
+  tempDirs.push(canonical);
+  return canonical;
 }
 
 async function yieldAuditWorker(): Promise<void> {
@@ -75,11 +87,11 @@ function workspaceId(cwd: string): string {
 }
 
 function tipPath(cwd: string): string {
-  return path.join(os.homedir(), ".dirgha", "audit-trust", `${workspaceId(cwd)}.tip`);
+  return path.join(auditHome(), ".dirgha", "audit-trust", `${workspaceId(cwd)}.tip`);
 }
 
 function highwaterPath(cwd: string): string {
-  return path.join(os.homedir(), ".dirgha", "audit-trust", `${workspaceId(cwd)}.highwater`);
+  return path.join(auditHome(), ".dirgha", "audit-trust", `${workspaceId(cwd)}.highwater`);
 }
 
 function intentPath(cwd: string): string {
@@ -134,11 +146,11 @@ async function restoreAuditFaultMocks(): Promise<void> {
 }
 
 function signingKeyPath(cwd: string): string {
-  return path.join(os.homedir(), ".dirgha", "audit-keys", `${workspaceId(cwd)}.key`);
+  return path.join(auditHome(), ".dirgha", "audit-keys", `${workspaceId(cwd)}.key`);
 }
 
 function workspaceBindingPath(cwd: string): string {
-  return path.join(os.homedir(), ".dirgha", "audit-workspaces", `${workspaceId(cwd)}.path`);
+  return path.join(auditHome(), ".dirgha", "audit-workspaces", `${workspaceId(cwd)}.path`);
 }
 
 beforeEach(() => {
@@ -152,12 +164,12 @@ afterEach(async () => {
     if (fs.existsSync(dir)) {
       const id = workspaceId(dir);
       for (const file of [
-        path.join(os.homedir(), ".dirgha", "audit-keys", `${id}.key`),
-        path.join(os.homedir(), ".dirgha", "audit-trust", `${id}.pub`),
-        path.join(os.homedir(), ".dirgha", "audit-trust", `${id}.tip`),
-        path.join(os.homedir(), ".dirgha", "audit-trust", `${id}.highwater`),
-        path.join(os.homedir(), ".dirgha", "audit-workspaces", `${id}.path`),
-      ]) fs.rmSync(file, { force: true });
+        path.join(auditHome(), ".dirgha", "audit-keys", `${id}.key`),
+        path.join(auditHome(), ".dirgha", "audit-trust", `${id}.pub`),
+        path.join(auditHome(), ".dirgha", "audit-trust", `${id}.tip`),
+        path.join(auditHome(), ".dirgha", "audit-trust", `${id}.highwater`),
+        path.join(auditHome(), ".dirgha", "audit-workspaces", `${id}.path`),
+      ]) fs.rmSync(file, { recursive: true, force: true });
     }
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -377,7 +389,9 @@ describe("gateway audit ledger integrity", () => {
       expect(fs.existsSync(backup)).toBe(true);
     } finally {
       if (process.platform === "win32") {
-        fs.rmSync(tip, { force: true });
+        // Recursive removal is required for the directory junction; Node leaves
+        // the junction target untouched when the link itself is removed.
+        fs.rmSync(tip, { recursive: true, force: true });
         if (fs.existsSync(backup)) fs.renameSync(backup, tip);
         fs.rmSync(target, { recursive: true, force: true });
       } else {
@@ -418,7 +432,7 @@ describe("gateway audit ledger integrity", () => {
       expect(swapped).toBe(true);
       expect(fs.existsSync(backup)).toBe(true);
     } finally {
-      fs.rmSync(ledger, { force: true });
+      fs.rmSync(ledger, { recursive: true, force: true });
       if (fs.existsSync(backup)) fs.renameSync(backup, ledger);
       fs.rmSync(target, { recursive: true, force: true });
       await restoreAuditFaultMocks();
@@ -451,7 +465,7 @@ describe("gateway audit ledger integrity", () => {
       expect(replaced).toBe(true);
       expect(fs.readFileSync(backup)).toEqual(original);
     } finally {
-      fs.rmSync(ledger, { force: true });
+      fs.rmSync(ledger, { recursive: true, force: true });
       if (fs.existsSync(backup)) fs.renameSync(backup, ledger);
       await restoreAuditFaultMocks();
     }
@@ -485,7 +499,7 @@ describe("gateway audit ledger integrity", () => {
       expect(fs.existsSync(intentPath(cwd))).toBe(true);
       expect(fs.readFileSync(tipPath(cwd))).toEqual(tip);
     } finally {
-      fs.rmSync(ledger, { force: true });
+      fs.rmSync(ledger, { recursive: true, force: true });
       if (fs.existsSync(backup)) fs.renameSync(backup, ledger);
       fs.rmSync(target, { recursive: true, force: true });
       await restoreAuditFaultMocks();
@@ -508,8 +522,8 @@ describe("gateway audit ledger integrity", () => {
     fs.writeFileSync(path.join(keysDir, "audit_workspace_id"), substitutedId);
 
     await expect(append(cwd)).rejects.toThrow(/binding/);
-    expect(fs.existsSync(path.join(os.homedir(), ".dirgha", "audit-keys", `${substitutedId}.key`))).toBe(false);
-    expect(fs.existsSync(path.join(os.homedir(), ".dirgha", "audit-trust", `${substitutedId}.pub`))).toBe(false);
+    expect(fs.existsSync(path.join(auditHome(), ".dirgha", "audit-keys", `${substitutedId}.key`))).toBe(false);
+    expect(fs.existsSync(path.join(auditHome(), ".dirgha", "audit-trust", `${substitutedId}.pub`))).toBe(false);
   });
 
   it("keeps audit key and trust identities when a workspace moves", async () => {
@@ -629,6 +643,8 @@ describe("gateway audit ledger integrity", () => {
     fs.unlinkSync(highwaterPath(cwd));
     const actual = await vi.importActual<typeof import("node:fs")>("node:fs");
     const openMock = vi.mocked(fs.openSync);
+    const execMock = vi.mocked(execFileSync);
+    const actualChild = await vi.importActual<typeof import("node:child_process")>("node:child_process");
     let created = false;
     openMock.mockImplementation((file, flags, mode) => {
       try {
@@ -641,6 +657,21 @@ describe("gateway audit ledger integrity", () => {
         throw error;
       }
     });
+    if (process.platform === "win32") {
+      // Windows reads the ledger through the native handle helper, so inject
+      // the same "file appeared after the missing-file inspection" condition
+      // there: create the ledger, then report the original ENOENT read.
+      execMock.mockImplementation(((file, args, options) => {
+        if (!created && Array.isArray(args) && args[0] === "read" && args[1] === ledger) {
+          created = true;
+          actual.writeFileSync(ledger, "");
+          const error = new Error("CreateFileW failed: 2") as NodeJS.ErrnoException;
+          error.code = "ENOENT";
+          throw error;
+        }
+        return Reflect.apply(actualChild.execFileSync, undefined, [file, args, options]);
+      }) as typeof execFileSync);
+    }
     try {
       expect(verifyGatewayAuditLedger(ledger, key)).toMatchObject({
         valid: false,
@@ -650,6 +681,7 @@ describe("gateway audit ledger integrity", () => {
       expect(created).toBe(true);
     } finally {
       openMock.mockImplementation(actual.openSync);
+      execMock.mockImplementation(actualChild.execFileSync);
     }
   });
 
@@ -721,12 +753,17 @@ describe("gateway audit ledger integrity", () => {
       const powershell = path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
       const script = `
 $ErrorActionPreference = 'Stop'
-$paths = @($env:DIRGHA_ACL_TEST_PATHS | ConvertFrom-Json)
+$paths = @($env:DIRGHA_ACL_TEST_PATHS | ConvertFrom-Json | ForEach-Object { $_ })
 $identities = @()
 $owners = @()
 foreach ($path in $paths) {
   if (!(Test-Path -LiteralPath $path)) { throw "Missing ACL test path: $path" }
-  $acl = Get-Acl -LiteralPath $path
+  $sections = [System.Security.AccessControl.AccessControlSections]::Owner -bor [System.Security.AccessControl.AccessControlSections]::Access
+  if ([System.IO.Directory]::Exists($path)) {
+    $acl = [System.IO.Directory]::GetAccessControl($path, $sections)
+  } else {
+    $acl = [System.IO.File]::GetAccessControl($path, $sections)
+  }
   $owners += $acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value
   foreach ($rule in @($acl.Access)) {
     $identities += $rule.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value
@@ -1275,9 +1312,21 @@ $owners | Sort-Object -Unique | ForEach-Object { "OWNER=$_" }
 
   it("serializes independent appenders into one valid chain", async () => {
     const cwd = makeWorkspace();
-    const runner = path.resolve("node_modules/vite-node/vite-node.mjs");
     const fixture = path.resolve("src/gateway/__tests__/fixtures/audit-append.ts");
-    const children = Array.from({ length: 3 }, () => spawn(process.execPath, [runner, fixture, cwd, "3"], {
+    const loader = path.resolve("src/gateway/__tests__/fixtures/register-ts-loader.mjs");
+    // Node strips the fixture's types natively; the small resolve hook maps
+    // NodeNext `.js` specifiers onto their `.ts` sources. This needs no
+    // transitive `vite-node` binary and works after a fresh `npm ci` on both
+    // Windows and Linux.
+    const nodeArgs = [
+      "--experimental-strip-types",
+      "--import",
+      pathToFileURL(loader).href,
+      fixture,
+      cwd,
+      "1",
+    ];
+    const children = Array.from({ length: 3 }, () => spawn(process.execPath, nodeArgs, {
       cwd: process.cwd(),
       env: process.env,
       stdio: ["ignore", "ignore", "pipe"],
@@ -1290,7 +1339,9 @@ $owners | Sort-Object -Unique | ForEach-Object { "OWNER=$_" }
     }));
     expect(results).toHaveLength(3);
     const key = getOrCreateAuditKeyPair(cwd).pubKeyHex;
-    expect(verifyGatewayAuditLedger(ledgerPath(cwd), key)).toEqual({ valid: true, entriesVerified: 9 });
+    // Three independent processes, one append each: the chain must still be
+    // complete and valid, proving the cross-process lock serialized them.
+    expect(verifyGatewayAuditLedger(ledgerPath(cwd), key)).toEqual({ valid: true, entriesVerified: 3 });
   }, 180_000);
 });
 

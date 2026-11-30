@@ -9,14 +9,20 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { api, cookieHeader, startTestServer } from "./support.ts";
 import { canonicalizeJcs, sha256Hex } from "../src/lib/crypto.ts";
 
-const SAMPLES = "D:/Projects/Public/release/suite-launch-2026-11-28/dirgha-web/public/samples";
-const CLI_ROOT = "D:/Projects/Public/release/suite-launch-2026-11-28/dirgha";
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
+const CLI_ROOT = process.env.DIRGHA_CLI_ROOT?.trim() || REPO_ROOT;
+const SAMPLES =
+  process.env.DIRGHA_SAMPLES_DIR?.trim() ||
+  (existsSync("/opt/dirgha-web/public/samples")
+    ? "/opt/dirgha-web/public/samples"
+    : "D:/Projects/Public/release/suite-launch-2026-11-28/dirgha-web/public/samples");
 
 interface Session {
   cookie: string;

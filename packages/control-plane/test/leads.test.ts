@@ -94,13 +94,25 @@ describe("leads", () => {
     await server.close();
   });
 
-  it("rejects an invalid email and an invalid source", async () => {
+  // Validation cases use a fresh app instance per group: the submit limiter is
+  // owned by each app and allows five attempts per client window, and even a
+  // rejected attempt spends that budget. Splitting the cases keeps validation
+  // assertions at 400 without weakening or bypassing production rate limiting.
+  it("rejects invalid email addresses", async () => {
     const server = await startTestServer({ resend: { apiKey: null, apiBase: "http://127.0.0.1:9", from: "x" } });
 
     for (const email of ["not-an-email", "a@b", "@example.com", "ada@example", ""]) {
       const result = await api(server.baseUrl, "POST", "/api/v1/leads", { body: { email, source: "console" } });
       assert.equal(result.status, 400, `expected 400 for "${email}"`);
     }
+
+    assert.equal(server.repo.countLeads(), 0);
+
+    await server.close();
+  });
+
+  it("rejects an invalid or missing source", async () => {
+    const server = await startTestServer({ resend: { apiKey: null, apiBase: "http://127.0.0.1:9", from: "x" } });
 
     const badSource = await api(server.baseUrl, "POST", "/api/v1/leads", {
       body: { email: "ada@example.com", source: "Not A Source!" },

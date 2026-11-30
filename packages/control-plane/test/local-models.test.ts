@@ -64,14 +64,27 @@ async function startSlowServer(): Promise<{ baseUrl: string; close(): Promise<vo
   };
 }
 
+/** Reserve then release an ephemeral port so fetch sees a real ECONNREFUSED. */
+async function deadPort(): Promise<number> {
+  const probe = createServer();
+  await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", () => resolve()));
+  const port = (probe.address() as AddressInfo).port;
+  await new Promise<void>((resolve) => probe.close(() => resolve()));
+  return port;
+}
+
 describe("local model discovery", () => {
   it("returns fast and clean when nothing is listening", async () => {
+    // Ports 1-3 are Fetch-spec "bad ports": undici rejects them before opening
+    // a socket, producing `network_error` rather than a genuine connection
+    // refusal. Real, freshly released ephemeral ports exercise the real path.
+    const dead = [await deadPort(), await deadPort(), await deadPort()];
     const server = await startTestServer({
       localModels: {
         targets: [
-          { id: "ollama", baseUrl: "http://127.0.0.1:1" },
-          { id: "llama-server", baseUrl: "http://127.0.0.1:2" },
-          { id: "vllm", baseUrl: "http://127.0.0.1:3" },
+          { id: "ollama", baseUrl: `http://127.0.0.1:${dead[0]}` },
+          { id: "llama-server", baseUrl: `http://127.0.0.1:${dead[1]}` },
+          { id: "vllm", baseUrl: `http://127.0.0.1:${dead[2]}` },
         ],
         timeoutMs: 250,
       },
@@ -86,14 +99,9 @@ describe("local model discovery", () => {
     for (const provider of result.body.providers) {
       assert.equal(provider.reachable, false);
       assert.deepEqual(provider.models, []);
-      // A closed loopback port either refuses or blackholes depending on the OS
-      // and the host's firewall; both are failures the probe must survive.
-      assert.ok(
-        ["connection_refused", "timeout", "network_error"].includes(provider.error ?? ""),
-        `${provider.url} reported an unexpected error: ${provider.error}`,
-      );
+      assert.equal(provider.error, "connection_refused", `${provider.url} should refuse the connection`);
     }
-    assert.ok(elapsed < 900, `the whole call took ${elapsed}ms, expected well under a second`);
+    assert.ok(elapsed < 700, `the whole call took ${elapsed}ms, expected well under a second`);
     assert.ok(result.body.probedMs <= elapsed + 5, "probedMs measures the probe itself");
 
     await server.close();
