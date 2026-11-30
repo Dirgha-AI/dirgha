@@ -74,7 +74,7 @@ function encodePath(path: string): string {
   return path.split("/").map(encodeURIComponent).join("/");
 }
 
-function githubRequest<T>(
+async function githubRequest<T>(
   ctx: AppContext,
   token: string,
   path: string,
@@ -88,33 +88,40 @@ function githubRequest<T>(
     "content-type": "application/json",
   };
   const endpoint = `${ctx.config.oauth.github.apiBase}${path}`;
-  return fetch(endpoint, {
-    method: init.method ?? "GET",
-    headers,
-    body: init.body === undefined ? undefined : JSON.stringify(init.body),
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-  }).then(async (response): Promise<T> => {
-    if (response.status === 401) {
-      throw new ApiError(401, "github_token_invalid", "GitHub rejected this token; re-sign in or pass x-github-token");
-    }
-    if (response.status === 403) {
-      throw new ApiError(403, "github_forbidden", "GitHub denied access; the token needs the repo scope");
-    }
-    if (response.status === 404) throw notFound("GitHub repository, branch or resource not found");
-    if (response.status === 422) throw conflict("GitHub refused the operation (branch may already exist)");
-    if (!response.ok) {
-      const detail = await response.text().catch(() => "");
-      throw new ApiError(502, "github_unavailable", `GitHub returned HTTP ${response.status}: ${detail.slice(0, 200)}`);
-    }
-    if (response.status === 204) return undefined as T;
-    const text = await response.text();
-    if (text.length === 0) return undefined as T;
-    try {
-      return JSON.parse(text) as T;
-    } catch {
-      throw new ApiError(502, "github_unavailable", "GitHub returned a non-JSON response");
-    }
-  });
+  // A dead or slow GitHub must read as "provider unavailable", not as our own
+  // internal error: the console tells the user to retry, not to file a bug.
+  let response: Response;
+  try {
+    response = await fetch(endpoint, {
+      method: init.method ?? "GET",
+      headers,
+      body: init.body === undefined ? undefined : JSON.stringify(init.body),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+  } catch (error) {
+    const reason = error instanceof Error && error.name === "TimeoutError" ? "timeout" : "network_error";
+    throw new ApiError(502, "github_unavailable", `GitHub is unreachable (${reason})`);
+  }
+  if (response.status === 401) {
+    throw new ApiError(401, "github_token_invalid", "GitHub rejected this token; re-sign in or pass x-github-token");
+  }
+  if (response.status === 403) {
+    throw new ApiError(403, "github_forbidden", "GitHub denied access; the token needs the repo scope");
+  }
+  if (response.status === 404) throw notFound("GitHub repository, branch or resource not found");
+  if (response.status === 422) throw conflict("GitHub refused the operation (branch may already exist)");
+  if (!response.ok) {
+    const detail = await response.text().catch(() => "");
+    throw new ApiError(502, "github_unavailable", `GitHub returned HTTP ${response.status}: ${detail.slice(0, 200)}`);
+  }
+  if (response.status === 204) return undefined as T;
+  const text = await response.text();
+  if (text.length === 0) return undefined as T;
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    throw new ApiError(502, "github_unavailable", "GitHub returned a non-JSON response");
+  }
 }
 
 /** A per-request token wins; otherwise use the encrypted OAuth token. */
@@ -191,7 +198,7 @@ export function registerGithubRoutes(router: Router, ctx: AppContext): void {
   router.post("/api/v1/github/import", async (request) => {
     const identity = requireIdentity(request);
     requireCsrf(request, identity);
-    const workspaceId = request.params.workspaceId as string;
+    const workspaceId = requireString(request.body, "workspaceId", { maxLength: 120 });
     requireWorkspaceRole(request, identity, workspaceId, "admin");
     const repo = requireRepo(requireString(request.body, "repo", { maxLength: 200 }));
     const requestedBranch = optionalString(request.body, "branch");
@@ -282,7 +289,7 @@ export function registerGithubRoutes(router: Router, ctx: AppContext): void {
   router.post("/api/v1/github/pr", async (request) => {
     const identity = requireIdentity(request);
     requireCsrf(request, identity);
-    const workspaceId = request.params.workspaceId as string;
+    const workspaceId = requireString(request.body, "workspaceId", { maxLength: 120 });
     requireWorkspaceRole(request, identity, workspaceId, "approver");
     const repo = requireRepo(requireString(request.body, "repo", { maxLength: 200 }));
     const baseBranch = requireBranch(requireString(request.body, "baseBranch", { maxLength: 200 }), "baseBranch");
