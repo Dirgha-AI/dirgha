@@ -430,6 +430,123 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX IF NOT EXISTS device_tasks_device_status_idx ON device_tasks(device_id, status, created_at);
   CREATE INDEX IF NOT EXISTS device_tasks_workspace_idx ON device_tasks(workspace_id, created_at DESC);
   `,
+  `
+  -- Team layer. A run record is one agent's work made addressable to a
+  -- teammate: verdicts, the signed trace, the transcript and artifact paths.
+  CREATE TABLE IF NOT EXISTS run_records (
+    id                   TEXT PRIMARY KEY,
+    workspace_id         TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    title                TEXT NOT NULL,
+    verdicts_json        TEXT NOT NULL,
+    trace_bundle_json    TEXT,
+    trace_public_key_pem TEXT,
+    trace_valid          INTEGER,
+    trace_reason         TEXT,
+    transcript           TEXT,
+    artifacts_json       TEXT NOT NULL DEFAULT '[]',
+    created_by           TEXT NOT NULL,
+    created_at           TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS run_records_workspace_idx ON run_records(workspace_id, created_at DESC);
+
+  -- Scoped, revocable share tokens. Only the SHA-256 of the token is stored.
+  CREATE TABLE IF NOT EXISTS run_shares (
+    id           TEXT PRIMARY KEY,
+    run_id       TEXT NOT NULL REFERENCES run_records(id) ON DELETE CASCADE,
+    workspace_id TEXT NOT NULL,
+    token_hash   TEXT NOT NULL UNIQUE,
+    token_prefix TEXT NOT NULL,
+    redact       INTEGER NOT NULL DEFAULT 0,
+    expires_at   TEXT,
+    created_by   TEXT NOT NULL,
+    created_at   TEXT NOT NULL,
+    revoked_at   TEXT,
+    last_used_at TEXT
+  );
+  CREATE INDEX IF NOT EXISTS run_shares_run_idx ON run_shares(run_id, created_at DESC);
+
+  CREATE TABLE IF NOT EXISTS run_comments (
+    id             TEXT PRIMARY KEY,
+    run_id         TEXT NOT NULL REFERENCES run_records(id) ON DELETE CASCADE,
+    workspace_id   TEXT NOT NULL,
+    target_kind    TEXT NOT NULL CHECK (target_kind IN ('run','entry')),
+    target_id      TEXT,
+    reply_to       TEXT,
+    body           TEXT NOT NULL,
+    author_user_id TEXT NOT NULL,
+    created_at     TEXT NOT NULL,
+    resolved_at    TEXT,
+    resolved_by    TEXT
+  );
+  CREATE INDEX IF NOT EXISTS run_comments_run_idx ON run_comments(run_id, created_at);
+
+  -- Single-use workspace invites: one email, one role, one window.
+  CREATE TABLE IF NOT EXISTS workspace_invites (
+    id           TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    email        TEXT NOT NULL,
+    role         TEXT NOT NULL CHECK (role IN ('owner','admin','approver','viewer')),
+    token_hash   TEXT NOT NULL UNIQUE,
+    token_prefix TEXT NOT NULL,
+    created_by   TEXT NOT NULL,
+    created_at   TEXT NOT NULL,
+    expires_at   TEXT NOT NULL,
+    accepted_at  TEXT,
+    accepted_by  TEXT,
+    revoked_at   TEXT
+  );
+  CREATE INDEX IF NOT EXISTS workspace_invites_workspace_idx ON workspace_invites(workspace_id, created_at DESC);
+
+  -- Approvals gain routing (a person or a role) and a delivery record. The
+  -- table is rebuilt because SQLite cannot widen a CHECK constraint in place,
+  -- and the honest 'expired_unowned' state is part of that constraint.
+  ALTER TABLE approvals RENAME TO approvals_legacy;
+
+  CREATE TABLE approvals (
+    id                   TEXT PRIMARY KEY,
+    workspace_id         TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    tool                 TEXT NOT NULL,
+    action               TEXT NOT NULL,
+    target               TEXT NOT NULL,
+    input_json           TEXT NOT NULL,
+    host_digest          TEXT NOT NULL,
+    rule_id              TEXT,
+    ttl_seconds          INTEGER NOT NULL,
+    requested_at         TEXT NOT NULL,
+    expires_at           TEXT NOT NULL,
+    status               TEXT NOT NULL
+                           CHECK (status IN ('pending','approved','refused','expired','expired_unowned')),
+    decided_at           TEXT,
+    decided_by           TEXT,
+    decision_note        TEXT,
+    decision_signature   TEXT,
+    decision_ticket_json TEXT,
+    requested_by         TEXT,
+    assignee_user_id     TEXT,
+    assignee_role        TEXT,
+    notify               TEXT NOT NULL DEFAULT 'none',
+    notify_status        TEXT,
+    notify_reason        TEXT
+  );
+
+  INSERT INTO approvals (id, workspace_id, tool, action, target, input_json, host_digest, rule_id,
+    ttl_seconds, requested_at, expires_at, status, decided_at, decided_by, decision_note,
+    decision_signature, decision_ticket_json, requested_by, notify)
+  SELECT id, workspace_id, tool, action, target, input_json, host_digest, rule_id,
+    ttl_seconds, requested_at, expires_at, status, decided_at, decided_by, decision_note,
+    decision_signature, decision_ticket_json, requested_by, 'none'
+  FROM approvals_legacy;
+
+  DROP TABLE approvals_legacy;
+  CREATE INDEX IF NOT EXISTS approvals_workspace_idx ON approvals(workspace_id, status);
+
+  -- Seats are real data: the limit lives on the plan row and is enforced
+  -- against real member and invite counts.
+  ALTER TABLE workspace_plans ADD COLUMN seats INTEGER NOT NULL DEFAULT 0;
+  UPDATE workspace_plans
+    SET seats = CASE plan WHEN 'team' THEN 25 WHEN 'pilot' THEN 10 ELSE 5 END
+    WHERE seats = 0;
+  `,
 ];
 
 export function migrate(db: DatabaseSync): void {

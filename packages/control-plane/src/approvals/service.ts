@@ -11,9 +11,10 @@
 import type { AppConfig } from "../config.ts";
 import type { Repository } from "../db/repository.ts";
 import type { AppContext } from "../http/context.ts";
-import { badRequest, conflict, gone, notFound } from "../http/errors.ts";
+import { badRequest, conflict, forbidden, gone, notFound } from "../http/errors.ts";
 import { canonicalizeJcs, newId, randomToken, safeEqual, sha256Hex, signCanonical } from "../lib/crypto.ts";
-import type { ApprovalRow, ApprovalStatus } from "../types.ts";
+import type { ApprovalNotify, ApprovalRow, ApprovalStatus, NotifyStatus, Role } from "../types.ts";
+import { ROLE_RANK } from "../types.ts";
 import { getOrCreateKey, loadPrivateKey } from "../policies/keys.ts";
 
 export interface ApprovalDto {
@@ -34,9 +35,15 @@ export interface ApprovalDto {
   decisionNote: string | null;
   decisionSignature: string | null;
   secondsRemaining: number;
+  assigneeUserId: string | null;
+  assigneeRole: string | null;
+  notify: ApprovalNotify;
+  notifyStatus: NotifyStatus | null;
+  notifyReason: string | null;
 }
 
 const MAX_TTL_SECONDS = 3600;
+const ASSIGNABLE_ROLES: readonly Role[] = ["approver", "admin", "owner"];
 
 function parseJson(json: string): unknown {
   try {
@@ -71,6 +78,11 @@ export function toApprovalDto(row: ApprovalRow, now: Date): ApprovalDto {
     decisionNote: row.decisionNote,
     decisionSignature: row.decisionSignature,
     secondsRemaining: secondsRemaining(row, now),
+    assigneeUserId: row.assigneeUserId,
+    assigneeRole: row.assigneeRole,
+    notify: row.notify,
+    notifyStatus: row.notifyStatus,
+    notifyReason: row.notifyReason,
   };
 }
 
@@ -105,6 +117,9 @@ export interface CreateApprovalInput {
   ruleId?: string | null;
   ttlSeconds?: number | null;
   requestedBy?: string | null;
+  assigneeUserId?: string | null;
+  assigneeRole?: string | null;
+  notify?: ApprovalNotify;
 }
 
 /**
@@ -136,6 +151,16 @@ export function createApproval(
   }
 
   const requestedAt = now.toISOString();
+  const assigneeUserId = input.assigneeUserId ?? null;
+  if (assigneeUserId && !repo.memberRole(input.workspaceId, assigneeUserId)) {
+    throw badRequest('Field "assigneeUserId" must be a member of this workspace');
+  }
+  const assigneeRole = input.assigneeRole ?? null;
+  if (assigneeRole && !ASSIGNABLE_ROLES.includes(assigneeRole as Role)) {
+    throw badRequest(`Field "assigneeRole" must be one of ${ASSIGNABLE_ROLES.join(", ")}`);
+  }
+  const notify = input.notify ?? "none";
+
   return repo.createApproval({
     id: newId("apr"),
     workspaceId: input.workspaceId,
@@ -149,7 +174,30 @@ export function createApproval(
     requestedAt,
     expiresAt: new Date(now.getTime() + ttlSeconds * 1000).toISOString(),
     requestedBy: input.requestedBy ?? null,
+    assigneeUserId,
+    assigneeRole,
+    notify,
   });
+}
+
+/**
+ * Who may decide this approval. A routed approval is not a free-for-all: the
+ * named person decides, or an admin/owner steps in so the request can never
+ * become undecidable when the assignee leaves. A role assignment is a floor.
+ */
+export function assertMayDecide(row: ApprovalRow, identity: { userId: string }, role: Role): void {
+  if (row.assigneeUserId) {
+    if (row.assigneeUserId === identity.userId) return;
+    if (ROLE_RANK[role] >= ROLE_RANK.admin) return;
+    throw forbidden("This approval is routed to another person");
+  }
+  if (row.assigneeRole) {
+    const required = row.assigneeRole as Role;
+    const rank = ROLE_RANK[required] ?? 0;
+    if (ROLE_RANK[role] < rank) {
+      throw forbidden(`This approval is routed to ${required} or higher (you are ${role})`);
+    }
+  }
 }
 
 /** Expire stale rows first so the reported status is the truth, then list. */
@@ -193,7 +241,7 @@ export function decideApproval(
   const row = repo.approvalById(input.approvalId);
   if (!row) throw notFound("Approval not found");
 
-  if (row.status === "expired" || Date.parse(row.expiresAt) <= now.getTime()) {
+  if (row.status === "expired" || row.status === "expired_unowned" || Date.parse(row.expiresAt) <= now.getTime()) {
     repo.expireApprovals(nowIso);
     return { kind: "expired", approval: repo.approvalById(input.approvalId) as ApprovalRow };
   }
