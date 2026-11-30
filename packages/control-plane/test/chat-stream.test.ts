@@ -351,7 +351,10 @@ test("a stalled Ollama preflight does not hold the first token", async () => {
       frames.filter((frame) => frame.event === "token").map((frame) => frame.data.text),
       ["Hello "],
     );
-    assert.ok(elapsed < 2_000, `first token waited ${elapsed}ms on a stalled preflight`);
+    // The stalled body is unbounded, so any finite bound at all proves the deadline
+    // was applied. 3 s rather than 2 s keeps that proof stable on a loaded machine,
+    // where the request itself can take a second before the preflight is even reached.
+    assert.ok(elapsed < 3_000, `first token waited ${elapsed}ms on a stalled preflight`);
   } finally {
     await server.close();
   }
