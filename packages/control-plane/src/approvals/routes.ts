@@ -8,8 +8,10 @@ import type { AppContext, RequestContext } from "../http/context.ts";
 import { badRequest, gone, notFound } from "../http/errors.ts";
 import { requireCsrf, requireIdentity, requireWorkspaceRole } from "../http/guards.ts";
 import type { Router } from "../http/router.ts";
-import type { ApprovalStatus } from "../types.ts";
+import { ROLE_RANK, type ApprovalNotify, type ApprovalStatus, type Role } from "../types.ts";
+import { sendApprovalEmail } from "./notify.ts";
 import {
+  assertMayDecide,
   createApproval,
   decideApproval,
   listApprovals,
@@ -17,7 +19,29 @@ import {
   toApprovalDto,
 } from "./service.ts";
 
-const APPROVAL_STATUSES: readonly ApprovalStatus[] = ["pending", "approved", "refused", "expired"];
+const APPROVAL_STATUSES: readonly ApprovalStatus[] = [
+  "pending",
+  "approved",
+  "refused",
+  "expired",
+  "expired_unowned",
+];
+
+const NOTIFY_MODES: readonly ApprovalNotify[] = ["none", "email"];
+
+/** Everyone who should hear about a routed approval, from real member rows. */
+function recipientsFor(ctx: RequestContext, workspaceId: string, assigneeUserId: string | null, assigneeRole: string | null): string[] {
+  if (assigneeUserId) {
+    const user = ctx.repo.userById(assigneeUserId);
+    return user ? [user.email] : [];
+  }
+  const floor = ROLE_RANK[(assigneeRole as Role | null) ?? "approver"] ?? ROLE_RANK.approver;
+  return ctx.repo
+    .listMembers(workspaceId)
+    .filter((member) => ROLE_RANK[member.role] >= floor)
+    .map((member) => ctx.repo.userById(member.userId)?.email)
+    .filter((email): email is string => typeof email === "string" && email.length > 0);
+}
 
 function workspaceIdFromQuery(ctx: RequestContext): string {
   const workspaceId = ctx.query.workspaceId?.trim();
@@ -37,6 +61,13 @@ export function registerApprovalRoutes(router: Router, ctx: AppContext): void {
     requireWorkspaceRole(request, identity, workspaceId, "approver");
 
     const now = request.now();
+    const assigneeUserId = optionalString(body, "assigneeUserId");
+    const assigneeRole = optionalString(body, "assigneeRole");
+    const notifyValue = optionalString(body, "notify") ?? "none";
+    if (!(NOTIFY_MODES as readonly string[]).includes(notifyValue)) {
+      throw badRequest(`Field "notify" must be one of ${NOTIFY_MODES.join(", ")}`);
+    }
+
     const row = createApproval(
       request.repo,
       request.config,
@@ -50,11 +81,27 @@ export function registerApprovalRoutes(router: Router, ctx: AppContext): void {
         ruleId: optionalString(body, "ruleId"),
         ttlSeconds: body.ttlSeconds === undefined ? null : (body.ttlSeconds as number | null),
         requestedBy: identity.userId,
+        assigneeUserId,
+        assigneeRole,
+        notify: notifyValue as ApprovalNotify,
       },
       now,
     );
 
-    const approval = toApprovalDto(row, now);
+    // Delivery is recorded, never fatal: the approval exists either way.
+    let recorded = row;
+    if (row.notify === "email") {
+      const outcome = await sendApprovalEmail({
+        resend: request.config.resend,
+        approval: row,
+        recipients: recipientsFor(request, workspaceId, row.assigneeUserId, row.assigneeRole),
+        now,
+      });
+      request.repo.recordApprovalNotify(row.id, outcome.status, outcome.reason);
+      recorded = request.repo.approvalById(row.id) ?? row;
+    }
+
+    const approval = toApprovalDto(recorded, now);
     publishApprovalEvent(request, "approval.requested", workspaceId, approval);
     return { status: 201, body: { approval } };
   });
@@ -96,7 +143,8 @@ export function registerApprovalRoutes(router: Router, ctx: AppContext): void {
     const approvalId = request.params.id as string;
     const existing = request.repo.approvalById(approvalId);
     if (!existing) throw notFound("Approval not found");
-    requireWorkspaceRole(request, identity, existing.workspaceId, "approver");
+    const callerRole = requireWorkspaceRole(request, identity, existing.workspaceId, "approver");
+    assertMayDecide(existing, identity, callerRole);
 
     const now = request.now();
     const outcome = decideApproval(

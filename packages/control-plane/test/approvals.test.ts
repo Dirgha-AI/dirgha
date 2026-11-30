@@ -26,7 +26,7 @@ interface ApprovalDtoShape {
   ttlSeconds: number;
   requestedAt: string;
   expiresAt: string;
-  status: "pending" | "approved" | "refused" | "expired";
+  status: "pending" | "approved" | "refused" | "expired" | "expired_unowned";
   decidedAt: string | null;
   decidedBy: string | null;
   decisionNote: string | null;
@@ -232,7 +232,7 @@ describe("approvals", () => {
     assert.equal(again.status, 409);
   });
 
-  it("refuses a decision after the window with 410 and marks the row expired", async () => {
+  it("refuses a decision after the window with 410 and marks the row expired_unowned", async () => {
     const past = new Date(Date.now() - 120_000).toISOString();
     const expiredAt = new Date(Date.now() - 75_000).toISOString();
     const row = server.repo.createApproval({
@@ -254,7 +254,7 @@ describe("approvals", () => {
       body: { decision: "approve" },
     });
     assert.equal(decided.status, 410);
-    assert.equal(server.repo.approvalById(row.id)?.status, "expired");
+    assert.equal(server.repo.approvalById(row.id)?.status, "expired_unowned");
     assert.equal(server.repo.approvalById(row.id)?.decisionSignature, null);
   });
 
@@ -314,7 +314,7 @@ describe("approvals", () => {
     assert.ok(listed.body.serverTime.length > 0);
     const byId = new Map(listed.body.approvals.map((entry) => [entry.id, entry]));
     assert.equal(byId.get(live.body.approval.id)?.status, "pending");
-    assert.equal(byId.get(stale.id)?.status, "expired");
+    assert.equal(byId.get(stale.id)?.status, "expired_unowned");
     assert.equal(byId.get(stale.id)?.secondsRemaining, 0);
 
     const pending = await api<{ approvals: ApprovalDtoShape[] }>(

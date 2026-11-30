@@ -95,7 +95,16 @@ export interface PolicyRow {
   signedAt: string | null;
 }
 
-export type ApprovalStatus = "pending" | "approved" | "refused" | "expired";
+/**
+ * `expired_unowned` is the honest fifth state: the window closed on an
+ * approval that was routed to nobody, so the audit can show that no one was
+ * ever asked.
+ */
+export type ApprovalStatus = "pending" | "approved" | "refused" | "expired" | "expired_unowned";
+
+export type ApprovalNotify = "none" | "email";
+
+export type NotifyStatus = "sent" | "skipped" | "failed";
 
 export interface ApprovalRow {
   id: string;
@@ -116,6 +125,11 @@ export interface ApprovalRow {
   decisionSignature: string | null;
   decisionTicketJson: string | null;
   requestedBy: string | null;
+  assigneeUserId: string | null;
+  assigneeRole: string | null;
+  notify: ApprovalNotify;
+  notifyStatus: NotifyStatus | null;
+  notifyReason: string | null;
 }
 
 export interface TraceRow {
@@ -199,6 +213,8 @@ export interface WorkspacePlanRow {
   provider: string | null;
   externalCustomerId: string | null;
   externalSubscriptionId: string | null;
+  /** Seat limit for this workspace, set from the plan entitlement on create/upgrade. */
+  seats: number;
   updatedAt: string;
 }
 
@@ -414,4 +430,79 @@ export interface DeviceTaskRow {
   signedTraceJson: string | null;
   signerPublicKeyPem: string | null;
   signerFingerprint: string | null;
+}
+
+// ── team layer: shareable run records, shares, comments, invites ────────────
+
+export type RunVerdictStatus = "pass" | "fail" | "skip" | "blocked";
+
+export interface RunVerdict {
+  id: string;
+  status: RunVerdictStatus;
+  detail: string | null;
+}
+
+export interface RunArtifact {
+  name: string;
+  path: string | null;
+}
+
+export interface RunRecordRow {
+  id: string;
+  workspaceId: string;
+  title: string;
+  verdictsJson: string;
+  /** RFC 8785 canonical trace bundle, exactly as submitted and verified. */
+  traceBundleJson: string | null;
+  tracePublicKeyPem: string | null;
+  /** Ingest verdict (1/0); null when the record carries no trace. */
+  traceValid: number | null;
+  traceReason: string | null;
+  transcript: string | null;
+  artifactsJson: string;
+  createdBy: string;
+  createdAt: string;
+}
+
+export interface RunShareRow {
+  id: string;
+  runId: string;
+  workspaceId: string;
+  tokenHash: string;
+  tokenPrefix: string;
+  redact: number;
+  expiresAt: string | null;
+  createdBy: string;
+  createdAt: string;
+  revokedAt: string | null;
+  lastUsedAt: string | null;
+}
+
+export interface RunCommentRow {
+  id: string;
+  runId: string;
+  workspaceId: string;
+  targetKind: "run" | "entry";
+  targetId: string | null;
+  replyTo: string | null;
+  body: string;
+  authorUserId: string;
+  createdAt: string;
+  resolvedAt: string | null;
+  resolvedBy: string | null;
+}
+
+export interface WorkspaceInviteRow {
+  id: string;
+  workspaceId: string;
+  email: string;
+  role: Role;
+  tokenHash: string;
+  tokenPrefix: string;
+  createdBy: string;
+  createdAt: string;
+  expiresAt: string;
+  acceptedAt: string | null;
+  acceptedBy: string | null;
+  revokedAt: string | null;
 }

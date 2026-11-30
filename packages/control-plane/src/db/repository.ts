@@ -10,18 +10,25 @@ import { DatabaseSync } from "node:sqlite";
 import { migrate } from "./schema.ts";
 import { newId } from "../lib/crypto.ts";
 import { DEFAULT_AGENTS } from "../agents/defaults.ts";
+import { seatLimitForPlan } from "../workspaces/seats.ts";
 import type {
   AgentMemoryRow,
   AgentMessageRow,
   AgentRow,
   AgentRunRow,
   AgentThreadRow,
+  ApprovalNotify,
   DeviceRow,
   DeviceTaskAction,
   DeviceTaskRow,
   DeviceTaskStatus,
   DeviceTaskVerdict,
+  NotifyStatus,
+  RunCommentRow,
+  RunRecordRow,
+  RunShareRow,
   WorkspaceInstructionRow,
+  WorkspaceInviteRow,
   WorkspaceIssueRow,
   WorkspaceSkillRow,
   ApiTokenRow,
@@ -172,6 +179,77 @@ function toApproval(row: Row): ApprovalRow {
     decisionSignature: nullableStr(row.decision_signature),
     decisionTicketJson: nullableStr(row.decision_ticket_json),
     requestedBy: nullableStr(row.requested_by),
+    assigneeUserId: nullableStr(row.assignee_user_id),
+    assigneeRole: nullableStr(row.assignee_role),
+    notify: (nullableStr(row.notify) ?? "none") as ApprovalNotify,
+    notifyStatus: nullableStr(row.notify_status) as NotifyStatus | null,
+    notifyReason: nullableStr(row.notify_reason),
+  };
+}
+
+function toRunRecord(row: Row): RunRecordRow {
+  return {
+    id: str(row.id),
+    workspaceId: str(row.workspace_id),
+    title: str(row.title),
+    verdictsJson: str(row.verdicts_json),
+    traceBundleJson: nullableStr(row.trace_bundle_json),
+    tracePublicKeyPem: nullableStr(row.trace_public_key_pem),
+    traceValid: row.trace_valid === null || row.trace_valid === undefined ? null : num(row.trace_valid),
+    traceReason: nullableStr(row.trace_reason),
+    transcript: nullableStr(row.transcript),
+    artifactsJson: str(row.artifacts_json),
+    createdBy: str(row.created_by),
+    createdAt: str(row.created_at),
+  };
+}
+
+function toRunShare(row: Row): RunShareRow {
+  return {
+    id: str(row.id),
+    runId: str(row.run_id),
+    workspaceId: str(row.workspace_id),
+    tokenHash: str(row.token_hash),
+    tokenPrefix: str(row.token_prefix),
+    redact: num(row.redact),
+    expiresAt: nullableStr(row.expires_at),
+    createdBy: str(row.created_by),
+    createdAt: str(row.created_at),
+    revokedAt: nullableStr(row.revoked_at),
+    lastUsedAt: nullableStr(row.last_used_at),
+  };
+}
+
+function toRunComment(row: Row): RunCommentRow {
+  return {
+    id: str(row.id),
+    runId: str(row.run_id),
+    workspaceId: str(row.workspace_id),
+    targetKind: str(row.target_kind) as RunCommentRow["targetKind"],
+    targetId: nullableStr(row.target_id),
+    replyTo: nullableStr(row.reply_to),
+    body: str(row.body),
+    authorUserId: str(row.author_user_id),
+    createdAt: str(row.created_at),
+    resolvedAt: nullableStr(row.resolved_at),
+    resolvedBy: nullableStr(row.resolved_by),
+  };
+}
+
+function toInvite(row: Row): WorkspaceInviteRow {
+  return {
+    id: str(row.id),
+    workspaceId: str(row.workspace_id),
+    email: str(row.email),
+    role: str(row.role) as Role,
+    tokenHash: str(row.token_hash),
+    tokenPrefix: str(row.token_prefix),
+    createdBy: str(row.created_by),
+    createdAt: str(row.created_at),
+    expiresAt: str(row.expires_at),
+    acceptedAt: nullableStr(row.accepted_at),
+    acceptedBy: nullableStr(row.accepted_by),
+    revokedAt: nullableStr(row.revoked_at),
   };
 }
 
@@ -232,6 +310,7 @@ function toWorkspacePlan(row: Row): WorkspacePlanRow {
     provider: nullableStr(row.provider),
     externalCustomerId: nullableStr(row.external_customer_id),
     externalSubscriptionId: nullableStr(row.external_subscription_id),
+    seats: num(row.seats),
     updatedAt: str(row.updated_at),
   };
 }
@@ -533,6 +612,9 @@ export interface CreateApprovalInput {
   requestedAt: string;
   expiresAt: string;
   requestedBy?: string | null;
+  assigneeUserId?: string | null;
+  assigneeRole?: string | null;
+  notify?: ApprovalNotify;
 }
 
 export interface CreateTraceInput {
@@ -780,6 +862,249 @@ export class Repository {
     return rows.map(toMembership);
   }
 
+  countMembers(workspaceId: string): number {
+    const row = this.db
+      .prepare("SELECT COUNT(*) AS total FROM workspace_members WHERE workspace_id = ?")
+      .get(workspaceId) as Row | undefined;
+    return num(row?.total);
+  }
+
+  // ── workspace invites ────────────────────────────────────────────────────
+  createInvite(input: WorkspaceInviteRow): WorkspaceInviteRow {
+    this.db
+      .prepare(
+        `INSERT INTO workspace_invites (id, workspace_id, email, role, token_hash, token_prefix,
+           created_by, created_at, expires_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        input.id,
+        input.workspaceId,
+        input.email,
+        input.role,
+        input.tokenHash,
+        input.tokenPrefix,
+        input.createdBy,
+        input.createdAt,
+        input.expiresAt,
+      );
+    return this.inviteById(input.id) as WorkspaceInviteRow;
+  }
+
+  inviteById(id: string): WorkspaceInviteRow | undefined {
+    const row = this.db.prepare("SELECT * FROM workspace_invites WHERE id = ?").get(id) as Row | undefined;
+    return row ? toInvite(row) : undefined;
+  }
+
+  inviteByHash(tokenHash: string): WorkspaceInviteRow | undefined {
+    const row = this.db.prepare("SELECT * FROM workspace_invites WHERE token_hash = ?").get(tokenHash) as
+      | Row
+      | undefined;
+    return row ? toInvite(row) : undefined;
+  }
+
+  /** Invites that could still be accepted right now, newest first. */
+  listPendingInvites(workspaceId: string, nowIso: string): WorkspaceInviteRow[] {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM workspace_invites
+         WHERE workspace_id = ? AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > ?
+         ORDER BY created_at DESC`,
+      )
+      .all(workspaceId, nowIso) as Row[];
+    return rows.map(toInvite);
+  }
+
+  pendingInviteForEmail(workspaceId: string, email: string, nowIso: string): WorkspaceInviteRow | undefined {
+    const row = this.db
+      .prepare(
+        `SELECT * FROM workspace_invites
+         WHERE workspace_id = ? AND email = ? AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > ?
+         LIMIT 1`,
+      )
+      .get(workspaceId, email, nowIso) as Row | undefined;
+    return row ? toInvite(row) : undefined;
+  }
+
+  countPendingInvites(workspaceId: string, nowIso: string): number {
+    const row = this.db
+      .prepare(
+        `SELECT COUNT(*) AS total FROM workspace_invites
+         WHERE workspace_id = ? AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > ?`,
+      )
+      .get(workspaceId, nowIso) as Row | undefined;
+    return num(row?.total);
+  }
+
+  revokeInvite(workspaceId: string, id: string, at: string): boolean {
+    const result = this.db
+      .prepare(
+        `UPDATE workspace_invites SET revoked_at = ?
+         WHERE id = ? AND workspace_id = ? AND revoked_at IS NULL AND accepted_at IS NULL`,
+      )
+      .run(at, id, workspaceId);
+    return Number(result.changes) > 0;
+  }
+
+  /** Consume an invite exactly once. Returns undefined when another request won. */
+  acceptInvite(id: string, at: string, userId: string): WorkspaceInviteRow | undefined {
+    this.db
+      .prepare(
+        `UPDATE workspace_invites SET accepted_at = ?, accepted_by = ?
+         WHERE id = ? AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > ?`,
+      )
+      .run(at, userId, id, at);
+    return this.inviteById(id);
+  }
+
+  // ── run records ──────────────────────────────────────────────────────────
+  createRunRecord(input: Omit<RunRecordRow, "traceValid"> & { traceValid: boolean | null }): RunRecordRow {
+    this.db
+      .prepare(
+        `INSERT INTO run_records (id, workspace_id, title, verdicts_json, trace_bundle_json,
+           trace_public_key_pem, trace_valid, trace_reason, transcript, artifacts_json, created_by, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        input.id,
+        input.workspaceId,
+        input.title,
+        input.verdictsJson,
+        input.traceBundleJson ?? null,
+        input.tracePublicKeyPem ?? null,
+        input.traceValid === null ? null : input.traceValid ? 1 : 0,
+        input.traceReason ?? null,
+        input.transcript ?? null,
+        input.artifactsJson,
+        input.createdBy,
+        input.createdAt,
+      );
+    return this.runRecordById(input.id) as RunRecordRow;
+  }
+
+  runRecordById(id: string): RunRecordRow | undefined {
+    const row = this.db.prepare("SELECT * FROM run_records WHERE id = ?").get(id) as Row | undefined;
+    return row ? toRunRecord(row) : undefined;
+  }
+
+  listRunRecords(
+    workspaceId: string,
+    limit = 50,
+  ): Array<RunRecordRow & { commentCount: number; shareCount: number }> {
+    const rows = this.db
+      .prepare(
+        `SELECT r.*,
+           (SELECT COUNT(*) FROM run_comments c WHERE c.run_id = r.id) AS comment_count,
+           (SELECT COUNT(*) FROM run_shares s
+              WHERE s.run_id = r.id AND s.revoked_at IS NULL
+                AND (s.expires_at IS NULL OR s.expires_at > ?)) AS share_count
+         FROM run_records r WHERE r.workspace_id = ?
+         ORDER BY r.created_at DESC, r.rowid DESC LIMIT ?`,
+      )
+      .all(new Date().toISOString(), workspaceId, Math.min(Math.max(limit, 1), 200)) as Row[];
+    return rows.map((row) => ({
+      ...toRunRecord(row),
+      commentCount: num(row.comment_count),
+      shareCount: num(row.share_count),
+    }));
+  }
+
+  deleteRunRecord(workspaceId: string, id: string): boolean {
+    const result = this.db.prepare("DELETE FROM run_records WHERE id = ? AND workspace_id = ?").run(id, workspaceId);
+    return Number(result.changes) > 0;
+  }
+
+  // ── run shares ───────────────────────────────────────────────────────────
+  createRunShare(input: RunShareRow): RunShareRow {
+    this.db
+      .prepare(
+        `INSERT INTO run_shares (id, run_id, workspace_id, token_hash, token_prefix, redact, expires_at,
+           created_by, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        input.id,
+        input.runId,
+        input.workspaceId,
+        input.tokenHash,
+        input.tokenPrefix,
+        input.redact,
+        input.expiresAt,
+        input.createdBy,
+        input.createdAt,
+      );
+    return this.runShareById(input.id) as RunShareRow;
+  }
+
+  runShareById(id: string): RunShareRow | undefined {
+    const row = this.db.prepare("SELECT * FROM run_shares WHERE id = ?").get(id) as Row | undefined;
+    return row ? toRunShare(row) : undefined;
+  }
+
+  runShareByHash(tokenHash: string): RunShareRow | undefined {
+    const row = this.db.prepare("SELECT * FROM run_shares WHERE token_hash = ?").get(tokenHash) as Row | undefined;
+    return row ? toRunShare(row) : undefined;
+  }
+
+  listRunShares(runId: string): RunShareRow[] {
+    const rows = this.db
+      .prepare("SELECT * FROM run_shares WHERE run_id = ? ORDER BY created_at DESC")
+      .all(runId) as Row[];
+    return rows.map(toRunShare);
+  }
+
+  revokeRunShare(runId: string, id: string, at: string): boolean {
+    const result = this.db
+      .prepare("UPDATE run_shares SET revoked_at = ? WHERE id = ? AND run_id = ? AND revoked_at IS NULL")
+      .run(at, id, runId);
+    return Number(result.changes) > 0;
+  }
+
+  touchRunShare(id: string, at: string): void {
+    this.db.prepare("UPDATE run_shares SET last_used_at = ? WHERE id = ?").run(at, id);
+  }
+
+  // ── comments ─────────────────────────────────────────────────────────────
+  createRunComment(input: RunCommentRow): RunCommentRow {
+    this.db
+      .prepare(
+        `INSERT INTO run_comments (id, run_id, workspace_id, target_kind, target_id, reply_to, body,
+           author_user_id, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        input.id,
+        input.runId,
+        input.workspaceId,
+        input.targetKind,
+        input.targetId,
+        input.replyTo,
+        input.body,
+        input.authorUserId,
+        input.createdAt,
+      );
+    return this.runCommentById(input.id) as RunCommentRow;
+  }
+
+  runCommentById(id: string): RunCommentRow | undefined {
+    const row = this.db.prepare("SELECT * FROM run_comments WHERE id = ?").get(id) as Row | undefined;
+    return row ? toRunComment(row) : undefined;
+  }
+
+  listRunComments(runId: string): RunCommentRow[] {
+    const rows = this.db
+      .prepare("SELECT * FROM run_comments WHERE run_id = ? ORDER BY created_at ASC, rowid ASC")
+      .all(runId) as Row[];
+    return rows.map(toRunComment);
+  }
+
+  resolveRunComment(id: string, at: string, by: string): RunCommentRow | undefined {
+    this.db
+      .prepare("UPDATE run_comments SET resolved_at = ?, resolved_by = ? WHERE id = ? AND resolved_at IS NULL")
+      .run(at, by, id);
+    return this.runCommentById(id);
+  }
+
   // ── api tokens ───────────────────────────────────────────────────────────
   createApiToken(input: CreateApiTokenInput): ApiTokenRow {
     this.db
@@ -919,8 +1244,8 @@ export class Repository {
     this.db
       .prepare(
         `INSERT INTO approvals (id, workspace_id, tool, action, target, input_json, host_digest, rule_id,
-           ttl_seconds, requested_at, expires_at, status, requested_by)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
+           ttl_seconds, requested_at, expires_at, status, requested_by, assignee_user_id, assignee_role, notify)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)`,
       )
       .run(
         input.id,
@@ -935,8 +1260,16 @@ export class Repository {
         input.requestedAt,
         input.expiresAt,
         input.requestedBy ?? null,
+        input.assigneeUserId ?? null,
+        input.assigneeRole ?? null,
+        input.notify ?? "none",
       );
     return this.approvalById(input.id) as ApprovalRow;
+  }
+
+  /** Record what happened to the routed notification; never touches the decision. */
+  recordApprovalNotify(id: string, status: NotifyStatus, reason: string | null): void {
+    this.db.prepare("UPDATE approvals SET notify_status = ?, notify_reason = ? WHERE id = ?").run(status, reason, id);
   }
 
   approvalById(id: string): ApprovalRow | undefined {
@@ -985,16 +1318,28 @@ export class Repository {
     return this.approvalById(input.id);
   }
 
+  /**
+   * Expire every pending approval whose window closed. An approval that was
+   * routed to nobody is recorded as `expired_unowned`, so the audit can show
+   * that silence came from never having asked anyone.
+   */
   expireApprovals(nowIso: string): string[] {
     const rows = this.db
-      .prepare("SELECT id FROM approvals WHERE status = 'pending' AND expires_at <= ?")
+      .prepare(
+        `SELECT id, assignee_user_id, assignee_role FROM approvals
+         WHERE status = 'pending' AND expires_at <= ?`,
+      )
       .all(nowIso) as Row[];
-    const ids = rows.map((row) => str(row.id));
-    if (ids.length === 0) return ids;
+    if (rows.length === 0) return [];
     const statement = this.db.prepare(
-      "UPDATE approvals SET status = 'expired', decided_at = ? WHERE id = ? AND status = 'pending'",
+      "UPDATE approvals SET status = ?, decided_at = ? WHERE id = ? AND status = 'pending'",
     );
-    for (const id of ids) statement.run(nowIso, id);
+    const ids: string[] = [];
+    for (const row of rows) {
+      const unowned = !nullableStr(row.assignee_user_id) && !nullableStr(row.assignee_role);
+      statement.run(unowned ? "expired_unowned" : "expired", nowIso, str(row.id));
+      ids.push(str(row.id));
+    }
     return ids;
   }
 
@@ -1120,14 +1465,14 @@ export class Repository {
   }
 
   /** Every workspace has a plan row; create the community default on first read. */
-  ensureWorkspacePlan(workspaceId: string, nowIso: string): WorkspacePlanRow {
+  ensureWorkspacePlan(workspaceId: string, nowIso: string, seats = seatLimitForPlan("community")): WorkspacePlanRow {
     this.db
       .prepare(
-        `INSERT INTO workspace_plans (workspace_id, plan, status, updated_at)
-         VALUES (?, 'community', 'active', ?)
+        `INSERT INTO workspace_plans (workspace_id, plan, status, seats, updated_at)
+         VALUES (?, 'community', 'active', ?, ?)
          ON CONFLICT(workspace_id) DO NOTHING`,
       )
-      .run(workspaceId, nowIso);
+      .run(workspaceId, seats, nowIso);
     return this.workspacePlan(workspaceId) as WorkspacePlanRow;
   }
 
@@ -1137,19 +1482,21 @@ export class Repository {
     provider: string;
     externalCustomerId?: string | null;
     externalSubscriptionId?: string | null;
+    seats?: number;
     updatedAt: string;
   }): WorkspacePlanRow {
     this.db
       .prepare(
         `INSERT INTO workspace_plans
-           (workspace_id, plan, status, provider, external_customer_id, external_subscription_id, updated_at)
-         VALUES (?, ?, 'active', ?, ?, ?, ?)
+           (workspace_id, plan, status, provider, external_customer_id, external_subscription_id, seats, updated_at)
+         VALUES (?, ?, 'active', ?, ?, ?, ?, ?)
          ON CONFLICT(workspace_id) DO UPDATE SET
            plan = excluded.plan,
            status = 'active',
            provider = excluded.provider,
            external_customer_id = COALESCE(excluded.external_customer_id, workspace_plans.external_customer_id),
            external_subscription_id = COALESCE(excluded.external_subscription_id, workspace_plans.external_subscription_id),
+           seats = excluded.seats,
            updated_at = excluded.updated_at`,
       )
       .run(
@@ -1158,6 +1505,7 @@ export class Repository {
         input.provider,
         input.externalCustomerId ?? null,
         input.externalSubscriptionId ?? null,
+        input.seats ?? seatLimitForPlan(input.plan),
         input.updatedAt,
       );
     return this.workspacePlan(input.workspaceId) as WorkspacePlanRow;

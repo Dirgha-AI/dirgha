@@ -193,6 +193,23 @@ export function randomToken(byteLength = 32): string {
   return randomBytes(byteLength).toString("base64url");
 }
 
+const BASE62 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+/** 248 = 4 × 62; bytes at or above it are rejected to keep the draw uniform. */
+const BASE62_REJECT_FROM = 248;
+
+/** A uniform base62 string, for secrets that end up in a URL. */
+export function randomBase62(length: number): string {
+  let out = "";
+  while (out.length < length) {
+    for (const byte of randomBytes(length)) {
+      if (byte >= BASE62_REJECT_FROM) continue;
+      out += BASE62[byte % 62];
+      if (out.length === length) break;
+    }
+  }
+  return out;
+}
+
 export function newId(prefix: string): string {
   return `${prefix}_${randomBytes(12).toString("hex")}`;
 }
