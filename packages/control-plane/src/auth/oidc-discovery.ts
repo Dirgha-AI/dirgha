@@ -10,8 +10,7 @@
  */
 
 import { createPublicKey, type KeyObject } from "node:crypto";
-import type { ApiError } from "../http/errors.ts";
-import { ApiError as ApiErrorClass } from "../http/errors.ts";
+import { ApiError } from "../http/errors.ts";
 import { discoveryUrlFor, oidcEnabled, type OidcConfig } from "./oidc-config.ts";
 
 const FETCH_TIMEOUT_MS = 10_000;
@@ -96,7 +95,7 @@ export function isAcceptableEndpoint(raw: string): boolean {
 }
 
 function unavailable(label: string, detail?: unknown): ApiError {
-  return new ApiErrorClass(502, "oidc_provider_unavailable", label, detail);
+  return new ApiError(502, "oidc_provider_unavailable", label, detail);
 }
 
 async function fetchJson(url: string, label: string): Promise<unknown> {
@@ -190,7 +189,7 @@ export class OidcProvider {
 
   private requireEnabled(): void {
     if (!this.enabled) {
-      throw new ApiErrorClass(404, "not_found", "The OIDC provider is not configured on this deployment");
+      throw new ApiError(404, "not_found", "The OIDC provider is not configured on this deployment");
     }
   }
 
@@ -280,7 +279,7 @@ export class OidcProvider {
     const recent = this.forcedRefreshes.filter((at) => nowMs - at < JWKS_REFRESH_WINDOW_MS);
     if (recent.length >= JWKS_REFRESH_LIMIT) {
       this.forcedRefreshes = recent;
-      throw new ApiErrorClass(401, "oidc_token_invalid", "The ID token is signed with an unknown key", { kid });
+      throw new ApiError(401, "oidc_token_invalid", "The ID token is signed with an unknown key", { kid });
     }
     recent.push(nowMs);
     this.forcedRefreshes = recent;
@@ -288,7 +287,7 @@ export class OidcProvider {
     const refreshed = await this.jwks(nowMs, true);
     const found = kid === undefined ? undefined : refreshed.get(kid);
     if (!found) {
-      throw new ApiErrorClass(401, "oidc_token_invalid", "The ID token is signed with an unknown key", { kid });
+      throw new ApiError(401, "oidc_token_invalid", "The ID token is signed with an unknown key", { kid });
     }
     return found;
   }
