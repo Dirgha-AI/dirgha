@@ -1,0 +1,24 @@
+(node:10960) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+▶ threads: create and list
+  ✔ creates a thread bound to the workspace's default agent and lists it (3599.4409ms)
+  ✔ refuses a caller who is not a member of the workspace (2877.9737ms)
+  ✔ requires CSRF for the write and a real session for the read (2325.9397ms)
+  ✔ needs approver to create but only viewer to read (3607.046ms)
+✔ threads: create and list (12418.8157ms)
+▶ threads: delete
+  ✔ deletes a thread, removes it from the list, and 404s a second delete (1911.3583ms)
+  ✔ does not delete another workspace's thread (2135.6294ms)
+✔ threads: delete (4048.1415ms)
+▶ threads: messages
+  ✔ returns the thread and its messages, oldest first (3279.9173ms)
+  ✔ 404s an unknown thread and a thread from another workspace (1799.726ms)
+✔ threads: messages (5081.3938ms)
+ℹ tests 8
+ℹ suites 3
+ℹ pass 8
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 34822.4743
