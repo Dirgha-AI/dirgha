@@ -95,7 +95,7 @@ test("invites and seats", async (t) => {
       body: { token: created.body.token },
     });
     assert.equal(noPassword.status, 400);
-    assert.equal((noPassword.body as { error: { code: string } }).error.code, "password_required");
+    assert.equal((noPassword.body as unknown as { error: { code: string } }).error.code, "password_required");
 
     const accepted = await api<{
       user: { id: string; email: string };
@@ -123,7 +123,7 @@ test("invites and seats", async (t) => {
       body: { token: created.body.token, password: TEST_PASSWORD },
     });
     assert.equal(reuse.status, 404);
-    assert.equal((reuse.body as { error: { code: string } }).error.code, "invite_unavailable");
+    assert.equal((reuse.body as unknown as { error: { code: string } }).error.code, "invite_unavailable");
   });
 
   await t.test("attaches an existing account instead of creating a duplicate", async () => {
@@ -167,7 +167,7 @@ test("invites and seats", async (t) => {
 
     const over = await invite(team.owner, team.workspaceId, uniqueEmail("overflow"), "viewer");
     assert.equal(over.status, 409);
-    const error = (over.body as { error: { code: string; details?: Record<string, number> } }).error;
+    const error = (over.body as unknown as { error: { code: string; details?: Record<string, number> } }).error;
     assert.equal(error.code, "seat_limit_reached");
     assert.deepEqual(error.details, { limit: 5, used: 1, pending: 4 });
 
@@ -189,7 +189,7 @@ test("invites and seats", async (t) => {
 
     const memberInvite = await invite(team.owner, team.workspaceId, already.user.email, "viewer");
     assert.equal(memberInvite.status, 409, "already a member");
-    assert.equal((memberInvite.body as { error: { code: string } }).error.code, "conflict");
+    assert.equal((memberInvite.body as unknown as { error: { code: string } }).error.code, "conflict");
 
     const target = await registerUser(server, uniqueEmail("dupe"));
     const first = await invite(team.owner, team.workspaceId, target.user.email, "viewer");
@@ -245,7 +245,7 @@ test("invites and seats", async (t) => {
       body: { token: created.body.token, password: TEST_PASSWORD },
     });
     assert.equal(accepted.status, 410);
-    assert.equal((accepted.body as { error: { code: string } }).error.code, "invite_expired");
+    assert.equal((accepted.body as unknown as { error: { code: string } }).error.code, "invite_expired");
 
     const listed = await seats(team.owner, team.workspaceId);
     assert.equal(listed.invites.length, 0, "an expired invite is not pending");

@@ -127,7 +127,7 @@ test("run record", async (t) => {
       trace: buildSignedTrace(keys),
     });
     assert.equal(created.status, 400);
-    assert.equal((created.body as { error: { code: string } }).error.code, "public_key_required");
+    assert.equal((created.body as unknown as { error: { code: string } }).error.code, "public_key_required");
   });
 
   await t.test("refuses creation for a viewer and listing for a non-member", async () => {
@@ -206,14 +206,14 @@ test("run record", async (t) => {
 
     const unknown = await api(server.baseUrl, "GET", "/api/v1/share/drs_doesNotExistAtAll000000000000000");
     assert.equal(unknown.status, 404);
-    assert.equal((unknown.body as { error: { code: string } }).error.code, "share_unavailable");
+    assert.equal((unknown.body as unknown as { error: { code: string } }).error.code, "share_unavailable");
 
     server.repo.db
       .prepare("UPDATE run_shares SET expires_at = ? WHERE id = ?")
       .run(new Date(Date.now() - 1000).toISOString(), share.id as string);
     const expired = await api(server.baseUrl, "GET", `/api/v1/share/${token}`);
     assert.equal(expired.status, 404);
-    assert.equal((expired.body as { error: { code: string } }).error.code, "share_unavailable");
+    assert.equal((expired.body as unknown as { error: { code: string } }).error.code, "share_unavailable");
 
     const fresh = await mintShare(server, team.owner, runId);
     const revoked = await api(server.baseUrl, "DELETE", `/api/v1/runs/${runId}/share/${fresh.share.id as string}`, {
@@ -223,7 +223,7 @@ test("run record", async (t) => {
     assert.equal(revoked.status, 204);
     const afterRevoke = await api(server.baseUrl, "GET", `/api/v1/share/${fresh.token}`);
     assert.equal(afterRevoke.status, 404);
-    assert.equal((afterRevoke.body as { error: { code: string } }).error.code, "share_unavailable");
+    assert.equal((afterRevoke.body as unknown as { error: { code: string } }).error.code, "share_unavailable");
 
     const listed = await api<{ shares: Array<{ id: string; revokedAt: string | null }> }>(
       server.baseUrl,
