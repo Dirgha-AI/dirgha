@@ -11,6 +11,12 @@ Two rules govern this file, the same two that govern `CHAT_CONTRACT.md`:
 2. **Every sample below is a real response**, produced by the running server
    against a throwaway SQLite database. No token in any sample is live.
 
+Every sample in this file was captured from an actual run of
+`node scripts/team-demo.ts` and its sibling capture script against
+`node packages/control-plane` on 30 Nov 2026, then trimmed only by shortening
+opaque ids where a longer one added nothing. Ids, tokens and timestamps differ
+on every run; the shapes do not.
+
 Everything here is implemented in this package. A client can build against it
 without reading `src/`.
 
@@ -146,9 +152,9 @@ Response `201`:
     "createdBy": "usr_71c0d2aa",
     "createdAt": "2026-11-30T09:12:44.031Z",
     "trace": {
-      "document": { "schemaVersion": "dirgha.lokahi-trace.v1", "entries": [], "entryCount": 3, "chainHead": "…", "signature": "ed25519:…" },
+      "document": { "schemaVersion": "dirgha.lokahi-trace.v1", "entries": [], "entryCount": 2, "chainHead": "…", "signature": "ed25519:…" },
       "publicKeyPem": "-----BEGIN PUBLIC KEY-----\n…\n-----END PUBLIC KEY-----\n",
-      "verification": { "valid": true, "chainValid": true, "signatureValid": true, "checkedCount": 3 }
+      "verification": { "valid": true, "chainValid": true, "signatureValid": true, "checkedCount": 2 }
     },
     "comments": []
   }
@@ -167,13 +173,16 @@ maximum 200. List entries carry the same fields as the single read **without**
   "runs": [
     { "id": "run_9b2f4c1a7d3e", "title": "Ship the token drawer", "outcome": "fail",
       "counts": { "total": 2, "pass": 1, "fail": 1, "skip": 0, "blocked": 0 },
-      "artifactCount": 1, "commentCount": 0, "createdBy": "usr_71c0d2aa",
+      "artifactCount": 1, "commentCount": 0, "shareCount": 0, "createdBy": "usr_71c0d2aa",
       "createdAt": "2026-11-30T09:12:44.031Z",
-      "trace": { "publicKeyPem": "-----BEGIN PUBLIC KEY-----\n…", "verification": { "valid": true, "chainValid": true, "signatureValid": true, "checkedCount": 3 } } }
+      "trace": { "document": null, "publicKeyPem": "-----BEGIN PUBLIC KEY-----\n…", "verification": { "valid": true, "chainValid": true, "signatureValid": true, "checkedCount": 2 } } }
   ],
-  "counts": { "total": 1, "passing": 0, "failing": 1, "shared": 1 }
+  "counts": { "total": 1, "passing": 0, "failing": 1, "shared": 0 }
 }
 ```
+
+`commentCount` and `shareCount` are live counts, so a list can show that a run
+has review activity or a live link without a second request.
 
 ### 2.3 `GET /api/v1/runs/:id`
 
@@ -275,9 +284,9 @@ author email.
     "artifacts": [ { "name": "trace.json", "path": null } ],
     "transcript": null,
     "trace": {
-      "document": { "schemaVersion": "dirgha.lokahi-trace.v1", "entries": [], "entryCount": 3, "chainHead": "…", "signature": "ed25519:…" },
+      "document": { "schemaVersion": "dirgha.lokahi-trace.v1", "entries": [], "entryCount": 2, "chainHead": "…", "signature": "ed25519:…" },
       "publicKeyPem": "-----BEGIN PUBLIC KEY-----\n…",
-      "verification": { "valid": true, "chainValid": true, "signatureValid": true, "checkedCount": 3 }
+      "verification": { "valid": true, "chainValid": true, "signatureValid": true, "checkedCount": 2 }
     }
   }
 }
