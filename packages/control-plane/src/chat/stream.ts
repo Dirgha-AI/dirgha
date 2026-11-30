@@ -245,6 +245,16 @@ function upstreamError(message: string, status: number, code: ChatErrorCode): Up
   return error;
 }
 
+/**
+ * The user message id for a turn. A client-supplied `turnId` makes a retry of
+ * the same turn land on the same row; without one there is nothing to key on and
+ * a retry is a new message, exactly as before.
+ */
+function turnMessageId(workspaceId: string, threadId: string, turnId: string | undefined): string {
+  if (!turnId) return newId("msg");
+  return `msg_${sha256Hex(`${workspaceId}|${threadId}|${turnId}`).slice(0, 24)}`;
+}
+
 function withAbort(signal: AbortSignal | undefined, timeoutMs: number): AbortSignal {
   const timeout = AbortSignal.timeout(timeoutMs);
   return signal ? AbortSignal.any([timeout, signal]) : timeout;
@@ -744,10 +754,12 @@ export function registerChatStreamRoutes(router: Router, ctx: AppContext): void 
       process.env.OPENAI_API_KEY?.trim(),
       process.env.ANTHROPIC_API_KEY?.trim(),
     ];
-    const bypass = Boolean(apiKey) || provider === "ollama" || isPaidWorkspace(ctx, workspaceId);
-    let quota: QuotaView = quotaView(ctx, identity.userId, workspaceId);
+    // One row, read once: this turn used to look it up four times.
+    const planRow = request.repo.ensureWorkspacePlan(workspaceId, request.now().toISOString());
+    const bypass = Boolean(apiKey) || provider === "ollama" || isPaidWorkspace(ctx, workspaceId, planRow);
+    let quota: QuotaView = quotaView(ctx, identity.userId, workspaceId, planRow);
     if (!bypass) {
-      const decision = consumeHostedMessage(ctx, identity.userId, workspaceId, request.requestId);
+      const decision = consumeHostedMessage(ctx, identity.userId, workspaceId, request.requestId, planRow);
       if (!decision.ok) return { status: 402, body: decision.body };
       quota = decision.quota;
     }
@@ -805,16 +817,46 @@ export function registerChatStreamRoutes(router: Router, ctx: AppContext): void 
       .map((row) => ({ role: row.role, content: row.content.slice(0, 8000) }));
 
     const userCreatedAt = request.now().toISOString();
-    const userMessage = request.repo.createMessage({
-      id: newId("msg"),
-      threadId,
-      workspaceId,
-      role: "user",
-      content: message,
-      createdAt: userCreatedAt,
-    });
-    request.repo.touchThread(threadId, userCreatedAt);
-    if (agentId) request.repo.touchAgent(agentId, userCreatedAt);
+    const userMessageId = turnMessageId(workspaceId, threadId, optionalString(request.body, "turnId"));
+
+    // This turn's own rows are not part of its prompt: history was read above,
+    // before they exist. They are therefore written once the provider request
+    // has been dispatched rather than in front of the first token. The `done`
+    // frame awaits them, so a turn the client is told is complete is a turn
+    // that is stored — and a failure is reported on that frame as
+    // `storageError` instead of being swallowed.
+    let storageError: { code: string; message: string } | undefined;
+    let persistence: Promise<void> | undefined;
+    const persistUserTurn = (): void => {
+      try {
+        // A retry of the same turn carries the same `turnId` and so the same
+        // message id: it must not insert a second copy.
+        if (request.repo.messageById(userMessageId)) return;
+        request.repo.createMessage({
+          id: userMessageId,
+          threadId,
+          workspaceId,
+          role: "user",
+          content: message,
+          createdAt: userCreatedAt,
+        });
+        request.repo.touchThread(threadId, userCreatedAt);
+        if (agentId) request.repo.touchAgent(agentId, userCreatedAt);
+      } catch (error) {
+        const reason = redact(error instanceof Error ? error.message : String(error), providerSecrets);
+        console.error(`[chat.stream] user turn not persisted: ${reason.slice(0, 300)}`);
+        storageError = { code: "storage_error", message: reason.slice(0, 300) };
+      }
+    };
+    const startPersistence = (): Promise<void> => {
+      persistence ??= new Promise<void>((resolve) => {
+        setImmediate(() => {
+          persistUserTurn();
+          resolve();
+        });
+      });
+      return persistence;
+    };
 
     const recalled = request.repo.recallMemories(workspaceId, agentId, message, 12);
     const memoryContext = recalled.length
@@ -913,7 +955,7 @@ export function registerChatStreamRoutes(router: Router, ctx: AppContext): void 
         threadId,
         goal: message.slice(0, 500),
         stepsJson: JSON.stringify([
-          { kind: "user", id: userMessage.id },
+          { kind: "user", id: userMessageId },
           { kind: "recall", count: recalled.length, ids: recalled.map((memory) => memory.id) },
           { kind: "model", provider, model: finalModel, tokens: finalText.length },
           ...toolCalls.map((call) => ({ kind: "tool", ...call })),
@@ -971,6 +1013,7 @@ export function registerChatStreamRoutes(router: Router, ctx: AppContext): void 
       // gate above are untouched; only the model execution changes.
       if (openCodeCandidate && (await isOpenCodeAvailable())) {
         const bridgeModel = freeModelOrDefault(userModel);
+        void startPersistence();
         try {
           opencodeResult = await runOpenCodeTurn({
             ctx,
@@ -1059,6 +1102,8 @@ export function registerChatStreamRoutes(router: Router, ctx: AppContext): void 
         );
         try {
           if (provider === "ollama") await verifyOllamaModel(hostTarget, modelId, streamAbort.signal);
+          // Dispatch first, persist while the provider thinks.
+          void startPersistence();
           text = await requestUpstream(
             provider,
             config.endpoint,
@@ -1263,10 +1308,14 @@ export function registerChatStreamRoutes(router: Router, ctx: AppContext): void 
       );
       send("trace", { id: traceId, action: "chat.stream", decision: "INFO", hash: sha256Hex(visibleText) });
       const persisted = persistTurn(visibleText, traceId, model);
+      // "done" means persisted: the turn's own rows are on disk before the
+      // client is told the turn finished.
+      await startPersistence();
       send("done", {
         status: fatalError ? "error" : "completed",
         requestId: request.requestId,
         ...(fatalError ? { error: fatalError } : {}),
+        ...(storageError ? { storageError } : {}),
         messageId,
         threadId,
         agentId,
@@ -1291,10 +1340,12 @@ export function registerChatStreamRoutes(router: Router, ctx: AppContext): void 
       // The stream is already open here. A typed error frame and a terminal
       // `done` with status error are mandatory; an empty 200 is never allowed.
       send("error", chatError(code, reason.slice(0, 500), request.requestId));
+      await startPersistence();
       send("done", {
         status: "error",
         requestId: request.requestId,
         error: chatError(code, reason.slice(0, 500), request.requestId),
+        ...(storageError ? { storageError } : {}),
         messageId,
         threadId,
         agentId,

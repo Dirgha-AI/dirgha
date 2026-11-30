@@ -7,6 +7,7 @@
  */
 
 import type { AppContext } from "../http/context.ts";
+import type { WorkspacePlanRow } from "../types.ts";
 
 export const FREE_HOSTED_LIMIT = 10;
 
@@ -18,15 +19,28 @@ export interface QuotaView {
   plan: string;
 }
 
-export function isPaidWorkspace(ctx: AppContext, workspaceId: string): boolean {
-  const plan = ctx.repo.ensureWorkspacePlan(workspaceId, ctx.now().toISOString());
+/**
+ * Whether this workspace pays. `plan` lets a caller that already read the row
+ * pass it in: one turn used to look the same row up four times, and the row
+ * cannot change inside a turn. The quota *decision* is never cached.
+ */
+export function isPaidWorkspace(
+  ctx: AppContext,
+  workspaceId: string,
+  plan: WorkspacePlanRow = ctx.repo.ensureWorkspacePlan(workspaceId, ctx.now().toISOString()),
+): boolean {
   if (plan.status !== "active") return false;
   const name = (plan.plan || "community").toLowerCase();
   return !["community", "free", "free-trial", "trial"].includes(name);
 }
 
-export function quotaView(ctx: AppContext, userId: string, workspaceId: string): QuotaView {
-  const paid = isPaidWorkspace(ctx, workspaceId);
+export function quotaView(
+  ctx: AppContext,
+  userId: string,
+  workspaceId: string,
+  plan: WorkspacePlanRow = ctx.repo.ensureWorkspacePlan(workspaceId, ctx.now().toISOString()),
+): QuotaView {
+  const paid = isPaidWorkspace(ctx, workspaceId, plan);
   const row = ctx.repo.db
     .prepare("SELECT count FROM hosted_message_usage WHERE user_id = ?")
     .get(userId) as { count?: number } | undefined;
@@ -36,7 +50,7 @@ export function quotaView(ctx: AppContext, userId: string, workspaceId: string):
     limit: FREE_HOSTED_LIMIT,
     remaining: paid ? FREE_HOSTED_LIMIT : Math.max(0, FREE_HOSTED_LIMIT - used),
     paid,
-    plan: ctx.repo.workspacePlan(workspaceId)?.plan ?? "community",
+    plan: plan.plan || "community",
   };
 }
 
@@ -52,9 +66,10 @@ export function consumeHostedMessage(
   userId: string,
   workspaceId: string,
   requestId?: string,
+  plan: WorkspacePlanRow = ctx.repo.ensureWorkspacePlan(workspaceId, ctx.now().toISOString()),
 ): QuotaDecision {
-  if (isPaidWorkspace(ctx, workspaceId)) {
-    const quota = quotaView(ctx, userId, workspaceId);
+  if (isPaidWorkspace(ctx, workspaceId, plan)) {
+    const quota = quotaView(ctx, userId, workspaceId, plan);
     return { ok: true, quota };
   }
 
@@ -84,7 +99,7 @@ export function consumeHostedMessage(
     }
     throw error;
   }
-  const quota = quotaView(ctx, userId, workspaceId);
+  const quota = quotaView(ctx, userId, workspaceId, plan);
   if (blocked) return { ok: false, quota, body: freeLimitBody(quota, requestId) };
   return { ok: true, quota };
 }

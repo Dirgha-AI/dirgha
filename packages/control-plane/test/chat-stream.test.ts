@@ -356,3 +356,68 @@ test("a stalled Ollama preflight does not hold the first token", async () => {
     await server.close();
   }
 });
+
+test("a failed write-behind is reported on `done`, and a retry is idempotent", async () => {
+  const { server, workspaceId, csrf, cookie } = await setup();
+  const repo = server.repo as unknown as { createMessage: (input: unknown) => unknown };
+  const realCreateMessage = repo.createMessage.bind(server.repo);
+  try {
+    installStub([
+      tagsHandler(),
+      {
+        prefix: `${STUB_BASE}/v1/chat/completions`,
+        handle: () => sse([delta("Saved "), delta("work."), "data: [DONE]\n\n"]),
+      },
+    ]);
+
+    let failUserTurn = true;
+    repo.createMessage = (input: unknown) => {
+      const record = input as { role?: string };
+      if (failUserTurn && record.role === "user") throw new Error("disk full (forced by test)");
+      return realCreateMessage(input);
+    };
+
+    const body = {
+      workspaceId,
+      threadId: "thr_write_behind",
+      message: "Persist me exactly once.",
+      provider: "ollama",
+      model: "stub-model:latest",
+      hostTarget: STUB_BASE,
+      turnId: "turn-write-behind-1",
+    };
+
+    const first = await collect(await streamPost(server.baseUrl, body, csrf, cookie));
+    assert.deepEqual(
+      first.filter((frame) => frame.event === "token").map((frame) => frame.data.text),
+      ["Saved ", "work."],
+      "the answer reaches the client even when persisting it failed",
+    );
+    assert.equal(first.some((frame) => frame.event === "error"), false, "a storage failure is not a provider failure");
+    const firstDone = first.find((frame) => frame.event === "done");
+    assert.equal(firstDone?.data.status, "completed");
+    assert.equal(firstDone?.data.storageError?.code, "storage_error");
+    assert.match(String(firstDone?.data.storageError?.message), /disk full/);
+
+    const threadId = String(firstDone?.data.threadId);
+    const persisted = () =>
+      server.repo
+        .listThreadMessages(threadId, 100)
+        .filter((row) => row.role === "user" && row.content === "Persist me exactly once.");
+    assert.equal(persisted().length, 0, "the turn is honestly absent, not silently half-written");
+
+    // The retry carries the same turnId: it must store the turn once.
+    failUserTurn = false;
+    const retry = await collect(await streamPost(server.baseUrl, body, csrf, cookie));
+    const retryDone = retry.find((frame) => frame.event === "done");
+    assert.equal(retryDone?.data.storageError, undefined);
+    assert.equal(persisted().length, 1);
+
+    const again = await collect(await streamPost(server.baseUrl, body, csrf, cookie));
+    assert.equal(again.find((frame) => frame.event === "done")?.data.storageError, undefined);
+    assert.equal(persisted().length, 1, "a second retry of the same turn adds no duplicate message");
+  } finally {
+    repo.createMessage = realCreateMessage;
+    await server.close();
+  }
+});
