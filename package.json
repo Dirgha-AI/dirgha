@@ -59,6 +59,7 @@
     "build": "tsc -p tsconfig.json && node scripts/postbuild.mjs && node scripts/patch-ink-text-input.mjs",
     "build:native": "node ./bin/build-native.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "typecheck:control-plane": "tsc -p packages/control-plane/tsconfig.json --noEmit",
     "lint": "eslint src bin",
     "test": "npm run test:offline",
     "test:offline": "vitest run --dir src --config vitest.offline.config.ts && node --test ./bin/dirgha.test.mjs",

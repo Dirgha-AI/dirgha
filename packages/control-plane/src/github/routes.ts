@@ -7,7 +7,7 @@
  * never an error. Imports and PRs are Lokahi-checked and leave signed traces.
  */
 
-import type { AppContext } from "../http/context.ts";
+import type { AppContext, RequestContext } from "../http/context.ts";
 import { optionalString, requireString } from "../http/context.ts";
 import type { Router } from "../http/router.ts";
 import { ApiError, badRequest, conflict, forbidden, notFound } from "../http/errors.ts";
@@ -118,7 +118,7 @@ function githubRequest<T>(
 }
 
 /** A per-request token wins; otherwise use the encrypted OAuth token. */
-function resolveToken(ctx: AppContext, identity: Identity): string | undefined {
+function resolveToken(ctx: RequestContext, identity: Identity): string | undefined {
   const header = ctx.req.headers["x-github-token"];
   if (typeof header === "string" && header.trim().length > 0) {
     const token = header.trim();
@@ -135,7 +135,7 @@ function resolveToken(ctx: AppContext, identity: Identity): string | undefined {
   }
 }
 
-function requireToken(ctx: AppContext, identity: Identity): string {
+function requireToken(ctx: RequestContext, identity: Identity): string {
   const token = resolveToken(ctx, identity);
   if (!token) {
     throw new ApiError(400, "github_not_connected", "Sign in with GitHub or pass an x-github-token header");

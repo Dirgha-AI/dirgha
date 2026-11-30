@@ -37,6 +37,8 @@ interface TaskDto {
   action: string;
   args: Record<string, unknown>;
   status: string;
+  startedAt: string | null;
+  completedAt: string | null;
   verdict: string | null;
   output: string | null;
   reason: string | null;
