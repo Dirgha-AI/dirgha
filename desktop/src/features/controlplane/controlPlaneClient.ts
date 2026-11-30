@@ -1,0 +1,311 @@
+/**
+ * HTTP client for the Dirgha Control Plane.
+ *
+ * Every call goes through one place so three product rules hold everywhere:
+ * the token only ever travels in an Authorization header, a failure is turned
+ * into a named kind the UI can state plainly (`unreachable`, `unauthorized`,
+ * `expired`), and a response that is not the shape the contract promises is
+ * refused instead of rendered as if it were.
+ */
+
+import type {
+  ApprovalDecision,
+  ApprovalQueue,
+  ApprovalRecord,
+  ControlPlaneEvent,
+  ControlPlaneIdentity,
+  HealthResponse,
+  TraceLedger,
+  TraceRecord,
+  TraceVerification,
+} from "./controlPlaneContract";
+import {
+  asApproval,
+  asTraceRecord,
+  asVerification,
+  isRecord,
+} from "./controlPlaneContract";
+import {
+  normalizeBaseUrl,
+  sessionCsrfToken,
+  type ControlPlaneAuthMode,
+  type ControlPlaneConnection,
+} from "./controlPlaneConnection";
+import { readControlPlaneEvents, type StreamState } from "./sseStream";
+
+export type ControlPlaneErrorKind =
+  | "unreachable"
+  | "unauthorized"
+  | "forbidden"
+  | "not_found"
+  | "expired"
+  | "conflict"
+  | "rate_limited"
+  | "server"
+  | "http"
+  | "invalid_response"
+  | "unknown";
+
+export class ControlPlaneError extends Error {
+  constructor(
+    readonly kind: ControlPlaneErrorKind,
+    message: string,
+    readonly status?: number,
+    readonly code?: string,
+  ) {
+    super(message);
+    this.name = "ControlPlaneError";
+  }
+}
+
+export interface ControlPlaneTarget {
+  baseUrl: string;
+  authMode: ControlPlaneAuthMode;
+  token: string;
+}
+
+export function targetOf(connection: ControlPlaneConnection): ControlPlaneTarget {
+  return {
+    baseUrl: normalizeBaseUrl(connection.baseUrl),
+    authMode: connection.authMode,
+    token: connection.authMode === "token" ? connection.token.trim() : "",
+  };
+}
+
+export function targetKey(target: ControlPlaneTarget): string {
+  return `${target.baseUrl}|${target.authMode}|${target.token}`;
+}
+
+const DEFAULT_TIMEOUT_MS = 10_000;
+
+type FetchLike = typeof fetch;
+
+function errorKindForStatus(status: number): ControlPlaneErrorKind {
+  if (status === 401) return "unauthorized";
+  if (status === 403) return "forbidden";
+  if (status === 404) return "not_found";
+  if (status === 410) return "expired";
+  if (status === 409) return "conflict";
+  if (status === 429) return "rate_limited";
+  if (status >= 500) return "server";
+  return "http";
+}
+
+export class ControlPlaneClient {
+  constructor(
+    private readonly target: ControlPlaneTarget,
+    private readonly fetchImpl: FetchLike = globalThis.fetch.bind(globalThis),
+  ) {}
+
+  /** Headers shared by JSON calls and the event stream. */
+  private headers(extra: Record<string, string> = {}): Record<string, string> {
+    const headers: Record<string, string> = { accept: "application/json", ...extra };
+    if (this.target.authMode === "token" && this.target.token) {
+      headers.authorization = `Bearer ${this.target.token}`;
+    }
+    return headers;
+  }
+
+  private url(path: string): string {
+    return `${this.target.baseUrl}${path}`;
+  }
+
+  private credentials(): RequestCredentials {
+    return this.target.authMode === "session" ? "include" : "omit";
+  }
+
+  private async request<T>(
+    path: string,
+    init: { method?: string; body?: unknown; signal?: AbortSignal; timeoutMs?: number } = {},
+  ): Promise<T> {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), init.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+    const abort = (): void => controller.abort();
+    init.signal?.addEventListener("abort", abort, { once: true });
+    const mutating = (init.method ?? "GET") !== "GET";
+    try {
+      let response: Response;
+      try {
+        response = await this.fetchImpl(this.url(path), {
+          method: init.method ?? "GET",
+          headers: this.headers({
+            ...(init.body === undefined ? {} : { "content-type": "application/json" }),
+            ...(mutating && this.target.authMode === "session"
+              ? csrfHeader(sessionCsrfToken())
+              : {}),
+          }),
+          body: init.body === undefined ? undefined : JSON.stringify(init.body),
+          credentials: this.credentials(),
+          signal: controller.signal,
+          cache: "no-store",
+        });
+      } catch (error) {
+        if (init.signal?.aborted) throw error;
+        const timedOut = controller.signal.aborted;
+        throw new ControlPlaneError(
+          "unreachable",
+          timedOut
+            ? `No answer from ${this.url("")} within ${Math.round((init.timeoutMs ?? DEFAULT_TIMEOUT_MS) / 1000)}s.`
+            : `${this.url("")} did not answer. The control plane is not running, or the address is wrong.`,
+        );
+      }
+
+      const text = await response.text();
+      let parsed: unknown = null;
+      if (text) {
+        try {
+          parsed = JSON.parse(text) as unknown;
+        } catch {
+          throw new ControlPlaneError(
+            "invalid_response",
+            `${this.url(path)} answered ${response.status} with something that is not JSON.`,
+            response.status,
+          );
+        }
+      }
+
+      if (!response.ok) {
+        const apiError = isRecord(parsed) && isRecord(parsed.error) ? parsed.error : null;
+        const kind = errorKindForStatus(response.status);
+        const message =
+          typeof apiError?.message === "string" && apiError.message
+            ? apiError.message
+            : `${this.url(path)} answered ${response.status}.`;
+        throw new ControlPlaneError(
+          kind,
+          message,
+          response.status,
+          typeof apiError?.code === "string" ? apiError.code : undefined,
+        );
+      }
+      return parsed as T;
+    } finally {
+      clearTimeout(timeout);
+      init.signal?.removeEventListener("abort", abort);
+    }
+  }
+
+  async health(signal?: AbortSignal): Promise<HealthResponse> {
+    return this.request<HealthResponse>("/api/v1/health", { signal, timeoutMs: 4000 });
+  }
+
+  async identity(signal?: AbortSignal): Promise<ControlPlaneIdentity> {
+    const body = await this.request<{ user: ControlPlaneIdentity["user"]; workspaces: ControlPlaneIdentity["workspaces"] }>(
+      "/api/v1/auth/me",
+      { signal },
+    );
+    if (!isRecord(body) || !Array.isArray(body.workspaces)) {
+      throw new ControlPlaneError("invalid_response", "The session response has no workspaces.");
+    }
+    return body;
+  }
+
+  async traces(workspaceId: string, signal?: AbortSignal): Promise<TraceLedger> {
+    const body = await this.request<{ traces?: unknown; counts?: unknown }>(
+      `/api/v1/traces?workspaceId=${encodeURIComponent(workspaceId)}`,
+      { signal },
+    );
+    if (!isRecord(body) || !Array.isArray(body.traces)) {
+      throw new ControlPlaneError("invalid_response", "The trace ledger response has no traces.");
+    }
+    const traces = body.traces
+      .map(asTraceRecord)
+      .filter((trace): trace is TraceRecord => trace !== null);
+    const counts = isRecord(body.counts) ? body.counts : {};
+    return {
+      traces,
+      counts: {
+        total: typeof counts.total === "number" ? counts.total : traces.length,
+        valid: typeof counts.valid === "number" ? counts.valid : 0,
+        invalid: typeof counts.invalid === "number" ? counts.invalid : 0,
+      },
+    };
+  }
+
+  async trace(id: string, signal?: AbortSignal): Promise<TraceRecord> {
+    const body = await this.request<{ trace?: unknown }>(`/api/v1/traces/${encodeURIComponent(id)}`, {
+      signal,
+    });
+    const trace = isRecord(body) ? asTraceRecord(body.trace) : null;
+    if (!trace) throw new ControlPlaneError("invalid_response", "That trace response is unreadable.");
+    return trace;
+  }
+
+  /**
+   * Verify a bundle the client holds. The server signs nothing here — it
+   * recomputes the chain and checks the signature — so posting a mutated copy
+   * returns the real verdict for that copy.
+   */
+  async verify(
+    document: Record<string, unknown>,
+    options: { workspaceId?: string; publicKeyPem?: string } = {},
+    signal?: AbortSignal,
+  ): Promise<TraceVerification> {
+    const body = await this.request<unknown>("/api/v1/traces/verify", {
+      method: "POST",
+      body: {
+        trace: document,
+        ...(options.workspaceId ? { workspaceId: options.workspaceId } : {}),
+        ...(options.publicKeyPem ? { publicKeyPem: options.publicKeyPem } : {}),
+      },
+      signal,
+    });
+    const verification = asVerification(body);
+    if (!verification) {
+      throw new ControlPlaneError("invalid_response", "The verify response has no verdict.");
+    }
+    return verification;
+  }
+
+  async approvals(workspaceId: string, signal?: AbortSignal): Promise<ApprovalQueue> {
+    const body = await this.request<{ approvals?: unknown; serverTime?: unknown }>(
+      `/api/v1/approvals?workspaceId=${encodeURIComponent(workspaceId)}`,
+      { signal },
+    );
+    if (!isRecord(body) || !Array.isArray(body.approvals)) {
+      throw new ControlPlaneError("invalid_response", "The approval queue response has no approvals.");
+    }
+    const approvals = body.approvals
+      .map(asApproval)
+      .filter((approval): approval is ApprovalRecord => approval !== null);
+    return {
+      approvals,
+      serverTime: typeof body.serverTime === "string" ? body.serverTime : new Date().toISOString(),
+    };
+  }
+
+  async decide(
+    approvalId: string,
+    decision: ApprovalDecision,
+    signal?: AbortSignal,
+  ): Promise<ApprovalRecord> {
+    const body = await this.request<{ approval?: unknown }>(
+      `/api/v1/approvals/${encodeURIComponent(approvalId)}/decide`,
+      { method: "POST", body: { decision }, signal },
+    );
+    const approval = isRecord(body) ? asApproval(body.approval) : null;
+    if (!approval) throw new ControlPlaneError("invalid_response", "The decision response is unreadable.");
+    return approval;
+  }
+
+  /** Subscribe to `/api/v1/events`; the returned function stops it. */
+  subscribeEvents(
+    workspaceId: string,
+    onEvent: (event: ControlPlaneEvent) => void,
+    onState: (state: StreamState) => void,
+  ): () => void {
+    const controller = new AbortController();
+    void readControlPlaneEvents({
+      url: this.url(`/api/v1/events?workspaceId=${encodeURIComponent(workspaceId)}`),
+      headers: this.headers(),
+      credentials: this.credentials(),
+      handlers: { onEvent, onState },
+      signal: controller.signal,
+    });
+    return () => controller.abort();
+  }
+}
+
+function csrfHeader(token: string | null): Record<string, string> {
+  return token ? { "x-dirgha-csrf": token } : {};
+}

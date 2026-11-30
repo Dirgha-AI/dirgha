@@ -10,6 +10,7 @@ import {
   Search,
   Settings,
   ShieldAlert,
+  ShieldCheck,
   Sparkles,
   WandSparkles,
   X,
@@ -319,6 +320,14 @@ export function DesktopSidebar({
         >
           <Cable size={16} />
           {t("sidebar.mcp", "MCP")}
+        </button>
+        <button
+          type="button"
+          data-active={destination === "control-plane"}
+          onClick={() => onDestination("control-plane")}
+        >
+          <ShieldCheck size={16} />
+          {t("sidebar.controlPlane", "Control plane")}
         </button>
         <button
           type="button"
