@@ -547,6 +547,31 @@ export const MIGRATIONS: string[] = [
     SET seats = CASE plan WHEN 'team' THEN 25 WHEN 'pilot' THEN 10 ELSE 5 END
     WHERE seats = 0;
   `,
+  `
+  ALTER TABLE oauth_states ADD COLUMN nonce TEXT;
+
+  CREATE TABLE oidc_role_grants (
+    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    user_id      TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    role         TEXT NOT NULL CHECK (role IN ('admin','approver','viewer')),
+    group_name   TEXT,
+    created_at   TEXT NOT NULL,
+    updated_at   TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, user_id)
+  );
+  CREATE INDEX oidc_role_grants_user_idx ON oidc_role_grants(user_id);
+
+  CREATE TABLE oidc_logout_events (
+    id               TEXT PRIMARY KEY,
+    issuer           TEXT NOT NULL,
+    subject          TEXT,
+    session_id       TEXT,
+    jwt_id           TEXT NOT NULL UNIQUE,
+    revoked_sessions INTEGER NOT NULL,
+    received_at      TEXT NOT NULL
+  );
+  CREATE INDEX oidc_logout_events_subject_idx ON oidc_logout_events(issuer, subject);
+  `,
 ];
 
 export function migrate(db: DatabaseSync): void {

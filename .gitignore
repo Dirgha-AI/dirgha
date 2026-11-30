@@ -49,3 +49,6 @@ deploy/k8s/
 infra/helm/
 infra/terraform/
 results/gateway-latency-benchmark.json
+
+# SSO demo scratch state
+packages/control-plane/.sso-demo/

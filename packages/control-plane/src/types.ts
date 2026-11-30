@@ -204,6 +204,8 @@ export interface OAuthStateRow {
   createdAt: string;
   expiresAt: string;
   consumedAt: string | null;
+  /** OIDC only: the nonce the ID token must echo. */
+  nonce: string | null;
 }
 
 export interface WorkspacePlanRow {
@@ -505,4 +507,27 @@ export interface WorkspaceInviteRow {
   acceptedAt: string | null;
   acceptedBy: string | null;
   revokedAt: string | null;
+}
+
+// ── generic OIDC (enterprise SSO) ───────────────────────────────────────────
+
+/** A workspace role this deployment's SSO granted, and the claim that granted it. */
+export interface OidcRoleGrantRow {
+  workspaceId: string;
+  userId: string;
+  role: Role;
+  groupName: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** One verified back-channel logout, kept so a replay can be recognised. */
+export interface OidcLogoutEventRow {
+  id: string;
+  issuer: string;
+  subject: string | null;
+  sessionId: string | null;
+  jwtId: string;
+  revokedSessions: number;
+  receivedAt: string;
 }

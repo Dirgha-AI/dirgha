@@ -207,7 +207,7 @@ describe("oauth: provider availability", () => {
       "/api/v1/auth/providers",
     );
     assert.equal(off.status, 200);
-    assert.deepEqual(off.body, { github: false, google: false, password: true });
+    assert.deepEqual(off.body, { github: false, google: false, oidc: false, password: true });
 
     const configured = await startTestServer({
       oauth: configuredOAuth("http://127.0.0.1:9"),
@@ -217,7 +217,7 @@ describe("oauth: provider availability", () => {
       "GET",
       "/api/v1/auth/providers",
     );
-    assert.deepEqual(on.body, { github: true, google: true, password: true });
+    assert.deepEqual(on.body, { github: true, google: true, oidc: false, password: true });
     await configured.close();
     await server.close();
   });

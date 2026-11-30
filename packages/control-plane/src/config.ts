@@ -3,6 +3,8 @@
  * local default; nothing secret has a default.
  */
 
+import { loadOidcConfig, type OidcConfig } from "./auth/oidc-config.ts";
+
 export type OAuthProviderId = "github" | "google";
 
 export interface OAuthProviderConfig {
@@ -66,6 +68,8 @@ export interface AppConfig {
   /** A built `dirgha-web/dist`. When unset the API serves no files, exactly as before. */
   staticDir: string | null;
   oauth: OAuthConfig;
+  /** Enterprise SSO by generic OIDC. Disabled unless issuer, client id and secret all exist. */
+  oidc: OidcConfig;
   resend: ResendConfig;
   localModels: LocalModelConfig;
   billing: BillingConfig;
@@ -118,6 +122,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     approvalTtlSeconds: intFromEnv(env.DIRGHA_APPROVAL_TTL_SECONDS, 45),
     secureCookies: env.DIRGHA_SECURE_COOKIES === "1",
     staticDir: strFromEnv(env.STATIC_DIR),
+    oidc: loadOidcConfig(env),
     oauth: {
       redirectBase: strFromEnv(env.OAUTH_REDIRECT_BASE)?.replace(/\/+$/, "") ?? null,
       successPath: strFromEnv(env.OAUTH_SUCCESS_PATH),

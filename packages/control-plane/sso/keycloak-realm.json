@@ -1,0 +1,144 @@
+{
+  "realm": "dirgha",
+  "displayName": "Dirgha — SSO proof realm",
+  "enabled": true,
+  "sslRequired": "none",
+  "registrationAllowed": false,
+  "loginWithEmailAllowed": true,
+  "duplicateEmailsAllowed": false,
+  "resetPasswordAllowed": false,
+  "editUsernameAllowed": false,
+  "accessTokenLifespan": 300,
+  "ssoSessionIdleTimeout": 1800,
+  "ssoSessionMaxLifespan": 36000,
+  "comment": "DEMO REALM. Every credential in this file is a labelled demo value for a throwaway local Keycloak. Do not reuse any of it against a real deployment.",
+  "roles": {
+    "realm": [
+      { "name": "offline_access", "description": "${role_offline-access}" },
+      { "name": "uma_authorization", "description": "${role_uma_authorization}" }
+    ]
+  },
+  "groups": [
+    {
+      "name": "dirgha-approvers",
+      "path": "/dirgha-approvers",
+      "subGroups": []
+    }
+  ],
+  "users": [
+    {
+      "username": "ada",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Ada",
+      "lastName": "Lovelace",
+      "email": "ada@example.com",
+      "comment": "DEMO USER. In group dirgha-approvers, so OIDC_ROLE_MAP grants approver.",
+      "credentials": [{ "type": "password", "value": "demo-password-ada", "temporary": false }],
+      "groups": ["/dirgha-approvers"],
+      "realmRoles": ["offline_access", "uma_authorization"]
+    },
+    {
+      "username": "grace",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Grace",
+      "lastName": "Hopper",
+      "email": "grace@example.com",
+      "comment": "DEMO USER. In no mapped group, so this deployment's default role applies (viewer, never admin).",
+      "credentials": [{ "type": "password", "value": "demo-password-grace", "temporary": false }],
+      "groups": [],
+      "realmRoles": ["offline_access", "uma_authorization"]
+    }
+  ],
+  "clients": [
+    {
+      "clientId": "dirgha-console",
+      "name": "Dirgha control plane",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "bearerOnly": false,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "secret": "dirgha-demo-client-secret",
+      "rootUrl": "http://127.0.0.1:4100",
+      "baseUrl": "/",
+      "redirectUris": ["http://127.0.0.1:4100/api/auth/callback/oidc"],
+      "webOrigins": ["http://127.0.0.1:4100"],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://127.0.0.1:4100##",
+        "backchannel.logout.url": "http://127.0.0.1:4100/api/auth/backchannel/oidc",
+        "backchannel.logout.session.required": "true",
+        "backchannel.logout.revoke.offline.tokens": "false"
+      },
+      "comment": "DEMO SECRET (dirgha-demo-client-secret). A real deployment registers its own client and puts the secret in OIDC_CLIENT_SECRET.",
+      "protocolMappers": [
+        {
+          "name": "groups",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-group-membership-mapper",
+          "consentRequired": false,
+          "config": {
+            "claim.name": "groups",
+            "full.path": "false",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        },
+        {
+          "name": "email",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-property-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "email",
+            "claim.name": "email",
+            "jsonType.label": "String",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        },
+        {
+          "name": "email verified",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-property-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "emailVerified",
+            "claim.name": "email_verified",
+            "jsonType.label": "boolean",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        },
+        {
+          "name": "name",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-full-name-mapper",
+          "consentRequired": false,
+          "config": {
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        }
+      ]
+    }
+  ],
+  "defaultDefaultClientScopes": [
+    "role_list",
+    "profile",
+    "email",
+    "roles",
+    "web-origins",
+    "acr",
+    "basic"
+  ]
+}

@@ -1,0 +1,48 @@
+# Reproducible SSO proof: Keycloak as the enterprise IdP.
+#
+# One command brings this up and imports the demo realm:
+#
+#   cd packages/control-plane
+#   docker compose -f docker-compose.sso.yml up
+#
+# Keycloak serves the realm "dirgha" on http://127.0.0.1:8080, whose discovery
+# document is at /realms/dirgha/.well-known/openid-configuration. Everything in
+# sso/keycloak-realm.json — the two demo users, their passwords, and the client
+# secret — is a labelled demo value for a throwaway local container. Nothing
+# here belongs in a real deployment.
+#
+# Secrets this file needs come from the environment with an empty default so a
+# missing value fails loudly at the container instead of shipping a credential.
+
+name: dirgha-sso
+
+services:
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.0
+    command:
+      - start-dev
+      - --import-realm
+      - --http-port=8080
+      - --hostname-strict=false
+    environment:
+      # Admin console credentials. Demo defaults are published in the README.
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN:-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-dirgha-demo-admin}
+      # A real client secret for the "dirgha-console" client, if you replaced
+      # the demo one in the realm import.
+      DIRGHA_OIDC_CLIENT_SECRET: ${DIRGHA_OIDC_CLIENT_SECRET:-}
+      KC_HEALTH_ENABLED: "true"
+      KC_LOG_LEVEL: info
+    ports:
+      - "${KEYCLOAK_PORT:-8080}:8080"
+    volumes:
+      - ./sso:/opt/keycloak/data/import:ro
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - exec 3<>/dev/tcp/127.0.0.1/8080 && echo -e 'GET /realms/dirgha/.well-known/openid-configuration HTTP/1.0\r\n\r\n' >&3 && head -c 200 <&3 | grep -q issuer
+      interval: 5s
+      timeout: 3s
+      retries: 40
+      start_period: 20s
+    restart: "no"
