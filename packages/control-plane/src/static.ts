@@ -90,6 +90,16 @@ export function createStaticHandler(rootDir: string): StaticHandler {
         send(req, res, candidate, 200);
         return true;
       }
+      // A deep link resolves to its own prerendered page before the SPA shell:
+      // `/app/` and `/app` → `app/index.html`, `/pricing` → `pricing.html`.
+      // Serving the shell for these made every self-hosted deep link hydrate
+      // the marketing home page against a route it did not own.
+      for (const page of [`${candidate}/index.html`, `${candidate}.html`]) {
+        if (isFile(page)) {
+          send(req, res, page, 200);
+          return true;
+        }
+      }
       if (!isFile(indexFile)) return false;
       if (extname(decoded) !== "") {
         // A missing asset is a miss, not a page: only routes take the fallback.

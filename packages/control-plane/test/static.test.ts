@@ -14,11 +14,16 @@ import assert from "node:assert/strict";
 import { api, startTestServer } from "./support.ts";
 
 const INDEX_HTML = "<!doctype html><html><body><div id=\"app\"></div></body></html>";
+const APP_HTML = "<!doctype html><html><body><main id=\"console\">console</main></body></html>";
+const PRICING_HTML = "<!doctype html><html><body><main id=\"pricing\">pricing</main></body></html>";
 
 function makeDist(): { dir: string; cleanup(): void } {
   const dir = mkdtempSync(join(tmpdir(), "dirgha-dist-"));
   mkdirSync(join(dir, "assets"), { recursive: true });
+  mkdirSync(join(dir, "app"), { recursive: true });
   writeFileSync(join(dir, "index.html"), INDEX_HTML);
+  writeFileSync(join(dir, "app", "index.html"), APP_HTML);
+  writeFileSync(join(dir, "pricing.html"), PRICING_HTML);
   writeFileSync(join(dir, "assets", "app.js"), "console.log('console');\n");
   writeFileSync(join(dir, "assets", "app.css"), "body{margin:0}\n");
   writeFileSync(join(dir, "favicon.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>");
@@ -59,6 +64,43 @@ describe("static hosting", () => {
       assert.equal(response.status, 200, `${path} should fall back to index.html`);
       assert.equal(await response.text(), INDEX_HTML);
     }
+
+    await server.close();
+    dist.cleanup();
+  });
+
+  it("serves a deep link its own prerendered page before the shell", async () => {
+    const dist = makeDist();
+    const server = await startTestServer({ staticDir: dist.dir });
+
+    const nested = await fetch(`${server.baseUrl}/app`, { headers: { accept: "text/html" } });
+    assert.equal(nested.status, 200);
+    assert.equal(await nested.text(), APP_HTML, "/app must serve app/index.html, not the shell");
+
+    const nestedSlash = await fetch(`${server.baseUrl}/app/`, { headers: { accept: "text/html" } });
+    assert.equal(await nestedSlash.text(), APP_HTML);
+
+    const prerendered = await fetch(`${server.baseUrl}/pricing`, { headers: { accept: "text/html" } });
+    assert.equal(prerendered.status, 200);
+    assert.equal(await prerendered.text(), PRICING_HTML, "/pricing must serve pricing.html");
+
+    const unknown = await fetch(`${server.baseUrl}/console/settings/tokens`, { headers: { accept: "text/html" } });
+    assert.equal(unknown.status, 200);
+    assert.equal(await unknown.text(), INDEX_HTML, "an unrouted path still falls back to the shell");
+
+    await server.close();
+    dist.cleanup();
+  });
+
+  it("refuses a traversal path before any deep-link resolution", async () => {
+    const dist = makeDist();
+    const server = await startTestServer({ staticDir: dist.dir });
+
+    const response = await fetch(`${server.baseUrl}/%2e%2e%2f%2e%2e%2fetc%2fpasswd`, {
+      headers: { accept: "text/html" },
+    });
+    assert.notEqual(response.status, 200);
+    assert.ok(!(await response.text()).includes("root:"));
 
     await server.close();
     dist.cleanup();
