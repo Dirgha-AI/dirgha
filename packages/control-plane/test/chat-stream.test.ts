@@ -311,3 +311,48 @@ test("quota-blocked turn returns typed HTTP 402 JSON and never opens a stream", 
     await server.close();
   }
 });
+
+test("a stalled Ollama preflight does not hold the first token", async () => {
+  const { server, workspaceId, csrf, cookie } = await setup();
+  try {
+    installStub([
+      {
+        prefix: `${STUB_BASE}/api/tags`,
+        // Headers arrive, the body never does. The preflight used to await
+        // json() here with no deadline at all.
+        handle: () =>
+          new Response(new ReadableStream<Uint8Array>({ start() {} }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          }),
+      },
+      {
+        prefix: `${STUB_BASE}/v1/chat/completions`,
+        handle: () => sse([delta("Hello "), "data: [DONE]\n\n"]),
+      },
+    ]);
+    const started = Date.now();
+    const response = await streamPost(
+      server.baseUrl,
+      {
+        workspaceId,
+        message: "Say hello.",
+        provider: "ollama",
+        model: "stub-model:latest",
+        hostTarget: STUB_BASE,
+      },
+      csrf,
+      cookie,
+    );
+    const frames = await collect(response);
+    const elapsed = Date.now() - started;
+    assert.equal(response.status, 200);
+    assert.deepEqual(
+      frames.filter((frame) => frame.event === "token").map((frame) => frame.data.text),
+      ["Hello "],
+    );
+    assert.ok(elapsed < 2_000, `first token waited ${elapsed}ms on a stalled preflight`);
+  } finally {
+    await server.close();
+  }
+});

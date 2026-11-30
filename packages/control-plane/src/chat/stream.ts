@@ -251,10 +251,15 @@ function withAbort(signal: AbortSignal | undefined, timeoutMs: number): AbortSig
 }
 
 /**
- * Verify that the requested Ollama model is actually present before opening a
- * token stream. A missing model used to surface only as a swallowed 404.
+ * How long the Ollama preflight may hold the first token. A probe that has not
+ * answered by then is treated as no verdict rather than as an outage: the
+ * completion call is the authority, and a slow `/api/tags` used to add its full
+ * 2 s to every local turn.
  */
-async function verifyOllamaModel(
+const OLLAMA_PROBE_DEADLINE_MS = 500;
+
+/** Verify the requested Ollama model exists. Throws only on an answer we trust. */
+async function probeOllama(
   hostTarget: string | undefined,
   model: string,
   signal: AbortSignal | undefined,
@@ -264,7 +269,7 @@ async function verifyOllamaModel(
     .replace(/\/v1\/chat\/completions$/, "");
   let response: Response;
   try {
-    response = await fetch(`${base}/api/tags`, { signal: withAbort(signal, 2_000) });
+    response = await fetch(`${base}/api/tags`, { signal: withAbort(signal, OLLAMA_PROBE_DEADLINE_MS) });
   } catch {
     throw upstreamError("Ollama is not reachable; no local provider is available", 0, "provider_unreachable");
   }
@@ -278,6 +283,31 @@ async function verifyOllamaModel(
   const available = names.some((name) => name === model || name.split(":")[0] === model.split(":")[0]);
   if (names.length > 0 && !available) {
     throw upstreamError(`Ollama model "${model}" is not installed`, 404, "model_not_available");
+  }
+}
+
+/**
+ * Verify the requested Ollama model is present before opening a token stream.
+ * The probe is bounded end to end — headers and body — so a provider that
+ * accepts the connection and then stalls cannot sit in front of the first token.
+ */
+async function verifyOllamaModel(
+  hostTarget: string | undefined,
+  model: string,
+  signal: AbortSignal | undefined,
+): Promise<void> {
+  const probe = probeOllama(hostTarget, model, signal);
+  const deadline = new Promise<"deadline">((resolve) => {
+    const timer = setTimeout(() => resolve("deadline"), OLLAMA_PROBE_DEADLINE_MS);
+    timer.unref?.();
+  });
+  const outcome = await Promise.race([
+    probe.then(() => "probe" as const),
+    deadline,
+  ]);
+  if (outcome === "deadline") {
+    probe.catch(() => undefined);
+    return;
   }
 }
 
