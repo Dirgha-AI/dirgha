@@ -244,3 +244,51 @@ describe("threads: messages", () => {
     await fx.server.close();
   });
 });
+
+describe("threads: rename", () => {
+  it("renames a thread over PATCH and the list reflects it", async () => {
+    const fx = await fixture();
+    const thread = await createThread(fx, "Untitled");
+
+    // PATCH /api/v1/workspaces/:wid/threads/:tid
+    const renamed = await api<{ thread: ThreadDto }>(
+      fx.server.baseUrl,
+      "PATCH",
+      `${threadsPath(fx.workspaceId)}/${thread.id}`,
+      { body: { title: "Release checklist" }, cookie: fx.owner.cookie, csrf: fx.owner.csrfToken },
+    );
+    assert.equal(renamed.status, 200, JSON.stringify(renamed.body));
+    assert.equal(renamed.body.thread.title, "Release checklist");
+
+    const listed = await api<{ threads: ThreadDto[] }>(fx.server.baseUrl, "GET", threadsPath(fx.workspaceId), {
+      cookie: fx.owner.cookie,
+    });
+    assert.equal(listed.body.threads.find((row) => row.id === thread.id)?.title, "Release checklist");
+
+    await fx.server.close();
+  });
+
+  it("refuses an empty title and a thread in another workspace", async () => {
+    const fx = await fixture();
+    const thread = await createThread(fx, "Keep me");
+    const other = await createWorkspace(fx.server, fx.owner, "Elsewhere");
+
+    const empty = await api(
+      fx.server.baseUrl,
+      "PATCH",
+      `${threadsPath(fx.workspaceId)}/${thread.id}`,
+      { body: { title: "" }, cookie: fx.owner.cookie, csrf: fx.owner.csrfToken },
+    );
+    assert.equal(empty.status, 400);
+
+    const crossed = await api(
+      fx.server.baseUrl,
+      "PATCH",
+      `${threadsPath(other.id)}/${thread.id}`,
+      { body: { title: "Hijacked" }, cookie: fx.owner.cookie, csrf: fx.owner.csrfToken },
+    );
+    assert.equal(crossed.status, 404, "a thread id alone must not reach across workspaces");
+
+    await fx.server.close();
+  });
+});

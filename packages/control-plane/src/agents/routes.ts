@@ -278,6 +278,19 @@ export function registerAgentRoutes(router: Router, _ctx: AppContext): void {
     return { status: 201, body: { thread: threadDto(row) } };
   });
 
+  router.patch("/api/v1/workspaces/:wid/threads/:tid", async (ctx) => {
+    const identity = requireIdentity(ctx);
+    requireCsrf(ctx, identity);
+    const workspaceId = ctx.params.wid as string;
+    requireWorkspaceRole(ctx, identity, workspaceId, "approver");
+    const title = requireString(ctx.body, "title", { maxLength: 160 });
+    const renamed = ctx.repo.renameThread(workspaceId, ctx.params.tid as string, title, ctx.now().toISOString());
+    if (!renamed) throw notFound("Thread not found");
+    const thread = ctx.repo.threadById(ctx.params.tid as string);
+    if (!thread) throw notFound("Thread not found");
+    return { body: { thread: threadDto(thread) } };
+  });
+
   router.delete("/api/v1/workspaces/:wid/threads/:tid", async (ctx) => {
     const identity = requireIdentity(ctx);
     requireCsrf(ctx, identity);

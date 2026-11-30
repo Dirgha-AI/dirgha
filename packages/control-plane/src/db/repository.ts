@@ -2097,6 +2097,14 @@ export class Repository {
     this.db.prepare("UPDATE agent_threads SET updated_at = ? WHERE id = ?").run(at, id);
   }
 
+  /** Rename a thread. Scoped by workspace so a thread id alone cannot reach across tenants. */
+  renameThread(workspaceId: string, id: string, title: string, at: string): boolean {
+    const result = this.db
+      .prepare("UPDATE agent_threads SET title = ?, updated_at = ? WHERE id = ? AND workspace_id = ?")
+      .run(title, at, id, workspaceId);
+    return Number(result.changes) > 0;
+  }
+
   deleteThread(workspaceId: string, id: string): boolean {
     const result = this.transaction(() => {
       this.db.prepare("DELETE FROM agent_messages WHERE thread_id = ?").run(id);
