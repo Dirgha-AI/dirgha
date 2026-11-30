@@ -1,0 +1,231 @@
+/**
+ * Wire types for the Dirgha Control Plane, mirrored from
+ * `packages/control-plane/src/{traces,approvals,routes}.ts`.
+ *
+ * These are the shapes the API actually returns, not a convenient summary of
+ * them: `GET /api/v1/traces/:id` hands back the whole stored bundle so the
+ * desktop can re-verify it locally and post a mutated copy back, and an
+ * approval carries its Ed25519 decision ticket so the drawer can show what a
+ * decision was bound to. Anything the client cannot parse is rejected at the
+ * boundary rather than rendered half-known.
+ */
+
+export type TraceVerdict = "ALLOW" | "REFUSE" | "ESCALATE" | "APPROVED" | "INFO";
+
+export type TraceEntryKind = "manifest" | "policy_decision" | "approval" | "note";
+
+export type ApprovalStatus = "pending" | "approved" | "refused" | "expired";
+
+export type TraceSource = "cli" | "gateway" | "lokahi" | "demo" | "api";
+
+export interface TraceEntry {
+  seq: number;
+  ts: string;
+  kind: TraceEntryKind;
+  subject: string;
+  verdict: TraceVerdict;
+  reason: string;
+  detail: Record<string, unknown> | null;
+  prevHash: string;
+  hash: string;
+}
+
+export interface TraceVerification {
+  valid: boolean;
+  chainValid?: boolean;
+  signatureValid?: boolean;
+  /** Entries hashed and checked; on failure, the count reached before the stop. */
+  checkedCount: number;
+  /** Zero-based index of the first entry that failed. */
+  failedIndex?: number;
+  reason?: string;
+}
+
+export interface TraceRecord {
+  id: string;
+  workspaceId: string;
+  source: TraceSource | string;
+  traceId: string;
+  entryCount: number;
+  chainHead: string;
+  signerFingerprint: string | null;
+  valid: boolean;
+  verificationReason: string | null;
+  createdAt: string;
+  publicKeyPem: string;
+  entries: TraceEntry[];
+  /** The signed RFC 8785 bundle exactly as stored; what Verify re-checks. */
+  document: Record<string, unknown>;
+}
+
+export interface TraceLedger {
+  traces: TraceRecord[];
+  counts: { total: number; valid: number; invalid: number };
+}
+
+export interface ApprovalRecord {
+  id: string;
+  workspaceId: string;
+  tool: string;
+  action: string;
+  target: string;
+  input: unknown;
+  hostDigest: string;
+  ruleId: string | null;
+  ttlSeconds: number;
+  requestedAt: string;
+  expiresAt: string;
+  status: ApprovalStatus;
+  decidedAt: string | null;
+  decidedBy: string | null;
+  decisionNote: string | null;
+  decisionSignature: string | null;
+  /** Computed by the server at read time; still re-derived against a synced clock. */
+  secondsRemaining: number;
+}
+
+export interface ApprovalQueue {
+  approvals: ApprovalRecord[];
+  /** The server's clock when the list was built; the drawer counts against it. */
+  serverTime: string;
+}
+
+export interface ControlPlaneEvent {
+  id: string;
+  workspaceId: string;
+  type: string;
+  payload: unknown;
+  createdAt: string;
+}
+
+export interface ControlPlaneUser {
+  id: string;
+  email: string;
+  name: string;
+}
+
+export interface ControlPlaneWorkspace {
+  id: string;
+  name: string;
+  slug: string;
+  role?: string;
+}
+
+export interface ControlPlaneIdentity {
+  user: ControlPlaneUser;
+  workspaces: ControlPlaneWorkspace[];
+}
+
+export interface HealthResponse {
+  status: string;
+  service: string;
+  version: string;
+  time: string;
+}
+
+export interface DecisionResponse {
+  approval: ApprovalRecord;
+}
+
+/** The one place a decision can be sent from. */
+export type ApprovalDecision = "approve" | "refuse";
+
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function asString(value: unknown, fallback = ""): string {
+  return typeof value === "string" ? value : fallback;
+}
+
+function asTraceEntry(value: unknown): TraceEntry | null {
+  if (!isRecord(value)) return null;
+  if (typeof value.seq !== "number" || typeof value.hash !== "string") return null;
+  return {
+    seq: value.seq,
+    ts: asString(value.ts),
+    kind: asString(value.kind) as TraceEntryKind,
+    subject: asString(value.subject),
+    verdict: asString(value.verdict).toUpperCase() as TraceVerdict,
+    reason: asString(value.reason),
+    detail: isRecord(value.detail) ? value.detail : null,
+    prevHash: asString(value.prevHash),
+    hash: value.hash,
+  };
+}
+
+export function asTraceRecord(value: unknown): TraceRecord | null {
+  if (!isRecord(value)) return null;
+  if (typeof value.id !== "string" || !isRecord(value.document)) return null;
+  const entries = Array.isArray(value.entries)
+    ? value.entries.map(asTraceEntry).filter((entry): entry is TraceEntry => entry !== null)
+    : [];
+  return {
+    id: value.id,
+    workspaceId: asString(value.workspaceId),
+    source: asString(value.source, "api"),
+    traceId: asString(value.traceId),
+    entryCount: typeof value.entryCount === "number" ? value.entryCount : entries.length,
+    chainHead: asString(value.chainHead),
+    signerFingerprint: typeof value.signerFingerprint === "string" ? value.signerFingerprint : null,
+    valid: value.valid === true,
+    verificationReason: typeof value.verificationReason === "string" ? value.verificationReason : null,
+    createdAt: asString(value.createdAt),
+    publicKeyPem: asString(value.publicKeyPem),
+    entries,
+    document: value.document,
+  };
+}
+
+export function asApproval(value: unknown): ApprovalRecord | null {
+  if (!isRecord(value)) return null;
+  if (typeof value.id !== "string" || typeof value.tool !== "string") return null;
+  const status = asString(value.status, "pending");
+  if (!["pending", "approved", "refused", "expired"].includes(status)) return null;
+  return {
+    id: value.id,
+    workspaceId: asString(value.workspaceId),
+    tool: value.tool,
+    action: asString(value.action),
+    target: asString(value.target),
+    input: value.input,
+    hostDigest: asString(value.hostDigest),
+    ruleId: typeof value.ruleId === "string" ? value.ruleId : null,
+    ttlSeconds: typeof value.ttlSeconds === "number" ? value.ttlSeconds : 45,
+    requestedAt: asString(value.requestedAt),
+    expiresAt: asString(value.expiresAt),
+    status: status as ApprovalStatus,
+    decidedAt: typeof value.decidedAt === "string" ? value.decidedAt : null,
+    decidedBy: typeof value.decidedBy === "string" ? value.decidedBy : null,
+    decisionNote: typeof value.decisionNote === "string" ? value.decisionNote : null,
+    decisionSignature:
+      typeof value.decisionSignature === "string" ? value.decisionSignature : null,
+    secondsRemaining:
+      typeof value.secondsRemaining === "number" ? value.secondsRemaining : 0,
+  };
+}
+
+export function asVerification(value: unknown): TraceVerification | null {
+  if (!isRecord(value) || typeof value.valid !== "boolean") return null;
+  return {
+    valid: value.valid,
+    chainValid: typeof value.chainValid === "boolean" ? value.chainValid : undefined,
+    signatureValid:
+      typeof value.signatureValid === "boolean" ? value.signatureValid : undefined,
+    checkedCount: typeof value.checkedCount === "number" ? value.checkedCount : 0,
+    failedIndex: typeof value.failedIndex === "number" ? value.failedIndex : undefined,
+    reason: typeof value.reason === "string" ? value.reason : undefined,
+  };
+}
+
+export function asControlPlaneEvent(value: unknown): ControlPlaneEvent | null {
+  if (!isRecord(value)) return null;
+  if (typeof value.id !== "string" || typeof value.type !== "string") return null;
+  return {
+    id: value.id,
+    workspaceId: asString(value.workspaceId),
+    type: value.type,
+    payload: value.payload,
+    createdAt: asString(value.createdAt),
+  };
+}

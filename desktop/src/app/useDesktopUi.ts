@@ -8,7 +8,8 @@ export type DesktopDestination =
   | "automations"
   | "skills"
   | "plugins"
-  | "mcp";
+  | "mcp"
+  | "control-plane";
 export type DesktopInspectorTab =
   | "changes"
   | "files"
