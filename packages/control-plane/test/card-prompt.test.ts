@@ -8,8 +8,9 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { buildSystemPrompt } from "../src/chat/stream.ts";
-import { CARD_PROMPT_MAX_CHARS, DIRGHA_CARD_PROMPT } from "../src/chat/card-prompt.ts";
+import { CARD_PROMPT_MAX_CHARS, CARD_PROMPT_SHA256, DIRGHA_CARD_PROMPT } from "../src/chat/card-prompt.ts";
 
 const FILES = ["index.html", "styles.css", "app.js"];
 
@@ -46,6 +47,15 @@ test("the card spec stays inside a sane token budget", () => {
   assert.ok(
     approxTokens(buildSystemPrompt(FILES, { cards: true })) <= 700,
     "a whole chat system prompt stays under about 700 tokens",
+  );
+});
+
+test("the vendored block still matches the web repo's pin", () => {
+  const digest = createHash("sha256").update(DIRGHA_CARD_PROMPT, "utf8").digest("hex");
+  assert.equal(
+    digest,
+    CARD_PROMPT_SHA256,
+    "the card block changed; copy the new text to dirgha-web/src/lib/dirghaCard.ts and move CARD_PROMPT_SHA256 in both repos together",
   );
 });
 

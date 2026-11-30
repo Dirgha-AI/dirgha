@@ -15,6 +15,18 @@
 /** Ceiling for the whole block, in characters, around 400 tokens. */
 export const CARD_PROMPT_MAX_CHARS = 1_600;
 
+/**
+ * The sha256 of `DIRGHA_CARD_PROMPT`, identical to the constant of the same
+ * name in `dirgha-web/src/lib/dirghaCard.ts`.
+ *
+ * Two repositories hold one string, and neither can import the other, so this
+ * number is the pin: each repo's own suite asserts that its local block hashes
+ * to it, and a change to either format fails that repo's tests until both
+ * constants move together. Drift becomes a red test instead of a note in a
+ * header.
+ */
+export const CARD_PROMPT_SHA256 = "6167e9d1b0a6eda83aa692c916ac61cb1bd791f1dd68aa6edb92cf6052a835f3";
+
 export const DIRGHA_CARD_PROMPT = `You may include structured cards in a reply by writing a fenced code block whose language is \`dirgha-card\` and whose body is JSON. Three types:
 
 table: {"type":"table","title":"optional","columns":[{"key":"team","label":"Team","align":"left|center|right"}],"rows":[{"team":"Platform"}]} — up to 12 columns, 200 rows; cells are strings, numbers, booleans or null.
