@@ -92,6 +92,49 @@ describe("static hosting", () => {
     dist.cleanup();
   });
 
+  it("gives a console deep link the console shell, never the marketing one", async () => {
+    const dist = makeDist();
+    const server = await startTestServer({ staticDir: dist.dir });
+
+    // No page of its own; the nearest prerendered ancestor is `app/`.
+    for (const path of ["/app/runs", "/app/runs/run_123", "/app/settings/tokens/"]) {
+      const response = await fetch(`${server.baseUrl}${path}`, { headers: { accept: "text/html" } });
+      assert.equal(response.status, 200, `${path} returned ${response.status}`);
+      const body = await response.text();
+      assert.match(body, /id="console"/, `${path} must serve the console shell by ancestor probe`);
+      assert.doesNotMatch(body, /id="app"/, `${path} must not serve the marketing shell`);
+    }
+
+    // Nothing prerendered above it, so route-aware fallback decides.
+    for (const path of ["/r/abc123", "/r/abc123/", "/app-x"]) {
+      const response = await fetch(`${server.baseUrl}${path}`, { headers: { accept: "text/html" } });
+      assert.equal(response.status, 200, `${path} returned ${response.status}`);
+      const body = await response.text();
+      if (path.startsWith("/r/")) {
+        assert.match(body, /id="console"/, `${path} must serve the console shell`);
+      } else {
+        // `/app-x` is not a console route: the marketing shell is correct there.
+        assert.match(body, /id="app"/, `${path} is not a console route`);
+      }
+    }
+
+    await server.close();
+    dist.cleanup();
+  });
+
+  it("falls back to the marketing shell when no console shell was built", async () => {
+    const dist = makeDist();
+    rmSync(join(dist.dir, "app"), { recursive: true, force: true });
+    const server = await startTestServer({ staticDir: dist.dir });
+
+    const response = await fetch(`${server.baseUrl}/app/runs`, { headers: { accept: "text/html" } });
+    assert.equal(response.status, 200);
+    assert.equal(await response.text(), INDEX_HTML, "a missing console shell must not break the route");
+
+    await server.close();
+    dist.cleanup();
+  });
+
   it("refuses a traversal path before any deep-link resolution", async () => {
     const dist = makeDist();
     const server = await startTestServer({ staticDir: dist.dir });

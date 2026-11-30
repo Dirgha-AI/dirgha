@@ -68,6 +68,26 @@ function send(req: IncomingMessage, res: ServerResponse, path: string, status: n
 export function createStaticHandler(rootDir: string): StaticHandler {
   const root = resolve(rootDir);
   const indexFile = resolve(root, "index.html");
+  /** The console's own prerendered shell; client routes under /app and /r belong to it. */
+  const consoleShell = resolve(root, "app", "index.html");
+
+  /** Inside the root, and not the root itself. */
+  function insideRoot(path: string): boolean {
+    return path !== root && path.startsWith(`${root}${sep}`);
+  }
+
+  /**
+   * A client route rendered by the console rather than the marketing site.
+   * `/r/<token>` is a shared run record, which is a console page too.
+   */
+  function isConsoleRoute(pathname: string): boolean {
+    return (
+      pathname === "/app" ||
+      pathname.startsWith("/app/") ||
+      pathname === "/r" ||
+      pathname.startsWith("/r/")
+    );
+  }
 
   return {
     handle(req, res, pathname) {
@@ -100,6 +120,23 @@ export function createStaticHandler(rootDir: string): StaticHandler {
           return true;
         }
       }
+      // `/app/runs` has no page of its own, but `/app` does. Walk up to the
+      // nearest ancestor that was prerendered, so a console deep link still
+      // arrives as the console shell rather than the marketing one.
+      if (extname(decoded) === "") {
+        let ancestor = decoded.replace(/\/+$/, "");
+        for (;;) {
+          const cut = ancestor.lastIndexOf("/");
+          if (cut <= 0) break;
+          ancestor = ancestor.slice(0, cut);
+          const page = resolve(root, `.${ancestor}/index.html`);
+          if (!insideRoot(page)) break;
+          if (isFile(page)) {
+            send(req, res, page, 200);
+            return true;
+          }
+        }
+      }
       if (!isFile(indexFile)) return false;
       if (extname(decoded) !== "") {
         // A missing asset is a miss, not a page: only routes take the fallback.
@@ -107,7 +144,12 @@ export function createStaticHandler(rootDir: string): StaticHandler {
         res.end(JSON.stringify({ error: { code: "not_found", message: `No such asset ${decoded}` } }));
         return true;
       }
-      send(req, res, indexFile, 200);
+      // Nothing was prerendered for this route. The console's client routes
+      // must still get the console shell, because the marketing shell mounts a
+      // site that does not own them — and a cold visitor to a shared run link
+      // would see the marketing title before hydration.
+      const shell = isConsoleRoute(decoded) && isFile(consoleShell) ? consoleShell : indexFile;
+      send(req, res, shell, 200);
       return true;
     },
   };
