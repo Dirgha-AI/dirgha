@@ -73,6 +73,23 @@ export interface AppConfig {
   resend: ResendConfig;
   localModels: LocalModelConfig;
   billing: BillingConfig;
+  acp: AcpConfig;
+}
+
+/**
+ * The ACP agent host. `agentCommand` is the only agent this deployment will
+ * spawn unless a session names another one; `cliRoot` is where the CLI's built
+ * policy engine is loaded from.
+ */
+export interface AcpConfig {
+  agentCommand: string | null;
+  agentArgs: string[];
+  /** Default working directory for a session that names none. */
+  defaultCwd: string | null;
+  cliRoot: string | null;
+  sessionTtlMs: number;
+  maxSessions: number;
+  requestTimeoutMs: number;
 }
 
 function intFromEnv(value: string | undefined, fallback: number): number {
@@ -161,6 +178,17 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       razorpayKeySecret: strFromEnv(env.RAZORPAY_KEY_SECRET),
       razorpayWebhookSecret: strFromEnv(env.RAZORPAY_WEBHOOK_SECRET),
       publicUrl: (strFromEnv(env.BILLING_PUBLIC_URL) ?? "https://dirgha.ai").replace(/\/+$/, ""),
+    },
+    acp: {
+      agentCommand: strFromEnv(env.DIRGHA_ACP_AGENT_COMMAND),
+      agentArgs: (strFromEnv(env.DIRGHA_ACP_AGENT_ARGS) ?? "")
+        .split(/\s+/)
+        .filter((part) => part.length > 0),
+      defaultCwd: strFromEnv(env.DIRGHA_ACP_DEFAULT_CWD),
+      cliRoot: strFromEnv(env.DIRGHA_CLI_ROOT),
+      sessionTtlMs: intFromEnv(env.DIRGHA_ACP_SESSION_TTL_MS, 30 * 60_000),
+      maxSessions: intFromEnv(env.DIRGHA_ACP_MAX_SESSIONS, 8),
+      requestTimeoutMs: intFromEnv(env.DIRGHA_ACP_REQUEST_TIMEOUT_MS, 30_000),
     },
   };
 }

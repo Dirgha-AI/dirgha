@@ -30,6 +30,7 @@ import { registerStateRoutes } from "./state/routes.ts";
 import { registerRunRoutes } from "./runs/routes.ts";
 import { registerRunCommentRoutes } from "./runs/comments.ts";
 import { registerInviteRoutes } from "./workspaces/invites.ts";
+import { registerAcpRoutes } from "./acp/routes.ts";
 
 export function registerRoutes(router: Router, ctx: AppContext): void {
   router.get("/api/v1/health", async () => ({
@@ -66,4 +67,5 @@ export function registerRoutes(router: Router, ctx: AppContext): void {
   registerRunRoutes(router, ctx);
   registerRunCommentRoutes(router, ctx);
   registerInviteRoutes(router, ctx);
+  registerAcpRoutes(router, ctx);
 }

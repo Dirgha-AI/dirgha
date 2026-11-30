@@ -282,6 +282,106 @@ Roles: `owner` > `admin` > `approver` > `viewer`.
 | POST | `/api/v1/leads` | — | Lead capture, idempotent per `(email, source)`. |
 | GET | `/api/v1/local/models` | — | Discover Ollama / llama-server / vLLM on loopback. |
 
+## ACP agent host
+
+The control plane can host **any** Agent Client Protocol agent — the same open
+protocol Codeg and Zed speak — while keeping the one property they do not have:
+the agent cannot act without the gate. This client implements **ACP v1**
+(`protocolVersion: 1`, https://agentclientprotocol.com/protocol/v1): JSON-RPC 2.0
+over stdio, newline-delimited frames, the baseline methods `initialize`,
+`session/new` and `session/prompt`, the `session/cancel` notification, and the
+client methods `session/update` (as a receiver) and `session/request_permission`.
+
+### The gate
+
+Every `session/request_permission` is judged *before* the agent is answered:
+
+1. The agent's tool call is canonicalised with the CLI's own
+   `extractToolIntent` (shell command, path, URL, S2 criticality).
+2. The CLI's deterministic refusals run first (`createHeadlessPermissionEngine`):
+   secret isolation, destructive shell, workspace confinement.
+3. The CLI's policy engine runs next (`createPolicyEngine`): the WASM capability
+   gate, then the host's rules (reads and writes inside the session sandbox are
+   permitted, so an ordinary edit is not a human decision), then the shipped
+   rules (deletion, shell execution, network access require approval; anything
+   unrecognised is denied).
+
+The engine is loaded from the installed CLI's `dist/safety/` — the same build
+`bin/dirgha.mjs` runs. There is no second policy implementation here. A missing
+build refuses the call (`lokahi.engine_unavailable`); it never falls open.
+
+| Verdict | What the agent receives |
+|---|---|
+| `ALLOW` | `{"outcome":{"outcome":"selected","optionId":"allow-once"}}` |
+| `REFUSE` | the reject option, with the policy reason in `_meta.dirgha` so the agent can adapt |
+| `ESCALATE` | the host opens a real S2 approval, waits inside the 45-second window, then grants or denies; silence is refusal |
+
+Every decision appends a `policy_decision` trace entry (rule id, verdict,
+action, target, arguments), an escalated one adds an `approval` entry with who
+decided and when, and the session seals **one** Ed25519-signed trace bundle when
+it ends (abort, or idle expiry).
+
+### Endpoints
+
+| Method | Path | Role | Purpose |
+|---|---|---|---|
+| POST | `/api/v1/acp/sessions` | approver | Start a session: `{workspaceId, cwd?, agentCommand?, agentArgs?}` → `201 {session}`. |
+| GET | `/api/v1/acp/sessions?workspaceId=` | viewer | Sessions this workspace has running. |
+| GET | `/api/v1/acp/sessions/:id` | viewer | One session's phase, turns and trace id. |
+| GET | `/api/v1/acp/sessions/:id/events` | viewer | Out-of-band SSE (approvals, agent notices). |
+| POST | `/api/v1/acp/sessions/:id/prompt` | approver | One turn, streamed as SSE. |
+| POST | `/api/v1/acp/sessions/:id/abort` | approver | `session/cancel`, kill the process tree, seal the trace. |
+
+A session fails closed when its agent does: a malformed frame is a typed
+`protocol_error` frame, the process is killed, and the session is marked failed
+rather than left half-alive. Sessions are bounded by `DIRGHA_ACP_MAX_SESSIONS`
+and die with their agent, never outliving it.
+
+### Frames
+
+`POST …/prompt` answers with `text/event-stream`, the same shape the chat route
+uses. Real samples from `test/acp.test.ts`:
+
+```
+event: ready
+data: {"sessionId":"acp_…","phase":"ready"}
+
+event: tool_start
+data: {"sessionId":"acp_…","id":"call_ab12cd","tool":"fs_edit","title":"Edit note.txt","status":"pending","arguments":{"path":"note.txt","content":"b
+"}}
+
+event: tool_end
+data: {"sessionId":"acp_…","id":"call_ab12cd","tool":"fs_edit","verdict":"ALLOW","ruleId":"acp.allow.workspace_write","reason":"acp.allow.workspace_write: host policy: writes inside the session sandbox are permitted","approvalId":null}
+
+event: trace
+data: {"sessionId":"acp_…","type":"policy_decision","entry":{"seq":3,"kind":"policy_decision","subject":"fs_edit note.txt","verdict":"ALLOW","reason":"…","detail":{"rule":"acp.allow.workspace_write"}}}
+
+event: token
+data: {"sessionId":"acp_…","text":"edited note.txt"}
+
+event: file_change
+data: {"sessionId":"acp_…","path":"note.txt","before":"a
+","after":"b
+"}
+
+event: done
+data: {"sessionId":"acp_…","stopReason":"end_turn","traceId":"…","turns":1}
+```
+
+A refused call answers the agent with the reason attached, and the same reason
+appears in the trace:
+
+```json
+{"outcome":{"outcome":"selected","optionId":"reject-once"},
+ "_meta":{"dirgha":{"verdict":"REFUSE","ruleId":"lokahi.destructive_shell",
+                    "reason":"headless-lokahi: destructive shell command refused before execution"}}}
+```
+
+An escalated one first appears as `event: trace` with
+`{"type":"approval.requested","approvalId":"apr_…"}` (the console's existing
+approval drawer picks it up), and `tool_end` arrives only once the decision
+exists.
+
 ## From the CLI
 
 ```bash
