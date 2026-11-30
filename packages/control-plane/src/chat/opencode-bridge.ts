@@ -393,13 +393,16 @@ export async function runOpenCodeTurn(args: OpenCodeTurnArgs): Promise<OpenCodeT
         }
         if (!finished.has(part.id) && part.state?.status !== "streaming" && part.state?.status !== "running") {
           finished.add(part.id);
+          // safeArgs only ever sets a string path; the narrowing is what lets the
+          // wire contract promise string[] to the console UI.
+          const changedPath = typeof callArgs.path === "string" ? callArgs.path : undefined;
           args.onEvent("tool_end", {
             id: part.id,
             name,
             ok: !failed && decision !== "REFUSE",
             summary,
             decision,
-            ...(callArgs.path ? { filesChanged: [callArgs.path] } : {}),
+            ...(changedPath ? { filesChanged: [changedPath] } : {}),
           });
           toolCalls.push({
             id: part.id,
@@ -408,7 +411,7 @@ export async function runOpenCodeTurn(args: OpenCodeTurnArgs): Promise<OpenCodeT
             decision,
             ok: !failed && decision !== "REFUSE",
             summary,
-            ...(callArgs.path ? { filesChanged: [callArgs.path] } : {}),
+            ...(changedPath ? { filesChanged: [changedPath] } : {}),
           });
         }
       }

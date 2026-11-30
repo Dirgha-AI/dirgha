@@ -43,6 +43,8 @@ import type {
   OAuthIdentityRow,
   OAuthStateRow,
   OAuthTokenRow,
+  OidcLogoutEventRow,
+  OidcRoleGrantRow,
   PolicyRow,
   PublishedArtifactRow,
   Role,
@@ -363,6 +365,7 @@ function toOAuthState(row: Row): OAuthStateRow {
     createdAt: str(row.created_at),
     expiresAt: str(row.expires_at),
     consumedAt: nullableStr(row.consumed_at),
+    nonce: nullableStr(row.nonce),
   };
 }
 
@@ -686,6 +689,8 @@ export interface CreateOAuthStateInput {
   redirectAfter?: string | null;
   createdAt: string;
   expiresAt: string;
+  /** OIDC only: the nonce the eventual ID token must echo. */
+  nonce?: string | null;
 }
 
 export interface CreateBillingOrderInput {
@@ -815,8 +820,12 @@ export class Repository {
     this.db.prepare("UPDATE sessions SET revoked_at = ? WHERE id = ?").run(at, id);
   }
 
-  revokeAllSessions(userId: string, at: string): void {
-    this.db.prepare("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").run(at, userId);
+  /** Revoke every live session for a user; returns how many were live. */
+  revokeAllSessions(userId: string, at: string): number {
+    const result = this.db
+      .prepare("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL")
+      .run(at, userId);
+    return Number(result.changes);
   }
 
   // ── workspaces & membership ──────────────────────────────────────────────
@@ -1701,8 +1710,8 @@ export class Repository {
   createOAuthState(input: CreateOAuthStateInput): void {
     this.db
       .prepare(
-        `INSERT INTO oauth_states (state_hash, provider, code_verifier, redirect_uri, redirect_after, created_at, expires_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO oauth_states (state_hash, provider, code_verifier, redirect_uri, redirect_after, created_at, expires_at, nonce)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         input.stateHash,
@@ -1712,6 +1721,7 @@ export class Repository {
         input.redirectAfter ?? null,
         input.createdAt,
         input.expiresAt,
+        input.nonce ?? null,
       );
   }
 
@@ -1733,6 +1743,86 @@ export class Repository {
   pruneOAuthStates(nowIso: string): number {
     const result = this.db.prepare("DELETE FROM oauth_states WHERE expires_at <= ?").run(nowIso);
     return Number(result.changes);
+  }
+
+  // ── OIDC role grants & back-channel logout ───────────────────────────────
+  listOidcRoleGrants(userId: string): OidcRoleGrantRow[] {
+    const rows = this.db
+      .prepare("SELECT * FROM oidc_role_grants WHERE user_id = ? ORDER BY created_at ASC")
+      .all(userId) as Row[];
+    return rows.map((row) => ({
+      workspaceId: str(row.workspace_id),
+      userId: str(row.user_id),
+      role: str(row.role) as Role,
+      groupName: nullableStr(row.group_name),
+      createdAt: str(row.created_at),
+      updatedAt: str(row.updated_at),
+    }));
+  }
+
+  saveOidcRoleGrant(input: {
+    workspaceId: string;
+    userId: string;
+    role: Role;
+    group: string | null;
+    updatedAt: string;
+  }): void {
+    this.db
+      .prepare(
+        `INSERT INTO oidc_role_grants (workspace_id, user_id, role, group_name, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(workspace_id, user_id)
+         DO UPDATE SET role = excluded.role, group_name = excluded.group_name, updated_at = excluded.updated_at`,
+      )
+      .run(input.workspaceId, input.userId, input.role, input.group, input.updatedAt, input.updatedAt);
+  }
+
+  deleteOidcRoleGrant(workspaceId: string, userId: string): void {
+    this.db
+      .prepare("DELETE FROM oidc_role_grants WHERE workspace_id = ? AND user_id = ?")
+      .run(workspaceId, userId);
+  }
+
+  /** `false` when this `jti` was already processed, so a replayed logout is a no-op. */
+  recordOidcLogout(input: {
+    id: string;
+    issuer: string;
+    subject: string | null;
+    sessionId: string | null;
+    jwtId: string;
+    revokedSessions: number;
+    receivedAt: string;
+  }): boolean {
+    const result = this.db
+      .prepare(
+        `INSERT OR IGNORE INTO oidc_logout_events (id, issuer, subject, session_id, jwt_id, revoked_sessions, received_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        input.id,
+        input.issuer,
+        input.subject,
+        input.sessionId,
+        input.jwtId,
+        input.revokedSessions,
+        input.receivedAt,
+      );
+    return Number(result.changes) > 0;
+  }
+
+  oidcLogoutsForSubject(issuer: string, subject: string): OidcLogoutEventRow[] {
+    const rows = this.db
+      .prepare("SELECT * FROM oidc_logout_events WHERE issuer = ? AND subject = ? ORDER BY received_at DESC")
+      .all(issuer, subject) as Row[];
+    return rows.map((row) => ({
+      id: str(row.id),
+      issuer: str(row.issuer),
+      subject: nullableStr(row.subject),
+      sessionId: nullableStr(row.session_id),
+      jwtId: str(row.jwt_id),
+      revokedSessions: Number(row.revoked_sessions ?? 0),
+      receivedAt: str(row.received_at),
+    }));
   }
 
   // ── settings ─────────────────────────────────────────────────────────────
@@ -2008,11 +2098,11 @@ export class Repository {
   }
 
   deleteThread(workspaceId: string, id: string): boolean {
-    const tx = this.transaction(() => {
+    const result = this.transaction(() => {
       this.db.prepare("DELETE FROM agent_messages WHERE thread_id = ?").run(id);
       return this.db.prepare("DELETE FROM agent_threads WHERE id = ? AND workspace_id = ?").run(id, workspaceId);
     });
-    return Number(tx().changes) > 0;
+    return Number(result.changes) > 0;
   }
 
   createMessage(input: {
@@ -2123,7 +2213,7 @@ export class Repository {
     opts?: { q?: string; scope?: string; category?: string; limit?: number },
   ): AgentMemoryRow[] {
     const clauses = ["workspace_id = ?"];
-    const params: unknown[] = [workspaceId];
+    const params: Array<string | number> = [workspaceId];
     if (opts?.scope && opts.scope !== "all") {
       clauses.push("scope = ?");
       params.push(opts.scope);
@@ -2583,7 +2673,7 @@ export class Repository {
 
   /** One read for the Settings usage view: every count is a real SQLite count. */
   activityStats(workspaceId: string, userId: string): Record<string, unknown> {
-    const count = (sql: string, ...params: unknown[]): number => {
+    const count = (sql: string, ...params: Array<string | number>): number => {
       const row = this.db.prepare(sql).get(...params) as Row | undefined;
       return num(row?.total);
     };

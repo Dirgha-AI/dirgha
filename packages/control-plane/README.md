@@ -43,6 +43,17 @@ is no build step and no `dist/` to keep in sync.
 | `OAUTH_REDIRECT_BASE` | the request origin | Public origin used to build callback URLs, e.g. `https://console.example.com`. Set it behind a reverse proxy or TLS terminator. |
 | `OAUTH_SUCCESS_PATH` | `/` when `STATIC_DIR` is set, else `/api/v1/auth/me` | Where a successful callback sends the browser. A per-attempt `?redirect=/path` overrides it; off-site values are ignored. |
 | `OAUTH_STATE_TTL_SECONDS` | `600` | Lifetime of one sign-in attempt's `state`. |
+| `OIDC_ISSUER_URL` | *(none)* | Enterprise SSO issuer, e.g. `https://idp.example.com/realms/dirgha`. The discovery document is fetched from `<issuer>/.well-known/openid-configuration`. |
+| `OIDC_DISCOVERY_URL` | *(derived)* | Explicit discovery URL, for a provider whose metadata is not at the well-known path. |
+| `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET` | *(none)* | Client credentials. All three of issuer, id and secret are required before `oidc` appears in `/api/v1/auth/providers`. |
+| `OIDC_REDIRECT_URI` | the request origin + `/api/auth/callback/oidc` | Exact callback registered with the IdP. Pin it when behind a proxy or TLS terminator. |
+| `OIDC_SCOPES` | `openid profile email` | Requested scopes. `openid` is always added. |
+| `OIDC_GROUP_CLAIM` | `groups` | Claim carrying group names, as an array or a space/comma-delimited string. |
+| `OIDC_ROLE_MAP` | `{}` | JSON object of group name to `admin`, `approver` or `viewer`. `owner` is refused. |
+| `OIDC_DEFAULT_ROLE` | `viewer` | Role for an account whose groups match nothing. Only `approver` or `viewer` are accepted. |
+| `OIDC_WORKSPACE` | *(none)* | Workspace slug SSO grants membership into. Unset leaves membership to the workspace API. |
+| `OIDC_EMAIL_VERIFIED_CLAIM` | `email_verified` | Claim that must be boolean-true before an email may link an account. See the Entra ID note. |
+| `OIDC_DISCOVERY_TTL_SECONDS` | `300` | How long the discovery document and JWKS are cached before a refetch. |
 | `RESEND_API_KEY` | *(none)* | Enables the lead confirmation email. Unset means the send is skipped and recorded as skipped on the row. |
 | `RESEND_FROM` | `Dirgha <hello@dirgha.ai>` | Sender address for that confirmation. |
 | `OLLAMA_BASE_URL` | `http://127.0.0.1:11434` | Where `/api/v1/local/models` looks for Ollama. |
@@ -64,6 +75,167 @@ Provider endpoints and the Resend host are also overridable
 `GOOGLE_OAUTH_AUTHORIZE_URL`, `GOOGLE_OAUTH_TOKEN_URL`, `GOOGLE_API_BASE`,
 `RESEND_API_BASE`). The suite uses that to run the whole OAuth flow against a
 local stand-in provider over real HTTP.
+
+## Enterprise SSO (generic OIDC)
+
+The control plane is an OpenID Connect **relying party**, not an integration with
+one vendor. Every endpoint comes from the provider's discovery document, so the
+same code runs against Keycloak, Microsoft Entra ID and Okta. SAML and SCIM are
+not part of this slice.
+
+### The flow
+
+1. `GET /api/auth/oidc` mints a single-use `state` (only its SHA-256 is stored), a
+   PKCE `code_verifier` and a `nonce`, pins the state to the browser in an
+   `HttpOnly` cookie scoped to `/api/auth`, and redirects with
+   `response_type=code`, `code_challenge_method=S256`, `scope`, `state` and
+   `nonce`. The implicit flow is never used.
+2. `GET /api/auth/callback/oidc` requires the cookie state to match the query
+   state, consumes the row atomically (a replay always fails), exchanges the code
+   with the verifier, and verifies the ID token: signature against the provider's
+   JWKS, then `iss`, `aud` (and `azp` when several audiences are present), `exp`,
+   `iat`, `nbf` and `nonce`, all with a 60-second clock skew.
+3. `email_verified` — or the claim named by `OIDC_EMAIL_VERIFIED_CLAIM` — must be
+   boolean-true. An absent or false value is refused with
+   `403 oauth_email_unverified` and no account is created.
+4. The account is resolved by verified email exactly as GitHub and Google do — an
+   existing identity wins, then an email match is attached, then a new account is
+   created — and the session is issued through the same `issueSession` path
+   password login uses.
+
+Identities live in the existing `oauth_identities` table with `provider = "oidc"`
+and `provider_user_id = "<issuer>#<sub>"`, so two identity providers that both
+claim subject `1` cannot collide. There is one identity mechanism, not two.
+
+An unknown `kid` forces exactly one JWKS refetch, rate-limited to three per
+minute, so a rotated key costs one extra round trip and a hostile token cannot
+drive a fetch loop.
+
+### Group-to-role mapping
+
+`OIDC_ROLE_MAP` maps group names to `admin`, `approver` or `viewer`; `owner` is
+refused outright because it belongs to whoever created the workspace. When
+several mapped groups are present the highest-ranked one wins. No match applies
+`OIDC_DEFAULT_ROLE`, which is never `admin` and never `owner`.
+
+The mapping is written to `workspace_members` at every sign-in, so a change in
+the directory takes effect on the next login. SSO only rewrites memberships it
+granted itself — recorded in `oidc_role_grants` — so a role an administrator set
+by hand is never quietly undone. When the two disagree, SSO relinquishes the
+grant rather than overruling the human.
+
+### Back-channel logout
+
+When the discovery document advertises `backchannel_logout_supported`, the
+control plane serves `POST /api/auth/backchannel/oidc`. The logout token is
+verified like an ID token, plus the OIDC Back-Channel Logout rules: it must carry
+the `http://schemas.openid.net/event/backchannel-logout` event and a `jti`, and
+it must carry **no** `nonce` and **no** `exp`. A valid token revokes every live
+session for that subject and records the event in `oidc_logout_events`; a
+replayed `jti` is accepted and recorded once.
+
+**If your provider does not advertise `backchannel_logout_supported`, the
+endpoint returns 404 and ending the session at the IdP does not end a Dirgha
+session.** That is a real gap, stated rather than papered over: the console
+session then ends only by logging out of Dirgha or by expiry. Keycloak advertises
+the capability once the client registers a back-channel logout URL (the realm
+import below does); an Entra ID single-tenant app registration advertises it; for
+Okta it depends on the org's sign-on policy.
+
+### Proving it against Keycloak
+
+`docker-compose.sso.yml` plus `sso/keycloak-realm.json` bring up a throwaway
+Keycloak whose realm already contains two demo users — `ada@example.com` in the
+`dirgha-approvers` group and `grace@example.com` in none — and the
+`dirgha-console` client with the callback and back-channel URLs registered.
+
+```bash
+cd packages/control-plane
+docker compose -f docker-compose.sso.yml up          # Keycloak on 127.0.0.1:8080
+```
+
+In a second terminal, run the control plane against it:
+
+```bash
+export OIDC_ISSUER_URL=http://127.0.0.1:8080/realms/dirgha
+export OIDC_CLIENT_ID=dirgha-console
+export OIDC_CLIENT_SECRET=dirgha-demo-client-secret   # demo value, from the realm import
+export OIDC_REDIRECT_URI=http://127.0.0.1:4100/api/auth/callback/oidc
+export OIDC_ROLE_MAP='{"dirgha-approvers":"approver"}'
+export OIDC_WORKSPACE=acme
+node packages/control-plane/src/server.ts
+```
+
+Register `http://127.0.0.1:4100/api/auth/callback/oidc` as the client's redirect
+URI — the realm import already does — create the `acme` workspace, then open
+`http://127.0.0.1:4100/api/auth/oidc`. Ada lands as `approver` in `acme`; Grace
+lands as the default `viewer`. The admin console is at
+`http://127.0.0.1:8080/admin` as `admin` / `dirgha-demo-admin`.
+
+Every credential in `docker-compose.sso.yml` and the realm import is a labelled
+demo value for a throwaway local container. `KEYCLOAK_ADMIN_PASSWORD` and
+`DIRGHA_OIDC_CLIENT_SECRET` are read from the environment with demo defaults; a
+real deployment registers its own client and supplies its own secret.
+
+### Microsoft Entra ID
+
+| Field | Value |
+|---|---|
+| `OIDC_ISSUER_URL` | `https://login.microsoftonline.com/<tenant-id>/v2.0` |
+| `OIDC_CLIENT_ID` | Application (client) ID from the app registration |
+| `OIDC_CLIENT_SECRET` | A client secret from **Certificates & secrets** |
+| Redirect URI | **Web** platform: `https://<console-host>/api/auth/callback/oidc` |
+| `OIDC_SCOPES` | `openid profile email` |
+| `OIDC_GROUP_CLAIM` | `groups` |
+| `OIDC_EMAIL_VERIFIED_CLAIM` | `xms_edov` (see below) |
+
+App registration → **Token configuration** → *Add groups claim* → **Security
+groups**, set to emit in the **ID token**. Entra emits group **object IDs**, not
+display names, so the keys in `OIDC_ROLE_MAP` must be those GUIDs:
+
+```bash
+export OIDC_ROLE_MAP='{"6f0f3a2e-...":"admin","b41c9d77-...":"approver"}'
+```
+
+Entra does **not** set `email_verified` for work or school accounts — it appears
+only for Microsoft accounts with a verified address. Left at the default, every
+Entra work-account sign-in is refused with `403 oauth_email_unverified`, which is
+the right fail-closed behaviour for an unverified claim and useless in practice.
+Set `OIDC_EMAIL_VERIFIED_CLAIM=xms_edov` to use the claim Entra does provide for a
+tenant that owns the email domain (domain-owner-verified). If your tenant emits
+neither, add a verified email claim through a claims-mapping policy rather than
+weakening the check.
+
+### Okta
+
+| Field | Value |
+|---|---|
+| `OIDC_ISSUER_URL` | `https://<your-okta-domain>` for the org authorization server, or `https://<your-okta-domain>/oauth2/<auth-server-id>` |
+| `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET` | From the OIDC web app integration |
+| Sign-in redirect URI | `https://<console-host>/api/auth/callback/oidc` |
+| Back-channel logout URL | `https://<console-host>/api/auth/backchannel/oidc` |
+| `OIDC_SCOPES` | `openid profile email` |
+| `OIDC_GROUP_CLAIM` | `groups` |
+| `OIDC_EMAIL_VERIFIED_CLAIM` | `email_verified` (Okta sends it) |
+
+In the app integration enable **Authorization Code** with **Require PKCE as
+additional verification**, and clear the implicit and hybrid grants. Add a
+`groups` claim — *Sign On* → *OpenID Connect ID Token* → *Add claim*, value type
+**Groups**, filter **Matches regex** `.*`, included in the **ID Token**. Okta
+sends `email_verified` for directory users, so the default verification claim
+needs no change.
+
+Okta's group claim is a list of names (`Everyone`, `dirgha-approvers`) for the org
+authorization server and can be a list of group IDs for a custom one — check the
+ID token you actually receive and use those exact strings as `OIDC_ROLE_MAP`
+keys.
+
+### What is not here
+
+- No implicit flow, no password grant, no token in a URL fragment.
+- No account is ever linked by an unverified email address.
+- No `owner` from a claim, and no default role that escalates.
+- SAML 2.0 and SCIM provisioning are not implemented in this slice.
 
 ## Endpoints
 

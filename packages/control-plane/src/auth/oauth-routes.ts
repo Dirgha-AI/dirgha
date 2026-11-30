@@ -15,6 +15,7 @@ import { serializeCookie } from "../http/cookies.ts";
 import { encryptSecret, newId, sha256Hex } from "../lib/crypto.ts";
 import type { UserRow } from "../types.ts";
 import { oauthProvider } from "../config.ts";
+import { oidcEnabled } from "./oidc-config.ts";
 import { csrfCookie, issueSession, sessionCookie, userAgentOf } from "./sessions.ts";
 import { NO_PASSWORD_HASH } from "./passwords.ts";
 import {
@@ -75,7 +76,7 @@ function uniqueViolation(error: unknown): boolean {
  * identity wins, then a verified-email match is attached, then a new account.
  * Every path ends with exactly one user and one identity row.
  */
-function resolveAccount(
+export function resolveAccount(
   repo: Repository,
   providerId: string,
   profile: OAuthProfile,
@@ -136,6 +137,7 @@ export function registerOAuthRoutes(router: Router, ctx: AppContext): void {
     body: {
       github: providerEnabled(ctx.config, "github"),
       google: providerEnabled(ctx.config, "google"),
+      oidc: oidcEnabled(ctx.config.oidc),
       password: true,
     },
   }));

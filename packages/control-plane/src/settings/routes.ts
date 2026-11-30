@@ -13,6 +13,7 @@ import { isRecord, optionalString } from "../http/context.ts";
 import type { Router } from "../http/router.ts";
 import { badRequest } from "../http/errors.ts";
 import { requireCsrf, requireIdentity, requireWorkspaceRole } from "../http/guards.ts";
+import type { Identity } from "../types.ts";
 
 export interface Settings {
   general: {
@@ -227,7 +228,7 @@ function settingsView(ctx: AppContext, userId: string, workspaceId?: string): Re
   return { ...merged, settings: merged, updatedAt };
 }
 
-function activeWorkspace(request: RequestContext, identity: { userId: string }): string | undefined {
+function activeWorkspace(request: RequestContext, identity: Identity): string | undefined {
   const fromBody = optionalString(request.body, "workspaceId");
   const workspaceId = fromBody ?? request.query.workspaceId;
   if (workspaceId) requireWorkspaceRole(request, identity, workspaceId, "viewer");

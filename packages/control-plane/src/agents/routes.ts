@@ -118,7 +118,7 @@ export function resolveAgent(ctx: RequestContext, workspaceId: string, requested
  * inflate the bank. Every new write is traced and Ed25519 signed.
  */
 export function saveDurableMemory(
-  ctx: RequestContext,
+  ctx: AppContext,
   workspaceId: string,
   input: {
     content: string;
