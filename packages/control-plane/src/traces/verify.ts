@@ -173,3 +173,16 @@ export function parseTraceEntries(bundle: Record<string, unknown>): TraceEntry[]
   if (!Array.isArray(entries)) return [];
   return entries.filter(isRecord) as unknown as TraceEntry[];
 }
+
+/**
+ * The signer key a bundle records for itself, if any.
+ *
+ * A per-record signer never used the workspace's current key, so verifying its
+ * bundle against that key reports a false `signature_invalid`. Callers resolve
+ * keys in the order: request-supplied, then this, then the workspace key.
+ */
+export function recordedTracePublicKey(bundle: unknown): string | undefined {
+  if (!isRecord(bundle)) return undefined;
+  const value = bundle.publicKeyPem;
+  return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
+}

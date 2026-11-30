@@ -14,7 +14,7 @@ import { requireCsrf, requireIdentity, requireWorkspaceRole } from "../http/guar
 import type { AppContext } from "../http/context.ts";
 import type { Router } from "../http/router.ts";
 import type { TraceRow } from "../types.ts";
-import { parseTraceEntries, verifyTraceBundle, type TraceEntry } from "./verify.ts";
+import { parseTraceEntries, recordedTracePublicKey, verifyTraceBundle, type TraceEntry } from "./verify.ts";
 
 const TRACE_SOURCES: ReadonlyArray<TraceRow["source"]> = ["cli", "gateway", "lokahi", "demo", "api"];
 
@@ -86,8 +86,10 @@ export function registerTraceRoutes(router: Router, _ctx: AppContext): void {
     if (!isRecord(bundle)) throw badRequest('Field "trace" must be the trace document object');
     requireWorkspaceRole(ctx, identity, workspaceId, "approver");
 
-    const publicKeyPem =
-      optionalString(ctx.body, "publicKeyPem") ?? ctx.repo.workspaceKey(workspaceId)?.publicKeyPem;
+    let publicKeyPem = optionalString(ctx.body, "publicKeyPem") ?? recordedTracePublicKey(bundle);
+    if (!publicKeyPem) {
+      publicKeyPem = ctx.repo.workspaceKey(workspaceId)?.publicKeyPem;
+    }
     if (!publicKeyPem) {
       throw new ApiError(
         400,
@@ -133,7 +135,10 @@ export function registerTraceRoutes(router: Router, _ctx: AppContext): void {
     const record = isRecord(ctx.body) ? ctx.body : {};
     if (!isRecord(record.trace)) throw badRequest('Field "trace" must be the trace document object');
 
-    let publicKeyPem = optionalString(ctx.body, "publicKeyPem");
+    // A bundle may carry the key that signed it. That key beats the workspace's
+    // current key, which a per-record signer never used; a key supplied in the
+    // request still wins over both.
+    let publicKeyPem = optionalString(ctx.body, "publicKeyPem") ?? recordedTracePublicKey(record.trace);
     const workspaceId = optionalString(ctx.body, "workspaceId");
     if (!publicKeyPem && workspaceId) {
       requireWorkspaceRole(ctx, identity, workspaceId, "viewer");

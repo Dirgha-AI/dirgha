@@ -643,3 +643,9 @@ fresh verification means the record was altered after export.
 - `GET /api/v1/approvals?status=` accepts the previous four values plus
   `expired_unowned`.
 - New routes are additive; no existing status code changes meaning.
+- `POST /api/v1/traces/verify` and `POST /api/v1/traces/ingest` resolve the
+  signing key in one order: a key supplied in the request, then the
+  `publicKeyPem` the bundle records for itself, then the workspace's current
+  key. A bundle signed by a per-record key therefore verifies honestly instead
+  of being reported `signature_invalid` against a workspace key it never used;
+  a request-supplied key still wins over both.

@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   canonicalizeJcs,
+  fingerprintOfPublicKey,
   generateEd25519Keypair,
   newId,
   randomToken,
@@ -347,6 +348,64 @@ test("ingest requires the approver role and a resolvable key", async () => {
 
     const unknown = await api(server.baseUrl, "GET", "/api/v1/traces/trc_missing", { cookie: owner.cookie });
     assert.equal(unknown.status, 404);
+  } finally {
+    await server.close();
+  }
+});
+
+test("a self-signed bundle verifies against the key it records, not the workspace key", async () => {
+  const server = await startTestServer();
+  try {
+    const owner = await seed(server, "owner");
+    const signer = generateEd25519Keypair();
+    const workspaceKeys = generateEd25519Keypair();
+    // The workspace holds a current key that this bundle's signer never used.
+    server.repo.saveWorkspaceKey({
+      workspaceId: owner.workspaceId,
+      publicKeyPem: workspaceKeys.publicKeyPem,
+      privateKeyCiphertext: "not-used-in-this-test",
+      keyFingerprint: fingerprintOfPublicKey(workspaceKeys.publicKeyPem),
+      algorithm: "ed25519",
+      createdAt: new Date().toISOString(),
+    });
+
+    const trace = buildTrace(owner.workspaceId, signer);
+    trace.publicKeyPem = signer.publicKeyPem;
+    // Re-sign so the recorded key is covered by the signature itself.
+    const selfSigned = signManifest(trace, signer.privateKeyPem).signedManifest;
+
+    const verified = await api<{ valid: boolean; signatureValid: boolean; checkedCount: number }>(
+      server.baseUrl,
+      "POST",
+      "/api/v1/traces/verify",
+      { body: { trace: selfSigned, workspaceId: owner.workspaceId }, cookie: owner.cookie, csrf: owner.csrf },
+    );
+    assert.equal(verified.status, 200);
+    assert.equal(verified.body.valid, true, "the bundle's own key must be the one used");
+    assert.equal(verified.body.signatureValid, true);
+    assert.equal(verified.body.checkedCount, 2);
+
+    const tampered = clone(selfSigned);
+    (tampered.entries as Array<Record<string, unknown>>)[1]!.reason = "destructive shell allowed";
+    const rejected = await api<{ valid: boolean; failedIndex?: number; reason?: string }>(
+      server.baseUrl,
+      "POST",
+      "/api/v1/traces/verify",
+      { body: { trace: tampered, workspaceId: owner.workspaceId }, cookie: owner.cookie, csrf: owner.csrf },
+    );
+    assert.equal(rejected.status, 200);
+    assert.equal(rejected.body.valid, false);
+    assert.equal(rejected.body.failedIndex, 1);
+    assert.equal(rejected.body.reason, "chain_broken_at_index_1");
+
+    // Ingest resolves the same way, so a per-record bundle is not stored as invalid.
+    const ingest = await api<{ trace: { valid: boolean } }>(server.baseUrl, "POST", "/api/v1/traces/ingest", {
+      body: { workspaceId: owner.workspaceId, source: "api", trace: selfSigned },
+      cookie: owner.cookie,
+      csrf: owner.csrf,
+    });
+    assert.equal(ingest.status, 201);
+    assert.equal(ingest.body.trace.valid, true);
   } finally {
     await server.close();
   }

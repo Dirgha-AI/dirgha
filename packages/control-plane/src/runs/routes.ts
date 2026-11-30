@@ -14,7 +14,7 @@ import { SlidingWindowLimiter } from "../http/rate-limit.ts";
 import type { Router } from "../http/router.ts";
 import { canonicalizeJcs, newId, randomBase62, sha256Hex } from "../lib/crypto.ts";
 import type { RunArtifact, RunRecordRow, RunShareRow, RunVerdict, RunVerdictStatus } from "../types.ts";
-import { verifyTraceBundle } from "../traces/verify.ts";
+import { verifyTraceBundle, recordedTracePublicKey } from "../traces/verify.ts";
 import { commentsOf } from "./comments.ts";
 import { renderRunHtml } from "./html.ts";
 import {
@@ -153,7 +153,9 @@ export function registerRunRoutes(router: Router, ctx: AppContext): void {
     if (body.trace !== undefined && body.trace !== null) {
       if (!isRecord(body.trace)) throw badRequest('Field "trace" must be the trace document object');
       const publicKeyPem =
-        optionalString(body, "publicKeyPem") ?? request.repo.workspaceKey(workspaceId)?.publicKeyPem;
+        optionalString(body, "publicKeyPem") ??
+        recordedTracePublicKey(body.trace) ??
+        request.repo.workspaceKey(workspaceId)?.publicKeyPem;
       if (!publicKeyPem) {
         throw new ApiError(
           400,
