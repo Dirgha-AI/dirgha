@@ -16,6 +16,11 @@ on:
         description: "Existing desktop-v* tag to build (defaults to the current ref)"
         required: false
         type: string
+      build_sidecar:
+        description: "Build the optional Python app-server sidecar (needs Python 3.12 + PyInstaller deps)"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -27,6 +32,9 @@ concurrency:
 env:
   NODE_VERSION: 24
   RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+  # Sidecar is opt-in: a plain `desktop-v*` tag never depends on Python, so the
+  # release always produces complete installers and a checksum manifest.
+  BUILD_SIDECAR: ${{ inputs.build_sidecar == true || vars.DIRGHA_BUILD_SIDECAR == 'true' }}
 
 jobs:
   create-release:
@@ -92,6 +100,16 @@ jobs:
       - name: Install desktop dependencies
         working-directory: desktop
         run: npm ci
+
+      - name: Verify release version metadata
+        working-directory: desktop
+        run: node scripts/check-version.mjs
+
+      - name: Prepare optional Python sidecar
+        working-directory: desktop
+        env:
+          DIRGHA_BUILD_SIDECAR: ${{ env.BUILD_SIDECAR }}
+        run: node scripts/prepare-sidecar.mjs
 
       - name: Build and upload native installers
         id: tauri

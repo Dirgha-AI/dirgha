@@ -390,3 +390,28 @@ export interface DeviceRow {
   modelsJson: string;
   lastSeenAt: string;
 }
+
+// ── bidirectional device task queue ─────────────────────────────────────────
+
+export type DeviceTaskAction = "git_status" | "git_diff" | "npm_test" | "read_file";
+export type DeviceTaskStatus = "pending" | "running" | "completed" | "refused";
+export type DeviceTaskVerdict = "ALLOW" | "REFUSE";
+
+export interface DeviceTaskRow {
+  id: string;
+  workspaceId: string;
+  deviceId: string;
+  action: DeviceTaskAction;
+  argsJson: string;
+  status: DeviceTaskStatus;
+  createdBy: string | null;
+  createdAt: string;
+  startedAt: string | null;
+  completedAt: string | null;
+  output: string | null;
+  reason: string | null;
+  verdict: DeviceTaskVerdict | null;
+  signedTraceJson: string | null;
+  signerPublicKeyPem: string | null;
+  signerFingerprint: string | null;
+}

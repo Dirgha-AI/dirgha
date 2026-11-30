@@ -3,12 +3,21 @@
  * A fresh workspace returns empty lists and zeros until the user creates data.
  */
 
+import { createPublicKey, verify as cryptoVerify } from "node:crypto";
 import type { AppContext } from "../http/context.ts";
 import { isRecord, optionalString, requireString } from "../http/context.ts";
-import { badRequest, notFound } from "../http/errors.ts";
+import { badRequest, conflict, forbidden, notFound } from "../http/errors.ts";
 import { requireCsrf, requireIdentity, requireWorkspaceRole } from "../http/guards.ts";
-import { newId } from "../lib/crypto.ts";
-import type { DeviceRow, WorkspaceInstructionRow, WorkspaceIssueRow, WorkspaceSkillRow } from "../types.ts";
+import { canonicalizeJcs, newId, sha256Hex } from "../lib/crypto.ts";
+import { lokahiCheck } from "../workspaces/files.ts";
+import type {
+  DeviceRow,
+  DeviceTaskAction,
+  DeviceTaskRow,
+  WorkspaceInstructionRow,
+  WorkspaceIssueRow,
+  WorkspaceSkillRow,
+} from "../types.ts";
 import type { Router } from "../http/router.ts";
 
 const INSTRUCTION_SCOPES = ["workspace", "personal"] as const;
@@ -71,6 +80,110 @@ export function deviceDto(row: DeviceRow): Record<string, unknown> {
     models: parseList(row.modelsJson),
     lastSeenAt: row.lastSeenAt,
   };
+}
+
+const DEVICE_TASK_ACTIONS = ["git_status", "git_diff", "npm_test", "read_file"] as const;
+
+function parseRecord(raw: string): Record<string, unknown> {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return isRecord(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function deviceTaskDto(row: DeviceTaskRow): Record<string, unknown> {
+  return {
+    id: row.id,
+    workspaceId: row.workspaceId,
+    deviceId: row.deviceId,
+    action: row.action,
+    args: parseRecord(row.argsJson),
+    status: row.status,
+    createdBy: row.createdBy,
+    createdAt: row.createdAt,
+    startedAt: row.startedAt,
+    completedAt: row.completedAt,
+    output: row.output,
+    reason: row.reason,
+    verdict: row.verdict,
+    signerFingerprint: row.signerFingerprint,
+    signerPublicKeyPem: row.signerPublicKeyPem,
+    signedTrace: row.signedTraceJson ? parseRecord(row.signedTraceJson) : null,
+  };
+}
+
+function readFilePath(args: Record<string, unknown>): string {
+  if (typeof args.path === "string") return args.path;
+  if (typeof args.target === "string") return args.target;
+  return "";
+}
+
+/** Lokahi decides before a task is persisted; an absent path fails closed. */
+function lokahiTaskCheck(action: DeviceTaskAction, args: Record<string, unknown>) {
+  if (action === "read_file") {
+    const path = readFilePath(args);
+    if (!path) return { verdict: "REFUSE" as const, reason: 'Field "args.path" is required for read_file' };
+    return lokahiCheck("read", path);
+  }
+  // The three checks are fixed in-process commands with no caller-supplied path.
+  return lokahiCheck("read", ".");
+}
+
+/**
+ * Verify the bridge's RFC-8785 + Ed25519 trace entry against the supplied
+ * public key. The signature, digest and fingerprint must all agree; malformed
+ * input is refused rather than ignored.
+ */
+function verifySignedBridgeTrace(entry: unknown, publicKeyPem: string): { valid: boolean; reason: string } {
+  if (!isRecord(entry)) return { valid: false, reason: "trace_missing" };
+  if (entry.signature_algorithm !== "RFC8785-Ed25519") {
+    return { valid: false, reason: "signature_algorithm_unsupported" };
+  }
+  if (typeof entry.signature !== "string" || !entry.signature.startsWith("ed25519:")) {
+    return { valid: false, reason: "signature_format_invalid" };
+  }
+  if (typeof entry.sha256 !== "string" || typeof entry.signer_key_fingerprint !== "string") {
+    return { valid: false, reason: "trace_metadata_invalid" };
+  }
+  const unsigned: Record<string, unknown> = { ...entry };
+  delete unsigned.signature;
+  delete unsigned.signer_key_fingerprint;
+  delete unsigned.sha256;
+  let canonical: string;
+  try {
+    canonical = canonicalizeJcs(unsigned);
+  } catch (error) {
+    return { valid: false, reason: `canonicalization_failed:${error instanceof Error ? error.message : String(error)}` };
+  }
+  if (sha256Hex(canonical) !== entry.sha256) return { valid: false, reason: "sha256_mismatch" };
+  let publicKey;
+  try {
+    publicKey = createPublicKey(publicKeyPem);
+  } catch {
+    return { valid: false, reason: "public_key_invalid" };
+  }
+  const fingerprint = sha256Hex(publicKey.export({ type: "spki", format: "der" }));
+  if (entry.signer_key_fingerprint !== fingerprint) {
+    return { valid: false, reason: "signer_fingerprint_mismatch" };
+  }
+  const signatureBytes = Buffer.from(entry.signature.slice("ed25519:".length), "base64");
+  if (signatureBytes.length === 0) return { valid: false, reason: "signature_empty" };
+  let ok = false;
+  try {
+    ok = cryptoVerify(null, Buffer.from(canonical, "utf8"), publicKey, signatureBytes);
+  } catch {
+    ok = false;
+  }
+  return ok ? { valid: true, reason: "verified" } : { valid: false, reason: "ed25519_verification_failed" };
+}
+
+/** Read an optional result string without rejecting a legitimate empty output. */
+function resultField(body: unknown, field: string, maxLength: number): string | null {
+  const record = isRecord(body) ? body : {};
+  const value = record[field];
+  return typeof value === "string" ? value.slice(0, maxLength) : null;
 }
 
 export function registerStateRoutes(router: Router, _ctx: AppContext): void {
@@ -243,6 +356,113 @@ export function registerStateRoutes(router: Router, _ctx: AppContext): void {
     requireWorkspaceRole(ctx, identity, device.workspaceId, "approver");
     const updated = ctx.repo.heartbeatDevice(deviceId, ctx.now().toISOString());
     return { body: { device: updated ? deviceDto(updated) : null } };
+  });
+
+  // ── bidirectional device task queue ──────────────────────────────────────
+  // The app queues a scoped check; the bridge polls it over an outbound-only
+  // Bearer-token connection and returns a signed verdict. Every mutation is
+  // workspace-scoped and Lokahi gates the queue before anything is persisted.
+  router.post("/api/v1/workspaces/:wid/devices/:deviceId/tasks", async (ctx) => {
+    const identity = requireIdentity(ctx);
+    requireCsrf(ctx, identity);
+    const workspaceId = ctx.params.wid as string;
+    requireWorkspaceRole(ctx, identity, workspaceId, "approver");
+    const deviceId = ctx.params.deviceId as string;
+    const device = ctx.repo.deviceById(deviceId);
+    if (!device || device.workspaceId !== workspaceId) throw notFound("Device not found");
+
+    const action = requireString(ctx.body, "action", { maxLength: 40 });
+    if (!(DEVICE_TASK_ACTIONS as readonly string[]).includes(action)) {
+      throw badRequest(`Field "action" must be one of ${DEVICE_TASK_ACTIONS.join(", ")}`);
+    }
+    const args = isRecord(ctx.body) && isRecord(ctx.body.args) ? ctx.body.args : {};
+    const argsJson = JSON.stringify(args);
+    if (argsJson.length > 4000) throw badRequest('Field "args" is too large');
+
+    const decision = lokahiTaskCheck(action as DeviceTaskAction, args);
+    if (decision.verdict !== "ALLOW") throw forbidden(decision.reason);
+
+    const row = ctx.repo.createDeviceTask({
+      id: newId("dtsk"),
+      workspaceId,
+      deviceId,
+      action: action as DeviceTaskAction,
+      argsJson,
+      createdBy: identity.userId,
+      createdAt: ctx.now().toISOString(),
+    });
+    return { status: 201, body: { task: deviceTaskDto(row) } };
+  });
+
+  /** Outbound poll for `dirgha connect`; the Bearer token scopes the device. */
+  router.get("/api/v1/devices/:deviceId/tasks/next", async (ctx) => {
+    const identity = requireIdentity(ctx);
+    const deviceId = ctx.params.deviceId as string;
+    const device = ctx.repo.deviceById(deviceId);
+    if (!device) throw notFound("Device not found");
+    requireWorkspaceRole(ctx, identity, device.workspaceId, "approver");
+    const task = ctx.repo.claimNextDeviceTask(deviceId, ctx.now().toISOString());
+    return { body: { task: task ? deviceTaskDto(task) : null } };
+  });
+
+  /** Submit the local execution output plus its Ed25519-signed trace verdict. */
+  router.post("/api/v1/devices/:deviceId/tasks/:taskId/result", async (ctx) => {
+    const identity = requireIdentity(ctx);
+    requireCsrf(ctx, identity);
+    const deviceId = ctx.params.deviceId as string;
+    const device = ctx.repo.deviceById(deviceId);
+    if (!device) throw notFound("Device not found");
+    requireWorkspaceRole(ctx, identity, device.workspaceId, "approver");
+
+    const task = ctx.repo.deviceTaskById(ctx.params.taskId as string);
+    if (!task || task.deviceId !== deviceId) throw notFound("Device task not found");
+    if (task.status !== "running") throw conflict("Device task is not running");
+
+    const status = requireString(ctx.body, "status", { maxLength: 20 });
+    if (status !== "completed" && status !== "refused") {
+      throw badRequest('Field "status" must be "completed" or "refused"');
+    }
+    const publicKeyPem = requireString(ctx.body, "publicKeyPem", { maxLength: 20_000 });
+    const verification = verifySignedBridgeTrace(isRecord(ctx.body) ? ctx.body.signedTrace : undefined, publicKeyPem);
+    if (!verification.valid) throw badRequest(`Invalid signed trace: ${verification.reason}`);
+
+    const trace = ctx.body as Record<string, unknown>;
+    const signedTrace = trace.signedTrace as Record<string, unknown>;
+    const expectedAction = task.action === "read_file" ? "read_file" : "check";
+    if (signedTrace.action !== expectedAction) {
+      throw badRequest("Signed trace action does not match the queued task");
+    }
+    const verdict = status === "completed" ? "ALLOW" : "REFUSE";
+    if (signedTrace.verdict !== verdict) {
+      throw badRequest("Signed trace verdict does not match the reported status");
+    }
+
+    const updated = ctx.repo.completeDeviceTask({
+      id: task.id,
+      deviceId,
+      status,
+      verdict,
+      completedAt: ctx.now().toISOString(),
+      output: resultField(ctx.body, "output", 100_000),
+      reason: resultField(ctx.body, "reason", 2_000),
+      signedTraceJson: JSON.stringify(signedTrace),
+      signerPublicKeyPem: publicKeyPem,
+      signerFingerprint: String(signedTrace.signer_key_fingerprint ?? ""),
+    });
+    if (!updated) throw conflict("Device task could not be completed");
+    return { body: { task: deviceTaskDto(updated) } };
+  });
+
+  /** Signed verdicts for the /app device panel. */
+  router.get("/api/v1/workspaces/:wid/devices/:deviceId/tasks", async (ctx) => {
+    const identity = requireIdentity(ctx);
+    const workspaceId = ctx.params.wid as string;
+    requireWorkspaceRole(ctx, identity, workspaceId, "viewer");
+    const deviceId = ctx.params.deviceId as string;
+    const device = ctx.repo.deviceById(deviceId);
+    if (!device || device.workspaceId !== workspaceId) throw notFound("Device not found");
+    const tasks = ctx.repo.listDeviceTasks(workspaceId, deviceId).map(deviceTaskDto);
+    return { body: { tasks } };
   });
 
   router.get("/api/v1/workspaces/:wid/activity-stats", async (ctx) => {

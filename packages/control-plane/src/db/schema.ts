@@ -402,6 +402,34 @@ export const MIGRATIONS: string[] = [
   );
   CREATE INDEX IF NOT EXISTS devices_workspace_idx ON devices(workspace_id, last_seen_at DESC);
   `,
+  `
+  -- Bidirectional remote task queue. A workspace approver queues a scoped
+  -- check after a Lokahi decision; an outbound-only dirgha connect bridge
+  -- claims the next task, executes it behind its own fail-closed guard and
+  -- returns the output with an Ed25519-signed trace verdict. No inbound port
+  -- is opened and the bridge never receives arbitrary command execution.
+  CREATE TABLE IF NOT EXISTS device_tasks (
+    id                    TEXT PRIMARY KEY,
+    workspace_id          TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    device_id             TEXT NOT NULL,
+    action                TEXT NOT NULL CHECK (action IN ('git_status','git_diff','npm_test','read_file')),
+    args_json             TEXT NOT NULL DEFAULT '{}',
+    status                TEXT NOT NULL DEFAULT 'pending'
+                            CHECK (status IN ('pending','running','completed','refused')),
+    created_by            TEXT,
+    created_at            TEXT NOT NULL,
+    started_at            TEXT,
+    completed_at          TEXT,
+    output                TEXT,
+    reason                TEXT,
+    verdict               TEXT CHECK (verdict IN ('ALLOW','REFUSE')),
+    signed_trace_json     TEXT,
+    signer_public_key_pem TEXT,
+    signer_fingerprint    TEXT
+  );
+  CREATE INDEX IF NOT EXISTS device_tasks_device_status_idx ON device_tasks(device_id, status, created_at);
+  CREATE INDEX IF NOT EXISTS device_tasks_workspace_idx ON device_tasks(workspace_id, created_at DESC);
+  `,
 ];
 
 export function migrate(db: DatabaseSync): void {

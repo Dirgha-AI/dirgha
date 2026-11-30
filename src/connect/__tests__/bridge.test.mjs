@@ -21,6 +21,7 @@ import {
   discoverOllamaModels,
   executeLocalBridgeAction,
   parseConnectArgs,
+  pollAndRunOnce,
   secretPathReason,
   sha256Hex,
   verifyBridgeTraceEntry,
@@ -291,5 +292,119 @@ describe("zero inbound port", () => {
     expect(source).not.toMatch(/createServer\s*\(/);
     expect(source).not.toMatch(/\.listen\s*\(/);
     expect(source).toMatch(/fetchImpl|fetch\(/);
+  });
+});
+
+describe("bidirectional device task queue (pollAndRunOnce)", () => {
+  function mockTransport(queued) {
+    const calls = [];
+    const fetchImpl = vi.fn(async (url, init) => {
+      calls.push({ url, init });
+      if (init.method === "GET") {
+        return { ok: true, status: 200, json: async () => ({ task: queued }) };
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    });
+    return { calls, fetchImpl };
+  }
+
+  it("polls an allowed git status task, executes it under the guard and posts a signed completed result", async () => {
+    const dir = tempWorkspace();
+    const signer = createBridgeSigner();
+    const queued = { id: "tsk_git", action: "git_status", args: {} };
+    const { calls, fetchImpl } = mockTransport(queued);
+    try {
+      const outcome = await pollAndRunOnce({
+        baseUrl: "http://127.0.0.1:9",
+        token: "drg_test_token",
+        deviceId: "dev-1",
+        root: dir,
+        fetchImpl,
+        signer,
+        runCheck: (binary, args, cwd) => ({ ok: true, output: `${binary} ${args.join(" ")} @ ${cwd}` }),
+      });
+
+      expect(outcome.ok).toBe(true);
+      expect(outcome.ran).toBe(true);
+      expect(outcome.status).toBe("completed");
+      expect(outcome.taskId).toBe("tsk_git");
+      expect(verifyBridgeTraceEntry(outcome.signedTrace, signer.publicKeyPem).valid).toBe(true);
+      expect(outcome.signedTrace.verdict).toBe("ALLOW");
+      expect(outcome.signatureValid).toBe(true);
+
+      expect(calls).toHaveLength(2);
+      expect(calls[0].url).toBe("http://127.0.0.1:9/api/v1/devices/dev-1/tasks/next");
+      expect(calls[0].init.headers.Authorization).toBe("Bearer drg_test_token");
+      expect(calls[1].url).toBe("http://127.0.0.1:9/api/v1/devices/dev-1/tasks/tsk_git/result");
+      const posted = JSON.parse(calls[1].init.body);
+      expect(posted.status).toBe("completed");
+      expect(posted.publicKeyPem).toBe(signer.publicKeyPem);
+      expect(posted.signedTrace.signature).toMatch(/^ed25519:/);
+      expect(posted.signedTrace.sha256).toMatch(/^[0-9a-f]{64}$/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses a malicious .env. read task locally and reports it as refused with a signed REFUSE trace", async () => {
+    const dir = tempWorkspace();
+    const signer = createBridgeSigner();
+    // The file exists: the guard must refuse before any read happens.
+    writeFileSync(join(dir, ".env"), "SUPER_SECRET=do-not-read\n");
+    const queued = { id: "tsk_env", action: "read_file", args: { path: ".env." } };
+    const posted = [];
+    const fetchImpl = vi.fn(async (url, init) => {
+      if (init.method === "GET") return { ok: true, status: 200, json: async () => ({ task: queued }) };
+      posted.push(JSON.parse(init.body));
+      return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    });
+    try {
+      const outcome = await pollAndRunOnce({
+        baseUrl: "http://127.0.0.1:9",
+        token: "drg_test_token",
+        deviceId: "dev-1",
+        root: dir,
+        fetchImpl,
+        signer,
+      });
+
+      expect(outcome.ran).toBe(true);
+      expect(outcome.status).toBe("refused");
+      expect(outcome.reason).toMatch(/secret-isolation/);
+      expect(outcome.output).toBeNull();
+      expect(outcome.signedTrace.verdict).toBe("REFUSE");
+      expect(outcome.signedTrace.reason).toMatch(/secret-isolation/);
+      expect(verifyBridgeTraceEntry(outcome.signedTrace, signer.publicKeyPem).valid).toBe(true);
+
+      expect(posted).toHaveLength(1);
+      expect(posted[0].status).toBe("refused");
+      expect(posted[0].output).toBeNull();
+      expect(posted[0].signedTrace.signature).toMatch(/^ed25519:/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("handles an empty queue and a server without the task endpoints", async () => {
+    const dir = tempWorkspace();
+    try {
+      const emptyFetch = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ task: null }) }));
+      const empty = await pollAndRunOnce({
+        baseUrl: "http://127.0.0.1:9", token: "drg_test_token", deviceId: "dev-1", root: dir, fetchImpl: emptyFetch,
+      });
+      expect(empty.ok).toBe(true);
+      expect(empty.ran).toBe(false);
+      expect(emptyFetch).toHaveBeenCalledTimes(1);
+
+      const unsupportedFetch = vi.fn(async () => ({ ok: false, status: 404 }));
+      const unsupported = await pollAndRunOnce({
+        baseUrl: "http://127.0.0.1:9", token: "drg_test_token", deviceId: "dev-1", root: dir, fetchImpl: unsupportedFetch,
+      });
+      expect(unsupported.unsupported).toBe(true);
+      expect(unsupported.ran).toBe(false);
+      expect(unsupportedFetch).toHaveBeenCalledTimes(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

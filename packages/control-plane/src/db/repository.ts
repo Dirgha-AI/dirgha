@@ -17,6 +17,10 @@ import type {
   AgentRunRow,
   AgentThreadRow,
   DeviceRow,
+  DeviceTaskAction,
+  DeviceTaskRow,
+  DeviceTaskStatus,
+  DeviceTaskVerdict,
   WorkspaceInstructionRow,
   WorkspaceIssueRow,
   WorkspaceSkillRow,
@@ -445,6 +449,27 @@ function toDevice(row: Row): DeviceRow {
     branch: nullableStr(row.branch),
     modelsJson: str(row.models_json),
     lastSeenAt: str(row.last_seen_at),
+  };
+}
+
+function toDeviceTask(row: Row): DeviceTaskRow {
+  return {
+    id: str(row.id),
+    workspaceId: str(row.workspace_id),
+    deviceId: str(row.device_id),
+    action: str(row.action) as DeviceTaskAction,
+    argsJson: str(row.args_json),
+    status: str(row.status) as DeviceTaskStatus,
+    createdBy: nullableStr(row.created_by),
+    createdAt: str(row.created_at),
+    startedAt: nullableStr(row.started_at),
+    completedAt: nullableStr(row.completed_at),
+    output: nullableStr(row.output),
+    reason: nullableStr(row.reason),
+    verdict: nullableStr(row.verdict) as DeviceTaskVerdict | null,
+    signedTraceJson: nullableStr(row.signed_trace_json),
+    signerPublicKeyPem: nullableStr(row.signer_public_key_pem),
+    signerFingerprint: nullableStr(row.signer_fingerprint),
   };
 }
 
@@ -2075,6 +2100,104 @@ export class Repository {
   heartbeatDevice(id: string, at: string): DeviceRow | undefined {
     this.db.prepare("UPDATE devices SET last_seen_at = ? WHERE id = ?").run(at, id);
     return this.deviceById(id);
+  }
+
+  // ── bidirectional device task queue ──────────────────────────────────────
+  createDeviceTask(input: {
+    id: string;
+    workspaceId: string;
+    deviceId: string;
+    action: DeviceTaskAction;
+    argsJson: string;
+    createdBy: string | null;
+    createdAt: string;
+  }): DeviceTaskRow {
+    this.db
+      .prepare(
+        `INSERT INTO device_tasks (id, workspace_id, device_id, action, args_json, status, created_by, created_at)
+         VALUES (?, ?, ?, ?, ?, 'pending', ?, ?)`,
+      )
+      .run(
+        input.id,
+        input.workspaceId,
+        input.deviceId,
+        input.action,
+        input.argsJson,
+        input.createdBy,
+        input.createdAt,
+      );
+    return this.deviceTaskById(input.id) as DeviceTaskRow;
+  }
+
+  deviceTaskById(id: string): DeviceTaskRow | undefined {
+    const row = this.db.prepare("SELECT * FROM device_tasks WHERE id = ?").get(id) as Row | undefined;
+    return row ? toDeviceTask(row) : undefined;
+  }
+
+  listDeviceTasks(workspaceId: string, deviceId: string, limit = 50): DeviceTaskRow[] {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM device_tasks WHERE workspace_id = ? AND device_id = ?
+         ORDER BY created_at DESC, rowid DESC LIMIT ?`,
+      )
+      .all(workspaceId, deviceId, Math.min(Math.max(limit, 1), 100)) as Row[];
+    return rows.map(toDeviceTask);
+  }
+
+  /**
+   * Atomically move one pending task to `running`. The guarded UPDATE is the
+   * claim: a second poller can never receive the same task.
+   */
+  claimNextDeviceTask(deviceId: string, at: string): DeviceTaskRow | undefined {
+    return this.transaction(() => {
+      const row = this.db
+        .prepare(
+          `SELECT * FROM device_tasks WHERE device_id = ? AND status = 'pending'
+           ORDER BY created_at ASC, rowid ASC LIMIT 1`,
+        )
+        .get(deviceId) as Row | undefined;
+      if (!row) return undefined;
+      const claimed = this.db
+        .prepare("UPDATE device_tasks SET status = 'running', started_at = ? WHERE id = ? AND status = 'pending'")
+        .run(at, str(row.id));
+      if (Number(claimed.changes) === 0) return undefined;
+      return this.deviceTaskById(str(row.id));
+    });
+  }
+
+  /** Only a task already claimed for this device can be finished. */
+  completeDeviceTask(input: {
+    id: string;
+    deviceId: string;
+    status: Extract<DeviceTaskStatus, "completed" | "refused">;
+    completedAt: string;
+    output: string | null;
+    reason: string | null;
+    verdict: DeviceTaskVerdict;
+    signedTraceJson: string;
+    signerPublicKeyPem: string;
+    signerFingerprint: string;
+  }): DeviceTaskRow | undefined {
+    const result = this.db
+      .prepare(
+        `UPDATE device_tasks SET status = ?, completed_at = ?, output = ?, reason = ?, verdict = ?,
+           signed_trace_json = ?, signer_public_key_pem = ?, signer_fingerprint = ?
+         WHERE id = ? AND device_id = ? AND status = 'running'`,
+      )
+      .run(
+        input.status,
+        input.completedAt,
+        input.output,
+        input.reason,
+        input.verdict,
+        input.signedTraceJson,
+        input.signerPublicKeyPem,
+        input.signerFingerprint,
+        input.id,
+        input.deviceId,
+      );
+    if (Number(result.changes) === 0) return undefined;
+    return this.deviceTaskById(input.id);
   }
 
   /** One read for the Settings usage view: every count is a real SQLite count. */

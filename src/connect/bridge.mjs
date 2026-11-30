@@ -46,6 +46,16 @@ export const DEFAULT_CONNECT_URL = "https://dirgha.ai";
 export const HEARTBEAT_PATH = "/api/v1/devices/heartbeat";
 export const REGISTER_PATH = "/api/v1/devices/register";
 export const DISCONNECT_PATH = "/api/v1/devices/disconnect";
+export const CONNECT_TASKS_SCHEMA_VERSION = "dirgha.connect.tasks.v1";
+
+/** Outbound-only task queue paths. Both calls are plain `fetch` operations. */
+export function tasksNextPath(deviceId) {
+  return `/api/v1/devices/${encodeURIComponent(deviceId)}/tasks/next`;
+}
+
+export function taskResultPath(deviceId, taskId) {
+  return `/api/v1/devices/${encodeURIComponent(deviceId)}/tasks/${encodeURIComponent(taskId)}/result`;
+}
 export const OLLAMA_TAGS_URL = "http://127.0.0.1:11434/api/tags";
 export const OLLAMA_TIMEOUT_MS = 1_500;
 export const HEARTBEAT_INTERVAL_MS = 30_000;
@@ -55,7 +65,9 @@ export const CONNECT_HELP = [
   "Usage: dirgha connect [options]",
   "",
   "Register this machine with Dirgha over a strictly OUTBOUND connection and",
-  "send periodic heartbeats. No inbound port is ever opened.",
+  "send periodic heartbeats, and poll queued device checks. Every task runs",
+  "through the local fail-closed guard and returns a signed trace. No inbound",
+  "port is ever opened.",
   "",
   "Options:",
   "  --url <url>          Dirgha base URL (default: https://dirgha.ai)",
@@ -389,6 +401,140 @@ function dispatchGuardedAction(root, action, options) {
 }
 
 // ---------------------------------------------------------------------------
+// Bidirectional remote task queue (outbound-only)
+// ---------------------------------------------------------------------------
+
+/**
+ * Translate a server task into a local bridge action. Only the four declared
+ * task actions are understood, and each maps onto the existing whitelist; an
+ * unknown action is deliberately turned into a non-whitelisted `check` so it
+ * produces a REFUSE trace instead of executing anything.
+ */
+export function taskToBridgeAction(task) {
+  const action = typeof task?.action === "string" ? task.action : "";
+  const args = task?.args && typeof task.args === "object" && !Array.isArray(task.args) ? task.args : {};
+  if (action === "git_status") return { type: "check", command: "git status" };
+  if (action === "git_diff") return { type: "check", command: "git diff" };
+  if (action === "npm_test") return { type: "check", command: "npm test" };
+  if (action === "read_file") {
+    const target = typeof args.path === "string" ? args.path : typeof args.target === "string" ? args.target : "";
+    return { type: "read_file", target };
+  }
+  return { type: "check", command: action || "unsupported-action" };
+}
+
+/**
+ * One outbound poll → guarded execution → signed result round trip.
+ *
+ * `pollAndRunOnce()` is intentionally standalone so it can be unit tested
+ * without a live server or a listening socket: pass a fake `fetchImpl` and an
+ * injected `runCheck`. Continuous mode calls it on the same interval as the
+ * heartbeat. The local guard is never bypassed: a malicious task from the
+ * server is still refused here and reported to the Control Plane as `refused`
+ * together with its signed REFUSE trace.
+ */
+export async function pollAndRunOnce(options = {}) {
+  const {
+    baseUrl,
+    token,
+    deviceId,
+    root,
+    fetchImpl = fetch,
+    signer = createBridgeSigner(),
+    seq = 1,
+    prevHash = "GENESIS",
+    now,
+    runCheck,
+    writeFile,
+  } = options;
+  if (typeof baseUrl !== "string" || !baseUrl || typeof token !== "string" || !token ||
+      typeof deviceId !== "string" || !deviceId) {
+    return { ok: false, ran: false, reason: "missing-connection-parameters" };
+  }
+
+  const headers = {
+    "Content-Type": "application/json",
+    Accept: "application/json",
+    Authorization: `Bearer ${token}`,
+  };
+
+  let response;
+  try {
+    response = await fetchImpl(`${baseUrl}${tasksNextPath(deviceId)}`, {
+      method: "GET",
+      headers,
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+  } catch (error) {
+    return { ok: false, ran: false, reason: `poll-network-error:${error.message}` };
+  }
+  if (response.status === 404 || response.status === 405 || response.status === 501) {
+    return { ok: true, ran: false, unsupported: true, status: response.status, task: null };
+  }
+  if (!response.ok) return { ok: false, ran: false, status: response.status, task: null };
+
+  const payload = await response.json().catch(() => null);
+  const task = payload && typeof payload === "object" && payload.task && typeof payload.task === "object"
+    ? payload.task
+    : null;
+  if (!task) return { ok: true, ran: false, task: null };
+
+  const outcome = executeLocalBridgeAction(taskToBridgeAction(task), {
+    root,
+    signer,
+    seq,
+    prevHash,
+    now,
+    ...(runCheck ? { runCheck } : {}),
+    ...(writeFile ? { writeFile } : {}),
+  });
+  const status = outcome.ok ? "completed" : "refused";
+  const resultPayload = {
+    schema_version: CONNECT_TASKS_SCHEMA_VERSION,
+    status,
+    output: typeof outcome.output === "string" ? outcome.output : null,
+    reason: outcome.reason ?? null,
+    publicKeyPem: signer.publicKeyPem,
+    signedTrace: outcome.traceEntry,
+  };
+
+  let resultResponse;
+  try {
+    resultResponse = await fetchImpl(`${baseUrl}${taskResultPath(deviceId, task.id)}`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(resultPayload),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+  } catch (error) {
+    return {
+      ok: false,
+      ran: true,
+      taskId: task.id,
+      action: task.action,
+      status,
+      reason: `result-network-error:${error.message}`,
+      signedTrace: outcome.traceEntry,
+    };
+  }
+
+  const resultBody = await resultResponse.json().catch(() => null);
+  return {
+    ok: resultResponse.ok,
+    ran: true,
+    taskId: task.id,
+    action: task.action,
+    status,
+    reason: outcome.reason ?? null,
+    output: outcome.output ?? null,
+    signedTrace: outcome.traceEntry,
+    signatureValid: verifyBridgeTraceEntry(outcome.traceEntry, signer.publicKeyPem).valid,
+    resultStatus: resultResponse.status,
+    resultBody,
+  };
+}
+
+// ---------------------------------------------------------------------------
 // Local metadata discovery (offline-safe)
 // ---------------------------------------------------------------------------
 
@@ -673,6 +819,16 @@ export async function runConnect(argv = [], options = {}) {
   stdout.write(`[connect] registering ${deviceId} -> ${normalized.url} (outbound only, no inbound port)\n`);
   const registration = await post(REGISTER_PATH, {
     schema_version: CONNECT_SCHEMA_VERSION,
+    // Control-plane field names, so later heartbeat/task polling resolves the
+    // same device id. The nested `device` / `workspace` keys stay for older
+    // servers that only understand the original payload shape.
+    workspaceId: flags.workspace,
+    deviceId,
+    hostname: metadata.hostname,
+    platform: metadata.platform,
+    repo: metadata.git.repo,
+    branch: metadata.git.branch,
+    models: metadata.ollama.models,
     device,
     workspace: flags.workspace,
     cwd,
@@ -692,7 +848,9 @@ export async function runConnect(argv = [], options = {}) {
     if (!heartbeatsSupported) return;
     const result = await post(HEARTBEAT_PATH, {
       schema_version: CONNECT_SCHEMA_VERSION,
+      deviceId,
       device_id: deviceId,
+      workspaceId: flags.workspace,
       workspace: flags.workspace,
       status: "online",
       at: new Date().toISOString(),
@@ -713,8 +871,41 @@ export async function runConnect(argv = [], options = {}) {
   }
   await sendHeartbeat();
 
+  // Bidirectional queue: the same outbound fetch path polls for scoped tasks,
+  // executes them through executeLocalBridgeAction() and posts a signed verdict.
+  let tasksSupported = true;
+  let warnedTasksUnsupported = false;
+  let warnedTasksNetwork = false;
+  async function pollTasksOnce() {
+    if (!tasksSupported) return;
+    const outcome = await pollAndRunOnce({
+      baseUrl: normalized.url,
+      token: auth.token,
+      deviceId,
+      root: cwd,
+      fetchImpl,
+      signer,
+    });
+    if (outcome.unsupported) {
+      tasksSupported = false;
+      if (!warnedTasksUnsupported) {
+        warnedTasksUnsupported = true;
+        stderr.write("[connect] server does not expose the device task queue; bridge stays local\n");
+      }
+    } else if (!outcome.ok && !warnedTasksNetwork) {
+      warnedTasksNetwork = true;
+      stderr.write(`[connect] task poll failed (${outcome.reason ?? outcome.status ?? "unknown"}); will retry\n`);
+    } else if (outcome.ok) {
+      warnedTasksNetwork = false;
+      if (outcome.ran) {
+        stdout.write(`[connect] task ${outcome.taskId}: ${outcome.status}${outcome.reason ? ` (${outcome.reason})` : ""}\n`);
+      }
+    }
+  }
+  await pollTasksOnce();
+
   const intervalMs = Number.parseInt(process.env.DIRGHA_CONNECT_HEARTBEAT_MS ?? "", 10) || HEARTBEAT_INTERVAL_MS;
-  const timer = setInterval(() => { void sendHeartbeat(); }, intervalMs);
+  const timer = setInterval(() => { void sendHeartbeat(); void pollTasksOnce(); }, intervalMs);
   let resolveStop;
   const stopped = new Promise((resolve) => { resolveStop = resolve; });
   let stopping = false;
