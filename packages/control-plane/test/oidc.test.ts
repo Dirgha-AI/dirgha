@@ -716,10 +716,17 @@ describe("oidc: back-channel logout", () => {
     assert.equal(recorded.length, 1, "the logout event was recorded");
     assert.equal(recorded[0]?.revokedSessions, 1);
 
-    // A replay of the same logout token is accepted (2xx) but recorded once.
+    // A replay of the same logout token is accepted (2xx), recorded once, and must NOT revoke a fresh session.
+    const relogin = await signIn(server, idp);
+    assert.equal(relogin.status, 303);
+    const freshCookie = relogin.setCookie.map((header) => header.split(";")[0]).join("; ");
+
     const replay = await postLogout(server, token);
     assert.equal(replay.status, 200);
     assert.equal(server.repo.oidcLogoutsForSubject(idp.issuer, `${idp.issuer}#idp-user-1`).length, 1);
+
+    const freshMe = await api(server.baseUrl, "GET", "/api/v1/auth/me", { cookie: freshCookie });
+    assert.equal(freshMe.status, 200, "replayed jti must not revoke sessions minted after the first logout");
 
     await server.close();
     await idp.close();

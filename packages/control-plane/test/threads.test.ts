@@ -289,6 +289,32 @@ describe("threads: rename", () => {
     );
     assert.equal(crossed.status, 404, "a thread id alone must not reach across workspaces");
 
+    const tooLong = await api(
+      fx.server.baseUrl,
+      "PATCH",
+      `${threadsPath(fx.workspaceId)}/${thread.id}`,
+      { body: { title: "a".repeat(161) }, cookie: fx.owner.cookie, csrf: fx.owner.csrfToken },
+    );
+    assert.equal(tooLong.status, 400, "titles longer than 160 characters must be rejected");
+
+    const noCsrf = await api(
+      fx.server.baseUrl,
+      "PATCH",
+      `${threadsPath(fx.workspaceId)}/${thread.id}`,
+      { body: { title: "No CSRF" }, cookie: fx.owner.cookie },
+    );
+    assert.equal(noCsrf.status, 403, "missing CSRF token must be refused");
+
+    const viewer = await registerUser(fx.server, "viewer-rename@example.com");
+    await addMemberOrFail(fx.server, fx.owner, fx.workspaceId, viewer.user.email, "viewer");
+    const viewerRename = await api(
+      fx.server.baseUrl,
+      "PATCH",
+      `/api/v1/workspaces/${fx.workspaceId}/threads/${thread.id}`,
+      { body: { title: "Viewer edit" }, cookie: viewer.cookie, csrf: viewer.csrfToken },
+    );
+    assert.equal(viewerRename.status, 403, "viewers cannot rename threads");
+
     await fx.server.close();
   });
 });

@@ -1366,6 +1366,35 @@ export class Repository {
     return ids;
   }
 
+  /**
+   * Atomically claim one approved S2 approval for a single MCP tool execution.
+   * Primary-key uniqueness guarantees two concurrent requests cannot both run.
+   */
+  redeemMcpApproval(input: {
+    approvalId: string;
+    workspaceId: string;
+    tool: string;
+    hostDigest: string;
+    redeemedBy: string | null;
+    redeemedAt: string;
+  }): boolean {
+    const result = this.db
+      .prepare(
+        `INSERT OR IGNORE INTO mcp_approval_redemptions
+           (approval_id, workspace_id, tool, host_digest, redeemed_by, redeemed_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        input.approvalId,
+        input.workspaceId,
+        input.tool,
+        input.hostDigest,
+        input.redeemedBy,
+        input.redeemedAt,
+      );
+    return Number(result.changes) > 0;
+  }
+
   // ── traces ───────────────────────────────────────────────────────────────
   createTrace(input: CreateTraceInput): TraceRow {
     this.db
@@ -1808,6 +1837,12 @@ export class Repository {
         input.receivedAt,
       );
     return Number(result.changes) > 0;
+  }
+
+  updateOidcLogoutRevokedCount(jwtId: string, revokedSessions: number): void {
+    this.db
+      .prepare("UPDATE oidc_logout_events SET revoked_sessions = ? WHERE jwt_id = ?")
+      .run(revokedSessions, jwtId);
   }
 
   oidcLogoutsForSubject(issuer: string, subject: string): OidcLogoutEventRow[] {

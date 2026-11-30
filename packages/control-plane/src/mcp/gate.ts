@@ -12,9 +12,11 @@
  */
 
 import type { AppContext } from "../http/context.ts";
+import { conflict, forbidden, gone, notFound } from "../http/errors.ts";
 import { canonicalizeJcs, sha256Hex } from "../lib/crypto.ts";
 import { appendSignedTrace } from "../workspaces/files.ts";
 import { createApproval } from "../approvals/service.ts";
+import type { ApprovalRow } from "../types.ts";
 import type { McpStdioClient, McpToolDefinition } from "./client.ts";
 import { McpError, errorMessage } from "./errors.ts";
 import { applyFileRules, classifyTool, type McpRiskClass, type McpToolRisk, type McpVerdict } from "./risk.ts";
@@ -23,6 +25,8 @@ export interface GatedToolCallInput {
   workspaceId: string;
   tool: string;
   args: unknown;
+  /** Approved S2 approval id when re-submitting an ESCALATE decision after sign-off. */
+  approvalId?: string;
   /** The person the decision is attributed to; null for a machine-initiated call. */
   requestedBy?: string | null;
 }
@@ -76,6 +80,114 @@ export function assessTool(tools: McpToolDefinition[], name: string, args: unkno
   };
 }
 
+function refuseApprovalAndThrow(
+  ctx: AppContext,
+  input: GatedToolCallInput,
+  detail: Record<string, unknown>,
+  ruleId: string,
+  reason: string,
+  error: Error,
+): never {
+  appendSignedTrace(
+    ctx,
+    input.workspaceId,
+    "mcp.tool_call",
+    "REFUSE",
+    reason,
+    { ...detail, ruleId, approvalId: input.approvalId },
+    input.requestedBy ?? null,
+  );
+  throw error;
+}
+
+function redeemApprovedExecution(
+  ctx: AppContext,
+  client: McpStdioClient,
+  input: GatedToolCallInput,
+  detail: Record<string, unknown> & { argsDigest: string },
+  now: Date,
+): ApprovalRow {
+  ctx.repo.expireApprovals(now.toISOString());
+  const approval = ctx.repo.approvalById(input.approvalId as string);
+  if (!approval || approval.workspaceId !== input.workspaceId) {
+    refuseApprovalAndThrow(
+      ctx,
+      input,
+      detail,
+      "deny.mcp_approval_not_found",
+      `Approval "${input.approvalId}" was not found in this workspace`,
+      notFound("No such approval in this workspace"),
+    );
+  }
+  if (approval.status === "expired" || approval.status === "expired_unowned") {
+    refuseApprovalAndThrow(
+      ctx,
+      input,
+      detail,
+      "deny.mcp_approval_expired",
+      `Approval "${approval.id}" expired without approval`,
+      gone("Approval has expired"),
+    );
+  }
+  if (approval.status === "refused") {
+    refuseApprovalAndThrow(
+      ctx,
+      input,
+      detail,
+      "deny.mcp_approval_refused",
+      `Approval "${approval.id}" was refused`,
+      forbidden("Approval was refused"),
+    );
+  }
+  if (approval.status !== "approved") {
+    refuseApprovalAndThrow(
+      ctx,
+      input,
+      detail,
+      "deny.mcp_approval_pending",
+      `Approval "${approval.id}" is still pending a human decision`,
+      conflict("Approval is still pending a human decision"),
+    );
+  }
+
+  const expectedServerTool = `mcp:${client.info?.name ?? "server"}`;
+  if (
+    approval.tool !== expectedServerTool ||
+    approval.action !== "tools/call" ||
+    approval.target !== input.tool ||
+    approval.hostDigest !== detail.argsDigest
+  ) {
+    refuseApprovalAndThrow(
+      ctx,
+      input,
+      detail,
+      "deny.mcp_approval_mismatch",
+      `Approval "${approval.id}" is bound to a different server, tool, or arguments`,
+      forbidden("Approval does not match this MCP server, tool, or arguments"),
+    );
+  }
+
+  const redeemed = ctx.repo.redeemMcpApproval({
+    approvalId: approval.id,
+    workspaceId: input.workspaceId,
+    tool: input.tool,
+    hostDigest: detail.argsDigest,
+    redeemedBy: input.requestedBy ?? null,
+    redeemedAt: now.toISOString(),
+  });
+  if (!redeemed) {
+    refuseApprovalAndThrow(
+      ctx,
+      input,
+      detail,
+      "deny.mcp_approval_reused",
+      `Approval "${approval.id}" has already been redeemed`,
+      conflict("Approval has already been used for an MCP tool call"),
+    );
+  }
+  return approval;
+}
+
 export async function callToolGated(
   ctx: AppContext,
   client: McpStdioClient,
@@ -113,44 +225,56 @@ export async function callToolGated(
     };
   }
 
+  let approvedByHuman: ApprovalRow | undefined;
   if (risk.verdict === "ESCALATE") {
-    // The approval binds the exact arguments through the host digest, so an
-    // approval for one call cannot be reused to run a different one.
-    const approval = createApproval(
-      ctx.repo,
-      ctx.config,
-      {
-        workspaceId: input.workspaceId,
-        tool: `mcp:${client.info?.name ?? "server"}`,
-        action: "tools/call",
-        target: input.tool,
-        input: input.args ?? {},
-        hostDigest: sha256Hex(canonicalizeJcs(input.args ?? {})),
+    if (input.approvalId) {
+      approvedByHuman = redeemApprovedExecution(ctx, client, input, detail, now);
+    } else {
+      // The approval binds the exact arguments through the host digest, so an
+      // approval for one call cannot be reused to run a different one.
+      const approval = createApproval(
+        ctx.repo,
+        ctx.config,
+        {
+          workspaceId: input.workspaceId,
+          tool: `mcp:${client.info?.name ?? "server"}`,
+          action: "tools/call",
+          target: input.tool,
+          input: input.args ?? {},
+          hostDigest: detail.argsDigest,
+          ruleId: risk.ruleId,
+          requestedBy: input.requestedBy ?? null,
+        },
+        now,
+      );
+      const traceId = appendSignedTrace(
+        ctx,
+        input.workspaceId,
+        "mcp.tool_call",
+        "ESCALATE",
+        risk.reason,
+        { ...detail, approvalId: approval.id, approvalExpiresAt: approval.expiresAt },
+        input.requestedBy ?? null,
+      );
+      return {
+        tool: input.tool,
+        riskClass: risk.riskClass,
+        verdict: "ESCALATE",
         ruleId: risk.ruleId,
-        requestedBy: input.requestedBy ?? null,
-      },
-      now,
-    );
-    const traceId = appendSignedTrace(
-      ctx,
-      input.workspaceId,
-      "mcp.tool_call",
-      "ESCALATE",
-      risk.reason,
-      { ...detail, approvalId: approval.id, approvalExpiresAt: approval.expiresAt },
-      input.requestedBy ?? null,
-    );
-    return {
-      tool: input.tool,
-      riskClass: risk.riskClass,
-      verdict: "ESCALATE",
-      ruleId: risk.ruleId,
-      reason: risk.reason,
-      traceId,
-      approvalId: approval.id,
-      approvalExpiresAt: approval.expiresAt,
-    };
+        reason: risk.reason,
+        traceId,
+        approvalId: approval.id,
+        approvalExpiresAt: approval.expiresAt,
+      };
+    }
   }
+
+  const effectiveReason = approvedByHuman
+    ? `Human approval ${approvedByHuman.id} verified; "${input.tool}" executed`
+    : risk.reason;
+  const allowDetail = approvedByHuman
+    ? { ...detail, verdict: "ALLOW", approvalId: approvedByHuman.id }
+    : detail;
 
   try {
     const result = await client.callTool(input.tool, input.args ?? {});
@@ -159,8 +283,8 @@ export async function callToolGated(
       input.workspaceId,
       "mcp.tool_call",
       "ALLOW",
-      risk.reason,
-      detail,
+      effectiveReason,
+      allowDetail,
       input.requestedBy ?? null,
     );
     return {
@@ -168,8 +292,9 @@ export async function callToolGated(
       riskClass: risk.riskClass,
       verdict: "ALLOW",
       ruleId: risk.ruleId,
-      reason: risk.reason,
+      reason: effectiveReason,
       traceId,
+      ...(approvedByHuman ? { approvalId: approvedByHuman.id } : {}),
       result,
     };
   } catch (error) {
@@ -181,7 +306,7 @@ export async function callToolGated(
       "mcp.tool_call_failed",
       "INFO",
       `Tool "${input.tool}" failed after being allowed: ${errorMessage(error)}`,
-      { ...detail, error: error instanceof McpError ? error.code : "unknown" },
+      { ...allowDetail, error: error instanceof McpError ? error.code : "unknown" },
       input.requestedBy ?? null,
     );
     throw error instanceof McpError

@@ -624,7 +624,7 @@ export function registerWorkspaceFileRoutes(router: Router, ctx: AppContext): vo
     const identity = requireIdentity(request);
     requireCsrf(request, identity);
     const workspaceId = request.params.workspaceId as string;
-    requireWorkspaceRole(request, identity, workspaceId, "viewer");
+    requireWorkspaceRole(request, identity, workspaceId, "approver");
     const body = request.body;
     if (!body || typeof body !== "object" || Array.isArray(body)) throw badRequest("Expected a JSON object");
     const record = body as Record<string, unknown>;
@@ -638,7 +638,7 @@ export function registerWorkspaceFileRoutes(router: Router, ctx: AppContext): vo
     const identity = requireIdentity(request);
     requireCsrf(request, identity);
     const workspaceId = request.params.workspaceId as string;
-    requireWorkspaceRole(request, identity, workspaceId, "viewer");
+    requireWorkspaceRole(request, identity, workspaceId, "approver");
     const result = deleteWorkspaceFile(ctx, workspaceId, requirePath(request), identity.userId);
     return { body: result };
   });

@@ -352,18 +352,24 @@ export function registerOidcRoutes(router: Router, ctx: AppContext): void {
     });
 
     const subject = claims.sub ? `${document.issuer}#${claims.sub}` : null;
-    const identity = subject ? request.repo.identityByProvider("oidc", subject) : undefined;
-    const revoked = identity ? request.repo.revokeAllSessions(identity.userId, now.toISOString()) : 0;
-
-    request.repo.recordOidcLogout({
+    // Claim the jti BEFORE revoking sessions so a replayed logout_token cannot
+    // revoke sessions created after the initial logout.
+    const accepted = request.repo.recordOidcLogout({
       id: newId("olog"),
       issuer: document.issuer,
       subject,
       sessionId: claims.sid ?? null,
       jwtId: claims.jti,
-      revokedSessions: revoked,
+      revokedSessions: 0,
       receivedAt: now.toISOString(),
     });
+    if (accepted) {
+      const identity = subject ? request.repo.identityByProvider("oidc", subject) : undefined;
+      const revoked = identity ? request.repo.revokeAllSessions(identity.userId, now.toISOString()) : 0;
+      if (revoked > 0) {
+        request.repo.updateOidcLogoutRevokedCount(claims.jti, revoked);
+      }
+    }
 
     request.res.writeHead(200, { "cache-control": "no-store", "content-length": 0 });
     request.res.end();

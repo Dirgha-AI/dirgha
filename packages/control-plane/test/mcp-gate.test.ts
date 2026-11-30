@@ -162,18 +162,83 @@ describe("mcp: gate verdicts", () => {
     await close(fx);
   });
 
-  it("opens an approval for a write and refuses to run it before a decision", async () => {
+  it("opens an approval for a write and executes it once approved, blocking tamper or replay", async () => {
     const fx = await open();
-    const result = await callToolGated(fx.ctx, fx.client, fx.tools, {
+    const args = { path: "notes/today.md", content: "hello" };
+    const escalated = await callToolGated(fx.ctx, fx.client, fx.tools, {
       workspaceId: fx.workspaceId,
       tool: "write_file",
-      args: { path: "notes/today.md", content: "hello" },
+      args,
       requestedBy: fx.owner.user.id,
     });
-    assert.equal(result.verdict, "ESCALATE");
-    assert.equal(result.riskClass, "write-local");
-    assert.match(result.approvalId ?? "", /^apr_/);
-    assert.equal(result.result, undefined);
+    assert.equal(escalated.verdict, "ESCALATE");
+    assert.equal(escalated.riskClass, "write-local");
+    assert.match(escalated.approvalId ?? "", /^apr_/);
+    assert.equal(escalated.result, undefined);
+
+    const approvalId = escalated.approvalId as string;
+
+    // Cannot bypass while still pending
+    await assert.rejects(
+      callToolGated(fx.ctx, fx.client, fx.tools, {
+        workspaceId: fx.workspaceId,
+        tool: "write_file",
+        args,
+        approvalId,
+        requestedBy: fx.owner.user.id,
+      }),
+      (err: unknown) => err instanceof Error && /pending/i.test(err.message),
+    );
+
+    const decided = await apiDecide(fx, approvalId);
+    assert.equal(decided.status, 200);
+
+    // Refused tools can never be bypassed with an approvalId
+    const refusedAnyway = await callToolGated(fx.ctx, fx.client, fx.tools, {
+      workspaceId: fx.workspaceId,
+      tool: "delete_everything",
+      args: { target: "." },
+      approvalId,
+      requestedBy: fx.owner.user.id,
+    });
+    assert.equal(refusedAnyway.verdict, "REFUSE");
+    assert.equal(refusedAnyway.result, undefined);
+
+    // Tampered arguments are rejected before consuming the approval
+    await assert.rejects(
+      callToolGated(fx.ctx, fx.client, fx.tools, {
+        workspaceId: fx.workspaceId,
+        tool: "write_file",
+        args: { path: "notes/other.md", content: "evil" },
+        approvalId,
+        requestedBy: fx.owner.user.id,
+      }),
+      (err: unknown) => err instanceof Error && /does not match/i.test(err.message),
+    );
+
+    // Exact approved arguments succeed once
+    const executed = await callToolGated(fx.ctx, fx.client, fx.tools, {
+      workspaceId: fx.workspaceId,
+      tool: "write_file",
+      args,
+      approvalId,
+      requestedBy: fx.owner.user.id,
+    });
+    assert.equal(executed.verdict, "ALLOW");
+    assert.equal(executed.approvalId, approvalId);
+    assert.ok(executed.result !== undefined, "approved execution returns server result");
+
+    // Replaying the consumed approval fails
+    await assert.rejects(
+      callToolGated(fx.ctx, fx.client, fx.tools, {
+        workspaceId: fx.workspaceId,
+        tool: "write_file",
+        args,
+        approvalId,
+        requestedBy: fx.owner.user.id,
+      }),
+      (err: unknown) => err instanceof Error && /already been used/i.test(err.message),
+    );
 
     await close(fx);
   });

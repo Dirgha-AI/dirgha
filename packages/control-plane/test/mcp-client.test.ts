@@ -10,7 +10,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { dirname, join } from "node:path";
 import { McpError } from "../src/mcp/errors.ts";
-import { McpStdioClient, type McpServerSpec } from "../src/mcp/client.ts";
+import { McpStdioClient, buildChildEnv, type McpServerSpec } from "../src/mcp/client.ts";
 
 const FAKE_SERVER = join(import.meta.dirname, "fixtures", "mcp-fake-server.mjs");
 
@@ -194,5 +194,24 @@ describe("mcp: stdio client", () => {
     assert.ok(Date.now() - started < 20_000, "shutdown did not wait for the slow call");
     await new Promise((resolve) => setTimeout(resolve, 150));
     assert.equal(alive(pid), false, "the process is gone even though a call was in flight");
+  });
+
+  it("strips control-plane secrets from inherited child env while keeping spec env", () => {
+    const prevMaster = process.env.DIRGHA_MASTER_KEY;
+    const prevApi = process.env.OPENAI_API_KEY;
+    process.env.DIRGHA_MASTER_KEY = "super-secret-master-key";
+    process.env.OPENAI_API_KEY = "sk-secret-key";
+    try {
+      const env = buildChildEnv({ CUSTOM_TOKEN: "sealed-value" });
+      assert.equal(env.DIRGHA_MASTER_KEY, undefined);
+      assert.equal(env.OPENAI_API_KEY, undefined);
+      assert.equal(env.CUSTOM_TOKEN, "sealed-value");
+      assert.ok(env.PATH ?? env.Path, "OS PATH remains available for spawning binaries");
+    } finally {
+      if (prevMaster === undefined) delete process.env.DIRGHA_MASTER_KEY;
+      else process.env.DIRGHA_MASTER_KEY = prevMaster;
+      if (prevApi === undefined) delete process.env.OPENAI_API_KEY;
+      else process.env.OPENAI_API_KEY = prevApi;
+    }
   });
 });

@@ -207,6 +207,14 @@ export function registerMcpRoutes(router: Router, _ctx: AppContext): void {
     if (!row) throw notFound("No such MCP server in this workspace");
 
     const args = isRecord(ctx.body) && ctx.body.args !== undefined ? ctx.body.args : {};
+    let approvalId: string | undefined;
+    if (isRecord(ctx.body) && ctx.body.approvalId !== undefined) {
+      if (typeof ctx.body.approvalId !== "string") {
+        throw badRequest('Field "approvalId" must be a string');
+      }
+      const trimmed = ctx.body.approvalId.trim();
+      if (trimmed.length > 0) approvalId = trimmed;
+    }
     const tool = ctx.params.tool as string;
     const spec = serverSpec(ctx, row);
 
@@ -216,6 +224,7 @@ export function registerMcpRoutes(router: Router, _ctx: AppContext): void {
         workspaceId,
         tool,
         args,
+        approvalId,
         requestedBy: identity.userId,
       });
     });

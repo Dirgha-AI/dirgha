@@ -26,11 +26,68 @@ const MAX_STDERR_BYTES = 16 * 1024;
 /** How long a killed child gets to die before we stop waiting for it. */
 const SHUTDOWN_GRACE_MS = 2_000;
 
+/**
+ * Safe OS/runtime variables passed to child MCP servers. Control-plane secrets
+ * (DIRGHA_MASTER_KEY, OIDC/OAuth/billing/model keys) stay isolated and are never
+ * inherited unless explicitly sealed into `spec.env`.
+ */
+const SAFE_CHILD_ENV_KEYS = new Set([
+  "PATH",
+  "PATHEXT",
+  "HOME",
+  "USERPROFILE",
+  "HOMEDRIVE",
+  "HOMEPATH",
+  "TMPDIR",
+  "TEMP",
+  "TMP",
+  "SYSTEMROOT",
+  "COMSPEC",
+  "WINDIR",
+  "PROGRAMFILES",
+  "PROGRAMFILES(X86)",
+  "COMMONPROGRAMFILES",
+  "APPDATA",
+  "LOCALAPPDATA",
+  "USER",
+  "USERNAME",
+  "LOGNAME",
+  "SHELL",
+  "TERM",
+  "LANG",
+  "LC_ALL",
+  "LC_CTYPE",
+  "TZ",
+  "NODE_ENV",
+  "SSL_CERT_FILE",
+  "SSL_CERT_DIR",
+  "NODE_EXTRA_CA_CERTS",
+  "XDG_CONFIG_HOME",
+  "XDG_DATA_HOME",
+  "XDG_CACHE_HOME",
+  "XDG_RUNTIME_DIR",
+  "SYSTEMDRIVE",
+  "NUMBER_OF_PROCESSORS",
+  "OS",
+]);
+
+export function buildChildEnv(extra?: Record<string, string>): Record<string, string> {
+  const overridden = new Set(Object.keys(extra ?? {}).map((k) => k.toUpperCase()));
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (typeof value !== "string") continue;
+    const upper = key.toUpperCase();
+    if (!SAFE_CHILD_ENV_KEYS.has(upper) || overridden.has(upper)) continue;
+    env[key] = value;
+  }
+  return { ...env, ...extra };
+}
+
 export interface McpServerSpec {
   /** Executable to spawn, e.g. `node` or a path to a server binary. */
   command: string;
   args?: string[];
-  /** Extra environment for the child; the parent's environment is inherited. */
+  /** Explicit environment for the child on top of the sanitized base env. */
   env?: Record<string, string>;
   cwd?: string;
   connectTimeoutMs?: number;
@@ -116,7 +173,7 @@ export class McpStdioClient {
 
     const child = spawn(this.spec.command, this.spec.args ?? [], {
       cwd: this.spec.cwd,
-      env: { ...process.env, ...this.spec.env },
+      env: buildChildEnv(this.spec.env),
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
     });

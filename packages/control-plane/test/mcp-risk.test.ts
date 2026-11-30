@@ -95,13 +95,27 @@ describe("mcp: risk classification", () => {
     assert.equal(classOf("deleteAll"), "destructive-shell");
     assert.equal(classOf("list_notes"), "read-only");
     assert.equal(classOf("file_write"), "write-local");
+    assert.equal(classOf("getApiKey"), "credential-touching");
   });
 
   it("does not match a word buried inside another", () => {
     // "listed" must not be read as "list", and "spawn" inside "spawner" is a
-    // different thing from a segment that says spawn.
+    // different thing from a segment that says spawn. Likewise "confirm" does not
+    // contain "rm", "refresh" does not contain "sh", and "output" does not contain "put".
     assert.equal(verdictOf("ponder"), "ESCALATE", "an unrecognised name is escalated");
-    assert.equal(classOf("relisted"), "read-only", "listed matches on the compound, which is honest");
+    assert.equal(classOf("relisted"), "unknown", "listed inside relisted must not match list");
+    assert.equal(classOf("spawner"), "unknown", "spawn inside spawner must not match spawn");
+
+    assert.equal(classOf("confirm_read"), "read-only");
+    assert.equal(verdictOf("confirm_read"), "ALLOW");
+    assert.equal(classOf("refresh_view"), "read-only");
+    assert.equal(verdictOf("refresh_view"), "ALLOW");
+    assert.equal(classOf("permission_check"), "read-only");
+    assert.equal(verdictOf("permission_check"), "ALLOW");
+    assert.equal(classOf("output_read"), "read-only");
+    assert.equal(verdictOf("output_read"), "ALLOW");
+    assert.equal(classOf("asset_list"), "read-only");
+    assert.equal(verdictOf("asset_list"), "ALLOW");
   });
 });
 

@@ -297,6 +297,41 @@ describe("activity and diff", () => {
     });
     assert.equal(written.status, 200);
 
+    const readBack = await api<{ path: string; content: string }>(
+      fx.server.baseUrl,
+      "GET",
+      `/api/v1/workspaces/${fx.workspaceId}/files/content?path=notes.md`,
+      { cookie: fx.owner.cookie },
+    );
+    assert.equal(readBack.status, 200);
+    assert.equal(readBack.body.content, "# changed\n");
+
+    // Viewers may read workspace files, never overwrite or delete them.
+    const viewer = await registerUser(fx.server, "viewer@example.com");
+    await addMemberOrFail(fx.server, fx.owner, fx.workspaceId, viewer.user.email, "viewer");
+
+    const viewerRead = await api<{ content: string }>(
+      fx.server.baseUrl,
+      "GET",
+      `/api/v1/workspaces/${fx.workspaceId}/files/content?path=notes.md`,
+      { cookie: viewer.cookie },
+    );
+    assert.equal(viewerRead.status, 200);
+    assert.equal(viewerRead.body.content, "# changed\n");
+
+    const viewerWrite = await api(fx.server.baseUrl, "PUT", `/api/v1/workspaces/${fx.workspaceId}/files/content?path=notes.md`, {
+      body: { content: "# viewer overwrite\n" },
+      cookie: viewer.cookie,
+      csrf: viewer.csrfToken,
+    });
+    assert.equal(viewerWrite.status, 403);
+
+    const viewerDelete = await api(fx.server.baseUrl, "DELETE", `/api/v1/workspaces/${fx.workspaceId}/files/content?path=notes.md`, {
+      cookie: viewer.cookie,
+      csrf: viewer.csrfToken,
+    });
+    assert.equal(viewerDelete.status, 403);
+
     const diff = await api<{ files: Array<{ path: string; status: string }> }>(fx.server.baseUrl, "GET", `/api/v1/workspaces/${fx.workspaceId}/diff`, {
       cookie: fx.owner.cookie,
     });
@@ -305,6 +340,19 @@ describe("activity and diff", () => {
       diff.body.files.some((file) => file.path === "notes.md"),
       `diff should mention notes.md: ${JSON.stringify(diff.body.files.map((file) => file.path))}`,
     );
+
+    const removed = await api<{ path: string; deleted?: boolean }>(
+      fx.server.baseUrl,
+      "DELETE",
+      `/api/v1/workspaces/${fx.workspaceId}/files/content?path=notes.md`,
+      { cookie: fx.owner.cookie, csrf: fx.owner.csrfToken },
+    );
+    assert.equal(removed.status, 200);
+
+    const afterDelete = await api(fx.server.baseUrl, "GET", `/api/v1/workspaces/${fx.workspaceId}/files/content?path=notes.md`, {
+      cookie: fx.owner.cookie,
+    });
+    assert.equal(afterDelete.status, 404);
 
     await fx.server.close();
   });

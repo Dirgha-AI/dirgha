@@ -107,18 +107,52 @@ const CLASS_RULES: ReadonlyArray<{
   },
 ];
 
-/** A word matches as a whole segment, so `list_read` hits but `listed` does not. */
-function mentions(haystack: string, word: string): boolean {
-  const segments = haystack.split(/[^a-z0-9]+/).filter(Boolean);
-  if (segments.includes(word)) return true;
-  // Also catch camelCase and snake_case compounds: `readFile`, `file_read`.
-  return segments.join("").includes(word.replace(/_/g, ""));
+/**
+ * Split text into lowercase word tokens along punctuation and camelCase /
+ * PascalCase boundaries (`readFile` -> `["read", "file"]`, `getHTTPUrl` ->
+ * `["get", "http", "url"]`, `confirm_read` -> `["confirm", "read"]`).
+ */
+function tokenize(text: string): string[] {
+  const expanded = text
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2");
+  return expanded
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+}
+
+/**
+ * Match a rule word against pre-tokenized segments. Multi-word entries
+ * (`api_key`, `api.generic`) match either contiguous tokens or a single joined
+ * token (`apikey`), never a substring buried inside an unrelated word
+ * (`rm` in `confirm`, `sh` in `refresh`, `put` in `output`).
+ */
+function mentions(tokens: readonly string[], word: string): boolean {
+  const parts = word.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  if (parts.length === 0) return false;
+  if (parts.length === 1) {
+    return tokens.includes(parts[0]!);
+  }
+  const joined = parts.join("");
+  if (tokens.includes(joined)) return true;
+  for (let i = 0; i <= tokens.length - parts.length; i += 1) {
+    let allMatch = true;
+    for (let j = 0; j < parts.length; j += 1) {
+      if (tokens[i + j] !== parts[j]) {
+        allMatch = false;
+        break;
+      }
+    }
+    if (allMatch) return true;
+  }
+  return false;
 }
 
 function schemaText(inputSchema: unknown): string {
   if (typeof inputSchema !== "object" || inputSchema === null) return "";
   try {
-    return JSON.stringify(inputSchema).toLowerCase();
+    return JSON.stringify(inputSchema);
   } catch {
     return "";
   }
@@ -128,7 +162,7 @@ function propertyNames(inputSchema: unknown): string[] {
   const schema = typeof inputSchema === "object" && inputSchema !== null ? (inputSchema as Record<string, unknown>) : {};
   const properties = schema.properties;
   if (typeof properties !== "object" || properties === null || Array.isArray(properties)) return [];
-  return Object.keys(properties as Record<string, unknown>).map((key) => key.toLowerCase());
+  return Object.keys(properties as Record<string, unknown>);
 }
 
 const PATH_FIELD = /^(path|file|filepath|filename|file_path|dir|directory|folder|target|destination|dest|source)$/;
@@ -139,17 +173,19 @@ const PATH_FIELD = /^(path|file|filepath|filename|file_path|dir|directory|folder
  * called `deploy` is destructive whatever it claims about itself.
  */
 export function classifyTool(tool: ClassifiableTool): McpToolRisk {
-  const name = tool.name.toLowerCase();
-  const description = (tool.description ?? "").toLowerCase();
-  const schema = schemaText(tool.inputSchema);
-  const pathFields = propertyNames(tool.inputSchema).filter((field) => PATH_FIELD.test(field));
+  const nameTokens = tokenize(tool.name);
+  const detailTokens = [
+    ...tokenize(tool.description ?? ""),
+    ...tokenize(schemaText(tool.inputSchema)),
+  ];
+  const pathFields = propertyNames(tool.inputSchema).filter((field) => PATH_FIELD.test(field.toLowerCase()));
 
   if (!tool.name || tool.name.trim().length === 0) {
     return unknownRisk(tool.name, pathFields);
   }
 
   for (const rule of CLASS_RULES) {
-    const inName = rule.words.some((word) => mentions(name, word));
+    const inName = rule.words.some((word) => mentions(nameTokens, word));
     // The schema and description only decide a class when the name said nothing:
     // `read_file` must not become destructive because its schema mentions "path".
     if (inName) {
@@ -165,7 +201,7 @@ export function classifyTool(tool: ClassifiableTool): McpToolRisk {
   }
 
   for (const rule of CLASS_RULES) {
-    const inDetail = rule.words.some((word) => mentions(description, word) || mentions(schema, word));
+    const inDetail = rule.words.some((word) => mentions(detailTokens, word));
     if (inDetail) {
       return {
         tool: tool.name,

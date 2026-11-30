@@ -168,6 +168,56 @@ describe("mcp probe and gated calls", () => {
     assert.equal(called.body.decision.ruleId, "deny.mcp_unlisted_tool");
   });
 
+  it("escalates write_file, executes once approved with approvalId, and rejects replay", async () => {
+    const args = { path: "notes/approved.md", content: "approved write" };
+    const first = await call<{ decision: { verdict: string; approvalId?: string; result?: unknown } }>(
+      "POST",
+      `/api/v1/mcp/servers/${fixture.serverId}/tools/write_file/call`,
+      fixture.owner,
+      { workspaceId: fixture.workspaceId, args },
+    );
+    assert.equal(first.status, 200, JSON.stringify(first.body));
+    assert.equal(first.body.decision.verdict, "ESCALATE");
+    assert.match(first.body.decision.approvalId ?? "", /^apr_/);
+    assert.equal(first.body.decision.result, undefined);
+
+    const approvalId = first.body.decision.approvalId as string;
+    const approved = await call(
+      "POST",
+      `/api/v1/approvals/${approvalId}/decide`,
+      fixture.owner,
+      { decision: "approve", note: "verified write path" },
+    );
+    assert.equal(approved.status, 200, JSON.stringify(approved.body));
+
+    const tampered = await call(
+      "POST",
+      `/api/v1/mcp/servers/${fixture.serverId}/tools/write_file/call`,
+      fixture.owner,
+      { workspaceId: fixture.workspaceId, args: { path: "notes/tampered.md", content: "x" }, approvalId },
+    );
+    assert.equal(tampered.status, 403, JSON.stringify(tampered.body));
+
+    const ran = await call<{ decision: { verdict: string; approvalId?: string; result?: unknown } }>(
+      "POST",
+      `/api/v1/mcp/servers/${fixture.serverId}/tools/write_file/call`,
+      fixture.owner,
+      { workspaceId: fixture.workspaceId, args, approvalId },
+    );
+    assert.equal(ran.status, 200, JSON.stringify(ran.body));
+    assert.equal(ran.body.decision.verdict, "ALLOW");
+    assert.equal(ran.body.decision.approvalId, approvalId);
+    assert.ok(ran.body.decision.result !== undefined);
+
+    const replay = await call(
+      "POST",
+      `/api/v1/mcp/servers/${fixture.serverId}/tools/write_file/call`,
+      fixture.owner,
+      { workspaceId: fixture.workspaceId, args, approvalId },
+    );
+    assert.equal(replay.status, 409, JSON.stringify(replay.body));
+  });
+
   it("deletes the server and then reports it missing", async () => {
     const removed = await call("DELETE", `/api/v1/mcp/servers/${fixture.serverId}?workspaceId=${fixture.workspaceId}`, fixture.owner);
     assert.equal(removed.status, 200, JSON.stringify(removed.body));

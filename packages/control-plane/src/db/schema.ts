@@ -544,7 +544,7 @@ export const MIGRATIONS: string[] = [
   -- against real member and invite counts.
   ALTER TABLE workspace_plans ADD COLUMN seats INTEGER NOT NULL DEFAULT 0;
   UPDATE workspace_plans
-    SET seats = CASE plan WHEN 'team' THEN 25 WHEN 'pilot' THEN 10 ELSE 5 END
+    SET seats = CASE plan WHEN 'enterprise' THEN 1000000 WHEN 'team' THEN 25 WHEN 'pilot' THEN 10 ELSE 5 END
     WHERE seats = 0;
   `,
   `
@@ -588,6 +588,20 @@ export const MIGRATIONS: string[] = [
     UNIQUE (workspace_id, name)
   );
   CREATE INDEX mcp_servers_workspace_idx ON mcp_servers(workspace_id);
+  `,
+  `
+  -- Repair any enterprise plan row backfilled before enterprise was added to the CASE above,
+  -- and record single-use MCP approval redemptions so an approved ESCALATE cannot replay.
+  UPDATE workspace_plans SET seats = 1000000 WHERE plan = 'enterprise' AND seats < 1000000;
+
+  CREATE TABLE mcp_approval_redemptions (
+    approval_id TEXT PRIMARY KEY REFERENCES approvals(id) ON DELETE CASCADE,
+    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    tool         TEXT NOT NULL,
+    host_digest  TEXT NOT NULL,
+    redeemed_by  TEXT,
+    redeemed_at  TEXT NOT NULL
+  );
   `,
 ];
 
