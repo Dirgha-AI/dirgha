@@ -1,0 +1,10 @@
+import { spawn } from "node:child_process";
+const child = spawn(process.execPath, ["test/fixtures/mcp-fake-server.mjs"], { env: { ...process.env, FAKE_MCP_MODE: "normal" }, stdio: ["pipe","pipe","pipe"] });
+child.stdout.setEncoding("utf8");
+child.stderr.setEncoding("utf8");
+child.stdout.on("data", (d) => console.log("STDOUT:", JSON.stringify(d.slice(0,200))));
+child.stderr.on("data", (d) => console.log("STDERR:", JSON.stringify(d.slice(0,200))));
+child.on("error", (e) => console.log("ERROR:", e.message));
+child.on("exit", (c) => console.log("EXIT:", c));
+child.stdin.write(JSON.stringify({jsonrpc:"2.0",id:1,method:"initialize",params:{protocolVersion:"2024-11-05",capabilities:{},clientInfo:{name:"x",version:"1"}}}) + "\n");
+setTimeout(() => { child.kill(); process.exit(0); }, 3000);
