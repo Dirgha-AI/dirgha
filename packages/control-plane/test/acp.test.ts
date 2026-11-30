@@ -326,3 +326,28 @@ test("the gate answers before an agent can act: no session, no permission", { ti
   });
 });
 
+
+// GET /api/v1/acp/sessions/:id/events — the live stream the console reads.
+test("the session event stream opens with a ready frame", { timeout: 60_000 }, async (t) => {
+  const h = await harness("edit");
+  t.after(() => h.close());
+  const session = await createSession(h, { cwd: h.cwd });
+
+  const controller = new AbortController();
+  const response = await fetch(`${h.server.baseUrl}/api/v1/acp/sessions/${session.id}/events`, {
+    headers: { cookie: h.team.owner.cookie, accept: "text/event-stream" },
+    signal: controller.signal,
+  });
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("content-type") ?? "", /text\/event-stream/);
+
+  const reader = response.body?.getReader();
+  assert.ok(reader, "an event stream must carry a body");
+  const first = await reader.read();
+  const chunk = new TextDecoder().decode(first.value ?? new Uint8Array());
+  assert.match(chunk, /event: ready/, "the stream announces itself before any work starts");
+  assert.match(chunk, new RegExp(session.id), "the ready frame names the session it belongs to");
+
+  controller.abort();
+  await reader.cancel().catch(() => undefined);
+});
