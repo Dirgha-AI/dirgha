@@ -59,11 +59,13 @@ function redact(text: string, secret: string): string {
 }
 
 async function githubRequest(
-  url: string,
+  base: string,
+  path: string,
   method: "POST" | "PUT",
   token: string,
   body: unknown,
 ): Promise<Record<string, unknown>> {
+  const url = `${base}${path}`;
   let response: Response;
   try {
     response = await fetch(url, {
@@ -173,12 +175,13 @@ export function registerArtifactRoutes(router: Router, _ctx: AppContext): void {
     if (Buffer.byteLength(code) > MAX_CODE_BYTES) throw badRequest("Artifact code exceeds 2 MB");
     const description = optionalString(ctx.body, "description") ?? `Published from Dirgha Workspace: ${title}`;
     const token = requireString(ctx.body, "githubToken", { maxLength: 200 });
+    const apiBase = ctx.config.oauth.github.apiBase;
     const mode = optionalString(ctx.body, "mode") ?? "gist";
     if (mode !== "gist" && mode !== "repo") throw badRequest('Field "mode" must be "gist" or "repo"');
 
     let htmlUrl: string;
     if (mode === "gist") {
-      const result = await githubRequest("https://api.github.com/gists", "POST", token, {
+      const result = await githubRequest(apiBase, "/gists", "POST", token, {
         description: description.slice(0, 500),
         public: false,
         files: { [filename]: { content: code } },
@@ -196,7 +199,8 @@ export function registerArtifactRoutes(router: Router, _ctx: AppContext): void {
       const branch = optionalString(ctx.body, "branch") ?? "main";
       const encodedPath = path.split("/").map(encodeURIComponent).join("/");
       const result = await githubRequest(
-        `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${encodedPath}`,
+        apiBase,
+        `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${encodedPath}`,
         "PUT",
         token,
         {
