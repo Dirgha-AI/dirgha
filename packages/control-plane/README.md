@@ -161,6 +161,32 @@ tampered copy fails.
   deadline (`250ms` by default), and only model identifiers come back. Nothing
   is proxied and nothing else is read.
 
+## Seats and invitations
+
+A workspace's seat limit is data, not a constant in code: `workspace_plans.seats`,
+written from the plan entitlement when the plan row is created or upgraded, and
+enforced against `COUNT(workspace_members)` plus live pending invites. An
+invitation past the limit is refused with `409 seat_limit_reached` carrying
+`{limit, used, pending}`.
+
+| Plan | Seats |
+| --- | --- |
+| `community` | 5 |
+| `pilot` | 10 |
+| `team` | 25 |
+| `enterprise` | effectively unlimited (a 1,000,000-seat cap) |
+
+Those figures are `seatLimitForPlan` in `src/workspaces/seats.ts`, the one place
+an entitlement is stated. Changing a tier is a one-line change there plus a
+migration for plan rows already written; an unknown plan falls back to the
+community entitlement rather than to unlimited.
+
+Invitations are single-use, per email and role, hashed at rest, and expire
+(default 7 days). `POST /api/v1/auth/accept-invite` attaches the existing
+account for that email rather than creating a duplicate, grants the role without
+lowering a higher one, and issues a session. The wire contract for all of it is
+`TEAM_CONTRACT.md`.
+
 ## On-prem container
 
 ```bash

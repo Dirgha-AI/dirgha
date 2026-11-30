@@ -181,6 +181,16 @@ test("invites and seats", async (t) => {
     const afterUpgrade = await invite(team.owner, team.workspaceId, uniqueEmail("now-fits"), "viewer");
     assert.equal(afterUpgrade.status, 201, JSON.stringify(afterUpgrade.body));
     assert.equal((await seats(team.owner, team.workspaceId)).seats.limit, 25);
+
+    server.repo.upgradeWorkspacePlan({
+      workspaceId: team.workspaceId,
+      plan: "enterprise",
+      provider: "stripe",
+      updatedAt: new Date().toISOString(),
+    });
+    const enterprise = await seats(team.owner, team.workspaceId);
+    assert.equal(enterprise.seats.plan, "enterprise");
+    assert.equal(enterprise.seats.limit, 1_000_000, "enterprise is effectively unlimited");
   });
 
   await t.test("refuses duplicate members, duplicate pending invites and roles above the caller", async () => {
