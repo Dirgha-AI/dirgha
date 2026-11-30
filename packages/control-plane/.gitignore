@@ -1,0 +1,3 @@
+# Local smoke-run artefacts (SQLite DB, captured SSE frames, server logs).
+# These are reproduced by scripts/chat-smoke.mjs and must never be committed.
+.smoke/

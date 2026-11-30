@@ -8,10 +8,19 @@
  * Pure Node `fetch` + a cookie jar. Prints the HTTP status, response headers,
  * provider configuration state (NAMES ONLY, never values), and every SSE frame
  * with a relative timestamp. No dependency on the test harness.
+ *
+ * Optional SMOKE_STUB=1 starts a local, test-only provider on an ephemeral
+ * port so token/error frames can be captured without a real credential.
+ * SMOKE_STUB_FAIL=1 makes that stub return HTTP 500. The stub is never part
+ * of the product path and is closed when the script exits.
  */
+
+import { createServer } from "node:http";
 
 const BASE_URL = (process.env.SMOKE_BASE_URL ?? "http://127.0.0.1:4171").replace(/\/+$/, "");
 const MESSAGE = process.env.SMOKE_MESSAGE ?? "In one sentence, what is a hash chain?";
+const USE_STUB = process.env.SMOKE_STUB === "1";
+const STUB_FAIL = process.env.SMOKE_STUB_FAIL === "1";
 const START = Date.now();
 
 /** @type {Map<string, string>} */
@@ -81,7 +90,38 @@ function providerState() {
   return state;
 }
 
-async function streamChat(workspaceId) {
+/** Test-only local provider; it exists only in this smoke process. */
+async function startStubProvider() {
+  const server = createServer((req, res) => {
+    if (req.url === "/api/tags") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ models: [{ name: "stub-model:latest" }] }));
+      return;
+    }
+    if (req.url === "/v1/chat/completions") {
+      if (STUB_FAIL) {
+        res.writeHead(500, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: "stub provider failure" }));
+        return;
+      }
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: "A real token from the " } }] })}\n\n`);
+      res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: "test-only stub provider." } }] })}\n\n`);
+      res.write("data: [DONE]\n\n");
+      res.end();
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  return {
+    baseUrl: `http://127.0.0.1:${server.address().port}`,
+    close: () => new Promise((resolve) => server.close(() => resolve())),
+  };
+}
+
+async function streamChat(workspaceId, stubBaseUrl) {
   const headers = {
     accept: "text/event-stream",
     "content-type": "application/json",
@@ -91,11 +131,16 @@ async function streamChat(workspaceId) {
   console.log(`${stamp()} POST /api/v1/chat/stream (credentialed, same-origin) prompt=${JSON.stringify(MESSAGE)}`);
   console.log(`${stamp()}   cookie: ${cookieHeader().split(";").map((p) => p.split("=")[0]).join(", ")}`);
   console.log(`${stamp()}   x-dirgha-csrf present: ${Boolean(csrf)}`);
+  console.log(`${stamp()}   provider override: ${stubBaseUrl ? 'ollama (test-only local stub)' : 'server default'}`);
+  const body = { workspaceId, message: MESSAGE, mode: "chat" };
+  if (stubBaseUrl) {
+    Object.assign(body, { provider: "ollama", model: "stub-model:latest", hostTarget: stubBaseUrl });
+  }
   const response = await fetch(`${BASE_URL}/api/v1/chat/stream`, {
     method: "POST",
     headers,
     credentials: "same-origin",
-    body: JSON.stringify({ workspaceId, message: MESSAGE, mode: "chat" }),
+    body: JSON.stringify(body),
     signal: AbortSignal.timeout(120_000),
   });
   console.log(`${stamp()} SSE HTTP status: ${response.status}`);
@@ -159,7 +204,12 @@ async function main() {
   if (!workspaceId) throw new Error(`workspace id missing: ${JSON.stringify(created.body)}`);
   const quota = await jsonRequest("GET", `/api/v1/chat/quota?workspaceId=${encodeURIComponent(workspaceId)}`);
   console.log(`${stamp()} quota: ${JSON.stringify(quota.body)}`);
-  await streamChat(workspaceId);
+  const stub = USE_STUB ? await startStubProvider() : undefined;
+  try {
+    await streamChat(workspaceId, stub?.baseUrl);
+  } finally {
+    await stub?.close();
+  }
 }
 
 main().catch((error) => {

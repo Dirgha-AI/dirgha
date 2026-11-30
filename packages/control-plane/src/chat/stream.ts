@@ -20,7 +20,7 @@ import { appendSignedTrace, listWorkspaceFiles, lokahiCheck, workspaceDiffs, wor
 import { isOpenCodeAvailable, runOpenCodeTurn, type OpenCodeTurnResult, type OpenCodeToolCall } from "./opencode-bridge.ts";
 import { appTemplate, appTitle, evaluateGate, requestApprovals } from "./routes.ts";
 import { consumeHostedMessage, isPaidWorkspace, quotaView, type QuotaView } from "./quota.ts";
-import { DEFAULT_MODEL, FALLBACK_MODEL, freeModelOrDefault } from "./models.ts";
+import { DEFAULT_MODEL, FALLBACK_MODEL, freeModelOrDefault, isFreeModel } from "./models.ts";
 import { memoryDto, resolveAgent, saveDurableMemory } from "../agents/routes.ts";
 import { DEFAULT_MEMORY_CATEGORIES } from "../agents/defaults.ts";
 import type { AgentMemoryRow } from "../types.ts";
@@ -30,6 +30,78 @@ export { FREE_MODELS } from "./models.ts";
 type Provider = "openrouter" | "anthropic" | "openai" | "ollama" | "sovereign";
 
 type Send = (event: string, data: unknown) => void;
+
+/** Stable wire codes for `event: error`. New codes may be added; none are removed. */
+export type ChatErrorCode =
+  | "invalid_request"
+  | "unauthenticated"
+  | "forbidden"
+  | "free_limit_reached"
+  | "provider_not_configured"
+  | "provider_unreachable"
+  | "provider_error"
+  | "model_not_available"
+  | "opencode_unavailable"
+  | "stream_failed"
+  | "internal_error";
+
+export interface ChatErrorFrame {
+  code: ChatErrorCode;
+  message: string;
+  retryable: boolean;
+  requestId: string;
+}
+
+const ERROR_CODES = new Set<ChatErrorCode>([
+  "invalid_request",
+  "unauthenticated",
+  "forbidden",
+  "free_limit_reached",
+  "provider_not_configured",
+  "provider_unreachable",
+  "provider_error",
+  "model_not_available",
+  "opencode_unavailable",
+  "stream_failed",
+  "internal_error",
+]);
+
+const NON_RETRYABLE: ReadonlySet<ChatErrorCode> = new Set<ChatErrorCode>([
+  "invalid_request",
+  "unauthenticated",
+  "forbidden",
+  "free_limit_reached",
+  "provider_not_configured",
+  "model_not_available",
+]);
+
+function chatError(
+  code: ChatErrorCode,
+  message: string,
+  requestId: string,
+  details?: Record<string, unknown>,
+): ChatErrorFrame & Record<string, unknown> {
+  return { code, message, retryable: !NON_RETRYABLE.has(code), requestId, ...(details ?? {}) };
+}
+
+function codeOf(error: unknown): ChatErrorCode {
+  const code = (error as { code?: unknown } | null)?.code;
+  if (typeof code === "string" && ERROR_CODES.has(code as ChatErrorCode)) return code as ChatErrorCode;
+  const status = (error as { status?: unknown } | null)?.status;
+  if (status === 401 || status === 403) return "provider_not_configured";
+  if (status === 404) return "model_not_available";
+  if (status === 429 || (typeof status === "number" && status >= 500)) return "provider_unreachable";
+  return "stream_failed";
+}
+
+/** Never copy a key (server or BYOK) into an SSE error frame or a log line. */
+function redact(text: string, secrets: readonly (string | undefined)[]): string {
+  let out = text;
+  for (const secret of secrets) {
+    if (secret && secret.length >= 4) out = out.split(secret).join("[redacted]");
+  }
+  return out;
+}
 
 /**
  * Cheap synchronous router: a coding/file/workspace task goes to the embedded
@@ -45,8 +117,21 @@ interface FileBlock {
   content: string;
 }
 
+/**
+ * Write one complete SSE frame and push it onto the wire immediately. Node has
+ * no `res.flush()`; `flushHeaders()` plus an uncorked `write()` is the only
+ * supported way to avoid a first-frame stall behind a proxy or buffer.
+ */
 function sendEvent(res: ServerResponse, event: string, data: unknown): void {
-  if (!res.writableEnded) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  if (res.writableEnded || res.writableFinished || res.destroyed) return;
+  try {
+    if (!res.headersSent) res.flushHeaders();
+    res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  } catch {
+    // The client went away mid-frame. There is no stream left to write to;
+    // swallowing here keeps a disconnect from reaching app.ts's JSON error
+    // handler (which would try to write headers a second time).
+  }
 }
 
 async function runTool<T>(
@@ -151,28 +236,71 @@ function extractDelta(parsed: unknown, provider: Provider): string {
   return typeof delta?.content === "string" ? delta.content : "";
 }
 
+type UpstreamError = Error & { status?: number; code?: ChatErrorCode };
+
+function upstreamError(message: string, status: number, code: ChatErrorCode): UpstreamError {
+  const error = new Error(message) as UpstreamError;
+  error.status = status;
+  error.code = code;
+  return error;
+}
+
+function withAbort(signal: AbortSignal | undefined, timeoutMs: number): AbortSignal {
+  const timeout = AbortSignal.timeout(timeoutMs);
+  return signal ? AbortSignal.any([timeout, signal]) : timeout;
+}
+
+/**
+ * Verify that the requested Ollama model is actually present before opening a
+ * token stream. A missing model used to surface only as a swallowed 404.
+ */
+async function verifyOllamaModel(
+  hostTarget: string | undefined,
+  model: string,
+  signal: AbortSignal | undefined,
+): Promise<void> {
+  const base = (hostTarget?.trim() || process.env.OLLAMA_BASE_URL || "http://127.0.0.1:11434")
+    .replace(/\/+$/, "")
+    .replace(/\/v1\/chat\/completions$/, "");
+  let response: Response;
+  try {
+    response = await fetch(`${base}/api/tags`, { signal: withAbort(signal, 2_000) });
+  } catch {
+    throw upstreamError("Ollama is not reachable; no local provider is available", 0, "provider_unreachable");
+  }
+  if (!response.ok) {
+    throw upstreamError(`Ollama /api/tags returned HTTP ${response.status}`, response.status, "provider_unreachable");
+  }
+  const payload = (await response.json().catch(() => ({}))) as { models?: Array<{ name?: string }> };
+  const names = Array.isArray(payload.models)
+    ? payload.models.map((entry) => entry.name).filter((name): name is string => typeof name === "string")
+    : [];
+  const available = names.some((name) => name === model || name.split(":")[0] === model.split(":")[0]);
+  if (names.length > 0 && !available) {
+    throw upstreamError(`Ollama model "${model}" is not installed`, 404, "model_not_available");
+  }
+}
+
 async function requestUpstream(
   provider: Provider,
   endpoint: string,
   headers: Record<string, string>,
   body: Record<string, unknown>,
   onToken: (text: string) => void,
+  signal?: AbortSignal,
 ): Promise<string> {
   const response = await fetch(endpoint, {
     method: "POST",
     headers,
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(90_000),
+    signal: withAbort(signal, 90_000),
   });
   if (!response.ok) {
     const detail = await response.text().catch(() => "");
-    const error = new Error(`${provider} returned HTTP ${response.status}: ${detail.slice(0, 240)}`) as Error & {
-      status?: number;
-    };
-    error.status = response.status;
-    throw error;
+    const code: ChatErrorCode = codeOf({ status: response.status });
+    throw upstreamError(`${provider} returned HTTP ${response.status}: ${detail.slice(0, 240)}`, response.status, code);
   }
-  if (!response.body) throw new Error(`${provider} returned no stream`);
+  if (!response.body) throw upstreamError(`${provider} returned no stream`, 0, "provider_error");
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
@@ -372,6 +500,22 @@ function streamWords(text: string, send: Send): void {
 }
 
 /**
+ * The zero-key sovereign engine is real and deterministic, but it must never
+ * pretend a language model answered. Conversational turns used to fall through
+ * every branch and produce an empty 200; they now get an honest built-in reply
+ * that streams tokens and says exactly what it can and cannot do.
+ */
+function sovereignChatReply(message: string): string {
+  const question = message.replace(/\s+/g, " ").trim().slice(0, 120);
+  return (
+    `I am Dirgha's built-in sovereign engine, running offline with no hosted model key, ` +
+    `so I cannot answer "${question}" from a language model. I can still build real files in this workspace: ` +
+    `ask me to create an app or a file and I will write it to the sandbox. ` +
+    `Connect an OpenRouter, OpenAI or Anthropic key, or a local Ollama model, for model-generated answers.`
+  );
+}
+
+/**
  * Streaming filter for `<memory category="...">...</memory>` blocks. Tokens can
  * split a tag anywhere, so an incomplete prefix is held back until it can be
  * classified. The raw upstream text is kept separately for memory extraction;
@@ -546,14 +690,48 @@ export function registerChatStreamRoutes(router: Router, ctx: AppContext): void 
         ? serverKey
         : provider === "openai"
           ? process.env.OPENAI_API_KEY?.trim()
-          : undefined);
+          : provider === "anthropic"
+            ? process.env.ANTHROPIC_API_KEY?.trim()
+            : undefined);
+    // A provider that has no credential cannot be called. Refuse before the
+    // stream opens and before quota is spent, instead of opening a silent 200.
+    if (provider !== "sovereign" && provider !== "ollama" && !upstreamKey) {
+      return {
+        status: 503,
+        body: {
+          error: chatError(
+            "provider_not_configured",
+            `No API key is configured for provider "${provider}". Supply apiKey or configure the server key.`,
+            request.requestId,
+          ),
+        },
+      };
+    }
+    const providerSecrets = [
+      apiKey,
+      upstreamKey,
+      process.env.OPENROUTER_API_KEY?.trim(),
+      process.env.OPENAI_API_KEY?.trim(),
+      process.env.ANTHROPIC_API_KEY?.trim(),
+    ];
     const bypass = Boolean(apiKey) || provider === "ollama" || isPaidWorkspace(ctx, workspaceId);
     let quota: QuotaView = quotaView(ctx, identity.userId, workspaceId);
     if (!bypass) {
-      const decision = consumeHostedMessage(ctx, identity.userId, workspaceId);
+      const decision = consumeHostedMessage(ctx, identity.userId, workspaceId, request.requestId);
       if (!decision.ok) return { status: 402, body: decision.body };
       quota = decision.quota;
     }
+
+    // A client abort must cancel the upstream fetch and stop all further
+    // writes. Node emits `close` on normal completion too, hence the guard.
+    const streamAbort = new AbortController();
+    let clientAborted = false;
+    request.res.once("close", () => {
+      if (!request.res.writableEnded) {
+        clientAborted = true;
+        streamAbort.abort();
+      }
+    });
 
     request.res.writeHead(200, {
       "content-type": "text/event-stream; charset=utf-8",
@@ -561,7 +739,10 @@ export function registerChatStreamRoutes(router: Router, ctx: AppContext): void 
       connection: "keep-alive",
       "x-accel-buffering": "no",
     });
-    const send: Send = (event, data) => sendEvent(request.res, event, data);
+    request.res.flushHeaders();
+    const send: Send = (event, data) => {
+      if (!clientAborted) sendEvent(request.res, event, data);
+    };
     const filesChanged: string[] = [];
     const messageId = newId("msg");
     const requestedAgentId = optionalString(request.body, "agentId");
@@ -647,6 +828,8 @@ export function registerChatStreamRoutes(router: Router, ctx: AppContext): void 
     let savedMemories: AgentMemoryRow[] = [];
     let engine: "direct" | "opencode" = "direct";
     let opencodeResult: OpenCodeTurnResult | undefined;
+    /** A provider failure already reported on the wire; `done` must be an error. */
+    let fatalError: ChatErrorFrame | undefined;
     const visibleFilter = new VisibleTextFilter();
 
     /** One durable assistant message plus its agent_runs execution record. */
@@ -786,8 +969,25 @@ export function registerChatStreamRoutes(router: Router, ctx: AppContext): void 
           }
         } catch (error) {
           opencodeResult = undefined;
-          const reason = error instanceof Error ? error.message : String(error);
+          const reason = redact(error instanceof Error ? error.message : String(error), providerSecrets);
+          const toolId = newId("tool");
           console.error(`[chat.stream] OpenCode bridge fell back: ${reason.slice(0, 300)}`);
+          send("tool_start", {
+            id: toolId,
+            name: "opencode",
+            args: { model: bridgeModel, engine: "opencode" },
+            decision: "ALLOW",
+          });
+          // The fallback is visible on the wire: a failed tool result AND a
+          // typed error frame must precede any direct-provider tokens.
+          send("tool_end", {
+            id: toolId,
+            name: "opencode",
+            ok: false,
+            reason: "opencode_unavailable",
+            summary: reason.slice(0, 300),
+          });
+          send("error", chatError("opencode_unavailable", reason.slice(0, 300), request.requestId));
           send("token", { text: "Embedded OpenCode could not finish this turn; continuing with direct streaming. " });
         }
       }
@@ -796,7 +996,18 @@ export function registerChatStreamRoutes(router: Router, ctx: AppContext): void 
         const modelId =
           provider === "openrouter" && !apiKey
             ? freeModelOrDefault(userModel)
-            : userModel || (provider === "anthropic" ? "claude-3-5-haiku-latest" : "gpt-4.1-mini");
+            : userModel ||
+              (provider === "anthropic"
+                ? "claude-3-5-haiku-latest"
+                : provider === "ollama"
+                  ? "qwen2.5-coder:7b"
+                  : "gpt-4.1-mini");
+        // With the server key only allowlisted, callable free IDs may be sent.
+        // An unrecognised configured override was the provider-id mismatch
+        // that produced silent 404s after the stream had opened.
+        if (provider === "openrouter" && !apiKey && !isFreeModel(modelId)) {
+          throw upstreamError(`Model "${modelId}" is not in the callable free allowlist`, 404, "model_not_available");
+        }
         const preparedMessages = [
           { role: "system", content: system },
           ...history,
@@ -817,13 +1028,27 @@ export function registerChatStreamRoutes(router: Router, ctx: AppContext): void 
           preparedMessages,
         );
         try {
-          text = await requestUpstream(provider, config.endpoint, config.headers, config.body, streamToken);
+          if (provider === "ollama") await verifyOllamaModel(hostTarget, modelId, streamAbort.signal);
+          text = await requestUpstream(
+            provider,
+            config.endpoint,
+            config.headers,
+            config.body,
+            streamToken,
+            streamAbort.signal,
+          );
           model = modelId;
         } catch (error) {
           const status = (error as Error & { status?: number }).status ?? 0;
-          const reason = error instanceof Error ? error.message : String(error);
-          send("token", { text: `The hosted model could not complete this turn (${status || "network"}). Building locally instead. ` });
+          const classified = codeOf(error);
+          const code = classified === "stream_failed" ? "provider_unreachable" : classified;
+          const reason = redact(error instanceof Error ? error.message : String(error), providerSecrets);
           console.error(`[chat.stream] upstream ${provider} failed: ${reason.slice(0, 300)}`);
+          fatalError = chatError(code, reason.slice(0, 300), request.requestId);
+          send("error", fatalError);
+          send("token", {
+            text: `The hosted model could not complete this turn (${status || "network"}). Building locally instead. `,
+          });
           if (provider === "openrouter" && !apiKey && (status === 429 || status >= 500)) {
             send("token", { text: "The fast model is busy, switching to the reasoning model. " });
             const fallbackConfig = upstreamConfig(
@@ -837,15 +1062,42 @@ export function registerChatStreamRoutes(router: Router, ctx: AppContext): void 
               preparedMessages,
             );
             try {
-              text = await requestUpstream(provider, fallbackConfig.endpoint, fallbackConfig.headers, fallbackConfig.body, streamToken);
+              text = await requestUpstream(
+                provider,
+                fallbackConfig.endpoint,
+                fallbackConfig.headers,
+                fallbackConfig.body,
+                streamToken,
+                streamAbort.signal,
+              );
               model = FALLBACK_MODEL;
-            } catch {
+              fatalError = undefined;
+            } catch (fallbackError) {
+              const fallbackReason = redact(
+                fallbackError instanceof Error ? fallbackError.message : String(fallbackError),
+                providerSecrets,
+              );
+              const fallbackCode = codeOf(fallbackError);
+              fatalError = chatError(
+                fallbackCode === "stream_failed" ? "provider_unreachable" : fallbackCode,
+                `Fallback model failed: ${fallbackReason.slice(0, 240)}`,
+                request.requestId,
+              );
+              send("error", fatalError);
               text = "";
             }
           } else {
             text = "";
           }
         }
+      }
+
+      // No hosted provider and no Ollama target: the sovereign engine is still
+      // a real, deterministic engine. It must emit tokens, never an empty 200.
+      if (engine !== "opencode" && provider === "sovereign" && !wantsFiles) {
+        text = sovereignChatReply(message);
+        model = "sovereign/builtin";
+        streamWords(text, send);
       }
 
       let blocks = engine === "opencode" ? [] : parseFileBlocks(text);
@@ -982,6 +1234,9 @@ export function registerChatStreamRoutes(router: Router, ctx: AppContext): void 
       send("trace", { id: traceId, action: "chat.stream", decision: "INFO", hash: sha256Hex(visibleText) });
       const persisted = persistTurn(visibleText, traceId, model);
       send("done", {
+        status: fatalError ? "error" : "completed",
+        requestId: request.requestId,
+        ...(fatalError ? { error: fatalError } : {}),
         messageId,
         threadId,
         agentId,
@@ -998,11 +1253,18 @@ export function registerChatStreamRoutes(router: Router, ctx: AppContext): void 
         quota: { used: quota.used, limit: 10, plan: quota.plan },
       });
     } catch (error) {
-      console.error("[chat.stream] turn failed", error);
+      const code = codeOf(error);
+      const reason = redact(error instanceof Error ? error.message : String(error), providerSecrets);
+      console.error(`[chat.stream] turn failed (${code}): ${reason.slice(0, 300)}`);
       if (!visibleText) visibleText = `${text}${visibleFilter.flush()}`.trimEnd();
       if (visibleText || recalled.length > 0) persistTurn(visibleText, traceId, model);
-      send("error", { message: error instanceof Error ? error.message : String(error) });
+      // The stream is already open here. A typed error frame and a terminal
+      // `done` with status error are mandatory; an empty 200 is never allowed.
+      send("error", chatError(code, reason.slice(0, 500), request.requestId));
       send("done", {
+        status: "error",
+        requestId: request.requestId,
+        error: chatError(code, reason.slice(0, 500), request.requestId),
         messageId,
         threadId,
         agentId,
@@ -1018,7 +1280,13 @@ export function registerChatStreamRoutes(router: Router, ctx: AppContext): void 
         quota: { used: quota.used, limit: 10, plan: quota.plan },
       });
     } finally {
-      if (!request.res.writableEnded) request.res.end();
+      try {
+        // Always mark the response finished, even on a disconnect: app.ts
+        // otherwise tries to send a second (204) response after our SSE one.
+        if (!request.res.writableEnded) request.res.end();
+      } catch {
+        // Client disconnected; the socket is already gone.
+      }
     }
   });
 }

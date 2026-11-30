@@ -47,7 +47,12 @@ export interface QuotaDecision {
 }
 
 /** Atomically check and consume one hosted message. Never throws at the cap. */
-export function consumeHostedMessage(ctx: AppContext, userId: string, workspaceId: string): QuotaDecision {
+export function consumeHostedMessage(
+  ctx: AppContext,
+  userId: string,
+  workspaceId: string,
+  requestId?: string,
+): QuotaDecision {
   if (isPaidWorkspace(ctx, workspaceId)) {
     const quota = quotaView(ctx, userId, workspaceId);
     return { ok: true, quota };
@@ -80,16 +85,22 @@ export function consumeHostedMessage(ctx: AppContext, userId: string, workspaceI
     throw error;
   }
   const quota = quotaView(ctx, userId, workspaceId);
-  if (blocked) return { ok: false, quota, body: freeLimitBody(quota) };
+  if (blocked) return { ok: false, quota, body: freeLimitBody(quota, requestId) };
   return { ok: true, quota };
 }
 
-export function freeLimitBody(quota: QuotaView) {
+export function freeLimitBody(quota: QuotaView, requestId?: string) {
+  const message =
+    "Free hosted limit reached (10/10 messages). Upgrade your workspace in Billing, connect your own API key / local Ollama, or self-host free under Apache-2.0.";
   return {
+    // `error` is the original string field; `error.code` is added for typed
+    // clients. Both are kept so no existing client breaks.
     error: "free_limit_reached",
     used: quota.used,
     limit: FREE_HOSTED_LIMIT,
-    message:
-      "Free hosted limit reached (10/10 messages). Upgrade your workspace in Billing, connect your own API key / local Ollama, or self-host free under Apache-2.0.",
+    message,
+    code: "free_limit_reached",
+    retryable: false,
+    ...(requestId ? { requestId } : {}),
   };
 }
