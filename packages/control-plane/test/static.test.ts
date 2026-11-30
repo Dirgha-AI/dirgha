@@ -162,6 +162,23 @@ describe("static hosting", () => {
     dist.cleanup();
   });
 
+  it("gives a browser's typo'd API route a 404, never the SPA shell", async () => {
+    const dist = makeDist();
+    const server = await startTestServer({ staticDir: dist.dir });
+
+    // A browser sends `text/html`; before this guard the shell came back with a
+    // 200, so a client parsing JSON read the marketing page as a payload.
+    const response = await fetch(`${server.baseUrl}/api/v1/no-such-endpoint`, { headers: { accept: "text/html" } });
+    assert.equal(response.status, 404);
+    assert.match(response.headers.get("content-type") ?? "", /application\/json/);
+    const body = (await response.json()) as { error: { code: string; message: string } };
+    assert.equal(body.error.code, "not_found");
+    assert.match(body.error.message, /no-such-endpoint/);
+
+    await server.close();
+    dist.cleanup();
+  });
+
   it("keeps /api and /health on the API even when static hosting is on", async () => {
     const dist = makeDist();
     const server = await startTestServer({ staticDir: dist.dir });

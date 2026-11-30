@@ -100,6 +100,16 @@ export function createStaticHandler(rootDir: string): StaticHandler {
       }
       if (decoded.includes("\0") || decoded.split("/").includes("..")) return false;
 
+      // The router has already missed this path, so an /api request is a miss
+      // and not a page. Answering with the SPA shell made a typo'd or
+      // not-yet-mounted endpoint look like a 200 to any caller that did not ask
+      // for JSON — a browser hitting a dead route most of all.
+      if (decoded === "/api" || decoded.startsWith("/api/")) {
+        res.writeHead(404, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+        res.end(JSON.stringify({ error: { code: "not_found", message: `No such endpoint ${decoded}` } }));
+        return true;
+      }
+
       // A request that explicitly wants JSON is an API caller, not a page load.
       if (String(req.headers.accept ?? "").includes("application/json")) return false;
 
