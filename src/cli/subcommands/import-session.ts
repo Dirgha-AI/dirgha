@@ -15,6 +15,7 @@ import { stdout, stderr } from 'node:process';
 import { createSessionStore, type SessionEntry } from '../../context/session.js';
 import type { Message } from '../../kernel/types.js';
 import { style, defaultTheme } from '../../tui/theme.js';
+import { runImportAgent } from './import-agent.js';
 import type { Subcommand } from './index.js';
 
 interface NativeExport {
@@ -54,8 +55,10 @@ function parse(raw: unknown): { entries: SessionEntry[] } {
 export const importSessionSubcommand: Subcommand = {
   name: 'import-session',
   aliases: ['import'],
-  description: 'Load a session JSON file into ~/.dirgha/sessions',
+  description: 'Load a session JSON file, or an on-disk Claude Code / Codex / OpenCode session (--from)',
   async run(argv, ctx): Promise<number> {
+    if (argv.some(arg => arg === '--from' || arg.startsWith('--from='))) return runImportAgent(argv);
+
     const pathArg = argv[0];
     if (!pathArg) { stderr.write('usage: dirgha import-session <path>\n'); return 1; }
 
