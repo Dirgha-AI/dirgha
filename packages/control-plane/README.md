@@ -562,3 +562,28 @@ export interface LocalModelsResponse {
   providers: LocalProviderProbe[];
 }
 ```
+
+## MCP servers, gated
+
+A workspace can register MCP servers it is willing to let an agent use. Registration is an administrative act,
+because it decides which commands this deployment may spawn; using a tool is an approver act, because the gate
+decides whether the call runs.
+
+| Method | Path | Role |
+|---|---|---|
+| POST | `/api/v1/mcp/servers` | admin |
+| GET | `/api/v1/mcp/servers?workspaceId=` | viewer |
+| DELETE | `/api/v1/mcp/servers/:id?workspaceId=` | admin |
+| POST | `/api/v1/mcp/servers/:id/probe` | approver |
+| POST | `/api/v1/mcp/servers/:id/tools/:tool/call` | approver |
+
+Environment values are sealed with `DIRGHA_MASTER_KEY` (AES-256-GCM) before insert and are never returned: list
+responses carry `envKeys` only, and registering a server with `env` requires the master key rather than storing a
+secret in the clear.
+
+`probe` connects over stdio, lists the server's tools and reports each tool's `riskClass` and the verdict it would
+get **with empty arguments** — labelled `defaultVerdict` so nobody reads it as a result.
+
+`…/tools/:tool/call` never reaches the server when the gate refuses. `ALLOW` returns the tool result, `ESCALATE`
+opens a real 45-second approval and returns its id instead of a result, and `REFUSE` returns the rule id and reason.
+Every decision is written as a signed trace entry, so what the gate stopped is offline-verifiable afterwards.

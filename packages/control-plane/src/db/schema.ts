@@ -572,6 +572,23 @@ export const MIGRATIONS: string[] = [
   );
   CREATE INDEX oidc_logout_events_subject_idx ON oidc_logout_events(issuer, subject);
   `,
+  `
+  -- A workspace's MCP servers. Environment values are sealed with the master key
+  -- before insert, so a token pasted into a server config cannot be read back out
+  -- of the database or the API.
+  CREATE TABLE mcp_servers (
+    id           TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    name         TEXT NOT NULL,
+    command      TEXT NOT NULL,
+    args_json    TEXT NOT NULL DEFAULT '[]',
+    env_sealed   TEXT,
+    created_by   TEXT,
+    created_at   TEXT NOT NULL,
+    UNIQUE (workspace_id, name)
+  );
+  CREATE INDEX mcp_servers_workspace_idx ON mcp_servers(workspace_id);
+  `,
 ];
 
 export function migrate(db: DatabaseSync): void {
