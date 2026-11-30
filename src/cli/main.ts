@@ -1009,6 +1009,7 @@ Subcommands:
   compact [sessionId]                 Force-compact a session on disk
   export-session <id> [path|-]        Dump session JSON
   import-session <path>               Load session JSON into the store
+  import --from <claude|codex|opencode>  Import an agent session off disk
   login / logout / setup              Auth + first-run wizard
   update [--check] [--yes]            Check for + install latest @dirgha/code
   telemetry <status|enable|...>      Anonymous usage opt-in (default: OFF)
