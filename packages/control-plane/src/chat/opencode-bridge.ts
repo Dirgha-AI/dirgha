@@ -70,7 +70,7 @@ const HEALTH_TTL_MS = 10_000;
 const HEALTH_TIMEOUT_MS = 2_000;
 const SESSION_TIMEOUT_MS = 8_000;
 const PROMPT_TIMEOUT_MS = 8_000;
-const TURN_TIMEOUT_MS = 55_000;
+const TURN_TIMEOUT_MS = 240_000;
 const POLL_INTERVAL_MS = 400;
 
 let healthCache: { at: number; ok: boolean } | null = null;
@@ -231,18 +231,53 @@ function snapshot(root: string): Map<string, string> {
  * Last-resort redaction: never let an env-style assignment reach an SSE event
  * or a persisted message, even if an agent quoted a secret file through a tool.
  */
-function scrub(value: string): string {
-  return value.replace(/^[A-Za-z_][A-Za-z0-9_]*=[^\r\n]*/gm, "[redacted]");
+function scrub(value: string, secrets: readonly string[] = []): string {
+  let out = value.replace(/^[A-Za-z_][A-Za-z0-9_]*=[^\r\n]*/gm, "[redacted]");
+  for (const secret of secrets) {
+    if (secret.length >= 4) out = out.split(secret).join("[redacted]");
+  }
+  return out;
 }
 
-function safeArgs(toolName: string, input: unknown): Record<string, unknown> {
+/** Values found in protected files of this sandbox; never emitted to SSE. */
+function secretValues(root: string): string[] {
+  const values = new Set<string>();
+  let names: string[] = [];
+  try {
+    names = readdirSync(root);
+  } catch {
+    return [];
+  }
+  for (const name of names) {
+    if (
+      !/(^|\.)env(\.|$)/i.test(name) &&
+      !/\.(pem|p12|pfx|key)$/i.test(name) &&
+      !/^id_rsa/i.test(name)
+    ) {
+      continue;
+    }
+    try {
+      for (const line of readFileSync(join(root, name), "utf8").split(/\r?\n/)) {
+        const match = /^[A-Za-z_][A-Za-z0-9_]*\s*=\s*(.*)$/.exec(line.trim());
+        if (!match) continue;
+        const value = (match[1] ?? "").trim().replace(/^["']|["']$/g, "");
+        if (value.length >= 4) values.add(value);
+      }
+    } catch {
+      // An unreadable protected file cannot leak bytes through this path.
+    }
+  }
+  return Array.from(values).sort((a, b) => b.length - a.length);
+}
+
+function safeArgs(toolName: string, input: unknown, secrets: readonly string[] = []): Record<string, unknown> {
   const record = input && typeof input === "object" && !Array.isArray(input) ? (input as Record<string, unknown>) : {};
   const args: Record<string, unknown> = {};
   const path = typeof record.path === "string" ? record.path : typeof record.file === "string" ? record.file : undefined;
   if (path !== undefined) args.path = path.slice(0, 500);
   if (toolName === "bash" || toolName === "shell") {
     const command = typeof record.command === "string" ? record.command : "";
-    args.command = scrub(command).slice(0, 300);
+    args.command = scrub(command, secrets).slice(0, 300);
   }
   if (typeof record.pattern === "string") args.pattern = record.pattern.slice(0, 300);
   return args;
@@ -266,12 +301,12 @@ function determineDecision(name: string, args: Record<string, unknown>, failed: 
   return failed ? "DENY" : "ALLOW";
 }
 
-function summaryOf(part: TranscriptPart, name: string, callArgs: Record<string, unknown>): string {
+function summaryOf(part: TranscriptPart, name: string, callArgs: Record<string, unknown>, secrets: readonly string[]): string {
   const state = part.state ?? {};
   if (state.status === "error") {
     const error = state.error;
     const message = typeof error === "string" ? error : (error?.message ?? "tool failed");
-    return scrub(message).replace(/\s+/g, " ").slice(0, 300);
+    return scrub(message, secrets).replace(/\s+/g, " ").slice(0, 300);
   }
   // Deliberately do not echo tool output: a shell cat of a protected file
   // could otherwise put secret bytes into an SSE summary.
@@ -289,6 +324,7 @@ export async function runOpenCodeTurn(args: OpenCodeTurnArgs): Promise<OpenCodeT
   // Seed the sandbox bookkeeping so the before/after diff ledger is stable.
   listWorkspaceFiles(args.ctx, args.workspaceId);
   const root = realpathSync(args.workspaceDir);
+  const secrets = secretValues(root);
   const before = snapshot(root);
   // Anchor the diff ledger at the bytes present before the agent starts, so
   // the Diff tab shows the agent's actual red/green edit instead of "created".
@@ -296,7 +332,10 @@ export async function runOpenCodeTurn(args: OpenCodeTurnArgs): Promise<OpenCodeT
   const model = clampedModel(args.model);
 
   const session = await sessionFor(args, model);
-  const promptText = `${args.systemContext.replace(/\s+$/, "")}\n\n${args.prompt}`;
+  const promptText =
+    `${args.systemContext.replace(/\s+$/, "")}\n\n${args.prompt}\n\n` +
+    "Before you finish, run any tests you created or changed and fix every failure; " +
+    "leave the workspace with a passing test command (exit code 0).";
 
   // On a reused thread, only this turn's new messages may produce events.
   let priorIds = new Set<string>();
@@ -323,7 +362,7 @@ export async function runOpenCodeTurn(args: OpenCodeTurnArgs): Promise<OpenCodeT
   const textSeen = new Map<string, number>();
   let done = false;
 
-  const processTranscript = (payload: any, emitTokens: boolean): string => {
+  const processTranscript = (payload: any, emitTokens: boolean, secrets: readonly string[]): string => {
     const messages = Array.isArray(payload?.data) ? (payload.data as TranscriptMessage[]) : [];
     const chronological = messages.slice().reverse();
     let assembled = "";
@@ -335,18 +374,18 @@ export async function runOpenCodeTurn(args: OpenCodeTurnArgs): Promise<OpenCodeT
       for (const part of parts) {
         if (part.type === "text" && typeof part.text === "string") visible += part.text;
       }
-      if (visible) assembled += scrub(visible);
+      if (visible) assembled += scrub(visible, secrets);
       if (emitTokens && message.id && visible.length > (textSeen.get(message.id) ?? 0)) {
-        const delta = scrub(visible.slice(textSeen.get(message.id) ?? 0));
+        const delta = scrub(visible.slice(textSeen.get(message.id) ?? 0), secrets);
         textSeen.set(message.id, visible.length);
         if (delta) args.onEvent("token", { text: delta });
       }
       for (const part of parts) {
         if (part.type !== "tool" || !part.id) continue;
         const name = toolName(part.name ?? "tool");
-        const callArgs = safeArgs(name, part.state?.input);
+        const callArgs = safeArgs(name, part.state?.input, secrets);
         const failed = part.state?.status === "error";
-        const summary = summaryOf(part, name, callArgs);
+        const summary = summaryOf(part, name, callArgs, secrets);
         const decision = determineDecision(name, callArgs, failed, summary);
         if (!started.has(part.id)) {
           started.add(part.id);
@@ -383,7 +422,7 @@ export async function runOpenCodeTurn(args: OpenCodeTurnArgs): Promise<OpenCodeT
       if (done) break;
       try {
         const payload = await getJson(`/api/session/${encodeURIComponent(session.id)}/message`, 4_000);
-        processTranscript(payload, true);
+        processTranscript(payload, true, secrets);
       } catch {
         // transient poll failures are harmless; the final read is authoritative
       }
@@ -410,7 +449,7 @@ export async function runOpenCodeTurn(args: OpenCodeTurnArgs): Promise<OpenCodeT
   await poll.catch(() => undefined);
 
   const finalPayload = await getJson(`/api/session/${encodeURIComponent(session.id)}/message`, 8_000);
-  finalText = processTranscript(finalPayload, false).trim();
+  finalText = processTranscript(finalPayload, false, secrets).trim();
 
   const after = snapshot(root);
   const filesChanged: string[] = [];
