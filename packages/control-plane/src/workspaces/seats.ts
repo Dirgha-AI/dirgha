@@ -14,6 +14,8 @@ const PLAN_SEATS: Record<string, number> = {
   community: 5,
   pilot: 10,
   team: 25,
+  /** No real team approaches this; an unlimited tier needs no special casing. */
+  enterprise: 1_000_000,
 };
 
 /** Unknown plans get the community entitlement rather than an unlimited tier. */
