@@ -165,6 +165,14 @@ describe("threads: delete", () => {
     const fx = await fixture();
     const other = await createWorkspace(fx.server, fx.owner, "Other");
     const thread = await createThread(fx, "Belongs elsewhere");
+    fx.server.repo.createMessage({
+      id: "msg_cross_workspace",
+      threadId: thread.id,
+      workspaceId: fx.workspaceId,
+      role: "user",
+      content: "must survive",
+      createdAt: "2026-01-01T00:00:00.000Z",
+    });
 
     // The owner is an admin of both, so this isolates the workspace scoping
     // rather than the role check.
@@ -180,6 +188,7 @@ describe("threads: delete", () => {
       cookie: fx.owner.cookie,
     });
     assert.equal(still.body.threads.length, 1, "the thread survived");
+    assert.equal(fx.server.repo.listThreadMessages(thread.id, 10).length, 1, "the messages survived");
 
     await fx.server.close();
   });

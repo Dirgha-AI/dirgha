@@ -174,6 +174,7 @@ function configuredOidc(issuer: string, overrides: Partial<OidcConfig> = {}): Oi
     emailVerifiedClaim: "email_verified",
     roleMap: { "dirgha-approvers": "approver", "dirgha-admins": "admin" },
     defaultRole: "viewer",
+    requiredGroups: [],
     workspaceSlug: null,
     discoveryTtlSeconds: 300,
     roleMapWarning: null,
@@ -601,6 +602,32 @@ describe("oidc: group to role mapping", () => {
     const user = server.repo.userByEmail("ada@example.com");
     assert.ok(user);
     assert.equal(server.repo.memberRole(workspaceId, user.id), "viewer");
+
+    await server.close();
+    await idp.close();
+  });
+
+  it("removes SSO-owned access when a user leaves every required group", async () => {
+    const idp = await startStubIdp();
+    const server = await startTestServer({
+      oidc: configuredOidc(idp.issuer, {
+        workspaceSlug: "acme",
+        requiredGroups: ["dirgha-approvers", "dirgha-admins"],
+      }),
+    });
+    const owner = await registerUser(server, "owner@example.com");
+    const workspaceId = await createWorkspaceFor(server, owner, "Acme", "acme");
+
+    idp.claims = { groups: ["dirgha-admins"] };
+    assert.equal((await signIn(server, idp)).status, 303);
+    const user = server.repo.userByEmail("ada@example.com");
+    assert.ok(user);
+    assert.equal(server.repo.memberRole(workspaceId, user.id), "admin");
+
+    idp.claims = { groups: ["unmapped-group"] };
+    assert.equal((await signIn(server, idp)).status, 303);
+    assert.equal(server.repo.memberRole(workspaceId, user.id), undefined);
+    assert.equal(server.repo.listWorkspacesForUser(user.id).length, 0);
 
     await server.close();
     await idp.close();

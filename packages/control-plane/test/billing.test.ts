@@ -54,6 +54,7 @@ interface WebhookBody {
 }
 
 let server: TestServer;
+let providerCalls = 0;
 const originalFetch = globalThis.fetch;
 
 before(async () => {
@@ -72,12 +73,14 @@ before(async () => {
   globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
     if (url === "https://api.stripe.com/v1/checkout/sessions") {
+      providerCalls += 1;
       return new Response(JSON.stringify({ id: "cs_test_fixture", url: "https://checkout.stripe.com/c/pay/fixture" }), {
         status: 200,
         headers: { "content-type": "application/json" },
       });
     }
     if (url === "https://api.razorpay.com/v1/orders") {
+      providerCalls += 1;
       return new Response(JSON.stringify({ id: "order_db_fixture" }), {
         status: 200,
         headers: { "content-type": "application/json" },
@@ -141,6 +144,8 @@ function stripeCompleted(orderId: string, sessionId: string) {
         id: sessionId,
         client_reference_id: orderId,
         metadata: { orderId },
+        amount_total: 14900,
+        currency: "usd",
         customer: "cus_fixture",
         subscription: "sub_fixture",
       },
@@ -153,7 +158,13 @@ function razorpayCaptured(orderId: string, paymentId: string) {
     event: "payment.captured",
     payload: {
       payment: {
-        entity: { id: paymentId, order_id: "order_db_fixture", notes: { orderId } },
+        entity: {
+          id: paymentId,
+          order_id: "order_db_fixture",
+          amount: 490000,
+          currency: "INR",
+          notes: { orderId },
+        },
       },
     },
   };
@@ -191,6 +202,39 @@ test("Stripe checkout creates an order and returns the hosted checkout URL", asy
   const stored = server.repo.billingOrderById(result.body.order.id);
   assert.equal(stored?.checkoutUrl, result.body.checkoutUrl);
   assert.equal(stored?.createdBy, owner.user.id);
+});
+
+test("checkout rejects client-supplied prices before contacting a provider", async () => {
+  const owner = await registerUser(server, "billing-price-owner@example.com");
+  const workspace = await createWorkspace(server, owner, "Billing Price");
+  const callsBefore = providerCalls;
+
+  const result = await api(server.baseUrl, "POST", "/api/v1/billing/checkout", {
+    body: { workspaceId: workspace.id, provider: "stripe", item: "team-monthly", amountMinor: 1 },
+    cookie: owner.cookie,
+    csrf: owner.csrfToken,
+  });
+
+  assert.equal(result.status, 400);
+  assert.equal(errorCode(result.body), "invalid_request");
+  assert.equal(providerCalls, callsBefore);
+  assert.equal(server.repo.listBillingOrders(workspace.id).length, 0);
+});
+
+test("a signed payment for the wrong amount cannot upgrade a workspace", async () => {
+  const owner = await registerUser(server, "billing-amount-owner@example.com");
+  const workspace = await createWorkspace(server, owner, "Billing Amount");
+  const purchase = await checkout(owner, workspace.id, "stripe", "sovereign-pilot");
+  const event = stripeCompleted(purchase.body.order.id, "cs_test_fixture");
+  event.data.object.amount_total = 1;
+  const raw = JSON.stringify(event);
+
+  const result = await postStripeWebhook(event, stripeHeader(raw, Math.floor(Date.now() / 1000)));
+
+  assert.equal(result.status, 409);
+  assert.equal(errorCode(result.body), "billing_amount_mismatch");
+  assert.equal(server.repo.billingOrderById(purchase.body.order.id)?.status, "pending");
+  assert.equal(server.repo.ensureWorkspacePlan(workspace.id, new Date().toISOString()).plan, "community");
 });
 
 test("a valid Stripe webhook upgrades the plan once; a replay is a clean duplicate", async () => {

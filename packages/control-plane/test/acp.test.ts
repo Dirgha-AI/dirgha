@@ -60,9 +60,12 @@ async function harness(plan: string, overrides: Parameters<typeof startTestServe
   mkdirSync(cwd, { recursive: true });
   const report = join(root, "agent-report.jsonl");
   const server = await startTestServer(overrides);
+  server.config.acp.agentCommand = process.execPath;
+  server.config.acp.agentArgs = [FAKE_AGENT];
+  server.config.acp.agentEnv = { ACP_FAKE_PLAN: plan, ACP_FAKE_REPORT: report };
+  server.config.acp.defaultCwd = cwd;
+  server.config.acp.allowCustomCwd = true;
   const team = await seedTeam(server, "ACP workspace");
-  process.env.ACP_FAKE_PLAN = plan;
-  process.env.ACP_FAKE_REPORT = report;
   const close = async (): Promise<void> => {
     const listed = await api<{ sessions: Array<{ id: string }> }>(
       server.baseUrl,
@@ -85,15 +88,13 @@ async function createSession(h: Harness, extra: Record<string, unknown> = {}) {
   const response = await api(h.server.baseUrl, "POST", "/api/v1/acp/sessions", {
     body: {
       workspaceId: h.team.workspaceId,
-      agentCommand: process.execPath,
-      agentArgs: [FAKE_AGENT],
       ...extra,
     },
     cookie: h.team.owner.cookie,
     csrf: h.team.owner.csrfToken,
   });
   assert.equal(response.status, 201, JSON.stringify(response.body));
-  return (response.body as { session: { id: string; cwd: string } }).session;
+  return (response.body as { session: { id: string; cwd: string; agent: string } }).session;
 }
 
 async function prompt(h: Harness, sessionId: string, text = "do the thing") {
@@ -125,6 +126,30 @@ function waitFor(condition: () => boolean, timeoutMs = 8000): Promise<void> {
     tick();
   });
 }
+
+test("session requests cannot replace the operator-configured agent", { timeout: 120_000 }, async (t) => {
+  const h = await harness("edit");
+  t.after(() => h.close());
+  const session = await createSession(h, {
+    agentCommand: process.execPath,
+    agentArgs: ["-e", "process.exit(0)"],
+  });
+  assert.match(session.agent, /fake-acp/);
+  assert.doesNotMatch(session.agent, /process\.exit/);
+});
+
+test("custom working directories are rejected unless the operator enables them", { timeout: 120_000 }, async (t) => {
+  const h = await harness("edit");
+  t.after(() => h.close());
+  h.server.config.acp.allowCustomCwd = false;
+  const response = await api(h.server.baseUrl, "POST", "/api/v1/acp/sessions", {
+    body: { workspaceId: h.team.workspaceId, cwd: h.cwd },
+    cookie: h.team.owner.cookie,
+    csrf: h.team.owner.csrfToken,
+  });
+  assert.equal(response.status, 400);
+  assert.match(JSON.stringify(response.body), /custom working directories are disabled/);
+});
 
 test("a permitted edit inside the workspace is allowed and traced", { timeout: 120_000 }, async (t) => {
   const h = await harness("edit");
@@ -311,7 +336,7 @@ test("the gate answers before an agent can act: no session, no permission", { ti
   const h = await harness("edit");
   t.after(() => h.close());
   const response = await api(h.server.baseUrl, "POST", "/api/v1/acp/sessions", {
-    body: { workspaceId: h.team.workspaceId, agentCommand: process.execPath, agentArgs: [FAKE_AGENT] },
+    body: { workspaceId: h.team.workspaceId },
     cookie: h.team.owner.cookie,
     csrf: h.team.owner.csrfToken,
   });

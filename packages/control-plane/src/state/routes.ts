@@ -332,9 +332,12 @@ export function registerStateRoutes(router: Router, _ctx: AppContext): void {
     requireCsrf(ctx, identity);
     const workspaceId = requireString(ctx.body, "workspaceId", { maxLength: 120 });
     requireWorkspaceRole(ctx, identity, workspaceId, "approver");
+    const deviceId = optionalString(ctx.body, "deviceId") ?? newId("dev");
+    const existing = ctx.repo.deviceById(deviceId);
+    if (existing && existing.workspaceId !== workspaceId) throw notFound("Device not found");
     const models = isRecord(ctx.body) && Array.isArray(ctx.body.models) ? ctx.body.models : [];
     const row = ctx.repo.registerDevice({
-      id: optionalString(ctx.body, "deviceId") ?? newId("dev"),
+      id: deviceId,
       workspaceId,
       userId: identity.userId,
       hostname: requireString(ctx.body, "hostname", { maxLength: 200 }),

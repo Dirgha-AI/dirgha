@@ -31,15 +31,21 @@ export interface SeatSummary {
   plan: string;
 }
 
-export function seatSummary(repo: Repository, workspaceId: string, nowIso: string): SeatSummary {
+export function seatSummary(
+  repo: Repository,
+  workspaceId: string,
+  nowIso: string,
+  selfHostedSeatLimit: number | null = null,
+): SeatSummary {
   const plan = repo.ensureWorkspacePlan(workspaceId, nowIso);
   const used = repo.countMembers(workspaceId);
   const pending = repo.countPendingInvites(workspaceId, nowIso);
+  const limit = plan.plan === "community" && selfHostedSeatLimit !== null ? selfHostedSeatLimit : plan.seats;
   return {
-    limit: plan.seats,
+    limit,
     used,
     pending,
-    available: Math.max(plan.seats - used - pending, 0),
+    available: Math.max(limit - used - pending, 0),
     plan: plan.plan,
   };
 }

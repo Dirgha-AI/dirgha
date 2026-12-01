@@ -302,6 +302,31 @@ test("tampered or mismatched signed traces fail closed and leave the task runnin
   assert.equal(server.repo.deviceTaskById(queued.body.task.id)?.status, "running");
 });
 
+test("device registration cannot overwrite a device owned by another workspace", async () => {
+  const fx = await fixture("device-owner");
+  const outsider = await registerUser(server, "device-registration-outsider@example.com");
+  const otherWorkspace = await createWorkspace(server, outsider, "Other Device Registration Workspace");
+  const { token: otherToken } = await mintTokenOrFail(server, outsider, otherWorkspace.id, "other-cli", "approver");
+  const before = server.repo.deviceById(fx.deviceId);
+
+  const crossed = await api(server.baseUrl, "POST", "/api/v1/devices/register", {
+    token: otherToken,
+    body: {
+      workspaceId: otherWorkspace.id,
+      deviceId: fx.deviceId,
+      hostname: "attacker-host",
+      platform: "windows",
+      repo: "attacker-repo",
+      branch: "attacker-branch",
+      models: [],
+    },
+  });
+
+  assert.equal(crossed.status, 404);
+  assert.equal(server.repo.deviceById(fx.deviceId)?.hostname, before?.hostname);
+  assert.equal(server.repo.deviceById(fx.deviceId)?.workspaceId, fx.workspaceId);
+});
+
 test("task endpoints fail closed across workspaces, devices and roles", async () => {
   const fx = await fixture("scope");
   const outsider = await registerUser(server, "device-tasks-outsider@example.com");

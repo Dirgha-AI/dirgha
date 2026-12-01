@@ -14,14 +14,15 @@ import { ApiError } from "../http/errors.ts";
 import { OIDC_MAPPABLE_ROLES, type OidcConfig } from "./oidc-config.ts";
 
 export interface RoleMapping {
-  role: Role;
+  /** `null` when required-group policy denies access. */
+  role: Role | null;
   /** The group that produced the role; `null` when the default applied. */
   group: string | null;
 }
 
 export interface AppliedRole {
   workspaceId: string;
-  role: Role;
+  role: Role | null;
   previousRole: Role | null;
 }
 
@@ -36,6 +37,9 @@ export function mapGroupsToRole(groups: string[], config: OidcConfig): RoleMappi
   for (const [group, role] of Object.entries(config.roleMap)) {
     if (!present.has(group)) continue;
     if (best === null || ROLE_RANK[role] > ROLE_RANK[best.role]) best = { role, group };
+  }
+  if (best === null && config.requiredGroups.length > 0 && !groups.some((group) => config.requiredGroups.includes(group))) {
+    return { role: null, group: null };
   }
   return best ?? { role: config.defaultRole, group: null };
 }
@@ -56,6 +60,17 @@ export function applyRoleMapping(input: {
   nowIso: string;
 }): AppliedRole[] {
   const { repo, config, userId, mapping, nowIso } = input;
+  if (mapping.role === null) {
+    const removed: AppliedRole[] = [];
+    for (const grant of repo.listOidcRoleGrants(userId)) {
+      const current = repo.memberRole(grant.workspaceId, userId);
+      if (current === undefined || current === "owner") continue;
+      repo.removeMember(grant.workspaceId, userId);
+      repo.deleteOidcRoleGrant(grant.workspaceId, userId);
+      removed.push({ workspaceId: grant.workspaceId, role: null, previousRole: current });
+    }
+    return removed;
+  }
   const role = assertMappable(mapping.role);
   if (mapping.role !== role) {
     throw new ApiError(500, "oidc_role_invalid", `Refusing to grant "${mapping.role}" from a group claim`);

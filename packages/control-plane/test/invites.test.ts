@@ -27,6 +27,34 @@ interface SeatsShape {
   plan: string;
 }
 
+test("self-hosted seat override applies only to community workspaces", async (t) => {
+  const server = await startTestServer();
+  server.config.selfHostedSeatLimit = 7;
+  t.after(async () => server.close());
+  const team = await seedTeam(server, "Self hosted seats");
+
+  for (let index = 0; index < 6; index += 1) {
+    const created = await api(server.baseUrl, "POST", `/api/v1/workspaces/${team.workspaceId}/invites`, {
+      body: { email: uniqueEmail(`self-hosted-${index}`), role: "viewer" },
+      cookie: team.owner.cookie,
+      csrf: team.owner.csrfToken,
+    });
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+  }
+
+  const listed = await api<{ seats: SeatsShape }>(server.baseUrl, "GET", `/api/v1/workspaces/${team.workspaceId}/invites`, {
+    cookie: team.owner.cookie,
+  });
+  assert.deepEqual(listed.body.seats, { limit: 7, used: 1, pending: 6, available: 0, plan: "community" });
+
+  const overflow = await api(server.baseUrl, "POST", `/api/v1/workspaces/${team.workspaceId}/invites`, {
+    body: { email: uniqueEmail("self-hosted-overflow"), role: "viewer" },
+    cookie: team.owner.cookie,
+    csrf: team.owner.csrfToken,
+  });
+  assert.equal(overflow.status, 409);
+});
+
 test("invites and seats", async (t) => {
   const server = await startTestServer();
 

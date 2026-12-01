@@ -10,6 +10,7 @@
  */
 
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { buildChildEnv } from "../lib/child-env.ts";
 import {
   AcpProtocolError,
   AcpRpcError,
@@ -73,7 +74,7 @@ export class AcpTransport {
     this.handlers = handlers;
     this.child = spawn(agent.command, agent.args, {
       cwd: options.cwd,
-      env: { ...process.env, ...options.env },
+      env: buildChildEnv(options.env),
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
     }) as ChildProcessWithoutNullStreams;

@@ -118,6 +118,12 @@ export function importSession(options: ImportOptions): ImportedThread {
   const limit = options.maxBytes ?? MAX_SESSION_BYTES;
   if (options.agent === "opencode") {
     const dbPath = options.path ?? AGENT_STORES.opencode(options.home);
+    const bytes = statSync(dbPath).size;
+    if (bytes > limit) {
+      throw new Error(
+        `opencode session store is ${(bytes / 1024 / 1024).toFixed(1)} MiB, over the ${(limit / 1024 / 1024).toFixed(0)} MiB limit; import a smaller session or raise --max-bytes`,
+      );
+    }
     return parseOpencodeSession(dbPath, options.session);
   }
 

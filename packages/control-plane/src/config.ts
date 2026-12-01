@@ -55,6 +55,13 @@ export interface BillingConfig {
   publicUrl: string;
 }
 
+export interface McpAllowedServer {
+  name: string;
+  command: string;
+  args: string[];
+  envKeys: string[];
+}
+
 export interface AppConfig {
   host: string;
   port: number;
@@ -65,6 +72,8 @@ export interface AppConfig {
   sessionTtlHours: number;
   approvalTtlSeconds: number;
   secureCookies: boolean;
+  /** Community seat override for unbilled self-hosted deployments; null keeps SaaS limits. */
+  selfHostedSeatLimit: number | null;
   /** A built `dirgha-web/dist`. When unset the API serves no files, exactly as before. */
   staticDir: string | null;
   oauth: OAuthConfig;
@@ -73,19 +82,21 @@ export interface AppConfig {
   resend: ResendConfig;
   localModels: LocalModelConfig;
   billing: BillingConfig;
+  mcp: { allowedServers: McpAllowedServer[] };
   acp: AcpConfig;
 }
 
 /**
- * The ACP agent host. `agentCommand` is the only agent this deployment will
- * spawn unless a session names another one; `cliRoot` is where the CLI's built
- * policy engine is loaded from.
+ * The ACP agent host. Only the operator-configured command, arguments and
+ * environment are inherited by sessions; `cliRoot` locates the policy engine.
  */
 export interface AcpConfig {
   agentCommand: string | null;
   agentArgs: string[];
+  agentEnv: Record<string, string>;
   /** Default working directory for a session that names none. */
   defaultCwd: string | null;
+  allowCustomCwd: boolean;
   cliRoot: string | null;
   sessionTtlMs: number;
   maxSessions: number;
@@ -125,6 +136,45 @@ function localModelTargets(env: NodeJS.ProcessEnv): LocalModelTarget[] {
   return targets;
 }
 
+function stringRecordFromEnv(value: string | undefined): Record<string, string> {
+  if (!value?.trim()) return {};
+  const parsed: unknown = JSON.parse(value);
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    throw new Error("Expected a JSON object for child-process environment configuration");
+  }
+  const entries = Object.entries(parsed);
+  if (entries.some(([key, item]) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) || typeof item !== "string")) {
+    throw new Error("Child-process environment configuration must contain string values and valid names");
+  }
+  return Object.fromEntries(entries) as Record<string, string>;
+}
+
+function allowedMcpServers(value: string | undefined): McpAllowedServer[] {
+  if (!value?.trim()) return [];
+  const parsed: unknown = JSON.parse(value);
+  if (!Array.isArray(parsed)) throw new Error("DIRGHA_MCP_ALLOWED_SERVERS must be a JSON array");
+  return parsed.map((item) => {
+    if (typeof item !== "object" || item === null || Array.isArray(item)) {
+      throw new Error("Each allowed MCP server must be an object");
+    }
+    const record = item as Record<string, unknown>;
+    if (
+      typeof record.name !== "string" || !/^[a-z0-9-]{1,40}$/.test(record.name) ||
+      typeof record.command !== "string" || !record.command.trim() ||
+      !Array.isArray(record.args) || !record.args.every((arg) => typeof arg === "string") ||
+      !Array.isArray(record.envKeys) || !record.envKeys.every((key) => typeof key === "string" && /^[A-Za-z_][A-Za-z0-9_]*$/.test(key))
+    ) {
+      throw new Error("Invalid allowed MCP server definition");
+    }
+    return {
+      name: record.name,
+      command: record.command,
+      args: record.args as string[],
+      envKeys: record.envKeys as string[],
+    };
+  });
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const corsOrigin = env.CORS_ORIGIN?.trim() || "http://localhost:5173";
   const github = credentialPair(env.GITHUB_CLIENT_ID, env.GITHUB_CLIENT_SECRET);
@@ -138,6 +188,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     sessionTtlHours: intFromEnv(env.DIRGHA_SESSION_TTL_HOURS, 24 * 7),
     approvalTtlSeconds: intFromEnv(env.DIRGHA_APPROVAL_TTL_SECONDS, 45),
     secureCookies: env.DIRGHA_SECURE_COOKIES === "1",
+    selfHostedSeatLimit: env.DIRGHA_SELF_HOSTED_SEAT_LIMIT?.trim()
+      ? intFromEnv(env.DIRGHA_SELF_HOSTED_SEAT_LIMIT, 5)
+      : null,
     staticDir: strFromEnv(env.STATIC_DIR),
     oidc: loadOidcConfig(env),
     oauth: {
@@ -179,12 +232,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       razorpayWebhookSecret: strFromEnv(env.RAZORPAY_WEBHOOK_SECRET),
       publicUrl: (strFromEnv(env.BILLING_PUBLIC_URL) ?? "https://dirgha.ai").replace(/\/+$/, ""),
     },
+    mcp: { allowedServers: allowedMcpServers(env.DIRGHA_MCP_ALLOWED_SERVERS) },
     acp: {
       agentCommand: strFromEnv(env.DIRGHA_ACP_AGENT_COMMAND),
       agentArgs: (strFromEnv(env.DIRGHA_ACP_AGENT_ARGS) ?? "")
         .split(/\s+/)
         .filter((part) => part.length > 0),
+      agentEnv: stringRecordFromEnv(env.DIRGHA_ACP_AGENT_ENV),
       defaultCwd: strFromEnv(env.DIRGHA_ACP_DEFAULT_CWD),
+      allowCustomCwd: env.DIRGHA_ACP_ALLOW_CUSTOM_CWD === "1",
       cliRoot: strFromEnv(env.DIRGHA_CLI_ROOT),
       sessionTtlMs: intFromEnv(env.DIRGHA_ACP_SESSION_TTL_MS, 30 * 60_000),
       maxSessions: intFromEnv(env.DIRGHA_ACP_MAX_SESSIONS, 8),

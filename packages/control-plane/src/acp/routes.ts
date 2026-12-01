@@ -8,7 +8,7 @@
 
 import type { ServerResponse } from "node:http";
 
-import { isRecord, optionalString, requireString } from "../http/context.ts";
+import { optionalString, requireString } from "../http/context.ts";
 import type { AppContext, RequestContext } from "../http/context.ts";
 import { ApiError, badRequest, notFound } from "../http/errors.ts";
 import { requireCsrf, requireIdentity, requireWorkspaceRole } from "../http/guards.ts";
@@ -42,6 +42,9 @@ async function buildHost(ctx: AppContext): Promise<AcpHost> {
     );
   });
   const defaultCwd = ctx.config.acp.defaultCwd ?? process.cwd();
+  if (!ctx.config.acp.agentCommand) {
+    throw new ApiError(503, "acp_agent_unconfigured", "No ACP agent is configured: set DIRGHA_ACP_AGENT_COMMAND");
+  }
   const agent: AcpAgentCommand = {
     command: ctx.config.acp.agentCommand ?? "",
     args: ctx.config.acp.agentArgs,
@@ -49,28 +52,13 @@ async function buildHost(ctx: AppContext): Promise<AcpHost> {
   return new AcpHost(ctx, new AcpGate(engine, ctx), {
     cliRoot: resolveCliRoot(ctx.config.acp.cliRoot),
     agent,
+    agentEnv: ctx.config.acp.agentEnv,
     defaultCwd,
+    allowCustomCwd: ctx.config.acp.allowCustomCwd,
     sessionTtlMs: ctx.config.acp.sessionTtlMs,
     maxSessions: ctx.config.acp.maxSessions,
     requestTimeoutMs: ctx.config.acp.requestTimeoutMs,
   });
-}
-
-/** The agent a request names, with the deployment default as the fallback. */
-function agentFor(ctx: AppContext, body: unknown): AcpAgentCommand {
-  const record = isRecord(body) ? body : {};
-  const command = optionalString(record, "agentCommand") ?? ctx.config.acp.agentCommand;
-  if (!command) {
-    throw new ApiError(
-      503,
-      "acp_agent_unconfigured",
-      "No ACP agent is configured: set DIRGHA_ACP_AGENT_COMMAND or name one in the request",
-    );
-  }
-  const args = Array.isArray(record.agentArgs)
-    ? record.agentArgs.filter((value): value is string => typeof value === "string")
-    : ctx.config.acp.agentArgs;
-  return { command, args };
 }
 
 function sessionFor(host: AcpHost, ctx: RequestContext, id: string) {
@@ -92,7 +80,6 @@ export function registerAcpRoutes(router: Router, ctx: AppContext): void {
     const workspaceId = requireString(request.body, "workspaceId");
     requireWorkspaceRole(request, identity, workspaceId, "approver");
     const host = await hostFor(request);
-    const agent = agentFor(request, request.body);
     const cwd = (() => {
       try {
         return host.resolveCwd(optionalString(request.body, "cwd"));
@@ -101,7 +88,7 @@ export function registerAcpRoutes(router: Router, ctx: AppContext): void {
       }
     })();
     const session = await host
-      .create({ workspaceId, userId: identity.userId, cwd, agent })
+      .create({ workspaceId, userId: identity.userId, cwd })
       .catch((error: unknown) => {
         throw asApiError(error);
       });

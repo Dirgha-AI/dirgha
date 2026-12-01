@@ -91,7 +91,7 @@ export function registerInviteRoutes(router: Router, ctx: AppContext): void {
     }
 
     // Seats are counted from real rows every time, never cached.
-    const seats = seatSummary(request.repo, workspaceId, nowIso);
+    const seats = seatSummary(request.repo, workspaceId, nowIso, request.config.selfHostedSeatLimit);
     if (seats.available <= 0) {
       throw new ApiError(409, "seat_limit_reached", `This workspace has ${seats.used + seats.pending} of ${seats.limit} seats in use`, {
         limit: seats.limit,
@@ -146,7 +146,7 @@ export function registerInviteRoutes(router: Router, ctx: AppContext): void {
     return {
       body: {
         invites: request.repo.listPendingInvites(workspaceId, nowIso).map(inviteView),
-        seats: seatSummary(request.repo, workspaceId, nowIso),
+        seats: seatSummary(request.repo, workspaceId, nowIso, request.config.selfHostedSeatLimit),
       },
     };
   });

@@ -10,7 +10,8 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { dirname, join } from "node:path";
 import { McpError } from "../src/mcp/errors.ts";
-import { McpStdioClient, buildChildEnv, type McpServerSpec } from "../src/mcp/client.ts";
+import { McpStdioClient, type McpServerSpec } from "../src/mcp/client.ts";
+import { buildChildEnv } from "../src/lib/child-env.ts";
 
 const FAKE_SERVER = join(import.meta.dirname, "fixtures", "mcp-fake-server.mjs");
 

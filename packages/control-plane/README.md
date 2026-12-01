@@ -284,8 +284,8 @@ Roles: `owner` > `admin` > `approver` > `viewer`.
 
 ## ACP agent host
 
-The control plane can host **any** Agent Client Protocol agent — the same open
-protocol Codeg and Zed speak — while keeping the one property they do not have:
+The control plane can host an operator-configured Agent Client Protocol agent — the same open
+protocol Codex and Zed speak — while keeping the one property they do not have:
 the agent cannot act without the gate. This client implements **ACP v1**
 (`protocolVersion: 1`, https://agentclientprotocol.com/protocol/v1): JSON-RPC 2.0
 over stdio, newline-delimited frames, the baseline methods `initialize`,
@@ -325,7 +325,7 @@ it ends (abort, or idle expiry).
 
 | Method | Path | Role | Purpose |
 |---|---|---|---|
-| POST | `/api/v1/acp/sessions` | approver | Start a session: `{workspaceId, cwd?, agentCommand?, agentArgs?}` → `201 {session}`. |
+| POST | `/api/v1/acp/sessions` | approver | Start a session: `{workspaceId, cwd?}` → `201 {session}`. The command, arguments and environment come only from operator configuration. |
 | GET | `/api/v1/acp/sessions?workspaceId=` | viewer | Sessions this workspace has running. |
 | GET | `/api/v1/acp/sessions/:id` | viewer | One session's phase, turns and trace id. |
 | GET | `/api/v1/acp/sessions/:id/events` | viewer | Out-of-band SSE (approvals, agent notices). |
@@ -336,6 +336,13 @@ A session fails closed when its agent does: a malformed frame is a typed
 `protocol_error` frame, the process is killed, and the session is marked failed
 rather than left half-alive. Sessions are bounded by `DIRGHA_ACP_MAX_SESSIONS`
 and die with their agent, never outliving it.
+
+`DIRGHA_ACP_AGENT_COMMAND` and `DIRGHA_ACP_AGENT_ARGS` select the only executable
+the service may start. `DIRGHA_ACP_AGENT_ENV` is an optional JSON object of explicit
+child environment values; unrelated service secrets are never inherited. A
+session may use only `DIRGHA_ACP_DEFAULT_CWD` unless the operator sets
+`DIRGHA_ACP_ALLOW_CUSTOM_CWD=1` for a trusted single-tenant deployment. Request
+fields `agentCommand` and `agentArgs` are ignored.
 
 ### Frames
 
@@ -565,9 +572,18 @@ export interface LocalModelsResponse {
 
 ## MCP servers, gated
 
-A workspace can register MCP servers it is willing to let an agent use. Registration is an administrative act,
+A workspace can register MCP servers the deployment operator has approved. Registration is an administrative act,
 because it decides which commands this deployment may spawn; using a tool is an approver act, because the gate
 decides whether the call runs.
+
+`DIRGHA_MCP_ALLOWED_SERVERS` is a JSON array of exact approved definitions. An
+empty or missing list disables registration. Names, executable paths, argument
+arrays and permitted environment keys must match exactly; a workspace cannot
+turn an approved server into a different command by changing its arguments.
+
+```bash
+export DIRGHA_MCP_ALLOWED_SERVERS='[{"name":"notes","command":"node","args":["/opt/mcp/notes.mjs"],"envKeys":["NOTES_TOKEN"]}]'
+```
 
 | Method | Path | Role |
 |---|---|---|

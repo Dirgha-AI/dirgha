@@ -57,6 +57,10 @@ export const importSessionSubcommand: Subcommand = {
   aliases: ['import'],
   description: 'Load a session JSON file, or an on-disk Claude Code / Codex / OpenCode session (--from)',
   async run(argv, ctx): Promise<number> {
+    if (argv.includes('--help') || argv.includes('-h')) {
+      stdout.write('usage: dirgha import-session <path> [--from claude-code|codex|opencode] [--max-bytes <n>]\n');
+      return 0;
+    }
     if (argv.some(arg => arg === '--from' || arg.startsWith('--from='))) return runImportAgent(argv);
 
     const pathArg = argv[0];

@@ -43,6 +43,8 @@ export interface OidcConfig {
   /** Group name to role. Empty when unset or unparseable. */
   roleMap: Record<string, Role>;
   defaultRole: Role;
+  /** When non-empty, users outside every listed group lose SSO-owned access. */
+  requiredGroups: string[];
   /** Workspace slug that SSO grants membership into; `null` leaves memberships to the workspace API. */
   workspaceSlug: string | null;
   discoveryTtlSeconds: number;
@@ -135,6 +137,7 @@ export function loadOidcConfig(env: NodeJS.ProcessEnv = process.env): OidcConfig
     emailVerifiedClaim: trimmed(env.OIDC_EMAIL_VERIFIED_CLAIM) ?? OIDC_DEFAULT_EMAIL_VERIFIED_CLAIM,
     roleMap,
     defaultRole,
+    requiredGroups: trimmed(env.OIDC_REQUIRED_GROUPS)?.split(",").map((group) => group.trim()).filter(Boolean) ?? [],
     workspaceSlug: trimmed(env.OIDC_WORKSPACE),
     discoveryTtlSeconds: positiveInt(env.OIDC_DISCOVERY_TTL_SECONDS, OIDC_DEFAULT_DISCOVERY_TTL_SECONDS),
     roleMapWarning: warning ?? clamped,

@@ -134,7 +134,7 @@ async function withServer<T>(spec: ReturnType<typeof serverSpec>, run: (client: 
   }
 }
 
-export function registerMcpRoutes(router: Router, _ctx: AppContext): void {
+export function registerMcpRoutes(router: Router, ctx: AppContext): void {
   router.post("/api/v1/mcp/servers", async (ctx) => {
     const identity = requireIdentity(ctx);
     requireCsrf(ctx, identity);
@@ -148,6 +148,15 @@ export function registerMcpRoutes(router: Router, _ctx: AppContext): void {
     const command = requireString(ctx.body, "command", { maxLength: 512 });
     const args = stringArray(isRecord(ctx.body) ? ctx.body.args : undefined, "args", MAX_ARGS);
     const env = envRecord(isRecord(ctx.body) ? ctx.body.env : undefined);
+    const allowed = ctx.config.mcp.allowedServers.find(
+      (server) => server.name === name && server.command === command && JSON.stringify(server.args) === JSON.stringify(args),
+    );
+    if (!allowed) {
+      throw new ApiError(403, "mcp_server_not_allowed", "This MCP server is not approved by the deployment operator");
+    }
+    if (Object.keys(env ?? {}).some((key) => !allowed.envKeys.includes(key))) {
+      throw badRequest("The MCP server environment contains a key the operator has not approved");
+    }
 
     if (findMcpServerByName(ctx, workspaceId, name)) {
       throw new ApiError(409, "mcp_server_exists", `A server named "${name}" is already registered in this workspace`);

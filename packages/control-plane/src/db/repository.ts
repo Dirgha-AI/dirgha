@@ -868,6 +868,10 @@ export class Repository {
     return { ...input } as MembershipRow;
   }
 
+  removeMember(workspaceId: string, userId: string): void {
+    this.db.prepare("DELETE FROM workspace_members WHERE workspace_id = ? AND user_id = ?").run(workspaceId, userId);
+  }
+
   memberRole(workspaceId: string, userId: string): Role | undefined {
     const row = this.db
       .prepare("SELECT role FROM workspace_members WHERE workspace_id = ? AND user_id = ?")
@@ -2141,11 +2145,15 @@ export class Repository {
   }
 
   deleteThread(workspaceId: string, id: string): boolean {
-    const result = this.transaction(() => {
+    return this.transaction(() => {
+      const thread = this.db.prepare("SELECT workspace_id FROM agent_threads WHERE id = ?").get(id) as
+        | { workspace_id: string }
+        | undefined;
+      if (!thread || thread.workspace_id !== workspaceId) return false;
       this.db.prepare("DELETE FROM agent_messages WHERE thread_id = ?").run(id);
-      return this.db.prepare("DELETE FROM agent_threads WHERE id = ? AND workspace_id = ?").run(id, workspaceId);
+      const result = this.db.prepare("DELETE FROM agent_threads WHERE id = ? AND workspace_id = ?").run(id, workspaceId);
+      return Number(result.changes) > 0;
     });
-    return Number(result.changes) > 0;
   }
 
   createMessage(input: {

@@ -196,6 +196,12 @@ function processEvent(
   const order = findOrder(request, provider, object);
   if (!order) return false;
 
+  const paidAmount = Number(provider === "stripe" ? object.amount_total : object.amount);
+  const paidCurrency = text(object.currency)?.toUpperCase();
+  if (!Number.isSafeInteger(paidAmount) || paidAmount !== order.amountMinor || paidCurrency !== order.currency) {
+    throw new ApiError(409, "billing_amount_mismatch", "The provider payment does not match the order");
+  }
+
   request.repo.markBillingOrderPaid({
     id: order.id,
     externalId: text(object.id) ?? null,
@@ -298,12 +304,10 @@ export function registerBillingRoutes(router: Router, ctx: AppContext): void {
     }
     const currency: Currency = requestedCurrency ?? (provider === "razorpay" ? "INR" : "USD");
 
-    const requestedAmount = body.amountMinor;
-    if (requestedAmount !== undefined && (!Number.isSafeInteger(requestedAmount) || (requestedAmount as number) <= 0)) {
-      throw badRequest('Field "amountMinor" must be a positive integer');
+    if (body.amountMinor !== undefined) {
+      throw badRequest('Field "amountMinor" is not accepted: prices are set by the server');
     }
-    const amountMinor =
-      requestedAmount === undefined ? ITEMS[item].prices[currency] : (requestedAmount as number);
+    const amountMinor = ITEMS[item].prices[currency];
 
     if (!billingCheckoutEnabled(request.config, provider)) throw providerUnconfigured(provider);
 

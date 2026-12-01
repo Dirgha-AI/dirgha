@@ -89,8 +89,10 @@ interface Session {
 export interface AcpHostOptions {
   cliRoot: string;
   agent: AcpAgentCommand;
+  agentEnv: Record<string, string>;
   /** Where a session may work when the caller names no directory. */
   defaultCwd: string;
+  allowCustomCwd: boolean;
   sessionTtlMs: number;
   maxSessions: number;
   requestTimeoutMs: number;
@@ -116,6 +118,9 @@ export class AcpHost {
 
   /** Resolve a caller-supplied directory and prove it exists and is a directory. */
   resolveCwd(requested: string | undefined): string {
+    if (requested && !this.options.allowCustomCwd) {
+      throw new AcpRpcError(ACP_ERRORS.invalidParams, "custom working directories are disabled by the operator");
+    }
     const cwd = resolve(requested?.trim() || this.options.defaultCwd);
     if (!existsSync(cwd) || !statSync(cwd).isDirectory()) {
       throw new AcpRpcError(ACP_ERRORS.invalidParams, `working directory does not exist: ${cwd}`);
@@ -137,7 +142,6 @@ export class AcpHost {
     workspaceId: string;
     userId: string;
     cwd: string;
-    agent?: AcpAgentCommand;
   }): Promise<AcpSessionSnapshot> {
     if (this.sessions.size >= this.options.maxSessions) {
       throw new AcpRpcError(
@@ -145,7 +149,7 @@ export class AcpHost {
         `the host is at its ${this.options.maxSessions}-session limit; close one first`,
       );
     }
-    const agent = input.agent ?? this.options.agent;
+    const agent = this.options.agent;
     const session: Session = {
       id: newId("acp"),
       workspaceId: input.workspaceId,
@@ -177,7 +181,7 @@ export class AcpHost {
 
     const transport = new AcpTransport(
       { command: agent.command, args: agent.args },
-      { cwd: session.cwd, requestTimeoutMs: this.options.requestTimeoutMs },
+      { cwd: session.cwd, env: this.options.agentEnv, requestTimeoutMs: this.options.requestTimeoutMs },
       {
         onNotification: (method, params) => this.onNotification(session, method, params),
         onRequest: (method, params) => this.onRequest(session, method, params),

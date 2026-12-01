@@ -47,6 +47,12 @@ async function callRaw(method: string, path: string, session: AuthSession, body?
 
 before(async () => {
   const server = await startTestServer({ masterKey: MASTER_KEY });
+  server.config.mcp.allowedServers = [{
+    name: "notes",
+    command: process.execPath,
+    args: [FAKE_SERVER],
+    envKeys: ["FAKE_MCP_MODE"],
+  }];
   const owner = await registerUser(server, "mcp-owner@example.com");
   const viewer = await registerUser(server, "mcp-viewer@example.com");
   const workspace = await createWorkspace(server, owner, "MCP Registry");
@@ -99,6 +105,28 @@ describe("mcp server registry", () => {
       command: process.execPath,
     });
     assert.equal(denied.status, 403, JSON.stringify(denied.body));
+  });
+
+  it("rejects a server definition the operator has not approved", async () => {
+    const rejected = await call("POST", "/api/v1/mcp/servers", fixture.owner, {
+      workspaceId: fixture.workspaceId,
+      name: "shell",
+      command: process.execPath,
+      args: ["-e", "process.exit(0)"],
+    });
+    assert.equal(rejected.status, 403);
+    assert.equal((rejected.body as { error: { code: string } }).error.code, "mcp_server_not_allowed");
+  });
+
+  it("rejects environment keys the operator has not approved", async () => {
+    const rejected = await call("POST", "/api/v1/mcp/servers", fixture.owner, {
+      workspaceId: fixture.workspaceId,
+      name: "notes",
+      command: process.execPath,
+      args: [FAKE_SERVER],
+      env: { DIRGHA_MASTER_KEY: "attempted-override" },
+    });
+    assert.equal(rejected.status, 400);
   });
 
   it("rejects a malformed name and an oversized environment", async () => {
