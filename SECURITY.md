@@ -4,7 +4,7 @@
 
 Please **do not** report security vulnerabilities through public GitHub issues.
 Report vulnerabilities privately to:
-- **Salik Shah:** `security@dirgha.ai`
+- **Salik Shah:** `hello@dirgha.ai`
 - **Sabin Ranjit:** external security contributor
 
 Our response targets are acknowledgement within **48 hours** and a remediation status update within **14 days**. Patch, CVE, and CSAF timing depends on severity, reproducibility, and maintainer capacity; no fixed publication deadline is guaranteed.

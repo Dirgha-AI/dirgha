@@ -82,4 +82,4 @@ For `dirgha_gate_check`, only the case-insensitive profiles `sim-release` and `s
 
 For additional team-authored policy and external evidence tooling, see [LOKAHI](https://github.com/Dirgha-AI/lokahi). That project's deployment and approval controls are separate from the built-in runtime described here.
 
-Report vulnerabilities to security@dirgha.ai ([SECURITY.md](../SECURITY.md)).
+Report vulnerabilities to hello@dirgha.ai ([SECURITY.md](../SECURITY.md)).
