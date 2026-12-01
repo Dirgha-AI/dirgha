@@ -283,11 +283,6 @@ const SCENARIO_TITLES: Record<DemoCallName, string> = {
   "sensitive-push": "Sensitive state-changing action",
 };
 
-interface ScenarioEvaluation {
-  scenario: DemoScenario;
-  ticket: S2ApprovalTicket | null;
-}
-
 function evaluateScenario(opts: {
   callId: DemoCallName;
   call: ToolCall;

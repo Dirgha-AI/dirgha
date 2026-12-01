@@ -1000,6 +1000,88 @@ fn open_scan_dir(root_handle: &fs::File, root: &Path, relative: &Path) -> io::Re
 }
 
 #[cfg(unix)]
+fn clear_unix_errno() {
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "tvos",
+        target_os = "watchos",
+        target_os = "freebsd",
+        target_os = "dragonfly",
+    ))]
+    unsafe {
+        *libc::__error() = 0;
+    }
+    #[cfg(any(target_os = "linux", target_os = "l4re", target_os = "emscripten"))]
+    unsafe {
+        *libc::__errno_location() = 0;
+    }
+}
+
+#[cfg(unix)]
+fn read_scan_dir_entries_via_fdopendir(
+    directory: &fs::File,
+    max_entries: usize,
+    deadline: Option<Instant>,
+) -> io::Result<(Vec<OsString>, bool)> {
+    use std::os::unix::ffi::OsStringExt;
+    use std::os::unix::io::AsRawFd;
+
+    struct UnixDirGuard(*mut libc::DIR);
+    impl Drop for UnixDirGuard {
+        fn drop(&mut self) {
+            unsafe {
+                libc::closedir(self.0);
+            }
+        }
+    }
+
+    let dup_fd = unsafe { libc::fcntl(directory.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 0) };
+    if dup_fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let dir = unsafe { libc::fdopendir(dup_fd) };
+    if dir.is_null() {
+        let error = io::Error::last_os_error();
+        unsafe {
+            libc::close(dup_fd);
+        }
+        return Err(error);
+    }
+    let _dir_guard = UnixDirGuard(dir);
+    unsafe {
+        libc::rewinddir(dir);
+    }
+
+    let mut names = Vec::new();
+    let mut overflow = false;
+    loop {
+        if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+            break;
+        }
+        clear_unix_errno();
+        let entry = unsafe { libc::readdir(dir) };
+        if entry.is_null() {
+            let error = io::Error::last_os_error();
+            if error.raw_os_error().unwrap_or(0) != 0 {
+                return Err(error);
+            }
+            break;
+        }
+        let name_bytes = unsafe { std::ffi::CStr::from_ptr((*entry).d_name.as_ptr()) }.to_bytes();
+        if name_bytes == b"." || name_bytes == b".." {
+            continue;
+        }
+        if names.len() >= max_entries {
+            overflow = true;
+            break;
+        }
+        names.push(OsString::from_vec(name_bytes.to_vec()));
+    }
+    Ok((names, overflow))
+}
+
+#[cfg(unix)]
 fn read_scan_dir_entries(
     directory: &fs::File,
     max_entries: usize,
@@ -1007,28 +1089,28 @@ fn read_scan_dir_entries(
 ) -> io::Result<(Vec<OsString>, bool)> {
     use std::os::unix::io::AsRawFd;
 
-    // procfs (or fdescfs on other Unix hosts) resolves this magic link to the
-    // already-open directory handle, so enumeration is not rebound by pathname.
-    let fd_dir = if Path::new("/proc/self/fd").is_dir() {
-        Path::new("/proc/self/fd")
+    // Linux procfs exposes a magic symlink to the already-open directory FD so
+    // enumeration cannot be rebound by pathname. Non-procfs Unix hosts such as
+    // macOS cannot enumerate `/dev/fd/<dirfd>` with `read_dir` and use `fdopendir`.
+    if Path::new("/proc/self/fd").is_dir() {
+        let reader = fs::read_dir(Path::new("/proc/self/fd").join(directory.as_raw_fd().to_string()))?;
+        let mut names = Vec::new();
+        let mut overflow = false;
+        for entry in reader {
+            if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+                break;
+            }
+            let entry = entry?;
+            if names.len() >= max_entries {
+                overflow = true;
+                break;
+            }
+            names.push(entry.file_name());
+        }
+        Ok((names, overflow))
     } else {
-        Path::new("/dev/fd")
-    };
-    let reader = fs::read_dir(fd_dir.join(directory.as_raw_fd().to_string()))?;
-    let mut names = Vec::new();
-    let mut overflow = false;
-    for entry in reader {
-        if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
-            break;
-        }
-        let entry = entry?;
-        if names.len() >= max_entries {
-            overflow = true;
-            break;
-        }
-        names.push(entry.file_name());
+        read_scan_dir_entries_via_fdopendir(directory, max_entries, deadline)
     }
-    Ok((names, overflow))
 }
 
 #[cfg(windows)]
@@ -3854,11 +3936,11 @@ mod tests {
         }
         #[cfg(unix)]
         {
-            for directory in [
-                Path::new("/usr/bin"),
-                Path::new("/bin"),
-                Path::new("/usr/local/bin"),
-            ] {
+            // Check OS-managed system bin directories rather than `/usr/local/bin`,
+            // which Homebrew and CI runner images routinely make group-writable (`0775`)
+            // and `trusted_external_directory` intentionally rejects when writable.
+            let mut checked = 0usize;
+            for directory in [Path::new("/usr/bin"), Path::new("/bin")] {
                 if directory.try_exists().unwrap_or(false) {
                     let directory = fs::canonicalize(directory).unwrap();
                     assert!(
@@ -3866,8 +3948,10 @@ mod tests {
                         "system scanner directory was rejected: {}",
                         directory.display()
                     );
+                    checked += 1;
                 }
             }
+            assert!(checked > 0, "expected at least one Unix system bin directory");
         }
     }
 

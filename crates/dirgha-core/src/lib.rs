@@ -100,7 +100,7 @@ fn windows_error(operation: &str) -> io::Error {
 }
 
 #[cfg(windows)]
-fn load_current_user_sid() -> io::Result<Vec<usize>> {
+fn load_token_sid(information_class: i32, sid_label: &str) -> io::Result<Vec<usize>> {
     #[link(name = "advapi32")]
     unsafe extern "system" {
         fn OpenProcessToken(
@@ -124,7 +124,6 @@ fn load_current_user_sid() -> io::Result<Vec<usize>> {
     }
 
     const TOKEN_QUERY: u32 = 0x0000_0008;
-    const TOKEN_USER: i32 = 1;
     let mut token = std::ptr::null_mut();
     let opened = unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) };
     if opened == 0 {
@@ -133,7 +132,7 @@ fn load_current_user_sid() -> io::Result<Vec<usize>> {
     let token = WindowsHandle(token);
     let mut required = 0u32;
     unsafe {
-        GetTokenInformation(token.0, TOKEN_USER, std::ptr::null_mut(), 0, &mut required);
+        GetTokenInformation(token.0, information_class, std::ptr::null_mut(), 0, &mut required);
     }
     if required == 0 {
         return Err(windows_error("GetTokenInformation failed"));
@@ -142,7 +141,7 @@ fn load_current_user_sid() -> io::Result<Vec<usize>> {
     let queried = unsafe {
         GetTokenInformation(
             token.0,
-            TOKEN_USER,
+            information_class,
             storage.as_mut_ptr().cast(),
             required,
             &mut required,
@@ -151,14 +150,16 @@ fn load_current_user_sid() -> io::Result<Vec<usize>> {
     if queried == 0 {
         return Err(windows_error("GetTokenInformation failed"));
     }
+    // Both TOKEN_USER (`{ PSID User; DWORD Attributes; }`) and TOKEN_OWNER (`{ PSID Owner; }`)
+    // begin with the SID pointer at offset 0.
     let sid_pointer = unsafe { *storage.as_ptr() };
     if sid_pointer == 0 {
-        return Err(io::Error::other("Windows token returned a null user SID"));
+        return Err(io::Error::other(format!("Windows token returned a null {sid_label}")));
     }
     let sid = sid_pointer as *mut std::ffi::c_void;
     let length = unsafe { GetLengthSid(sid) };
     if length == 0 || u64::from(length) > storage.len() as u64 * std::mem::size_of::<usize>() as u64 {
-        return Err(windows_error("GetLengthSid failed for the current user"));
+        return Err(windows_error(&format!("GetLengthSid failed for the {sid_label}")));
     }
     let mut sid_storage = vec![0usize; (length as usize).div_ceil(std::mem::size_of::<usize>())];
     unsafe {
@@ -169,9 +170,24 @@ fn load_current_user_sid() -> io::Result<Vec<usize>> {
         );
     }
     if unsafe { IsValidSid(sid_storage.as_mut_ptr().cast()) } == 0 {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "Windows token returned an invalid user SID"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("Windows token returned an invalid {sid_label}"),
+        ));
     }
     Ok(sid_storage)
+}
+
+#[cfg(windows)]
+fn load_current_user_sid() -> io::Result<Vec<usize>> {
+    const TOKEN_USER: i32 = 1;
+    load_token_sid(TOKEN_USER, "user SID")
+}
+
+#[cfg(windows)]
+fn load_current_token_owner_sid() -> io::Result<Vec<usize>> {
+    const TOKEN_OWNER: i32 = 4;
+    load_token_sid(TOKEN_OWNER, "token owner SID")
 }
 
 #[cfg(windows)]
@@ -212,6 +228,31 @@ fn cached_sid(
 fn current_user_sid() -> io::Result<&'static [usize]> {
     static SID: OnceLock<std::result::Result<Vec<usize>, String>> = OnceLock::new();
     cached_sid(&SID, load_current_user_sid)
+}
+
+#[cfg(windows)]
+fn current_token_owner_sid() -> io::Result<&'static [usize]> {
+    static SID: OnceLock<std::result::Result<Vec<usize>, String>> = OnceLock::new();
+    cached_sid(&SID, load_current_token_owner_sid)
+}
+
+#[cfg(windows)]
+fn is_current_windows_private_owner(owner: *mut std::ffi::c_void) -> io::Result<bool> {
+    #[link(name = "advapi32")]
+    unsafe extern "system" {
+        fn EqualSid(first: *const std::ffi::c_void, second: *const std::ffi::c_void) -> i32;
+    }
+    if owner.is_null() {
+        return Ok(false);
+    }
+    let user_sid = current_user_sid()?;
+    if unsafe { EqualSid(user_sid.as_ptr().cast(), owner) } != 0 {
+        return Ok(true);
+    }
+    // Elevated Administrator tokens assign `TokenOwner` (e.g. `BUILTIN\Administrators`)
+    // to files and directories created by the current process.
+    let token_owner_sid = current_token_owner_sid()?;
+    Ok(unsafe { EqualSid(token_owner_sid.as_ptr().cast(), owner) } != 0)
 }
 
 #[cfg(windows)]
@@ -284,7 +325,6 @@ fn restrict_windows_private_path(path: &Path, directory: bool) -> io::Result<()>
             sacl: *mut *mut std::ffi::c_void,
             descriptor: *mut *mut std::ffi::c_void,
         ) -> u32;
-        fn EqualSid(first: *const std::ffi::c_void, second: *const std::ffi::c_void) -> i32;
     }
     #[link(name = "kernel32")]
     unsafe extern "system" {
@@ -305,7 +345,6 @@ fn restrict_windows_private_path(path: &Path, directory: bool) -> io::Result<()>
         ) -> i32;
     }
 
-    let user_sid = current_user_sid()?;
     let user_sid_string = current_user_sid_string()?;
     let inheritance = if directory { "OICI" } else { "" };
     let sddl = format!(
@@ -415,7 +454,7 @@ fn restrict_windows_private_path(path: &Path, directory: bool) -> io::Result<()>
         ));
     }
     let _owner_descriptor_guard = WindowsLocalAllocation(owner_descriptor);
-    if owner.is_null() || unsafe { EqualSid(user_sid.as_ptr().cast(), owner) } == 0 {
+    if !is_current_windows_private_owner(owner)? {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             format!("private path is not owned by the current user: {}", path.display()),
@@ -653,8 +692,7 @@ fn validate_windows_private_file_handle(file: &fs::File) -> io::Result<()> {
         ));
     }
     let _descriptor_guard = WindowsLocalAllocation(descriptor);
-    let user_sid = current_user_sid()?;
-    if owner.is_null() || unsafe { EqualSid(user_sid.as_ptr().cast(), owner) } == 0 {
+    if !is_current_windows_private_owner(owner)? {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             "private file is not owned by the current user",
@@ -720,6 +758,7 @@ fn validate_windows_private_file_handle(file: &fs::File) -> io::Result<()> {
         return Err(windows_error("ConvertStringSidToSidW failed"));
     }
     let _system_sid_guard = WindowsLocalAllocation(system_sid);
+    let user_sid = current_user_sid()?;
     let mut seen_user = false;
     let mut seen_system = false;
     for index in 0..ace_count {
@@ -1864,7 +1903,9 @@ $entries = @(
   [pscustomobject]@{ Path = $env:DIRGHA_ACL_TEST_DIRECTORY; Directory = $true },
   [pscustomobject]@{ Path = $env:DIRGHA_ACL_TEST_FILE; Directory = $false }
 )
-$me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
+$me = $identity.User.Value
+$tokenOwner = $identity.Owner.Value
 $reports = @()
 foreach ($entry in $entries) {
   $acl = Get-Acl -LiteralPath $entry.Path
@@ -1882,6 +1923,7 @@ foreach ($entry in $entries) {
   $reports += [pscustomobject]@{
     Directory = [bool]$entry.Directory
     CurrentUser = $me
+    TokenOwner = $tokenOwner
     Owner = $acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value
     Protected = [bool]$acl.AreAccessRulesProtected
     Rules = $rules
@@ -1904,7 +1946,12 @@ $reports | ForEach-Object { $_ | ConvertTo-Json -Depth 6 -Compress }
             assert_eq!(reports.len(), 2);
             for report in reports {
                 let current_sid = report["CurrentUser"].as_str().unwrap();
-                assert_eq!(report["Owner"], current_sid);
+                let token_owner_sid = report["TokenOwner"].as_str().unwrap();
+                let actual_owner = report["Owner"].as_str().unwrap();
+                assert!(
+                    actual_owner == current_sid || actual_owner == token_owner_sid,
+                    "unexpected owner {actual_owner} (expected {current_sid} or {token_owner_sid})"
+                );
                 assert_eq!(report["Protected"], true);
                 let rules = report["Rules"].as_array().unwrap();
                 assert_eq!(rules.len(), 2);

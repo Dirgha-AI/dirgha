@@ -4,7 +4,6 @@ import {
   createPrivateKey,
   createPublicKey,
   randomBytes,
-  sign as ed25519Sign,
   verify as ed25519Verify,
 } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";

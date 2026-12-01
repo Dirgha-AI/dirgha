@@ -18,7 +18,6 @@ import {
   renderImportedThread,
   type ImportAgent,
 } from '../../import/index.js';
-import type { Subcommand } from './index.js';
 
 const AGENTS: readonly ImportAgent[] = ['claude-code', 'codex', 'opencode'];
 
