@@ -302,6 +302,34 @@ describe("shell tool sandbox routing", () => {
     }
   });
 
+  /**
+   * The exact shape of T-267. platform is "windows", so `platform !== "noop"` is
+   * true and the gate turns entirely on available() - which WindowsSandbox now
+   * reports false, because v1 applies no JobObject containment and its three env
+   * labels are read by nothing. Strict has to REFUSE rather than run the command
+   * under a "[sandbox: windows/strict]" banner that claims containment it does not
+   * have. If available() ever returns true again without real containment, this
+   * fails.
+   */
+  test("mode=strict with a windows-platform adapter that is unavailable: refuses, never spawns", async () => {
+    const calls: unknown[] = [];
+    const windowsLike = {
+      platform: "windows" as const,
+      available: async (): Promise<boolean> => false,
+      exec: async (opts: unknown): Promise<SandboxResult> => {
+        calls.push(opts);
+        return { stdout: "", stderr: "", exitCode: 0, timedOut: false, platform: "windows" };
+      },
+    };
+    const ctx = makeCtx(windowsLike as never, "strict", process.cwd());
+    const result = await shellTool.execute({ command: "echo OK" }, ctx);
+
+    expect(result.isError).toBe(true);
+    expect(result.content).toContain("Strict sandbox mode refused execution");
+    expect(result.content).toContain("windows");
+    expect(calls).toHaveLength(0);
+  });
+
   test("mode=auto and adapter.exec throws: returns isError with message", async () => {
     const sb = new RecordingSandbox();
     sb.exec_throws = new Error("bwrap not allowed in this container");
