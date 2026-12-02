@@ -135,9 +135,12 @@ jobs:
         with:
           node-version: 24
       - name: Generate SBOMs from the locked dependency tree
+        # --package-lock-only reads package-lock.json. Without it `npm sbom` walks
+        # node_modules, and this job never installs, so it failed with ESBOMPROBLEMS
+        # ("missing: ink@^7.0.2, required by @dirgha/code") in every release run.
         run: |
-          npm sbom --sbom-format cyclonedx > sbom.cdx.json
-          npm sbom --sbom-format spdx > sbom.spdx.json
+          npm sbom --sbom-format cyclonedx --package-lock-only > sbom.cdx.json
+          npm sbom --sbom-format spdx --package-lock-only > sbom.spdx.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: sbom
