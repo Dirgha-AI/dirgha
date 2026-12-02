@@ -2887,7 +2887,7 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn windows_audit_acl_sets_current_user_as_owner() {
+    fn windows_audit_acl_owner_is_current_user_or_token_owner() {
         let test = TestWorkspace::new();
         let mut ledger = AuditLedger::open_workspace_with_home(&test.workspace, &test.home).unwrap();
         ledger.append_persisted("acl-test", GateVerdict::Allow { rule_checked: "TEST".into() }).unwrap();
@@ -2921,6 +2921,7 @@ foreach ($path in $paths) {
 }
 $identities | Sort-Object -Unique
 $owners | Sort-Object -Unique | ForEach-Object { "OWNER=$_" }
+"TOKENOWNER=$([System.Security.Principal.WindowsIdentity]::GetCurrent().Owner.Value)"
 "#;
         // Windows PowerShell 5.1 cannot autoload Microsoft.PowerShell.Security when the inherited
         // PSModulePath also lists PowerShell 7 module directories, which is the case when the suite
@@ -2938,14 +2939,30 @@ $owners | Sort-Object -Unique | ForEach-Object { "OWNER=$_" }
             .output().unwrap();
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         let lines: Vec<&str> = std::str::from_utf8(&output.stdout).unwrap().lines().filter(|line| !line.is_empty()).collect();
-        let mut identities: Vec<&str> = lines.iter().copied().filter(|line| !line.starts_with("OWNER=")).collect();
+        let mut identities: Vec<&str> = lines
+            .iter()
+            .copied()
+            .filter(|line| !line.starts_with("OWNER=") && !line.starts_with("TOKENOWNER="))
+            .collect();
         let owners: Vec<&str> = lines.iter().copied().filter(|line| line.starts_with("OWNER=")).collect();
+        let token_owner = lines
+            .iter()
+            .find_map(|line| line.strip_prefix("TOKENOWNER="))
+            .expect("the script must report the token owner");
         identities.sort();
         let mut expected_identities = vec![sid.as_str(), "S-1-5-18"];
         expected_identities.sort();
-        let expected_owner = format!("OWNER={sid}");
         assert_eq!(identities, expected_identities);
-        assert_eq!(owners, vec![expected_owner.as_str()]);
+        // The owner is whatever the creating token stamps: the current user, or the token owner
+        // when that token is elevated (BUILTIN\Administrators). dirgha-core's
+        // is_current_windows_private_owner accepts either, and this test must agree with it.
+        assert_eq!(owners.len(), 1, "every hardened path must share one owner: {owners:?}");
+        let expected_owners = [format!("OWNER={sid}"), format!("OWNER={token_owner}")];
+        assert!(
+            expected_owners.iter().any(|expected| expected == owners[0]),
+            "unexpected owner {}; expected the current user ({sid}) or the token owner ({token_owner})",
+            owners[0]
+        );
     }
 
     fn s0(tool: &str, payload: &str) -> ActionProposal {
