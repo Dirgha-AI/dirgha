@@ -391,7 +391,7 @@ fn run_cli_gateway(args: &[String]) {
     eprintln!("[EXPERIMENTAL] Native gateway prototype: does not proxy upstream LLM traffic.");
     eprintln!("Use the default TypeScript gateway for production (dirgha gateway).");
     eprintln!("⚡ Dirgha Native Micro-Gateway listening on http://{bound_addr}");
-    eprintln!("🔒 In-Process Fail-Closed LOKAHI Rust Gate (<5MB RSS, zero VM)");
+    eprintln!("🔒 In-Process Fail-Closed Lokahi Rust Gate (<5MB RSS, zero VM)");
     eprintln!("📍 Claude Code endpoint: http://{bound_addr}/v1/messages");
     eprintln!("📍 Cursor/OpenAI endpoint: http://{bound_addr}/v1/chat/completions");
     eprintln!("======================================================\n");

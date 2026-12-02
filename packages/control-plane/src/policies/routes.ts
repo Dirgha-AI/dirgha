@@ -1,5 +1,5 @@
 /**
- * LOKAHI policy manifests: list, create (from a starter pack or a custom
+ * Lokahi policy manifests: list, create (from a starter pack or a custom
  * fragment), sign with the workspace Ed25519 key, and export the signed
  * manifest plus the `/etc/dirgha/policy.json` organisation lock.
  */

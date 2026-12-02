@@ -1,6 +1,6 @@
 /**
  * Tool call and prompt interception engine for Dirgha Agent Gateway.
- * Evaluates every tool invocation against the LOKAHI WebAssembly gate
+ * Evaluates every tool invocation against the Lokahi WebAssembly gate
  * and declarative policy engine before execution.
  */
 
@@ -2303,7 +2303,7 @@ export function classifyToolCall(
 }
 
 /**
- * Evaluates an intercepted tool call through LOKAHI Gate & Policy Engine
+ * Evaluates an intercepted tool call through Lokahi Gate & Policy Engine
  */
 export function evaluateInterceptedToolCall(
   toolName: string,
@@ -2327,7 +2327,7 @@ export function evaluateInterceptedToolCall(
     return {
       allowed: false,
       requiresApproval: false,
-      reason: `[LOKAHI GATE REFUSAL]: WebAssembly capability boundary violation. Reason: ${gate.reason}`,
+      reason: `[Lokahi GATE REFUSAL]: WebAssembly capability boundary violation. Reason: ${gate.reason}`,
       action,
       target,
     };

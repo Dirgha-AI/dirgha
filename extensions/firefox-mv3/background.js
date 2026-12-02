@@ -109,7 +109,7 @@ async function fetchViaSession(url, options = {}) {
     return {
       ok: false,
       blocked_by_lokahi_wasm: true,
-      verdict: { Deny: { rule_id: "LOKAHI-WASM-C-ABI", reason: "Blocked by in-browser lokahi_gate.wasm" } },
+      verdict: { Deny: { rule_id: "Lokahi-WASM-C-ABI", reason: "Blocked by in-browser lokahi_gate.wasm" } },
     };
   }
 

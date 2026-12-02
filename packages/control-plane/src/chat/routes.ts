@@ -3,7 +3,7 @@
  *
  * Nothing here is a simulated proof. When the prompt names a tool action, the
  * real `dirgha` CLI is executed in a scratch workspace (`demo --json` for the
- * LOKAHI verdicts, `scan --builtin --sarif` for a real secret scan). Verdicts
+ * Lokahi verdicts, `scan --builtin --sarif` for a real secret scan). Verdicts
  * come from the CLI's own scenario output; an ESCALATE creates a real 45-second
  * approval through the approvals service; and every turn is written to the
  * trace ledger as an Ed25519-signed, hash-chained bundle.

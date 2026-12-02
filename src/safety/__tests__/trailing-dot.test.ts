@@ -18,7 +18,7 @@ import { createPolicyEngine } from "../policy.js";
 const SECRET_RULE = DEMO_POLICY_RULES.find((r) => r.id === "secret-isolation")!;
 const denyPattern = SECRET_RULE.when?.commandMatches;
 
-/** Decode a LOKAHI argument constraint string (`/pattern/flags`) into a RegExp. */
+/** Decode a Lokahi argument constraint string (`/pattern/flags`) into a RegExp. */
 function constraintRegex(constraint: string): RegExp {
   const match = /^\/(.*)\/([a-z]*)$/.exec(constraint);
   if (!match) throw new Error(`not a regex constraint: ${constraint}`);

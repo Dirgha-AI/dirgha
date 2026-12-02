@@ -1,6 +1,6 @@
 /**
  * Shared cryptography for the control plane: RFC 8785 canonical JSON, Ed25519
- * signing (same wire format LOKAHI uses: `ed25519:<base64>` plus a signer key
+ * signing (same wire format Lokahi uses: `ed25519:<base64>` plus a signer key
  * fingerprint), SHA-256 hashing and AES-256-GCM secret storage.
  *
  * Node's own crypto only — no third-party dependency, no handwritten curve
@@ -103,7 +103,7 @@ export interface SignedManifestResult {
 }
 
 /**
- * Sign a LOKAHI/Ahimsa manifest exactly the way `dirgha policy sign` does:
+ * Sign a Lokahi/Ahimsa manifest exactly the way `dirgha policy sign` does:
  * strip the old signature, add `signature_algorithm` + `signer_key_fingerprint`,
  * canonicalise, sign, and attach `signature: "ed25519:<base64>"`.
  */
@@ -132,7 +132,7 @@ export interface ManifestVerification {
   signerKeyFingerprint?: string;
 }
 
-/** Verify a LOKAHI manifest signature, fail-closed on any malformed input. */
+/** Verify a Lokahi manifest signature, fail-closed on any malformed input. */
 export function verifyManifest(manifest: Record<string, unknown>, publicKeyPem: string): ManifestVerification {
   const signature = manifest.signature;
   if (typeof signature !== "string" || !signature.startsWith("ed25519:")) {

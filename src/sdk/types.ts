@@ -21,7 +21,7 @@ export interface DirghaGateOptions {
   mode?: 'developer' | 'safe-dev' | 'strict';
 
   /**
-   * Path to signed LOKAHI manifest JSON
+   * Path to signed Lokahi manifest JSON
    */
   manifestPath?: string;
 

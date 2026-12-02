@@ -1,5 +1,5 @@
 /**
- * Risk classification and the LOKAHI verdict each class earns.
+ * Risk classification and the Lokahi verdict each class earns.
  *
  * This is the part peers do not have: a tool's class decides whether it runs,
  * needs a human, or is refused, before anything is called.

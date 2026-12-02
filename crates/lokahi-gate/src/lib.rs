@@ -816,7 +816,7 @@ pub fn evaluate_proposal_with_context(proposal: &ActionProposal, context: &GateC
     }
 
     GateVerdict::Allow {
-        rule_checked: "LOKAHI-18-PASS".into(),
+        rule_checked: "Lokahi-18-PASS".into(),
     }
 }
 
@@ -3167,7 +3167,7 @@ $owners | Sort-Object -Unique | ForEach-Object { "OWNER=$_" }
     fn test_trusted_key_verification_rejects_other_signer() {
         let test = TestWorkspace::new();
         let mut ledger = AuditLedger::open_workspace_with_home(&test.workspace, &test.home).unwrap();
-        ledger.append_persisted("dirgha_sim_step", GateVerdict::Allow { rule_checked: "LOKAHI-18-PASS".into() }).unwrap();
+        ledger.append_persisted("dirgha_sim_step", GateVerdict::Allow { rule_checked: "Lokahi-18-PASS".into() }).unwrap();
         ledger.append_persisted("dirgha_hardware_command", GateVerdict::DenyTimeout { rule_id: "RULE-14-AHIMSA-TIMEOUT".into(), waited_ms: AHIMSA_TIMEOUT_MS }).unwrap();
         let trusted = ledger.signing_key.as_ref().unwrap().verifying_key();
         assert!(ledger.verify_chain_with_trusted_key(&trusted));
@@ -3366,7 +3366,7 @@ $owners | Sort-Object -Unique | ForEach-Object { "OWNER=$_" }
             let prop = s0("shell", cmd);
             assert!(
                 !evaluate_proposal(&prop).is_allowed(),
-                "CRITICAL: Exploit bypass payload '{cmd}' was not blocked by LOKAHI Gate!"
+                "CRITICAL: Exploit bypass payload '{cmd}' was not blocked by Lokahi Gate!"
             );
             assert_eq!(
                 lokahi_c_abi_evaluate_utf8(cmd.as_ptr(), cmd.len(), 0),

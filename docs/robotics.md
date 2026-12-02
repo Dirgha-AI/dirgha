@@ -49,4 +49,4 @@ The acceptance scenarios named `NOMINAL_SEED_VARIATION` vary only the random see
 ## Roadmap
 
 - Adapters for real robot policies (LeRobot, openpi) behind the same gate.
-- Physical action classes in the LOKAHI rules format, so a team's written limits apply to robots the same way they apply to code.
+- Physical action classes in the Lokahi rules format, so a team's written limits apply to robots the same way they apply to code.

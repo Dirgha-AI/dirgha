@@ -1,6 +1,6 @@
 /**
  * Offline unit tests for the opt-in Arniko security scanner bridge (SARIF v2.1.0)
- * and the Ahimsa AI -> LOKAHI v1.1 manifest validator & merger.
+ * and the Ahimsa AI -> Lokahi v1.1 manifest validator & merger.
  *
  * Licensed under the Apache License, Version 2.0.
  */
@@ -121,7 +121,7 @@ describe("Arniko opt-in scanner bridge & OASIS SARIF v2.1.0 exporter", () => {
   });
 });
 
-describe("Ahimsa AI -> LOKAHI v1.1 manifest validator & merger", () => {
+describe("Ahimsa AI -> Lokahi v1.1 manifest validator & merger", () => {
   it("detects missing tools policy, demo/HMAC signature, and naive/expired timestamps", () => {
     const res = validateAhimsaManifest(
       {
@@ -140,7 +140,7 @@ describe("Ahimsa AI -> LOKAHI v1.1 manifest validator & merger", () => {
     expect(codes).toContain("missing_tools_policy");
   });
 
-  it("merges Ahimsa residency with Dirgha tool policy, clears stale signature, and becomes LOKAHI-ready after signing", () => {
+  it("merges Ahimsa residency with Dirgha tool policy, clears stale signature, and becomes Lokahi-ready after signing", () => {
     const fixedNow = new Date("2026-05-01T00:00:00Z");
     const merged = mergeAhimsaWithToolPolicy(
       {

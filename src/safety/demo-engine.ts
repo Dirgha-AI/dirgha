@@ -1,9 +1,9 @@
 /**
- * Zero-key proof of the LOKAHI policy + trace stack.
+ * Zero-key proof of the Lokahi policy + trace stack.
  *
  * `runDemoProof()` builds an ephemeral workspace, generates an Ed25519 keypair
- * plus a signed LOKAHI manifest, runs real tool-call payloads through the real
- * policy engine, WASM gate, LOKAHI conformance evaluator and S2 approval
+ * plus a signed Lokahi manifest, runs real tool-call payloads through the real
+ * policy engine, WASM gate, Lokahi conformance evaluator and S2 approval
  * tickets, then writes and verifies a hash-chained trace and a tampered copy.
  *
  * Nothing here is rendered as a claim: every verdict comes back from the
@@ -501,7 +501,7 @@ export function runDemoProof(opts: RunDemoProofOptions): DemoProofResult {
     kind: "manifest",
     subject: "packs/computer-use.json",
     verdict: "INFO",
-    reason: "signed LOKAHI v1.1 manifest (RFC 8785 + Ed25519)",
+    reason: "signed Lokahi v1.1 manifest (RFC 8785 + Ed25519)",
     detail: {
       sha256: manifestSha256,
       signerKeyFingerprint: agentKey.keyFingerprintSha256,

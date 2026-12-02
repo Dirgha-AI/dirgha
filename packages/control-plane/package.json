@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Dirgha Control Plane API — real auth, workspaces, LOKAHI policy manifests, S2 approvals, verifiable traces and Arniko release evidence on 127.0.0.1:4100.",
+  "description": "Dirgha Control Plane API — real auth, workspaces, Lokahi policy manifests, S2 approvals, verifiable traces and Arniko release evidence on 127.0.0.1:4100.",
   "engines": {
     "node": ">=22.6.0"
   },

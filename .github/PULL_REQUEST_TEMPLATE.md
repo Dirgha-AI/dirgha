@@ -21,6 +21,6 @@ npm test
 
 - [ ] Tests cover the change (or the change is docs-only)
 - [ ] No test was weakened or skipped to make this pass
-- [ ] The LOKAHI gate still fails closed where touched
+- [ ] The Lokahi gate still fails closed where touched
 - [ ] Docs/README updated if behaviour or flags changed
 - [ ] `CHANGELOG.md` / `changelog/` updated for user-facing changes

@@ -4,7 +4,7 @@
  * Bridges the tool executor seam to:
  * 1. Real tool payload extraction (shell command, file path, URL, GPU spend/jurisdiction)
  * 2. Toggleable enforcement modes: `off` | `advisory` | `enforce` (fail-closed)
- * 3. Optional signed LOKAHI Boundary Manifest tool-policy validation
+ * 3. Optional signed Lokahi Boundary Manifest tool-policy validation
  * 4. Dual WASM ABI support:
  *    - Canonical `Dirgha-AI/lokahi` `wasm_preflight` (`lokahi_alloc` + `preflight_check`)
  *    - Built-in `lokahi_gate.wasm` (`lokahi_c_abi_evaluate_utf8`, with `lokahi_alloc`/`lokahi_free` when exported)
@@ -210,7 +210,7 @@ export interface LokahiManifestPolicy {
 }
 
 /**
- * Validate an optional LOKAHI Boundary Manifest (RFC-8785 / v0.1.3+ rules 1-3 + default-deny tool policy).
+ * Validate an optional Lokahi Boundary Manifest (RFC-8785 / v0.1.3+ rules 1-3 + default-deny tool policy).
  * Returns null if allowed, or a refusal reason string if denied.
  */
 export function checkLokahiManifestToolPolicy(
@@ -301,8 +301,8 @@ export interface RuntimePermissionEngine extends PermissionEngine {
 /**
  * Create the runtime permission engine respecting `modules.lokahi.mode`:
  * - `off`: developer-friendly local permission checks without WASM blocking
- * - `advisory`: runs full LOKAHI WASM + manifest checks, logs warnings, never blocks
- * - `enforce`: fail-closed LOKAHI WASM + optional manifest + jurisdiction/budget checks
+ * - `advisory`: runs full Lokahi WASM + manifest checks, logs warnings, never blocks
+ * - `enforce`: fail-closed Lokahi WASM + optional manifest + jurisdiction/budget checks
  */
 export function createRuntimePermissionEngine(
   opts: RuntimePermissionEngineOptions,
@@ -358,12 +358,12 @@ export function createRuntimePermissionEngine(
       }
     }
 
-    // Mode: OFF — zero LOKAHI friction for solo developers
+    // Mode: OFF — zero Lokahi friction for solo developers
     if (lokahiMode === "off") {
       return defaultEngine.check(req);
     }
 
-    // Mode: ADVISORY or ENFORCE — evaluate LOKAHI manifest (if configured) + WASM gate + policy rules
+    // Mode: ADVISORY or ENFORCE — evaluate Lokahi manifest (if configured) + WASM gate + policy rules
     let denyReason: string | null = null;
 
     if (modules.lokahi.manifestPath) {

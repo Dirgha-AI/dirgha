@@ -44,7 +44,7 @@ export function createVercelAIMiddleware(gate: DirghaGate) {
         for (const call of result.toolCalls) {
           const decision = await gate.evaluate(call.toolName, call.args || {});
           if (!decision.allowed) {
-            throw new Error(`[LOKAHI GATE REFUSAL]: ${decision.reason}`);
+            throw new Error(`[Lokahi GATE REFUSAL]: ${decision.reason}`);
           }
         }
       }

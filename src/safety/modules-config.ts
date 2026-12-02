@@ -2,7 +2,7 @@
  * Modular stack configuration & Enterprise Org-Lock for Dirgha 2.0.
  *
  * Allows solo developers to run Dirgha with zero governance friction
- * (`developer` profile: LOKAHI & Arniko OFF by default, GPU Cloud Market ON),
+ * (`developer` profile: Lokahi & Arniko OFF by default, GPU Cloud Market ON),
  * while giving teams and regulated enterprises deterministic opt-in or
  * org-locked enforcement (`advisory` / `enforce`).
  *
@@ -23,13 +23,13 @@ export type LokahiMode = "off" | "advisory" | "enforce";
 export interface LokahiModuleConfig {
   /** off = disabled, advisory = evaluate & log only, enforce = fail-closed gate */
   mode: LokahiMode;
-  /** Optional path to an RFC-8785 signed LOKAHI boundary manifest JSON */
+  /** Optional path to an RFC-8785 signed Lokahi boundary manifest JSON */
   manifestPath?: string;
   /** Optional path to trusted Ed25519 PEM public key to cryptographically verify manifestPath */
   publicKeyPath?: string;
-  /** Execution engine: in-process WASM or external LOKAHI HTTP/MCP gateway */
+  /** Execution engine: in-process WASM or external Lokahi HTTP/MCP gateway */
   engine?: "wasm" | "gateway";
-  /** Optional LOKAHI HTTP gateway URL when engine === "gateway" */
+  /** Optional Lokahi HTTP gateway URL when engine === "gateway" */
   gatewayUrl?: string;
   /** True when locked by an organization policy file (/etc/dirgha/policy.json) */
   locked?: boolean;
@@ -220,7 +220,7 @@ export interface ModuleResolutionResult {
  * Pure, deterministic resolver merging:
  *   profile preset -> user/project config -> env vars -> CLI flags -> org policy lock.
  *
- * If an org policy lock is active and the caller attempts to disable LOKAHI
+ * If an org policy lock is active and the caller attempts to disable Lokahi
  * (e.g. `--no-lokahi`) or Arniko (`--no-arniko`), `errors` is populated so
  * callers can refuse startup fail-closed.
  */
@@ -320,7 +320,7 @@ export function resolveModulesConfig(
     const minMode: LokahiMode = orgLock.minLokahiMode ?? "enforce";
     if (explicitlyDisabledLokahi && LOKAHI_RANK[minMode] > 0) {
       errors.push(
-        `Organization policy (${orgLock.orgName ?? "locked"}) requires LOKAHI mode >= "${minMode}"; --no-lokahi is forbidden.`,
+        `Organization policy (${orgLock.orgName ?? "locked"}) requires Lokahi mode >= "${minMode}"; --no-lokahi is forbidden.`,
       );
     }
     if (LOKAHI_RANK[modules.lokahi.mode] < LOKAHI_RANK[minMode]) {

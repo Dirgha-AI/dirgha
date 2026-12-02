@@ -79,7 +79,7 @@ export function createToolExecutor(opts: ToolExecutorOptions): ToolExecutor {
 
   // Defense-in-depth: if the caller did not inject a PermissionEngine explicitly
   // but an enterprise Org Policy Lock or DIRGHA_LOKAHI_MODE env override is active,
-  // auto-wire the runtime LOKAHI engine so no entry point can bypass org policy.
+  // auto-wire the runtime Lokahi engine so no entry point can bypass org policy.
   let permission = opts.permission;
   if (!permission) {
     const resolved = resolveModulesConfig();

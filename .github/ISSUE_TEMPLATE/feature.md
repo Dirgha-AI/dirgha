@@ -20,7 +20,7 @@ assignees: ""
 
 - [ ] CLI / TUI
 - [ ] Providers or models
-- [ ] Safety / governance (LOKAHI, Arniko)
+- [ ] Safety / governance (Lokahi, Arniko)
 - [ ] GPU cloud / robotics
 - [ ] Docs only
 

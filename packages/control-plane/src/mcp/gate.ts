@@ -1,7 +1,7 @@
 /**
  * Every MCP `tools/call` goes through here.
  *
- * The flow is: classify the tool, apply the LOKAHI file rules to the paths in
+ * The flow is: classify the tool, apply the Lokahi file rules to the paths in
  * its arguments, then either refuse without touching the server, open a real
  * approval, or call. Either way the decision is written as a signed trace entry,
  * so what the gate decided and why is offline-verifiable after the fact.

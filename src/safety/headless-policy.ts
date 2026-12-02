@@ -3,7 +3,7 @@
  * (`dirgha verify` / `dirgha ask`).
  *
  * Those subcommands are dispatched before main.ts builds its interactive
- * permission engine, and a developer-profile install has LOKAHI mode `off`,
+ * permission engine, and a developer-profile install has Lokahi mode `off`,
  * so `createToolExecutor` used to run with NO permission engine at all. That
  * let any tool call through, including `.env` reads and destructive shell
  * commands. This engine closes that gap without requiring a human approval

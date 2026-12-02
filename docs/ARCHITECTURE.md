@@ -4,14 +4,14 @@ A sovereign coding and physical-AI harness that adapts to your workflow without 
 
 ## Purpose
 
-Engineers ship working code and reliable autonomous systems. Dirgha pairs a fast TypeScript agent loop (`src/`) with a Rust micro-kernel (`crates/`, 24 MCP tools) and an optional WebAssembly safety gate (`lokahi_gate.wasm`). Solo developers default to `--profile developer` (zero governance friction), while teams and regulated enterprises enable LOKAHI enforcement, Arniko SARIF scanning, Ahimsa impact manifests, and immutable Org Policy Locks (`/etc/dirgha/policy.json`).
+Engineers ship working code and reliable autonomous systems. Dirgha pairs a fast TypeScript agent loop (`src/`) with a Rust micro-kernel (`crates/`, 24 MCP tools) and an optional WebAssembly safety gate (`lokahi_gate.wasm`). Solo developers default to `--profile developer` (zero governance friction), while teams and regulated enterprises enable Lokahi enforcement, Arniko SARIF scanning, Ahimsa impact manifests, and immutable Org Policy Locks (`/etc/dirgha/policy.json`).
 
 It is **free-tier and local-first**: the same machinery runs on local Ollama / llama.cpp models, OpenRouter `:free` tiers, or enterprise BYOK endpoints, with a 4-tier failover cascade that swaps a failed model without losing the partial transcript.
 
 ## Core Design Principles
 
 1. **Progressive governance (zero forced friction).** `developer` profile defaults to `lokahi: off`, `arniko: false`, `gpuMarket: true`. Teams opt in via `--profile team|enterprise|robotics` or lock policy fail-closed via `/etc/dirgha/policy.json`.
-2. **Fail-closed when enforced.** When LOKAHI is in `enforce` mode, `createToolExecutor` evaluates real tool payloads (shell command, file path, browser URL, git args, GPU jurisdiction/spend) through `lokahi_gate.wasm` and optional LOKAHI/Ahimsa manifests; missing or failing gates refuse execution.
+2. **Fail-closed when enforced.** When Lokahi is in `enforce` mode, `createToolExecutor` evaluates real tool payloads (shell command, file path, browser URL, git args, GPU jurisdiction/spend) through `lokahi_gate.wasm` and optional Lokahi/Ahimsa manifests; missing or failing gates refuse execution.
 3. **Adapt to workflows; don't fork dirgha.** Skills, themes, hooks, MCP servers, **TypeScript / ESM extensions**, and **third-party GPU cloud providers** (`specs/GPU_PROVIDER_SCHEMA.json`) are loadable artifacts, not patches.
 4. **Every model. Every wire. Every transport.** OpenAI chat-completions, Anthropic messages, Gemini generate, MCP stdio, MCP HTTP/SSE — one factory, providers as config blobs.
 5. **Failover is multi-tier and lossless.** A 4-tier cascade (user → same-family → registry → free fallback) keeps the agent alive with mid-session transcript resume and stall abort.
@@ -25,7 +25,7 @@ It is **free-tier and local-first**: the same machinery runs on local Ollama / l
 - **29 built-in tools:** `fs_read`, `fs_write`, `fs_edit`, `fs_ls`, `shell`, `search_grep`, `search_glob`, `git`, `github`, `browser`, `checkpoint`, `cron`, `task`, `gpu_compute`, LSP lookups, media/web tools, and MCP tools.
 - **37 CLI subcommands + 20 interactive slash commands** across `act`, `plan`, `verify`, and `ask` modes.
 - **Open GPU Cloud Market (`src/gpu/`):** Multi-cloud GPU orchestration (`dirgha gpu providers|certify|register|remove`) with SSRF-safe third-party provider certification, residency filtering, and hourly budget limits.
-- **Arniko & Ahimsa Bridges:** Opt-in `dirgha scan --sarif` security scanning (`gitleaks`, `semgrep`, `trivy`) and Ahimsa-to-LOKAHI manifest compilation.
+- **Arniko & Ahimsa Bridges:** Opt-in `dirgha scan --sarif` security scanning (`gitleaks`, `semgrep`, `trivy`) and Ahimsa-to-Lokahi manifest compilation.
 - **Rust Native Kernel (`crates/`):** 24 MCP tools, bearer-authenticated local Cockpit (`data/cockpit.html`), CycloneDX SBOM/OpenVEX (`dtrack-rs`), hash-chained ledger (`arniko-audit`), and MuJoCo robotics evaluation sidecar.
 
 ## Directory Layout

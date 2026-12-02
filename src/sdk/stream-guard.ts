@@ -21,7 +21,7 @@ export interface StreamChunk {
 
 /**
  * Mid-stream guard that inspects streaming tool deltas from OpenAI/Anthropic
- * and truncates the stream with a LOKAHI refusal if an irreversible/forbidden action is detected.
+ * and truncates the stream with a Lokahi refusal if an irreversible/forbidden action is detected.
  */
 export class DirghaStreamGuard {
   private gate: DirghaGate;
@@ -74,7 +74,7 @@ export class DirghaStreamGuard {
             choices: [
               {
                 delta: {
-                  content: `\n\n[LOKAHI GATE REFUSAL]: ${decision.reason}\n`,
+                  content: `\n\n[Lokahi GATE REFUSAL]: ${decision.reason}\n`,
                   tool_calls: [],
                 },
                 finish_reason: 'stop',

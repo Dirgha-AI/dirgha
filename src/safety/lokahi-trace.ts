@@ -1,5 +1,5 @@
 /**
- * Offline-verifiable LOKAHI trace bundles.
+ * Offline-verifiable Lokahi trace bundles.
  *
  * A trace is an append-only list of policy decisions. Every entry carries the
  * SHA-256 hash of its own RFC 8785 canonical form plus the previous entry's

@@ -111,7 +111,7 @@ describe('Dirgha SDK: DirghaStreamGuard', () => {
 
     const res = await guard.inspectChunk(toolChunk);
     expect(res.blocked).toBe(true);
-    expect(res.refusalChunk?.choices?.[0]?.delta?.content).toContain('[LOKAHI GATE REFUSAL]');
+    expect(res.refusalChunk?.choices?.[0]?.delta?.content).toContain('[Lokahi GATE REFUSAL]');
     expect(res.decision?.allowed).toBe(false);
   });
 });
@@ -138,7 +138,7 @@ describe('Dirgha SDK: MCP Gate Wrapper', () => {
     expect(response.id).toBe(42);
     expect(response.error).toBeDefined();
     expect(response.error?.code).toBe(-32000);
-    expect(response.error?.message).toContain('[LOKAHI GATE REFUSAL]');
+    expect(response.error?.message).toContain('[Lokahi GATE REFUSAL]');
   });
 });
 
@@ -169,7 +169,7 @@ describe('Dirgha SDK: Vercel AI SDK Middleware', () => {
     });
 
     await expect(middleware.wrapGenerate({ doGenerate, params: {} })).rejects.toThrow(
-      '[LOKAHI GATE REFUSAL]'
+      '[Lokahi GATE REFUSAL]'
     );
   });
 });

@@ -2,7 +2,7 @@
  * `dirgha demo` — the zero-key 60-second proof.
  *
  * Creates a throwaway workspace, generates an ephemeral Ed25519 keypair and a
- * signed LOKAHI manifest, runs real tool calls through the LOKAHI policy
+ * signed Lokahi manifest, runs real tool calls through the Lokahi policy
  * engine, records a hash-chained trace, verifies it offline and proves a
  * tampered copy fails. No API keys, no network, exit 0 on success.
  *
@@ -22,8 +22,8 @@ import { defaultTheme } from "../../tui/theme.js";
 function printDemoHelp(): void {
   stdout.write(`Usage: dirgha demo [options]
 
-Zero-key proof of the LOKAHI policy + trace stack. Creates an ephemeral
-workspace, signs a LOKAHI manifest with an Ed25519 keypair, runs real tool
+Zero-key proof of the Lokahi policy + trace stack. Creates an ephemeral
+workspace, signs a Lokahi manifest with an Ed25519 keypair, runs real tool
 calls through the policy engine (allow / refuse / escalate), writes a
 hash-chained trace, verifies it offline, then proves a tampered copy fails.
 
@@ -77,7 +77,7 @@ function render(result: DemoProofResult, paint: Palette): string[] {
   const lines: string[] = [];
   const ok = result.status === "PASS";
   lines.push("");
-  lines.push(paint("bold", "dirgha demo — zero-key proof of the LOKAHI policy + trace stack"));
+  lines.push(paint("bold", "dirgha demo — zero-key proof of the Lokahi policy + trace stack"));
   lines.push(paint("dim", "no API keys · no network · every verdict comes from the real policy engine"));
   lines.push("");
 
@@ -97,7 +97,7 @@ function render(result: DemoProofResult, paint: Palette): string[] {
   );
   lines.push("");
 
-  lines.push(paint("bold", "[2/5] Real tool calls through the LOKAHI gate"));
+  lines.push(paint("bold", "[2/5] Real tool calls through the Lokahi gate"));
   for (const scenario of result.scenarios) {
     const color = verdictColor(scenario.verdict);
     lines.push(
@@ -160,7 +160,7 @@ function render(result: DemoProofResult, paint: Palette): string[] {
 
 export const demoSubcommand: Subcommand = {
   name: "demo",
-  description: "Zero-key proof: signed LOKAHI manifest, real policy verdicts, offline-verifiable trace",
+  description: "Zero-key proof: signed Lokahi manifest, real policy verdicts, offline-verifiable trace",
   async run(argv: string[], ctx: SubcommandCtx): Promise<number> {
     const { flags } = parseFlags(argv);
     if (flags.help || flags.h) {

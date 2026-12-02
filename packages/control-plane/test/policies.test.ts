@@ -1,5 +1,5 @@
 /**
- * LOKAHI policy manifests: starter packs, signing, verification, tamper
+ * Lokahi policy manifests: starter packs, signing, verification, tamper
  * detection and the signed export with its organisation lock.
  *
  * Accounts, sessions and workspace roles are real rows written through the

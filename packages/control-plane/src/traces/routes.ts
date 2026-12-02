@@ -1,5 +1,5 @@
 /**
- * Trace ledger: ingest, list, read and offline-verify LOKAHI trace bundles.
+ * Trace ledger: ingest, list, read and offline-verify Lokahi trace bundles.
  *
  * Ingest verifies first and stores the verdict with the bundle, so a tampered
  * trace lands in the ledger as evidence with `valid: false` instead of being

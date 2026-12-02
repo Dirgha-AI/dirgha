@@ -78,8 +78,8 @@ For `dirgha_gate_check`, only the case-insensitive profiles `sim-release` and `s
 - Full-ledger verification on every append is O(n) in the number of records.
 - An internal independent review has been performed; no third-party penetration test or security certification is claimed.
 
-## Going further: LOKAHI
+## Going further: Lokahi
 
-For additional team-authored policy and external evidence tooling, see [LOKAHI](https://github.com/Dirgha-AI/lokahi). That project's deployment and approval controls are separate from the built-in runtime described here.
+For additional team-authored policy and external evidence tooling, see [Lokahi](https://github.com/Dirgha-AI/lokahi). That project's deployment and approval controls are separate from the built-in runtime described here.
 
 Report vulnerabilities to hello@dirgha.ai ([SECURITY.md](../SECURITY.md)).

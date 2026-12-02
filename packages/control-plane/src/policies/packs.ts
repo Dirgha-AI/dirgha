@@ -1,5 +1,5 @@
 /**
- * Starter policy packs: three real LOKAHI v1.1 manifest fragments.
+ * Starter policy packs: three real Lokahi v1.1 manifest fragments.
  *
  * Each pack is a complete tools table (class + argument constraints) plus
  * residency and framework declarations. `expires` is deliberately absent from

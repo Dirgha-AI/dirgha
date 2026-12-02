@@ -1,8 +1,8 @@
 /**
- * Offline Vitest conformance suite for LOKAHI v1.1 Rules 1–14:
+ * Offline Vitest conformance suite for Lokahi v1.1 Rules 1–14:
  *  - Argument-level regex, glob, exact, and forbidden-arg constraints
  *  - Dual-Control S2 Ed25519 approval tickets (45s Ahimsa TTL, separation of duties, replay defense)
- *  - External LOKAHI HTTP Gateway adapter (SSRF guard + fail-closed timeout/error)
+ *  - External Lokahi HTTP Gateway adapter (SSRF guard + fail-closed timeout/error)
  *  - Runtime enforcement through createRuntimePermissionEngine & `dirgha policy approve`
  *
  * Licensed under the Apache License, Version 2.0.
@@ -40,7 +40,7 @@ afterEach(() => {
   }
 });
 
-describe("LOKAHI v1.1 argument-level constraints", () => {
+describe("Lokahi v1.1 argument-level constraints", () => {
   it("matches exact strings, globs, and regexes while failing closed on invalid regex", () => {
     expect(matchesArgConstraint("src/app.ts", "src/**")).toBe(true);
     expect(matchesArgConstraint("etc/passwd", "src/**")).toBe(false);
@@ -180,7 +180,7 @@ describe("Dual-Control S2 Ed25519 Approval Tickets (Rule 14: 45s Ahimsa TTL)", (
     expect(selfRes.reason).toBe("s2_self_approval_forbidden");
   });
 
-  it("evaluates end-to-end LOKAHI conformance and issues valid tickets via `dirgha policy approve`", async () => {
+  it("evaluates end-to-end Lokahi conformance and issues valid tickets via `dirgha policy approve`", async () => {
     const dir = makeTempDir();
     const approverKp = generateEd25519Keypair();
     const privPath = join(dir, "approver.private.pem");
@@ -240,7 +240,7 @@ describe("Dual-Control S2 Ed25519 Approval Tickets (Rule 14: 45s Ahimsa TTL)", (
   });
 });
 
-describe("External LOKAHI HTTP Gateway Adapter (fail-closed)", () => {
+describe("External Lokahi HTTP Gateway Adapter (fail-closed)", () => {
   it("blocks private/metadata gateway URLs and fails closed on HTTP 500 or network errors", async () => {
     const ssrfClient = createLokahiGatewayClient({
       gatewayUrl: "http://169.254.169.254",

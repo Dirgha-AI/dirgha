@@ -1,7 +1,7 @@
 /**
  * Enterprise Server-Sent Events (SSE) Streaming Interceptor.
  * Enables zero-latency streaming for agent text and thinking blocks while
- * providing fail-closed buffering and real-time LOKAHI evaluation of tool calls.
+ * providing fail-closed buffering and real-time Lokahi evaluation of tool calls.
  */
 
 import type * as http from "node:http";

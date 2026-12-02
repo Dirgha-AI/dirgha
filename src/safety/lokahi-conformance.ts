@@ -1,7 +1,7 @@
 /**
- * LOKAHI v1.1 Reference Conformance Engine, Argument-Level Policy Evaluator,
+ * Lokahi v1.1 Reference Conformance Engine, Argument-Level Policy Evaluator,
  * Dual-Control S2 Ed25519 Approval Tickets (Rule 14: 45s Ahimsa Silence = Refusal),
- * and External LOKAHI HTTP Gateway Adapter.
+ * and External Lokahi HTTP Gateway Adapter.
  *
  * All verification paths are pure, deterministic, and fail closed.
  *
@@ -53,7 +53,7 @@ function globToRegex(pattern: string): RegExp {
 }
 
 /**
- * Match a string value against a LOKAHI argument constraint:
+ * Match a string value against a Lokahi argument constraint:
  *  - `/regex/` or `/regex/i` -> regular expression match
  *  - contains `*` or `?` -> glob match
  *  - plain string -> exact string match
@@ -79,7 +79,7 @@ export function matchesArgConstraint(value: string, constraint: string): boolean
 }
 
 /**
- * Evaluate LOKAHI manifest argument-level constraints (`manifest.tools[toolName].args`).
+ * Evaluate Lokahi manifest argument-level constraints (`manifest.tools[toolName].args`).
  *
  * Rules:
  * - `constraint === null`: the argument is FORBIDDEN if present in `input`.
@@ -131,7 +131,7 @@ export function evaluateToolArgConstraints(
   return null;
 }
 
-// ── Dual-Control S2 Ed25519 Approval Tickets (LOKAHI Rule 14) ────────────────
+// ── Dual-Control S2 Ed25519 Approval Tickets (Lokahi Rule 14) ────────────────
 
 export interface S2ApprovalTicket {
   ticketVersion: "lokahi.s2.v1";
@@ -277,7 +277,7 @@ export function verifyS2ApprovalToken(
   return { approved: false, reason: "s2_signature_untrusted_or_invalid" };
 }
 
-// ── External LOKAHI HTTP Gateway Adapter (`engine: "gateway"`) ───────────────
+// ── External Lokahi HTTP Gateway Adapter (`engine: "gateway"`) ───────────────
 
 export interface LokahiGatewayDecision {
   allowed: boolean;
@@ -304,7 +304,7 @@ export interface LokahiGatewayClient {
 }
 
 /**
- * Create a fail-closed HTTP client for an external LOKAHI Policy Gateway service.
+ * Create a fail-closed HTTP client for an external Lokahi Policy Gateway service.
  * Enforces SSRF protection on the gateway URL and refuses on timeout, HTTP error,
  * or non-boolean `allowed` payload.
  */
@@ -378,7 +378,7 @@ export function createLokahiGatewayClient(
   };
 }
 
-// ── End-to-End LOKAHI Conformance Evaluator (Rules 1-14) ─────────────────────
+// ── End-to-End Lokahi Conformance Evaluator (Rules 1-14) ─────────────────────
 
 export interface ConformanceEvaluationInput {
   manifest: LokahiManifestPolicy;

@@ -40,7 +40,7 @@ function main() {
         action: i % 2 === 0 ? "exec" : "read",
         target: `/test/target_${i}`,
         verdict: i === 3 ? "REFUSE" : "ALLOW",
-        reason: i === 3 ? "LOKAHI Invariant violation" : "Passed deterministic gate",
+        reason: i === 3 ? "Lokahi Invariant violation" : "Passed deterministic gate",
       }, workspace);
       console.log(`  Entry #${entry.index} | Hash: ${entry.hash.slice(0, 16)}... | Sig: ${entry.ed25519_sig_hex.slice(0, 16)}...`);
     }

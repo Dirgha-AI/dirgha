@@ -177,12 +177,12 @@ export interface DirghaConfig {
    */
   embeddingsBearerToken?: string;
   /**
-   * Stack profile controlling default toggles for LOKAHI, Arniko, Ahimsa,
+   * Stack profile controlling default toggles for Lokahi, Arniko, Ahimsa,
    * and GPU Cloud Market. Defaults to `developer` (zero governance friction).
    */
   profile?: DirghaProfile;
   /**
-   * Per-module toggles (LOKAHI gate, Arniko scanner, Ahimsa bridge, GPU Cloud Market).
+   * Per-module toggles (Lokahi gate, Arniko scanner, Ahimsa bridge, GPU Cloud Market).
    * Can be overridden by CLI flags unless locked by /etc/dirgha/policy.json.
    */
   modules?: ModulesConfig;

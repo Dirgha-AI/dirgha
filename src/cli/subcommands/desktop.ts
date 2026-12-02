@@ -137,7 +137,7 @@ export const desktopSubcommand: Subcommand = {
         } else {
           stdout.write(`\n${style(defaultTheme.success, "✓")} Dirgha Desktop Workbench running at ${style(defaultTheme.accent, url)}\n`);
           stdout.write(`  Protocol: dirgha.rpc (WebSockets on ${url}/api/rpc)\n`);
-          stdout.write(`  Engine: Dirgha 2.0 Kernel + LOKAHI Capability Gate\n`);
+          stdout.write(`  Engine: Dirgha 2.0 Kernel + Lokahi Capability Gate\n`);
           stdout.write(`  Press Ctrl+C to stop.\n\n`);
         }
       });

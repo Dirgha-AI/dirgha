@@ -1,7 +1,7 @@
 # @dirgha/control-plane
 
 Self-hostable Dirgha Control Plane API: real accounts and sessions, workspaces,
-LOKAHI policy manifests signed with Ed25519, the 45-second S2 human approval
+Lokahi policy manifests signed with Ed25519, the 45-second S2 human approval
 queue, an offline-verifiable trace ledger, Arniko release evidence ingest, and
 the zero-key demo endpoint that powers `dirgha login` / `dirgha demo`.
 
@@ -396,7 +396,7 @@ node bin/dirgha.mjs login --url http://127.0.0.1:4100 --token drg_live_…
 node bin/dirgha.mjs demo          # zero-key, works offline, exits 0
 ```
 
-`dirgha demo` needs no account and no network: it signs an ephemeral LOKAHI
+`dirgha demo` needs no account and no network: it signs an ephemeral Lokahi
 manifest, runs real allow/refuse/escalate decisions through the policy engine
 and the WASM gate, writes a hash-chained trace, verifies it, and proves a
 tampered copy fails.

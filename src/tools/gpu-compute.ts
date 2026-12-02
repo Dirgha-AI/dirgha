@@ -41,7 +41,7 @@ export const gpuComputeTool: Tool = {
   name: "gpu_compute",
   description:
     "Discover, compare, estimate, and provision GPU compute across Dirgha's Open GPU Cloud Market " +
-    "(RunPod, Vast.ai, Spheron, Akash, and certified partner clouds). Respects LOKAHI residency " +
+    "(RunPod, Vast.ai, Spheron, Akash, and certified partner clouds). Respects Lokahi residency " +
     "jurisdictions and USD spend caps.",
   inputSchema: {
     type: "object",

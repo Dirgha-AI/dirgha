@@ -241,7 +241,7 @@ export class AcpPolicyEngine {
       };
     }
 
-    // 2. The LOKAHI engine: WASM capability gate, host rules, shipped rules.
+    // 2. The Lokahi engine: WASM capability gate, host rules, shipped rules.
     const decision = engines.policy.evaluate(check);
     if (!decision.allowed) {
       return {

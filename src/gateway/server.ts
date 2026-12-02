@@ -1,7 +1,7 @@
 /**
  * Local reverse-proxy server for the Dirgha Agent Gateway.
  * Intercepts tool calls from Claude Code, Cursor, and OpenCode,
- * routing them through the LOKAHI WebAssembly gate before execution.
+ * routing them through the Lokahi WebAssembly gate before execution.
  */
 
 import * as http from "node:http";
@@ -268,7 +268,7 @@ export function startGatewayServer(options: GatewayServerOptions = {}): http.Ser
   server.listen(port, host, () => {
     console.log(`\n======================================================`);
     console.log(`🛡️  Dirgha Agent Gateway active on http://${host}:${port}`);
-    console.log(`🔒 Fail-Closed Gate: LOKAHI WebAssembly ("Silence = Refusal")`);
+    console.log(`🔒 Fail-Closed Gate: Lokahi WebAssembly ("Silence = Refusal")`);
     console.log(`📍 Claude Code Gateway: http://${host}:${port}/v1/messages`);
     console.log(`📍 Cursor/OpenAI Gateway: http://${host}:${port}/v1/chat/completions`);
     console.log(`======================================================\n`);

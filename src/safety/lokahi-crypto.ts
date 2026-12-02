@@ -1,6 +1,6 @@
 /**
  * RFC-8785 (JSON Canonicalization Scheme) + Ed25519 Policy Signing,
- * Verification & Auditor-Grade Compliance Evidence Packs for Dirgha 2.0 + LOKAHI.
+ * Verification & Auditor-Grade Compliance Evidence Packs for Dirgha 2.0 + Lokahi.
  *
  * Uses Node.js built-in `node:crypto` exclusively (zero external dependencies).
  * All verification paths fail closed.
@@ -110,7 +110,7 @@ export interface SignedManifestResult<T extends Record<string, unknown>> {
 }
 
 /**
- * Sign any LOKAHI/Ahimsa manifest object using RFC-8785 JCS + Ed25519.
+ * Sign any Lokahi/Ahimsa manifest object using RFC-8785 JCS + Ed25519.
  */
 export function signManifestEd25519<T extends Record<string, unknown>>(
   manifest: T,

@@ -159,7 +159,7 @@ export function TraceDrawer({
       <header className={styles.drawerHeader}>
         <div>
           <p className={page.eyebrow}>
-            {t("controlPlane.trace.eyebrow", "LOKAHI trace · offline-verifiable")}
+            {t("controlPlane.trace.eyebrow", "Lokahi trace · offline-verifiable")}
           </p>
           <h2 id="cp-trace-title">
             <code>{trace.traceId || trace.id}</code>

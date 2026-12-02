@@ -4,7 +4,7 @@
 
 Dirgha 2.0 ships an open, multi-cloud GPU infrastructure marketplace that lets solo developers, robotics labs, and enterprises compare pricing and provision GPUs across built-in providers (**RunPod**, **Vast.ai**, **Spheron**, **Akash**) and **any third-party GPU cloud provider** that submits a standard provider manifest.
 
-When LOKAHI governance is enabled (`--profile=team|enterprise|robotics`), GPU provisioning automatically enforces **data residency jurisdictions** (e.g. `IN`, `EU`, `US`) and **hard USD spend caps**. Solo developers on the default `developer` profile use the GPU market with zero governance friction.
+When Lokahi governance is enabled (`--profile=team|enterprise|robotics`), GPU provisioning automatically enforces **data residency jurisdictions** (e.g. `IN`, `EU`, `US`) and **hard USD spend caps**. Solo developers on the default `developer` profile use the GPU market with zero governance friction.
 
 ---
 
@@ -86,4 +86,4 @@ dirgha gpu submit ./mycloud-gpu.json
 
 - **SSRF Protection:** Every submitted endpoint is validated via DNS resolution against private, loopback, link-local, CGNAT, and cloud metadata IP ranges (IPv4 and IPv6) before registration and before every runtime request.
 - **BYOK Credentials:** Manifests NEVER contain API keys—only the environment variable name (`authEnvVar`) read at runtime.
-- **LOKAHI Residency & Spend Lock:** Enterprises can pin `allowedJurisdictions` and `maxGpuBudgetUsd` inside `/etc/dirgha/policy.json` so agents can only provision GPUs inside approved sovereign regions and budget ceilings.
+- **Lokahi Residency & Spend Lock:** Enterprises can pin `allowedJurisdictions` and `maxGpuBudgetUsd` inside `/etc/dirgha/policy.json` so agents can only provision GPUs inside approved sovereign regions and budget ceilings.

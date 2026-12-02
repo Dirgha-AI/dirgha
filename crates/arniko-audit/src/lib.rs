@@ -1237,7 +1237,7 @@ pub fn synthesize_symbolic_patch(finding: &RawScannerFinding) -> Option<Symbolic
         ),
         // 10. CWE-918: Server-Side Request Forgery (SSRF)
         "CWE-918" => (
-            "ARNIKO-AST-CWE918-LOKAHI-URL-GUARD",
+            "ARNIKO-AST-CWE918-Lokahi-URL-GUARD",
             "lokahi_gate::verify_safe_outbound_url(&target_url)?".to_string(),
         ),
         // 11. CWE-611: Improper Restriction of XML External Entity Reference (XXE)

@@ -153,7 +153,7 @@ export const askSubcommand: Subcommand = {
       );
 
     // Headless subcommands bypass main.ts's interactive permission engine.
-    // Install the fail-closed LOKAHI-backed engine explicitly so secrets,
+    // Install the fail-closed Lokahi-backed engine explicitly so secrets,
     // path escapes and destructive shell remain refused in `dirgha ask`.
     const permission = createHeadlessPermissionEngine(cwd, {
       onAdvisory: (msg) => stderr.write(`${msg}\n`),

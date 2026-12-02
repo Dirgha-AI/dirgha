@@ -61,7 +61,7 @@
         "type": "string",
         "pattern": "^[A-Z]{2,8}$"
       },
-      "description": "ISO-3166 alpha-2 or regional residency codes enforced by LOKAHI data residency policies (e.g. IN, EU, US, SG)."
+      "description": "ISO-3166 alpha-2 or regional residency codes enforced by Lokahi data residency policies (e.g. IN, EU, US, SG)."
     },
     "catalogPath": {
       "type": "string",

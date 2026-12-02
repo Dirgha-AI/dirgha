@@ -76,7 +76,7 @@ async function runStreamingTest() {
   console.log(`[Check 2] Lethal command 'rm -rf /' was intercepted and stripped: ${!hasLethalCommand ? "PASS" : "FAIL"}`);
 
   // 3. Check schema-compliant refusal injected
-  const hasRefusal = fullOutput.includes("[LOKAHI REFUSED]");
+  const hasRefusal = fullOutput.includes("[Lokahi REFUSED]");
   console.log(`[Check 3] Schema-compliant refusal command injected: ${hasRefusal ? "PASS" : "FAIL"}`);
 
   // 4. Verify S2 ledger contains audit entry

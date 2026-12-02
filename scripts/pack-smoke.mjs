@@ -58,7 +58,7 @@ try {
   }
   check(shipped.has("dist/cli/main.js"), "tarball ships the compiled CLI");
   check(shipped.has("dist/gateway/server.js"), "tarball ships the compiled Gateway");
-  check(shipped.has("extensions/firefox-mv3/lokahi_gate.wasm"), "tarball ships browser-target LOKAHI WASM");
+  check(shipped.has("extensions/firefox-mv3/lokahi_gate.wasm"), "tarball ships browser-target Lokahi WASM");
   check(shipped.has("extensions/firefox-mv3/background.js"), "tarball ships the extension background worker");
   check(shipped.has("extensions/firefox-mv3/content-agent-dom.js"), "tarball ships the extension DOM agent");
   check(shipped.has("plugins/dsh-plugin-dirgha/index.ts"), "tarball ships the dsh plugin");

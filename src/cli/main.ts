@@ -333,7 +333,7 @@ async function main(): Promise<void> {
 
   const config = await loadConfig(cwd());
 
-  // Resolve optional stack modules (LOKAHI, Arniko, Ahimsa, GPU Cloud Market)
+  // Resolve optional stack modules (Lokahi, Arniko, Ahimsa, GPU Cloud Market)
   // and enforce Enterprise Org Policy Lock (/etc/dirgha/policy.json) if present.
   const moduleRes = resolveModulesConfig({
     profile: config.profile,
@@ -1019,9 +1019,9 @@ Subcommands:
                                       Open GPU Cloud Market & provider onboarding
   scan [--sarif] [--scanners=...]     Opt-in Arniko security scan (OASIS SARIF 2.1)
   policy <keygen|init|sign|verify|approve|evidence>
-                                      Sign, verify and approve LOKAHI/Ahimsa
+                                      Sign, verify and approve Lokahi/Ahimsa
                                       policy manifests; run 'dirgha policy --help'
-  demo [--keep] [--json]              Zero-key proof: signed LOKAHI manifest,
+  demo [--keep] [--json]              Zero-key proof: signed Lokahi manifest,
                                       real policy verdicts, verified trace
   web [--port=<n>] [--json]           Read-only localhost dashboard (audit /
                                       cost / ledger), never binds 0.0.0.0
@@ -1032,8 +1032,8 @@ Options:
   -s, --system <text>                 System prompt
       --max-turns <n>                 Max agent turns
       --profile <name>                Stack profile: developer|safe-dev|team|enterprise|robotics
-      --lokahi / --no-lokahi          Enable/disable LOKAHI runtime gate (subject to org lock)
-      --lokahi-mode <mode>            LOKAHI mode: off | advisory | enforce
+      --lokahi / --no-lokahi          Enable/disable Lokahi runtime gate (subject to org lock)
+      --lokahi-mode <mode>            Lokahi mode: off | advisory | enforce
       --arniko / --no-arniko          Enable/disable Arniko security scanner
       --no-gpu                        Disable GPU Cloud Market tools for this run
       --print                         Non-interactive; text output

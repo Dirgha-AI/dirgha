@@ -1,5 +1,5 @@
 /**
- * Risk classification for MCP tools, and the LOKAHI verdict each class earns.
+ * Risk classification for MCP tools, and the Lokahi verdict each class earns.
  *
  * Every peer that ships an MCP client treats every tool the same way: the user
  * adds a server, the model calls its tools. This module is the part that is

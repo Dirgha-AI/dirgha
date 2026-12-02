@@ -1104,7 +1104,7 @@ impl NativeHostDaemon {
                     let gate_params = json!({ "scan_path": scan_root.to_string_lossy() });
                     match self.preauthorize_request("arniko_scan_sarif", SafetyClass::S0ReadOnly, &gate_params) {
                         Ok(verdict) if verdict.is_allowed() => {}
-                        Ok(_) => return Self::error_resp(req.id, -32001, "Scan path denied by LOKAHI policy"),
+                        Ok(_) => return Self::error_resp(req.id, -32001, "Scan path denied by Lokahi policy"),
                         Err(error) => return Self::error_resp(req.id, -32001, &error),
                     }
                     let purl = req.params.get("package_purl").and_then(|v| v.as_str());
@@ -2132,8 +2132,8 @@ impl NativeHostDaemon {
 
     /// Handle a single HTTP connection for the Ultra-Lightweight Native Agent Gateway:
     /// - `GET /health` or `GET /v1/health` -> 200 OK JSON status (<5 MB RAM, zero VM)
-    /// - `POST /v1/messages` -> Anthropic proxy with in-process fail-closed LOKAHI gate evaluation
-    /// - `POST /v1/chat/completions` -> OpenAI/Cursor proxy with in-process fail-closed LOKAHI gate evaluation
+    /// - `POST /v1/messages` -> Anthropic proxy with in-process fail-closed Lokahi gate evaluation
+    /// - `POST /v1/chat/completions` -> OpenAI/Cursor proxy with in-process fail-closed Lokahi gate evaluation
     pub fn serve_gateway_http_once(&mut self, stream: &mut TcpStream) -> Result<(), String> {
         let mut head = match read_http_request_head(stream, 10 * 1024 * 1024) {
             Ok(head) => head,
@@ -2209,7 +2209,7 @@ impl NativeHostDaemon {
                     "role": "assistant",
                     "content": [{
                         "type": "text",
-                        "text": format!("[LOKAHI GATE REFUSAL]: Capability boundary violation. Reason: {}", reason)
+                        "text": format!("[Lokahi GATE REFUSAL]: Capability boundary violation. Reason: {}", reason)
                     }],
                     "stop_reason": "end_turn"
                 });
@@ -2526,7 +2526,7 @@ impl NativeHostDaemon {
       estopActive = !estopActive;
       e.target.textContent = estopActive ? 'RELEASE E-STOP (RESUME)' : 'HARDWARE E-STOP (S2 HOLD)';
       readout.textContent = estopActive
-        ? 'E-STOP INTERLOCK ENGAGED — ALL ACTUATOR TORQUES ZEROED (LOKAHI S2)'
+        ? 'E-STOP INTERLOCK ENGAGED — ALL ACTUATOR TORQUES ZEROED (Lokahi S2)'
         : `Mode: ${vpMode.toUpperCase()} | EEF=(${eefX.toFixed(2)}, ${eefY.toFixed(2)}) | Lokahi Gate: PASS`;
       drawViewport();
     };

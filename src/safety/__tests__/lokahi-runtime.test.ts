@@ -1,5 +1,5 @@
 /**
- * Offline unit tests for modular profiles, Enterprise Org-Lock, LOKAHI runtime
+ * Offline unit tests for modular profiles, Enterprise Org-Lock, Lokahi runtime
  * gate wiring, and fail-closed WASM/manifest enforcement.
  *
  * Licensed under the Apache License, Version 2.0.
@@ -39,7 +39,7 @@ afterEach(() => {
 });
 
 describe("Modular profiles & Enterprise Org Policy Lock", () => {
-  it("defaults to developer profile with zero governance friction (LOKAHI off, Arniko off, GPU Market on)", () => {
+  it("defaults to developer profile with zero governance friction (Lokahi off, Arniko off, GPU Market on)", () => {
     const res = resolveModulesConfig({ env: {}, orgLock: null });
     expect(res.profile).toBe("developer");
     expect(res.modules.lokahi.mode).toBe("off");
@@ -61,7 +61,7 @@ describe("Modular profiles & Enterprise Org Policy Lock", () => {
     expect(PROFILE_PRESETS.robotics.ahimsa.enabled).toBe(true);
   });
 
-  it("allows solo developers to toggle LOKAHI, Arniko, and GPU freely when unlocked", () => {
+  it("allows solo developers to toggle Lokahi, Arniko, and GPU freely when unlocked", () => {
     const on = resolveModulesConfig({
       flags: { lokahi: true, arniko: true },
       env: {},
@@ -122,7 +122,7 @@ describe("Modular profiles & Enterprise Org Policy Lock", () => {
   });
 });
 
-describe("extractToolIntent & LOKAHI Runtime Permission Engine", () => {
+describe("extractToolIntent & Lokahi Runtime Permission Engine", () => {
   it("extracts real payloads (shell command, file path, browser URL, git args, GPU metadata)", () => {
     const cwd = "/workspace/app";
     const sh = extractToolIntent(
@@ -272,7 +272,7 @@ describe("extractToolIntent & LOKAHI Runtime Permission Engine", () => {
     expect(unknownGate.checkCall(safeCall).allowed).toBe(false);
   });
 
-  it("enforces LOKAHI manifest default-deny, signature, and expiry checks", () => {
+  it("enforces Lokahi manifest default-deny, signature, and expiry checks", () => {
     const dir = makeTempDir();
     const manifestPath = join(dir, "manifest.json");
     writeFileSync(

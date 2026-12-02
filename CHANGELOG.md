@@ -4,18 +4,18 @@ All notable changes are tracked here. Format loosely follows [Keep a Changelog](
 
 ## [2.0.4] - 2026-12-02
 
-Releases the self-hostable control plane, the LOKAHI-gated MCP client and ACP agent hosting, session
+Releases the self-hostable control plane, the Lokahi-gated MCP client and ACP agent hosting, session
 import, and the team layer, on top of 2.0.3's host-scoped execution. The npm package name and scope
 are unchanged (`@dirgha/code`).
 
 ### Added
 - **Self-hostable control plane (`packages/control-plane`):** scrypt passwords, cookie sessions with
-  CSRF, workspaces, `drg_live_` API tokens, generic OIDC single sign-on, LOKAHI policy manifests,
+  CSRF, workspaces, `drg_live_` API tokens, generic OIDC single sign-on, Lokahi policy manifests,
   human approvals, a trace ledger with an independent verifier, and Arniko evidence ingest (SARIF,
   CycloneDX, OpenVEX, CSAF).
 - **MCP client with risk-gated tool calls**, a server registry with sealed environments, and an MCP
   server allowlist enforced at import time.
-- **ACP agent hosting behind the LOKAHI approval gate**, so an external agent's actions are gated and
+- **ACP agent hosting behind the Lokahi approval gate**, so an external agent's actions are gated and
   receipted like any other tool call.
 - **Session import** for on-disk Claude Code, Codex and OpenCode sessions (`dirgha import`).
 - **Team layer:** run records, shares, invites, seats (community 5, pilot 10, team 25, enterprise
@@ -94,7 +94,7 @@ Release candidate focused on the local coding agent, approvals, signed audit, sc
 - Protects Gateway signing keys from tool access and hardens private files with current-user/SYSTEM-only protected Windows ACLs.
 - Creates private files with exact protected descriptors, verifies the ACL before and after plaintext writes, publishes through `MoveFileEx` with write-through, and verifies the final target.
 - Validates localhost Host headers and browser Origins before injecting provider credentials; every non-loopback Gateway bind requires authentication before request-body consumption.
-- Rejects LOKAHI modules without an allocator and refuses `requiresApproval` decisions unless auto-approval is enabled or the agent loop supplies a one-shot grant after approval.
+- Rejects Lokahi modules without an allocator and refuses `requiresApproval` decisions unless auto-approval is enabled or the agent loop supplies a one-shot grant after approval.
 - Firefox ribbon-only and partial approvals no longer authorize non-GET actions; complete native signed approval fields are forwarded to Rust, which remains authoritative.
 - TUI and agent-loop empty, unrecognized, denied, EOF, and hangup responses fail closed; TTY cleanup restores raw mode and removes listeners; mode-block regressions match execution events by call id.
 - Packaged dsh WASM lookup is module-relative and fails closed for missing, corrupt, incomplete, throwing, invalid-memory, and unknown-verdict inputs.
@@ -114,11 +114,11 @@ Release candidate focused on the local coding agent, approvals, signed audit, sc
 - Temporary audit timing instrumentation has been removed from the test suite.
 
 ### Fixed
-- The policy engine now marks `exec` (not only `delete`) as S2-critical when calling the LOKAHI gate, matching `src/gateway/interceptor.ts`.
+- The policy engine now marks `exec` (not only `delete`) as S2-critical when calling the Lokahi gate, matching `src/gateway/interceptor.ts`.
 - Replaced the deprecated `url.parse()` in `src/gateway/server.ts` with the WHATWG `URL` constructor (Node DEP0169).
 - Aligned package, gateway health, crypto, bridge, Cargo, desktop, and dsh plugin metadata to 2.0.2.
 - Fixed Gateway audit high-water validation to treat the tip and high-water files as siblings, preventing `ENOTDIR` failures on Unix.
-- Restored the mandatory allocator in LOKAHI verdict test fixtures while preserving fail-closed coverage for modules that omit it.
+- Restored the mandatory allocator in Lokahi verdict test fixtures while preserving fail-closed coverage for modules that omit it.
 - Removed dangling source-map references from packaged JavaScript and repaired packaged documentation links.
 - Stabilized the cluster worker-ring test by binding its listener before spawning the server, removing a Linux `ECONNREFUSED` startup race.
 - Corrected audit-ledger regressions to isolate the missing-file race and verify exact torn-prefix recovery without weakening rollback or tamper checks.
@@ -147,7 +147,7 @@ Enterprise Agent Gateway SSE streaming interceptor, Claude Opus-hardened multi-t
 ### Added
 - Enterprise SSE streaming reverse proxy interceptor (`src/gateway/streaming.ts`) supporting OpenAI and Anthropic protocol streams.
 - Streaming passthrough for benign text content with buffered interception of model tool calls.
-- Schema-compliant refusal event injection (`[LOKAHI GATE REFUSAL]`) into active client streams on policy violations.
+- Schema-compliant refusal event injection (`[Lokahi GATE REFUSAL]`) into active client streams on policy violations.
 - Tamper-evident append-only cryptographic audit ledger with Ed25519 signatures and SHA-256 hash chaining.
 - Persistent ledger chain initialization across gateway restarts (`ensureLedgerInitialized`).
 

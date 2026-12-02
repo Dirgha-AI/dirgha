@@ -38,7 +38,7 @@ import { createS2ApprovalToken } from "../../safety/lokahi-conformance.js";
 function printPolicyHelp(): void {
   stdout.write(`Usage: dirgha policy <command> [options]
 
-Manage Dirgha 2.0 + LOKAHI + Ahimsa governance policies, RFC-8785 + Ed25519
+Manage Dirgha 2.0 + Lokahi + Ahimsa governance policies, RFC-8785 + Ed25519
 cryptographic signing, S2 human approval tickets, and compliance evidence packs.
 
 Commands:
@@ -46,11 +46,11 @@ Commands:
   keygen [--out=<dir>] [--name=lokahi] [--json]
                                       Generate an Ed25519 signing keypair (0600 private key)
   init [--out=<file>] [--residency=IN,EU] [--from-ahimsa=<file>] [--days=90]
-                                      Create a LOKAHI v1.1 manifest (optionally bridging Ahimsa)
+                                      Create a Lokahi v1.1 manifest (optionally bridging Ahimsa)
   sign <manifest.json> --key=<private.pem> [--out=<file>] [--json]
                                       Sign a manifest canonically (RFC-8785 + Ed25519)
   verify <manifest.json> --pubkey=<public.pem> [--tool=<name>] [--json]
-                                      Verify Ed25519 signature, expiry & LOKAHI v1.1 rules
+                                      Verify Ed25519 signature, expiry & Lokahi v1.1 rules
   approve --tool=<name> --input='<json>' --key=<approver.private.pem> [--approver=<id>] [--ttl=45] [--out=<file>]
                                       Issue a Dual-Control S2 Ed25519 approval ticket (45s Ahimsa TTL)
   evidence [--out=<file>] [--key=<private.pem>] [--json]
@@ -67,7 +67,7 @@ function writeFileEnsureDir(filePath: string, content: string, mode?: number): v
 export const policySubcommand: Subcommand = {
   name: "policy",
   aliases: ["lokahi"],
-  description: "LOKAHI/Ahimsa policy signing (RFC-8785 + Ed25519), verification & compliance evidence",
+  description: "Lokahi/Ahimsa policy signing (RFC-8785 + Ed25519), verification & compliance evidence",
   async run(argv: string[], ctx: SubcommandCtx): Promise<number> {
     const { flags, positionals } = parseFlags(argv);
     const sub = positionals[0];
@@ -91,7 +91,7 @@ export const policySubcommand: Subcommand = {
       } else {
         stdout.write(`Dirgha 2.0 Governance Policy Status\n\n`);
         stdout.write(`  Profile:     ${resolution.profile}${resolution.orgLocked ? " (ORG LOCKED)" : ""}\n`);
-        stdout.write(`  LOKAHI Gate: ${resolution.modules.lokahi.mode}${resolution.modules.lokahi.manifestPath ? ` (manifest: ${resolution.modules.lokahi.manifestPath})` : ""}\n`);
+        stdout.write(`  Lokahi Gate: ${resolution.modules.lokahi.mode}${resolution.modules.lokahi.manifestPath ? ` (manifest: ${resolution.modules.lokahi.manifestPath})` : ""}\n`);
         stdout.write(`  Ed25519 Key: ${resolution.modules.lokahi.publicKeyPath ?? "not configured"}\n`);
         stdout.write(`  Arniko Scan: ${resolution.modules.arniko.enabled ? "enabled" : "off"}\n`);
         stdout.write(`  Ahimsa:      ${resolution.modules.ahimsa.enabled ? "enabled" : "off"}\n`);
@@ -168,7 +168,7 @@ export const policySubcommand: Subcommand = {
       if (asJson) {
         stdout.write(JSON.stringify({ outputPath: outPath, manifest: merged }, null, 2) + "\n");
       } else {
-        stdout.write(`Wrote unsigned LOKAHI v1.1 manifest to ${outPath}\n`);
+        stdout.write(`Wrote unsigned Lokahi v1.1 manifest to ${outPath}\n`);
         stdout.write(`Next: sign it with 'dirgha policy sign ${outPath} --key=<private.pem>'\n`);
       }
       return 0;
@@ -206,7 +206,7 @@ export const policySubcommand: Subcommand = {
           ) + "\n",
         );
       } else {
-        stdout.write(`Signed LOKAHI manifest (RFC-8785 + Ed25519) -> ${outPath}\n`);
+        stdout.write(`Signed Lokahi manifest (RFC-8785 + Ed25519) -> ${outPath}\n`);
         stdout.write(`  Canonical SHA-256: ${canonicalPayloadSha256}\n`);
         stdout.write(`  Key Fingerprint:   ${signedManifest.signer_key_fingerprint}\n`);
       }
@@ -245,9 +245,9 @@ export const policySubcommand: Subcommand = {
       if (asJson) {
         stdout.write(JSON.stringify(report, null, 2) + "\n");
       } else {
-        stdout.write(`LOKAHI Manifest Verification: ${valid ? "VALID" : "FAILED"}\n`);
+        stdout.write(`Lokahi Manifest Verification: ${valid ? "VALID" : "FAILED"}\n`);
         stdout.write(`  Ed25519 Signature: ${cryptoRes.valid ? "PASS" : `FAIL (${cryptoRes.reason})`}\n`);
-        stdout.write(`  LOKAHI v1.1 Rules: ${schemaRes.compatibleWithLokahi ? "PASS" : "FAIL"}\n`);
+        stdout.write(`  Lokahi v1.1 Rules: ${schemaRes.compatibleWithLokahi ? "PASS" : "FAIL"}\n`);
         for (const issue of schemaRes.issues) {
           stdout.write(`    - [${issue.code}] ${issue.message}\n`);
         }

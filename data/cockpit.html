@@ -270,7 +270,7 @@
       estopActive = !estopActive;
       e.target.textContent = estopActive ? 'RELEASE E-STOP (RESUME)' : 'HARDWARE E-STOP (S2 HOLD)';
       readout.textContent = estopActive
-        ? 'E-STOP INTERLOCK ENGAGED — ALL ACTUATOR TORQUES ZEROED (LOKAHI S2)'
+        ? 'E-STOP INTERLOCK ENGAGED — ALL ACTUATOR TORQUES ZEROED (Lokahi S2)'
         : `Mode: ${vpMode.toUpperCase()} | EEF=(${eefX.toFixed(2)}, ${eefY.toFixed(2)}) | Lokahi Gate: PASS`;
       drawViewport();
     };

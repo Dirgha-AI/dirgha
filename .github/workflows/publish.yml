@@ -1,4 +1,4 @@
-name: Release Dirgha 2.0 (npm + Native Kernel + LOKAHI WASM)
+name: Release Dirgha 2.0 (npm + Native Kernel + Lokahi WASM)
 
 # Publishes @dirgha/code via npm trusted publishing (OIDC) and builds
 # cross-platform Rust native-host binaries + lokahi_gate.wasm with SHA-256
@@ -103,7 +103,7 @@ jobs:
           path: release-artifacts/*
 
   build-wasm:
-    name: Build LOKAHI Gate WASM
+    name: Build Lokahi Gate WASM
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

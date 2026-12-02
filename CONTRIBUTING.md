@@ -36,7 +36,7 @@ Rust changes need `cargo test --workspace`.
 
 ## Rules that are not negotiable
 
-1. The LOKAHI gate stays fail-closed: missing, malformed, throwing or unknown
+1. The Lokahi gate stays fail-closed: missing, malformed, throwing or unknown
    verdicts must deny. See `docs/safety.md` and `src/safety/policy.ts`.
 2. Never weaken a test to make a change pass. If the behaviour changed, change
    the test deliberately and say why in the pull request.

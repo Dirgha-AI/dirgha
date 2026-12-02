@@ -22,7 +22,7 @@ export interface McpToolCallResponse {
 }
 
 /**
- * Wraps an MCP JSON-RPC `tools/call` handler with LOKAHI policy evaluation.
+ * Wraps an MCP JSON-RPC `tools/call` handler with Lokahi policy evaluation.
  */
 export function createMcpGate(gate: DirghaGate) {
   return async function handleMcpCall(
@@ -38,7 +38,7 @@ export function createMcpGate(gate: DirghaGate) {
         id: request.id,
         error: {
           code: -32000,
-          message: `[LOKAHI GATE REFUSAL]: ${decision.reason}`,
+          message: `[Lokahi GATE REFUSAL]: ${decision.reason}`,
           data: {
             allowed: false,
             rule: decision.rule,

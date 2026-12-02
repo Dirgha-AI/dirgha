@@ -50,7 +50,7 @@ describe("RFC-8785 JCS canonicalization & Ed25519 manifest crypto", () => {
     expect(() => canonicalizeJcs({ bad: Number.NaN })).toThrow(/non-finite/);
   });
 
-  it("signs and verifies a LOKAHI manifest with Ed25519 and rejects tampering or wrong keys", () => {
+  it("signs and verifies a Lokahi manifest with Ed25519 and rejects tampering or wrong keys", () => {
     const kp1 = generateEd25519Keypair();
     const kp2 = generateEd25519Keypair();
 

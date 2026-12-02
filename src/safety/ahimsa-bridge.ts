@@ -1,12 +1,12 @@
 /**
- * Ahimsa AI -> LOKAHI v1.1 Boundary Manifest Validator & Merger.
+ * Ahimsa AI -> Lokahi v1.1 Boundary Manifest Validator & Merger.
  *
  * Bridges regulatory compliance manifests compiled by Ahimsa AI (EU AI Act,
- * India DPDP Act, NIST AI RMF, HIPAA, ISO 42001) into LOKAHI v1.1 runtime
+ * India DPDP Act, NIST AI RMF, HIPAA, ISO 42001) into Lokahi v1.1 runtime
  * boundary manifests.
  *
  * Specifically catches cross-repo incompatibilities before runtime:
- *  1. Missing `tools` policy table (which causes LOKAHI default-deny `no_tool_policy`)
+ *  1. Missing `tools` policy table (which causes Lokahi default-deny `no_tool_policy`)
  *  2. Demo/placeholder/HMAC signatures when production Ed25519 signing is required
  *  3. Missing, naive (no timezone offset), or expired `expires` timestamp
  *
@@ -47,7 +47,7 @@ export interface ToolPolicyEntry {
 const DEMO_SIG_RE = /(demo|hmac|placeholder|unsigned|test-sig)/i;
 
 /**
- * Validate whether an Ahimsa-compiled manifest is directly enforceable by LOKAHI v1.1.
+ * Validate whether an Ahimsa-compiled manifest is directly enforceable by Lokahi v1.1.
  */
 export function validateAhimsaManifest(
   manifest: AhimsaManifest,
@@ -61,7 +61,7 @@ export function validateAhimsaManifest(
     issues.push({
       code: "missing_signature",
       severity: "error",
-      message: "Manifest is missing a cryptographic signature (LOKAHI Rule 1 requires a non-empty signature).",
+      message: "Manifest is missing a cryptographic signature (Lokahi Rule 1 requires a non-empty signature).",
     });
   } else if (
     requireEd25519 &&
@@ -79,7 +79,7 @@ export function validateAhimsaManifest(
     issues.push({
       code: "missing_expires",
       severity: "error",
-      message: "Manifest is missing an RFC 3339 timezone-aware `expires` field (LOKAHI Rule 3).",
+      message: "Manifest is missing an RFC 3339 timezone-aware `expires` field (Lokahi Rule 3).",
     });
   } else {
     const hasTz = /(Z|[+-]\d{2}:\d{2})$/i.test(manifest.expires.trim());
@@ -98,7 +98,7 @@ export function validateAhimsaManifest(
       code: "missing_tools_policy",
       severity: "error",
       message:
-        "Ahimsa manifest omits the `tools` policy table; LOKAHI v1.1 default-deny will block all tool calls with `no_tool_policy`. Merge a tool policy with `mergeAhimsaWithToolPolicy()`.",
+        "Ahimsa manifest omits the `tools` policy table; Lokahi v1.1 default-deny will block all tool calls with `no_tool_policy`. Merge a tool policy with `mergeAhimsaWithToolPolicy()`.",
     });
   }
 
@@ -125,7 +125,7 @@ export const DEFAULT_DIRGHA_TOOL_POLICY: Record<string, ToolPolicyEntry> = {
 
 /**
  * Merge an Ahimsa compliance manifest (residency, frameworks, restrictions) with
- * an explicit LOKAHI `tools` policy table so the resulting manifest is valid for LOKAHI v1.1.
+ * an explicit Lokahi `tools` policy table so the resulting manifest is valid for Lokahi v1.1.
  * Note: Any existing signature is cleared because the manifest payload changed and must be re-signed.
  */
 export function mergeAhimsaWithToolPolicy(
