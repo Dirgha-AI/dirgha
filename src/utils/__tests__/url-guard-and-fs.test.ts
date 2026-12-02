@@ -21,6 +21,7 @@ import {
 import {
   assertSafeFetchUrl,
   assertSafeFetchUrlAsync,
+  resolveSafeFetchTarget,
   type DnsLookupFn,
 } from "../url-guard.js";
 import { shellTool } from "../../tools/shell.js";
@@ -542,6 +543,127 @@ describe("SSRF guard (IPv6, IPv4-mapped IPv6, CGNAT, metadata, DNS fail-closed)"
     await expect(
       assertSafeFetchUrlAsync("https://api.example.com/v1/gpus", publicLookup),
     ).resolves.toBeUndefined();
+  });
+});
+
+describe("SSRF guard - T-71 fail-closed DNS and safe-fetch target resolution", () => {
+  it("fails closed when DNS returns an empty answer list", async () => {
+    const emptyLookup: DnsLookupFn = async () => [];
+    await expect(
+      assertSafeFetchUrlAsync("https://empty.example.com/v1", emptyLookup),
+    ).rejects.toThrow(/returned no addresses.*fail-closed/);
+    await expect(
+      resolveSafeFetchTarget("https://empty.example.com/v1", emptyLookup),
+    ).rejects.toThrow(/returned no addresses/);
+  });
+
+  it("fails closed when the resolver returns a non-array", async () => {
+    const badLookup = (async () => undefined) as unknown as DnsLookupFn;
+    await expect(
+      resolveSafeFetchTarget("https://bad.example.com/v1", badLookup),
+    ).rejects.toThrow(/returned no addresses/);
+  });
+
+  it("rejects a mixed public/private answer and names the private address", async () => {
+    const mixedLookup: DnsLookupFn = async () => [
+      { address: "93.184.216.34", family: 4 },
+      { address: "10.0.0.5", family: 4 },
+    ];
+    await expect(
+      resolveSafeFetchTarget("https://mixed.example.com/v1", mixedLookup),
+    ).rejects.toThrow(/10\.0\.0\.5 is private \(RFC1918\)/);
+  });
+
+  it("blocks NAT64, 6to4 and Teredo spellings of private addresses", async () => {
+    const literalBlocked = [
+      "http://[64:ff9b::7f00:1]/", // NAT64 -> 127.0.0.1
+      "http://[64:ff9b::a9fe:a9fe]/", // NAT64 -> 169.254.169.254
+      "http://[2002:7f00:1::]/", // 6to4 -> 127.0.0.1
+      "http://[2002:c0a8:0101::]/", // 6to4 -> 192.168.1.1
+      "http://[2001:0::1]/", // Teredo
+      "http://[2001:0000:4136:e378:8000:63bf:3fff:fdd2]/", // Teredo
+    ];
+    for (const url of literalBlocked) {
+      expect(() => assertSafeFetchUrl(url), `expected blocked: ${url}`).toThrow(/SSRF guard/);
+    }
+
+    const dnsBlocked = [
+      { address: "64:ff9b::7f00:1", family: 6 },
+      { address: "2002:0a00:0001::", family: 6 }, // 6to4 -> 10.0.0.1
+      { address: "2001:0::1", family: 6 },
+    ];
+    for (const rec of dnsBlocked) {
+      const lookupFn: DnsLookupFn = async () => [rec];
+      await expect(
+        resolveSafeFetchTarget("https://tunnel.example.com/v1", lookupFn),
+        `expected blocked DNS result ${rec.address}`,
+      ).rejects.toThrow(/SSRF guard/);
+    }
+  });
+
+  it("allows a NAT64/6to4 address whose embedded IPv4 is public", async () => {
+    const lookupFn: DnsLookupFn = async () => [
+      { address: "64:ff9b::808:808", family: 6 }, // -> 8.8.8.8
+      { address: "2002:0808:0808::", family: 6 }, // -> 8.8.8.8
+    ];
+    await expect(
+      resolveSafeFetchTarget("https://public.example.com/v1", lookupFn),
+    ).resolves.toEqual({
+      hostname: "public.example.com",
+      addresses: [
+        { address: "64:ff9b::808:808", family: 6 },
+        { address: "2002:0808:0808::", family: 6 },
+      ],
+    });
+  });
+
+  it("returns the hostname and only the validated addresses for a public hostname", async () => {
+    const lookupFn: DnsLookupFn = async () => [
+      { address: "93.184.216.34", family: 4 },
+      { address: "2606:2800:220:1:248:1893:25c8:1946", family: 6 },
+    ];
+    const target = await resolveSafeFetchTarget("https://api.example.com/v1/gpus", lookupFn);
+    expect(target.hostname).toBe("api.example.com");
+    expect(target.addresses).toEqual([
+      { address: "93.184.216.34", family: 4 },
+      { address: "2606:2800:220:1:248:1893:25c8:1946", family: 6 },
+    ]);
+  });
+
+  it("returns the literal address for a public literal IP without resolving", async () => {
+    let called = 0;
+    const lookupFn: DnsLookupFn = async () => {
+      called += 1;
+      return [];
+    };
+    const v4 = await resolveSafeFetchTarget("https://93.184.216.34/v1", lookupFn);
+    expect(v4).toEqual({
+      hostname: "93.184.216.34",
+      addresses: [{ address: "93.184.216.34", family: 4 }],
+    });
+    const v6 = await resolveSafeFetchTarget(
+      "https://[2606:2800:220:1:248:1893:25c8:1946]/v1",
+      lookupFn,
+    );
+    expect(v6.addresses).toEqual([
+      { address: "2606:2800:220:1:248:1893:25c8:1946", family: 6 },
+    ]);
+    expect(called).toBe(0);
+  });
+
+  it("still rejects a private literal IP before any resolution", async () => {
+    let called = 0;
+    const lookupFn: DnsLookupFn = async () => {
+      called += 1;
+      return [];
+    };
+    await expect(resolveSafeFetchTarget("http://127.0.0.1/v1", lookupFn)).rejects.toThrow(
+      /SSRF guard/,
+    );
+    await expect(resolveSafeFetchTarget("http://169.254.169.254/v1", lookupFn)).rejects.toThrow(
+      /SSRF guard/,
+    );
+    expect(called).toBe(0);
   });
 });
 

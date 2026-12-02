@@ -8,13 +8,17 @@
  * propagate as Errors with a "transient" hint so callers can retry. 4xx
  * throw immediately with the server-supplied message — these are usually
  * config errors (wrong URL, bad auth) that won't fix themselves on retry.
+ *
+ * The request is dialled through `safeFetch` against a single address that
+ * already passed the SSRF classification (see `utils/safe-fetch.ts`), so a
+ * second resolution at connect time cannot rebind to a private address. The
+ * endpoint carries an `Authorization: Bearer <token>`, so redirects are refused
+ * rather than followed — a 3xx must not move that token to an unvalidated host.
  */
 
 import type { EmbeddingAdapter } from "./iface.js";
-import {
-  assertSafeFetchUrlAsync,
-  type DnsLookupFn,
-} from "../utils/url-guard.js";
+import { resolveSafeFetchTarget, type DnsLookupFn } from "../utils/url-guard.js";
+import { isRedirectStatus, safeFetch, type ConnectorFn } from "../utils/safe-fetch.js";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 
@@ -24,8 +28,8 @@ export interface RemoteEmbedderOptions {
   bearerToken?: string;
   /** Override the default 30s request timeout. */
   timeoutMs?: number;
-  /** Override fetch (testing). */
-  fetchImpl?: typeof fetch;
+  /** Override the pinned-address connector (testing). */
+  connector?: ConnectorFn;
   /** Override DNS lookup (testing). */
   lookupFn?: DnsLookupFn;
 }
@@ -39,7 +43,7 @@ export class RemoteEmbedder implements EmbeddingAdapter {
   private readonly endpoint: string;
   private readonly bearerToken: string | undefined;
   private readonly timeoutMs: number;
-  private readonly fetchImpl: typeof fetch;
+  private readonly connector: ConnectorFn | undefined;
   private readonly lookupFn: DnsLookupFn | undefined;
 
   constructor(opts: RemoteEmbedderOptions) {
@@ -49,7 +53,7 @@ export class RemoteEmbedder implements EmbeddingAdapter {
     this.endpoint = opts.endpoint;
     this.bearerToken = opts.bearerToken;
     this.timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-    this.fetchImpl = opts.fetchImpl ?? globalThis.fetch;
+    this.connector = opts.connector;
     this.lookupFn = opts.lookupFn;
   }
 
@@ -76,34 +80,47 @@ export class RemoteEmbedder implements EmbeddingAdapter {
       if (this.bearerToken) {
         headers["Authorization"] = `Bearer ${this.bearerToken}`;
       }
-      await assertSafeFetchUrlAsync(
+
+      // Resolve once and dial the validated address: the hostname is kept for
+      // TLS SNI / Host, but the socket target is pinned.
+      const target = await resolveSafeFetchTarget(
         this.endpoint,
         this.lookupFn ? { lookupFn: this.lookupFn } : undefined,
       );
-      const res = await this.fetchImpl(this.endpoint, {
+      if (target.addresses.length === 0) {
+        throw new Error(
+          `RemoteEmbedder: endpoint ${this.endpoint} resolved to no addresses (fail-closed)`,
+        );
+      }
+
+      const res = await safeFetch(this.endpoint, target, {
         method: "POST",
         headers,
         body: JSON.stringify({ texts }),
-        redirect: "manual",
         signal: controller.signal,
+        timeoutMs: this.timeoutMs,
+        ...(this.connector ? { connector: this.connector } : {}),
       });
 
+      if (isRedirectStatus(res.status)) {
+        throw new Error(
+          `RemoteEmbedder: refused redirect (${res.status}${res.location ? ` to ${res.location}` : ""}) from ${this.endpoint}; the Authorization header is not forwarded`,
+        );
+      }
       if (res.status >= 500) {
-        const body = await safeText(res);
         const err = new Error(
-          `RemoteEmbedder: transient ${res.status} from ${this.endpoint}: ${body}`,
+          `RemoteEmbedder: transient ${res.status} from ${this.endpoint}: ${res.text()}`,
         ) as Error & { transient?: boolean };
         err.transient = true;
         throw err;
       }
-      if (!res.ok) {
-        const body = await safeText(res);
+      if (res.status < 200 || res.status >= 300) {
         throw new Error(
-          `RemoteEmbedder: ${res.status} from ${this.endpoint}: ${body}`,
+          `RemoteEmbedder: ${res.status} from ${this.endpoint}: ${res.text()}`,
         );
       }
 
-      const json = (await res.json()) as RemoteResponse;
+      const json = res.json<RemoteResponse>();
       if (!json || !Array.isArray(json.vectors)) {
         throw new Error(
           "RemoteEmbedder: malformed response — missing vectors[][]",
@@ -118,13 +135,5 @@ export class RemoteEmbedder implements EmbeddingAdapter {
     } finally {
       clearTimeout(timer);
     }
-  }
-}
-
-async function safeText(res: Response): Promise<string> {
-  try {
-    return (await res.text()).slice(0, 500);
-  } catch {
-    return "<no body>";
   }
 }

@@ -16,6 +16,7 @@ import { join } from "node:path";
 import { homedir, tmpdir } from "node:os";
 
 import { RemoteEmbedder } from "../embeddings/remote.js";
+import type { ConnectorFn, ConnectorRequest } from "../utils/safe-fetch.js";
 import {
   LocalEmbedder,
   isLocalEmbeddingAvailable,
@@ -37,20 +38,33 @@ function makeCtx() {
 
 const publicLookup = async () => [{ address: "93.184.216.34", family: 4 }];
 
+/** A connector that records the pinned address and returns a canned response. */
+function recordingConnector(
+  status: number,
+  body: string,
+  headers: Record<string, string> = {},
+) {
+  const calls: ConnectorRequest[] = [];
+  const connector: ConnectorFn = async (req) => {
+    calls.push(req);
+    return { status, headers, body: Buffer.from(body) };
+  };
+  return { connector, calls };
+}
+
 describe("RemoteEmbedder", () => {
-  test("POSTs texts and returns vectors verbatim", async () => {
+  test("POSTs texts to the pinned address and returns vectors verbatim", async () => {
     const fixedVector = new Array(EMBEDDING_DIM).fill(0.5);
-    const fakeFetch = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify({ vectors: [fixedVector, fixedVector] }), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      }),
+    const { connector, calls } = recordingConnector(
+      200,
+      JSON.stringify({ vectors: [fixedVector, fixedVector] }),
+      { "Content-Type": "application/json" },
     );
 
     const adapter = new RemoteEmbedder({
       endpoint: "https://example.test/embed",
       bearerToken: "secret-token",
-      fetchImpl: fakeFetch as unknown as typeof fetch,
+      connector,
       lookupFn: publicLookup,
     });
 
@@ -62,28 +76,22 @@ describe("RemoteEmbedder", () => {
     expect(result[0]).toEqual(fixedVector);
     expect(result[1]).toEqual(fixedVector);
 
-    expect(fakeFetch).toHaveBeenCalledTimes(1);
-    const [url, init] = fakeFetch.mock.calls[0];
-    expect(url).toBe("https://example.test/embed");
-    const initObj = init as RequestInit;
-    expect(initObj.method).toBe("POST");
-    const headers = initObj.headers as Record<string, string>;
-    expect(headers["Authorization"]).toBe("Bearer secret-token");
-    expect(headers["Content-Type"]).toBe("application/json");
-    expect(JSON.parse(initObj.body as string)).toEqual({
-      texts: ["hello", "world"],
-    });
+    expect(calls).toHaveLength(1);
+    const req = calls[0];
+    expect(req.url.toString()).toBe("https://example.test/embed");
+    expect(req.method).toBe("POST");
+    // The socket is pinned to the address the guard validated, not re-resolved.
+    expect(req.address).toEqual({ address: "93.184.216.34", family: 4 });
+    expect(req.headers["Authorization"]).toBe("Bearer secret-token");
+    expect(req.headers["Content-Type"]).toBe("application/json");
+    expect(JSON.parse(req.body as string)).toEqual({ texts: ["hello", "world"] });
   });
 
   test("throws on 4xx with body in message", async () => {
-    const fakeFetch = vi.fn().mockResolvedValue(
-      new Response("bad request: missing field", {
-        status: 400,
-      }),
-    );
+    const { connector } = recordingConnector(400, "bad request: missing field");
     const adapter = new RemoteEmbedder({
       endpoint: "https://example.test/embed",
-      fetchImpl: fakeFetch as unknown as typeof fetch,
+      connector,
       lookupFn: publicLookup,
     });
 
@@ -91,12 +99,10 @@ describe("RemoteEmbedder", () => {
   });
 
   test("marks 5xx as transient", async () => {
-    const fakeFetch = vi.fn().mockResolvedValue(
-      new Response("upstream timeout", { status: 503 }),
-    );
+    const { connector } = recordingConnector(503, "upstream timeout");
     const adapter = new RemoteEmbedder({
       endpoint: "https://example.test/embed",
-      fetchImpl: fakeFetch as unknown as typeof fetch,
+      connector,
       lookupFn: publicLookup,
     });
 
@@ -111,29 +117,56 @@ describe("RemoteEmbedder", () => {
   });
 
   test("rejects vector-count mismatch", async () => {
-    const fakeFetch = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify({ vectors: [[0.1]] }), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      }),
-    );
+    const { connector } = recordingConnector(200, JSON.stringify({ vectors: [[0.1]] }), {
+      "Content-Type": "application/json",
+    });
     const adapter = new RemoteEmbedder({
       endpoint: "https://example.test/embed",
-      fetchImpl: fakeFetch as unknown as typeof fetch,
+      connector,
       lookupFn: publicLookup,
     });
     await expect(adapter.embed(["a", "b"])).rejects.toThrow(/mismatch/);
   });
 
   test("empty input returns empty array without HTTP call", async () => {
-    const fakeFetch = vi.fn();
+    const { connector, calls } = recordingConnector(200, "{}");
     const adapter = new RemoteEmbedder({
       endpoint: "https://example.test/embed",
-      fetchImpl: fakeFetch as unknown as typeof fetch,
+      connector,
       lookupFn: publicLookup,
     });
     expect(await adapter.embed([])).toEqual([]);
-    expect(fakeFetch).not.toHaveBeenCalled();
+    expect(calls).toHaveLength(0);
+  });
+
+  test("refuses a redirect and never forwards the bearer token to the target", async () => {
+    const { connector, calls } = recordingConnector(302, "", {
+      Location: "http://169.254.169.254/latest/meta-data/",
+    });
+    const adapter = new RemoteEmbedder({
+      endpoint: "https://example.test/embed",
+      bearerToken: "secret-token",
+      connector,
+      lookupFn: publicLookup,
+    });
+
+    await expect(adapter.embed(["x"])).rejects.toThrow(/refused redirect/);
+    // Exactly one dial: the redirect was not followed, so the token never left
+    // the validated endpoint.
+    expect(calls).toHaveLength(1);
+    expect(calls[0].headers["Authorization"]).toBe("Bearer secret-token");
+  });
+
+  test("fails closed when DNS returns no addresses, without dialling", async () => {
+    const { connector, calls } = recordingConnector(200, "{}");
+    const emptyLookup = async () => [] as Array<{ address: string; family: number }>;
+    const adapter = new RemoteEmbedder({
+      endpoint: "https://empty.example.test/embed",
+      connector,
+      lookupFn: emptyLookup,
+    });
+    await expect(adapter.embed(["x"])).rejects.toThrow(/no addresses|fail-closed/);
+    expect(calls).toHaveLength(0);
   });
 });
 
