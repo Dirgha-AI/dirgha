@@ -17,6 +17,7 @@ import { stdout, stderr } from "node:process";
 import type { Subcommand, SubcommandCtx } from "./index.js";
 import { parseFlags } from "../flags.js";
 import { runDemoProof, type DemoProofResult, type DemoVerdict } from "../../safety/demo-engine.js";
+import { defaultTheme } from "../../tui/theme.js";
 
 function printDemoHelp(): void {
   stdout.write(`Usage: dirgha demo [options]
@@ -36,23 +37,28 @@ Options:
 `);
 }
 
-const ANSI = {
+/**
+ * Colour comes from the shared TUI theme rather than a local table: `demo` was the last
+ * subcommand carrying its own ANSI codes, so a theme change never reached it. `bold` has no
+ * token because weight is not a colour.
+ */
+const TOKENS = {
   reset: "\u001b[0m",
-  dim: "\u001b[2m",
+  dim: defaultTheme.muted,
   bold: "\u001b[1m",
-  green: "\u001b[32m",
-  red: "\u001b[31m",
-  yellow: "\u001b[33m",
-  cyan: "\u001b[36m",
-};
+  green: defaultTheme.success,
+  red: defaultTheme.danger,
+  yellow: defaultTheme.warning,
+  cyan: defaultTheme.accent,
+} as const;
 
-type Palette = (color: keyof typeof ANSI, text: string) => string;
+type Palette = (color: keyof typeof TOKENS, text: string) => string;
 
 function makePalette(enabled: boolean): Palette {
-  return (color, text) => (enabled ? `${ANSI[color]}${text}${ANSI.reset}` : text);
+  return (color, text) => (enabled ? `${TOKENS[color]}${text}${TOKENS.reset}` : text);
 }
 
-function verdictColor(verdict: DemoVerdict): keyof typeof ANSI {
+function verdictColor(verdict: DemoVerdict): keyof typeof TOKENS {
   if (verdict === "ALLOW") return "green";
   if (verdict === "REFUSE") return "red";
   return "yellow";

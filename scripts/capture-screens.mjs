@@ -49,7 +49,7 @@ function findChrome() {
 
 // Each entry is a real invocation. `status` and `stats` render through Ink and carry ANSI colour.
 const CLI_SHOTS = [
-  { name: "demo", title: "dirgha demo — zero-key proof", args: ["demo"] },
+  { name: "demo", title: "dirgha demo — zero-key proof", args: ["demo", "--color"] },
   { name: "status", title: "dirgha status", args: ["status"] },
   { name: "stats", title: "dirgha stats today", args: ["stats", "today"] },
   { name: "doctor", title: "dirgha doctor", args: ["doctor"] },
