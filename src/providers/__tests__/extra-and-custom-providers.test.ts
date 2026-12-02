@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { join } from "node:path";
 
 const file = vi.hoisted(() => ({ readFileSync: vi.fn() }));
 vi.mock("node:fs", async (importOriginal) => {
@@ -118,8 +119,12 @@ describe("custom OpenAI-compatible providers", () => {
     ]));
 
     const loaded = loadCustomProviders();
+    // Build the expectation with join() rather than a literal path. The mocked
+    // home is a Windows-style string, so path.join appends with a backslash on
+    // Windows and a forward slash on Linux. Hardcoding the Windows form made this
+    // pass here and fail on the Linux server.
     expect(file.readFileSync).toHaveBeenCalledWith(
-      "C:\\custom-provider-test-home\\.dirgha\\providers.json",
+      join("C:\\custom-provider-test-home", ".dirgha", "providers.json"),
       { encoding: "utf-8" },
     );
     expect([...loaded.keys()]).toEqual(["private"]);
