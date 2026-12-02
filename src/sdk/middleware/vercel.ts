@@ -7,7 +7,7 @@ import type { DirghaGate } from '../gate.js';
  * ```typescript
  * import { wrapLanguageModel } from 'ai';
  * import { openai } from '@ai-sdk/openai';
- * import { DirghaGate, createVercelAIMiddleware } from '@dirgha/sdk';
+ * import { DirghaGate, createVercelAIMiddleware } from '@dirgha/code';
  *
  * const gate = new DirghaGate({ mode: 'strict' });
  * const safeModel = wrapLanguageModel({
