@@ -1,12 +1,23 @@
 /**
- * Provider health tracking — multi-dimensional 0-1 score.
- * Ported from monorepo providers/health.ts for release repo v1.17.0.
+ * Provider health tracking — a weighted 0-1 score per provider.
  *
- * Dimensions: latency (timer), error rate (window), rate limit hits (decay), cost factor.
- * Score decay: exponential with 5min half-life so stale data doesn't dominate.
+ * The score is four weighted terms over a 5-minute sliding window of request
+ * records:
  *
- * A 60s compaction timer prunes entries older than the sliding window
- * to prevent unbounded map growth in long-running daemon processes.
+ *   errorScore = 1 - errors / requests             weight 0.35
+ *   latScore   = max(0, 1 - avgLatencyMs / 5000)   weight 0.25
+ *   rlScore    = 0.5 ^ rateLimitHits               weight 0.20
+ *   costScore  = max(0, 1 - costFactor / 2)        weight 0.20
+ *
+ * There is NO time-based decay. The only "decay" is rlScore halving once per
+ * rate-limit hit, and rateLimitHits is not aged at all: the counter is cleared
+ * only when that provider's request window is empty, i.e. after five minutes with
+ * no requests. So a provider that keeps answering requests keeps its cumulative
+ * hit count. An earlier version of this comment claimed "exponential with a 5min
+ * half-life so stale data doesn't dominate", which this code has never done.
+ *
+ * A 60s compaction timer drops entries older than the window so the maps do not
+ * grow without bound in a long-running daemon process.
  */
 import type { ProviderId } from "./dispatch.js";
 

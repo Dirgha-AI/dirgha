@@ -56,4 +56,35 @@ describe("provider health sliding window and score", () => {
     // Once the newer entry also expires, compaction deletes the window and rate-limit count.
     expect(health.healthScore("openai")).toBeCloseTo(0.81);
   });
+
+  /**
+   * The module comment used to claim "score decay: exponential with 5min
+   * half-life". The code has never done that. rlScore is 0.5^hits - it halves once
+   * per hit, not per unit of time - and the hit counter is not aged at all: it is
+   * cleared only when the provider's request window is empty. This pins the real
+   * shape so the comment cannot drift back to describing a decay that is not there.
+   */
+  it("halves the rate-limit term once per hit, not once per unit of time", async () => {
+    health.recordRequest("openai", true, 0);
+    const clean = health.healthScore("openai"); // rlScore = 1
+
+    health.recordRateLimit("openai");
+    const oneHit = health.healthScore("openai"); // rlScore = 0.5
+    expect(clean - oneHit).toBeCloseTo(0.2 * 0.5); // the term carries weight 0.20
+
+    health.recordRateLimit("openai");
+    const twoHits = health.healthScore("openai"); // rlScore = 0.25
+    expect(oneHit - twoHits).toBeCloseTo(0.2 * 0.25);
+
+    // Four minutes on, with the request record still inside the window, the penalty
+    // is exactly where it was. A 5-minute half-life would have recovered half of it.
+    await vi.advanceTimersByTimeAsync(4 * 60 * 1000);
+    expect(health.healthScore("openai")).toBeCloseTo(twoHits);
+  });
+
+  it("reports a named error when asked for the best provider with none", () => {
+    // A guard worth keeping pinned: an empty candidate list is a programming
+    // error, not an empty result.
+    expect(() => health.bestProvider([])).toThrow(/at least one provider/);
+  });
 });

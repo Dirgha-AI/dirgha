@@ -71,6 +71,10 @@ export class GeminiProvider implements Provider {
     let buffer = '';
     let textOpen = false;
     let toolIndex = 0;
+    // Gemini reports usageMetadata on the final chunk today, but nothing in the
+    // protocol promises it appears only once. openai-compat.ts has the same guard
+    // (usageEmitted); without it a mid-stream report would be summed twice.
+    let usageEmitted = false;
 
     try {
       for (;;) {
@@ -111,7 +115,8 @@ export class GeminiProvider implements Provider {
               yield { type: 'toolcall_end', id, input: part.functionCall.args ?? {} };
             }
           }
-          if (chunk.usageMetadata) {
+          if (chunk.usageMetadata && !usageEmitted) {
+            usageEmitted = true;
             yield {
               type: 'usage',
               inputTokens: chunk.usageMetadata.promptTokenCount ?? 0,

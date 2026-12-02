@@ -13,6 +13,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { NvidiaProvider } from "../nvidia.js";
+import { NIM_CATALOGUE, NIM_DEFAULT } from "../nim-catalogue.js";
 import { ProviderError } from "../iface.js";
 import type { AgentEvent, StreamRequest } from "../../kernel/types.js";
 
@@ -279,5 +280,24 @@ describe("NvidiaProvider.stream — the two branches the mapping tests miss", ()
       } as StreamRequest),
     ).toThrow(ProviderError);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("NIM catalogue default", () => {
+  /**
+   * NIM_DEFAULT used to be `NIM_CATALOGUE.find((m) => m.defaultModel)!` - a
+   * non-null assertion over a search that returns undefined, because no entry sets
+   * `defaultModel: true`. Nothing imported it, so the lie was never caught. The
+   * type now admits the empty case. Every other catalogue (anthropic, gemini,
+   * openai, deepseek) marks one entry, so this one is the odd one out - either
+   * mark a default or leave the export honest, but do not assert past it.
+   */
+  it("is the marked entry, or explicitly undefined when the catalogue marks none", () => {
+    const marked = NIM_CATALOGUE.filter((m) => m.defaultModel === true);
+
+    expect(NIM_DEFAULT).toBe(marked[0]);
+    if (marked.length === 0) {
+      expect(NIM_DEFAULT).toBeUndefined();
+    }
   });
 });

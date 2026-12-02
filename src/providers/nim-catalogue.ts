@@ -130,7 +130,7 @@ export const NIM_CATALOGUE: NimModel[] = [
   },
 ];
 
-export const NIM_DEFAULT = NIM_CATALOGUE.find((m) => m.defaultModel)!;
+export const NIM_DEFAULT: NimModel | undefined = NIM_CATALOGUE.find((m) => m.defaultModel);
 
 export const NIM_BY_ID = new Map(NIM_CATALOGUE.map((m) => [m.id, m]));
 

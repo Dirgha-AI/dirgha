@@ -413,6 +413,35 @@ describe("GeminiProvider stream robustness", () => {
    * anthropic.ts joins multiple system messages with a blank line, and the two
    * adapters must not disagree about the same input.
    */
+  it("emits usage at most once, even if the provider reports it on several chunks", async () => {
+    // Gemini reports usageMetadata on the final chunk today, but nothing in the
+    // protocol promises it appears only once. Without the guard a mid-stream report
+    // would be summed twice - the same hazard openai-compat.ts already guards with
+    // usageEmitted.
+    const fetchMock = vi.fn().mockResolvedValue(
+      sseResponse([
+        sse({
+          candidates: [{ content: { parts: [{ text: "hi" }] } }],
+          usageMetadata: { promptTokenCount: 5, candidatesTokenCount: 2 },
+        }),
+        sse({ usageMetadata: { promptTokenCount: 5, candidatesTokenCount: 2 } }),
+      ]),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const events = await collect(provider.stream(baseReq));
+    const usage = events.filter((e) => e.type === "usage");
+
+    expect(usage).toHaveLength(1);
+    expect(usage[0]).toEqual({ type: "usage", inputTokens: 5, outputTokens: 2, cachedTokens: 0 });
+  });
+
+  /**
+   * This used to assign systemInstruction on every system message, so only the
+   * last survived and the earlier prompts were dropped with no error anywhere.
+   * anthropic.ts joins multiple system messages with a blank line, and the two
+   * adapters must not disagree about the same input.
+   */
   it("concatenates multiple system messages instead of keeping only the last", async () => {
     const { body } = await send(provider, {
       ...baseReq,
