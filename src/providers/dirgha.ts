@@ -73,10 +73,17 @@ export class DirghaProvider implements Provider {
   }
 
   supportsThinking(modelId: string): boolean {
+    // Normalise exactly as stream() does. stream() strips a leading `dirgha/`
+    // before forwarding to the gateway, so the model that actually runs is the
+    // bare id - but this predicate used to test the caller-facing id, which meant
+    // supportsThinking("dirgha/deepseek-ai/deepseek-r1") returned false for a
+    // model the gateway would run with reasoning available. Anything gating
+    // thinking on a prefixed id silently disabled it.
+    const bare = modelId.replace(/^dirgha\//, "");
     return (
-      modelId.startsWith("deepseek-ai/") ||
-      modelId.startsWith("anthropic/claude-opus") ||
-      /^openai\/o[1-9]/.test(modelId)
+      bare.startsWith("deepseek-ai/") ||
+      bare.startsWith("anthropic/claude-opus") ||
+      /^openai\/o[1-9]/.test(bare)
     );
   }
 

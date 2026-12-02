@@ -125,6 +125,18 @@ const INFERENCE_ERROR = {
   userMessage: "Cluster inference encountered an error. Please try again.",
 } as const;
 
+/**
+ * The same event when the transport classified the failure as retryable.
+ * http.ts marks a network error retryable and uses isRetryableStatus (408, 429,
+ * 5xx) for HTTP statuses; the cluster catch now carries that flag through instead
+ * of recomputing it from the message text, so these cases report true.
+ */
+const INFERENCE_ERROR_RETRYABLE = {
+  reason: "inference_error",
+  retryable: true,
+  userMessage: "Cluster inference encountered an error. Please try again.",
+} as const;
+
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
@@ -270,14 +282,16 @@ describe("ClusterProvider streaming", () => {
 
 describe("ClusterProvider failure handling", () => {
   it("converts coordinator HTTP failures into error events, not rejections, preserving the body", async () => {
-    const cases: Array<[number, string, string]> = [
-      [401, "Unauthorized", "invalid cluster credential"],
-      [404, "Not Found", "unknown model: cluster/nope"],
-      [400, "Bad Request", "missing required field: messages"],
-      [403, "Forbidden", "policy denied: model not allowed on this cluster"],
-      [503, "Service Unavailable", "coordinator warming up"],
+    // A 5xx is retryable per isRetryableStatus; 4xx is not. The event carries the
+    // transport's classification rather than a recomputed one.
+    const cases: Array<[number, string, string, boolean]> = [
+      [401, "Unauthorized", "invalid cluster credential", false],
+      [404, "Not Found", "unknown model: cluster/nope", false],
+      [400, "Bad Request", "missing required field: messages", false],
+      [403, "Forbidden", "policy denied: model not allowed on this cluster", false],
+      [503, "Service Unavailable", "coordinator warming up", true],
     ];
-    for (const [status, statusText, text] of cases) {
+    for (const [status, statusText, text, retryable] of cases) {
       vi.stubGlobal(
         "fetch",
         vi.fn().mockResolvedValue(new Response(text, { status, statusText })),
@@ -289,19 +303,19 @@ describe("ClusterProvider failure handling", () => {
         {
           type: "error",
           message: `Cluster inference failed: HTTP ${status} ${statusText}: ${text}`,
-          ...INFERENCE_ERROR,
+          ...(retryable ? INFERENCE_ERROR_RETRYABLE : INFERENCE_ERROR),
         },
       ]);
     }
   });
 
   /**
-   * The transport already classifies a 429 as retryable (see http.test.ts),
-   * but cluster.ts rebuilds `retryable` from the ECONNREFUSED check alone,
-   * so the coordinator saying "slow down" lands as not-retryable. Pinned
-   * here as current behaviour — flagged as a bug in the report, not fixed.
+   * The transport classifies a 429 as retryable (http.ts isRetryableStatus), and
+   * the catch now carries that flag instead of rebuilding it from the message
+   * text. It used to land as not-retryable, so the agent loop never backed off a
+   * transient coordinator rate limit.
    */
-  it("flattens the transport's retryable classification: a 429 from the coordinator is not retryable", async () => {
+  it("carries the transport's retryable classification: a 429 from the coordinator is retryable", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue(new Response("slow down", { status: 429, statusText: "Too Many Requests" })),
@@ -313,7 +327,7 @@ describe("ClusterProvider failure handling", () => {
       {
         type: "error",
         message: "Cluster inference failed: HTTP 429 Too Many Requests: slow down",
-        ...INFERENCE_ERROR,
+        ...INFERENCE_ERROR_RETRYABLE,
       },
     ]);
   });
@@ -355,15 +369,14 @@ describe("ClusterProvider failure handling", () => {
   });
 
   /**
-   * What a dead coordinator ACTUALLY looks like under Node: undici rejects
-   * with TypeError("fetch failed") and puts the errno on `.cause`, never on
-   * `.message`. http.ts inspects only `.message`, so the string the catch
-   * matches on never carries ECONNREFUSED and the friendly branch above is
-   * unreachable in production — the user is told to "try again" instead of
-   * being told to start the coordinator. This test pins the real shape, so
-   * the day `.cause` is surfaced, it is obvious which behaviour changed.
+   * What a dead coordinator ACTUALLY looks like under Node: undici rejects with
+   * TypeError("fetch failed") and puts the errno on `.cause`, never on `.message`.
+   * http.ts inspects only `.message`, so the string this catch matches on never
+   * carried ECONNREFUSED - the branch above was dead in production and a
+   * coordinator that was simply not running reported a generic inference error
+   * with no remedy. The catch now reads `.cause` too, so this is recognised.
    */
-  it("does not recognise a real Node fetch failure: 'fetch failed' with the errno only on error.cause", async () => {
+  it("recognises a real Node fetch failure: 'fetch failed' with the errno only on error.cause", async () => {
     const failure = Object.assign(new TypeError("fetch failed"), {
       cause: new Error("connect ECONNREFUSED 127.0.0.1:54125"),
     });
@@ -375,9 +388,12 @@ describe("ClusterProvider failure handling", () => {
       {
         type: "error",
         message:
-          "Cluster inference failed: Network error: fetch failed — check your internet connection " +
-          "(target: http://localhost:54125/v1/chat/completions)",
-        ...INFERENCE_ERROR,
+          "Dirgha Cluster coordinator not reachable at http://localhost:54125/v1. " +
+          "Run `dirgha cluster serve` to start the coordinator on port 54125.",
+        reason: "coordinator_unreachable",
+        retryable: true,
+        userMessage:
+          "The local cluster coordinator is not running. Start it with 'dirgha cluster serve' and try again.",
       },
     ]);
   });
@@ -437,7 +453,7 @@ describe("ClusterProvider failure handling", () => {
       {
         type: "error",
         message: "Cluster inference failed: Network error: Request timed out after 180000ms",
-        ...INFERENCE_ERROR,
+        ...INFERENCE_ERROR_RETRYABLE,
       },
     ]);
   });
@@ -451,7 +467,7 @@ describe("ClusterProvider failure handling", () => {
       {
         type: "error",
         message: "Cluster inference failed: Network error: Request timed out after 25ms",
-        ...INFERENCE_ERROR,
+        ...INFERENCE_ERROR_RETRYABLE,
       },
     ]);
   });

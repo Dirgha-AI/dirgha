@@ -77,7 +77,14 @@ export function defineOpenAICompatProvider(spec: OpenAICompatSpec): new (config?
       if (!this.apiKey) throw new ProviderError(`${keyNames} is required`, spec.id);
       this.baseUrl = (config.baseUrl ?? spec.defaultBaseUrl).replace(/\/+$/, '');
       this.timeoutMs = config.timeoutMs ?? spec.defaultTimeoutMs ?? 60_000;
-      this.extraHeaders = { ...(spec.extraHeaders ?? {}) };
+      // Merge the spec's headers with the caller's. ProviderConfig declares
+      // `extraHeaders` and the plumbing exists all the way down
+      // (openai-compat.ts forwards opts.extraHeaders into the request), but this
+      // read only the spec's - so a per-instance header was silently dropped
+      // while apiKey, baseUrl and timeoutMs from the same object were honoured.
+      // The caller's win on a collision: the instance is the more specific of
+      // the two.
+      this.extraHeaders = { ...(spec.extraHeaders ?? {}), ...(config.extraHeaders ?? {}) };
     }
 
     supportsTools(modelId: string): boolean {

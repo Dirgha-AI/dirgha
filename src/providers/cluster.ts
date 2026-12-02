@@ -10,6 +10,7 @@
 
 import type { AgentEvent } from "../kernel/types.js";
 import type { Provider, StreamRequest, ProviderConfig } from "./iface.js";
+import { ProviderError } from "./iface.js";
 import { streamChatCompletions } from "./openai-compat.js";
 
 const DEFAULT_CLUSTER_BASE = "http://localhost:54125/v1";
@@ -49,14 +50,33 @@ export class ClusterProvider implements Provider {
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      const isConnectionRefused = message.includes("ECONNREFUSED") || message.includes("connect ECONNREFUSED");
+
+      // http.ts wraps a fetch failure using `err.message` only, never `err.cause`,
+      // and under Node/undici a refused connection is TypeError("fetch failed")
+      // with the errno on `.cause`. So the word ECONNREFUSED never reached this
+      // string and this whole branch was dead: a coordinator that was simply not
+      // running reported a generic inference_error with no remedy. Inspect the
+      // cause as well.
+      const cause = err instanceof Error ? (err as { cause?: unknown }).cause : undefined;
+      const causeText =
+        cause instanceof Error ? cause.message : typeof cause === "string" ? cause : "";
+      const isConnectionRefused =
+        /ECONNREFUSED|fetch failed|ENOTFOUND|EHOSTUNREACH/i.test(`${message} ${causeText}`);
+
+      // Carry the transport's own classification. http.ts already marks network
+      // errors retryable and uses isRetryableStatus for HTTP statuses, but this
+      // catch used to recompute the flag from the message text, so a 429 or 5xx
+      // surfacing here reported retryable: false and the agent loop never backed
+      // off a transient coordinator rate limit.
+      const retryable = err instanceof ProviderError ? err.retryable : isConnectionRefused;
+
       yield {
         type: "error",
         message: isConnectionRefused
           ? `Dirgha Cluster coordinator not reachable at ${this.baseUrl}. Run \`dirgha cluster serve\` to start the coordinator on port 54125.`
           : `Cluster inference failed: ${message}`,
         reason: isConnectionRefused ? "coordinator_unreachable" : "inference_error",
-        retryable: isConnectionRefused,
+        retryable,
         userMessage: isConnectionRefused
           ? "The local cluster coordinator is not running. Start it with 'dirgha cluster serve' and try again."
           : "Cluster inference encountered an error. Please try again.",

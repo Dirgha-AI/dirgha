@@ -113,6 +113,51 @@ describe("defineOpenAICompatProvider", () => {
     expect(JSON.parse(fetchMock.mock.calls[1][1].body).thinking_enabled).toBe(false);
   });
 
+  /**
+   * ProviderConfig declares `extraHeaders` and the plumbing exists all the way
+   * down - openai-compat forwards opts.extraHeaders into the request - but the
+   * factory used to read only the spec's and silently drop the caller's, while
+   * honouring apiKey, baseUrl and timeoutMs from that same object. A per-instance
+   * header is how an integrator points a provider at a proxy or adds an org id.
+   */
+  it("merges the caller's extraHeaders with the spec's, with the caller winning a collision", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(sseResponse(["data: [DONE]\n\n"]));
+    vi.stubGlobal("fetch", fetchMock);
+    const Provider = defineOpenAICompatProvider({
+      id: "acme",
+      defaultBaseUrl: "https://default.example/v1",
+      apiKeyEnv: "ACME_API_KEY",
+      extraHeaders: { "X-Spec": "from-spec", "X-Both": "spec" },
+    });
+
+    const provider = new Provider({
+      apiKey: "sk-test",
+      extraHeaders: { "X-Instance": "from-caller", "X-Both": "caller" },
+    });
+    await consume(provider.stream(request({ model: "acme/model" })));
+
+    const headers = fetchMock.mock.calls[0][1].headers;
+    expect(headers["X-Spec"]).toBe("from-spec");
+    expect(headers["X-Instance"]).toBe("from-caller");
+    // The instance is the more specific of the two, so it wins.
+    expect(headers["X-Both"]).toBe("caller");
+  });
+
+  it("sends only the spec's headers when the caller passes none", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(sseResponse(["data: [DONE]\n\n"]));
+    vi.stubGlobal("fetch", fetchMock);
+    const Provider = defineOpenAICompatProvider({
+      id: "acme",
+      defaultBaseUrl: "https://default.example/v1",
+      apiKeyEnv: "ACME_API_KEY",
+      extraHeaders: { "X-Spec": "from-spec" },
+    });
+
+    await consume(new Provider({ apiKey: "sk-test" }).stream(request({ model: "acme/model" })));
+
+    expect(fetchMock.mock.calls[0][1].headers["X-Spec"]).toBe("from-spec");
+  });
+
   it("uses the fallback environment key when configured and reports both key names when missing", async () => {
     const fetchMock = vi.fn().mockResolvedValue(sseResponse(["data: [DONE]\n\n"]));
     vi.stubGlobal("fetch", fetchMock);

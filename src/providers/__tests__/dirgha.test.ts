@@ -437,11 +437,13 @@ describe("DirghaProvider capability advertisement", () => {
     expect(provider.supportsThinking("openai/gpt-4o")).toBe(false);
     expect(provider.supportsThinking("anthropic/claude-sonnet-4")).toBe(false);
     expect(provider.supportsThinking("meta-llama/llama-3.3")).toBe(false);
-    // Footgun: this check runs on the caller-facing id, but stream() strips
-    // the dirgha/ prefix only for the wire. A prefixed id advertises "no
-    // thinking" even though the gateway would receive a thinking-capable
-    // model on the very next call.
-    expect(provider.supportsThinking("dirgha/deepseek-ai/deepseek-r1")).toBe(false);
+    // stream() strips a leading `dirgha/` before forwarding to the gateway, so the
+    // model that actually runs is the bare id. This predicate normalises the same
+    // way; it used to test the caller-facing id and advertise "no thinking" for a
+    // model the gateway would run with reasoning available.
+    expect(provider.supportsThinking("dirgha/deepseek-ai/deepseek-r1")).toBe(true);
+    expect(provider.supportsThinking("dirgha/openai/o3-mini")).toBe(true);
+    expect(provider.supportsThinking("dirgha/meta-llama/llama-3.3")).toBe(false);
   });
 });
 
