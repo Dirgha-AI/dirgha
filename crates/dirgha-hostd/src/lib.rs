@@ -635,7 +635,25 @@ mod tests {
     use super::*;
     use ed25519_dalek::Signer;
 
+    /// Off Windows there is no OS keystore binding, so the daemon deliberately refuses to
+    /// write an unsealed host key until the operator opts in out loud
+    /// (`DIRGHA_HOSTD_ALLOW_PLAINTEXT_KEY=1`), and the manifest records the weaker posture.
+    /// These tests exercise that documented posture, so they opt in once for the whole test
+    /// process, before any host state is created. On Windows the variable is unused because
+    /// DPAPI sealing is available; `the_host_identity_key_is_sealed_and_never_left_in_plaintext`
+    /// asserts the resulting `SEALING_PLAINTEXT` posture on non-Windows hosts.
+    fn allow_plaintext_host_key() {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            // SAFETY: this is the only mutation of this variable in the crate, the value is a
+            // constant, and it is installed before the first `HostState::init` call in every
+            // test that reaches this helper, so no reader observes a torn value.
+            unsafe { std::env::set_var("DIRGHA_HOSTD_ALLOW_PLAINTEXT_KEY", "1") };
+        });
+    }
+
     fn temp_dir(tag: &str) -> PathBuf {
+        allow_plaintext_host_key();
         let mut nonce = [0u8; 8];
         dirgha_core::fill_os_random_bytes(&mut nonce).unwrap();
         let dir = std::env::temp_dir().join(format!("dirgha-hostd-{tag}-{}", hex::encode(nonce)));

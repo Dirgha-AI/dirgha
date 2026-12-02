@@ -32,7 +32,21 @@ fn hostd_bin() -> &'static str {
     env!("CARGO_BIN_EXE_dirgha-hostd")
 }
 
+/// Off Windows there is no OS keystore binding, so `dirgha-hostd` refuses to write an unsealed
+/// host key until the operator opts in out loud. These tests drive the real binary, which inherits
+/// this process's environment, so the opt-in is installed here once, before any child is spawned.
+/// The manifest records the resulting `SEALING_PLAINTEXT` posture.
+fn allow_plaintext_host_key() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        // SAFETY: this is the only mutation of this variable in the test binary, the value is a
+        // constant, and it is installed before any child process is spawned.
+        unsafe { std::env::set_var("DIRGHA_HOSTD_ALLOW_PLAINTEXT_KEY", "1") };
+    });
+}
+
 fn temp_dir(tag: &str) -> PathBuf {
+    allow_plaintext_host_key();
     let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
     let dir = std::env::temp_dir().join(format!("dirgha-dialout-{tag}-{}-{stamp}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
