@@ -1,9 +1,17 @@
 /**
- * Windows adapter. Full JobObject + integrity-level restriction needs a
- * native helper; v1 relies on path + environment scoping plus a
- * dedicated child process group and falls back to noop semantics for
- * actual containment. Declared as platform 'windows' so telemetry can
- * surface the status accurately.
+ * Windows adapter.
+ *
+ * v1 applies no OS containment: full JobObject + integrity-level restriction
+ * needs a native helper that has not shipped. `exec` runs the command directly
+ * and only sets three environment labels, none of which anything reads.
+ *
+ * `available()` therefore returns false. It used to return true on win32, which
+ * made `shell.ts`'s strict gate (`platform !== "noop" && available()`) pass, so
+ * `/sandbox strict` reported itself active while running commands with no
+ * containment and full network. Returning false routes strict mode to its
+ * "no real OS sandbox is available" refusal and lets auto mode fall back to a
+ * direct spawn - the same path a Linux host without bubblewrap takes. The
+ * platform label stays 'windows' so telemetry can still say what was detected.
  */
 
 import type { SandboxAdapter, SandboxExecOptions, SandboxResult } from './iface.js';
@@ -13,7 +21,8 @@ export class WindowsSandbox implements SandboxAdapter {
   readonly platform = 'windows' as const;
 
   async available(): Promise<boolean> {
-    return process.platform === 'win32';
+    // See the module comment: there is no containment to claim yet.
+    return false;
   }
 
   async exec(opts: SandboxExecOptions): Promise<SandboxResult> {

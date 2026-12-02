@@ -130,19 +130,16 @@ describe("selectSandbox — explicit overrides (DIRGHA_SANDBOX)", () => {
     expect(accessMock).not.toHaveBeenCalled();
   });
 
-  it("silently ignores an unrecognized override instead of failing fast", async () => {
-    // 'chroot' is not an adapter name. The selector ignores it rather than
-    // throwing, then runs auto-detection. Combined with a host where
-    // nothing is usable, a typo in DIRGHA_SANDBOX quietly degrades to
-    // noop with no error anywhere. Pinned as current behavior — reported.
+  it("refuses an unrecognized override instead of ignoring it", async () => {
+    // 'chroot' is not an adapter name. This used to be ignored and fall through
+    // to auto-detection - and on a host where nothing is usable, to noop - so a
+    // typo in DIRGHA_SANDBOX silently produced no containment at all.
     stubAvailable([BWRAP]);
-    expect(await selectSandbox("chroot")).toBeInstanceOf(BwrapSandbox);
+    await expect(selectSandbox("chroot")).rejects.toThrow(/Unknown sandbox "chroot"/);
   });
 
-  it("an unrecognized override with nothing available silently degrades to noop", async () => {
-    const sb = await selectSandbox("seatblet"); // typo for 'seatbelt'
-    expect(sb).toBeInstanceOf(NoopSandbox);
-    expect(sb.platform).toBe("noop");
+  it("refuses a misspelled override even when nothing else is available", async () => {
+    await expect(selectSandbox("seatblet")).rejects.toThrow(/Unknown sandbox "seatblet"/); // typo for 'seatbelt'
   });
 
   it("reads the DIRGHA_SANDBOX environment variable when no override is passed", async () => {

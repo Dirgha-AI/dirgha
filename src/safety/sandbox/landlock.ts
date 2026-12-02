@@ -12,7 +12,6 @@
 
 import type { SandboxAdapter, SandboxExecOptions, SandboxResult } from './iface.js';
 import { BwrapSandbox } from './bwrap.js';
-import { NoopSandbox } from './noop.js';
 
 export class LandlockSandbox implements SandboxAdapter {
   readonly platform = 'linux' as const;
@@ -24,6 +23,14 @@ export class LandlockSandbox implements SandboxAdapter {
   async exec(opts: SandboxExecOptions): Promise<SandboxResult> {
     const bwrap = new BwrapSandbox();
     if (await bwrap.available()) return bwrap.exec(opts);
-    return new NoopSandbox().exec(opts);
+    // This used to hand the command to NoopSandbox, which runs it as the current
+    // user with no isolation and merely relabels the result 'noop'. `shell.ts`
+    // survives that because it re-checks available(), but any embedder calling
+    // exec() directly got an unsandboxed command it had asked to contain.
+    // Refuse instead: a sandbox that silently becomes a no-op is worse than one
+    // that fails, because the caller cannot tell.
+    throw new Error(
+      'LandlockSandbox cannot contain this command: no native Landlock helper and no bubblewrap on this host. Refusing to run it uncontained.',
+    );
   }
 }

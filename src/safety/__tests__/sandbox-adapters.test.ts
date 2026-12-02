@@ -357,6 +357,9 @@ describe("BwrapSandbox (Linux bubblewrap)", () => {
       "--unshare-pid",
       "--unshare-uts",
       "--unshare-cgroup-try",
+      // `--` ends bubblewrap's option parsing so a payload element that begins
+      // with `--` cannot be read as a bwrap flag (e.g. --dev-bind / /).
+      "--",
       "/bin/sh", "-c", "make",
     ]);
     // Spawn options pass the caller's cwd/env through unchanged.
@@ -443,24 +446,18 @@ describe("LandlockSandbox (Linux Landlock — v1 delegates to bwrap)", () => {
     expect(result.platform).toBe("linux-bwrap");
   });
 
-  it("FINDING (pinned): when bwrap is missing, exec() silently degrades to UNSANDBOXED execution", async () => {
-    // The adapter's entire purpose is containment, but with no bwrap
-    // present it hands the command to NoopSandbox: the payload runs as
-    // the current user with NO isolation, merely *labeled* 'noop'.
-    // This is fail-open. It is reachable: select.ts's
-    // DIRGHA_SANDBOX=landlock override returns this adapter without an
-    // availability check, and any direct consumer of the adapter (SDK,
-    // embedder) that calls exec() without re-checking available() gets
-    // silent unsandboxed execution. shell.ts's strict mode survives only
-    // because it independently re-checks available(). exec() should
-    // throw (fail closed) instead of running unsandboxed — flip this test
-    // when fixed.
-    const result = await runAndSettle(new LandlockSandbox(), baseOpts(), { stdout: "hi" });
-    const rec = lastSpawn();
-    expect(rec.file).toBe("/bin/sh"); // raw payload — NO wrapper binary
-    expect(rec.args).toEqual(["-c", "echo hi"]);
-    expect(result.platform).toBe("noop");
-    expect(result.stdout).toBe("hi");
+  it("refuses rather than running uncontained when bwrap is missing", async () => {
+    // This adapter's entire purpose is containment. With no bwrap present it used
+    // to hand the command to NoopSandbox, so the payload ran as the current user
+    // with no isolation and was merely relabelled 'noop'. That was reachable
+    // through the DIRGHA_SANDBOX=landlock override, which returns this adapter
+    // without an availability check, and through any embedder calling exec()
+    // directly. It fails closed now.
+    // Call exec() directly rather than through runAndSettle(): that helper drives
+    // a spawn, and the whole point is that no spawn happens here. Assert on the
+    // spawn mock, because lastSpawn() throws when nothing was spawned.
+    await expect(new LandlockSandbox().exec(baseOpts())).rejects.toThrow(/Refusing to run it uncontained/);
+    expect(spawnMock).not.toHaveBeenCalled();
   });
 });
 
@@ -585,9 +582,13 @@ describe("SeatbeltSandbox (macOS sandbox-exec)", () => {
 // ────────────────────────────────────────────────────────────
 
 describe("WindowsSandbox (advisory labeling — no OS containment in v1)", () => {
-  it("derives availability from process.platform", async () => {
+  it("reports itself unavailable on every platform until real containment exists", async () => {
+    // It used to return true on win32, which let shell.ts's strict gate
+    // (`platform !== "noop" && available()`) pass while exec() provided no
+    // containment at all and set three env labels nothing reads. Returning false
+    // routes strict mode to its "no real OS sandbox is available" refusal.
     stubProcessPlatform("win32");
-    await expect(new WindowsSandbox().available()).resolves.toBe(true);
+    await expect(new WindowsSandbox().available()).resolves.toBe(false);
     stubProcessPlatform("linux");
     await expect(new WindowsSandbox().available()).resolves.toBe(false);
   });

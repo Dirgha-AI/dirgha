@@ -42,7 +42,13 @@ export class BwrapSandbox implements SandboxAdapter {
     args.push('--unshare-ipc', '--unshare-pid', '--unshare-uts', '--unshare-cgroup-try');
     const result = await runDirect({
       ...opts,
-      command: [BWRAP, ...args, ...opts.command],
+      // `--` ends bubblewrap's own option parsing. Without it a command element
+      // beginning with `--` (see the argv contract in iface.ts - command is
+      // string[]) is parsed as a bwrap flag, and `--dev-bind / /` or
+      // `--bind / /` would remount host paths into the jail. Safe today only
+      // because shell.ts always passes ['/bin/sh','-c',script]; this stops it
+      // depending on every caller behaving.
+      command: [BWRAP, ...args, '--', ...opts.command],
     }, 'linux-bwrap');
     return result;
   }
