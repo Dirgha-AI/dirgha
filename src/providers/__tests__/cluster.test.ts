@@ -196,6 +196,28 @@ describe("ClusterProvider request shape", () => {
     expect(outgoing(fetchMock, 2).body.model).toBe("mistral-7b");
   });
 
+  /**
+   * The bearer is a shared secret the operator sets, not a fixed literal. The
+   * daemon enforces it only when DIRGHA_CLUSTER_TOKEN is set (it binds loopback
+   * by default and refuses a routable bind without one), so both sides read the
+   * same variable.
+   */
+  it("sends DIRGHA_CLUSTER_TOKEN when it is set, and the local default otherwise", async () => {
+    const fetchMock = healthyStream();
+    vi.stubGlobal("fetch", fetchMock);
+
+    await collect(new ClusterProvider({}).stream(req()));
+    expect(outgoing(fetchMock, 0).headers.Authorization).toBe("Bearer dirgha-cluster-local");
+
+    process.env.DIRGHA_CLUSTER_TOKEN = "operator-secret";
+    try {
+      await collect(new ClusterProvider({}).stream(req()));
+      expect(outgoing(fetchMock, 1).headers.Authorization).toBe("Bearer operator-secret");
+    } finally {
+      delete process.env.DIRGHA_CLUSTER_TOKEN;
+    }
+  });
+
   it("sends temperature, max_tokens and tools only when the request carries them", async () => {
     const fetchMock = healthyStream();
     vi.stubGlobal("fetch", fetchMock);

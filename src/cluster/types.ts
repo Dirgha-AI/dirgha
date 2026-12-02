@@ -44,6 +44,13 @@ export interface ClusterTopology {
 export interface ClusterDaemonOptions {
   port?: number;
   host?: string;
+  /**
+   * Shared bearer secret. Defaults to DIRGHA_CLUSTER_TOKEN. Required when `host`
+   * is not loopback: the daemon refuses to bind a routable address without one,
+   * because anything that can reach the port can otherwise drive inference on
+   * the machine.
+   */
+  token?: string;
   clusterName?: string;
   localMemoryBytes?: number;
   backend?: ComputeBackend;

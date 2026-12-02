@@ -4,22 +4,46 @@
  * Exposes OpenAI-compatible (`/v1/chat/completions`) and Anthropic-compatible (`/v1/messages`)
  * HTTP and SSE streaming endpoints for peer-to-peer distributed inference on port 54125.
  *
+ * AUTHENTICATION is a shared bearer secret, not a signature. Set
+ * DIRGHA_CLUSTER_TOKEN (or pass `token`) and every endpoint except /health then
+ * requires `Authorization: Bearer <token>`. There is no Ed25519 signing on this
+ * transport and no per-request verification beyond that secret - an earlier
+ * commit message described "Ed25519 token auth and a 70-byte secure frame
+ * transport", neither of which exists here.
+ *
+ * The daemon binds 127.0.0.1 by default and REFUSES to start on a routable host
+ * without a token, because anything that can reach the port can otherwise drive
+ * inference on the machine.
+ *
  * Licensed under the Apache License, Version 2.0.
  */
 
 import * as http from "node:http";
+import { timingSafeEqual } from "node:crypto";
 import { computeLayerPartitions, simulatePipelineStream } from "./pipeline.js";
 import type { ClusterDaemonOptions, ClusterNode, ClusterTopology } from "./types.js";
+
+/** Constant-time compare, so a wrong token cannot be found a byte at a time. */
+function tokenMatches(presented: string, expected: string): boolean {
+  const a = Buffer.from(presented, "utf8");
+  const b = Buffer.from(expected, "utf8");
+  if (a.length !== b.length) return false;
+  return timingSafeEqual(a, b);
+}
+
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "::1", "localhost"]);
 
 export class ClusterDaemon {
   readonly port: number;
   readonly host: string;
+  private readonly token: string;
   private server: http.Server | null = null;
   private topology: ClusterTopology;
 
   constructor(options: ClusterDaemonOptions = {}) {
     this.port = options.port ?? 54125;
     this.host = options.host ?? "127.0.0.1";
+    this.token = options.token ?? process.env.DIRGHA_CLUSTER_TOKEN ?? "";
 
     const localNodeId = `node_${Math.random().toString(16).slice(2, 10)}`;
     const clusterName = options.clusterName ?? "dirgha-cluster";
@@ -63,6 +87,19 @@ export class ClusterDaemon {
   }
 
   start(): Promise<http.Server> {
+    // Refuse to expose an unauthenticated inference endpoint. Loopback stays
+    // allowed without a token - that is how the local default works today - but a
+    // routable bind must present a shared secret, because anything that can reach
+    // the port would otherwise drive inference on this machine.
+    if (!LOOPBACK_HOSTS.has(this.host) && !this.token) {
+      return Promise.reject(
+        new Error(
+          `Refusing to bind the cluster daemon to ${this.host} without a token. ` +
+            `Set DIRGHA_CLUSTER_TOKEN on the daemon and on every client, or bind 127.0.0.1.`,
+        ),
+      );
+    }
+
     return new Promise((resolve, reject) => {
       const server = http.createServer((req, res) => {
         const url = new URL(req.url || "/", `http://${this.host}:${this.port}`);
@@ -77,6 +114,19 @@ export class ClusterDaemon {
           res.writeHead(204);
           res.end();
           return;
+        }
+
+        // Health stays open so a monitor can probe a daemon whose token it does
+        // not hold. Every other path needs the shared secret when one is set.
+        const openPath = pathname === "/health" || pathname === "/v1/health";
+        if (this.token && !openPath) {
+          const presented = req.headers.authorization ?? "";
+          const expected = `Bearer ${this.token}`;
+          if (!tokenMatches(presented, expected)) {
+            res.writeHead(401, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ error: { message: "Invalid or missing cluster token" } }));
+            return;
+          }
         }
 
         // 1. Health endpoint

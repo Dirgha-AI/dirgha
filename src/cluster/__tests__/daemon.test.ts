@@ -108,3 +108,101 @@ describe("ClusterDaemon HTTP & Streaming Server", () => {
     expect(text).toContain("event: message_stop");
   });
 });
+
+/**
+ * The coordinator had NO authentication: the client sent a hardcoded bearer and
+ * the daemon never read the header at all, on a default bind of 127.0.0.1. These
+ * cover the shared-secret check and, more importantly, the refusal to bind a
+ * routable address without one.
+ */
+describe("ClusterDaemon authentication", () => {
+  const TEST_PORT = 54198;
+  const baseUrl = `http://127.0.0.1:${TEST_PORT}`;
+  const TOKEN = "test-cluster-token";
+  let daemon: ClusterDaemon;
+
+  beforeAll(async () => {
+    daemon = new ClusterDaemon({ port: TEST_PORT, token: TOKEN, clusterName: "test-auth-cluster" });
+    await daemon.start();
+  });
+
+  afterAll(async () => {
+    await daemon.stop();
+  });
+
+  it("leaves /health open so a monitor without the token can still probe it", async () => {
+    const res = await fetch(`${baseUrl}/health`);
+    expect(res.status).toBe(200);
+  });
+
+  it("refuses a data path with no Authorization header", async () => {
+    const res = await fetch(`${baseUrl}/v1/models`);
+    expect(res.status).toBe(401);
+    const json = (await res.json()) as { error: { message: string } };
+    expect(json.error.message).toMatch(/cluster token/);
+  });
+
+  it("refuses a wrong token", async () => {
+    const res = await fetch(`${baseUrl}/api/cluster/topology`, {
+      headers: { Authorization: "Bearer not-the-token" },
+    });
+    expect(res.status).toBe(401);
+  });
+
+  it("refuses a token of the right length but wrong content", async () => {
+    // Guards the constant-time compare: a length-only check would pass this.
+    const sameLength = "x".repeat(TOKEN.length);
+    const res = await fetch(`${baseUrl}/api/cluster/topology`, {
+      headers: { Authorization: `Bearer ${sameLength}` },
+    });
+    expect(res.status).toBe(401);
+  });
+
+  it("accepts the right token", async () => {
+    const res = await fetch(`${baseUrl}/api/cluster/topology`, {
+      headers: { Authorization: `Bearer ${TOKEN}` },
+    });
+    expect(res.status).toBe(200);
+  });
+
+  it("accepts the right token on a POST as well", async () => {
+    const res = await fetch(`${baseUrl}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` },
+      body: JSON.stringify({
+        model: "llama-3.3-70b",
+        messages: [{ role: "user", content: "authorised" }],
+        stream: false,
+      }),
+    });
+    expect(res.status).toBe(200);
+  });
+});
+
+describe("ClusterDaemon refuses to expose an unauthenticated endpoint", () => {
+  it("will not bind a routable host without a token", async () => {
+    const daemon = new ClusterDaemon({ port: 54197, host: "0.0.0.0" });
+    await expect(daemon.start()).rejects.toThrow(/Refusing to bind the cluster daemon to 0\.0\.0\.0/);
+    await daemon.stop();
+  });
+
+  it("will not bind a routable host even when DIRGHA_CLUSTER_TOKEN is only on the env", async () => {
+    const previous = process.env.DIRGHA_CLUSTER_TOKEN;
+    delete process.env.DIRGHA_CLUSTER_TOKEN;
+    try {
+      const daemon = new ClusterDaemon({ port: 54197, host: "192.168.1.10" });
+      await expect(daemon.start()).rejects.toThrow(/without a token/);
+      await daemon.stop();
+    } finally {
+      if (previous === undefined) delete process.env.DIRGHA_CLUSTER_TOKEN;
+      else process.env.DIRGHA_CLUSTER_TOKEN = previous;
+    }
+  });
+
+  it("allows loopback with no token, which is the local default", async () => {
+    const daemon = new ClusterDaemon({ port: 54197 });
+    const server = await daemon.start();
+    expect(server.listening).toBe(true);
+    await daemon.stop();
+  });
+});

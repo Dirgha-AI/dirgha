@@ -14,15 +14,23 @@ import { ProviderError } from "./iface.js";
 import { streamChatCompletions } from "./openai-compat.js";
 
 const DEFAULT_CLUSTER_BASE = "http://localhost:54125/v1";
+/** The coordinator's default shared secret. Override with DIRGHA_CLUSTER_TOKEN. */
+const DEFAULT_CLUSTER_TOKEN = "dirgha-cluster-local";
 
 export class ClusterProvider implements Provider {
   readonly id = "cluster";
   private readonly baseUrl: string;
   private readonly timeoutMs: number;
+  private readonly token: string;
 
   constructor(config: ProviderConfig = {}) {
     this.baseUrl = (config.baseUrl ?? DEFAULT_CLUSTER_BASE).replace(/\/+$/, "");
     this.timeoutMs = config.timeoutMs ?? 180_000;
+    // Sent as the API key because the endpoint is OpenAI-compatible. It is a
+    // shared bearer secret, NOT a signature, and the daemon only checks it when
+    // DIRGHA_CLUSTER_TOKEN is set - it binds 127.0.0.1 by default and refuses a
+    // routable bind without one. Set the same value on both sides to require it.
+    this.token = process.env.DIRGHA_CLUSTER_TOKEN ?? DEFAULT_CLUSTER_TOKEN;
   }
 
   supportsTools(_modelId: string): boolean {
@@ -39,7 +47,7 @@ export class ClusterProvider implements Provider {
       yield* streamChatCompletions({
         providerName: this.id,
         endpoint: `${this.baseUrl}/chat/completions`,
-        apiKey: "dirgha-cluster-local",
+        apiKey: this.token,
         model,
         messages: req.messages,
         tools: req.tools,
