@@ -19,7 +19,7 @@ const probes = [
     id: "anthropic",
     keyEnv: "ANTHROPIC_API_KEY",
     url: "https://api.anthropic.com/v1/messages",
-    model: process.env.ANTHROPIC_PROBE_MODEL || "claude-sonnet-5-5",
+    model: process.env.ANTHROPIC_PROBE_MODEL || "claude-haiku-4-5-20251001",
     headers: (key) => ({
       "x-api-key": key,
       "anthropic-version": "2023-06-01",
@@ -86,11 +86,18 @@ async function runProbe(probe) {
 }
 
 // OpenAI-compatible probes need a model name; default to each provider's
-// catalogue head via the CLI when no explicit probe model is set.
+// cheapest catalogue model.
+//
+// The probe exists to prove the credential and the wire format work, so the
+// smallest model is the right choice: it costs almost nothing and it is the id
+// most likely to stay available. Every id below MUST exist in that provider's
+// catalogue under src/providers/, or the probe reports a failure for a model
+// that was never real. Two ids here previously did not exist (gpt-5.1,
+// cerebras/gpt-oss-120b), so the nightly would have failed on its own typo.
 async function defaultModel(probe) {
-  if (probe.id === "openai") return "gpt-5.1";
-  if (probe.id === "deepseek") return "deepseek-chat";
-  if (probe.id === "cerebras") return "cerebras/gpt-oss-120b";
+  if (probe.id === "openai") return "gpt-4o-mini"; // $0.15 / $0.60 per M tokens
+  if (probe.id === "deepseek") return "deepseek-v4-flash"; // $0.07 / $0.28 per M tokens
+  if (probe.id === "cerebras") return "llama-3.1-8b"; // free during the preview tier
   return undefined;
 }
 
