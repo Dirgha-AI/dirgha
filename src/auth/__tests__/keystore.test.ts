@@ -1,5 +1,14 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { mkdtempSync, mkdirSync, rmSync, statSync, writeFileSync, readFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  mkdirSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+  readFileSync,
+} from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,15 +18,38 @@ import {
   saveKey,
 } from "../keystore.js";
 
+// Only `rename` is replaced below; every other node:fs/promises binding is the
+// real one. The failure code is toggled per test so unrelated cases keep the
+// genuine atomic-rename behaviour.
+const renameControl = vi.hoisted(() => ({ code: null as string | null }));
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  return {
+    ...actual,
+    rename: async (from: string, to: string) => {
+      const code = renameControl.code;
+      if (code) {
+        const error = new Error(`rename failed: ${code}`) as NodeJS.ErrnoException;
+        error.code = code;
+        throw error;
+      }
+      return actual.rename(from, to);
+    },
+  };
+});
+
 let dir = "";
 let path = "";
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "dirgha-keystore-"));
   path = join(dir, "nested", "keys.json");
+  renameControl.code = null;
 });
 
 afterEach(() => {
+  renameControl.code = null;
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -71,6 +103,30 @@ describe("saveKey", () => {
     expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ A_API_KEY: "a" });
     const { readdirSync } = await import("node:fs");
     expect(readdirSync(join(dir, "nested"))).toEqual(["keys.json"]);
+  });
+});
+
+describe("saveKey rename fallback", () => {
+  it("copies the temp file over the target when rename fails with EPERM", async () => {
+    renameControl.code = "EPERM";
+
+    await saveKey("OPENROUTER_API_KEY", "sk-or", path);
+
+    expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({
+      OPENROUTER_API_KEY: "sk-or",
+    });
+    expect(process.env.OPENROUTER_API_KEY).toBe("sk-or");
+    expect(readdirSync(join(dir, "nested"))).toEqual(["keys.json"]);
+    delete process.env.OPENROUTER_API_KEY;
+  });
+
+  it("rethrows other rename failures and removes the temp file", async () => {
+    renameControl.code = "ENOSPC";
+
+    await expect(saveKey("A_API_KEY", "a", path)).rejects.toThrow("ENOSPC");
+
+    expect(existsSync(path)).toBe(false);
+    expect(readdirSync(join(dir, "nested"))).toEqual([]);
   });
 });
 

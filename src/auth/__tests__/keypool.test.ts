@@ -1,5 +1,15 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync, readFileSync } from "node:fs";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,10 +26,33 @@ import {
   type Pool,
 } from "../keypool.js";
 
+// Only `stat` is intercepted, and only for a path a single test opts into via
+// `statControl.failFor`; every other binding (and every other call) is real.
+// A stat that fails while `writeFile(..., { flag: "wx" })` still throws EEXIST
+// is the portable way to drive the post-loop lock-recovery branch, since
+// symlinks (the obvious alternative) are unavailable on stock Windows.
+const statControl = vi.hoisted(() => ({ failFor: null as string | null }));
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  return {
+    ...actual,
+    stat: async (target: any, ...rest: any[]) => {
+      if (statControl.failFor !== null && String(target) === statControl.failFor) {
+        const error = new Error("ENOENT: raced lock") as NodeJS.ErrnoException;
+        error.code = "ENOENT";
+        throw error;
+      }
+      return (actual.stat as (...args: any[]) => Promise<unknown>)(target, ...rest);
+    },
+  };
+});
+
 let home = "";
 
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), "dirgha-keypool-"));
+  statControl.failFor = null;
 });
 
 afterEach(() => {
@@ -72,6 +105,84 @@ describe("pool storage", () => {
     await addEntry("GROQ_API_KEY", "gsk-1", { home });
     const onDisk = JSON.parse(readFileSync(poolPath(home), "utf8")) as Pool;
     expect(onDisk.GROQ_API_KEY[0].value).toBe("gsk-1");
+  });
+});
+
+describe("lock handling", () => {
+  const lockFile = () => join(home, ".dirgha", "keypool.json.lock");
+
+  it("steals a lock older than the timeout and publishes the entry", async () => {
+    mkdirSync(join(home, ".dirgha"), { recursive: true });
+    writeFileSync(lockFile(), "999999");
+    const stale = new Date(Date.now() - 60_000);
+    utimesSync(lockFile(), stale, stale);
+
+    const entry = await addEntry("X_API_KEY", "v", { home });
+
+    expect(entry.value).toBe("v");
+    expect((await readPool(home)).X_API_KEY).toHaveLength(1);
+    expect(existsSync(lockFile())).toBe(false);
+  });
+
+  it("gives up after the retry budget when a fresh lock is held", async () => {
+    mkdirSync(join(home, ".dirgha"), { recursive: true });
+    writeFileSync(lockFile(), "999999");
+    const fresh = new Date();
+    utimesSync(lockFile(), fresh, fresh);
+
+    // The retry sleep is 100ms x 30; clamp every timer to 0ms so the loop
+    // drains in milliseconds without leaving a multi-second real sleep.
+    const realSetTimeout = globalThis.setTimeout;
+    const spy = vi
+      .spyOn(globalThis, "setTimeout")
+      .mockImplementation(((fn: () => void) => realSetTimeout(fn, 0)) as typeof setTimeout);
+    try {
+      await expect(addEntry("X_API_KEY", "v", { home })).rejects.toThrow(
+        /Could not acquire keypool lock/,
+      );
+    } finally {
+      spy.mockRestore();
+    }
+    expect(existsSync(poolPath(home))).toBe(false);
+  });
+
+  it("recovers the lock after the retry budget when it cannot be stat'd", async () => {
+    mkdirSync(join(home, ".dirgha"), { recursive: true });
+    const lock = lockFile();
+    writeFileSync(lock, "999999");
+    // The lock exists (so the exclusive create keeps failing) but is never
+    // visible to stat, forcing the exhaustion path at the end of acquireLock.
+    statControl.failFor = lock;
+
+    const entry = await (async () => {
+      const realSetTimeout = globalThis.setTimeout;
+      const spy = vi
+        .spyOn(globalThis, "setTimeout")
+        .mockImplementation(((fn: () => void) => realSetTimeout(fn, 0)) as typeof setTimeout);
+      try {
+        return await addEntry("X_API_KEY", "v", { home });
+      } finally {
+        spy.mockRestore();
+        statControl.failFor = null;
+      }
+    })();
+
+    expect(entry.value).toBe("v");
+    expect((await readPool(home)).X_API_KEY).toHaveLength(1);
+    expect(existsSync(lock)).toBe(false);
+  });
+
+  it("unlinks the temp file and rethrows when the pool cannot be published", async () => {
+    const dir = join(home, ".dirgha");
+    mkdirSync(dir, { recursive: true });
+    // A directory sitting where the pool file must be renamed into place makes
+    // the atomic publish fail after the temp file has been written.
+    mkdirSync(poolPath(home));
+
+    await expect(addEntry("X_API_KEY", "v", { home })).rejects.toThrow();
+
+    expect(readdirSync(dir).filter((name) => name.includes(".tmp-"))).toEqual([]);
+    expect(existsSync(lockFile())).toBe(false);
   });
 });
 
