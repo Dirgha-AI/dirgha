@@ -11,8 +11,8 @@ description = "Bounded turn stepper implementing DeepSeek Harness (dsh) waterfal
 
 [dependencies]
 blake3 = { workspace = true }
-dirgha-core = { version = "2.0.3", path = "../dirgha-core" }
-llm-router = { version = "2.0.3", path = "../llm-router" }
-lokahi-gate = { version = "2.0.3", path = "../lokahi-gate" }
+dirgha-core = { version = "2.0.4", path = "../dirgha-core" }
+llm-router = { version = "2.0.4", path = "../llm-router" }
+lokahi-gate = { version = "2.0.4", path = "../lokahi-gate" }
 serde = { workspace = true }
 serde_json = { workspace = true }

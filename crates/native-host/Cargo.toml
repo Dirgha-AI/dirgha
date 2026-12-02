@@ -17,13 +17,13 @@ path = "src/main.rs"
 blake3 = { workspace = true }
 hex = { workspace = true }
 libc = "0.2"
-agent-loop = { version = "2.0.3", path = "../agent-loop" }
-arniko-audit = { version = "2.0.3", path = "../arniko-audit" }
-dirgha-core = { version = "2.0.3", path = "../dirgha-core" }
-dtrack-rs = { version = "2.0.3", path = "../dtrack-rs" }
-flywheel-engine = { version = "2.0.3", path = "../flywheel-engine" }
-llm-router = { version = "2.0.3", path = "../llm-router" }
-lokahi-gate = { version = "2.0.3", path = "../lokahi-gate" }
-memory-mgp = { version = "2.0.3", path = "../memory-mgp" }
+agent-loop = { version = "2.0.4", path = "../agent-loop" }
+arniko-audit = { version = "2.0.4", path = "../arniko-audit" }
+dirgha-core = { version = "2.0.4", path = "../dirgha-core" }
+dtrack-rs = { version = "2.0.4", path = "../dtrack-rs" }
+flywheel-engine = { version = "2.0.4", path = "../flywheel-engine" }
+llm-router = { version = "2.0.4", path = "../llm-router" }
+lokahi-gate = { version = "2.0.4", path = "../lokahi-gate" }
+memory-mgp = { version = "2.0.4", path = "../memory-mgp" }
 serde = { workspace = true }
 serde_json = { workspace = true }

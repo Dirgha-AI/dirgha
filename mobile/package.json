@@ -1,6 +1,6 @@
 {
   "name": "@dirgha/mobile",
-  "version": "2.0.3",
+  "version": "2.0.4",
   "private": true,
   "description": "Capacitor 7 native wrapper for the live Dirgha Mobile PWA",
   "scripts": {

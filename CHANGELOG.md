@@ -2,6 +2,44 @@
 
 All notable changes are tracked here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); we use [Semantic Versioning](https://semver.org/).
 
+## [2.0.4] - 2026-12-02
+
+Releases the self-hostable control plane, the LOKAHI-gated MCP client and ACP agent hosting, session
+import, and the team layer, on top of 2.0.3's host-scoped execution. The npm package name and scope
+are unchanged (`@dirgha/code`).
+
+### Added
+- **Self-hostable control plane (`packages/control-plane`):** scrypt passwords, cookie sessions with
+  CSRF, workspaces, `drg_live_` API tokens, generic OIDC single sign-on, LOKAHI policy manifests,
+  human approvals, a trace ledger with an independent verifier, and Arniko evidence ingest (SARIF,
+  CycloneDX, OpenVEX, CSAF).
+- **MCP client with risk-gated tool calls**, a server registry with sealed environments, and an MCP
+  server allowlist enforced at import time.
+- **ACP agent hosting behind the LOKAHI approval gate**, so an external agent's actions are gated and
+  receipted like any other tool call.
+- **Session import** for on-disk Claude Code, Codex and OpenCode sessions (`dirgha import`).
+- **Team layer:** run records, shares, invites, seats (community 5, pilot 10, team 25, enterprise
+  unlimited), approval routing and comments, with a published wire contract and an end-to-end demo.
+- **Desktop control-plane cockpit:** trace verification, a 45-second approval drawer, and side-by-side
+  diffs.
+
+### Security
+- **AES-GCM authentication tags are pinned to 16 bytes**, so a truncated tag is rejected.
+- **`child_process` uses argv spawning instead of a shell** for non-literal commands.
+- **MCP environments are sealed**, approvals are single-use, OIDC state is replay-checked, and file
+  access is RBAC-checked.
+- Trailing-dot secret paths are refused, npm CVEs are patched, and the OpenCode bridge redacts SSE
+  secrets.
+
+### Fixed
+- Removed the phantom unpublished `@dirgha/sdk` placeholder and every reference to it.
+- `arniko-audit` enumerates a held directory handle portably, without rebinding by pathname.
+- Windows private-path ownership accepts the token-owner SID, so an elevated token no longer rejects
+  the files it has just hardened.
+- `dirgha-hostd` tests opt into the documented non-Windows plaintext key posture, so the Rust suite
+  passes on Linux as well as Windows.
+- A missed `/api` route answers 404 JSON, never the SPA shell.
+
 ## [2.0.3] - 2026-11-28
 
 Public suite release advancing cleanly past the 2026-11-23 `2.0.2` public changelog note. Adds end-to-end host-scoped execution with Noise XX dial-out transport, per-host anchored ledger segments, strict audit writes, and public-tree hygiene.

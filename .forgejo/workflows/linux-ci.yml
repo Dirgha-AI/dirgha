@@ -1,8 +1,8 @@
-name: Linux 2.0.3 Gate
+name: Linux 2.0.4 Gate
 
 on:
   push:
-    branches: [main, release/2.0.3]
+    branches: [main, release/2.0.4]
   pull_request:
   workflow_dispatch:
 
@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   linux:
-    name: Linux 2.0.3 Gate
+    name: Linux 2.0.4 Gate
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:

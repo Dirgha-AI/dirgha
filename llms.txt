@@ -1,6 +1,6 @@
 # Dirgha
 
-> **Dirgha 2.0.3 scope:** local coding agent, loopback SSE gateway, host-scoped
+> **Dirgha 2.0.4 scope:** local coding agent, loopback SSE gateway, host-scoped
 > execution (`hostd`, Noise XX dial-out channel, opaque relay, offline-verifiable
 > per-host receipts), signed approvals, strict audit sink, built-in Arniko
 > scanning, desktop sidecar, and installation. The full release gate is Linux-first.

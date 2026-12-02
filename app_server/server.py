@@ -17,7 +17,7 @@ from .workflow import Notifier, WorkflowRunner
 MAX_FRAME_BYTES = 4 * 1024 * 1024
 
 PROTOCOL_NAME = "dirgha.rpc"
-SERVER_INFO = {"name": "dirgha-app-server", "version": "2.0.3"}
+SERVER_INFO = {"name": "dirgha-app-server", "version": "2.0.4"}
 
 
 class AppServer:

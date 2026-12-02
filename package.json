@@ -1,6 +1,6 @@
 {
   "name": "@dirgha/code",
-  "version": "2.0.3",
+  "version": "2.0.4",
   "description": "Dirgha — open-source local coding agent, loopback SSE gateway, host-scoped execution with offline-verifiable receipts, deterministic LOKAHI policy, and built-in Arniko security scanning.",
   "license": "Apache-2.0",
   "author": "Salik Shah",

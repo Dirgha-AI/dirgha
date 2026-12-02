@@ -83,7 +83,7 @@ Switch profiles per session (`--profile team`, `--lokahi`, `--arniko`), or deplo
 
 Dirgha is part of the [Dirgha AI](https://github.com/Dirgha-AI) open-source stack:
 
-- **[`Dirgha-AI/dirgha`](https://github.com/Dirgha-AI/dirgha)** (`v2.0.3`, Apache-2.0) — Runtime, loopback gateway, host execution, and this desktop client. Subpackage: [`packages/control-plane`](packages/control-plane) (self-hosted control plane). The deterministic LOKAHI tool gate ships inside `@dirgha/code` at [`src/sdk`](src/sdk) (`DirghaGate`, `DirghaStreamGuard`, Vercel AI and MCP adapters); it is not a separately published npm package.
+- **[`Dirgha-AI/dirgha`](https://github.com/Dirgha-AI/dirgha)** (`v2.0.4`, Apache-2.0) — Runtime, loopback gateway, host execution, and this desktop client. Subpackage: [`packages/control-plane`](packages/control-plane) (self-hosted control plane). The deterministic LOKAHI tool gate ships inside `@dirgha/code` at [`src/sdk`](src/sdk) (`DirghaGate`, `DirghaStreamGuard`, Vercel AI and MCP adapters); it is not a separately published npm package.
 - **[`Dirgha-AI/arniko`](https://github.com/Dirgha-AI/arniko)** (`v0.2.1`, Apache-2.0 OR MPL-2.0) — Pre-release code, IaC, container and supply-chain scanning that states what it proved.
 - **[`Dirgha-AI/lokahi`](https://github.com/Dirgha-AI/lokahi)** (`v1.3.1`, Apache-2.0) — The deterministic, fail-closed policy engine for MCP and VLA robots.
 - **[`Dirgha-AI/abundance`](https://github.com/Dirgha-AI/abundance)** (`v0.1.1` preview, Apache-2.0) — Non-custodial spend authority and payment rail for agents.
