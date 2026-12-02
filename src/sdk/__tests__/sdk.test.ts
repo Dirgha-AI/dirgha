@@ -14,6 +14,7 @@ describe('Dirgha SDK: DirghaGate Core', () => {
 
     expect(decision.allowed).toBe(true);
     expect(decision.verdict).toBe('ALLOW');
+    expect(decision.decision).toBe('allow');
     expect(decision.actionDigest).toBeDefined();
     expect(decision.actionDigest).toHaveLength(64); // SHA-256 hex
   });
@@ -24,6 +25,7 @@ describe('Dirgha SDK: DirghaGate Core', () => {
 
     expect(decision.allowed).toBe(false);
     expect(decision.verdict).toBe('REFUSE');
+    expect(decision.decision).toBe('deny');
     expect(decision.rule).toBe(7);
     expect(decision.reason).toContain("contains forbidden pattern 'rm -rf'");
   });
@@ -34,6 +36,7 @@ describe('Dirgha SDK: DirghaGate Core', () => {
 
     expect(decision.allowed).toBe(false);
     expect(decision.verdict).toBe('ESCALATE');
+    expect(decision.decision).toBe('deny');
     expect(decision.rule).toBe(14);
     expect(decision.requiresApproval).toBe(true);
     expect(decision.approvalStatus).toBe('pending');

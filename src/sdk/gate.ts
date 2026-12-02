@@ -1,5 +1,6 @@
 import * as crypto from 'node:crypto';
 import type { DirghaGateOptions, GateDecision } from './types.js';
+import { verdictToDecision } from '../safety/decision.js';
 
 export class DirghaGate {
   private mode: 'developer' | 'safe-dev' | 'strict';
@@ -35,6 +36,14 @@ export class DirghaGate {
   }
 
   /**
+   * Stamp the standard decision onto a partial decision, so every `GateDecision`
+   * leaves with both the engine verdict and its standard-decision translation.
+   */
+  private withDecision(decision: Omit<GateDecision, 'decision'>): GateDecision {
+    return { ...decision, decision: verdictToDecision(decision.verdict) };
+  }
+
+  /**
    * Evaluates a tool invocation against policy rules
    */
   public async evaluate(tool: string, args: Record<string, unknown> = {}): Promise<GateDecision> {
@@ -42,36 +51,36 @@ export class DirghaGate {
 
     // In developer mode, all calls are permitted
     if (this.mode === 'developer') {
-      return {
+      return this.withDecision({
         allowed: true,
         verdict: 'ALLOW',
         reason: 'Developer mode: all actions permitted',
         actionDigest,
-      };
+      });
     }
 
     // Check allowlist
     if (this.allowedTools && !this.allowedTools.has(tool)) {
-      return {
+      return this.withDecision({
         allowed: false,
         verdict: 'REFUSE',
         rule: 5,
         reason: `Tool '${tool}' is not in the signed manifest allowlist`,
         actionDigest,
-      };
+      });
     }
 
     // Check forbidden keywords across tool name and string arguments
     const serializedArgs = JSON.stringify(args).toLowerCase();
     for (const forbidden of this.forbiddenTools) {
       if (tool.toLowerCase().includes(forbidden) || serializedArgs.includes(forbidden.toLowerCase())) {
-        return {
+        return this.withDecision({
           allowed: false,
           verdict: 'REFUSE',
           rule: 7,
           reason: `Action blocked: contains forbidden pattern '${forbidden}'`,
           actionDigest,
-        };
+        });
       }
     }
 
@@ -81,17 +90,17 @@ export class DirghaGate {
       if (this.onApprovalRequest) {
         const approved = await this.onApprovalRequest({ tool, args, reason: 'Irreversible action requires consent' });
         if (approved) {
-          return {
+          return this.withDecision({
             allowed: true,
             verdict: 'ALLOW',
             reason: 'Irreversible action approved by steward',
             approvalStatus: 'approved',
             actionDigest,
-          };
+          });
         }
       }
 
-      return {
+      return this.withDecision({
         allowed: false,
         verdict: 'ESCALATE',
         rule: 14,
@@ -99,15 +108,15 @@ export class DirghaGate {
         requiresApproval: true,
         approvalStatus: 'pending',
         actionDigest,
-      };
+      });
     }
 
-    return {
+    return this.withDecision({
       allowed: true,
       verdict: 'ALLOW',
       reason: 'Action verified and compliant with policy',
       actionDigest,
-    };
+    });
   }
 
   /**

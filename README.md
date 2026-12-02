@@ -94,7 +94,7 @@ In-depth guides live under [`docs/`](docs/): [getting started](docs/getting-star
 
 **Known limits:**
 
-- The full TypeScript and Rust test suite (151 workspace tests across 13 crates) is verified on Linux.
+- The full TypeScript and Rust test suite (152 workspace tests across 13 crates) is verified on Linux.
 - **Remote execution is a loopback slice.** `hostd` binds `127.0.0.1`. There is no relay deployment, no reconnect or queueing, no key rotation or revocation, and one action runs at a time; a dropped connection exits the daemon and the operator restarts it.
 - Dirgha and Lokahi are application-layer controls. They do not replace OS or container isolation. An independent penetration test is scheduled work, not yet obtained.
 - **Compliance:** SOC 2 Type I and II, ISO 27001 and an independent penetration test are roadmap items, not yet obtained. The same status is published in the [DPA](https://dirgha.ai/dpa).

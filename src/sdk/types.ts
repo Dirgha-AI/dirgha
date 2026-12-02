@@ -1,8 +1,17 @@
+import type { Decision } from '../safety/decision.js';
+
 export type GateVerdict = 'ALLOW' | 'REFUSE' | 'ESCALATE';
 
 export interface GateDecision {
   allowed: boolean;
   verdict: GateVerdict;
+  /**
+   * The standard decision (`allow` | `deny` | `indeterminate` | `not_applicable`),
+   * derived from `verdict` by `safety/decision.ts`. This is the value an
+   * integrator who knows Cedar / XACML / Cerbos should read; `verdict` stays the
+   * engine's own string for compatibility.
+   */
+  decision: Decision;
   reason: string;
   rule?: number;
   requiresApproval?: boolean;
