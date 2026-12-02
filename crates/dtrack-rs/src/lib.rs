@@ -962,6 +962,11 @@ version = "0.2.0"
         )
         .unwrap();
         make_key_private(&redirected_key);
+        // The loader walks every path component with O_NOFOLLOW, so it rejects a path under a
+        // symlinked directory. On macOS $TMPDIR sits under /var, itself a symlink to
+        // /private/var, so the raw test path was rejected before the substitution under test
+        // was even reached. Canonicalise, as the approved key and workspace already are.
+        let redirected_key = fs::canonicalize(&redirected_key).unwrap();
         std::os::unix::fs::symlink(&redirected, &external).unwrap();
 
         let error = load_signing_key_from_approved_path(&approved_key, &workspace).unwrap_err();
