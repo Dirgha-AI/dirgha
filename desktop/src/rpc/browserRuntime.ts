@@ -616,7 +616,7 @@ export class BrowserRuntime implements ClientRuntime {
     this.dispose();
     this.emitStatus(
       "stopped",
-      "Run deepcode web in your terminal to open a new browser access link. No DeepCode account is needed.",
+      "Run dirgha web in your terminal to open a new browser access link. No Dirgha account is needed.",
       "AUTH_REQUIRED",
     );
   }

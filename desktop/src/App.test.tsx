@@ -193,7 +193,7 @@ const creatorSkill = {
   source: "system:system",
   location: "system/bundled/skills/skill-creator",
   originKind: "bundled",
-  originLabel: "DeepCode bundled",
+  originLabel: "Dirgha bundled",
   packageId: CREATOR_SKILL_ID,
   revision: `sha256:${"d".repeat(64)}`,
   defaultPrompt:
@@ -449,7 +449,7 @@ class TestRuntime implements ClientRuntime {
             {
               id: "credential",
               status: "passed",
-              detail: "Credential loaded from DeepCode private storage",
+              detail: "Credential loaded from Dirgha private storage",
               latencyMs: null,
               modelCount: null,
               modelId: null,
@@ -1168,7 +1168,7 @@ class TestRuntime implements ClientRuntime {
 const project: Project = {
   id: "project-1",
   canonicalPath: "/workspace/deepcode",
-  displayName: "DeepCode",
+  displayName: "Dirgha",
   trustState: "trusted",
   settings: {},
   createdAt: "2026-07-16T00:00:00Z",
@@ -1957,7 +1957,7 @@ describe("desktop command center", () => {
       await screen.findByRole("heading", { name: "Repository caretaker" }),
     ).toBeTruthy();
     expect(
-      screen.getByText(/runs while a compatible DeepCode runtime is active/),
+      screen.getByText(/runs while a compatible Dirgha runtime is active/),
     ).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Run now" }));
@@ -3129,7 +3129,7 @@ describe("desktop command center", () => {
     await screen.findByRole("heading", { name: "Application updates" });
     fireEvent.click(screen.getByRole("button", { name: "Check for updates" }));
 
-    expect(await screen.findByText(/DeepCode 0.2.0 is available/)).toBeTruthy();
+    expect(await screen.findByText(/Dirgha 0.2.0 is available/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Install 0.2.0" }));
     await waitFor(() => expect(runtime.updateInstallCount).toBe(1));
   });

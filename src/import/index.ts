@@ -10,7 +10,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { createRequire } from "node:module";
 import { parseClaudeSession, parseCodexSession, parseOpencodeSession } from "./agents.js";
 import type { ImportAgent, ImportedThread } from "./document.js";
 
@@ -87,6 +87,10 @@ function sessionIdFromPath(agent: ImportAgent, path: string): string {
 }
 
 function listOpencodeSessions(dbPath: string): SessionRef[] {
+  // Loaded here rather than at module scope: node:sqlite is experimental, and importing it
+  // eagerly made every CLI command print "ExperimentalWarning: SQLite is an experimental
+  // feature" even when it never opened a database.
+  const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
   const db = new DatabaseSync(dbPath, { readOnly: true });
   try {
     const rows = db

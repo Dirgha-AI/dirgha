@@ -5,8 +5,8 @@
  * it at.
  */
 
-import { DatabaseSync } from "node:sqlite";
 import { existsSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { basename } from "node:path";
 import { zstdDecompressSync } from "node:zlib";
 import {
@@ -204,6 +204,10 @@ export function parseCodexSession(input: Buffer | string, path: string): Importe
 /** OpenCode: `~/.local/share/opencode/opencode.db`, read-only. */
 export function parseOpencodeSession(dbPath: string, sessionId?: string): ImportedThread {
   if (!existsSync(dbPath)) throw new Error(`OpenCode database not found at ${dbPath}`);
+  // Loaded here rather than at module scope: node:sqlite is experimental, and importing it
+  // eagerly made every CLI command print "ExperimentalWarning: SQLite is an experimental
+  // feature" even when it never opened a database.
+  const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
   const db = new DatabaseSync(dbPath, { readOnly: true });
   try {
     const session = (

@@ -103,7 +103,7 @@ export function TrustFolderDialog({
       : preset === "ask"
         ? t(
             "trust.access.detail.ask",
-            "Commands run in the workspace sandbox, and DeepCode asks you before actions that need approval.",
+            "Commands run in the workspace sandbox, and Dirgha asks you before actions that need approval.",
           )
         : preset === "read_only"
           ? t(
@@ -127,7 +127,7 @@ export function TrustFolderDialog({
       <p>
         {t(
           "trust.intro",
-          "Trusting this folder lets DeepCode's agent run commands, edit files and use tools in it:",
+          "Trusting this folder lets Dirgha's agent run commands, edit files and use tools in it:",
         )}
       </p>
       <p>

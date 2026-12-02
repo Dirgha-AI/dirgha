@@ -280,7 +280,7 @@ export function DesktopSidebar({
         </>
       ) : null}
 
-      <nav className={styles.destinations} aria-label={t("sidebar.destinations", "DeepCode destinations")}>
+      <nav className={styles.destinations} aria-label={t("sidebar.destinations", "Dirgha destinations")}>
         <button
           type="button"
           data-active={destination === "threads"}

@@ -1023,6 +1023,8 @@ Subcommands:
                                       policy manifests; run 'dirgha policy --help'
   demo [--keep] [--json]              Zero-key proof: signed LOKAHI manifest,
                                       real policy verdicts, verified trace
+  web [--port=<n>] [--json]           Read-only localhost dashboard (audit /
+                                      cost / ledger), never binds 0.0.0.0
 
 Options:
   -m, --model <id>                    Model id (default from config)

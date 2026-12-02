@@ -6,5 +6,5 @@ const entry =
     : import("./webMain");
 void entry.catch((error) => {
   const root = document.getElementById("root");
-  if (root) root.textContent = `DeepCode could not load: ${String(error)}`;
+  if (root) root.textContent = `Dirgha could not load: ${String(error)}`;
 });

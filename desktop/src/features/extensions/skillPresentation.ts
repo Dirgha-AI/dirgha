@@ -12,12 +12,12 @@ const SOURCE_FOLDERS: Record<SkillInfo["sourceRoot"], string> = {
 
 /**
  * Where a Skill comes from, in words: the settings and folder of a local
- * Skill, DeepCode itself, or the provider that supplies it (by its id).
+ * Skill, Dirgha itself, or the provider that supplies it (by its id).
  */
 export function skillOriginLabel(skill: SkillInfo, t: TFunction): string {
   switch (skill.originKind) {
     case "bundled":
-      return t("skills.origin.bundled", "Built into DeepCode");
+      return t("skills.origin.bundled", "Built into Dirgha");
     case "provider":
       return skill.originLabel;
     case "local": {
