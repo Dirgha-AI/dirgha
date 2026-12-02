@@ -2922,9 +2922,19 @@ foreach ($path in $paths) {
 $identities | Sort-Object -Unique
 $owners | Sort-Object -Unique | ForEach-Object { "OWNER=$_" }
 "#;
+        // Windows PowerShell 5.1 cannot autoload Microsoft.PowerShell.Security when the inherited
+        // PSModulePath also lists PowerShell 7 module directories, which is the case when the suite
+        // runs from a PowerShell 7 session or on a runner that installs PowerShell 7.
+        let windows_ps_module_path = format!(
+            "{}\\Documents\\WindowsPowerShell\\Modules;{}\\WindowsPowerShell\\Modules;{}\\system32\\WindowsPowerShell\\v1.0\\Modules",
+            std::env::var("USERPROFILE").unwrap_or_default(),
+            std::env::var("ProgramFiles").unwrap_or_else(|_| "C:\\Program Files".into()),
+            system_root,
+        );
         let output = Command::new(PathBuf::from(&system_root).join("System32/WindowsPowerShell/v1.0/powershell.exe"))
-            .args(["-NoProfile", "-NonInteractive", "-Command", script])
+            .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script])
             .env("DIRGHA_ACL_TEST_PATHS", serde_json::to_string(&paths).unwrap())
+            .env("PSModulePath", &windows_ps_module_path)
             .output().unwrap();
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         let lines: Vec<&str> = std::str::from_utf8(&output.stdout).unwrap().lines().filter(|line| !line.is_empty()).collect();
