@@ -14,8 +14,8 @@
  * as an artifact with 90-day retention).
  */
 
-import { execSync } from "child_process";
-import { readFileSync, writeFileSync, existsSync, statSync } from "fs";
+import { spawnSync } from "child_process";
+import { readFileSync, writeFileSync, existsSync, statSync, readdirSync, rmSync } from "fs";
 import { fileURLToPath } from "url";
 import { dirname, resolve } from "path";
 
@@ -25,16 +25,26 @@ const TREND_FILE = "/tmp/dirgha-bundle-trend.json";
 
 function measureSize() {
   const pkg = JSON.parse(readFileSync(resolve(ROOT, "package.json"), "utf8"));
-  execSync("npm pack", { cwd: ROOT, stdio: "pipe" });
-  const tarballs = execSync("ls -t dirgha-code-*.tgz", {
-    cwd: ROOT,
-    encoding: "utf8",
-  })
-    .trim()
-    .split("\n");
-  const tarball = tarballs[0].trim();
+  // Windows: npm is npm.cmd and Node >=18.20.2 (CVE-2024-27980) requires
+  // `shell: true` to spawn .cmd files at all. The argument list here is fully
+  // literal ("pack") and the binary name is resolved from process.platform, so
+  // there is no interpolated value for a shell to interpret.
+  const isWin = process.platform === "win32";
+  const npmBin = isWin ? "npm.cmd" : "npm";
+  const pack = spawnSync(npmBin, ["pack"], { cwd: ROOT, stdio: "pipe", shell: isWin });
+  if (pack.status !== 0) {
+    throw new Error(`npm pack failed (exit ${pack.status}): ${pack.stderr?.toString() ?? ""}`);
+  }
+  // Resolve the tarball with fs, not `ls -t` — no shell, no glob expansion.
+  const tarballs = readdirSync(ROOT)
+    .filter((name) => /^dirgha-code-.*\.tgz$/.test(name))
+    .map((name) => ({ name, mtimeMs: statSync(resolve(ROOT, name)).mtimeMs }))
+    .sort((a, b) => b.mtimeMs - a.mtimeMs);
+  if (tarballs.length === 0) throw new Error("npm pack produced no dirgha-code-*.tgz");
+  const tarball = tarballs[0].name;
   const stat = statSync(resolve(ROOT, tarball));
-  execSync(`rm -f dirgha-code-*.tgz`, { cwd: ROOT, stdio: "pipe" });
+  // Remove the tarball(s) with fs, not `rm -f` — no shell, no glob expansion.
+  for (const { name } of tarballs) rmSync(resolve(ROOT, name), { force: true });
   return {
     version: pkg.version,
     date: new Date().toISOString().slice(0, 10),

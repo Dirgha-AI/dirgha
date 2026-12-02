@@ -20,7 +20,7 @@
  *           All optional — skips missing agents.
  */
 
-import { execSync, spawnSync } from "child_process";
+import { execSync, execFileSync, spawnSync } from "child_process";
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -121,8 +121,22 @@ EOF`,
 
 function which(bin: string): boolean {
   try {
-    execSync(`which ${bin}`, { stdio: "pipe" });
+    // argv array, no shell: `bin` is a single argument, never a command line.
+    execFileSync("which", [bin], { stdio: "pipe" });
     return true;
+  } catch {
+    return false;
+  }
+}
+
+// `task.successCheck` is a fixed shell expression (`grep -q ...`) from the
+// static TASKS allow-list defined in this file — no user input reaches it — so a
+// shell interpreter is genuinely required and safe.
+function checkSuccess(task: BenchmarkTask): boolean {
+  try {
+    return Boolean(
+      execSync(task.successCheck, { encoding: "utf8", timeout: 5_000, stdio: "pipe" }),
+    );
   } catch {
     return false;
   }
@@ -133,17 +147,19 @@ function runDirgha(task: BenchmarkTask): AgentResult {
   let success = false;
   let output = "";
   try {
-    output = execSync(
-      `DIRGHA_MODEL=tencent/hy3-preview:free DIRGHA_PROVIDER=openrouter dirgha ask --max-turns 5 --print '${task.description}'`,
-      { encoding: "utf8", timeout: 120_000, stdio: "pipe" },
+    // argv array + env, no shell: the prompt is passed as a single argument.
+    const r = spawnSync(
+      "dirgha",
+      ["ask", "--max-turns", "5", "--print", task.description],
+      {
+        encoding: "utf8",
+        timeout: 120_000,
+        stdio: "pipe",
+        env: { ...process.env, DIRGHA_MODEL: "tencent/hy3-preview:free", DIRGHA_PROVIDER: "openrouter" },
+      },
     );
-    success = execSync(task.successCheck, {
-      encoding: "utf8",
-      timeout: 5_000,
-      stdio: "pipe",
-    })
-      ? true
-      : false;
+    output = r.stdout || "";
+    success = checkSuccess(task);
   } catch (e: any) {
     output = e.stderr || e.stdout || e.message || "";
   }
@@ -166,13 +182,7 @@ function runAider(task: BenchmarkTask): AgentResult {
       { timeout: 120_000, encoding: "utf8" },
     );
     output = (r.stdout || "") + (r.stderr || "");
-    success = execSync(task.successCheck, {
-      encoding: "utf8",
-      timeout: 5_000,
-      stdio: "pipe",
-    })
-      ? true
-      : false;
+    success = checkSuccess(task);
   } catch (e: any) {
     output = e.stderr || e.stdout || e.message || "";
   }
@@ -195,13 +205,7 @@ function runCodex(task: BenchmarkTask): AgentResult {
       { timeout: 120_000, encoding: "utf8" },
     );
     output = (r.stdout || "") + (r.stderr || "");
-    success = execSync(task.successCheck, {
-      encoding: "utf8",
-      timeout: 5_000,
-      stdio: "pipe",
-    })
-      ? true
-      : false;
+    success = checkSuccess(task);
   } catch (e: any) {
     output = e.stderr || e.stdout || e.message || "";
   }
@@ -321,11 +325,14 @@ function main() {
   // Run sequentially to avoid API rate limit issues
   for (const task of tasksToRun) {
     console.log(`\n  ${task.name}:`);
-    execSync(task.setup.join(" && "), { stdio: "pipe" });
-    execSync(
-      `echo '// ${task.description}' > ${task.targetFile}.desc`,
-      { stdio: "pipe" },
-    );
+    // `task.setup` and `task.successCheck` are shell expressions (pipes,
+    // `&&`, `grep -q`) that genuinely need a shell interpreter. They are
+    // static constants from the TASKS allow-list defined in this file; no user
+    // input reaches them. The `.desc` file is written with fs below, not shell.
+    for (const step of task.setup) {
+      execSync(step, { stdio: "pipe" });
+    }
+    writeFileSync(`${task.targetFile}.desc`, `// ${task.description}\n`);
 
     for (const { name, run } of availableAgents) {
       process.stdout.write(`    ${name.padEnd(12)} ... `);
@@ -335,7 +342,9 @@ function main() {
     }
 
     // Reset file between tasks
-    execSync(task.setup.join(" && "), { stdio: "pipe" });
+    for (const step of task.setup) {
+      execSync(step, { stdio: "pipe" });
+    }
   }
 
   const report: BenchmarkReport = {

@@ -6,7 +6,7 @@
 
 import os from 'node:os';
 import fs from 'node:fs';
-import { execSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 
 export interface HardwareProfile {
   cpuCores: number;
@@ -27,8 +27,9 @@ function detectPlatform(): 'linux' | 'mac' | 'windows' {
 
 function detectGPU(): { name: string | null; vramGB: number | null } {
   try {
-    const out = execSync(
-      'nvidia-smi --query-gpu=name,memory.total --format=csv,noheader,nounits',
+    const out = execFileSync(
+      'nvidia-smi',
+      ['--query-gpu=name,memory.total', '--format=csv,noheader,nounits'],
       { timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'] },
     ).toString().trim();
     const line = out.split('\n')[0];
@@ -50,7 +51,7 @@ function detectAVX2(platform: 'linux' | 'mac' | 'windows'): boolean {
       return cpuinfo.includes('avx2');
     }
     if (platform === 'mac') {
-      const out = execSync('sysctl -n hw.optional.avx2_0', {
+      const out = execFileSync('sysctl', ['-n', 'hw.optional.avx2_0'], {
         timeout: 2000,
         stdio: ['ignore', 'pipe', 'ignore'],
       }).toString().trim();

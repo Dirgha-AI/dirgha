@@ -1,4 +1,4 @@
-import { execSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import path from "node:path";
 import fs from "node:fs";
 
@@ -18,9 +18,12 @@ function which(cmd: string): string | null {
   const cached = whichCache.get(cmd);
   if (cached !== undefined) return cached;
   try {
-    const result = execSync(
-      process.platform === "win32" ? `where ${cmd}` : `command -v ${cmd}`,
-      { encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] },
+    // argv array, no shell: `cmd` is passed as a single argument so it can never
+    // be interpreted by a shell interpreter.
+    const result = execFileSync(
+      process.platform === "win32" ? "where" : "which",
+      [cmd],
+      { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
     ).trim();
     whichCache.set(cmd, result || null);
     return result || null;

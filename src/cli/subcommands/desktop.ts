@@ -64,9 +64,16 @@ export const desktopSubcommand: Subcommand = {
 
     if (isDev) {
       stdout.write(`${style(defaultTheme.accent, "⚡")} Starting Dirgha Desktop in dev mode (Vite HMR)...\n`);
-      const child = spawn("npm", ["--prefix", desktopRoot, "run", "dev"], {
+      // Windows: npm is npm.cmd and Node >=18.20.2 (CVE-2024-27980) refuses to
+      // spawn .cmd files with shell:false, so a shell is required there. The
+      // only argv entries are the literals below — `desktopRoot` reaches npm
+      // through the `cwd` option, never through the command line — so there is
+      // no interpolated value for the shell to reinterpret.
+      const isWin = process.platform === "win32";
+      const child = spawn(isWin ? "npm.cmd" : "npm", ["run", "dev"], {
+        cwd: desktopRoot,
         stdio: "inherit",
-        shell: true,
+        shell: isWin,
       });
       return new Promise<number>((resolve) => {
         child.on("close", (code) => resolve(code ?? 0));

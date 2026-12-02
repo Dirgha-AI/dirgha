@@ -10,7 +10,7 @@
  * Transcription uses Groq Whisper (free) or OpenAI Whisper.
  */
 
-import { spawnSync, execSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { readFileSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,10 +19,10 @@ import type { Subcommand } from "./index.js";
 
 function detectRecorder(): string | null {
   for (const cmd of ["arecord", "sox", "ffmpeg"]) {
-    try {
-      execSync(`which ${cmd} 2>/dev/null`, { stdio: "pipe" });
-      return cmd;
-    } catch {}
+    // argv array, no shell: `cmd` comes from the fixed list above and is never
+    // interpolated into a command line.
+    const r = spawnSync("which", [cmd], { stdio: "ignore" });
+    if (r.status === 0) return cmd;
   }
   return null;
 }
