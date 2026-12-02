@@ -1,21 +1,29 @@
 /**
  * Windows adapter.
  *
- * v1 applies no OS containment: full JobObject + integrity-level restriction
- * needs a native helper that has not shipped. `exec` runs the command directly
- * and only sets three environment labels, none of which anything reads.
+ * v1 applies NO OS containment. Full JobObject + integrity-level restriction needs
+ * a native helper that has not shipped, so both halves of the contract say so
+ * rather than implying otherwise:
  *
- * `available()` therefore returns false. It used to return true on win32, which
- * made `shell.ts`'s strict gate (`platform !== "noop" && available()`) pass, so
- * `/sandbox strict` reported itself active while running commands with no
- * containment and full network. Returning false routes strict mode to its
- * "no real OS sandbox is available" refusal and lets auto mode fall back to a
- * direct spawn - the same path a Linux host without bubblewrap takes. The
- * platform label stays 'windows' so telemetry can still say what was detected.
+ *   available() returns false, so shell.ts's strict gate refuses with its "no real
+ *     OS sandbox is available" message and auto-detection falls through - instead
+ *     of a gate passing and the command running uncontained under a
+ *     `[sandbox: windows/strict]` banner.
+ *
+ *   exec() REFUSES. It used to call runDirect and set three environment labels -
+ *     DIRGHA_NETWORK_DISABLED, DIRGHA_SANDBOX_ACTIVE and DIRGHA_RESTRICTED_CWD -
+ *     that a repo-wide grep shows NOTHING reads. A label nothing honours is a
+ *     claim, not a control: it said "network disabled" and "sandbox active" while
+ *     the child had full network and no isolation. It now refuses the way
+ *     LandlockSandbox does, and a caller for whom no isolation is genuinely
+ *     acceptable says so by choosing NoopSandbox.
+ *
+ * The platform label stays 'windows' so telemetry can still report what was
+ * detected. A real JobObject helper would let available() return true and exec()
+ * do something.
  */
 
 import type { SandboxAdapter, SandboxExecOptions, SandboxResult } from './iface.js';
-import { runDirect } from './noop.js';
 
 export class WindowsSandbox implements SandboxAdapter {
   readonly platform = 'windows' as const;
@@ -25,13 +33,10 @@ export class WindowsSandbox implements SandboxAdapter {
     return false;
   }
 
-  async exec(opts: SandboxExecOptions): Promise<SandboxResult> {
-    const env = { ...opts.env };
-    if (!opts.networkAllowed) {
-      env['DIRGHA_NETWORK_DISABLED'] = '1';
-    }
-    env['DIRGHA_SANDBOX_ACTIVE'] = '1';
-    env['DIRGHA_RESTRICTED_CWD'] = opts.cwd;
-    return runDirect({ ...opts, env }, 'windows');
+  async exec(_opts: SandboxExecOptions): Promise<SandboxResult> {
+    void _opts;
+    throw new Error(
+      'WindowsSandbox cannot contain this command: no JobObject or integrity-level helper has shipped, and setting an environment label is not containment. Refusing to run it uncontained. Use NoopSandbox if running with no isolation is genuinely acceptable.',
+    );
   }
 }

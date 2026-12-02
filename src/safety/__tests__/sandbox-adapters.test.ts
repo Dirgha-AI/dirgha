@@ -581,68 +581,56 @@ describe("SeatbeltSandbox (macOS sandbox-exec)", () => {
 // WindowsSandbox
 // ────────────────────────────────────────────────────────────
 
-describe("WindowsSandbox (advisory labeling — no OS containment in v1)", () => {
+describe("WindowsSandbox (no OS containment in v1 — refuses rather than pretends)", () => {
   it("reports itself unavailable on every platform until real containment exists", async () => {
     // It used to return true on win32, which let shell.ts's strict gate
     // (`platform !== "noop" && available()`) pass while exec() provided no
-    // containment at all and set three env labels nothing reads. Returning false
-    // routes strict mode to its "no real OS sandbox is available" refusal.
+    // containment at all. Returning false routes strict mode to its refusal.
     stubProcessPlatform("win32");
     await expect(new WindowsSandbox().available()).resolves.toBe(false);
     stubProcessPlatform("linux");
     await expect(new WindowsSandbox().available()).resolves.toBe(false);
   });
 
-  it("runs the payload UNCHANGED (no wrapper binary) and annotates the environment", async () => {
-    const opts = baseOpts({ networkAllowed: false });
-    const result = await runAndSettle(new WindowsSandbox(), opts, { exitCode: 0 });
-    const rec = lastSpawn();
-    expect(rec.file).toBe("/bin/sh"); // no wrapper at all
-    expect(rec.args).toEqual(["-c", "echo hi"]);
-    expect(rec.options.cwd).toBe("/ws/proj");
-    expect(rec.options.stdio).toEqual(["ignore", "pipe", "pipe"]);
-    expect(rec.options.env).toEqual({
-      ...opts.env,
-      DIRGHA_SANDBOX_ACTIVE: "1",
-      DIRGHA_RESTRICTED_CWD: "/ws/proj",
-      DIRGHA_NETWORK_DISABLED: "1",
-    });
-    expect(result.platform).toBe("windows");
-    expect(result.exitCode).toBe(0);
-  });
-
-  it("omits DIRGHA_NETWORK_DISABLED when network is allowed and never mutates the caller's env", async () => {
-    const opts = baseOpts({ networkAllowed: true });
-    await runAndSettle(new WindowsSandbox(), opts, {});
-    const rec = lastSpawn();
-    expect(rec.options.env).not.toHaveProperty("DIRGHA_NETWORK_DISABLED");
-    expect(rec.options.env).toMatchObject({ DIRGHA_SANDBOX_ACTIVE: "1" });
-    // The caller's env object is copied, not mutated in place.
-    expect(opts.env).not.toHaveProperty("DIRGHA_SANDBOX_ACTIVE");
-  });
-
-  it("FINDING (pinned): 'network disabled' and 'sandbox active' are unenforced labels, not containment", async () => {
-    // A repo-wide grep shows NOTHING reads DIRGHA_NETWORK_DISABLED,
-    // DIRGHA_SANDBOX_ACTIVE, or DIRGHA_RESTRICTED_CWD, and no Windows
-    // kernel primitive (JobObject, integrity level) is applied — exec()
-    // is runDirect plus env labels. Yet select.ts labels the adapter
-    // platform 'windows' and available() is true on win32, so shell.ts's
-    // strict gate (`platform !== "noop" && available()`) PASSES: /sandbox
-    // strict on Windows runs commands with zero containment and zero
-    // network enforcement under a `[sandbox: windows/strict]` banner.
-    // This is the sandbox's most consequential fail-open path. Pinned so
-    // a real fix (report unavailable, or label 'noop' until a JobObject
-    // helper ships, or throw when networkAllowed is false) flips this
-    // test.
-    const result = await runAndSettle(
-      new WindowsSandbox(),
-      baseOpts({ networkAllowed: false }),
-      { stdout: "hi" },
+  it("refuses to run a command rather than running it uncontained", async () => {
+    // v1 has no JobObject or integrity-level containment. It used to call runDirect
+    // and set three environment labels that nothing in src/, bin/ or packages/
+    // reads - so "network disabled" and "sandbox active" were claims in the child's
+    // environment with no control behind them. exec() now refuses the way
+    // LandlockSandbox does.
+    await expect(new WindowsSandbox().exec(baseOpts({ networkAllowed: false }))).rejects.toThrow(
+      /Refusing to run it uncontained/,
     );
-    // The payload executes directly, as the current user, and succeeds.
-    expect(lastSpawn().file).toBe("/bin/sh");
-    expect(result.stdout).toBe("hi");
-    // The only trace of "network disabled" is a string in the child's env.
-    expect(lastSpawn().options.env).toMatchObject({ DIRGHA_NETWORK_DISABLED: "1" });
+    expect(spawnMock).not.toHaveBeenCalled();
+  });
+
+  it("refuses whether or not network was allowed - there is no label to set either way", async () => {
+    await expect(new WindowsSandbox().exec(baseOpts({ networkAllowed: true }))).rejects.toThrow(
+      /cannot contain this command/,
+    );
+    expect(spawnMock).not.toHaveBeenCalled();
+  });
+
+  it("tells the caller what to do instead of leaving them at a dead end", async () => {
+    const error = await new WindowsSandbox()
+      .exec(baseOpts())
+      .catch((e) => e as Error);
+    expect(error.message).toMatch(/no JobObject or integrity-level helper/);
+    expect(error.message).toMatch(/NoopSandbox/);
+  });
+
+  it("leaves nothing in the environment to read - it never spawns, so there is no env", async () => {
+    // This is the T-279 requirement stated behaviourally. exec() used to build a
+    // child env carrying three labels nothing honoured; now it refuses before any
+    // child exists, so there is no environment for a claim to live in. Asserting on
+    // the spawn rather than on the source string keeps the test honest: a future
+    // refactor that reintroduced a spawn would fail here.
+    const opts = baseOpts({ networkAllowed: false });
+    await expect(new WindowsSandbox().exec(opts)).rejects.toThrow(/cannot contain this command/);
+    expect(spawnMock).not.toHaveBeenCalled();
+    // The caller's own env is untouched as well.
+    expect(opts.env).not.toHaveProperty("DIRGHA_NETWORK_DISABLED");
+    expect(opts.env).not.toHaveProperty("DIRGHA_SANDBOX_ACTIVE");
+    expect(opts.env).not.toHaveProperty("DIRGHA_RESTRICTED_CWD");
   });
 });

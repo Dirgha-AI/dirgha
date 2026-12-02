@@ -214,11 +214,11 @@ describe("selectSandbox — platform auto-detection", () => {
     expect(sb).toBeInstanceOf(WindowsSandbox);
     expect(sb.platform).toBe("windows");
     expect(accessMock).not.toHaveBeenCalled();
-    // NOTE (reported): the Windows adapter's exec() applies no OS
-    // containment (env labels only) yet is labeled platform "windows" and
-    // reports available()=true on win32 — so shell.ts's strict gate
-    // passes and strict mode runs unsandboxed on Windows. See
-    // sandbox-adapters.test.ts, "WindowsSandbox".
+    // The selector still returns the adapter on win32 so telemetry can report what
+    // was detected, but it no longer reports itself available and its exec()
+    // refuses. shell.ts's strict gate turns on available(), so strict mode now
+    // REFUSES on Windows rather than running uncontained under a banner claiming
+    // otherwise. See sandbox-adapters.test.ts, "WindowsSandbox".
   });
 
   it.each(["freebsd", "openbsd", "sunos", "aix", "android"])(
