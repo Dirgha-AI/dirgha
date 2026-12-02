@@ -9,6 +9,7 @@
  */
 
 import { describe, expect, it } from "vitest";
+import type { ConnectorFn } from "../../utils/safe-fetch.js";
 import {
   exportGpuChargebackCsv,
   findOptimalGPUs,
@@ -34,11 +35,11 @@ function makeStubHttpProvider(
   };
   return new HttpGPUProvider(manifest, {
     lookupFn: async () => [{ address: "93.184.216.34", family: 4 }],
-    fetchFn: (async () =>
-      new Response(JSON.stringify({ gpus }), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      })) as unknown as typeof fetch,
+    connector: (async () => ({
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+      body: Buffer.from(JSON.stringify({ gpus })),
+    })) as ConnectorFn,
   });
 }
 

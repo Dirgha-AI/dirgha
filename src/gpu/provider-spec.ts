@@ -22,7 +22,8 @@ import { RunPodProvider } from "./runpod.js";
 import { VastProvider } from "./vast.js";
 import { SpheronProvider } from "./spheron.js";
 import { AkashProvider } from "./akash.js";
-import { assertSafeFetchUrlAsync } from "../utils/url-guard.js";
+import { resolveSafeFetchTarget, type DnsLookupFn } from "../utils/url-guard.js";
+import { isRedirectStatus, safeFetch, type ConnectorFn } from "../utils/safe-fetch.js";
 
 export interface ExternalGPUProviderManifest {
   schemaVersion: "1.0";
@@ -214,8 +215,8 @@ export async function certifyProviderManifest(
   opts?: {
     probeLive?: boolean;
     skipDns?: boolean;
-    lookupFn?: (hostname: string) => Promise<Array<{ address: string; family: number }>>;
-    fetchFn?: typeof fetch;
+    lookupFn?: DnsLookupFn;
+    connector?: ConnectorFn;
   },
 ): Promise<ProviderCertificationReport> {
   const checks: CertificationCheck[] = [];
@@ -258,11 +259,11 @@ export async function certifyProviderManifest(
       passed: !obviouslyPrivate,
       detail: obviouslyPrivate
         ? `Refused private/loopback endpoint host: ${host}`
-        : `Public HTTPS endpoint verified (offline check): ${manifest.endpoint}`,
+        : `Public HTTPS endpoint string check only (offline, no DNS) — not a runtime safety verdict: ${manifest.endpoint}`,
     });
   } else {
     try {
-      await assertSafeFetchUrlAsync(manifest.endpoint, {
+      await resolveSafeFetchTarget(manifest.endpoint, {
         lookupFn: opts?.lookupFn,
       });
       checks.push({
@@ -292,7 +293,7 @@ export async function certifyProviderManifest(
     liveProbeSkipped = false;
     try {
       const adapter = new HttpGPUProvider(manifest, {
-        fetchFn: opts.fetchFn,
+        connector: opts.connector,
         lookupFn: opts.lookupFn,
       });
       const gpus = await adapter.listGPUTypes();
@@ -324,19 +325,19 @@ export async function certifyProviderManifest(
 export class HttpGPUProvider implements GPUProvider {
   readonly name: string;
   readonly manifest: ExternalGPUProviderManifest;
-  private readonly fetchFn: typeof fetch;
-  private readonly lookupFn?: (hostname: string) => Promise<Array<{ address: string; family: number }>>;
+  private readonly connector?: ConnectorFn;
+  private readonly lookupFn?: DnsLookupFn;
 
   constructor(
     manifest: ExternalGPUProviderManifest,
     opts?: {
-      fetchFn?: typeof fetch;
-      lookupFn?: (hostname: string) => Promise<Array<{ address: string; family: number }>>;
+      connector?: ConnectorFn;
+      lookupFn?: DnsLookupFn;
     },
   ) {
     this.manifest = manifest;
     this.name = manifest.id;
-    this.fetchFn = opts?.fetchFn ?? globalThis.fetch;
+    this.connector = opts?.connector;
     this.lookupFn = opts?.lookupFn;
   }
 
@@ -358,23 +359,31 @@ export class HttpGPUProvider implements GPUProvider {
     return out;
   }
 
-  private async requestJson<T>(path: string, init: RequestInit = {}): Promise<T> {
+  private async requestJson<T>(
+    path: string,
+    init: { method?: string; body?: string; headers?: Record<string, string> } = {},
+  ): Promise<T> {
     const url = `${this.manifest.endpoint}${path}`;
-    await assertSafeFetchUrlAsync(url, { lookupFn: this.lookupFn });
-    const resp = await this.fetchFn(url, {
-      ...init,
-      headers: {
-        ...this.headers(),
-        ...((init.headers as Record<string, string> | undefined) ?? {}),
-      },
+    const target = await resolveSafeFetchTarget(url, {
+      ...(this.lookupFn ? { lookupFn: this.lookupFn } : {}),
     });
-    if (!resp.ok) {
-      const text = await resp.text().catch(() => "");
+    const resp = await safeFetch(url, target, {
+      method: init.method ?? "GET",
+      headers: { ...this.headers(), ...(init.headers ?? {}) },
+      body: init.body,
+      ...(this.connector ? { connector: this.connector } : {}),
+    });
+    if (isRedirectStatus(resp.status)) {
       throw new Error(
-        `GPU provider "${this.name}" HTTP ${resp.status}: ${text.slice(0, 200)}`,
+        `GPU provider "${this.name}" refused redirect (HTTP ${resp.status}${resp.location ? ` -> ${resp.location}` : ""}); the manifest auth header is not forwarded`,
       );
     }
-    return (await resp.json()) as T;
+    if (resp.status < 200 || resp.status >= 300) {
+      throw new Error(
+        `GPU provider "${this.name}" HTTP ${resp.status}: ${resp.text().slice(0, 200)}`,
+      );
+    }
+    return resp.json<T>();
   }
 
   async listGPUTypes(): Promise<GPUType[]> {
@@ -449,9 +458,20 @@ export class HttpGPUProvider implements GPUProvider {
   async getLogs(instanceId: string): Promise<string> {
     const path = this.manifest.logsPath.replace("{id}", encodeURIComponent(instanceId));
     const url = `${this.manifest.endpoint}${path}`;
-    await assertSafeFetchUrlAsync(url, { lookupFn: this.lookupFn });
-    const resp = await this.fetchFn(url, { method: "GET", headers: this.headers() });
-    if (!resp.ok) {
+    const target = await resolveSafeFetchTarget(url, {
+      ...(this.lookupFn ? { lookupFn: this.lookupFn } : {}),
+    });
+    const resp = await safeFetch(url, target, {
+      method: "GET",
+      headers: this.headers(),
+      ...(this.connector ? { connector: this.connector } : {}),
+    });
+    if (isRedirectStatus(resp.status)) {
+      throw new Error(
+        `GPU provider "${this.name}" refused redirect on logs (HTTP ${resp.status}); the manifest auth header is not forwarded`,
+      );
+    }
+    if (resp.status < 200 || resp.status >= 300) {
       throw new Error(`GPU provider "${this.name}" logs HTTP ${resp.status}`);
     }
     return resp.text();

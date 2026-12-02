@@ -5,8 +5,16 @@
  */
 
 import { spawn, type ChildProcess } from "node:child_process";
+import type { IncomingHttpHeaders } from "node:http";
+import type { Readable } from "node:stream";
 import { safeEnvironment } from "../utils/env.js";
-import { assertSafeFetchUrlAsync } from "../utils/url-guard.js";
+import { resolveSafeFetchTarget, type DnsLookupFn } from "../utils/url-guard.js";
+import {
+  isRedirectStatus,
+  safeFetchStream,
+  type SafeFetchStreamResponse,
+  type StreamConnectorFn,
+} from "../utils/safe-fetch.js";
 
 export interface Transport {
   send(message: unknown): Promise<void>;
@@ -146,6 +154,51 @@ export interface HttpTransportOptions {
   headers?: Record<string, string>;
   /** Per-request timeout in ms. Default 60s. */
   timeoutMs?: number;
+  /**
+   * Explicit, trusted policy: allow a *non-loopback* private target. Default
+   * false. Loopback MCP servers are always allowed (they are the common local
+   * case); this only widens it to RFC1918/link-local, which must never be set
+   * from an untrusted request body.
+   */
+  allowPrivate?: boolean;
+  /** Injected streaming connector (tests). Defaults to a pinned http/https dial. */
+  streamConnector?: StreamConnectorFn;
+  /** Injected DNS resolver (tests). */
+  lookupFn?: DnsLookupFn;
+}
+
+/** Loopback hostnames a local MCP server may legitimately use. */
+const LOCAL_MCP_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]", "127.1"]);
+
+/**
+ * True when `url` names a loopback destination. `0.0.0.0` is a *bind* address,
+ * not a destination, so it is deliberately not treated as local. This is the
+ * single named policy that allows an otherwise-blocked private MCP target; the
+ * transport still dials the pinned address, so a rebinding answer cannot move
+ * the connection off loopback.
+ */
+export function classifyLocalMcpTarget(url: string | URL): boolean {
+  let host: string;
+  try {
+    host = (typeof url === "string" ? new URL(url) : url).hostname.toLowerCase();
+  } catch {
+    return false;
+  }
+  if (host === "0.0.0.0" || host === "[::]") return false;
+  return LOCAL_MCP_HOSTS.has(host) || host.startsWith("127.");
+}
+
+/** First value of a possibly-repeated response header. */
+function headerValue(headers: IncomingHttpHeaders, name: string): string | undefined {
+  const value = headers[name];
+  return Array.isArray(value) ? value[0] : value;
+}
+
+/** Drain a response stream to a UTF-8 string. */
+async function readStreamText(stream: Readable): Promise<string> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of stream) chunks.push(Buffer.from(chunk as Buffer));
+  return Buffer.concat(chunks).toString("utf8");
 }
 
 /**
@@ -168,13 +221,7 @@ export class HttpTransport implements Transport {
   private closed = false;
   private sessionId: string | null = null;
 
-  constructor(private opts: HttpTransportOptions) {
-    if (typeof fetch !== "function") {
-      throw new Error(
-        "HttpTransport requires a global fetch API (Node 18+ or a polyfill)",
-      );
-    }
-  }
+  constructor(private opts: HttpTransportOptions) {}
 
   private emitSseBlock(block: string): void {
     for (const line of block.split("\n")) {
@@ -208,62 +255,60 @@ export class HttpTransport implements Transport {
     if (token) headers.Authorization = `Bearer ${token}`;
 
     const ac = new AbortController();
-    const timer = setTimeout(() => ac.abort(), this.opts.timeoutMs ?? 60_000);
-    let resp: Response;
+    const timeoutMs = this.opts.timeoutMs ?? 60_000;
+    const timer = setTimeout(() => ac.abort(), timeoutMs);
+    let resp: SafeFetchStreamResponse;
     try {
-      // Allow loopback for MCP — local MCP servers are the common case.
-      // Non-loopback private ranges (RFC1918, link-local, metadata) are
-      // still blocked by the SSRF guard to prevent config-supplied pivots.
-      const parsedUrl = new URL(this.opts.url);
-      const host = parsedUrl.hostname;
-      const isLoopback =
-        host === "localhost" ||
-        host === "127.0.0.1" ||
-        host === "::1" ||
-        host === "[::1]" ||
-        host === "0.0.0.0" ||
-        host === "127.1" ||
-        host.startsWith("127.");
-      if (!isLoopback) {
-        await assertSafeFetchUrlAsync(this.opts.url);
-      }
-      resp = await fetch(this.opts.url, {
+      // Loopback is the one named policy that allows a private MCP target. Any
+      // other non-public target is refused by the guard unless the caller made
+      // an explicit allowPrivate decision. Either way we resolve once and dial
+      // the validated address, so a second resolution cannot rebind.
+      const local = classifyLocalMcpTarget(this.opts.url);
+      const target = await resolveSafeFetchTarget(this.opts.url, {
+        ...(this.opts.lookupFn ? { lookupFn: this.opts.lookupFn } : {}),
+        allowPrivate: local || this.opts.allowPrivate === true,
+      });
+      resp = await safeFetchStream(this.opts.url, target, {
         method: "POST",
         headers,
         body: JSON.stringify(message),
-        redirect: "manual",
         signal: ac.signal,
+        timeoutMs,
+        ...(this.opts.streamConnector ? { streamConnector: this.opts.streamConnector } : {}),
       });
     } finally {
       clearTimeout(timer);
     }
 
-    if (!resp.ok)
+    if (isRedirectStatus(resp.status)) {
+      resp.stream.destroy();
       throw new Error(
-        `MCP HTTP ${resp.status}: ${await resp.text().catch(() => "")}`,
+        `MCP HTTP refused redirect (${resp.status}${resp.location ? ` -> ${resp.location}` : ""})`,
       );
+    }
+    if (resp.status < 200 || resp.status >= 300) {
+      const text = await readStreamText(resp.stream).catch(() => "");
+      throw new Error(`MCP HTTP ${resp.status}: ${text}`);
+    }
 
-    const nextSessionId = resp.headers.get("mcp-session-id");
+    const nextSessionId = headerValue(resp.headers, "mcp-session-id");
     if (nextSessionId) {
       this.sessionId = nextSessionId;
     }
 
-    const ctype = resp.headers.get("content-type") ?? "";
+    const ctype = headerValue(resp.headers, "content-type") ?? "";
     if (ctype.includes("application/json")) {
-      const body = await resp.json();
+      const body = JSON.parse(await readStreamText(resp.stream));
       for (const h of this.handlers) h(body);
       return;
     }
-    if (ctype.includes("text/event-stream") && resp.body) {
+    if (ctype.includes("text/event-stream")) {
       // Parse SSE: each block is `event: foo\ndata: {...}\n\n`.
       // Normalize CRLF and flush any trailing data block at EOF (e.g. Exa MCP).
-      const reader = resp.body.getReader();
       const decoder = new TextDecoder();
       let buf = "";
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buf += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
+      for await (const chunk of resp.stream) {
+        buf += decoder.decode(chunk as Buffer, { stream: true }).replace(/\r\n/g, "\n");
         let idx: number;
         while ((idx = buf.indexOf("\n\n")) >= 0) {
           const block = buf.slice(0, idx);
@@ -276,6 +321,7 @@ export class HttpTransport implements Transport {
       }
       return;
     }
+    resp.stream.destroy();
     throw new Error(`MCP HTTP unexpected content-type: ${ctype}`);
   }
 

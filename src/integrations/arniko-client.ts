@@ -4,6 +4,8 @@ import { stat } from "node:fs/promises";
 import { resolve } from "node:path";
 import { spawn } from "node:child_process";
 import { jsonRequest, IntegrationError } from "./http.js";
+import type { ConnectorFn } from "../utils/safe-fetch.js";
+import type { DnsLookupFn } from "../utils/url-guard.js";
 
 export interface Finding {
   id: string;
@@ -57,6 +59,10 @@ export interface ArnikoClientOptions {
   allowPrivateFetch?: boolean;
   projectId?: string;
   pollIntervalMs?: number;
+  /** Injected connector (tests). Defaults to a real pinned http/https dial. */
+  connector?: ConnectorFn;
+  /** Injected DNS resolver (tests). */
+  lookupFn?: DnsLookupFn;
 }
 
 function isLoopbackUrl(rawUrl: string): boolean {
@@ -75,11 +81,16 @@ export function createArnikoClient(opts: ArnikoClientOptions = {}) {
   const allowPrivateFetch = opts.allowPrivateFetch ?? isLoopbackUrl(baseUrl);
   const projectId = opts.projectId ?? process.env.DIRGHA_ARNIKO_PROJECT_ID;
   const pollIntervalMs = opts.pollIntervalMs ?? 1_000;
+  // Forward the injectable transport seam to every request.
+  const transport = {
+    ...(opts.connector ? { connector: opts.connector } : {}),
+    ...(opts.lookupFn ? { lookupFn: opts.lookupFn } : {}),
+  };
 
   const client = {
     async isAvailable(): Promise<boolean> {
       try {
-        await jsonRequest({ baseUrl, path: "/health", timeoutMs: 2000, allowPrivateFetch });
+        await jsonRequest({ baseUrl, path: "/health", timeoutMs: 2000, allowPrivateFetch, ...transport });
         return true;
       } catch {
         return false;
@@ -107,6 +118,7 @@ export function createArnikoClient(opts: ArnikoClientOptions = {}) {
         },
         timeoutMs,
         allowPrivateFetch,
+        ...transport,
       });
       if (typeof started.scanId !== "string" || !started.scanId) {
         throw new IntegrationError("Arniko returned no scan ID.");
@@ -124,6 +136,7 @@ export function createArnikoClient(opts: ArnikoClientOptions = {}) {
           token: bearerToken,
           timeoutMs: Math.min(timeoutMs, 10_000),
           allowPrivateFetch,
+          ...transport,
         });
         status = current.status;
         scanError = current.error;
@@ -139,6 +152,7 @@ export function createArnikoClient(opts: ArnikoClientOptions = {}) {
         token: bearerToken,
         timeoutMs,
         allowPrivateFetch,
+        ...transport,
       });
       const findings = result.findings.map((finding, index) => ({
         id: finding.ruleId ?? `${started.scanId}-${index + 1}`,

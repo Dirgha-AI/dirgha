@@ -3,8 +3,8 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { createArnikoClient } from "../arniko-client.js";
+import type { ConnectorFn, ConnectorRequest } from "../../utils/safe-fetch.js";
 
-const originalFetch = globalThis.fetch;
 const tempDirs: string[] = [];
 
 function makeRepo(): string {
@@ -13,36 +13,50 @@ function makeRepo(): string {
   return dir;
 }
 
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+/** A connector that returns canned responses in order and records each dial. */
+function connectorQueue(
+  responses: Array<{ status: number; body: unknown; headers?: Record<string, string> }>,
+) {
+  const calls: ConnectorRequest[] = [];
+  let index = 0;
+  const connector: ConnectorFn = async (req) => {
+    calls.push(req);
+    const response = responses[Math.min(index, responses.length - 1)];
+    index += 1;
+    return {
+      status: response.status,
+      headers: { "content-type": "application/json", ...(response.headers ?? {}) },
+      body: Buffer.from(typeof response.body === "string" ? response.body : JSON.stringify(response.body)),
+    };
+  };
+  return { connector, calls };
 }
 
 afterEach(() => {
-  globalThis.fetch = originalFetch;
   vi.restoreAllMocks();
   for (const dir of tempDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
 
 describe("ArnikoClient scan integration", () => {
-  it("checks availability against the real /health endpoint", async () => {
-    const fetchMock = vi.fn().mockResolvedValueOnce(jsonResponse({ status: "ok" }));
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
-    const client = createArnikoClient({ baseUrl: "http://127.0.0.1:3010" });
+  it("checks availability against the pinned /health endpoint", async () => {
+    const { connector, calls } = connectorQueue([{ status: 200, body: { status: "ok" } }]);
+    const client = createArnikoClient({ baseUrl: "http://127.0.0.1:3010", connector });
 
     expect(await client.isAvailable()).toBe(true);
-    expect(fetchMock).toHaveBeenCalledWith(
-      "http://127.0.0.1:3010/health",
-      expect.objectContaining({ method: "GET" }),
-    );
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url.toString()).toBe("http://127.0.0.1:3010/health");
+    expect(calls[0].method).toBe("GET");
+    // The socket is pinned to the loopback literal the policy allowed.
+    expect(calls[0].address).toEqual({ address: "127.0.0.1", family: 4 });
   });
 
   it("starts a repository scan, polls it, and maps real findings", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(jsonResponse({ scanId: "scan_123", status: "running", message: "Scan started" }))
-      .mockResolvedValueOnce(jsonResponse({ scanId: "scan_123", status: "completed" }))
-      .mockResolvedValueOnce(
-        jsonResponse({
+    const { connector, calls } = connectorQueue([
+      { status: 200, body: { scanId: "scan_123", status: "running", message: "Scan started" } },
+      { status: 200, body: { scanId: "scan_123", status: "completed" } },
+      {
+        status: 200,
+        body: {
           scanId: "scan_123",
           status: "completed",
           findings: [
@@ -56,14 +70,15 @@ describe("ArnikoClient scan integration", () => {
               ruleId: "generic-api-key",
             },
           ],
-        }),
-      );
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
+        },
+      },
+    ]);
     const client = createArnikoClient({
       baseUrl: "http://127.0.0.1:3010",
       bearerToken: "test-token",
       projectId: "project_1",
       pollIntervalMs: 1,
+      connector,
     });
 
     const result = await client.scanPath(makeRepo());
@@ -81,34 +96,37 @@ describe("ArnikoClient scan integration", () => {
         },
       ],
     });
-    expect(fetchMock.mock.calls[0][0]).toBe("http://127.0.0.1:3010/api/arniko/scans");
-    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({
+    expect(calls[0].url.toString()).toBe("http://127.0.0.1:3010/api/arniko/scans");
+    expect(JSON.parse(calls[0].body as string)).toMatchObject({
       targetType: "repo",
       projectId: "project_1",
       tools: ["opengrep", "trufflehog"],
     });
-    expect(fetchMock.mock.calls[1][0]).toBe("http://127.0.0.1:3010/api/arniko/scans/scan_123");
-    expect(fetchMock.mock.calls[2][0]).toBe("http://127.0.0.1:3010/api/arniko/scans/scan_123/findings");
-    expect(fetchMock.mock.calls[0][1].headers.Authorization).toBe("Bearer test-token");
+    expect(calls[1].url.toString()).toBe("http://127.0.0.1:3010/api/arniko/scans/scan_123");
+    expect(calls[2].url.toString()).toBe("http://127.0.0.1:3010/api/arniko/scans/scan_123/findings");
+    expect(calls[0].headers.Authorization).toBe("Bearer test-token");
   });
 
   it("passes a completed scan with no critical or high findings", async () => {
-    globalThis.fetch = vi
-      .fn()
-      .mockResolvedValueOnce(jsonResponse({ scanId: "scan_clean", status: "completed" }))
-      .mockResolvedValueOnce(jsonResponse({ scanId: "scan_clean", status: "completed", findings: [] })) as unknown as typeof fetch;
+    const { connector } = connectorQueue([
+      { status: 200, body: { scanId: "scan_clean", status: "completed" } },
+      { status: 200, body: { scanId: "scan_clean", status: "completed", findings: [] } },
+    ]);
 
-    const result = await createArnikoClient({ baseUrl: "http://127.0.0.1:3010", pollIntervalMs: 1 }).scanPath(makeRepo());
+    const result = await createArnikoClient({
+      baseUrl: "http://127.0.0.1:3010",
+      pollIntervalMs: 1,
+      connector,
+    }).scanPath(makeRepo());
     expect(result.passed).toBe(true);
   });
 
   it("does not bypass private-network validation for remote Arniko URLs", async () => {
-    const fetchMock = vi.fn();
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
-    const client = createArnikoClient({ baseUrl: "http://192.168.1.20:3010" });
+    const { connector, calls } = connectorQueue([{ status: 200, body: { status: "ok" } }]);
+    const client = createArnikoClient({ baseUrl: "http://192.168.1.20:3010", connector });
 
     expect(await client.isAvailable()).toBe(false);
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(calls).toHaveLength(0);
   });
 
   it("summarises scan findings without inventing a maturity score", () => {

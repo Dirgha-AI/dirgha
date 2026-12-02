@@ -257,10 +257,11 @@ describe("External Lokahi HTTP Gateway Adapter (fail-closed)", () => {
     const okClient = createLokahiGatewayClient({
       gatewayUrl: "https://lokahi.acme.example",
       lookupFn: publicLookup,
-      fetchFn: (async () =>
-        new Response(JSON.stringify({ allowed: true, reason: "policy_pass", ruleId: "R-1" }), {
-          status: 200,
-        })) as unknown as typeof fetch,
+      connector: async () => ({
+        status: 200,
+        headers: { "content-type": "application/json" },
+        body: Buffer.from(JSON.stringify({ allowed: true, reason: "policy_pass", ruleId: "R-1" })),
+      }),
     });
     const okRes = await okClient.evaluate({ tool: "fs_read", action: "read", target: "README.md" });
     expect(okRes.allowed).toBe(true);
@@ -268,10 +269,50 @@ describe("External Lokahi HTTP Gateway Adapter (fail-closed)", () => {
     const errClient = createLokahiGatewayClient({
       gatewayUrl: "https://lokahi.acme.example",
       lookupFn: publicLookup,
-      fetchFn: (async () => new Response("error", { status: 503 })) as unknown as typeof fetch,
+      connector: async () => ({
+        status: 503,
+        headers: { "content-type": "text/plain" },
+        body: Buffer.from("error"),
+      }),
     });
     const errRes = await errClient.evaluate({ tool: "fs_read", action: "read", target: "README.md" });
     expect(errRes.allowed).toBe(false);
     expect(errRes.reason).toBe("lokahi_gateway_http_503");
+  });
+
+  it("refuses a redirect (stays fail-closed) and never sends the bearer to the target", async () => {
+    const publicLookup = async () => [{ address: "93.184.216.34", family: 4 }];
+    const calls: Array<{ headers: Record<string, string> }> = [];
+    const redirectClient = createLokahiGatewayClient({
+      gatewayUrl: "https://lokahi.acme.example",
+      bearerToken: "gateway-secret",
+      lookupFn: publicLookup,
+      connector: async (req) => {
+        calls.push({ headers: req.headers });
+        return {
+          status: 302,
+          headers: { location: "http://127.0.0.1/" },
+          body: Buffer.alloc(0),
+        };
+      },
+    });
+    const res = await redirectClient.evaluate({ tool: "shell", action: "exec", target: "echo ok" });
+    expect(res.allowed).toBe(false);
+    expect(res.reason).toContain("redirect");
+    // One dial only: the redirect was not followed, so the bearer never reached
+    // the private destination.
+    expect(calls).toHaveLength(1);
+    expect(calls[0].headers.Authorization).toBe("Bearer gateway-secret");
+  });
+
+  it("fails closed when the gateway hostname resolves to a private address", async () => {
+    const privateClient = createLokahiGatewayClient({
+      gatewayUrl: "https://lokahi.acme.example",
+      lookupFn: async () => [{ address: "10.0.0.5", family: 4 }],
+      connector: async () => ({ status: 200, headers: {}, body: Buffer.from("{}") }),
+    });
+    const res = await privateClient.evaluate({ tool: "fs_read", action: "read", target: "README.md" });
+    expect(res.allowed).toBe(false);
+    expect(res.reason).toContain("lokahi_gateway_ssrf_blocked");
   });
 });

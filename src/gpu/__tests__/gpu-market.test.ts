@@ -7,6 +7,7 @@
  */
 
 import { afterEach, describe, expect, it } from "vitest";
+import type { ConnectorFn } from "../../utils/safe-fetch.js";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -88,18 +89,20 @@ describe("Open GPU Cloud Market — manifest validation & certification", () => 
   });
 
   it("certifies a public HTTPS provider with live catalog probe using mocked fetch", async () => {
-    const fakeFetch = (async () =>
-      new Response(
+    const connector: ConnectorFn = async () => ({
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+      body: Buffer.from(
         JSON.stringify([
           { id: "h100-80gb", name: "NVIDIA H100 80GB", vramGb: 80, costPerHr: 2.45, available: true },
         ]),
-        { status: 200, headers: { "Content-Type": "application/json" } },
-      )) as unknown as typeof fetch;
+      ),
+    });
 
     const report = await certifyProviderManifest(VALID_MANIFEST, {
       probeLive: true,
       lookupFn: async () => [{ address: "93.184.216.34", family: 4 }],
-      fetchFn: fakeFetch,
+      connector,
     });
     expect(report.certified).toBe(true);
     expect(report.liveProbeSkipped).toBe(false);

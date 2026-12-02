@@ -17,7 +17,8 @@ import {
 } from "node:crypto";
 import { canonicalizeJcs, sha256Hex } from "./lokahi-crypto.js";
 import type { LokahiManifestPolicy } from "./lokahi-runtime.js";
-import { assertSafeFetchUrlAsync, type DnsLookupFn } from "../utils/url-guard.js";
+import { resolveSafeFetchTarget, type DnsLookupFn, type SafeFetchTarget } from "../utils/url-guard.js";
+import { isRedirectStatus, safeFetch, type ConnectorFn } from "../utils/safe-fetch.js";
 
 function toUint8(input: string | Buffer | Uint8Array): Uint8Array<ArrayBuffer> {
   if (typeof input === "string") {
@@ -289,7 +290,7 @@ export interface LokahiGatewayClientOptions {
   gatewayUrl: string;
   bearerToken?: string;
   timeoutMs?: number;
-  fetchFn?: typeof fetch;
+  connector?: ConnectorFn;
   lookupFn?: DnsLookupFn;
 }
 
@@ -312,14 +313,14 @@ export function createLokahiGatewayClient(
   opts: LokahiGatewayClientOptions,
 ): LokahiGatewayClient {
   const baseUrl = opts.gatewayUrl.replace(/\/+$/, "");
-  const fetchFn = opts.fetchFn ?? globalThis.fetch;
   const timeoutMs = opts.timeoutMs ?? 5_000;
 
   return {
     async evaluate(req): Promise<LokahiGatewayDecision> {
       const url = `${baseUrl}/v1/evaluate`;
+      let target: SafeFetchTarget;
       try {
-        await assertSafeFetchUrlAsync(
+        target = await resolveSafeFetchTarget(
           url,
           opts.lookupFn ? { lookupFn: opts.lookupFn } : undefined,
         );
@@ -341,19 +342,27 @@ export function createLokahiGatewayClient(
         if (token && token.trim().length > 0) {
           headers["Authorization"] = `Bearer ${token.trim()}`;
         }
-        const resp = await fetchFn(url, {
+        const resp = await safeFetch(url, target, {
           method: "POST",
           headers,
           body: JSON.stringify(req),
           signal: controller.signal,
+          timeoutMs,
+          ...(opts.connector ? { connector: opts.connector } : {}),
         });
-        if (!resp.ok) {
+        if (isRedirectStatus(resp.status)) {
+          return {
+            allowed: false,
+            reason: `lokahi_gateway_redirect_blocked: HTTP ${resp.status}${resp.location ? ` -> ${resp.location}` : ""}`,
+          };
+        }
+        if (resp.status < 200 || resp.status >= 300) {
           return {
             allowed: false,
             reason: `lokahi_gateway_http_${resp.status}`,
           };
         }
-        const body = (await resp.json()) as Partial<LokahiGatewayDecision>;
+        const body = resp.json<Partial<LokahiGatewayDecision>>();
         if (typeof body.allowed !== "boolean") {
           return {
             allowed: false,
