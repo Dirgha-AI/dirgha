@@ -378,3 +378,52 @@ describe("GeminiProvider capabilities", () => {
     expect(provider.supportsThinking("gemini-2.0-flash")).toBe(false);
   });
 });
+
+describe("GeminiProvider stream robustness", () => {
+  /**
+   * The read loop processes only \n-terminated lines. This adapter used to break
+   * out of the loop the moment the reader reported done, so a final event that
+   * arrived without a trailing newline was silently dropped - and that event is
+   * usually the usage chunk, which means the loss showed up as a wrong token
+   * count rather than an error. streamSSE (http.ts) has always had the flush.
+   */
+  it("delivers a final event that arrives without a trailing newline", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      sseResponse([
+        sse(textPart("hi")),
+        `data: ${JSON.stringify({ usageMetadata: { promptTokenCount: 5, candidatesTokenCount: 2 } })}`,
+      ]),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const events = await collect(provider.stream(baseReq));
+
+    expect(events).toContainEqual({
+      type: "usage",
+      inputTokens: 5,
+      outputTokens: 2,
+      cachedTokens: 0,
+    });
+    expect(events.at(-1)).toEqual({ type: "text_end" });
+  });
+
+  /**
+   * This used to assign systemInstruction on every system message, so only the
+   * last survived and the earlier prompts were dropped with no error anywhere.
+   * anthropic.ts joins multiple system messages with a blank line, and the two
+   * adapters must not disagree about the same input.
+   */
+  it("concatenates multiple system messages instead of keeping only the last", async () => {
+    const { body } = await send(provider, {
+      ...baseReq,
+      messages: [
+        { role: "system", content: "Be terse." },
+        { role: "system", content: "And correct." },
+        { role: "user", content: "hi" },
+      ],
+    });
+
+    expect(body.systemInstruction).toEqual({ parts: [{ text: "Be terse.\n\nAnd correct." }] });
+    expect(body.contents).toHaveLength(1);
+  });
+});

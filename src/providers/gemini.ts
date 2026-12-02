@@ -75,8 +75,15 @@ export class GeminiProvider implements Provider {
     try {
       for (;;) {
         const { value, done } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
+        if (done) {
+          // Flush a final line that arrived without a trailing newline. Without
+          // this the last event on the wire is silently dropped, and that event
+          // is usually the usage chunk. streamSSE (http.ts) does the same flush
+          // and has a test for it.
+          if (buffer.length > 0 && !buffer.endsWith('\n')) buffer += '\n';
+        } else {
+          buffer += decoder.decode(value, { stream: true });
+        }
 
         let nl: number;
         while ((nl = buffer.indexOf('\n')) >= 0) {
@@ -89,8 +96,10 @@ export class GeminiProvider implements Provider {
           let chunk: GeminiStreamChunk;
           try { chunk = JSON.parse(payload) as GeminiStreamChunk; } catch { continue; }
           const candidate = chunk.candidates?.[0];
-          if (!candidate) continue;
-          for (const part of candidate.content?.parts ?? []) {
+          // A chunk that carries only usageMetadata has no candidates, and the
+          // final chunk of a Gemini stream is exactly that shape. This used to
+          // `continue` here, which dropped the usage event entirely.
+          for (const part of candidate?.content?.parts ?? []) {
             if (part.text) {
               if (!textOpen) { yield { type: 'text_start' }; textOpen = true; }
               yield { type: 'text_delta', delta: part.text };
@@ -111,6 +120,8 @@ export class GeminiProvider implements Provider {
             };
           }
         }
+
+        if (done) break;
       }
       if (textOpen) yield { type: 'text_end' };
     } finally {
@@ -163,14 +174,14 @@ function buildGeminiBody(req: StreamRequest, thinkingParam: Record<string, unkno
   }
 
   const contents: Array<{ role: 'user' | 'model'; parts: Array<Record<string, unknown>> }> = [];
-  let systemInstruction: { parts: Array<{ text: string }> } | undefined;
+  const systemTexts: string[] = [];
 
   for (const msg of req.messages) {
     if (msg.role === 'system') {
       const text = typeof msg.content === 'string'
         ? msg.content
         : (msg.content as ContentPart[]).filter((p): p is Extract<ContentPart, { type: 'text' }> => p.type === 'text').map(p => p.text).join('');
-      systemInstruction = { parts: [{ text }] };
+      systemTexts.push(text);
       continue;
     }
     const parts: Array<Record<string, unknown>> = [];
@@ -200,7 +211,13 @@ function buildGeminiBody(req: StreamRequest, thinkingParam: Record<string, unkno
   }
 
   const body: Record<string, unknown> = { contents };
-  if (systemInstruction) body.systemInstruction = systemInstruction;
+  // Concatenate rather than overwrite. This used to assign on every system
+  // message, so only the last survived and the earlier prompts were dropped with
+  // no error anywhere. anthropic.ts joins them with a blank line; the two
+  // adapters should not disagree about the same input.
+  if (systemTexts.length > 0) {
+    body.systemInstruction = { parts: [{ text: systemTexts.join('\n\n') }] };
+  }
   if (req.tools && req.tools.length > 0) {
     body.tools = [{
       functionDeclarations: req.tools.map((t: ToolDefinition) => ({
