@@ -170,11 +170,19 @@ function masterKeyBytes(masterKey: string): Buffer {
   return createHash("sha256").update(trimmed, "utf8").digest();
 }
 
+/**
+ * AES-GCM authentication tag length, in bytes. Pinned to the full 128 bits so a
+ * truncated tag cannot be accepted: Node otherwise honours whatever tag length
+ * `setAuthTag` is handed, and a short tag silently drops forgery resistance from
+ * 2^128 to 2^(8·len).
+ */
+export const GCM_AUTH_TAG_LENGTH = 16;
+
 /** AES-256-GCM: `v1.<iv b64>.<tag b64>.<ciphertext b64>`. */
 export function encryptSecret(plaintext: string, masterKey: string): string {
   const key = masterKeyBytes(masterKey);
   const iv = randomBytes(12);
-  const cipher = createCipheriv("aes-256-gcm", key, iv);
+  const cipher = createCipheriv("aes-256-gcm", key, iv, { authTagLength: GCM_AUTH_TAG_LENGTH });
   const ciphertext = Buffer.concat([cipher.update(plaintext, "utf8"), cipher.final()]);
   const tag = cipher.getAuthTag();
   return `v1.${iv.toString("base64")}.${tag.toString("base64")}.${ciphertext.toString("base64")}`;
@@ -184,8 +192,15 @@ export function decryptSecret(payload: string, masterKey: string): string {
   const parts = payload.split(".");
   if (parts.length !== 4 || parts[0] !== "v1") throw new Error("malformed_ciphertext");
   const [, ivPart, tagPart, dataPart] = parts as [string, string, string, string];
-  const decipher = createDecipheriv("aes-256-gcm", masterKeyBytes(masterKey), Buffer.from(ivPart, "base64"));
-  decipher.setAuthTag(Buffer.from(tagPart, "base64"));
+  const tag = Buffer.from(tagPart, "base64");
+  // Fail closed on any tag that is not the full 128 bits before Node can accept
+  // a truncated one. Combined with `authTagLength` on the decipher this rejects
+  // short tags outright instead of verifying against them.
+  if (tag.length !== GCM_AUTH_TAG_LENGTH) throw new Error("invalid_auth_tag_length");
+  const decipher = createDecipheriv("aes-256-gcm", masterKeyBytes(masterKey), Buffer.from(ivPart, "base64"), {
+    authTagLength: GCM_AUTH_TAG_LENGTH,
+  });
+  decipher.setAuthTag(tag);
   return Buffer.concat([decipher.update(Buffer.from(dataPart, "base64")), decipher.final()]).toString("utf8");
 }
 
