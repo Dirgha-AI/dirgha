@@ -125,20 +125,26 @@ The table identifies controls that may support an assessment; it does not assert
 |---|---|---|
 | **Open Core (OSS)** | Apache-2.0 (`@dirgha/code`) | Full coding CLI/TUI, 29 tools, 40 subcommands, 24-tool Rust MCP kernel, local WASM gate, Open GPU Cloud Market SDK |
 | **Team** | Commercial Support & Rule Packs | Curated LOKAHI policy packs, Arniko pre-commit hooks & CI SARIF templates, multi-provider GPU budget & chargeback CSVs |
-| **Enterprise Sovereign** | Private Stack (`docker-compose.private-stack.yml` + `deploy/k8s/`) | Org Policy Lock rollout, Ed25519 manifest signing, air-gapped local LLM + experimental private GPU market routing, auditor evidence exports; production cluster orchestration is not shipped |
+| **Enterprise Sovereign** | Private Stack (Compose + Kubernetes bundle, delivered on request) | Org Policy Lock rollout, Ed25519 manifest signing, air-gapped local LLM + experimental private GPU market routing, auditor evidence exports; production cluster orchestration is not shipped |
 | **Robotics Integrator (SAT)** | Enterprise + Physical-AI Pack | MuJoCo CI harnesses, simulation S2 approval workflows, Control Plane mobile approvals; physical actuator deployment and custom hardware adapters are not shipped |
 | **GPU Cloud Partner Program** | Provider Schema Validation Listing | Reference starter server (`examples/gpu-provider-starter/`), local validation against `specs/GPU_PROVIDER_SCHEMA.json`, marketplace listing; independent compliance attestation remains separate |
 
-## 8. Quickstart Private Stack Deployment (Docker Compose & Kubernetes)
+## 8. Private Stack Deployment (Docker Compose & Kubernetes)
+
+The Compose file and the Kubernetes manifests are **not** part of the public tree. They ship with the
+Enterprise Sovereign tier, because they describe private network topology, Secret mounting and
+cluster-specific values. The public repository ships the tooling that consumes them, not the
+templates themselves.
 
 ```bash
-# Docker Compose (single host / workstation / VM)
-cp .env.example .env   # only if your deployment ships one; otherwise export DIRGHA_API_KEY directly
+# Docker Compose (single host / workstation / VM) — run from the delivered bundle
 docker compose -f docker-compose.private-stack.yml up -d
 # With optional local Ollama + Arniko scanner worker:
 docker compose -f docker-compose.private-stack.yml --profile local-llm --profile security up -d
 
-# Kubernetes (EKS / GKE / AKS / Air-Gapped On-Prem)
+# Kubernetes (EKS / GKE / AKS / air-gapped on-prem) — run from the delivered bundle
 kubectl apply -f deploy/k8s/dirgha-enterprise.yaml
-# See deploy/k8s/README.md for Secret & signed manifest mounting instructions
 ```
+
+The bundle also carries the Secret and signed-manifest mounting instructions. Contact
+`hello@dirgha.ai` to request it.

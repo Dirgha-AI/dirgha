@@ -65,10 +65,13 @@ try {
   check(shipped.has("plugins/dsh-plugin-dirgha/cordis.patch.yml"), "tarball ships the dsh Cordis bundle");
   check(shipped.has("plugins/robotics-physical-ai/mujoco_eval_sidecar.py"), "tarball ships the robotics sidecar");
   check(shipped.has("docs/safety.md"), "tarball ships linked safety documentation");
-  check(shipped.has("deploy/k8s/README.md"), "tarball ships linked deployment documentation");
   check(shipped.has("llms.txt"), "tarball ships the linked LLM documentation index");
   check(shipped.has("AGENTS.md"), "tarball ships the linked contributor agent guide");
   check(!shipped.has("docs/ROADMAP.md"), "tarball excludes the strategy roadmap");
+  check(
+    ![...shipped].some((p) => p.startsWith("deploy/") || p.startsWith("infra/")),
+    "tarball excludes private deployment and infrastructure configs"
+  );
   check(
     !shipped.has("docs/cli/subagent-dashboard-and-delegation-fixes-2026-04-25.md"),
     "tarball excludes the internal engineering postmortem"
