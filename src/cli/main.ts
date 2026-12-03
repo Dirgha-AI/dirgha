@@ -85,23 +85,18 @@ const PKG_VERSION: string = (() => {
 
 async function main(): Promise<void> {
   // First-run wizard: when the user runs `dirgha` with no arguments and
-  // no provider API keys are configured at all, show the welcome wizard
-  // and exit. Subcommands like `setup`, `keys set`, `login` still work
-  // so users can configure things without the wizard blocking them.
+  // no provider API keys are configured at all, show the welcome wizard.
+  // A saved key or a chosen local Ollama model returns `"launch"`, which
+  // falls through into normal startup. Demo/skip exits cleanly, while the
+  // desktop choice dispatches to its subcommand. Subcommands like `setup`,
+  // `keys set`, `login` still work so users can configure things without
+  // the wizard blocking them.
   const rawArgs = argv.slice(2);
-  const isBareInvocation =
-    rawArgs.length === 0 ||
-    rawArgs.every(
-      (a) =>
-        a.startsWith("-") &&
-        a !== "--help" &&
-        a !== "-h" &&
-        a !== "--version" &&
-        a !== "-V",
-    );
+  const isBareInvocation = rawArgs.length === 0;
   if (isBareInvocation && checkFirstRun()) {
-    await showWelcomeWizard();
-    exit(0);
+    const outcome = await showWelcomeWizard();
+    if (outcome === "exit" || outcome === "demo") exit(0);
+    if (outcome === "desktop") argv.push("desktop");
   }
 
   const { flags, positionals } = parseFlags(argv.slice(2));
@@ -1004,6 +999,13 @@ Subcommands:
   keys <list|set|get|clear> ...       BYOK key store (~/.dirgha/keys.json)
   models <list|default|info> ...      Model catalogue + default
   memory <list|show|add|remove> ...   Long-term memory in ~/.dirgha/memory
+  skills <list|show|where|install>    Loadable skill packs + security scan
+  desktop [--port=<n>] [--dev]        Desktop workbench (aliases: ui, workbench)
+  history [query]                     Browse + search local chat history
+  undo [n] [--session <id>]           Roll back the last N turns of a session
+  cost [today|week|all] [--json]      Token spend from the audit log
+  orchestra <up|list|attach|kill>     Multi-agent task orchestration
+  cluster <init|join|status|run>      P2P distributed inference / VRAM pooling
   fleet <launch|list|merge|...> ...   Parallel agents in git worktrees
   verify "<goal>" --accept "<cmd>"    Run goal then gate on shell exit 0
   compact [sessionId]                 Force-compact a session on disk
