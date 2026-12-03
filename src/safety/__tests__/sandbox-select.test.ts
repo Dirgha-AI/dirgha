@@ -16,11 +16,12 @@
  *
  * A selector that lied here would silently disable that check.
  *
- * NOTE ON CURRENT BEHAVIOR (reported, not fixed here): the selector itself
- * never *refuses* — when nothing is usable it silently returns the noop
- * adapter. The fail-closed action lives entirely in callers that remember
- * to check `platform === "noop"`. These tests pin that contract so any
- * change to it (e.g. making selectSandbox throw, or logging) is deliberate.
+ * NOTE ON BEHAVIOR: after auto-detection, when nothing is usable the selector
+ * returns the noop adapter rather than throwing — the fail-closed action for
+ * that path lives in callers that check `platform === "noop"` (shell.ts does).
+ * It DOES refuse, though, for configuration errors: an unrecognised
+ * DIRGHA_SANDBOX value, and an explicit `landlock` whose adapter is
+ * unavailable. Both are pinned below.
  *
  * Everything OS-facing is mocked: os.platform() drives selection and
  * fs.accessSync drives availability probes (bwrap / sandbox-exec). The
@@ -107,13 +108,13 @@ describe("selectSandbox — explicit overrides (DIRGHA_SANDBOX)", () => {
     expect(accessMock).not.toHaveBeenCalled();
   });
 
-  it("returns the landlock adapter for 'landlock' WITHOUT probing availability", async () => {
-    // Note: LandlockSandbox.exec() silently falls back to running the
-    // command UNSANDBOXED when bwrap is missing (see the adapters test
-    // file). The override path returning this adapter without an
-    // availability check is what makes that path reachable.
-    const sb = await selectSandbox("landlock");
-    expect(sb).toBeInstanceOf(LandlockSandbox);
+  it("refuses an explicit 'landlock' override when the adapter is unavailable", async () => {
+    // LandlockSandbox.available() is false in v1 (the native helper has not
+    // shipped). The override used to return the adapter anyway, so the operator
+    // learned it could not contain only at run time. The selector now verifies
+    // availability and fails closed up front.
+    await expect(selectSandbox("landlock")).rejects.toThrow(/LandlockSandbox is not available/);
+    // available() is a hard-coded false; the probe never touches the filesystem.
     expect(accessMock).not.toHaveBeenCalled();
   });
 

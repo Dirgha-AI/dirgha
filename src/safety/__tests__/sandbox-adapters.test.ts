@@ -20,9 +20,11 @@
  *  - advisory labels that nothing enforces must be visible as such (see
  *    the Windows FINDING below).
  *
- * Tests titled "FINDING (pinned)" encode current, dangerous behavior so a
- * fix deliberately flips them: they document fail-open gaps in the final
- * report rather than silently enshrining them.
+ * The former "FINDING (pinned)" / "DOCUMENTED GAP (pinned)" tests have been
+ * flipped now that each gap is fixed: the Landlock adapter refuses instead of
+ * degrading to noop, bwrap appends a `--` end-of-options guard, bwrap mounts the
+ * cwd read-only unless `writablePaths` names it, and an already-aborted signal
+ * refuses to spawn.
  *
  * Licensed under the Apache License, Version 2.0.
  */
@@ -293,22 +295,16 @@ describe("NoopSandbox (explicitly-accepted no-isolation fallback)", () => {
     expect(result.exitCode).toBe(-1);
   });
 
-  it("DOCUMENTED GAP (pinned): an already-aborted signal is ignored — the child runs to completion", async () => {
-    // runDirect registers an 'abort' listener but never checks
-    // signal.aborted up front, and AbortSignal never fires 'abort'
-    // retroactively. Cancellation requested before exec() therefore has
-    // no effect; the child is bounded only by timeoutMs. Not a containment
-    // failure (the timeout still applies), but a cancellation fail —
-    // reported.
+  it("refuses to spawn when the abort signal was already set before exec()", async () => {
+    // AbortSignal never fires 'abort' retroactively, so an already-aborted
+    // signal used to be ignored and the child ran to completion, bounded only by
+    // timeoutMs. runDirect now checks signal.aborted before creating any child.
     const controller = new AbortController();
     controller.abort();
-    const result = await runAndSettle(
-      new NoopSandbox(),
-      baseOpts({ signal: controller.signal }),
-      { exitCode: 0 },
-    );
-    expect(lastSpawn().child.kill).not.toHaveBeenCalled();
-    expect(result.exitCode).toBe(0);
+    await expect(
+      new NoopSandbox().exec(baseOpts({ signal: controller.signal })),
+    ).rejects.toThrow(/abort signal was already set/);
+    expect(spawnMock).not.toHaveBeenCalled();
   });
 });
 
@@ -328,7 +324,7 @@ describe("BwrapSandbox (Linux bubblewrap)", () => {
     expect(accessMock).toHaveBeenCalledWith(BWRAP, expect.any(Number));
   });
 
-  it("builds the full argv: base mounts, cwd bind, ro/rw policy paths, network gate, payload last", async () => {
+  it("builds the full argv: base mounts, cwd mount, ro/rw policy paths, network gate, payload last", async () => {
     const opts = baseOpts({
       readOnlyPaths: ["/data/ro"],
       writablePaths: ["/data/rw", "/cache"],
@@ -347,7 +343,8 @@ describe("BwrapSandbox (Linux bubblewrap)", () => {
       "--ro-bind", "/etc", "/etc",
       "--ro-bind", "/lib", "/lib",
       "--ro-bind", "/lib64", "/lib64",
-      "--bind", "/ws/proj", "/ws/proj",
+      // cwd is present for --chdir but READ-ONLY: writablePaths did not name it.
+      "--ro-bind", "/ws/proj", "/ws/proj",
       "--chdir", "/ws/proj",
       "--ro-bind", "/data/ro", "/data/ro",
       "--bind", "/data/rw", "/data/rw",
@@ -397,35 +394,67 @@ describe("BwrapSandbox (Linux bubblewrap)", () => {
     expect(flagSources(args, "--ro-bind")).not.toContain("/data/rw");
   });
 
-  it("always binds the cwd read-write, even when writablePaths is empty (documented design)", async () => {
-    // bwrap.ts deliberately binds cwd RW ("Binds the cwd read-write").
-    // A policy that intended cwd to be read-only with only specific
-    // subpaths writable therefore gets MORE write access than asked.
-    // Pinned as documented behavior — flagged in the report.
+  it("mounts the cwd read-only when writablePaths does not name it", async () => {
+    // The cwd must be present for --chdir, but a policy that did not ask for a
+    // writable cwd must not get one. It used to be bound read-write
+    // unconditionally, granting more write surface than the policy asked for.
     await runAndSettle(new BwrapSandbox(), baseOpts({ writablePaths: [] }), {});
+    const args = lastSpawn().args;
+    expect(flagSources(args, "--ro-bind")).toContain("/ws/proj");
+    expect(flagSources(args, "--bind")).not.toContain("/ws/proj");
+    expect(args).toContain("--chdir");
+  });
+
+  it("binds the cwd read-write only when writablePaths names it (shell.ts's shape)", async () => {
+    await runAndSettle(new BwrapSandbox(), baseOpts({ writablePaths: ["/ws/proj"] }), {});
     const args = lastSpawn().args;
     expect(flagSources(args, "--bind")).toContain("/ws/proj");
     expect(flagSources(args, "--ro-bind")).not.toContain("/ws/proj");
+    // Mounted exactly once: no duplicate destination for bwrap to trip over.
+    const cwdMounts = [...flagSources(args, "--bind"), ...flagSources(args, "--ro-bind")].filter(
+      (p) => p === "/ws/proj",
+    );
+    expect(cwdMounts).toHaveLength(1);
   });
 
-  it("FINDING (pinned): payload argv elements are concatenated into bwrap's option region — no end-of-options guard", async () => {
-    // opts.command is appended raw to bwrap's argv. bwrap parses argv
-    // left-to-right as options until the first non-option token, so a
-    // '--'-prefixed payload element is treated as a bwrap FLAG, not as
-    // the command. shell.ts is safe only because it always passes
-    // ["/bin/sh", "-c", script]; any caller that forwards attacker-
-    // controlled data as command elements can grant itself more than the
-    // policy asked (e.g. --dev-bind re-exposes real device nodes,
-    // --bind re-mounts host paths read-write). A hardened adapter should
-    // reject '--'-prefixed command/policy elements — flip this test when
-    // that happens.
+  it("mounts the cwd exactly once even when it is also listed read-only", async () => {
+    await runAndSettle(
+      new BwrapSandbox(),
+      baseOpts({ writablePaths: [], readOnlyPaths: ["/ws/proj"] }),
+      {},
+    );
+    const args = lastSpawn().args;
+    const cwdMounts = [...flagSources(args, "--bind"), ...flagSources(args, "--ro-bind")].filter(
+      (p) => p === "/ws/proj",
+    );
+    expect(cwdMounts).toHaveLength(1);
+  });
+
+  it("ends its own options with `--` so a `--`-prefixed payload cannot be read as a bwrap flag", async () => {
+    // opts.command is appended after a literal `--`, so bwrap stops parsing its
+    // own options there. A payload element such as `--dev-bind /dev /dev` is
+    // therefore an argument, not a bwrap flag that could remount host paths.
     await runAndSettle(
       new BwrapSandbox(),
       baseOpts({ command: ["--dev-bind", "/dev", "/dev", "/bin/sh"] }),
       {},
     );
     const args = lastSpawn().args;
-    expect(args.slice(-4)).toEqual(["--dev-bind", "/dev", "/dev", "/bin/sh"]);
+    const guard = args.indexOf("--");
+    expect(guard).toBeGreaterThanOrEqual(0);
+    // Everything after the guard is the verbatim payload.
+    expect(args.slice(guard + 1)).toEqual(["--dev-bind", "/dev", "/dev", "/bin/sh"]);
+    // ...and bwrap's own option region never contains the payload's flag.
+    expect(args.slice(0, guard)).not.toContain("--dev-bind");
+  });
+
+  it("does not spawn bwrap when the abort signal is already set", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    await expect(
+      new BwrapSandbox().exec(baseOpts({ signal: controller.signal })),
+    ).rejects.toThrow(/already set/);
+    expect(spawnMock).not.toHaveBeenCalled();
   });
 });
 

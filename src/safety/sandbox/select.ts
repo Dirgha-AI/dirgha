@@ -19,7 +19,24 @@ export async function selectSandbox(override?: string): Promise<SandboxAdapter> 
     switch (choice) {
       case 'noop': return new NoopSandbox();
       case 'seatbelt': return new SeatbeltSandbox();
-      case 'landlock': return new LandlockSandbox();
+      case 'landlock': {
+        // The override used to return this adapter WITHOUT an availability
+        // check, and the adapter then delegated to bwrap - so an operator who
+        // asked for Landlock on a host with neither a native Landlock helper
+        // nor bubblewrap got a sandbox that quietly became a no-op. Verify
+        // availability and fail closed instead. (bwrap and seatbelt are not
+        // checked here: with the binary missing they fail at spawn with ENOENT
+        // and never run the command, so they are already fail-closed; Landlock's
+        // v1 delegation was the one that could degrade silently.)
+        const landlock = new LandlockSandbox();
+        if (!(await landlock.available())) {
+          throw new Error(
+            'LandlockSandbox is not available on this host (no native Landlock helper). ' +
+              'Install bubblewrap and set DIRGHA_SANDBOX=bwrap, or leave DIRGHA_SANDBOX unset for auto-detection.',
+          );
+        }
+        return landlock;
+      }
       case 'bwrap': return new BwrapSandbox();
       case 'windows': return new WindowsSandbox();
       default:

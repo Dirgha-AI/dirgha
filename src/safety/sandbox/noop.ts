@@ -27,6 +27,16 @@ export async function runDirect(
   opts: SandboxExecOptions,
   platform: "noop" | "macos" | "linux" | "linux-bwrap" | "windows",
 ): Promise<SandboxResult> {
+  // Cancellation requested before we start must not spawn a child at all.
+  // AbortSignal never fires 'abort' retroactively, so an already-aborted signal
+  // used to be ignored: the child ran to completion, bounded only by timeoutMs.
+  // Refuse before creating it. Callers (shell.ts) catch this and surface it as a
+  // normal error result.
+  if (opts.signal?.aborted) {
+    const err = new Error("Sandbox execution refused: the abort signal was already set before start");
+    err.name = "AbortError";
+    throw err;
+  }
   return new Promise((resolve) => {
     const child = spawn(opts.command[0], opts.command.slice(1), {
       cwd: opts.cwd,

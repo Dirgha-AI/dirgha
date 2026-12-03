@@ -1,7 +1,7 @@
 /**
- * Linux bubblewrap adapter. Binds the cwd read-write, binds selected
- * paths read-only, unshares network when not allowed. Bubblewrap must
- * be installed; falls back via availability check.
+ * Linux bubblewrap adapter. Mounts the cwd (read-only unless `writablePaths`
+ * names it), binds selected paths read-only, unshares network when not
+ * allowed. Bubblewrap must be installed; falls back via availability check.
  */
 
 import { accessSync, constants } from 'node:fs';
@@ -19,6 +19,15 @@ export class BwrapSandbox implements SandboxAdapter {
   }
 
   async exec(opts: SandboxExecOptions): Promise<SandboxResult> {
+    const readOnly = opts.readOnlyPaths ?? [];
+    const writable = opts.writablePaths ?? [];
+    // The cwd must exist inside the jail for `--chdir`, but it is only writable
+    // when the policy asks for it. It used to be bound read-write
+    // unconditionally, so a caller that intended a read-only cwd with only
+    // specific subpaths writable silently received write access to the whole
+    // cwd. It is now mounted read-only unless `writablePaths` names it, which is
+    // the shape shell.ts already sends (`writablePaths: [cwd]`).
+    const cwdWritable = writable.includes(opts.cwd);
     const args = [
       '--die-with-parent',
       '--new-session',
@@ -29,13 +38,15 @@ export class BwrapSandbox implements SandboxAdapter {
       '--ro-bind', '/etc', '/etc',
       '--ro-bind', '/lib', '/lib',
       '--ro-bind', '/lib64', '/lib64',
-      '--bind', opts.cwd, opts.cwd,
+      cwdWritable ? '--bind' : '--ro-bind', opts.cwd, opts.cwd,
       '--chdir', opts.cwd,
     ];
-    for (const path of opts.readOnlyPaths ?? []) {
+    for (const path of readOnly) {
+      if (path === opts.cwd) continue; // already mounted above; never double-mount
       args.push('--ro-bind', path, path);
     }
-    for (const path of opts.writablePaths ?? []) {
+    for (const path of writable) {
+      if (path === opts.cwd) continue; // already mounted writable above
       args.push('--bind', path, path);
     }
     if (!opts.networkAllowed) args.push('--unshare-net');
