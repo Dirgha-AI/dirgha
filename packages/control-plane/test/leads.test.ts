@@ -1,34 +1,59 @@
 /**
- * Lead capture: validation, idempotency, rate limiting and the optional Resend
- * confirmation. The provider is a local HTTP server, so the send path is a real
- * request — never a stubbed module and never the live network.
+ * Lead capture: validation, idempotency, rate limiting, the optional Resend
+ * confirmation and the optional owner notification. The provider is a local
+ * HTTP server, so both send paths are real requests — never a stubbed module
+ * and never the live network.
  */
 
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { loadConfig } from "../src/config.ts";
+import { notifyRecipients } from "../src/leads/routes.ts";
 import { api, startTestServer } from "./support.ts";
+
+const OWNER_ADDRESS = "owner@dirgha.ai";
+
+interface MailRequest {
+  authorization: string | undefined;
+  url: string;
+  raw: string;
+  body: Record<string, unknown>;
+  /** The status this sink answered with, so a test can tell the two sends apart. */
+  responseStatus: number;
+}
 
 interface MailSink {
   baseUrl: string;
-  requests: Array<{ authorization: string | undefined; body: Record<string, unknown> }>;
+  requests: MailRequest[];
   status: number;
   close(): Promise<void>;
 }
 
-async function startMailSink(status = 200): Promise<MailSink> {
+interface MailSinkOptions {
+  /** Status returned for mail addressed to the owner notification list. */
+  ownerStatus?: number;
+}
+
+async function startMailSink(status = 200, options: MailSinkOptions = {}): Promise<MailSink> {
   const sink: MailSink = { baseUrl: "", requests: [], status, async close() {} };
   const server: Server = createServer((req, res) => {
     void (async () => {
       const chunks: Buffer[] = [];
       for await (const chunk of req) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
       const text = Buffer.concat(chunks).toString("utf8");
+      const body = text.length > 0 ? (JSON.parse(text) as Record<string, unknown>) : {};
+      const recipients = Array.isArray(body.to) ? body.to.map(String) : [];
+      const responseStatus = recipients.includes(OWNER_ADDRESS) ? options.ownerStatus ?? status : status;
       sink.requests.push({
         authorization: typeof req.headers.authorization === "string" ? req.headers.authorization : undefined,
-        body: text.length > 0 ? (JSON.parse(text) as Record<string, unknown>) : {},
+        url: req.url ?? "",
+        raw: text,
+        body,
+        responseStatus,
       });
-      res.writeHead(sink.status, { "content-type": "application/json" });
+      res.writeHead(responseStatus, { "content-type": "application/json" });
       res.end(JSON.stringify({ id: "re_stub_1" }));
     })();
   });
@@ -51,7 +76,9 @@ interface LeadDto {
 
 describe("leads", () => {
   it("stores a valid lead and records that no confirmation was sent without a key", async () => {
-    const server = await startTestServer({ resend: { apiKey: null, apiBase: "http://127.0.0.1:9", from: "Dirgha <hello@dirgha.ai>" } });
+    const server = await startTestServer({
+      resend: { apiKey: null, apiBase: "http://127.0.0.1:9", from: "Dirgha <hello@dirgha.ai>", notifyTo: null },
+    });
     const result = await api<{ lead: LeadDto; duplicate: boolean }>(server.baseUrl, "POST", "/api/v1/leads", {
       body: { email: "  Ada@Example.COM ", source: "console" },
     });
@@ -69,7 +96,9 @@ describe("leads", () => {
   });
 
   it("is idempotent per (email, source): a double submit returns the original row", async () => {
-    const server = await startTestServer({ resend: { apiKey: null, apiBase: "http://127.0.0.1:9", from: "x" } });
+    const server = await startTestServer({
+      resend: { apiKey: null, apiBase: "http://127.0.0.1:9", from: "x", notifyTo: null },
+    });
     const first = await api<{ lead: LeadDto; duplicate: boolean }>(server.baseUrl, "POST", "/api/v1/leads", {
       body: { email: "ada@example.com", source: "console" },
     });
@@ -99,7 +128,9 @@ describe("leads", () => {
   // rejected attempt spends that budget. Splitting the cases keeps validation
   // assertions at 400 without weakening or bypassing production rate limiting.
   it("rejects invalid email addresses", async () => {
-    const server = await startTestServer({ resend: { apiKey: null, apiBase: "http://127.0.0.1:9", from: "x" } });
+    const server = await startTestServer({
+      resend: { apiKey: null, apiBase: "http://127.0.0.1:9", from: "x", notifyTo: null },
+    });
 
     for (const email of ["not-an-email", "a@b", "@example.com", "ada@example", ""]) {
       const result = await api(server.baseUrl, "POST", "/api/v1/leads", { body: { email, source: "console" } });
@@ -112,7 +143,9 @@ describe("leads", () => {
   });
 
   it("rejects an invalid or missing source", async () => {
-    const server = await startTestServer({ resend: { apiKey: null, apiBase: "http://127.0.0.1:9", from: "x" } });
+    const server = await startTestServer({
+      resend: { apiKey: null, apiBase: "http://127.0.0.1:9", from: "x", notifyTo: null },
+    });
 
     const badSource = await api(server.baseUrl, "POST", "/api/v1/leads", {
       body: { email: "ada@example.com", source: "Not A Source!" },
@@ -131,7 +164,7 @@ describe("leads", () => {
   it("sends the confirmation through Resend when a key is configured", async () => {
     const sink = await startMailSink(200);
     const server = await startTestServer({
-      resend: { apiKey: "re_test_key", apiBase: sink.baseUrl, from: "Dirgha <hello@dirgha.ai>" },
+      resend: { apiKey: "re_test_key", apiBase: sink.baseUrl, from: "Dirgha <hello@dirgha.ai>", notifyTo: null },
     });
 
     const result = await api<{ lead: LeadDto }>(server.baseUrl, "POST", "/api/v1/leads", {
@@ -142,7 +175,7 @@ describe("leads", () => {
     assert.equal(result.body.lead.confirmationReason, null);
 
     assert.equal(sink.requests.length, 1, "exactly one send was attempted");
-    const request = sink.requests[0] as { authorization: string | undefined; body: Record<string, unknown> };
+    const request = sink.requests[0];
     assert.equal(request.authorization, "Bearer re_test_key");
     assert.deepEqual(request.body.to, ["ada@example.com"]);
     assert.equal(request.body.from, "Dirgha <hello@dirgha.ai>");
@@ -155,7 +188,7 @@ describe("leads", () => {
   it("keeps the lead and reports the failure when delivery fails", async () => {
     const sink = await startMailSink(500);
     const server = await startTestServer({
-      resend: { apiKey: "re_test_key", apiBase: sink.baseUrl, from: "x" },
+      resend: { apiKey: "re_test_key", apiBase: sink.baseUrl, from: "x", notifyTo: null },
     });
 
     const result = await api<{ lead: LeadDto }>(server.baseUrl, "POST", "/api/v1/leads", {
@@ -171,7 +204,9 @@ describe("leads", () => {
   });
 
   it("rate-limits repeated submissions from one client", async () => {
-    const server = await startTestServer({ resend: { apiKey: null, apiBase: "http://127.0.0.1:9", from: "x" } });
+    const server = await startTestServer({
+      resend: { apiKey: null, apiBase: "http://127.0.0.1:9", from: "x", notifyTo: null },
+    });
     const statuses: number[] = [];
     for (let index = 0; index < 6; index += 1) {
       const result = await api(server.baseUrl, "POST", "/api/v1/leads", {
@@ -183,5 +218,142 @@ describe("leads", () => {
     assert.equal(statuses[5], 429, `expected the sixth submit to be limited, got ${statuses[5]}`);
 
     await server.close();
+  });
+
+  it("reads the owner notification destination from LEADS_NOTIFY_TO", () => {
+    assert.equal(loadConfig({} as NodeJS.ProcessEnv).resend.notifyTo, null, "unset disables the notification");
+    assert.equal(
+      loadConfig({ LEADS_NOTIFY_TO: " owner@dirgha.ai " } as NodeJS.ProcessEnv).resend.notifyTo,
+      "owner@dirgha.ai",
+    );
+  });
+
+  it("parses a comma-separated notify list and drops invalid entries", () => {
+    assert.deepEqual(notifyRecipients(null), []);
+    assert.deepEqual(notifyRecipients(""), []);
+    assert.deepEqual(notifyRecipients("not-an-address"), [], "a typo never becomes a recipient");
+    assert.deepEqual(
+      notifyRecipients(" Owner@Example.com , ,owner@dirgha.ai,Owner@example.com "),
+      ["owner@example.com", "owner@dirgha.ai"],
+      "addresses are normalised, deduplicated and trimmed",
+    );
+    const many = Array.from({ length: 8 }, (_, index) => `ops${index}@dirgha.ai`).join(",");
+    assert.equal(notifyRecipients(many).length, 5, "the list is capped");
+  });
+
+  it("notifies the owner through Resend when LEADS_NOTIFY_TO is configured", async () => {
+    const sink = await startMailSink(200);
+    const server = await startTestServer({
+      resend: { apiKey: "re_test_key", apiBase: sink.baseUrl, from: "x", notifyTo: OWNER_ADDRESS },
+    });
+
+    const result = await api<{ lead: LeadDto }>(server.baseUrl, "POST", "/api/v1/leads", {
+      body: { email: "ada@example.com", source: "console" },
+    });
+    assert.equal(result.status, 201, JSON.stringify(result.body));
+    assert.equal(result.body.lead.confirmation, "sent", "the requester confirmation still goes out");
+    assert.equal(result.body.lead.confirmationReason, null);
+
+    assert.equal(sink.requests.length, 2, "one confirmation and one owner notification");
+    const toRequester = sink.requests.find((request) => (request.body.to as string[]).includes("ada@example.com"));
+    const toOwner = sink.requests.find((request) => (request.body.to as string[]).includes(OWNER_ADDRESS));
+    assert.ok(toRequester, "the requester was confirmed");
+    assert.ok(toOwner, "the owner was notified");
+    assert.equal(toOwner.responseStatus, 200);
+
+    assert.equal(toOwner.authorization, "Bearer re_test_key");
+    assert.deepEqual(toOwner.body.to, [OWNER_ADDRESS]);
+    assert.deepEqual(toOwner.body.reply_to, ["ada@example.com"], "a reply reaches the lead");
+    assert.equal(toOwner.body.subject, "New lead: console");
+    assert.match(String(toOwner.body.text), /ada@example\.com/);
+    assert.match(String(toOwner.body.text), new RegExp(result.body.lead.id));
+
+    // The key stays in the authorization header: not in the payload, the URL,
+    // the stored view or the response the visitor receives.
+    assert.ok(!toOwner.raw.includes("re_test_key"), "the API key is not in the mail body");
+    assert.ok(!toOwner.url.includes("re_test_key"), "the API key is not in the request URL");
+    assert.ok(!JSON.stringify(result.body).includes("re_test_key"), "the API key is not in the response");
+
+    assert.deepEqual(
+      Object.keys(result.body.lead).sort(),
+      ["confirmation", "confirmationReason", "createdAt", "email", "id", "source"],
+      "the public lead view is unchanged by the notification",
+    );
+
+    // A double submit returns the original row and sends no second notification.
+    const duplicate = await api<{ duplicate: boolean }>(server.baseUrl, "POST", "/api/v1/leads", {
+      body: { email: "ada@example.com", source: "console" },
+    });
+    assert.equal(duplicate.status, 200);
+    assert.equal(duplicate.body.duplicate, true);
+    assert.equal(sink.requests.length, 2, "a duplicate submission notifies nobody");
+
+    await server.close();
+    await sink.close();
+  });
+
+  it("sends only the requester confirmation when LEADS_NOTIFY_TO is unset", async () => {
+    const sink = await startMailSink(200);
+    const server = await startTestServer({
+      resend: { apiKey: "re_test_key", apiBase: sink.baseUrl, from: "x", notifyTo: null },
+    });
+
+    const result = await api<{ lead: LeadDto }>(server.baseUrl, "POST", "/api/v1/leads", {
+      body: { email: "ada@example.com", source: "console" },
+    });
+    assert.equal(result.status, 201, JSON.stringify(result.body));
+    assert.equal(result.body.lead.confirmation, "sent");
+
+    assert.equal(sink.requests.length, 1, "nothing is sent when no owner is configured");
+    assert.deepEqual(sink.requests[0].body.to, ["ada@example.com"]);
+
+    await server.close();
+    await sink.close();
+  });
+
+  it("isolates an owner notification failure from the requester confirmation", async () => {
+    const sink = await startMailSink(200, { ownerStatus: 500 });
+    const server = await startTestServer({
+      resend: { apiKey: "re_test_key", apiBase: sink.baseUrl, from: "x", notifyTo: OWNER_ADDRESS },
+    });
+
+    const result = await api<{ lead: LeadDto }>(server.baseUrl, "POST", "/api/v1/leads", {
+      body: { email: "ada@example.com", source: "console" },
+    });
+    assert.equal(result.status, 201, "an owner mail failure never fails the request");
+    assert.equal(result.body.lead.confirmation, "sent", "the requester's confirmation is unaffected");
+    assert.equal(result.body.lead.confirmationReason, null);
+    assert.equal(server.repo.countLeads(), 1, "the lead is stored");
+
+    assert.equal(sink.requests.length, 2, "the notification was still attempted");
+    const toOwner = sink.requests.find((request) => (request.body.to as string[]).includes(OWNER_ADDRESS));
+    assert.ok(toOwner);
+    assert.equal(toOwner.responseStatus, 500);
+    assert.ok(!JSON.stringify(result.body).includes("http_500"), "an owner failure is not exposed publicly");
+
+    await server.close();
+    await sink.close();
+  });
+
+  it("still notifies the owner when the requester confirmation fails", async () => {
+    const sink = await startMailSink(500, { ownerStatus: 200 });
+    const server = await startTestServer({
+      resend: { apiKey: "re_test_key", apiBase: sink.baseUrl, from: "x", notifyTo: OWNER_ADDRESS },
+    });
+
+    const result = await api<{ lead: LeadDto }>(server.baseUrl, "POST", "/api/v1/leads", {
+      body: { email: "ada@example.com", source: "console" },
+    });
+    assert.equal(result.status, 201, "a confirmation failure never fails the request");
+    assert.equal(result.body.lead.confirmation, "failed");
+    assert.equal(result.body.lead.confirmationReason, "http_500");
+    assert.equal(server.repo.countLeads(), 1);
+
+    const toOwner = sink.requests.find((request) => (request.body.to as string[]).includes(OWNER_ADDRESS));
+    assert.ok(toOwner, "the owner is still told about the lead");
+    assert.equal(toOwner.responseStatus, 200);
+
+    await server.close();
+    await sink.close();
   });
 });

@@ -30,6 +30,8 @@ export function isPaidWorkspace(
   plan: WorkspacePlanRow = ctx.repo.ensureWorkspacePlan(workspaceId, ctx.now().toISOString()),
 ): boolean {
   if (plan.status !== "active") return false;
+  // A lapsed term is not an entitlement, even if this row was read before it lapsed.
+  if (plan.expiresAt !== null && plan.expiresAt <= ctx.now().toISOString()) return false;
   const name = (plan.plan || "community").toLowerCase();
   return !["community", "free", "free-trial", "trial"].includes(name);
 }

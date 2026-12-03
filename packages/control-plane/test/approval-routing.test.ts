@@ -119,7 +119,12 @@ test("approval routing", async (t) => {
 
   await t.test("records a failed delivery without failing the approval", async () => {
     const unreachable = await startTestServer({
-      resend: { apiKey: "test-key-not-real", apiBase: "http://127.0.0.1:9", from: "Dirgha <hello@dirgha.ai>" },
+      resend: {
+        apiKey: "test-key-not-real",
+        apiBase: "http://127.0.0.1:9",
+        from: "Dirgha <hello@dirgha.ai>",
+        notifyTo: null,
+      },
     });
     try {
       const owner = await seedTeam(unreachable, "Mail workspace");

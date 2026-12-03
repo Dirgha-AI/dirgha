@@ -31,6 +31,11 @@ export interface ResendConfig {
   apiKey: string | null;
   apiBase: string;
   from: string;
+  /**
+   * Owner notification destination(s) for lead capture, comma-separated.
+   * `null` disables the notification; the requester confirmation is unaffected.
+   */
+  notifyTo: string | null;
 }
 
 export interface LocalModelTarget {
@@ -219,6 +224,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       apiKey: strFromEnv(env.RESEND_API_KEY),
       apiBase: (strFromEnv(env.RESEND_API_BASE) ?? "https://api.resend.com").replace(/\/+$/, ""),
       from: strFromEnv(env.RESEND_FROM) ?? "Dirgha <hello@dirgha.ai>",
+      notifyTo: strFromEnv(env.LEADS_NOTIFY_TO),
     },
     localModels: {
       targets: localModelTargets(env),

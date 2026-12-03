@@ -217,6 +217,13 @@ export interface WorkspacePlanRow {
   externalSubscriptionId: string | null;
   /** Seat limit for this workspace, set from the plan entitlement on create/upgrade. */
   seats: number;
+  /**
+   * Instant the paid term lapses (ISO), or `null` for community. A renewing
+   * subscription carries the end of its paid period plus a short grace window,
+   * refreshed by `invoice.paid` / `customer.subscription.*`, so a missed
+   * cancellation fails closed at the term instead of granting access forever.
+   */
+  expiresAt: string | null;
   updatedAt: string;
 }
 

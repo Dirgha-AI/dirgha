@@ -56,6 +56,7 @@ is no build step and no `dist/` to keep in sync.
 | `OIDC_DISCOVERY_TTL_SECONDS` | `300` | How long the discovery document and JWKS are cached before a refetch. |
 | `RESEND_API_KEY` | *(none)* | Enables the lead confirmation email. Unset means the send is skipped and recorded as skipped on the row. |
 | `RESEND_FROM` | `Dirgha <hello@dirgha.ai>` | Sender address for that confirmation. |
+| `LEADS_NOTIFY_TO` | *(none)* | Optional comma-separated owner recipients for a new-lead notification. Unset, or no valid address, disables it. At most 5 valid addresses are used; malformed and duplicate entries are dropped rather than sent. Best-effort: it also needs `RESEND_API_KEY`, it cannot fail the request, it never changes the public lead response, and its outcome is logged only when `DIRGHA_CP_DEBUG=1`. |
 | `OLLAMA_BASE_URL` | `http://127.0.0.1:11434` | Where `/api/v1/local/models` looks for Ollama. |
 | `LLAMA_SERVER_BASE_URLS` | `http://127.0.0.1:8080,http://127.0.0.1:8081` | comma-separated llama-server roots. |
 | `VLLM_BASE_URL` | `http://127.0.0.1:8000` | vLLM root. |
@@ -465,6 +466,48 @@ Invitations are single-use, per email and role, hashed at rest, and expire
 account for that email rather than creating a duplicate, grants the role without
 lowering a higher one, and issues a session. The wire contract for all of it is
 `TEAM_CONTRACT.md`.
+
+## Billing webhooks and terms
+
+Every paid workspace carries a term in `workspace_plans.expires_at`; nothing is
+"paid forever". A one-time purchase gets one term from the moment it is paid
+(14 days for the pilot, 30 for a one-time team payment). A subscription gets the
+provider's `current_period_end` plus three days of grace, so a renewal webhook
+that arrives late cannot cost a paying workspace its access. An activation event
+that carries no period end (a checkout session never does) falls back to one
+31-day interval, and the next event that does carry one replaces it.
+
+A lapsed term is downgraded to `community` on the next plan read, so the
+entitlement check and the stored row can never disagree. Cancellation
+(`customer.subscription.deleted`, or a terminal `customer.subscription.updated`)
+downgrades immediately.
+
+A signed event cannot undo that: a late `invoice.paid` or
+`checkout.session.completed` for a subscription the row already recorded as
+cancelled or expired is refused, and only a *new* subscription id is treated as
+a repurchase. Renewals are resolved through the metadata written at checkout
+(`subscription_data[metadata][orderId]`), because an invoice inherits the
+subscription's metadata rather than the session's.
+
+**The webhook endpoint must be subscribed to these events.** Stripe does not
+send them by default, and a missing `customer.subscription.*` event is invisible
+to this service:
+
+| Provider | Required events |
+| --- | --- |
+| Stripe | `checkout.session.completed`, `invoice.paid`, `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted` |
+| Razorpay | `payment.captured`, `order.paid` |
+
+`invoice.paid` extends a term, `customer.subscription.created` / `.updated`
+refresh the period end, and `customer.subscription.deleted` cancels. Without the
+last one a cancelled customer would keep access until the stored term lapsed -
+and without the first two, a live subscription would lapse one term after
+`expires_at` was last refreshed. Razorpay subscriptions are not sold, so no
+`subscription.*` events are required there.
+
+On upgrade from a database written before terms existed, the migration backfills
+one plan-appropriate term of grace for every paid row instead of grandfathering
+it permanently; `expires_at` shows the date in `/api/v1/billing/status`.
 
 ## On-prem container
 

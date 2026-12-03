@@ -320,6 +320,7 @@ function toWorkspacePlan(row: Row): WorkspacePlanRow {
     externalCustomerId: nullableStr(row.external_customer_id),
     externalSubscriptionId: nullableStr(row.external_subscription_id),
     seats: num(row.seats),
+    expiresAt: nullableStr(row.expires_at),
     updatedAt: str(row.updated_at),
   };
 }
@@ -1529,7 +1530,72 @@ export class Repository {
          ON CONFLICT(workspace_id) DO NOTHING`,
       )
       .run(workspaceId, seats, nowIso);
+    this.expireWorkspacePlanIfDue(workspaceId, nowIso);
     return this.workspacePlan(workspaceId) as WorkspacePlanRow;
+  }
+
+  /**
+   * A paid term that has lapsed is not an entitlement. Rather than trusting each
+   * caller to compare `expires_at`, every read of a plan row runs this: the row
+   * is downgraded to community and the expiry is cleared so the downgrade
+   * happens once and cannot be resurrected by a later read.
+   */
+  expireWorkspacePlanIfDue(workspaceId: string, nowIso: string): WorkspacePlanRow | undefined {
+    this.db
+      .prepare(
+        `UPDATE workspace_plans
+            SET plan = 'community',
+                status = 'expired',
+                seats = ?,
+                expires_at = NULL,
+                updated_at = ?
+          WHERE workspace_id = ? AND plan != 'community'
+            AND expires_at IS NOT NULL AND expires_at <= ?`,
+      )
+      .run(seatLimitForPlan("community"), nowIso, workspaceId, nowIso);
+    return this.workspacePlan(workspaceId);
+  }
+
+  /** The plan row that a provider subscription belongs to, for lifecycle events. */
+  workspacePlanByExternalSubscriptionId(provider: string, subscriptionId: string): WorkspacePlanRow | undefined {
+    const row = this.db
+      .prepare(
+        `SELECT * FROM workspace_plans
+          WHERE provider = ? AND external_subscription_id = ? ORDER BY updated_at DESC LIMIT 1`,
+      )
+      .get(provider, subscriptionId) as Row | undefined;
+    return row ? toWorkspacePlan(row) : undefined;
+  }
+
+  /** Fallback for lifecycle events that only name the customer. */
+  workspacePlanByExternalCustomerId(provider: string, customerId: string): WorkspacePlanRow | undefined {
+    const row = this.db
+      .prepare(
+        `SELECT * FROM workspace_plans
+          WHERE provider = ? AND external_customer_id = ? ORDER BY updated_at DESC LIMIT 1`,
+      )
+      .get(provider, customerId) as Row | undefined;
+    return row ? toWorkspacePlan(row) : undefined;
+  }
+
+  /** Cancellation downgrades: paid seats go back to the community entitlement. */
+  downgradeWorkspacePlan(input: {
+    workspaceId: string;
+    status: string;
+    updatedAt: string;
+  }): WorkspacePlanRow | undefined {
+    this.db
+      .prepare(
+        `UPDATE workspace_plans
+            SET plan = 'community',
+                status = ?,
+                seats = ?,
+                expires_at = NULL,
+                updated_at = ?
+          WHERE workspace_id = ?`,
+      )
+      .run(input.status, seatLimitForPlan("community"), input.updatedAt, input.workspaceId);
+    return this.workspacePlan(input.workspaceId);
   }
 
   upgradeWorkspacePlan(input: {
@@ -1539,13 +1605,15 @@ export class Repository {
     externalCustomerId?: string | null;
     externalSubscriptionId?: string | null;
     seats?: number;
+    /** Explicit term. `null` clears any term (a renewing subscription). */
+    expiresAt?: string | null;
     updatedAt: string;
   }): WorkspacePlanRow {
     this.db
       .prepare(
         `INSERT INTO workspace_plans
-           (workspace_id, plan, status, provider, external_customer_id, external_subscription_id, seats, updated_at)
-         VALUES (?, ?, 'active', ?, ?, ?, ?, ?)
+           (workspace_id, plan, status, provider, external_customer_id, external_subscription_id, seats, expires_at, updated_at)
+         VALUES (?, ?, 'active', ?, ?, ?, ?, ?, ?)
          ON CONFLICT(workspace_id) DO UPDATE SET
            plan = excluded.plan,
            status = 'active',
@@ -1553,6 +1621,7 @@ export class Repository {
            external_customer_id = COALESCE(excluded.external_customer_id, workspace_plans.external_customer_id),
            external_subscription_id = COALESCE(excluded.external_subscription_id, workspace_plans.external_subscription_id),
            seats = excluded.seats,
+           expires_at = excluded.expires_at,
            updated_at = excluded.updated_at`,
       )
       .run(
@@ -1562,6 +1631,7 @@ export class Repository {
         input.externalCustomerId ?? null,
         input.externalSubscriptionId ?? null,
         input.seats ?? seatLimitForPlan(input.plan),
+        input.expiresAt ?? null,
         input.updatedAt,
       );
     return this.workspacePlan(input.workspaceId) as WorkspacePlanRow;

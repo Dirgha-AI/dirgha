@@ -19,7 +19,7 @@ import { ApiError, badRequest } from "../http/errors.ts";
 import { requireCsrf, requireIdentity, requireWorkspaceRole } from "../http/guards.ts";
 import { billingCheckoutEnabled, billingWebhookEnabled } from "../config.ts";
 import { newId } from "../lib/crypto.ts";
-import type { BillingOrderRow } from "../types.ts";
+import type { BillingOrderRow, WorkspacePlanRow } from "../types.ts";
 import { SignatureError, verifyRazorpaySignature, verifyStripeSignature } from "./verify.ts";
 
 type Provider = "stripe" | "razorpay";
@@ -29,6 +29,52 @@ type Currency = "USD" | "EUR" | "INR";
 const STRIPE_CHECKOUT_URL = "https://api.stripe.com/v1/checkout/sessions";
 const RAZORPAY_ORDER_URL = "https://api.razorpay.com/v1/orders";
 const PROVIDER_TIMEOUT_MS = 8_000;
+const DAY_MS = 86_400_000;
+/** The pilot is sold as a fixed two-week engagement. */
+const PILOT_TERM_DAYS = 14;
+/** A one-time team payment buys one month, not permanent access. */
+const ONE_TIME_TEAM_TERM_DAYS = 30;
+/**
+ * A renewal webhook may arrive hours after the period it pays for, so a
+ * subscription term runs this far past the provider's `current_period_end`
+ * before a missed event can cost a paying workspace its access.
+ */
+const SUBSCRIPTION_GRACE_DAYS = 3;
+/**
+ * `checkout.session.completed` carries no period end, and not every API
+ * version puts one on an invoice. A monthly subscription still needs a bounded
+ * term, so fall back to one billing interval - refreshed by the next
+ * `customer.subscription.*` or `invoice.paid` event that does carry it.
+ */
+const SUBSCRIPTION_FALLBACK_DAYS = 31;
+
+/** Only the team plan is sold as a Stripe subscription; the pilot is one payment. */
+function sellsAsSubscription(item: Item): boolean {
+  return item === "team-monthly";
+}
+
+/**
+ * Only a Stripe team session that actually produced a subscription renews by
+ * itself. Everything else is a single payment, and a single payment must carry
+ * a term - otherwise the workspace keeps paid entitlement forever. Requiring
+ * the subscription id also keeps a pre-fix one-time session from being read as
+ * a renewal.
+ */
+function isRenewingSubscription(item: Item, provider: Provider, subscriptionId: string | undefined): boolean {
+  return sellsAsSubscription(item) && provider === "stripe" && subscriptionId !== undefined;
+}
+
+/** The instant a one-time purchase's entitlement lapses. */
+function oneTimeExpiresAt(item: Item, nowMs: number): string {
+  const days = item === "sovereign-pilot" ? PILOT_TERM_DAYS : ONE_TIME_TEAM_TERM_DAYS;
+  return new Date(nowMs + days * DAY_MS).toISOString();
+}
+
+/** The instant a subscription term lapses, with grace past the paid period. */
+function subscriptionExpiresAt(periodEndMs: number | null, nowMs: number): string {
+  const base = periodEndMs ?? nowMs + SUBSCRIPTION_FALLBACK_DAYS * DAY_MS;
+  return new Date(base + SUBSCRIPTION_GRACE_DAYS * DAY_MS).toISOString();
+}
 
 const ITEMS: Record<Item, { name: string; plan: string; prices: Record<Currency, number> }> = {
   "sovereign-pilot": {
@@ -113,10 +159,17 @@ function findOrder(
   const notes = record(object.notes);
   const lines = record(object.lines).data;
   const firstLine = Array.isArray(lines) && isRecord(lines[0]) ? lines[0] : undefined;
+  // A renewal invoice does not inherit the checkout session's metadata; it
+  // inherits `subscription_data[metadata]`, which surfaces under parent or
+  // subscription_details depending on the API version.
+  const parentDetails = record(record(object.parent).subscription_details);
+  const invoiceDetails = record(object.subscription_details);
 
   const candidates = [
     idFromMetadata(metadata),
     idFromMetadata(notes),
+    idFromMetadata(parentDetails.metadata),
+    idFromMetadata(invoiceDetails.metadata),
     text(object.client_reference_id),
     text(object.receipt),
     firstLine ? idFromMetadata(firstLine.metadata) : undefined,
@@ -136,26 +189,201 @@ function findOrder(
   return undefined;
 }
 
-function upgradeFromEvent(
+/** Seconds-since-epoch or ISO string from a provider payload, in milliseconds. */
+function timestampMs(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value) && value > 0) {
+    // Stripe sends seconds; tolerate milliseconds without guessing wrong.
+    return value > 1_000_000_000_000 ? value : value * 1000;
+  }
+  if (typeof value === "string" && value.length > 0) {
+    const asNumber = Number(value);
+    if (Number.isFinite(asNumber) && asNumber > 0) return timestampMs(asNumber);
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
+/** The end of the paid period, wherever the current API version puts it. */
+function currentPeriodEndMs(object: Record<string, unknown>): number | null {
+  const lines = record(object.lines).data;
+  const firstLine = Array.isArray(lines) && isRecord(lines[0]) ? lines[0] : undefined;
+  const linePeriod = firstLine ? record(firstLine.period) : {};
+  for (const candidate of [object.current_period_end, object.period_end, linePeriod.end]) {
+    const ms = timestampMs(candidate);
+    if (ms !== null) return ms;
+  }
+  return null;
+}
+
+/** The subscription id on a session, invoice or subscription - old and new shapes. */
+function subscriptionIdOf(object: Record<string, unknown>): string | undefined {
+  const parentDetails = record(record(object.parent).subscription_details);
+  const invoiceDetails = record(object.subscription_details);
+  return text(object.subscription) ?? text(parentDetails.subscription) ?? text(invoiceDetails.subscription);
+}
+
+/** The customer id on any of those objects. */
+function customerIdOf(object: Record<string, unknown>): string | undefined {
+  const notes = record(object.notes);
+  return (
+    text(record(object.metadata).customer) ??
+    text(object.customer) ??
+    text(notes.customer_id) ??
+    text(object.customer_id)
+  );
+}
+
+/**
+ * Plan statuses that mean a paid term is over. The row deliberately keeps its
+ * subscription id after a downgrade, so a late event can be matched to the dead
+ * subscription instead of being treated as a new purchase.
+ */
+const TERMINAL_PLAN_STATUSES = new Set(["canceled", "expired"]);
+
+/**
+ * A late activation event for a subscription that was already cancelled or has
+ * lapsed must not make the workspace paid again. A genuine repurchase produces
+ * a new subscription id, which this comparison deliberately allows.
+ */
+function wouldResurrect(plan: WorkspacePlanRow | undefined, subscriptionId: string | undefined): boolean {
+  return (
+    subscriptionId !== undefined &&
+    plan !== undefined &&
+    TERMINAL_PLAN_STATUSES.has(plan.status) &&
+    plan.externalSubscriptionId === subscriptionId
+  );
+}
+
+function applyPaidPlan(
+  request: RequestContext,
+  input: {
+    workspaceId: string;
+    item: Item;
+    provider: Provider;
+    customerId?: string;
+    subscriptionId?: string;
+    expiresAt: string;
+  },
+): void {
+  request.repo.upgradeWorkspacePlan({
+    workspaceId: input.workspaceId,
+    plan: ITEMS[input.item].plan,
+    provider: input.provider,
+    externalCustomerId: input.customerId ?? null,
+    externalSubscriptionId: input.subscriptionId ?? null,
+    expiresAt: input.expiresAt,
+    updatedAt: request.now().toISOString(),
+  });
+}
+
+/** Payment confirmation for an order: the one event that creates an entitlement. */
+function activateFromEvent(
   request: RequestContext,
   provider: Provider,
   order: BillingOrderRow,
   object: Record<string, unknown>,
-): void {
-  const metadata = record(object.metadata);
-  const notes = record(object.notes);
-  const customer =
-    text(metadata.customer) ?? text(object.customer) ?? text(notes.customer_id) ?? text(object.customer_id);
-  const subscription =
-    text(metadata.subscription) ?? text(object.subscription) ?? text(notes.subscription_id);
-  request.repo.upgradeWorkspacePlan({
-    workspaceId: order.workspaceId,
-    plan: ITEMS[order.kind as Item]?.plan ?? "pilot",
-    provider,
-    externalCustomerId: customer ?? null,
-    externalSubscriptionId: subscription ?? null,
+): boolean {
+  const item: Item = isItem(order.kind) ? order.kind : "sovereign-pilot";
+  const subscriptionId = subscriptionIdOf(object);
+  const plan =
+    (subscriptionId
+      ? request.repo.workspacePlanByExternalSubscriptionId(provider, subscriptionId)
+      : undefined) ?? request.repo.workspacePlan(order.workspaceId);
+  // R2: a signed activation event cannot undo a cancellation it arrives after.
+  if (wouldResurrect(plan, subscriptionId)) return false;
+
+  const paidAmount = Number(provider === "stripe" ? object.amount_total : object.amount);
+  const paidCurrency = text(object.currency)?.toUpperCase();
+  if (!Number.isSafeInteger(paidAmount) || paidAmount !== order.amountMinor || paidCurrency !== order.currency) {
+    throw new ApiError(409, "billing_amount_mismatch", "The provider payment does not match the order");
+  }
+
+  request.repo.markBillingOrderPaid({
+    id: order.id,
+    externalId: text(object.id) ?? null,
     updatedAt: request.now().toISOString(),
   });
+
+  const nowMs = request.now().getTime();
+  applyPaidPlan(request, {
+    workspaceId: order.workspaceId,
+    item,
+    provider,
+    customerId: customerIdOf(object),
+    subscriptionId,
+    expiresAt: isRenewingSubscription(item, provider, subscriptionId)
+      ? subscriptionExpiresAt(currentPeriodEndMs(object), nowMs)
+      : oneTimeExpiresAt(item, nowMs),
+  });
+  return true;
+}
+
+/**
+ * A renewal invoice extends a term that already exists; it never creates one.
+ * The order is resolved through `subscription_data[metadata]` (written at
+ * checkout) with the plan row that owns the subscription id as fallback. The
+ * order row is not touched: `external_id` must keep naming the checkout
+ * session, and the paid transition belongs to the activation event.
+ */
+function renewFromInvoice(request: RequestContext, provider: Provider, event: Record<string, unknown>): boolean {
+  const object = record(record(event.data).object);
+  const subscriptionId = subscriptionIdOf(object);
+  if (!subscriptionId) return false;
+
+  const order = findOrder(request, provider, object);
+  const plan = request.repo.workspacePlanByExternalSubscriptionId(provider, subscriptionId);
+  const workspaceId = order?.workspaceId ?? plan?.workspaceId;
+  if (!workspaceId) return false;
+  // R2: a cancelled or lapsed subscription is not revived by a late invoice.
+  if (wouldResurrect(plan, subscriptionId)) return false;
+  // Neither activation path has run for this subscription yet, so there is no
+  // term to extend and nothing to confirm.
+  if (!order && (!plan || plan.plan === "community")) return false;
+
+  const item: Item =
+    order && isItem(order.kind) ? order.kind : plan?.plan === "pilot" ? "sovereign-pilot" : "team-monthly";
+  applyPaidPlan(request, {
+    workspaceId,
+    item,
+    provider,
+    customerId: text(object.customer) ?? plan?.externalCustomerId ?? undefined,
+    subscriptionId,
+    expiresAt: subscriptionExpiresAt(currentPeriodEndMs(object), request.now().getTime()),
+  });
+  return true;
+}
+
+/**
+ * `customer.subscription.created` / `.updated` carry `current_period_end`.
+ * Storing it keeps the term truthful between renewal invoices, so a missed
+ * `customer.subscription.deleted` fails closed at the period end instead of
+ * leaving the workspace paid forever. A terminal status is downgraded before
+ * this runs; a community row is never revived here.
+ */
+function refreshSubscriptionFromEvent(
+  request: RequestContext,
+  provider: Provider,
+  event: Record<string, unknown>,
+): boolean {
+  const object = lifecycleEntity(provider, event);
+  const subscriptionId = text(object.id);
+  if (!subscriptionId) return false;
+  const plan = request.repo.workspacePlanByExternalSubscriptionId(provider, subscriptionId);
+  if (!plan || plan.plan === "community") return false;
+  const periodEnd = currentPeriodEndMs(object);
+  if (periodEnd === null) return false;
+
+  request.repo.upgradeWorkspacePlan({
+    workspaceId: plan.workspaceId,
+    plan: plan.plan,
+    provider,
+    externalCustomerId: text(object.customer) ?? plan.externalCustomerId,
+    externalSubscriptionId: subscriptionId,
+    expiresAt: subscriptionExpiresAt(periodEnd, request.now().getTime()),
+    updatedAt: request.now().toISOString(),
+  });
+  return true;
 }
 
 function razorpayEntity(event: Record<string, unknown>): Record<string, unknown> {
@@ -179,36 +407,108 @@ function eventIdentity(provider: Provider, event: Record<string, unknown>): stri
   return undefined;
 }
 
-/** Returns true when the event actually paid an order and changed a plan. */
+/** Subscription statuses that mean the paid term is over. */
+const TERMINAL_SUBSCRIPTION_STATUSES = new Set([
+  "canceled",
+  "cancelled",
+  "unpaid",
+  "incomplete_expired",
+  "halted",
+  "completed",
+]);
+
+/** The entity a provider attaches to a lifecycle event. */
+function lifecycleEntity(provider: Provider, event: Record<string, unknown>): Record<string, unknown> {
+  if (provider === "stripe") return record(record(event.data).object);
+  const payload = record(event.payload);
+  return record(record(payload.subscription).entity ?? record(payload.payment).entity);
+}
+
+/**
+ * Whether the event ends a paid term. Stripe signals cancellation as
+ * `customer.subscription.deleted` (or an update to a terminal status);
+ * Razorpay uses `subscription.cancelled` / `halted` / `completed`.
+ */
+function isSubscriptionEnd(provider: Provider, eventType: string, object: Record<string, unknown>): boolean {
+  if (provider === "stripe") {
+    if (eventType === "customer.subscription.deleted") return true;
+    if (eventType !== "customer.subscription.updated") return false;
+    return TERMINAL_SUBSCRIPTION_STATUSES.has((text(object.status) ?? "").toLowerCase());
+  }
+  return (
+    eventType === "subscription.cancelled" ||
+    eventType === "subscription.halted" ||
+    eventType === "subscription.completed"
+  );
+}
+
+/**
+ * Cancellation downgrades the workspace instead of leaving it paid forever.
+ * Returning false means the event is not a lifecycle end (or names no plan),
+ * so nothing changed.
+ */
+function endSubscriptionFromEvent(
+  request: RequestContext,
+  provider: Provider,
+  eventType: string,
+  event: Record<string, unknown>,
+): boolean {
+  const object = lifecycleEntity(provider, event);
+  if (!isSubscriptionEnd(provider, eventType, object)) return false;
+
+  const subscriptionId = text(object.id) ?? text(object.subscription_id);
+  const customerId = text(object.customer) ?? text(object.customer_id);
+  const plan =
+    (subscriptionId ? request.repo.workspacePlanByExternalSubscriptionId(provider, subscriptionId) : undefined) ??
+    (customerId ? request.repo.workspacePlanByExternalCustomerId(provider, customerId) : undefined);
+  // A workspace that never paid has nothing to downgrade.
+  if (!plan || plan.plan === "community") return false;
+  // A late event for an old subscription must not cancel a newer plan.
+  if (subscriptionId && plan.externalSubscriptionId !== null && plan.externalSubscriptionId !== subscriptionId) {
+    return false;
+  }
+
+  request.repo.downgradeWorkspacePlan({
+    workspaceId: plan.workspaceId,
+    status: "canceled",
+    updatedAt: request.now().toISOString(),
+  });
+  return true;
+}
+
+/**
+ * Returns true when the event changed entitlement state: paid an order,
+ * extended a renewal, refreshed a period end, or ended a paid term.
+ *
+ * Event routing is deliberate. `checkout.session.completed` is the only event
+ * that creates an entitlement; `invoice.paid` only extends one; the
+ * `customer.subscription.*` family owns the period end and cancellation.
+ */
 function processEvent(
   request: RequestContext,
   provider: Provider,
   eventType: string,
   event: Record<string, unknown>,
 ): boolean {
-  const accepted =
-    provider === "stripe"
-      ? eventType === "checkout.session.completed" || eventType === "invoice.paid"
-      : eventType === "payment.captured" || eventType === "order.paid";
-  if (!accepted) return false;
+  if (endSubscriptionFromEvent(request, provider, eventType, event)) return true;
 
-  const object = provider === "stripe" ? record(record(event.data).object) : razorpayEntity(event);
-  const order = findOrder(request, provider, object);
-  if (!order) return false;
-
-  const paidAmount = Number(provider === "stripe" ? object.amount_total : object.amount);
-  const paidCurrency = text(object.currency)?.toUpperCase();
-  if (!Number.isSafeInteger(paidAmount) || paidAmount !== order.amountMinor || paidCurrency !== order.currency) {
-    throw new ApiError(409, "billing_amount_mismatch", "The provider payment does not match the order");
+  if (provider === "razorpay") {
+    if (eventType !== "payment.captured" && eventType !== "order.paid") return false;
+    const object = razorpayEntity(event);
+    const order = findOrder(request, provider, object);
+    return order ? activateFromEvent(request, provider, order, object) : false;
   }
 
-  request.repo.markBillingOrderPaid({
-    id: order.id,
-    externalId: text(object.id) ?? null,
-    updatedAt: request.now().toISOString(),
-  });
-  upgradeFromEvent(request, provider, order, object);
-  return true;
+  if (eventType === "checkout.session.completed") {
+    const object = record(record(event.data).object);
+    const order = findOrder(request, provider, object);
+    return order ? activateFromEvent(request, provider, order, object) : false;
+  }
+  if (eventType === "invoice.paid") return renewFromInvoice(request, provider, event);
+  if (eventType === "customer.subscription.created" || eventType === "customer.subscription.updated") {
+    return refreshSubscriptionFromEvent(request, provider, event);
+  }
+  return false;
 }
 
 async function handleWebhook(
@@ -274,6 +574,7 @@ export function registerBillingRoutes(router: Router, ctx: AppContext): void {
         workspaceId,
         plan: plan.plan,
         status: plan.status,
+        expiresAt: plan.expiresAt,
         provider: plan.provider,
         providers: {
           stripe: billingCheckoutEnabled(request.config, "stripe"),
@@ -327,7 +628,7 @@ export function registerBillingRoutes(router: Router, ctx: AppContext): void {
       const secret = request.config.billing.stripeSecretKey as string;
       const publicUrl = request.config.billing.publicUrl;
       const params = new URLSearchParams({
-        mode: "payment",
+        mode: sellsAsSubscription(item) ? "subscription" : "payment",
         "line_items[0][quantity]": "1",
         "line_items[0][price_data][currency]": currency.toLowerCase(),
         "line_items[0][price_data][unit_amount]": String(amountMinor),
@@ -340,6 +641,17 @@ export function registerBillingRoutes(router: Router, ctx: AppContext): void {
         "metadata[item]": item,
         customer_email: identity.email,
       });
+
+      // Team is a real recurring subscription; the pilot stays a single payment.
+      if (sellsAsSubscription(item)) {
+        params.set("line_items[0][price_data][recurring][interval]", "month");
+        // A renewal invoice inherits the subscription's metadata, never the
+        // session's. Without this the order cannot be resolved on renewal, so
+        // `invoice.paid` would be a no-op forever.
+        params.set("subscription_data[metadata][orderId]", order.id);
+        params.set("subscription_data[metadata][workspaceId]", workspaceId);
+        params.set("subscription_data[metadata][item]", item);
+      }
 
       let response: Response;
       try {
@@ -419,6 +731,15 @@ export function registerBillingRoutes(router: Router, ctx: AppContext): void {
   });
 
   // Public endpoints: verified by HMAC over raw bytes, never by session or CSRF.
+  //
+  // Required subscription on the provider side (see README "Billing webhooks"):
+  //   Stripe   - checkout.session.completed, invoice.paid,
+  //              customer.subscription.created, customer.subscription.updated,
+  //              customer.subscription.deleted
+  //   Razorpay - payment.captured, order.paid
+  // A missing `customer.subscription.*` there is not caught by the provider:
+  // without the period end and the cancellation, a lapsed subscription is only
+  // bounded by the term this module stores, and cancellation is missed entirely.
   router.post("/api/v1/billing/webhooks/stripe", async (request) =>
     handleWebhook(request, "stripe", (rawBody, header) =>
       verifyStripeSignature(

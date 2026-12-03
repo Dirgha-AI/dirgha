@@ -603,6 +603,41 @@ export const MIGRATIONS: string[] = [
     redeemed_at  TEXT NOT NULL
   );
   `,
+  `
+  -- Paid access is a term, not a state that outlives the payment. NULL means a
+  -- renewing subscription; any other value is the instant the entitlement lapses.
+  ALTER TABLE workspace_plans ADD COLUMN expires_at TEXT;
+  CREATE INDEX IF NOT EXISTS workspace_plans_expiry_idx ON workspace_plans(expires_at);
+  CREATE INDEX IF NOT EXISTS workspace_plans_subscription_idx
+    ON workspace_plans(provider, external_subscription_id);
+  `,
+  `
+  -- R1 backfill. A paid row written before terms existed has expires_at NULL,
+  -- which reads as "renews by itself" and would mean permanent access. Give
+  -- every such row one plan-appropriate term of grace from this migration:
+  -- 14 days for the pilot, 37 for a row tied to a live subscription, 30 for
+  -- anything else. The last payment is not used as the base on purpose - a
+  -- lapsed one-time purchase and a live subscription whose renewals were never
+  -- recorded (invoice.paid was dead before this release) look identical, and
+  -- cutting a paying workspace off on deploy is the worse error. A subscription
+  -- row needs the longest term because its next invoice.paid can be a full
+  -- billing cycle out, so 37 days is one ~31-day cycle plus slack: a webhook
+  -- missed during the deploy window must not lapse a still-renewing workspace.
+  -- invoice.paid and customer.subscription.* then refresh the term, so a missed
+  -- webhook still fails closed at the term instead of open. Community rows are
+  -- untouched.
+  UPDATE workspace_plans
+     SET expires_at = strftime(
+           '%Y-%m-%dT%H:%M:%fZ',
+           'now',
+           CASE
+             WHEN plan = 'pilot' THEN '+14 days'
+             WHEN external_subscription_id IS NOT NULL THEN '+37 days'
+             ELSE '+30 days'
+           END
+         )
+   WHERE plan != 'community' AND expires_at IS NULL;
+  `,
 ];
 
 export function migrate(db: DatabaseSync): void {
