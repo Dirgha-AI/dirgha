@@ -51,8 +51,12 @@ export class DirghaProvider implements Provider {
   private readonly timeoutMs: number;
 
   constructor(config: ProviderConfig = {}) {
-    this.baseUrl =
-      config.baseUrl ?? process.env["DIRGHA_API_BASE"] ?? DEFAULT_API_BASE;
+    // An empty string is not a value. `??` used to keep `DIRGHA_API_BASE=''`
+    // (and an empty `config.baseUrl`), so the adapter built a relative
+    // "/v1/chat/completions" URL that fetch cannot resolve. Treat blank as unset
+    // and fall back to the default gateway.
+    const configuredBase = (config.baseUrl || process.env["DIRGHA_API_BASE"] || "").trim();
+    this.baseUrl = configuredBase || DEFAULT_API_BASE;
     this.timeoutMs = config.timeoutMs ?? 120_000;
   }
 
@@ -94,21 +98,34 @@ export class DirghaProvider implements Provider {
     // Strip dirgha/ prefix before forwarding to the gateway
     const model = req.model.replace(/^dirgha\//, "");
 
-    yield* streamChatCompletions({
-      providerName: this.id,
-      endpoint,
-      apiKey,
-      model,
-      messages: req.messages,
-      tools: req.tools,
-      temperature: req.temperature,
-      maxTokens: req.maxTokens,
-      signal: req.signal,
-      timeoutMs: this.timeoutMs,
-      extraHeaders: {
-        "HTTP-Referer": "https://dirgha.ai",
-        "X-Title": "dirgha-cli",
-      },
-    });
+    try {
+      yield* streamChatCompletions({
+        providerName: this.id,
+        endpoint,
+        apiKey,
+        model,
+        messages: req.messages,
+        tools: req.tools,
+        temperature: req.temperature,
+        maxTokens: req.maxTokens,
+        signal: req.signal,
+        timeoutMs: this.timeoutMs,
+        extraHeaders: {
+          "HTTP-Referer": "https://dirgha.ai",
+          "X-Title": "dirgha-cli",
+        },
+      });
+    } catch (err) {
+      // A failure after HTTP 200 - a stalled socket, a reset connection, a broken
+      // SSE frame from the shared transport - used to reach the caller as a raw
+      // Error, while an HTTP-status failure arrived as a ProviderError. Wrap it
+      // so the agent loop sees one error type; a ProviderError from the transport
+      // is re-thrown unchanged so its retryable classification is preserved.
+      if (err instanceof ProviderError) throw err;
+      throw new ProviderError(
+        `Dirgha gateway stream failed: ${err instanceof Error ? err.message : String(err)}`,
+        this.id,
+      );
+    }
   }
 }

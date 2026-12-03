@@ -363,12 +363,11 @@ describe("DirghaProvider request shape", () => {
   });
 
   /**
-   * An empty-string DIRGHA_API_BASE is not null, so `??` keeps it and the
-   * endpoint degrades to a bare "/v1/chat/completions" instead of falling
-   * back to the default gateway. That is the current behaviour; pinned here
-   * so a fix shows up as this test failing.
+   * An empty-string DIRGHA_API_BASE used to be kept by `??` (it is not null), so
+   * the adapter built a relative "/v1/chat/completions" URL that fetch cannot
+   * resolve. A blank value is now treated as unset and falls back to the default.
    */
-  it("keeps an empty-string DIRGHA_API_BASE instead of falling back to the default", async () => {
+  it("falls back to the default gateway when DIRGHA_API_BASE is an empty string", async () => {
     vi.stubEnv("OPENROUTER_API_KEY", "sk-test");
     vi.stubEnv("DIRGHA_API_BASE", "");
     const fetchMock = healthyStream();
@@ -376,7 +375,18 @@ describe("DirghaProvider request shape", () => {
 
     await collect(new DirghaProvider({}).stream(req()));
 
-    expect(outgoing(fetchMock).url).toBe("/v1/chat/completions");
+    expect(outgoing(fetchMock).url).toBe("https://api.dirgha.ai/v1/chat/completions");
+  });
+
+  it("falls back to the default gateway when config.baseUrl is an empty string", async () => {
+    vi.stubEnv("OPENROUTER_API_KEY", "sk-test");
+    vi.stubEnv("DIRGHA_API_BASE", undefined);
+    const fetchMock = healthyStream();
+    vi.stubGlobal("fetch", fetchMock);
+
+    await collect(new DirghaProvider({ baseUrl: "" }).stream(req()));
+
+    expect(outgoing(fetchMock).url).toBe("https://api.dirgha.ai/v1/chat/completions");
   });
 
   it("sends temperature, max_tokens and tools only when the request carries them", async () => {
@@ -531,7 +541,7 @@ describe("DirghaProvider failure classification", () => {
     ]);
   });
 
-  it("flushes open events, then rethrows the raw transport error when the stream dies mid-frame", async () => {
+  it("flushes open events, then wraps a mid-frame transport failure in a ProviderError", async () => {
     vi.stubEnv("OPENROUTER_API_KEY", "sk-test");
     vi.stubGlobal(
       "fetch",
@@ -547,10 +557,11 @@ describe("DirghaProvider failure classification", () => {
       { type: "text_delta", delta: "Hel" },
       { type: "text_end" },
     ]);
-    expect(outcome.error).toBeInstanceOf(Error);
-    // dirgha.ts has no catch of its own, so a mid-frame death surfaces raw
-    // instead of as a ProviderError like the HTTP-status failures do.
-    expect(outcome.error).not.toBeInstanceOf(ProviderError);
+    // The events seen so far are still delivered, but the failure is a typed
+    // ProviderError - the same surface the HTTP-status path already used - not a
+    // raw Error the agent loop would have to special-case.
+    expect(outcome.error).toBeInstanceOf(ProviderError);
+    expect((outcome.error as ProviderError).provider).toBe("dirgha");
     expect((outcome.error as Error).message).toContain("connection reset mid-frame");
   });
 
