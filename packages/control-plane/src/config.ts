@@ -56,6 +56,13 @@ export interface BillingConfig {
   razorpayKeyId: string | null;
   razorpayKeySecret: string | null;
   razorpayWebhookSecret: string | null;
+  /**
+   * The Razorpay plan that backs the paid workspace tier. Only the id lives
+   * here: the amount and interval stay on the provider-side plan object so this
+   * code can never drift from the real price. Optional so a deployment that has
+   * no hosted subscription rail is still a valid config.
+   */
+  razorpayPlanTeamMonthly?: string | null;
   /** Public origin used for checkout return URLs. */
   publicUrl: string;
 }
@@ -236,6 +243,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       razorpayKeyId: strFromEnv(env.RAZORPAY_KEY_ID),
       razorpayKeySecret: strFromEnv(env.RAZORPAY_KEY_SECRET),
       razorpayWebhookSecret: strFromEnv(env.RAZORPAY_WEBHOOK_SECRET),
+      razorpayPlanTeamMonthly: strFromEnv(env.RAZORPAY_PLAN_TEAM_MONTHLY),
       publicUrl: (strFromEnv(env.BILLING_PUBLIC_URL) ?? "https://dirgha.ai").replace(/\/+$/, ""),
     },
     mcp: { allowedServers: allowedMcpServers(env.DIRGHA_MCP_ALLOWED_SERVERS) },
@@ -267,6 +275,20 @@ export function billingCheckoutEnabled(config: AppConfig, provider: "stripe" | "
 export function billingWebhookEnabled(config: AppConfig, provider: "stripe" | "razorpay"): boolean {
   const billing = config.billing;
   return provider === "stripe" ? billing.stripeWebhookSecret !== null : billing.razorpayWebhookSecret !== null;
+}
+
+/**
+ * Hosted subscriptions additionally need the provider-side plan id. Without it
+ * there is nothing to subscribe to, and guessing an amount here is exactly the
+ * hard-coded price this design forbids.
+ */
+export function billingSubscriptionEnabled(config: AppConfig): boolean {
+  const planId = config.billing.razorpayPlanTeamMonthly;
+  return (
+    billingCheckoutEnabled(config, "razorpay") &&
+    typeof planId === "string" &&
+    planId.trim().length > 0
+  );
 }
 
 export function oauthProvider(config: AppConfig, id: OAuthProviderId): OAuthProviderConfig {

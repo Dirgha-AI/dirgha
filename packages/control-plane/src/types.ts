@@ -250,6 +250,29 @@ export interface BillingWebhookEventRow {
   receivedAt: string;
 }
 
+/**
+ * The local mirror of a hosted subscription. Razorpay is the system of record
+ * for status and the paid period; this row is a cache with exactly the fields
+ * the entitlement predicate needs, plus enough audit to explain a change.
+ */
+export interface WorkspaceEntitlementRow {
+  workspaceId: string;
+  provider: string;
+  plan: string;
+  subscriptionId: string | null;
+  /** Mirrors the provider's own status, e.g. `active`, `pending`, `cancelled`. */
+  providerStatus: string;
+  /** End of the paid period (ISO), straight from the provider. NULL = no access. */
+  currentEnd: string | null;
+  /** Monotonic provider counter, used as the out-of-order guard. */
+  paidCount: number;
+  graceDays: number;
+  lastEventId: string | null;
+  lastSyncedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export type LeadConfirmation = "sent" | "skipped" | "failed";
 
 export interface LeadRow {

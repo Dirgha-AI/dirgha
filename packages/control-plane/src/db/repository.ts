@@ -35,6 +35,7 @@ import type {
   ApprovalRow,
   BillingOrderRow,
   BillingWebhookEventRow,
+  WorkspaceEntitlementRow,
   ApprovalStatus,
   EventRow,
   LeadConfirmation,
@@ -337,6 +338,23 @@ function toBillingOrder(row: Row): BillingOrderRow {
     externalId: nullableStr(row.external_id),
     checkoutUrl: nullableStr(row.checkout_url),
     createdBy: str(row.created_by),
+    createdAt: str(row.created_at),
+    updatedAt: str(row.updated_at),
+  };
+}
+
+function toWorkspaceEntitlement(row: Row): WorkspaceEntitlementRow {
+  return {
+    workspaceId: str(row.workspace_id),
+    provider: str(row.provider),
+    plan: str(row.plan),
+    subscriptionId: nullableStr(row.subscription_id),
+    providerStatus: str(row.provider_status),
+    currentEnd: nullableStr(row.current_end),
+    paidCount: num(row.paid_count),
+    graceDays: num(row.grace_days),
+    lastEventId: nullableStr(row.last_event_id),
+    lastSyncedAt: nullableStr(row.last_synced_at),
     createdAt: str(row.created_at),
     updatedAt: str(row.updated_at),
   };
@@ -1743,6 +1761,93 @@ export class Repository {
       eventType: str(row.event_type),
       receivedAt: str(row.received_at),
     };
+  }
+
+  // ── hosted subscription entitlements ─────────────────────────────────────
+  workspaceEntitlement(workspaceId: string): WorkspaceEntitlementRow | undefined {
+    const row = this.db.prepare("SELECT * FROM workspace_entitlements WHERE workspace_id = ?").get(workspaceId) as
+      | Row
+      | undefined;
+    return row ? toWorkspaceEntitlement(row) : undefined;
+  }
+
+  workspaceEntitlementBySubscriptionId(
+    provider: string,
+    subscriptionId: string,
+  ): WorkspaceEntitlementRow | undefined {
+    const row = this.db
+      .prepare(
+        `SELECT * FROM workspace_entitlements
+          WHERE provider = ? AND subscription_id = ? LIMIT 1`,
+      )
+      .get(provider, subscriptionId) as Row | undefined;
+    return row ? toWorkspaceEntitlement(row) : undefined;
+  }
+
+  /** Every cached subscription, for the daily reconciliation sweep. */
+  listWorkspaceEntitlementsWithSubscription(provider = "razorpay"): WorkspaceEntitlementRow[] {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM workspace_entitlements
+          WHERE provider = ? AND subscription_id IS NOT NULL
+          ORDER BY updated_at ASC`,
+      )
+      .all(provider) as Row[];
+    return rows.map(toWorkspaceEntitlement);
+  }
+
+  /**
+   * Write the provider's state into the cache. `created_at` is preserved so the
+   * row keeps the date the subscription started; everything Razorpay owns is
+   * replaced outright, because a stale local opinion is the failure mode this
+   * table exists to avoid.
+   */
+  upsertWorkspaceEntitlement(input: {
+    workspaceId: string;
+    provider?: string;
+    plan: string;
+    subscriptionId: string | null;
+    providerStatus: string;
+    currentEnd: string | null;
+    paidCount: number;
+    graceDays?: number;
+    lastEventId?: string | null;
+    lastSyncedAt?: string | null;
+    updatedAt: string;
+  }): WorkspaceEntitlementRow {
+    this.db
+      .prepare(
+        `INSERT INTO workspace_entitlements
+           (workspace_id, provider, plan, subscription_id, provider_status, current_end,
+            paid_count, grace_days, last_event_id, last_synced_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(workspace_id) DO UPDATE SET
+           provider = excluded.provider,
+           plan = excluded.plan,
+           subscription_id = COALESCE(excluded.subscription_id, workspace_entitlements.subscription_id),
+           provider_status = excluded.provider_status,
+           current_end = excluded.current_end,
+           paid_count = excluded.paid_count,
+           grace_days = excluded.grace_days,
+           last_event_id = COALESCE(excluded.last_event_id, workspace_entitlements.last_event_id),
+           last_synced_at = COALESCE(excluded.last_synced_at, workspace_entitlements.last_synced_at),
+           updated_at = excluded.updated_at`,
+      )
+      .run(
+        input.workspaceId,
+        input.provider ?? "razorpay",
+        input.plan,
+        input.subscriptionId,
+        input.providerStatus,
+        input.currentEnd,
+        Math.max(0, Math.trunc(input.paidCount)),
+        Math.max(0, Math.trunc(input.graceDays ?? 2)),
+        input.lastEventId ?? null,
+        input.lastSyncedAt ?? null,
+        input.updatedAt,
+        input.updatedAt,
+      );
+    return this.workspaceEntitlement(input.workspaceId) as WorkspaceEntitlementRow;
   }
 
   // ── events ───────────────────────────────────────────────────────────────

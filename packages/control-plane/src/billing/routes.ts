@@ -17,10 +17,23 @@ import { isRecord } from "../http/context.ts";
 import type { Router } from "../http/router.ts";
 import { ApiError, badRequest } from "../http/errors.ts";
 import { requireCsrf, requireIdentity, requireWorkspaceRole } from "../http/guards.ts";
-import { billingCheckoutEnabled, billingWebhookEnabled } from "../config.ts";
+import { billingCheckoutEnabled, billingSubscriptionEnabled, billingWebhookEnabled } from "../config.ts";
 import { newId } from "../lib/crypto.ts";
 import type { BillingOrderRow, WorkspacePlanRow } from "../types.ts";
 import { SignatureError, verifyRazorpaySignature, verifyStripeSignature } from "./verify.ts";
+import {
+  DEFAULT_GRACE_DAYS,
+  entitlementView,
+  hasPaidAccess,
+  nextInvoiceState,
+  nextSubscriptionState,
+  recordEntitlement,
+} from "./entitlements.ts";
+import {
+  RazorpayApiError,
+  cancelRazorpaySubscriptionAtCycleEnd,
+  createRazorpaySubscription,
+} from "./razorpay-api.ts";
 
 type Provider = "stripe" | "razorpay";
 type Item = "sovereign-pilot" | "team-monthly";
@@ -389,14 +402,73 @@ function refreshSubscriptionFromEvent(
 function razorpayEntity(event: Record<string, unknown>): Record<string, unknown> {
   const payload = record(event.payload);
   if (event.event === "order.paid") return record(record(payload.order).entity);
+  if (event.event === "payment_link.paid") {
+    // A link event's own entity carries no amount; the payment does.
+    const payment = record(record(payload.payment).entity);
+    if (Object.keys(payment).length > 0) return payment;
+    return record(record(payload.payment_link).entity);
+  }
   return record(record(payload.payment).entity);
 }
 
+/** The subscription object a `subscription.*` webhook attaches. */
+function razorpaySubscriptionEntity(event: Record<string, unknown>): Record<string, unknown> {
+  const payload = record(event.payload);
+  return record(record(payload.subscription).entity);
+}
+
+/** The invoice object an `invoice.*` webhook attaches. */
+function razorpayInvoiceEntity(event: Record<string, unknown>): Record<string, unknown> {
+  const payload = record(event.payload);
+  const invoice = record(payload.invoice).entity;
+  return record(invoice ?? record(payload));
+}
+
+function razorpayRefundEntity(event: Record<string, unknown>): Record<string, unknown> {
+  const payload = record(event.payload);
+  return record(record(payload.refund).entity);
+}
+
 /**
- * Stripe always sends `id`; Razorpay does not. For Razorpay, the entity id plus
- * the event name is the natural key for the durable dedupe table.
+ * The provider id of the subscription an event belongs to. Subscription events
+ * name it as the entity id; invoice events name it as `subscription_id`.
  */
-function eventIdentity(provider: Provider, event: Record<string, unknown>): string | undefined {
+function razorpaySubscriptionIdOf(
+  eventType: string,
+  entity: Record<string, unknown>,
+): string | undefined {
+  if (eventType.startsWith("subscription.")) return text(entity.id) ?? text(entity.subscription_id);
+  return (
+    text(entity.subscription_id) ??
+    text(record(entity.subscription).id) ??
+    text(record(entity.notes).subscription_id)
+  );
+}
+
+/** Razorpay's dispute webhooks; access never changes on one without a human. */
+function isDisputeEvent(eventType: string): boolean {
+  return eventType.includes("dispute");
+}
+
+function razorpayApiError(error: unknown): never {
+  if (error instanceof RazorpayApiError) {
+    const status = error.status === 503 ? 503 : 502;
+    throw new ApiError(status, error.code, error.message);
+  }
+  throw error;
+}
+
+/**
+ * Stripe always sends `id`. Razorpay sends the event id in
+ * `x-razorpay-event-id`; older deliveries carried it nowhere, so fall back to
+ * the entity id plus event name for those.
+ */
+function eventIdentity(
+  provider: Provider,
+  event: Record<string, unknown>,
+  headerEventId?: string,
+): string | undefined {
+  if (provider === "razorpay" && headerEventId) return headerEventId;
   const explicit = text(event.id);
   if (explicit) return explicit;
   if (provider === "razorpay") {
@@ -425,21 +497,14 @@ function lifecycleEntity(provider: Provider, event: Record<string, unknown>): Re
 }
 
 /**
- * Whether the event ends a paid term. Stripe signals cancellation as
- * `customer.subscription.deleted` (or an update to a terminal status);
- * Razorpay uses `subscription.cancelled` / `halted` / `completed`.
+ * Whether a Stripe event ends a paid term: `customer.subscription.deleted`, or
+ * an update to a terminal status. Razorpay subscriptions no longer end here -
+ * they are mirrored in `workspace_entitlements` and lapse at `current_end`.
  */
-function isSubscriptionEnd(provider: Provider, eventType: string, object: Record<string, unknown>): boolean {
-  if (provider === "stripe") {
-    if (eventType === "customer.subscription.deleted") return true;
-    if (eventType !== "customer.subscription.updated") return false;
-    return TERMINAL_SUBSCRIPTION_STATUSES.has((text(object.status) ?? "").toLowerCase());
-  }
-  return (
-    eventType === "subscription.cancelled" ||
-    eventType === "subscription.halted" ||
-    eventType === "subscription.completed"
-  );
+function isStripeSubscriptionEnd(eventType: string, object: Record<string, unknown>): boolean {
+  if (eventType === "customer.subscription.deleted") return true;
+  if (eventType !== "customer.subscription.updated") return false;
+  return TERMINAL_SUBSCRIPTION_STATUSES.has((text(object.status) ?? "").toLowerCase());
 }
 
 /**
@@ -447,14 +512,14 @@ function isSubscriptionEnd(provider: Provider, eventType: string, object: Record
  * Returning false means the event is not a lifecycle end (or names no plan),
  * so nothing changed.
  */
-function endSubscriptionFromEvent(
+function endStripeSubscriptionFromEvent(
   request: RequestContext,
-  provider: Provider,
   eventType: string,
   event: Record<string, unknown>,
 ): boolean {
+  const provider: Provider = "stripe";
   const object = lifecycleEntity(provider, event);
-  if (!isSubscriptionEnd(provider, eventType, object)) return false;
+  if (!isStripeSubscriptionEnd(eventType, object)) return false;
 
   const subscriptionId = text(object.id) ?? text(object.subscription_id);
   const customerId = text(object.customer) ?? text(object.customer_id);
@@ -477,28 +542,206 @@ function endSubscriptionFromEvent(
 }
 
 /**
+ * Apply one `subscription.*` event to the entitlement mirror.
+ *
+ * The workspace is resolved from the cached row first, then from the
+ * subscription's own notes (written when the subscription was created). An
+ * event that names no workspace we know is acknowledged but not applied: it is
+ * never safe to invent an entitlement from an unattributable payload.
+ */
+function applyRazorpaySubscriptionEvent(
+  request: RequestContext,
+  eventType: string,
+  eventId: string | undefined,
+  event: Record<string, unknown>,
+): boolean {
+  const entity = razorpaySubscriptionEntity(event);
+  const subscriptionId = razorpaySubscriptionIdOf(eventType, entity);
+  if (!subscriptionId) return false;
+
+  const local = request.repo.workspaceEntitlementBySubscriptionId("razorpay", subscriptionId);
+  const workspaceId = local?.workspaceId ?? text(record(entity.notes).workspaceId);
+  if (!workspaceId) return false;
+
+  const transition = nextSubscriptionState({
+    eventType,
+    entity,
+    local: local
+      ? { providerStatus: local.providerStatus, currentEnd: local.currentEnd, paidCount: local.paidCount }
+      : undefined,
+  });
+  // A real event that must not move the state (a stale charge, an unknown
+  // action) is recorded by the webhook log and changes nothing here.
+  if (!transition.applied) return false;
+
+  const nowIso = request.now().toISOString();
+  recordEntitlement(request, {
+    workspaceId,
+    provider: "razorpay",
+    plan: local?.plan ?? "team",
+    subscriptionId,
+    providerStatus: transition.state.providerStatus,
+    currentEnd: transition.state.currentEnd,
+    paidCount: transition.state.paidCount,
+    graceDays: local?.graceDays ?? DEFAULT_GRACE_DAYS,
+    lastEventId: eventId ?? null,
+    lastSyncedAt: nowIso,
+    updatedAt: nowIso,
+  });
+  return true;
+}
+
+/**
+ * `invoice.paid` corroborates a renewal. It only moves `current_end` forward and
+ * only for a subscription that already has an entitlement row - an invoice
+ * cannot create access on its own.
+ */
+function applyRazorpayInvoiceEvent(
+  request: RequestContext,
+  eventId: string | undefined,
+  event: Record<string, unknown>,
+): boolean {
+  const entity = razorpayInvoiceEntity(event);
+  const subscriptionId = razorpaySubscriptionIdOf("invoice.paid", entity);
+  if (!subscriptionId) return false;
+  const local = request.repo.workspaceEntitlementBySubscriptionId("razorpay", subscriptionId);
+  if (!local) return false;
+
+  const transition = nextInvoiceState({
+    entity,
+    local: { providerStatus: local.providerStatus, currentEnd: local.currentEnd, paidCount: local.paidCount },
+  });
+  if (!transition.applied) return false;
+
+  const nowIso = request.now().toISOString();
+  recordEntitlement(request, {
+    workspaceId: local.workspaceId,
+    provider: local.provider,
+    plan: local.plan,
+    subscriptionId,
+    providerStatus: transition.state.providerStatus,
+    currentEnd: transition.state.currentEnd,
+    paidCount: transition.state.paidCount,
+    graceDays: local.graceDays,
+    lastEventId: eventId ?? null,
+    lastSyncedAt: nowIso,
+    updatedAt: nowIso,
+  });
+  return true;
+}
+
+function integerAmount(value: unknown): number | null {
+  if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) return value;
+  if (typeof value === "string" && /^\d+$/.test(value)) {
+    const parsed = Number(value);
+    return Number.isSafeInteger(parsed) ? parsed : null;
+  }
+  return null;
+}
+
+/**
+ * A refund revokes only when the whole payment came back. Partial refunds and
+ * refund events that do not carry the payment amount are logged for a human;
+ * revoking a paying customer on a goodwill refund is the error to avoid.
+ */
+function isFullRefund(event: Record<string, unknown>): boolean {
+  const payload = record(event.payload);
+  const refund = record(record(payload.refund).entity);
+  const payment = record(record(payload.payment).entity);
+  const paid = integerAmount(payment.amount);
+  if (paid === null || paid <= 0) return false;
+  const refunded = integerAmount(refund.amount);
+  if (refunded !== null && refunded >= paid) return true;
+  const totalRefunded = integerAmount(payment.amount_refunded);
+  return totalRefunded !== null && totalRefunded >= paid;
+}
+
+/**
+ * `refund.processed` on a full refund ends access at the current period end,
+ * never immediately and never later. `refund.created` / `.failed` /
+ * `.speed_changed` are audit-only.
+ */
+function applyRazorpayRefundEvent(
+  request: RequestContext,
+  eventType: string,
+  eventId: string | undefined,
+  event: Record<string, unknown>,
+): boolean {
+  if (eventType !== "refund.processed") return false;
+  if (!isFullRefund(event)) return false;
+
+  const payload = record(event.payload);
+  const refund = record(record(payload.refund).entity);
+  const payment = record(record(payload.payment).entity);
+  const notes = { ...record(payment.notes), ...record(refund.notes) };
+  const subscriptionId = text(notes.subscriptionId);
+  const local = subscriptionId
+    ? request.repo.workspaceEntitlementBySubscriptionId("razorpay", subscriptionId)
+    : undefined;
+  const workspaceId = local?.workspaceId ?? text(notes.workspaceId);
+  if (!workspaceId) return false;
+  const target = local ?? request.repo.workspaceEntitlement(workspaceId);
+  if (!target) return false;
+
+  const nowIso = request.now().toISOString();
+  recordEntitlement(request, {
+    workspaceId: target.workspaceId,
+    provider: target.provider,
+    plan: target.plan,
+    subscriptionId: target.subscriptionId,
+    providerStatus: "cancelled",
+    currentEnd: target.currentEnd,
+    paidCount: target.paidCount,
+    graceDays: target.graceDays,
+    lastEventId: eventId ?? null,
+    lastSyncedAt: nowIso,
+    updatedAt: nowIso,
+  });
+  return true;
+}
+
+/**
  * Returns true when the event changed entitlement state: paid an order,
  * extended a renewal, refreshed a period end, or ended a paid term.
  *
- * Event routing is deliberate. `checkout.session.completed` is the only event
- * that creates an entitlement; `invoice.paid` only extends one; the
- * `customer.subscription.*` family owns the period end and cancellation.
+ * Event routing is deliberate. `checkout.session.completed` is the only Stripe
+ * event that creates an entitlement; `invoice.paid` only extends one; the
+ * `customer.subscription.*` family owns the period end and cancellation. On
+ * Razorpay, the `subscription.*` family owns the mirror and a full refund can
+ * end a term; disputes are flagged only and always wait for a human.
  */
 function processEvent(
   request: RequestContext,
   provider: Provider,
   eventType: string,
   event: Record<string, unknown>,
+  eventId: string | undefined,
 ): boolean {
-  if (endSubscriptionFromEvent(request, provider, eventType, event)) return true;
-
   if (provider === "razorpay") {
-    if (eventType !== "payment.captured" && eventType !== "order.paid") return false;
-    const object = razorpayEntity(event);
-    const order = findOrder(request, provider, object);
-    return order ? activateFromEvent(request, provider, order, object) : false;
+    if (eventType.startsWith("subscription.")) {
+      return applyRazorpaySubscriptionEvent(request, eventType, eventId, event);
+    }
+    if (eventType === "invoice.paid") return applyRazorpayInvoiceEvent(request, eventId, event);
+    if (eventType.startsWith("refund.")) {
+      return applyRazorpayRefundEvent(request, eventType, eventId, event);
+    }
+    // A chargeback is a human decision: the event is durably logged above and
+    // access must not change on the strength of an automated signal alone.
+    if (isDisputeEvent(eventType)) return false;
+    if (eventType === "payment.failed") return false;
+    if (
+      eventType === "payment.captured" ||
+      eventType === "order.paid" ||
+      eventType === "payment_link.paid"
+    ) {
+      const object = razorpayEntity(event);
+      const order = findOrder(request, provider, object);
+      return order ? activateFromEvent(request, provider, order, object) : false;
+    }
+    return false;
   }
 
+  if (endStripeSubscriptionFromEvent(request, eventType, event)) return true;
   if (eventType === "checkout.session.completed") {
     const object = record(record(event.data).object);
     const order = findOrder(request, provider, object);
@@ -535,7 +778,9 @@ async function handleWebhook(
   }
 
   const event = record(request.body);
-  const eventId = eventIdentity(provider, event);
+  const headerEventId =
+    provider === "razorpay" ? headerString(request, "x-razorpay-event-id") : undefined;
+  const eventId = eventIdentity(provider, event, headerEventId);
   const eventType = text(provider === "stripe" ? event.type : event.event);
   if (!eventId) throw badRequest("Webhook event is missing an id");
 
@@ -552,13 +797,25 @@ async function handleWebhook(
   }
 
   try {
-    const processed = processEvent(request, provider, eventType ?? "", event);
+    const processed = processEvent(request, provider, eventType ?? "", event, eventId);
     return { body: { received: true, duplicate: false, processed } };
   } catch (error) {
     // Let the provider retry: drop the marker so the replay can be processed.
     request.repo.deleteWebhookEvent(markerId);
     throw error;
   }
+}
+
+/** Razorpay subscription states after which no further charge can arrive. */
+const TERMINAL_ENTITLEMENT_STATUSES = new Set(["cancelled", "canceled", "completed", "expired"]);
+
+/** Earlier of two optional instants, so a cancel request never extends a term. */
+function earliestIso(a: string | null, b: string | null): string | null {
+  const aMs = a === null ? null : Date.parse(a);
+  const bMs = b === null ? null : Date.parse(b);
+  if (aMs === null || !Number.isFinite(aMs)) return b;
+  if (bMs === null || !Number.isFinite(bMs)) return a;
+  return aMs <= bMs ? a : b;
 }
 
 export function registerBillingRoutes(router: Router, ctx: AppContext): void {
@@ -569,6 +826,7 @@ export function registerBillingRoutes(router: Router, ctx: AppContext): void {
     requireWorkspaceRole(request, identity, workspaceId, "viewer");
 
     const plan = request.repo.ensureWorkspacePlan(workspaceId, request.now().toISOString());
+    const entitlement = request.repo.workspaceEntitlement(workspaceId);
     return {
       body: {
         workspaceId,
@@ -580,6 +838,12 @@ export function registerBillingRoutes(router: Router, ctx: AppContext): void {
           stripe: billingCheckoutEnabled(request.config, "stripe"),
           razorpay: billingCheckoutEnabled(request.config, "razorpay"),
         },
+        /** Whether the hosted Razorpay subscription rail is configured. */
+        subscriptions: billingSubscriptionEnabled(request.config),
+        // The hosted subscription mirror, read-only. `hasPaidAccess` is the
+        // same predicate the webhook writes are judged by.
+        entitlement: entitlementView(entitlement, request.now().getTime()),
+        hasPaidAccess: hasPaidAccess(entitlement, request.now().getTime()),
         orders: request.repo.listBillingOrders(workspaceId).map(orderView),
       },
     };
@@ -730,16 +994,155 @@ export function registerBillingRoutes(router: Router, ctx: AppContext): void {
     return { body: { order: orderView(updated), razorpayOrderId, razorpayKeyId: keyId } };
   });
 
+  /**
+   * Create a hosted subscription. Razorpay owns the plan, the amount and the
+   * authorisation page; this route only creates the subscription and returns
+   * its `short_url`, so no price and no card field ever passes through here.
+   */
+  router.post("/api/v1/billing/subscription", async (request) => {
+    const identity = requireIdentity(request);
+    requireCsrf(request, identity);
+
+    const body = record(request.body);
+    const workspaceId = text(body.workspaceId);
+    if (!workspaceId) throw badRequest('Field "workspaceId" is required');
+    requireWorkspaceRole(request, identity, workspaceId, "admin");
+
+    if (!billingSubscriptionEnabled(request.config)) throw providerUnconfigured("razorpay");
+    const planId = request.config.billing.razorpayPlanTeamMonthly as string;
+
+    const existing = request.repo.workspaceEntitlement(workspaceId);
+    if (
+      existing?.subscriptionId &&
+      !TERMINAL_ENTITLEMENT_STATUSES.has(existing.providerStatus.toLowerCase())
+    ) {
+      throw new ApiError(409, "subscription_exists", "This workspace already has a subscription");
+    }
+
+    let payload: Record<string, unknown>;
+    try {
+      payload = await createRazorpaySubscription(request.config.billing, { planId, workspaceId });
+    } catch (error) {
+      razorpayApiError(error);
+    }
+    const subscriptionId = text(payload.id);
+    const checkoutUrl = text(payload.short_url);
+    if (!subscriptionId || !checkoutUrl) {
+      throw new ApiError(502, "provider_error", "Razorpay returned an incomplete subscription");
+    }
+
+    const endMs = timestampMs(payload.current_end);
+    const nowIso = request.now().toISOString();
+    const row = recordEntitlement(request, {
+      workspaceId,
+      provider: "razorpay",
+      plan: "team",
+      subscriptionId,
+      providerStatus: (text(payload.status) ?? "created").toLowerCase(),
+      currentEnd: endMs === null ? null : new Date(endMs).toISOString(),
+      paidCount: 0,
+      graceDays: DEFAULT_GRACE_DAYS,
+      lastEventId: null,
+      lastSyncedAt: nowIso,
+      updatedAt: nowIso,
+    });
+
+    return {
+      body: {
+        workspaceId,
+        plan: row.plan,
+        subscriptionId,
+        status: row.providerStatus,
+        checkoutUrl,
+      },
+    };
+  });
+
+  /**
+   * The cancel request that stands in for a customer portal Razorpay does not
+   * have. Razorpay executes the cancellation at the cycle end and emits
+   * `subscription.cancelled`; access then ends at `current_end`, not now and
+   * not never.
+   */
+  router.post("/api/v1/billing/cancel", async (request) => {
+    const identity = requireIdentity(request);
+    requireCsrf(request, identity);
+
+    const body = record(request.body);
+    const workspaceId = text(body.workspaceId);
+    if (!workspaceId) throw badRequest('Field "workspaceId" is required');
+    requireWorkspaceRole(request, identity, workspaceId, "admin");
+
+    if (!billingCheckoutEnabled(request.config, "razorpay")) throw providerUnconfigured("razorpay");
+
+    const entitlement = request.repo.workspaceEntitlement(workspaceId);
+    if (!entitlement?.subscriptionId) {
+      throw new ApiError(409, "no_subscription", "This workspace has no Razorpay subscription to cancel");
+    }
+    if (TERMINAL_ENTITLEMENT_STATUSES.has(entitlement.providerStatus.toLowerCase())) {
+      return {
+        body: {
+          workspaceId,
+          subscriptionId: entitlement.subscriptionId,
+          status: entitlement.providerStatus,
+          endsAt: entitlement.currentEnd,
+          alreadyCancelled: true,
+        },
+      };
+    }
+
+    let payload: Record<string, unknown>;
+    try {
+      payload = await cancelRazorpaySubscriptionAtCycleEnd(request.config.billing, entitlement.subscriptionId);
+    } catch (error) {
+      razorpayApiError(error);
+    }
+
+    const providerEndMs = timestampMs(payload.current_end);
+    const providerEnd = providerEndMs === null ? null : new Date(providerEndMs).toISOString();
+    const nowIso = request.now().toISOString();
+    const row = recordEntitlement(request, {
+      workspaceId,
+      provider: entitlement.provider,
+      plan: entitlement.plan || "team",
+      subscriptionId: entitlement.subscriptionId,
+      providerStatus: (text(payload.status) ?? "cancelled").toLowerCase(),
+      currentEnd: earliestIso(entitlement.currentEnd, providerEnd),
+      paidCount: entitlement.paidCount,
+      graceDays: entitlement.graceDays,
+      lastEventId: null,
+      lastSyncedAt: nowIso,
+      updatedAt: nowIso,
+    });
+
+    return {
+      body: {
+        workspaceId,
+        subscriptionId: row.subscriptionId,
+        status: row.providerStatus,
+        endsAt: row.currentEnd,
+        alreadyCancelled: false,
+      },
+    };
+  });
+
   // Public endpoints: verified by HMAC over raw bytes, never by session or CSRF.
   //
-  // Required subscription on the provider side (see README "Billing webhooks"):
+  // Required subscription on the provider side:
   //   Stripe   - checkout.session.completed, invoice.paid,
   //              customer.subscription.created, customer.subscription.updated,
   //              customer.subscription.deleted
-  //   Razorpay - payment.captured, order.paid
-  // A missing `customer.subscription.*` there is not caught by the provider:
-  // without the period end and the cancellation, a lapsed subscription is only
-  // bounded by the term this module stores, and cancellation is missed entirely.
+  //   Razorpay - payment.captured, order.paid, subscription.authenticated,
+  //              subscription.activated, subscription.charged,
+  //              subscription.pending, subscription.halted,
+  //              subscription.cancelled, subscription.paused,
+  //              subscription.resumed, subscription.completed,
+  //              subscription.updated, invoice.paid, refund.processed,
+  //              payment.dispute.*
+  // A missing `subscription.*` there is not caught by the provider: without the
+  // period end and the cancellation, a lapsed subscription is only bounded by
+  // the term this module stores, and cancellation is missed entirely. A missing
+  // `payment.dispute.*` means chargebacks stay invisible until reconciliation.
   router.post("/api/v1/billing/webhooks/stripe", async (request) =>
     handleWebhook(request, "stripe", (rawBody, header) =>
       verifyStripeSignature(

@@ -638,6 +638,35 @@ export const MIGRATIONS: string[] = [
          )
    WHERE plan != 'community' AND expires_at IS NULL;
   `,
+  `
+  -- Hosted Razorpay subscription mirror. Razorpay owns the plan, the price, the
+  -- mandate and every charge; this table only caches the provider's own state so
+  -- one predicate can answer "may this workspace use the paid features?".
+  -- current_end is the paid period the provider reports, never a locally
+  -- invented term: NULL means no access at all (the exact bug that would hand
+  -- product away), and a cancelled subscription is never extended past it.
+  CREATE TABLE IF NOT EXISTS workspace_entitlements (
+    workspace_id    TEXT PRIMARY KEY,
+    provider        TEXT NOT NULL DEFAULT 'razorpay',
+    plan            TEXT NOT NULL,
+    subscription_id TEXT,
+    provider_status TEXT NOT NULL,
+    current_end     TEXT,
+    paid_count      INTEGER NOT NULL DEFAULT 0,
+    grace_days      INTEGER NOT NULL DEFAULT 2,
+    last_event_id   TEXT,
+    last_synced_at  TEXT,
+    created_at      TEXT NOT NULL,
+    updated_at      TEXT NOT NULL
+  );
+  -- One subscription belongs to one workspace. The partial index keeps the
+  -- provider column meaningful if a second rail is ever cached here too.
+  CREATE UNIQUE INDEX IF NOT EXISTS workspace_entitlements_subscription_idx
+    ON workspace_entitlements(provider, subscription_id)
+    WHERE subscription_id IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS workspace_entitlements_status_idx
+    ON workspace_entitlements(provider, provider_status);
+  `,
 ];
 
 export function migrate(db: DatabaseSync): void {
