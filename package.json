@@ -26,6 +26,7 @@
     "src/connect/bridge.mjs",
     "dist/",
     "!dist/**/*.map",
+    "skills/",
     "scaffold-templates/",
     "docs/",
     "!docs/ROADMAP.md",

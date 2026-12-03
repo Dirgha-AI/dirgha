@@ -2,19 +2,22 @@
  * Skill discovery and loading.
  *
  * Skills are markdown files with YAML frontmatter. They are loaded from
- * three source roots in precedence order:
- *   1. <cwd>/.dirgha/skills/**<slash>SKILL.md  (project-local)
- *   2. ~/.dirgha/skills/**<slash>SKILL.md       (user-global)
- *   3. node_modules/dirgha-skill-*              (npm-distributed)
+ * four source roots in precedence order (later wins):
+ *   1. <package>/skills/**<slash>SKILL.md      (built-in, always present)
+ *   2. node_modules/dirgha-skill-*              (npm-distributed)
+ *   3. ~/.dirgha/skills/**<slash>SKILL.md       (user-global)
+ *   4. <cwd>/.dirgha/skills/**<slash>SKILL.md   (project-local)
  *
  * Frontmatter is a simple key: value dialect (no nested structures).
  * The body below the closing `---` is the skill content injected into
  * the agent as a user message when the skill matches.
  */
 
+import { existsSync } from 'node:fs';
 import { readFile, readdir, stat } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, dirname } from 'node:path';
 import { homedir } from 'node:os';
+import { fileURLToPath } from 'node:url';
 
 export type SkillPlatform = 'cli' | 'daemon' | 'gateway' | 'acp';
 
@@ -31,26 +34,54 @@ export interface Skill {
   meta: SkillMeta;
   body: string;
   path: string;
-  source: 'project' | 'user' | 'package';
+  source: 'builtin' | 'project' | 'user' | 'package';
 }
 
 export interface LoadSkillsOptions {
   cwd?: string;
   userHome?: string;
   packageRoots?: string[];
+  /**
+   * Load the skills bundled at the package root (`<package>/skills`).
+   * Defaults to true; set false to get only project/user/package skills,
+   * which keeps callers that need a strictly empty sandbox deterministic.
+   */
+  includeBuiltin?: boolean;
+}
+
+/**
+ * Locate the bundled skill pack directory.
+ *
+ * `import.meta.url` points at this module in both environments:
+ *   - src/skills/loader.ts under vitest -> `<repo>/skills`
+ *   - dist/skills/loader.js after tsc   -> `<package>/skills`
+ *
+ * The extra candidates make the lookup resilient to a flat bundler layout
+ * or a package that copies dist one level deeper.
+ */
+function resolveBuiltinSkillsRoot(): string | undefined {
+  const here = dirname(fileURLToPath(import.meta.url));
+  for (const relative of ['../../skills', '../skills', '../../../skills']) {
+    const candidate = join(here, relative);
+    if (existsSync(candidate)) return candidate;
+  }
+  return undefined;
 }
 
 export async function loadSkills(opts: LoadSkillsOptions = {}): Promise<Skill[]> {
   const cwd = opts.cwd ?? process.cwd();
   const home = opts.userHome ?? homedir();
   const packageRoots = opts.packageRoots ?? [];
+  const includeBuiltin = opts.includeBuiltin ?? true;
 
+  const builtinRoot = includeBuiltin ? resolveBuiltinSkillsRoot() : undefined;
+  const builtinSkills = builtinRoot ? await discover(builtinRoot, 'builtin') : [];
   const projectSkills = await discover(join(cwd, '.dirgha', 'skills'), 'project');
   const userSkills = await discover(join(home, '.dirgha', 'skills'), 'user');
   const packageSkills = (await Promise.all(packageRoots.map(root => discover(root, 'package')))).flat();
 
   const byName = new Map<string, Skill>();
-  for (const skill of [...packageSkills, ...userSkills, ...projectSkills]) {
+  for (const skill of [...builtinSkills, ...packageSkills, ...userSkills, ...projectSkills]) {
     byName.set(skill.meta.name, skill);
   }
   return [...byName.values()];
