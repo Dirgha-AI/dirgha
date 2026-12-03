@@ -38,6 +38,17 @@ export interface ResendConfig {
   notifyTo: string | null;
 }
 
+export interface ContactConfig {
+  /**
+   * Webhook that receives contact submissions. `null` disables delivery; the
+   * submission is still stored so an operator can deliver it later.
+   */
+  webhookUrl: string | null;
+  /** Optional HMAC-SHA256 key used to sign the exact body; never sent in it. */
+  webhookSecret: string | null;
+  timeoutMs: number;
+}
+
 export interface LocalModelTarget {
   /** `ollama`, `llama-server` or `vllm`. */
   id: string;
@@ -92,6 +103,7 @@ export interface AppConfig {
   /** Enterprise SSO by generic OIDC. Disabled unless issuer, client id and secret all exist. */
   oidc: OidcConfig;
   resend: ResendConfig;
+  contact: ContactConfig;
   localModels: LocalModelConfig;
   billing: BillingConfig;
   mcp: { allowedServers: McpAllowedServer[] };
@@ -232,6 +244,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       apiBase: (strFromEnv(env.RESEND_API_BASE) ?? "https://api.resend.com").replace(/\/+$/, ""),
       from: strFromEnv(env.RESEND_FROM) ?? "Dirgha <hello@dirgha.ai>",
       notifyTo: strFromEnv(env.LEADS_NOTIFY_TO),
+    },
+    contact: {
+      webhookUrl: strFromEnv(env.CONTACT_WEBHOOK_URL),
+      webhookSecret: strFromEnv(env.CONTACT_WEBHOOK_SECRET),
+      timeoutMs: intFromEnv(env.CONTACT_WEBHOOK_TIMEOUT_MS, 8_000),
     },
     localModels: {
       targets: localModelTargets(env),

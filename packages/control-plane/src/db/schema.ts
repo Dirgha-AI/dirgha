@@ -667,6 +667,33 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX IF NOT EXISTS workspace_entitlements_status_idx
     ON workspace_entitlements(provider, provider_status);
   `,
+  `
+  -- Contact-form submissions. The row is written before delivery is attempted
+  -- so a webhook outage loses nothing: status stays 'pending'/'failed' and the
+  -- submission can be retried from this table. 'spam' is a stored verdict, not
+  -- a delivery result. No raw client IP is kept, only a truncated hash, and the
+  -- delivery reason is a bounded code (never the webhook URL or response body).
+  CREATE TABLE IF NOT EXISTS contact_submissions (
+    id              TEXT PRIMARY KEY,
+    name            TEXT NOT NULL,
+    email           TEXT NOT NULL,
+    company         TEXT,
+    source          TEXT NOT NULL,
+    message         TEXT NOT NULL,
+    status          TEXT NOT NULL DEFAULT 'pending'
+                      CHECK (status IN ('pending','sent','failed','skipped','spam')),
+    attempts        INTEGER NOT NULL DEFAULT 0,
+    delivery_reason TEXT,
+    ip_hash         TEXT,
+    user_agent      TEXT,
+    created_at      TEXT NOT NULL,
+    updated_at      TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS contact_submissions_status_idx
+    ON contact_submissions(status, created_at);
+  CREATE INDEX IF NOT EXISTS contact_submissions_created_idx
+    ON contact_submissions(created_at DESC);
+  `,
 ];
 
 export function migrate(db: DatabaseSync): void {

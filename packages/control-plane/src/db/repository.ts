@@ -18,6 +18,8 @@ import type {
   AgentRunRow,
   AgentThreadRow,
   ApprovalNotify,
+  ContactDeliveryStatus,
+  ContactSubmissionRow,
   DeviceRow,
   DeviceTaskAction,
   DeviceTaskRow,
@@ -399,6 +401,24 @@ function toLead(row: Row): LeadRow {
   };
 }
 
+function toContactSubmission(row: Row): ContactSubmissionRow {
+  return {
+    id: str(row.id),
+    name: str(row.name),
+    email: str(row.email),
+    company: nullableStr(row.company),
+    source: str(row.source),
+    message: str(row.message),
+    status: str(row.status) as ContactDeliveryStatus,
+    attempts: num(row.attempts),
+    deliveryReason: nullableStr(row.delivery_reason),
+    ipHash: nullableStr(row.ip_hash),
+    userAgent: nullableStr(row.user_agent),
+    createdAt: str(row.created_at),
+    updatedAt: str(row.updated_at),
+  };
+}
+
 function toUserSettings(row: Row): UserSettingsRow {
   return {
     userId: str(row.user_id),
@@ -731,6 +751,20 @@ export interface CreateSpecInput {
   prompt: string;
   planMarkdown: string;
   targetFilesJson: string;
+  createdAt: string;
+}
+
+export interface CreateContactSubmissionInput {
+  id: string;
+  name: string;
+  email: string;
+  company: string | null;
+  source: string;
+  message: string;
+  status: ContactDeliveryStatus;
+  deliveryReason: string | null;
+  ipHash: string | null;
+  userAgent: string | null;
   createdAt: string;
 }
 
@@ -2183,6 +2217,81 @@ export class Repository {
 
   countLeads(): number {
     const row = this.db.prepare("SELECT COUNT(*) AS total FROM leads").get() as Row | undefined;
+    return num(row?.total);
+  }
+
+  // ── contact submissions ──────────────────────────────────────────────────
+  /**
+   * Store the submission before any delivery is attempted. The row is the retry
+   * queue and the audit record: `status` starts at 'pending' (or 'spam' for a
+   * rejected bot) and delivery never changes the submitted fields.
+   */
+  insertContactSubmission(input: CreateContactSubmissionInput): ContactSubmissionRow {
+    this.db
+      .prepare(
+        `INSERT INTO contact_submissions (id, name, email, company, source, message, status, attempts,
+           delivery_reason, ip_hash, user_agent, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        input.id,
+        input.name,
+        input.email,
+        input.company,
+        input.source,
+        input.message,
+        input.status,
+        input.deliveryReason,
+        input.ipHash,
+        input.userAgent,
+        input.createdAt,
+        input.createdAt,
+      );
+    return this.contactSubmissionById(input.id) as ContactSubmissionRow;
+  }
+
+  contactSubmissionById(id: string): ContactSubmissionRow | undefined {
+    const row = this.db.prepare("SELECT * FROM contact_submissions WHERE id = ?").get(id) as Row | undefined;
+    return row ? toContactSubmission(row) : undefined;
+  }
+
+  /** Submissions whose webhook delivery has not succeeded yet, oldest first. */
+  pendingContactSubmissions(limit = 20): ContactSubmissionRow[] {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM contact_submissions
+         WHERE status IN ('pending','failed')
+         ORDER BY created_at ASC, rowid ASC LIMIT ?`,
+      )
+      .all(Math.min(Math.max(limit, 1), 200)) as Row[];
+    return rows.map(toContactSubmission);
+  }
+
+  /**
+   * Record one delivery attempt. `status` is the outcome and `reason` a bounded
+   * code such as `http_500` — never a URL, a response body or a secret.
+   */
+  recordContactDelivery(
+    id: string,
+    status: Exclude<ContactDeliveryStatus, "pending" | "spam">,
+    reason: string | null,
+    at: string,
+  ): ContactSubmissionRow | undefined {
+    this.db
+      .prepare(
+        `UPDATE contact_submissions SET status = ?, delivery_reason = ?, attempts = attempts + 1,
+           updated_at = ? WHERE id = ?`,
+      )
+      .run(status, reason, at, id);
+    return this.contactSubmissionById(id);
+  }
+
+  countContactSubmissions(status?: ContactDeliveryStatus): number {
+    const row = status
+      ? (this.db.prepare("SELECT COUNT(*) AS total FROM contact_submissions WHERE status = ?").get(status) as
+          | Row
+          | undefined)
+      : (this.db.prepare("SELECT COUNT(*) AS total FROM contact_submissions").get() as Row | undefined);
     return num(row?.total);
   }
 

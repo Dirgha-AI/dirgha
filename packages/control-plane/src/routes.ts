@@ -16,6 +16,8 @@ import { registerApprovalRoutes } from "./approvals/routes.ts";
 import { registerTraceRoutes } from "./traces/routes.ts";
 import { registerScanRoutes } from "./scans/routes.ts";
 import { registerDemoRoutes } from "./demo/routes.ts";
+import { registerHealthRoutes } from "./health/routes.ts";
+import { registerContactRoutes } from "./contact/routes.ts";
 import { registerLeadRoutes } from "./leads/routes.ts";
 import { registerLocalModelRoutes } from "./local/routes.ts";
 import { registerChatRoutes } from "./chat/routes.ts";
@@ -34,15 +36,7 @@ import { registerAcpRoutes } from "./acp/routes.ts";
 import { registerMcpRoutes } from "./mcp/routes.ts";
 
 export function registerRoutes(router: Router, ctx: AppContext): void {
-  router.get("/api/v1/health", async () => ({
-    body: {
-      status: "ok",
-      service: "dirgha-control-plane",
-      version: "0.1.0",
-      time: ctx.now().toISOString(),
-    },
-  }));
-
+  registerHealthRoutes(router, ctx);
   registerAuthRoutes(router, ctx);
   registerOAuthRoutes(router, ctx);
   registerOidcRoutes(router, ctx);
@@ -54,6 +48,7 @@ export function registerRoutes(router: Router, ctx: AppContext): void {
   registerTraceRoutes(router, ctx);
   registerScanRoutes(router, ctx);
   registerDemoRoutes(router, ctx);
+  registerContactRoutes(router, ctx);
   registerLeadRoutes(router, ctx);
   registerLocalModelRoutes(router, ctx);
   registerChatRoutes(router, ctx);

@@ -284,6 +284,25 @@ export interface LeadRow {
   confirmationReason: string | null;
 }
 
+export type ContactDeliveryStatus = "pending" | "sent" | "failed" | "skipped" | "spam";
+
+export interface ContactSubmissionRow {
+  id: string;
+  name: string;
+  email: string;
+  company: string | null;
+  source: string;
+  message: string;
+  status: ContactDeliveryStatus;
+  attempts: number;
+  deliveryReason: string | null;
+  /** Truncated SHA-256 of the client address, for abuse audit only. */
+  ipHash: string | null;
+  userAgent: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface UserSettingsRow {
   userId: string;
   settingsJson: string;
