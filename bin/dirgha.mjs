@@ -405,6 +405,17 @@ async function main() {
     await import(pathToFileURL(v1MainPath).href);
     return;
   }
+
+  // Falling through here used to exit 0 with empty stdout. Every consumer of
+  // `dirgha <verb> --json` reads that as a completed run with no output: the
+  // control plane's demo endpoint reported "printed no parseable JSON" instead
+  // of the real cause, and a script could treat a missing build as success.
+  // A build that does not exist is a refusal, never a result (AGENTS.md rule 2).
+  console.error(
+    `The TypeScript CLI is not built (missing ${path.relative(rootDir, v1MainPath)}); ` +
+      `'${cmd ?? "(no command)"}' cannot run. Run: npm run build`,
+  );
+  process.exitCode = 1;
 }
 
 const isMain = (() => {
