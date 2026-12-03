@@ -1,6 +1,8 @@
 import { useTranslation } from "react-i18next";
 
 import type { Item } from "../../generated/app-server";
+import { formatBound, stepGovernance } from "../governance/verdict";
+import { ReceiptBadge, VerdictBadge } from "../governance/VerdictBadge";
 import { itemStatusText, presentItem } from "../execution/itemPresentation";
 import { readableCommand } from "../thread/sessionFolder";
 import { InspectorEmpty } from "./InspectorEmpty";
@@ -43,6 +45,10 @@ export function DetailsPanel({
   }
 
   const presentation = presentItem(selected, t);
+  const governance = stepGovernance(selected);
+  const bound = governance?.verdict?.bound
+    ? formatBound(governance.verdict.bound)
+    : null;
   return (
     <div className={styles.content}>
       <p className={styles.eyebrow}>{presentation.stage}</p>
@@ -58,6 +64,46 @@ export function DetailsPanel({
           <dt>{t("inspector.details.status", "Status")}</dt>
           <dd>{itemStatusText(selected.status, t)}</dd>
         </div>
+        {governance ? (
+          <div>
+            <dt>{t("inspector.details.verdict", "Verdict")}</dt>
+            <dd>
+              {governance.verdict ? (
+                <VerdictBadge verdict={governance.verdict} />
+              ) : (
+                t(
+                  "inspector.details.verdictUnrecorded",
+                  "not recorded for this step",
+                )
+              )}
+            </dd>
+          </div>
+        ) : null}
+        {governance?.verdict?.reason ? (
+          <div>
+            <dt>{t("inspector.details.reason", "Reason")}</dt>
+            <dd>{governance.verdict.reason}</dd>
+          </div>
+        ) : null}
+        {bound ? (
+          <div>
+            <dt>{t("inspector.details.bound", "Bound")}</dt>
+            <dd>{bound}</dd>
+          </div>
+        ) : null}
+        {governance ? (
+          <div>
+            <dt>{t("inspector.details.receipt", "Receipt")}</dt>
+            <dd>
+              <ReceiptBadge receipt={governance.receipt} />
+              {governance.receipt.signer ? (
+                <small className={styles.metadataNote}>
+                  {governance.receipt.signer}
+                </small>
+              ) : null}
+            </dd>
+          </div>
+        ) : null}
         <div>
           <dt>{t("inspector.details.item", "Item")}</dt>
           <dd>{selected.id}</dd>

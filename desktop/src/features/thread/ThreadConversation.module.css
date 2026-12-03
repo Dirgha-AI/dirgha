@@ -272,7 +272,48 @@
 .runStep {
   position: relative;
   border-radius: var(--radius-sm);
+  /* The verdict rail: a colour per decision on every gated step. Transparent
+     on an ungated step, so the row's own left edge does not move. */
+  border-left: 2px solid transparent;
   color: var(--text-tertiary);
+}
+
+/* Verification is a state of the step, not a badge to find later. A bound
+   permission is amber, a refusal red, and an unmeasurable result a dashed
+   outline: indeterminate is not an alarm and must not be painted like one. */
+.runStep[data-verdict="allow"] {
+  border-left-color: var(--success);
+}
+
+.runStep[data-verdict="clamped"] {
+  border-left-color: var(--attention);
+}
+
+.runStep[data-verdict="forbidden"] {
+  border-left-color: var(--danger);
+}
+
+.runStep[data-verdict="unmeasurable"] {
+  border-left-color: var(--border-emphasis);
+  border-left-style: dashed;
+}
+
+/* A gated step whose payload recorded no verdict at all. Not an allow: it is
+   silence, so the rail is the muted dotted one — distinct from all four tones
+   and, above all, never mistaken for the ALLOW green. */
+.runStep[data-verdict="unrecorded"] {
+  border-left-color: var(--text-tertiary);
+  border-left-style: dotted;
+}
+
+.runStep[data-verdict="forbidden"] > svg:first-child,
+.runStep[data-verdict="forbidden"] summary > svg:first-child {
+  color: var(--danger);
+}
+
+.runStep[data-verdict="clamped"] > svg:first-child,
+.runStep[data-verdict="clamped"] summary > svg:first-child {
+  color: var(--attention);
 }
 
 details.runStep {
@@ -286,7 +327,7 @@ details.runStep {
 }
 
 .runStep summary {
-  padding: 4px 8px;
+  padding: 4px 8px 4px 6px;
   cursor: pointer;
   list-style: none;
 }
@@ -296,7 +337,7 @@ details.runStep {
 }
 
 div.runStep {
-  padding: 4px 8px;
+  padding: 4px 8px 4px 6px;
 }
 
 .runStep:hover,
@@ -356,8 +397,24 @@ div.runStep {
 }
 
 .runStepStatus {
-  grid-column: 3;
   text-transform: capitalize;
+}
+
+/* The verdict, the receipt and the step's own status share the third column,
+   so a forbidden step reads as forbidden before its status word is read. */
+.runStepMeta {
+  display: flex;
+  min-width: 0;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  grid-column: 3;
+}
+
+.runStepReceipt {
+  display: inline-flex;
+  flex: 0 0 auto;
 }
 
 /* A finished step needs no word for it; one still running, failed or
@@ -751,7 +808,8 @@ div.runStep {
   }
 
   .runStepCopy small,
-  .runStepStatus {
+  .runStepStatus,
+  .runStepReceipt {
     display: none;
   }
 }

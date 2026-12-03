@@ -1,0 +1,65 @@
+/* The verdict and receipt chips that ride on a tool step.
+   Four tones, one per verdict: a bound permission is amber rather than green,
+   a refusal is red, and an unmeasurable result is an outline — indeterminate is
+   not a warning and must not read like one. */
+
+.verdict {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  font: var(--weight-medium) var(--text-micro) var(--font-ui);
+  letter-spacing: var(--tracking-wide);
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.verdict[data-tone="allow"] {
+  color: var(--success);
+}
+
+.verdict[data-tone="clamped"] {
+  color: var(--attention);
+}
+
+.verdict[data-tone="forbidden"] {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.verdict[data-tone="unmeasurable"] {
+  border-color: var(--border-emphasis);
+  border-style: dashed;
+  background: transparent;
+  color: var(--text-tertiary);
+}
+
+.receipt {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-tertiary);
+  font: var(--text-micro) var(--font-mono);
+  white-space: nowrap;
+}
+
+.receipt code {
+  color: inherit;
+  font: inherit;
+}
+
+.receipt[data-state="signed"] {
+  color: var(--text-secondary);
+}
+
+.receipt[data-state="missing"] {
+  color: var(--text-tertiary);
+  font-family: var(--font-ui);
+  font-style: italic;
+}
+
+.receipt svg {
+  flex: 0 0 auto;
+}

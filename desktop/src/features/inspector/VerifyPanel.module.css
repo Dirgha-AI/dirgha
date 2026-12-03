@@ -1,0 +1,250 @@
+/* The Verify tab: a paste box, two honest buttons, and the answer. */
+
+/* Kept mounted while another tab is shown, like the terminal, so a pasted
+   bundle and the key beside it survive a trip to Changes and back. */
+.host {
+  display: none;
+  height: 100%;
+}
+
+.host[data-active="true"] {
+  display: block;
+}
+
+.lede {
+  max-width: 46ch;
+  margin: 0 0 18px;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  line-height: 1.6;
+}
+
+.field {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+.field > span {
+  color: var(--text-tertiary);
+  font: var(--text-2xs) var(--font-ui);
+  letter-spacing: var(--tracking-caps);
+  text-transform: uppercase;
+}
+
+.bundleInput,
+.keyInput {
+  width: 100%;
+  margin: 0;
+  padding: 10px 11px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  outline: 0;
+  background: var(--surface-code);
+  color: var(--text-secondary);
+  font: var(--text-2xs)/1.6 var(--font-mono);
+  resize: vertical;
+}
+
+.bundleInput {
+  min-height: 150px;
+  white-space: pre;
+  overflow-wrap: normal;
+}
+
+.keyInput {
+  min-height: 64px;
+}
+
+.bundleInput:focus-visible,
+.keyInput:focus-visible {
+  border-color: var(--border-emphasis);
+  box-shadow: 0 0 0 3px var(--signal-soft);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.primary,
+.secondary {
+  display: inline-flex;
+  min-height: 35px;
+  align-items: center;
+  gap: 7px;
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--text-secondary);
+  font-size: var(--text-2xs);
+}
+
+.primary {
+  border-color: color-mix(in srgb, var(--signal) 45%, var(--border-subtle));
+  background: var(--signal-soft);
+  color: var(--signal-strong);
+}
+
+.primary:hover:not(:disabled),
+.secondary:hover:not(:disabled) {
+  border-color: var(--border-emphasis);
+  color: var(--text-primary);
+}
+
+.notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin: 0 0 14px;
+  padding: 9px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--text-secondary);
+  font-size: var(--text-2xs);
+  line-height: 1.55;
+}
+
+.notice svg {
+  flex: 0 0 auto;
+  margin-top: 1px;
+  color: var(--text-tertiary);
+}
+
+.error {
+  margin: 0 0 14px;
+  padding: 9px 10px;
+  border: 1px solid color-mix(in srgb, var(--danger) 28%, var(--border-subtle));
+  border-radius: var(--radius-sm);
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: var(--text-2xs);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.result {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 18px;
+  padding: 13px 14px;
+  border: 1px solid color-mix(in srgb, var(--success) 38%, var(--border-subtle));
+  border-left: 3px solid var(--success);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--success-soft) 46%, var(--surface-raised));
+}
+
+.result[data-tone="forbidden"] {
+  border-color: color-mix(in srgb, var(--danger) 34%, var(--border-subtle));
+  border-left-color: var(--danger);
+  background: color-mix(in srgb, var(--danger-soft) 56%, var(--surface-raised));
+}
+
+.result strong {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--success);
+  font-size: var(--text-xs);
+}
+
+.result[data-tone="forbidden"] strong {
+  color: var(--danger);
+}
+
+.result p {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-2xs);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.flags {
+  display: grid;
+  margin: 2px 0 0;
+  gap: 4px;
+}
+
+.flags > div {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  gap: 8px;
+}
+
+.flags dt {
+  color: var(--text-tertiary);
+  font: var(--text-micro) var(--font-ui);
+  letter-spacing: var(--tracking-caps);
+  text-transform: uppercase;
+}
+
+.flags dd {
+  margin: 0;
+  color: var(--text-tertiary);
+  font: var(--text-micro) var(--font-mono);
+}
+
+.flags dd[data-ok="true"] {
+  color: var(--success);
+}
+
+.flags dd[data-ok="false"] {
+  color: var(--danger);
+}
+
+.tamperNote {
+  padding-top: 8px;
+  border-top: 1px dashed color-mix(in srgb, currentColor 22%, transparent);
+  color: var(--text-secondary) !important;
+}
+
+.verdicts {
+  display: grid;
+  gap: 8px;
+  padding: 13px 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+}
+
+.verdicts h3 {
+  margin: 0;
+}
+
+.verdicts ul {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  gap: 6px;
+  list-style: none;
+}
+
+.verdicts li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.plainVerdict {
+  color: var(--text-secondary);
+  font: var(--weight-medium) var(--text-micro) var(--font-mono);
+  letter-spacing: var(--tracking-wide);
+}
+
+.count {
+  color: var(--text-tertiary);
+  font: var(--text-2xs) var(--font-mono);
+}
+
+.footnote {
+  margin: 4px 0 0;
+  color: var(--text-tertiary);
+  font-size: var(--text-2xs);
+  line-height: 1.55;
+}

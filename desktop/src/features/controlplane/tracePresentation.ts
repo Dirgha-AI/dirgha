@@ -124,17 +124,50 @@ export interface TamperedBundle {
   after: string;
 }
 
+// Where a signed chain can sit inside a record the pane accepts. A stored trace
+// record wraps the signed document; a bundle handed on by the gateway may be
+// wrapped once more.
+const BUNDLE_WRAPPER_KEYS = ["document", "bundle", "trace"] as const;
+
+/**
+ * The entries a verifier will actually re-check, wherever the record keeps
+ * them. A stored trace record carries a top-level `entries` view *and* the
+ * signed `document`; the chain that is verified is the one inside the document,
+ * so it wins when both are present — mutating the view would change bytes the
+ * server never reads. A bare bundle keeps its entries at the root.
+ *
+ * Returns null when nothing in the record is a non-empty entries array, which
+ * is the case the pane has to report rather than click through.
+ */
+export function bundleEntries(
+  record: Record<string, unknown>,
+): unknown[] | null {
+  for (const key of BUNDLE_WRAPPER_KEYS) {
+    const nested = record[key];
+    if (!isRecord(nested)) continue;
+    const entries = nested.entries;
+    if (Array.isArray(entries) && entries.length > 0) return entries;
+  }
+  const own = record.entries;
+  return Array.isArray(own) && own.length > 0 ? own : null;
+}
+
 /**
  * Produce a genuinely mutated copy of a bundle: the first entry's reason gains
  * a suffix, so its stored hash no longer matches the entry and the chain breaks
  * at that index. Nothing is re-signed — a recomputed chain still cannot pass the
  * signature check, which is the property the drawer demonstrates.
+ *
+ * The entries are located before anything is mutated (`bundleEntries`), so a
+ * wrapped record is tampered inside the document that gets verified rather than
+ * in a top-level view beside it. Null means there is nothing here to alter; the
+ * caller says so instead of doing nothing.
  */
 export function tamperBundle(document: Record<string, unknown>): TamperedBundle | null {
-  const entries = document.entries;
-  if (!Array.isArray(entries) || entries.length === 0) return null;
+  if (!bundleEntries(document)) return null;
   const clone = structuredClone(document) as Record<string, unknown>;
-  const clonedEntries = clone.entries as unknown[];
+  const clonedEntries = bundleEntries(clone);
+  if (!clonedEntries) return null;
   const target = clonedEntries[0];
   if (!isRecord(target)) return null;
   const before = typeof target.reason === "string" ? target.reason : "";

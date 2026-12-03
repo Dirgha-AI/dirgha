@@ -19,6 +19,7 @@ import { ChangesPanel } from "./ChangesPanel";
 import { DetailsPanel } from "./DetailsPanel";
 import { FilesPanel } from "./FilesPanel";
 import { TestsPanel } from "./TestsPanel";
+import { VerifyPanel } from "./VerifyPanel";
 import styles from "./Inspector.module.css";
 
 interface InspectorProps {
@@ -37,9 +38,12 @@ interface InspectorProps {
   onClose(): void;
 }
 
+// Verify is deliberately third: it is the tab a reviewer reaches for after
+// reading the changes and the files, and before the artifacts.
 const tabs: DesktopInspectorTab[] = [
   "changes",
   "files",
+  "verify",
   "artifacts",
   "tests",
   "terminal",
@@ -138,6 +142,7 @@ export function Inspector({
   const TAB_LABELS: Record<string, string> = {
     changes: t("inspector.tab.changes", "changes"),
     files: t("inspector.tab.files", "files"),
+    verify: t("inspector.tab.verify", "verify"),
     artifacts: t("inspector.tab.artifacts", "artifacts"),
     tests: t("inspector.tab.tests", "tests"),
     terminal: t("inspector.tab.terminal", "terminal"),
@@ -189,6 +194,9 @@ export function Inspector({
             onOpenFile={openFile}
           />
         ) : null}
+        {/* Mounted while hidden, like the terminal: a pasted bundle is worth
+            keeping when the reader visits another tab and comes back. */}
+        <VerifyPanel active={tab === "verify"} />
         {tab === "artifacts" ? (
           <ArtifactsPanel
             key={`artifacts:${thread?.id ?? "no-thread"}`}

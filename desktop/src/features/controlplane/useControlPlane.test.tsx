@@ -139,6 +139,32 @@ describe("useTraceLedger", () => {
     expect(result.current.verification.tampered?.entryIndex).toBe(0);
   });
 
+  it("says so when the record has no entry to tamper with", async () => {
+    const verify = vi.fn();
+    const stub = {
+      traces: vi.fn(async () => ({ traces: [trace], counts: { total: 1, valid: 1, invalid: 0 } })),
+      trace: vi.fn(async () => trace),
+      verify,
+    } as unknown as ControlPlaneClient;
+
+    const { result } = renderHook(() => useTraceLedger(stub, "wsp_1", true, null));
+    await waitFor(() => expect(result.current.ledger?.counts.total).toBe(1));
+
+    await act(async () => {
+      await result.current.verifyTampered({ verdict: "ALLOW" }, "key");
+    });
+
+    // Nothing was altered, so nothing was sent to the server...
+    expect(verify).not.toHaveBeenCalled();
+    expect(result.current.verification.running).toBe(false);
+    expect(result.current.verification.result).toBeNull();
+    expect(result.current.verification.tampered).toBeNull();
+    // ...and the drawer is not left with a button that appears to do nothing.
+    expect(result.current.verification.error?.message).toContain(
+      "no trace entry to alter",
+    );
+  });
+
   it("keeps the valid verdict for the untampered bundle", async () => {
     const verify = vi.fn(async () => ({
       valid: true,

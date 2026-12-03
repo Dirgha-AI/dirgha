@@ -14,6 +14,7 @@ export type DesktopDestination =
 export type DesktopInspectorTab =
   | "changes"
   | "files"
+  | "verify"
   | "artifacts"
   | "tests"
   | "terminal"

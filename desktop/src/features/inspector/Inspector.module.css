@@ -708,6 +708,14 @@
   overflow-wrap: anywhere;
 }
 
+.metadataNote {
+  display: block;
+  margin-top: 4px;
+  color: var(--text-tertiary);
+  font: var(--text-micro) var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
 .empty {
   display: grid;
   min-height: 100%;

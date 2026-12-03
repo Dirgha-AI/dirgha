@@ -8,9 +8,10 @@ import {
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { FileDiff, Thread } from "../../generated/app-server";
+import type { FileDiff, Item, Thread } from "../../generated/app-server";
 import type { DesktopInspectorTab } from "../../app/useDesktopUi";
 import type { ClientRuntime } from "../../rpc/contracts";
+import { DetailsPanel } from "./DetailsPanel";
 import { Inspector } from "./Inspector";
 
 vi.mock("../workbench/LocalMonacoEditor", () => ({
@@ -134,6 +135,21 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+function gatedStep(payload: Item["payload"]): Item {
+  return {
+    id: "item-1",
+    threadId: thread.id,
+    turnId: "turn-1",
+    ordinal: 1,
+    kind: "tool_call",
+    status: "completed",
+    summary: "call an unknown MCP tool",
+    payload,
+    createdAt: "2026-12-03T10:00:00Z",
+    updatedAt: "2026-12-03T10:00:01Z",
+  };
+}
+
 describe("Inspector", () => {
   it("keeps an unsaved draft when a change is opened in the editor", async () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
@@ -179,7 +195,7 @@ describe("Inspector", () => {
     const artifactsEmpty = "Verified workflow outputs will appear here.";
     expect(screen.getByText(artifactsEmpty)).toBeTruthy();
 
-    for (const name of [/^files/, /^tests/, /^terminal/, /^details/, /^changes/]) {
+    for (const name of [/^files/, /^verify/, /^tests/, /^terminal/, /^details/, /^changes/]) {
       fireEvent.click(screen.getByRole("tab", { name }));
       await waitFor(() =>
         expect(screen.getByRole("tab", { name }).getAttribute("aria-selected")).toBe("true"),
@@ -189,5 +205,61 @@ describe("Inspector", () => {
 
     fireEvent.click(screen.getByRole("tab", { name: /^artifacts/ }));
     expect(screen.getAllByText(artifactsEmpty)).toHaveLength(1);
+  });
+
+  it("puts Verify third, after changes and files", async () => {
+    const { runtime } = workbenchRuntime();
+    render(<TestInspector runtime={runtime} />);
+
+    const tabs = screen.getAllByRole("tab");
+    expect(tabs[0]?.textContent).toContain("changes");
+    expect(tabs[1]?.textContent).toContain("files");
+    expect(tabs[2]?.textContent?.trim()).toBe("verify");
+    expect(tabs[3]?.textContent).toContain("artifacts");
+
+    fireEvent.click(screen.getByRole("tab", { name: /^verify/ }));
+    expect(await screen.findByText("Verify a bundle")).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "Verify bundle" }),
+    ).toBeTruthy();
+    // The bundle text box is the pane's whole point.
+    expect(screen.getByLabelText("Bundle JSON")).toBeTruthy();
+  });
+});
+
+describe("DetailsPanel", () => {
+  it("names an ESCALATE with the gate's own word in the refusal colour", () => {
+    render(
+      <DetailsPanel
+        selected={gatedStep({
+          verdict: "ESCALATE",
+          reason: "unknown MCP tool",
+          approvalStatus: "pending",
+        })}
+        items={[]}
+        folder={null}
+        onSelectItem={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("ESCALATE").getAttribute("data-tone")).toBe(
+      "forbidden",
+    );
+    expect(screen.getByText("unknown MCP tool")).toBeTruthy();
+    // The symptom BLOCK-1 recorded: a recorded escalation reported as silence.
+    expect(screen.queryByText("not recorded for this step")).toBeNull();
+  });
+
+  it("still says a gated step with no verdict has none", () => {
+    render(
+      <DetailsPanel
+        selected={gatedStep({ activity: { kind: "run", label: "Run" } })}
+        items={[]}
+        folder={null}
+        onSelectItem={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("not recorded for this step")).toBeTruthy();
   });
 });

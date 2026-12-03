@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { TraceEntry } from "./controlPlaneContract";
 import {
+  bundleEntries,
   entryArguments,
   entryFacts,
   entryFileChanges,
@@ -78,7 +79,53 @@ describe("tracePresentation", () => {
     expect((document.entries[0] as { reason: string }).reason).toBe("original");
   });
 
+  it("tampers a wrapped record inside the document that gets verified", () => {
+    const record = {
+      id: "trace-1",
+      // A stored record's top-level entries are a view of the chain; the signed
+      // bytes are in `document`. Only the document is sent for verification.
+      entries: [{ reason: "a view of the chain" }],
+      document: {
+        schemaVersion: "dirgha.lokahi-trace.v1",
+        entries: [{ seq: 0, reason: "original", hash: "d".repeat(64) }],
+      },
+    };
+    const tampered = tamperBundle(record);
+    expect(tampered).not.toBeNull();
+    const signed = tampered?.document.document as {
+      entries: Array<{ reason: string }>;
+    };
+    expect(signed.entries[0]?.reason).toContain("altered after signing");
+    // The view beside the document is not the chain: left as it was.
+    expect(
+      (tampered?.document.entries as Array<{ reason: string }>)[0]?.reason,
+    ).toBe("a view of the chain");
+    // And the caller's record is untouched.
+    expect(record.document.entries[0]?.reason).toBe("original");
+  });
+
+  it("finds the entries of a bundle wrapped in a bundle", () => {
+    const wrapped = {
+      bundle: {
+        entries: [{ seq: 0, reason: "original", hash: "e".repeat(64) }],
+      },
+    };
+    expect(bundleEntries(wrapped)).toHaveLength(1);
+    const tampered = tamperBundle(wrapped);
+    const entries = (tampered?.document.bundle as {
+      entries: Array<{ reason: string }>;
+    }).entries;
+    expect(entries[0]?.reason).toContain("altered after signing");
+  });
+
   it("refuses to tamper a bundle with no entries", () => {
     expect(tamperBundle({ entries: [] })).toBeNull();
+  });
+
+  it("says a record has nothing to tamper when no entries exist anywhere", () => {
+    // The reachable paste that used to click through silently.
+    expect(tamperBundle({ document: { verdict: "ALLOW" } })).toBeNull();
+    expect(tamperBundle({ id: "trace-1", document: {} })).toBeNull();
+    expect(bundleEntries({ document: { verdict: "ALLOW" } })).toBeNull();
   });
 });

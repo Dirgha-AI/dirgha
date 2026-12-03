@@ -1,0 +1,316 @@
+/**
+ * What the gate said about one step, and whether the step left a receipt.
+ *
+ * A tool step's payload carries the same shape `@dirgha/sdk` hands an
+ * integrator (`public/src/sdk/types.ts`, `GateDecision`): a `verdict` string,
+ * the standard `decision`, a `reason`, an optional `actionDigest` and an
+ * optional signed `receipt`. The event payload is an open record, so the
+ * fields are read from a few known places rather than assumed to sit at the
+ * root — and a step with nothing recorded gets no invented verdict. The four
+ * display tones are the ones the roadmap names (ALLOW / CLAMPED / FORBIDDEN /
+ * UNMEASURABLE); which words count as a decision is read from the trace
+ * drawer's own mapping, so one verdict word is read one way across the app. A
+ * verdict spelled another way keeps its own word and takes the tone of the
+ * decision it belongs to — including ESCALATE, which asks for a human and is
+ * therefore painted as a refusal rather than dropped as unrecognised.
+ */
+
+import type { Item } from "../../generated/app-server";
+import { isRecord } from "../controlplane/controlPlaneContract";
+import {
+  shortHash,
+  verdictTone as traceVerdictTone,
+  type VerdictTone as TraceVerdictTone,
+} from "../controlplane/tracePresentation";
+
+/** The four verdict colours a step can carry. */
+export type VerdictTone = "allow" | "clamped" | "forbidden" | "unmeasurable";
+
+/** A `bounded` obligation: the limit a CLAMPED permission ran under. */
+export interface VerdictBound {
+  limit?: number;
+  unit?: string;
+  consumed?: number;
+  remainder?: number;
+}
+
+export interface StepVerdict {
+  /** The word shown, in capitals: the engine's own label. */
+  label: string;
+  tone: VerdictTone;
+  /** The raw value before normalisation, kept so nothing is laundered. */
+  source: string;
+  reason: string | null;
+  bound: VerdictBound | null;
+  /** Whether a human was asked, and what they said. */
+  approval:
+    | "required"
+    | "pending"
+    | "approved"
+    | "refused"
+    | "not_requested"
+    | null;
+}
+
+/**
+ * A receipt is `signed` when the payload carries a signature for it,
+ * `unsigned` when one was recorded without a signature, and `missing` when the
+ * step left no receipt at all. Absence is a state, not an omission: the UI says
+ * so rather than leaving the reader to guess.
+ */
+export type ReceiptState = "signed" | "unsigned" | "missing";
+
+export interface StepReceipt {
+  state: ReceiptState;
+  /** The hash or digest that identifies the receipt. */
+  ref: string | null;
+  signer: string | null;
+  method: string | null;
+}
+
+export interface StepGovernance {
+  verdict: StepVerdict | null;
+  receipt: StepReceipt;
+}
+
+// A verdict spelled one way keeps its word; only the tone is shared. REFUSE
+// and FORBIDDEN are both refusals to the colour, and the word on screen still
+// tells them apart until the engine vocabulary collapses (T-164, T-222).
+//
+// Which words are a decision at all is read from `tracePresentation`, the one
+// mapping the trace drawer already uses, so the same word cannot be amber in
+// the drawer and invisible in the thread (T-75). This pane only adds the four
+// display colours the roadmap names.
+const TONES_FOR_TRACE_TONE: Record<TraceVerdictTone, VerdictTone | null> = {
+  allow: "allow",
+  // A refusal and an escalation both keep the action from running on its own:
+  // ESCALATE waits for a human, and that wait is a refusal until one answers.
+  // `src/safety/decision.ts` maps ESCALATE to `deny` with a `requires_approval`
+  // advice; the word on screen stays ESCALATE, only the colour is shared.
+  refuse: "forbidden",
+  escalate: "forbidden",
+  // The drawer's "not a decision": no tone, so the step says "not recorded"
+  // rather than borrowing a colour it did not earn.
+  neutral: null,
+};
+
+// Words the trace vocabulary does not spell: the bound/clamped family and the
+// fail-closed aliases the SDK derives. `FORBIDDEN` is here because the drawer's
+// vocabulary names a refusal `REFUSE` while the SDK names it `FORBIDDEN`; listed
+// beside the bridge so this pane accepts every spelling it used to — it must
+// never accept fewer.
+const DECLARED_TONES: Record<string, VerdictTone> = {
+  CLAMPED: "clamped",
+  BOUNDED: "clamped",
+  FORBIDDEN: "forbidden",
+  REFUSED: "forbidden",
+  DENY: "forbidden",
+  DENIED: "forbidden",
+  BLOCKED: "forbidden",
+  BLOCK: "forbidden",
+  UNMEASURABLE: "unmeasurable",
+  UNMEASURED: "unmeasurable",
+  INDETERMINATE: "unmeasurable",
+  UNKNOWN: "unmeasurable",
+};
+
+/** The tone a verdict string belongs to, or null when it is not a decision. */
+export function verdictTone(verdict: string): VerdictTone | null {
+  const key = verdict.trim().toUpperCase().replace(/[\s-]+/g, "_");
+  const declared = DECLARED_TONES[key];
+  if (declared) return declared;
+  return TONES_FOR_TRACE_TONE[traceVerdictTone(key)];
+}
+
+/** The word shown for a verdict: the engine's own, tidied to capitals. */
+export function verdictLabel(verdict: string): string {
+  return verdict.trim().toUpperCase().replace(/_+/g, " ");
+}
+
+/** How restrictive a verdict is, for summarising a bundle. */
+export function verdictSeverity(tone: VerdictTone | null): number {
+  switch (tone) {
+    case "forbidden":
+      return 3;
+    case "unmeasurable":
+      return 2;
+    case "clamped":
+      return 1;
+    case "allow":
+      return 0;
+    default:
+      return -1;
+  }
+}
+
+/** A CLAMPED permission's limit, as one line: "limit 5 rows · 2 used · 3 left". */
+export function formatBound(bound: VerdictBound): string | null {
+  const parts: string[] = [];
+  if (typeof bound.limit === "number") {
+    parts.push(
+      bound.unit ? `limit ${bound.limit} ${bound.unit}` : `limit ${bound.limit}`,
+    );
+  }
+  if (typeof bound.consumed === "number") parts.push(`${bound.consumed} used`);
+  if (typeof bound.remainder === "number") parts.push(`${bound.remainder} left`);
+  return parts.length ? parts.join(" · ") : null;
+}
+
+// Steps the gate stands in front of: a command, a tool call, and the file
+// change it produced. Reasoning, plans and messages are not actions; a test
+// result is the outcome of a command that is already shown as its own step.
+const GATED_STEP_KINDS = new Set<Item["kind"]>([
+  "command_execution",
+  "tool_call",
+  "file_change",
+  "diff",
+]);
+
+export function isGatedStep(item: Item): boolean {
+  return GATED_STEP_KINDS.has(item.kind);
+}
+
+// Where a nested gate record is looked for, in order. The SDK puts its fields
+// on the decision itself; a daemon may group them under one of these.
+const GATE_RECORDS = ["gate", "lokahi", "policy", "decision"] as const;
+
+function candidateRecord(
+  source: Record<string, unknown>,
+): Record<string, unknown> | null {
+  for (const key of GATE_RECORDS) {
+    const value = source[key];
+    if (isRecord(value)) return value;
+  }
+  return null;
+}
+
+function stringField(
+  record: Record<string, unknown>,
+  keys: readonly string[],
+): string | null {
+  for (const key of keys) {
+    const value = record[key];
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return null;
+}
+
+function numberField(
+  record: Record<string, unknown>,
+  key: string,
+): number | undefined {
+  const value = record[key];
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+function readBound(record: Record<string, unknown>): VerdictBound | null {
+  const raw = record.bound;
+  if (!isRecord(raw)) return null;
+  const bound: VerdictBound = {
+    limit: numberField(raw, "limit"),
+    consumed: numberField(raw, "consumed"),
+    remainder: numberField(raw, "remainder"),
+    unit: stringField(raw, ["unit"]) ?? undefined,
+  };
+  return bound.limit === undefined &&
+    bound.consumed === undefined &&
+    bound.remainder === undefined &&
+    bound.unit === undefined
+    ? null
+    : bound;
+}
+
+function readApproval(
+  record: Record<string, unknown>,
+): StepVerdict["approval"] {
+  const status = stringField(record, ["approvalStatus", "approval"]);
+  switch (status) {
+    case "required":
+    case "pending":
+    case "approved":
+    case "refused":
+    case "not_requested":
+      return status;
+  }
+  return record.requiresApproval === true ? "required" : null;
+}
+
+function readVerdict(record: Record<string, unknown>): StepVerdict | null {
+  const source = stringField(record, ["verdict", "decision"]);
+  if (!source) return null;
+  const tone = verdictTone(source);
+  if (!tone) return null;
+  return {
+    label: verdictLabel(source),
+    tone,
+    source,
+    reason: stringField(record, ["reason", "justification"]),
+    bound: readBound(record),
+    approval: readApproval(record),
+  };
+}
+
+function receiptFromRecord(record: Record<string, unknown>): StepReceipt {
+  const signature = stringField(record, [
+    "signature",
+    "signatureValue",
+    "sig",
+    "proof",
+  ]);
+  const ref = stringField(record, [
+    "hash",
+    "digest",
+    "receiptHash",
+    "ledgerHash",
+    "id",
+    "receiptId",
+  ]);
+  return {
+    state: signature ? "signed" : "unsigned",
+    ref,
+    signer: stringField(record, [
+      "signer",
+      "signerFingerprint",
+      "signerKeyFingerprint",
+      "keyId",
+      "publicKeyFingerprint",
+    ]),
+    method: stringField(record, ["algorithm", "alg", "schema", "schemaVersion", "type"]),
+  };
+}
+
+function readReceipt(
+  payload: Record<string, unknown>,
+  gate: Record<string, unknown> | null,
+): StepReceipt {
+  const raw = payload.receipt ?? gate?.receipt;
+  if (typeof raw === "string" && raw.trim()) {
+    return { state: "unsigned", ref: raw.trim(), signer: null, method: null };
+  }
+  if (isRecord(raw)) return receiptFromRecord(raw);
+  // Older payloads record only the reference: still a receipt, not one this
+  // pane can call signed.
+  const loose = stringField(payload, ["receiptHash", "receiptId", "receiptDigest"]);
+  if (loose) return { state: "unsigned", ref: loose, signer: null, method: null };
+  return { state: "missing", ref: null, signer: null, method: null };
+}
+
+/**
+ * The gate decision and receipt a step carries, or null for a step no gate
+ * stands in front of. A gated step with nothing recorded returns the shape
+ * with `verdict: null`, so the caller can say "not recorded" rather than
+ * treating the silence as an allow.
+ */
+export function stepGovernance(item: Item): StepGovernance | null {
+  if (!isGatedStep(item)) return null;
+  const payload = item.payload;
+  const nested = candidateRecord(payload);
+  const verdict =
+    readVerdict(payload) ?? (nested ? readVerdict(nested) : null);
+  return { verdict, receipt: readReceipt(payload, nested) };
+}
+
+/** A receipt's reference, short enough to sit in a dense row. */
+export function receiptRef(receipt: StepReceipt): string | null {
+  return receipt.ref ? shortHash(receipt.ref) : null;
+}

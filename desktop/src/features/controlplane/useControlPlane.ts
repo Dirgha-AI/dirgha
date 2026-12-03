@@ -401,7 +401,21 @@ export function useTraceLedger(
   const verifyTampered = useCallback(
     async (document: Record<string, unknown>, publicKeyPem: string) => {
       const tampered = tamperBundle(document);
-      if (!tampered) return;
+      if (!tampered) {
+        // There is nothing to alter, so there is no tampered copy to verify.
+        // Say so in the verification slot rather than returning silently and
+        // leaving a clicked button looking dead.
+        setVerification({
+          running: false,
+          result: null,
+          tampered: null,
+          error: new ControlPlaneError(
+            "unknown",
+            "This record has no trace entry to alter, so there is no tampered copy to verify.",
+          ),
+        });
+        return;
+      }
       await runVerification(tampered.document, publicKeyPem, tampered);
     },
     [runVerification],

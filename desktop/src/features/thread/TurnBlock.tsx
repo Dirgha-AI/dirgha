@@ -36,6 +36,12 @@ import type { DesktopInspectorTab } from "../../app/useDesktopUi";
 import { artifactIdFromPayload, ArtifactPreview } from "../inspector/ArtifactPreview";
 import { ApprovalCard } from "../execution/ApprovalCard";
 import { effortLabel } from "../execution/effortLabel";
+import { ReceiptBadge, VerdictBadge } from "../governance/VerdictBadge";
+import {
+  stepGovernance,
+  type StepGovernance,
+  type VerdictTone,
+} from "../governance/verdict";
 import { GoalOutcomeView } from "../goal/GoalOutcomeView";
 import {
   activityLabel,
@@ -284,6 +290,9 @@ function ActivityItem({
   const presentation = presentItem(item, t);
   const activity = itemActivity(item);
   const warning = isWarning(item);
+  // A tool step carries the gate's verdict and, if the gate left one, its
+  // receipt. Steps that no gate stands in front of get neither.
+  const governance = stepGovernance(item);
   const body = presentation.body;
   const hasBody = Boolean(body && body.trim() && body.trim() !== item.summary.trim());
   const subject = readableCommand(stepSubject(item, t), folder);
@@ -305,11 +314,21 @@ function ActivityItem({
         <strong title={subject}>{subject}</strong>
         {label !== subject ? <small>{label}</small> : null}
       </span>
-      {warning ? null : (
-        <span className={styles.runStepStatus}>
-          {itemStatusText(item.status, t)}
-        </span>
-      )}
+      <span className={styles.runStepMeta}>
+        {governance?.verdict ? (
+          <VerdictBadge verdict={governance.verdict} />
+        ) : null}
+        {governance ? (
+          <span className={styles.runStepReceipt}>
+            <ReceiptBadge receipt={governance.receipt} />
+          </span>
+        ) : null}
+        {warning ? null : (
+          <span className={styles.runStepStatus}>
+            {itemStatusText(item.status, t)}
+          </span>
+        )}
+      </span>
       {hasBody ? <ChevronRight className={styles.runStepChevron} size={14} /> : null}
     </>
   );
@@ -321,6 +340,8 @@ function ActivityItem({
         data-active={active}
         data-status={item.status}
         data-warning={warning || undefined}
+        data-verdict={stepVerdictAttribute(governance)}
+        data-receipt={governance?.receipt.state}
       >
         {heading}
       </div>
@@ -367,6 +388,8 @@ function ActivityItem({
         data-active={active}
         data-status={item.status}
         data-warning={warning || undefined}
+        data-verdict={stepVerdictAttribute(governance)}
+        data-receipt={governance?.receipt.state}
       >
         {heading}
       </div>
@@ -379,6 +402,8 @@ function ActivityItem({
         data-active={active}
         data-status={item.status}
         data-warning={warning || undefined}
+        data-verdict={stepVerdictAttribute(governance)}
+        data-receipt={governance?.receipt.state}
         open={
           item.status === "in_progress" ||
           active ||
@@ -411,6 +436,8 @@ function ActivityItem({
       data-active={active}
       data-status={item.status}
       data-warning={warning || undefined}
+      data-verdict={stepVerdictAttribute(governance)}
+      data-receipt={governance?.receipt.state}
       open={
         item.status === "in_progress" ||
         active ||
@@ -537,6 +564,18 @@ function skillInvocationText(
     default:
       return undefined;
   }
+}
+
+/**
+ * The row's verdict attribute: one of the four tones, `unrecorded` when the
+ * step is gated but the payload holds no verdict, or nothing for an ungated
+ * step. CSS uses it for the rail; tests use it to say what a step decided.
+ */
+function stepVerdictAttribute(
+  governance: StepGovernance | null,
+): VerdictTone | "unrecorded" | undefined {
+  if (!governance) return undefined;
+  return governance.verdict?.tone ?? "unrecorded";
 }
 
 /** What a step is about, for its row and for a group's live title. */

@@ -1,3 +1,6 @@
+import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -8,6 +11,32 @@ import type { TranscriptMode } from "./transcriptMode";
 import { TurnBlock } from "./TurnBlock";
 
 initI18n();
+
+/** The stylesheet's declarations for one selector. Comments are stripped first
+ *  so a `word:` inside prose cannot be mistaken for a declaration. */
+function ruleBody(selector: string): Map<string, string> {
+  let file = "";
+  for (const candidate of [
+    "src/features/thread/ThreadConversation.module.css",
+    "desktop/src/features/thread/ThreadConversation.module.css",
+  ]) {
+    const full = resolve(process.cwd(), candidate);
+    if (existsSync(full)) {
+      file = full;
+      break;
+    }
+  }
+  if (!file) throw new Error("ThreadConversation.module.css not found");
+  const css = readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const start = css.indexOf(`${selector} {`);
+  if (start < 0) throw new Error(`selector not found: ${selector}`);
+  const body = css.slice(css.indexOf("{", start) + 1, css.indexOf("}", start));
+  const declarations = new Map<string, string>();
+  for (const [, property, value] of body.matchAll(/([\w-]+)\s*:\s*([^;]+);/g)) {
+    declarations.set(property.trim(), value.replace(/\s+/g, " ").trim());
+  }
+  return declarations;
+}
 
 const turn: Turn = {
   id: "turn-1",
@@ -501,5 +530,121 @@ describe("TurnBlock", () => {
       { transcriptMode: "verbose" },
     );
     expect(goalNote("Goal continued automatically")?.open).toBe(true);
+  });
+
+  it("shows the gate's verdict and receipt on every tool step", () => {
+    renderTurn(
+      [
+        item("allow", 1, "command_execution", "npm test", {
+          activity: { kind: "run", label: "Run", subject: "npm test" },
+          verdict: "ALLOW",
+          gate: { requiresApproval: false },
+          receipt: {
+            hash: "a".repeat(64),
+            signature: "c2ln",
+            signerFingerprint: "SHA256:signer",
+          },
+        }),
+        item("clamped", 2, "tool_call", "Read 5 rows", {
+          activity: { kind: "read", label: "Read", subject: "rows.db" },
+          verdict: "CLAMPED",
+          bound: { limit: 5, unit: "rows", consumed: 2, remainder: 3 },
+        }),
+        item("forbidden", 3, "tool_call", "Write outside the workspace", {
+          activity: { kind: "edit", label: "Edit", subject: "/etc/hosts" },
+          verdict: "FORBIDDEN",
+          reason: "outside the workspace",
+        }),
+        item("unknown", 4, "file_change", "Widen the scope", {
+          activity: { kind: "edit", label: "Edit", subject: "scope.json" },
+          verdict: "UNMEASURABLE",
+        }),
+      ],
+      { transcriptMode: "verbose" },
+    );
+
+    expect(screen.getByText("ALLOW").closest("[data-verdict]")?.getAttribute("data-verdict")).toBe(
+      "allow",
+    );
+    expect((document.querySelector('[data-verdict="clamped"]') as HTMLElement).textContent).toContain(
+      "CLAMPED",
+    );
+    expect(
+      (document.querySelector('[data-verdict="forbidden"]') as HTMLElement).dataset.receipt,
+    ).toBe("missing");
+    expect(
+      document.querySelector('[data-verdict="unmeasurable"]'),
+    ).not.toBeNull();
+    // A signed receipt shows its short hash; the rest say so.
+    expect(screen.getByText("receipt").closest("[data-state]")?.getAttribute("data-state")).toBe(
+      "signed",
+    );
+    expect(screen.getAllByText("no receipt")).toHaveLength(3);
+  });
+
+  it("paints an ESCALATE as a refusal and keeps its own word", () => {
+    renderTurn(
+      [
+        item("escalate", 1, "tool_call", "Call an unknown MCP tool", {
+          activity: { kind: "run", label: "Run", subject: "unknown.mcp" },
+          verdict: "ESCALATE",
+          reason: "unknown MCP tool",
+          approvalStatus: "pending",
+        }),
+      ],
+      { transcriptMode: "verbose" },
+    );
+
+    const row = screen.getByText("ESCALATE").closest("[data-verdict]") as HTMLElement;
+    // The word the gate used stays; the rail is the refusal colour.
+    expect(row.dataset.verdict).toBe("forbidden");
+    expect(row.textContent).not.toContain("not recorded");
+  });
+
+  it("does not paint verdicts for steps inside a folded run", () => {
+    renderTurn(
+      Array.from({ length: 6 }, (_, index) =>
+        item(`step-${index}`, index + 1, "command_execution", `command ${index}`, {
+          activity: { kind: "run", label: "Run", subject: `command ${index}` },
+          verdict: "ALLOW",
+        }),
+      ),
+    );
+
+    // The run is one folded row, so none of its steps' chips are in the DOM.
+    expect(document.querySelector("[data-verdict]")).toBeNull();
+    expect(screen.queryByText("ALLOW")).toBeNull();
+  });
+
+  it("says a gated step recorded no verdict instead of treating silence as an allow", () => {
+    renderTurn([
+      item("bare", 1, "command_execution", "make", {
+        activity: { kind: "run", label: "Run", subject: "make" },
+      }),
+    ]);
+
+    const row = document.querySelector('[data-verdict="unrecorded"]') as HTMLElement;
+    expect(row).not.toBeNull();
+    expect(row.dataset.receipt).toBe("missing");
+    expect(row.textContent).toContain("no receipt");
+    expect(row.textContent).not.toContain("ALLOW");
+  });
+
+  it("rails an unrecorded verdict in its own muted style, not the ALLOW green", () => {
+    // The rail is painted by the stylesheet, so the distinction has to be read
+    // from the rule itself: an unrecorded step must not share ALLOW's colour
+    // and must not rely on colour alone to stay apart from ALLOW.
+    const rail = (verdict: string) =>
+      ruleBody(`.runStep[data-verdict="${verdict}"]`);
+
+    const allow = rail("allow");
+    const unrecorded = rail("unrecorded");
+
+    expect(unrecorded.get("border-left-color")).toBeTruthy();
+    expect(unrecorded.get("border-left-color")).not.toBe(
+      allow.get("border-left-color"),
+    );
+    expect(unrecorded.get("border-left-style")).toBe("dotted");
+    expect(allow.get("border-left-style")).toBeUndefined();
   });
 });
