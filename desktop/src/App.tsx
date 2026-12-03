@@ -1,4 +1,4 @@
-import { FolderOpen, Menu, MessageSquarePlus, RotateCw } from "lucide-react";
+import { Menu, MessageSquarePlus, RotateCw } from "lucide-react";
 import { lazy, Suspense, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -22,6 +22,7 @@ import { DesktopSidebar } from "./features/navigation/DesktopSidebar";
 import { ConversationSplitter } from "./features/thread/ConversationSplitter";
 import { ThreadHeader } from "./features/thread/ThreadHeader";
 import { TrustFolderDialog } from "./features/thread/TrustFolderDialog";
+import { OnboardingLaunchpad } from "./features/onboarding/OnboardingLaunchpad";
 import { useTranscriptMode } from "./features/thread/transcriptMode";
 import { SessionFolderContext } from "./features/thread/sessionFolder";
 import type { ClientRuntime } from "./rpc/contracts";
@@ -309,39 +310,17 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
 
             <section className={styles.threadViewport}>
               {!selectedProject ? (
-                <div className={styles.startState}>
-                  <p className={styles.startEyebrow}>
-                    {t("app.start.eyebrow", "Local coding agent")}
-                  </p>
-                  <h2>{t("app.start.title", "Open a folder to begin.")}</h2>
-                  <p>
-                    {t(
-                      "app.start.body",
-                      "Continue the same Sessions from Dirgha CLI, with tools, approvals, changes, and tests kept in one local workspace.",
-                    )}
-                  </p>
-                  <div className={styles.startActions}>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void (async () => {
-                          if (await ui.confirmDiscardInspectorDraft()) {
-                            await controller.openProject();
-                          }
-                        })();
-                      }}
-                    >
-                      <FolderOpen size={16} />
-                      {t("app.start.openFolder", "Open project folder")}
-                    </button>
-                    <span>
-                      {t(
-                        "app.start.note",
-                        "Local runtime · shared Session history",
-                      )}
-                    </span>
-                  </div>
-                </div>
+                <OnboardingLaunchpad
+                  onOpenProject={() => {
+                    void (async () => {
+                      if (await ui.confirmDiscardInspectorDraft()) {
+                        await controller.openProject();
+                      }
+                    })();
+                  }}
+                  onConfigureModel={() => ui.openSettings("models")}
+                  onOpenControlPlane={() => void ui.navigateTo("control-plane")}
+                />
               ) : !selectedThread ? (
                 <div className={styles.startState}>
                   <p className={styles.startEyebrow}>
@@ -435,6 +414,20 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
                 </Suspense>
               )}
             </section>
+
+            {selectedProject && selectedProject.trustState !== "trusted" ? (
+              <div className={styles.trustNotice} role="status">
+                <p>{t("app.trust.inline", "Agent execution is paused until this folder is trusted.")}</p>
+                <button
+                  type="button"
+                  aria-label={t("app.trust.inlineAction", "Trust folder now")}
+                  disabled={state.busy}
+                  onClick={() => void controller.trustProject()}
+                >
+                  {t("thread.trust.action", "Trust folder")}
+                </button>
+              </div>
+            ) : null}
 
             {selectedThread?.mode === "paper" ? (
               <Suspense
@@ -612,6 +605,7 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
             onRefresh={controller.refreshSettings}
             onUpdate={controller.updateSettings}
             onClose={ui.closeSettings}
+            initialSection={ui.settingsInitialSection}
             // Opened from the drawer, its button is hidden once it closes.
             returnFocus={narrow ? navigationButtonRef : undefined}
           />

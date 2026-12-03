@@ -37,6 +37,7 @@ interface SettingsDialogProps {
     riskAcknowledged?: boolean,
   ): Promise<boolean>;
   onClose(): void;
+  initialSection?: SettingsSectionId;
   /** Where focus goes on close when the button that opened it is gone. */
   returnFocus?: RefObject<HTMLElement | null>;
 }
@@ -49,11 +50,12 @@ export function SettingsDialog({
   onRefresh,
   onUpdate,
   onClose,
+  initialSection,
   returnFocus,
 }: SettingsDialogProps) {
   const { t } = useTranslation();
   const [activeId, setActiveId] = useState<SettingsSectionId>(
-    SETTINGS_SECTIONS[0].id,
+    initialSection ?? SETTINGS_SECTIONS[0].id,
   );
   const [scope, setScope] = useState<ConfigScope>("user");
   const [openError, setOpenError] = useState<string | null>(null);

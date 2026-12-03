@@ -155,6 +155,36 @@
   box-shadow: var(--shadow-soft);
 }
 
+.trustNotice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--attention-soft);
+  color: var(--text-primary);
+  font-size: var(--text-xs);
+}
+
+.trustNotice p {
+  margin: 0;
+}
+
+.trustNotice button {
+  flex: 0 0 auto;
+  padding: 7px 11px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  font-weight: var(--weight-semibold);
+}
+
+.trustNotice button:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+
 /* The review panel floats over the conversation (data-review, set from
    src/app/layout.ts). */
 .shell[data-review="floating"] {
@@ -176,6 +206,11 @@
   .shell,
   .shell[data-inspector="true"] {
     grid-template-columns: 228px minmax(0, 1fr);
+  }
+
+  .trustNotice {
+    align-items: flex-start;
+    flex-direction: column;
   }
 
   .startState {

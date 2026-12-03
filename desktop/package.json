@@ -1,7 +1,7 @@
 {
   "name": "@dirgha/desktop",
   "private": true,
-  "version": "2.0.4",
+  "version": "2.1.2",
   "description": "Dirgha 2.0 Desktop execution workbench",
   "type": "module",
   "scripts": {

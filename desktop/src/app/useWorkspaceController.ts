@@ -35,8 +35,21 @@ import {
   type WorkspaceState,
 } from "./workspaceState";
 
-const PROJECT_KEY = "deepcode.desktop.selectedProject";
-const THREAD_KEY = "deepcode.desktop.selectedThread";
+const PROJECT_KEY = "dirgha.desktop.selectedProject";
+const THREAD_KEY = "dirgha.desktop.selectedThread";
+const LEGACY_PROJECT_KEY = "deepcode.desktop.selectedProject";
+const LEGACY_THREAD_KEY = "deepcode.desktop.selectedThread";
+
+function readMigratedSelection(key: string, legacyKey: string): string | null {
+  const current = localStorage.getItem(key);
+  if (current !== null) return current;
+  const legacy = localStorage.getItem(legacyKey);
+  if (legacy !== null) {
+    localStorage.setItem(key, legacy);
+    localStorage.removeItem(legacyKey);
+  }
+  return legacy;
+}
 
 function normalizeError(error: unknown): BridgeError {
   if (typeof error === "object" && error !== null && "message" in error) {
@@ -273,7 +286,7 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
     loadedRuntimeRef.current = true;
     try {
       const result = await runtime.request("project/list", { limit: 500 });
-      const preferredProject = localStorage.getItem(PROJECT_KEY);
+      const preferredProject = readMigratedSelection(PROJECT_KEY, LEGACY_PROJECT_KEY);
       const selected =
         result.projects.find((project) => project.id === preferredProject)?.id ??
         result.projects[0]?.id ??
@@ -283,7 +296,7 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
         localStorage.setItem(PROJECT_KEY, selected);
         const selectedThread = await loadThreads(
           selected,
-          localStorage.getItem(THREAD_KEY),
+          readMigratedSelection(THREAD_KEY, LEGACY_THREAD_KEY),
           true,
         );
         await loadSettings(selectedThread?.projectId ?? selected);
@@ -433,7 +446,10 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
         selectedThreadRef.current = null;
         eventStreamRef.current?.stop();
         localStorage.setItem(PROJECT_KEY, projectId);
-        await loadThreads(projectId, localStorage.getItem(THREAD_KEY));
+        await loadThreads(
+          projectId,
+          readMigratedSelection(THREAD_KEY, LEGACY_THREAD_KEY),
+        );
         await loadSettings(projectId);
       }),
     [loadSettings, loadThreads, withBusy],

@@ -1815,6 +1815,53 @@ describe("desktop command center", () => {
     );
   });
 
+  it("migrates legacy deepcode project and thread selections", async () => {
+    localStorage.setItem("deepcode.desktop.selectedProject", project.id);
+    localStorage.setItem("deepcode.desktop.selectedThread", thread.id);
+    render(<App runtime={new TestRuntime([project], [thread], [])} />);
+
+    await waitFor(() => {
+      expect(localStorage.getItem("dirgha.desktop.selectedProject")).toBe(project.id);
+      expect(localStorage.getItem("dirgha.desktop.selectedThread")).toBe(thread.id);
+    });
+    expect(localStorage.getItem("deepcode.desktop.selectedProject")).toBeNull();
+    expect(localStorage.getItem("deepcode.desktop.selectedThread")).toBeNull();
+  });
+
+  it("offers onboarding shortcuts to model settings and the control plane", async () => {
+    render(<App runtime={new TestRuntime()} />);
+    const configure = await screen.findByRole("button", {
+      name: "Configure model / Ollama",
+    });
+    expect(screen.getByRole("button", { name: "Control plane & receipts" })).toBeTruthy();
+    fireEvent.click(configure);
+    const dialog = await screen.findByRole(
+      "dialog",
+      { name: "Settings" },
+      { timeout: 5_000 },
+    );
+    expect(
+      within(dialog).getByRole("button", { name: "Models" }).getAttribute("data-active"),
+    ).toBe("true");
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close settings" }));
+    fireEvent.click(screen.getByRole("button", { name: "Control plane & receipts" }));
+    await waitFor(() =>
+      expect(screen.queryByText("Pick project folder")).toBeNull(),
+    );
+  });
+
+  it("lets an untrusted project be trusted from the inline callout", async () => {
+    const untrusted = { ...project, trustState: "untrusted" as const };
+    const runtime = new TestRuntime([untrusted], [thread], []);
+    render(<App runtime={runtime} />);
+
+    expect(await screen.findByText("Agent execution is paused until this folder is trusted.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Trust folder now" }));
+    await waitFor(() => expect(runtime.calls).toContain("project/update"));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
   it("keeps what sits above the composer clear of it as the composer grows", async () => {
     // The composer floats over the conversation and grows (Goal rail, the
     // active Turn's controls). The Latest button, plan progress and the last

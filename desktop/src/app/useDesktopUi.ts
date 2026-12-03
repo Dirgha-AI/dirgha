@@ -2,6 +2,7 @@ import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { confirmAction } from "../platform/confirmAction";
+import type { SettingsSectionId } from "../features/settings/settingsSections";
 
 export type DesktopDestination =
   | "threads"
@@ -26,13 +27,14 @@ export interface DesktopUiState {
   inspectorDirty: boolean;
   /** The settings dialog overlays the current destination (dsh style). */
   settingsOpen: boolean;
+  settingsInitialSection: SettingsSectionId | undefined;
 }
 
 export interface DesktopUiController extends DesktopUiState {
   setDestination(destination: DesktopDestination): void;
   navigateTo(destination: DesktopDestination): Promise<boolean>;
   setSessionQuery(query: string): void;
-  openSettings(): void;
+  openSettings(section?: SettingsSectionId): void;
   closeSettings(): void;
   openInspector(tab?: DesktopInspectorTab): void;
   closeInspector(): Promise<void>;
@@ -51,7 +53,12 @@ export function useDesktopUi(): DesktopUiController {
     useState<DesktopInspectorTab>("changes");
   const [inspectorDirty, setInspectorDirty] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const openSettings = useCallback(() => setSettingsOpen(true), []);
+  const [settingsInitialSection, setSettingsInitialSection] =
+    useState<SettingsSectionId | undefined>();
+  const openSettings = useCallback((section?: SettingsSectionId) => {
+    setSettingsInitialSection(section);
+    setSettingsOpen(true);
+  }, []);
   const closeSettings = useCallback(() => setSettingsOpen(false), []);
 
   const confirmDiscardInspectorDraft = useCallback(async () => {
@@ -105,6 +112,7 @@ export function useDesktopUi(): DesktopUiController {
       inspectorTab,
       inspectorDirty,
       settingsOpen,
+      settingsInitialSection,
       setDestination,
       navigateTo,
       setSessionQuery,
@@ -129,6 +137,7 @@ export function useDesktopUi(): DesktopUiController {
       openSettings,
       sessionQuery,
       settingsOpen,
+      settingsInitialSection,
       toggleInspector,
       confirmDiscardInspectorDraft,
     ],
