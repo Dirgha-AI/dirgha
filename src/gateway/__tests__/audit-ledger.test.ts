@@ -15,7 +15,7 @@ import {
   verifyGatewayAuditLedger,
   type S2LedgerEntry,
 } from "../interceptor.js";
-import { writePrivateFileSync } from "../../utils/fs.js";
+import { windowsPowerShellModulePath, writePrivateFileSync } from "../../utils/fs.js";
 
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs")>();
@@ -772,11 +772,20 @@ foreach ($path in $paths) {
 $identities | Sort-Object -Unique
 $owners | Sort-Object -Unique | ForEach-Object { "OWNER=$_" }
 `;
-      const output = execFileSync(powershell, ["-NoProfile", "-NonInteractive", "-Command", script], {
-        encoding: "utf8",
-        windowsHide: true,
-        env: { ...process.env, DIRGHA_ACL_TEST_PATHS: JSON.stringify([dataDir, auditFile]) },
-      });
+      const output = execFileSync(
+        powershell,
+        ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script],
+        {
+          encoding: "utf8",
+          windowsHide: true,
+          env: {
+            ...process.env,
+            DIRGHA_ACL_TEST_PATHS: JSON.stringify([dataDir, auditFile]),
+            // Pin the 5.1 module path; see utils/fs.ts windowsPowerShellModulePath.
+            PSModulePath: windowsPowerShellModulePath(),
+          },
+        },
+      );
       const lines = output.trim().split(/\r?\n/).filter(Boolean);
       expect(lines.filter((line) => !line.startsWith("OWNER=")).sort()).toEqual([sid, "S-1-5-18"].sort());
       expect(lines.filter((line) => line.startsWith("OWNER="))).toEqual([`OWNER=${sid}`]);

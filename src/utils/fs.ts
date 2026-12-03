@@ -12,6 +12,7 @@ import {
   writeFileSync,
   renameSync,
   mkdirSync,
+  mkdtempSync,
   rmSync,
 } from "node:fs";
 import {
@@ -347,8 +348,81 @@ function windowsPowerShell(): string {
   return join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
 }
 
+/**
+ * The module path a Windows PowerShell 5.1 child expects, computed rather than
+ * inherited.
+ *
+ * A parent PowerShell 7 session (or a CI runner that installs 7) sets
+ * PSModulePath to 7.x directories, including the 7 `$PSHOME\Modules` that ships
+ * its own `Microsoft.PowerShell.Security`. A 5.1 child that inherits that list
+ * resolves `Get-Acl` / `Set-Acl` against the 7 module, fails the version
+ * manifest, and dies with "the module could not be loaded" - so the ACL script
+ * never runs. The Rust adapters (`crates/dirgha-core`, `crates/lokahi-gate`)
+ * already pin this; the TypeScript path did not.
+ */
+export function windowsPowerShellModulePath(env: NodeJS.ProcessEnv = process.env): string {
+  const systemRoot = env.SystemRoot ?? "C:\\Windows";
+  const programFiles = env.ProgramFiles ?? "C:\\Program Files";
+  const userProfile = env.USERPROFILE ?? env.UserProfile ?? "";
+  return [
+    userProfile ? join(userProfile, "Documents", "WindowsPowerShell", "Modules") : "",
+    join(programFiles, "WindowsPowerShell", "Modules"),
+    join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "Modules"),
+  ]
+    .filter((part) => part.length > 0)
+    .join(";");
+}
+
+let aclProbe: boolean | undefined;
+
+/**
+ * Whether this host actually lets the process rewrite a DACL.
+ *
+ * Pinning `PSModulePath` (above) makes `Microsoft.PowerShell.Security` load, so
+ * the ACL script runs instead of dying with "the module could not be loaded" -
+ * that was T-226 and it is fixed. A second, separate limit remains: on a volume
+ * where the caller does not hold `WRITE_DAC` (an unelevated shell on a
+ * secondary drive, for instance) `SetAccessControl` is refused with
+ * `UnauthorizedAccessException`. That is the host's permission, not a defect in
+ * the restriction code, and a test that asserts it would be reporting the
+ * machine rather than the implementation.
+ *
+ * Probed once, against a throwaway file in the OS temp directory, and cached:
+ * the answer cannot change during a single test run.
+ */
+export function canRestrictWindowsAcl(): boolean {
+  if (process.platform !== "win32") return false;
+  if (aclProbe !== undefined) return aclProbe;
+  let probeDir: string | undefined;
+  try {
+    probeDir = mkdtempSync(join(tmpdir(), "dirgha-acl-probe-"));
+    const target = join(probeDir, "probe");
+    writeFileSync(target, "probe", { mode: 0o600 });
+    restrictFilePermissionsSync(target);
+    aclProbe = true;
+  } catch {
+    aclProbe = false;
+  } finally {
+    if (probeDir) {
+      try {
+        rmSync(probeDir, { recursive: true, force: true });
+      } catch {
+        /* the probe directory is best-effort cleanup */
+      }
+    }
+  }
+  return aclProbe;
+}
+
 function windowsAclEnv(paths: readonly string[], sid: string): NodeJS.ProcessEnv {
-  return { ...process.env, DIRGHA_ACL_PATHS: JSON.stringify(paths), DIRGHA_ACL_SID: sid };
+  return {
+    ...process.env,
+    DIRGHA_ACL_PATHS: JSON.stringify(paths),
+    DIRGHA_ACL_SID: sid,
+    // Replace any inherited PowerShell 7 module path. See
+    // windowsPowerShellModulePath for why this cannot be `...process.env` alone.
+    PSModulePath: windowsPowerShellModulePath(),
+  };
 }
 
 function aclSnapshotPath(): string {
@@ -432,7 +506,7 @@ function parseAclVerification(output: string, expectedPaths: number): boolean[] 
 function verifyWithPowerShellSync(paths: readonly string[], sid: string): boolean[] {
   const output = execFileSync(
     windowsPowerShell(),
-    ["-NoProfile", "-NonInteractive", "-Command", WINDOWS_PRIVATE_ACL_VERIFY_SCRIPT],
+    ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", WINDOWS_PRIVATE_ACL_VERIFY_SCRIPT],
     { env: windowsAclEnv(paths, sid), encoding: "utf8", windowsHide: true, timeout: WINDOWS_ACL_TIMEOUT_MS },
   );
   return parseAclVerification(output, paths.length);
@@ -441,7 +515,7 @@ function verifyWithPowerShellSync(paths: readonly string[], sid: string): boolea
 async function verifyWithPowerShell(paths: readonly string[], sid: string): Promise<boolean[]> {
   const { stdout } = await execFileAsync(
     windowsPowerShell(),
-    ["-NoProfile", "-NonInteractive", "-Command", WINDOWS_PRIVATE_ACL_VERIFY_SCRIPT],
+    ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", WINDOWS_PRIVATE_ACL_VERIFY_SCRIPT],
     { env: windowsAclEnv(paths, sid), windowsHide: true, timeout: WINDOWS_ACL_TIMEOUT_MS },
   );
   return parseAclVerification(stdout, paths.length);
@@ -455,7 +529,7 @@ function restrictWithPowerShellSync(
   const allPaths = [...paths, ...directories];
   const output = execFileSync(
     windowsPowerShell(),
-    ["-NoProfile", "-NonInteractive", "-Command", WINDOWS_PRIVATE_ACL_SET_AND_VERIFY_SCRIPT],
+    ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", WINDOWS_PRIVATE_ACL_SET_AND_VERIFY_SCRIPT],
     { env: windowsAclEnv(allPaths, sid), encoding: "utf8", windowsHide: true, timeout: WINDOWS_ACL_TIMEOUT_MS },
   );
   if (parseAclVerification(output, allPaths.length).some((valid) => !valid)) {
@@ -471,7 +545,7 @@ async function restrictWithPowerShell(
   const allPaths = [...paths, ...directories];
   const { stdout } = await execFileAsync(
     windowsPowerShell(),
-    ["-NoProfile", "-NonInteractive", "-Command", WINDOWS_PRIVATE_ACL_SET_AND_VERIFY_SCRIPT],
+    ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", WINDOWS_PRIVATE_ACL_SET_AND_VERIFY_SCRIPT],
     { env: windowsAclEnv(allPaths, sid), windowsHide: true, timeout: WINDOWS_ACL_TIMEOUT_MS },
   );
   if (parseAclVerification(stdout, allPaths.length).some((valid) => !valid)) {
@@ -488,7 +562,7 @@ function writePrivateFileWithPowerShellSync(filePath: string, contents: string, 
   try {
     execFileSync(
       windowsPowerShell(),
-      ["-NoProfile", "-NonInteractive", "-Command", WINDOWS_PRIVATE_WRITE_SCRIPT],
+      ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", WINDOWS_PRIVATE_WRITE_SCRIPT],
       {
         env: {
           ...process.env,
@@ -513,7 +587,7 @@ function writePrivateFileWithPowerShell(filePath: string, contents: string, sid:
     let stdinError: Error | undefined;
     const child = execFile(
       windowsPowerShell(),
-      ["-NoProfile", "-NonInteractive", "-Command", WINDOWS_PRIVATE_WRITE_SCRIPT],
+      ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", WINDOWS_PRIVATE_WRITE_SCRIPT],
       {
         env: {
           ...process.env,

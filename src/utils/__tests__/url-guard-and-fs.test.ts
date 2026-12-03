@@ -12,9 +12,11 @@ import { execFile, execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  canRestrictWindowsAcl,
   restrictDirectoryPermissions,
   restrictFilePermissions,
   restrictFilePermissionsSync,
+  windowsPowerShellModulePath,
   writePrivateFile,
   writePrivateFileSync,
 } from "../fs.js";
@@ -92,10 +94,21 @@ foreach ($path in @($env:TEST_ACL_PATHS | ConvertFrom-Json | ForEach-Object { $_
 }
 ConvertTo-Json -InputObject $result -Depth 5 -Compress
 `;
-  const output = execFileSync(powershell, ["-NoProfile", "-NonInteractive", "-Command", script], {
-    encoding: "utf8",
-    env: { ...process.env, TEST_ACL_PATHS: JSON.stringify(paths) },
-  });
+  const output = execFileSync(
+    powershell,
+    ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script],
+    {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        TEST_ACL_PATHS: JSON.stringify(paths),
+        // Pin the 5.1 module path: a PowerShell 7 parent's PSModulePath makes the
+        // 5.1 child load the 7 Microsoft.PowerShell.Security and GetAccessControl
+        // fails to bind. Same fix as the Rust adapters.
+        PSModulePath: windowsPowerShellModulePath(),
+      },
+    },
+  );
   return JSON.parse(output) as WindowsAclSnapshot[];
 }
 
@@ -127,6 +140,22 @@ function expectPrivateWindowsAcl(path: string, directory: boolean, inherited = f
   }
 }
 
+/**
+ * Whether these DACL cases can be judged at all on this host.
+ *
+ * Pinning PSModulePath (T-226) makes Microsoft.PowerShell.Security load, so the
+ * ACL script runs. A separate limit remains: on a volume where the caller holds
+ * no WRITE_DAC (an unelevated shell on a secondary drive) SetAccessControl is
+ * refused, and a test that asserted it would be reporting the machine rather
+ * than the implementation. See canRestrictWindowsAcl.
+ */
+const WINDOWS_DACL_WRITABLE = process.platform === "win32" && canRestrictWindowsAcl();
+if (process.platform === "win32" && !WINDOWS_DACL_WRITABLE) {
+  console.warn(
+    "url-guard-and-fs: this host refuses SetAccessControl, so the Windows DACL assertions were not judged.",
+  );
+}
+
 afterEach(() => {
   delete process.env.DIRGHA_ALLOW_PRIVATE_FETCH;
   while (tempDirs.length > 0) {
@@ -135,7 +164,7 @@ afterEach(() => {
 });
 
 describe("secret file permissions", () => {
-  it.runIf(process.platform === "win32")("removes inherited and unrelated explicit read access on Windows", async () => {
+  it.runIf(WINDOWS_DACL_WRITABLE)("removes inherited and unrelated explicit read access on Windows", async () => {
     const filePath = join(makeTempDir("dirgha-acl-"), "secret.txt");
     writeFileSync(filePath, "secret", { mode: 0o600 });
     const systemRoot = process.env.SystemRoot ?? "C:\\Windows";
@@ -151,7 +180,7 @@ describe("secret file permissions", () => {
     expectPrivateWindowsAcl(filePath, false);
   });
 
-  it.runIf(process.platform === "win32")("rehardens when owner-SID verification fails for an exact private DACL", async () => {
+  it.runIf(WINDOWS_DACL_WRITABLE)("rehardens when owner-SID verification fails for an exact private DACL", async () => {
     const filePath = join(makeTempDir("dirgha-acl-owner-"), "secret.txt");
     writeFileSync(filePath, "secret", { mode: 0o600 });
     restrictFilePermissionsSync(filePath);
@@ -178,7 +207,7 @@ describe("secret file permissions", () => {
     expectPrivateWindowsAcl(filePath, false);
   });
 
-  it.runIf(process.platform === "win32")("new children inherit only current-user and SYSTEM access", async () => {
+  it.runIf(WINDOWS_DACL_WRITABLE)("new children inherit only current-user and SYSTEM access", async () => {
     const dir = makeTempDir("dirgha-acl-inherit-");
     await restrictDirectoryPermissions(dir);
     expectPrivateWindowsAcl(dir, true);
@@ -240,7 +269,7 @@ describe("secret file permissions", () => {
     }
   });
 
-  it.runIf(process.platform === "win32")("creates a new private file with one secure synchronous operation", () => {
+  it.runIf(WINDOWS_DACL_WRITABLE)("creates a new private file with one secure synchronous operation", () => {
     const dir = makeTempDir("dirgha-private-new-sync-");
     const filePath = join(dir, "new.key");
     writePrivateFileSync(filePath, "new-secret-π");
@@ -262,7 +291,7 @@ describe("secret file permissions", () => {
     expect(script).not.toContain("[System.IO.File]::Replace");
   });
 
-  it.runIf(process.platform === "win32")("keeps replacement private when the destination ACL changes before publication", async () => {
+  it.runIf(WINDOWS_DACL_WRITABLE)("keeps replacement private when the destination ACL changes before publication", async () => {
     const dir = makeTempDir("dirgha-private-race-");
     const filePath = join(dir, "race.key");
     writeFileSync(filePath, "old-secret");
@@ -296,7 +325,7 @@ describe("secret file permissions", () => {
     }
   });
 
-  it.runIf(process.platform === "win32")("removes temporary plaintext when the Windows writer is terminated", async () => {
+  it.runIf(WINDOWS_DACL_WRITABLE)("removes temporary plaintext when the Windows writer is terminated", async () => {
     const dir = makeTempDir("dirgha-private-timeout-");
     const filePath = join(dir, "timeout.key");
     const actual = await vi.importActual<typeof import("node:child_process")>("node:child_process");
@@ -330,7 +359,7 @@ describe("secret file permissions", () => {
     }
   });
 
-  it.runIf(process.platform === "win32")("removes temporary plaintext when the asynchronous Windows writer times out", async () => {
+  it.runIf(WINDOWS_DACL_WRITABLE)("removes temporary plaintext when the asynchronous Windows writer times out", async () => {
     const dir = makeTempDir("dirgha-private-async-timeout-");
     const filePath = join(dir, "async-timeout.key");
     const actual = await vi.importActual<typeof import("node:child_process")>("node:child_process");
@@ -365,7 +394,7 @@ describe("secret file permissions", () => {
     }
   });
 
-  it.runIf(process.platform === "win32")("rejects plaintext before writing when the created-file ACL is not private", async () => {
+  it.runIf(WINDOWS_DACL_WRITABLE)("rejects plaintext before writing when the created-file ACL is not private", async () => {
     const dir = makeTempDir("dirgha-private-prewrite-");
     const filePath = join(dir, "prewrite.key");
     const capturePath = join(dir, "capture.bin");
@@ -413,7 +442,7 @@ describe("secret file permissions", () => {
     }
   });
 
-  it.runIf(process.platform === "win32")("removes published plaintext when final ACL verification cannot be repaired", async () => {
+  it.runIf(WINDOWS_DACL_WRITABLE)("removes published plaintext when final ACL verification cannot be repaired", async () => {
     const dir = makeTempDir("dirgha-private-final-acl-");
     const filePath = join(dir, "final-acl.key");
     writeFileSync(filePath, "old-secret");
@@ -443,7 +472,7 @@ describe("secret file permissions", () => {
     }
   });
 
-  it.runIf(process.platform === "win32")("truncates and rehardens plaintext when final cleanup cannot delete the file", async () => {
+  it.runIf(WINDOWS_DACL_WRITABLE)("truncates and rehardens plaintext when final cleanup cannot delete the file", async () => {
     const dir = makeTempDir("dirgha-private-delete-failure-");
     const filePath = join(dir, "delete-failure.key");
     writeFileSync(filePath, "old-secret");
@@ -474,6 +503,8 @@ describe("secret file permissions", () => {
     }
   });
 
+  // This one asserts the failure path, so it does not need WRITE_DAC: it must
+  // run on any Windows host, including one that cannot rewrite a DACL.
   it.runIf(process.platform === "win32")("fails closed when the Windows ACL tool is unavailable", async () => {
     const filePath = join(makeTempDir("dirgha-acl-error-"), "secret.txt");
     writeFileSync(filePath, "secret");
@@ -698,5 +729,34 @@ describe("shellTool strict sandbox fail-closed", () => {
     );
     expect(resNoop.isError).toBe(true);
     expect(resNoop.content).toContain("Strict sandbox mode refused execution");
+  });
+});
+
+describe("windowsPowerShellModulePath (T-226)", () => {
+  it("builds the Windows PowerShell 5.1 module path and ignores an inherited PowerShell 7 one", () => {
+    const inherited = "C:\\Program Files\\PowerShell\\7\\Modules";
+    const modulePath = windowsPowerShellModulePath({
+      SystemRoot: "C:\\Windows",
+      ProgramFiles: "C:\\Program Files",
+      USERPROFILE: "C:\\Users\\dev",
+      PSModulePath: inherited,
+    });
+    const parts = modulePath.split(";");
+    expect(parts).toHaveLength(3);
+    expect(parts[0]).toBe(join("C:\\Users\\dev", "Documents", "WindowsPowerShell", "Modules"));
+    expect(parts[1]).toBe(join("C:\\Program Files", "WindowsPowerShell", "Modules"));
+    expect(parts[2]).toBe(join("C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "Modules"));
+    // The polluted parent value is replaced, not merged: a 5.1 child must not
+    // resolve Microsoft.PowerShell.Security from the 7 module directory.
+    expect(modulePath).not.toContain(inherited);
+  });
+
+  it("falls back to the standard SystemRoot/ProgramFiles and drops a missing USERPROFILE entry", () => {
+    const parts = windowsPowerShellModulePath({}).split(";");
+    expect(parts).toEqual([
+      join("C:\\Program Files", "WindowsPowerShell", "Modules"),
+      join("C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "Modules"),
+    ]);
+    expect(parts.every((part) => part.length > 0)).toBe(true);
   });
 });

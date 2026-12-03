@@ -10,10 +10,11 @@ import {
   readFileSync,
 } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   hydrateEnvFromKeyStore,
+  keyStorePath,
   readKeyStore,
   saveKey,
 } from "../keystore.js";
@@ -53,6 +54,16 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
+import { canRestrictWindowsAcl } from "../../utils/fs.js";
+
+/**
+ * `saveKey` writes the key file through `writePrivateFile`, which restricts the
+ * DACL. A Windows host without WRITE_DAC on this volume (an unelevated shell on
+ * a secondary drive) refuses that, so these cases are skipped with a reason
+ * rather than reported as a failure. See utils/fs.ts canRestrictWindowsAcl.
+ */
+const DACL_WRITABLE = process.platform !== "win32" || canRestrictWindowsAcl();
+
 describe("readKeyStore", () => {
   it("returns an empty object for a missing file, empty file and corrupt JSON", async () => {
     expect(await readKeyStore(path)).toEqual({});
@@ -70,7 +81,7 @@ describe("readKeyStore", () => {
   });
 });
 
-describe("saveKey", () => {
+describe.skipIf(!DACL_WRITABLE)("saveKey", () => {
   it("creates the parent directory and restricts the key file to the current user", async () => {
     await saveKey("OPENROUTER_API_KEY", "sk-or", path);
     if (process.platform === "win32") {
@@ -106,7 +117,7 @@ describe("saveKey", () => {
   });
 });
 
-describe("saveKey rename fallback", () => {
+describe.skipIf(!DACL_WRITABLE)("saveKey rename fallback", () => {
   it("copies the temp file over the target when rename fails with EPERM", async () => {
     renameControl.code = "EPERM";
 
@@ -164,5 +175,14 @@ describe("hydrateEnvFromKeyStore", () => {
     expect(await hydrateEnvFromKeyStore({}, path)).toEqual([]);
     expect(write).not.toHaveBeenCalled();
     write.mockRestore();
+  });
+});
+
+describe("keyStorePath", () => {
+  it("points at <home>/.dirgha/keys.json under the (hermetic) home", () => {
+    // The default-argument path every caller takes. The suite's hermetic setup
+    // points os.homedir() at a throwaway sandbox, so this asserts the shape
+    // without touching the real ~/.dirgha.
+    expect(keyStorePath()).toBe(join(homedir(), ".dirgha", "keys.json"));
   });
 });

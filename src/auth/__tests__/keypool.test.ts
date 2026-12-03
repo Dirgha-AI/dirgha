@@ -25,6 +25,16 @@ import {
   touchEntry,
   type Pool,
 } from "../keypool.js";
+import { canRestrictWindowsAcl } from "../../utils/fs.js";
+
+/**
+ * `addEntry` / `markExhausted` / `touchEntry` / `clearProvider` write
+ * `~/.dirgha/keypool.json` through `writePrivateFile`, which restricts the DACL.
+ * A Windows host without WRITE_DAC on this volume refuses that, so the cases
+ * that write are skipped with a reason rather than reported as a failure.
+ * See utils/fs.ts canRestrictWindowsAcl.
+ */
+const DACL_WRITABLE = process.platform !== "win32" || canRestrictWindowsAcl();
 
 // Only `stat` is intercepted, and only for a path a single test opts into via
 // `statControl.failFor`; every other binding (and every other call) is real.
@@ -61,7 +71,7 @@ afterEach(() => {
 
 const NOW = new Date("2026-11-24T12:00:00.000Z");
 
-describe("pool storage", () => {
+describe.skipIf(!DACL_WRITABLE)("pool storage", () => {
   it("creates ~/.dirgha/keypool.json with private permissions", async () => {
     await addEntry("OPENROUTER_API_KEY", "sk-one", { home });
     const path = poolPath(home);
@@ -106,9 +116,18 @@ describe("pool storage", () => {
     const onDisk = JSON.parse(readFileSync(poolPath(home), "utf8")) as Pool;
     expect(onDisk.GROQ_API_KEY[0].value).toBe("gsk-1");
   });
+
+  it("defaults the home to homedir() when none is given", async () => {
+    // Covers addEntry's `opts.home ?? homedir()` default. The suite's hermetic
+    // setup points homedir() at a throwaway sandbox, so this never touches the
+    // real ~/.dirgha.
+    const entry = await addEntry("DEFAULT_HOME_KEY", "v");
+    expect(entry.value).toBe("v");
+    expect((await readPool()).DEFAULT_HOME_KEY?.[0]?.id).toBe(entry.id);
+  });
 });
 
-describe("lock handling", () => {
+describe.skipIf(!DACL_WRITABLE)("lock handling", () => {
   const lockFile = () => join(home, ".dirgha", "keypool.json.lock");
 
   it("steals a lock older than the timeout and publishes the entry", async () => {
@@ -184,6 +203,27 @@ describe("lock handling", () => {
     expect(readdirSync(dir).filter((name) => name.includes(".tmp-"))).toEqual([]);
     expect(existsSync(lockFile())).toBe(false);
   });
+
+  it("touchEntry swallows an unacquirable lock instead of throwing", async () => {
+    mkdirSync(join(home, ".dirgha"), { recursive: true });
+    writeFileSync(lockFile(), "999999");
+    const fresh = new Date();
+    utimesSync(lockFile(), fresh, fresh);
+
+    // touchEntry takes the lock on a best-effort basis: acquireLock().catch(() => null).
+    // Clamp the retry sleep so the give-up path drains in milliseconds.
+    const realSetTimeout = globalThis.setTimeout;
+    const spy = vi
+      .spyOn(globalThis, "setTimeout")
+      .mockImplementation(((fn: () => void) => realSetTimeout(fn, 0)) as typeof setTimeout);
+    try {
+      await expect(touchEntry("X_API_KEY", "missing", home)).resolves.toBeUndefined();
+    } finally {
+      spy.mockRestore();
+    }
+    // Nothing was written, because the lock was never taken.
+    expect(existsSync(poolPath(home))).toBe(false);
+  });
 });
 
 describe("pickEntry", () => {
@@ -242,9 +282,30 @@ describe("pickEntry", () => {
     pool.X[2].lastUsedAt = "2026-11-24T11:58:00.000Z";
     expect(pickEntry(pool, "X", NOW)?.id).toBe("stale");
   });
+
+  it("orders two stamped equal-priority entries by lastUsedAt regardless of input order", () => {
+    // Both entries carry a lastUsedAt, so the comparator's `b.lastUsedAt ? ... : 0`
+    // branch on the truthy side is exercised for the right-hand operand too.
+    const pool = {
+      X: [
+        entry("older", { lastUsedAt: "2026-11-01T00:00:00.000Z" }),
+        entry("newer", { lastUsedAt: "2026-11-24T00:00:00.000Z" }),
+      ],
+    };
+    expect(pickEntry(pool, "X", NOW)?.id).toBe("older");
+    pool.X.reverse();
+    expect(pickEntry(pool, "X", NOW)?.id).toBe("older");
+
+    // Two elements, stamped first and unstamped second: the comparator sees an
+    // unstamped entry as `b`, covering the `: 0` side of the lastUsedAt branch.
+    const mixed = {
+      X: [entry("used", { lastUsedAt: "2026-11-24T00:00:00.000Z" }), entry("never")],
+    };
+    expect(pickEntry(mixed, "X", NOW)?.id).toBe("never");
+  });
 });
 
-describe("mutation helpers", () => {
+describe.skipIf(!DACL_WRITABLE)("mutation helpers", () => {
   it("marks an entry exhausted, then un-exhausts it by time", async () => {
     const { id } = await addEntry("X_API_KEY", "v", { home });
     await markExhausted("X_API_KEY", id, "2026-11-24T13:00:00.000Z", home);
@@ -280,9 +341,26 @@ describe("mutation helpers", () => {
     expect(await clearProvider("X", home)).toBe(0);
     expect(Object.keys(await readPool(home))).toEqual(["Y"]);
   });
+
+  it("treats an unknown provider as empty for removeEntry and markExhausted", async () => {
+    // Both helpers read `pool[envName] ?? []`; with the provider absent they must
+    // no-op rather than throw or create an empty entry.
+    expect(await removeEntry("ABSENT_KEY", "x", home)).toBe(false);
+    await expect(
+      markExhausted("ABSENT_KEY", "x", NOW.toISOString(), home),
+    ).resolves.toBeUndefined();
+    expect((await readPool(home)).ABSENT_KEY).toBeUndefined();
+  });
+
+  it("touchEntry on an unknown provider is a no-op that leaves the pool untouched", async () => {
+    await addEntry("X_API_KEY", "v", { home });
+    const before = readFileSync(poolPath(home), "utf8");
+    await expect(touchEntry("ABSENT_KEY", "x", home)).resolves.toBeUndefined();
+    expect(readFileSync(poolPath(home), "utf8")).toBe(before);
+  });
 });
 
-describe("hydrateEnvFromPool", () => {
+describe.skipIf(!DACL_WRITABLE)("hydrateEnvFromPool", () => {
   it("exports the highest-priority value only when the env var is unset", async () => {
     await addEntry("UNSET_KEY", "from-pool", { home });
     await addEntry("SET_KEY", "from-pool", { home });
