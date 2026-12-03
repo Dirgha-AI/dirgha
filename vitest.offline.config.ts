@@ -33,6 +33,11 @@ export default defineConfig({
     // error callback as untested logic. The only way to move it is to make unlink
     // fail, which would be a synthetic test of nothing. Statements, branches and
     // lines stay strict, and those are the ones that catch a gutted path.
+    //
+    // Verified 2026-12-03 (T-200) against these exact floors: src/auth
+    // 100/98.9/85.71/100 and src/providers 92.33/78/91.63/93.39
+    // (statements/branches/functions/lines, 320 tests). No test was added to
+    // reach them; the gap T-256 measured had already been closed.
     coverage: {
       provider: "v8",
       reporter: ["text-summary"],
