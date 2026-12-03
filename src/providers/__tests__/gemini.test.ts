@@ -455,4 +455,29 @@ describe("GeminiProvider stream robustness", () => {
     expect(body.systemInstruction).toEqual({ parts: [{ text: "Be terse.\n\nAnd correct." }] });
     expect(body.contents).toHaveLength(1);
   });
+
+  /**
+   * T-264. The bespoke read loop had no stall detector, so a coordinator that
+   * accepted the connection and then sent nothing hung the stream until the
+   * total timeout. Routing through streamSSE inherits its no-bytes-in-N-ms
+   * detector. Surfaces overlap with http.test.ts, but this pins that the Gemini
+   * adapter is actually wired to it.
+   */
+  it("fails a wedged stream with a stall error instead of hanging", async () => {
+    const encoder = new TextEncoder();
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode(sse(textPart("hi"))));
+        // Never enqueue again and never close: the reader stalls after the first
+        // chunk, exactly like a hung upstream.
+      },
+    });
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const stalling = new GeminiProvider({ apiKey: "sk-test", stallTimeoutMs: 10 });
+    await expect(collect(stalling.stream(baseReq))).rejects.toThrow(/Stream stalled/);
+  });
 });

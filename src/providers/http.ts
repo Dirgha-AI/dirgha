@@ -22,6 +22,14 @@ import { ProviderError } from "./iface.js";
 export interface SseRequest {
   url: string;
   apiKey: string;
+  /**
+   * How the apiKey is presented. `bearer` (default) sends
+   * `Authorization: Bearer <apiKey>`. `none` sends no Authorization header at
+   * all - for providers that authenticate by URL (Gemini's `?key=`), where a
+   * stray `Authorization: Bearer <apikey>` would be read as an OAuth token and
+   * rejected.
+   */
+  auth?: "bearer" | "none";
   body: unknown;
   extraHeaders?: Record<string, string>;
   timeoutMs?: number;
@@ -40,11 +48,12 @@ function buildSseHeaders(
   apiKey: string,
   hasBody: boolean,
   extra?: Record<string, string>,
+  auth: "bearer" | "none" = "bearer",
 ): Record<string, string> {
   const headers: Record<string, string> = {
-    Authorization: `Bearer ${apiKey}`,
     Accept: "text/event-stream",
   };
+  if (auth !== "none") headers.Authorization = `Bearer ${apiKey}`;
   if (hasBody) headers["Content-Type"] = "application/json";
   if (extra) {
     for (const [k, v] of Object.entries(extra)) {
@@ -60,11 +69,12 @@ function buildJsonHeaders(
   apiKey: string,
   hasBody: boolean,
   extra?: Record<string, string>,
+  auth: "bearer" | "none" = "bearer",
 ): Record<string, string> {
   const headers: Record<string, string> = {
-    Authorization: `Bearer ${apiKey}`,
     Accept: "application/json",
   };
+  if (auth !== "none") headers.Authorization = `Bearer ${apiKey}`;
   if (hasBody) headers["Content-Type"] = "application/json";
   if (extra) {
     for (const [k, v] of Object.entries(extra)) {
@@ -106,7 +116,7 @@ function linkedSignal(
  */
 export async function* streamSSE(req: SseRequest): AsyncIterable<string> {
   const hasBody = req.body !== undefined && req.body !== null;
-  const headers = buildSseHeaders(req.apiKey, hasBody, req.extraHeaders);
+  const headers = buildSseHeaders(req.apiKey, hasBody, req.extraHeaders, req.auth ?? "bearer");
   const { signal, cancel } = linkedSignal(
     req.timeoutMs ?? DEFAULT_TIMEOUT_MS,
     req.signal,
@@ -212,7 +222,7 @@ export async function* streamSSE(req: SseRequest): AsyncIterable<string> {
  */
 export async function postJSON<T>(req: JsonRequest): Promise<T> {
   const hasBody = req.body !== undefined && req.body !== null;
-  const headers = buildJsonHeaders(req.apiKey, hasBody, req.extraHeaders);
+  const headers = buildJsonHeaders(req.apiKey, hasBody, req.extraHeaders, req.auth ?? "bearer");
   const { signal, cancel } = linkedSignal(
     req.timeoutMs ?? DEFAULT_TIMEOUT_MS,
     req.signal,

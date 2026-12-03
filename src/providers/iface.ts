@@ -16,6 +16,12 @@ export interface ProviderConfig {
   baseUrl?: string;
   extraHeaders?: Record<string, string>;
   timeoutMs?: number;
+  /**
+   * Abort a stream that receives no bytes for this many ms (0 disables it).
+   * Passed to `streamSSE`; defaults to 30s there. Surfaced on the config so a
+   * caller (or a test) can shorten the detection window.
+   */
+  stallTimeoutMs?: number;
 }
 
 export class ProviderError extends Error {

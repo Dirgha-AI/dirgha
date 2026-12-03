@@ -9,21 +9,25 @@
 import type { AgentEvent, ContentPart, ToolDefinition } from '../kernel/types.js';
 import type { Provider, StreamRequest, ProviderConfig } from './iface.js';
 import { ProviderError } from './iface.js';
+import { streamSSE } from './http.js';
 import { GEMINI_BY_ID } from './gemini-catalogue.js';
 
 const DEFAULT_BASE = 'https://generativelanguage.googleapis.com/v1beta';
+const DEFAULT_STALL_TIMEOUT_MS = 30_000;
 
 export class GeminiProvider implements Provider {
   readonly id = 'gemini';
   private readonly apiKey: string;
   private readonly baseUrl: string;
   private readonly timeoutMs: number;
+  private readonly stallTimeoutMs: number;
 
   constructor(config: ProviderConfig) {
     this.apiKey = config.apiKey ?? process.env.GEMINI_API_KEY ?? process.env.GOOGLE_API_KEY ?? '';
     if (!this.apiKey) throw new ProviderError('GEMINI_API_KEY or GOOGLE_API_KEY is required', this.id);
     this.baseUrl = (config.baseUrl ?? DEFAULT_BASE).replace(/\/+$/, '');
     this.timeoutMs = config.timeoutMs ?? 60_000;
+    this.stallTimeoutMs = config.stallTimeoutMs ?? DEFAULT_STALL_TIMEOUT_MS;
   }
 
   supportsTools(_modelId: string): boolean {
@@ -43,32 +47,6 @@ export class GeminiProvider implements Provider {
     const thinkingParam = useThinking ? (GEMINI_BY_ID.get(`gemini-${model}`)?.thinkingParam ?? null) : null;
     const body = buildGeminiBody(req, thinkingParam);
 
-    const { signal, cancel } = makeTimeoutSignal(this.timeoutMs, req.signal);
-    let response: Response;
-    try {
-      response = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-        body: JSON.stringify(body),
-        signal,
-      });
-    } catch (err) {
-      cancel();
-      throw new ProviderError(`Network error: ${String((err as Error)?.message ?? err)}`, this.id, undefined, true);
-    }
-    if (!response.ok) {
-      const text = await response.text().catch(() => '');
-      cancel();
-      throw new ProviderError(`HTTP ${response.status}: ${text}`, this.id, response.status, response.status >= 500 || response.status === 429);
-    }
-    if (!response.body) {
-      cancel();
-      throw new ProviderError('Empty response body', this.id);
-    }
-
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder('utf-8');
-    let buffer = '';
     let textOpen = false;
     let toolIndex = 0;
     // Gemini reports usageMetadata on the final chunk today, but nothing in the
@@ -76,81 +54,53 @@ export class GeminiProvider implements Provider {
     // (usageEmitted); without it a mid-stream report would be summed twice.
     let usageEmitted = false;
 
-    try {
-      for (;;) {
-        const { value, done } = await reader.read();
-        if (done) {
-          // Flush a final line that arrived without a trailing newline. Without
-          // this the last event on the wire is silently dropped, and that event
-          // is usually the usage chunk. streamSSE (http.ts) does the same flush
-          // and has a test for it.
-          if (buffer.length > 0 && !buffer.endsWith('\n')) buffer += '\n';
-        } else {
-          buffer += decoder.decode(value, { stream: true });
+    // Route through the canonical streamSSE helper rather than a bespoke read
+    // loop. That is what gives this adapter the stall detector (no bytes for
+    // stallTimeoutMs) and the tail flush for a final line that arrives without a
+    // trailing newline - both were missing here, so a wedged Gemini stream hung
+    // until the total timeout and a newline-less usage chunk was dropped.
+    // Gemini authenticates by `?key=` in the URL, so `auth: 'none'` keeps a
+    // spurious `Authorization: Bearer` header off the wire.
+    for await (const payload of streamSSE({
+      providerName: this.id,
+      url,
+      apiKey: this.apiKey,
+      auth: 'none',
+      body,
+      signal: req.signal,
+      timeoutMs: this.timeoutMs,
+      stallTimeoutMs: this.stallTimeoutMs,
+    })) {
+      let chunk: GeminiStreamChunk;
+      try { chunk = JSON.parse(payload) as GeminiStreamChunk; } catch { continue; }
+      const candidate = chunk.candidates?.[0];
+      // A chunk that carries only usageMetadata has no candidates, and the final
+      // chunk of a Gemini stream is exactly that shape. The parts loop below is a
+      // no-op for it; usage is emitted after, so nothing is dropped.
+      for (const part of candidate?.content?.parts ?? []) {
+        if (part.text) {
+          if (!textOpen) { yield { type: 'text_start' }; textOpen = true; }
+          yield { type: 'text_delta', delta: part.text };
+        } else if (part.functionCall) {
+          if (textOpen) { yield { type: 'text_end' }; textOpen = false; }
+          const id = `fc-${toolIndex++}`;
+          const name = part.functionCall.name;
+          yield { type: 'toolcall_start', id, name };
+          yield { type: 'toolcall_end', id, input: part.functionCall.args ?? {} };
         }
-
-        let nl: number;
-        while ((nl = buffer.indexOf('\n')) >= 0) {
-          const raw = buffer.slice(0, nl);
-          buffer = buffer.slice(nl + 1);
-          const line = raw.endsWith('\r') ? raw.slice(0, -1) : raw;
-          if (!line.startsWith('data:')) continue;
-          const payload = line.slice(5).trim();
-          if (!payload) continue;
-          let chunk: GeminiStreamChunk;
-          try { chunk = JSON.parse(payload) as GeminiStreamChunk; } catch { continue; }
-          const candidate = chunk.candidates?.[0];
-          // A chunk that carries only usageMetadata has no candidates, and the
-          // final chunk of a Gemini stream is exactly that shape. This used to
-          // `continue` here, which dropped the usage event entirely.
-          for (const part of candidate?.content?.parts ?? []) {
-            if (part.text) {
-              if (!textOpen) { yield { type: 'text_start' }; textOpen = true; }
-              yield { type: 'text_delta', delta: part.text };
-            } else if (part.functionCall) {
-              if (textOpen) { yield { type: 'text_end' }; textOpen = false; }
-              const id = `fc-${toolIndex++}`;
-              const name = part.functionCall.name;
-              yield { type: 'toolcall_start', id, name };
-              yield { type: 'toolcall_end', id, input: part.functionCall.args ?? {} };
-            }
-          }
-          if (chunk.usageMetadata && !usageEmitted) {
-            usageEmitted = true;
-            yield {
-              type: 'usage',
-              inputTokens: chunk.usageMetadata.promptTokenCount ?? 0,
-              outputTokens: chunk.usageMetadata.candidatesTokenCount ?? 0,
-              cachedTokens: chunk.usageMetadata.cachedContentTokenCount ?? 0,
-            };
-          }
-        }
-
-        if (done) break;
       }
-      if (textOpen) yield { type: 'text_end' };
-    } finally {
-      cancel();
-      try { reader.releaseLock(); } catch { /* noop */ }
+      if (chunk.usageMetadata && !usageEmitted) {
+        usageEmitted = true;
+        yield {
+          type: 'usage',
+          inputTokens: chunk.usageMetadata.promptTokenCount ?? 0,
+          outputTokens: chunk.usageMetadata.candidatesTokenCount ?? 0,
+          cachedTokens: chunk.usageMetadata.cachedContentTokenCount ?? 0,
+        };
+      }
     }
+    if (textOpen) yield { type: 'text_end' };
   }
-}
-
-function makeTimeoutSignal(timeoutMs: number, external?: AbortSignal): { signal: AbortSignal; cancel: () => void } {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(new Error(`Request timed out after ${timeoutMs}ms`)), timeoutMs);
-  const onExternal = () => controller.abort((external as AbortSignal).reason);
-  if (external) {
-    if (external.aborted) controller.abort(external.reason);
-    else external.addEventListener('abort', onExternal, { once: true });
-  }
-  return {
-    signal: controller.signal,
-    cancel: () => {
-      clearTimeout(timer);
-      if (external) external.removeEventListener('abort', onExternal);
-    },
-  };
 }
 
 interface GeminiStreamChunk {
