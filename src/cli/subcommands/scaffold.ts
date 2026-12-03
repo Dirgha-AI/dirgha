@@ -48,7 +48,7 @@ interface Template {
 // v1 ships two templates. Add more by dropping a directory under
 // scaffold-templates/<id>/ (with package.json + entrypoint) and a row here.
 // Next.js / Astro / FastAPI / SvelteKit are tracked as follow-ups.
-const TEMPLATES: Template[] = [
+export const TEMPLATES: Template[] = [
   {
     id: 'vite-react',
     description: 'Vite + React 19 + TypeScript SPA',
@@ -229,10 +229,11 @@ export const scaffoldSubcommand: Subcommand = {
 
     // Install
     if (!args.noInstall) {
-      // Windows: npm is npm.cmd and Node >=18.20.2 (CVE-2024-27980) requires
-      // `shell: true` to spawn .cmd files. `tpl.installCommand` is a fixed
-      // string array from the static scaffold-template registry, not user
-      // input, so no interpolated value reaches the shell.
+      // T-74 (accept): Windows: npm is npm.cmd and Node >=18.20.2
+      // (CVE-2024-27980) requires `shell: true` to spawn .cmd files.
+      // `tpl.installCommand` is a fixed string array from the static
+      // scaffold-template registry, not user input, so no interpolated value
+      // reaches the shell. Pinned by child-process-shell-budget.test.ts.
       const isWin = process.platform === 'win32';
       const npmBin = isWin ? 'npm.cmd' : 'npm';
       if (!args.json) stdout.write(`  ${style(defaultTheme.muted, 'running:')} npm ${tpl.installCommand.join(' ')}\n`);
@@ -257,8 +258,8 @@ export const scaffoldSubcommand: Subcommand = {
     // Optional auto-serve
     if (args.serve && !args.noInstall) {
       if (!args.json) stdout.write(`  ${style(defaultTheme.muted, 'starting dev server in foreground (Ctrl+C to stop)…')}\n\n`);
-      // Same Windows .cmd constraint as the install step; `tpl.devCommand` is a
-      // static scaffold-template constant, not user input.
+      // T-74 (accept): same Windows .cmd constraint as the install step;
+      // `tpl.devCommand` is a static scaffold-template constant, not user input.
       const isWin = process.platform === 'win32';
       const cmd = tpl.devCommand.split(/\s+/);
       const npmBin = cmd[0] === 'npm' && isWin ? 'npm.cmd' : cmd[0];

@@ -57,9 +57,12 @@ async function runShell(
   timeoutMs: number,
 ): Promise<{ exit: number; stdout: string; stderr: string }> {
   return new Promise((resolvePromise) => {
-    // shell: true is intentional — accept commands are developer-supplied shell
-    // expressions (pipes, quoting, subshells) that require a shell interpreter.
-    // This is not an injection surface: callers are the CLI user themselves.
+    // T-74 (accept): shell: true is intentional - accept commands are
+    // developer-supplied shell expressions (pipes, quoting, subshells) that
+    // require an interpreter. The developer is the caller and already has a
+    // shell in the same directory, so this adds no privilege. The value is a
+    // single argument to spawn, never concatenated into a larger command.
+    // Pinned by src/__tests__/child-process-shell-budget.test.ts.
     const child = spawn(cmd, { shell: true, cwd, env: safeEnvironment() });
     let out = "";
     let err = "";

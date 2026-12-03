@@ -68,8 +68,9 @@ export interface DecisionDetail {
 }
 
 // `CLAMPED` is a *permission* with a bound, so its decision is `allow`.
+// Deny is the deliberate fallback below, so there is no deny set to consult:
+// REFUSE / DENY / FORBIDDEN and every unrecognised verdict fail closed to deny.
 const ALLOW_VERDICTS = new Set(["ALLOW", "APPROVED", "CLAMPED"]);
-const DENY_VERDICTS = new Set(["REFUSE", "DENY", "FORBIDDEN"]);
 const INDETERMINATE_VERDICTS = new Set(["INDETERMINATE", "UNMEASURABLE"]);
 const NOT_APPLICABLE_VERDICTS = new Set(["INFO", "NOT_APPLICABLE", "NOT-APPLICABLE", "NA"]);
 

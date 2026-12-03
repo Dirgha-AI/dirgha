@@ -24,7 +24,7 @@ import { appendAudit } from '../../audit/writer.js';
 import { style, defaultTheme } from '../../tui/theme.js';
 import type { Subcommand } from './index.js';
 
-const PKG = '@dirgha/code';
+export const PKG = '@dirgha/code';
 
 interface VersionCheck {
   current: string;
@@ -191,6 +191,8 @@ async function runUpgradeSelf(yes: boolean): Promise<number> {
     try {
       const isWin = process.platform === 'win32';
       const npmBin = isWin ? 'npm.cmd' : 'npm';
+      // T-74 (accept): argv is the literal ['root', '-g']; only the binary is
+      // platform-selected. `shell` exists solely to spawn npm.cmd on Windows.
       const globalRoot = execFileSync(npmBin, ['root', '-g'], { encoding: 'utf8', shell: isWin }).trim();
       const pkgScope = globalRoot + '/@dirgha';
       const stale = readdirSync(pkgScope).filter(d => /^\.code-/.test(d));
@@ -199,8 +201,10 @@ async function runUpgradeSelf(yes: boolean): Promise<number> {
       }
     } catch { /* best-effort; failing here is fine */ }
 
-    // Windows: npm is npm.cmd (no PATHEXT in execFile). shell:true is safe
-    // because PKG is a hard-coded constant, not user input (CVE-2024-27980).
+    // T-74 (accept): Windows: npm is npm.cmd (no PATHEXT in execFile).
+    // shell:true is safe because PKG is a hard-coded constant matching
+    // /^@[a-z0-9-]+\/[a-z0-9-]+$/, not user input (CVE-2024-27980). Pinned by
+    // child-process-shell-budget.test.ts.
     const isWin = process.platform === 'win32';
     const npmBin = isWin ? 'npm.cmd' : 'npm';
     execFileSync(npmBin, ['i', '-g', `${PKG}@latest`], { stdio: 'inherit', shell: isWin });

@@ -55,8 +55,10 @@ export async function installNpmSkill(
     //      → pin `npmBin` to npm.cmd on win32.
     //   2. Node 18.20+ (CVE-2024-27980) requires `shell: true` to
     //      spawn .cmd/.bat files at all → opt in conditionally.
-    // pkgSpec is regex-validated above so `shell: true` introduces no
-    // injection risk; the `--` separator before pkgSpec is belt-and-braces.
+    // T-74 (accept): pkgSpec is regex-validated above so `shell: true`
+    // introduces no injection risk; the `--` separator before pkgSpec is
+    // belt-and-braces. Pinned by install-npm.e2e.test.ts and
+    // child-process-shell-budget.test.ts.
     const isWin = process.platform === 'win32';
     const npmBin = isWin ? 'npm.cmd' : 'npm';
     const { stdout } = await execFile(npmBin, ['pack', '--silent', '--pack-destination', '.', '--', pkgSpec], { cwd: tempDir, shell: isWin, env: safeEnvironment() });
