@@ -283,7 +283,7 @@ export function buildComplianceEvidencePack(opts: {
   const unsignedCore = {
     schemaVersion: "dirgha.evidence.v1" as const,
     generatedAt: now.toISOString(),
-    packageVersion: "2.0.4",
+    packageVersion: "2.1.2",
     governance: {
       profile: opts.resolution.profile,
       orgLocked: opts.resolution.orgLocked,
