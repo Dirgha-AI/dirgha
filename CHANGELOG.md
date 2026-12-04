@@ -1,5 +1,9 @@
 # Dirgha CLI — Changelog
 
+## [2.1.3] - 2026-12-04
+
+Patch release after independent verification rejected v2.1.2 documentation facts. dirgha-M2-readme fixes the documentation facts the independent verifier rejected: README test total and stale product-version list, a changelog citation absent from the tag history, and a tool-count claim. The previous tag remains in history.
+
 ## [2.1.2] - 2026-12-04
 
 One release for the 2026-12-04 integration: hosted Razorpay subscriptions with
