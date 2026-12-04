@@ -38,6 +38,10 @@ is no build step and no `dist/` to keep in sync.
 | `DIRGHA_SECURE_COOKIES` | `0` | Set to `1` behind TLS. |
 | `DIRGHA_CLI_ROOT` | inferred | Where `POST /api/v1/demo/run` finds a built `bin/dirgha.mjs`. Point it at your checkout. |
 | `STATIC_DIR` | *(none)* | A built `dirgha-web/dist`. Served at `/` with SPA fallback; unset means the API serves no files, exactly as before. |
+| `DIRGHA_PILOT_WORKSPACE_ID` | *(none)* | The one workspace the Pilot OS pipeline belongs to. Unset makes every pilot route fail closed with `503 pilot_not_configured`. |
+| `DIRGHA_PILOT_INTAKE_LIMIT` | `5` | Public intake submissions per client address per ten minutes. |
+| `DIRGHA_PILOT_INTAKE_EMAIL_LIMIT` | `3` | Public intake submissions per contact email per ten minutes. |
+| `DIRGHA_PILOT_RETENTION_DAYS` | `365` | Days after a closed pilot's last stage change before it becomes eligible for the explicit, admin-run retention purge. |
 | `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | *(none)* | GitHub OAuth app. Both halves are required before `github` appears in `/api/v1/auth/providers`. |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | *(none)* | Google OAuth client, same both-or-neither rule. |
 | `OAUTH_REDIRECT_BASE` | the request origin | Public origin used to build callback URLs, e.g. `https://console.example.com`. Set it behind a reverse proxy or TLS terminator. |
@@ -282,6 +286,54 @@ Roles: `owner` > `admin` > `approver` > `viewer`.
 | GET | `/api/auth/callback/google` | — | Google callback, same contract. |
 | POST | `/api/v1/leads` | — | Lead capture, idempotent per `(email, source)`. |
 | GET | `/api/v1/local/models` | — | Discover Ollama / llama-server / vLLM on loopback. |
+
+## Pilot OS
+
+A paid pilot is a fixed forward chain:
+`intake -> qualified -> proposed -> signed -> onboarding -> running -> review -> closed`.
+`qualified`, `signed` and `running` each need a stored human approval before the
+request may enter the stage; `closed` is reachable from any live stage and is
+terminal. The pipeline lives in exactly one workspace
+(`DIRGHA_PILOT_WORKSPACE_ID`); unset, every pilot route answers
+`503 pilot_not_configured` instead of guessing a tenant.
+
+| Method | Path | Role | Purpose |
+|---|---|---|---|
+| POST | `/api/v1/pilot/intake` | - | Structured intake; idempotent per `Idempotency-Key`, rate-limited per address and email. |
+| GET | `/api/v1/pilot/status/:publicId` | - | Self-serve status by the opaque id the requester was handed. |
+| GET | `/api/v1/pilot/requests` | viewer | Queue, newest first, filtered by `stage`/`band`; cursor pagination. |
+| GET | `/api/v1/pilot/requests/:id` | viewer | One record with qualification reasons, gates, proposal, checklist and audit. |
+| POST | `/api/v1/pilot/requests/:id/approvals` | approver | Record one gate decision; a second decision for the same gate is refused. |
+| POST | `/api/v1/pilot/requests/:id/transition` | admin | Move one stage; the lifecycle gate decides whether it may. |
+| POST | `/api/v1/pilot/requests/:id/proposals` | admin | Record a proposal/SOW reference; nothing is sent. |
+| PATCH | `/api/v1/pilot/requests/:id/proposals/:proposalId` | admin | Record `sent`, `signed` or `declined` after the external act. |
+| PUT | `/api/v1/pilot/requests/:id/onboarding` | admin | Merge the checklist; `running` waits for it to be complete. |
+| GET | `/api/v1/pilot/audit/export` | admin | Stream `stage.changed` rows as JSONL for `?from=&to=` (UTC, at most 366 days). |
+| GET | `/api/v1/pilot/retention/preview` | admin | Dry run: the configured window, its cutoff and the eligible count. Deletes nothing. |
+| POST | `/api/v1/pilot/retention/purge` | admin | Delete one batch of eligible closed requests under the previewed cutoff. |
+
+A **viewer** is read-only: it may list and open the queue but every mutation —
+gate decision, stage move, proposal, onboarding, purge — refuses it with `403`.
+Writes require `admin` (or the workspace `owner`). Anonymous callers get `401`,
+and a member of another workspace gets `403`, never a hint that the row exists.
+
+The **audit export** is one JSON object per line:
+`{eventId, requestId, publicId, actor, from, to, reason, createdAt}`. It carries
+no contact name, address, token or proposal body — only the fields the stage
+audit already stored. A range wider than 366 days, or one that would return more
+than 50,000 lines, is refused rather than silently truncated.
+
+**Retention.** Closing a pilot never deletes it. Once a `closed` request has sat
+unchanged for `DIRGHA_PILOT_RETENTION_DAYS` (default 365), an admin can see the
+count with the preview and then purge one batch of at most 500. The purge
+requires `{"confirm": true, "cutoff": "<the previewed cutoff>"}`; a cutoff newer
+than the configured window is refused, so the retention period cannot be
+shortened by hand, and an open request is never eligible however old it is.
+Deletion removes the request together with its proposals, approvals, checklist
+and audit rows, and records the run (cutoff, count, actor) in
+`pilot_retention_runs` so the deletion itself is not silent. A timer never runs
+this: the only path is an explicit admin call, and `remaining` tells the caller
+whether another batch is needed.
 
 ## ACP agent host
 

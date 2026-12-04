@@ -839,6 +839,24 @@ export const MIGRATIONS: string[] = [
     SELECT RAISE(ABORT, 'pilot_events is append-only');
   END;
   `,
+  `
+  -- Pilot OS retention (dirgha-M9). Additive and idempotent.
+  --
+  -- A purge removes finished requests and, by cascade, their proposals,
+  -- approvals, onboarding and audit trail. That is deliberate but must never
+  -- be silent, so the deletion is recorded here with the window it used, how
+  -- many rows went and who asked. The run row outlives the requests.
+  CREATE TABLE IF NOT EXISTS pilot_retention_runs (
+    id           TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    cutoff       TEXT NOT NULL,
+    deleted      INTEGER NOT NULL,
+    actor        TEXT NOT NULL,
+    created_at   TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS pilot_retention_runs_workspace_idx
+    ON pilot_retention_runs(workspace_id, created_at DESC);
+  `,
 ];
 
 export function migrate(db: DatabaseSync): void {

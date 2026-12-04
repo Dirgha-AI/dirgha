@@ -53,6 +53,7 @@ interface Rig {
   server: TestServer;
   workspaceId: string;
   ownerId: string;
+  ownerToken: string;
   adminToken: string;
   approverToken: string;
   viewerToken: string;
@@ -79,19 +80,21 @@ interface PilotDetail {
 }
 
 async function makeRig(
-  options: { intakeLimit?: number; intakeEmailLimit?: number; configure?: boolean } = {},
+  options: { intakeLimit?: number; intakeEmailLimit?: number; retentionDays?: number; configure?: boolean } = {},
 ): Promise<Rig> {
   const server = await startTestServer({
     pilot: {
       workspaceId: null,
       intakeLimitPerWindow: options.intakeLimit ?? 1_000,
       intakeEmailLimitPerWindow: options.intakeEmailLimit ?? 1_000,
+      retentionDays: options.retentionDays ?? 365,
     },
   });
   const owner = await registerUser(server, "owner@pilot.test", { name: "Pilot Owner" });
   const gateApprover = await registerUser(server, "approver@pilot.test", { name: "Gate Approver" });
   const workspace = await createWorkspace(server, owner, "Pilot Pipeline");
   await addMemberOrFail(server, owner, workspace.id, "approver@pilot.test", "approver");
+  const ownerToken = await mintTokenOrFail(server, owner, workspace.id, "owner token", "owner");
   const admin = await mintTokenOrFail(server, owner, workspace.id, "admin token", "admin");
   const approver = await mintTokenOrFail(server, owner, workspace.id, "approver token", "approver");
   const viewer = await mintTokenOrFail(server, owner, workspace.id, "viewer token", "viewer");
@@ -100,6 +103,7 @@ async function makeRig(
     server,
     workspaceId: workspace.id,
     ownerId: owner.user.id,
+    ownerToken: ownerToken.token,
     adminToken: admin.token,
     approverToken: approver.token,
     viewerToken: viewer.token,
@@ -179,6 +183,41 @@ async function putOnboarding(rig: Rig, id: string, body: unknown): Promise<ApiCa
   return api(rig.server.baseUrl, "PUT", `/api/v1/pilot/requests/${id}/onboarding`, {
     body,
     token: rig.adminToken,
+  });
+}
+
+async function exportAudit(rig: Rig, token: string | undefined, query: string): Promise<ApiCallResult> {
+  return api(rig.server.baseUrl, "GET", `/api/v1/pilot/audit/export${query}`, token ? { token } : {});
+}
+
+/**
+ * Raw NDJSON. `api` parses any body that happens to be valid JSON, and a
+ * one-line export parses as a single object — which is exactly the format
+ * mistake this test is trying to rule out, so read the bytes here instead.
+ */
+async function exportAuditRaw(
+  rig: Rig,
+  token: string | undefined,
+  query: string,
+): Promise<{ status: number; contentType: string; text: string }> {
+  const response = await fetch(`${rig.server.baseUrl}/api/v1/pilot/audit/export${query}`, {
+    headers: token ? { authorization: `Bearer ${token}` } : {},
+  });
+  return {
+    status: response.status,
+    contentType: response.headers.get("content-type") ?? "",
+    text: await response.text(),
+  };
+}
+
+async function retentionPreview(rig: Rig, token: string | undefined): Promise<ApiCallResult> {
+  return api(rig.server.baseUrl, "GET", "/api/v1/pilot/retention/preview", token ? { token } : {});
+}
+
+async function retentionPurge(rig: Rig, token: string | undefined, body: unknown): Promise<ApiCallResult> {
+  return api(rig.server.baseUrl, "POST", "/api/v1/pilot/retention/purge", {
+    body,
+    ...(token ? { token } : {}),
   });
 }
 
@@ -392,7 +431,7 @@ describe("pilot qualification", () => {
 });
 
 describe("pilot access control", () => {
-  it("requires a credential, the pilot workspace and the admin role", async () => {
+  it("requires a credential and the pilot workspace; a viewer reads, an outsider cannot", async () => {
     const rig = await makeRig();
     try {
       // A second tenant on the same deployment: its admin is not the pilot admin.
@@ -403,8 +442,10 @@ describe("pilot access control", () => {
       const anonymous = await api(rig.server.baseUrl, "GET", "/api/v1/pilot/requests");
       assert.equal(anonymous.status, 401);
 
+      // Read-only means visible: a viewer may see the queue but may not write.
       const viewer = await api(rig.server.baseUrl, "GET", "/api/v1/pilot/requests", { token: rig.viewerToken });
-      assert.equal(viewer.status, 403);
+      assert.equal(viewer.status, 200);
+      assert.ok(Array.isArray((viewer.body as { requests: unknown[] }).requests));
 
       const foreign = await api(rig.server.baseUrl, "GET", "/api/v1/pilot/requests", { token: otherAdmin.token });
       assert.equal(foreign.status, 403);
@@ -413,6 +454,44 @@ describe("pilot access control", () => {
       assert.equal(admin.status, 200);
       assert.ok(Array.isArray((admin.body as { requests: unknown[] }).requests));
       assert.equal((admin.body as { nextCursor: string | null }).nextCursor, null);
+    } finally {
+      await rig.server.close();
+    }
+  });
+
+  it("lets owner and admin move a stage and refuses a viewer, an approver and an outsider", async () => {
+    const rig = await makeRig();
+    try {
+      const first = await createIntake(rig);
+      const firstId = String(storedRequest(rig, first.publicId).id);
+      await decideGate(rig, firstId, { gate: "qualified", decision: "approved", note: "fit" });
+
+      const viewerMove = await transition(rig, firstId, { stage: "qualified" }, rig.viewerToken);
+      assert.equal(viewerMove.status, 403);
+      const approverMove = await transition(rig, firstId, { stage: "qualified" }, rig.approverToken);
+      assert.equal(approverMove.status, 403);
+
+      const ownerMove = await transition(rig, firstId, { stage: "qualified" }, rig.ownerToken);
+      assert.equal(ownerMove.status, 200);
+
+      const second = await createIntake(rig);
+      const secondId = String(storedRequest(rig, second.publicId).id);
+      await decideGate(rig, secondId, { gate: "qualified", decision: "approved", note: "fit" });
+      assert.equal((await transition(rig, secondId, { stage: "qualified" }, rig.adminToken)).status, 200);
+
+      // A viewer cannot use any other write path either.
+      const created = await createIntake(rig);
+      const createdId = String(storedRequest(rig, created.publicId).id);
+      const viewerProposal = await api(rig.server.baseUrl, "POST", `/api/v1/pilot/requests/${createdId}/proposals`, {
+        body: PROPOSAL,
+        token: rig.viewerToken,
+      });
+      assert.equal(viewerProposal.status, 403);
+      const viewerApproval = await api(rig.server.baseUrl, "POST", `/api/v1/pilot/requests/${createdId}/approvals`, {
+        body: { gate: "qualified", decision: "approved", note: "viewer cannot decide" },
+        token: rig.viewerToken,
+      });
+      assert.equal(viewerApproval.status, 403);
     } finally {
       await rig.server.close();
     }
@@ -1056,6 +1135,181 @@ describe("pilot admin queue pagination", () => {
       const malformed = await listRequests(rig, rig.adminToken, "?cursor=not-a-cursor!");
       assert.equal(malformed.status, 400);
       assert.equal(errorCode(malformed.body), "invalid_request");
+    } finally {
+      await rig.server.close();
+    }
+  });
+});
+
+describe("pilot audit export", () => {
+  it("streams stage transitions as JSONL for the range with no contact PII and no secret", async () => {
+    const rig = await makeRig();
+    try {
+      const created = await createIntake(rig);
+      const id = String(storedRequest(rig, created.publicId).id);
+      await decideGate(rig, id, { gate: "qualified", decision: "approved", note: "fit" });
+      await moveTo(rig, id, "qualified", "human approved the fit");
+
+      const from = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+      const to = new Date().toISOString().slice(0, 10);
+      const result = await exportAuditRaw(rig, rig.adminToken, `?from=${from}&to=${to}`);
+      assert.equal(result.status, 200);
+      assert.match(result.contentType, /application\/x-ndjson/);
+
+      const lines = result.text.trim().split("\n");
+      assert.equal(lines.length, 1);
+      const entry = JSON.parse(lines[0] as string) as Record<string, unknown>;
+      assert.equal(entry.from, "intake");
+      assert.equal(entry.to, "qualified");
+      assert.equal(entry.reason, "human approved the fit");
+      assert.equal(entry.actor, rig.ownerId);
+      assert.equal(entry.publicId, created.publicId);
+      assert.equal(entry.requestId, id);
+      assert.equal(typeof entry.createdAt, "string");
+
+      const serialized = result.text;
+      for (const forbidden of [VALID_INTAKE.contactEmail, VALID_INTAKE.contactName, rig.adminToken, rig.workspaceId]) {
+        assert.ok(!serialized.includes(forbidden), `the export leaks ${forbidden}`);
+      }
+    } finally {
+      await rig.server.close();
+    }
+  });
+
+  it("filters by date, refuses a bad or unbounded range and is admin-only", async () => {
+    const rig = await makeRig();
+    try {
+      const created = await createIntake(rig);
+      const id = String(storedRequest(rig, created.publicId).id);
+      await decideGate(rig, id, { gate: "qualified", decision: "approved", note: "fit" });
+      await moveTo(rig, id, "qualified");
+
+      // A range that predates every row is empty, not an error.
+      const empty = await exportAudit(rig, rig.adminToken, "?from=2020-01-01&to=2020-01-02");
+      assert.equal(empty.status, 200);
+      assert.equal(empty.body === undefined || empty.body === "", true, "an empty range is an empty body");
+      assert.equal((await exportAudit(rig, rig.adminToken, "?from=2020-01-01")).status, 400);
+      assert.equal((await exportAudit(rig, rig.adminToken, "?from=yesterday&to=today")).status, 400);
+      assert.equal((await exportAudit(rig, rig.adminToken, "?from=2026-12-05&to=2026-12-04")).status, 400);
+      assert.equal((await exportAudit(rig, rig.adminToken, "?from=2020-01-01&to=2021-06-01")).status, 400);
+
+      const anonymous = await api(rig.server.baseUrl, "GET", "/api/v1/pilot/audit/export?from=2020-01-01&to=2020-01-02");
+      assert.equal(anonymous.status, 401);
+      assert.equal((await exportAudit(rig, rig.viewerToken, "?from=2020-01-01&to=2020-01-02")).status, 403);
+      assert.equal((await exportAudit(rig, rig.approverToken, "?from=2020-01-01&to=2020-01-02")).status, 403);
+      assert.equal((await exportAudit(rig, rig.ownerToken, "?from=2020-01-01&to=2020-01-02")).status, 200);
+    } finally {
+      await rig.server.close();
+    }
+  });
+});
+
+describe("pilot retention", () => {
+  /** Age a request past the window without pretending a human closed it. */
+  function closeAndAge(rig: Rig, publicId: string, ageMs: number): void {
+    const row = storedRequest(rig, publicId);
+    const at = new Date(Date.now() - ageMs).toISOString();
+    rig.server.repo.db
+      .prepare("UPDATE pilot_requests SET stage = 'closed', updated_at = ? WHERE id = ?")
+      .run(at, String(row.id));
+  }
+
+  it("counts a dry run without deleting, then purges under the previewed cutoff and records it", async () => {
+    const rig = await makeRig({ retentionDays: 30 });
+    try {
+      const created = await createIntake(rig);
+      const id = String(storedRequest(rig, created.publicId).id);
+      closeAndAge(rig, created.publicId, 40 * 86_400_000);
+
+      const preview = await retentionPreview(rig, rig.adminToken);
+      assert.equal(preview.status, 200);
+      const view = preview.body as {
+        dryRun: boolean;
+        days: number;
+        cutoff: string;
+        eligible: number;
+        includesAudit: boolean;
+      };
+      assert.equal(view.dryRun, true);
+      assert.equal(view.days, 30);
+      assert.equal(view.eligible, 1);
+      assert.equal(view.includesAudit, true);
+
+      // The dry run is a read: the request is still there.
+      const still = rig.server.repo.db
+        .prepare("SELECT COUNT(*) AS total FROM pilot_requests WHERE id = ?")
+        .get(id) as { total: number };
+      assert.equal(Number(still.total), 1, "a dry run must not delete");
+
+      assert.equal((await retentionPurge(rig, rig.adminToken, { cutoff: view.cutoff })).status, 400);
+      assert.equal(
+        (await retentionPurge(rig, rig.adminToken, { confirm: true, cutoff: new Date(Date.now() + 86_400_000).toISOString() }))
+          .status,
+        400,
+        "a cutoff newer than the configured window is refused",
+      );
+
+      const purged = await retentionPurge(rig, rig.adminToken, { confirm: true, cutoff: view.cutoff });
+      assert.equal(purged.status, 200);
+      const purgeBody = purged.body as { deleted: number; remaining: number; runId: string | null; cutoff: string };
+      assert.equal(purgeBody.deleted, 1);
+      assert.equal(purgeBody.remaining, 0);
+      assert.equal(purgeBody.cutoff, view.cutoff);
+      assert.ok(purgeBody.runId, "a non-empty purge must be recorded");
+
+      const afterDry = rig.server.repo.db
+        .prepare("SELECT COUNT(*) AS total FROM pilot_requests WHERE id = ?")
+        .get(id) as { total: number };
+      assert.equal(Number(afterDry.total), 0, "the purge removed the closed request");
+
+      const events = rig.server.repo.db
+        .prepare("SELECT COUNT(*) AS total FROM pilot_events WHERE request_id = ?")
+        .get(id) as { total: number };
+      assert.equal(Number(events.total), 0, "the audit trail went with the request");
+
+      const runs = rig.server.repo.db
+        .prepare("SELECT cutoff, deleted, actor FROM pilot_retention_runs")
+        .all() as Array<{ cutoff: string; deleted: number; actor: string }>;
+      assert.equal(runs.length, 1);
+      assert.equal(runs[0]?.cutoff, view.cutoff);
+      assert.equal(Number(runs[0]?.deleted), 1);
+      assert.equal(runs[0]?.actor, rig.ownerId);
+    } finally {
+      await rig.server.close();
+    }
+  });
+
+  it("never counts an old but open request, and is admin-only", async () => {
+    const rig = await makeRig({ retentionDays: 30 });
+    try {
+      const created = await createIntake(rig);
+      const id = String(storedRequest(rig, created.publicId).id);
+      rig.server.repo.db
+        .prepare("UPDATE pilot_requests SET updated_at = ? WHERE id = ?")
+        .run(new Date(Date.now() - 400 * 86_400_000).toISOString(), id);
+
+      const preview = await retentionPreview(rig, rig.adminToken);
+      assert.equal(preview.status, 200);
+      const view = preview.body as { eligible: number; cutoff: string };
+      assert.equal(view.eligible, 0, "an open request is never eligible, however old");
+
+      const purged = await retentionPurge(rig, rig.adminToken, { confirm: true, cutoff: view.cutoff });
+      assert.equal(purged.status, 200);
+      assert.equal((purged.body as { deleted: number }).deleted, 0, "nothing was deleted");
+      const count = rig.server.repo.db.prepare("SELECT COUNT(*) AS total FROM pilot_requests").get() as {
+        total: number;
+      };
+      assert.equal(Number(count.total), 1);
+
+      const anonymous = await api(rig.server.baseUrl, "GET", "/api/v1/pilot/retention/preview");
+      assert.equal(anonymous.status, 401);
+      assert.equal((await retentionPreview(rig, rig.viewerToken)).status, 403);
+      assert.equal((await retentionPreview(rig, rig.approverToken)).status, 403);
+      const viewerPurge = await api(rig.server.baseUrl, "POST", "/api/v1/pilot/retention/purge", {
+        body: { confirm: true, cutoff: view.cutoff },
+        token: rig.viewerToken,
+      });
+      assert.equal(viewerPurge.status, 403);
     } finally {
       await rig.server.close();
     }

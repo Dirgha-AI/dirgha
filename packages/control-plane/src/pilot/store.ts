@@ -585,3 +585,129 @@ export function moveStage(
     return requestById(db, input.id);
   });
 }
+
+/**
+ * One exported stage transition. The shape is deliberately the audit row's own
+ * facts — who, when, from, to, reason — plus the opaque public id. It never
+ * carries a contact name, an address, a token or a proposal body.
+ */
+export interface StageAuditEntry {
+  eventId: string;
+  requestId: string;
+  publicId: string;
+  actor: string;
+  from: string;
+  to: string;
+  reason: string | null;
+  createdAt: string;
+}
+
+function auditDetail(value: unknown): Record<string, unknown> {
+  try {
+    const parsed: unknown = JSON.parse(str(value));
+    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+export interface StageAuditOptions {
+  workspaceId: string;
+  /** Inclusive lower bound, canonical UTC ISO. */
+  from: string;
+  /** Inclusive upper bound, canonical UTC ISO. */
+  to: string;
+  /** Ask for `max + 1` and treat the extra row as "range too large". */
+  limit: number;
+}
+
+export function listStageAudit(db: DatabaseSync, options: StageAuditOptions): StageAuditEntry[] {
+  const limit = Math.min(Math.max(options.limit, 1), 100_001);
+  const rows = db
+    .prepare(
+      `SELECT e.id AS event_id, e.request_id, r.public_id, e.actor, e.detail_json, e.created_at
+         FROM pilot_events e
+         JOIN pilot_requests r ON r.id = e.request_id
+        WHERE r.workspace_id = ? AND e.type = 'stage.changed'
+          AND e.created_at >= ? AND e.created_at <= ?
+        ORDER BY e.created_at ASC, e.id ASC
+        LIMIT ?`,
+    )
+    .all(options.workspaceId, options.from, options.to, limit) as Row[];
+
+  return rows.map((row) => {
+    const detail = auditDetail(row.detail_json);
+    return {
+      eventId: str(row.event_id),
+      requestId: str(row.request_id),
+      publicId: str(row.public_id),
+      actor: str(row.actor),
+      from: typeof detail.from === "string" ? detail.from : "",
+      to: typeof detail.to === "string" ? detail.to : "",
+      reason: nullableStr(detail.reason),
+      createdAt: str(row.created_at),
+    };
+  });
+}
+
+/** Closed requests that the given cutoff covers. A read; it deletes nothing. */
+export function countRetentionCandidates(db: DatabaseSync, workspaceId: string, cutoff: string): number {
+  const row = db
+    .prepare(
+      `SELECT COUNT(*) AS total FROM pilot_requests
+        WHERE workspace_id = ? AND stage = 'closed' AND updated_at < ?`,
+    )
+    .get(workspaceId, cutoff) as Row | undefined;
+  return num(row?.total);
+}
+
+export interface PurgeRetentionInput {
+  workspaceId: string;
+  cutoff: string;
+  actor: string;
+  at: string;
+  /** The most rows this call may remove; the caller repeats until none remain. */
+  limit: number;
+}
+
+/**
+ * Delete one bounded batch of closed requests at or before `cutoff`. The rows,
+ * their proposals, approvals, checklist and audit cascade; the run row that
+ * records the deletion does not. `runId` is null when nothing was eligible.
+ */
+export function purgeRetention(
+  db: DatabaseSync,
+  input: PurgeRetentionInput,
+): { deleted: number; runId: string | null } {
+  return immediate(db, () => {
+    const limit = Math.min(Math.max(input.limit, 1), 500);
+    const ids = db
+      .prepare(
+        `SELECT id FROM pilot_requests
+          WHERE workspace_id = ? AND stage = 'closed' AND updated_at < ?
+          ORDER BY updated_at ASC, id ASC
+          LIMIT ?`,
+      )
+      .all(input.workspaceId, input.cutoff, limit) as Row[];
+    if (ids.length === 0) return { deleted: 0, runId: null };
+
+    const placeholders = ids.map(() => "?").join(", ");
+    const result = db
+      .prepare(
+        `DELETE FROM pilot_requests
+          WHERE id IN (${placeholders}) AND workspace_id = ? AND stage = 'closed' AND updated_at < ?`,
+      )
+      .run(...ids.map((row) => str(row.id)), input.workspaceId, input.cutoff);
+    const deleted = Number(result.changes);
+    if (deleted === 0) return { deleted: 0, runId: null };
+
+    const runId = newId("prr");
+    db.prepare(
+      `INSERT INTO pilot_retention_runs (id, workspace_id, cutoff, deleted, actor, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    ).run(runId, input.workspaceId, input.cutoff, deleted, input.actor, input.at);
+    return { deleted, runId };
+  });
+}

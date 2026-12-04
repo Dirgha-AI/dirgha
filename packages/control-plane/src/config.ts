@@ -4,6 +4,7 @@
  */
 
 import { loadOidcConfig, type OidcConfig } from "./auth/oidc-config.ts";
+import { RETENTION_MAX_DAYS } from "./pilot/retention.ts";
 
 export type OAuthProviderId = "github" | "google";
 
@@ -95,6 +96,12 @@ export interface PilotConfig {
   intakeLimitPerWindow: number;
   /** Intake submissions allowed per contact email per ten minutes. */
   intakeEmailLimitPerWindow: number;
+  /**
+   * Days after a pilot's last stage change before a `closed` request is
+   * eligible for retention. Documented, never applied silently: an admin
+   * previews the count and then purges under an explicit cutoff.
+   */
+  retentionDays: number;
 }
 
 export interface AppConfig {
@@ -281,6 +288,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       workspaceId: strFromEnv(env.DIRGHA_PILOT_WORKSPACE_ID),
       intakeLimitPerWindow: intFromEnv(env.DIRGHA_PILOT_INTAKE_LIMIT, 5),
       intakeEmailLimitPerWindow: intFromEnv(env.DIRGHA_PILOT_INTAKE_EMAIL_LIMIT, 3),
+      retentionDays: Math.min(intFromEnv(env.DIRGHA_PILOT_RETENTION_DAYS, 365), RETENTION_MAX_DAYS),
     },
     acp: {
       agentCommand: strFromEnv(env.DIRGHA_ACP_AGENT_COMMAND),

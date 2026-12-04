@@ -1,14 +1,20 @@
 /**
  * Pilot OS HTTP surface.
  *
- * Two public endpoints and seven admin/approver ones. The public pair is
- * unauthenticated by design — the intake form has to work before an account
- * exists, and the status page is keyed by an opaque id the requester was handed
- * — so both are rate-limited per client address and the status response is
- * shaped by `publicPilotView`, which carries no operator data.
+ * Two public endpoints and the operator ones. The public pair is unauthenticated
+ * by design — the intake form has to work before an account exists, and the
+ * status page is keyed by an opaque id the requester was handed — so both are
+ * rate-limited per client address and the status response is shaped by
+ * `publicPilotView`, which carries no operator data.
  *
- * Everything else sits behind the existing identity guards and is bound to the
- * one workspace named by `DIRGHA_PILOT_WORKSPACE_ID`. With that unset the pilot
+ * Reads (queue, one record, audit export, retention preview) require a workspace
+ * member with at least `viewer`, so a read-only seat can see the pipeline.
+ * Every write — a gate decision, a stage move, a proposal, onboarding, a
+ * retention purge — requires `admin` (or `owner`), except the gate decision,
+ * which is the approver's single power. Nothing trusts a client-supplied role.
+ *
+ * Everything sits behind the existing identity guards and is bound to the one
+ * workspace named by `DIRGHA_PILOT_WORKSPACE_ID`. With that unset the pilot
  * routes fail closed (503) rather than defaulting to "some workspace".
  *
  * Nothing in this file sends mail, charges a card, or calls an e-sign provider.
@@ -40,18 +46,22 @@ import {
 import { parsePilotIntake } from "./intake.ts";
 import { decideTransition } from "./lifecycle.ts";
 import { qualify, readQualification } from "./qualify.ts";
+import { DAY_MS, parseIsoInstant, RETENTION_BATCH_LIMIT, retentionCutoff } from "./retention.ts";
 import {
   appendEvent,
   approvalForGate,
+  countRetentionCandidates,
   createProposal,
   currentProposal,
   insertApproval,
   listApprovals,
   listEvents,
   listRequests,
+  listStageAudit,
   moveStage,
   onboardingFor,
   proposalById,
+  purgeRetention,
   recordIntake,
   requestById,
   requestByIdempotencyKey,
@@ -78,6 +88,10 @@ const IDEMPOTENCY_MAX_LENGTH = 200;
 /** Visible ASCII without spaces: a key must not be a header-injection vehicle. */
 const IDEMPOTENCY_PATTERN = /^[\x21-\x7e]+$/;
 const CURSOR_PATTERN = /^[A-Za-z0-9_-]{1,512}$/;
+/** A range wider than this is a mistake, not an export. */
+const AUDIT_MAX_DAYS = 366;
+/** Bounded so one call cannot ask for an unbounded scan or body. */
+const AUDIT_MAX_LINES = 50_000;
 
 function clientIp(request: RequestContext): string {
   return request.req.socket.remoteAddress ?? "unknown";
@@ -242,6 +256,21 @@ function intQuery(value: string | undefined, fallback: number, min: number, max:
   return parsed;
 }
 
+/**
+ * Read one end of an audit range. A bare date means the whole UTC day, so a
+ * `to=2026-12-05` includes every transition that happened on the 5th; a full
+ * timestamp is used as given. Both are read as UTC, never host-local.
+ */
+function rangeInstant(raw: string | undefined, label: "from" | "to"): number {
+  if (raw === undefined || raw.trim() === "") {
+    throw badRequest(`Query parameter "${label}" is required as an ISO-8601 date`);
+  }
+  const value = raw.trim();
+  const ms = parseIsoInstant(value);
+  if (ms === null) throw badRequest(`Query parameter "${label}" must be an ISO-8601 date`);
+  return value.length === 10 && label === "to" ? ms + DAY_MS - 1 : ms;
+}
+
 export function registerPilotRoutes(router: Router, ctx: AppContext): void {
   // Intake is limited per client address and per contact email; status reads are
   // limited per client address. All three counters are per-process.
@@ -351,9 +380,9 @@ export function registerPilotRoutes(router: Router, ctx: AppContext): void {
     };
   });
 
-  /** Admin queue: filter by stage or by the stored qualification band. */
+  /** Admin queue: filter by stage or by the stored qualification band. A read. */
   router.get("/api/v1/pilot/requests", async (request) => {
-    const { workspaceId } = guard(request, "admin");
+    const { workspaceId } = guard(request, "viewer");
 
     let stage: PilotStage | undefined;
     const stageParam = request.query.stage?.trim();
@@ -393,9 +422,9 @@ export function registerPilotRoutes(router: Router, ctx: AppContext): void {
     };
   });
 
-  /** Full admin record: stored qualification reasons, gates, proposal, checklist, audit. */
+  /** Full record: stored qualification reasons, gates, proposal, checklist, audit. A read. */
   router.get("/api/v1/pilot/requests/:id", async (request) => {
-    const { workspaceId } = guard(request, "admin");
+    const { workspaceId } = guard(request, "viewer");
     const row = loadRequest(request, workspaceId);
     return {
       body: adminPilotView({
@@ -699,5 +728,107 @@ export function registerPilotRoutes(router: Router, ctx: AppContext): void {
     });
 
     return { body: { onboarding: onboardingView(updated) } };
+  });
+
+  /**
+   * Admin-only JSONL export of the stage audit. One line per `stage.changed`
+   * event: who moved which request from where to where, when, and the recorded
+   * reason. A bare `from`/`to` date covers that whole UTC day. The range is
+   * capped so one call can never scan or return an unbounded slice; a wider
+   * range is refused rather than silently truncated.
+   */
+  router.get("/api/v1/pilot/audit/export", async (request) => {
+    const { workspaceId } = guard(request, "admin");
+
+    const from = rangeInstant(request.query.from, "from");
+    const to = rangeInstant(request.query.to, "to");
+    if (from > to) throw badRequest('Query parameter "from" must not be after "to"');
+    if (to - from > AUDIT_MAX_DAYS * DAY_MS) {
+      throw badRequest(`The export range must be at most ${AUDIT_MAX_DAYS} days`);
+    }
+
+    const entries = listStageAudit(request.repo.db, {
+      workspaceId,
+      from: new Date(from).toISOString(),
+      to: new Date(to).toISOString(),
+      limit: AUDIT_MAX_LINES + 1,
+    });
+    if (entries.length > AUDIT_MAX_LINES) {
+      throw badRequest(`The range holds more than ${AUDIT_MAX_LINES} transitions; narrow it`);
+    }
+
+    // NDJSON, not one JSON array: the caller can read line by line. Nothing
+    // here reads the request row beyond its opaque public id, so a contact
+    // name, an address or a token cannot appear in the export.
+    const body = entries.map((entry) => `${JSON.stringify(entry)}\n`).join("");
+    return new Response(body, {
+      status: 200,
+      headers: { "content-type": "application/x-ndjson; charset=utf-8" },
+    });
+  });
+
+  /**
+   * The dry run. Names the configured window, the exact cutoff it implies and
+   * how many closed requests fall at or before it. It is a read: nothing is
+   * deleted and nothing is scheduled.
+   */
+  router.get("/api/v1/pilot/retention/preview", async (request) => {
+    const { workspaceId } = guard(request, "admin");
+    const days = request.config.pilot.retentionDays;
+    const cutoff = retentionCutoff(request.now(), days);
+    return {
+      body: {
+        dryRun: true,
+        days,
+        cutoff,
+        stage: "closed",
+        eligible: countRetentionCandidates(request.repo.db, workspaceId, cutoff),
+        includesAudit: true,
+      },
+    };
+  });
+
+  /**
+   * Delete one bounded batch under an explicit cutoff. `confirm` is required
+   * because the request's proposals, approvals, checklist and audit trail go
+   * with it, and the cutoff may not be newer than the configured window — the
+   * operator previews first instead of inventing a date. Each non-empty run is
+   * recorded in `pilot_retention_runs`, so the deletion leaves a trace after
+   * the requests are gone.
+   */
+  router.post("/api/v1/pilot/retention/purge", async (request) => {
+    const { identity, workspaceId } = guardMutation(request, "admin");
+    const body = bodyRecord(request);
+
+    if (body.confirm !== true) {
+      throw badRequest('Field "confirm" must be true: a purge deletes the request and its audit trail');
+    }
+    const cutoffRaw = requireString(body, "cutoff", { maxLength: 40 });
+    const cutoffMs = parseIsoInstant(cutoffRaw);
+    if (cutoffMs === null) throw badRequest('Field "cutoff" must be an ISO-8601 instant');
+
+    const days = request.config.pilot.retentionDays;
+    const allowed = Date.parse(retentionCutoff(request.now(), days));
+    if (cutoffMs > allowed) {
+      throw badRequest(`Field "cutoff" is newer than the ${days}-day retention window; preview it first`);
+    }
+
+    const cutoff = new Date(cutoffMs).toISOString();
+    const purged = purgeRetention(request.repo.db, {
+      workspaceId,
+      cutoff,
+      actor: identity.userId,
+      at: request.now().toISOString(),
+      limit: RETENTION_BATCH_LIMIT,
+    });
+
+    return {
+      body: {
+        cutoff,
+        deleted: purged.deleted,
+        runId: purged.runId,
+        remaining: countRetentionCandidates(request.repo.db, workspaceId, cutoff),
+      },
+    };
   });
 }
