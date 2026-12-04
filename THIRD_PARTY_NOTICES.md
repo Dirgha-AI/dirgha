@@ -26,3 +26,8 @@ Dirgha v2 builds upon and interoperates with the following open-source software 
    - **Author:** Sabin Ranjit (external contributor)
    - **License:** Apache-2.0 / MIT (`https://github.com/thinksabin/DTrackAuditor`)
    - **Usage in Dirgha v2:** Core OWASP Dependency-Track SBOM policy and vulnerability auditing logic integrated into `crates/arniko-audit`.
+
+6. **`marked` (`marked`) version `18.4.0`**
+   - **Author:** Christopher Jeffrey and the marked contributors
+   - **License:** MIT License (`https://github.com/markedjs/marked`)
+   - **Usage in Dirgha v2:** The one runtime dependency of `@dirgha/control-plane`. It renders the canonical Markdown snapshot of a pilot SOW into HTML in `packages/control-plane/src/pilot/sow.ts`. The adapter escapes raw HTML tokens and drops link/image destinations, so intake text cannot become active markup. Pinned exactly in `packages/control-plane/package.json` and `packages/control-plane/package-lock.json`; no install script.

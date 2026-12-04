@@ -857,6 +857,55 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX IF NOT EXISTS pilot_retention_runs_workspace_idx
     ON pilot_retention_runs(workspace_id, created_at DESC);
   `,
+  `
+  -- Pilot SOW documents (dirgha-M10). Additive and idempotent.
+  --
+  -- The rendered Markdown is the snapshot a proposal version was sent as, kept
+  -- beside the SHA-256 of those exact bytes. HTML is derived from this snapshot
+  -- on read, so a later template or dependency upgrade cannot rewrite an old
+  -- proposal. A legacy proposal created before this table simply has no row and
+  -- is refused as un-rendered rather than reconstructed from today's fields.
+  CREATE TABLE IF NOT EXISTS pilot_proposal_documents (
+    proposal_id             TEXT PRIMARY KEY REFERENCES pilot_proposals(id) ON DELETE CASCADE,
+    template_id             TEXT NOT NULL,
+    start_date              TEXT NOT NULL,
+    end_date                TEXT NOT NULL,
+    acceptance_criteria_json TEXT NOT NULL,
+    markdown                TEXT NOT NULL,
+    sha256                  TEXT NOT NULL,
+    rendered_at             TEXT NOT NULL
+  );
+
+  -- Once a proposal has been sent, its content is a statement that the client
+  -- may have seen. Status fields may still move (sent -> signed/declined); the
+  -- terms may not. A revision is a new row with a higher version.
+  CREATE TRIGGER IF NOT EXISTS pilot_proposals_content_immutable
+  BEFORE UPDATE ON pilot_proposals
+  WHEN OLD.status IN ('sent','signed') AND (
+       NEW.version IS NOT OLD.version
+    OR NEW.request_id IS NOT OLD.request_id
+    OR NEW.scope_summary IS NOT OLD.scope_summary
+    OR NEW.price_band IS NOT OLD.price_band
+    OR NEW.deliverables_json IS NOT OLD.deliverables_json
+    OR NEW.exclusions_json IS NOT OLD.exclusions_json
+    OR NEW.document_ref IS NOT OLD.document_ref
+    OR NEW.signers_json IS NOT OLD.signers_json
+    OR NEW.created_by IS NOT OLD.created_by
+    OR NEW.created_at IS NOT OLD.created_at
+  )
+  BEGIN
+    SELECT RAISE(ABORT, 'pilot proposal content is immutable once sent');
+  END;
+
+  -- The snapshot is write-once from the moment its proposal is sent. This is
+  -- separate from the proposal trigger because the two rows are independent.
+  CREATE TRIGGER IF NOT EXISTS pilot_proposal_documents_immutable
+  BEFORE UPDATE ON pilot_proposal_documents
+  WHEN (SELECT status FROM pilot_proposals WHERE id = OLD.proposal_id) IN ('sent','signed')
+  BEGIN
+    SELECT RAISE(ABORT, 'pilot proposal document is immutable once sent');
+  END;
+  `,
 ];
 
 export function migrate(db: DatabaseSync): void {

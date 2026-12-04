@@ -143,6 +143,25 @@ export interface PilotProposalRow {
   decidedAt: string | null;
 }
 
+/**
+ * The rendered document that belongs to exactly one proposal version.
+ *
+ * `markdown` is the canonical snapshot, not a view rebuilt from today's fields:
+ * once written it is never updated, so the stored `sha256` stays true even if a
+ * later template or dependency version would render differently. HTML is
+ * derived from these bytes on read.
+ */
+export interface PilotProposalDocumentRow {
+  proposalId: string;
+  templateId: string;
+  startDate: string;
+  endDate: string;
+  acceptanceCriteriaJson: string;
+  markdown: string;
+  sha256: string;
+  renderedAt: string;
+}
+
 export interface PilotApprovalRow {
   id: string;
   requestId: string;

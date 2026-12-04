@@ -5,13 +5,17 @@ Lokahi policy manifests signed with Ed25519, the 45-second S2 human approval
 queue, an offline-verifiable trace ledger, Arniko release evidence ingest, and
 the zero-key demo endpoint that powers `dirgha login` / `dirgha demo`.
 
-It listens on `127.0.0.1:4100` by default, stores everything in one SQLite file
-through `node:sqlite`, and has **no npm dependencies** — Node 22+ built-ins only.
+It listens on `127.0.0.1:4100` by default and stores everything in one SQLite
+file through `node:sqlite`. Every runtime dependency is pinned and listed in
+`THIRD_PARTY_NOTICES.md`; there is exactly one: **`marked` 18.4.0** (MIT), used
+to turn a pilot SOW's Markdown snapshot into HTML. Everything else is a Node 22+
+built-in.
 
 ## Run it
 
 ```bash
 cd packages/control-plane
+npm ci --ignore-scripts       # one pinned dependency: marked 18.4.0
 cp .env.example .env          # then set DIRGHA_MASTER_KEY
 npm run dev                   # node --env-file-if-exists=.env src/server.ts
 ```
@@ -307,6 +311,7 @@ terminal. The pipeline lives in exactly one workspace
 | POST | `/api/v1/pilot/requests/:id/transition` | admin | Move one stage; the lifecycle gate decides whether it may. |
 | POST | `/api/v1/pilot/requests/:id/proposals` | admin | Record a proposal/SOW reference; nothing is sent. |
 | PATCH | `/api/v1/pilot/requests/:id/proposals/:proposalId` | admin | Record `sent`, `signed` or `declined` after the external act. |
+| GET | `/api/v1/pilot/requests/:id/proposals/:proposalId/document` | viewer | The rendered SOW: canonical Markdown, derived HTML and the stored SHA-256. `?format=markdown\|html\|both`. |
 | PUT | `/api/v1/pilot/requests/:id/onboarding` | admin | Merge the checklist; `running` waits for it to be complete. |
 | GET | `/api/v1/pilot/audit/export` | admin | Stream `stage.changed` rows as JSONL for `?from=&to=` (UTC, at most 366 days). |
 | GET | `/api/v1/pilot/retention/preview` | admin | Dry run: the configured window, its cutoff and the eligible count. Deletes nothing. |
@@ -334,6 +339,34 @@ and audit rows, and records the run (cutoff, count, actor) in
 `pilot_retention_runs` so the deletion itself is not silent. A timer never runs
 this: the only path is an explicit admin call, and `remaining` tells the caller
 whether another batch is needed.
+
+### Statement of Work documents
+
+Creating a proposal renders one deterministic document from the stored fields
+and the one template (`pilot-sow/1`): parties, engagement dates, scope,
+deliverables, exclusions, price band, acceptance criteria and signature
+placeholders. The canonical Markdown snapshot and its SHA-256 are stored in
+`pilot_proposal_documents`; HTML is derived from that snapshot on read. No model
+is called and nothing is sent, signed, billed or fetched.
+
+Every interpolated value is escaped twice: Markdown control characters are
+backslash-escaped before the template, and the `marked` adapter escapes any raw
+HTML token and drops link/image destinations. `renderSowHtml` additionally
+refuses to return a document containing a tag outside the static template's
+allowlist, so intake text cannot become a script, an event handler or a
+`javascript:` URL.
+
+A proposal is immutable once `sent` (or `signed`): the API has no content edit,
+and two SQLite triggers reject an update to the terms or to the stored snapshot.
+A revision creates a new version: `POST .../proposals` is accepted at `proposed`
+while the current version is `sent` or `declined`, and the new version starts as
+a `draft` with its own document and hash. A `signed` proposal is final; a new
+engagement is a new request.
+
+A proposal is refused with `400 proposal_incomplete` and `details.fields` naming
+every missing field when scope, price band, start/end dates, acceptance criteria
+or deliverables are absent. Nothing is written on refusal, so a half-document
+cannot exist.
 
 ## ACP agent host
 

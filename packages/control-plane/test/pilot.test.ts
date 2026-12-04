@@ -19,6 +19,7 @@ import { describe, it } from "node:test";
 import { addMemberOrFail, createWorkspace, mintTokenOrFail, registerUser } from "./auth-helpers.ts";
 import { api, startTestServer, type ApiCallResult, type TestServer } from "./support.ts";
 import { qualify, type QualificationInput } from "../src/pilot/qualify.ts";
+import { sha256Hex } from "../src/lib/crypto.ts";
 import { MIGRATIONS, migrate } from "../src/db/schema.ts";
 
 const VALID_INTAKE = {
@@ -42,6 +43,12 @@ const PROPOSAL = {
   priceBand: "15k_40k",
   deliverables: ["Lokahi manifest for the release jobs", "Signed trace bundle per build", "Operator runbook"],
   exclusions: ["Hosted infrastructure", "24/7 on-call"],
+  acceptanceCriteria: [
+    "Every release job produces a signed trace an auditor can verify offline",
+    "The operator runbook is reviewed by Acme before the final review gate",
+  ],
+  startDate: "2026-12-15",
+  endDate: "2027-01-15",
   documentRef: "sow/2026-12/acme-robotics-v1.pdf",
   signers: [
     { name: "Dana Diaz", email: "dana@acme.example", role: "client" },
@@ -184,6 +191,16 @@ async function putOnboarding(rig: Rig, id: string, body: unknown): Promise<ApiCa
     body,
     token: rig.adminToken,
   });
+}
+
+async function getProposalDocument(
+  rig: Rig,
+  id: string,
+  proposalId: string,
+  query = "",
+): Promise<ApiCallResult> {
+  const documentPath = `/api/v1/pilot/requests/${id}/proposals/${proposalId}/document`;
+  return api(rig.server.baseUrl, "GET", `${documentPath}${query}`, { token: rig.viewerToken });
 }
 
 async function exportAudit(rig: Rig, token: string | undefined, query: string): Promise<ApiCallResult> {
@@ -1310,6 +1327,287 @@ describe("pilot retention", () => {
         token: rig.viewerToken,
       });
       assert.equal(viewerPurge.status, 403);
+    } finally {
+      await rig.server.close();
+    }
+  });
+});
+
+function errorFields(body: unknown): string[] {
+  if (typeof body !== "object" || body === null) return [];
+  const details = (body as { error?: { details?: { fields?: unknown } } }).error?.details;
+  return Array.isArray(details?.fields) ? details.fields.filter((field): field is string => typeof field === "string") : [];
+}
+
+/** Every tag in the rendered HTML, so text containing `onerror=` is not mistaken for an attribute. */
+function htmlTags(html: string): string {
+  return [...html.matchAll(/<[^>]*>/g)].map((match) => match[0]).join("\n");
+}
+
+function idOf(rig: Rig, publicId: string): string {
+  return String(storedRequest(rig, publicId).id);
+}
+
+async function qualifiedProposal(
+  rig: Rig,
+  body: Record<string, unknown> = PROPOSAL,
+): Promise<{ id: string; proposalId: string; result: ApiCallResult }> {
+  const created = await createIntake(rig);
+  const id = idOf(rig, created.publicId);
+  await decideGate(rig, id, { gate: "qualified", decision: "approved", note: "fit confirmed" });
+  await moveTo(rig, id, "qualified");
+  const result = await createProposal(rig, id, body);
+  assert.equal(result.status, 201, JSON.stringify(result.body));
+  return { id, proposalId: (result.body as { proposal: { id: string } }).proposal.id, result };
+}
+
+describe("pilot SOW document", () => {
+  it("renders one versioned document into Markdown and HTML and stores its hash", async () => {
+    const rig = await makeRig();
+    try {
+      const { id, proposalId, result } = await qualifiedProposal(rig);
+      const proposal = (result.body as {
+        proposal: {
+          id: string;
+          version: number;
+          status: string;
+          startDate: string;
+          endDate: string;
+          acceptanceCriteria: string[];
+          templateId: string;
+          documentSha256: string;
+        };
+      }).proposal;
+      assert.equal(proposal.version, 1);
+      assert.equal(proposal.status, "draft");
+      assert.equal(proposal.templateId, "pilot-sow/1");
+      assert.equal(proposal.startDate, PROPOSAL.startDate);
+      assert.equal(proposal.endDate, PROPOSAL.endDate);
+      assert.deepEqual(proposal.acceptanceCriteria, PROPOSAL.acceptanceCriteria);
+      assert.match(proposal.documentSha256, /^[0-9a-f]{64}$/);
+
+      const first = await getProposalDocument(rig, id, proposalId);
+      assert.equal(first.status, 200, JSON.stringify(first.body));
+      const doc = (first.body as {
+        document: {
+          proposalId: string;
+          version: number;
+          templateId: string;
+          startDate: string;
+          endDate: string;
+          acceptanceCriteria: string[];
+          sha256: string;
+          htmlSha256: string;
+          markdown: string;
+          html: string;
+        };
+      }).document;
+
+      assert.equal(doc.proposalId, proposalId);
+      assert.equal(doc.templateId, "pilot-sow/1");
+      assert.equal(doc.sha256, proposal.documentSha256);
+      assert.equal(doc.sha256, sha256Hex(doc.markdown), "the stored hash covers the Markdown snapshot");
+      assert.equal(doc.htmlSha256, sha256Hex(doc.html));
+
+      for (const section of [
+        "## 1. Parties",
+        "## 2. Engagement",
+        "## 3. Scope",
+        "## 4. Deliverables",
+        "## 5. Out of scope",
+        "## 6. Commercial terms",
+        "## 7. Acceptance criteria",
+        "## 8. Signatures",
+        `**Start date:** ${PROPOSAL.startDate}`,
+        `**End date:** ${PROPOSAL.endDate}`,
+        "US$15,000 - US$40,000",
+      ]) {
+        assert.ok(doc.markdown.includes(section), `Markdown is missing ${section}`);
+      }
+      for (const deliverable of PROPOSAL.deliverables) {
+        assert.ok(doc.markdown.includes(deliverable));
+      }
+      for (const criterion of PROPOSAL.acceptanceCriteria) {
+        assert.ok(doc.markdown.includes(criterion));
+      }
+      for (const signer of PROPOSAL.signers) {
+        assert.ok(doc.markdown.includes(signer.name), "every signer gets a placeholder line");
+        assert.ok(doc.markdown.includes(signer.email));
+      }
+      assert.match(doc.html, /<h2>3\. Scope<\/h2>/);
+      assert.match(doc.html, /<table>/);
+      assert.doesNotMatch(doc.html, /<script/i);
+
+      // A second read is byte-identical: HTML is derived from the stored snapshot.
+      const again = await getProposalDocument(rig, id, proposalId);
+      const second = (again.body as { document: { sha256: string; markdown: string; html: string } }).document;
+      assert.equal(second.sha256, doc.sha256);
+      assert.equal(second.markdown, doc.markdown);
+      assert.equal(second.html, doc.html);
+    } finally {
+      await rig.server.close();
+    }
+  });
+
+  it("escapes intake text in Markdown and HTML, with no script, event handler or link", async () => {
+    const rig = await makeRig();
+    try {
+      const hostile = {
+        ...PROPOSAL,
+        scopeSummary:
+          "Ship <script>alert('scope')</script> and [click](javascript:alert(1)) plus " +
+          "<img src=x onerror=alert(2)> through a pipe | and an ampersand & and a quote \".",
+        deliverables: ["<svg onload=alert(3)>", "[x](javascript:alert(4))", "`code` **bold**"],
+        exclusions: ["</script><script>alert(5)</script>"],
+        acceptanceCriteria: ["<iframe src=javascript:alert(6)>"],
+        signers: [
+          { name: "<img src=x onerror=alert(7)>", email: "dana@acme.example", role: "client" },
+          PROPOSAL.signers[1],
+        ],
+      };
+      const { id, proposalId } = await qualifiedProposal(rig, hostile);
+      const result = await getProposalDocument(rig, id, proposalId);
+      assert.equal(result.status, 200, JSON.stringify(result.body));
+      const doc = (result.body as { document: { markdown: string; html: string; sha256: string } }).document;
+
+      // The Markdown source keeps the values as text: escaped, never a tag.
+      assert.ok(doc.markdown.includes("\\<script\\>"), "Markdown must backslash-escape a raw tag");
+      assert.ok(!doc.markdown.includes("<script>"), "Markdown must not contain a live script tag");
+
+      // The HTML has no live tag and no attribute-level handler or URL.
+      assert.doesNotMatch(doc.html, /<script/i);
+      assert.doesNotMatch(doc.html, /<svg/i);
+      assert.doesNotMatch(doc.html, /<img/i);
+      assert.doesNotMatch(doc.html, /<iframe/i);
+      assert.doesNotMatch(htmlTags(doc.html), /[\s"']on[a-z]+\s*=/i, "no event handler attribute");
+      assert.doesNotMatch(doc.html, /href\s*=\s*["']?\s*javascript:/i, "no javascript: link");
+
+      // The text is still shown, escaped, so the operator can see what was submitted.
+      assert.ok(doc.html.includes("&lt;script&gt;"));
+      assert.ok(doc.html.includes("&amp;"));
+      assert.equal(doc.sha256, sha256Hex(doc.markdown));
+    } finally {
+      await rig.server.close();
+    }
+  });
+
+  it("refuses an incomplete proposal with every exact field and stores no half-document", async () => {
+    const rig = await makeRig();
+    try {
+      const created = await createIntake(rig);
+      const id = idOf(rig, created.publicId);
+      await decideGate(rig, id, { gate: "qualified", decision: "approved", note: "fit" });
+      await moveTo(rig, id, "qualified");
+
+      const incomplete = {
+        ...PROPOSAL,
+        scopeSummary: "",
+        priceBand: "",
+        startDate: "",
+        endDate: "",
+        acceptanceCriteria: [],
+      };
+      const result = await createProposal(rig, id, incomplete);
+      assert.equal(result.status, 400);
+      assert.equal(errorCode(result.body), "proposal_incomplete");
+      assert.deepEqual(errorFields(result.body), [
+        "scopeSummary",
+        "priceBand",
+        "startDate",
+        "endDate",
+        "acceptanceCriteria",
+      ]);
+
+      const reversed = await createProposal(rig, id, {
+        ...PROPOSAL,
+        startDate: "2027-01-15",
+        endDate: "2026-12-15",
+      });
+      assert.equal(reversed.status, 400);
+      assert.deepEqual(errorFields(reversed.body), ["startDate", "endDate"]);
+
+      const proposals = rig.server.repo.db
+        .prepare("SELECT COUNT(*) AS total FROM pilot_proposals")
+        .get() as { total: number };
+      assert.equal(Number(proposals.total), 0, "an incomplete proposal must not be stored");
+      const documents = rig.server.repo.db
+        .prepare("SELECT COUNT(*) AS total FROM pilot_proposal_documents")
+        .get() as { total: number };
+      assert.equal(Number(documents.total), 0, "a refusal must not leave a document behind");
+    } finally {
+      await rig.server.close();
+    }
+  });
+
+  it("keeps a sent proposal immutable and records a revision as version 2", async () => {
+    const rig = await makeRig();
+    try {
+      const { id, proposalId } = await qualifiedProposal(rig);
+      await moveTo(rig, id, "proposed");
+      assert.equal((await setProposalStatus(rig, id, proposalId, { status: "sent" })).status, 200);
+
+      const before = await getProposalDocument(rig, id, proposalId);
+      const beforeDoc = (before.body as { document: { sha256: string; markdown: string } }).document;
+
+      // The database refuses a content edit once the document may have been seen.
+      assert.throws(
+        () =>
+          rig.server.repo.db
+            .prepare("UPDATE pilot_proposals SET scope_summary = 'rewritten after sending' WHERE id = ?")
+            .run(proposalId),
+        /immutable once sent/,
+        "a sent proposal's terms must not be editable",
+      );
+      assert.throws(
+        () =>
+          rig.server.repo.db
+            .prepare("UPDATE pilot_proposal_documents SET markdown = 'rewritten' WHERE proposal_id = ?")
+            .run(proposalId),
+        /immutable once sent/,
+        "a sent proposal's document snapshot must not be editable",
+      );
+
+      const revised = await createProposal(rig, id, {
+        ...PROPOSAL,
+        scopeSummary:
+          "Revised scope: gate the release pipeline and add the two staging jobs, with the same evidence trail.",
+        priceBand: "5k_15k",
+        startDate: "2027-01-04",
+        endDate: "2027-02-04",
+      });
+      assert.equal(revised.status, 201, JSON.stringify(revised.body));
+      const version2 = (revised.body as { proposal: { id: string; version: number; documentSha256: string } })
+        .proposal;
+      assert.equal(version2.version, 2, "a revision is a new version, not an edit");
+      assert.notEqual(version2.id, proposalId);
+      assert.notEqual(version2.documentSha256, beforeDoc.sha256);
+
+      // Version 1 is still readable and byte-identical after version 2 exists.
+      const after = await getProposalDocument(rig, id, proposalId);
+      const afterDoc = (after.body as { document: { sha256: string; markdown: string } }).document;
+      assert.equal(afterDoc.sha256, beforeDoc.sha256);
+      assert.equal(afterDoc.markdown, beforeDoc.markdown);
+
+      // The current proposal is the new draft.
+      const record = await detail(rig, id);
+      assert.equal(record.proposal?.version, 2);
+      assert.equal(record.proposal?.status, "draft");
+    } finally {
+      await rig.server.close();
+    }
+  });
+
+  it("refuses a revision once the proposal is signed", async () => {
+    const rig = await makeRig();
+    try {
+      const { id, proposalId } = await qualifiedProposal(rig);
+      await moveTo(rig, id, "proposed");
+      assert.equal((await setProposalStatus(rig, id, proposalId, { status: "sent" })).status, 200);
+      assert.equal((await setProposalStatus(rig, id, proposalId, { status: "signed" })).status, 200);
+
+      const refused = await createProposal(rig, id, PROPOSAL);
+      assert.equal(refused.status, 409);
+      assert.equal(errorCode(refused.body), "proposal_signed");
     } finally {
       await rig.server.close();
     }

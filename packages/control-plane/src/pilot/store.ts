@@ -19,6 +19,7 @@ import type {
   PilotEventRow,
   PilotGate,
   PilotOnboardingRow,
+  PilotProposalDocumentRow,
   PilotProposalRow,
   PilotRequestRow,
   PilotStage,
@@ -100,6 +101,19 @@ function toProposal(row: Row): PilotProposalRow {
     updatedAt: str(row.updated_at),
     sentAt: nullableStr(row.sent_at),
     decidedAt: nullableStr(row.decided_at),
+  };
+}
+
+function toProposalDocument(row: Row): PilotProposalDocumentRow {
+  return {
+    proposalId: str(row.proposal_id),
+    templateId: str(row.template_id),
+    startDate: str(row.start_date),
+    endDate: str(row.end_date),
+    acceptanceCriteriaJson: str(row.acceptance_criteria_json),
+    markdown: str(row.markdown),
+    sha256: str(row.sha256),
+    renderedAt: str(row.rendered_at),
   };
 }
 
@@ -385,6 +399,13 @@ export function proposalById(db: DatabaseSync, requestId: string, id: string): P
   return row ? toProposal(row) : undefined;
 }
 
+export interface ProposalDocumentDraft {
+  templateId: string;
+  markdown: string;
+  sha256: string;
+  renderedAt: string;
+}
+
 export interface NewProposalInput {
   requestId: string;
   scopeSummary: string;
@@ -393,8 +414,18 @@ export interface NewProposalInput {
   exclusions: string[];
   documentRef: string;
   signers: Signer[];
+  startDate: string;
+  endDate: string;
+  acceptanceCriteria: string[];
   createdBy: string;
   createdAt: string;
+  /**
+   * Build the rendered document once the version is known. The callback runs
+   * inside the INSERT transaction, so the number in the document and the number
+   * in the row are always the same one and a race cannot produce a mismatch.
+   * It is pure: it renders, it never reads or writes the database.
+   */
+  renderDocument(version: number): ProposalDocumentDraft;
 }
 
 export function createProposal(db: DatabaseSync, input: NewProposalInput): PilotProposalRow {
@@ -403,13 +434,19 @@ export function createProposal(db: DatabaseSync, input: NewProposalInput): Pilot
       .prepare("SELECT COALESCE(MAX(version), 0) AS version FROM pilot_proposals WHERE request_id = ?")
       .get(input.requestId) as Row | undefined;
     const version = num(versionRow?.version) + 1;
+    const proposalId = newId("ppo");
+
+    // Render before the first write. A refusal throws and the transaction rolls
+    // back, so an incomplete proposal can never leave a half-document behind.
+    const document = input.renderDocument(version);
+
     db.prepare(
       `INSERT INTO pilot_proposals (
          id, request_id, version, scope_summary, price_band, deliverables_json, exclusions_json,
          document_ref, status, status_note, signers_json, created_by, created_at, updated_at, sent_at, decided_at
        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'draft', NULL, ?, ?, ?, ?, NULL, NULL)`,
     ).run(
-      newId("ppo"),
+      proposalId,
       input.requestId,
       version,
       input.scopeSummary,
@@ -422,11 +459,39 @@ export function createProposal(db: DatabaseSync, input: NewProposalInput): Pilot
       input.createdAt,
       input.createdAt,
     );
+
+    db.prepare(
+      `INSERT INTO pilot_proposal_documents (
+         proposal_id, template_id, start_date, end_date, acceptance_criteria_json,
+         markdown, sha256, rendered_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      proposalId,
+      document.templateId,
+      input.startDate,
+      input.endDate,
+      JSON.stringify(input.acceptanceCriteria),
+      document.markdown,
+      document.sha256,
+      document.renderedAt,
+    );
+
     const row = db
       .prepare("SELECT * FROM pilot_proposals WHERE request_id = ? ORDER BY version DESC LIMIT 1")
       .get(input.requestId) as Row;
     return toProposal(row);
   });
+}
+
+/** The stored document for one proposal version, or undefined for a legacy row. */
+export function proposalDocument(
+  db: DatabaseSync,
+  proposalId: string,
+): PilotProposalDocumentRow | undefined {
+  const row = db
+    .prepare("SELECT * FROM pilot_proposal_documents WHERE proposal_id = ?")
+    .get(proposalId) as Row | undefined;
+  return row ? toProposalDocument(row) : undefined;
 }
 
 /**

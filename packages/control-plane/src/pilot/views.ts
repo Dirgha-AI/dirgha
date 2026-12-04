@@ -12,6 +12,7 @@ import type {
   PilotApprovalRow,
   PilotEventRow,
   PilotOnboardingRow,
+  PilotProposalDocumentRow,
   PilotProposalRow,
   PilotRequestRow,
   Signer,
@@ -50,7 +51,10 @@ function jsonObject(json: string): Record<string, unknown> | null {
   }
 }
 
-function proposalView(row: PilotProposalRow): Record<string, unknown> {
+function proposalView(
+  row: PilotProposalRow,
+  document: PilotProposalDocumentRow | null,
+): Record<string, unknown> {
   return {
     id: row.id,
     version: row.version,
@@ -61,6 +65,18 @@ function proposalView(row: PilotProposalRow): Record<string, unknown> {
     exclusions: jsonArray<string>(row.exclusionsJson),
     documentRef: row.documentRef,
     signers: jsonArray<Signer>(row.signersJson),
+    // Metadata only. The Markdown and HTML are fetched from the document route
+    // so the queue stays small and the canonical bytes have one source.
+    document: document
+      ? {
+          templateId: document.templateId,
+          startDate: document.startDate,
+          endDate: document.endDate,
+          acceptanceCriteria: jsonArray<string>(document.acceptanceCriteriaJson),
+          sha256: document.sha256,
+          renderedAt: document.renderedAt,
+        }
+      : null,
     sentAt: row.sentAt,
     decidedAt: row.decidedAt,
   };
@@ -87,6 +103,7 @@ export function signatureHandoff(proposal: PilotProposalRow | null): Record<stri
 export function publicPilotView(
   request: PilotRequestRow,
   proposal: PilotProposalRow | null,
+  document: PilotProposalDocumentRow | null,
 ): Record<string, unknown> {
   const qualification = readQualification(request.qualificationJson);
   return {
@@ -113,7 +130,7 @@ export function publicPilotView(
         }
       : null,
     nextStep: NEXT_STEP[request.stage],
-    proposal: proposal ? proposalView(proposal) : null,
+    proposal: proposal ? proposalView(proposal, document) : null,
     signature: signatureHandoff(proposal),
   };
 }
@@ -168,6 +185,7 @@ function approvalView(row: PilotApprovalRow): Record<string, unknown> {
 export function adminPilotView(input: {
   request: PilotRequestRow;
   proposal: PilotProposalRow | null;
+  document: PilotProposalDocumentRow | null;
   approvals: PilotApprovalRow[];
   onboarding: PilotOnboardingRow | null;
   events: PilotEventRow[];
@@ -180,7 +198,7 @@ export function adminPilotView(input: {
       source: input.request.source,
     },
     qualification: readQualification(input.request.qualificationJson),
-    proposal: input.proposal ? proposalView(input.proposal) : null,
+    proposal: input.proposal ? proposalView(input.proposal, input.document) : null,
     signature: signatureHandoff(input.proposal),
     approvals: input.approvals.map(approvalView),
     onboarding: onboardingView(input.onboarding),

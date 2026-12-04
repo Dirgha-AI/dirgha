@@ -30,7 +30,6 @@ import { requireCsrf, requireIdentity, requireWorkspaceRole } from "../http/guar
 import { newId, randomBase62, sha256Hex } from "../lib/crypto.ts";
 import type { Identity, Role } from "../types.ts";
 import {
-  BUDGET_BANDS,
   SIGNER_ROLES,
   gateForStage,
   isPilotGate,
@@ -61,6 +60,7 @@ import {
   moveStage,
   onboardingFor,
   proposalById,
+  proposalDocument,
   purgeRetention,
   recordIntake,
   requestById,
@@ -70,6 +70,7 @@ import {
   upsertOnboarding,
   type RequestCursor,
 } from "./store.ts";
+import { renderSow, renderSowHtml } from "./sow.ts";
 import {
   adminPilotListItem,
   adminPilotView,
@@ -228,6 +229,31 @@ function stringArray(
   return items;
 }
 
+/**
+ * Read a field without throwing. The document renderer is the one authority on
+ * which fields are required, so it can report *every* missing field in a single
+ * refusal instead of stopping at the first one.
+ */
+function lenientString(record: Record<string, unknown>, field: string): string {
+  const value = record[field];
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function lenientStringArray(record: Record<string, unknown>, field: string): string[] {
+  const value = record[field];
+  if (!Array.isArray(value)) return [];
+  return value.filter((item): item is string => typeof item === "string").map((item) => item.trim());
+}
+
+function jsonStringArray(raw: string): string[] {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
 function parseSigners(record: Record<string, unknown>): Signer[] {
   const value = record.signers;
   if (!Array.isArray(value) || value.length === 0 || value.length > 5) {
@@ -373,10 +399,11 @@ export function registerPilotRoutes(router: Router, ctx: AppContext): void {
     const row = requestByPublicId(request.repo.db, publicId);
     if (!row) throw notFound("No pilot request with that id");
     const proposal = currentProposal(request.repo.db, row.id) ?? null;
+    const document = proposal ? (proposalDocument(request.repo.db, proposal.id) ?? null) : null;
 
     return {
       headers: { "x-robots-tag": "noindex, nofollow" },
-      body: { request: publicPilotView(row, proposal) },
+      body: { request: publicPilotView(row, proposal, document) },
     };
   });
 
@@ -426,10 +453,12 @@ export function registerPilotRoutes(router: Router, ctx: AppContext): void {
   router.get("/api/v1/pilot/requests/:id", async (request) => {
     const { workspaceId } = guard(request, "viewer");
     const row = loadRequest(request, workspaceId);
+    const proposal = currentProposal(request.repo.db, row.id) ?? null;
     return {
       body: adminPilotView({
         request: row,
-        proposal: currentProposal(request.repo.db, row.id) ?? null,
+        proposal,
+        document: proposal ? (proposalDocument(request.repo.db, proposal.id) ?? null) : null,
         approvals: listApprovals(request.repo.db, row.id),
         onboarding: onboardingFor(request.repo.db, row.id) ?? null,
         events: listEvents(request.repo.db, row.id),
@@ -557,9 +586,12 @@ export function registerPilotRoutes(router: Router, ctx: AppContext): void {
   });
 
   /**
-   * Record a proposal/SOW. Sending and signing are external acts, so this only
-   * stores the document reference, the scope, the price band, the deliverables,
-   * the exclusions and who must sign; the status endpoint returns the handoff.
+   * Record a proposal/SOW and render its one versioned document.
+   *
+   * A first proposal is created at `qualified`; a revision is a new version at
+   * `proposed` once the previous version was sent or declined. Nothing here
+   * edits an existing row. Sending and signing remain external acts: this only
+   * stores the reference, the terms and the document bytes.
    */
   router.post("/api/v1/pilot/requests/:id/proposals", async (request) => {
     const { identity, workspaceId } = guardMutation(request, "admin");
@@ -567,17 +599,25 @@ export function registerPilotRoutes(router: Router, ctx: AppContext): void {
     const body = bodyRecord(request);
 
     const existing = currentProposal(request.repo.db, row.id) ?? null;
-    const reissuing = row.stage === "proposed" && existing?.status === "declined";
+    if (row.stage === "proposed" && existing?.status === "signed") {
+      throw conflictWith("proposal_signed", "A signed proposal is final; a new engagement is a new request");
+    }
+    const reissuing =
+      row.stage === "proposed" && (existing?.status === "declined" || existing?.status === "sent");
     if (row.stage !== "qualified" && !reissuing) {
-      throw conflictWith("proposal_not_open", "A proposal may only be created at stage qualified");
+      throw conflictWith(
+        "proposal_not_open",
+        "A proposal may only be created at stage qualified or revised while proposed",
+      );
     }
 
-    const scopeSummary = requireString(body, "scopeSummary", { maxLength: 4000 });
-    if (scopeSummary.length < 20) throw badRequest('Field "scopeSummary" must be at least 20 characters');
-    const priceBand = requireString(body, "priceBand", { maxLength: 20 });
-    if (!(BUDGET_BANDS as readonly string[]).includes(priceBand)) {
-      throw badRequest(`Field "priceBand" must be one of ${BUDGET_BANDS.join(", ")}`);
-    }
+    // The renderer is the one authority on required document fields, so a
+    // caller missing several of them is told every field at once.
+    const scopeSummary = lenientString(body, "scopeSummary");
+    const priceBand = lenientString(body, "priceBand");
+    const startDate = lenientString(body, "startDate");
+    const endDate = lenientString(body, "endDate");
+    const acceptanceCriteria = lenientStringArray(body, "acceptanceCriteria");
     const deliverables = stringArray(body, "deliverables", { min: 1, max: 20, maxLength: 300 });
     const exclusions = stringArray(body, "exclusions", { min: 0, max: 20, maxLength: 300 });
     const documentRef = requireString(body, "documentRef", { maxLength: 200 });
@@ -585,6 +625,40 @@ export function registerPilotRoutes(router: Router, ctx: AppContext): void {
     const signers = parseSigners(body);
 
     const at = request.now().toISOString();
+    const renderDocument = (version: number) => {
+      const rendered = renderSow({
+        version,
+        org: row.org,
+        contactName: row.contactName,
+        target: row.target,
+        targetKind: row.targetKind,
+        scopeSummary,
+        priceBand,
+        deliverables,
+        exclusions,
+        acceptanceCriteria,
+        startDate,
+        endDate,
+        signers,
+        preparedAt: at,
+      });
+      if (!rendered.ok) {
+        // `details.fields` is the contract: the client can fix exactly these.
+        throw new ApiError(400, "proposal_incomplete", rendered.message, { fields: rendered.fields });
+      }
+      return {
+        templateId: rendered.document.templateId,
+        markdown: rendered.document.markdown,
+        sha256: rendered.document.sha256,
+        renderedAt: at,
+      };
+    };
+
+    // Pre-flight against the next version so a refusal happens before any row
+    // exists. `createProposal` renders again inside its transaction with the
+    // version it actually assigned, which keeps the document and row in step.
+    renderDocument((existing?.version ?? 0) + 1);
+
     const proposal = createProposal(request.repo.db, {
       requestId: row.id,
       scopeSummary,
@@ -593,13 +667,25 @@ export function registerPilotRoutes(router: Router, ctx: AppContext): void {
       exclusions,
       documentRef,
       signers,
+      startDate,
+      endDate,
+      acceptanceCriteria,
       createdBy: identity.userId,
       createdAt: at,
+      renderDocument,
     });
+    const document = proposalDocument(request.repo.db, proposal.id) ?? null;
     appendEvent(request.repo.db, {
       requestId: row.id,
       type: "proposal.created",
-      detail: { proposalId: proposal.id, version: proposal.version, priceBand, documentRef },
+      detail: {
+        proposalId: proposal.id,
+        version: proposal.version,
+        priceBand,
+        documentRef,
+        documentSha256: document?.sha256 ?? null,
+        templateId: document?.templateId ?? null,
+      },
       actor: identity.userId,
       createdAt: at,
     });
@@ -613,6 +699,11 @@ export function registerPilotRoutes(router: Router, ctx: AppContext): void {
           status: proposal.status,
           priceBand: proposal.priceBand,
           documentRef: proposal.documentRef,
+          startDate: document?.startDate ?? startDate,
+          endDate: document?.endDate ?? endDate,
+          acceptanceCriteria,
+          templateId: document?.templateId ?? null,
+          documentSha256: document?.sha256 ?? null,
           signers,
         },
       },
@@ -680,6 +771,53 @@ export function registerPilotRoutes(router: Router, ctx: AppContext): void {
           statusNote: updated.statusNote,
         },
         signature: signatureHandoff(updated),
+      },
+    };
+  });
+
+  /**
+   * The rendered SOW for one proposal version.
+   *
+   * Markdown is the stored snapshot; HTML is derived from those exact bytes with
+   * the pinned renderer. `sha256` always names the canonical Markdown bytes, so
+   * an auditor can verify the version even when only the HTML copy was printed.
+   * A legacy proposal has no snapshot and is refused rather than guessed at.
+   */
+  router.get("/api/v1/pilot/requests/:id/proposals/:proposalId/document", async (request) => {
+    const { workspaceId } = guard(request, "viewer");
+    const row = loadRequest(request, workspaceId);
+    const proposal = proposalById(request.repo.db, row.id, String(request.params.proposalId ?? ""));
+    if (!proposal) throw notFound("Proposal not found");
+    const document = proposalDocument(request.repo.db, proposal.id);
+    if (!document) {
+      throw conflictWith(
+        "document_not_rendered",
+        "This proposal has no rendered document; create a new version to render one",
+      );
+    }
+
+    const format = (request.query.format ?? "both").trim() || "both";
+    if (format !== "markdown" && format !== "html" && format !== "both") {
+      throw badRequest('Query parameter "format" must be one of markdown, html, both');
+    }
+
+    const html = renderSowHtml(document.markdown);
+    return {
+      body: {
+        document: {
+          proposalId: proposal.id,
+          version: proposal.version,
+          status: proposal.status,
+          templateId: document.templateId,
+          startDate: document.startDate,
+          endDate: document.endDate,
+          acceptanceCriteria: jsonStringArray(document.acceptanceCriteriaJson),
+          renderedAt: document.renderedAt,
+          // The stored hash always covers the canonical Markdown snapshot.
+          sha256: document.sha256,
+          ...(format === "html" ? {} : { markdown: document.markdown }),
+          ...(format === "markdown" ? {} : { html, htmlSha256: sha256Hex(html) }),
+        },
       },
     };
   });
