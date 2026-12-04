@@ -1,0 +1,604 @@
+/**
+ * Pilot OS HTTP surface.
+ *
+ * Two public endpoints and seven admin/approver ones. The public pair is
+ * unauthenticated by design — the intake form has to work before an account
+ * exists, and the status page is keyed by an opaque id the requester was handed
+ * — so both are rate-limited per client address and the status response is
+ * shaped by `publicPilotView`, which carries no operator data.
+ *
+ * Everything else sits behind the existing identity guards and is bound to the
+ * one workspace named by `DIRGHA_PILOT_WORKSPACE_ID`. With that unset the pilot
+ * routes fail closed (503) rather than defaulting to "some workspace".
+ *
+ * Nothing in this file sends mail, charges a card, or calls an e-sign provider.
+ * `status: "sent"` and `status: "signed"` record that a human said so.
+ */
+
+import type { AppContext, RequestContext } from "../http/context.ts";
+import { isRecord, optionalString, requireString } from "../http/context.ts";
+import type { Router } from "../http/router.ts";
+import { ApiError, badRequest, notFound, tooManyRequests } from "../http/errors.ts";
+import { SlidingWindowLimiter } from "../http/rate-limit.ts";
+import { requireCsrf, requireIdentity, requireWorkspaceRole } from "../http/guards.ts";
+import { newId, randomBase62 } from "../lib/crypto.ts";
+import type { Identity, Role } from "../types.ts";
+import {
+  BUDGET_BANDS,
+  SIGNER_ROLES,
+  gateForStage,
+  isPilotGate,
+  isPilotStage,
+  onboardingComplete,
+  stageIndex,
+  type BudgetBand,
+  type PilotRequestRow,
+  type PilotStage,
+  type Signer,
+  type SignerRole,
+} from "./contract.ts";
+import { parsePilotIntake } from "./intake.ts";
+import { decideTransition } from "./lifecycle.ts";
+import { qualify, readQualification } from "./qualify.ts";
+import {
+  appendEvent,
+  approvalForGate,
+  createProposal,
+  currentProposal,
+  insertApproval,
+  insertRequest,
+  listApprovals,
+  listEvents,
+  listRequests,
+  moveStage,
+  onboardingFor,
+  proposalById,
+  requestById,
+  requestByPublicId,
+  updateProposalStatus,
+  upsertOnboarding,
+} from "./store.ts";
+import {
+  adminPilotListItem,
+  adminPilotView,
+  onboardingView,
+  publicPilotView,
+  signatureHandoff,
+} from "./views.ts";
+
+/** base62(24) is ~142 bits: unguessable, URL-safe and still eye-checkable. */
+const PUBLIC_ID_LENGTH = 24;
+const PUBLIC_ID_PATTERN = /^[0-9A-Za-z]{24}$/;
+const QUERY_BANDS = ["accept", "review", "decline"] as const;
+const PROPOSAL_TARGET_STATUSES = ["sent", "signed", "declined"] as const;
+
+function clientIp(request: RequestContext): string {
+  return request.req.socket.remoteAddress ?? "unknown";
+}
+
+function conflictWith(code: string, message: string): ApiError {
+  return new ApiError(409, code, message);
+}
+
+/** The one workspace this deployment's pilot pipeline lives in, or a 503. */
+function pilotWorkspace(request: RequestContext): string {
+  const workspaceId = request.config.pilot.workspaceId;
+  if (!workspaceId) {
+    throw new ApiError(503, "pilot_not_configured", "Pilot OS is not configured for this deployment");
+  }
+  return workspaceId;
+}
+
+function guard(request: RequestContext, role: Role): { identity: Identity; workspaceId: string } {
+  const identity = requireIdentity(request);
+  const workspaceId = pilotWorkspace(request);
+  requireWorkspaceRole(request, identity, workspaceId, role);
+  return { identity, workspaceId };
+}
+
+function guardMutation(request: RequestContext, role: Role): { identity: Identity; workspaceId: string } {
+  const identity = requireIdentity(request);
+  requireCsrf(request, identity);
+  const workspaceId = pilotWorkspace(request);
+  requireWorkspaceRole(request, identity, workspaceId, role);
+  return { identity, workspaceId };
+}
+
+/** A row in another workspace is answered as "not found", never "forbidden". */
+function loadRequest(request: RequestContext, workspaceId: string): PilotRequestRow {
+  const row = requestById(request.repo.db, String(request.params.id ?? ""));
+  if (!row || row.workspaceId !== workspaceId) throw notFound("Pilot request not found");
+  return row;
+}
+
+function bodyRecord(request: RequestContext): Record<string, unknown> {
+  if (!isRecord(request.body)) throw badRequest("Request body must be a JSON object");
+  return request.body;
+}
+
+function optionalBoolean(record: Record<string, unknown>, field: string): boolean | undefined {
+  const value = record[field];
+  if (value === undefined) return undefined;
+  if (typeof value !== "boolean") throw badRequest(`Field "${field}" must be a boolean`);
+  return value;
+}
+
+function stringArray(
+  record: Record<string, unknown>,
+  field: string,
+  opts: { min: number; max: number; maxLength: number },
+): string[] {
+  const value = record[field];
+  if (!Array.isArray(value)) throw badRequest(`Field "${field}" must be an array of strings`);
+  if (value.length < opts.min || value.length > opts.max) {
+    throw badRequest(`Field "${field}" must hold ${opts.min}-${opts.max} items`);
+  }
+  const items = value.map((item) => {
+    if (typeof item !== "string" || item.trim().length === 0) {
+      throw badRequest(`Field "${field}" must hold non-empty strings`);
+    }
+    const trimmed = item.trim();
+    if (trimmed.length > opts.maxLength) {
+      throw badRequest(`Field "${field}" items must be at most ${opts.maxLength} characters`);
+    }
+    return trimmed;
+  });
+  return items;
+}
+
+function parseSigners(record: Record<string, unknown>): Signer[] {
+  const value = record.signers;
+  if (!Array.isArray(value) || value.length === 0 || value.length > 5) {
+    throw badRequest('Field "signers" must list 1-5 signers');
+  }
+  return value.map((item, index) => {
+    if (!isRecord(item)) throw badRequest(`signers[${index}] must be an object`);
+    const name = requireString(item, "name", { maxLength: 120 });
+    const email = requireString(item, "email", { maxLength: 254 });
+    if (!/^[^\s@]+@[^\s@.]+(\.[^\s@.]+)+$/.test(email.toLowerCase())) {
+      throw badRequest(`signers[${index}].email is not a valid address`);
+    }
+    const roleRaw = requireString(item, "role", { maxLength: 20 });
+    if (!(SIGNER_ROLES as readonly string[]).includes(roleRaw)) {
+      throw badRequest(`signers[${index}].role must be one of ${SIGNER_ROLES.join(", ")}`);
+    }
+    return { name, email: email.toLowerCase(), role: roleRaw as SignerRole };
+  });
+}
+
+function intQuery(value: string | undefined, fallback: number, min: number, max: number, label: string): number {
+  if (value === undefined || value.trim() === "") return fallback;
+  if (!/^\d+$/.test(value.trim())) throw badRequest(`Query parameter "${label}" must be an integer`);
+  const parsed = Number(value.trim());
+  if (parsed < min || parsed > max) throw badRequest(`Query parameter "${label}" must be ${min}-${max}`);
+  return parsed;
+}
+
+export function registerPilotRoutes(router: Router, ctx: AppContext): void {
+  // 5 intakes and 30 status reads per client per window; both are per-process.
+  const intakeLimiter = new SlidingWindowLimiter(ctx.config.pilot.intakeLimitPerWindow, 10 * 60_000);
+  const statusLimiter = new SlidingWindowLimiter(30, 60_000);
+
+  /**
+   * Structured intake. The honeypot row is stored with a `tripped` verdict and
+   * answered exactly like a real one: a bot that gets a different answer learns
+   * which field it should not have filled.
+   */
+  router.post("/api/v1/pilot/intake", async (request) => {
+    const workspaceId = pilotWorkspace(request);
+    const parsed = parsePilotIntake(request.body);
+    const nowMs = request.now().getTime();
+    if (!intakeLimiter.take(clientIp(request), nowMs)) {
+      throw tooManyRequests("Too many pilot requests; try again in a few minutes");
+    }
+
+    const qualification = qualify({
+      targetKind: parsed.intake.targetKind,
+      scope: parsed.intake.scope,
+      dataSensitivity: parsed.intake.dataSensitivity,
+      timeline: parsed.intake.timeline,
+      budgetBand: parsed.intake.budgetBand,
+      honeypot: parsed.honeypot,
+    });
+    const at = new Date(nowMs).toISOString();
+    const id = newId("plr");
+    const publicId = randomBase62(PUBLIC_ID_LENGTH);
+
+    insertRequest(request.repo.db, {
+      id,
+      publicId,
+      workspaceId,
+      ...parsed.intake,
+      consent: 1,
+      honeypot: parsed.honeypot,
+      qualificationJson: JSON.stringify(qualification),
+      createdAt: at,
+    });
+    appendEvent(request.repo.db, {
+      requestId: id,
+      type: "intake.received",
+      detail: {
+        honeypot: parsed.honeypot,
+        band: qualification.band,
+        score: qualification.score,
+        qualification: qualification.version,
+      },
+      actor: "public",
+      createdAt: at,
+    });
+
+    return {
+      status: 201,
+      body: {
+        request: {
+          publicId,
+          stage: "intake",
+          createdAt: at,
+          statusPath: `/api/v1/pilot/status/${publicId}`,
+        },
+      },
+    };
+  });
+
+  /**
+   * Self-serve status by opaque id. No cookie is consulted, no workspace is
+   * named, and the view is the requester's own data plus the stage.
+   */
+  router.get("/api/v1/pilot/status/:publicId", async (request) => {
+    const ip = clientIp(request);
+    if (!statusLimiter.take(ip, request.now().getTime())) {
+      throw tooManyRequests("Too many status reads; try again in a minute");
+    }
+    const publicId = String(request.params.publicId ?? "");
+    if (!PUBLIC_ID_PATTERN.test(publicId)) throw notFound("No pilot request with that id");
+
+    const row = requestByPublicId(request.repo.db, publicId);
+    if (!row) throw notFound("No pilot request with that id");
+    const proposal = currentProposal(request.repo.db, row.id) ?? null;
+
+    return {
+      headers: { "x-robots-tag": "noindex, nofollow" },
+      body: { request: publicPilotView(row, proposal) },
+    };
+  });
+
+  /** Admin queue: filter by stage or by the stored qualification band. */
+  router.get("/api/v1/pilot/requests", async (request) => {
+    const { workspaceId } = guard(request, "admin");
+
+    let stage: PilotStage | undefined;
+    const stageParam = request.query.stage?.trim();
+    if (stageParam) {
+      if (!isPilotStage(stageParam)) throw badRequest('Query parameter "stage" is not a pilot stage');
+      stage = stageParam;
+    }
+    let band: string | undefined;
+    const bandParam = request.query.band?.trim();
+    if (bandParam) {
+      if (!(QUERY_BANDS as readonly string[]).includes(bandParam)) {
+        throw badRequest(`Query parameter "band" must be one of ${QUERY_BANDS.join(", ")}`);
+      }
+      band = bandParam;
+    }
+    const limit = intQuery(request.query.limit, 50, 1, 200, "limit");
+    const offset = intQuery(request.query.offset, 0, 0, 100_000, "offset");
+
+    const { requests, total } = listRequests(request.repo.db, {
+      workspaceId,
+      stage,
+      band,
+      limit,
+      offset,
+    });
+
+    return { body: { requests: requests.map(adminPilotListItem), total, limit, offset } };
+  });
+
+  /** Full admin record: stored qualification reasons, gates, proposal, checklist, audit. */
+  router.get("/api/v1/pilot/requests/:id", async (request) => {
+    const { workspaceId } = guard(request, "admin");
+    const row = loadRequest(request, workspaceId);
+    return {
+      body: adminPilotView({
+        request: row,
+        proposal: currentProposal(request.repo.db, row.id) ?? null,
+        approvals: listApprovals(request.repo.db, row.id),
+        onboarding: onboardingFor(request.repo.db, row.id) ?? null,
+        events: listEvents(request.repo.db, row.id),
+      }),
+    };
+  });
+
+  /**
+   * Record one human gate decision. The approver role is enough; moving the
+   * request afterwards is a separate, admin-only act. A refusal is final and a
+   * second decision for the same gate is refused, so the record cannot be
+   * rewritten after the fact.
+   */
+  router.post("/api/v1/pilot/requests/:id/approvals", async (request) => {
+    const { identity, workspaceId } = guardMutation(request, "approver");
+    const row = loadRequest(request, workspaceId);
+    const body = bodyRecord(request);
+
+    const gate = requireString(body, "gate", { maxLength: 20 });
+    if (!isPilotGate(gate)) throw badRequest(`Field "gate" must be one of qualified, signed, running`);
+    const decision = requireString(body, "decision", { maxLength: 20 });
+    if (decision !== "approved" && decision !== "refused") {
+      throw badRequest('Field "decision" must be "approved" or "refused"');
+    }
+    const note = optionalString(body, "note");
+    if (note && note.length > 1000) throw badRequest('Field "note" exceeds 1000 characters');
+    if (decision === "refused" && !note) throw badRequest('Field "note" is required to refuse a gate');
+
+    if (stageIndex(gate) <= stageIndex(row.stage)) {
+      throw conflictWith("gate_not_applicable", `Gate ${gate} is already behind stage ${row.stage}`);
+    }
+    if (approvalForGate(request.repo.db, row.id, gate)) {
+      throw conflictWith("gate_already_decided", `Gate ${gate} already has a recorded decision`);
+    }
+
+    const at = request.now().toISOString();
+    const approval = insertApproval(request.repo.db, {
+      requestId: row.id,
+      gate,
+      decision,
+      approverUserId: identity.userId,
+      approverEmail: identity.email,
+      note: note ?? null,
+      decidedAt: at,
+    });
+    if (!approval) {
+      throw conflictWith("gate_already_decided", `Gate ${gate} already has a recorded decision`);
+    }
+    appendEvent(request.repo.db, {
+      requestId: row.id,
+      type: "gate.decided",
+      detail: { gate, decision, note: note ?? null },
+      actor: identity.userId,
+      createdAt: at,
+    });
+
+    return {
+      status: 201,
+      body: {
+        approval: {
+          gate: approval.gate,
+          decision: approval.decision,
+          approverEmail: approval.approverEmail,
+          note: approval.note,
+          decidedAt: approval.decidedAt,
+        },
+      },
+    };
+  });
+
+  /** Move one stage. The lifecycle gate is the only authority on whether it may. */
+  router.post("/api/v1/pilot/requests/:id/transition", async (request) => {
+    const { identity, workspaceId } = guardMutation(request, "admin");
+    const row = loadRequest(request, workspaceId);
+    const body = bodyRecord(request);
+
+    const target = requireString(body, "stage", { maxLength: 20 });
+    if (!isPilotStage(target)) throw badRequest("Field \"stage\" is not a pilot stage");
+    const note = optionalString(body, "note") ?? null;
+    if (note && note.length > 1000) throw badRequest('Field "note" exceeds 1000 characters');
+
+    const qualification = readQualification(row.qualificationJson);
+    const proposal = currentProposal(request.repo.db, row.id) ?? null;
+    const onboarding = onboardingFor(request.repo.db, row.id) ?? null;
+    const gate = gateForStage(target);
+    const approval = gate ? approvalForGate(request.repo.db, row.id, gate) : undefined;
+
+    const decision = decideTransition(
+      {
+        stage: row.stage,
+        band: qualification?.band ?? "decline",
+        honeypot: row.honeypot,
+        gateDecision: approval ? approval.decision : null,
+        proposalStatus: proposal ? proposal.status : null,
+        onboardingComplete: onboardingComplete(onboarding),
+        note,
+      },
+      target,
+    );
+    if (!decision.ok) throw conflictWith(decision.code ?? "illegal_transition", decision.message ?? "Transition refused");
+
+    const at = request.now().toISOString();
+    const moved = moveStage(request.repo.db, {
+      id: row.id,
+      from: row.stage,
+      to: target,
+      at,
+      actor: identity.userId,
+      note,
+      detail: {
+        band: qualification?.band ?? null,
+        gate: gate ?? null,
+        proposalStatus: proposal?.status ?? null,
+      },
+    });
+    if (!moved) {
+      throw conflictWith("stage_changed", "The request moved while this decision was being made; reload it");
+    }
+
+    return {
+      body: {
+        request: { id: moved.id, publicId: moved.publicId, stage: moved.stage, updatedAt: moved.updatedAt },
+      },
+    };
+  });
+
+  /**
+   * Record a proposal/SOW. Sending and signing are external acts, so this only
+   * stores the document reference, the scope, the price band, the deliverables,
+   * the exclusions and who must sign; the status endpoint returns the handoff.
+   */
+  router.post("/api/v1/pilot/requests/:id/proposals", async (request) => {
+    const { identity, workspaceId } = guardMutation(request, "admin");
+    const row = loadRequest(request, workspaceId);
+    const body = bodyRecord(request);
+
+    const existing = currentProposal(request.repo.db, row.id) ?? null;
+    const reissuing = row.stage === "proposed" && existing?.status === "declined";
+    if (row.stage !== "qualified" && !reissuing) {
+      throw conflictWith("proposal_not_open", "A proposal may only be created at stage qualified");
+    }
+
+    const scopeSummary = requireString(body, "scopeSummary", { maxLength: 4000 });
+    if (scopeSummary.length < 20) throw badRequest('Field "scopeSummary" must be at least 20 characters');
+    const priceBand = requireString(body, "priceBand", { maxLength: 20 });
+    if (!(BUDGET_BANDS as readonly string[]).includes(priceBand)) {
+      throw badRequest(`Field "priceBand" must be one of ${BUDGET_BANDS.join(", ")}`);
+    }
+    const deliverables = stringArray(body, "deliverables", { min: 1, max: 20, maxLength: 300 });
+    const exclusions = stringArray(body, "exclusions", { min: 0, max: 20, maxLength: 300 });
+    const documentRef = requireString(body, "documentRef", { maxLength: 200 });
+    if (/[\r\n]/.test(documentRef)) throw badRequest('Field "documentRef" must be a single line');
+    const signers = parseSigners(body);
+
+    const at = request.now().toISOString();
+    const proposal = createProposal(request.repo.db, {
+      requestId: row.id,
+      scopeSummary,
+      priceBand: priceBand as BudgetBand,
+      deliverables,
+      exclusions,
+      documentRef,
+      signers,
+      createdBy: identity.userId,
+      createdAt: at,
+    });
+    appendEvent(request.repo.db, {
+      requestId: row.id,
+      type: "proposal.created",
+      detail: { proposalId: proposal.id, version: proposal.version, priceBand, documentRef },
+      actor: identity.userId,
+      createdAt: at,
+    });
+
+    return {
+      status: 201,
+      body: {
+        proposal: {
+          id: proposal.id,
+          version: proposal.version,
+          status: proposal.status,
+          priceBand: proposal.priceBand,
+          documentRef: proposal.documentRef,
+          signers,
+        },
+      },
+    };
+  });
+
+  /**
+   * Record a proposal status change. `sent` and `signed` are statements of fact
+   * an operator enters after the external act; this process performs neither.
+   */
+  router.patch("/api/v1/pilot/requests/:id/proposals/:proposalId", async (request) => {
+    const { identity, workspaceId } = guardMutation(request, "admin");
+    const row = loadRequest(request, workspaceId);
+    const proposal = proposalById(request.repo.db, row.id, String(request.params.proposalId ?? ""));
+    if (!proposal) throw notFound("Proposal not found");
+    const body = bodyRecord(request);
+
+    const statusRaw = requireString(body, "status", { maxLength: 20 });
+    if (!(PROPOSAL_TARGET_STATUSES as readonly string[]).includes(statusRaw)) {
+      throw badRequest(`Field "status" must be one of ${PROPOSAL_TARGET_STATUSES.join(", ")}`);
+    }
+    const status = statusRaw as (typeof PROPOSAL_TARGET_STATUSES)[number];
+    const note = optionalString(body, "note");
+    if (note && note.length > 2000) throw badRequest('Field "note" exceeds 2000 characters');
+
+    const next: Record<string, readonly string[]> = {
+      draft: ["sent", "declined"],
+      sent: ["signed", "declined"],
+      signed: [],
+      declined: [],
+    };
+    if (!(next[proposal.status] ?? []).includes(status)) {
+      throw conflictWith("illegal_proposal_status", `A proposal cannot move from ${proposal.status} to ${status}`);
+    }
+    if (status === "declined" && !note) throw badRequest('Field "note" is required to decline a proposal');
+
+    const at = request.now().toISOString();
+    const updated = updateProposalStatus(request.repo.db, {
+      id: proposal.id,
+      requestId: row.id,
+      expected: proposal.status,
+      status,
+      note: note ?? null,
+      at,
+    });
+    if (!updated) throw conflictWith("proposal_status_changed", "The proposal changed while this update was being made");
+
+    appendEvent(request.repo.db, {
+      requestId: row.id,
+      type: "proposal.status",
+      detail: { proposalId: proposal.id, from: proposal.status, to: status, note: note ?? null },
+      actor: identity.userId,
+      createdAt: at,
+    });
+
+    return {
+      body: {
+        proposal: {
+          id: updated.id,
+          version: updated.version,
+          status: updated.status,
+          documentRef: updated.documentRef,
+          sentAt: updated.sentAt,
+          decidedAt: updated.decidedAt,
+          statusNote: updated.statusNote,
+        },
+        signature: signatureHandoff(updated),
+      },
+    };
+  });
+
+  /** Onboarding checklist. `running` is impossible until this row is complete. */
+  router.put("/api/v1/pilot/requests/:id/onboarding", async (request) => {
+    const { identity, workspaceId } = guardMutation(request, "admin");
+    const row = loadRequest(request, workspaceId);
+    if (row.stage !== "signed" && row.stage !== "onboarding") {
+      throw conflictWith("onboarding_not_open", "Onboarding opens only after the pilot is signed");
+    }
+    const body = bodyRecord(request);
+
+    const patch = {
+      kickoffDone: optionalBoolean(body, "kickoffDone"),
+      accessDone: optionalBoolean(body, "accessDone"),
+      dataHandlingDone: optionalBoolean(body, "dataHandlingDone"),
+      ...(body.successCriteria === undefined
+        ? {}
+        : { successCriteria: requireString(body, "successCriteria", { maxLength: 2000 }) }),
+      ...(body.owner === undefined ? {} : { owner: requireString(body, "owner", { maxLength: 120 }) }),
+    };
+    if (Object.values(patch).every((value) => value === undefined)) {
+      throw badRequest("Send at least one checklist field");
+    }
+    if (patch.successCriteria !== undefined && /[\r\n]/.test(patch.successCriteria)) {
+      throw badRequest('Field "successCriteria" must be a single line');
+    }
+    if (patch.owner !== undefined && /[\r\n]/.test(patch.owner)) {
+      throw badRequest('Field "owner" must be a single line');
+    }
+
+    const at = request.now().toISOString();
+    const updated = upsertOnboarding(request.repo.db, row.id, patch, identity.userId, at);
+    appendEvent(request.repo.db, {
+      requestId: row.id,
+      type: "onboarding.updated",
+      detail: {
+        kickoffDone: updated.kickoffDone === 1,
+        accessDone: updated.accessDone === 1,
+        dataHandlingDone: updated.dataHandlingDone === 1,
+        complete: onboardingComplete(updated),
+      },
+      actor: identity.userId,
+      createdAt: at,
+    });
+
+    return { body: { onboarding: onboardingView(updated) } };
+  });
+}

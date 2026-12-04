@@ -1,0 +1,502 @@
+/**
+ * Pilot OS persistence.
+ *
+ * Every statement about a pilot lives here, against this slice's own tables
+ * (`repo.db` is exposed for exactly that). The two guarded updates — stage and
+ * proposal status — include the expected previous value in their `WHERE`, so a
+ * second writer can never double-apply a transition that the lifecycle gate
+ * approved once.
+ */
+
+import type { DatabaseSync } from "node:sqlite";
+import { newId } from "../lib/crypto.ts";
+import type {
+  ApprovalDecision,
+  BudgetBand,
+  DataSensitivity,
+  HoneypotResult,
+  PilotApprovalRow,
+  PilotEventRow,
+  PilotGate,
+  PilotOnboardingRow,
+  PilotProposalRow,
+  PilotRequestRow,
+  PilotStage,
+  ProposalStatus,
+  Signer,
+  TargetKind,
+  Timeline,
+} from "./contract.ts";
+
+type Row = Record<string, unknown>;
+
+function str(value: unknown): string {
+  return typeof value === "string" ? value : value === null || value === undefined ? "" : String(value);
+}
+
+function nullableStr(value: unknown): string | null {
+  return typeof value === "string" ? value : null;
+}
+
+function num(value: unknown): number {
+  return typeof value === "number" ? value : Number(value ?? 0);
+}
+
+function immediate<T>(db: DatabaseSync, work: () => T): T {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const result = work();
+    db.exec("COMMIT");
+    return result;
+  } catch (error) {
+    try {
+      db.exec("ROLLBACK");
+    } catch {
+      // the transaction is already closed
+    }
+    throw error;
+  }
+}
+
+function toRequest(row: Row): PilotRequestRow {
+  return {
+    id: str(row.id),
+    publicId: str(row.public_id),
+    workspaceId: str(row.workspace_id),
+    org: str(row.org),
+    contactName: str(row.contact_name),
+    contactEmail: str(row.contact_email),
+    target: str(row.target),
+    targetKind: str(row.target_kind) as TargetKind,
+    scope: str(row.scope),
+    dataSensitivity: str(row.data_sensitivity) as DataSensitivity,
+    timeline: str(row.timeline) as Timeline,
+    budgetBand: str(row.budget_band) as BudgetBand,
+    consent: num(row.consent),
+    source: str(row.source),
+    honeypot: str(row.honeypot) as HoneypotResult,
+    stage: str(row.stage) as PilotStage,
+    qualificationJson: str(row.qualification_json),
+    createdAt: str(row.created_at),
+    updatedAt: str(row.updated_at),
+  };
+}
+
+function toProposal(row: Row): PilotProposalRow {
+  return {
+    id: str(row.id),
+    requestId: str(row.request_id),
+    version: num(row.version),
+    scopeSummary: str(row.scope_summary),
+    priceBand: str(row.price_band) as BudgetBand,
+    deliverablesJson: str(row.deliverables_json),
+    exclusionsJson: str(row.exclusions_json),
+    documentRef: str(row.document_ref),
+    status: str(row.status) as ProposalStatus,
+    statusNote: nullableStr(row.status_note),
+    signersJson: str(row.signers_json),
+    createdBy: str(row.created_by),
+    createdAt: str(row.created_at),
+    updatedAt: str(row.updated_at),
+    sentAt: nullableStr(row.sent_at),
+    decidedAt: nullableStr(row.decided_at),
+  };
+}
+
+function toApproval(row: Row): PilotApprovalRow {
+  return {
+    id: str(row.id),
+    requestId: str(row.request_id),
+    gate: str(row.gate) as PilotGate,
+    decision: str(row.decision) as ApprovalDecision,
+    approverUserId: str(row.approver_user_id),
+    approverEmail: str(row.approver_email),
+    note: nullableStr(row.note),
+    decidedAt: str(row.decided_at),
+  };
+}
+
+function toOnboarding(row: Row): PilotOnboardingRow {
+  return {
+    requestId: str(row.request_id),
+    kickoffDone: num(row.kickoff_done),
+    accessDone: num(row.access_done),
+    dataHandlingDone: num(row.data_handling_done),
+    successCriteria: nullableStr(row.success_criteria),
+    owner: nullableStr(row.owner),
+    updatedBy: str(row.updated_by),
+    updatedAt: str(row.updated_at),
+  };
+}
+
+function toEvent(row: Row): PilotEventRow {
+  return {
+    id: str(row.id),
+    requestId: str(row.request_id),
+    type: str(row.type),
+    detailJson: str(row.detail_json),
+    actor: str(row.actor),
+    createdAt: str(row.created_at),
+  };
+}
+
+export interface NewRequestInput {
+  id: string;
+  publicId: string;
+  workspaceId: string;
+  org: string;
+  contactName: string;
+  contactEmail: string;
+  target: string;
+  targetKind: TargetKind;
+  scope: string;
+  dataSensitivity: DataSensitivity;
+  timeline: Timeline;
+  budgetBand: BudgetBand;
+  consent: number;
+  source: string;
+  honeypot: HoneypotResult;
+  qualificationJson: string;
+  createdAt: string;
+}
+
+export function insertRequest(db: DatabaseSync, input: NewRequestInput): PilotRequestRow {
+  db.prepare(
+    `INSERT INTO pilot_requests (
+       id, public_id, workspace_id, org, contact_name, contact_email, target, target_kind, scope,
+       data_sensitivity, timeline, budget_band, consent, source, honeypot, stage, qualification_json,
+       created_at, updated_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'intake', ?, ?, ?)`,
+  ).run(
+    input.id,
+    input.publicId,
+    input.workspaceId,
+    input.org,
+    input.contactName,
+    input.contactEmail,
+    input.target,
+    input.targetKind,
+    input.scope,
+    input.dataSensitivity,
+    input.timeline,
+    input.budgetBand,
+    input.consent,
+    input.source,
+    input.honeypot,
+    input.qualificationJson,
+    input.createdAt,
+    input.createdAt,
+  );
+  return requestById(db, input.id) as PilotRequestRow;
+}
+
+export function requestById(db: DatabaseSync, id: string): PilotRequestRow | undefined {
+  const row = db.prepare("SELECT * FROM pilot_requests WHERE id = ?").get(id) as Row | undefined;
+  return row ? toRequest(row) : undefined;
+}
+
+export function requestByPublicId(db: DatabaseSync, publicId: string): PilotRequestRow | undefined {
+  const row = db.prepare("SELECT * FROM pilot_requests WHERE public_id = ?").get(publicId) as Row | undefined;
+  return row ? toRequest(row) : undefined;
+}
+
+export interface ListRequestsOptions {
+  workspaceId: string;
+  stage?: PilotStage;
+  band?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export function listRequests(
+  db: DatabaseSync,
+  options: ListRequestsOptions,
+): { requests: PilotRequestRow[]; total: number } {
+  const where = ["workspace_id = ?"];
+  const params: Array<string | number> = [options.workspaceId];
+  if (options.stage) {
+    where.push("stage = ?");
+    params.push(options.stage);
+  }
+  if (options.band) {
+    where.push("json_extract(qualification_json, '$.band') = ?");
+    params.push(options.band);
+  }
+  const clause = where.join(" AND ");
+  const limit = Math.min(Math.max(options.limit ?? 50, 1), 200);
+  const offset = Math.max(options.offset ?? 0, 0);
+
+  const rows = db
+    .prepare(
+      `SELECT * FROM pilot_requests WHERE ${clause}
+       ORDER BY created_at DESC, rowid DESC LIMIT ? OFFSET ?`,
+    )
+    .all(...params, limit, offset) as Row[];
+  const totalRow = db
+    .prepare(`SELECT COUNT(*) AS total FROM pilot_requests WHERE ${clause}`)
+    .get(...params) as Row | undefined;
+
+  return { requests: rows.map(toRequest), total: num(totalRow?.total) };
+}
+
+export function approvalForGate(
+  db: DatabaseSync,
+  requestId: string,
+  gate: PilotGate,
+): PilotApprovalRow | undefined {
+  const row = db
+    .prepare("SELECT * FROM pilot_approvals WHERE request_id = ? AND gate = ?")
+    .get(requestId, gate) as Row | undefined;
+  return row ? toApproval(row) : undefined;
+}
+
+export function listApprovals(db: DatabaseSync, requestId: string): PilotApprovalRow[] {
+  const rows = db
+    .prepare("SELECT * FROM pilot_approvals WHERE request_id = ? ORDER BY decided_at ASC, rowid ASC")
+    .all(requestId) as Row[];
+  return rows.map(toApproval);
+}
+
+/**
+ * Record one gate decision. The primary key is (request_id, gate): a second
+ * decision for the same gate — including a second approval — is refused rather
+ * than overwriting the first, so the audit cannot be rewritten.
+ */
+export function insertApproval(
+  db: DatabaseSync,
+  input: {
+    requestId: string;
+    gate: PilotGate;
+    decision: ApprovalDecision;
+    approverUserId: string;
+    approverEmail: string;
+    note: string | null;
+    decidedAt: string;
+  },
+): PilotApprovalRow | undefined {
+  try {
+    db.prepare(
+      `INSERT INTO pilot_approvals (id, request_id, gate, decision, approver_user_id, approver_email, note, decided_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      newId("pal"),
+      input.requestId,
+      input.gate,
+      input.decision,
+      input.approverUserId,
+      input.approverEmail,
+      input.note,
+      input.decidedAt,
+    );
+  } catch {
+    return undefined;
+  }
+  return approvalForGate(db, input.requestId, input.gate);
+}
+
+export function currentProposal(db: DatabaseSync, requestId: string): PilotProposalRow | undefined {
+  const row = db
+    .prepare("SELECT * FROM pilot_proposals WHERE request_id = ? ORDER BY version DESC LIMIT 1")
+    .get(requestId) as Row | undefined;
+  return row ? toProposal(row) : undefined;
+}
+
+export function proposalById(db: DatabaseSync, requestId: string, id: string): PilotProposalRow | undefined {
+  const row = db
+    .prepare("SELECT * FROM pilot_proposals WHERE id = ? AND request_id = ?")
+    .get(id, requestId) as Row | undefined;
+  return row ? toProposal(row) : undefined;
+}
+
+export interface NewProposalInput {
+  requestId: string;
+  scopeSummary: string;
+  priceBand: BudgetBand;
+  deliverables: string[];
+  exclusions: string[];
+  documentRef: string;
+  signers: Signer[];
+  createdBy: string;
+  createdAt: string;
+}
+
+export function createProposal(db: DatabaseSync, input: NewProposalInput): PilotProposalRow {
+  return immediate(db, () => {
+    const versionRow = db
+      .prepare("SELECT COALESCE(MAX(version), 0) AS version FROM pilot_proposals WHERE request_id = ?")
+      .get(input.requestId) as Row | undefined;
+    const version = num(versionRow?.version) + 1;
+    db.prepare(
+      `INSERT INTO pilot_proposals (
+         id, request_id, version, scope_summary, price_band, deliverables_json, exclusions_json,
+         document_ref, status, status_note, signers_json, created_by, created_at, updated_at, sent_at, decided_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'draft', NULL, ?, ?, ?, ?, NULL, NULL)`,
+    ).run(
+      newId("ppo"),
+      input.requestId,
+      version,
+      input.scopeSummary,
+      input.priceBand,
+      JSON.stringify(input.deliverables),
+      JSON.stringify(input.exclusions),
+      input.documentRef,
+      JSON.stringify(input.signers),
+      input.createdBy,
+      input.createdAt,
+      input.createdAt,
+    );
+    const row = db
+      .prepare("SELECT * FROM pilot_proposals WHERE request_id = ? ORDER BY version DESC LIMIT 1")
+      .get(input.requestId) as Row;
+    return toProposal(row);
+  });
+}
+
+/**
+ * Move a proposal one status forward. `expected` is part of the WHERE clause so
+ * `draft -> signed` is impossible even if a caller skips `sent`, and so two
+ * concurrent writers cannot both win.
+ */
+export function updateProposalStatus(
+  db: DatabaseSync,
+  input: {
+    id: string;
+    requestId: string;
+    expected: ProposalStatus;
+    status: ProposalStatus;
+    note: string | null;
+    at: string;
+  },
+): PilotProposalRow | undefined {
+  const result = db
+    .prepare(
+      `UPDATE pilot_proposals
+          SET status = ?, status_note = ?, updated_at = ?,
+              sent_at = CASE WHEN ? = 'sent' THEN ? ELSE sent_at END,
+              decided_at = CASE WHEN ? IN ('signed','declined') THEN ? ELSE decided_at END
+        WHERE id = ? AND request_id = ? AND status = ?`,
+    )
+    .run(
+      input.status,
+      input.note,
+      input.at,
+      input.status,
+      input.at,
+      input.status,
+      input.at,
+      input.id,
+      input.requestId,
+      input.expected,
+    );
+  if (Number(result.changes) === 0) return undefined;
+  return proposalById(db, input.requestId, input.id);
+}
+
+export function onboardingFor(db: DatabaseSync, requestId: string): PilotOnboardingRow | undefined {
+  const row = db.prepare("SELECT * FROM pilot_onboarding WHERE request_id = ?").get(requestId) as Row | undefined;
+  return row ? toOnboarding(row) : undefined;
+}
+
+export interface OnboardingPatch {
+  kickoffDone?: boolean;
+  accessDone?: boolean;
+  dataHandlingDone?: boolean;
+  successCriteria?: string;
+  owner?: string;
+}
+
+/**
+ * Upsert the checklist. A patch merges with the stored row, so a caller may set
+ * one item without resubmitting the others; an explicit value of false is a
+ * deliberate un-tick and is honoured.
+ */
+export function upsertOnboarding(
+  db: DatabaseSync,
+  requestId: string,
+  patch: OnboardingPatch,
+  updatedBy: string,
+  at: string,
+): PilotOnboardingRow {
+  const existing = onboardingFor(db, requestId);
+  const bit = (next: boolean | undefined, previous: number): number =>
+    next === undefined ? previous : next ? 1 : 0;
+  const kickoff = bit(patch.kickoffDone, existing?.kickoffDone ?? 0);
+  const access = bit(patch.accessDone, existing?.accessDone ?? 0);
+  const dataHandling = bit(patch.dataHandlingDone, existing?.dataHandlingDone ?? 0);
+  const successCriteria = patch.successCriteria ?? existing?.successCriteria ?? null;
+  const owner = patch.owner ?? existing?.owner ?? null;
+
+  db.prepare(
+    `INSERT INTO pilot_onboarding (
+       request_id, kickoff_done, access_done, data_handling_done, success_criteria, owner, updated_by, updated_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(request_id) DO UPDATE SET
+       kickoff_done = excluded.kickoff_done,
+       access_done = excluded.access_done,
+       data_handling_done = excluded.data_handling_done,
+       success_criteria = excluded.success_criteria,
+       owner = excluded.owner,
+       updated_by = excluded.updated_by,
+       updated_at = excluded.updated_at`,
+  ).run(requestId, kickoff, access, dataHandling, successCriteria, owner, updatedBy, at);
+
+  return onboardingFor(db, requestId) as PilotOnboardingRow;
+}
+
+export function appendEvent(
+  db: DatabaseSync,
+  input: {
+    requestId: string;
+    type: string;
+    detail: Record<string, unknown>;
+    actor: string;
+    createdAt: string;
+  },
+): void {
+  db.prepare(
+    "INSERT INTO pilot_events (id, request_id, type, detail_json, actor, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+  ).run(newId("pev"), input.requestId, input.type, JSON.stringify(input.detail), input.actor, input.createdAt);
+}
+
+export function listEvents(db: DatabaseSync, requestId: string, limit = 100): PilotEventRow[] {
+  const rows = db
+    .prepare(
+      "SELECT * FROM pilot_events WHERE request_id = ? ORDER BY created_at ASC, rowid ASC LIMIT ?",
+    )
+    .all(requestId, Math.min(Math.max(limit, 1), 500)) as Row[];
+  return rows.map(toEvent);
+}
+
+/**
+ * The guarded stage move. `from` is the stage the decision was made against; if
+ * another writer moved the row first the UPDATE changes nothing and the caller
+ * learns the transition was not applied. The audit event is written in the same
+ * transaction as the move.
+ */
+export function moveStage(
+  db: DatabaseSync,
+  input: {
+    id: string;
+    from: PilotStage;
+    to: PilotStage;
+    at: string;
+    actor: string;
+    note: string | null;
+    detail: Record<string, unknown>;
+  },
+): PilotRequestRow | undefined {
+  return immediate(db, () => {
+    const result = db
+      .prepare("UPDATE pilot_requests SET stage = ?, updated_at = ? WHERE id = ? AND stage = ?")
+      .run(input.to, input.at, input.id, input.from);
+    if (Number(result.changes) === 0) return undefined;
+    appendEvent(db, {
+      requestId: input.id,
+      type: "stage.changed",
+      detail: { from: input.from, to: input.to, note: input.note, ...input.detail },
+      actor: input.actor,
+      createdAt: input.at,
+    });
+    return requestById(db, input.id);
+  });
+}

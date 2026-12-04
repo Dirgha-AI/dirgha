@@ -694,6 +694,113 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX IF NOT EXISTS contact_submissions_created_idx
     ON contact_submissions(created_at DESC);
   `,
+  `
+  -- Pilot OS. A paid engagement is an intake, a deterministic qualification, a
+  -- proposal that is only ever recorded (this process never sends it), a
+  -- signature handoff, an onboarding checklist and a lifecycle whose three
+  -- irreversible steps each need a stored human approval. Additive only: no
+  -- existing table is altered.
+  CREATE TABLE IF NOT EXISTS pilot_requests (
+    id                 TEXT PRIMARY KEY,
+    -- The opaque id the requester keeps. It is the only key the public status
+    -- endpoint accepts, so it must not be derivable from the row.
+    public_id          TEXT NOT NULL UNIQUE,
+    workspace_id       TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    org                TEXT NOT NULL,
+    contact_name       TEXT NOT NULL,
+    contact_email      TEXT NOT NULL,
+    target             TEXT NOT NULL,
+    target_kind        TEXT NOT NULL CHECK (target_kind IN ('repo','url')),
+    scope              TEXT NOT NULL,
+    data_sensitivity   TEXT NOT NULL
+                         CHECK (data_sensitivity IN ('public','internal','confidential','regulated')),
+    timeline           TEXT NOT NULL
+                         CHECK (timeline IN ('immediate','this_quarter','next_quarter','exploring')),
+    budget_band        TEXT NOT NULL
+                         CHECK (budget_band IN ('under_5k','5k_15k','15k_40k','40k_plus','undisclosed')),
+    -- Always 1: an intake without consent is refused before it is stored. The
+    -- column exists so the stored record says consent was given.
+    consent            INTEGER NOT NULL CHECK (consent IN (0,1)),
+    source             TEXT NOT NULL,
+    honeypot           TEXT NOT NULL CHECK (honeypot IN ('clean','tripped')),
+    stage              TEXT NOT NULL
+                         CHECK (stage IN ('intake','qualified','proposed','signed','onboarding','running','review','closed')),
+    -- The scorer's own output: version, score, thresholds, band and per-field
+    -- points. Stored verbatim so a decision can be replayed, never recomputed
+    -- with new weights.
+    qualification_json TEXT NOT NULL,
+    created_at         TEXT NOT NULL,
+    updated_at         TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS pilot_requests_stage_idx
+    ON pilot_requests(workspace_id, stage, created_at DESC);
+  CREATE INDEX IF NOT EXISTS pilot_requests_email_idx
+    ON pilot_requests(contact_email, created_at DESC);
+
+  CREATE TABLE IF NOT EXISTS pilot_proposals (
+    id                TEXT PRIMARY KEY,
+    request_id        TEXT NOT NULL REFERENCES pilot_requests(id) ON DELETE CASCADE,
+    version           INTEGER NOT NULL,
+    scope_summary     TEXT NOT NULL,
+    price_band        TEXT NOT NULL
+                        CHECK (price_band IN ('under_5k','5k_15k','15k_40k','40k_plus','undisclosed')),
+    deliverables_json TEXT NOT NULL,
+    exclusions_json   TEXT NOT NULL,
+    -- A reference to the document a signature attaches to. Not a URL this
+    -- process fetches, and not an e-sign integration.
+    document_ref      TEXT NOT NULL,
+    status            TEXT NOT NULL DEFAULT 'draft'
+                        CHECK (status IN ('draft','sent','signed','declined')),
+    status_note       TEXT,
+    signers_json      TEXT NOT NULL,
+    created_by        TEXT NOT NULL,
+    created_at        TEXT NOT NULL,
+    updated_at        TEXT NOT NULL,
+    sent_at           TEXT,
+    decided_at        TEXT,
+    UNIQUE (request_id, version)
+  );
+  CREATE INDEX IF NOT EXISTS pilot_proposals_request_idx
+    ON pilot_proposals(request_id, version DESC);
+
+  -- One decision per gate. A refusal is final, and a second approval cannot
+  -- overwrite the first: the primary key is the audit guarantee.
+  CREATE TABLE IF NOT EXISTS pilot_approvals (
+    id               TEXT PRIMARY KEY,
+    request_id       TEXT NOT NULL REFERENCES pilot_requests(id) ON DELETE CASCADE,
+    gate             TEXT NOT NULL CHECK (gate IN ('qualified','signed','running')),
+    decision         TEXT NOT NULL CHECK (decision IN ('approved','refused')),
+    approver_user_id TEXT NOT NULL,
+    approver_email   TEXT NOT NULL,
+    note             TEXT,
+    decided_at       TEXT NOT NULL,
+    UNIQUE (request_id, gate)
+  );
+
+  CREATE TABLE IF NOT EXISTS pilot_onboarding (
+    request_id         TEXT PRIMARY KEY REFERENCES pilot_requests(id) ON DELETE CASCADE,
+    kickoff_done       INTEGER NOT NULL DEFAULT 0 CHECK (kickoff_done IN (0,1)),
+    access_done        INTEGER NOT NULL DEFAULT 0 CHECK (access_done IN (0,1)),
+    data_handling_done INTEGER NOT NULL DEFAULT 0 CHECK (data_handling_done IN (0,1)),
+    success_criteria   TEXT,
+    owner              TEXT,
+    updated_by         TEXT NOT NULL,
+    updated_at         TEXT NOT NULL
+  );
+
+  -- Append-only audit: intake, every gate decision, every status change, every
+  -- stage move. The row it describes may be closed; the history is not.
+  CREATE TABLE IF NOT EXISTS pilot_events (
+    id          TEXT PRIMARY KEY,
+    request_id  TEXT NOT NULL REFERENCES pilot_requests(id) ON DELETE CASCADE,
+    type        TEXT NOT NULL,
+    detail_json TEXT NOT NULL,
+    actor       TEXT NOT NULL,
+    created_at  TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS pilot_events_request_idx
+    ON pilot_events(request_id, created_at);
+  `,
 ];
 
 export function migrate(db: DatabaseSync): void {

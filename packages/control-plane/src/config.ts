@@ -85,6 +85,16 @@ export interface McpAllowedServer {
   envKeys: string[];
 }
 
+/**
+ * Pilot OS. The pipeline belongs to exactly one workspace; with no workspace id
+ * configured the module fails closed (503) instead of guessing a tenant.
+ */
+export interface PilotConfig {
+  workspaceId: string | null;
+  /** Intake submissions allowed per client per ten minutes. */
+  intakeLimitPerWindow: number;
+}
+
 export interface AppConfig {
   host: string;
   port: number;
@@ -108,6 +118,7 @@ export interface AppConfig {
   billing: BillingConfig;
   mcp: { allowedServers: McpAllowedServer[] };
   acp: AcpConfig;
+  pilot: PilotConfig;
 }
 
 /**
@@ -264,6 +275,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       publicUrl: (strFromEnv(env.BILLING_PUBLIC_URL) ?? "https://dirgha.ai").replace(/\/+$/, ""),
     },
     mcp: { allowedServers: allowedMcpServers(env.DIRGHA_MCP_ALLOWED_SERVERS) },
+    pilot: {
+      workspaceId: strFromEnv(env.DIRGHA_PILOT_WORKSPACE_ID),
+      intakeLimitPerWindow: intFromEnv(env.DIRGHA_PILOT_INTAKE_LIMIT, 5),
+    },
     acp: {
       agentCommand: strFromEnv(env.DIRGHA_ACP_AGENT_COMMAND),
       agentArgs: (strFromEnv(env.DIRGHA_ACP_AGENT_ARGS) ?? "")
