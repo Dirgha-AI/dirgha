@@ -1,5 +1,20 @@
 # Dirgha CLI — Changelog
 
+## [2.1.2] - 2026-12-04
+
+One release for the 2026-12-04 integration: hosted Razorpay subscriptions with
+refund-safe entitlements (`d586821`), control-plane health and contact intake,
+a CLI that refuses an unbuilt checkout instead of exiting zero silently, and
+upgraded tar/crypto dependencies.
+
+### Fixed
+- CLI no longer exits 0 silently when the checkout is unbuilt.
+### Added
+- Hosted subscription billing with signed webhooks, deduplication and daily
+  provider reconciliation; local grace is cleared when the provider reports an
+  already-ended period.
+- Control-plane health and contact routes.
+
 All notable changes are tracked here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); we use [Semantic Versioning](https://semver.org/).
 
 ## [2.0.4] - 2026-12-02
