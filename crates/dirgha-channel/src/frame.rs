@@ -14,6 +14,8 @@ pub enum FrameKind {
     Observation = 3,
     /// A refusal from either side: `{"code": ..., "detail": ...}`.
     Error = 4,
+    /// The opening frame of a session: a fresh session id and the sender's channel fingerprint.
+    Session = 5,
 }
 
 impl FrameKind {
@@ -27,6 +29,7 @@ impl FrameKind {
             2 => Some(Self::Action),
             3 => Some(Self::Observation),
             4 => Some(Self::Error),
+            5 => Some(Self::Session),
             _ => None,
         }
     }
@@ -37,6 +40,7 @@ impl FrameKind {
             Self::Action => "action",
             Self::Observation => "observation",
             Self::Error => "error",
+            Self::Session => "session",
         }
     }
 }

@@ -32,6 +32,12 @@ pub enum ChannelError {
     Unpaired { observed: String },
     #[error("PAIRING_MISMATCH: paired fingerprint is {known} but the peer presented {observed}; both are printed and the connection is closed, never prompted")]
     PairingMismatch { known: String, observed: String },
+    #[error("PEER_REVOKED: peer {fingerprint} was revoked at {at_unix} ({reason}) and is refused before any frame is read")]
+    Revoked { fingerprint: String, reason: String, at_unix: u64 },
+    #[error("SESSION_INVALID: {0}")]
+    Session(String),
+    #[error("REPLAY_REFUSED: {0}")]
+    Replay(String),
 }
 
 /// A human-comparable fingerprint: BLAKE3 of the static public key, in four groups of eight hex
@@ -175,12 +181,23 @@ pub struct Channel<S: Read + Write> {
     transport: TransportState,
     peer_static: Vec<u8>,
     peer_fingerprint: String,
+    /// Ciphertext read from the socket but not yet consumed as a message. Kept so a read that
+    /// times out mid-message resumes exactly where it stopped instead of losing framing.
+    rx: Vec<u8>,
+    /// The chunks of a frame whose final chunk has not arrived yet.
+    pending: Option<PendingFrame>,
+}
+
+#[derive(Default)]
+struct PendingFrame {
+    kind: Option<FrameKind>,
+    body: Vec<u8>,
 }
 
 impl<S: Read + Write> Channel<S> {
     fn new(io: S, transport: TransportState, peer_static: Vec<u8>) -> Self {
         let peer_fingerprint = fingerprint_of(&peer_static);
-        Self { io, transport, peer_static, peer_fingerprint }
+        Self { io, transport, peer_static, peer_fingerprint, rx: Vec::new(), pending: None }
     }
 
     pub fn peer_fingerprint(&self) -> &str {
@@ -189,6 +206,19 @@ impl<S: Read + Write> Channel<S> {
 
     pub fn peer_static(&self) -> &[u8] {
         &self.peer_static
+    }
+
+    /// The socket, for the two things a caller must set itself: a read timeout, and nothing else.
+    /// A timeout is what makes [`Channel::try_recv`] return `Ok(None)` instead of blocking, which
+    /// is how a host notices a dead peer while a command is still running. Set it *after* the
+    /// handshake: the handshake reads with `read_exact`, which must not be interrupted.
+    pub fn io_mut(&mut self) -> &mut S {
+        &mut self.io
+    }
+
+    /// Bytes already read but not yet turned into a frame. Zero between frames.
+    pub fn buffered_bytes(&self) -> usize {
+        self.rx.len()
     }
 
     /// Send one logical frame, chunked to fit a Noise message.
@@ -222,17 +252,32 @@ impl<S: Read + Write> Channel<S> {
     }
 
     /// Give the stream back. A caller that has just written a refusal uses this to half-close
-    /// and drain, so the peer reads the frame instead of a reset.
+    /// and drain, so the peer reads the frame instead of a reset. Any bytes buffered mid-frame are
+    /// discarded with the channel.
     pub fn into_io(self) -> S {
         self.io
     }
 
-    /// Receive one logical frame, reassembling its chunks.
+    /// Receive one logical frame, reassembling its chunks. Blocks until a whole frame arrives.
     pub fn recv(&mut self) -> Result<Frame, ChannelError> {
-        let mut kind: Option<FrameKind> = None;
-        let mut body = Vec::new();
         loop {
-            let ciphertext = read_message(&mut self.io)?;
+            if let Some(frame) = self.try_recv()? {
+                return Ok(frame);
+            }
+        }
+    }
+
+    /// Receive one logical frame if one is complete, `Ok(None)` if the socket has nothing yet.
+    ///
+    /// When the socket carries a read timeout, a timeout surfaces as `Ok(None)` — never as an
+    /// error and never as lost bytes: partial messages and partial frames are kept in `rx` and
+    /// `pending`. A closed peer is `Err(ChannelError::Io(_))` with `UnexpectedEof`.
+    pub fn try_recv(&mut self) -> Result<Option<Frame>, ChannelError> {
+        loop {
+            let ciphertext = match self.next_message()? {
+                Some(message) => message,
+                None => return Ok(None),
+            };
             let mut plain = vec![0u8; ciphertext.len()];
             let len = self.transport.read_message(&ciphertext, &mut plain).map_err(transport_err)?;
             plain.truncate(len);
@@ -242,22 +287,68 @@ impl<S: Read + Write> Channel<S> {
 
             let chunk_kind = FrameKind::from_u8(plain[0])
                 .ok_or_else(|| ChannelError::Frame(format!("unknown frame kind {}", plain[0])))?;
-            match kind {
+            let pending = self.pending.get_or_insert_with(PendingFrame::default);
+            match pending.kind {
                 Some(seen) if seen != chunk_kind => {
                     return Err(ChannelError::Frame("chunks of one frame disagreed on its kind".to_string()))
                 }
-                _ => kind = Some(chunk_kind),
+                _ => pending.kind = Some(chunk_kind),
             }
 
-            if body.len() + (plain.len() - 2) > MAX_FRAME_BYTES {
+            if pending.body.len() + (plain.len() - 2) > MAX_FRAME_BYTES {
                 return Err(ChannelError::Frame("frame exceeds the size cap".to_string()));
             }
-            body.extend_from_slice(&plain[2..]);
+            pending.body.extend_from_slice(&plain[2..]);
 
             if plain[1] == 0 {
-                return Ok(Frame { kind: chunk_kind, body });
+                let done = self.pending.take().unwrap_or_default();
+                return Ok(Some(Frame { kind: done.kind.unwrap_or(chunk_kind), body: done.body }));
             }
         }
+    }
+
+    /// Pull one length-prefixed Noise message out of `rx`, or `Ok(None)` if the socket has nothing
+    /// more for now. A timeout leaves `rx` untouched at whatever prefix arrived.
+    fn next_message(&mut self) -> Result<Option<Vec<u8>>, ChannelError> {
+        if self.rx.len() < 4 && !self.fill(4)? {
+            return Ok(None);
+        }
+        let len = u32::from_be_bytes([self.rx[0], self.rx[1], self.rx[2], self.rx[3]]) as usize;
+        if len == 0 || len > MAX_NOISE_MESSAGE {
+            return Err(ChannelError::Frame(format!("channel message length {len} out of range")));
+        }
+        if self.rx.len() < 4 + len && !self.fill(4 + len)? {
+            return Ok(None);
+        }
+        let mut rest = self.rx.split_off(4);
+        let tail = rest.split_off(len);
+        self.rx = tail;
+        Ok(Some(rest))
+    }
+
+    /// Read until `needed` bytes are buffered. Returns false when the socket timed out first.
+    fn fill(&mut self, needed: usize) -> Result<bool, ChannelError> {
+        let mut buf = [0u8; 8 * 1024];
+        while self.rx.len() < needed {
+            match self.io.read(&mut buf) {
+                Ok(0) => {
+                    return Err(ChannelError::Io(std::io::Error::new(
+                        std::io::ErrorKind::UnexpectedEof,
+                        "the peer closed the channel",
+                    )))
+                }
+                Ok(read) => self.rx.extend_from_slice(&buf[..read]),
+                Err(error)
+                    if error.kind() == std::io::ErrorKind::WouldBlock
+                        || error.kind() == std::io::ErrorKind::TimedOut =>
+                {
+                    return Ok(false)
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(ChannelError::Io(error)),
+            }
+        }
+        Ok(true)
     }
 }
 

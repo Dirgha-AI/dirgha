@@ -67,6 +67,30 @@ export interface HostObservationShape {
   receipt: Record<string, unknown> & { action_id?: string; host_id?: string };
 }
 
+/** The envelope that crosses the wire, unchanged from what `ActionEnvelope` deserialises. */
+export interface SignedActionEnvelope {
+  action_id: string;
+  host_id: string;
+  verb: string;
+  command: string;
+  timeout_ms: number;
+  issued_at_unix: number;
+  signer_public_key_hex: string;
+  signature_hex: string;
+  [field: string]: unknown;
+}
+
+/** A refusal raised while building an envelope. Carries the same codes the loopback path reports. */
+export class HostSigningError extends Error {
+  constructor(
+    readonly code: string,
+    detail: string,
+  ) {
+    super(`${code}: ${detail}`);
+    this.name = "HostSigningError";
+  }
+}
+
 export function defaultManifestPath(): string {
   return process.env.DIRGHA_HOSTD_MANIFEST ?? join(homedir(), ".dirgha", "hostd", "manifest.json");
 }
@@ -126,6 +150,42 @@ export async function readHostManifest(path: string): Promise<HostManifestShape>
   return manifest;
 }
 
+/**
+ * Build and sign one envelope against a host manifest. Shared by the loopback `host_exec` path and
+ * the remote session path, so the canonical signing bytes and the registered-signer check exist in
+ * exactly one place.
+ */
+export async function signHostAction(
+  manifest: HostManifestShape,
+  command: string,
+  timeoutMs: number,
+): Promise<SignedActionEnvelope> {
+  let signingKey: KeyObject;
+  try {
+    const seed = Buffer.from((await readFile(manifest.client_key_path, "utf8")).trim(), "hex");
+    signingKey = privateKeyFromSeed(seed);
+  } catch (error) {
+    throw new HostSigningError("HOST_KEY_INVALID", (error as Error).message);
+  }
+  const operatorKeyHex = publicKeyHex(signingKey);
+  if (!manifest.authorized_signer_public_keys?.includes(operatorKeyHex)) {
+    throw new HostSigningError("HOST_KEY_INVALID", `operator key is not registered with host '${manifest.host.id}'`);
+  }
+
+  const envelope: SignedActionEnvelope = {
+    action_id: randomBytes(16).toString("hex"),
+    host_id: manifest.host.id,
+    verb: "run",
+    command,
+    timeout_ms: timeoutMs,
+    issued_at_unix: Math.floor(Date.now() / 1000),
+    signer_public_key_hex: operatorKeyHex,
+    signature_hex: "",
+  };
+  envelope.signature_hex = ed25519Sign(null, actionSigningMessage(envelope), signingKey).toString("hex");
+  return envelope;
+}
+
 export const hostExecTool: Tool = {
   name: "host_exec",
   description:
@@ -176,29 +236,13 @@ export const hostExecTool: Tool = {
       return fail(`VERB_NOT_SUPPORTED: host '${manifest.host.id}' does not advertise 'run'`);
     }
 
-    let signingKey: KeyObject;
+    let envelope: SignedActionEnvelope;
     try {
-      const seed = Buffer.from((await readFile(manifest.client_key_path, "utf8")).trim(), "hex");
-      signingKey = privateKeyFromSeed(seed);
+      envelope = await signHostAction(manifest, command, timeoutMs);
     } catch (error) {
-      return fail(`HOST_KEY_INVALID: ${(error as Error).message}`);
+      const signing = error as HostSigningError;
+      return fail(`${signing.code ?? "HOST_KEY_INVALID"}: ${signing.message.replace(/^HOST_KEY_INVALID: /, "")}`);
     }
-    const operatorKeyHex = publicKeyHex(signingKey);
-    if (!manifest.authorized_signer_public_keys?.includes(operatorKeyHex)) {
-      return fail(`HOST_KEY_INVALID: operator key is not registered with host '${manifest.host.id}'`);
-    }
-
-    const envelope = {
-      action_id: randomBytes(16).toString("hex"),
-      host_id: manifest.host.id,
-      verb: "run",
-      command,
-      timeout_ms: timeoutMs,
-      issued_at_unix: Math.floor(Date.now() / 1000),
-      signer_public_key_hex: operatorKeyHex,
-      signature_hex: "",
-    };
-    envelope.signature_hex = ed25519Sign(null, actionSigningMessage(envelope), signingKey).toString("hex");
 
     let status: number;
     let body: string;

@@ -9,7 +9,10 @@
 //!   process stopped.
 //! - `pairing_mismatch_prints_both_fingerprints_and_fails` — TOFU never prompts.
 
-use dirgha_channel::{ChannelKey, Frame, FrameKind, OrchestratorHandshake, RELAY_PREAMBLE, ROLE_ORCHESTRATOR};
+use dirgha_channel::{
+    Channel, ChannelKey, ChannelRole, Frame, FrameKind, OrchestratorHandshake, SessionHello, SessionId, RELAY_PREAMBLE,
+    ROLE_ORCHESTRATOR,
+};
 use dirgha_core::host::ActionEnvelope;
 use dirgha_hostd::{verify_ledger_file, HostState, VERB_RUN};
 use dirgha_relay::{bind, serve, RelayHandle, RelayLog};
@@ -133,13 +136,70 @@ fn spawn_connect(dir: &Path, relay: SocketAddr, slot: &str, extra: &[&str]) -> C
     command.spawn().expect("dial-out daemon failed to start")
 }
 
-fn connect_orchestrator(relay: SocketAddr, slot: &str, key: &ChannelKey) -> dirgha_channel::Channel<TcpStream> {
+fn connect_orchestrator(relay: SocketAddr, slot: &str, key: &ChannelKey) -> Channel<TcpStream> {
     let mut stream = TcpStream::connect(relay).unwrap();
     stream
         .write_all(format!("{RELAY_PREAMBLE} {slot} {ROLE_ORCHESTRATOR}\n").as_bytes())
         .unwrap();
     stream.flush().unwrap();
     OrchestratorHandshake::new(key).unwrap().perform(stream).unwrap()
+}
+
+/// Read the host's opening session frame and answer with the orchestrator's. Returns both halves:
+/// the host's hello and the session id this orchestrator contributed. A connection without this
+/// exchange is refused before an action is parsed.
+fn open_session(channel: &mut Channel<TcpStream>, key: &ChannelKey) -> (SessionHello, SessionId) {
+    let frame = channel.recv().expect("the host must open with a session frame");
+    let hello = SessionHello::from_frame(&frame).expect("the host's first frame must be a session hello");
+    assert_eq!(hello.role().unwrap(), ChannelRole::Host);
+    let ours = SessionId::generate().unwrap();
+    channel
+        .send(&SessionHello::new(ChannelRole::Orchestrator, &ours, &key.fingerprint()).frame())
+        .unwrap();
+    (hello, ours)
+}
+
+/// Read the host's Hello frame and return its JSON.
+fn read_hello(channel: &mut Channel<TcpStream>) -> serde_json::Value {
+    let frame = channel.recv().expect("the host must send a hello after its session frame");
+    assert_eq!(frame.kind, FrameKind::Hello, "{}", frame.body_str());
+    serde_json::from_str(&frame.body_str()).unwrap()
+}
+
+/// Read frames until one matches, giving up after `seconds`.
+fn recv_until(channel: &mut Channel<TcpStream>, seconds: u64, mut matches: impl FnMut(&Frame) -> bool) -> Frame {
+    channel.io_mut().set_read_timeout(Some(Duration::from_millis(50))).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(seconds);
+    loop {
+        assert!(Instant::now() < deadline, "no matching frame arrived within {seconds}s");
+        if let Some(frame) = channel.try_recv().expect("the channel closed while waiting") {
+            if matches(&frame) {
+                return frame;
+            }
+        }
+    }
+}
+
+fn recv_error(channel: &mut Channel<TcpStream>, seconds: u64) -> String {
+    let frame = recv_until(channel, seconds, |frame| frame.kind == FrameKind::Error);
+    frame.error_code().unwrap_or_else(|| panic!("refusal carries no code: {}", frame.body_str()))
+}
+
+fn recv_observation(channel: &mut Channel<TcpStream>, seconds: u64) -> dirgha_core::host::Observation {
+    let frame = recv_until(channel, seconds, |frame| frame.kind == FrameKind::Observation);
+    serde_json::from_str(&frame.body_str()).unwrap()
+}
+
+/// Wait until the relay has logged `count` occurrences of `needle`, or fail.
+fn wait_for_count(running: &Running, needle: &str, count: usize) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while Instant::now() < deadline {
+        if running.log().matches(needle).count() >= count {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    panic!("relay never logged {count} x '{needle}'; log:\n{}", running.log());
 }
 
 fn finish(child: Child) -> (String, String) {
@@ -206,11 +266,12 @@ fn hostd_opens_no_inbound_listener() {
     let mut child = spawn_connect(&dir, relay.addr(), &slot, &[]);
     relay.wait_for("role=host");
 
-    // Complete the handshake and read the host's hello: the daemon is now fully in dial-out mode
-    // and serving, which is the state the sample is taken in.
+    // Complete the handshake and read the host's session frame and hello: the daemon is now fully
+    // in dial-out mode and serving, which is the state the sample is taken in.
     let mut channel = connect_orchestrator(relay.addr(), &slot, &orchestrator_key);
-    let hello = channel.recv().unwrap();
-    assert_eq!(hello.kind, FrameKind::Hello, "{}", hello.body_str());
+    let session = open_session(&mut channel, &orchestrator_key);
+    let hello = read_hello(&mut channel);
+    assert_eq!(hello["session_id"], serde_json::json!(session.0.session_id));
 
     let pid = child.id();
     assert!(child.try_wait().unwrap().is_none(), "the daemon exited before it could be sampled");
@@ -357,14 +418,14 @@ fn action_over_dialout_channel_verifies_offline() {
 
     let mut channel = connect_orchestrator(relay.addr(), &slot, &orchestrator_key);
     assert_eq!(
-        channel.peer_fingerprint(),
-        host_channel_fingerprint,
+        dirgha_channel::normalize_fingerprint(channel.peer_fingerprint()),
+        dirgha_channel::normalize_fingerprint(&host_channel_fingerprint),
         "the orchestrator must be talking to the host a human paired with"
     );
 
-    let hello = channel.recv().unwrap();
-    assert_eq!(hello.kind, FrameKind::Hello, "{}", hello.body_str());
-    let hello: serde_json::Value = serde_json::from_str(&hello.body_str()).unwrap();
+    let _ = open_session(&mut channel, &orchestrator_key);
+    let hello = read_hello(&mut channel);
+    let hello: serde_json::Value = hello;
     assert_eq!(hello["host"]["id"], serde_json::json!(host.id));
 
     // The channel key is not the host identity key and not the operator credential.
@@ -432,4 +493,357 @@ fn the_approval_domain_is_the_host_domain() {
     let receipt = authorise("host-abc123", "echo hi");
     assert_eq!(receipt.approval_domain, host_domain("host-abc123"));
     let _: HostGrant = HostGrant::issue("HOST-EXEC-01", "host-abc123", &"2".repeat(32), "echo hi").unwrap();
+}
+
+// ---------------------------------------------------------------------------------------------
+// Session establishment, replay, reconnect, cancellation, rotation and revocation.
+// ---------------------------------------------------------------------------------------------
+
+/// A command that takes long enough to be interrupted, then leaves a marker only if it finished.
+fn slow_marker_command(marker: &Path) -> String {
+    let marker = marker.display();
+    if cfg!(windows) {
+        format!("ping -n 6 127.0.0.1 >nul & echo done > \"{marker}\"")
+    } else {
+        format!("sleep 5; echo done > \"{marker}\"")
+    }
+}
+
+/// A command that takes about two seconds, so a second action is queued behind it.
+fn slow_command() -> &'static str {
+    if cfg!(windows) {
+        "ping -n 3 127.0.0.1 >nul"
+    } else {
+        "sleep 2"
+    }
+}
+
+/// Sign one envelope with the operator credential the manifest registered.
+fn signed_envelope(state: &HostState, command: &str) -> ActionEnvelope {
+    let client = state.manifest.client_signing_key().unwrap();
+    ActionEnvelope::unsigned(&state.manifest.host, VERB_RUN, command, 15_000, dirgha_hostd::unix_now())
+        .unwrap()
+        .sign(&client)
+        .unwrap()
+}
+
+#[test]
+fn an_action_without_a_session_is_refused_before_it_is_parsed() {
+    let dir = temp_dir("nosession");
+    let state = init_host(&dir);
+    let orchestrator_key = ChannelKey::generate().unwrap();
+    pair(&dir, &orchestrator_key.fingerprint());
+
+    let relay = start_relay();
+    let slot = slot();
+    let child = spawn_connect(&dir, relay.addr(), &slot, &[]);
+    relay.wait_for("role=host");
+
+    let mut channel = connect_orchestrator(relay.addr(), &slot, &orchestrator_key);
+    let host_session = SessionHello::from_frame(&channel.recv().unwrap()).unwrap();
+    assert_eq!(host_session.role().unwrap(), ChannelRole::Host);
+
+    // A validly signed envelope, submitted before the orchestrator opened its half of the session.
+    let marker = dir.join("must-not-run.txt");
+    let envelope = signed_envelope(&state, &format!("echo proof > \"{}\"", marker.display()));
+    channel.send(&Frame::new(FrameKind::Action, serde_json::to_vec(&envelope).unwrap())).unwrap();
+
+    assert_eq!(recv_error(&mut channel, 10), "SESSION_REQUIRED");
+    assert!(!marker.exists(), "an action outside a session must never run");
+
+    let (_stdout, stderr) = stop(child);
+    assert!(stderr.contains("must open a session before sending an action"), "{stderr}");
+    assert!(!Path::new(&state.manifest.ledger_path).exists());
+}
+
+#[test]
+fn a_channel_key_that_is_not_the_expected_one_is_refused_before_pairing() {
+    let dir = temp_dir("expect");
+    init_host(&dir);
+    let expected = ChannelKey::generate().unwrap();
+    pair(&dir, &expected.fingerprint());
+
+    let relay = start_relay();
+    let slot = slot();
+    let child = spawn_connect(&dir, relay.addr(), &slot, &["--expect", &expected.fingerprint()]);
+    relay.wait_for("role=host");
+
+    let other = ChannelKey::generate().unwrap();
+    let mut channel = connect_orchestrator(relay.addr(), &slot, &other);
+    assert_eq!(recv_error(&mut channel, 10), "PAIRING_MISMATCH");
+
+    let (_stdout, stderr) = stop(child);
+    assert!(stderr.contains(&expected.fingerprint()), "the expected key must be printed: {stderr}");
+    assert!(stderr.contains(&other.fingerprint()), "the observed key must be printed: {stderr}");
+    assert!(!stderr.to_lowercase().contains("accept?"), "a mismatch is never a prompt: {stderr}");
+}
+
+#[test]
+fn a_replayed_action_is_refused_not_re_run() {
+    let dir = temp_dir("replay");
+    let state = init_host(&dir);
+    let host = state.manifest.host.clone();
+    let orchestrator_key = ChannelKey::generate().unwrap();
+    pair(&dir, &orchestrator_key.fingerprint());
+
+    let relay = start_relay();
+    let slot = slot();
+    let child = spawn_connect(&dir, relay.addr(), &slot, &["--reconnect-attempts", "3"]);
+    relay.wait_for("role=host");
+
+    let mut channel = connect_orchestrator(relay.addr(), &slot, &orchestrator_key);
+    let _ = open_session(&mut channel, &orchestrator_key);
+    read_hello(&mut channel);
+
+    let envelope = signed_envelope(&state, "echo once");
+    let bytes = serde_json::to_vec(&envelope).unwrap();
+    channel.send(&Frame::new(FrameKind::Action, bytes.clone())).unwrap();
+    let observation = recv_observation(&mut channel, 20);
+    assert_eq!(observation.exit_code, Some(0));
+
+    // Same session, same envelope: the session guard refuses the duplicate.
+    channel.send(&Frame::new(FrameKind::Action, bytes.clone())).unwrap();
+    assert_eq!(recv_error(&mut channel, 10), "REPLAY_REFUSED");
+
+    // Fresh session, same envelope: the ledger-backed admission check refuses it there too.
+    drop(channel);
+    wait_for_count(&relay, "role=host", 2);
+    let mut second = connect_orchestrator(relay.addr(), &slot, &orchestrator_key);
+    let _ = open_session(&mut second, &orchestrator_key);
+    read_hello(&mut second);
+    second.send(&Frame::new(FrameKind::Action, bytes)).unwrap();
+    assert_eq!(recv_error(&mut second, 20), "REPLAY_ACTION");
+
+    let (_stdout, stderr) = stop(child);
+    assert!(stderr.is_empty() || !stderr.contains("panicked"), "{stderr}");
+    let ledger = Path::new(&state.manifest.ledger_path);
+    assert_eq!(
+        verify_ledger_file(ledger, &host.public_key_hex).unwrap(),
+        1,
+        "the command must have run exactly once across both sessions"
+    );
+}
+
+#[test]
+fn a_dropped_channel_reconnects_and_serves_a_second_session() {
+    let dir = temp_dir("reconnect");
+    let state = init_host(&dir);
+    let orchestrator_key = ChannelKey::generate().unwrap();
+    pair(&dir, &orchestrator_key.fingerprint());
+
+    let relay = start_relay();
+    let slot = slot();
+    let mut child = spawn_connect(&dir, relay.addr(), &slot, &["--reconnect-attempts", "3"]);
+    relay.wait_for("role=host");
+
+    let mut first = connect_orchestrator(relay.addr(), &slot, &orchestrator_key);
+    let _ = open_session(&mut first, &orchestrator_key);
+    read_hello(&mut first);
+    first
+        .send(&Frame::new(FrameKind::Action, serde_json::to_vec(&signed_envelope(&state, "echo first")).unwrap()))
+        .unwrap();
+    assert_eq!(recv_observation(&mut first, 20).exit_code, Some(0));
+
+    drop(first);
+    wait_for_count(&relay, "role=host", 2);
+    assert!(child.try_wait().unwrap().is_none(), "the daemon must survive the drop and reconnect");
+
+    let mut second = connect_orchestrator(relay.addr(), &slot, &orchestrator_key);
+    let session = open_session(&mut second, &orchestrator_key);
+    read_hello(&mut second);
+    second
+        .send(&Frame::new(FrameKind::Action, serde_json::to_vec(&signed_envelope(&state, "echo second")).unwrap()))
+        .unwrap();
+    let observation = recv_observation(&mut second, 20);
+    assert_eq!(observation.exit_code, Some(0));
+
+    let (stdout, _stderr) = stop(child);
+    assert!(stdout.contains("reconnect 1/3"), "the reconnect must be bounded and reported: {stdout}");
+    assert!(stdout.contains(session.1.as_str()), "the second session must be named: {stdout}");
+    assert_eq!(verify_ledger_file(Path::new(&state.manifest.ledger_path), &state.manifest.host.public_key_hex).unwrap(), 2);
+    assert_eq!(relay.relay.stats().pairs, 2, "the relay spliced two sessions");
+}
+
+#[test]
+fn a_disconnect_cancels_the_running_command_and_leaves_no_marker() {
+    let dir = temp_dir("cancel");
+    let state = init_host(&dir);
+    let orchestrator_key = ChannelKey::generate().unwrap();
+    pair(&dir, &orchestrator_key.fingerprint());
+
+    let relay = start_relay();
+    let slot = slot();
+    let child = spawn_connect(&dir, relay.addr(), &slot, &["--reconnect-attempts", "3"]);
+    relay.wait_for("role=host");
+
+    let mut channel = connect_orchestrator(relay.addr(), &slot, &orchestrator_key);
+    let _ = open_session(&mut channel, &orchestrator_key);
+    read_hello(&mut channel);
+
+    let marker = dir.join("must-not-finish.txt");
+    let envelope = signed_envelope(&state, &slow_marker_command(&marker));
+    channel.send(&Frame::new(FrameKind::Action, serde_json::to_vec(&envelope).unwrap())).unwrap();
+
+    // Let the host start the command, then take the channel away from it.
+    std::thread::sleep(Duration::from_millis(600));
+    assert!(!marker.exists(), "the command finished before the disconnect; the test proves nothing");
+    drop(channel);
+
+    // The command needs five seconds to reach its marker. Two is enough to show it was killed.
+    std::thread::sleep(Duration::from_secs(3));
+    assert!(!marker.exists(), "the command outlived the channel that asked for it");
+
+    let (stdout, _stderr) = stop(child);
+    assert!(stdout.contains("cancelling in-flight work"), "the host must say it cancelled: {stdout}");
+}
+
+#[test]
+fn an_inbound_queue_bound_refuses_the_third_action() {
+    let dir = temp_dir("queue");
+    let state = init_host(&dir);
+    let orchestrator_key = ChannelKey::generate().unwrap();
+    pair(&dir, &orchestrator_key.fingerprint());
+
+    let relay = start_relay();
+    let slot = slot();
+    let child = spawn_connect(&dir, relay.addr(), &slot, &["--queue", "1", "--reconnect-attempts", "1"]);
+    relay.wait_for("role=host");
+
+    let mut channel = connect_orchestrator(relay.addr(), &slot, &orchestrator_key);
+    let _ = open_session(&mut channel, &orchestrator_key);
+    read_hello(&mut channel);
+
+    for command in [slow_command(), "echo two", "echo three"] {
+        let envelope = signed_envelope(&state, command);
+        channel.send(&Frame::new(FrameKind::Action, serde_json::to_vec(&envelope).unwrap())).unwrap();
+    }
+
+    channel.io_mut().set_read_timeout(Some(Duration::from_millis(50))).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let (mut observations, mut errors) = (0usize, Vec::new());
+    while Instant::now() < deadline && !(observations == 2 && !errors.is_empty()) {
+        if let Some(frame) = channel.try_recv().unwrap() {
+            match frame.kind {
+                FrameKind::Observation => observations += 1,
+                FrameKind::Error => errors.push(frame.error_code().unwrap_or_default()),
+                _ => {}
+            }
+        }
+    }
+    let (_stdout, _stderr) = stop(child);
+
+    assert_eq!(observations, 2, "the queued action must still run");
+    assert_eq!(errors, vec!["QUEUE_FULL".to_string()], "the third action must be refused, not silently dropped");
+    assert_eq!(
+        verify_ledger_file(Path::new(&state.manifest.ledger_path), &state.manifest.host.public_key_hex).unwrap(),
+        2,
+        "a refused action must not be recorded as executed"
+    );
+}
+
+#[test]
+fn a_revoked_orchestrator_is_refused_even_while_paired() {
+    let dir = temp_dir("revoked");
+    init_host(&dir);
+    let orchestrator_key = ChannelKey::generate().unwrap();
+    pair(&dir, &orchestrator_key.fingerprint());
+
+    let revoked = run_hostd(&[
+        "revoke",
+        "--state",
+        &dir.to_string_lossy(),
+        "--fingerprint",
+        &orchestrator_key.fingerprint(),
+        "--reason",
+        "operator withdrew the pairing",
+    ]);
+    assert!(revoked.status.success(), "{}", String::from_utf8_lossy(&revoked.stderr));
+
+    let relay = start_relay();
+    let slot = slot();
+    let child = spawn_connect(&dir, relay.addr(), &slot, &["--reconnect-attempts", "2"]);
+    relay.wait_for("role=host");
+
+    let mut channel = connect_orchestrator(relay.addr(), &slot, &orchestrator_key);
+    assert_eq!(recv_error(&mut channel, 10), "PEER_REVOKED");
+
+    let (_stdout, stderr) = stop(child);
+    assert!(stderr.contains("PEER_REVOKED"), "{stderr}");
+    assert!(stderr.contains("operator withdrew the pairing"), "the reason must be printed: {stderr}");
+    assert!(dir.join("paired.json").exists(), "revocation is stronger than the pairing record, which stays on disk");
+}
+
+#[test]
+fn a_rotated_channel_key_changes_the_fingerprint_the_host_presents() {
+    let dir = temp_dir("rotate");
+    init_host(&dir);
+    let before = channel_fingerprint(&dir);
+
+    let rotated = run_hostd(&["rotate-key", "--state", &dir.to_string_lossy()]);
+    assert!(rotated.status.success(), "{}", String::from_utf8_lossy(&rotated.stderr));
+    let after = channel_fingerprint(&dir);
+    assert_ne!(before, after, "a rotation must change the key a human compares");
+    let stdout = String::from_utf8_lossy(&rotated.stdout);
+    assert!(stdout.contains(&after), "the new fingerprint must be printed: {stdout}");
+    assert!(stdout.contains(&before), "the retired fingerprint must be named: {stdout}");
+
+    let orchestrator_key = ChannelKey::generate().unwrap();
+    pair(&dir, &orchestrator_key.fingerprint());
+    let relay = start_relay();
+    let slot = slot();
+    let child = spawn_connect(&dir, relay.addr(), &slot, &[]);
+    relay.wait_for("role=host");
+
+    let mut channel = connect_orchestrator(relay.addr(), &slot, &orchestrator_key);
+    let session = SessionHello::from_frame(&channel.recv().unwrap()).unwrap();
+    let _live = stop(child);
+    assert_eq!(dirgha_channel::display_fingerprint(&session.fingerprint()), after);
+    assert_ne!(dirgha_channel::display_fingerprint(&session.fingerprint()), before);
+}
+
+#[test]
+fn a_non_loopback_relay_needs_an_explicit_opt_in() {
+    let dir = temp_dir("remote");
+    init_host(&dir);
+    let output = run_hostd(&[
+        "connect",
+        "--state",
+        &dir.to_string_lossy(),
+        "--relay",
+        "198.51.100.7:7430",
+        "--slot",
+        &slot(),
+    ]);
+    assert!(!output.status.success(), "a remote relay must not start without --allow-remote");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("REMOTE_NOT_ENABLED"), "{stderr}");
+    assert!(stderr.contains("--allow-remote"), "the refusal must name the opt-in: {stderr}");
+}
+
+#[test]
+fn reconnect_gives_up_with_a_named_failure() {
+    let dir = temp_dir("exhausted");
+    init_host(&dir);
+    // A port nothing is listening on: bind it, learn the number, then let it go.
+    let closed = {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.local_addr().unwrap()
+    };
+
+    let output = run_hostd(&[
+        "connect",
+        "--state",
+        &dir.to_string_lossy(),
+        "--relay",
+        &closed.to_string(),
+        "--slot",
+        &slot(),
+        "--reconnect-attempts",
+        "1",
+        "--backoff-ms",
+        "20",
+    ]);
+    assert!(!output.status.success(), "a relay that never answers must end the run");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("RECONNECT_EXHAUSTED"), "{stderr}");
 }

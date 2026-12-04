@@ -4,7 +4,10 @@
 //! listening socket. No privileges, no configuration beyond a state directory.
 
 use dirgha_hostd::dialout::{dial_out, DialOutConfig};
-use dirgha_hostd::{bind, load_or_create_channel_key, serve, HostState, LOOPBACK};
+use dirgha_hostd::session::ReconnectPolicy;
+use dirgha_hostd::{
+    bind, load_or_create_channel_key, revoke_channel_peer, rotate_channel_key, serve, HostState, LOOPBACK,
+};
 use std::io::Write;
 use std::path::PathBuf;
 
@@ -78,16 +81,55 @@ fn main() {
                 Ok(key) => key,
                 Err(e) => fail(&format!("cannot load the channel key: {e}")),
             };
+            let mut reconnect = ReconnectPolicy::default();
+            if let Some(attempts) = flag("--reconnect-attempts").and_then(|value| value.parse::<u32>().ok()) {
+                reconnect.max_attempts = attempts;
+            }
+            if let Some(queue) = flag("--queue").and_then(|value| value.parse::<usize>().ok()) {
+                reconnect.queue_capacity = queue;
+            }
+            if let Some(backoff) = flag("--backoff-ms").and_then(|value| value.parse::<u64>().ok()) {
+                reconnect.initial_backoff_ms = backoff;
+                reconnect.max_backoff_ms = backoff.saturating_mul(10);
+            }
             let config = DialOutConfig {
                 relay,
                 slot,
                 pair_on_first_use: args.iter().any(|arg| arg == "--pair"),
                 expect_fingerprint: flag("--expect"),
+                allow_remote: args.iter().any(|arg| arg == "--allow-remote"),
+                reconnect,
             };
             if let Err(e) = dial_out(&state, &key, &config) {
                 fail(&format!("dial-out ended: {e}"));
             }
             let _ = std::io::stdout().flush();
+        }
+        "rotate-key" => match rotate_channel_key(&state_dir) {
+            Ok((key, previous)) => {
+                println!("dirgha-hostd: channel key rotated -> {}", key.fingerprint());
+                if !previous.is_empty() {
+                    println!(
+                        "dirgha-hostd: the orchestrator must pin the new fingerprint; {} is retired and will not authenticate again",
+                        dirgha_channel::display_fingerprint(&previous)
+                    );
+                }
+            }
+            Err(e) => fail(&format!("cannot rotate the channel key: {e}")),
+        },
+        "revoke" => {
+            let fingerprint = match flag("--fingerprint") {
+                Some(fingerprint) => fingerprint,
+                None => fail("revoke needs --fingerprint <the peer's channel fingerprint>"),
+            };
+            let reason = flag("--reason").unwrap_or_else(|| "revoked by the operator".to_string());
+            if let Err(e) = revoke_channel_peer(&state_dir, &fingerprint, &reason) {
+                fail(&format!("cannot revoke {fingerprint}: {e}"));
+            }
+            println!(
+                "dirgha-hostd: revoked {} ({reason}); the peer is refused before any frame is read",
+                dirgha_channel::display_fingerprint(&dirgha_channel::normalize_fingerprint(&fingerprint))
+            );
         }
         "fingerprint" => {
             if let Err(e) = print_fingerprint(&state_dir) {
@@ -182,7 +224,7 @@ fn print_fingerprint(state_dir: &std::path::Path) -> Result<(), String> {
 
 fn usage() {
     eprintln!(
-        "usage:\n  dirgha-hostd init  [--state <dir>] [--port <n>]\n  dirgha-hostd serve [--state <dir>] [--port <n>]\n  dirgha-hostd host  [--state <dir>]\n  dirgha-hostd fingerprint [--state <dir>]\n  dirgha-hostd pair  [--state <dir>] --fingerprint <orch-fingerprint> [--label <name>]\n  dirgha-hostd connect [--state <dir>] --relay <host:port> --slot <hex> [--pair] [--expect <fingerprint>]"
+        "usage:\n  dirgha-hostd init  [--state <dir>] [--port <n>]\n  dirgha-hostd serve [--state <dir>] [--port <n>]\n  dirgha-hostd host  [--state <dir>]\n  dirgha-hostd fingerprint [--state <dir>]\n  dirgha-hostd pair  [--state <dir>] --fingerprint <orch-fingerprint> [--label <name>]\n  dirgha-hostd connect [--state <dir>] --relay <host:port> --slot <hex> [--pair] [--expect <fingerprint>] [--allow-remote] [--reconnect-attempts <n>] [--queue <n>] [--backoff-ms <n>]\n  dirgha-hostd rotate-key [--state <dir>]\n  dirgha-hostd revoke [--state <dir>] --fingerprint <peer-fingerprint> [--reason <text>]"
     );
 }
 

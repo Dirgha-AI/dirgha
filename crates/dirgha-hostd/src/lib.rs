@@ -15,20 +15,23 @@
 //! all. The verification, execution and receipt code is the same for both.
 
 pub mod dialout;
+pub mod session;
 
 use dirgha_core::host::{
     host_id_for, verifying_key_from_hex, ActionEnvelope, Host, HostError, HostManifest, Observation,
     Receipt, ReceiptBody, CONTAINMENT_NONE, GENESIS_HASH, HOST_MANIFEST_SCHEMA,
 };
 use dirgha_core::verify_receipt_chain;
-use dirgha_channel::ChannelKey;
+use dirgha_channel::{ChannelKey, ChannelTrust};
 use ed25519_dalek::SigningKey;
 use serde_json::json;
+use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use thiserror::Error;
 
@@ -60,6 +63,10 @@ pub enum HostdError {
     KeySealing(String),
     #[error("CHANNEL: {0}")]
     Channel(#[from] dirgha_channel::ChannelError),
+    #[error("REMOTE_NOT_ENABLED: relay '{relay}' is not loopback; remote dial-out needs --allow-remote so enabling it is an explicit act")]
+    RemoteNotEnabled { relay: String },
+    #[error("RECONNECT_EXHAUSTED: gave up after {attempts} attempt(s); the last failure was {last}")]
+    ReconnectExhausted { attempts: u32, last: String },
 }
 
 /// One host's daemon state: what it registered, the key it signs with, where it writes.
@@ -67,6 +74,9 @@ pub enum HostdError {
 pub struct HostState {
     pub manifest: HostManifest,
     signing_key: SigningKey,
+    /// Action ids this host has already admitted. Seeded from the ledger, so a replay is refused
+    /// across a reconnect *and* across a restart; the ledger stays the authoritative record.
+    executed: Mutex<HashSet<String>>,
 }
 
 impl HostState {
@@ -101,14 +111,31 @@ impl HostState {
         };
         fs::write(dir.join("manifest.json"), manifest.to_json()?)?;
         fs::create_dir_all(dir.join("scratch"))?;
-        Ok(Self { manifest, signing_key })
+        let executed = executed_from(&manifest.ledger_path);
+        Ok(Self { manifest, signing_key, executed: Mutex::new(executed) })
     }
 
     pub fn load(dir: &Path) -> Result<Self, HostdError> {
         let manifest = HostManifest::load(dir.join("manifest.json"))?;
         let signing_key = load_host_identity_key(dir)?;
         fs::create_dir_all(dir.join("scratch"))?;
-        Ok(Self { manifest, signing_key })
+        let executed = executed_from(&manifest.ledger_path);
+        Ok(Self { manifest, signing_key, executed: Mutex::new(executed) })
+    }
+
+    /// True when this action id is already in the ledger (or was admitted since this process
+    /// started). Cheap enough to be the first check in front of execution.
+    pub fn already_executed(&self, action_id: &str) -> bool {
+        self.executed.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).contains(action_id)
+    }
+
+    /// Claim an action id for execution. Returns false when it was already claimed, which makes
+    /// admission atomic even if two connections are ever served at once.
+    pub fn claim_action(&self, action_id: &str) -> bool {
+        self.executed
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(action_id.to_string())
     }
 
     /// Seal this host's ledger as a segment head with K1, for an orchestrator to anchor.
@@ -349,36 +376,127 @@ fn dpapi_unseal(sealed: &[u8]) -> Result<Vec<u8>, HostdError> {
 
 /// The channel's static key: its own key, sealed exactly the way K1 is. Persisted as hex halves so
 /// the host can print a fingerprint for a human to compare while no connection is open.
+///
+/// The key now lives inside [`ChannelTrust`], which also carries the withdrawals and the history a
+/// rotation leaves behind. A state directory written before that file existed is migrated on first
+/// read: the single key becomes the active key and the old file is removed.
 pub fn load_or_create_channel_key(dir: &Path) -> Result<ChannelKey, HostdError> {
-    #[cfg(windows)]
-    {
-        let sealed = dir.join("channel.key.sealed");
-        if sealed.exists() {
-            let plain = dpapi_unseal(&fs::read(&sealed)?)?;
-            let text = String::from_utf8(plain).map_err(|e| HostdError::KeySealing(e.to_string()))?;
-            return ChannelKey::from_json(&text).map_err(|e| HostdError::KeySealing(e.to_string()));
-        }
-        let key = ChannelKey::generate().map_err(|e| HostdError::KeySealing(e.to_string()))?;
-        fs::write(&sealed, dpapi_seal(key.to_json().as_bytes())?)?;
-        Ok(key)
+    let trust = load_or_create_channel_trust(dir)?;
+    match trust.active_key().map_err(|e| HostdError::KeySealing(e.to_string()))? {
+        Some(key) => Ok(key),
+        None => Err(HostdError::KeySealing("the channel trust file holds no active key".to_string())),
     }
-    #[cfg(not(windows))]
-    {
-        if std::env::var("DIRGHA_HOSTD_ALLOW_PLAINTEXT_KEY").ok().as_deref() != Some("1") {
-            return Err(HostdError::KeySealing(
-                "no OS keystore binding exists for this platform; set DIRGHA_HOSTD_ALLOW_PLAINTEXT_KEY=1 to accept a 0600 plaintext channel key"
-                    .to_string(),
-            ));
-        }
-        let path = dir.join("channel.key");
-        if path.exists() {
-            return ChannelKey::from_json(&fs::read_to_string(&path)?)
-                .map_err(|e| HostdError::KeySealing(e.to_string()));
-        }
-        let key = ChannelKey::generate().map_err(|e| HostdError::KeySealing(e.to_string()))?;
-        fs::write(&path, key.to_json())?;
-        Ok(key)
+}
+
+/// File that carries the host's channel key, its withdrawn peers and its retired keys. It is
+/// sealed with the same wrapper K1 uses, so a state directory copied off the machine yields a
+/// DPAPI blob rather than either key.
+#[cfg(windows)]
+const CHANNEL_TRUST_FILE: &str = "channel-trust.sealed";
+#[cfg(not(windows))]
+const CHANNEL_TRUST_FILE: &str = "channel-trust.json";
+#[cfg(windows)]
+const LEGACY_CHANNEL_KEY_FILE: &str = "channel.key.sealed";
+#[cfg(not(windows))]
+const LEGACY_CHANNEL_KEY_FILE: &str = "channel.key";
+
+pub fn load_or_create_channel_trust(dir: &Path) -> Result<ChannelTrust, HostdError> {
+    fs::create_dir_all(dir)?;
+    let path = dir.join(CHANNEL_TRUST_FILE);
+    if path.exists() {
+        let plain = unseal_state(&fs::read(&path)?)?;
+        let text = String::from_utf8(plain).map_err(|e| HostdError::KeySealing(e.to_string()))?;
+        return ChannelTrust::parse(&text).map_err(|e| HostdError::KeySealing(e.to_string()));
     }
+
+    require_key_sealing()?;
+    let legacy = dir.join(LEGACY_CHANNEL_KEY_FILE);
+    let mut trust = ChannelTrust::default();
+    if legacy.exists() {
+        let plain = unseal_state(&fs::read(&legacy)?)?;
+        let text = String::from_utf8(plain).map_err(|e| HostdError::KeySealing(e.to_string()))?;
+        let key = ChannelKey::from_json(&text).map_err(|e| HostdError::KeySealing(e.to_string()))?;
+        trust.adopt(&key);
+        write_channel_trust(dir, &trust)?;
+        fs::remove_file(&legacy)?;
+        eprintln!("dirgha-hostd: migrated the channel key into {CHANNEL_TRUST_FILE}");
+        return Ok(trust);
+    }
+
+    let key = ChannelKey::generate().map_err(|e| HostdError::KeySealing(e.to_string()))?;
+    trust.adopt(&key);
+    write_channel_trust(dir, &trust)?;
+    Ok(trust)
+}
+
+pub fn write_channel_trust(dir: &Path, trust: &ChannelTrust) -> Result<(), HostdError> {
+    let text = trust.render().map_err(|e| HostdError::KeySealing(e.to_string()))?;
+    fs::create_dir_all(dir)?;
+    fs::write(dir.join(CHANNEL_TRUST_FILE), seal_state(text.as_bytes())?)?;
+    Ok(())
+}
+
+/// Generate a fresh channel key and retire the current one. The new fingerprint is what an
+/// orchestrator must pin next; the old one is kept only so an operator can name what changed.
+pub fn rotate_channel_key(dir: &Path) -> Result<(ChannelKey, String), HostdError> {
+    let mut trust = load_or_create_channel_trust(dir)?;
+    let previous = trust.active_key().map_err(|e| HostdError::KeySealing(e.to_string()))?;
+    let previous = previous.map(|key| key.fingerprint()).unwrap_or_default();
+    let next = trust.rotate(unix_now()).map_err(|e| HostdError::KeySealing(e.to_string()))?;
+    write_channel_trust(dir, &trust)?;
+    Ok((next, previous))
+}
+
+/// Withdraw a peer's channel fingerprint. A revoked peer is refused before any frame is read, even
+/// while the pairing record still names it.
+pub fn revoke_channel_peer(dir: &Path, fingerprint: &str, reason: &str) -> Result<(), HostdError> {
+    let mut trust = load_or_create_channel_trust(dir)?;
+    if dirgha_channel::normalize_fingerprint(fingerprint).len() != 32 {
+        return Err(HostdError::KeySealing(
+            "a fingerprint is 32 hex characters (four groups of eight, dashed or not)".to_string(),
+        ));
+    }
+    trust.revoke(fingerprint, reason, unix_now());
+    write_channel_trust(dir, &trust)?;
+    Ok(())
+}
+
+#[cfg(windows)]
+fn seal_state(plain: &[u8]) -> Result<Vec<u8>, HostdError> {
+    dpapi_seal(plain)
+}
+
+#[cfg(windows)]
+fn unseal_state(sealed: &[u8]) -> Result<Vec<u8>, HostdError> {
+    dpapi_unseal(sealed)
+}
+
+#[cfg(not(windows))]
+fn seal_state(plain: &[u8]) -> Result<Vec<u8>, HostdError> {
+    Ok(plain.to_vec())
+}
+
+#[cfg(not(windows))]
+fn unseal_state(sealed: &[u8]) -> Result<Vec<u8>, HostdError> {
+    Ok(sealed.to_vec())
+}
+
+/// Off Windows there is no OS keystore binding, so an unsealed channel key is only written when the
+/// operator says so out loud — the same opt-in the host identity key already requires.
+#[cfg(windows)]
+fn require_key_sealing() -> Result<(), HostdError> {
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn require_key_sealing() -> Result<(), HostdError> {
+    if std::env::var("DIRGHA_HOSTD_ALLOW_PLAINTEXT_KEY").ok().as_deref() != Some("1") {
+        return Err(HostdError::KeySealing(
+            "no OS keystore binding exists for this platform; set DIRGHA_HOSTD_ALLOW_PLAINTEXT_KEY=1 to accept a 0600 plaintext channel key"
+                .to_string(),
+        ));
+    }
+    Ok(())
 }
 
 /// Verify a ledger file offline with nothing but the host's public key.
@@ -387,6 +505,20 @@ pub fn verify_ledger_file(ledger: &Path, pubkey_hex: &str) -> Result<usize, Host
     let receipts = dirgha_core::host::read_receipts(ledger)?;
     verify_receipt_chain(&receipts, &key)?;
     Ok(receipts.len())
+}
+
+/// The action ids the ledger already records, so a replay is refused after a restart as well as
+/// inside one process. An unreadable ledger yields an empty set here and fails at append time,
+/// which is the same place it failed before this check existed.
+fn executed_from(ledger: &str) -> HashSet<String> {
+    let path = Path::new(ledger);
+    if !path.exists() {
+        return HashSet::new();
+    }
+    match dirgha_core::host::read_receipts(path) {
+        Ok(receipts) => receipts.into_iter().map(|receipt| receipt.action_id).collect(),
+        Err(_) => HashSet::new(),
+    }
 }
 
 /// A stable host id derived from the registered public key, so re-running `init` on the same
@@ -399,6 +531,8 @@ pub struct ExecOutcome {
     pub stdout: String,
     pub stderr: String,
     pub timed_out: bool,
+    /// The peer went away (or the operator aborted) and the child was killed before it finished.
+    pub cancelled: bool,
     pub duration_ms: u64,
 }
 
@@ -407,6 +541,18 @@ pub struct ExecOutcome {
 /// Output goes to scratch files rather than pipes so a killed child (or a grandchild that
 /// inherited the handle) can never deadlock the caller on a read.
 pub fn execute_command(command: &str, timeout: Duration, scratch: &Path) -> Result<ExecOutcome, HostdError> {
+    execute_command_cancellable(command, timeout, scratch, None)
+}
+
+/// The same, but the child is killed as soon as `cancel` trips. The dial-out transport trips that
+/// flag when the channel dies, so a command cannot outlive the session that asked for it and then
+/// leave an observation nobody will read.
+pub fn execute_command_cancellable(
+    command: &str,
+    timeout: Duration,
+    scratch: &Path,
+    cancel: Option<&crate::session::CancelFlag>,
+) -> Result<ExecOutcome, HostdError> {
     fs::create_dir_all(scratch)?;
     let stamp = format!("{}-{}", std::process::id(), unix_nanos());
     let out_path = scratch.join(format!("{stamp}.out"));
@@ -433,9 +579,15 @@ pub fn execute_command(command: &str, timeout: Duration, scratch: &Path) -> Resu
 
     let started = Instant::now();
     let mut timed_out = false;
+    let mut cancelled = false;
     let status = loop {
         match child.try_wait()? {
             Some(status) => break Some(status),
+            None if cancel.map(|flag| flag.is_cancelled()).unwrap_or(false) => {
+                cancelled = true;
+                let _ = child.kill();
+                break child.wait().ok();
+            }
             None if started.elapsed() >= timeout => {
                 timed_out = true;
                 let _ = child.kill();
@@ -447,17 +599,17 @@ pub fn execute_command(command: &str, timeout: Duration, scratch: &Path) -> Resu
     let duration_ms = started.elapsed().as_millis() as u64;
 
     let stdout = fs::read_to_string(&out_path).unwrap_or_default();
-    let stderr = fs::read_to_string(&err_path).unwrap_or_default();
+    let mut stderr = fs::read_to_string(&err_path).unwrap_or_default();
     let _ = fs::remove_file(&out_path);
     let _ = fs::remove_file(&err_path);
+    if cancelled {
+        if !stderr.is_empty() && !stderr.ends_with('\n') {
+            stderr.push('\n');
+        }
+        stderr.push_str("CANCELLED: the channel closed before the command finished; the child was killed");
+    }
 
-    Ok(ExecOutcome {
-        exit_code: status.and_then(|s| s.code()),
-        stdout,
-        stderr,
-        timed_out,
-        duration_ms,
-    })
+    Ok(ExecOutcome { exit_code: status.and_then(|s| s.code()), stdout, stderr, timed_out, cancelled, duration_ms })
 }
 
 /// Bind the loopback listener. `port == 0` lets the OS choose and the caller learns it from the
@@ -499,6 +651,24 @@ fn handle_connection(stream: &mut TcpStream, state: &HostState) -> io::Result<()
 /// by the loopback server and the dial-out channel, so both accept exactly the same envelopes and
 /// both refuse in the same words.
 pub fn run_action(state: &HostState, body: &[u8]) -> Result<Observation, (u16, String)> {
+    run_action_cancellable(state, body, None)
+}
+
+/// The same path with the cancellation flag the dial-out transport trips when its channel dies, so
+/// an action cannot keep a child alive after the session that asked for it is gone.
+///
+/// Two checks sit between the signature and execution, and both exist because a signature says a
+/// caller may act, not that it may act *now* and only once:
+///
+/// - `issued_at_unix` must be inside a freshness window (`ACTION_STALE` otherwise), which is what
+///   makes a recorded envelope useless to a relay that replays it later;
+/// - the action id must not already be admitted (`REPLAY_ACTION` otherwise), which is what makes a
+///   retry loop at-most-once instead of at-least-once.
+pub fn run_action_cancellable(
+    state: &HostState,
+    body: &[u8],
+    cancel: Option<&crate::session::CancelFlag>,
+) -> Result<Observation, (u16, String)> {
     let envelope: ActionEnvelope = match serde_json::from_slice(body) {
         Ok(envelope) => envelope,
         Err(e) => return Err((400, format!("ACTION_INVALID: {e}"))),
@@ -506,14 +676,43 @@ pub fn run_action(state: &HostState, body: &[u8]) -> Result<Observation, (u16, S
     if let Err(e) = envelope.verify(&state.manifest.host, &state.manifest.authorized_signer_public_keys) {
         return Err((403, e.to_string()));
     }
+    match crate::session::freshness(envelope.issued_at_unix, unix_now()) {
+        crate::session::Freshness::Fresh => {}
+        crate::session::Freshness::Stale { age } => {
+            return Err((
+                400,
+                format!(
+                    "ACTION_STALE: action '{}' was issued {age}s ago; the window is {}s",
+                    envelope.action_id,
+                    crate::session::MAX_ACTION_AGE_UNIX
+                ),
+            ))
+        }
+        crate::session::Freshness::Future { ahead } => {
+            return Err((
+                400,
+                format!("ACTION_STALE: action '{}' claims to be issued {ahead}s in the future", envelope.action_id),
+            ))
+        }
+    }
+    if !state.claim_action(&envelope.action_id) {
+        return Err((
+            409,
+            format!(
+                "REPLAY_ACTION: action '{}' was already admitted by this host; a replay is refused, never re-run",
+                envelope.action_id
+            ),
+        ));
+    }
     if envelope.verb != VERB_RUN || !state.manifest.host.supports(VERB_RUN) {
         return Err((409, format!("VERB_NOT_SUPPORTED: {}", envelope.verb)));
     }
 
-    let outcome = match execute_command(
+    let outcome = match execute_command_cancellable(
         &envelope.command,
         Duration::from_millis(envelope.timeout_ms.max(1)),
         &state.scratch_dir(),
+        cancel,
     ) {
         Ok(outcome) => outcome,
         Err(e) => return Err((500, e.to_string())),

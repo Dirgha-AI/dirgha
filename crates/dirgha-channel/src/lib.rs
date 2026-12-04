@@ -17,10 +17,20 @@
 mod frame;
 mod noise;
 mod pairing;
+mod session;
+mod trust;
 
 pub use frame::{Frame, FrameKind, MAX_FRAME_BYTES};
 pub use noise::{fingerprint_of, Channel, ChannelError, ChannelKey, HostHandshake, OrchestratorHandshake, NOISE_PATTERN};
 pub use pairing::{display_fingerprint, normalize_fingerprint, PairingCheck, PairingFile, PairingRecord, PAIRING_SCHEMA};
+pub use session::{
+    ChannelRole, ReplayGuard, SessionHello, SessionId, MAX_TRACKED_ACTIONS, MAX_TRACKED_SESSIONS, SESSION_ID_HEX,
+    SESSION_SCHEMA,
+};
+pub use trust::{
+    ChannelTrust, HostPin, HostPins, PinCheck, RetiredKey, Revocation, MAX_RETIRED_KEYS, MAX_REVOCATIONS, PIN_SCHEMA,
+    TRUST_SCHEMA,
+};
 
 /// The line each side sends in the clear before the handshake: `DIRGHA-RELAY/1 <slot> <role>`.
 /// A slot routes one host connection to one orchestrator connection; it is not a payload.
