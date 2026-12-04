@@ -91,8 +91,10 @@ export interface McpAllowedServer {
  */
 export interface PilotConfig {
   workspaceId: string | null;
-  /** Intake submissions allowed per client per ten minutes. */
+  /** Intake submissions allowed per client address per ten minutes. */
   intakeLimitPerWindow: number;
+  /** Intake submissions allowed per contact email per ten minutes. */
+  intakeEmailLimitPerWindow: number;
 }
 
 export interface AppConfig {
@@ -278,6 +280,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     pilot: {
       workspaceId: strFromEnv(env.DIRGHA_PILOT_WORKSPACE_ID),
       intakeLimitPerWindow: intFromEnv(env.DIRGHA_PILOT_INTAKE_LIMIT, 5),
+      intakeEmailLimitPerWindow: intFromEnv(env.DIRGHA_PILOT_INTAKE_EMAIL_LIMIT, 3),
     },
     acp: {
       agentCommand: strFromEnv(env.DIRGHA_ACP_AGENT_COMMAND),

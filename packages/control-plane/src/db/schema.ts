@@ -801,6 +801,44 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX IF NOT EXISTS pilot_events_request_idx
     ON pilot_events(request_id, created_at);
   `,
+  `
+  -- Pilot OS hardening (dirgha-M8). Idempotent by construction: every statement
+  -- is additive (IF NOT EXISTS), so re-applying it converges instead of failing
+  -- and no existing row is rewritten or removed.
+  --
+  -- Intake idempotency. Only the SHA-256 of the caller's Idempotency-Key is
+  -- stored, scoped to the one pilot workspace, so a replay can find the original
+  -- request without keeping the raw key (or any other secret) at rest.
+  CREATE TABLE IF NOT EXISTS pilot_intake_idempotency (
+    workspace_id TEXT NOT NULL,
+    key_hash     TEXT NOT NULL,
+    request_id   TEXT NOT NULL REFERENCES pilot_requests(id) ON DELETE CASCADE,
+    created_at   TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, key_hash)
+  );
+  CREATE INDEX IF NOT EXISTS pilot_intake_idempotency_request_idx
+    ON pilot_intake_idempotency(request_id);
+
+  -- The admin queue reads newest-first and filters by stage or by the stored
+  -- qualification band. pilot_requests_stage_idx already covers the stage
+  -- filter; these two cover the unfiltered and band-filtered scans so a cursor
+  -- page never walks rows it will discard. public_id already carries the
+  -- UNIQUE index the public status route looks up, so it needs no second one.
+  CREATE INDEX IF NOT EXISTS pilot_requests_queue_idx
+    ON pilot_requests(workspace_id, created_at DESC);
+  CREATE INDEX IF NOT EXISTS pilot_requests_band_idx
+    ON pilot_requests(workspace_id, json_extract(qualification_json, '$.band'), created_at DESC);
+
+  -- The audit is append-only in the database, not only by convention in this
+  -- process: a stage move can be inserted but never rewritten. Deletion is left
+  -- to the parent cascade (tenant deletion) because that is the retention path,
+  -- not an edit of the record.
+  CREATE TRIGGER IF NOT EXISTS pilot_events_no_update
+  BEFORE UPDATE ON pilot_events
+  BEGIN
+    SELECT RAISE(ABORT, 'pilot_events is append-only');
+  END;
+  `,
 ];
 
 export function migrate(db: DatabaseSync): void {

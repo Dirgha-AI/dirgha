@@ -200,18 +200,86 @@ export function requestByPublicId(db: DatabaseSync, publicId: string): PilotRequ
   return row ? toRequest(row) : undefined;
 }
 
+/** The request a previously seen Idempotency-Key already produced, if any. */
+export function requestByIdempotencyKey(
+  db: DatabaseSync,
+  workspaceId: string,
+  keyHash: string,
+): PilotRequestRow | undefined {
+  const row = db
+    .prepare(
+      `SELECT r.* FROM pilot_intake_idempotency i
+         JOIN pilot_requests r ON r.id = i.request_id
+        WHERE i.workspace_id = ? AND i.key_hash = ?`,
+    )
+    .get(workspaceId, keyHash) as Row | undefined;
+  return row ? toRequest(row) : undefined;
+}
+
+export interface RecordIntakeInput extends NewRequestInput {
+  /** SHA-256 of the caller's Idempotency-Key, or null when the header was absent. */
+  idempotencyKeyHash: string | null;
+  eventActor: string;
+  eventDetail: Record<string, unknown>;
+}
+
+/**
+ * Store one intake, its audit row and (when supplied) its idempotency marker in
+ * a single transaction. A replay finds the marker and returns the original row
+ * with `created: false`: the request, its event and its marker are never written
+ * twice, even if two callers race with the same key.
+ */
+export function recordIntake(
+  db: DatabaseSync,
+  input: RecordIntakeInput,
+): { request: PilotRequestRow; created: boolean } {
+  return immediate(db, () => {
+    if (input.idempotencyKeyHash) {
+      const existing = requestByIdempotencyKey(db, input.workspaceId, input.idempotencyKeyHash);
+      if (existing) return { request: existing, created: false };
+    }
+
+    insertRequest(db, input);
+    appendEvent(db, {
+      requestId: input.id,
+      type: "intake.received",
+      detail: input.eventDetail,
+      actor: input.eventActor,
+      createdAt: input.createdAt,
+    });
+    if (input.idempotencyKeyHash) {
+      db.prepare(
+        `INSERT INTO pilot_intake_idempotency (workspace_id, key_hash, request_id, created_at)
+         VALUES (?, ?, ?, ?)`,
+      ).run(input.workspaceId, input.idempotencyKeyHash, input.id, input.createdAt);
+    }
+
+    return { request: requestById(db, input.id) as PilotRequestRow, created: true };
+  });
+}
+
+/** The stable position of a row in the admin queue: newest first, rowid breaks ties. */
+export interface RequestCursor {
+  createdAt: string;
+  rowid: number;
+}
+
 export interface ListRequestsOptions {
   workspaceId: string;
   stage?: PilotStage;
   band?: string;
   limit?: number;
-  offset?: number;
+  /** Return rows strictly after this position; never an OFFSET scan. */
+  cursor?: RequestCursor;
 }
 
-export function listRequests(
-  db: DatabaseSync,
-  options: ListRequestsOptions,
-): { requests: PilotRequestRow[]; total: number } {
+export interface RequestPage {
+  requests: PilotRequestRow[];
+  /** Position of the last row when more rows exist, otherwise null. */
+  next: RequestCursor | null;
+}
+
+export function listRequests(db: DatabaseSync, options: ListRequestsOptions): RequestPage {
   const where = ["workspace_id = ?"];
   const params: Array<string | number> = [options.workspaceId];
   if (options.stage) {
@@ -222,21 +290,30 @@ export function listRequests(
     where.push("json_extract(qualification_json, '$.band') = ?");
     params.push(options.band);
   }
+  if (options.cursor) {
+    where.push("(created_at < ? OR (created_at = ? AND rowid < ?))");
+    params.push(options.cursor.createdAt, options.cursor.createdAt, options.cursor.rowid);
+  }
   const clause = where.join(" AND ");
   const limit = Math.min(Math.max(options.limit ?? 50, 1), 200);
-  const offset = Math.max(options.offset ?? 0, 0);
 
+  // One extra row answers "is there a next page?" without a COUNT over the
+  // whole filter, so a page costs the same whether the queue holds ten rows or
+  // ten million.
   const rows = db
     .prepare(
-      `SELECT * FROM pilot_requests WHERE ${clause}
-       ORDER BY created_at DESC, rowid DESC LIMIT ? OFFSET ?`,
+      `SELECT *, rowid AS _rowid FROM pilot_requests WHERE ${clause}
+       ORDER BY created_at DESC, rowid DESC LIMIT ?`,
     )
-    .all(...params, limit, offset) as Row[];
-  const totalRow = db
-    .prepare(`SELECT COUNT(*) AS total FROM pilot_requests WHERE ${clause}`)
-    .get(...params) as Row | undefined;
+    .all(...params, limit + 1) as Row[];
+  const more = rows.length > limit;
+  const page = more ? rows.slice(0, limit) : rows;
+  const last = page[page.length - 1];
 
-  return { requests: rows.map(toRequest), total: num(totalRow?.total) };
+  return {
+    requests: page.map(toRequest),
+    next: more && last ? { createdAt: str(last.created_at), rowid: num(last._rowid) } : null,
+  };
 }
 
 export function approvalForGate(
@@ -493,7 +570,15 @@ export function moveStage(
     appendEvent(db, {
       requestId: input.id,
       type: "stage.changed",
-      detail: { from: input.from, to: input.to, note: input.note, ...input.detail },
+      detail: {
+        from: input.from,
+        to: input.to,
+        // `reason` is the audit field the brief names; `note` is kept because
+        // the existing admin view already exposes it.
+        reason: input.note,
+        note: input.note,
+        ...input.detail,
+      },
       actor: input.actor,
       createdAt: input.at,
     });

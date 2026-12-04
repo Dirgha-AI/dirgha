@@ -19,6 +19,7 @@ import { describe, it } from "node:test";
 import { addMemberOrFail, createWorkspace, mintTokenOrFail, registerUser } from "./auth-helpers.ts";
 import { api, startTestServer, type ApiCallResult, type TestServer } from "./support.ts";
 import { qualify, type QualificationInput } from "../src/pilot/qualify.ts";
+import { MIGRATIONS, migrate } from "../src/db/schema.ts";
 
 const VALID_INTAKE = {
   org: "Acme Robotics",
@@ -51,6 +52,7 @@ const PROPOSAL = {
 interface Rig {
   server: TestServer;
   workspaceId: string;
+  ownerId: string;
   adminToken: string;
   approverToken: string;
   viewerToken: string;
@@ -76,9 +78,15 @@ interface PilotDetail {
   events: Array<{ type: string }>;
 }
 
-async function makeRig(options: { intakeLimit?: number; configure?: boolean } = {}): Promise<Rig> {
+async function makeRig(
+  options: { intakeLimit?: number; intakeEmailLimit?: number; configure?: boolean } = {},
+): Promise<Rig> {
   const server = await startTestServer({
-    pilot: { workspaceId: null, intakeLimitPerWindow: options.intakeLimit ?? 100 },
+    pilot: {
+      workspaceId: null,
+      intakeLimitPerWindow: options.intakeLimit ?? 1_000,
+      intakeEmailLimitPerWindow: options.intakeEmailLimit ?? 1_000,
+    },
   });
   const owner = await registerUser(server, "owner@pilot.test", { name: "Pilot Owner" });
   const gateApprover = await registerUser(server, "approver@pilot.test", { name: "Gate Approver" });
@@ -91,6 +99,7 @@ async function makeRig(options: { intakeLimit?: number; configure?: boolean } = 
   return {
     server,
     workspaceId: workspace.id,
+    ownerId: owner.user.id,
     adminToken: admin.token,
     approverToken: approver.token,
     viewerToken: viewer.token,
@@ -100,8 +109,15 @@ async function makeRig(options: { intakeLimit?: number; configure?: boolean } = 
   };
 }
 
-async function submitIntake(rig: Rig, overrides: Record<string, unknown> = {}): Promise<ApiCallResult> {
-  return api(rig.server.baseUrl, "POST", "/api/v1/pilot/intake", { body: { ...VALID_INTAKE, ...overrides } });
+async function submitIntake(
+  rig: Rig,
+  overrides: Record<string, unknown> = {},
+  headers?: Record<string, string>,
+): Promise<ApiCallResult> {
+  return api(rig.server.baseUrl, "POST", "/api/v1/pilot/intake", {
+    body: { ...VALID_INTAKE, ...overrides },
+    ...(headers ? { headers } : {}),
+  });
 }
 
 async function createIntake(rig: Rig, overrides: Record<string, unknown> = {}): Promise<CreatedIntake> {
@@ -396,7 +412,7 @@ describe("pilot access control", () => {
       const admin = await api(rig.server.baseUrl, "GET", "/api/v1/pilot/requests", { token: rig.adminToken });
       assert.equal(admin.status, 200);
       assert.ok(Array.isArray((admin.body as { requests: unknown[] }).requests));
-      assert.equal(typeof (admin.body as { total: number }).total, "number");
+      assert.equal((admin.body as { nextCursor: string | null }).nextCursor, null);
     } finally {
       await rig.server.close();
     }
@@ -788,6 +804,258 @@ describe("pilot admin queue", () => {
       assert.equal(badBand.status, 400);
       const badLimit = await listRequests(rig, rig.adminToken, "?limit=zero");
       assert.equal(badLimit.status, 400);
+    } finally {
+      await rig.server.close();
+    }
+  });
+});
+
+describe("pilot intake idempotency", () => {
+  const KEY = "pilot-replay-0001";
+
+  it("returns the original request for a replay and stores it only once", async () => {
+    const rig = await makeRig();
+    try {
+      const first = await submitIntake(rig, {}, { "idempotency-key": KEY });
+      assert.equal(first.status, 201);
+      const firstBody = (first.body as { request: CreatedIntake }).request;
+
+      const replay = await submitIntake(rig, {}, { "idempotency-key": KEY });
+      assert.equal(replay.status, 200);
+      assert.equal(replay.headers.get("idempotent-replay"), "true");
+      const replayBody = (replay.body as { request: CreatedIntake }).request;
+      assert.equal(replayBody.publicId, firstBody.publicId);
+      assert.equal(replayBody.createdAt, firstBody.createdAt);
+
+      // The body is irrelevant to a replay: the key names the original request.
+      const withDifferentBody = await submitIntake(
+        rig,
+        { org: "A Different Org", contactEmail: "other@acme.example" },
+        { "idempotency-key": KEY },
+      );
+      assert.equal(withDifferentBody.status, 200);
+      assert.equal((withDifferentBody.body as { request: CreatedIntake }).request.publicId, firstBody.publicId);
+      assert.equal(String(storedRequest(rig, firstBody.publicId).org), VALID_INTAKE.org);
+
+      const count = rig.server.repo.db.prepare("SELECT COUNT(*) AS total FROM pilot_requests").get() as {
+        total: number;
+      };
+      assert.equal(Number(count.total), 1, "a replay must not insert a second row");
+      const events = rig.server.repo.db
+        .prepare("SELECT COUNT(*) AS total FROM pilot_events WHERE type = 'intake.received'")
+        .get() as { total: number };
+      assert.equal(Number(events.total), 1, "a replay must not append a second audit row");
+    } finally {
+      await rig.server.close();
+    }
+  });
+
+  it("stores only the key hash and still creates two rows when no key is sent", async () => {
+    const rig = await makeRig();
+    try {
+      const rawKey = "visible-secret-key-123456";
+      assert.equal((await submitIntake(rig, {}, { "idempotency-key": rawKey })).status, 201);
+      const withoutKeyA = await createIntake(rig);
+      const withoutKeyB = await createIntake(rig);
+      assert.notEqual(withoutKeyA.publicId, withoutKeyB.publicId, "a missing key is not deduplicated");
+
+      const markers = rig.server.repo.db
+        .prepare("SELECT workspace_id, key_hash FROM pilot_intake_idempotency")
+        .all() as Array<{ workspace_id: string; key_hash: string }>;
+      assert.equal(markers.length, 1);
+      assert.match(markers[0]?.key_hash ?? "", /^[0-9a-f]{64}$/);
+      assert.equal(markers[0]?.workspace_id, rig.workspaceId);
+      assert.ok(!JSON.stringify(markers).includes(rawKey), "the raw idempotency key must not be stored");
+    } finally {
+      await rig.server.close();
+    }
+  });
+
+  it("rejects a malformed Idempotency-Key without storing anything", async () => {
+    const rig = await makeRig();
+    try {
+      const tooShort = await submitIntake(rig, {}, { "idempotency-key": "short" });
+      assert.equal(tooShort.status, 400);
+      assert.equal(errorCode(tooShort.body), "invalid_request");
+
+      const withSpace = await submitIntake(rig, {}, { "idempotency-key": "has a space in it" });
+      assert.equal(withSpace.status, 400);
+
+      const count = rig.server.repo.db.prepare("SELECT COUNT(*) AS total FROM pilot_requests").get() as {
+        total: number;
+      };
+      assert.equal(Number(count.total), 0);
+    } finally {
+      await rig.server.close();
+    }
+  });
+});
+
+describe("pilot intake rate limits", () => {
+  it("limits a repeated contact email and the 429 carries no PII", async () => {
+    const rig = await makeRig({ intakeLimit: 1_000, intakeEmailLimit: 2 });
+    try {
+      assert.equal((await submitIntake(rig)).status, 201);
+      assert.equal((await submitIntake(rig)).status, 201);
+      const third = await submitIntake(rig);
+      assert.equal(third.status, 429);
+      assert.equal(errorCode(third.body), "rate_limited");
+      const serialized = JSON.stringify(third.body);
+      assert.ok(!serialized.includes(VALID_INTAKE.contactEmail), "429 must not echo the email");
+      assert.ok(!serialized.includes("127.0.0.1"), "429 must not echo the client address");
+
+      const count = rig.server.repo.db.prepare("SELECT COUNT(*) AS total FROM pilot_requests").get() as {
+        total: number;
+      };
+      assert.equal(Number(count.total), 2, "a rejected submission is not stored");
+    } finally {
+      await rig.server.close();
+    }
+  });
+
+  it("limits one client address across different contacts", async () => {
+    const rig = await makeRig({ intakeLimit: 2, intakeEmailLimit: 1_000 });
+    try {
+      assert.equal((await submitIntake(rig, { contactEmail: "first@acme.example" })).status, 201);
+      assert.equal((await submitIntake(rig, { contactEmail: "second@acme.example" })).status, 201);
+      const third = await submitIntake(rig, { contactEmail: "third@acme.example" });
+      assert.equal(third.status, 429);
+      assert.equal(errorCode(third.body), "rate_limited");
+    } finally {
+      await rig.server.close();
+    }
+  });
+});
+
+describe("pilot schema migration", () => {
+  it("re-applies cleanly, keeps the stored rows and has the queue indexes", async () => {
+    const rig = await makeRig();
+    try {
+      const created = await createIntake(rig);
+      const db = rig.server.repo.db;
+      const versionBefore = (db.prepare("PRAGMA user_version").get() as { user_version?: number }).user_version;
+
+      const pilotSql = MIGRATIONS.find((sql) => sql.includes("CREATE TABLE IF NOT EXISTS pilot_requests"));
+      assert.ok(pilotSql, "the pilot migration must exist");
+
+      // Both the versioned runner and the pilot block itself are safe to repeat.
+      migrate(db);
+      db.exec(pilotSql);
+
+      const versionAfter = (db.prepare("PRAGMA user_version").get() as { user_version?: number }).user_version;
+      assert.equal(versionAfter, versionBefore);
+      const count = db.prepare("SELECT COUNT(*) AS total FROM pilot_requests").get() as { total: number };
+      assert.equal(Number(count.total), 1, "re-running the migration must not touch rows");
+      assert.equal(String(storedRequest(rig, created.publicId).public_id), created.publicId);
+
+      const indexes = db
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'pilot_requests'")
+        .all() as Array<{ name: string }>;
+      const names = indexes.map((row) => row.name);
+      for (const required of [
+        "pilot_requests_stage_idx",
+        "pilot_requests_email_idx",
+        "pilot_requests_queue_idx",
+        "pilot_requests_band_idx",
+      ]) {
+        assert.ok(names.includes(required), `missing index ${required}`);
+      }
+
+      const trigger = db
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = 'pilot_events_no_update'")
+        .get();
+      assert.ok(trigger, "the audit table needs an append-only trigger");
+    } finally {
+      await rig.server.close();
+    }
+  });
+});
+
+describe("pilot stage audit", () => {
+  it("records who, when, from, to and the reason, and refuses to rewrite the row", async () => {
+    const rig = await makeRig();
+    try {
+      const created = await createIntake(rig);
+      const id = String(storedRequest(rig, created.publicId).id);
+      const reason = "human approved the fit";
+      assert.equal((await decideGate(rig, id, { gate: "qualified", decision: "approved", note: "fit" })).status, 201);
+      await moveTo(rig, id, "qualified", reason);
+
+      const row = rig.server.repo.db
+        .prepare(
+          "SELECT id, actor, detail_json, created_at FROM pilot_events WHERE request_id = ? AND type = 'stage.changed' ORDER BY rowid DESC LIMIT 1",
+        )
+        .get(id) as Record<string, unknown> | undefined;
+      assert.ok(row, "a stage move must write an audit row");
+      const detail = JSON.parse(String(row.detail_json)) as Record<string, unknown>;
+      assert.equal(detail.from, "intake");
+      assert.equal(detail.to, "qualified");
+      assert.equal(detail.reason, reason);
+      assert.equal(row.actor, rig.ownerId);
+      assert.ok(typeof row.created_at === "string" && row.created_at.length > 0);
+
+      const serialized = JSON.stringify(row);
+      assert.ok(!serialized.includes(rig.adminToken), "the audit must not contain the credential");
+      assert.ok(!serialized.includes(VALID_INTAKE.contactEmail), "the audit must not contain contact PII");
+
+      assert.throws(
+        () =>
+          rig.server.repo.db
+            .prepare("UPDATE pilot_events SET actor = 'someone-else' WHERE id = ?")
+            .run(String(row.id)),
+        /append-only/,
+        "the audit row must not be rewritable",
+      );
+    } finally {
+      await rig.server.close();
+    }
+  });
+});
+
+describe("pilot admin queue pagination", () => {
+  it("pages with a cursor in a stable order and refuses an offset scan", async () => {
+    const rig = await makeRig();
+    try {
+      const created: string[] = [];
+      for (let i = 0; i < 5; i += 1) {
+        created.push((await createIntake(rig, { org: `Pilot Org ${i}` })).publicId);
+      }
+
+      const seen: string[] = [];
+      let cursor: string | null = null;
+      let pages = 0;
+      do {
+        const query = `?limit=2${cursor ? `&cursor=${cursor}` : ""}`;
+        const page = await listRequests(rig, rig.adminToken, query);
+        assert.equal(page.status, 200);
+        const body = page.body as { requests: Array<{ publicId: string }>; nextCursor: string | null };
+
+        if (pages === 0) {
+          const again = await listRequests(rig, rig.adminToken, query);
+          assert.deepEqual(
+            (again.body as { requests: Array<{ publicId: string }> }).requests.map((row) => row.publicId),
+            body.requests.map((row) => row.publicId),
+            "the first page must be stable across reads",
+          );
+        }
+
+        seen.push(...body.requests.map((row) => row.publicId));
+        cursor = body.nextCursor;
+        pages += 1;
+        assert.ok(pages <= 6, "cursor pagination must terminate");
+      } while (cursor);
+
+      assert.equal(seen.length, 5);
+      assert.equal(new Set(seen).size, 5, "a page boundary must not repeat or drop a row");
+      assert.deepEqual(seen, [...created].reverse(), "newest first, then rowid descending");
+
+      const offset = await listRequests(rig, rig.adminToken, "?offset=2");
+      assert.equal(offset.status, 400);
+      assert.match(JSON.stringify(offset.body), /cursor/);
+
+      const malformed = await listRequests(rig, rig.adminToken, "?cursor=not-a-cursor!");
+      assert.equal(malformed.status, 400);
+      assert.equal(errorCode(malformed.body), "invalid_request");
     } finally {
       await rig.server.close();
     }

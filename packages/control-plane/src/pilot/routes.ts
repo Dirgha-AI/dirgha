@@ -21,7 +21,7 @@ import type { Router } from "../http/router.ts";
 import { ApiError, badRequest, notFound, tooManyRequests } from "../http/errors.ts";
 import { SlidingWindowLimiter } from "../http/rate-limit.ts";
 import { requireCsrf, requireIdentity, requireWorkspaceRole } from "../http/guards.ts";
-import { newId, randomBase62 } from "../lib/crypto.ts";
+import { newId, randomBase62, sha256Hex } from "../lib/crypto.ts";
 import type { Identity, Role } from "../types.ts";
 import {
   BUDGET_BANDS,
@@ -46,17 +46,19 @@ import {
   createProposal,
   currentProposal,
   insertApproval,
-  insertRequest,
   listApprovals,
   listEvents,
   listRequests,
   moveStage,
   onboardingFor,
   proposalById,
+  recordIntake,
   requestById,
+  requestByIdempotencyKey,
   requestByPublicId,
   updateProposalStatus,
   upsertOnboarding,
+  type RequestCursor,
 } from "./store.ts";
 import {
   adminPilotListItem,
@@ -71,6 +73,11 @@ const PUBLIC_ID_LENGTH = 24;
 const PUBLIC_ID_PATTERN = /^[0-9A-Za-z]{24}$/;
 const QUERY_BANDS = ["accept", "review", "decline"] as const;
 const PROPOSAL_TARGET_STATUSES = ["sent", "signed", "declined"] as const;
+const IDEMPOTENCY_MIN_LENGTH = 8;
+const IDEMPOTENCY_MAX_LENGTH = 200;
+/** Visible ASCII without spaces: a key must not be a header-injection vehicle. */
+const IDEMPOTENCY_PATTERN = /^[\x21-\x7e]+$/;
+const CURSOR_PATTERN = /^[A-Za-z0-9_-]{1,512}$/;
 
 function clientIp(request: RequestContext): string {
   return request.req.socket.remoteAddress ?? "unknown";
@@ -78,6 +85,67 @@ function clientIp(request: RequestContext): string {
 
 function conflictWith(code: string, message: string): ApiError {
   return new ApiError(409, code, message);
+}
+
+function intakeBody(row: PilotRequestRow): Record<string, unknown> {
+  return {
+    request: {
+      publicId: row.publicId,
+      stage: row.stage,
+      createdAt: row.createdAt,
+      statusPath: `/api/v1/pilot/status/${row.publicId}`,
+    },
+  };
+}
+
+/**
+ * Read and validate `Idempotency-Key`. The raw key never leaves this function:
+ * the caller stores only its SHA-256, scoped to the pilot workspace.
+ */
+function idempotencyKeyHash(request: RequestContext, workspaceId: string): string | null {
+  const raw = request.req.headers["idempotency-key"];
+  if (raw === undefined) return null;
+  if (typeof raw !== "string") {
+    throw badRequest('Header "Idempotency-Key" must be sent once');
+  }
+  const value = raw.trim();
+  if (value.length < IDEMPOTENCY_MIN_LENGTH || value.length > IDEMPOTENCY_MAX_LENGTH) {
+    throw badRequest(
+      `Header "Idempotency-Key" must be ${IDEMPOTENCY_MIN_LENGTH}-${IDEMPOTENCY_MAX_LENGTH} visible characters`,
+    );
+  }
+  if (!IDEMPOTENCY_PATTERN.test(value)) {
+    throw badRequest('Header "Idempotency-Key" must be visible ASCII without spaces');
+  }
+  return sha256Hex(`${workspaceId}\n${value}`);
+}
+
+function encodeCursor(cursor: RequestCursor): string {
+  return Buffer.from(JSON.stringify([cursor.createdAt, cursor.rowid]), "utf8").toString("base64url");
+}
+
+function decodeCursor(raw: string): RequestCursor {
+  if (!CURSOR_PATTERN.test(raw)) throw badRequest('Query parameter "cursor" is invalid');
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(Buffer.from(raw, "base64url").toString("utf8"));
+  } catch {
+    throw badRequest('Query parameter "cursor" is invalid');
+  }
+  if (!Array.isArray(parsed) || parsed.length !== 2) {
+    throw badRequest('Query parameter "cursor" is invalid');
+  }
+  const [createdAt, rowid] = parsed as [unknown, unknown];
+  if (
+    typeof createdAt !== "string" ||
+    createdAt.length === 0 ||
+    typeof rowid !== "number" ||
+    !Number.isInteger(rowid) ||
+    rowid < 0
+  ) {
+    throw badRequest('Query parameter "cursor" is invalid');
+  }
+  return { createdAt, rowid };
 }
 
 /** The one workspace this deployment's pilot pipeline lives in, or a 503. */
@@ -175,8 +243,10 @@ function intQuery(value: string | undefined, fallback: number, min: number, max:
 }
 
 export function registerPilotRoutes(router: Router, ctx: AppContext): void {
-  // 5 intakes and 30 status reads per client per window; both are per-process.
-  const intakeLimiter = new SlidingWindowLimiter(ctx.config.pilot.intakeLimitPerWindow, 10 * 60_000);
+  // Intake is limited per client address and per contact email; status reads are
+  // limited per client address. All three counters are per-process.
+  const intakeIpLimiter = new SlidingWindowLimiter(ctx.config.pilot.intakeLimitPerWindow, 10 * 60_000);
+  const intakeEmailLimiter = new SlidingWindowLimiter(ctx.config.pilot.intakeEmailLimitPerWindow, 10 * 60_000);
   const statusLimiter = new SlidingWindowLimiter(30, 60_000);
 
   /**
@@ -186,9 +256,32 @@ export function registerPilotRoutes(router: Router, ctx: AppContext): void {
    */
   router.post("/api/v1/pilot/intake", async (request) => {
     const workspaceId = pilotWorkspace(request);
+    // Validate before spending either budget: a typo is answered honestly and
+    // does not count against the caller.
     const parsed = parsePilotIntake(request.body);
+    const keyHash = idempotencyKeyHash(request, workspaceId);
+
+    // A replay is a read, not a new submission: it answers the original request
+    // and is not rate-limited again.
+    if (keyHash) {
+      const original = requestByIdempotencyKey(request.repo.db, workspaceId, keyHash);
+      if (original) {
+        return {
+          status: 200,
+          headers: { "idempotent-replay": "true" },
+          body: intakeBody(original),
+        };
+      }
+    }
+
+    // The limits are keyed by hashes, so the limiter never holds an address or
+    // an email in plaintext. Both keys get the same generic 429, which tells a
+    // caller nothing about which budget it exhausted.
     const nowMs = request.now().getTime();
-    if (!intakeLimiter.take(clientIp(request), nowMs)) {
+    if (!intakeEmailLimiter.take(sha256Hex(parsed.intake.contactEmail), nowMs)) {
+      throw tooManyRequests("Too many pilot requests; try again in a few minutes");
+    }
+    if (!intakeIpLimiter.take(sha256Hex(clientIp(request)), nowMs)) {
       throw tooManyRequests("Too many pilot requests; try again in a few minutes");
     }
 
@@ -204,7 +297,7 @@ export function registerPilotRoutes(router: Router, ctx: AppContext): void {
     const id = newId("plr");
     const publicId = randomBase62(PUBLIC_ID_LENGTH);
 
-    insertRequest(request.repo.db, {
+    const { request: stored, created } = recordIntake(request.repo.db, {
       id,
       publicId,
       workspaceId,
@@ -213,31 +306,27 @@ export function registerPilotRoutes(router: Router, ctx: AppContext): void {
       honeypot: parsed.honeypot,
       qualificationJson: JSON.stringify(qualification),
       createdAt: at,
-    });
-    appendEvent(request.repo.db, {
-      requestId: id,
-      type: "intake.received",
-      detail: {
+      idempotencyKeyHash: keyHash,
+      eventActor: "public",
+      eventDetail: {
         honeypot: parsed.honeypot,
         band: qualification.band,
         score: qualification.score,
         qualification: qualification.version,
       },
-      actor: "public",
-      createdAt: at,
     });
 
-    return {
-      status: 201,
-      body: {
-        request: {
-          publicId,
-          stage: "intake",
-          createdAt: at,
-          statusPath: `/api/v1/pilot/status/${publicId}`,
-        },
-      },
-    };
+    // A concurrent caller won the same key between the lookup and the insert:
+    // answer its row rather than creating a second one.
+    if (!created) {
+      return {
+        status: 200,
+        headers: { "idempotent-replay": "true" },
+        body: intakeBody(stored),
+      };
+    }
+
+    return { status: 201, body: intakeBody(stored) };
   });
 
   /**
@@ -281,17 +370,27 @@ export function registerPilotRoutes(router: Router, ctx: AppContext): void {
       band = bandParam;
     }
     const limit = intQuery(request.query.limit, 50, 1, 200, "limit");
-    const offset = intQuery(request.query.offset, 0, 0, 100_000, "offset");
+    if (request.query.offset !== undefined && request.query.offset.trim() !== "") {
+      throw badRequest('Query parameter "offset" is not supported; use "cursor"');
+    }
+    const cursorParam = request.query.cursor?.trim();
+    const cursor = cursorParam ? decodeCursor(cursorParam) : undefined;
 
-    const { requests, total } = listRequests(request.repo.db, {
+    const page = listRequests(request.repo.db, {
       workspaceId,
       stage,
       band,
       limit,
-      offset,
+      cursor,
     });
 
-    return { body: { requests: requests.map(adminPilotListItem), total, limit, offset } };
+    return {
+      body: {
+        requests: page.requests.map(adminPilotListItem),
+        limit,
+        nextCursor: page.next ? encodeCursor(page.next) : null,
+      },
+    };
   });
 
   /** Full admin record: stored qualification reasons, gates, proposal, checklist, audit. */
