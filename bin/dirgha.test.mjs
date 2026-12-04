@@ -290,6 +290,33 @@ test("CLI launches through a .bin-style symlink and reports the manifest version
   }
 });
 
+test("an unbuilt checkout refuses the verb instead of exiting 0 with no output", () => {
+  // A fresh checkout has no dist/. The launcher used to fall off the end of
+  // main() there: exit 0, empty stdout, empty stderr. `dirgha demo --json` then
+  // looked like a completed run, and the control plane reported a parse error
+  // ("printed no parseable JSON") instead of the missing build.
+  const dir = mkdtempSync(path.join(tmpdir(), "dirgha-unbuilt-"));
+  try {
+    const installRoot = path.join(dir, "package");
+    const entry = path.join(installRoot, "bin", "dirgha.mjs");
+    mkdirSync(path.dirname(entry), { recursive: true });
+    writeFileSync(entry, readFileSync(cliPath, "utf8"));
+
+    let failure;
+    try {
+      execFileSync(process.execPath, [entry, "demo", "--json"], { encoding: "utf8", timeout: 120_000 });
+    } catch (error) {
+      failure = error;
+    }
+    assert.equal(failure?.status, 1, "an unbuilt checkout must exit non-zero");
+    const stderr = failure?.stderr?.toString() ?? "";
+    assert.match(stderr, /TypeScript CLI is not built/);
+    assert.match(stderr, /npm run build/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("doctor reports the manifest version, not a hard-coded literal", async () => {
   const rep = await runDoctor();
   const pkgVersion = JSON.parse(readFileSync(path.join(__dirname, "..", "package.json"), "utf8")).version;
