@@ -3,7 +3,7 @@
 ## [2.1.2] - 2026-12-04
 
 One release for the 2026-12-04 integration: hosted Razorpay subscriptions with
-refund-safe entitlements (`d586821`), control-plane health and contact intake,
+refund-safe entitlements (`9e7c663`), control-plane health and contact intake,
 a CLI that refuses an unbuilt checkout instead of exiting zero silently, and
 upgraded tar/crypto dependencies.
 
