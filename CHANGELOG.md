@@ -1,5 +1,18 @@
 # Dirgha CLI - Changelog
 
+## [2.1.7] - 2026-12-05
+
+Bounded auto-refresh for the desktop agent inbox panel: configurable
+polling (5s/15s/60s/off) over the existing CLI transport, visible-only
+and single-flight, exponential backoff on failure, merge-by-id preserving
+scroll and drafts, and a persistent last-successful-refresh timestamp so
+staleness is always visible. Push/SSE remains a named non-goal.
+
+### Verified
+- Clean merge onto the 2.1.6 line (no conflicts); v2.1.6 tag unmoved.
+- Desktop suite 588 passed; root mailbox/DAG/A2A suites green; typecheck and lint 0.
+- Offline demo receipt digest unchanged by the merge (`84f4b287…`).
+
 ## [2.1.6] - 2026-12-05
 
 Desktop agent inbox panel: manage the inter-session mailbox and agent tasks
