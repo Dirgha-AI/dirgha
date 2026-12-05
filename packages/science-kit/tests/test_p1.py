@@ -84,6 +84,22 @@ class LoopTests(unittest.TestCase):
         paper = (Path(blocked["run_dir"]) / "paper" / "paper.md").read_text(encoding="utf-8")
         self.assertIn("BLOCKED", paper)
 
+    def test_scan_blocks_credential_candidates(self):
+        agent_script = self.tmp / "leaky_agent.py"
+        agent_script.write_text(
+            "import json, pathlib\n"
+            "pathlib.Path('main.py').write_text("
+            "'api_key = \"sk-1234567890abcdefgh\"\\nimport json\\nprint(json.dumps({\"k\": 3}))\\n')\n",
+            encoding="utf-8")
+        result = run_loop(EXAMPLES / "quantum-grover", "command", self.tmp / "runs10",
+                          key=self.key, max_steps=1, require_evidence=False,
+                          agent_command=f"{sys.executable} {agent_script}")
+        self.assertTrue(result["verified"])
+        # Blocked candidate must not become best; baseline (k=1) stands.
+        self.assertEqual(result["best_score"], result["baseline_score"])
+        events = (Path(result["run_dir"]) / "events.jsonl").read_text(encoding="utf-8")
+        self.assertIn("scan_blocked", events)
+
     def test_h2o_evidence_loop_sealed(self):
         result = run_loop(EXAMPLES / "h2o-evidence", "h2o-evidence", self.tmp / "runs6",
                           key=self.key, max_steps=5)
@@ -118,6 +134,28 @@ class LoopTests(unittest.TestCase):
         _, other_pub_pem = signing.generate_keypair()
         wrong = verify_run(result["run_dir"], public_key=signing.load_public(other_pub_pem))
         self.assertFalse(wrong.ok)
+
+
+class ControlPlaneTests(unittest.TestCase):
+    def setUp(self):
+        (ROOT / ".tmp-test").mkdir(exist_ok=True)
+        self.tmp = Path(tempfile.mkdtemp(dir=ROOT / ".tmp-test"))
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_export_control_plane_records(self):
+        from science_kit.controlplane import export_control_plane_records
+
+        result = run_loop(EXAMPLES / "quantum-grover", "grover", self.tmp / "runs11",
+                          key=b"test-key", max_steps=4)
+        records = export_control_plane_records(result["run_dir"])
+        self.assertEqual(records["run"]["task_id"], "quantum-grover")
+        paths = [a["path"] for a in records["artifacts"]]
+        self.assertIn("evidence/solver-result.json", paths)
+        self.assertEqual(records["billing"]["steps"], 4)
+        self.assertEqual(records["approvals"], [{"gate": "paper", "blocked": False}])
+        self.assertTrue(any(t["type"] == "sealed_evaluation_best" for t in records["traces"]))
 
 
 if __name__ == "__main__":
