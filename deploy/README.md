@@ -10,7 +10,7 @@ platform supplies a secret and a volume differs.
 | Secret | Secrets Manager, injected as `DIRGHA_MASTER_KEY` | Key Vault through the app identity | Secret Manager through the runtime service account |
 | Durable `/data` | EFS access point | Azure Files share | Cloud Storage / Filestore mount |
 | Trap | the EFS access point must grant uid/gid `65532:65532` | the share must be writable by uid `65532` | a plain in-memory volume is writable, but is lost on revision replacement |
-| Health probe | task definition `healthCheck` | liveness + readiness HTTP probe | Cloud Run uses the TCP/HTTP startup probe; the image `HEALTHCHECK` also runs |
+| Health probe | task definition `healthCheck` | liveness + readiness HTTP probe | Cloud Run startup probe (this template adds none; add an HTTP `startupProbe` if you want one) |
 
 ## Build and pin
 

@@ -28,6 +28,7 @@ set the flag, keeps the development defaults below, and is unchanged.
 
 | Variable | Required | Default | Secret | Meaning |
 |---|---|---|---|---|
+| `NODE_ENV` | no | `production` (image) | no | Set by the image. Leave it in a deployment; it changes Node's own diagnostics, not the app's feature set. |
 | `HOST` | no | `127.0.0.1` (image: `0.0.0.0`) | no | Bind address. Keep loopback for a local install; the image must bind all interfaces for a load balancer. |
 | `PORT` | no | `4100` | no | Listen port. The templates and the healthcheck assume `4100`. |
 | `DIRGHA_DB_PATH` | **yes (image)** | `data/control-plane.sqlite` (image: `/data/dirgha.db`) | no | SQLite file. Must be absolute in the image. The directory must be writable by uid `65532`; SQLite also creates `-wal` and `-shm` beside it. |
