@@ -16,6 +16,7 @@ import { createRequire } from "node:module";
 import type { Message } from "../kernel/types.js";
 import { recordDbError, recordDbSuccess } from "./db-telemetry.js";
 import { loadVecExtension } from "./vec.js";
+import { MAILBOX_SCHEMA } from "./mailbox-schema.js";
 import {
   bootstrapIndex,
   ensureIndexStateTable,
@@ -210,6 +211,8 @@ function initSchema(db: import("better-sqlite3").Database): void {
       message_count INTEGER NOT NULL,
       payload TEXT NOT NULL
     );
+
+    ${MAILBOX_SCHEMA}
   `);
 }
 
@@ -320,6 +323,10 @@ function migrateSchema(db: import("better-sqlite3").Database): void {
         payload TEXT NOT NULL
       );
     `);
+
+    // Inter-session mailbox (dirgha-M14). Additive and idempotent, so an
+    // existing database gains the table without losing a row.
+    db.exec(MAILBOX_SCHEMA);
   } catch (err) {
     recordDbError(err);
   }

@@ -19,14 +19,22 @@
  *   fleet merge <branch>       — applyBack (3-way by default)
  *   fleet discard <branch>     — destroyWorktree + deleteBranch
  *   fleet triple <goal…>       — tripleshot + judge
+ *   fleet dag <step…>          — sequential chain, including ask:<session>:"…"
  *   fleet cleanup              — remove every fleet/ worktree
  */
 
 import { existsSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { createEventStream } from "../kernel/event-stream.js";
 import { runFleet } from "./runner.js";
 import { runTripleshot } from "./tripleshot.js";
 import { applyBack } from "./apply-back.js";
+import { parseDagSteps, runDag, DagStepParseError, type DagResult, type DagStep } from "./dag.js";
+import { loadConfig, type DirghaConfig } from "../cli/config.js";
+import { ProviderRegistry } from "../providers/index.js";
+import { builtInTools, createToolRegistry } from "../tools/index.js";
+import { openMailbox, MailboxError } from "../state/mailbox.js";
+import { parseFlags } from "../cli/flags.js";
 import {
   createWorktree,
   deleteBranch,
@@ -59,6 +67,8 @@ export interface FleetCommandOptions {
   timeoutMs?: number;
   /** Pre-configured team template (e.g. "bugfix"). Passed through to FleetConfig. */
   template?: string;
+  /** Already-loaded CLI config; `dag` uses it instead of loading a second time. */
+  config?: DirghaConfig;
 }
 
 /**
@@ -83,6 +93,8 @@ export async function fleetCommand(
       return doResume(rest, opts);
     case "triple":
       return doTriple(rest, opts);
+    case "dag":
+      return doDag(rest, opts);
     case "list":
       return doList(opts);
     case "merge":
@@ -319,6 +331,79 @@ async function doTriple(
   return result.winner ? 0 : 1;
 }
 
+async function doDag(
+  argv: string[],
+  opts: FleetCommandOptions,
+): Promise<number> {
+  const parsed = parseFlags(argv);
+  const flags = parsed.flags;
+  const specs = parsed.positionals;
+  if (specs.length === 0) {
+    process.stderr.write(
+      'usage: dirgha fleet dag "step: <goal>" [\'ask:<session>:"<question>"\'] ...\n',
+    );
+    return 1;
+  }
+
+  let steps: DagStep[];
+  try {
+    steps = parseDagSteps(specs);
+  } catch (error) {
+    if (error instanceof DagStepParseError) {
+      process.stderr.write(`fleet dag: ${error.message}\n`);
+      return 1;
+    }
+    throw error;
+  }
+
+  const timeoutFlag = flags["ask-timeout"];
+  const timeoutSeconds =
+    typeof timeoutFlag === "string" ? Number(timeoutFlag) : undefined;
+  if (
+    timeoutSeconds !== undefined &&
+    (!Number.isFinite(timeoutSeconds) || timeoutSeconds < 0)
+  ) {
+    process.stderr.write("fleet dag: --ask-timeout takes a non-negative number of seconds\n");
+    return 1;
+  }
+
+  const cwd = opts.cwd ?? process.cwd();
+  const sessionId =
+    typeof flags.session === "string"
+      ? flags.session
+      : (process.env.DIRGHA_SESSION_ID ?? randomUUID());
+
+  let result: DagResult;
+  try {
+    const config = opts.config ?? (await loadConfig(cwd));
+    result = await runDag({
+      steps,
+      config,
+      providers: new ProviderRegistry(),
+      registry: createToolRegistry(builtInTools),
+      cwd,
+      sessionId,
+      maxTurnsPerStep: opts.maxTurns,
+      ...(timeoutSeconds !== undefined
+        ? { askTimeoutMs: timeoutSeconds * 1000 }
+        : {}),
+      mailbox: openMailbox(),
+    });
+  } catch (error) {
+    if (error instanceof MailboxError) {
+      process.stderr.write(`${error.code}: ${error.message}\n`);
+      return 1;
+    }
+    process.stderr.write(
+      `fleet dag: ${error instanceof Error ? error.message : String(error)}\n`,
+    );
+    return 1;
+  }
+
+  emitDag(result, opts, sessionId);
+  return result.success ? 0 : 1;
+}
+
 async function doList(opts: FleetCommandOptions): Promise<number> {
   const repoRoot = await getRepoRoot(opts.cwd ?? process.cwd());
   const wts = (await listWorktrees(repoRoot)).filter((w) =>
@@ -487,6 +572,33 @@ function emitResult(
   }
 }
 
+function emitDag(
+  result: DagResult,
+  opts: FleetCommandOptions,
+  sessionId: string,
+): void {
+  if (opts.json) {
+    process.stdout.write(
+      `${JSON.stringify({ sessionId, ...result }, null, 2)}\n`,
+    );
+    return;
+  }
+  process.stdout.write(`DAG session: ${sessionId}\n`);
+  result.steps.forEach((step, index) => {
+    const mark = step.failure ? "✗" : "✓";
+    process.stdout.write(
+      `  ${mark} ${index + 1}. ${step.goal} (${step.stopReason})\n`,
+    );
+  });
+  if (result.failure) {
+    process.stderr.write(
+      `DAG failed: ${result.failure.code}: ${result.failure.message}\n`,
+    );
+    return;
+  }
+  process.stdout.write(`DAG done: ${result.steps.length} step(s)\n`);
+}
+
 function emitTripleshot(r: TripleshotResult, opts: FleetCommandOptions): void {
   if (opts.json) {
     process.stdout.write(`${JSON.stringify(r, null, 2)}\n`);
@@ -521,6 +633,7 @@ function printHelp(): void {
 Usage:
   dirgha fleet launch <goal>      Decompose + spawn agents in worktrees
   dirgha fleet triple <goal>      TripleShot (3 variants + judge)
+  dirgha fleet dag <step...>      Sequential chain; ask:<session>:"<q>" waits for a reply
   dirgha fleet list               List fleet worktrees
   dirgha fleet merge <branch>     Apply worktree diff back (3-way unstaged)
   dirgha fleet discard <branch>   Remove worktree + branch
@@ -531,6 +644,8 @@ Options (applicable where relevant):
   --planner <id>       Model for decomposition + judge
   --concurrency <n>    Max concurrent agents (default 3)
   --max-turns <n>      Per-agent turn cap (default 15)
+  --ask-timeout <s>    Seconds an ask step waits for one reply (default 120)
+  --session <id>       Session a dag sends from and receives replies on
   --auto-merge         Auto-apply the winner in tripleshot
   --strategy <kind>    3way (default) | merge | cherry-pick
   --verbose            Mirror agent text to stderr

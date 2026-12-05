@@ -30,6 +30,7 @@ const BOOLEAN_FLAGS = new Set<string>([
   "no-arniko",
   "no-gpu",
   "sarif",
+  "all",
 ]);
 
 export function parseFlags(argv: string[]): ParsedFlags {
