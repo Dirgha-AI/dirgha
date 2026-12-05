@@ -1,5 +1,22 @@
 # Dirgha CLI - Changelog
 
+## [2.1.5] - 2026-12-05
+
+Integration release staging every verified branch onto the 2.1.4 line:
+offline demo proof (`dirgha demo`: gate refusal, signed receipt, tamper
+failure), GPU job routing behind the five-check admission gate with per-job
+receipts and partial receipts on preemption, Tinker fine-tuning recipes
+with receipts (fake provider only — no trainer shipped), teleop provenance
+verifier (unsigned video can never verdict `autonomous`), durable
+inter-session mailbox with DAG ask steps, Agent Card + task lifecycle,
+one cloud image for AWS/Azure/GCP, and the self-contained built-CLI test
+harness.
+
+### Verified
+- Control-plane suite 416/416 from a fresh archive (409 baseline + 7 deploy-env), 0 failures, 0 skips.
+- Full offline suite 1,489 passed; pilot suites green; demo receipt digest unchanged by integration (`84f4b287…`).
+- GPU 16, Tinker 12, teleop 16, mailbox/a2a/DAG suites green; typecheck and lint 0.
+
 ## [2.1.4] - 2026-12-05
 
 Pilot OS for the control plane, built as a reviewed chain and merged as one
