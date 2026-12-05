@@ -1,0 +1,75 @@
+# Azure Container Apps manifest for the Dirgha Control Plane.
+#
+# Apply after the image is published and pushed (see deploy/README.md):
+#   az containerapp create --resource-group <rg> --name dirgha-control-plane \
+#     --environment <aca-environment> --yaml deploy/azure/container-app.yaml
+#
+# Secrets come from Key Vault through the app's system-assigned identity; no
+# secret value appears in this file. SQLite is single-writer, so keep one
+# replica: minReplicas and maxReplicas are both 1.
+
+identity:
+  type: SystemAssigned
+properties:
+  managedEnvironmentId: /subscriptions/<subscription-id>/resourceGroups/<resource-group>/providers/Microsoft.App/managedEnvironments/<aca-environment>
+  configuration:
+    activeRevisionsMode: Single
+    ingress:
+      external: true
+      targetPort: 4100
+      transport: http
+      allowInsecure: false
+      traffic:
+        - latestRevision: true
+          weight: 100
+    secrets:
+      - name: dirgha-master-key
+        keyVaultUrl: https://<your-vault>.vault.azure.net/secrets/dirgha-master-key
+        identity: system
+  template:
+    containers:
+      - name: control-plane
+        image: ghcr.io/dirgha/control-plane:2.1.4@sha256:REPLACE_WITH_IMAGE_DIGEST
+        resources:
+          cpu: 0.5
+          memory: 1Gi
+        env:
+          - name: HOST
+            value: 0.0.0.0
+          - name: PORT
+            value: "4100"
+          - name: DIRGHA_DB_PATH
+            value: /data/dirgha.db
+          - name: CORS_ORIGIN
+            value: https://console.example.com
+          - name: DIRGHA_MASTER_KEY
+            secretRef: dirgha-master-key
+        volumeMounts:
+          - volumeName: dirgha-data
+            mountPath: /data
+        probes:
+          - type: liveness
+            httpGet:
+              path: /api/v1/health
+              port: 4100
+            initialDelaySeconds: 10
+            periodSeconds: 30
+            failureThreshold: 3
+          - type: readiness
+            httpGet:
+              path: /api/v1/health
+              port: 4100
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            failureThreshold: 3
+    volumes:
+      # EmptyDir is the zero-setup option and is lost when the revision is
+      # replaced. For durable data, register an Azure Files share and change
+      # this to:
+      #   storageType: AzureFile
+      #   storageName: dirgha-data
+      - name: dirgha-data
+        storageType: EmptyDir
+    scale:
+      minReplicas: 1
+      maxReplicas: 1
