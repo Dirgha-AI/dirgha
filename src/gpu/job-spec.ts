@@ -17,8 +17,13 @@ import { canonicalizeJcs, sha256Hex } from "../safety/lokahi-crypto.js";
 
 export const GPU_JOB_SCHEMA_VERSION = "dirgha.gpu-job.v1" as const;
 
-/** The only task class admitted in this milestone. */
-export type GpuJobTaskClass = "batch-inference";
+/**
+ * Task classes admitted by the gate. `fine-tuning` was added by
+ * tinker-M1-recipe-runner so a training recipe routes through the same
+ * five-check admission instead of masquerading as batch inference; the
+ * terms check compares this string generically.
+ */
+export type GpuJobTaskClass = "batch-inference" | "fine-tuning";
 
 export interface GpuJobSpec {
   schemaVersion: typeof GPU_JOB_SCHEMA_VERSION;
@@ -106,7 +111,7 @@ export function validateGpuJobSpec(
     errors.push("shell_character_in:model");
   }
 
-  if (raw.taskClass !== "batch-inference") {
+  if (raw.taskClass !== "batch-inference" && raw.taskClass !== "fine-tuning") {
     errors.push(`task_class_unsupported:${String(raw.taskClass)}`);
   }
 
@@ -166,7 +171,7 @@ export function validateGpuJobSpec(
     spec: {
       schemaVersion: GPU_JOB_SCHEMA_VERSION,
       model: String(raw.model),
-      taskClass: "batch-inference",
+      taskClass: raw.taskClass as GpuJobTaskClass,
       inputRef: String(raw.inputRef),
       maxSpendUsd: Number(raw.maxSpendUsd),
       deadline: String(raw.deadline),
