@@ -4,6 +4,7 @@ import {
   Folder,
   FolderClock,
   FolderOpen,
+  Inbox,
   MessageSquare,
   Plus,
   Puzzle,
@@ -320,6 +321,14 @@ export function DesktopSidebar({
         >
           <Cable size={16} />
           {t("sidebar.mcp", "MCP")}
+        </button>
+        <button
+          type="button"
+          data-active={destination === "agents"}
+          onClick={() => onDestination("agents")}
+        >
+          <Inbox size={16} />
+          {t("sidebar.agents", "Agent inbox")}
         </button>
         <button
           type="button"

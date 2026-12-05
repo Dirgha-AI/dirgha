@@ -7,6 +7,7 @@
  *   dirgha agent read <id> [--session <session>] [--json]
  *   dirgha agent card [--session <s>] [--file <path>] [--json]
  *   dirgha agent task create <session> "<message>" [--from <s>] [--skill <id>] [--wait <s>] [--json]
+ *   dirgha agent task list [<session>] [--json]
  *   dirgha agent task show <id> [--json]
  *   dirgha agent task working|input-required|complete|fail|cancel <id> [--actor <s>] [--message "<q>"] [--reason "<r>"] [--json]
  *   dirgha agent export-task <id> [--file <path>] [--json]
@@ -209,6 +210,7 @@ Usage:
   dirgha agent read <id>                    Read one message and mark it read
   dirgha agent card [--file <path>]         Emit this session's Agent Card JSON
   dirgha agent task create <session> "<m>"  Create a task (submitted) + mailbox request
+  dirgha agent task list [<session>]        List tasks for a session (to or from it)
   dirgha agent task show <id>               Show task, history and receipts
   dirgha agent task working <id>            submitted/input-required -> working
   dirgha agent task input-required <id>     working -> input-required [--message "<q>"]
@@ -406,6 +408,8 @@ function task(argv: string[]): number {
   switch (verb) {
     case "create":
       return taskCreate(rest);
+    case "list":
+      return taskList(rest);
     case "show":
       return taskShow(rest);
     case "working":
@@ -420,7 +424,7 @@ function task(argv: string[]): number {
       return taskTransition(rest, "canceled");
     default:
       stderr.write(
-        "usage: dirgha agent task create|show|working|input-required|complete|fail|cancel ...\n",
+        "usage: dirgha agent task create|list|show|working|input-required|complete|fail|cancel ...\n",
       );
       return EXIT_FAILED;
   }
@@ -465,6 +469,39 @@ function taskCreate(argv: string[]): number {
     } else {
       stdout.write(
         `created ${view.task.id} state=submitted from=${view.task.fromSession} to=${view.task.toSession}\n`,
+      );
+    }
+    return EXIT_OK;
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+/**
+ * Read-only listing for one session (dirgha-M20): the desktop agent panel
+ * consumes this JSON; `listForSession` already applies expiry, so a task
+ * past its deadline lists as failed/expired rather than as still open.
+ */
+function taskList(argv: string[]): number {
+  const parsed = parseFlags(argv);
+  const flags = parsed.flags;
+  const session = sessionFrom(flags, parsed.positionals[0]);
+  try {
+    const tasks = openTaskStore(false).listForSession(session);
+    if (flags.json === true) {
+      stdout.write(`${JSON.stringify({ session, tasks }, null, 2)}\n`);
+      return EXIT_OK;
+    }
+    if (tasks.length === 0) {
+      stdout.write(`no tasks for ${session}\n`);
+      return EXIT_OK;
+    }
+    for (const task of tasks) {
+      stdout.write(
+        `task=${task.id} state=${task.state} from=${task.fromSession} ` +
+          `to=${task.toSession}${task.skillId ? ` skill=${task.skillId}` : ""} ` +
+          `attempt=${task.attempt} created=${new Date(task.createdAt).toISOString()}` +
+          `${task.expiresAt !== null ? ` expires=${new Date(task.expiresAt).toISOString()}` : ""}\n`,
       );
     }
     return EXIT_OK;
