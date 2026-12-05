@@ -17,6 +17,7 @@ import type { Message } from "../kernel/types.js";
 import { recordDbError, recordDbSuccess } from "./db-telemetry.js";
 import { loadVecExtension } from "./vec.js";
 import { MAILBOX_SCHEMA } from "./mailbox-schema.js";
+import { AGENT_TASK_SCHEMA } from "./agent-task-schema.js";
 import {
   bootstrapIndex,
   ensureIndexStateTable,
@@ -213,6 +214,8 @@ function initSchema(db: import("better-sqlite3").Database): void {
     );
 
     ${MAILBOX_SCHEMA}
+
+    ${AGENT_TASK_SCHEMA}
   `);
 }
 
@@ -327,6 +330,10 @@ function migrateSchema(db: import("better-sqlite3").Database): void {
     // Inter-session mailbox (dirgha-M14). Additive and idempotent, so an
     // existing database gains the table without losing a row.
     db.exec(MAILBOX_SCHEMA);
+
+    // Agent Card + task lifecycle (dirgha-M19). Same reasoning: additive
+    // and idempotent, layered on the mailbox tables above.
+    db.exec(AGENT_TASK_SCHEMA);
   } catch (err) {
     recordDbError(err);
   }
