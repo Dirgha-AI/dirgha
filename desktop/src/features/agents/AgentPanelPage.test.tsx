@@ -5,6 +5,7 @@
  */
 
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -61,6 +62,8 @@ class FakeTransport implements AgentPanelTransport {
   inbox: InboxMessage[] = [];
   tasks: AgentTaskSummary[] = [];
   inboxError: unknown = null;
+  /** When set, the next `listInbox` waits for it instead of answering. */
+  pendingInbox: Promise<InboxMessage[]> | null = null;
   sent: SendMessageInput[] = [];
   created: SendMessageInput[] = [];
   transitions: TaskTransitionInput[] = [];
@@ -68,6 +71,11 @@ class FakeTransport implements AgentPanelTransport {
 
   async listInbox(): Promise<InboxMessage[]> {
     this.inboxCalls += 1;
+    if (this.pendingInbox) {
+      const pending = this.pendingInbox;
+      this.pendingInbox = null;
+      return pending;
+    }
     if (this.inboxError) throw this.inboxError;
     return this.inbox;
   }
@@ -283,5 +291,226 @@ describe("agent panel actions", () => {
     expect(screen.getByLabelText("Message")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Refresh" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Send message" })).toBeTruthy();
+  });
+});
+
+/* ------------------------- auto-refresh (dirgha-M25) ---------------------- */
+
+let panelVisibility: DocumentVisibilityState = "visible";
+
+function setPanelVisibility(next: DocumentVisibilityState): void {
+  act(() => {
+    panelVisibility = next;
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+}
+
+/** Drain the promise chain of one read without advancing any timer. */
+async function flushRead(): Promise<void> {
+  await act(async () => {
+    // The read has a few awaits (Promise.all, then two setters); a handful of
+    // microtask turns settles it without touching the clock.
+    for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
+  });
+}
+
+async function advance(ms: number): Promise<void> {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+}
+
+describe("agent panel auto-refresh", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    localStorage.clear();
+    panelVisibility = "visible";
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => panelVisibility,
+    });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("polls on the 15 s default while visible, pauses while hidden, and resumes", async () => {
+    const transport = new FakeTransport();
+    transport.inbox = [message()];
+    render(<AgentPanelPage transport={transport} />);
+    await flushRead();
+    expect(transport.inboxCalls).toBe(1);
+
+    await advance(15_000);
+    expect(transport.inboxCalls).toBe(2);
+
+    setPanelVisibility("hidden");
+    await advance(60_000);
+    expect(transport.inboxCalls).toBe(2);
+
+    setPanelVisibility("visible");
+    await advance(15_000);
+    expect(transport.inboxCalls).toBe(3);
+  });
+
+  it("clears the timer on unmount (no fetch after the panel is gone)", async () => {
+    const transport = new FakeTransport();
+    const { unmount } = render(<AgentPanelPage transport={transport} />);
+    await flushRead();
+    expect(transport.inboxCalls).toBe(1);
+
+    unmount();
+    await advance(120_000);
+    expect(transport.inboxCalls).toBe(1);
+  });
+
+  it("skips a tick that lands during an in-flight refresh instead of queueing it", async () => {
+    const transport = new FakeTransport();
+    transport.inbox = [message()];
+    render(<AgentPanelPage transport={transport} />);
+    await flushRead();
+    expect(transport.inboxCalls).toBe(1);
+
+    let resolvePending!: (rows: InboxMessage[]) => void;
+    transport.pendingInbox = new Promise<InboxMessage[]>((resolve) => {
+      resolvePending = resolve;
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await flushRead();
+    expect(transport.inboxCalls).toBe(2);
+
+    // The timer is due while that read is still open: skipped, not queued.
+    await advance(15_000);
+    expect(transport.inboxCalls).toBe(2);
+
+    await act(async () => {
+      resolvePending([message()]);
+      for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
+    });
+
+    // No catch-up burst: the next read is a full interval after completion.
+    await advance(14_999);
+    expect(transport.inboxCalls).toBe(2);
+    await advance(1);
+    expect(transport.inboxCalls).toBe(3);
+  });
+
+  it("backs off 30/60/120/240/300/300 s on failures and resets on success", async () => {
+    const transport = new FakeTransport();
+    transport.inboxError = new Error("the CLI is down");
+    render(<AgentPanelPage transport={transport} />);
+    await flushRead();
+    expect(transport.inboxCalls).toBe(1);
+
+    await advance(29_999);
+    expect(transport.inboxCalls).toBe(1);
+    await advance(1);
+    expect(transport.inboxCalls).toBe(2); // +30 s
+
+    await advance(59_999);
+    expect(transport.inboxCalls).toBe(2);
+    await advance(1);
+    expect(transport.inboxCalls).toBe(3); // +60 s
+
+    await advance(119_999);
+    expect(transport.inboxCalls).toBe(3);
+    await advance(1);
+    expect(transport.inboxCalls).toBe(4); // +120 s
+
+    await advance(239_999);
+    expect(transport.inboxCalls).toBe(4);
+    await advance(1);
+    expect(transport.inboxCalls).toBe(5); // +240 s
+
+    await advance(299_999);
+    expect(transport.inboxCalls).toBe(5);
+    await advance(1);
+    expect(transport.inboxCalls).toBe(6); // +300 s (cap)
+
+    await advance(299_999);
+    expect(transport.inboxCalls).toBe(6);
+    await advance(1);
+    expect(transport.inboxCalls).toBe(7); // held at the cap
+
+    transport.inboxError = null;
+    await advance(299_999);
+    expect(transport.inboxCalls).toBe(7);
+    await advance(1);
+    expect(transport.inboxCalls).toBe(8); // first success
+
+    // Reset: the next read is one normal interval away, not the cap.
+    await advance(15_000);
+    expect(transport.inboxCalls).toBe(9);
+    expect(
+      screen.getByText("No mail for this session yet"),
+    ).toBeTruthy();
+  });
+
+  it("merges by id, keeps the draft and the node, and announces only the delta", async () => {
+    const transport = new FakeTransport();
+    transport.inbox = [message({ id: "msg-1", body: "first message" })];
+    const { container } = render(<AgentPanelPage transport={transport} />);
+    await flushRead();
+
+    // The same DOM node after a refresh is the proof the list was not
+    // remounted; a remount is what would throw the reader's scroll away.
+    const firstNode = screen.getByText("first message");
+    fireEvent.change(screen.getByLabelText("Message"), {
+      target: { value: "a draft still being typed" },
+    });
+
+    transport.inbox = [
+      message({ id: "msg-1", body: "first message" }),
+      message({ id: "msg-2", body: "second message" }),
+    ];
+    await advance(15_000);
+
+    expect(screen.getByText("first message")).toBe(firstNode);
+    expect(
+      (screen.getByLabelText("Message") as HTMLTextAreaElement).value,
+    ).toBe("a draft still being typed");
+
+    const live = container.querySelector('[aria-live="polite"]');
+    expect(live?.textContent).toBe("1 new message");
+    // The live region never repeats the list itself.
+    expect(live?.textContent).not.toContain("second message");
+  });
+
+  it("honours the 5 s and off choices and stores the preference", async () => {
+    const transport = new FakeTransport();
+    render(<AgentPanelPage transport={transport} />);
+    await flushRead();
+    expect(transport.inboxCalls).toBe(1);
+
+    const select = screen.getByLabelText("Refresh every") as HTMLSelectElement;
+    fireEvent.change(select, { target: { value: "5000" } });
+    expect(
+      localStorage.getItem("deepcode.desktop.agents.refresh.v1"),
+    ).toContain("5000");
+
+    await advance(5_000);
+    expect(transport.inboxCalls).toBe(2);
+
+    fireEvent.change(select, { target: { value: "0" } });
+    await advance(60_000);
+    expect(transport.inboxCalls).toBe(2);
+  });
+
+  it("keeps the last good data and names the staleness when a refresh fails", async () => {
+    const transport = new FakeTransport();
+    transport.inbox = [message({ body: "still on screen" })];
+    render(<AgentPanelPage transport={transport} />);
+    await flushRead();
+
+    const node = screen.getByText("still on screen");
+    transport.inboxError = new Error("the CLI is down");
+    await advance(15_000);
+
+    expect(screen.getByText("still on screen")).toBe(node);
+    expect(screen.getByText(/The last refresh failed/)).toBeTruthy();
+    expect(screen.getByText(/Last successful refresh:/)).toBeTruthy();
+    // A background failure is a banner, not the fatal read-error screen.
+    expect(screen.queryByText("The CLI did not answer as expected")).toBeNull();
   });
 });

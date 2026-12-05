@@ -1,5 +1,6 @@
 /**
- * Agent panel (dirgha-M20) — the mailbox gets a face.
+ * Agent panel (dirgha-M20, polling added in dirgha-M25) — the mailbox gets a
+ * face that does not go stale.
  *
  * A read-mostly management page over the M14/M19 inter-session mailbox:
  * inbox for one session, its tasks in every lifecycle state, a send form,
@@ -11,6 +12,13 @@
  *  - malformed CLI output → an error quoting the parse failure — a failed
  *    read is never rendered as an empty list,
  *  - CLI refusal (non-zero exit) → the CLI's own words, quoted.
+ *
+ * M25 adds bounded polling over the same transport (see `agentAutoRefresh.ts`
+ * for the interval/backoff/pause semantics). A background refresh merges by
+ * id so the list never remounts under the reader's scroll position, never
+ * touches the in-progress send draft, and announces only the count delta in
+ * an `aria-live` region — never the whole list again. The error banner keeps
+ * the last successful refresh visible, so staleness is stated, not implied.
  *
  * Message bodies are rendered as React text children only. React escapes
  * text nodes; nothing here uses `dangerouslySetInnerHTML`, so a `<script>`
@@ -24,6 +32,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ChangeEvent,
   type FormEvent,
 } from "react";
 import { useTranslation } from "react-i18next";
@@ -38,6 +47,16 @@ import {
   type TaskState,
   type TaskTransitionVerb,
 } from "./agentPanelTransport";
+import {
+  REFRESH_INTERVAL_OPTIONS,
+  countNewById,
+  isRefreshInterval,
+  mergeById,
+  readRefreshInterval,
+  useAgentAutoRefresh,
+  writeRefreshInterval,
+  type RefreshIntervalMs,
+} from "./agentAutoRefresh";
 import { createDesktopAgentTransport } from "./desktopAgentTransport";
 import page from "../management/ManagementWorkspace.module.css";
 import styles from "./AgentPanel.module.css";
@@ -92,12 +111,20 @@ export function AgentPanelPage({
 
   const [sessionInput, setSessionInput] = useState(initialSession);
   const [session, setSession] = useState(initialSession);
-  const [reloadTick, setReloadTick] = useState(0);
   const [messages, setMessages] = useState<InboxMessage[] | null>(null);
   const [tasks, setTasks] = useState<AgentTaskSummary[] | null>(null);
   const [loadError, setLoadError] = useState<unknown>(null);
+  const [refreshError, setRefreshError] = useState<unknown>(null);
   const [loading, setLoading] = useState(true);
+  const [announcement, setAnnouncement] = useState<string | null>(null);
+  const [refreshIntervalMs, setRefreshIntervalMs] = useState<RefreshIntervalMs>(
+    readRefreshInterval,
+  );
   const loadSerial = useRef(0);
+  // The merge must see the list that is on screen, not a closed-over render
+  // value, so the latest lists live in refs next to their state.
+  const messagesRef = useRef<InboxMessage[] | null>(null);
+  const tasksRef = useRef<AgentTaskSummary[] | null>(null);
 
   const [toSession, setToSession] = useState("");
   const [fromSession, setFromSession] = useState(initialSession);
@@ -108,36 +135,127 @@ export function AgentPanelPage({
   const [notice, setNotice] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    const serial = ++loadSerial.current;
-    setLoading(true);
-    try {
-      const [inbox, taskList] = await Promise.all([
-        resolvedTransport.listInbox(session),
-        resolvedTransport.listTasks(session),
-      ]);
-      if (loadSerial.current !== serial) return;
-      setMessages(inbox);
-      setTasks(taskList);
-      setLoadError(null);
-    } catch (error) {
-      if (loadSerial.current !== serial) return;
-      setMessages(null);
-      setTasks(null);
-      setLoadError(error);
-    } finally {
-      if (loadSerial.current === serial) setLoading(false);
-    }
-  }, [resolvedTransport, session]);
+  /** One `aria-live` sentence for the ids that are new in this batch only. */
+  const announceDelta = useCallback(
+    (newMessages: number, newTasks: number) => {
+      const parts: string[] = [];
+      if (newMessages === 1) {
+        parts.push(t("agents.refresh.oneNewMessage", "1 new message"));
+      } else if (newMessages > 1) {
+        parts.push(
+          t("agents.refresh.newMessages", "{{count}} new messages", {
+            count: newMessages,
+          }),
+        );
+      }
+      if (newTasks === 1) {
+        parts.push(t("agents.refresh.oneNewTask", "1 new task"));
+      } else if (newTasks > 1) {
+        parts.push(
+          t("agents.refresh.newTasks", "{{count}} new tasks", {
+            count: newTasks,
+          }),
+        );
+      }
+      if (parts.length > 0) setAnnouncement(parts.join(", "));
+    },
+    [t],
+  );
 
+  /**
+   * One read of the transport. `initial` replaces the lists and owns the fatal
+   * error state; a background read merges by id and reports a failure in the
+   * banner while keeping the last good data visible. Rejects on failure so
+   * the auto-refresh controller can apply backoff.
+   */
+  const runRead = useCallback(
+    async ({ initial }: { initial: boolean }): Promise<void> => {
+      const serial = ++loadSerial.current;
+      if (initial) {
+        setLoading(true);
+        messagesRef.current = null;
+        tasksRef.current = null;
+        setMessages(null);
+        setTasks(null);
+        setLoadError(null);
+        setRefreshError(null);
+      }
+      try {
+        const [inbox, taskList] = await Promise.all([
+          resolvedTransport.listInbox(session),
+          resolvedTransport.listTasks(session),
+        ]);
+        if (loadSerial.current !== serial) return;
+        const previousMessages = messagesRef.current;
+        const previousTasks = tasksRef.current;
+        const nextMessages = mergeById(previousMessages, inbox);
+        const nextTasks = mergeById(previousTasks, taskList);
+        messagesRef.current = nextMessages;
+        tasksRef.current = nextTasks;
+        setMessages(nextMessages);
+        setTasks(nextTasks);
+        setLoadError(null);
+        setRefreshError(null);
+        if (!initial) {
+          announceDelta(
+            countNewById(previousMessages, nextMessages),
+            countNewById(previousTasks, nextTasks),
+          );
+        }
+      } catch (error) {
+        if (loadSerial.current === serial) {
+          const hadData =
+            messagesRef.current !== null || tasksRef.current !== null;
+          if (initial || !hadData) {
+            messagesRef.current = null;
+            tasksRef.current = null;
+            setMessages(null);
+            setTasks(null);
+            setLoadError(error);
+          } else {
+            setRefreshError(error);
+          }
+        }
+        throw error;
+      } finally {
+        if (loadSerial.current === serial) setLoading(false);
+      }
+    },
+    [announceDelta, resolvedTransport, session],
+  );
+
+  const { refresh, lastSuccessAt } = useAgentAutoRefresh({
+    intervalMs: refreshIntervalMs,
+    run: runRead,
+  });
+
+  // First read on mount and on every session switch. Poll ticks, manual
+  // refreshes and post-send reloads all go through the same controller; a
+  // switch forces its read past an in-flight one, whose answer the serial
+  // guard above then discards.
   useEffect(() => {
-    void load();
-  }, [load, reloadTick]);
+    void refresh({ initial: true, force: true });
+  }, [refresh, session, resolvedTransport]);
 
-  const refresh = useCallback(() => {
-    setSession(sessionInput.trim());
-    setReloadTick((tick) => tick + 1);
-  }, [sessionInput]);
+  const onRefresh = useCallback(() => {
+    const next = sessionInput.trim();
+    if (next !== session) {
+      // The session-switch effect performs the first read for the new value.
+      setSession(next);
+      return;
+    }
+    void refresh();
+  }, [refresh, session, sessionInput]);
+
+  const onRefreshIntervalChange = useCallback(
+    (event: ChangeEvent<HTMLSelectElement>) => {
+      const value = Number(event.target.value);
+      if (!isRefreshInterval(value)) return;
+      setRefreshIntervalMs(value);
+      writeRefreshInterval(value);
+    },
+    [],
+  );
 
   const onSend = useCallback(
     async (event: FormEvent) => {
@@ -171,7 +289,7 @@ export function AgentPanelPage({
           );
         }
         setBody("");
-        await load();
+        await refresh();
       } catch (error) {
         setActionError(
           t("agents.send.failed", "The CLI refused: {{detail}}", {
@@ -182,7 +300,7 @@ export function AgentPanelPage({
         setSending(false);
       }
     },
-    [asTask, body, fromSession, load, resolvedTransport, t, toSession],
+    [asTask, body, fromSession, refresh, resolvedTransport, t, toSession],
   );
 
   const onTransition = useCallback(
@@ -202,7 +320,7 @@ export function AgentPanelPage({
             state: updated.state,
           }),
         );
-        await load();
+        await refresh();
       } catch (error) {
         setActionError(
           t("agents.transition.failed", "The CLI refused: {{detail}}", {
@@ -213,11 +331,15 @@ export function AgentPanelPage({
         setTransitioningId(null);
       }
     },
-    [load, resolvedTransport, session, t],
+    [refresh, resolvedTransport, session, t],
   );
 
   const missingCli = loadError instanceof AgentCliMissingError;
   const malformed = loadError instanceof AgentCliMalformedError;
+  const lastRefreshLabel =
+    lastSuccessAt === null
+      ? t("agents.refresh.never", "not yet")
+      : formatTime(lastSuccessAt);
 
   return (
     <section
@@ -230,7 +352,7 @@ export function AgentPanelPage({
           <p>
             {t(
               "agents.description",
-              "Durable messages and tasks between local Dirgha sessions, read from the same mailbox the CLI uses. Refresh to re-read it; there is no live push.",
+              "Durable messages and tasks between local Dirgha sessions, read from the same mailbox the CLI uses. The panel re-reads it on a timer while this window is visible; there is no live push.",
             )}
           </p>
         </div>
@@ -238,7 +360,7 @@ export function AgentPanelPage({
           <button
             className={page.secondaryButton}
             type="button"
-            onClick={refresh}
+            onClick={onRefresh}
             disabled={loading}
           >
             <RefreshCw size={14} aria-hidden="true" />
@@ -246,6 +368,12 @@ export function AgentPanelPage({
           </button>
         </div>
       </header>
+
+      {/* Only the delta of one batch is announced here; the lists below are
+          never re-announced wholesale. */}
+      <p className={styles.visuallyHidden} aria-live="polite">
+        {announcement ?? ""}
+      </p>
 
       <div className={styles.sessionBar}>
         <label htmlFor="agent-panel-session">
@@ -257,7 +385,7 @@ export function AgentPanelPage({
             onKeyDown={(event) => {
               if (event.key === "Enter") {
                 event.preventDefault();
-                refresh();
+                onRefresh();
               }
             }}
             spellCheck={false}
@@ -269,6 +397,37 @@ export function AgentPanelPage({
             "The session whose inbox and tasks are shown. Send and transitions act as this session.",
           )}
         </span>
+        <label htmlFor="agent-panel-refresh-interval">
+          {t("agents.refresh.interval", "Refresh every")}
+          <select
+            id="agent-panel-refresh-interval"
+            value={refreshIntervalMs}
+            onChange={onRefreshIntervalChange}
+          >
+            {REFRESH_INTERVAL_OPTIONS.map((option) => (
+              <option key={option} value={option}>
+                {option === 0
+                  ? t("agents.refresh.off", "Off")
+                  : t("agents.refresh.seconds", "{{count}} seconds", {
+                      count: option / 1000,
+                    })}
+              </option>
+            ))}
+          </select>
+        </label>
+        <span className={page.note}>
+          {refreshIntervalMs === 0
+            ? t(
+                "agents.refresh.statusOff",
+                "Auto-refresh is off; data can be stale until you refresh. Last successful refresh: {{time}}.",
+                { time: lastRefreshLabel },
+              )
+            : t(
+                "agents.refresh.status",
+                "Refreshes every {{seconds}} s while this window is visible; data can be up to one interval old. Last successful refresh: {{time}}.",
+                { seconds: refreshIntervalMs / 1000, time: lastRefreshLabel },
+              )}
+        </span>
       </div>
 
       {notice ? (
@@ -279,6 +438,18 @@ export function AgentPanelPage({
       {actionError ? (
         <p className={page.errorBanner} role="alert">
           {actionError}
+        </p>
+      ) : null}
+      {refreshError ? (
+        <p className={page.errorBanner} role="alert">
+          {t(
+            "agents.refresh.failed",
+            "The last refresh failed ({{detail}}). The inbox and tasks below are from the last successful refresh at {{time}}.",
+            {
+              detail: errorMessage(refreshError),
+              time: lastRefreshLabel,
+            },
+          )}
         </p>
       ) : null}
 
@@ -324,7 +495,7 @@ export function AgentPanelPage({
           <button
             className={page.secondaryButton}
             type="button"
-            onClick={refresh}
+            onClick={() => void refresh({ initial: true })}
             disabled={loading}
           >
             <RefreshCw size={14} aria-hidden="true" />
