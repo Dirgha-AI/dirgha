@@ -2,10 +2,12 @@
  * Zero-key demo run.
  *
  * The endpoint does not simulate the proof: it executes the installed
- * `dirgha demo` CLI (`demo --json --out <tmp>`), then independently re-verifies
- * the trace bundle the CLI produced with this package's own verifier before it
- * is written to the ledger. When the CLI cannot run, the caller gets a 503 and
- * the captured stderr — never a fabricated PASS.
+ * `dirgha demo --stack` CLI (`demo --stack --json --out <tmp>`), then
+ * independently re-verifies the trace bundle the CLI produced with this
+ * package's own verifier before it is written to the ledger. When the CLI
+ * cannot run, the caller gets a 503 and the captured stderr - never a
+ * fabricated PASS. (`--stack` selects the zero-key manifest proof; the default
+ * `dirgha demo` is the offline gate/receipt proof, which has no trace bundle.)
  */
 
 import { execFile } from "node:child_process";
@@ -66,7 +68,7 @@ async function runDemoCli(): Promise<CliDemoRun> {
     try {
       ({ stdout } = await execFileAsync(
         process.execPath,
-        [join(root, "bin", "dirgha.mjs"), "demo", "--json", "--out", outDir],
+        [join(root, "bin", "dirgha.mjs"), "demo", "--stack", "--json", "--out", outDir],
         { cwd: root, timeout: DEMO_TIMEOUT_MS, maxBuffer: 32 * 1024 * 1024, windowsHide: true },
       ));
     } catch (error) {

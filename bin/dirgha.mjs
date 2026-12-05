@@ -261,6 +261,20 @@ async function main() {
     return;
   }
 
+  // `demo` is the offline proof: it must run from a bare checkout with no
+  // `npm install` and no `npm run build`, because its whole claim is "no
+  // network, no account, one command". Handle it here from the source .mjs
+  // (stdlib + the shipped lokahi_gate.wasm only), exactly like `connect`.
+  // `demo --stack` keeps the older zero-key manifest proof in dist/cli/main.js.
+  if (cmd === "demo" && !args.includes("--stack")) {
+    const demoPath = path.join(rootDir, "src", "demo", "offline-demo.mjs");
+    if (fs.existsSync(demoPath)) {
+      const { runDemoCli } = await import(pathToFileURL(demoPath).href);
+      process.exitCode = await runDemoCli(args.slice(1), { repoRoot: rootDir });
+      return;
+    }
+  }
+
   if (cmd === "doctor" && !args.includes("--v1")) {
     const rep = await runDoctor();
     if (rep.status !== "HEALTHY") process.exit(1);
