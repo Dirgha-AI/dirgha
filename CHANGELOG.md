@@ -1,5 +1,17 @@
 # Dirgha CLI - Changelog
 
+## [2.1.6] - 2026-12-05
+
+Desktop agent inbox panel: manage the inter-session mailbox and agent tasks
+from the desktop app — inbox listing, task lifecycle states, send and task
+transitions over the existing CLI mailbox (argv-array spawn, no shell), with
+truthful empty/error states when the CLI is missing or its output is malformed.
+
+### Verified
+- Clean merge onto the 2.1.5 line (no conflicts, stop list empty); v2.1.5 tag unmoved.
+- Desktop suite 570 passed; root focused suites (mailbox/dag/a2a) green; cargo check exit 0.
+- Offline demo receipt digest unchanged by the merge (`84f4b287…`).
+
 ## [2.1.5] - 2026-12-05
 
 Integration release staging every verified branch onto the 2.1.4 line:
