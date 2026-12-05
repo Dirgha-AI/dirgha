@@ -278,3 +278,131 @@ Not run: `npm run test:pack`, `npm run test:e2e`, root `cargo test
 failure was observed; the one failure during development was this
 milestone's own over-specific test query (three raw-file summaries share one
 label), fixed before the final run.
+
+## Addendum — O130 recovery session (`dirgha-M39b-desktop-evidence-recover`)
+
+### A1. The recovery brief's premise was wrong (sequencing record)
+
+The brief said M39 had died mid-transport with no commits, panel untouched and
+zero new tests, leaving +432 lines of partial work. The original M39 worker
+(PID 21068) was **alive** when the recovery session started. While the
+recovery session read the tree, that worker committed the slice itself:
+
+| commit | content |
+|---|---|
+| `8ebc27f` | Rust command + confinement + 8 tests (the snapshot's Rust hunks) |
+| `b7a33c4` | evidence transport + panel section + CSS + 9 tests |
+| `e59a2f2` | this note |
+
+The recovery session wrote nothing while the author process was alive
+(POLICY: one writer per repo/worktree). Its first audit snapshot — three files
+(`lib.rs`, `science_runs.rs`, `scienceTransport.ts`), +432/−1, with the panel
+props threaded but `EvidenceSection` not yet defined — is preserved as
+`m39b-adoption.diff` in the factory temp area.
+
+**Preserved vs rewritten vs discarded:**
+
+- **Preserved verbatim** into `8ebc27f`: `ScienceEvidence`/`ScienceEvidenceFile`
+  types, the five-name `EvidenceFile::ALL`, `resolve_evidence_dir`,
+  `read_evidence_file`, `read_evidence`, the `lib.rs` registration and the
+  eight Rust tests. Reviewed line by line against the brief (fixed names, no
+  caller filename, component-aware containment relative to the run dir, 8 MiB
+  cap, named absent/malformed/escaped states, argv untouched); no change was
+  required.
+- **Preserved verbatim** into `b7a33c4`: `parseEvidence`, `parseEvidencePack`,
+  `readEvidence` and the transport/panel contracts.
+- **Completed after the snapshot** (not present in it): `EvidenceSection`,
+  `PackView`, `RawEvidence`, `EvidenceFileRow`, the CSS, and all nine TS tests.
+- **Discarded: nothing.** Every snapshot hunk survived into a commit.
+
+The author session disclosed one development failure (a test asserted a single
+raw-fallback label while three raw summaries share it), fixed before its final
+run. The final note-only commit `e59a2f2` differs from the commit the battery
+archived (`27924c6`) and from code tree `b7a33c4` only in this note's
+diff-table numbers (`git diff --stat 27924c6 e59a2f2`: one file, 4+/4−).
+
+### A2. Independent verification (second session)
+
+Verified from a **fresh `git archive` of `27924c6`**, whose code tree is
+byte-identical to the final `e59a2f2` (the only difference is the 4 corrected
+numbers in this note): 1,498 tracked files;
+`package-lock.json` `690f2b1f…` and `desktop/package-lock.json` `599fd944…`
+byte-identical to the installed base tree. The battery ran in an **isolated
+directory** (`/dev/shm/m39b-verify`) without the turnstile lease because the
+lease was still held by the author session and queued behind it was a live
+`arniko-M19` verification; this is the disclosed isolated-dir precedent the
+brief allows (the same exception M38 recorded). No source was edited on the
+server.
+
+Host: Linux 6.8.0-151-generic x86_64 · Node v22.23.5 · npm 10.9.9 ·
+cargo/rustc 1.100.1.
+
+```
+$ cd desktop && npm run typecheck
+DESKTOP_TYPECHECK_EXIT:0
+
+$ npm test
+ Test Files  81 passed (81)
+      Tests  618 passed (618)
+DESKTOP_TEST_EXIT:0
+
+$ CARGO_TARGET_DIR=/dev/shm/m39b-target CARGO_PROFILE_{DEV,TEST}_DEBUG=0 \
+    CARGO_INCREMENTAL=0 cargo test --offline --lib -- --test-threads=1
+test result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+CARGO_TEST_EXIT:0
+
+$ npm run typecheck            → ROOT_TYPECHECK_EXIT:0
+$ npm run lint                 → ROOT_LINT_EXIT:0
+
+$ npx vitest run --dir src --config vitest.offline.config.ts \
+    src/__tests__/agent-mailbox.test.ts src/__tests__/fleet-dag-ask.test.ts \
+    src/__tests__/fleet-dag.test.ts src/__tests__/agent-a2a.test.ts
+ Test Files  4 passed (4)
+      Tests  40 passed (40)
+ROOT_FOCUSED_EXIT:0
+
+$ npm run build                → ROOT_BUILD_EXIT:0
+$ node bin/dirgha.mjs demo
+RESULT PASS  7/7 checks
+receipt digest sha256:dda5a4a29f0f9adbf24b8ce3ad56b39c627a625bcd8afd997e11624cabc1ef63
+DEMO_EXIT:0
+```
+
+These numbers match the author's run exactly (81/618, 24, 40, 7/7,
+`dda5a4a2…`). Capabilities and diff surface:
+
+```
+$ git diff accab83 HEAD -- desktop/src-tauri/capabilities
+(no output)
+
+$ git diff --stat accab83 e59a2f2      # verified code+note tree
+ 8 files changed, 1577 insertions(+), 21 deletions(-)
+ 7 desktop/** paths + docs/release/desktop-evidence-viewer-m39.md; nothing else.
+ This recovery addendum commit adds only this note; no code path changes.
+```
+
+**Independence disclosure:** this verification ran on the same model and
+provider as the author (DeepSeek via TokenRouter), per Salik's standing
+no-Coarena rule, so **model-level independence is not available**. Only
+process independence was exercised: a separate session, a fresh archive,
+independently issued commands and their exit codes.
+
+### A3. Turnstile / environment repairs (disclosed)
+
+- The turnstile was deadlocked by an abandoned queue-head ticket
+  `000009-dirgha-M38-desktop-merge` whose process had already exited; the
+  acquire script has no stale-ticket pruning. The recovery session archived
+  the ticket under `queue/archive/` (never deleted silently) and recorded the
+  repair in `/root/dirgha-test/turnstile-repairs.log`. M39 then claimed the
+  lease and ran its own green battery.
+- Reclaimed 2.8 GB of stale `/dev/shm/m38*-target` cargo caches belonging to
+  the completed M38 milestone so the Rust build could not hit ENOSPC (same
+  repair log).
+- Not run by the recovery session: `npm run test:pack`, `npm run test:e2e`,
+  root `cargo test --workspace`, a desktop binary/Tauri bundle build, and any
+  push/tag/deploy/publish.
+
+### A4. Ready / not ready
+
+Unchanged from §7: ready to sequence after the M38 merge (desktop-only diff
+against `accab83`), not a release by itself.
