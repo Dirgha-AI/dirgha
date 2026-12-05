@@ -17,6 +17,7 @@ import type {
   PilotRequestRow,
   Signer,
 } from "./contract.ts";
+import type { DeliveryEvidenceRow, DeliveryRunRow } from "./delivery.ts";
 import { onboardingComplete } from "./contract.ts";
 import { readQualification } from "./qualify.ts";
 
@@ -100,10 +101,72 @@ export function signatureHandoff(proposal: PilotProposalRow | null): Record<stri
   };
 }
 
+/**
+ * The delivery summary the requester sees: where the run is and what the latest
+ * evidence is, by bounded label and time. Owner, approval actor, review note,
+ * blocked reason and every evidence path stay on the admin surface: a path can
+ * carry a host or a customer name, and a note is internal by definition.
+ */
+export function publicDeliveryView(
+  run: DeliveryRunRow,
+  evidence: DeliveryEvidenceRow[],
+): Record<string, unknown> {
+  const latest = evidence[evidence.length - 1] ?? null;
+  return {
+    state: run.state,
+    startedAt: run.startedAt,
+    endedAt: run.endedAt,
+    outcome: run.outcome,
+    evidence: {
+      count: evidence.length,
+      latest: latest ? { kind: latest.kind, recordedAt: latest.recordedAt } : null,
+    },
+  };
+}
+
+/** The operator shape: the approval record, the notes and every evidence path. */
+export function adminDeliveryView(
+  run: DeliveryRunRow,
+  evidence: DeliveryEvidenceRow[],
+): Record<string, unknown> {
+  return {
+    id: run.id,
+    state: run.state,
+    owner: run.owner,
+    outcome: run.outcome,
+    startedAt: run.startedAt,
+    endedAt: run.endedAt,
+    resumeState: run.resumeState,
+    blockedReason: run.blockedReason,
+    reviewNote: run.reviewNote,
+    evidenceBundlePath: run.evidenceBundlePath,
+    approval: run.approvalDecision
+      ? {
+          decision: run.approvalDecision,
+          actor: run.approvedBy,
+          at: run.approvedAt,
+          reason: run.approvalReason,
+        }
+      : null,
+    evidenceCount: evidence.length,
+    evidence: evidence.map((row) => ({
+      id: row.id,
+      path: row.path,
+      kind: row.kind,
+      recordedBy: row.recordedBy,
+      recordedAt: row.recordedAt,
+    })),
+    createdAt: run.createdAt,
+    updatedAt: run.updatedAt,
+  };
+}
+
 export function publicPilotView(
   request: PilotRequestRow,
   proposal: PilotProposalRow | null,
   document: PilotProposalDocumentRow | null,
+  delivery: DeliveryRunRow | null = null,
+  deliveryEvidence: DeliveryEvidenceRow[] = [],
 ): Record<string, unknown> {
   const qualification = readQualification(request.qualificationJson);
   return {
@@ -132,6 +195,7 @@ export function publicPilotView(
     nextStep: NEXT_STEP[request.stage],
     proposal: proposal ? proposalView(proposal, document) : null,
     signature: signatureHandoff(proposal),
+    delivery: delivery ? publicDeliveryView(delivery, deliveryEvidence) : null,
   };
 }
 

@@ -238,6 +238,95 @@ async function retentionPurge(rig: Rig, token: string | undefined, body: unknown
   });
 }
 
+interface DeliveryRunView {
+  id: string;
+  state: string;
+  owner: string;
+  outcome: string | null;
+  startedAt: string | null;
+  endedAt: string | null;
+  resumeState: string | null;
+  blockedReason: string | null;
+  reviewNote: string | null;
+  evidenceBundlePath: string | null;
+  approval: { decision: string; actor: string; at: string; reason: string } | null;
+  evidenceCount: number;
+  evidence: Array<{ id: string; path: string; kind: string; recordedBy: string; recordedAt: string }>;
+}
+
+async function createDeliveryRun(rig: Rig, id: string, body: unknown = { owner: "Delivery Lead" }): Promise<ApiCallResult> {
+  return api(rig.server.baseUrl, "POST", `/api/v1/pilot/requests/${id}/delivery`, {
+    body,
+    token: rig.adminToken,
+  });
+}
+
+async function listDeliveryRuns(rig: Rig, id: string, token: string | null = rig.adminToken): Promise<ApiCallResult> {
+  return api(rig.server.baseUrl, "GET", `/api/v1/pilot/requests/${id}/delivery`, token ? { token } : {});
+}
+
+async function approveDeliveryRun(
+  rig: Rig,
+  id: string,
+  runId: string,
+  body: { decision: string; reason: string },
+  token?: string,
+): Promise<ApiCallResult> {
+  return api(rig.server.baseUrl, "POST", `/api/v1/pilot/requests/${id}/delivery/${runId}/approval`, {
+    body,
+    ...(token ? { token } : { cookie: rig.approverCookie, csrf: rig.approverCsrf }),
+  });
+}
+
+async function addDeliveryEvidence(
+  rig: Rig,
+  id: string,
+  runId: string,
+  body: unknown,
+): Promise<ApiCallResult> {
+  return api(rig.server.baseUrl, "POST", `/api/v1/pilot/requests/${id}/delivery/${runId}/evidence`, {
+    body,
+    token: rig.adminToken,
+  });
+}
+
+async function transitionDeliveryRun(
+  rig: Rig,
+  id: string,
+  runId: string,
+  body: unknown,
+): Promise<ApiCallResult> {
+  return api(rig.server.baseUrl, "POST", `/api/v1/pilot/requests/${id}/delivery/${runId}/transition`, {
+    body,
+    token: rig.adminToken,
+  });
+}
+
+/** A pilot request whose proposal is recorded as signed: the delivery gate's premise. */
+async function signedRequest(rig: Rig): Promise<{ id: string; publicId: string; proposalId: string }> {
+  const created = await createIntake(rig);
+  const id = idOf(rig, created.publicId);
+  await decideGate(rig, id, { gate: "qualified", decision: "approved", note: "fit confirmed" });
+  await moveTo(rig, id, "qualified");
+  const proposal = await createProposal(rig, id, PROPOSAL);
+  assert.equal(proposal.status, 201, JSON.stringify(proposal.body));
+  const proposalId = (proposal.body as { proposal: { id: string } }).proposal.id;
+  await moveTo(rig, id, "proposed");
+  assert.equal((await setProposalStatus(rig, id, proposalId, { status: "sent", note: "sent externally" })).status, 200);
+  assert.equal((await setProposalStatus(rig, id, proposalId, { status: "signed" })).status, 200);
+  await decideGate(rig, id, { gate: "signed", decision: "approved", note: "countersigned copy on file" });
+  await moveTo(rig, id, "signed");
+  return { id, publicId: created.publicId, proposalId };
+}
+
+function deliveryRun(body: unknown): DeliveryRunView {
+  return (body as { run: DeliveryRunView }).run;
+}
+
+function deliveryRuns(body: unknown): DeliveryRunView[] {
+  return (body as { runs: DeliveryRunView[] }).runs;
+}
+
 function storedRequest(rig: Rig, publicId: string): Record<string, unknown> {
   const row = rig.server.repo.db
     .prepare("SELECT * FROM pilot_requests WHERE public_id = ?")
@@ -1608,6 +1697,395 @@ describe("pilot SOW document", () => {
       const refused = await createProposal(rig, id, PROPOSAL);
       assert.equal(refused.status, 409);
       assert.equal(errorCode(refused.body), "proposal_signed");
+    } finally {
+      await rig.server.close();
+    }
+  });
+});
+
+describe("pilot delivery runs", () => {
+  it("refuses an unapproved start, honours a refusal and demands evidence to abandon", async () => {
+    const rig = await makeRig();
+    try {
+      const { id } = await signedRequest(rig);
+      const created = await createDeliveryRun(rig, id);
+      assert.equal(created.status, 201, JSON.stringify(created.body));
+      const run = deliveryRun(created.body);
+      assert.equal(run.state, "queued");
+      assert.equal(run.owner, "Delivery Lead");
+      assert.equal(run.startedAt, null);
+      assert.equal(run.approval, null);
+
+      const skip = await transitionDeliveryRun(rig, id, run.id, { state: "review" });
+      assert.equal(skip.status, 409);
+      assert.equal(errorCode(skip.body), "illegal_transition");
+
+      const unapproved = await transitionDeliveryRun(rig, id, run.id, { state: "running" });
+      assert.equal(unapproved.status, 409);
+      assert.equal(errorCode(unapproved.body), "approval_required");
+
+      const refused = await approveDeliveryRun(rig, id, run.id, {
+        decision: "refused",
+        reason: "delivery window slipped to next quarter",
+      });
+      assert.equal(refused.status, 201, JSON.stringify(refused.body));
+      const refusedRun = deliveryRun(refused.body);
+      assert.equal(refusedRun.approval?.decision, "refused");
+      assert.ok(refusedRun.approval?.actor, "the approval names its actor");
+      assert.ok(refusedRun.approval?.at, "the approval records its time");
+      assert.equal(refusedRun.approval?.reason, "delivery window slipped to next quarter");
+
+      const redecide = await approveDeliveryRun(rig, id, run.id, {
+        decision: "approved",
+        reason: "changed my mind",
+      });
+      assert.equal(redecide.status, 409);
+      assert.equal(errorCode(redecide.body), "approval_already_decided");
+
+      const never = await transitionDeliveryRun(rig, id, run.id, { state: "running" });
+      assert.equal(never.status, 409);
+      assert.equal(errorCode(never.body), "approval_refused");
+
+      // A refused run still has to end, and the close invariants still apply.
+      const closeBody = {
+        state: "closed",
+        outcome: "abandoned",
+        reviewNote: "refused before the kickoff call",
+        evidenceBundlePath: "evidence/acme/refusal.md",
+      };
+      const noEvidence = await transitionDeliveryRun(rig, id, run.id, closeBody);
+      assert.equal(noEvidence.status, 409);
+      assert.equal(errorCode(noEvidence.body), "evidence_required");
+
+      const evidence = await addDeliveryEvidence(rig, id, run.id, {
+        path: "evidence/acme/refusal.md",
+        kind: "report",
+      });
+      assert.equal(evidence.status, 201, JSON.stringify(evidence.body));
+
+      const closed = await transitionDeliveryRun(rig, id, run.id, closeBody);
+      assert.equal(closed.status, 200, JSON.stringify(closed.body));
+      const closedRun = deliveryRun(closed.body);
+      assert.equal(closedRun.state, "closed");
+      assert.equal(closedRun.outcome, "abandoned");
+      assert.ok(closedRun.endedAt);
+
+      // Closing freed the one-live-run slot for a fresh attempt.
+      assert.equal((await createDeliveryRun(rig, id)).status, 201);
+    } finally {
+      await rig.server.close();
+    }
+  });
+
+  it("starts only against a signed proposal and one live run at a time", async () => {
+    const rig = await makeRig();
+    try {
+      const intake = await createIntake(rig);
+      const intakeId = idOf(rig, intake.publicId);
+      const notOpen = await createDeliveryRun(rig, intakeId);
+      assert.equal(notOpen.status, 409);
+      assert.equal(errorCode(notOpen.body), "delivery_not_open");
+
+      // At `qualified` the proposal is still a draft.
+      const { id } = await qualifiedProposal(rig);
+      const created = await createDeliveryRun(rig, id);
+      assert.equal(created.status, 201, JSON.stringify(created.body));
+      const run = deliveryRun(created.body);
+
+      const second = await createDeliveryRun(rig, id);
+      assert.equal(second.status, 409);
+      assert.equal(errorCode(second.body), "live_run_exists");
+
+      assert.equal(
+        (await approveDeliveryRun(rig, id, run.id, { decision: "approved", reason: "scope agreed" })).status,
+        201,
+      );
+      const unsigned = await transitionDeliveryRun(rig, id, run.id, { state: "running" });
+      assert.equal(unsigned.status, 409);
+      assert.equal(errorCode(unsigned.body), "proposal_not_signed");
+    } finally {
+      await rig.server.close();
+    }
+  });
+
+  it("walks running -> review -> closed and refuses every close precondition", async () => {
+    const rig = await makeRig();
+    try {
+      const { id } = await signedRequest(rig);
+      const run = deliveryRun((await createDeliveryRun(rig, id)).body);
+      assert.equal(
+        (await approveDeliveryRun(rig, id, run.id, { decision: "approved", reason: "delivery window agreed" })).status,
+        201,
+      );
+
+      const started = await transitionDeliveryRun(rig, id, run.id, { state: "running" });
+      assert.equal(started.status, 200, JSON.stringify(started.body));
+      const running = deliveryRun(started.body);
+      assert.equal(running.state, "running");
+      assert.ok(running.startedAt, "starting records the start time");
+
+      const blockedNoReason = await transitionDeliveryRun(rig, id, run.id, { state: "blocked" });
+      assert.equal(blockedNoReason.status, 409);
+      assert.equal(errorCode(blockedNoReason.body), "blocked_reason_required");
+
+      const blocked = await transitionDeliveryRun(rig, id, run.id, {
+        state: "blocked",
+        reason: "client access pending",
+      });
+      assert.equal(blocked.status, 200, JSON.stringify(blocked.body));
+      const blockedRun = deliveryRun(blocked.body);
+      assert.equal(blockedRun.state, "blocked");
+      assert.equal(blockedRun.resumeState, "running");
+      assert.equal(blockedRun.blockedReason, "client access pending");
+
+      const skipped = await transitionDeliveryRun(rig, id, run.id, { state: "review" });
+      assert.equal(skipped.status, 409);
+      assert.equal(errorCode(skipped.body), "illegal_transition");
+
+      // Unblocking resumes where it stopped and keeps the recorded start time.
+      const resumed = await transitionDeliveryRun(rig, id, run.id, { state: "running" });
+      assert.equal(resumed.status, 200, JSON.stringify(resumed.body));
+      const resumedRun = deliveryRun(resumed.body);
+      assert.equal(resumedRun.resumeState, null);
+      assert.equal(resumedRun.blockedReason, null);
+      assert.equal(resumedRun.startedAt, running.startedAt);
+
+      assert.equal((await transitionDeliveryRun(rig, id, run.id, { state: "review" })).status, 200);
+
+      const path = "evidence/acme/release-traces.sha256";
+      assert.equal(
+        (await addDeliveryEvidence(rig, id, run.id, { path, kind: "trace" })).status,
+        201,
+      );
+      const duplicate = await addDeliveryEvidence(rig, id, run.id, { path, kind: "trace" });
+      assert.equal(duplicate.status, 409);
+      assert.equal(errorCode(duplicate.body), "evidence_exists");
+
+      const noOutcome = await transitionDeliveryRun(rig, id, run.id, {
+        state: "closed",
+        reviewNote: "traces reviewed",
+        evidenceBundlePath: "evidence/acme",
+      });
+      assert.equal(noOutcome.status, 409);
+      assert.equal(errorCode(noOutcome.body), "outcome_required");
+
+      const noNote = await transitionDeliveryRun(rig, id, run.id, {
+        state: "closed",
+        outcome: "delivered",
+        evidenceBundlePath: "evidence/acme",
+      });
+      assert.equal(noNote.status, 409);
+      assert.equal(errorCode(noNote.body), "review_note_required");
+
+      const noBundle = await transitionDeliveryRun(rig, id, run.id, {
+        state: "closed",
+        outcome: "delivered",
+        reviewNote: "traces reviewed",
+      });
+      assert.equal(noBundle.status, 409);
+      assert.equal(errorCode(noBundle.body), "evidence_bundle_required");
+
+      const closed = await transitionDeliveryRun(rig, id, run.id, {
+        state: "closed",
+        outcome: "delivered",
+        reviewNote: "traces reviewed and accepted by the client auditor",
+        evidenceBundlePath: "evidence/acme",
+      });
+      assert.equal(closed.status, 200, JSON.stringify(closed.body));
+      const closedRun = deliveryRun(closed.body);
+      assert.equal(closedRun.state, "closed");
+      assert.equal(closedRun.outcome, "delivered");
+      assert.ok(closedRun.endedAt);
+      assert.equal(closedRun.evidenceCount, 1);
+
+      // Closed is terminal; a correction is a new run, not an edit.
+      const reopen = await transitionDeliveryRun(rig, id, run.id, { state: "running" });
+      assert.equal(reopen.status, 409);
+      assert.equal(errorCode(reopen.body), "illegal_transition");
+      const lateEvidence = await addDeliveryEvidence(rig, id, run.id, {
+        path: "evidence/acme/late.txt",
+        kind: "log",
+      });
+      assert.equal(lateEvidence.status, 409);
+      assert.equal(errorCode(lateEvidence.body), "delivery_closed");
+    } finally {
+      await rig.server.close();
+    }
+  });
+
+  it("can abandon a blocked run without replaying the chain", async () => {
+    const rig = await makeRig();
+    try {
+      const { id } = await signedRequest(rig);
+      const run = deliveryRun((await createDeliveryRun(rig, id)).body);
+      assert.equal(
+        (await approveDeliveryRun(rig, id, run.id, { decision: "approved", reason: "scope agreed" })).status,
+        201,
+      );
+      assert.equal((await transitionDeliveryRun(rig, id, run.id, { state: "running" })).status, 200);
+      assert.equal(
+        (await transitionDeliveryRun(rig, id, run.id, { state: "blocked", reason: "client infrastructure down" })).status,
+        200,
+      );
+      assert.equal(
+        (await addDeliveryEvidence(rig, id, run.id, { path: "evidence/acme/outage.log", kind: "log" })).status,
+        201,
+      );
+
+      const closed = await transitionDeliveryRun(rig, id, run.id, {
+        state: "closed",
+        outcome: "abandoned",
+        reviewNote: "client withdrew the infrastructure this quarter",
+        evidenceBundlePath: "evidence/acme",
+      });
+      assert.equal(closed.status, 200, JSON.stringify(closed.body));
+      const closedRun = deliveryRun(closed.body);
+      assert.equal(closedRun.state, "closed");
+      assert.equal(closedRun.outcome, "abandoned");
+      assert.equal(closedRun.resumeState, null);
+      assert.equal(closedRun.blockedReason, null);
+    } finally {
+      await rig.server.close();
+    }
+  });
+
+  it("shows stage and evidence summary publicly, while paths and notes stay admin-only", async () => {
+    const rig = await makeRig();
+    try {
+      const { id, publicId } = await signedRequest(rig);
+
+      // Before a run, the public status says so plainly.
+      const before = await getStatus(rig, publicId);
+      assert.equal((before.body as { request: { delivery: unknown } }).request.delivery, null);
+
+      const run = deliveryRun((await createDeliveryRun(rig, id)).body);
+      assert.equal(
+        (await approveDeliveryRun(rig, id, run.id, { decision: "approved", reason: "delivery window agreed on the kickoff call" })).status,
+        201,
+      );
+      assert.equal((await transitionDeliveryRun(rig, id, run.id, { state: "running" })).status, 200);
+
+      const evidencePath = "evidence/internal/acme/release-traces.sha256";
+      const bundle = "s3://dirgha-internal/acme/run-1";
+      const reviewNote = "internal: the nightly trace was flaky, the rerun passed";
+      const approvalReason = "delivery window agreed on the kickoff call";
+      assert.equal(
+        (await addDeliveryEvidence(rig, id, run.id, { path: evidencePath, kind: "trace" })).status,
+        201,
+      );
+      assert.equal((await transitionDeliveryRun(rig, id, run.id, { state: "review" })).status, 200);
+      const closed = await transitionDeliveryRun(rig, id, run.id, {
+        state: "closed",
+        outcome: "delivered",
+        reviewNote,
+        evidenceBundlePath: bundle,
+      });
+      assert.equal(closed.status, 200, JSON.stringify(closed.body));
+
+      const status = await getStatus(rig, publicId);
+      assert.equal(status.headers.get("x-robots-tag"), "noindex, nofollow");
+      const publicDelivery = (
+        status.body as {
+          request: {
+            delivery: {
+              state: string;
+              outcome: string | null;
+              startedAt: string | null;
+              endedAt: string | null;
+              evidence: { count: number; latest: { kind: string; recordedAt: string } | null };
+            };
+          };
+        }
+      ).request.delivery;
+      assert.equal(publicDelivery.state, "closed");
+      assert.equal(publicDelivery.outcome, "delivered");
+      assert.ok(publicDelivery.startedAt);
+      assert.ok(publicDelivery.endedAt);
+      assert.equal(publicDelivery.evidence.count, 1);
+      assert.equal(publicDelivery.evidence.latest?.kind, "trace");
+      assert.ok(publicDelivery.evidence.latest?.recordedAt);
+
+      const serialized = JSON.stringify(publicDelivery);
+      for (const internal of ["Delivery Lead", evidencePath, bundle, reviewNote, approvalReason, "dirgha-internal"]) {
+        assert.ok(!serialized.includes(internal), `public delivery must not expose ${internal}`);
+      }
+      for (const field of ["owner", "reviewNote", "evidenceBundlePath", "approval", "blockedReason"]) {
+        assert.ok(!(field in publicDelivery), `public delivery must not carry ${field}`);
+      }
+
+      // The admin projection is the whole record, including every path.
+      const admin = await listDeliveryRuns(rig, id);
+      assert.equal(admin.status, 200, JSON.stringify(admin.body));
+      const [adminRun] = deliveryRuns(admin.body);
+      assert.ok(adminRun);
+      assert.equal(adminRun.owner, "Delivery Lead");
+      assert.equal(adminRun.state, "closed");
+      assert.equal(adminRun.outcome, "delivered");
+      assert.equal(adminRun.reviewNote, reviewNote);
+      assert.equal(adminRun.evidenceBundlePath, bundle);
+      assert.equal(adminRun.approval?.decision, "approved");
+      assert.equal(adminRun.approval?.reason, approvalReason);
+      assert.ok(adminRun.approval?.actor);
+      assert.ok(adminRun.approval?.at);
+      assert.equal(adminRun.evidence.length, 1);
+      assert.equal(adminRun.evidence[0]?.path, evidencePath);
+      assert.equal(adminRun.evidence[0]?.kind, "trace");
+      assert.ok(adminRun.evidence[0]?.recordedBy);
+
+      // Reads: a viewer may look, an anonymous caller may not. A run is opened
+      // by an admin, so the approver's role is not enough for that write.
+      assert.equal((await listDeliveryRuns(rig, id, rig.viewerToken)).status, 200);
+      assert.equal((await listDeliveryRuns(rig, id, null)).status, 401);
+      const approverCreate = await api(rig.server.baseUrl, "POST", `/api/v1/pilot/requests/${id}/delivery`, {
+        body: { owner: "Approver" },
+        token: rig.approverToken,
+      });
+      assert.equal(approverCreate.status, 403);
+    } finally {
+      await rig.server.close();
+    }
+  });
+
+  it("validates the owner, the evidence reference and the target state", async () => {
+    const rig = await makeRig();
+    try {
+      const { id } = await signedRequest(rig);
+
+      const noOwner = await createDeliveryRun(rig, id, {});
+      assert.equal(noOwner.status, 400);
+
+      const run = deliveryRun((await createDeliveryRun(rig, id)).body);
+      assert.equal(
+        (await approveDeliveryRun(rig, id, run.id, { decision: "approved", reason: "scope agreed" })).status,
+        201,
+      );
+      assert.equal((await transitionDeliveryRun(rig, id, run.id, { state: "running" })).status, 200);
+
+      const traversal = await addDeliveryEvidence(rig, id, run.id, {
+        path: "evidence/../secret",
+        kind: "report",
+      });
+      assert.equal(traversal.status, 400);
+      const control = await addDeliveryEvidence(rig, id, run.id, {
+        path: "evidence/a\nb",
+        kind: "report",
+      });
+      assert.equal(control.status, 400);
+      const badKind = await addDeliveryEvidence(rig, id, run.id, {
+        path: "evidence/ok.txt",
+        kind: "video",
+      });
+      assert.equal(badKind.status, 400);
+
+      const badState = await transitionDeliveryRun(rig, id, run.id, { state: "paused" });
+      assert.equal(badState.status, 400);
+      const badOutcome = await transitionDeliveryRun(rig, id, run.id, {
+        state: "closed",
+        outcome: "shipped",
+        reviewNote: "looks done",
+        evidenceBundlePath: "evidence/acme",
+      });
+      assert.equal(badOutcome.status, 400);
     } finally {
       await rig.server.close();
     }

@@ -11,6 +11,15 @@
 import type { DatabaseSync } from "node:sqlite";
 import { newId } from "../lib/crypto.ts";
 import type {
+  DeliveryApprovalDecision,
+  DeliveryEvidenceKind,
+  DeliveryEvidenceRow,
+  DeliveryOutcome,
+  DeliveryResumeState,
+  DeliveryRunRow,
+  DeliveryState,
+} from "./delivery.ts";
+import type {
   ApprovalDecision,
   BudgetBand,
   DataSensitivity,
@@ -151,6 +160,39 @@ function toEvent(row: Row): PilotEventRow {
     detailJson: str(row.detail_json),
     actor: str(row.actor),
     createdAt: str(row.created_at),
+  };
+}
+
+function toDeliveryRun(row: Row): DeliveryRunRow {
+  return {
+    id: str(row.id),
+    requestId: str(row.request_id),
+    state: str(row.state) as DeliveryState,
+    owner: str(row.owner),
+    outcome: (nullableStr(row.outcome) as DeliveryOutcome | null),
+    reviewNote: nullableStr(row.review_note),
+    evidenceBundlePath: nullableStr(row.evidence_bundle_path),
+    blockedReason: nullableStr(row.blocked_reason),
+    resumeState: (nullableStr(row.resume_state) as DeliveryResumeState | null),
+    approvalDecision: (nullableStr(row.approval_decision) as DeliveryApprovalDecision | null),
+    approvedBy: nullableStr(row.approved_by),
+    approvedAt: nullableStr(row.approved_at),
+    approvalReason: nullableStr(row.approval_reason),
+    startedAt: nullableStr(row.started_at),
+    endedAt: nullableStr(row.ended_at),
+    createdAt: str(row.created_at),
+    updatedAt: str(row.updated_at),
+  };
+}
+
+function toDeliveryEvidence(row: Row): DeliveryEvidenceRow {
+  return {
+    id: str(row.id),
+    runId: str(row.run_id),
+    path: str(row.path),
+    kind: str(row.kind) as DeliveryEvidenceKind,
+    recordedBy: str(row.recorded_by),
+    recordedAt: str(row.recorded_at),
   };
 }
 
@@ -607,6 +649,177 @@ export function listEvents(db: DatabaseSync, requestId: string, limit = 100): Pi
     )
     .all(requestId, Math.min(Math.max(limit, 1), 500)) as Row[];
   return rows.map(toEvent);
+}
+
+/* -------------------------------------------------------------------------- */
+/* Delivery runs                                                              */
+/* -------------------------------------------------------------------------- */
+
+export function insertDeliveryRun(
+  db: DatabaseSync,
+  input: { id: string; requestId: string; owner: string; createdAt: string },
+): DeliveryRunRow | undefined {
+  try {
+    db.prepare(
+      `INSERT INTO pilot_delivery_runs (id, request_id, state, owner, created_at, updated_at)
+       VALUES (?, ?, 'queued', ?, ?, ?)`,
+    ).run(input.id, input.requestId, input.owner, input.createdAt, input.createdAt);
+  } catch {
+    // The partial unique index is the one-live-run rule. A lost race (or a
+    // second create while one is live) is answered as a conflict, not a 500.
+    return undefined;
+  }
+  return deliveryRunById(db, input.requestId, input.id);
+}
+
+export function deliveryRunById(
+  db: DatabaseSync,
+  requestId: string,
+  id: string,
+): DeliveryRunRow | undefined {
+  const row = db
+    .prepare("SELECT * FROM pilot_delivery_runs WHERE id = ? AND request_id = ?")
+    .get(id, requestId) as Row | undefined;
+  return row ? toDeliveryRun(row) : undefined;
+}
+
+/** The run the public status page reports: the newest one for the request. */
+export function latestDeliveryRun(db: DatabaseSync, requestId: string): DeliveryRunRow | undefined {
+  const row = db
+    .prepare(
+      "SELECT * FROM pilot_delivery_runs WHERE request_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1",
+    )
+    .get(requestId) as Row | undefined;
+  return row ? toDeliveryRun(row) : undefined;
+}
+
+export function listDeliveryRuns(db: DatabaseSync, requestId: string): DeliveryRunRow[] {
+  const rows = db
+    .prepare(
+      "SELECT * FROM pilot_delivery_runs WHERE request_id = ? ORDER BY created_at DESC, rowid DESC",
+    )
+    .all(requestId) as Row[];
+  return rows.map(toDeliveryRun);
+}
+
+export function listDeliveryEvidence(db: DatabaseSync, runId: string): DeliveryEvidenceRow[] {
+  const rows = db
+    .prepare(
+      "SELECT * FROM pilot_delivery_evidence WHERE run_id = ? ORDER BY recorded_at ASC, rowid ASC",
+    )
+    .all(runId) as Row[];
+  return rows.map(toDeliveryEvidence);
+}
+
+/**
+ * Record the run's one approval decision. The WHERE clause carries the state
+ * and the `approval_decision IS NULL` guard, so a second decision - including
+ * an approval after a refusal - changes nothing and the caller learns it lost.
+ */
+export function recordDeliveryApproval(
+  db: DatabaseSync,
+  input: {
+    id: string;
+    requestId: string;
+    decision: DeliveryApprovalDecision;
+    actor: string;
+    reason: string;
+    at: string;
+  },
+): DeliveryRunRow | undefined {
+  const result = db
+    .prepare(
+      `UPDATE pilot_delivery_runs
+          SET approval_decision = ?, approved_by = ?, approved_at = ?, approval_reason = ?, updated_at = ?
+        WHERE id = ? AND request_id = ? AND approval_decision IS NULL
+          AND state IN ('queued','blocked')`,
+    )
+    .run(
+      input.decision,
+      input.actor,
+      input.at,
+      input.reason,
+      input.at,
+      input.id,
+      input.requestId,
+    );
+  if (Number(result.changes) === 0) return undefined;
+  return deliveryRunById(db, input.requestId, input.id);
+}
+
+export function insertDeliveryEvidence(
+  db: DatabaseSync,
+  input: {
+    id: string;
+    runId: string;
+    path: string;
+    kind: DeliveryEvidenceKind;
+    recordedBy: string;
+    recordedAt: string;
+  },
+): DeliveryEvidenceRow | undefined {
+  try {
+    db.prepare(
+      `INSERT INTO pilot_delivery_evidence (id, run_id, path, kind, recorded_by, recorded_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    ).run(input.id, input.runId, input.path, input.kind, input.recordedBy, input.recordedAt);
+  } catch {
+    // Either the path is already recorded for this run, or the trigger refused
+    // it because the run closed between the route's check and this write.
+    return undefined;
+  }
+  const row = db
+    .prepare("SELECT * FROM pilot_delivery_evidence WHERE id = ?")
+    .get(input.id) as Row | undefined;
+  return row ? toDeliveryEvidence(row) : undefined;
+}
+
+export interface DeliveryMoveInput {
+  id: string;
+  requestId: string;
+  from: DeliveryState;
+  to: DeliveryState;
+  at: string;
+  startedAt: string | null;
+  endedAt: string | null;
+  resumeState: DeliveryResumeState | null;
+  blockedReason: string | null;
+  outcome: DeliveryOutcome | null;
+  reviewNote: string | null;
+  evidenceBundlePath: string | null;
+}
+
+/**
+ * Apply one delivery transition. `from` is in the WHERE clause: if another
+ * writer moved the run after the gate read it, nothing changes and the caller
+ * gets `undefined` instead of overwriting the newer state. All the fields the
+ * target owns are written in the same statement, so a run is never observable
+ * in a half-moved shape (for example `review` with a close note but no end).
+ */
+export function moveDeliveryState(db: DatabaseSync, input: DeliveryMoveInput): DeliveryRunRow | undefined {
+  const result = db
+    .prepare(
+      `UPDATE pilot_delivery_runs
+          SET state = ?, updated_at = ?, started_at = ?, ended_at = ?, resume_state = ?,
+              blocked_reason = ?, outcome = ?, review_note = ?, evidence_bundle_path = ?
+        WHERE id = ? AND request_id = ? AND state = ?`,
+    )
+    .run(
+      input.to,
+      input.at,
+      input.startedAt,
+      input.endedAt,
+      input.resumeState,
+      input.blockedReason,
+      input.outcome,
+      input.reviewNote,
+      input.evidenceBundlePath,
+      input.id,
+      input.requestId,
+      input.from,
+    );
+  if (Number(result.changes) === 0) return undefined;
+  return deliveryRunById(db, input.requestId, input.id);
 }
 
 /**

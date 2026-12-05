@@ -42,6 +42,18 @@ import {
   type Signer,
   type SignerRole,
 } from "./contract.ts";
+import {
+  DELIVERY_EVIDENCE_KINDS,
+  DELIVERY_OPEN_STAGES,
+  DELIVERY_OUTCOMES,
+  decideDeliveryTransition,
+  isDeliveryEvidenceKind,
+  isDeliveryOutcome,
+  isDeliveryResumeState,
+  isDeliveryState,
+  type DeliveryOutcome,
+  type DeliveryState,
+} from "./delivery.ts";
 import { parsePilotIntake } from "./intake.ts";
 import { decideTransition } from "./lifecycle.ts";
 import { qualify, readQualification } from "./qualify.ts";
@@ -52,16 +64,24 @@ import {
   countRetentionCandidates,
   createProposal,
   currentProposal,
+  deliveryRunById,
   insertApproval,
+  insertDeliveryEvidence,
+  insertDeliveryRun,
+  latestDeliveryRun,
   listApprovals,
+  listDeliveryEvidence,
+  listDeliveryRuns,
   listEvents,
   listRequests,
   listStageAudit,
+  moveDeliveryState,
   moveStage,
   onboardingFor,
   proposalById,
   proposalDocument,
   purgeRetention,
+  recordDeliveryApproval,
   recordIntake,
   requestById,
   requestByIdempotencyKey,
@@ -72,6 +92,7 @@ import {
 } from "./store.ts";
 import { renderSow, renderSowHtml } from "./sow.ts";
 import {
+  adminDeliveryView,
   adminPilotListItem,
   adminPilotView,
   onboardingView,
@@ -192,6 +213,29 @@ function loadRequest(request: RequestContext, workspaceId: string): PilotRequest
   const row = requestById(request.repo.db, String(request.params.id ?? ""));
   if (!row || row.workspaceId !== workspaceId) throw notFound("Pilot request not found");
   return row;
+}
+
+function loadDeliveryRun(request: RequestContext, requestId: string) {
+  const run = deliveryRunById(request.repo.db, requestId, String(request.params.runId ?? ""));
+  if (!run) throw notFound("Delivery run not found");
+  return run;
+}
+
+/**
+ * An evidence path is an opaque reference the operator records; this process
+ * never opens it. Refuse control characters (an audit line must stay one line)
+ * and `..` segments (a stored reference should not look traversable), then
+ * store the string exactly as given otherwise - object keys and URLs are valid.
+ */
+function evidencePath(body: Record<string, unknown>): string {
+  const path = requireString(body, "path", { maxLength: 500 });
+  if (/[\u0000-\u001f\u007f]/.test(path)) {
+    throw badRequest('Field "path" must be a single line without control characters');
+  }
+  if (path.split(/[\\/]/).includes("..")) {
+    throw badRequest('Field "path" must not contain a ".." segment');
+  }
+  return path;
 }
 
 function bodyRecord(request: RequestContext): Record<string, unknown> {
@@ -400,10 +444,12 @@ export function registerPilotRoutes(router: Router, ctx: AppContext): void {
     if (!row) throw notFound("No pilot request with that id");
     const proposal = currentProposal(request.repo.db, row.id) ?? null;
     const document = proposal ? (proposalDocument(request.repo.db, proposal.id) ?? null) : null;
+    const delivery = latestDeliveryRun(request.repo.db, row.id) ?? null;
+    const deliveryEvidence = delivery ? listDeliveryEvidence(request.repo.db, delivery.id) : [];
 
     return {
       headers: { "x-robots-tag": "noindex, nofollow" },
-      body: { request: publicPilotView(row, proposal, document) },
+      body: { request: publicPilotView(row, proposal, document, delivery, deliveryEvidence) },
     };
   });
 
@@ -866,6 +912,262 @@ export function registerPilotRoutes(router: Router, ctx: AppContext): void {
     });
 
     return { body: { onboarding: onboardingView(updated) } };
+  });
+
+  /* ---------------------------------------------------------------------- */
+  /* Delivery runs                                                          */
+  /* ---------------------------------------------------------------------- */
+
+  /**
+   * Open a delivery run for a request that is at least qualified. A second run
+   * while one is live is refused by the partial unique index, not by a read:
+   * two concurrent creates cannot both win. The run starts `queued`; nothing
+   * here starts work or touches the pilot stage.
+   */
+  router.post("/api/v1/pilot/requests/:id/delivery", async (request) => {
+    const { identity, workspaceId } = guardMutation(request, "admin");
+    const row = loadRequest(request, workspaceId);
+    if (!(DELIVERY_OPEN_STAGES as readonly string[]).includes(row.stage)) {
+      throw conflictWith(
+        "delivery_not_open",
+        "A delivery run opens only after the request is qualified and before it is closed",
+      );
+    }
+    const body = bodyRecord(request);
+    const owner = requireString(body, "owner", { maxLength: 120 });
+    if (/[\r\n]/.test(owner)) throw badRequest('Field "owner" must be a single line');
+
+    const at = request.now().toISOString();
+    const run = insertDeliveryRun(request.repo.db, {
+      id: newId("pdr"),
+      requestId: row.id,
+      owner,
+      createdAt: at,
+    });
+    if (!run) throw conflictWith("live_run_exists", "This request already has a live delivery run");
+
+    appendEvent(request.repo.db, {
+      requestId: row.id,
+      type: "delivery.created",
+      detail: { runId: run.id, owner },
+      actor: identity.userId,
+      createdAt: at,
+    });
+
+    return { status: 201, body: { run: adminDeliveryView(run, []) } };
+  });
+
+  /** Every run for one request, newest first, with its evidence and approval. */
+  router.get("/api/v1/pilot/requests/:id/delivery", async (request) => {
+    const { workspaceId } = guard(request, "viewer");
+    const row = loadRequest(request, workspaceId);
+    const runs = listDeliveryRuns(request.repo.db, row.id).map((run) =>
+      adminDeliveryView(run, listDeliveryEvidence(request.repo.db, run.id)),
+    );
+    return { body: { runs } };
+  });
+
+  /**
+   * The run's one human decision. The approver role is enough, as with a pilot
+   * gate; opening the run for delivery remains an admin act. A refusal is final,
+   * and the guarded UPDATE means a second decision cannot overwrite the first.
+   */
+  router.post("/api/v1/pilot/requests/:id/delivery/:runId/approval", async (request) => {
+    const { identity, workspaceId } = guardMutation(request, "approver");
+    const row = loadRequest(request, workspaceId);
+    const run = loadDeliveryRun(request, row.id);
+    const body = bodyRecord(request);
+
+    if (run.state !== "queued" && run.state !== "blocked") {
+      throw conflictWith("delivery_not_startable", `A ${run.state} delivery run cannot be approved`);
+    }
+    if (run.approvalDecision) {
+      throw conflictWith("approval_already_decided", "This delivery run already has a recorded decision");
+    }
+    const decision = requireString(body, "decision", { maxLength: 20 });
+    if (decision !== "approved" && decision !== "refused") {
+      throw badRequest('Field "decision" must be "approved" or "refused"');
+    }
+    const reason = requireString(body, "reason", { maxLength: 1000 });
+
+    const at = request.now().toISOString();
+    const approved = recordDeliveryApproval(request.repo.db, {
+      id: run.id,
+      requestId: row.id,
+      decision,
+      actor: identity.userId,
+      reason,
+      at,
+    });
+    if (!approved) {
+      throw conflictWith("approval_already_decided", "This delivery run already has a recorded decision");
+    }
+    appendEvent(request.repo.db, {
+      requestId: row.id,
+      type: "delivery.approved",
+      detail: { runId: run.id, decision, reason },
+      actor: identity.userId,
+      createdAt: at,
+    });
+
+    return {
+      status: 201,
+      body: { run: adminDeliveryView(approved, listDeliveryEvidence(request.repo.db, run.id)) },
+    };
+  });
+
+  /**
+   * Append one evidence reference to a live run. The path is recorded, never
+   * read: no filesystem call, no object-store request. A closed run accepts no
+   * more evidence, by route check and by SQLite trigger.
+   */
+  router.post("/api/v1/pilot/requests/:id/delivery/:runId/evidence", async (request) => {
+    const { identity, workspaceId } = guardMutation(request, "admin");
+    const row = loadRequest(request, workspaceId);
+    const run = loadDeliveryRun(request, row.id);
+    if (run.state === "closed") throw conflictWith("delivery_closed", "A closed delivery run accepts no evidence");
+
+    const body = bodyRecord(request);
+    const path = evidencePath(body);
+    const kind = requireString(body, "kind", { maxLength: 20 });
+    if (!isDeliveryEvidenceKind(kind)) {
+      throw badRequest(`Field "kind" must be one of ${DELIVERY_EVIDENCE_KINDS.join(", ")}`);
+    }
+
+    const at = request.now().toISOString();
+    const evidence = insertDeliveryEvidence(request.repo.db, {
+      id: newId("pde"),
+      runId: run.id,
+      path,
+      kind,
+      recordedBy: identity.userId,
+      recordedAt: at,
+    });
+    if (!evidence) {
+      throw conflictWith(
+        "evidence_exists",
+        "That evidence path is already recorded for this run, or the run closed while it was being added",
+      );
+    }
+
+    const count = listDeliveryEvidence(request.repo.db, run.id).length;
+    appendEvent(request.repo.db, {
+      requestId: row.id,
+      type: "delivery.evidence",
+      detail: { runId: run.id, kind, count },
+      actor: identity.userId,
+      createdAt: at,
+    });
+
+    return {
+      status: 201,
+      body: {
+        evidence: {
+          id: evidence.id,
+          path: evidence.path,
+          kind: evidence.kind,
+          recordedBy: evidence.recordedBy,
+          recordedAt: evidence.recordedAt,
+        },
+        evidenceCount: count,
+      },
+    };
+  });
+
+  /**
+   * Move one run. The gate in `delivery.ts` is the only authority.
+   *
+   *   blocked   needs `reason`
+   *   running   needs a signed proposal and this run's approval
+   *   closed    needs `outcome`, `reviewNote`, `evidenceBundlePath` and evidence
+   *
+   * A run that is already closed cannot move (SQLite would refuse the update
+   * too); a correction is a new run, which keeps the audit honest.
+   */
+  router.post("/api/v1/pilot/requests/:id/delivery/:runId/transition", async (request) => {
+    const { identity, workspaceId } = guardMutation(request, "admin");
+    const row = loadRequest(request, workspaceId);
+    const run = loadDeliveryRun(request, row.id);
+    const body = bodyRecord(request);
+
+    const targetRaw = requireString(body, "state", { maxLength: 20 });
+    if (!isDeliveryState(targetRaw)) {
+      throw badRequest(`Field "state" must be one of ${["queued", "running", "review", "closed", "blocked"].join(", ")}`);
+    }
+    const target: DeliveryState = targetRaw;
+
+    const reason = optionalString(body, "reason") ?? optionalString(body, "note") ?? null;
+    if (reason && reason.length > 1000) throw badRequest('Field "reason" exceeds 1000 characters');
+    const reviewNote = optionalString(body, "reviewNote") ?? null;
+    if (reviewNote && reviewNote.length > 4000) throw badRequest('Field "reviewNote" exceeds 4000 characters');
+    const evidenceBundlePath = optionalString(body, "evidenceBundlePath") ?? null;
+    if (evidenceBundlePath) {
+      if (evidenceBundlePath.length > 500) throw badRequest('Field "evidenceBundlePath" exceeds 500 characters');
+      if (/[\u0000-\u001f\u007f]/.test(evidenceBundlePath)) {
+        throw badRequest('Field "evidenceBundlePath" must be a single line without control characters');
+      }
+    }
+    const outcomeRaw = optionalString(body, "outcome");
+    if (outcomeRaw !== undefined && !isDeliveryOutcome(outcomeRaw)) {
+      throw badRequest(`Field "outcome" must be one of ${DELIVERY_OUTCOMES.join(", ")}`);
+    }
+
+    const evidence = listDeliveryEvidence(request.repo.db, run.id);
+    const proposal = currentProposal(request.repo.db, row.id) ?? null;
+    const decision = decideDeliveryTransition(
+      {
+        state: run.state,
+        resumeState: run.resumeState,
+        proposalStatus: proposal ? proposal.status : null,
+        approvalDecision: run.approvalDecision,
+        evidenceCount: evidence.length,
+        evidenceBundlePath: evidenceBundlePath ?? run.evidenceBundlePath,
+        reviewNote: reviewNote ?? run.reviewNote,
+        blockedReason: target === "blocked" ? reason : run.blockedReason,
+        outcome: (outcomeRaw as DeliveryOutcome | undefined) ?? run.outcome,
+      },
+      target,
+    );
+    if (!decision.ok) {
+      throw conflictWith(decision.code ?? "illegal_transition", decision.message ?? "Delivery transition refused");
+    }
+
+    const at = request.now().toISOString();
+    const resumeState = target === "blocked" ? run.state : null;
+    const moved = moveDeliveryState(request.repo.db, {
+      id: run.id,
+      requestId: row.id,
+      from: run.state,
+      to: target,
+      at,
+      startedAt: target === "running" ? (run.startedAt ?? at) : run.startedAt,
+      endedAt: target === "closed" ? at : run.endedAt,
+      resumeState: isDeliveryResumeState(resumeState) ? resumeState : null,
+      blockedReason: target === "blocked" ? reason : null,
+      outcome: target === "closed" ? (outcomeRaw as DeliveryOutcome) : run.outcome,
+      reviewNote: target === "closed" ? reviewNote : run.reviewNote,
+      evidenceBundlePath: target === "closed" ? evidenceBundlePath : run.evidenceBundlePath,
+    });
+    if (!moved) {
+      throw conflictWith("state_changed", "The delivery run moved while this decision was being made; reload it");
+    }
+
+    appendEvent(request.repo.db, {
+      requestId: row.id,
+      type: "delivery.state",
+      detail: {
+        runId: run.id,
+        from: run.state,
+        to: target,
+        reason,
+        outcome: moved.outcome,
+        evidenceCount: evidence.length,
+      },
+      actor: identity.userId,
+      createdAt: at,
+    });
+
+    return { body: { run: adminDeliveryView(moved, evidence) } };
   });
 
   /**

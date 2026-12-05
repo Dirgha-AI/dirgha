@@ -313,6 +313,11 @@ terminal. The pipeline lives in exactly one workspace
 | PATCH | `/api/v1/pilot/requests/:id/proposals/:proposalId` | admin | Record `sent`, `signed` or `declined` after the external act. |
 | GET | `/api/v1/pilot/requests/:id/proposals/:proposalId/document` | viewer | The rendered SOW: canonical Markdown, derived HTML and the stored SHA-256. `?format=markdown\|html\|both`. |
 | PUT | `/api/v1/pilot/requests/:id/onboarding` | admin | Merge the checklist; `running` waits for it to be complete. |
+| POST | `/api/v1/pilot/requests/:id/delivery` | admin | Open a delivery run (`queued`); one live run per request. |
+| GET | `/api/v1/pilot/requests/:id/delivery` | viewer | Every run with its approval record and evidence paths. |
+| POST | `/api/v1/pilot/requests/:id/delivery/:runId/approval` | approver | Record the run's one start decision (actor, time, reason). |
+| POST | `/api/v1/pilot/requests/:id/delivery/:runId/evidence` | admin | Append one evidence reference to a live run. Nothing is fetched. |
+| POST | `/api/v1/pilot/requests/:id/delivery/:runId/transition` | admin | Move the run; the delivery gate decides whether it may. |
 | GET | `/api/v1/pilot/audit/export` | admin | Stream `stage.changed` rows as JSONL for `?from=&to=` (UTC, at most 366 days). |
 | GET | `/api/v1/pilot/retention/preview` | admin | Dry run: the configured window, its cutoff and the eligible count. Deletes nothing. |
 | POST | `/api/v1/pilot/retention/purge` | admin | Delete one batch of eligible closed requests under the previewed cutoff. |
@@ -367,6 +372,42 @@ A proposal is refused with `400 proposal_incomplete` and `details.fields` naming
 every missing field when scope, price band, start/end dates, acceptance criteria
 or deliverables are absent. Nothing is written on refusal, so a half-document
 cannot exist.
+
+### Delivery runs
+
+A signed pilot may have one live delivery run at a time:
+
+```
+queued -> running -> review -> closed
+              \        \
+               -> blocked -> (the state it paused at) | closed
+```
+
+A run records its owner, start and end time, evidence paths and outcome. It
+starts `queued`; `running` needs a **signed proposal** and the run's own human
+approval (actor, time and reason), and `closed` needs an outcome, a review note,
+an evidence bundle reference and at least one recorded evidence path. `blocked`
+requires a reason, remembers where it paused and resumes there on unblock. A
+queued or blocked run may be abandoned straight to `closed`. A
+refused approval is final, a closed run is terminal, and every illegal move is
+refused with `409`. A correction is a new run, never an edit.
+
+Evidence paths are opaque references the operator records. Nothing in this
+process opens, uploads or fetches them; the module has no network call, no send,
+no e-sign and no billing code. The one-live-run rule is a partial unique index,
+not a read-then-write check, so two concurrent creates cannot both win. A
+closed run does not hold the slot.
+
+The **public** status endpoint adds `delivery: {state, startedAt, endedAt,
+outcome, evidence: {count, latest: {kind, recordedAt}}}` for the newest run.
+Owner, approval actor, review note, blocked reason, bundle reference and every
+evidence path stay on the admin surface: a path can carry a host or a customer
+name and a note is internal by definition.
+
+No dependency was added. The candidate was XState 5 (MIT); the five states and
+their domain gates are the differentiator, so a 50 KB interpreter would add
+supply-chain surface without removing the code that matters. The existing
+external-act test scans the whole pilot module for a network or send call site.
 
 ## ACP agent host
 

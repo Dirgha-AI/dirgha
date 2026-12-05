@@ -906,6 +906,110 @@ export const MIGRATIONS: string[] = [
     SELECT RAISE(ABORT, 'pilot proposal document is immutable once sent');
   END;
   `,
+  `
+  -- Pilot delivery runs (dirgha-M11). Additive and idempotent.
+  --
+  -- A run is the gated record of the work behind one pilot: queued, running,
+  -- review, closed, with blocked as the only side state. The run stores the
+  -- human approval that opened it (actor, time, reason), the evidence bundle
+  -- reference a close needs, the review note and the outcome. It carries no
+  -- contact data: the request it points at owns that.
+  CREATE TABLE IF NOT EXISTS pilot_delivery_runs (
+    id                   TEXT PRIMARY KEY,
+    request_id           TEXT NOT NULL REFERENCES pilot_requests(id) ON DELETE CASCADE,
+    state                TEXT NOT NULL DEFAULT 'queued'
+                           CHECK (state IN ('queued','running','review','closed','blocked')),
+    -- Who is accountable for delivery. A name or a role label, never an address.
+    owner                TEXT NOT NULL,
+    outcome              TEXT CHECK (outcome IN ('delivered','abandoned','failed')),
+    review_note          TEXT,
+    -- An operator-supplied reference to the bundle a reviewer reads. The process
+    -- never opens it; it is recorded so the close can be checked later.
+    evidence_bundle_path TEXT,
+    blocked_reason       TEXT,
+    -- Where a blocked run paused, so an unblock resumes instead of replaying.
+    resume_state         TEXT CHECK (resume_state IN ('queued','running','review')),
+    -- The run's own gate. One decision, recorded once; a refusal is final.
+    approval_decision    TEXT CHECK (approval_decision IN ('approved','refused')),
+    approved_by          TEXT,
+    approved_at          TEXT,
+    approval_reason      TEXT,
+    started_at           TEXT,
+    ended_at             TEXT,
+    created_at           TEXT NOT NULL,
+    updated_at           TEXT NOT NULL,
+    -- The approval is one record with three parts or none: an actor without a
+    -- time (or a reason) is exactly the kind of half-record this gate exists to
+    -- prevent.
+    CHECK ((approval_decision IS NULL) = (approved_by IS NULL)),
+    CHECK ((approval_decision IS NULL) = (approved_at IS NULL)),
+    CHECK ((approval_decision IS NULL) = (approval_reason IS NULL))
+  );
+  CREATE INDEX IF NOT EXISTS pilot_delivery_runs_request_idx
+    ON pilot_delivery_runs(request_id, created_at DESC);
+
+  -- One live run per pilot request. A closed run does not occupy the slot, so a
+  -- second engagement - or a retry after an abandonment - can be opened.
+  CREATE UNIQUE INDEX IF NOT EXISTS pilot_delivery_runs_live_idx
+    ON pilot_delivery_runs(request_id)
+    WHERE state <> 'closed';
+
+  -- The evidence ledger for one run. The path is an opaque reference (a local
+  -- bundle, an object-store key, a ticket id) that nothing in this process
+  -- fetches. The kind is a bounded label so the public status can say what the
+  -- latest evidence is without exposing the path itself.
+  CREATE TABLE IF NOT EXISTS pilot_delivery_evidence (
+    id          TEXT PRIMARY KEY,
+    run_id      TEXT NOT NULL REFERENCES pilot_delivery_runs(id) ON DELETE CASCADE,
+    path        TEXT NOT NULL,
+    kind        TEXT NOT NULL CHECK (kind IN ('trace','report','log','artifact','other')),
+    recorded_by TEXT NOT NULL,
+    recorded_at TEXT NOT NULL,
+    UNIQUE (run_id, path)
+  );
+  CREATE INDEX IF NOT EXISTS pilot_delivery_evidence_run_idx
+    ON pilot_delivery_evidence(run_id, recorded_at ASC);
+
+  -- A closed run is a statement of fact: it cannot be reopened, renamed or
+  -- re-closed with a different outcome. A correction is a new run.
+  CREATE TRIGGER IF NOT EXISTS pilot_delivery_runs_closed_final
+  BEFORE UPDATE ON pilot_delivery_runs
+  WHEN OLD.state = 'closed'
+  BEGIN
+    SELECT RAISE(ABORT, 'a closed delivery run is final');
+  END;
+
+  -- The approval record is append-once. A second decision, or an edit to the
+  -- actor/time/reason, would rewrite the audit; SQLite refuses it here even if
+  -- a future route forgets the guard.
+  CREATE TRIGGER IF NOT EXISTS pilot_delivery_runs_approval_immutable
+  BEFORE UPDATE ON pilot_delivery_runs
+  WHEN OLD.approval_decision IS NOT NULL AND (
+       NEW.approval_decision IS NOT OLD.approval_decision
+    OR NEW.approved_by IS NOT OLD.approved_by
+    OR NEW.approved_at IS NOT OLD.approved_at
+    OR NEW.approval_reason IS NOT OLD.approval_reason
+  )
+  BEGIN
+    SELECT RAISE(ABORT, 'a delivery approval decision is immutable');
+  END;
+
+  -- Evidence may be appended to a live run, never to a closed one, and a
+  -- recorded path is never rewritten. Deletion happens only through the parent
+  -- request cascade, which is the retention path, not an edit.
+  CREATE TRIGGER IF NOT EXISTS pilot_delivery_evidence_closed_refused
+  BEFORE INSERT ON pilot_delivery_evidence
+  WHEN (SELECT state FROM pilot_delivery_runs WHERE id = NEW.run_id) = 'closed'
+  BEGIN
+    SELECT RAISE(ABORT, 'a closed delivery run accepts no evidence');
+  END;
+
+  CREATE TRIGGER IF NOT EXISTS pilot_delivery_evidence_immutable
+  BEFORE UPDATE ON pilot_delivery_evidence
+  BEGIN
+    SELECT RAISE(ABORT, 'delivery evidence is append-only');
+  END;
+  `,
 ];
 
 export function migrate(db: DatabaseSync): void {
