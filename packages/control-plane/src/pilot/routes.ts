@@ -57,10 +57,13 @@ import {
 import { parsePilotIntake } from "./intake.ts";
 import { decideTransition } from "./lifecycle.ts";
 import { qualify, readQualification } from "./qualify.ts";
+import { createPilotEventWriter } from "./events.ts";
+import { buildPilotMetrics, newPilotLiveCounters } from "./metrics.ts";
 import { DAY_MS, parseIsoInstant, RETENTION_BATCH_LIMIT, retentionCutoff } from "./retention.ts";
 import {
   appendEvent,
   approvalForGate,
+  collectPilotMetricGroups,
   countRetentionCandidates,
   createProposal,
   currentProposal,
@@ -134,6 +137,22 @@ function intakeBody(row: PilotRequestRow): Record<string, unknown> {
   };
 }
 
+/** A bounded code for the event line; the operator's note never leaves the row. */
+function deliveryReasonCode(state: DeliveryState): string {
+  switch (state) {
+    case "queued":
+      return "delivery.queued";
+    case "running":
+      return "delivery.started";
+    case "review":
+      return "delivery.reviewed";
+    case "closed":
+      return "delivery.closed";
+    case "blocked":
+      return "delivery.blocked";
+  }
+}
+
 /**
  * Read and validate `Idempotency-Key`. The raw key never leaves this function:
  * the caller stores only its SHA-256, scoped to the pilot workspace.
@@ -193,19 +212,25 @@ function pilotWorkspace(request: RequestContext): string {
   return workspaceId;
 }
 
-function guard(request: RequestContext, role: Role): { identity: Identity; workspaceId: string } {
+function guard(
+  request: RequestContext,
+  role: Role,
+): { identity: Identity; workspaceId: string; role: Role } {
   const identity = requireIdentity(request);
   const workspaceId = pilotWorkspace(request);
-  requireWorkspaceRole(request, identity, workspaceId, role);
-  return { identity, workspaceId };
+  const granted = requireWorkspaceRole(request, identity, workspaceId, role);
+  return { identity, workspaceId, role: granted };
 }
 
-function guardMutation(request: RequestContext, role: Role): { identity: Identity; workspaceId: string } {
+function guardMutation(
+  request: RequestContext,
+  role: Role,
+): { identity: Identity; workspaceId: string; role: Role } {
   const identity = requireIdentity(request);
   requireCsrf(request, identity);
   const workspaceId = pilotWorkspace(request);
-  requireWorkspaceRole(request, identity, workspaceId, role);
-  return { identity, workspaceId };
+  const granted = requireWorkspaceRole(request, identity, workspaceId, role);
+  return { identity, workspaceId, role: granted };
 }
 
 /** A row in another workspace is answered as "not found", never "forbidden". */
@@ -347,6 +372,27 @@ export function registerPilotRoutes(router: Router, ctx: AppContext): void {
   const intakeIpLimiter = new SlidingWindowLimiter(ctx.config.pilot.intakeLimitPerWindow, 10 * 60_000);
   const intakeEmailLimiter = new SlidingWindowLimiter(ctx.config.pilot.intakeEmailLimitPerWindow, 10 * 60_000);
   const statusLimiter = new SlidingWindowLimiter(30, 60_000);
+  // Per-process counters: rate-limit hits and successful audit exports have no
+  // row to aggregate. Everything else on the metrics endpoint is read from SQLite.
+  const liveCounters = newPilotLiveCounters();
+  const pilotEvents = createPilotEventWriter(ctx.config.pilot.eventSink);
+
+  /**
+   * Read-only pilot counters for an operator. Admin-only because the numbers
+   * describe the whole pipeline (including refused gates); a viewer keeps the
+   * queue. The response is a stable shape with zero-filled lifecycle keys and
+   * carries no record, contact field or id by construction.
+   */
+  router.get("/api/v1/pilot/metrics", async (request) => {
+    const { workspaceId } = guard(request, "admin");
+    return {
+      body: buildPilotMetrics(
+        collectPilotMetricGroups(request.repo.db, workspaceId),
+        liveCounters,
+        request.now(),
+      ),
+    };
+  });
 
   /**
    * Structured intake. The honeypot row is stored with a `tripped` verdict and
@@ -378,9 +424,11 @@ export function registerPilotRoutes(router: Router, ctx: AppContext): void {
     // caller nothing about which budget it exhausted.
     const nowMs = request.now().getTime();
     if (!intakeEmailLimiter.take(sha256Hex(parsed.intake.contactEmail), nowMs)) {
+      liveCounters.intakeRateLimitHits += 1;
       throw tooManyRequests("Too many pilot requests; try again in a few minutes");
     }
     if (!intakeIpLimiter.take(sha256Hex(clientIp(request)), nowMs)) {
+      liveCounters.intakeRateLimitHits += 1;
       throw tooManyRequests("Too many pilot requests; try again in a few minutes");
     }
 
@@ -424,6 +472,15 @@ export function registerPilotRoutes(router: Router, ctx: AppContext): void {
         body: intakeBody(stored),
       };
     }
+
+    pilotEvents.emit({
+      at,
+      workspaceId,
+      requestPublicId: stored.publicId,
+      stage: "intake",
+      role: "public",
+      reasonCode: "intake.received",
+    });
 
     return { status: 201, body: intakeBody(stored) };
   });
@@ -519,7 +576,7 @@ export function registerPilotRoutes(router: Router, ctx: AppContext): void {
    * rewritten after the fact.
    */
   router.post("/api/v1/pilot/requests/:id/approvals", async (request) => {
-    const { identity, workspaceId } = guardMutation(request, "approver");
+    const { identity, workspaceId, role } = guardMutation(request, "approver");
     const row = loadRequest(request, workspaceId);
     const body = bodyRecord(request);
 
@@ -561,6 +618,16 @@ export function registerPilotRoutes(router: Router, ctx: AppContext): void {
       createdAt: at,
     });
 
+    pilotEvents.emit({
+      at,
+      workspaceId,
+      requestPublicId: row.publicId,
+      stage: row.stage,
+      role,
+      reasonCode: decision === "approved" ? "gate.approved" : "gate.refused",
+      gate,
+    });
+
     return {
       status: 201,
       body: {
@@ -577,7 +644,7 @@ export function registerPilotRoutes(router: Router, ctx: AppContext): void {
 
   /** Move one stage. The lifecycle gate is the only authority on whether it may. */
   router.post("/api/v1/pilot/requests/:id/transition", async (request) => {
-    const { identity, workspaceId } = guardMutation(request, "admin");
+    const { identity, workspaceId, role } = guardMutation(request, "admin");
     const row = loadRequest(request, workspaceId);
     const body = bodyRecord(request);
 
@@ -618,11 +685,24 @@ export function registerPilotRoutes(router: Router, ctx: AppContext): void {
         band: qualification?.band ?? null,
         gate: gate ?? null,
         proposalStatus: proposal?.status ?? null,
+        // The actor's granted role at decision time. The metrics endpoint reads
+        // this first and only falls back to the current seat for older rows.
+        role,
       },
     });
     if (!moved) {
       throw conflictWith("stage_changed", "The request moved while this decision was being made; reload it");
     }
+
+    pilotEvents.emit({
+      at,
+      workspaceId,
+      requestPublicId: row.publicId,
+      stage: target,
+      from: row.stage,
+      role,
+      reasonCode: target === "closed" ? "stage.closed" : "stage.advanced",
+    });
 
     return {
       body: {
@@ -925,7 +1005,7 @@ export function registerPilotRoutes(router: Router, ctx: AppContext): void {
    * here starts work or touches the pilot stage.
    */
   router.post("/api/v1/pilot/requests/:id/delivery", async (request) => {
-    const { identity, workspaceId } = guardMutation(request, "admin");
+    const { identity, workspaceId, role } = guardMutation(request, "admin");
     const row = loadRequest(request, workspaceId);
     if (!(DELIVERY_OPEN_STAGES as readonly string[]).includes(row.stage)) {
       throw conflictWith(
@@ -954,6 +1034,16 @@ export function registerPilotRoutes(router: Router, ctx: AppContext): void {
       createdAt: at,
     });
 
+    pilotEvents.emit({
+      at,
+      workspaceId,
+      requestPublicId: row.publicId,
+      stage: row.stage,
+      role,
+      reasonCode: "delivery.created",
+      deliveryState: run.state,
+    });
+
     return { status: 201, body: { run: adminDeliveryView(run, []) } };
   });
 
@@ -973,7 +1063,7 @@ export function registerPilotRoutes(router: Router, ctx: AppContext): void {
    * and the guarded UPDATE means a second decision cannot overwrite the first.
    */
   router.post("/api/v1/pilot/requests/:id/delivery/:runId/approval", async (request) => {
-    const { identity, workspaceId } = guardMutation(request, "approver");
+    const { identity, workspaceId, role } = guardMutation(request, "approver");
     const row = loadRequest(request, workspaceId);
     const run = loadDeliveryRun(request, row.id);
     const body = bodyRecord(request);
@@ -1008,6 +1098,16 @@ export function registerPilotRoutes(router: Router, ctx: AppContext): void {
       detail: { runId: run.id, decision, reason },
       actor: identity.userId,
       createdAt: at,
+    });
+
+    pilotEvents.emit({
+      at,
+      workspaceId,
+      requestPublicId: row.publicId,
+      stage: row.stage,
+      role,
+      reasonCode: decision === "approved" ? "delivery.approved" : "delivery.refused",
+      deliveryState: run.state,
     });
 
     return {
@@ -1085,7 +1185,7 @@ export function registerPilotRoutes(router: Router, ctx: AppContext): void {
    * too); a correction is a new run, which keeps the audit honest.
    */
   router.post("/api/v1/pilot/requests/:id/delivery/:runId/transition", async (request) => {
-    const { identity, workspaceId } = guardMutation(request, "admin");
+    const { identity, workspaceId, role } = guardMutation(request, "admin");
     const row = loadRequest(request, workspaceId);
     const run = loadDeliveryRun(request, row.id);
     const body = bodyRecord(request);
@@ -1167,6 +1267,16 @@ export function registerPilotRoutes(router: Router, ctx: AppContext): void {
       createdAt: at,
     });
 
+    pilotEvents.emit({
+      at,
+      workspaceId,
+      requestPublicId: row.publicId,
+      stage: row.stage,
+      role,
+      reasonCode: deliveryReasonCode(target),
+      deliveryState: target,
+    });
+
     return { body: { run: adminDeliveryView(moved, evidence) } };
   });
 
@@ -1201,6 +1311,7 @@ export function registerPilotRoutes(router: Router, ctx: AppContext): void {
     // here reads the request row beyond its opaque public id, so a contact
     // name, an address or a token cannot appear in the export.
     const body = entries.map((entry) => `${JSON.stringify(entry)}\n`).join("");
+    liveCounters.auditExportRuns += 1;
     return new Response(body, {
       status: 200,
       headers: { "content-type": "application/x-ndjson; charset=utf-8" },

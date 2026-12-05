@@ -989,3 +989,75 @@ export function purgeRetention(
     return { deleted, runId };
   });
 }
+
+/* -------------------------------------------------------------------------- */
+/* Metrics                                                                    */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Raw counters for the metrics endpoint. Every query is scoped to one workspace
+ * and returns only a label plus a count; no row, id or contact field leaves this
+ * function. The route assembles the stable response shape in `metrics.ts`.
+ */
+export interface PilotMetricGroups {
+  requestsByStage: Array<{ key: string; total: number }>;
+  requestsByBand: Array<{ key: string; total: number }>;
+  transitionsByRole: Array<{ key: string; total: number }>;
+  deliveryRunsByState: Array<{ key: string; total: number }>;
+  gateRefusals: number;
+}
+
+export function collectPilotMetricGroups(db: DatabaseSync, workspaceId: string): PilotMetricGroups {
+  const requestRows = db
+    .prepare("SELECT stage AS key, COUNT(*) AS total FROM pilot_requests WHERE workspace_id = ? GROUP BY stage")
+    .all(workspaceId) as Row[];
+  const bandRows = db
+    .prepare(
+      `SELECT json_extract(qualification_json, '$.band') AS key, COUNT(*) AS total
+         FROM pilot_requests WHERE workspace_id = ? GROUP BY key`,
+    )
+    .all(workspaceId) as Row[];
+  const roleRows = db
+    .prepare(
+      `SELECT COALESCE(json_extract(e.detail_json, '$.role'), m.role, 'unknown') AS key,
+              COUNT(*) AS total
+         FROM pilot_events e
+         JOIN pilot_requests r ON r.id = e.request_id
+         LEFT JOIN workspace_members m
+           ON m.workspace_id = r.workspace_id AND m.user_id = e.actor
+        WHERE r.workspace_id = ? AND e.type = 'stage.changed'
+        GROUP BY key`,
+    )
+    .all(workspaceId) as Row[];
+  const deliveryRows = db
+    .prepare(
+      `SELECT d.state AS key, COUNT(*) AS total
+         FROM pilot_delivery_runs d
+         JOIN pilot_requests r ON r.id = d.request_id
+        WHERE r.workspace_id = ?
+        GROUP BY d.state`,
+    )
+    .all(workspaceId) as Row[];
+  const refusalRow = db
+    .prepare(
+      `SELECT COUNT(*) AS total
+         FROM pilot_approvals a
+         JOIN pilot_requests r ON r.id = a.request_id
+        WHERE r.workspace_id = ? AND a.decision = 'refused'`,
+    )
+    .get(workspaceId) as Row | undefined;
+
+  const pairs = (rows: Row[]): Array<{ key: string; total: number }> =>
+    rows
+      .filter((row) => typeof row.key === "string" && row.key.length > 0)
+      .map((row) => ({ key: str(row.key), total: num(row.total) }));
+
+  return {
+    requestsByStage: pairs(requestRows),
+    requestsByBand: pairs(bandRows),
+    transitionsByRole: pairs(roleRows),
+    deliveryRunsByState: pairs(deliveryRows),
+    gateRefusals: num(refusalRow?.total),
+  };
+}
+

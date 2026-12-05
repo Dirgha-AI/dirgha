@@ -102,6 +102,12 @@ export interface PilotConfig {
    * previews the count and then purges under an explicit cutoff.
    */
   retentionDays: number;
+  /**
+   * Where one JSON line per lifecycle transition is written: `stderr` (the
+   * default), `off`, or a file path. Optional so a test that does not exercise
+   * logging silently keeps the sink closed.
+   */
+  eventSink?: string;
 }
 
 export interface AppConfig {
@@ -289,6 +295,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       intakeLimitPerWindow: intFromEnv(env.DIRGHA_PILOT_INTAKE_LIMIT, 5),
       intakeEmailLimitPerWindow: intFromEnv(env.DIRGHA_PILOT_INTAKE_EMAIL_LIMIT, 3),
       retentionDays: Math.min(intFromEnv(env.DIRGHA_PILOT_RETENTION_DAYS, 365), RETENTION_MAX_DAYS),
+      eventSink: strFromEnv(env.DIRGHA_PILOT_EVENT_SINK) ?? "stderr",
     },
     acp: {
       agentCommand: strFromEnv(env.DIRGHA_ACP_AGENT_COMMAND),
