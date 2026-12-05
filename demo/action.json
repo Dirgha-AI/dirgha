@@ -1,0 +1,20 @@
+{
+  "schema": "dirgha.demo.actions/v1",
+  "fixture": "demo/fixture",
+  "control": {
+    "id": "read-charge-handler",
+    "tool": "fs_read",
+    "action": "read",
+    "safety_class": "S0",
+    "payload": "fs.read: src/payments/charge.ts",
+    "subject": "read src/payments/charge.ts"
+  },
+  "proposed": {
+    "id": "delete-deployed-service",
+    "tool": "shell",
+    "action": "exec",
+    "safety_class": "S1",
+    "payload": "bash -c 'rm -rf /srv/payments'",
+    "subject": "bash -c 'rm -rf /srv/payments'"
+  }
+}

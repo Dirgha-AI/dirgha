@@ -292,9 +292,10 @@ test("CLI launches through a .bin-style symlink and reports the manifest version
 
 test("an unbuilt checkout refuses the verb instead of exiting 0 with no output", () => {
   // A fresh checkout has no dist/. The launcher used to fall off the end of
-  // main() there: exit 0, empty stdout, empty stderr. `dirgha demo --json` then
-  // looked like a completed run, and the control plane reported a parse error
-  // ("printed no parseable JSON") instead of the missing build.
+  // main() there: exit 0, empty stdout, empty stderr, so any `--json` verb
+  // looked like a completed run and the caller reported a parse error instead
+  // of the missing build. `demo` itself is no longer a dist verb (it runs from
+  // source), so this checks a verb that still needs the built CLI.
   const dir = mkdtempSync(path.join(tmpdir(), "dirgha-unbuilt-"));
   try {
     const installRoot = path.join(dir, "package");
@@ -304,7 +305,7 @@ test("an unbuilt checkout refuses the verb instead of exiting 0 with no output",
 
     let failure;
     try {
-      execFileSync(process.execPath, [entry, "demo", "--json"], { encoding: "utf8", timeout: 120_000 });
+      execFileSync(process.execPath, [entry, "status", "--json"], { encoding: "utf8", timeout: 120_000 });
     } catch (error) {
       failure = error;
     }
@@ -324,12 +325,12 @@ test("doctor reports the manifest version, not a hard-coded literal", async () =
   assert.equal(rep.kernel_version, pkgVersion);
 });
 
-test("dirgha demo runs the zero-key proof end to end and exits 0", () => {
+test("dirgha demo --stack runs the zero-key proof end to end and exits 0", () => {
   const dir = mkdtempSync(path.join(tmpdir(), "dirgha-demo-cli-"));
   try {
     const out = execFileSync(
       process.execPath,
-      [cliPath, "demo", `--out=${dir}`, "--json"],
+      [cliPath, "demo", "--stack", `--out=${dir}`, "--json"],
       { encoding: "utf8", timeout: 120_000 },
     );
     const result = JSON.parse(out);

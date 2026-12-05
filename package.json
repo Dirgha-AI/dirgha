@@ -24,6 +24,8 @@
     "bin/dirgha.mjs",
     "bin/build-native.mjs",
     "src/connect/bridge.mjs",
+    "src/demo/offline-demo.mjs",
+    "demo/",
     "dist/",
     "!dist/**/*.map",
     "skills/",
