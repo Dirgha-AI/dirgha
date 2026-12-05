@@ -1,4 +1,26 @@
-# Dirgha CLI — Changelog
+# Dirgha CLI - Changelog
+
+## [2.1.4] - 2026-12-05
+
+Pilot OS for the control plane, built as a reviewed chain and merged as one
+branch. `88a66e4` intake, qualification, proposal/SOW, signing handoff,
+onboarding, gated delivery, public status and an admin queue; `a0f259d` intake
+idempotency, rate limits with no PII in the 429, idempotent migration, immutable
+stage audit and cursor pagination; `ae39c80` owner/admin transitions, viewer
+read-only, admin-only JSONL audit export and dry-run-first retention; `2b13d35`
+deterministic escaped SOW render in Markdown and HTML, immutable once sent,
+revisions as new versions with a document hash; `21e8f3c` delivery runs
+(`queued -> running -> review -> closed`, `blocked` explicit) where a start
+needs a signed proposal and an approval record and a close needs an evidence
+bundle and a review note; `1650054` pilot-only metrics with no record leakage,
+pseudonymous lifecycle events, verified backup/restore that refuses a truncated
+or older backup, and `docs/pilot-operations.md`.
+
+### Verified
+- 57 of 57 pilot tests and typecheck 0 on the merged tree; the module contains
+  no send, billing or e-sign call site.
+- The full suite additionally has 13 environment failures (ACP, demo and e2e
+  need a built `dist/safety` CLI) that reproduce on the untouched base.
 
 ## [2.1.3] - 2026-12-04
 
