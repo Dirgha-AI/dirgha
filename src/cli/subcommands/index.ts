@@ -60,6 +60,7 @@ import { gpuSubcommand } from './gpu.js';
 import { scanSubcommand } from './scan.js';
 import { policySubcommand } from './policy.js';
 import { demoSubcommand } from './demo.js';
+import { teleopSubcommand } from './teleop.js';
 import { desktopSubcommand } from './desktop.js';
 import { clusterSubcommand } from './cluster.js';
 import { agentSubcommand } from './agent.js';
@@ -104,6 +105,7 @@ export const subcommands: Subcommand[] = [
   scanSubcommand,
   policySubcommand,
   demoSubcommand,
+  teleopSubcommand,
   desktopSubcommand,
   clusterSubcommand,
   agentSubcommand,
