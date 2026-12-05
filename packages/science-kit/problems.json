@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "problems": [
+    {
+      "id": "circpack-mini",
+      "title": "Pack 4 circles in a unit square",
+      "domain": "geometry-optimization",
+      "task_dir": "examples/circpack-mini",
+      "metric": "packing_score",
+      "direction": "maximize",
+      "status": "solved",
+      "source": "local",
+      "reward": null,
+      "evidence_ref": "conformance baseline 0.7854 (\u03c0/4)",
+      "signature": null,
+      "scheme": null
+    },
+    {
+      "id": "circpack5",
+      "title": "Pack 5 circles in a unit square",
+      "domain": "geometry-optimization",
+      "task_dir": "examples/circpack5",
+      "metric": "packing_score",
+      "direction": "maximize",
+      "status": "solved",
+      "source": "local",
+      "reward": null,
+      "evidence_ref": "../science-runs/circpack5/20261205T044325-b93d79",
+      "signature": null,
+      "scheme": null
+    },
+    {
+      "id": "quantum-grover",
+      "title": "Optimal Grover iterations for N=16, one marked item",
+      "domain": "quantum-math",
+      "task_dir": "examples/quantum-grover",
+      "metric": "success_probability",
+      "direction": "maximize",
+      "status": "solved",
+      "source": "local",
+      "reward": null,
+      "evidence_ref": "../science-runs/quantum-grover/20261205T044330-a1afb2",
+      "signature": null,
+      "scheme": null
+    },
+    {
+      "id": "quantum-evidence-pack",
+      "title": "Produce a verifiable quantum resource evidence pack for a small molecule (H2O, STO-3G)",
+      "domain": "quantum-chemistry",
+      "task_dir": "examples/quantum-pack",
+      "metric": "pack_valid_and_verified",
+      "direction": "maximize",
+      "status": "solved",
+      "source": "local",
+      "reward": "Unitary microgrant toolchain track",
+      "evidence_ref": "../science-runs/h2o-evidence/20261205T101032-cf9b1e",
+      "signature": null,
+      "scheme": null
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "basis": "sto-3g",
+  "e_ccsd": -75.01213991708323,
+  "e_ccsd_corr": -0.04928637345471814,
+  "e_hf": -74.96285354362851,
+  "e_mp2": -74.99830233756944,
+  "e_mp2_corr": -0.035448793940933004,
+  "jw_pauli_terms": 1086,
+  "jw_qubits": 14,
+  "molecule": "H2O",
+  "n_electrons": 10,
+  "n_orbitals": 7,
+  "n_qubits_jw": 14,
+  "wallclock_ccsd_s": 0.062,
+  "wallclock_hf_s": 0.398,
+  "wallclock_mp2_s": 0.002
+}
