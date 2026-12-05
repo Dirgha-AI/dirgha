@@ -69,3 +69,126 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* Evidence viewer (dirgha-M39): presence is text first; colour is a
+   secondary cue, so a missing colour never hides the state. */
+.evidenceFiles {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 16px;
+  padding: 0;
+  list-style: none;
+}
+
+.evidenceFiles > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+}
+
+.evidenceStatus {
+  margin-left: auto;
+  color: var(--text-tertiary);
+  font: var(--text-2xs) var(--font-mono);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.evidenceStatus[data-status="present"] {
+  color: var(--success);
+}
+
+.evidenceStatus[data-status="absent"] {
+  color: var(--text-tertiary);
+}
+
+.evidenceStatus[data-status="malformed"],
+.evidenceStatus[data-status="escaped"] {
+  color: var(--danger);
+}
+
+.evidenceFiles .errorCode {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.evidenceHeading {
+  margin: 18px 0 8px;
+  color: var(--text-secondary);
+  font: var(--weight-semibold) var(--text-xs) var(--font-ui);
+}
+
+.evidenceClaims {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 16px;
+  padding: 0;
+  list-style: none;
+}
+
+.evidenceClaims > li {
+  display: grid;
+  gap: 5px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+}
+
+.evidenceClaims > li > span,
+.evidenceClaims > li > small {
+  color: var(--text-secondary);
+}
+
+.evidenceClaims > li > small {
+  color: var(--text-tertiary);
+}
+
+.evidenceRef {
+  color: var(--signal);
+  font: var(--text-2xs) var(--font-mono);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.evidenceRef + .evidenceRef::before {
+  content: " · ";
+  color: var(--text-tertiary);
+  text-decoration: none;
+}
+
+.evidenceRaw {
+  margin: 0 0 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+}
+
+.evidenceRaw summary {
+  padding: 8px 10px;
+  color: var(--text-secondary);
+  cursor: pointer;
+  font-size: var(--text-xs);
+}
+
+.evidenceRaw summary code {
+  font-family: var(--font-mono);
+}
+
+.evidenceRaw pre {
+  max-height: 320px;
+  margin: 0;
+  padding: 10px;
+  overflow: auto;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--surface-code);
+  color: var(--text-secondary);
+  font: var(--text-2xs)/1.55 var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

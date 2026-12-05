@@ -19,6 +19,8 @@ import {
   createDesktopScienceTransport,
   joinRunPath,
   normalizeScienceError,
+  parseEvidence,
+  parseEvidencePack,
   parseRunDetail,
   parseRunList,
   parseVerifyJson,
@@ -203,8 +205,7 @@ describe("InvokeScienceTransport", () => {
   });
 });
 
-describe("defensive parsing (never a fake empty answer)", () => {
-  it("rejects a non-array list and an incomplete row", () => {
+describe("defensive parsing (never a fake empty answer)", () => {  it("rejects a non-array list and an incomplete row", () => {
     expect(() => parseRunList({ runs: [] })).toThrow(ScienceMalformedOutputError);
     const error = (() => {
       try {
@@ -239,6 +240,135 @@ describe("defensive parsing (never a fake empty answer)", () => {
       "SCIENCE_BRIDGE_FAILED",
     );
     expect(normalizeScienceError("boom").message).toBe("boom");
+  });
+});
+
+describe("evidence parsing", () => {
+  it("reads evidence with the exact command payload and every presence state", async () => {
+    mocks.invoke.mockResolvedValue({
+      dirStatus: "present",
+      files: [
+        { file: "solver-result.json", status: "present", json: { best_score: 0.75 } },
+        { file: "ablations.json", status: "absent" },
+        {
+          file: "posthoc.json",
+          status: "malformed",
+          error: "SCIENCE_MALFORMED_JSON",
+        },
+        {
+          file: "evidence.json",
+          status: "escaped",
+          error: "SCIENCE_PATH_ESCAPE",
+        },
+        { file: "robin-summary.json", status: "absent" },
+      ],
+    });
+    const transport = new InvokeScienceTransport(mocks.invoke);
+
+    const evidence = await transport.readEvidence(ROOT, TASK, RUN);
+    expect(evidence.dirStatus).toBe("present");
+    expect(evidence.files.map((row) => row.status)).toEqual([
+      "present",
+      "absent",
+      "malformed",
+      "escaped",
+      "absent",
+    ]);
+    expect(evidence.files[2].error).toBe("SCIENCE_MALFORMED_JSON");
+    expect(mocks.invoke).toHaveBeenCalledWith("science_runs_evidence", {
+      root: ROOT,
+      task: TASK,
+      run: RUN,
+    });
+  });
+
+  it("refuses separator-bearing names before invoking anything", async () => {
+    const transport = new InvokeScienceTransport(mocks.invoke);
+    await expect(
+      transport.readEvidence(ROOT, TASK, "../etc"),
+    ).rejects.toMatchObject({ code: "SCIENCE_INVALID_COMPONENT" });
+    expect(mocks.invoke).not.toHaveBeenCalled();
+  });
+
+  it("rejects an unknown status and a present row that carries no json", () => {
+    expect(() =>
+      parseEvidence({ dirStatus: "present", files: [] }),
+    ).not.toThrow();
+
+    expect(() =>
+      parseEvidence({
+        dirStatus: "maybe",
+        files: [],
+      }),
+    ).toThrow(ScienceMalformedOutputError);
+
+    const unknown = (() => {
+      try {
+        parseEvidence({
+          dirStatus: "present",
+          files: [{ file: "solver-result.json", status: "chmod" }],
+        });
+        return null;
+      } catch (caught) {
+        return caught as ScienceMalformedOutputError;
+      }
+    })();
+    expect(unknown).toBeInstanceOf(ScienceMalformedOutputError);
+    expect(unknown?.detail).toContain("evidence.files[0].status");
+
+    const missingJson = (() => {
+      try {
+        parseEvidence({
+          dirStatus: "present",
+          files: [{ file: "solver-result.json", status: "present" }],
+        });
+        return null;
+      } catch (caught) {
+        return caught as ScienceMalformedOutputError;
+      }
+    })();
+    expect(missingJson).toBeInstanceOf(ScienceMalformedOutputError);
+    expect(missingJson?.detail).toContain("evidence.files[0].json");
+  });
+
+  it("recognises the VeriQ pack and keeps each claim's evidence refs", () => {
+    const pack = parseEvidencePack({
+      task_id: "quantum-evidence-pack",
+      assumptions: [
+        {
+          name: "precision_epsilon",
+          value: 0.0016,
+          source: "chemical-accuracy scale",
+          sensitivity: [0.0001, 0.01],
+        },
+      ],
+      limitations: ["STO-3G minimal basis."],
+      claims: [
+        {
+          text: "Qubitization walk needs 2090 T gates.",
+          evidence_refs: ["resources"],
+        },
+        { text: "No refs here." },
+      ],
+    });
+
+    expect(pack).not.toBeNull();
+    expect(pack?.taskId).toBe("quantum-evidence-pack");
+    expect(pack?.assumptions[0]).toEqual({
+      name: "precision_epsilon",
+      value: "0.0016",
+      source: "chemical-accuracy scale",
+      sensitivity: "[0.0001, 0.01]",
+    });
+    expect(pack?.limitations).toEqual(["STO-3G minimal basis."]);
+    expect(pack?.claims[0].refs).toEqual(["resources"]);
+    expect(pack?.claims[1].refs).toEqual([]);
+  });
+
+  it("returns null for a JSON value that is not a pack, so the panel can show raw JSON", () => {
+    expect(parseEvidencePack(null)).toBeNull();
+    expect(parseEvidencePack([1, 2, 3])).toBeNull();
+    expect(parseEvidencePack({ solver: { best_k: 15 } })).toBeNull();
   });
 });
 
