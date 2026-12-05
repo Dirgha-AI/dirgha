@@ -5,6 +5,7 @@ import { loadConfig, type AppConfig } from "./config.ts";
 import { Repository } from "./db/repository.ts";
 import { createApp } from "./app.ts";
 import { EventBus } from "./events/bus.ts";
+import { deployEnvIssues, formatDeployEnvIssues, EXIT_CONFIG } from "./deploy/env.ts";
 
 export interface RunningServer {
   url: string;
@@ -41,7 +42,24 @@ export async function startServer(config: AppConfig = loadConfig()): Promise<Run
 }
 
 if (import.meta.url === `file://${process.argv[1]?.replace(/\\/g, "/")}` || process.argv[1]?.endsWith("server.ts")) {
-  const running = await startServer();
+  // Configuration is resolved before anything opens a socket. A bad value is a
+  // named startup refusal, never a crash on the first request.
+  let config: AppConfig;
+  try {
+    config = loadConfig();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    process.stderr.write(`dirgha-control-plane: configuration error: ${message}\n`);
+    process.exit(EXIT_CONFIG);
+  }
+
+  const deployIssues = deployEnvIssues();
+  if (deployIssues.length > 0) {
+    process.stderr.write(`${formatDeployEnvIssues(deployIssues)}\n`);
+    process.exit(EXIT_CONFIG);
+  }
+
+  const running = await startServer(config);
   const shutdown = async (): Promise<void> => {
     await running.close();
     process.exit(0);

@@ -1,0 +1,74 @@
+# Running Dirgha on a customer cloud
+
+One image, three templates. The image is identical everywhere; only the way the
+platform supplies a secret and a volume differs.
+
+| | AWS | Azure | Google Cloud |
+|---|---|---|---|
+| Template | `aws/ecs-task-definition.json` | `azure/container-app.yaml` | `gcp/cloud-run.yaml` |
+| Runs on | ECS on Fargate | Container Apps | Cloud Run |
+| Secret | Secrets Manager, injected as `DIRGHA_MASTER_KEY` | Key Vault through the app identity | Secret Manager through the runtime service account |
+| Durable `/data` | EFS access point | Azure Files share | Cloud Storage / Filestore mount |
+| Trap | the EFS access point must grant uid/gid `65532:65532` | the share must be writable by uid `65532` | a plain in-memory volume is writable, but is lost on revision replacement |
+| Health probe | task definition `healthCheck` | liveness + readiness HTTP probe | Cloud Run startup probe (this template adds none; add an HTTP `startupProbe` if you want one) |
+
+## Build and pin
+
+The image is built from `deploy/Dockerfile` with the repository root as context:
+
+```bash
+docker build -f deploy/Dockerfile -t dirgha/control-plane:2.1.4 .
+```
+
+Both base images are pinned by digest. Runtime base is
+`gcr.io/distroless/nodejs22-debian12:nonroot` (Apache-2.0): no shell, no package
+manager, uid `65532`, and one writable volume at `/data`. The image runs with a
+read-only root in the smoke and in the AWS template.
+
+`scripts/cloud-smoke.sh` builds that image and proves it starts, answers a real
+request and refuses a bad environment. It needs no cloud credentials. It prints
+the image digest on success:
+
+```
+image digest: sha256:...
+```
+
+Publish the image to your own registry (ECR, ACR, Artifact Registry or GHCR).
+A registry does not change a content digest, so the value printed by the smoke
+is the value to put in all three templates. All three carry the same place:
+
+```
+image: ghcr.io/dirgha/control-plane:2.1.4@sha256:REPLACE_WITH_IMAGE_DIGEST
+```
+
+`REPLACE_WITH_IMAGE_DIGEST` is deliberately not a valid digest so an unedited
+template fails before a task starts. Replace it once, in all three files; the
+smoke's template check asserts the three identical image references and refuses
+a tag-only image.
+
+## Where the two clouds differ
+
+- **AWS** needs an execution role for Secrets Manager and CloudWatch, a task role
+  for EFS, and an EFS access point whose POSIX user and group are `65532`. The
+  task definition sets `readonlyRootFilesystem: true` and gives `/tmp` a tmpfs.
+- **Azure** needs a system-assigned identity with `Key Vault Secrets User` on the
+  vault. Container Apps does not expose a read-only-root flag; the image is
+  read-only-friendly regardless because it writes only to `/data`.
+- **Google Cloud** needs the runtime service account to have
+  `roles/secretmanager.secretAccessor`. Keep `maxScale` at `1`: SQLite has one
+  writer. A Cloud Run in-memory volume is fine for a smoke but is not a durable
+  database.
+
+## Environment contract
+
+Every variable, its default, whether it is required and whether it is a secret
+is in [`docs/deploy/env.md`](../docs/deploy/env.md). The image sets
+`DIRGHA_REQUIRE_DEPLOY_ENV=1`, so a missing `DIRGHA_MASTER_KEY` or a relative
+`DIRGHA_DB_PATH` stops the container with exit code `78` and a line naming the
+variable, instead of failing on the first request.
+
+## What is not claimed
+
+No cloud is claimed supported without `scripts/cloud-smoke.sh` passing locally
+on the same image. This milestone does not push an image, create a cloud
+account, or apply a template.
