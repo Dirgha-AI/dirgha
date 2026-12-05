@@ -28,6 +28,17 @@ npm run typecheck             # tsc --noEmit
 `node --test` runs the TypeScript directly (Node ≥ 22.6 strips types), so there
 is no build step and no `dist/` to keep in sync.
 
+Three slices — ACP (`acp.test.ts`), the zero-key demo (`demo.test.ts`) and the
+full chain (`e2e.test.ts`) — run the real CLI engine from the repository's
+`dist/`. Their harness (`test/built-cli.ts`) builds that artifact with the
+repository's own `npm run build` when it is missing, serialised across the
+parallel test files, so a package-only checkout is self-contained. Only where
+building is genuinely impossible do those tests skip, and then only with the
+machine-readable reason `needs_built_cli`; `test/skip-allowlist.test.ts`
+fails the suite if any test skips for a reason outside that allow-list. A
+release run should therefore report the exact pass/fail/skip counts from the
+summary — skips are counted separately, never silently absorbed into passes.
+
 ## Environment
 
 | Variable | Default | Meaning |
