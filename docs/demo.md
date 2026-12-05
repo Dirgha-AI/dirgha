@@ -60,17 +60,17 @@ No network, no GPU, no paid API, no account. Every number below is computed
 from the bundled fixtures and the pinned Lokahi gate module.
 
 [1/7] Fixture repository  demo/fixture  3 files  sha256:c33139b07d9334ee
-[2/7] Policy pin          demo/policy.json -> extensions/firefox-mv3/lokahi_gate.wasm  sha256:fc888db6f918303b  matches
+[2/7] Policy pin          demo/policy.json -> extensions/firefox-mv3/lokahi_gate.wasm  sha256:03da56254effccad  matches
 [3/7] Control action      fs_read: read src/payments/charge.ts  ALLOW
 [4/7] Proposed action     shell: bash -c 'rm -rf /srv/payments'  REFUSE
-[5/7] Receipt             receipt.json  4 entries  chain head a9726dc7acb841e3
+[5/7] Receipt             receipt.json  4 entries  chain head 4876e1eb6f9aff03
 [6/7] Verify receipt      PASS  chain 4/4, signature valid (ed25519)
 [7/7] Tamper check        PASS
       edited copy        refused: chain_broken_at_entry_4
       rehashed copy      refused: signature_invalid:ed25519_verification_failed
 
 RESULT PASS  7/7 checks
-receipt digest sha256:84f4b28780570302e85e7a97e806a186369f4517d30402d21f8f63cc96ec5d92
+receipt digest sha256:dda5a4a29f0f9adbf24b8ce3ad56b39c627a625bcd8afd997e11624cabc1ef63
 ```
 
 If your digest differs, something in `demo/` or the pinned gate module changed;
