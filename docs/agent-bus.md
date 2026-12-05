@@ -108,6 +108,138 @@ readable rather than lost.
 One `ask` consumes the next message addressed to the DAG session. A DAG that
 also receives unrelated mail should run with a dedicated `--session` id.
 
+## Agent Card and task lifecycle (A2A shape)
+
+M19 makes the mailbox describable in Agent2Agent (A2A) terms: an **Agent
+Card** for discovery and a **task lifecycle** over the same durable rows.
+There is still no server: cards are JSON a peer reads locally, tasks wrap
+mailbox messages, and every transition appends a hash-chained receipt.
+
+### Build vs integrate
+
+| Need | Adopted component | License | Why |
+|---|---|---|---|
+| Card/task vocabulary | the A2A specification's field and state names, as data | spec | Interoperability is the point; no code was copied |
+| Official A2A SDKs | **rejected** | Apache-2.0 | They are HTTP/JSON-RPC server frameworks. This milestone forbids a listener and any new dependency, so adopting one would break both rules to serve a transport we do not offer |
+| Canonical JSON + signatures | the repo's RFC-8785 JCS and Ed25519 in `src/safety/lokahi-crypto.ts` | Apache-2.0 (ours) | Already shipped; digests and bundle signatures reuse it verbatim |
+| Durable tasks/messages | SQLite via `better-sqlite3`, as in M14 | Public domain / MIT | One store, one claim pattern, no new dependency |
+
+No new dependency was added (zod is not in this tree; the validators are
+small hand-written shape checks), so there is no new licence obligation.
+
+### Agent Card
+
+```bash
+dirgha agent card                       # prints the card JSON for $DIRGHA_SESSION_ID
+dirgha agent card --file card.json      # writes it instead
+```
+
+The card is validated before it is emitted: a skill that is not a registered
+capability, a `true` streaming flag, or a non-local interface refuses the
+emit rather than shipping a card that lies. Skills are derived from the
+built-in tool registry (`builtInTools`) at emit time — never hand-invented —
+and `version` comes from `package.json`. There is no timestamp or hostname
+in the card, so the same session + version + registry always produces the
+same digest. Generated example, verbatim from `dirgha agent card --session
+cli` except that 28 of the 30 skills are omitted here:
+
+```json
+{
+  "name": "Dirgha Agent cli",
+  "description": "Durable local-mailbox Dirgha agent: Agent Card discovery and task lifecycle over files. No HTTP A2A endpoint is served by this build.",
+  "version": "2.1.3",
+  "capabilities": { "streaming": false, "pushNotifications": false },
+  "supportedInterfaces": [
+    { "transport": "dirgha-local-mailbox", "url": "local://mailbox/cli" }
+  ],
+  "preferredTransport": "dirgha-local-mailbox",
+  "defaultInputModes": ["text/plain"],
+  "defaultOutputModes": ["text/plain"],
+  "skills": [
+    { "id": "agent_server", "name": "agent_server", "description": "Route specialized tasks to the agent server (port 4100).", "tags": ["built-in-tool"] },
+    { "id": "audio_generate", "name": "audio_generate", "description": "Generate speech audio from text using kokoro-js (free, on-device TTS).", "tags": ["built-in-tool"] }
+  ],
+  "coordinatorSessionId": "cli"
+}
+```
+
+### Task lifecycle
+
+```bash
+dirgha agent task create <session> "review the patch" [--from <s>] [--skill <id>] [--wait <seconds>]
+dirgha agent task working <id>            # submitted | input-required -> working
+dirgha agent task input-required <id>     # working -> input-required [--message "<question>"]
+dirgha agent task complete <id>           # working | input-required -> completed
+dirgha agent task fail <id>               # submitted | working | input-required -> failed
+dirgha agent task cancel <id>             # working -> canceled (only from working)
+dirgha agent task show <id>               # task + history + linked messages + receipts
+```
+
+Creating a task sends its request body through the mailbox to the target
+session (message id `taskmsg-<task-id>`) and records the link. `--wait` on
+create sets `expires_at`; when the clock reaches it, the next read or
+transition moves the task to `failed` with reason `expired` — the task, its
+history, its receipts and its mailbox messages all remain.
+
+```
+                 +-----------+        +-------------------+
+     create      | submitted |        |     working       |<-------+
+   ----------->  +-----------+        +-------------------+        |
+                      |  |             |   |   |    |              |
+              fail    |  | working     |   |   |    +-- cancel     |
+                      v  v             v   |   |       (working   |
+                   +----------------+    |   |        only)       |
+                   |     failed     |<---+   |                    |
+                   +----------------+        |                    |
+                                  completed  |     +--------------+----+
+                                  (working   +---->| input-required |    |
+                                   or                              +------+
+                                   input-required)   working resumes here,
+                                                     attempt + 1
+   expiry (now >= expires_at): any non-terminal state -> failed ("expired")
+   completed / failed / canceled: terminal, no outgoing transitions
+```
+
+Every other move is refused by name (`AGENT-TASK-ILLEGAL-TRANSITION:
+illegal transition submitted -> completed ...`). Each transition appends a
+history row and a receipt: a per-task hash chain (`GENESIS` → …) over
+RFC-8785 canonical JSON, carrying task id, states, actor and time — never a
+message body, which also never reaches the audit sink.
+
+### Export / import bundles
+
+```bash
+dirgha agent export-task <id> [--file bundle.json]   # signed JSON bundle
+dirgha agent import-task <file>                       # verify, then import (all-or-nothing)
+```
+
+A bundle is card + task + history + links + messages + receipts, signed
+with Ed25519 over its RFC-8785 canonical form; the signer's public key
+travels inside (`signer_public_key_pem`, private key persisted at
+`~/.dirgha/agent-keys/task-bundle.private.pem`). Import re-validates the
+schema, card skills (against this build's registry), lifecycle legality of
+the replayed history, the receipt chain, and the signature — all before
+writing one row. A tampered bundle imports nothing
+(`AGENT-BUNDLE-TAMPERED`); a structurally wrong one is refused as
+`AGENT-BUNDLE-INVALID`. A clean import into a fresh database reproduces the
+task, history, messages and receipts, and the receipt chain and signature
+verify offline there. Verify the embedded public key out-of-band if you
+need to authenticate the signer, not just the bundle's integrity.
+
+### What we are not
+
+- **No HTTP/JSON-RPC A2A endpoint.** Nothing listens on a port; there is no
+  wire certification by Linux Foundation A2A or anyone else. The card and
+  lifecycle speak A2A's vocabulary over local files.
+- **No streaming, no push notifications.** Both capability flags are `false`
+  and the validator refuses a card that claims otherwise.
+- **No cross-host bus.** Cards and bundles are local files today; a peer on
+  another machine receives a bundle file, not a live session.
+- **No registry/marketplace submission.** Discovery is: read a card file,
+  create a task against its coordinator session.
+- The fake peer in `src/__tests__/agent-a2a.test.ts` is a test double. It
+  proves the shape another vendor's agent would use; it is not a vendor.
+
 ## Failure modes
 
 | Code | Where | Exit | Behaviour |
@@ -125,6 +257,14 @@ also receives unrelated mail should run with a dedicated `--session` id.
 | `DAG-ASK-INVALID` | dag | 1 | Missing session or empty question. |
 | `DAG-ASK-SEND-REFUSED` | dag | 1 | The mailbox refused the question (duplicate/full/limits). |
 | `DAG-ASK-WAIT-FAILED` | dag | 1 | The wait itself failed (store error). |
+| `AGENT-CARD-INVALID` | card/export | 1 | Card failed validation (invented skill, untruthful capability, non-local interface). Nothing emitted. |
+| `AGENT-TASK-ILLEGAL-TRANSITION` | task | 1 | The move is not in the lifecycle; both states are named, state unchanged. |
+| `AGENT-TASK-NOT-FOUND` | task | 1 | No task with that id. |
+| `AGENT-TASK-DUPLICATE` | task create/import | 1 | The task (or a bundled message) already exists; nothing overwritten. |
+| `AGENT-TASK-BAD-REQUEST` | task | 1 | Empty body, bad session/skill/actor, bad `--wait`. |
+| `AGENT-TASK-UNAVAILABLE` | task/export | 1 | The local store or signing key is unavailable. |
+| `AGENT-BUNDLE-INVALID` | import | 1 | Bundle schema, card, task shape, history legality or links are wrong. Nothing written. |
+| `AGENT-BUNDLE-TAMPERED` | import | 1 | Receipt chain or bundle signature does not match the contents. Nothing written. |
 
 ## Delivery rules
 
@@ -177,10 +317,16 @@ existing gateway, a remote relay) must keep this table and these codes.
 
 ```bash
 npm run typecheck
+npm run lint
 npx vitest run --dir src --config vitest.offline.config.ts \
-  src/__tests__/agent-mailbox.test.ts src/__tests__/fleet-dag-ask.test.ts src/__tests__/fleet-dag.test.ts
+  src/__tests__/agent-mailbox.test.ts src/__tests__/fleet-dag-ask.test.ts \
+  src/__tests__/fleet-dag.test.ts src/__tests__/agent-a2a.test.ts
 ```
 
 The mailbox suite asserts, among other things, that send/inbox/read open no
 `net.Socket`, call no `http(s).request` and call no `fetch`, and that the body
-string does not appear anywhere in the audit sink.
+string does not appear anywhere in the audit sink. The M19 suite asserts the
+same for card/task commands, that every advertised skill is a registered
+built-in tool, that illegal transitions are refused by name, that expiry
+fails the task without losing its mail, and that a tampered bundle imports
+nothing while a clean one reproduces task + history + receipts offline.
