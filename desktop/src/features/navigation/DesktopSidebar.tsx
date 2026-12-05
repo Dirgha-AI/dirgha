@@ -1,6 +1,7 @@
 import {
   ChevronRight,
   Cable,
+  FlaskConical,
   Folder,
   FolderClock,
   FolderOpen,
@@ -329,6 +330,14 @@ export function DesktopSidebar({
         >
           <Inbox size={16} />
           {t("sidebar.agents", "Agent inbox")}
+        </button>
+        <button
+          type="button"
+          data-active={destination === "science"}
+          onClick={() => onDestination("science")}
+        >
+          <FlaskConical size={16} />
+          {t("sidebar.science", "Science runs")}
         </button>
         <button
           type="button"
