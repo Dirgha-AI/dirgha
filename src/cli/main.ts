@@ -238,6 +238,7 @@ async function main(): Promise<void> {
       verbIdx >= 0 ? rawArgs.slice(verbIdx + 1) : positionals.slice(1);
     const code = await fleetCommand(tail, {
       cwd: cwd(),
+      config,
       model: resolveModelAlias(
         typeof flags.model === "string"
           ? flags.model
@@ -1007,6 +1008,7 @@ Subcommands:
   orchestra <up|list|attach|kill>     Multi-agent task orchestration
   cluster <init|join|status|run>      P2P distributed inference / VRAM pooling
   fleet <launch|list|merge|...> ...   Parallel agents in git worktrees
+  agent <send|inbox|read> ...        Durable messages between local sessions
   verify "<goal>" --accept "<cmd>"    Run goal then gate on shell exit 0
   compact [sessionId]                 Force-compact a session on disk
   export-session <id> [path|-]        Dump session JSON
