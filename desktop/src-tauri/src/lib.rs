@@ -79,6 +79,25 @@ async fn science_runs_detail(
         })?
 }
 
+/// Read one run's fixed evidence files (dirgha-M39). Read-only; the
+/// allowlist and confinement live in `science_runs.rs`.
+#[tauri::command]
+async fn science_runs_evidence(
+    root: String,
+    task: String,
+    run: String,
+) -> Result<science_runs::ScienceEvidence, BridgeError> {
+    tauri::async_runtime::spawn_blocking(move || science_runs::read_evidence(&root, &task, &run))
+        .await
+        .map_err(|error| {
+            BridgeError::new(
+                "BRIDGE_TASK_FAILED",
+                format!("science evidence task failed: {error}"),
+                true,
+            )
+        })?
+}
+
 /// Run the allowlisted `science verify <run>` / `science problems list`
 /// (dirgha-M37). argv is an array; see `science_runs.rs` for the allowlist.
 #[tauri::command]
@@ -149,6 +168,7 @@ pub fn run() {
             agent_cli,
             science_runs_list,
             science_runs_detail,
+            science_runs_evidence,
             science_cli,
             sidecar_status,
             sidecar_restart,

@@ -22,6 +22,13 @@
 //!   is exactly `science` and whose verb is limited to `verify <absolute run>`
 //!   and `problems list`. `run`, `init`, `pack`, `paper`, `import-robin`,
 //!   `problems board` and `problems sign` are refused before spawn.
+//!
+//! The evidence viewer (dirgha-M39, design view 3) adds [`read_evidence`]: the
+//! same `(root, task, run)` confinement as detail, then a fixed allowlist of
+//! five filenames **inside** `<run>/evidence/`. No command parameter carries a
+//! filename. An absent file is a named `absent` row, a malformed file is a
+//! named `malformed` row, and an evidence path that resolves outside the run
+//! is a named `escaped` row — none of them hides the other files.
 
 use crate::agent_mailbox::{cli_program, spawn_cli, AgentCliOutput};
 use crate::sidecar::BridgeError;
@@ -35,6 +42,7 @@ const MAX_ARGV_BYTES: usize = 128 * 1024;
 const MAX_COMPONENT_BYTES: usize = 128;
 const MAX_EVENTS: usize = 50_000;
 const MAX_EVENT_LINE_BYTES: usize = 1024 * 1024;
+const MAX_EVIDENCE_BYTES: u64 = 8 * 1024 * 1024;
 
 /// One row in the runs list. `error` is a named code (`SCIENCE_*`) when this
 /// run's receipt could not be read or the run escaped the chosen root; the
@@ -546,6 +554,164 @@ pub fn run_science_cli(root: &str, argv: Vec<String>) -> Result<AgentCliOutput, 
     }
 }
 
+/* ------------------------------- evidence -------------------------------- */
+
+/// The only evidence filenames this inspector will ever open, relative to
+/// `<run>/evidence/`. Each name is a fixed constant from the science-kit
+/// writers (`loop.py`, `cli.py:cmd_pack`, `interop.py`), never a webview value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EvidenceFile {
+    SolverResult,
+    Ablations,
+    Posthoc,
+    Pack,
+    RobinSummary,
+}
+
+impl EvidenceFile {
+    const ALL: [EvidenceFile; 5] = [
+        EvidenceFile::SolverResult,
+        EvidenceFile::Ablations,
+        EvidenceFile::Posthoc,
+        EvidenceFile::Pack,
+        EvidenceFile::RobinSummary,
+    ];
+
+    fn name(self) -> &'static str {
+        match self {
+            EvidenceFile::SolverResult => "solver-result.json",
+            EvidenceFile::Ablations => "ablations.json",
+            EvidenceFile::Posthoc => "posthoc.json",
+            EvidenceFile::Pack => "evidence.json",
+            EvidenceFile::RobinSummary => "robin-summary.json",
+        }
+    }
+}
+
+/// One fixed evidence file. `status` is one of `present`, `absent`,
+/// `malformed` or `escaped`; `error` is the named `SCIENCE_*` code for the
+/// last two. `json` is the parsed file exactly as recorded — the renderer
+/// decides whether a shape is recognised, never this layer.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScienceEvidenceFile {
+    pub file: String,
+    pub status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub json: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// Per-run evidence answer. `dir_status` distinguishes "no evidence folder"
+/// from "folder present but a fixed file is missing" without guessing.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScienceEvidence {
+    pub dir_status: String,
+    pub files: Vec<ScienceEvidenceFile>,
+}
+
+enum EvidenceDir {
+    Absent,
+    Present(PathBuf),
+    Escaped,
+}
+
+fn evidence_row(file: EvidenceFile, status: &str, error: Option<&str>) -> ScienceEvidenceFile {
+    ScienceEvidenceFile {
+        file: file.name().to_owned(),
+        status: status.to_owned(),
+        json: None,
+        error: error.map(str::to_owned),
+    }
+}
+
+/// Resolve `<run>/evidence` once. A symlink that leaves the run dir is a named
+/// escape; a missing folder is `Absent`, not an error.
+fn resolve_evidence_dir(run_dir: &Path) -> EvidenceDir {
+    let candidate = run_dir.join("evidence");
+    match fs::canonicalize(&candidate) {
+        Ok(canonical) => {
+            if canonical == run_dir || !canonical.starts_with(run_dir) {
+                EvidenceDir::Escaped
+            } else if canonical.is_dir() {
+                EvidenceDir::Present(canonical)
+            } else {
+                EvidenceDir::Absent
+            }
+        }
+        Err(_) => EvidenceDir::Absent,
+    }
+}
+
+fn read_evidence_file(run_dir: &Path, dir: &Path, file: EvidenceFile) -> ScienceEvidenceFile {
+    let path = dir.join(file.name());
+    let canonical = match fs::canonicalize(&path) {
+        Ok(value) => value,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return evidence_row(file, "absent", None);
+        }
+        Err(_) => return evidence_row(file, "malformed", Some("SCIENCE_READ_FAILED")),
+    };
+    // Confinement is relative to the run dir, exactly like detail. The run dir
+    // itself was already canonicalized under the chosen root.
+    if ensure_under(run_dir, &canonical, file.name()).is_err() {
+        return evidence_row(file, "escaped", Some("SCIENCE_PATH_ESCAPE"));
+    }
+    let metadata = match fs::metadata(&canonical) {
+        Ok(value) => value,
+        Err(_) => return evidence_row(file, "malformed", Some("SCIENCE_READ_FAILED")),
+    };
+    if metadata.len() > MAX_EVIDENCE_BYTES {
+        return evidence_row(file, "malformed", Some("SCIENCE_FILE_TOO_LARGE"));
+    }
+    let text = match fs::read_to_string(&canonical) {
+        Ok(value) => value,
+        Err(_) => return evidence_row(file, "malformed", Some("SCIENCE_READ_FAILED")),
+    };
+    let json = match serde_json::from_str::<Value>(&text) {
+        Ok(value) => value,
+        Err(_) => return evidence_row(file, "malformed", Some("SCIENCE_MALFORMED_JSON")),
+    };
+    ScienceEvidenceFile {
+        file: file.name().to_owned(),
+        status: "present".to_owned(),
+        json: Some(json),
+        error: None,
+    }
+}
+
+/// Read the fixed evidence files for one run. The webview supplies only ids;
+/// the filename surface is [`EvidenceFile::ALL`].
+pub fn read_evidence(root: &str, task: &str, run: &str) -> Result<ScienceEvidence, BridgeError> {
+    let root = canonical_root(root)?;
+    let run_dir = resolve_run_dir(&root, task, run)?;
+    match resolve_evidence_dir(&run_dir) {
+        EvidenceDir::Absent => Ok(ScienceEvidence {
+            dir_status: "absent".to_owned(),
+            files: EvidenceFile::ALL
+                .iter()
+                .map(|file| evidence_row(*file, "absent", None))
+                .collect(),
+        }),
+        EvidenceDir::Escaped => Ok(ScienceEvidence {
+            dir_status: "escaped".to_owned(),
+            files: EvidenceFile::ALL
+                .iter()
+                .map(|file| evidence_row(*file, "escaped", Some("SCIENCE_PATH_ESCAPE")))
+                .collect(),
+        }),
+        EvidenceDir::Present(dir) => Ok(ScienceEvidence {
+            dir_status: "present".to_owned(),
+            files: EvidenceFile::ALL
+                .iter()
+                .map(|file| read_evidence_file(&run_dir, &dir, *file))
+                .collect(),
+        }),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -562,7 +728,7 @@ mod tests {
         fn new(label: &str) -> Self {
             let unique = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
             let path = std::env::temp_dir().join(format!(
-                "dirgha-m37-{label}-{}-{unique}",
+                "dirgha-science-{label}-{}-{unique}",
                 std::process::id()
             ));
             let _ = fs::remove_dir_all(&path);
@@ -827,5 +993,192 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(error.code, "SCIENCE_RUN_NOT_FOUND");
+    }
+
+    fn evidence_fixture(run_dir: &Path) -> PathBuf {
+        let dir = run_dir.join("evidence");
+        write(
+            &dir.join("solver-result.json"),
+            r#"{"task_id":"qft","worker":"deterministic-cpu","baseline_score":0.5,"best_score":0.75,"steps":3,"budget_exceeded":null}"#,
+        );
+        write(
+            &dir.join("posthoc.json"),
+            r#"{"attempts":3,"baseline_score":0.5,"best_score":0.75,"delta_vs_baseline":0.25,"best_step":2}"#,
+        );
+        dir
+    }
+
+    #[test]
+    fn evidence_allowlist_is_exactly_five_names() {
+        let names: Vec<&str> = EvidenceFile::ALL.iter().map(|file| file.name()).collect();
+        assert_eq!(
+            names,
+            vec![
+                "solver-result.json",
+                "ablations.json",
+                "posthoc.json",
+                "evidence.json",
+                "robin-summary.json",
+            ]
+        );
+
+        // Every name is a plain JSON filename: no separator, no traversal.
+        for file in EvidenceFile::ALL {
+            let name = file.name();
+            assert!(name.ends_with(".json"));
+            assert!(!name.contains('/') && !name.contains('\\'));
+            assert!(!name.contains(".."));
+        }
+    }
+
+    #[test]
+    fn evidence_refuses_traversal_ids_before_touching_the_disk() {
+        let temp = TempDir::new("evidence-traversal");
+        let root_path = temp.path.to_string_lossy().into_owned();
+        for (task, run) in [("..", "run"), ("qft", ".."), ("qft", "../run"), ("a/b", "run")] {
+            let error = read_evidence(&root_path, task, run).unwrap_err();
+            assert_eq!(error.code, "SCIENCE_INVALID_COMPONENT", "{task}/{run}");
+        }
+    }
+
+    #[test]
+    fn evidence_reports_every_fixed_file_as_absent_when_the_folder_is_missing() {
+        let temp = TempDir::new("evidence-absent");
+        fixture_run(&temp.path, "qft", "run-1");
+
+        let evidence =
+            read_evidence(&temp.path.to_string_lossy(), "qft", "run-1").expect("evidence");
+        assert_eq!(evidence.dir_status, "absent");
+        assert_eq!(evidence.files.len(), EvidenceFile::ALL.len());
+        for (row, file) in evidence.files.iter().zip(EvidenceFile::ALL) {
+            assert_eq!(row.file, file.name());
+            assert_eq!(row.status, "absent");
+            assert!(row.error.is_none());
+            assert!(row.json.is_none());
+        }
+    }
+
+    #[test]
+    fn evidence_reads_present_files_and_keeps_absent_ones_as_named_rows() {
+        let temp = TempDir::new("evidence-mix");
+        let run_dir = fixture_run(&temp.path, "qft", "run-1");
+        evidence_fixture(&run_dir);
+
+        let evidence =
+            read_evidence(&temp.path.to_string_lossy(), "qft", "run-1").expect("evidence");
+        assert_eq!(evidence.dir_status, "present");
+        assert_eq!(evidence.files.len(), 5);
+
+        assert_eq!(evidence.files[0].file, "solver-result.json");
+        assert_eq!(evidence.files[0].status, "present");
+        assert_eq!(
+            evidence.files[0].json.as_ref().expect("json")["best_score"],
+            0.75
+        );
+
+        // ablations.json is part of the allowlist but absent in this run.
+        assert_eq!(evidence.files[1].file, "ablations.json");
+        assert_eq!(evidence.files[1].status, "absent");
+        assert!(evidence.files[1].error.is_none());
+
+        assert_eq!(evidence.files[2].status, "present");
+        assert_eq!(evidence.files[2].json.as_ref().expect("json")["attempts"], 3);
+
+        // The external pack and the robin summary are absent here too.
+        assert_eq!(evidence.files[3].status, "absent");
+        assert_eq!(evidence.files[4].status, "absent");
+    }
+
+    #[test]
+    fn malformed_evidence_file_is_named_and_the_others_still_render() {
+        let temp = TempDir::new("evidence-malformed");
+        let run_dir = fixture_run(&temp.path, "qft", "run-1");
+        let dir = evidence_fixture(&run_dir);
+        write(&dir.join("solver-result.json"), "{not json");
+
+        let evidence =
+            read_evidence(&temp.path.to_string_lossy(), "qft", "run-1").expect("evidence");
+        assert_eq!(evidence.files[0].status, "malformed");
+        assert_eq!(
+            evidence.files[0].error.as_deref(),
+            Some("SCIENCE_MALFORMED_JSON")
+        );
+        assert!(evidence.files[0].json.is_none());
+        // The other present file is unaffected.
+        assert_eq!(evidence.files[2].status, "present");
+        assert_eq!(evidence.files[2].json.as_ref().expect("json")["attempts"], 3);
+    }
+
+    #[test]
+    fn non_object_evidence_json_is_present_and_left_for_the_renderer() {
+        // ablations.json is a JSON array in the science-kit shape; the bridge
+        // must not call that malformed just because it is not an object.
+        let temp = TempDir::new("evidence-array");
+        let run_dir = fixture_run(&temp.path, "qft", "run-1");
+        let dir = run_dir.join("evidence");
+        write(
+            &dir.join("ablations.json"),
+            r#"[{"label":"no-llm","score":0.4,"exit_code":0}]"#,
+        );
+
+        let evidence =
+            read_evidence(&temp.path.to_string_lossy(), "qft", "run-1").expect("evidence");
+        assert_eq!(evidence.files[1].file, "ablations.json");
+        assert_eq!(evidence.files[1].status, "present");
+        assert!(evidence.files[1].json.as_ref().expect("json").is_array());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinked_evidence_file_outside_the_run_is_refused_by_name() {
+        use std::os::unix::fs::symlink;
+
+        let outside = TempDir::new("evidence-file-outside");
+        write(
+            &outside.path.join("solver-result.json"),
+            r#"{"task_id":"outside"}"#,
+        );
+        let root = TempDir::new("evidence-file-root");
+        let run_dir = fixture_run(&root.path, "qft", "run-1");
+        fs::create_dir_all(run_dir.join("evidence")).expect("evidence dir");
+        symlink(
+            outside.path.join("solver-result.json"),
+            run_dir.join("evidence").join("solver-result.json"),
+        )
+        .expect("symlink evidence file");
+
+        let evidence =
+            read_evidence(&root.path.to_string_lossy(), "qft", "run-1").expect("evidence");
+        assert_eq!(evidence.files[0].status, "escaped");
+        assert_eq!(
+            evidence.files[0].error.as_deref(),
+            Some("SCIENCE_PATH_ESCAPE")
+        );
+        assert!(evidence.files[0].json.is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinked_evidence_folder_outside_the_run_is_refused_by_name() {
+        use std::os::unix::fs::symlink;
+
+        let outside = TempDir::new("evidence-dir-outside");
+        write(
+            &outside.path.join("evidence").join("solver-result.json"),
+            r#"{"task_id":"outside"}"#,
+        );
+        let root = TempDir::new("evidence-dir-root");
+        let run_dir = fixture_run(&root.path, "qft", "run-1");
+        symlink(outside.path.join("evidence"), run_dir.join("evidence"))
+            .expect("symlink evidence dir");
+
+        let evidence =
+            read_evidence(&root.path.to_string_lossy(), "qft", "run-1").expect("evidence");
+        assert_eq!(evidence.dir_status, "escaped");
+        assert!(evidence.files.iter().all(|row| row.status == "escaped"));
+        assert!(evidence
+            .files
+            .iter()
+            .all(|row| row.error.as_deref() == Some("SCIENCE_PATH_ESCAPE")));
     }
 }
