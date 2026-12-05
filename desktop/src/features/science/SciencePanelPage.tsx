@@ -14,8 +14,11 @@
  *  - a verified badge appears only after an actual verify result. Until then
  *    the run's verification state is literally "Unknown".
  *
- * The evidence viewer from the inspector design (view 3) is not in this
- * slice; the detail pane says so instead of rendering a fake viewer.
+ * Design view 3 (evidence viewer, dirgha-M39) is the `Evidence` section in the
+ * run detail: the fixed files under `<run>/evidence/` render with a text
+ * presence badge each, and a recognised external pack lifts only its real
+ * `assumptions` / `limitations` / `claims` fields. An unrecognised pack stays
+ * in a labelled raw-JSON block — no schema is invented.
  */
 
 import {
@@ -30,7 +33,11 @@ import { useTranslation } from "react-i18next";
 
 import {
   createDesktopScienceTransport,
+  parseEvidencePack,
   scienceErrorText,
+  type EvidencePackView,
+  type ScienceEvidence,
+  type ScienceEvidenceFile,
   type ScienceRunDetail,
   type ScienceRunEntry,
   type ScienceTransport,
@@ -110,6 +117,9 @@ export function SciencePanelPage({
   const [detail, setDetail] = useState<ScienceRunDetail | null>(null);
   const [detailError, setDetailError] = useState<unknown>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
+  const [evidence, setEvidence] = useState<ScienceEvidence | null>(null);
+  const [evidenceError, setEvidenceError] = useState<unknown>(null);
+  const [loadingEvidence, setLoadingEvidence] = useState(false);
   const [verifyByRun, setVerifyByRun] = useState<VerifyMap>({});
   const [pickError, setPickError] = useState<unknown>(null);
 
@@ -160,6 +170,35 @@ export function SciencePanelPage({
     };
   }, [resolvedTransport, root, selected]);
 
+  useEffect(() => {
+    if (!root || !selected) {
+      setEvidence(null);
+      setEvidenceError(null);
+      return;
+    }
+    let cancelled = false;
+    setLoadingEvidence(true);
+    setEvidence(null);
+    setEvidenceError(null);
+    resolvedTransport
+      .readEvidence(root, selected.task, selected.run)
+      .then((next) => {
+        if (!cancelled) setEvidence(next);
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) {
+          setEvidence(null);
+          setEvidenceError(error);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingEvidence(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [resolvedTransport, root, selected]);
+
   const chooseRoot = useCallback(async () => {
     setPickError(null);
     try {
@@ -170,6 +209,8 @@ export function SciencePanelPage({
       setListError(null);
       setSelected(null);
       setDetail(null);
+      setEvidence(null);
+      setEvidenceError(null);
       setVerifyByRun({});
     } catch (error) {
       setPickError(error);
@@ -394,6 +435,9 @@ export function SciencePanelPage({
                 ) : detail !== null ? (
                   <RunDetail
                     detail={detail}
+                    evidence={evidence}
+                    evidenceError={evidenceError}
+                    loadingEvidence={loadingEvidence}
                     verify={selectedVerify}
                     onVerify={() => void onVerify()}
                   />
@@ -409,10 +453,16 @@ export function SciencePanelPage({
 
 function RunDetail({
   detail,
+  evidence,
+  evidenceError,
+  loadingEvidence,
   verify,
   onVerify,
 }: {
   detail: ScienceRunDetail;
+  evidence: ScienceEvidence | null;
+  evidenceError: unknown;
+  loadingEvidence: boolean;
   verify: VerifyState | undefined;
   onVerify(): void;
 }) {
@@ -427,13 +477,6 @@ function RunDetail({
   return (
     <article>
       <h2>{taskId ?? t("science.detail.untitled", "Unnamed run")}</h2>
-      <p className={page.note}>
-        {t(
-          "science.detail.note",
-          "Evidence viewer is not part of this slice: this pane reads the run's fixed files only. There is no artifact preview here yet.",
-        )}
-      </p>
-
       <dl className={page.metadata}>
         <MetaRow label={t("science.detail.scheme", "Scheme")} value={displayValue(receipt["scheme"])} />
         <MetaRow
@@ -503,6 +546,12 @@ function RunDetail({
           )}
         </p>
       )}
+
+      <EvidenceSection
+        evidence={evidence}
+        error={evidenceError}
+        loading={loadingEvidence}
+      />
 
       <section className={page.sectionHeader} aria-labelledby="science-verify-title">
         <div>
@@ -636,6 +685,233 @@ function MetaRow({
           value
         )}
       </dd>
+    </div>
+  );
+}
+
+/** Design view 3: the fixed evidence files, their presence, and a real pack. */
+function EvidenceSection({
+  evidence,
+  error,
+  loading,
+}: {
+  evidence: ScienceEvidence | null;
+  error: unknown;
+  loading: boolean;
+}) {
+  const { t } = useTranslation();
+  const packFile = evidence?.files.find((row) => row.file === "evidence.json");
+  const pack =
+    packFile?.status === "present" ? parseEvidencePack(packFile.json) : null;
+  const present =
+    evidence?.files.filter((row) => row.status === "present") ?? [];
+  const allAbsent =
+    evidence?.files.every((row) => row.status === "absent") ?? false;
+
+  return (
+    <section aria-labelledby="science-evidence-title">
+      <div className={page.sectionHeader}>
+        <div>
+          <h2 id="science-evidence-title">
+            {t("science.evidence.title", "Evidence")}
+          </h2>
+          <p>
+            {t(
+              "science.evidence.hint",
+              "Fixed files under this run's evidence/ folder, shown as recorded. An absent file is named absent; a malformed or escaped file names its error without hiding the others.",
+            )}
+          </p>
+        </div>
+        {evidence && !allAbsent ? (
+          <span>
+            {t("science.evidence.count", "{{present}} of {{total}} present", {
+              present: present.length,
+              total: evidence.files.length,
+            })}
+          </span>
+        ) : null}
+      </div>
+
+      {loading ? (
+        <p role="status">
+          {t("science.evidence.loading", "Reading evidence files…")}
+        </p>
+      ) : error !== null ? (
+        <div role="alert">
+          <p>
+            {t("science.evidence.failed", "The evidence files could not be read")}
+          </p>
+          <code className={styles.errorCode}>{scienceErrorText(error)}</code>
+        </div>
+      ) : evidence === null ? null : allAbsent ? (
+        <p className={page.note}>
+          {t(
+            "science.evidence.empty",
+            "No fixed evidence file is present in this run (the evidence/ folder may be absent or empty). Nothing is inferred.",
+          )}
+        </p>
+      ) : (
+        <>
+          <ul
+            className={styles.evidenceFiles}
+            aria-label={t("science.evidence.filesLabel", "Evidence files")}
+          >
+            {evidence.files.map((row) => (
+              <EvidenceFileRow key={row.file} row={row} />
+            ))}
+          </ul>
+
+          {pack ? <PackView pack={pack} /> : null}
+          {packFile?.status === "present" ? (
+            <RawEvidence
+              file={packFile.file}
+              json={packFile.json}
+              open={pack === null}
+            />
+          ) : null}
+
+          {evidence.files
+            .filter(
+              (row) => row.file !== "evidence.json" && row.status === "present",
+            )
+            .map((row) => (
+              <RawEvidence key={row.file} file={row.file} json={row.json} />
+            ))}
+        </>
+      )}
+    </section>
+  );
+}
+
+function EvidenceFileRow({ row }: { row: ScienceEvidenceFile }) {
+  return (
+    <li data-status={row.status}>
+      <code>{row.file}</code>
+      <span className={styles.evidenceStatus} data-status={row.status}>
+        {row.status}
+      </span>
+      {row.error ? <code className={styles.errorCode}>{row.error}</code> : null}
+    </li>
+  );
+}
+
+function RawEvidence({
+  file,
+  json,
+  open = false,
+}: {
+  file: string;
+  json: unknown;
+  open?: boolean;
+}) {
+  const { t } = useTranslation();
+  return (
+    <details className={styles.evidenceRaw} open={open}>
+      <summary>
+        <code>{file}</code>{" "}
+        {t(
+          "science.evidence.raw",
+          "as recorded (JSON); unrecognised fields are not interpreted",
+        )}
+      </summary>
+      <pre>{payloadText(json)}</pre>
+    </details>
+  );
+}
+
+function PackView({ pack }: { pack: EvidencePackView }) {
+  const { t } = useTranslation();
+  return (
+    <div>
+      {pack.taskId ? (
+        <p className={page.note}>
+          <code>{pack.taskId}</code>
+        </p>
+      ) : null}
+
+      <h3 className={styles.evidenceHeading}>
+        {t("science.evidence.assumptions", "Assumptions")}
+      </h3>
+      {pack.assumptions.length === 0 ? (
+        <p className={page.note}>
+          {t("science.evidence.noAssumptions", "The pack cites no assumptions.")}
+        </p>
+      ) : (
+        <ul className={styles.evidenceClaims}>
+          {pack.assumptions.map((assumption, index) => (
+            <li key={`${index}:${assumption.name}`}>
+              <strong>{assumption.name}</strong>
+              <span>
+                {t("science.evidence.value", "value: {{value}}", {
+                  value: assumption.value,
+                })}
+              </span>
+              {assumption.sensitivity ? (
+                <span>
+                  {t("science.evidence.sensitivity", "sensitivity: {{range}}", {
+                    range: assumption.sensitivity,
+                  })}
+                </span>
+              ) : null}
+              {assumption.source ? (
+                <small>
+                  {t("science.evidence.source", "source: {{source}}", {
+                    source: assumption.source,
+                  })}
+                </small>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <h3 className={styles.evidenceHeading}>
+        {t("science.evidence.limitations", "Limitations")}
+      </h3>
+      {pack.limitations.length === 0 ? (
+        <p className={page.note}>
+          {t("science.evidence.noLimitations", "The pack states no limitations.")}
+        </p>
+      ) : (
+        <ul className={styles.evidenceClaims}>
+          {pack.limitations.map((limitation, index) => (
+            <li key={`${index}:${limitation}`}>
+              <span>{limitation}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <h3 className={styles.evidenceHeading}>
+        {t("science.evidence.claims", "Claims")}
+      </h3>
+      {pack.claims.length === 0 ? (
+        <p className={page.note}>
+          {t("science.evidence.noClaims", "The pack states no claims.")}
+        </p>
+      ) : (
+        <ul className={styles.evidenceClaims}>
+          {pack.claims.map((claim, index) => (
+            <li key={`${index}:${claim.text}`}>
+              <span>{claim.text}</span>
+              {claim.refs.length === 0 ? (
+                <small>
+                  {t("science.evidence.noRefs", "no evidence refs cited")}
+                </small>
+              ) : (
+                <small>
+                  {t("science.evidence.refs", "refs:")}{" "}
+                  {claim.refs.map((ref) => (
+                    <span key={ref} className={styles.evidenceRef}>
+                      {ref}
+                    </span>
+                  ))}
+                </small>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

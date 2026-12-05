@@ -1,12 +1,14 @@
 /**
- * Science run inspector transport (dirgha-M37).
+ * Science run inspector transport (dirgha-M37; evidence viewer dirgha-M39).
  *
- * The panel reads a user-picked runs folder through three Tauri commands
- * (`science_runs_list`, `science_runs_detail`, `science_cli`). Those commands
- * own the confinement: every path resolves under the picked root, the detail
- * read opens only `manifest.json` / `receipt.json` / `events.jsonl`, and the
- * process runner accepts only `science verify <absolute run>` and
- * `science problems list` (see `desktop/src-tauri/src/science_runs.rs`).
+ * The panel reads a user-picked runs folder through four Tauri commands
+ * (`science_runs_list`, `science_runs_detail`, `science_runs_evidence`,
+ * `science_cli`). Those commands own the confinement: every path resolves
+ * under the picked root, detail opens only `manifest.json` / `receipt.json` /
+ * `events.jsonl`, evidence opens only the fixed five names under
+ * `<run>/evidence/`, and the process runner accepts only
+ * `science verify <absolute run>` and `science problems list` (see
+ * `desktop/src-tauri/src/science_runs.rs`).
  *
  * This module is the only seam the panel sees. It shape-checks every answer
  * and turns bridge errors into named values rather than empty lists: a failed
@@ -40,6 +42,59 @@ export interface ScienceRunDetail {
   events: ScienceEvent[];
 }
 
+/** Presence of one fixed evidence file. Never colour-only in the UI. */
+export type ScienceEvidenceStatus =
+  | "present"
+  | "absent"
+  | "malformed"
+  | "escaped";
+
+/**
+ * One fixed file under `<run>/evidence/`. `json` is the file exactly as
+ * recorded; `error` names the `SCIENCE_*` refusal for `malformed`/`escaped`.
+ */
+export interface ScienceEvidenceFile {
+  file: string;
+  status: ScienceEvidenceStatus;
+  json?: unknown;
+  error?: string;
+}
+
+/**
+ * `dirStatus` separates "no evidence folder" from "folder present, file
+ * missing". `escaped` means the evidence path resolved outside the run dir.
+ */
+export interface ScienceEvidence {
+  dirStatus: "present" | "absent" | "escaped";
+  files: ScienceEvidenceFile[];
+}
+
+/** One assumption row from a VeriQ-style evidence pack. */
+export interface EvidenceAssumption {
+  name: string;
+  value: string;
+  source: string | null;
+  sensitivity: string | null;
+}
+
+/** One claim plus the evidence sections it cites. */
+export interface EvidenceClaim {
+  text: string;
+  refs: string[];
+}
+
+/**
+ * The recognised subset of an external evidence pack. Only fields the
+ * science-kit writer actually emits are lifted; everything else stays in the
+ * labelled raw-JSON view rather than being guessed into a shape.
+ */
+export interface EvidencePackView {
+  taskId: string | null;
+  assumptions: EvidenceAssumption[];
+  limitations: string[];
+  claims: EvidenceClaim[];
+}
+
 /** The verdict `science verify` prints, plus the process exit code. */
 export interface ScienceVerifyResult {
   ok: boolean;
@@ -57,6 +112,11 @@ export interface ScienceCliResult {
 export interface ScienceTransport {
   listRuns(root: string): Promise<ScienceRunEntry[]>;
   readRun(root: string, task: string, run: string): Promise<ScienceRunDetail>;
+  readEvidence(
+    root: string,
+    task: string,
+    run: string,
+  ): Promise<ScienceEvidence>;
   verifyRun(
     root: string,
     task: string,
@@ -251,6 +311,157 @@ export function parseRunDetail(value: unknown): ScienceRunDetail {
   };
 }
 
+/* ----------------------------- evidence parsing -------------------------- */
+
+const EVIDENCE_STATUSES: readonly ScienceEvidenceStatus[] = [
+  "present",
+  "absent",
+  "malformed",
+  "escaped",
+];
+
+const EVIDENCE_DIR_STATUSES: readonly ScienceEvidence["dirStatus"][] = [
+  "present",
+  "absent",
+  "escaped",
+];
+
+/**
+ * Strict bridge-envelope parser (the shape our Rust command returns). The
+ * *contents* of `json` stay `unknown`: an unrecognised pack is rendered as
+ * labelled raw JSON by the panel, never rejected here.
+ */
+export function parseEvidence(value: unknown): ScienceEvidence {
+  if (!isRecord(value)) malformed("the evidence answer", "must be an object");
+  const dirStatus = value["dirStatus"];
+  if (
+    typeof dirStatus !== "string" ||
+    !EVIDENCE_DIR_STATUSES.includes(dirStatus as ScienceEvidence["dirStatus"])
+  ) {
+    malformed(
+      "evidence.dirStatus",
+      "must be present, absent or escaped",
+    );
+  }
+  const files = value["files"];
+  if (!Array.isArray(files)) malformed("evidence.files", "must be an array");
+  return {
+    dirStatus: dirStatus as ScienceEvidence["dirStatus"],
+    files: files.map((row, index) => {
+      const path = `evidence.files[${index}]`;
+      if (!isRecord(row)) malformed(path, "must be an object");
+      const file = stringField(row, "file", `${path}.file`);
+      const rawStatus = row["status"];
+      if (
+        typeof rawStatus !== "string" ||
+        !EVIDENCE_STATUSES.includes(rawStatus as ScienceEvidenceStatus)
+      ) {
+        malformed(
+          `${path}.status`,
+          "must be present, absent, malformed or escaped",
+        );
+      }
+      const status = rawStatus as ScienceEvidenceStatus;
+      if (status === "present") {
+        if (!("json" in row)) malformed(`${path}.json`, "is required");
+        return { file, status, json: row["json"] };
+      }
+      if (status === "absent") {
+        return { file, status };
+      }
+      const error = row["error"];
+      if (typeof error !== "string" || error.length === 0) {
+        malformed(`${path}.error`, "is required for a refused file");
+      }
+      return { file, status, error };
+    }),
+  };
+}
+
+function displayText(value: unknown): string | null {
+  if (typeof value === "string") return value;
+  if (typeof value === "number" || typeof value === "boolean") {
+    return String(value);
+  }
+  return null;
+}
+
+function rawText(value: unknown): string {
+  try {
+    return JSON.stringify(value) ?? String(value);
+  } catch {
+    return String(value);
+  }
+}
+
+function rangeText(value: unknown): string | null {
+  if (Array.isArray(value)) {
+    const parts = value.map(displayText);
+    if (parts.every((part): part is string => part !== null)) {
+      return `[${parts.join(", ")}]`;
+    }
+  }
+  return displayText(value);
+}
+
+/**
+ * Recognise the external evidence pack the science-kit writes
+ * (`science_kit/evidence.py`, `evidence.json`). Returns `null` when none of
+ * `assumptions` / `limitations` / `claims` is an array, so the panel can show
+ * the labelled raw JSON instead of fabricating a schema.
+ */
+export function parseEvidencePack(value: unknown): EvidencePackView | null {
+  if (!isRecord(value)) return null;
+  const fields = ["assumptions", "limitations", "claims"];
+  if (!fields.some((field) => Array.isArray(value[field]))) return null;
+
+  const assumptions = Array.isArray(value["assumptions"])
+    ? value["assumptions"].map((item): EvidenceAssumption => {
+        if (!isRecord(item)) {
+          return {
+            name: "(unreadable assumption)",
+            value: rawText(item),
+            source: null,
+            sensitivity: null,
+          };
+        }
+        return {
+          name: displayText(item["name"]) ?? "(unnamed assumption)",
+          value: displayText(item["value"]) ?? rawText(item["value"]),
+          source: displayText(item["source"]),
+          sensitivity: rangeText(item["sensitivity"]),
+        };
+      })
+    : [];
+
+  const limitations = Array.isArray(value["limitations"])
+    ? value["limitations"].map((item) => displayText(item) ?? rawText(item))
+    : [];
+
+  const claims = Array.isArray(value["claims"])
+    ? value["claims"].map((item): EvidenceClaim => {
+        if (!isRecord(item)) {
+          return { text: rawText(item), refs: [] };
+        }
+        const refsRaw = item["evidence_refs"];
+        const refs = Array.isArray(refsRaw)
+          ? refsRaw.map((ref) => displayText(ref) ?? rawText(ref))
+          : [];
+        return {
+          text: displayText(item["text"]) ?? rawText(item["text"]),
+          refs,
+        };
+      })
+    : [];
+
+  return {
+    taskId: displayText(value["task_id"]),
+    assumptions,
+    limitations,
+    claims,
+  };
+}
+
 /** `science verify` prints `{ok, errors, head_hash}` on stdout. */
 export function parseVerifyJson(text: string): ScienceVerifyResult {
   let parsed: unknown;
@@ -334,6 +545,20 @@ export class InvokeScienceTransport implements ScienceTransport {
   ): Promise<ScienceRunDetail> {
     return parseRunDetail(
       await this.call("science_runs_detail", {
+        root,
+        task: requireName("task", task),
+        run: requireName("run", run),
+      }),
+    );
+  }
+
+  async readEvidence(
+    root: string,
+    task: string,
+    run: string,
+  ): Promise<ScienceEvidence> {
+    return parseEvidence(
+      await this.call("science_runs_evidence", {
         root,
         task: requireName("task", task),
         run: requireName("run", run),

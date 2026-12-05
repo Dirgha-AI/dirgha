@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { __setLocaleForTests, initI18n } from "../../app/i18n";
 import {
   ScienceBridgeError,
+  type ScienceEvidence,
   type ScienceRunDetail,
   type ScienceRunEntry,
   type ScienceTransport,
@@ -57,11 +58,69 @@ function detailFixture(): ScienceRunDetail {
   };
 }
 
+/**
+ * Synthetic evidence fixture mirroring the shapes the science-kit actually
+ * writes: `evidence/solver-result.json` and `posthoc.json` from
+ * `science_kit/loop.py`, and the external VeriQ pack from
+ * `science_kit/evidence.py` / `examples/quantum-pack/evidence.json`.
+ * Values are illustrative, not a real run.
+ */
+function evidenceFixture(): ScienceEvidence {
+  return {
+    dirStatus: "present",
+    files: [
+      {
+        file: "solver-result.json",
+        status: "present",
+        json: {
+          task_id: TASK,
+          worker: "deterministic-cpu",
+          baseline_score: 0.5,
+          best_score: 0.75,
+          steps: 3,
+          budget_exceeded: null,
+        },
+      },
+      { file: "ablations.json", status: "absent" },
+      {
+        file: "posthoc.json",
+        status: "present",
+        json: { attempts: 3, delta_vs_baseline: 0.25, best_step: 2 },
+      },
+      {
+        file: "evidence.json",
+        status: "present",
+        json: {
+          task_id: "quantum-evidence-pack",
+          assumptions: [
+            {
+              name: "precision_epsilon",
+              value: 0.0016,
+              source: "chemical-accuracy scale",
+              sensitivity: [0.0001, 0.01],
+            },
+          ],
+          limitations: ["STO-3G minimal basis."],
+          claims: [
+            {
+              text: "Qubitization walk needs 2090 T gates.",
+              evidence_refs: ["resources"],
+            },
+          ],
+        },
+      },
+      { file: "robin-summary.json", status: "absent" },
+    ],
+  };
+}
+
 class FakeScienceTransport implements ScienceTransport {
   entries: ScienceRunEntry[] = [runRow()];
   detail: ScienceRunDetail = detailFixture();
+  evidence: ScienceEvidence = evidenceFixture();
   listError: unknown = null;
   detailError: unknown = null;
+  evidenceError: unknown = null;
   verifyResult: ScienceVerifyResult = {
     ok: true,
     errors: [],
@@ -70,6 +129,7 @@ class FakeScienceTransport implements ScienceTransport {
   verifyError: unknown = null;
   listed: string[] = [];
   read: Array<[string, string, string]> = [];
+  evidenced: Array<[string, string, string]> = [];
   verified: Array<[string, string, string]> = [];
 
   async listRuns(root: string): Promise<ScienceRunEntry[]> {
@@ -86,6 +146,16 @@ class FakeScienceTransport implements ScienceTransport {
     this.read.push([root, task, run]);
     if (this.detailError) throw this.detailError;
     return this.detail;
+  }
+
+  async readEvidence(
+    root: string,
+    task: string,
+    run: string,
+  ): Promise<ScienceEvidence> {
+    this.evidenced.push([root, task, run]);
+    if (this.evidenceError) throw this.evidenceError;
+    return this.evidence;
   }
 
   async verifyRun(
@@ -161,8 +231,9 @@ describe("science panel states", () => {
       "task_loaded",
       "budget",
     ]);
-    // The deferred evidence viewer is stated, not faked.
-    expect(screen.getByText(/Evidence viewer is not part of this slice/)).toBeTruthy();
+    // The evidence viewer is live in this slice: the pack's assumption renders.
+    expect(await screen.findByText("precision_epsilon")).toBeTruthy();
+    expect(transport.evidenced).toEqual([[ROOT, TASK, RUN]]);
 
     fireEvent.click(screen.getByRole("button", { name: /Verify run/ }));
     expect(await screen.findByText(/Verified: the chain and receipt agree/)).toBeTruthy();
@@ -248,5 +319,83 @@ describe("science panel states", () => {
     expect(
       screen.getByText("SCIENCE_MALFORMED_JSON: events.jsonl line 2 is not valid JSON"),
     ).toBeTruthy();
+  });
+
+  it("renders assumptions, limitations, claims and their evidence refs", async () => {
+    const transport = new FakeScienceTransport();
+    renderPanel(transport);
+    await openDetail();
+
+    expect(await screen.findByText("precision_epsilon")).toBeTruthy();
+    expect(screen.getByText("value: 0.0016")).toBeTruthy();
+    expect(screen.getByText("sensitivity: [0.0001, 0.01]")).toBeTruthy();
+    expect(screen.getByText("source: chemical-accuracy scale")).toBeTruthy();
+    expect(screen.getByText("STO-3G minimal basis.")).toBeTruthy();
+    expect(
+      screen.getByText("Qubitization walk needs 2090 T gates."),
+    ).toBeTruthy();
+    // The claim's ref is link-styled text, not a fake navigation target.
+    expect(screen.getByText("resources")).toBeTruthy();
+    expect(screen.getByText("refs:")).toBeTruthy();
+    // Presence is spelled out for every fixed file.
+    expect(screen.getAllByText("present").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("absent").length).toBeGreaterThan(0);
+    expect(transport.evidenced).toEqual([[ROOT, TASK, RUN]]);
+  });
+
+  it("shows a malformed evidence file's named error while the others still render", async () => {
+    const transport = new FakeScienceTransport();
+    transport.evidence.files[2] = {
+      file: "posthoc.json",
+      status: "malformed",
+      error: "SCIENCE_MALFORMED_JSON",
+    };
+    renderPanel(transport);
+    await openDetail();
+
+    expect(await screen.findByText("SCIENCE_MALFORMED_JSON")).toBeTruthy();
+    // The neighbouring pack still renders its real fields.
+    expect(screen.getByText("STO-3G minimal basis.")).toBeTruthy();
+    expect(screen.getByText("malformed")).toBeTruthy();
+  });
+
+  it("renders a named empty state when no evidence file is present", async () => {
+    const transport = new FakeScienceTransport();
+    transport.evidence = {
+      dirStatus: "absent",
+      files: [
+        { file: "solver-result.json", status: "absent" },
+        { file: "ablations.json", status: "absent" },
+        { file: "posthoc.json", status: "absent" },
+        { file: "evidence.json", status: "absent" },
+        { file: "robin-summary.json", status: "absent" },
+      ],
+    };
+    renderPanel(transport);
+    await openDetail();
+
+    expect(
+      await screen.findByText(/No fixed evidence file is present in this run/),
+    ).toBeTruthy();
+    expect(screen.queryByText("Assumptions")).toBeNull();
+  });
+
+  it("falls back to labelled raw JSON for an unrecognised pack shape", async () => {
+    const transport = new FakeScienceTransport();
+    transport.evidence.files[3] = {
+      file: "evidence.json",
+      status: "present",
+      json: { solver: { best_k: 15 } },
+    };
+    renderPanel(transport);
+    await openDetail();
+
+    expect(
+      (await screen.findAllByText(/unrecognised fields are not interpreted/))
+        .length,
+    ).toBeGreaterThan(0);
+    expect(screen.getAllByText(/best_k/).length).toBeGreaterThan(0);
+    // No invented assumptions/claims from a shape the kit does not emit.
+    expect(screen.queryByText("Assumptions")).toBeNull();
   });
 });
