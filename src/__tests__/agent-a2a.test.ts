@@ -410,6 +410,74 @@ describe("dirgha agent card/task CLI", () => {
     expect(messages.map((m) => m.body)).toContain("keep me");
   });
 
+  test("task list (dirgha-M20) json lists a session's tasks in their current states", async () => {
+    const from = `s-${randomUUID()}`;
+    const to = `s-${randomUUID()}`;
+    const submittedId = `task-${randomUUID()}`;
+    const workingId = `task-${randomUUID()}`;
+    const completedId = `task-${randomUUID()}`;
+
+    expect(
+      (await runCli([
+        "task", "create", to, "first", "--from", from, "--id", submittedId, "--wait", "3600", "--json",
+      ])).code,
+    ).toBe(0);
+    expect(
+      (await runCli(["task", "create", to, "second", "--from", from, "--id", workingId])).code,
+    ).toBe(0);
+    expect(
+      (await runCli(["task", "working", workingId, "--actor", to])).code,
+    ).toBe(0);
+    expect(
+      (await runCli(["task", "create", to, "third", "--from", from, "--id", completedId])).code,
+    ).toBe(0);
+    expect((await runCli(["task", "working", completedId, "--actor", to])).code).toBe(0);
+    expect((await runCli(["task", "complete", completedId, "--actor", to])).code).toBe(0);
+
+    const listed = await runCli(["task", "list", "--session", to, "--json"]);
+    expect(listed.code).toBe(0);
+    const payload = JSON.parse(listed.out) as {
+      session: string;
+      tasks: Array<{
+        id: string;
+        state: string;
+        fromSession: string;
+        toSession: string;
+        expiresAt: number | null;
+      }>;
+    };
+    expect(payload.session).toBe(to);
+    const byId = new Map(payload.tasks.map((task) => [task.id, task]));
+    expect(byId.get(submittedId)?.state).toBe("submitted");
+    expect(typeof byId.get(submittedId)?.expiresAt).toBe("number");
+    expect(byId.get(workingId)?.state).toBe("working");
+    expect(byId.get(workingId)?.expiresAt).toBeNull();
+    expect(byId.get(completedId)?.state).toBe("completed");
+    expect(byId.get(workingId)?.fromSession).toBe(from);
+
+    // The sender sees the same tasks (listForSession is to-OR-from),
+    // and the positional form works too.
+    const fromListed = await runCli(["task", "list", from, "--json"]);
+    expect(fromListed.code).toBe(0);
+    expect(
+      (JSON.parse(fromListed.out) as { tasks: unknown[] }).tasks,
+    ).toHaveLength(3);
+
+    const text = await runCli(["task", "list", "--session", to]);
+    expect(text.code).toBe(0);
+    expect(text.out).toContain(`task=${submittedId} state=submitted`);
+
+    const empty = await runCli([
+      "task", "list", "--session", `s-${randomUUID()}`, "--json",
+    ]);
+    expect(empty.code).toBe(0);
+    expect((JSON.parse(empty.out) as { tasks: unknown[] }).tasks).toEqual([]);
+
+    const bad = await runCli(["task", "list", "--session", "bad session!", "--json"]);
+    expect(bad.code).toBe(1);
+    expect(bad.err).toContain("AGENT-TASK-BAD-REQUEST");
+  });
+
   test("export-task writes a signed bundle; a tampered file imports nothing", async () => {
     const dir = mkdtempSync(join(tmpdir(), "dirgha-a2a-bundle-"));
     try {

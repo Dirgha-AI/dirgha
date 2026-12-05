@@ -1,6 +1,8 @@
+mod agent_mailbox;
 mod diagnostics;
 mod sidecar;
 
+use agent_mailbox::run_agent_cli;
 use diagnostics::export_report;
 use serde_json::Value;
 use sidecar::{BridgeError, RpcBridge, SidecarStatus};
@@ -20,6 +22,22 @@ async fn rpc_request(
             BridgeError::new(
                 "BRIDGE_TASK_FAILED",
                 format!("RPC bridge task failed: {error}"),
+                true,
+            )
+        })?
+}
+
+/// Run the `dirgha agent ...` CLI for the desktop agent panel (dirgha-M20).
+/// The argument is an argv array, never a shell string; see
+/// `agent_mailbox.rs` for the validation shape.
+#[tauri::command]
+async fn agent_cli(argv: Vec<String>) -> Result<agent_mailbox::AgentCliOutput, BridgeError> {
+    tauri::async_runtime::spawn_blocking(move || run_agent_cli(argv))
+        .await
+        .map_err(|error| {
+            BridgeError::new(
+                "BRIDGE_TASK_FAILED",
+                format!("agent CLI task failed: {error}"),
                 true,
             )
         })?
@@ -74,6 +92,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             rpc_request,
+            agent_cli,
             sidecar_status,
             sidecar_restart,
             export_diagnostics,

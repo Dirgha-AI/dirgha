@@ -167,6 +167,7 @@ cli` except that 28 of the 30 skills are omitted here:
 
 ```bash
 dirgha agent task create <session> "review the patch" [--from <s>] [--skill <id>] [--wait <seconds>]
+dirgha agent task list [<session>]        # tasks to or from a session (added in dirgha-M20 for the desktop panel)
 dirgha agent task working <id>            # submitted | input-required -> working
 dirgha agent task input-required <id>     # working -> input-required [--message "<question>"]
 dirgha agent task complete <id>           # working | input-required -> completed
@@ -174,6 +175,10 @@ dirgha agent task fail <id>               # submitted | working | input-required
 dirgha agent task cancel <id>             # working -> canceled (only from working)
 dirgha agent task show <id>               # task + history + linked messages + receipts
 ```
+
+`task list --json` prints `{session, tasks}` (TaskRecords, expiry already
+applied, so an overdue task lists as `failed`); the desktop agent panel
+(`docs/desktop-agent-panel.md`) consumes exactly that shape.
 
 Creating a task sends its request body through the mailbox to the target
 session (message id `taskmsg-<task-id>`) and records the link. `--wait` on
