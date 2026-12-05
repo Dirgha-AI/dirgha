@@ -5,7 +5,8 @@ management page over the M14 mailbox and M19 task lifecycle
 (`docs/agent-bus.md`): one session's inbox with read state, its tasks in
 every lifecycle state, a send form, and task transitions. It exists so a
 non-terminal user can see the agent bus — the CLI remains the source of
-truth and the panel changes no mailbox semantics.
+truth and the panel changes no mailbox semantics. Since M25 it re-reads that
+data on a bounded timer, so an open panel does not quietly go stale.
 
 ## Discovery (what the desktop app actually is)
 
@@ -72,6 +73,7 @@ webview has no SQLite anyway).
 | Native process spawn | Rust stdlib `Command` via one Tauri command | Stdlib first (POLICY supply chain). `@tauri-apps/plugin-shell` was considered and rejected: a new dependency plus capability-scoping machinery to do what `Command::arg` already does safely |
 | Mailbox backend | The existing `dirgha agent` CLI JSON (M14/M19) | Zero new backend, zero shared-DB coupling; the CLI is the maintained contract |
 | JSON validation | Small hand validators in the transport | zod is not in this tree (the M19 call, `src/state/agent-tasks.ts`); adding it for these shapes would not earn its place |
+| Polling timer (M25) | Browser `setTimeout` + `visibilitychange`; the backoff/merge policy is panel code (`agentAutoRefresh.ts`) | TanStack Query and SWR (both MIT, maintained) were evaluated and rejected: their refresh interval is fixed, so they cannot express "the interval itself doubles 15→30→60 s on failure", and neither has the brief's "skipped tick counted" semantics. `react-use`'s interval/visibility hooks only wrap the two stdlib calls. Adding a dependency here would not earn its place and would need curation approval (`POLICY.md`) |
 
 No dependency was added, so there is no new licence or NOTICE obligation.
 Upstream names stay out of the UI; this is a Dirgha surface
@@ -117,8 +119,14 @@ commit). Text mode prints one `task=… state=…` line per task;
   as an empty list.
 - **CLI refusal** (non-zero exit, e.g. `MAILBOX-FULL`,
   `AGENT-TASK-ILLEGAL-TRANSITION`): the CLI's own stderr, quoted.
+- **Refresh failure with data already on screen:** the error banner quotes
+  the failure and the last successful refresh time; the last good lists stay
+  visible so a transient failure does not erase an inbox the user can still
+  read.
 - **Loading:** a plain status text while the first read is in flight
-  (the house pattern has no skeleton loader to copy).
+  (the house pattern has no skeleton loader to copy). Background refreshes do
+  not flash the loading state; the "last successful refresh" line covers
+  them.
 
 Message bodies render as React text children only — there is no
 `dangerouslySetInnerHTML` in the panel, and a test proves a `<script>`
@@ -132,10 +140,64 @@ notices/errors use `role="status"`/`role="alert"`. There is no PCG
 component library in this tree to reuse; the gap is documented here
 rather than papered over.
 
+## Auto-refresh (M25)
+
+The panel polls the transport it already had; the transport interface and the
+CLI JSON contract are unchanged. The controller is
+`desktop/src/features/agents/agentAutoRefresh.ts`.
+
+| Constant | Value |
+|---|---|
+| Default interval | 15 s |
+| User choices | 5 s / 15 s / 60 s / off, stored per machine under `deepcode.desktop.agents.refresh.v1` |
+| Failure backoff | ×2 per consecutive failure: 30 s, 60 s, 120 s, 240 s, … |
+| Backoff cap | 5 min |
+| Reset | first successful read |
+
+Semantics:
+
+- **Pause conditions.** No poll timer runs while `document.visibilityState`
+  is `hidden`; `visibilitychange` clears the pending timer and becoming
+  visible arms it again. Unmounting the panel clears it too (a test advances
+  two simulated minutes after unmount and proves zero further reads). The
+  first read on mount is not a poll.
+- **Single flight, no catch-up.** Every read — first load, poll tick, manual
+  Refresh, post-send reload — goes through one controller, so "in flight" is
+  one shared fact. A tick that arrives while a read is open is skipped and
+  counted, never queued. The next tick is scheduled from the *end* of the
+  previous attempt, so a slow read cannot produce a burst when it returns.
+- **Backoff.** The delay after n consecutive failures is
+  `min(interval × 2^n, 5 min)`; the first success resets n to 0. A failed
+  background read keeps the last good lists on screen and shows the banner
+  with the last successful refresh time, instead of replacing them with the
+  fatal error page.
+- **Merging.** Refreshed lists merge by id: existing ids keep their position
+  and their DOM node (so the reader's scroll position does not move), fields
+  update in place, new ids append, and ids the read no longer returns
+  disappear. The send draft is separate component state and a refresh never
+  touches it.
+- **Announcement.** Only the count delta of one batch is written to an
+  `aria-live="polite"` region ("1 new message", "2 new messages, 1 new
+  task"). The lists themselves are never re-announced.
+- **Staleness is stated.** The session bar always shows the last successful
+  refresh (or "not yet") and says the data can be up to one interval old. A
+  refresh failure is never rendered as fresh data.
+- **Motion.** No visual transition was introduced, so there is nothing to
+  suppress for `prefers-reduced-motion`; a future transition belongs behind
+  that media query in `AgentPanel.module.css`.
+
+### Retained non-goal
+
+**No push, no SSE.** The mailbox still has no push transport (M14 non-goal)
+and this milestone adds no new infrastructure. Data can be up to one polling
+interval stale — and the UI says when it was last refreshed, so the staleness
+is bounded and stated rather than implied.
+
 ## What this panel deliberately cannot do
 
-- **No live push.** The mailbox has no push transport (M14 non-goal); the
-  panel re-reads on **manual Refresh** only. There is no poll timer.
+- **No live push.** Polling over the existing transport is the whole
+  mechanism; there is no SSE/WebSocket subscription. The interval bounds the
+  staleness and the "last successful refresh" line shows it.
 - **No cross-host bus.** It reads the one local store
   (`~/.dirgha/dirgha.db`) through the local CLI, on the machine the
   desktop app runs on.
@@ -149,10 +211,13 @@ rather than papered over.
 ## Verification scope
 
 The transport and panel are covered by vitest suites next to the code
-(`agentPanelTransport.test.ts`, `AgentPanelPage.test.tsx`) plus the CLI
-`task list` cases in `src/__tests__/agent-a2a.test.ts`. The Rust
-`agent_cli` command is a thin, validation-first wrapper; where no Rust
-toolchain/Tauri system libraries are available its build is **not**
-claimed — only the TS layer and the CLI JSON contract are verified by the
-suites. The exact commands and hosts are recorded in the M20 commit
-report, not here, so this page carries no stale test counts.
+(`agentPanelTransport.test.ts`, `AgentPanelPage.test.tsx`,
+`agentAutoRefresh.test.ts`) plus the CLI `task list` cases in
+`src/__tests__/agent-a2a.test.ts`. The auto-refresh suite runs on fake timers:
+interval ticks, hidden/unmounted zero-fetch, skipped-in-flight, the exact
+backoff sequence and its reset, id merge with draft/node preservation, and the
+`aria-live` delta. The Rust `agent_cli` command is a thin, validation-first
+wrapper; where no Rust toolchain/Tauri system libraries are available its
+build is **not** claimed — only the TS layer and the CLI JSON contract are
+verified by the suites. The exact commands and hosts are recorded in the
+milestone commit report, not here, so this page carries no stale test counts.

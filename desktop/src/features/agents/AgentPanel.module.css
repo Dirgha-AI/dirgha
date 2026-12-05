@@ -1,6 +1,11 @@
-/* Agent panel (dirgha-M20). Page frame, header, buttons and form controls
-   come from ManagementWorkspace.module.css (the house management-page
-   pattern); this file owns only what is specific to mailbox/tasks. */
+/* Agent panel (dirgha-M20, auto-refresh dirgha-M25). Page frame, header,
+   buttons and form controls come from ManagementWorkspace.module.css (the
+   house management-page pattern); this file owns only what is specific to
+   mailbox/tasks.
+
+   M25 introduces no visual transition at all (a refresh swaps text in place),
+   so there is nothing for `prefers-reduced-motion` to suppress; any future
+   transition must be wrapped in that media query here. */
 
 .sessionBar {
   display: flex;
@@ -29,6 +34,31 @@
   background-color: var(--surface-raised);
   color: var(--text-primary);
   font-size: var(--text-sm);
+}
+
+.sessionBar select {
+  min-height: 36px;
+  padding: 0 32px 0 11px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background-color: var(--surface-raised);
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+}
+
+/* The aria-live region: one sentence per refresh batch (a count delta), read
+   by assistive tech without a visible block appearing. */
+.visuallyHidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  border: 0;
+  white-space: nowrap;
 }
 
 /* Visible keyboard focus on every interactive element of the panel; the
