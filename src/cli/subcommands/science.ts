@@ -1,13 +1,16 @@
 /**
- * `dirgha science ...` — Dirgha Science Kit integration (M2 staging draft).
+ * `dirgha science ...` — Dirgha Science Kit launcher.
  *
- * Spawns the standalone Python science-kit (packages/science-kit) with argv
- * passthrough. All science logic lives in the Python package; this verb is
- * only a launcher so customers can stay in their preferred CLI.
+ * Ported into this monorepo with `packages/science-kit` (Apache-2.0) and
+ * typechecked in-tree against the `Subcommand` interface below. The verb
+ * spawns the Python package with argv passthrough (e.g. `dirgha science
+ * problems list` -> `python -m science_kit.cli problems list`). All science
+ * logic lives in the Python package; this verb is only a launcher so
+ * customers can stay in their preferred CLI.
  *
- * Env: SCIENCE_KIT_PYTHON overrides the interpreter (default python3/python).
- * DRAFT: staged in the science-kit repo (integration/dirgha/); not yet
- * typechecked against the monorepo — verify on port (see README.md here).
+ * Env: SCIENCE_KIT_PYTHON overrides the interpreter (default python or
+ * python3 by platform). The package is resolved from `packages/science-kit`
+ * under the cwd, or two levels up for a `desktop/`-style working directory.
  */
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
