@@ -41,7 +41,7 @@ parity there = interop + open alternative, not clone.
 
 **M2 P2 Dirgha integration**
 - [ ] `packages/science-kit` in monorepo; `dirgha science` verb; submit-paper migration (real PR path + tests)
-- [ ] Lokahi budgets fail-closed · Arniko scan gate · sandbox runner (container) for untrusted tasks
+- [ ] Lokahi budgets fail-closed (loop enforces steps/wallclock today) · Arniko scan gate (subset regex scanner shipped, M4) · sandbox runner (env allowlist + cwd confinement + timeouts shipped; container runner pending)
 - [ ] Desktop Science inspector (reuse Liquid Reader/Carbon assets) · MCP tools (run/verify/inspect/evidence)
 - Gate: tests prove overspend + unscanned + unsandboxed runs are blocked
 
@@ -54,7 +54,7 @@ parity there = interop + open alternative, not clone.
 - Gate: unmodified external task completes + verifies; paper claim links all resolve
 
 **M4 P4 Pilot-ready (v1.0)**
-- [ ] Control-plane runs: RBAC, approvals, audit export, billing/tokens mapping (existing surfaces)
+- [ ] Control-plane mapping: envelope→runs/artifacts/approvals/traces/billing export shipped (science_kit/controlplane.py); RBAC/audit server side pending pilot
 - [ ] Signed releases + SBOM · ops runbook · support tiers · data-retention controls
 - [ ] Pilot SOW template; NEDO S-16 consortium demo; XPrize-finalist verifier pilot
 - Gate: ≥1 paid pilot or signed LOI

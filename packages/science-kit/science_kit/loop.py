@@ -15,6 +15,7 @@ from pathlib import Path
 
 from .agents import make_worker
 from .envelope import RunEnvelope, verify_run
+from .scan import scan_program
 from .task import check_conformance, load_task, run_evaluator
 
 
@@ -45,6 +46,10 @@ def run_loop(task_dir, worker_name: str, out_dir, key: bytes | None = None,
 
     best_score, best_dir = baseline.score, task.root / "program_0"
     worker = make_worker(worker_name, task, env.dir / "attempts", command=agent_command)
+
+    def _eval_timeout() -> int:
+        remaining = float(task.spec.budgets.get("wallclock_s", 600)) - (time.perf_counter() - start)
+        return max(5, min(120, int(remaining))) if remaining > 0 else 5
     wallclock_budget = float(task.spec.budgets.get("wallclock_s", 600))
     steps = 0
     budget_hit = None
@@ -56,7 +61,13 @@ def run_loop(task_dir, worker_name: str, out_dir, key: bytes | None = None,
             budget_hit = "wallclock_s"
             break
         prog_dir, meta = worker.propose(step)
-        result = run_evaluator(task, prog_dir)
+        findings = scan_program(prog_dir)
+        if findings:
+            env.record("scan_blocked", {"step": step, "findings": findings})
+            steps += 1
+            history.append({"step": step, "score": None})
+            continue
+        result = run_evaluator(task, prog_dir, timeout=_eval_timeout())
         steps += 1
         env.record("attempt_scored", {"step": step, "score": result.score,
                                       "exit_code": result.exit_code, **meta})
@@ -86,7 +97,7 @@ def run_loop(task_dir, worker_name: str, out_dir, key: bytes | None = None,
     ablations: list = []
     if hasattr(worker, "ablate"):
         for label, prog_dir in worker.ablate(env.dir / "attempts"):
-            res = run_evaluator(task, prog_dir)
+            res = run_evaluator(task, prog_dir, timeout=_eval_timeout())
             ablations.append({"label": label, "score": res.score, "exit_code": res.exit_code})
             env.record("ablation_scored", {"label": label, "score": res.score})
     if ablations:
