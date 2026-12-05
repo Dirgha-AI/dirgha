@@ -1,0 +1,27 @@
+{
+  "task_id": "quantum-pack-demo",
+  "classical_baseline": {
+    "method": "ILLUSTRATIVE FIXTURE — replace with a real SOTA baseline run",
+    "score": 12.5,
+    "hardware": "8 GB CPU laptop (fixture)",
+    "seeds": [1, 2],
+    "wallclock_s": 3600.0
+  },
+  "resources": {"logical_qubits": 120, "t_count": 1000000, "toffoli_count": 50000, "repetitions": 100},
+  "physical": {
+    "architecture": "superconducting surface-code (fixture)",
+    "qec_code": "surface-code d=15 (fixture)",
+    "physical_qubits": 200000,
+    "runtime_s": 86400.0
+  },
+  "assumptions": [
+    {"name": "gate_error", "value": 0.001,
+     "source": "ILLUSTRATIVE FIXTURE — replace with a cited value",
+     "sensitivity": [0.0005, 0.002]}
+  ],
+  "limitations": ["Illustrative fixture values only; this pack makes no scientific claim."],
+  "claims": [
+    {"text": "Fixture claim: logical counts are internally consistent.",
+     "evidence_refs": ["resources", "physical"]}
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "task_id": "h2o-evidence",
+  "version": "0.1.0",
+  "metric": "evidence_score",
+  "direction": "maximize",
+  "budgets": {"tokens": 0, "usd": 0.0, "wallclock_s": 300},
+  "seeds": [1],
+  "policy_ref": null
+}

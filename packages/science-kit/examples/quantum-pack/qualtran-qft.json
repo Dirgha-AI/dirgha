@@ -1,0 +1,32 @@
+{
+  "bloq": "qualtran.bloqs.qft.qft_phase_gradient.QFTPhaseGradient",
+  "counts": [
+    {
+      "bloq": "QFTPhaseGradient(3)",
+      "cliffords": null,
+      "n_qubits": 3,
+      "repr": "T-count:   40 Rotations: 0 Cliffords: 4 ",
+      "rotations": 0,
+      "t_count": 40
+    },
+    {
+      "bloq": "QFTPhaseGradient(5)",
+      "cliffords": null,
+      "n_qubits": 5,
+      "repr": "T-count:   120 Rotations: 0 Cliffords: 8 ",
+      "rotations": 0,
+      "t_count": 120
+    },
+    {
+      "bloq": "QFTPhaseGradient(8)",
+      "cliffords": null,
+      "n_qubits": 8,
+      "repr": "T-count:   168 Rotations: 0 Cliffords: 8 ",
+      "rotations": 0,
+      "t_count": 168
+    }
+  ],
+  "note": "Logical-layer T counts for the QFT phase-gradient bloq; chemistry qubitization counts for H2O are a follow-on (M1).",
+  "qualtran_version": "0.7.0",
+  "tool": "qualtran"
+}

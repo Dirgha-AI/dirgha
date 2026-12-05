@@ -1,0 +1,109 @@
+{
+  "assumptions": [
+    {
+      "name": "precision_epsilon",
+      "sensitivity": [
+        0.0001,
+        0.01
+      ],
+      "source": "chemical-accuracy scale 1.6 mHa (standard reference target)",
+      "value": 0.0016
+    },
+    {
+      "name": "walk_calls_formula",
+      "sensitivity": [
+        0.5,
+        2.0
+      ],
+      "source": "qubitization QPE query scaling O(lambda/epsilon), constants omitted (order-of-magnitude)",
+      "value": "ceil(lambda/epsilon)"
+    },
+    {
+      "name": "state_prep_bits",
+      "sensitivity": [
+        8,
+        16
+      ],
+      "source": "tools/quantum_pack.py default; vary for sensitivity",
+      "value": 12
+    },
+    {
+      "name": "rotation_aa_bits",
+      "sensitivity": [
+        4,
+        12
+      ],
+      "source": "tools/quantum_pack.py default; vary for sensitivity",
+      "value": 8
+    },
+    {
+      "name": "qubit_tapering",
+      "sensitivity": [
+        10,
+        14
+      ],
+      "source": "conservative: no symmetry tapering applied",
+      "value": "none (14 JW qubits)"
+    }
+  ],
+  "claims": [
+    {
+      "evidence_refs": [
+        "classical_baseline"
+      ],
+      "text": "CCSD total energy -75.012140 Ha for H2O/STO-3G (PySCF, reproducible in sandbox)."
+    },
+    {
+      "evidence_refs": [
+        "resources"
+      ],
+      "text": "Qubitization walk operator needs 2090 T gates per query (Qualtran sparse)."
+    },
+    {
+      "evidence_refs": [
+        "physical"
+      ],
+      "text": "Estimated 508800 physical qubits under Azure QDK defaults (surface_code)."
+    }
+  ],
+  "classical_baseline": {
+    "e_ccsd": -75.01213991708319,
+    "e_hf": -74.96285354362847,
+    "e_mp2": -74.9983023375694,
+    "hardware": "Linux x86_64 (cloud sandbox)",
+    "method": "PySCF RHF/MP2/CCSD STO-3G (CCSD total reported)",
+    "score": -75.01213991708319,
+    "seeds": [
+      0
+    ],
+    "wallclock_s": 0.44
+  },
+  "limitations": [
+    "Total T-count is an O(lambda/epsilon) estimate, not a compiled QPE circuit.",
+    "STO-3G minimal basis: numbers demonstrate the pipeline, not a production chemistry claim.",
+    "QFT bloq counts (qualtran-qft.json) are a separate probe, not part of this pack's totals.",
+    "Physical layer uses QDK default hardware/error parameters; change EstimatorParams for other fleets."
+  ],
+  "physical": {
+    "architecture": "Azure QDK local estimator defaults (surface_code, qubit_gate_ns_e3, error_budget=1e-3)",
+    "physical_qubits": 508800,
+    "qec_code": "surface_code",
+    "runtime_s": 901.7322224
+  },
+  "resources": {
+    "epsilon_hartree": 0.0016,
+    "estimated_walk_calls": 45002,
+    "jw_pauli_terms": 1086,
+    "lambda_hartree": 72.00187599653972,
+    "logical_qubits": 14,
+    "t_count": 94054180,
+    "walk_cliffords_per_query": null,
+    "walk_t_count_per_query": 2090
+  },
+  "task_id": "quantum-evidence-pack",
+  "tool_versions": {
+    "pyscf": "2.15.1",
+    "qdk": "1.34.0",
+    "qualtran": "0.7.0"
+  }
+}
