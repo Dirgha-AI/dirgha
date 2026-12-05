@@ -10,18 +10,29 @@
  *
  * Env: SCIENCE_KIT_PYTHON overrides the interpreter (default python or
  * python3 by platform). The package is resolved from `packages/science-kit`
- * under the cwd, or two levels up for a `desktop/`-style working directory.
+ * in this order (first hit wins):
+ *   1. `<cwd>/packages/science-kit` — repo checkout or a project that carries
+ *      the package;
+ *   2. `<cwd>/../../packages/science-kit` — a `desktop/`-style working directory;
+ *   3. `<module dir>/../../../packages/science-kit` — the installed/packed
+ *      layout. From `dist/cli/subcommands/` three levels up is the package root;
+ *      from in-tree `src/cli/subcommands/` the same three levels up is that same
+ *      repo root, so one candidate serves both layouts.
  */
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { stdout, stderr } from "node:process";
+import { fileURLToPath } from "node:url";
 import type { Subcommand, SubcommandCtx } from "./index.js";
+
+const MODULE_DIR = path.dirname(fileURLToPath(import.meta.url));
 
 function resolvePackageDir(cwd: string): string | null {
   const candidates = [
     path.resolve(cwd, "packages/science-kit"),
     path.resolve(cwd, "../../packages/science-kit"),
+    path.resolve(MODULE_DIR, "../../../packages/science-kit"),
   ];
   for (const c of candidates) {
     if (existsSync(path.join(c, "science_kit"))) return c;

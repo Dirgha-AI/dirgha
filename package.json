@@ -30,6 +30,7 @@
     "!dist/**/*.map",
     "skills/",
     "scaffold-templates/",
+    "packages/science-kit/",
     "docs/",
     "!docs/ROADMAP.md",
     "!docs/cli/subagent-dashboard-and-delegation-fixes-2026-04-25.md",
