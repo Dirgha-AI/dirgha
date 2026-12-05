@@ -12,6 +12,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { newId, randomToken, sha256Hex } from "../src/lib/crypto.ts";
 import { api, startTestServer, type TestServer } from "./support.ts";
+import { ensureBuiltCli, skipUnlessBuilt } from "./built-cli.ts";
 
 /**
  * The CLI checkout that ships `bin/dirgha.mjs`. An explicit DIRGHA_CLI_ROOT
@@ -20,6 +21,10 @@ import { api, startTestServer, type TestServer } from "./support.ts";
  */
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const REAL_CLI_ROOT = process.env.DIRGHA_CLI_ROOT?.trim() || REPO_ROOT;
+
+// Build the real CLI during file load when dist/ is missing; if that is
+// impossible the two tests that run it named-skip with needs_built_cli.
+await ensureBuiltCli();
 
 interface Seeded {
   userId: string;
@@ -83,7 +88,8 @@ interface DemoRunBody {
   verification: { valid: boolean; chainValid: boolean; signatureValid: boolean; checkedCount: number };
 }
 
-test("demo run executes the real CLI, passes, and persists its trace", async () => {
+test("demo run executes the real CLI, passes, and persists its trace", async (t) => {
+  if (await skipUnlessBuilt(t)) return;
   const previous = process.env.DIRGHA_CLI_ROOT;
   process.env.DIRGHA_CLI_ROOT = REAL_CLI_ROOT;
   const server = await startTestServer();
@@ -138,7 +144,8 @@ test("demo run executes the real CLI, passes, and persists its trace", async () 
   }
 });
 
-test("a caller with no workspace gets a Demo workspace for the trace", async () => {
+test("a caller with no workspace gets a Demo workspace for the trace", async (t) => {
+  if (await skipUnlessBuilt(t)) return;
   const previous = process.env.DIRGHA_CLI_ROOT;
   process.env.DIRGHA_CLI_ROOT = REAL_CLI_ROOT;
   const server = await startTestServer();
