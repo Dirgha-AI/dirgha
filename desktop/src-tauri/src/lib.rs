@@ -1,5 +1,6 @@
 mod agent_mailbox;
 mod diagnostics;
+mod science_runs;
 mod sidecar;
 
 use agent_mailbox::run_agent_cli;
@@ -38,6 +39,59 @@ async fn agent_cli(argv: Vec<String>) -> Result<agent_mailbox::AgentCliOutput, B
             BridgeError::new(
                 "BRIDGE_TASK_FAILED",
                 format!("agent CLI task failed: {error}"),
+                true,
+            )
+        })?
+}
+
+/// List `<root>/<task>/<run>/receipt.json` (dirgha-M37). Read-only; see
+/// `science_runs.rs` for the confinement rules.
+#[tauri::command]
+async fn science_runs_list(
+    root: String,
+) -> Result<Vec<science_runs::ScienceRunEntry>, BridgeError> {
+    tauri::async_runtime::spawn_blocking(move || science_runs::list_runs(&root))
+        .await
+        .map_err(|error| {
+            BridgeError::new(
+                "BRIDGE_TASK_FAILED",
+                format!("science runs list task failed: {error}"),
+                true,
+            )
+        })?
+}
+
+/// Read one run's fixed manifest/receipt/events files (dirgha-M37).
+#[tauri::command]
+async fn science_runs_detail(
+    root: String,
+    task: String,
+    run: String,
+) -> Result<science_runs::ScienceRunDetail, BridgeError> {
+    tauri::async_runtime::spawn_blocking(move || science_runs::read_run(&root, &task, &run))
+        .await
+        .map_err(|error| {
+            BridgeError::new(
+                "BRIDGE_TASK_FAILED",
+                format!("science run detail task failed: {error}"),
+                true,
+            )
+        })?
+}
+
+/// Run the allowlisted `science verify <run>` / `science problems list`
+/// (dirgha-M37). argv is an array; see `science_runs.rs` for the allowlist.
+#[tauri::command]
+async fn science_cli(
+    root: String,
+    argv: Vec<String>,
+) -> Result<agent_mailbox::AgentCliOutput, BridgeError> {
+    tauri::async_runtime::spawn_blocking(move || science_runs::run_science_cli(&root, argv))
+        .await
+        .map_err(|error| {
+            BridgeError::new(
+                "BRIDGE_TASK_FAILED",
+                format!("science CLI task failed: {error}"),
                 true,
             )
         })?
@@ -93,6 +147,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             rpc_request,
             agent_cli,
+            science_runs_list,
+            science_runs_detail,
+            science_cli,
             sidecar_status,
             sidecar_restart,
             export_diagnostics,

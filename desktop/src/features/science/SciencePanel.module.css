@@ -1,0 +1,71 @@
+/* Science run inspector (dirgha-M37). Layout comes from
+   ManagementWorkspace.module.css; these are the few run-specific pieces. */
+
+.badge[data-status="verified"] {
+  color: var(--success);
+}
+
+.badge[data-status="unknown"] {
+  color: var(--text-tertiary);
+}
+
+.badge[data-status="failed"] {
+  color: var(--danger);
+}
+
+.errorCode {
+  display: block;
+  max-width: 720px;
+  padding: 10px 12px;
+  overflow-wrap: anywhere;
+  border-radius: var(--radius-sm);
+  background: var(--surface-code);
+  color: var(--text-secondary);
+  font: var(--text-2xs)/1.6 var(--font-mono);
+  text-align: left;
+  white-space: pre-wrap;
+}
+
+.timeline {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.timeline > li {
+  padding: 12px 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+}
+
+.eventHead {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.eventHead strong {
+  font-size: var(--text-xs);
+}
+
+.seq {
+  color: var(--text-tertiary);
+  font: var(--text-2xs) var(--font-mono);
+}
+
+.timeline pre {
+  max-height: 220px;
+  margin: 0;
+  padding: 10px;
+  overflow: auto;
+  border-radius: var(--radius-sm);
+  background: var(--surface-code);
+  color: var(--text-secondary);
+  font: var(--text-2xs)/1.55 var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
