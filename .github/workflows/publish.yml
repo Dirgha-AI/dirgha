@@ -118,6 +118,20 @@ jobs:
       - name: Build lokahi_gate.wasm (reproducible)
         run: bash scripts/build-wasm-reproducible.sh
 
+      # Standing rule (docs/release/wasm-reproducibility.md §9): one binary,
+      # one hash, one command. The release is only shippable if the reproducible
+      # build reproduces the pin that the demo and the policy already use.
+      - name: Fail if the built wasm differs from the in-tree pin
+        run: |
+          built="$(sha256sum target/wasm32-unknown-unknown/release/lokahi_gate.wasm | awk '{print $1}')"
+          pin="$(sha256sum extensions/firefox-mv3/lokahi_gate.wasm | awk '{print $1}')"
+          if [ "$built" != "$pin" ]; then
+            echo "error: built lokahi_gate.wasm sha256 $built != in-tree pin sha256 $pin" >&2
+            echo "error: the pin must be the reproducible build; update the pin, demo/policy.json and the demo digest in the same commit" >&2
+            exit 1
+          fi
+          echo "lokahi_gate.wasm sha256 $built matches the in-tree pin"
+
       - name: Stage lokahi_gate.wasm and checksum
         run: |
           mkdir -p release-artifacts
