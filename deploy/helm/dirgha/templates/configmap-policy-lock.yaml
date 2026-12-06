@@ -1,0 +1,16 @@
+{{/*
+Organization policy lock: rendered from orgPolicyLock.policy when no
+external ConfigMap name is given. Mounted read-only by the Deployment at
+/etc/dirgha/policy.json (DIRGHA_ORG_POLICY points there).
+*/}}
+{{- if and .Values.orgPolicyLock.enabled (not .Values.orgPolicyLock.configMapName) }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ printf "%s-policy-lock" (include "dirgha.fullname" .) }}
+  labels:
+    {{- include "dirgha.labels" . | nindent 4 }}
+data:
+  policy.json: |
+    {{- toJson .Values.orgPolicyLock.policy | nindent 4 }}
+{{- end }}
