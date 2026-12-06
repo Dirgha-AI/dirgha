@@ -24,6 +24,8 @@ implementation — the package's `fetchImpl` seam exists for exactly this.
   plus an amount inside the connection's mandate caps — single-amount,
   rolling daily/monthly windows derived from the audit log (T-317), and
   a signed distinct-approver record at/above `fourEyesThreshold` (T-318).
+  Executed spend (upstream succeeded) also appends a settlement evidence
+  entry to the chain (T-319); failed upstream calls never settle.
 - **Approval is never self-service over MCP.** When
   `DIRGHA_INTEGRATIONS_APPROVAL_TOKEN` is set, the MCP layer downgrades
   model-supplied `approved: true` unless the out-of-band human token matches.
@@ -42,8 +44,8 @@ implementation — the package's `fetchImpl` seam exists for exactly this.
 npm test --prefix packages/integrations
 ```
 
-44 `node:test` cases: vault binding/tamper, catalog validation/search,
-policy classes, cumulative mandate windows + four-eyes approval,
+54 `node:test` cases: vault binding/tamper, catalog validation/search,
+policy classes, cumulative mandate windows + four-eyes approval + settlement evidence,
 execution against a mock upstream, encrypted-at-rest storage, OAuth
 exchange + refresh, HTTP auth gates, MCP surface and approval gate, CLI.
 New behaviour needs a test that fails before it.

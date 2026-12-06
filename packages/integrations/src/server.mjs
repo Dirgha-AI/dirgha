@@ -131,6 +131,13 @@ export function createHttpServer({ gateway, store, catalog, gatewayToken }) {
         const result = await gateway.executeTool(body);
         return sendJson(res, 200, { ok: true, result });
       }
+      if (req.method === 'GET' && path === '/audit/settlements') {
+        const paymentId = url.searchParams.get('paymentId');
+        const settlements = paymentId
+          ? await gateway.getSettlementByPaymentId(paymentId)
+          : await gateway.listSettlements();
+        return sendJson(res, 200, { ok: true, settlements });
+      }
       if (req.method === 'GET' && path === '/audit') {
         return sendJson(res, 200, { ok: true, entries: await store.listAudit() });
       }

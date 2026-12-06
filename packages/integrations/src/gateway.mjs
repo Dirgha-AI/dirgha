@@ -1,4 +1,5 @@
 import { evaluatePolicy, computeSpendUsage } from './policy.mjs';
+import { findSettlementByPaymentId, listSettlements as selectSettlements } from './audit.mjs';
 
 /**
  * Execution gateway: catalog + vault-backed store + policy gate + HTTP
@@ -68,6 +69,27 @@ function substitutePath(path, args) {
 function redact(text, secret) {
   if (!secret || !text.includes(secret)) return text;
   return text.split(secret).join('[REDACTED]');
+}
+
+/**
+ * Provider payment/transaction id from an upstream result body (T-319).
+ * Top-level id fields in provider-convention priority order (`id` covers
+ * Stripe's plink_/pi_/ch_ objects); numbers are coerced to strings. When
+ * nothing usable is present the reason says so — settlement records must
+ * never invent an id.
+ */
+const PAYMENT_ID_FIELDS = ['id', 'payment_id', 'paymentId', 'transaction_id', 'transactionId', 'payment_intent_id', 'payment_intent', 'charge_id', 'chargeId'];
+
+export function extractProviderPaymentId(data) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    return { paymentId: null, paymentIdReason: 'upstream result was not an object; no provider transaction id available' };
+  }
+  for (const field of PAYMENT_ID_FIELDS) {
+    const value = data[field];
+    if (typeof value === 'string' && value.length > 0) return { paymentId: value, paymentIdReason: null };
+    if (typeof value === 'number' && Number.isFinite(value)) return { paymentId: String(value), paymentIdReason: null };
+  }
+  return { paymentId: null, paymentIdReason: 'upstream result carried no provider transaction id' };
 }
 
 export function createGateway({ catalog, store, fetchImpl = globalThis.fetch, timeoutMs = 15000, approvalKey = null, now = () => new Date() }) {
@@ -195,6 +217,16 @@ export function createGateway({ catalog, store, fetchImpl = globalThis.fetch, ti
       return conn;
     },
 
+    /** Settlement evidence entries (T-319) from the audit chain. */
+    async listSettlements() {
+      return selectSettlements(await store.listAudit());
+    },
+
+    /** Settlement entries by provider payment/transaction id ([] when none). */
+    async getSettlementByPaymentId(paymentId) {
+      return findSettlementByPaymentId(await store.listAudit(), paymentId);
+    },
+
     buildAuthorizeUrl(providerId, { clientId, redirectUri, state } = {}) {
       const provider = this.getProvider(providerId);
       const auth = provider.auth;
@@ -250,7 +282,7 @@ export function createGateway({ catalog, store, fetchImpl = globalThis.fetch, ti
       });
     },
 
-    async executeTool({ providerId, toolId, connectionId, args = {}, approved = false, amount, agentId = null, approval = null }) {
+    async executeTool({ providerId, toolId, connectionId, args = {}, approved = false, amount, currency, agentId = null, approval = null }) {
       const found = catalog.getTool(providerId, toolId);
       if (!found) {
         throw new GatewayError(`unknown tool: ${providerId}.${toolId}`, 'NOT_FOUND', 404);
@@ -369,7 +401,41 @@ export function createGateway({ catalog, store, fetchImpl = globalThis.fetch, ti
         connectionId: conn.id, providerId, toolId, access: tool.access,
         decision: 'allow', reason: policy.code, status: response.status, ...auditMeta, args, result: data,
       });
-      return { ...result, auditSeq: entry.seq, auditHash: entry.hash };
+
+      // T-319: settlement evidence — only for executed spend (policy-allowed
+      // AND upstream succeeded). Failed upstream calls keep the decision
+      // entry above but get no settlement. The settlement entry uses
+      // decision 'settlement' (not 'allow') so computeSpendUsage never
+      // double-counts it against the mandate windows.
+      let settlementSeq = null;
+      let settlementHash = null;
+      let paymentId = null;
+      if (tool.access === 'spend' && response.ok) {
+        const extracted = extractProviderPaymentId(data);
+        paymentId = extracted.paymentId;
+        const ruleIds = policy.rules ?? [policy.code];
+        const approvalRef = ruleIds.includes('FOUR_EYES_APPROVAL')
+          ? `four-eyes:${auditMeta.approverId}`
+          : approved === true ? 'approved:true' : null;
+        const currencyCandidates = [currency, args.currency, args.body?.currency, conn.mandate?.currency];
+        const effectiveCurrency = currencyCandidates.find((c) => typeof c === 'string' && c.length > 0) ?? null;
+        const settlement = {
+          paymentId,
+          paymentIdReason: extracted.paymentIdReason,
+          currency: effectiveCurrency,
+          ruleIds,
+          decisionSeq: entry.seq,
+          approvalRef,
+        };
+        const sEntry = await audit({
+          connectionId: conn.id, providerId, toolId, access: 'spend',
+          decision: 'settlement', reason: 'SETTLEMENT_RECORDED', status: response.status,
+          ...auditMeta, settlement,
+        });
+        settlementSeq = sEntry.seq;
+        settlementHash = sEntry.hash;
+      }
+      return { ...result, auditSeq: entry.seq, auditHash: entry.hash, settlementSeq, settlementHash, paymentId };
     },
   };
 }

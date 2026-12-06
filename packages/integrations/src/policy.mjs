@@ -167,7 +167,15 @@ export function evaluatePolicy({ connection, tool, approved, amount, agentId, ap
         return deny('SPEND_LIMIT_WINDOW_MONTHLY', `monthly spend window: used ${used} + amount ${amount} exceeds cap ${monthlyCap}; window resets at ${windowUsage.monthlyResetAt}`);
       }
     }
-    return { decision: 'allow', code: 'SPEND_APPROVED', reason: 'approval and mandate check passed' };
+    // Rule ids that allowed this spend (T-319 settlement evidence): the
+    // base approval rule plus every mandate rule actually configured and
+    // passed for this call.
+    const rules = ['SPEND_APPROVED'];
+    if (cap !== undefined) rules.push('MANDATE_MAX_SINGLE_AMOUNT');
+    if (dailyCap !== undefined) rules.push('MANDATE_MAX_DAILY_AMOUNT');
+    if (monthlyCap !== undefined) rules.push('MANDATE_MAX_MONTHLY_AMOUNT');
+    if (fourEyesApplies) rules.push('FOUR_EYES_APPROVAL');
+    return { decision: 'allow', code: 'SPEND_APPROVED', reason: 'approval and mandate check passed', rules };
   }
   return deny('UNKNOWN_ACCESS', `unknown tool access class: ${tool.access}`);
 }

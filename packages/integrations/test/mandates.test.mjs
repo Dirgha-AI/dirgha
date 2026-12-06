@@ -148,7 +148,9 @@ describe('four-eyes spend approval (T-318)', () => {
     }));
     assert.equal(result.ok, true);
     assert.equal(calls.length, 1);
-    const entry = (await store.listAudit()).at(-1);
+    // The decision entry is followed by its T-319 settlement entry; assert
+    // on the decision entry itself.
+    const entry = (await store.listAudit()).find((e) => e.decision === 'allow');
     assert.equal(entry.decision, 'allow');
     assert.equal(entry.agentId, 'agent-1');
     assert.equal(entry.approverId, 'human-1');

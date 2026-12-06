@@ -56,7 +56,7 @@ openssl rand -hex 32   # -> DIRGHA_INTEGRATIONS_TOKEN
 ```bash
 export DIRGHA_INTEGRATIONS_KEY=<64 hex chars>
 export DIRGHA_INTEGRATIONS_TOKEN=<gateway token>
-npm test               # 44 tests: vault, policy, mandates, execution, HTTP, MCP, CLI
+npm test               # 54 tests: vault, policy, mandates, settlements, execution, HTTP, MCP, CLI
 npm start              # HTTP gateway on :8787 (PORT to override)
 ```
 
@@ -129,6 +129,13 @@ fields behave exactly as before):
   deny with `SELF_APPROVAL` / `APPROVAL_EXPIRED` / `APPROVAL_INVALID`; the
   cumulative windows are re-checked when the approval is presented. Every
   decision is audit-logged with `amount`, `agentId` and `approverId`.
+- **Settlement evidence (T-319).** Every executed spend (policy-allowed
+  and upstream succeeded) appends a `settlement` entry to the hash chain:
+  provider payment/transaction id (or `null` plus the reason none was
+  found), amount, currency, the rule ids that allowed it, the approval
+  reference, and the decision entry's seq. Failed upstream calls get no
+  settlement. Query by payment id via `GET /audit/settlements?paymentId=…`
+  (token-gated) or `gateway.getSettlementByPaymentId(id)`.
 
 ## HTTP API (summary)
 
