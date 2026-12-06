@@ -33,6 +33,27 @@ const MIME_TYPES: Record<string, string> = {
   ".woff2": "font/woff2",
 };
 
+/**
+ * Package root resolved from this module's own location — never from
+ * `process.cwd()` or the caller's working directory. This file lives at
+ * `<root>/src/cli/subcommands/desktop.ts` in source and at
+ * `<root>/dist/cli/subcommands/desktop.js` when built; both are three
+ * directories below the package root.
+ */
+export function resolvePackageRoot(moduleUrl: string = import.meta.url): string {
+  return path.resolve(path.dirname(fileURLToPath(moduleUrl)), "../../..");
+}
+
+/** Absolute path of the desktop bundle directory (`<package-root>/desktop`). */
+export function resolveDesktopRoot(moduleUrl: string = import.meta.url): string {
+  return path.join(resolvePackageRoot(moduleUrl), "desktop");
+}
+
+/** Absolute path of the built desktop distribution (`<package-root>/desktop/dist`). */
+export function resolveDesktopDistRoot(moduleUrl: string = import.meta.url): string {
+  return path.join(resolveDesktopRoot(moduleUrl), "dist");
+}
+
 function parsePort(argv: string[]): number {
   for (const a of argv) {
     if (a.startsWith("--port=")) {
@@ -47,7 +68,7 @@ export const desktopSubcommand: Subcommand = {
   name: "desktop",
   aliases: ["ui", "workbench"],
   description: "Launch Dirgha Desktop execution workbench (Tauri / React 19)",
-  async run(argv: string[], ctx: SubcommandCtx): Promise<number> {
+  async run(argv: string[], _ctx: SubcommandCtx): Promise<number> {
     if (argv.includes("--help") || argv.includes("-h") || argv[0] === "help") {
       stdout.write(
         "usage: dirgha desktop [--port=<n>] [--dev] [--json]\n" +
@@ -59,15 +80,11 @@ export const desktopSubcommand: Subcommand = {
     const json = argv.includes("--json");
     const port = parsePort(argv);
 
-    let desktopRoot = path.resolve(ctx.cwd, "desktop");
-    if (!existsSync(path.join(desktopRoot, "dist"))) {
-      const packageRoot = path.resolve(fileURLToPath(import.meta.url), "../../../..");
-      const candidate = path.join(packageRoot, "desktop");
-      if (existsSync(path.join(candidate, "dist"))) {
-        desktopRoot = candidate;
-      }
-    }
-    const distRoot = path.resolve(desktopRoot, "dist");
+    // Resolve relative to the package root (import.meta.url), NEVER
+    // process.cwd()/ctx.cwd — a cwd-relative lookup reported a bogus
+    // `<cwd>/desktop/dist` for every non-repo invocation.
+    const desktopRoot = resolveDesktopRoot();
+    const distRoot = resolveDesktopDistRoot();
 
     if (isDev) {
       stdout.write(`${style(defaultTheme.accent, "⚡")} Starting Dirgha Desktop in dev mode (Vite HMR)...\n`);
@@ -91,7 +108,9 @@ export const desktopSubcommand: Subcommand = {
     if (!existsSync(distRoot)) {
       stderr.write(
         `${style(defaultTheme.warning, "!")} Desktop distribution not found at ${distRoot}.\n` +
-          `  Run: npm --prefix desktop run build:web\n`
+          `  The npm package does not ship a desktop bundle; the desktop app is a source build today.\n` +
+          `  From a source checkout, build it with: npm --prefix ${desktopRoot} run build:web\n` +
+          `  Source: https://github.com/Dirgha-AI/dirgha#build-native\n`
       );
       return 1;
     }

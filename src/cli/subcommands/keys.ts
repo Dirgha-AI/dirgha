@@ -35,8 +35,22 @@ async function read(): Promise<KeyStore> {
 
 async function write(store: KeyStore): Promise<void> {
   const path = keyPath();
-  await mkdir(join(homedir(), '.dirgha'), { recursive: true });
+  await mkdir(join(homedir(), '.dirgha'), { recursive: true, mode: 0o700 });
   await writePrivateFile(path, JSON.stringify(store, null, 2) + '\n');
+}
+
+/** True when `name` is a recognised provider env var (case-insensitive). */
+export function isKnownKeyName(name: string): boolean {
+  const upper = name.toUpperCase();
+  return KNOWN_PROVIDERS.some((envVar) => envVar.toUpperCase() === upper);
+}
+
+/** Message for a refused unknown key name, listing the valid names. */
+export function unknownKeyMessage(name: string): string {
+  return (
+    `Unknown key name "${name}". Valid key names: ${KNOWN_PROVIDERS.join(', ')}. ` +
+    `Refusing to store it; pass --force to store an unknown name anyway.\n`
+  );
 }
 
 function mask(value: string): string {
@@ -76,7 +90,7 @@ function usage(): string {
   return [
     'usage:',
     '  dirgha keys list                       List env + stored + pool (masked)',
-    '  dirgha keys set <ENV> <value>          Set the legacy single-slot key',
+    '  dirgha keys set <ENV> <value> [--force]  Set the legacy single-slot key (unknown names need --force)',
     '  dirgha keys get <ENV>                  Print the raw value (avoid)',
     '  dirgha keys clear <ENV|all>            Remove a key (or all)',
     '  dirgha keys pool add <ENV> <value> [--label=…] [--priority=N]',
@@ -153,6 +167,10 @@ async function runPool(args: string[]): Promise<number> {
     const envName = (args[1] ?? '').toUpperCase();
     const value = args[2];
     if (!envName || !value) { stderr.write(`${usage()}\n`); return 1; }
+    if (!args.includes('--force') && !isKnownKeyName(envName)) {
+      stderr.write(unknownKeyMessage(envName));
+      return 2;
+    }
     const entry = await addEntry(envName, value, { label: parseLabel(args), priority: parsePriority(args) });
     stdout.write(`${style(defaultTheme.success, '✓')} pool[${envName}] += ${entry.label} (id=${entry.id}, prio=${entry.priority})\n`);
     return 0;
@@ -191,16 +209,25 @@ export const keysSubcommand: Subcommand = {
     if (op === 'pool') return runPool(argv.slice(1));
 
     if (op === 'set') {
-      if (!envVar || !value) { stderr.write(`${usage()}\n`); return 1; }
+      // `--force` may appear anywhere in the tail; strip it before taking
+      // the positional <ENV> <value> pair.
+      const force = argv.includes('--force');
+      const positional = argv.slice(1).filter((a) => a !== '--force');
+      const [setEnvVar, setValue] = positional;
+      if (!setEnvVar || !setValue) { stderr.write(`${usage()}\n`); return 1; }
+      if (!force && !isKnownKeyName(setEnvVar)) {
+        stderr.write(unknownKeyMessage(setEnvVar));
+        return 2;
+      }
       const store = await read();
-      store[envVar] = value;
+      store[setEnvVar] = setValue;
       await write(store);
-      stdout.write(`${style(defaultTheme.success, '✓')} stored ${envVar} (${mask(value)})\n`);
+      stdout.write(`${style(defaultTheme.success, '✓')} stored ${setEnvVar} (${mask(setValue)})\n`);
 
       // NVIDIA key: probe with llama-3.3-70b (not kimi/minimax — they hang on standard NIM tier)
-      if (envVar === 'NVIDIA_API_KEY' || envVar === 'NVIDIA_API_KEY_2') {
+      if (setEnvVar === 'NVIDIA_API_KEY' || setEnvVar === 'NVIDIA_API_KEY_2') {
         stdout.write(style(defaultTheme.muted, '  verifying key against NVIDIA NIM…\n'));
-        const verified = await verifyNvidiaKey(value);
+        const verified = await verifyNvidiaKey(setValue);
         if (verified === true) {
           stdout.write(`${style(defaultTheme.success, '  ✓ NIM reachable — key is valid')}\n`);
         } else if (verified === 'timeout') {

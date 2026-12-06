@@ -14,7 +14,16 @@ import { writeFileSync, existsSync, readFileSync, mkdirSync } from "node:fs";
 const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000; // 6 hours
 const CACHE_FILE = join(homedir(), ".dirgha", ".last-update-check");
 
+/** Opt out of the background update check with DIRGHA_NO_UPDATE_CHECK=1. */
+export function isUpdateCheckDisabled(
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  const value = env["DIRGHA_NO_UPDATE_CHECK"];
+  return value === "1" || value?.toLowerCase() === "true";
+}
+
 function shouldCheck(): boolean {
+  if (isUpdateCheckDisabled()) return false;
   try {
     if (!existsSync(CACHE_FILE)) return true;
     const ts = parseInt(readFileSync(CACHE_FILE, "utf8").trim(), 10);
@@ -27,7 +36,7 @@ function shouldCheck(): boolean {
 
 function markChecked(): void {
   try {
-    mkdirSync(join(homedir(), ".dirgha"), { recursive: true });
+    mkdirSync(join(homedir(), ".dirgha"), { recursive: true, mode: 0o700 });
     writeFileSync(CACHE_FILE, String(Date.now()), "utf8");
   } catch {
     /* ignore */
@@ -37,6 +46,7 @@ function markChecked(): void {
 export async function checkStartupUpdate(
   currentVersion: string,
 ): Promise<void> {
+  if (isUpdateCheckDisabled()) return;
   if (!shouldCheck()) return;
 
   try {
@@ -70,6 +80,7 @@ async function fetchLatestVersion(): Promise<string | null> {
 export async function getUpdateBannerVersion(
   currentVersion: string,
 ): Promise<string | null> {
+  if (isUpdateCheckDisabled()) return null;
   if (!shouldCheck()) return null;
 
   try {
