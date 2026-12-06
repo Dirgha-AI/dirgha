@@ -1,30 +1,42 @@
 <div align="center">
-  <img src="assets/banner.png" alt="Dirgha — a local coding agent under human-authored policy, with host-scoped execution and offline-verifiable traces" width="100%">
-
-  <h1>Dirgha</h1>
-
-  <p><strong>A coding agent that runs on your machine, under rules you can read, with a record you can verify.</strong></p>
+  <img src="assets/banner.svg" alt="Dirgha banner: local-first coding agent runtime under human-authored policy" width="100%">
 </div>
 
-Dirgha is an open-source coding agent for the terminal and the desktop. It runs on your own machine against the model provider you choose — OpenRouter, Anthropic, OpenAI, Gemini, DeepSeek, Groq, Mistral, NVIDIA NIM, any OpenAI-compatible endpoint, or fully offline with Ollama and llama.cpp.
+# Dirgha
 
-The same binary is also the control layer around it. Enforcement is a set of human-authored rules ([Lokahi](https://github.com/Dirgha-AI/lokahi)) evaluated **before** a tool runs, not an instruction in a prompt that an injected document can talk a model out of. A shell command, a file write, a git push or an MCP call is allowed or refused by policy. Remote execution is scoped to a pinned Ed25519 host key rather than a mutable hostname, and every run writes a trace you can verify offline.
+Local-first coding agent runtime with deterministic policy, host-scoped execution, and offline-verifiable traces.
 
-For a solo developer none of that is in the way — the default profile leaves policy off and you get a fast local agent. For a team it is the same binary with a profile that fails closed.
+## What is Dirgha?
 
-**Contents** · [Why this exists](#why-this-exists) · [Install](#install) · [Quick start](#quick-start) · [Progressive governance](#progressive-governance) · [Core capabilities](#core-capabilities) · [The Dirgha Suite](#the-dirgha-suite) · [Documentation and scope](#documentation-and-scope)
+Dirgha runs a coding agent on your machine against the model provider you choose, including fully offline local models. Human-authored policy is evaluated before a tool runs, remote hosts are identified by pinned keys rather than hostnames, and every run writes a trace you can verify offline, so the same binary serves a solo developer and a regulated team.
 
-## Why this exists
+## Who is it for?
 
-Teams adopting coding and automation agents run into the same three problems.
+- Solo developers who want a fast local coding agent without hosted custody of their transcripts.
+- Teams that need tool calls and file writes governed by readable policy before they execute.
+- Regulated organizations that need a verifiable record of which rule authorized an action.
+- Robotics and physical-AI teams evaluating policies in seeded simulation before hardware.
 
-- **Vendor lock-in and cloud custody.** Most hosted coding tools tie you to one model provider, keep your transcripts on someone else's server, and stop working in an air-gapped or local-model environment.
-- **Unchecked local privileges.** A coding CLI runs shell, file, git and MCP calls directly on a developer's laptop. Prompt-level guardrails are not a security boundary: a model, or a document the model reads, can bypass them.
-- **No verifiable record.** When an agent executes a command on a workstation or a remote host, nothing proves which rule authorized it, which machine ran it, or who approved it.
+## How it works
 
-Dirgha puts local execution, deterministic policy enforcement, pre-release scanning and verifiable traces into one Apache-2.0 codebase, so the same tool that is convenient alone is auditable in a regulated team.
+1. You choose a model provider, cloud or local, and Dirgha runs the agent loop on your machine.
+2. Before a governed tool runs, human-authored Lokahi policy evaluates shell commands, file writes, git operations, and MCP calls.
+3. Remote hosts are addressed by a pinned Ed25519 host key fingerprint, never by a mutable hostname.
+4. Every governed action is sealed into a trace or ledger segment that verifies offline, with the daemon stopped.
 
-## Install
+Security is progressive. The default developer profile leaves policy off so solo work has no overhead, while team and enterprise profiles enforce the gate fail-closed and can be locked organization-wide so a managed machine cannot be argued out of its policy.
+
+| Profile | Lokahi policy gate | Arniko scan | Best for |
+|---|---|---|---|
+| `developer` (default) | Off | Off | Solo developers who want no overhead |
+| `safe-dev` | Advisory (log only) | Off | Seeing which tool calls happen without blocking any |
+| `team` | Enforced (fail-closed) | Pre-commit scan | Shared engineering repositories |
+| `enterprise` | Enforced, signed manifests | Pre-commit and write guard | Regulated teams that need verifiable traces |
+| `robotics` | Enforced, S2 human approval | On | MuJoCo simulation and physical-AI pipelines |
+
+Core capabilities include a loopback gateway that puts Lokahi enforcement in front of other coding agents over loopback only, built-in Arniko scanning to SARIF, MCP servers over stdio and Streamable HTTP, a desktop client with a JSON-RPC sidecar, and seeded MuJoCo robotics evaluation with time-limited human approvals.
+
+## Install / quick start
 
 Node.js 22 or newer. Rust stable is optional and only needed to compile the native kernel from source.
 
@@ -33,7 +45,7 @@ npm install -g @dirgha/code
 dirgha doctor
 ```
 
-The npm release trails the repository; to build the current source instead:
+To build the current source instead:
 
 ```bash
 git clone https://github.com/Dirgha-AI/dirgha.git
@@ -41,70 +53,80 @@ cd dirgha && npm ci && npm run build
 node bin/dirgha.mjs doctor
 ```
 
-## Quick start
-
-Run a task and have it verified by a command you name, so the agent cannot declare its own success:
+Run a task verified by a command you name, so the agent cannot declare its own success:
 
 ```bash
 dirgha verify "fix the parser edge case" --accept "npm test"
 ```
 
-Or put a loopback gateway in front of an agent you already run, so its tool calls are subject to the same policy:
+Or put a loopback gateway in front of an agent you already run:
 
 ```bash
-dirgha gateway        # then point Claude Code, Codex, OpenCode or Gemini CLI at the local address it prints
+dirgha gateway        # then point your agent at the local address it prints
 ```
 
-## Progressive governance
+## Trust and limits
 
-Security is opt-in for solo builders and lockable for organizations.
+- The default developer profile leaves policy enforcement off. Enforcement is opt-in until you select a profile that enables it.
+- Dirgha and Lokahi are application-layer controls. They do not replace operating-system or container isolation.
+- Remote execution is currently a loopback slice: there is no deployed relay, no reconnect or queueing, and no key rotation or revocation yet, and one action runs at a time.
+- Secret masking replaces registered secrets and a limited set of token prefixes. It is not a comprehensive data-loss prevention system.
+- An independent penetration test and SOC 2 and ISO 27001 certification are scheduled work, not yet obtained. The same status is published in the [DPA](https://dirgha.ai/dpa).
 
-| Profile | Lokahi policy gate | Arniko scan | Best for |
-|---|---|---|---|
-| `developer` *(default)* | Off | Off | Solo developers who want no overhead |
-| `safe-dev` | Advisory (log only) | Off | Seeing which tool calls happen without blocking any |
-| `team` | Enforced (fail-closed) | Pre-commit scan | Shared engineering repositories |
-| `enterprise` | Enforced + signed manifests | Pre-commit and write guard | Regulated teams that need verifiable traces |
-| `robotics` | Enforced + S2 human approval | On | MuJoCo simulation and physical-AI pipelines |
+## How it fits the Dirgha suite
 
-Switch profiles per session (`--profile team`, `--lokahi`, `--arniko`), or deploy a read-only organization lock at `/etc/dirgha/policy.json` (or `DIRGHA_ORG_POLICY`) so managed machines fail closed and cannot be argued out of it by a bypass flag.
+Dirgha is the deployable runtime segment of the Dirgha spine: open agent execution that is verifiable, with policy and scanning built in rather than bolted on.
 
-## Core capabilities
+- [Arniko](https://github.com/Dirgha-AI/arniko) is the verifiable security segment: scanning that states what it proved, also available through Dirgha's built-in scan.
+- [Lokahi](https://github.com/Dirgha-AI/lokahi) is the verifiable policy segment: the deterministic gate Dirgha evaluates before governed tool calls run.
+- [Abundance](https://github.com/Dirgha-AI/abundance) is the payable segment: budgeted wallets and spending caps for agents that need to pay for work.
+- [Dirgha Skills](https://github.com/Dirgha-AI/dirgha-skills) distributes the open agent skills a Dirgha session can load for specialized tasks.
 
-- **Any model, cloud or offline.** Bring your own keys for the providers above, or run fully offline against Ollama and llama.cpp.
-- **Loopback SSE gateway.** Put deterministic Lokahi enforcement in front of Claude Code, Codex, OpenCode or Gemini CLI over `127.0.0.1`, with no proxy fees and no inbound ports.
-- **Host-scoped execution with offline-verifiable receipts.** A host is identified by its Ed25519 key fingerprint, never a hostname. `dirgha-hostd` runs one verb and every action seals a per-host ledger segment that verifies offline with `dirgha evidence verify`, with the daemon stopped. **The transport off the machine is not deployed yet**: the Noise XX channel (`crates/dirgha-channel`) and the relay (`crates/dirgha-relay`) exist, but the relay runs on loopback for the demo, so today the whole path is local. See [`docs/host-exec.md`](docs/host-exec.md) and [`docs/host-transport.md`](docs/host-transport.md).
-- **A 24-tool Rust MCP kernel, plus Exa search.** Connect any local stdio or remote Streamable HTTP MCP server, expose the native Rust kernel over MCP (`dirgha-native-host --mcp`), or use the built-in keyless Exa MCP search.
-- **Built-in Arniko security scanning.** Run `dirgha scan --builtin --sarif` offline, or orchestrate locally installed `gitleaks`, `semgrep` and `trivy` into an OASIS SARIF v2.1.0 report. A binary that is missing is reported as missing, never as a clean result.
-- **Desktop client and sidecar.** The bundled Tauri desktop app (`desktop/`) is backed by the JSON-RPC sidecar (`app_server/`), with sandboxed artifact previews and progressive streaming.
-- **MuJoCo robotics evaluation.** Run seeded simulation rollouts (`dirgha eval-robot`) with confidence intervals, CSP-escaped HTML replays, and 45-second fail-closed S2 human approvals.
+## Frequently asked questions
 
-## The Dirgha Suite
+### Which model providers can Dirgha use?
 
-Dirgha is part of the [Dirgha AI](https://github.com/Dirgha-AI) open-source stack:
+Bring your own keys for OpenRouter, Anthropic, OpenAI, Gemini, DeepSeek, Groq, Mistral, NVIDIA NIM, or any OpenAI-compatible endpoint, or run fully offline against Ollama and llama.cpp.
 
-- **[`Dirgha-AI/dirgha`](https://github.com/Dirgha-AI/dirgha)** (`v2.0.3`, Apache-2.0) — Runtime, loopback gateway, host execution, and this desktop client. Subpackages: [`packages/control-plane`](packages/control-plane) (self-hosted control plane) and [`packages/sdk`](packages/sdk).
-- **[`Dirgha-AI/arniko`](https://github.com/Dirgha-AI/arniko)** (`v0.2.1`, Apache-2.0 OR MPL-2.0) — Pre-release code, IaC, container and supply-chain scanning that states what it proved.
-- **[`Dirgha-AI/lokahi`](https://github.com/Dirgha-AI/lokahi)** (`v1.3.1`, Apache-2.0) — The deterministic, fail-closed policy engine for MCP and VLA robots.
-- **[`Dirgha-AI/abundance`](https://github.com/Dirgha-AI/abundance)** (`v0.1.1` preview, Apache-2.0) — Non-custodial spend authority and payment rail for agents.
+### Is policy enforcement on by default?
 
-## Documentation and scope
+No. The default developer profile is intentionally frictionless for solo work. Select `safe-dev`, `team`, `enterprise`, or `robotics`, or set an organization policy, when you need enforcement that fails closed.
 
-In-depth guides live under [`docs/`](docs/): [getting started](docs/getting-started.md) · [architecture](docs/ARCHITECTURE.md) · [safety](docs/safety.md) · [local models](docs/local-models.md) · [host execution](docs/host-exec.md) · [host transport](docs/host-transport.md) · [MCP tools](docs/mcp-tools.md) · [robotics](docs/robotics.md) · [extensions](docs/extensions.md) · [enterprise stack](docs/ENTERPRISE_STACK.md) · [changelog](CHANGELOG.md).
+### What does the gateway do?
 
-**Known limits:**
+`dirgha gateway` puts deterministic Lokahi enforcement in front of an agent you already run, over loopback only, so its tool calls are subject to the same human-authored policy.
 
-- The full TypeScript and Rust test suite (151 workspace tests across 13 crates) is verified on Linux.
-- **Remote execution is a loopback slice.** `hostd` binds `127.0.0.1`. There is no relay deployment, no reconnect or queueing, no key rotation or revocation, and one action runs at a time; a dropped connection exits the daemon and the operator restarts it.
-- Dirgha and Lokahi are application-layer controls. They do not replace OS or container isolation. An independent penetration test is scheduled work, not yet obtained.
-- **Compliance:** SOC 2 Type I and II, ISO 27001 and an independent penetration test are roadmap items, not yet obtained. The same status is published in the [DPA](https://dirgha.ai/dpa).
-- Relay client authentication (`SAL-222`), K1/K2 key rotation, session recording, distributed cluster execution (`step_forward`) and physical robot hardware controllers remain tracked for upcoming milestones.
-- Private deployment templates (Docker Compose, Kubernetes, Helm, Terraform) are maintained outside this public repository.
+### Can I verify a run after the fact?
+
+Yes. Governed actions seal per-host ledger segments and traces that verify offline with the evidence commands, without trusting the machine that produced them.
+
+### Does Dirgha replace sandboxing?
+
+No. Dirgha governs decisions at the application layer and records them. Operating-system and container isolation remain separate controls you should still apply.
+
+## Canonical links
+
+- [Getting started](docs/getting-started.md)
+- [Architecture](docs/ARCHITECTURE.md)
+- [Safety](docs/safety.md)
+- [Host execution](docs/host-exec.md)
+- [MCP tools](docs/mcp-tools.md)
+- [Changelog](CHANGELOG.md)
+- [Contributing](CONTRIBUTING.md)
+- [Code of conduct](CODE_OF_CONDUCT.md)
+- [Security](SECURITY.md)
+- [Support](SUPPORT.md)
+- [License](LICENSE)
+- [Releases](https://github.com/Dirgha-AI/dirgha/releases)
+
+Report vulnerabilities privately to [hello@dirgha.ai](mailto:hello@dirgha.ai) with `SECURITY` in the subject. See [SECURITY.md](SECURITY.md).
 
 ---
 
-Licensed under the [Apache License 2.0](LICENSE).
+<div align="center">
 
-- **Website and docs:** [dirgha.ai](https://dirgha.ai) · [dirgha.ai/docs](https://dirgha.ai/docs)
-- **Contributing:** [`CONTRIBUTING.md`](CONTRIBUTING.md)
-- **Contact and security reports:** [`hello@dirgha.ai`](mailto:hello@dirgha.ai) — for a vulnerability disclosure, put `SECURITY` in the subject line and see [`SECURITY.md`](SECURITY.md). Please do not open a public issue for a security report.
+[Website](https://dirgha.ai) · [GitHub](https://github.com/Dirgha-AI) · [X](https://x.com/salik) · [Sponsor](https://github.com/sponsors/Dirgha-AI) · [Contact](mailto:hello@dirgha.ai)
+
+<sub>Dirgha builds open runtime, security, and payment infrastructure for enterprise agents and robots.</sub>
+
+</div>

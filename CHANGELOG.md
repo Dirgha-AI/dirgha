@@ -2,6 +2,20 @@
 
 All notable changes are tracked here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); we use [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- Refreshed the README to the standard twelve-section structure with a unified banner, removed volatile facts (sibling versions, test counts, and benchmark figures now link to their canonical homes), and completed the community-health files (support, issue templates, pull request template, funding, and code ownership). No source code changed.
+
+
+## [Unreleased]
+
+### Changed
+
+- Refreshed the README to the standard twelve-section structure with a unified banner, removed volatile facts (sibling versions, test counts, and benchmark figures now link to their canonical homes), and completed the community-health files (support, issue templates, pull request template, funding, and code ownership). No source code changed.
+
+
 ## [2.0.3] - 2026-11-28
 
 Public suite release advancing cleanly past the 2026-11-23 `2.0.2` public changelog note. Adds end-to-end host-scoped execution with Noise XX dial-out transport, per-host anchored ledger segments, strict audit writes, and public-tree hygiene.

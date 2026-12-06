@@ -1,26 +1,35 @@
-## What this changes
+## Problem
 
-<!-- One paragraph: the user-visible effect, not the file list. -->
+What problem does this change solve?
 
-## Why
+## Scope
 
-<!-- The bug, risk or requirement this addresses. Link the issue. -->
+What is included, and what is explicitly out of scope?
 
-## How it was tested
+## Approach
 
-<!-- Paste the commands and their real results. -->
+How does the change work?
 
-```bash
-npm run lint
-npm run typecheck
-npm run build
-npm test
-```
+## Evidence
 
-## Checklist
+List commands run and results.
 
-- [ ] Tests cover the change (or the change is docs-only)
-- [ ] No test was weakened or skipped to make this pass
-- [ ] The LOKAHI gate still fails closed where touched
-- [ ] Docs/README updated if behaviour or flags changed
-- [ ] `CHANGELOG.md` / `changelog/` updated for user-facing changes
+## Documentation
+
+Which docs changed, or why is no doc change needed?
+
+## Security and privacy
+
+What trust boundaries, credentials, data, or permissions are affected?
+
+## Compatibility
+
+Breaking changes, migration notes, and supported platforms.
+
+## Public claims
+
+Does this change make any existing README, website, or release claim stale?
+
+## Rollback
+
+How can this change be reverted safely?
