@@ -13,7 +13,19 @@ import { ApiError, badRequest, notFound } from "../http/errors.ts";
 import { requireCsrf, requireIdentity, requireWorkspaceRole } from "../http/guards.ts";
 import type { AppContext } from "../http/context.ts";
 import type { Router } from "../http/router.ts";
-import type { TraceRow } from "../types.ts";
+import type { TraceRow, WorkspaceRow } from "../types.ts";
+import { loadPrivateKey } from "../policies/keys.ts";
+import { chargebackToCsv, summarizeChargebackTraces } from "./chargeback.ts";
+import {
+  AuditExportFilterError,
+  MAX_AUDIT_EXPORT_LIMIT,
+  auditExportToNdjson,
+  buildAuditExportBundle,
+  computePolicyDigests,
+  parseAuditExportFilter,
+  type AuditExportBundle,
+  type AuditExportFilter,
+} from "./export.ts";
 import { parseTraceEntries, recordedTracePublicKey, verifyTraceBundle, type TraceEntry } from "./verify.ts";
 
 const TRACE_SOURCES: ReadonlyArray<TraceRow["source"]> = ["cli", "gateway", "lokahi", "demo", "api"];
@@ -70,6 +82,96 @@ function emit(ctx: RequestContext, workspaceId: string, type: string, payload: u
   };
   ctx.repo.appendEvent({ ...event, payloadJson: JSON.stringify(payload) });
   ctx.events.publish(event);
+}
+
+/** Parse the shared export filter, mapping validation failures to a 400. */
+function parseExportFilter(ctx: RequestContext): AuditExportFilter {
+  try {
+    return parseAuditExportFilter(ctx.query);
+  } catch (error) {
+    if (error instanceof AuditExportFilterError) throw badRequest(error.message);
+    throw error;
+  }
+}
+
+/**
+ * Resolve an export's workspace: authenticated (401) first, then the named
+ * workspace must exist (404), then the caller must hold at least the viewer
+ * role in it (403). An unknown workspace is therefore answered as not found,
+ * while a known workspace the caller cannot see is a role failure.
+ */
+function exportWorkspace(ctx: RequestContext): { workspaceId: string; workspace: WorkspaceRow } {
+  const identity = requireIdentity(ctx);
+  const workspaceId = ctx.query.workspaceId?.trim();
+  if (!workspaceId) throw badRequest('Query parameter "workspaceId" is required');
+  const workspace = ctx.repo.workspaceById(workspaceId);
+  if (!workspace) throw notFound("Workspace not found");
+  requireWorkspaceRole(ctx, identity, workspaceId, "viewer");
+  return { workspaceId, workspace };
+}
+
+/**
+ * Scan one workspace's ledger for an export. The repository caps a scan at
+ * the export maximum, so a count query (the exposed `repo.db` one-off) tells
+ * the bundle honestly when the scan window may have left traces out.
+ */
+function scannedTraces(ctx: RequestContext, workspaceId: string): { rows: TraceRow[]; scanCapped: boolean } {
+  const rows = ctx.repo.listTraces(workspaceId, MAX_AUDIT_EXPORT_LIMIT);
+  let scanCapped = rows.length >= MAX_AUDIT_EXPORT_LIMIT;
+  try {
+    const row = ctx.repo.db
+      .prepare("SELECT COUNT(*) AS total FROM traces WHERE workspace_id = ?")
+      .get(workspaceId) as { total?: unknown } | undefined;
+    if (typeof row?.total === "number" || typeof row?.total === "bigint") {
+      scanCapped = Number(row.total) > rows.length;
+    }
+  } catch {
+    // Keep the length-based answer; the export stays bounded either way.
+  }
+  return { rows, scanCapped };
+}
+
+/**
+ * Build the audit bundle for one workspace. Signing is best-effort by design:
+ * only a workspace key that decrypts under the configured master key signs,
+ * anything else yields an explicitly unsigned-digest-only bundle.
+ */
+function buildBundle(
+  ctx: RequestContext,
+  workspaceId: string,
+  workspace: WorkspaceRow,
+  filter: AuditExportFilter,
+): AuditExportBundle {
+  const { rows, scanCapped } = scannedTraces(ctx, workspaceId);
+  const keyRow = ctx.repo.workspaceKey(workspaceId);
+  let privateKeyPem: string | undefined;
+  if (keyRow && ctx.config.masterKey) {
+    try {
+      privateKeyPem = loadPrivateKey(ctx.repo, ctx.config, workspaceId);
+    } catch {
+      privateKeyPem = undefined;
+    }
+  }
+  return buildAuditExportBundle({
+    workspaceId,
+    workspace: { name: workspace.name, slug: workspace.slug },
+    traces: rows,
+    filter,
+    generatedAt: ctx.now().toISOString(),
+    policyDigests: computePolicyDigests(ctx.repo.listPolicies(workspaceId)),
+    scanCapped,
+    privateKeyPem,
+    publicKeyPem: keyRow?.publicKeyPem,
+  });
+}
+
+/** Write a plain-text export body directly so its headers survive (app.ts). */
+function writeText(ctx: RequestContext, text: string, headers: Record<string, string>): undefined {
+  for (const [name, value] of Object.entries(headers)) ctx.res.setHeader(name, value);
+  ctx.res.setHeader("content-length", String(Buffer.byteLength(text)));
+  ctx.res.writeHead(200);
+  ctx.res.end(text);
+  return undefined;
 }
 
 export function registerTraceRoutes(router: Router, _ctx: AppContext): void {
@@ -163,6 +265,60 @@ export function registerTraceRoutes(router: Router, _ctx: AppContext): void {
         counts: { total: traces.length, valid, invalid: traces.length - valid },
       },
     };
+  });
+
+  // Registered before `/api/v1/traces/:id` so "export" and "chargeback" are
+  // never captured as a trace id (the router matches in registration order).
+  router.get("/api/v1/traces/export", async (ctx) => {
+    const { workspaceId, workspace } = exportWorkspace(ctx);
+    const filter = parseExportFilter(ctx);
+    const format = (ctx.query.format?.trim() || "json").toLowerCase();
+    if (format !== "json" && format !== "ndjson") {
+      throw badRequest('Query parameter "format" must be one of json, ndjson');
+    }
+    const bundle = buildBundle(ctx, workspaceId, workspace, filter);
+    if (format === "ndjson") {
+      return writeText(ctx, auditExportToNdjson(bundle), {
+        "content-type": "application/x-ndjson; charset=utf-8",
+        "x-dirgha-bundle-digest": bundle.bundleDigest,
+      });
+    }
+    return {
+      body: bundle,
+      headers: {
+        "content-type": "application/json; charset=utf-8",
+        "x-dirgha-bundle-digest": bundle.bundleDigest,
+      },
+    };
+  });
+
+  router.get("/api/v1/traces/chargeback", async (ctx) => {
+    const { workspaceId, workspace } = exportWorkspace(ctx);
+    const parsed = parseExportFilter(ctx);
+    const format = (ctx.query.format?.trim() || "json").toLowerCase();
+    if (format !== "json" && format !== "csv") {
+      throw badRequest('Query parameter "format" must be one of json, csv');
+    }
+    // A chargeback total must cover the whole bounded scan, not the export's
+    // first page, unless the caller explicitly asks for a smaller limit.
+    const filter: AuditExportFilter = ctx.query.limit?.trim()
+      ? parsed
+      : { ...parsed, limit: MAX_AUDIT_EXPORT_LIMIT };
+    const bundle = buildBundle(ctx, workspaceId, workspace, filter);
+    const summary = summarizeChargebackTraces({
+      workspaceId,
+      generatedAt: bundle.generatedAt,
+      filter,
+      truncated: bundle.truncated,
+      traces: bundle.traces,
+    });
+    if (format === "csv") {
+      return writeText(ctx, chargebackToCsv(summary), {
+        "content-type": "text/csv; charset=utf-8",
+        "content-disposition": 'attachment; filename="dirgha-chargeback.csv"',
+      });
+    }
+    return { body: summary };
   });
 
   router.get("/api/v1/traces/:id", async (ctx) => {
