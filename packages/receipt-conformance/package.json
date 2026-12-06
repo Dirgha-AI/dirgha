@@ -1,0 +1,15 @@
+{
+  "name": "@dirgha/receipt-conformance",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Acceptance wrapper for the draft-gruszka-12 receipt conformance vectors: verifies the tarball SHA-256, builds the Go verifier, runs run_vectors.py, and fails if fewer than 617 vectors pass or the output stops being byte-equal to the recorded output.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": {
+    "receipt-conformance": "./check.mjs"
+  },
+  "scripts": {
+    "check": "node check.mjs",
+    "test": "node check.mjs"
+  }
+}
