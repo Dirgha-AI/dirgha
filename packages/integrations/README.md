@@ -56,7 +56,7 @@ openssl rand -hex 32   # -> DIRGHA_INTEGRATIONS_TOKEN
 ```bash
 export DIRGHA_INTEGRATIONS_KEY=<64 hex chars>
 export DIRGHA_INTEGRATIONS_TOKEN=<gateway token>
-npm test               # 54 tests: vault, policy, mandates, settlements, execution, HTTP, MCP, CLI
+npm test               # 65 tests: vault, policy, mandates, settlements, security regressions, execution, HTTP, MCP, CLI
 npm start              # HTTP gateway on :8787 (PORT to override)
 ```
 
@@ -136,6 +136,18 @@ fields behave exactly as before):
   reference, and the decision entry's seq. Failed upstream calls get no
   settlement. Query by payment id via `GET /audit/settlements?paymentId=…`
   (token-gated) or `gateway.getSettlementByPaymentId(id)`.
+
+Spend-gate hardening (SEC-GAP-1): the policy amount is bound to the
+payload actually forwarded upstream — a differing execute `amount` vs
+payload `amount`/`amount_usd` denies `AMOUNT_MISMATCH`, and a payload-only
+amount is judged by policy. Approval records are single-use (`jti`
+registry persisted in the store; replay denies `APPROVAL_REPLAYED`).
+With an approval key configured, spend requires an explicit host-asserted
+`agentId` (`AGENT_ID_REQUIRED` — never derived from the approval record).
+`allowedTools: []` denies write/spend instead of allowing everything
+(`null` remains unrestricted). Spend writes its intent audit entry before
+the upstream call (counted once toward windows; settlement/failure entry
+follows). The HTTP server binds `127.0.0.1` unless `HOST` is set.
 
 ## HTTP API (summary)
 

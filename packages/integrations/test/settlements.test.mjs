@@ -114,10 +114,15 @@ describe('settlement evidence records (T-319)', () => {
     assert.equal(result.settlementSeq, null);
     assert.equal(result.paymentId, null);
 
+    // SEC-GAP-1: pre-fetch intent entry plus a failure outcome entry, and
+    // still no settlement.
     const audit = await store.listAudit();
-    assert.equal(audit.length, 1);
+    assert.equal(audit.length, 2);
     assert.equal(audit[0].decision, 'allow');
-    assert.equal(audit[0].status, 402);
+    assert.equal(audit[0].status, null);
+    assert.equal(audit[1].decision, 'failure');
+    assert.equal(audit[1].reason, 'UPSTREAM_FAILED');
+    assert.equal(audit[1].status, 402);
     assert.deepEqual(await gateway.listSettlements(), []);
     assert.equal(verifyChain(audit).valid, true);
   });

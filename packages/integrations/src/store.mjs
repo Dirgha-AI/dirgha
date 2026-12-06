@@ -25,7 +25,7 @@ export class StoreError extends Error {
 
 export function createStore({ file = null, vault, now = () => new Date().toISOString() } = {}) {
   if (!vault) throw new StoreError('store requires a vault');
-  let state = { version: 1, connections: [], audit: [] };
+  let state = { version: 1, connections: [], audit: [], usedApprovals: [] };
   let loaded = file === null;
 
   const aadFor = (providerId, connectionId) => `${providerId}:${connectionId}`;
@@ -35,9 +35,11 @@ export function createStore({ file = null, vault, now = () => new Date().toISOSt
     try {
       const raw = await readFile(file, 'utf8');
       state = JSON.parse(raw);
+      // Backfill for store files written before SEC-GAP-1.
+      if (!Array.isArray(state.usedApprovals)) state.usedApprovals = [];
     } catch (err) {
       if (err.code !== 'ENOENT') throw err;
-      state = { version: 1, connections: [], audit: [] };
+      state = { version: 1, connections: [], audit: [], usedApprovals: [] };
     }
     loaded = true;
   }
@@ -74,6 +76,19 @@ export function createStore({ file = null, vault, now = () => new Date().toISOSt
     return mandate;
   }
 
+  /**
+   * Allow-list guard (SEC-GAP-1): `null` = unrestricted (backward compat),
+   * an array (including explicit `[]`, which policy treats as deny-all for
+   * write/spend) must contain non-empty tool-id strings.
+   */
+  function validateAllowedTools(allowedTools) {
+    if (allowedTools === null || allowedTools === undefined) return null;
+    if (!Array.isArray(allowedTools) || allowedTools.some((t) => typeof t !== 'string' || t.length === 0)) {
+      throw new StoreError('allowedTools must be an array of tool id strings, or null for unrestricted', 'VALIDATION');
+    }
+    return allowedTools;
+  }
+
   function redact(conn) {
     const { encryptedCredential, ...rest } = conn;
     return { ...rest, hasCredential: Boolean(encryptedCredential) };
@@ -106,7 +121,7 @@ export function createStore({ file = null, vault, now = () => new Date().toISOSt
         label: label ?? providerId,
         createdAt: now(),
         revoked: false,
-        allowedTools,
+        allowedTools: validateAllowedTools(allowedTools),
         mandate: validateMandate(mandate),
         encryptedCredential: vault.encrypt(JSON.stringify(record), aadFor(providerId, id)),
       };
@@ -179,6 +194,27 @@ export function createStore({ file = null, vault, now = () => new Date().toISOSt
     async listAudit() {
       await ensureLoaded();
       return [...state.audit];
+    },
+
+    /** SEC-GAP-1: has this approval `jti` already been consumed? */
+    async hasUsedApproval(jti) {
+      await ensureLoaded();
+      return typeof jti === 'string' && state.usedApprovals.some((u) => u.jti === jti);
+    },
+
+    /**
+     * SEC-GAP-1 single-use registry: record a `jti` as consumed.
+     * Returns true when newly recorded, false when already present (or
+     * the jti is invalid). Persisted in the same store document, so the
+     * registry survives restart like the audit log.
+     */
+    async recordUsedApproval({ jti, approverId = null, agentId = null } = {}) {
+      await ensureLoaded();
+      if (typeof jti !== 'string' || jti.length === 0) return false;
+      if (state.usedApprovals.some((u) => u.jti === jti)) return false;
+      state.usedApprovals.push({ jti, approverId, agentId, usedAt: now() });
+      await persist();
+      return true;
     },
   };
 }

@@ -44,8 +44,8 @@ implementation — the package's `fetchImpl` seam exists for exactly this.
 npm test --prefix packages/integrations
 ```
 
-54 `node:test` cases: vault binding/tamper, catalog validation/search,
-policy classes, cumulative mandate windows + four-eyes approval + settlement evidence,
+65 `node:test` cases: vault binding/tamper, catalog validation/search,
+policy classes, cumulative mandate windows + four-eyes approval + settlement evidence + SEC-GAP-1 regressions,
 execution against a mock upstream, encrypted-at-rest storage, OAuth
 exchange + refresh, HTTP auth gates, MCP surface and approval gate, CLI.
 New behaviour needs a test that fails before it.

@@ -7,7 +7,9 @@ import { DEFAULT_APPROVAL_TTL_SECONDS, verifyApproval } from './approvals.mjs';
  *
  * Rules, first match wins:
  *  1. Unknown connection, revoked connection, unknown tool  -> deny
- *  2. Tool not in the connection's allow-list (when set)     -> deny
+ *  2. Tool not in the connection's allow-list (when set)     -> deny;
+ *     explicit `allowedTools: []` denies write/spend (fail closed),
+ *     `null`/undefined means unrestricted (SEC-GAP-1)
  *  3. read access                                            -> allow
  *  4. write access                                           -> allow only with human approval
  *  5. spend access                                           -> approval + amount within mandate caps:
@@ -56,6 +58,8 @@ function toDate(value) {
  * Derive rolling-window spend usage for one connection from audit entries.
  * Counts policy-allowed spend entries (`decision: 'allow'`, `access:
  * 'spend'`, numeric `amount`, this connection) inside the trailing window.
+ * Since SEC-GAP-1 that is the pre-fetch intent entry; the post-fetch
+ * settlement/failure entries are not 'allow' and never re-count.
  * Conservative by design: an allowed spend counts even if the upstream
  * later returned an error, matching the audit's decision semantics.
  * Pre-T-317 audit entries carry no amount and therefore do not count.
@@ -95,13 +99,21 @@ export function computeSpendUsage(entries, connectionId, now = new Date()) {
   };
 }
 
-export function evaluatePolicy({ connection, tool, approved, amount, agentId, approval, approvalKey, providerId, windowUsage, now }) {
+export function evaluatePolicy({ connection, tool, approved, amount, amountMismatch = null, agentId, approval, approvalKey, providerId, windowUsage, now }) {
   if (!connection) return deny('CONNECTION_NOT_FOUND', 'no such connection');
   if (connection.revoked) return deny('CONNECTION_REVOKED', 'connection has been revoked');
   if (!tool) return deny('TOOL_NOT_FOUND', 'no such tool');
   const allowed = connection.allowedTools;
-  if (Array.isArray(allowed) && allowed.length > 0 && !allowed.includes(tool.id)) {
-    return deny('TOOL_NOT_ALLOWED', 'tool is not on this connection allow-list');
+  if (Array.isArray(allowed)) {
+    if (allowed.length === 0) {
+      // SEC-GAP-1: explicit empty allow-list is deny-all for write/spend,
+      // not allow-all. Reads remain available; null stays unrestricted.
+      if (tool.access !== 'read') {
+        return deny('TOOL_NOT_ALLOWED', 'tool is not on this connection allow-list (empty allow-list denies write/spend)');
+      }
+    } else if (!allowed.includes(tool.id)) {
+      return deny('TOOL_NOT_ALLOWED', 'tool is not on this connection allow-list');
+    }
   }
   if (tool.access === 'read') {
     return { decision: 'allow', code: 'READ_ALLOWED', reason: 'read tool on an allowed connection' };
@@ -114,6 +126,18 @@ export function evaluatePolicy({ connection, tool, approved, amount, agentId, ap
   }
   if (tool.access === 'spend') {
     const mandate = connection.mandate ?? {};
+    // SEC-GAP-1: with four-eyes configured, the requesting agent identity
+    // must be explicit (host-asserted). Never derive it from the approval
+    // record — that auto-satisfied the self-approval check. Legacy
+    // behaviour (no approval key configured) is unchanged.
+    if (approvalKey && (typeof agentId !== 'string' || agentId.trim().length === 0)) {
+      return deny('AGENT_ID_REQUIRED', 'spend with four-eyes approval configured requires an explicit agentId asserted by the host');
+    }
+    // SEC-GAP-1: the gateway binds the policy amount to the payload that
+    // will actually be forwarded; a split param/payload amount is a deny.
+    if (typeof amountMismatch === 'string' && amountMismatch.length > 0) {
+      return deny('AMOUNT_MISMATCH', amountMismatch);
+    }
     const amountValid = typeof amount === 'number' && Number.isFinite(amount) && amount >= 0;
 
     // Four-eyes (T-318): at/above the threshold, `approved: true` is not

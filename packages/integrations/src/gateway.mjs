@@ -92,6 +92,30 @@ export function extractProviderPaymentId(data) {
   return { paymentId: null, paymentIdReason: 'upstream result carried no provider transaction id' };
 }
 
+/**
+ * Amount carried by the payload that will actually be forwarded upstream
+ * (SEC-GAP-1 amount-split fix). Top-level `amount` / `amount_usd` fields
+ * of `args.body ?? args.input`; numeric strings (form-encoded providers)
+ * parse to numbers. A present-but-unparseable amount field is reported
+ * invalid so the caller can fail closed instead of ignoring it.
+ */
+export const PAYLOAD_AMOUNT_FIELDS = ['amount', 'amount_usd'];
+
+export function extractPayloadAmount(payload) {
+  if (!payload || typeof payload !== 'object') return { amount: undefined, invalid: false, field: null };
+  for (const field of PAYLOAD_AMOUNT_FIELDS) {
+    if (!(field in payload)) continue;
+    const value = payload[field];
+    if (value === undefined || value === null) continue;
+    if (typeof value === 'number' && Number.isFinite(value)) return { amount: value, invalid: false, field };
+    if (typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value))) {
+      return { amount: Number(value), invalid: false, field };
+    }
+    return { amount: undefined, invalid: true, field };
+  }
+  return { amount: undefined, invalid: false, field: null };
+}
+
 export function createGateway({ catalog, store, fetchImpl = globalThis.fetch, timeoutMs = 15000, approvalKey = null, now = () => new Date() }) {
   if (!catalog) throw new GatewayError('gateway requires a catalog index', 'CONFIG', 500);
   if (!store) throw new GatewayError('gateway requires a store', 'CONFIG', 500);
@@ -292,7 +316,25 @@ export function createGateway({ catalog, store, fetchImpl = globalThis.fetch, ti
       const policyConn = conn
         ? { id: conn.id, revoked: conn.revoked, allowedTools: conn.allowedTools, mandate: conn.mandate }
         : null;
-      const effectiveAmount = amount ?? args.amount;
+      // SEC-GAP-1 amount binding: policy must judge the amount that will
+      // actually be forwarded (`args.body ?? args.input`), never a low
+      // execute-param shadowing a high payload amount. Param present and
+      // payload present with different values -> AMOUNT_MISMATCH (policy
+      // deny). Payload-only amount becomes the effective amount.
+      const payload = args.body ?? args.input ?? {};
+      const paramAmount = amount ?? args.amount;
+      const payloadAmount = extractPayloadAmount(payload);
+      let amountMismatch = null;
+      if (payloadAmount.invalid) {
+        amountMismatch = `payload amount field ${payloadAmount.field} is present but not numeric; refusing spend whose forwarded amount cannot be bound to policy`;
+      } else if (
+        payloadAmount.amount !== undefined
+        && typeof paramAmount === 'number' && Number.isFinite(paramAmount)
+        && Math.round(paramAmount * 100) !== Math.round(payloadAmount.amount * 100)
+      ) {
+        amountMismatch = `execute amount ${paramAmount} does not match payload amount ${payloadAmount.amount} (${payloadAmount.field}); refusing split-amount spend`;
+      }
+      const effectiveAmount = payloadAmount.amount ?? paramAmount;
       // T-317: window usage is derived from the persisted audit log on
       // every decision (no trusted in-memory counters), so it survives
       // restart and this same derivation is the approval-time budget
@@ -303,15 +345,19 @@ export function createGateway({ catalog, store, fetchImpl = globalThis.fetch, ti
         ? computeSpendUsage(await store.listAudit(), conn.id, nowDate)
         : undefined;
       const policy = evaluatePolicy({
-        connection: policyConn, providerId, tool, approved, amount: effectiveAmount,
-        agentId: agentId ?? approval?.agentId ?? null, approval, approvalKey, windowUsage, now: nowDate,
+        connection: policyConn, providerId, tool, approved, amount: effectiveAmount, amountMismatch,
+        // SEC-GAP-1: requesting identity is never derived from the approval
+        // record itself; policy denies AGENT_ID_REQUIRED when four-eyes is
+        // configured and the host omitted it.
+        agentId: agentId ?? null,
+        approval, approvalKey, windowUsage, now: nowDate,
       });
       // Recorded on every audit entry of this call (T-317/T-318): what was
       // at stake, who asked, and who approved — approver != agent is
       // visible in the chain itself.
       const auditMeta = {
         amount: typeof effectiveAmount === 'number' && Number.isFinite(effectiveAmount) ? effectiveAmount : null,
-        agentId: agentId ?? approval?.agentId ?? null,
+        agentId: agentId ?? null,
         approverId: approval?.approverId ?? null,
       };
 
@@ -362,7 +408,7 @@ export function createGateway({ catalog, store, fetchImpl = globalThis.fetch, ti
       const hasBody = !['GET', 'DELETE'].includes(tool.method);
       let body;
       if (hasBody) {
-        const payload = args.body ?? args.input ?? {};
+        // `payload` was bound to policy above (SEC-GAP-1); forward exactly it.
         if (provider.id === 'stripe') {
           body = encodeForm(payload);
           headers['content-type'] = 'application/x-www-form-urlencoded';
@@ -372,6 +418,37 @@ export function createGateway({ catalog, store, fetchImpl = globalThis.fetch, ti
         }
       }
 
+      // SEC-GAP-1 pre-commit audit: for spend, consume the four-eyes
+      // approval (single-use jti registry) and append the intent/allow
+      // decision entry BEFORE money moves. The intent entry counts toward
+      // the T-317 windows exactly once; the settlement/failure entry after
+      // the fetch never re-counts (decision is not 'allow'). A crash
+      // between intent and outcome leaves the intent trace in the chain.
+      // Non-spend tools keep the single post-fetch decision entry.
+      let intentEntry = null;
+      if (tool.access === 'spend') {
+        if (Array.isArray(policy.rules) && policy.rules.includes('FOUR_EYES_APPROVAL')) {
+          const fresh = await store.recordUsedApproval({
+            jti: approval?.jti, approverId: approval?.approverId ?? null, agentId: agentId ?? null,
+          });
+          if (!fresh) {
+            const replay = {
+              decision: 'deny', code: 'APPROVAL_REPLAYED',
+              reason: `approval ${approval?.jti ?? '(no jti)'} has already been presented; approvals are single-use`,
+            };
+            await audit({
+              connectionId: conn.id, providerId, toolId, access: tool.access,
+              decision: 'deny', reason: replay.code, ...auditMeta, args, result: null,
+            });
+            throw new PolicyDeniedError(replay);
+          }
+        }
+        intentEntry = await audit({
+          connectionId: conn.id, providerId, toolId, access: 'spend',
+          decision: 'allow', reason: policy.code, status: null, ...auditMeta, args, result: null,
+        });
+      }
+
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
       let response;
@@ -379,10 +456,17 @@ export function createGateway({ catalog, store, fetchImpl = globalThis.fetch, ti
         response = await fetchImpl(url.toString(), { method: tool.method, headers, body, signal: controller.signal });
       } catch (err) {
         clearTimeout(timer);
-        await audit({
-          connectionId: conn.id, providerId, toolId, access: tool.access,
-          decision: 'allow', reason: 'NETWORK_ERROR', status: null, ...auditMeta, args, result: String(err?.message ?? err),
-        });
+        if (intentEntry) {
+          await audit({
+            connectionId: conn.id, providerId, toolId, access: tool.access,
+            decision: 'failure', reason: 'NETWORK_ERROR', status: null, ...auditMeta, args, result: String(err?.message ?? err),
+          });
+        } else {
+          await audit({
+            connectionId: conn.id, providerId, toolId, access: tool.access,
+            decision: 'allow', reason: 'NETWORK_ERROR', status: null, ...auditMeta, args, result: String(err?.message ?? err),
+          });
+        }
         throw new GatewayError(`upstream request failed: ${err?.message ?? err}`, 'UPSTREAM_ERROR', 502);
       }
       clearTimeout(timer);
@@ -397,14 +481,22 @@ export function createGateway({ catalog, store, fetchImpl = globalThis.fetch, ti
         access: tool.access,
         data,
       };
-      const entry = await audit({
+      // Spend already has its pre-fetch intent entry (SEC-GAP-1);
+      // write/failure outcomes follow it without re-counting as 'allow'.
+      const entry = intentEntry ?? await audit({
         connectionId: conn.id, providerId, toolId, access: tool.access,
         decision: 'allow', reason: policy.code, status: response.status, ...auditMeta, args, result: data,
       });
+      if (intentEntry && !response.ok) {
+        await audit({
+          connectionId: conn.id, providerId, toolId, access: tool.access,
+          decision: 'failure', reason: 'UPSTREAM_FAILED', status: response.status, ...auditMeta, args, result: data,
+        });
+      }
 
       // T-319: settlement evidence — only for executed spend (policy-allowed
-      // AND upstream succeeded). Failed upstream calls keep the decision
-      // entry above but get no settlement. The settlement entry uses
+      // AND upstream succeeded). Failed upstream calls keep the intent entry
+      // above but get no settlement. The settlement entry uses
       // decision 'settlement' (not 'allow') so computeSpendUsage never
       // double-counts it against the mandate windows.
       let settlementSeq = null;

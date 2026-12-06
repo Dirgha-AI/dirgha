@@ -1,4 +1,4 @@
-import { createHmac } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
 import { canonical } from './audit.mjs';
 import { tokenMatches } from './vault.mjs';
 
@@ -20,6 +20,14 @@ import { tokenMatches } from './vault.mjs';
  * time. The gateway re-verifies the signature and re-derives the mandate
  * budget windows from the audit log at that moment, so an approval that
  * was valid when minted is still refused if the window has since filled.
+ *
+ * Single-use (SEC-GAP-1): every record carries a `jti` (random UUID minted
+ * by `signApproval`, covered by the signature). Records without a `jti`
+ * are invalid. The gateway consumes the `jti` in the store's persisted
+ * used-approval registry at presentation — a second presentation is
+ * denied `APPROVAL_REPLAYED` — so one approval cannot be replayed inside
+ * its TTL. Verification here is stateless; the registry lives in the
+ * gateway/store layer.
  */
 
 /** Default approval lifetime when a mandate does not set `approvalTtlSeconds`. */
@@ -28,7 +36,7 @@ export const DEFAULT_APPROVAL_TTL_SECONDS = 900;
 /** How far ahead of server time a record timestamp may be (clock skew). */
 const CLOCK_SKEW_MS = 60_000;
 
-const PAYLOAD_FIELDS = ['approverId', 'agentId', 'providerId', 'toolId', 'connectionId', 'amount', 'timestamp'];
+const PAYLOAD_FIELDS = ['approverId', 'agentId', 'providerId', 'toolId', 'connectionId', 'amount', 'timestamp', 'jti'];
 
 function keyBuffer(key) {
   if (Buffer.isBuffer(key)) return key;
@@ -42,16 +50,17 @@ function payloadOf(fields) {
   return payload;
 }
 
-/** Mint a signed approval record. `fields` needs every PAYLOAD_FIELDS entry. */
+/** Mint a signed approval record. `fields` needs every PAYLOAD_FIELDS entry except `jti`, which is generated (random UUID) unless supplied. */
 export function signApproval(fields, key) {
   const keyBuf = keyBuffer(key);
   if (!keyBuf) throw new Error('signApproval requires an approval key');
   for (const field of PAYLOAD_FIELDS) {
+    if (field === 'jti') continue;
     if (fields?.[field] === undefined || fields?.[field] === null) {
       throw new Error(`signApproval: ${field} is required`);
     }
   }
-  const payload = payloadOf(fields);
+  const payload = payloadOf({ ...fields, jti: fields?.jti ?? randomUUID() });
   const signature = createHmac('sha256', keyBuf).update(canonical(payload), 'utf8').digest('hex');
   return { ...payload, signature };
 }
