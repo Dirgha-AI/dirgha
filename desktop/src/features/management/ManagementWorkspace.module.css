@@ -767,6 +767,41 @@
    column, where a fixed advance width forces breaks mid-phrase — "Low-level"
    split across lines in the Permissions card. Mono stays for the things that
    are literally values: paths, ids, model names. */
+/* Context meter (Settings > Instructions): a capacity bar, not live usage. */
+.contextMeterTrack {
+  height: 10px;
+  margin: 12px 0 6px;
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  background: var(--surface-sidebar);
+}
+
+.contextMeterFill {
+  height: 100%;
+  background: var(--signal);
+}
+
+/* Usage table (Settings > Organization > Usage): configured capacity. */
+.usageTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+
+.usageTable th,
+.usageTable td {
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--border-subtle);
+  text-align: left;
+}
+
+.usageTable th {
+  color: var(--text-tertiary);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-semibold);
+}
+
 .note {
   max-width: 62ch;
   color: var(--text-tertiary) !important;

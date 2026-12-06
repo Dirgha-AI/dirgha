@@ -1841,7 +1841,7 @@ describe("desktop command center", () => {
       { timeout: 5_000 },
     );
     expect(
-      within(dialog).getByRole("button", { name: "Models" }).getAttribute("data-active"),
+      within(dialog).getByRole("button", { name: "Agent config" }).getAttribute("data-active"),
     ).toBe("true");
 
     fireEvent.click(within(dialog).getByRole("button", { name: "Close settings" }));
@@ -2310,6 +2310,8 @@ describe("desktop command center", () => {
       { name: "Settings" },
       { timeout: 5_000 },
     );
+    // The default preset moved to Sessions (Agent group, T-238).
+    fireEvent.click(within(dialog).getByRole("button", { name: "Sessions" }));
     const picker = await within(dialog).findByRole("combobox", {
       name: "Default for new Sessions",
     });
@@ -2459,7 +2461,23 @@ describe("desktop command center", () => {
       within(nav)
         .getAllByRole("button")
         .map((button) => button.textContent),
-    ).toEqual(["通用", "模型", "插件", "智能体预设"]);
+    ).toEqual([
+      "指令",
+      "技能",
+      "插件",
+      "会话",
+      "Git 与 PR",
+      "仓库",
+      "智能体配置",
+      "通用",
+      "身份与访问",
+      "策略",
+      "成员",
+      "账单",
+      "用量",
+      "活动",
+      "审计日志",
+    ]);
     expect(screen.getByRole("button", { name: "打开配置文件" })).toBeTruthy();
     expect(
       within(dialog).getByRole("group", { name: "外观模式" }),
@@ -2536,7 +2554,7 @@ describe("desktop command center", () => {
     expect(
       within(dialog).getByRole("button", { name: "保存安全设置" }),
     ).toBeTruthy();
-    fireEvent.click(within(dialog).getByRole("button", { name: "模型" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "智能体配置" }));
     expect(
       await within(dialog).findByRole("heading", { name: "AI 提供方" }),
     ).toBeTruthy();
@@ -2564,15 +2582,32 @@ describe("desktop command center", () => {
       within(nav)
         .getAllByRole("button")
         .map((button) => button.textContent),
-    ).toEqual(["General", "Models", "Plugins", "Agent presets"]);
+    ).toEqual([
+      "Instructions",
+      "Skills",
+      "Plugins",
+      "Sessions",
+      "Git & PRs",
+      "Repositories",
+      "Agent config",
+      "General",
+      "Identity & access",
+      "Policy",
+      "Members",
+      "Billing",
+      "Usage",
+      "Activity",
+      "Audit log",
+    ]);
 
     // General is active by default and carries the permission card.
     expect(
       within(dialog).getByRole("combobox", { name: "Default Session access" }),
     ).toBeTruthy();
 
-    // Sections switch without leaving the dialog.
-    fireEvent.click(within(nav).getByRole("button", { name: "Agent presets" }));
+    // Sections switch without leaving the dialog. The preset roster now
+    // lives under Instructions (Agent group, T-238).
+    fireEvent.click(within(nav).getByRole("button", { name: "Instructions" }));
     expect(
       await within(dialog).findByRole("heading", { name: "Agent presets" }),
     ).toBeTruthy();
@@ -2589,7 +2624,7 @@ describe("desktop command center", () => {
 
     await screen.findByRole("heading", { name: "Recovered task" });
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Models" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Agent config" }));
     await screen.findByRole("heading", { name: "AI providers" });
     expect(screen.queryByRole("note")).toBeNull();
 
@@ -2607,7 +2642,7 @@ describe("desktop command center", () => {
 
     await screen.findByRole("heading", { name: "Recovered task" });
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Models" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Agent config" }));
     await screen.findByRole("heading", { name: "AI providers" });
     const connectionName = await screen.findByText("OpenAI", {
       selector: "strong",
@@ -2896,7 +2931,7 @@ describe("desktop command center", () => {
     await waitFor(() => expect(saveAccess.disabled).toBe(false));
     expect(access.value).toBe("read_only");
 
-    fireEvent.click(within(dialog).getByRole("button", { name: "Models" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Agent config" }));
     const effort = (await within(dialog).findByRole("combobox", {
       name: "Reasoning effort",
     })) as HTMLSelectElement;
@@ -2921,7 +2956,7 @@ describe("desktop command center", () => {
 
     await screen.findByRole("heading", { name: "Recovered task" });
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Models" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Agent config" }));
     await screen.findByRole("heading", { name: "AI providers" });
     fireEvent.change(
       await screen.findByRole("combobox", { name: "Add provider" }),
@@ -2986,7 +3021,7 @@ describe("desktop command center", () => {
 
     await screen.findByRole("heading", { name: "Recovered task" });
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Models" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Agent config" }));
     await screen.findByRole("heading", { name: "AI providers" });
 
     // The stubbed openai connection resolves its key from the environment.
@@ -3013,7 +3048,7 @@ describe("desktop command center", () => {
 
     await screen.findByRole("heading", { name: "Recovered task" });
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Models" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Agent config" }));
     await screen.findByRole("heading", { name: "AI providers" });
 
     const picker = (await screen.findByRole("combobox", {
@@ -3037,7 +3072,7 @@ describe("desktop command center", () => {
 
     await screen.findByRole("heading", { name: "Recovered task" });
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Models" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Agent config" }));
     await screen.findByRole("heading", { name: "AI providers" });
     const connectionName = await screen.findByText("OpenAI", {
       selector: "strong",
@@ -3093,7 +3128,7 @@ describe("desktop command center", () => {
 
     await screen.findByRole("heading", { name: "Recovered task" });
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Models" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Agent config" }));
     const providersHeading = await screen.findByRole("heading", {
       name: "AI providers",
     });
@@ -3132,7 +3167,7 @@ describe("desktop command center", () => {
 
     await screen.findByRole("heading", { name: "Recovered task" });
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Models" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Agent config" }));
     const effort = (await screen.findByRole("combobox", {
       name: "Reasoning effort",
     })) as HTMLSelectElement;

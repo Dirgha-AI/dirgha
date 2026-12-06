@@ -30,6 +30,7 @@ import { TrustFolderDialog } from "./features/thread/TrustFolderDialog";
 import { OnboardingLaunchpad } from "./features/onboarding/OnboardingLaunchpad";
 import { useTranscriptMode } from "./features/thread/transcriptMode";
 import { SessionFolderContext } from "./features/thread/sessionFolder";
+import type { SkillInfo } from "./generated/app-server";
 import type { ClientRuntime } from "./rpc/contracts";
 import { initI18n } from "./app/i18n";
 import styles from "./App.module.css";
@@ -103,6 +104,20 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
   const runComposerCommand = useComposerCommands(controller, ui);
   const [composerIntent, setComposerIntent] =
     useState<ComposerLaunchIntent | null>(null);
+  // Shared by the Skills destination and Settings > Agent > Skills: both
+  // start a Session that authors the Skill through the composer intent.
+  const createSkillThread = async (skill: SkillInfo) => {
+    if (!(await ui.navigateTo("threads"))) return;
+    const created = await controller.createThread("code", "Create a Skill");
+    if (!created) return;
+    setComposerIntent({
+      threadId: created.id,
+      prompt:
+        skill.defaultPrompt ??
+        `Use $${skill.name} to create a focused reusable Skill for this project.`,
+      skillIds: [skill.id],
+    });
+  };
   // The project whose "Trust folder" confirmation is open, if any.
   const [trustPromptFor, setTrustPromptFor] = useState<string | null>(null);
   const { state, selectedProject, selectedThread } = controller;
@@ -383,7 +398,7 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
                       }
                     })();
                   }}
-                  onConfigureModel={() => ui.openSettings("models")}
+                  onConfigureModel={() => ui.openSettings("agent-config")}
                   onOpenControlPlane={() => void ui.navigateTo("control-plane")}
                 />
               ) : !selectedThread ? (
@@ -476,7 +491,7 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
                       onCancelQueuedTurn={(turnId) =>
                         void controller.interruptTurn(turnId)
                       }
-                      onConfigureModel={() => ui.openSettings("models")}
+                      onConfigureModel={() => ui.openSettings("agent-config")}
                     />
                   </SessionFolderContext.Provider>
                 </Suspense>
@@ -602,21 +617,7 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
                   }
                 })();
               }}
-              onCreateSkill={async (skill) => {
-                if (!(await ui.navigateTo("threads"))) return;
-                const created = await controller.createThread(
-                  "code",
-                  "Create a Skill",
-                );
-                if (!created) return;
-                setComposerIntent({
-                  threadId: created.id,
-                  prompt:
-                    skill.defaultPrompt ??
-                    `Use $${skill.name} to create a focused reusable Skill for this project.`,
-                  skillIds: [skill.id],
-                });
-              }}
+              onCreateSkill={createSkillThread}
             />
           </Suspense>
         )}
@@ -684,6 +685,7 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
             busy={state.busy}
             onRefresh={controller.refreshSettings}
             onUpdate={controller.updateSettings}
+            onCreateSkill={createSkillThread}
             onClose={ui.closeSettings}
             initialSection={ui.settingsInitialSection}
             // Opened from the drawer, its button is hidden once it closes.

@@ -18,7 +18,12 @@ import { useSkillManagement } from "./useSkillManagement";
 interface SkillsPageProps {
   runtime: ClientRuntime;
   project: Project | null;
-  onCreateSkill(skill: SkillInfo): Promise<void>;
+  /**
+   * Optional: a host that cannot start a Session (e.g. an isolated
+   * Settings embed) omits it, and the create action is disabled rather
+   * than rendered as a dead button.
+   */
+  onCreateSkill?(skill: SkillInfo): Promise<void>;
 }
 
 export function SkillsPage({ runtime, project, onCreateSkill }: SkillsPageProps) {
@@ -36,7 +41,7 @@ export function SkillsPage({ runtime, project, onCreateSkill }: SkillsPageProps)
     : undefined;
 
   const createSkill = async () => {
-    if (!creator || creating) return;
+    if (!creator || !onCreateSkill || creating) return;
     setCreating(true);
     try {
       await onCreateSkill(creator);
@@ -92,7 +97,9 @@ export function SkillsPage({ runtime, project, onCreateSkill }: SkillsPageProps)
           <button
             className={styles.secondaryButton}
             type="button"
-            disabled={!project || !creator || catalog.loading || creating}
+            disabled={
+              !project || !creator || !onCreateSkill || catalog.loading || creating
+            }
             onClick={() => void createSkill()}
           >
             <Sparkles size={14} />
