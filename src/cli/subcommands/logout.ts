@@ -11,7 +11,11 @@ import { clearToken } from '../../integrations/device-auth.js';
 import { defaultTheme, style } from '../../tui/theme.js';
 import type { Subcommand } from './index.js';
 
-export async function runLogout(_argv: string[]): Promise<number> {
+export async function runLogout(argv: string[]): Promise<number> {
+  if (argv.includes('--help') || argv.includes('-h') || argv[0] === 'help') {
+    stdout.write('usage: dirgha logout\n  Clear cached credentials\n');
+    return 0;
+  }
   await clearToken();
   stdout.write(`${style(defaultTheme.success, 'Signed out.')}\n`);
   return 0;

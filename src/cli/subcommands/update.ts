@@ -209,10 +209,10 @@ async function runUpgradeSelf(yes: boolean): Promise<number> {
     const npmBin = isWin ? 'npm.cmd' : 'npm';
     execFileSync(npmBin, ['i', '-g', `${PKG}@latest`], { stdio: 'inherit', shell: isWin });
     stdout.write(style(defaultTheme.success, `✓ ${PKG} upgraded to ${check.latest}\n`));
-    // On Windows, libuv emits an assertion error (UV_HANDLE_CLOSING) when
-    // the old binary exits after spawning npm. Force-exit cleanly here so
-    // that assertion never fires. The new binary takes over on next launch.
-    if (isWin) process.exit(0);
+    // Return (don't process.exit) so the caller drains async handles:
+    // a forced exit here raced handle teardown and tripped the Windows
+    // libuv UV_HANDLE_CLOSING assertion. The new binary takes over on
+    // next launch.
     return 0;
   } catch (err) {
     stderr.write(style(defaultTheme.danger, `✗ npm install failed: ${err instanceof Error ? err.message : String(err)}\n`));
@@ -224,6 +224,10 @@ export const updateSubcommand: Subcommand = {
   name: 'update',
   description: 'Check + install dirgha and pack updates',
   async run(argv): Promise<number> {
+    if (argv.includes('--help') || argv.includes('-h') || argv[0] === 'help') {
+      stdout.write('usage: dirgha update [--check] [--yes] [--packages] [--self]\n');
+      return 0;
+    }
     const yes = parseFlag(argv, 'yes');
     const checkOnly = parseFlag(argv, 'check');
     const onlyPacks = parseFlag(argv, 'packages');

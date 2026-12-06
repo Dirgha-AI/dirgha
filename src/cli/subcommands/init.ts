@@ -50,6 +50,10 @@ export const initSubcommand: Subcommand = {
   name: 'init',
   description: 'Initialise DIRGHA.md in a project directory',
   async run(argv, ctx): Promise<number> {
+    if (argv.includes('--help') || argv.includes('-h') || argv[0] === 'help') {
+      stdout.write('usage: dirgha init [path] [--force]\n  Scaffold DIRGHA.md in path (default: cwd)\n');
+      return 0;
+    }
     const force = argv.includes('--force') || argv.includes('-f');
     const positional = argv.find(a => !a.startsWith('-'));
     const targetDir = positional ? resolve(ctx.cwd, positional) : ctx.cwd;

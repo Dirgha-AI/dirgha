@@ -172,6 +172,10 @@ async function main(): Promise<void> {
 
   // Subcommand dispatch (positional 0 as verb).
   if (positionals[0] === "submit-paper") {
+    if (flags.help === true || flags.h === true || positionals[1] === "help") {
+      stdout.write("usage: dirgha submit-paper <doi> [--open-pr]\n");
+      exit(0);
+    }
     const doi = positionals[1];
     if (!doi) {
       stdout.write("usage: dirgha submit-paper <doi> [--open-pr]\n");
@@ -323,7 +327,20 @@ async function main(): Promise<void> {
       } catch {
         /* telemetry must never affect the user's command */
       }
-      exit(code);
+      // Drain instead of exit(code): a forced exit races async handle
+      // teardown (in-flight fetches, audit appends) and trips the Windows
+      // libuv UV_HANDLE_CLOSING assertion (-1073740791) — seen on
+      // `update`/`ping`. Same pattern as the prompt-error path below:
+      // set exitCode and return so handles close, then let the loop empty.
+      // The unref'd deadline only fires if stray handles would otherwise
+      // hold the process open — normal drains exit long before it. 6s
+      // exceeds the startup update-check's own AbortSignal.timeout(5000)
+      // (update-check.ts), so that fetch settles on its own first and the
+      // deadline never cuts across known in-flight work.
+      process.exitCode = code;
+      const drainDeadline = setTimeout(() => process.exit(code), 6000);
+      drainDeadline.unref();
+      return;
     }
   }
 

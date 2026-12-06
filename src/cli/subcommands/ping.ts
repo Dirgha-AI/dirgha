@@ -15,7 +15,11 @@ import type { Subcommand } from './index.js';
 export const pingSubcommand: Subcommand = {
   name: 'ping',
   description: 'Send a minimal chat completion and measure latency',
-  async run(_argv, ctx): Promise<number> {
+  async run(argv, ctx): Promise<number> {
+    if (argv.includes('--help') || argv.includes('-h') || argv[0] === 'help') {
+      stdout.write('usage: dirgha ping\n  Send a minimal chat completion and measure latency\n');
+      return 0;
+    }
     const config = await loadConfig(ctx.cwd);
     const registry = new ProviderRegistry();
     const provider = registry.forModel(config.model);

@@ -96,19 +96,18 @@ export const kbSubcommand: Subcommand = {
   name: 'kb',
   description: 'Compiled knowledge base (OpenKB + PageIndex)',
   async run(argv): Promise<number> {
+    const op = argv[0] ?? 'help';
+    if (op === 'help' || op === '-h' || op === '--help') {
+      stdout.write(`${help()}\n`);
+      return 0;
+    }
+
     if (!checkInstalled()) {
       stderr.write(style(defaultTheme.danger, 'openkb is not installed.\n'));
       stderr.write('Install it with one of:\n');
       stderr.write('  uv tool install --from "git+https://github.com/VectifyAI/OpenKB.git" openkb\n');
       stderr.write('  pipx install git+https://github.com/VectifyAI/OpenKB.git\n');
       return 1;
-    }
-
-    const op = argv[0] ?? 'help';
-
-    if (op === 'help' || op === '-h' || op === '--help') {
-      stdout.write(`${help()}\n`);
-      return 0;
     }
 
     await ensureKbRoot();
