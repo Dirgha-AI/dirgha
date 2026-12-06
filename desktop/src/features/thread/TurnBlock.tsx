@@ -39,6 +39,7 @@ import { ApprovalCard } from "../execution/ApprovalCard";
 import { effortLabel } from "../execution/effortLabel";
 import { ReceiptBadge, VerdictBadge } from "../governance/VerdictBadge";
 import {
+  isRefusalVerdict,
   stepGovernance,
   type StepGovernance,
   type VerdictTone,
@@ -295,6 +296,13 @@ function ActivityItem({
   // A tool step carries the gate's verdict and, if the gate left one, its
   // receipt. Steps that no gate stands in front of get neither.
   const governance = stepGovernance(item);
+  // A refusal is its own outcome, not a generic failure: the row says so in
+  // words, carries the gate's reason where there is room for it, and never
+  // falls back to "failed" or "Execution error" for a call the gate stopped.
+  const refusal = governance?.verdict
+    ? isRefusalVerdict(governance.verdict)
+    : false;
+  const refusalReason = refusal ? governance?.verdict?.reason ?? null : null;
   const body = presentation.body;
   const hasBody = Boolean(body && body.trim() && body.trim() !== item.summary.trim());
   const subject = readableCommand(stepSubject(item, t), folder);
@@ -319,13 +327,25 @@ function ActivityItem({
       <span className={styles.runStepMeta}>
         {governance?.verdict ? (
           <VerdictBadge verdict={governance.verdict} />
+        ) : governance ? (
+          <span className={styles.runStepUnrecorded} data-unrecorded="true">
+            {t("governance.verdict.none", "not recorded")}
+          </span>
         ) : null}
         {governance ? (
           <span className={styles.runStepReceipt}>
             <ReceiptBadge receipt={governance.receipt} />
           </span>
         ) : null}
-        {warning ? null : (
+        {refusal ? (
+          <span
+            className={styles.runStepStatus}
+            data-refused="true"
+            title={refusalReason ?? undefined}
+          >
+            {t("governance.refused", "Refused")}
+          </span>
+        ) : warning ? null : (
           <span className={styles.runStepStatus}>
             {itemStatusText(item.status, t)}
           </span>
@@ -344,6 +364,7 @@ function ActivityItem({
         data-warning={warning || undefined}
         data-verdict={stepVerdictAttribute(governance)}
         data-receipt={governance?.receipt.state}
+        data-refused={refusal || undefined}
       >
         {heading}
       </div>
@@ -379,6 +400,9 @@ function ActivityItem({
           data-active={active}
           data-status={item.status}
           data-warning={warning || undefined}
+          data-verdict={stepVerdictAttribute(governance)}
+          data-receipt={governance?.receipt.state}
+          data-refused={refusal || undefined}
         >
           {heading}
         </div>
@@ -392,6 +416,7 @@ function ActivityItem({
         data-warning={warning || undefined}
         data-verdict={stepVerdictAttribute(governance)}
         data-receipt={governance?.receipt.state}
+        data-refused={refusal || undefined}
       >
         {heading}
       </div>
@@ -406,6 +431,7 @@ function ActivityItem({
         data-warning={warning || undefined}
         data-verdict={stepVerdictAttribute(governance)}
         data-receipt={governance?.receipt.state}
+        data-refused={refusal || undefined}
         open={
           item.status === "in_progress" ||
           active ||
@@ -414,6 +440,20 @@ function ActivityItem({
       >
         <summary>{heading}</summary>
         <div className={styles.runStepDetail}>
+          {refusal ? (
+            <p className={styles.runStepRefusal} data-refusal-reason="true">
+              {refusalReason
+                ? t(
+                    "governance.refusal.reason",
+                    "Refused by policy: {{reason}}",
+                    { reason: refusalReason },
+                  )
+                : t(
+                    "governance.refusal.plain",
+                    "Refused by policy. The tool did not run.",
+                  )}
+            </p>
+          ) : null}
           {markdownDetail ? (
             <MarkdownContent compact>{body ?? ""}</MarkdownContent>
           ) : (
@@ -440,6 +480,7 @@ function ActivityItem({
       data-warning={warning || undefined}
       data-verdict={stepVerdictAttribute(governance)}
       data-receipt={governance?.receipt.state}
+      data-refused={refusal || undefined}
       open={
         item.status === "in_progress" ||
         active ||
@@ -448,6 +489,18 @@ function ActivityItem({
     >
       <summary>{heading}</summary>
       <div className={styles.runStepDetail}>
+        {refusal ? (
+          <p className={styles.runStepRefusal} data-refusal-reason="true">
+            {refusalReason
+              ? t("governance.refusal.reason", "Refused by policy: {{reason}}", {
+                  reason: refusalReason,
+                })
+              : t(
+                  "governance.refusal.plain",
+                  "Refused by policy. The tool did not run.",
+                )}
+          </p>
+        ) : null}
         {markdownDetail ? (
           <MarkdownContent compact>{body ?? ""}</MarkdownContent>
         ) : (
@@ -675,6 +728,10 @@ function WorkGroup({
 }) {
   const { t } = useTranslation();
   const summary = summarizeWork(group.items);
+  const refusedCount = group.items.filter((item) => {
+    const verdict = stepGovernance(item)?.verdict;
+    return verdict ? isRefusalVerdict(verdict) : false;
+  }).length;
   const disclosure = useRunDisclosure({
     live,
     following,
@@ -718,6 +775,15 @@ function WorkGroup({
               <span data-failed="true">
                 {t("turn.work.failed", "Failed {{count}}", {
                   count: summary.failed,
+                })}
+              </span>
+            ) : null}
+            {/* A folded run still names its refusals: governance is an outcome
+                of the group, not only of the steps inside it. */}
+            {refusedCount > 0 ? (
+              <span data-refused-count="true">
+                {t("turn.work.refused", "Refused {{count}}", {
+                  count: refusedCount,
                 })}
               </span>
             ) : null}

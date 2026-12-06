@@ -578,7 +578,7 @@ describe("TurnBlock", () => {
       document.querySelector('[data-verdict="unmeasurable"]'),
     ).not.toBeNull();
     // A signed receipt shows its short hash; the rest say so.
-    expect(screen.getByText("receipt").closest("[data-state]")?.getAttribute("data-state")).toBe(
+    expect(screen.getByText("signed").closest("[data-state]")?.getAttribute("data-state")).toBe(
       "signed",
     );
     expect(screen.getAllByText("no receipt")).toHaveLength(3);
@@ -601,6 +601,137 @@ describe("TurnBlock", () => {
     // The word the gate used stays; the rail is the refusal colour.
     expect(row.dataset.verdict).toBe("forbidden");
     expect(row.textContent).not.toContain("not recorded");
+  });
+
+  it("renders a refused tool call as a refusal, carrying the gate's reason", () => {
+    renderTurn(
+      [
+        {
+          ...item("refused", 1, "tool_call", "Write outside the workspace", {
+            activity: { kind: "edit", label: "Edit", subject: "/etc/hosts" },
+            verdict: "FORBIDDEN",
+            reason: "outside the workspace",
+            resultPreview: "the gate stopped this call before it ran",
+          }),
+          status: "failed",
+        },
+      ],
+      { transcriptMode: "verbose" },
+    );
+
+    const row = document.querySelector('[data-verdict="forbidden"]') as HTMLElement;
+    expect(row).not.toBeNull();
+    // Its own state, in the row's attributes and in words.
+    expect(row.dataset.refused).toBe("true");
+    expect(
+      [...row.querySelectorAll("span")].some(
+        (span) => span.textContent === "Refused",
+      ),
+    ).toBe(true);
+    expect(
+      screen.getByText(/Refused by policy: outside the workspace/),
+    ).toBeTruthy();
+    // Not a generic error, and not the generic failure word either.
+    expect(row.textContent).not.toContain("Execution error");
+    expect(row.textContent).not.toMatch(/\bfailed\b/i);
+  });
+
+  it("leaves an escalation awaiting a human as an escalation, not a refusal", () => {
+    renderTurn(
+      [
+        item("escalate", 1, "tool_call", "Call an unknown MCP tool", {
+          activity: { kind: "run", label: "Run", subject: "unknown.mcp" },
+          verdict: "ESCALATE",
+          reason: "unknown MCP tool",
+          approvalStatus: "pending",
+          resultPreview: "waiting on a human",
+        }),
+      ],
+      { transcriptMode: "verbose" },
+    );
+
+    expect(document.querySelector("[data-refused]")).toBeNull();
+    expect(screen.queryByText(/Refused by policy/)).toBeNull();
+  });
+
+  it("names refusals on a folded run before its steps are opened", () => {
+    renderTurn([
+      item("refused", 1, "tool_call", "Write outside the workspace", {
+        activity: { kind: "edit", label: "Edit", subject: "/etc/hosts" },
+        verdict: "FORBIDDEN",
+        reason: "outside the workspace",
+      }),
+      run("test", 2, "npm test"),
+    ]);
+
+    // The run is folded, so the refused step itself is not in the DOM yet…
+    expect(screen.queryByText("Write outside the workspace")).toBeNull();
+    expect(document.querySelector("[data-refused]")).toBeNull();
+    // …but its refusal is already named on the group's own line.
+    expect(screen.getByText("Refused 1")).toBeTruthy();
+
+    fireEvent.click(screen.getByText("Steps").closest("details")!.querySelector("summary")!);
+    expect(document.querySelector('[data-refused="true"]')).not.toBeNull();
+  });
+
+  it("gives every verdict chip an icon beside its word, never colour alone", () => {
+    renderTurn(
+      [
+        item("allow", 1, "command_execution", "npm test", {
+          activity: { kind: "run", label: "Run", subject: "npm test" },
+          verdict: "ALLOW",
+        }),
+        item("clamped", 2, "tool_call", "Read rows", {
+          activity: { kind: "read", label: "Read", subject: "rows.db" },
+          verdict: "CLAMPED",
+        }),
+        item("forbidden", 3, "tool_call", "Write secret", {
+          activity: { kind: "edit", label: "Edit", subject: "secret.txt" },
+          verdict: "FORBIDDEN",
+        }),
+        item("unknown", 4, "file_change", "Widen scope", {
+          activity: { kind: "edit", label: "Edit", subject: "scope.json" },
+          verdict: "UNMEASURABLE",
+        }),
+      ],
+      { transcriptMode: "verbose" },
+    );
+
+    for (const label of ["ALLOW", "CLAMPED", "FORBIDDEN", "UNMEASURABLE"]) {
+      const chip = screen.getByText(label);
+      expect(chip.querySelector("svg")).not.toBeNull();
+    }
+  });
+
+  it("shows verified and recorded receipts in their own words", () => {
+    renderTurn(
+      [
+        item("verified", 1, "command_execution", "npm test", {
+          activity: { kind: "run", label: "Run", subject: "npm test" },
+          verdict: "ALLOW",
+          receipt: {
+            hash: "ab".repeat(32),
+            signature: "c2ln",
+            verification: { valid: true },
+          },
+        }),
+        item("recorded", 2, "command_execution", "npm run build", {
+          activity: { kind: "run", label: "Run", subject: "npm run build" },
+          verdict: "ALLOW",
+          receipt: { digest: "sha256:feed" },
+        }),
+      ],
+      { transcriptMode: "verbose" },
+    );
+
+    expect(document.querySelector('[data-receipt="verified"]')).not.toBeNull();
+    expect(document.querySelector('[data-receipt="recorded"]')).not.toBeNull();
+    expect(
+      screen.getByText("verified").closest("[data-state]")?.getAttribute("data-state"),
+    ).toBe("verified");
+    expect(
+      screen.getByText("recorded").closest("[data-state]")?.getAttribute("data-state"),
+    ).toBe("recorded");
   });
 
   it("does not paint verdicts for steps inside a folded run", () => {
@@ -629,6 +760,8 @@ describe("TurnBlock", () => {
     expect(row).not.toBeNull();
     expect(row.dataset.receipt).toBe("missing");
     expect(row.textContent).toContain("no receipt");
+    // Silence is named in words, never left to colour alone.
+    expect(screen.getByText("not recorded")).toBeTruthy();
     expect(row.textContent).not.toContain("ALLOW");
   });
 

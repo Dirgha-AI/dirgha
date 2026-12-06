@@ -306,6 +306,12 @@
   border-left-style: dotted;
 }
 
+/* A refusal is the row's own state, not a failure that happens to be red: a
+   faint danger wash behind the refusal rail, under the hover wash. */
+.runStep[data-refused="true"] {
+  background: color-mix(in srgb, var(--danger) 6%, transparent);
+}
+
 .runStep[data-verdict="forbidden"] > svg:first-child,
 .runStep[data-verdict="forbidden"] summary > svg:first-child {
   color: var(--danger);
@@ -415,6 +421,38 @@ div.runStep {
 .runStepReceipt {
   display: inline-flex;
   flex: 0 0 auto;
+}
+
+/* A gated step whose payload recorded no verdict. Words, not colour alone:
+   silence reads differently from every decision, including ALLOW. */
+.runStepUnrecorded {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border: 1px dashed var(--border-emphasis);
+  border-radius: var(--radius-pill);
+  color: var(--text-tertiary);
+  font: italic var(--text-2xs) var(--font-ui);
+  letter-spacing: var(--tracking-wide);
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.runStepStatus[data-refused="true"] {
+  color: var(--danger);
+  font-weight: var(--weight-medium);
+}
+
+/* Why the gate refused, in the detail the step already offers. */
+.runStepRefusal {
+  margin: 0;
+  padding: 11px 13px 0;
+  color: var(--danger);
+  font: var(--text-2xs)/1.64 var(--font-mono);
+}
+
+.runStepDetail > .runStepRefusal + pre,
+.runStepDetail > .runStepRefusal + div {
+  padding-top: 4px;
 }
 
 /* A finished step needs no word for it; one still running, failed or

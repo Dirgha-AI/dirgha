@@ -1,4 +1,11 @@
-import { ReceiptText } from "lucide-react";
+import {
+  BadgeCheck,
+  CheckCircle2,
+  CircleDashed,
+  CircleSlash,
+  ReceiptText,
+  SlidersHorizontal,
+} from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import {
@@ -10,9 +17,21 @@ import {
 } from "./verdict";
 import styles from "./Governance.module.css";
 
+// One icon per tone, so a verdict never rides on colour alone: the word says
+// what was decided and the icon says it again for a reader who cannot rely on
+// the colour. `CircleDashed` matches the dashed outline an unmeasurable
+// verdict is painted with — indeterminate, not an alarm.
+const TONE_ICONS: Record<VerdictTone, typeof CheckCircle2> = {
+  allow: CheckCircle2,
+  clamped: SlidersHorizontal,
+  forbidden: CircleSlash,
+  unmeasurable: CircleDashed,
+};
+
 /**
  * A verdict as a coloured word, for anywhere that has a label and a tone but
- * not a whole step decision (a bundle's tally, for instance).
+ * not a whole step decision (a bundle's tally, for instance). The label is
+ * always present text; the icon beside it is the second channel.
  */
 export function VerdictChip({
   label,
@@ -23,8 +42,10 @@ export function VerdictChip({
   tone: VerdictTone;
   title?: string;
 }) {
+  const Icon = TONE_ICONS[tone];
   return (
     <span className={styles.verdict} data-tone={tone} title={title}>
+      <Icon size={11} strokeWidth={2} aria-hidden="true" />
       {label}
     </span>
   );
@@ -62,9 +83,11 @@ export function VerdictBadge({ verdict }: { verdict: StepVerdict }) {
 }
 
 /**
- * The receipt a step left: its short hash when one was signed, "unsigned" when
- * a reference was recorded without a signature, "no receipt" when the step
- * left none. The full value and the signer are in the title and in Details.
+ * The receipt a step left, named for what is actually known about it: its
+ * short hash when one was verified or signed, "recorded" when a reference was
+ * left without a signature, "no receipt" when the step left none. Signed is
+ * not called verified — that answer belongs to the Verify tab. The full value
+ * and the signer are in the title and in Details.
  */
 export function ReceiptBadge({ receipt }: { receipt: StepReceipt }) {
   const { t } = useTranslation();
@@ -85,12 +108,20 @@ export function ReceiptBadge({ receipt }: { receipt: StepReceipt }) {
 
   const ref = receiptRef(receipt);
   const title = [
-    receipt.state === "signed"
-      ? t("governance.receipt.signed.title", "Signed receipt")
-      : t(
-          "governance.receipt.unsigned.title",
-          "Receipt recorded without a signature: it can be read, not re-verified.",
-        ),
+    receipt.state === "verified"
+      ? t(
+          "governance.receipt.verified.title",
+          "Verified receipt: a signature was carried and recorded as checked.",
+        )
+      : receipt.state === "signed"
+        ? t(
+            "governance.receipt.signed.title",
+            "Signed receipt. Use the Verify tab to re-check it.",
+          )
+        : t(
+            "governance.receipt.recorded.title",
+            "Receipt recorded without a signature: it can be read, not re-verified.",
+          ),
     receipt.ref,
     receipt.signer
       ? t("governance.receipt.signer", "Signer: {{signer}}", {
@@ -102,12 +133,21 @@ export function ReceiptBadge({ receipt }: { receipt: StepReceipt }) {
     .filter((line): line is string => Boolean(line))
     .join("\n");
 
+  const label =
+    receipt.state === "verified"
+      ? t("governance.receipt.verified", "verified")
+      : receipt.state === "signed"
+        ? t("governance.receipt.signed", "signed")
+        : t("governance.receipt.recorded", "recorded");
+
   return (
     <span className={styles.receipt} data-state={receipt.state} title={title}>
-      <ReceiptText size={11} aria-hidden="true" />
-      {receipt.state === "signed"
-        ? t("governance.receipt.signed", "receipt")
-        : t("governance.receipt.unsigned", "unsigned")}
+      {receipt.state === "verified" ? (
+        <BadgeCheck size={11} aria-hidden="true" />
+      ) : (
+        <ReceiptText size={11} aria-hidden="true" />
+      )}
+      {label}
       {ref ? <code>{ref}</code> : null}
     </span>
   );

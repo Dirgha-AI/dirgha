@@ -5,10 +5,12 @@ import { verdictTone as traceVerdictTone } from "../controlplane/tracePresentati
 import {
   formatBound,
   isGatedStep,
+  isRefusalVerdict,
   stepGovernance,
   verdictLabel,
   verdictSeverity,
   verdictTone,
+  type StepVerdict,
   type VerdictTone,
 } from "./verdict";
 
@@ -179,12 +181,56 @@ describe("stepGovernance", () => {
     });
   });
 
-  it("calls a receipt without a signature unsigned, not signed", () => {
+  it("calls a receipt without a signature recorded, not signed", () => {
     const governance = stepGovernance(
       step({ verdict: "ALLOW", receipt: { digest: "sha256:feed" } }),
     );
-    expect(governance?.receipt.state).toBe("unsigned");
+    expect(governance?.receipt.state).toBe("recorded");
     expect(governance?.receipt.ref).toBe("sha256:feed");
+  });
+
+  it("calls a receipt verified only when a signature and a recorded check agree", () => {
+    const verified = stepGovernance(
+      step({
+        verdict: "ALLOW",
+        receipt: {
+          hash: "ab".repeat(32),
+          signature: "c2ln",
+          verification: { valid: true },
+        },
+      }),
+    );
+    expect(verified?.receipt.state).toBe("verified");
+
+    const flagOnly = stepGovernance(
+      step({
+        verdict: "ALLOW",
+        gate: {
+          verdict: "ALLOW",
+          receipt: { hash: "ab".repeat(32), signature: "c2ln" },
+          verificationValid: true,
+        },
+      }),
+    );
+    expect(flagOnly?.receipt.state).toBe("verified");
+
+    // A signature nobody recorded checking is signed, never verified.
+    const signedOnly = stepGovernance(
+      step({
+        verdict: "ALLOW",
+        receipt: { hash: "ab".repeat(32), signature: "c2ln" },
+      }),
+    );
+    expect(signedOnly?.receipt.state).toBe("signed");
+
+    // A verification claim on an unsigned reference proves nothing.
+    const unsignedClaim = stepGovernance(
+      step({
+        verdict: "ALLOW",
+        receipt: { hash: "ab".repeat(32), verified: true },
+      }),
+    );
+    expect(unsignedClaim?.receipt.state).toBe("recorded");
   });
 
   it("reads a receipt recorded beside the decision in the gate record", () => {
@@ -192,7 +238,7 @@ describe("stepGovernance", () => {
       step({ gate: { verdict: "ALLOW", receipt: { receiptId: "rcpt-1" } } }),
     );
     expect(governance?.receipt).toEqual({
-      state: "unsigned",
+      state: "recorded",
       ref: "rcpt-1",
       signer: null,
       method: null,
@@ -208,6 +254,57 @@ describe("stepGovernance", () => {
     expect(isGatedStep(step({}, "reasoning_summary"))).toBe(false);
     expect(isGatedStep(step({}, "assistant_message"))).toBe(false);
     expect(stepGovernance(step({ verdict: "ALLOW" }, "plan"))).toBeNull();
+  });
+});
+
+describe("isRefusalVerdict", () => {
+  const verdict = (partial: Partial<StepVerdict>): StepVerdict => ({
+    label: "ALLOW",
+    tone: "allow",
+    source: "ALLOW",
+    reason: null,
+    bound: null,
+    approval: null,
+    ...partial,
+  });
+
+  it("names the refusal words, in every spelling the gate uses", () => {
+    for (const label of ["FORBIDDEN", "REFUSE", "REFUSED", "DENY", "DENIED", "BLOCK", "BLOCKED"]) {
+      expect(
+        isRefusalVerdict(verdict({ label, tone: "forbidden" })),
+      ).toBe(true);
+    }
+  });
+
+  it("does not call an escalation a refusal while it waits for a human", () => {
+    expect(
+      isRefusalVerdict(
+        verdict({ label: "ESCALATE", tone: "forbidden", approval: "pending" }),
+      ),
+    ).toBe(false);
+    expect(
+      isRefusalVerdict(
+        verdict({ label: "ESCALATE", tone: "forbidden", approval: "required" }),
+      ),
+    ).toBe(false);
+  });
+
+  it("calls an escalation a refusal once the human refused it", () => {
+    expect(
+      isRefusalVerdict(
+        verdict({ label: "ESCALATE", tone: "forbidden", approval: "refused" }),
+      ),
+    ).toBe(true);
+  });
+
+  it("leaves allows and bounded permissions alone", () => {
+    expect(isRefusalVerdict(verdict({}))).toBe(false);
+    expect(
+      isRefusalVerdict(verdict({ label: "CLAMPED", tone: "clamped" })),
+    ).toBe(false);
+    expect(
+      isRefusalVerdict(verdict({ label: "UNMEASURABLE", tone: "unmeasurable" })),
+    ).toBe(false);
   });
 });
 
