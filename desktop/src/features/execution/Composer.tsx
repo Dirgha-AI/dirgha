@@ -469,11 +469,11 @@ export function Composer({
             active
               ? t(
                   "composer.placeholder.active",
-                  "Send guidance or corrections to the active Turn…",
+                  "Send guidance or corrections to the active Turn… Type / for commands, @ to mention a file",
                 )
               : t(
                   "composer.placeholder.idle",
-                  "Ask Dirgha to build, inspect, or verify…",
+                  "Ask Dirgha to build, inspect, or verify… Type / for commands, @ to mention a file",
                 )
           }
           rows={1}

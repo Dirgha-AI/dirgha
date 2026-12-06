@@ -30,6 +30,10 @@ export interface DesktopUiState {
   /** The settings dialog overlays the current destination (dsh style). */
   settingsOpen: boolean;
   settingsInitialSection: SettingsSectionId | undefined;
+  /** The navigation pane is collapsed (Capy-style pane chrome, T-235). */
+  sidebarCollapsed: boolean;
+  /** The thread pane is expanded over the review pane. */
+  threadExpanded: boolean;
 }
 
 export interface DesktopUiController extends DesktopUiState {
@@ -41,6 +45,8 @@ export interface DesktopUiController extends DesktopUiState {
   openInspector(tab?: DesktopInspectorTab): void;
   closeInspector(): Promise<void>;
   toggleInspector(): Promise<void>;
+  toggleSidebar(): void;
+  toggleThreadExpanded(): void;
   setInspectorTab(tab: DesktopInspectorTab): void;
   setInspectorDirty(dirty: boolean): void;
   confirmDiscardInspectorDraft(): Promise<boolean>;
@@ -57,6 +63,8 @@ export function useDesktopUi(): DesktopUiController {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsInitialSection, setSettingsInitialSection] =
     useState<SettingsSectionId | undefined>();
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [threadExpanded, setThreadExpanded] = useState(false);
   const openSettings = useCallback((section?: SettingsSectionId) => {
     setSettingsInitialSection(section);
     setSettingsOpen(true);
@@ -85,7 +93,14 @@ export function useDesktopUi(): DesktopUiController {
     async (nextDestination: DesktopDestination) => {
       if (!(await confirmDiscardInspectorDraft())) return false;
       setDestination(nextDestination);
-      if (nextDestination !== "threads") setInspectorOpen(false);
+      if (nextDestination !== "threads") {
+        setInspectorOpen(false);
+        // The pane chrome lives in the threads view; leaving it restores the
+        // ordinary layout so a collapsed sidebar can never strand the user
+        // in a management destination with no navigation back.
+        setSidebarCollapsed(false);
+        setThreadExpanded(false);
+      }
       return true;
     },
     [confirmDiscardInspectorDraft],
@@ -106,6 +121,15 @@ export function useDesktopUi(): DesktopUiController {
     setInspectorOpen(true);
   }, [confirmDiscardInspectorDraft, inspectorOpen]);
 
+  const toggleSidebar = useCallback(
+    () => setSidebarCollapsed((current) => !current),
+    [],
+  );
+  const toggleThreadExpanded = useCallback(
+    () => setThreadExpanded((current) => !current),
+    [],
+  );
+
   return useMemo(
     () => ({
       destination,
@@ -115,6 +139,8 @@ export function useDesktopUi(): DesktopUiController {
       inspectorDirty,
       settingsOpen,
       settingsInitialSection,
+      sidebarCollapsed,
+      threadExpanded,
       setDestination,
       navigateTo,
       setSessionQuery,
@@ -123,6 +149,8 @@ export function useDesktopUi(): DesktopUiController {
       openInspector,
       closeInspector,
       toggleInspector,
+      toggleSidebar,
+      toggleThreadExpanded,
       setInspectorTab,
       setInspectorDirty,
       confirmDiscardInspectorDraft,
@@ -140,7 +168,11 @@ export function useDesktopUi(): DesktopUiController {
       sessionQuery,
       settingsOpen,
       settingsInitialSection,
+      sidebarCollapsed,
+      threadExpanded,
       toggleInspector,
+      toggleSidebar,
+      toggleThreadExpanded,
       confirmDiscardInspectorDraft,
     ],
   );

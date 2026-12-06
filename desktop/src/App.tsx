@@ -20,6 +20,9 @@ import {
   type ComposerLaunchIntent,
 } from "./features/execution/Composer";
 import { DesktopSidebar } from "./features/navigation/DesktopSidebar";
+import { PaneControls } from "./features/shell/PaneControls";
+import { StatusBar } from "./features/shell/StatusBar";
+import { TabStrip } from "./features/shell/TabStrip";
 import { ConversationSplitter } from "./features/thread/ConversationSplitter";
 import { ThreadHeader } from "./features/thread/ThreadHeader";
 import { TrustFolderDialog } from "./features/thread/TrustFolderDialog";
@@ -156,9 +159,37 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
                 )
               : null;
   const showingThreads = ui.destination === "threads";
+  // Pane chrome (T-235): expanding the thread pane takes the whole shell row,
+  // and a collapsed sidebar unmounts the same way. On a narrow window the
+  // sidebar is a drawer, never collapsed, so its menu button keeps working.
+  const sidebarHidden =
+    (ui.sidebarCollapsed || ui.threadExpanded) && !narrow;
   const inspectorVisible = Boolean(
-    showingThreads && selectedThread && ui.inspectorOpen,
+    showingThreads && selectedThread && ui.inspectorOpen && !ui.threadExpanded,
   );
+  const projectThreads = selectedProject
+    ? state.threads.filter((thread) => thread.projectId === selectedProject.id)
+    : [];
+  const activeTurnCount = state.turns.filter(
+    (turn) =>
+      turn.threadId === selectedThread?.id &&
+      ["running", "waiting_approval"].includes(turn.status),
+  ).length;
+  const selectThreadWithGuard = (threadId: string) => {
+    if (threadId === state.selectedThreadId) return;
+    void (async () => {
+      if (await ui.confirmDiscardInspectorDraft()) {
+        await controller.selectThread(threadId);
+      }
+    })();
+  };
+  const createThreadWithGuard = () => {
+    void (async () => {
+      if (await ui.confirmDiscardInspectorDraft()) {
+        await controller.createThread();
+      }
+    })();
+  };
   // On a narrower window the review panel floats over the page: it holds the
   // keyboard and Escape until it is closed, like a dialog. Its Escape layer
   // exists while the panel is open, so a dialog opened later stays above it
@@ -178,8 +209,11 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
       data-inspector={inspectorVisible}
       data-layout={narrow ? "narrow" : undefined}
       data-review={reviewFloating ? "floating" : undefined}
+      data-sidebar-collapsed={sidebarHidden || undefined}
+      data-pane-expanded={ui.threadExpanded ? "thread" : undefined}
     >
-      <DesktopSidebar
+      {sidebarHidden ? null : (
+        <DesktopSidebar
         id={NAVIGATION_ID}
         drawer={narrow ? (navigationOpen ? "open" : "closed") : undefined}
         inert={reviewFloating}
@@ -254,7 +288,8 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
           }
           await controller.deleteThread(threadId);
         }}
-      />
+        />
+      )}
 
       {navigationOpen ? (
         // A pointer target only: Escape and the menu button close it too.
@@ -287,6 +322,22 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
         />
         {showingThreads ? (
           <>
+            <div className={styles.chromeRow}>
+              <TabStrip
+                threads={projectThreads}
+                selectedThreadId={state.selectedThreadId}
+                busy={state.busy}
+                onSelectThread={selectThreadWithGuard}
+                onCreateThread={createThreadWithGuard}
+              />
+              <PaneControls
+                sidebarCollapsed={ui.sidebarCollapsed}
+                onToggleSidebar={ui.toggleSidebar}
+                threadExpanded={ui.threadExpanded}
+                onToggleThreadExpanded={ui.toggleThreadExpanded}
+                canToggleSidebar={!narrow}
+              />
+            </div>
             <ThreadHeader
               project={selectedProject}
               thread={selectedThread}
@@ -603,6 +654,15 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
           </Suspense>
         </section>
       ) : null}
+
+      <StatusBar
+        runtime={state.runtime}
+        hostKind={runtime.host?.kind}
+        project={selectedProject}
+        thread={selectedThread}
+        activeTurns={activeTurnCount}
+        queuedTurns={queuedTurns.length}
+      />
 
       {ui.settingsOpen ? (
         <Suspense fallback={null}>
