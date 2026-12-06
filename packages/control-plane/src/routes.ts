@@ -35,6 +35,7 @@ import { registerInviteRoutes } from "./workspaces/invites.ts";
 import { registerAcpRoutes } from "./acp/routes.ts";
 import { registerMcpRoutes } from "./mcp/routes.ts";
 import { registerPilotRoutes } from "./pilot/routes.ts";
+import { registerScimRoutes } from "./auth/scim-routes.ts";
 
 export function registerRoutes(router: Router, ctx: AppContext): void {
   registerHealthRoutes(router, ctx);
@@ -67,4 +68,5 @@ export function registerRoutes(router: Router, ctx: AppContext): void {
   registerAcpRoutes(router, ctx);
   registerMcpRoutes(router, ctx);
   registerPilotRoutes(router, ctx);
+  registerScimRoutes(router, ctx);
 }
