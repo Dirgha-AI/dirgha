@@ -1,0 +1,16 @@
+provider,name,category,auth_scheme,oauth,tools,read,write_tools,spend_tools,api_base
+github,GitHub,developer,bearer,yes,6,5,1,0,https://api.github.com
+slack,Slack,communication,bearer,yes,6,5,1,0,https://slack.com/api
+notion,Notion,productivity,bearer,no,6,5,1,0,https://api.notion.com/v1
+gmail,Gmail,communication,bearer,yes,4,3,1,0,https://gmail.googleapis.com/gmail/v1
+google-calendar,Google Calendar,productivity,bearer,yes,3,2,1,0,https://www.googleapis.com/calendar/v3
+google-drive,Google Drive,productivity,bearer,yes,2,2,0,0,https://www.googleapis.com/drive/v3
+linear,Linear,developer,api_key_header,no,3,2,1,0,https://api.linear.app
+sentry,Sentry,developer,bearer,no,2,2,0,0,https://sentry.io/api/0
+supabase,Supabase,developer,bearer,no,2,2,0,0,https://api.supabase.com/v1
+vercel,Vercel,developer,bearer,no,2,2,0,0,https://api.vercel.com
+stripe,Stripe,payments,basic_secret,no,4,3,0,1,https://api.stripe.com/v1
+hubspot,HubSpot,crm,bearer,yes,3,2,1,0,https://api.hubapi.com
+posthog,PostHog,analytics,bearer,no,3,3,0,0,https://us.posthog.com/api
+resend,Resend,communication,bearer,no,2,1,1,0,https://api.resend.com
+microsoft-graph,Outlook / Microsoft Graph,communication,bearer,yes,3,2,1,0,https://graph.microsoft.com/v1.0

@@ -1,0 +1,21 @@
+{
+  "name": "@dirgha/integrations",
+  "version": "0.1.0",
+  "description": "Self-hosted, governed integration gateway for agents — Dirgha package. Credential vault, policy gate, signed audit receipts, MCP and HTTP APIs. Zero npm dependencies.",
+  "type": "module",
+  "private": true,
+  "license": "Apache-2.0",
+  "bin": {
+    "dirgha-integrations": "./src/cli.mjs",
+    "dirgha-integrations-mcp": "./src/mcp.mjs"
+  },
+  "scripts": {
+    "test": "node --test \"test/**/*.test.mjs\"",
+    "start": "node src/server.mjs",
+    "mcp": "node src/mcp.mjs",
+    "discover": "node scripts/discover.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

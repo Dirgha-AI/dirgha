@@ -63,6 +63,7 @@ import { demoSubcommand } from './demo.js';
 import { teleopSubcommand } from './teleop.js';
 import { desktopSubcommand } from './desktop.js';
 import { clusterSubcommand } from './cluster.js';
+import { integrationsSubcommand } from './integrations.js';
 import { agentSubcommand } from './agent.js';
 
 export const subcommands: Subcommand[] = [
@@ -108,6 +109,7 @@ export const subcommands: Subcommand[] = [
   teleopSubcommand,
   desktopSubcommand,
   clusterSubcommand,
+  integrationsSubcommand,
   agentSubcommand,
 ];
 
