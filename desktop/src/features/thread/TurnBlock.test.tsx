@@ -83,6 +83,7 @@ interface TurnView {
   goalOutcome?: GoalOutcome | null;
   onSelectItem?: (itemId: string) => void;
   onOpenInspector?: (tab?: string) => void;
+  onConfigureModel?: () => void;
 }
 
 function turnBlock(items: Item[], view: TurnView = {}) {
@@ -112,6 +113,7 @@ function turnBlock(items: Item[], view: TurnView = {}) {
       onRespondToApproval={vi.fn()}
       onRetryTurn={vi.fn()}
       onCancelQueuedTurn={vi.fn()}
+      onConfigureModel={view.onConfigureModel}
     />
   );
 }
@@ -646,5 +648,36 @@ describe("TurnBlock", () => {
     );
     expect(unrecorded.get("border-left-style")).toBe("dotted");
     expect(allow.get("border-left-style")).toBeUndefined();
+  });
+
+  it("offers Configure model action when a turn fails from a missing API key", () => {
+    const onConfigureModel = vi.fn();
+    renderTurn(
+      [item("user", 1, "user_message", turn.prompt, { text: turn.prompt })],
+      {
+        status: "failed",
+        errorCode: "MISSING_API_KEY",
+        errorMessage: "No API key configured for provider openai.",
+        onConfigureModel,
+      },
+    );
+
+    const configureButton = screen.getByRole("button", { name: "Configure model" });
+    fireEvent.click(configureButton);
+    expect(onConfigureModel).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not show Configure model action for non-credential failures", () => {
+    renderTurn(
+      [item("user", 1, "user_message", turn.prompt, { text: turn.prompt })],
+      {
+        status: "failed",
+        errorCode: "COMMAND_FAILED",
+        errorMessage: "Command exited with status 2.",
+        onConfigureModel: vi.fn(),
+      },
+    );
+
+    expect(screen.queryByRole("button", { name: "Configure model" })).toBeNull();
   });
 });

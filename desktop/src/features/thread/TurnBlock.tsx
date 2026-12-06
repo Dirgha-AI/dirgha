@@ -14,6 +14,7 @@ import {
   RotateCcw,
   ScrollText,
   Search,
+  Settings2,
   Sparkles,
   Target,
   TerminalSquare,
@@ -83,6 +84,7 @@ interface TurnBlockProps {
   onRespondToApproval(approvalId: string, decision: ApprovalDecision): void;
   onRetryTurn(turnId: string): void;
   onCancelQueuedTurn(turnId: string): void;
+  onConfigureModel?: () => void;
   /** The thread's artifacts, so artifact chips can render in place. */
   runtime?: ClientRuntime;
   artifacts?: Artifact[];
@@ -783,6 +785,17 @@ function timelineItems(group: ConversationTurn): Item[] {
   );
 }
 
+export function isMissingModelOrKeyError(
+  errorMessage: string | null | undefined,
+  errorCode?: string | null,
+): boolean {
+  if (errorCode && /(?:KEY|MODEL|PROVIDER)/i.test(errorCode)) return true;
+  if (!errorMessage) return false;
+  return /\b(?:api[_\s-]*key|credential|missing\s+key|no\s+(?:api\s*)?key|no\s+model|model\s+not\s+configured|provider\s+(?:not\s+configured|missing|unavailable)|connect\s+(?:a\s+)?model|ollama)\b/i.test(
+    errorMessage,
+  );
+}
+
 export function TurnBlock({
   group,
   approvalsByItem,
@@ -793,6 +806,7 @@ export function TurnBlock({
   onRespondToApproval,
   onRetryTurn,
   onCancelQueuedTurn,
+  onConfigureModel,
   transcriptMode,
   following,
   goalOutcome,
@@ -970,6 +984,12 @@ export function TurnBlock({
       {errorMessage ? <p className={styles.runError}>{errorMessage}</p> : null}
       {failed || lastExecutionItem ? (
         <div className={styles.runActions}>
+          {failed && onConfigureModel && isMissingModelOrKeyError(errorMessage, group.turn?.errorCode) ? (
+            <button type="button" onClick={onConfigureModel} disabled={busy}>
+              <Settings2 size={14} />
+              {t("turn.configureModel", "Configure model")}
+            </button>
+          ) : null}
           {failed && turnId ? (
             <button
               type="button"

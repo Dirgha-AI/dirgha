@@ -44,6 +44,7 @@ interface ThreadConversationProps {
   onRespondToApproval(approvalId: string, decision: ApprovalDecision): void;
   onRetryTurn(turnId: string): void;
   onCancelQueuedTurn(turnId: string): void;
+  onConfigureModel?: () => void;
   /** RPC runtime + thread artifacts, so artifact chips can render in place. */
   runtime?: ClientRuntime;
   artifacts?: Artifact[];
@@ -72,6 +73,7 @@ export function ThreadConversation({
   onRespondToApproval,
   onRetryTurn,
   onCancelQueuedTurn,
+  onConfigureModel,
   runtime,
   artifacts,
 }: ThreadConversationProps) {
@@ -292,6 +294,7 @@ export function ThreadConversation({
               onRespondToApproval={onRespondToApproval}
               onRetryTurn={onRetryTurn}
               onCancelQueuedTurn={onCancelQueuedTurn}
+              onConfigureModel={onConfigureModel}
               runtime={runtime}
               artifacts={artifacts}
             />

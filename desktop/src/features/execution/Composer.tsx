@@ -868,8 +868,12 @@ export function Composer({
         <span>
           {active
             ? busyEnter === "queue"
-              ? t("composer.hint.queueSteer", `↵ queue · ${modKey()}↵ steer`)
-              : t("composer.hint.steerQueue", `↵ steer · ${modKey()}↵ queue`)
+              ? t("composer.hint.queueSteer", "↵ queue · {{modKey}}↵ steer", {
+                  modKey: modKey(),
+                })
+              : t("composer.hint.steerQueue", "↵ steer · {{modKey}}↵ queue", {
+                  modKey: modKey(),
+                })
             : t("composer.hint.send", "↵ send")}{" "}
           · {t("composer.hint.newline", `${shiftKey()}↵ newline`)}
         </span>
