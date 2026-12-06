@@ -121,6 +121,10 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
   const activeWorkflow = latestWorkflow
     ? ["queued", "running", "waiting"].includes(latestWorkflow.status)
     : false;
+  const hasConfiguredModel = state.settings
+    ? state.settings.providers.some((provider) => provider.configured) ||
+      state.settings.models.length > 0
+    : true;
   const workspaceAvailable = projectCanExecute(selectedProject);
   const threadUnreadable =
     selectedThread !== null && state.unreadableThreadId === selectedThread.id;
@@ -312,6 +316,7 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
             <section className={styles.threadViewport}>
               {!selectedProject ? (
                 <OnboardingLaunchpad
+                  hasConfiguredModel={hasConfiguredModel}
                   onOpenProject={() => {
                     void (async () => {
                       if (await ui.confirmDiscardInspectorDraft()) {
@@ -349,7 +354,9 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
                       {t("app.noSessions.newThread", "New Session")}
                     </button>
                     <span>
-                      {t("app.noSessions.shortcut", `${modKey()}N from anywhere`)}
+                      {t("app.noSessions.shortcut", "{{modKey}}N from anywhere", {
+                        modKey: modKey(),
+                      })}
                     </span>
                   </div>
                 </div>
@@ -410,6 +417,7 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
                       onCancelQueuedTurn={(turnId) =>
                         void controller.interruptTurn(turnId)
                       }
+                      onConfigureModel={() => ui.openSettings("models")}
                     />
                   </SessionFolderContext.Provider>
                 </Suspense>
