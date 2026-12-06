@@ -694,6 +694,322 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX IF NOT EXISTS contact_submissions_created_idx
     ON contact_submissions(created_at DESC);
   `,
+  `
+  -- Pilot OS. A paid engagement is an intake, a deterministic qualification, a
+  -- proposal that is only ever recorded (this process never sends it), a
+  -- signature handoff, an onboarding checklist and a lifecycle whose three
+  -- irreversible steps each need a stored human approval. Additive only: no
+  -- existing table is altered.
+  CREATE TABLE IF NOT EXISTS pilot_requests (
+    id                 TEXT PRIMARY KEY,
+    -- The opaque id the requester keeps. It is the only key the public status
+    -- endpoint accepts, so it must not be derivable from the row.
+    public_id          TEXT NOT NULL UNIQUE,
+    workspace_id       TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    org                TEXT NOT NULL,
+    contact_name       TEXT NOT NULL,
+    contact_email      TEXT NOT NULL,
+    target             TEXT NOT NULL,
+    target_kind        TEXT NOT NULL CHECK (target_kind IN ('repo','url')),
+    scope              TEXT NOT NULL,
+    data_sensitivity   TEXT NOT NULL
+                         CHECK (data_sensitivity IN ('public','internal','confidential','regulated')),
+    timeline           TEXT NOT NULL
+                         CHECK (timeline IN ('immediate','this_quarter','next_quarter','exploring')),
+    budget_band        TEXT NOT NULL
+                         CHECK (budget_band IN ('under_5k','5k_15k','15k_40k','40k_plus','undisclosed')),
+    -- Always 1: an intake without consent is refused before it is stored. The
+    -- column exists so the stored record says consent was given.
+    consent            INTEGER NOT NULL CHECK (consent IN (0,1)),
+    source             TEXT NOT NULL,
+    honeypot           TEXT NOT NULL CHECK (honeypot IN ('clean','tripped')),
+    stage              TEXT NOT NULL
+                         CHECK (stage IN ('intake','qualified','proposed','signed','onboarding','running','review','closed')),
+    -- The scorer's own output: version, score, thresholds, band and per-field
+    -- points. Stored verbatim so a decision can be replayed, never recomputed
+    -- with new weights.
+    qualification_json TEXT NOT NULL,
+    created_at         TEXT NOT NULL,
+    updated_at         TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS pilot_requests_stage_idx
+    ON pilot_requests(workspace_id, stage, created_at DESC);
+  CREATE INDEX IF NOT EXISTS pilot_requests_email_idx
+    ON pilot_requests(contact_email, created_at DESC);
+
+  CREATE TABLE IF NOT EXISTS pilot_proposals (
+    id                TEXT PRIMARY KEY,
+    request_id        TEXT NOT NULL REFERENCES pilot_requests(id) ON DELETE CASCADE,
+    version           INTEGER NOT NULL,
+    scope_summary     TEXT NOT NULL,
+    price_band        TEXT NOT NULL
+                        CHECK (price_band IN ('under_5k','5k_15k','15k_40k','40k_plus','undisclosed')),
+    deliverables_json TEXT NOT NULL,
+    exclusions_json   TEXT NOT NULL,
+    -- A reference to the document a signature attaches to. Not a URL this
+    -- process fetches, and not an e-sign integration.
+    document_ref      TEXT NOT NULL,
+    status            TEXT NOT NULL DEFAULT 'draft'
+                        CHECK (status IN ('draft','sent','signed','declined')),
+    status_note       TEXT,
+    signers_json      TEXT NOT NULL,
+    created_by        TEXT NOT NULL,
+    created_at        TEXT NOT NULL,
+    updated_at        TEXT NOT NULL,
+    sent_at           TEXT,
+    decided_at        TEXT,
+    UNIQUE (request_id, version)
+  );
+  CREATE INDEX IF NOT EXISTS pilot_proposals_request_idx
+    ON pilot_proposals(request_id, version DESC);
+
+  -- One decision per gate. A refusal is final, and a second approval cannot
+  -- overwrite the first: the primary key is the audit guarantee.
+  CREATE TABLE IF NOT EXISTS pilot_approvals (
+    id               TEXT PRIMARY KEY,
+    request_id       TEXT NOT NULL REFERENCES pilot_requests(id) ON DELETE CASCADE,
+    gate             TEXT NOT NULL CHECK (gate IN ('qualified','signed','running')),
+    decision         TEXT NOT NULL CHECK (decision IN ('approved','refused')),
+    approver_user_id TEXT NOT NULL,
+    approver_email   TEXT NOT NULL,
+    note             TEXT,
+    decided_at       TEXT NOT NULL,
+    UNIQUE (request_id, gate)
+  );
+
+  CREATE TABLE IF NOT EXISTS pilot_onboarding (
+    request_id         TEXT PRIMARY KEY REFERENCES pilot_requests(id) ON DELETE CASCADE,
+    kickoff_done       INTEGER NOT NULL DEFAULT 0 CHECK (kickoff_done IN (0,1)),
+    access_done        INTEGER NOT NULL DEFAULT 0 CHECK (access_done IN (0,1)),
+    data_handling_done INTEGER NOT NULL DEFAULT 0 CHECK (data_handling_done IN (0,1)),
+    success_criteria   TEXT,
+    owner              TEXT,
+    updated_by         TEXT NOT NULL,
+    updated_at         TEXT NOT NULL
+  );
+
+  -- Append-only audit: intake, every gate decision, every status change, every
+  -- stage move. The row it describes may be closed; the history is not.
+  CREATE TABLE IF NOT EXISTS pilot_events (
+    id          TEXT PRIMARY KEY,
+    request_id  TEXT NOT NULL REFERENCES pilot_requests(id) ON DELETE CASCADE,
+    type        TEXT NOT NULL,
+    detail_json TEXT NOT NULL,
+    actor       TEXT NOT NULL,
+    created_at  TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS pilot_events_request_idx
+    ON pilot_events(request_id, created_at);
+  `,
+  `
+  -- Pilot OS hardening (dirgha-M8). Idempotent by construction: every statement
+  -- is additive (IF NOT EXISTS), so re-applying it converges instead of failing
+  -- and no existing row is rewritten or removed.
+  --
+  -- Intake idempotency. Only the SHA-256 of the caller's Idempotency-Key is
+  -- stored, scoped to the one pilot workspace, so a replay can find the original
+  -- request without keeping the raw key (or any other secret) at rest.
+  CREATE TABLE IF NOT EXISTS pilot_intake_idempotency (
+    workspace_id TEXT NOT NULL,
+    key_hash     TEXT NOT NULL,
+    request_id   TEXT NOT NULL REFERENCES pilot_requests(id) ON DELETE CASCADE,
+    created_at   TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, key_hash)
+  );
+  CREATE INDEX IF NOT EXISTS pilot_intake_idempotency_request_idx
+    ON pilot_intake_idempotency(request_id);
+
+  -- The admin queue reads newest-first and filters by stage or by the stored
+  -- qualification band. pilot_requests_stage_idx already covers the stage
+  -- filter; these two cover the unfiltered and band-filtered scans so a cursor
+  -- page never walks rows it will discard. public_id already carries the
+  -- UNIQUE index the public status route looks up, so it needs no second one.
+  CREATE INDEX IF NOT EXISTS pilot_requests_queue_idx
+    ON pilot_requests(workspace_id, created_at DESC);
+  CREATE INDEX IF NOT EXISTS pilot_requests_band_idx
+    ON pilot_requests(workspace_id, json_extract(qualification_json, '$.band'), created_at DESC);
+
+  -- The audit is append-only in the database, not only by convention in this
+  -- process: a stage move can be inserted but never rewritten. Deletion is left
+  -- to the parent cascade (tenant deletion) because that is the retention path,
+  -- not an edit of the record.
+  CREATE TRIGGER IF NOT EXISTS pilot_events_no_update
+  BEFORE UPDATE ON pilot_events
+  BEGIN
+    SELECT RAISE(ABORT, 'pilot_events is append-only');
+  END;
+  `,
+  `
+  -- Pilot OS retention (dirgha-M9). Additive and idempotent.
+  --
+  -- A purge removes finished requests and, by cascade, their proposals,
+  -- approvals, onboarding and audit trail. That is deliberate but must never
+  -- be silent, so the deletion is recorded here with the window it used, how
+  -- many rows went and who asked. The run row outlives the requests.
+  CREATE TABLE IF NOT EXISTS pilot_retention_runs (
+    id           TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    cutoff       TEXT NOT NULL,
+    deleted      INTEGER NOT NULL,
+    actor        TEXT NOT NULL,
+    created_at   TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS pilot_retention_runs_workspace_idx
+    ON pilot_retention_runs(workspace_id, created_at DESC);
+  `,
+  `
+  -- Pilot SOW documents (dirgha-M10). Additive and idempotent.
+  --
+  -- The rendered Markdown is the snapshot a proposal version was sent as, kept
+  -- beside the SHA-256 of those exact bytes. HTML is derived from this snapshot
+  -- on read, so a later template or dependency upgrade cannot rewrite an old
+  -- proposal. A legacy proposal created before this table simply has no row and
+  -- is refused as un-rendered rather than reconstructed from today's fields.
+  CREATE TABLE IF NOT EXISTS pilot_proposal_documents (
+    proposal_id             TEXT PRIMARY KEY REFERENCES pilot_proposals(id) ON DELETE CASCADE,
+    template_id             TEXT NOT NULL,
+    start_date              TEXT NOT NULL,
+    end_date                TEXT NOT NULL,
+    acceptance_criteria_json TEXT NOT NULL,
+    markdown                TEXT NOT NULL,
+    sha256                  TEXT NOT NULL,
+    rendered_at             TEXT NOT NULL
+  );
+
+  -- Once a proposal has been sent, its content is a statement that the client
+  -- may have seen. Status fields may still move (sent -> signed/declined); the
+  -- terms may not. A revision is a new row with a higher version.
+  CREATE TRIGGER IF NOT EXISTS pilot_proposals_content_immutable
+  BEFORE UPDATE ON pilot_proposals
+  WHEN OLD.status IN ('sent','signed') AND (
+       NEW.version IS NOT OLD.version
+    OR NEW.request_id IS NOT OLD.request_id
+    OR NEW.scope_summary IS NOT OLD.scope_summary
+    OR NEW.price_band IS NOT OLD.price_band
+    OR NEW.deliverables_json IS NOT OLD.deliverables_json
+    OR NEW.exclusions_json IS NOT OLD.exclusions_json
+    OR NEW.document_ref IS NOT OLD.document_ref
+    OR NEW.signers_json IS NOT OLD.signers_json
+    OR NEW.created_by IS NOT OLD.created_by
+    OR NEW.created_at IS NOT OLD.created_at
+  )
+  BEGIN
+    SELECT RAISE(ABORT, 'pilot proposal content is immutable once sent');
+  END;
+
+  -- The snapshot is write-once from the moment its proposal is sent. This is
+  -- separate from the proposal trigger because the two rows are independent.
+  CREATE TRIGGER IF NOT EXISTS pilot_proposal_documents_immutable
+  BEFORE UPDATE ON pilot_proposal_documents
+  WHEN (SELECT status FROM pilot_proposals WHERE id = OLD.proposal_id) IN ('sent','signed')
+  BEGIN
+    SELECT RAISE(ABORT, 'pilot proposal document is immutable once sent');
+  END;
+  `,
+  `
+  -- Pilot delivery runs (dirgha-M11). Additive and idempotent.
+  --
+  -- A run is the gated record of the work behind one pilot: queued, running,
+  -- review, closed, with blocked as the only side state. The run stores the
+  -- human approval that opened it (actor, time, reason), the evidence bundle
+  -- reference a close needs, the review note and the outcome. It carries no
+  -- contact data: the request it points at owns that.
+  CREATE TABLE IF NOT EXISTS pilot_delivery_runs (
+    id                   TEXT PRIMARY KEY,
+    request_id           TEXT NOT NULL REFERENCES pilot_requests(id) ON DELETE CASCADE,
+    state                TEXT NOT NULL DEFAULT 'queued'
+                           CHECK (state IN ('queued','running','review','closed','blocked')),
+    -- Who is accountable for delivery. A name or a role label, never an address.
+    owner                TEXT NOT NULL,
+    outcome              TEXT CHECK (outcome IN ('delivered','abandoned','failed')),
+    review_note          TEXT,
+    -- An operator-supplied reference to the bundle a reviewer reads. The process
+    -- never opens it; it is recorded so the close can be checked later.
+    evidence_bundle_path TEXT,
+    blocked_reason       TEXT,
+    -- Where a blocked run paused, so an unblock resumes instead of replaying.
+    resume_state         TEXT CHECK (resume_state IN ('queued','running','review')),
+    -- The run's own gate. One decision, recorded once; a refusal is final.
+    approval_decision    TEXT CHECK (approval_decision IN ('approved','refused')),
+    approved_by          TEXT,
+    approved_at          TEXT,
+    approval_reason      TEXT,
+    started_at           TEXT,
+    ended_at             TEXT,
+    created_at           TEXT NOT NULL,
+    updated_at           TEXT NOT NULL,
+    -- The approval is one record with three parts or none: an actor without a
+    -- time (or a reason) is exactly the kind of half-record this gate exists to
+    -- prevent.
+    CHECK ((approval_decision IS NULL) = (approved_by IS NULL)),
+    CHECK ((approval_decision IS NULL) = (approved_at IS NULL)),
+    CHECK ((approval_decision IS NULL) = (approval_reason IS NULL))
+  );
+  CREATE INDEX IF NOT EXISTS pilot_delivery_runs_request_idx
+    ON pilot_delivery_runs(request_id, created_at DESC);
+
+  -- One live run per pilot request. A closed run does not occupy the slot, so a
+  -- second engagement - or a retry after an abandonment - can be opened.
+  CREATE UNIQUE INDEX IF NOT EXISTS pilot_delivery_runs_live_idx
+    ON pilot_delivery_runs(request_id)
+    WHERE state <> 'closed';
+
+  -- The evidence ledger for one run. The path is an opaque reference (a local
+  -- bundle, an object-store key, a ticket id) that nothing in this process
+  -- fetches. The kind is a bounded label so the public status can say what the
+  -- latest evidence is without exposing the path itself.
+  CREATE TABLE IF NOT EXISTS pilot_delivery_evidence (
+    id          TEXT PRIMARY KEY,
+    run_id      TEXT NOT NULL REFERENCES pilot_delivery_runs(id) ON DELETE CASCADE,
+    path        TEXT NOT NULL,
+    kind        TEXT NOT NULL CHECK (kind IN ('trace','report','log','artifact','other')),
+    recorded_by TEXT NOT NULL,
+    recorded_at TEXT NOT NULL,
+    UNIQUE (run_id, path)
+  );
+  CREATE INDEX IF NOT EXISTS pilot_delivery_evidence_run_idx
+    ON pilot_delivery_evidence(run_id, recorded_at ASC);
+
+  -- A closed run is a statement of fact: it cannot be reopened, renamed or
+  -- re-closed with a different outcome. A correction is a new run.
+  CREATE TRIGGER IF NOT EXISTS pilot_delivery_runs_closed_final
+  BEFORE UPDATE ON pilot_delivery_runs
+  WHEN OLD.state = 'closed'
+  BEGIN
+    SELECT RAISE(ABORT, 'a closed delivery run is final');
+  END;
+
+  -- The approval record is append-once. A second decision, or an edit to the
+  -- actor/time/reason, would rewrite the audit; SQLite refuses it here even if
+  -- a future route forgets the guard.
+  CREATE TRIGGER IF NOT EXISTS pilot_delivery_runs_approval_immutable
+  BEFORE UPDATE ON pilot_delivery_runs
+  WHEN OLD.approval_decision IS NOT NULL AND (
+       NEW.approval_decision IS NOT OLD.approval_decision
+    OR NEW.approved_by IS NOT OLD.approved_by
+    OR NEW.approved_at IS NOT OLD.approved_at
+    OR NEW.approval_reason IS NOT OLD.approval_reason
+  )
+  BEGIN
+    SELECT RAISE(ABORT, 'a delivery approval decision is immutable');
+  END;
+
+  -- Evidence may be appended to a live run, never to a closed one, and a
+  -- recorded path is never rewritten. Deletion happens only through the parent
+  -- request cascade, which is the retention path, not an edit.
+  CREATE TRIGGER IF NOT EXISTS pilot_delivery_evidence_closed_refused
+  BEFORE INSERT ON pilot_delivery_evidence
+  WHEN (SELECT state FROM pilot_delivery_runs WHERE id = NEW.run_id) = 'closed'
+  BEGIN
+    SELECT RAISE(ABORT, 'a closed delivery run accepts no evidence');
+  END;
+
+  CREATE TRIGGER IF NOT EXISTS pilot_delivery_evidence_immutable
+  BEFORE UPDATE ON pilot_delivery_evidence
+  BEGIN
+    SELECT RAISE(ABORT, 'delivery evidence is append-only');
+  END;
+  `,
 ];
 
 export function migrate(db: DatabaseSync): void {

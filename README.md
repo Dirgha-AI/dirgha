@@ -74,8 +74,9 @@ Switch profiles per session (`--profile team`, `--lokahi`, `--arniko`), or deplo
 - **Any model, cloud or offline.** Bring your own keys for the providers above, or run fully offline against Ollama and llama.cpp.
 - **Loopback SSE gateway.** Put deterministic Lokahi enforcement in front of Claude Code, Codex, OpenCode or Gemini CLI over `127.0.0.1`, with no proxy fees and no inbound ports.
 - **Host-scoped execution with offline-verifiable receipts.** A host is identified by its Ed25519 key fingerprint, never a hostname. `dirgha-hostd` runs one verb and every action seals a per-host ledger segment that verifies offline with `dirgha evidence verify`, with the daemon stopped. **The transport off the machine is not deployed yet**: the Noise XX channel (`crates/dirgha-channel`) and the relay (`crates/dirgha-relay`) exist, but the relay runs on loopback for the demo, so today the whole path is local. See [`docs/host-exec.md`](docs/host-exec.md) and [`docs/host-transport.md`](docs/host-transport.md).
-- **A 24-tool Rust MCP kernel, plus Exa search.** Connect any local stdio or remote Streamable HTTP MCP server, expose the native Rust kernel over MCP (`dirgha-native-host --mcp`), or use the built-in keyless Exa MCP search.
+- **A Rust MCP kernel, plus Exa search.** Connect any local stdio or remote Streamable HTTP MCP server, expose the native Rust kernel over MCP (`dirgha-native-host --mcp`) — the served [tool registry](docs/mcp-tools.md) is generated from the binary's own `tools/list` reply — or use the built-in keyless Exa MCP search.
 - **Built-in Arniko security scanning.** Run `dirgha scan --builtin --sarif` offline, or orchestrate locally installed `gitleaks`, `semgrep` and `trivy` into an OASIS SARIF v2.1.0 report. A binary that is missing is reported as missing, never as a clean result.
+- **Governed third-party integrations.** `dirgha integrations` connects agents to Gmail, GitHub, Slack, Notion, Stripe and more through a self-hosted gateway ([`packages/integrations`](packages/integrations)): credentials encrypted at rest and injected server-side, writes gated by approval, spend gated by mandate caps, every call written to a hash-chained audit log. No third-party integration cloud holds your users' tokens.
 - **Desktop client and sidecar.** The bundled Tauri desktop app (`desktop/`) is backed by the JSON-RPC sidecar (`app_server/`), with sandboxed artifact previews and progressive streaming.
 - **MuJoCo robotics evaluation.** Run seeded simulation rollouts (`dirgha eval-robot`) with confidence intervals, CSP-escaped HTML replays, and 45-second fail-closed S2 human approvals.
 
@@ -83,10 +84,10 @@ Switch profiles per session (`--profile team`, `--lokahi`, `--arniko`), or deplo
 
 Dirgha is part of the [Dirgha AI](https://github.com/Dirgha-AI) open-source stack:
 
-- **[`Dirgha-AI/dirgha`](https://github.com/Dirgha-AI/dirgha)** (`v2.0.4`, Apache-2.0) — Runtime, loopback gateway, host execution, and this desktop client. Subpackage: [`packages/control-plane`](packages/control-plane) (self-hosted control plane). The deterministic Lokahi tool gate ships inside `@dirgha/code` at [`src/sdk`](src/sdk) (`DirghaGate`, `DirghaStreamGuard`, Vercel AI and MCP adapters); it is not a separately published npm package.
-- **[`Dirgha-AI/arniko`](https://github.com/Dirgha-AI/arniko)** (`v0.2.1`, Apache-2.0 OR MPL-2.0) — Pre-release code, IaC, container and supply-chain scanning that states what it proved.
-- **[`Dirgha-AI/lokahi`](https://github.com/Dirgha-AI/lokahi)** (`v1.3.1`, Apache-2.0) — The deterministic, fail-closed policy engine for MCP and VLA robots.
-- **[`Dirgha-AI/abundance`](https://github.com/Dirgha-AI/abundance)** (`v0.1.1` preview, Apache-2.0) — Non-custodial spend authority and payment rail for agents.
+- **[`Dirgha-AI/dirgha`](https://github.com/Dirgha-AI/dirgha)** ([releases](https://github.com/Dirgha-AI/dirgha/releases), Apache-2.0) — Runtime, loopback gateway, host execution, and this desktop client. Subpackages: [`packages/control-plane`](packages/control-plane) (self-hosted control plane) and [`packages/integrations`](packages/integrations) (governed third-party app gateway: vaulted credentials, policy-gated execution, signed audit). The deterministic Lokahi tool gate ships inside `@dirgha/code` at [`src/sdk`](src/sdk) (`DirghaGate`, `DirghaStreamGuard`, Vercel AI and MCP adapters); it is not a separately published npm package.
+- **[`Dirgha-AI/arniko`](https://github.com/Dirgha-AI/arniko)** ([releases](https://github.com/Dirgha-AI/arniko/releases), Apache-2.0 OR MPL-2.0) — Pre-release code, IaC, container and supply-chain scanning that states what it proved.
+- **[`Dirgha-AI/lokahi`](https://github.com/Dirgha-AI/lokahi)** ([releases](https://github.com/Dirgha-AI/lokahi/releases), Apache-2.0) — The deterministic, fail-closed policy engine for MCP and VLA robots.
+- **[`Dirgha-AI/abundance`](https://github.com/Dirgha-AI/abundance)** ([releases](https://github.com/Dirgha-AI/abundance/releases), Apache-2.0) — Non-custodial spend authority and payment rail for agents.
 
 ## Documentation and scope
 
@@ -94,7 +95,7 @@ In-depth guides live under [`docs/`](docs/): [getting started](docs/getting-star
 
 **Known limits:**
 
-- The full TypeScript and Rust test suite (152 workspace tests across 13 crates) is verified on Linux.
+- The full TypeScript and Rust test suite is verified on Linux in CI; the current result is in the CI run history for [the CI workflow](.github/workflows/ci.yml), not a count kept in this file.
 - **Remote execution is a loopback slice.** `hostd` binds `127.0.0.1`. There is no relay deployment, no reconnect or queueing, no key rotation or revocation, and one action runs at a time; a dropped connection exits the daemon and the operator restarts it.
 - Dirgha and Lokahi are application-layer controls. They do not replace OS or container isolation. An independent penetration test is scheduled work, not yet obtained.
 - **Compliance:** SOC 2 Type I and II, ISO 27001 and an independent penetration test are roadmap items, not yet obtained. The same status is published in the [DPA](https://dirgha.ai/dpa).

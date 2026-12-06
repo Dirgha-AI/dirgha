@@ -96,6 +96,10 @@ export const undoSubcommand: Subcommand = {
   name: 'undo',
   description: 'Roll back the last N turns of a session (non-destructive — keeps a .bak)',
   async run(argv): Promise<number> {
+    if (argv.includes('--help') || argv.includes('-h') || argv[0] === 'help') {
+      stdout.write(`${usage()}\n`);
+      return 0;
+    }
     const json = argv.includes('--json');
     const list = argv.includes('--list');
     const sessionFlag = parseFlag(argv, 'session');

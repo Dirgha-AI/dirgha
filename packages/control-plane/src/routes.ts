@@ -34,6 +34,7 @@ import { registerRunCommentRoutes } from "./runs/comments.ts";
 import { registerInviteRoutes } from "./workspaces/invites.ts";
 import { registerAcpRoutes } from "./acp/routes.ts";
 import { registerMcpRoutes } from "./mcp/routes.ts";
+import { registerPilotRoutes } from "./pilot/routes.ts";
 
 export function registerRoutes(router: Router, ctx: AppContext): void {
   registerHealthRoutes(router, ctx);
@@ -65,4 +66,5 @@ export function registerRoutes(router: Router, ctx: AppContext): void {
   registerInviteRoutes(router, ctx);
   registerAcpRoutes(router, ctx);
   registerMcpRoutes(router, ctx);
+  registerPilotRoutes(router, ctx);
 }

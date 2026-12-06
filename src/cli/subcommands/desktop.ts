@@ -48,6 +48,13 @@ export const desktopSubcommand: Subcommand = {
   aliases: ["ui", "workbench"],
   description: "Launch Dirgha Desktop execution workbench (Tauri / React 19)",
   async run(argv: string[], ctx: SubcommandCtx): Promise<number> {
+    if (argv.includes("--help") || argv.includes("-h") || argv[0] === "help") {
+      stdout.write(
+        "usage: dirgha desktop [--port=<n>] [--dev] [--json]\n" +
+          "  Open at http://127.0.0.1:1420; --dev runs the Vite dev server, --json prints URL JSON and keeps serving\n",
+      );
+      return 0;
+    }
     const isDev = argv.includes("--dev");
     const json = argv.includes("--json");
     const port = parsePort(argv);

@@ -196,6 +196,10 @@ export const modelsSubcommand: Subcommand = {
     const json = argv.includes('--json');
     const args = argv.filter(a => a !== '--json');
     const [op, arg] = args;
+    if (op === '--help' || op === '-h' || op === 'help') {
+      stdout.write(`${usage()}\n  dirgha models refresh\n  dirgha models cache\n`);
+      return 0;
+    }
     if (!op || op === 'list') return runList(json);
     if (op === 'default') return runDefault(arg);
     if (op === 'info') {

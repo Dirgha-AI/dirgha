@@ -182,6 +182,10 @@ export const keysSubcommand: Subcommand = {
   description: 'Manage BYOK API keys at ~/.dirgha/keys.json',
   async run(argv): Promise<number> {
     const [op, envVar, value] = argv;
+    if (op === '--help' || op === '-h' || op === 'help') {
+      stdout.write(`${usage()}\n`);
+      return 0;
+    }
     if (!op || op === 'list') return runList();
 
     if (op === 'pool') return runPool(argv.slice(1));

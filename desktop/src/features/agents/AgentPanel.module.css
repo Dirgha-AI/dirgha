@@ -1,0 +1,259 @@
+/* Agent panel (dirgha-M20, auto-refresh dirgha-M25). Page frame, header,
+   buttons and form controls come from ManagementWorkspace.module.css (the
+   house management-page pattern); this file owns only what is specific to
+   mailbox/tasks.
+
+   M25 introduces no visual transition at all (a refresh swaps text in place),
+   so there is nothing for `prefers-reduced-motion` to suppress; any future
+   transition must be wrapped in that media query here. */
+
+.sessionBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px;
+  margin-bottom: 22px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.sessionBar label {
+  display: grid;
+  gap: 6px;
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+}
+
+.sessionBar input {
+  width: min(280px, 70vw);
+  min-height: 36px;
+  padding: 7px 11px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background-color: var(--surface-raised);
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+}
+
+.sessionBar select {
+  min-height: 36px;
+  padding: 0 32px 0 11px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background-color: var(--surface-raised);
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+}
+
+/* The aria-live region: one sentence per refresh batch (a count delta), read
+   by assistive tech without a visible block appearing. */
+.visuallyHidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  border: 0;
+  white-space: nowrap;
+}
+
+/* Visible keyboard focus on every interactive element of the panel; the
+   management stylesheet styles mouse focus for inputs, so the panel states
+   its own :focus-visible rule rather than relying on it. */
+.panel :focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 2px;
+}
+
+.section {
+  margin-top: 34px;
+}
+
+.messageList,
+.taskList {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.messageCard,
+.taskCard {
+  padding: 14px 16px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+}
+
+.messageHead,
+.taskHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.messageHead strong,
+.taskHead strong {
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+}
+
+.messageBody {
+  margin: 10px 0 0;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin: 10px 0 0;
+  color: var(--text-tertiary);
+  font-size: var(--text-2xs);
+}
+
+.meta code {
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+/* State chips always carry their text label; colour only reinforces it.
+   The panel never distinguishes a state by colour alone. */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  color: var(--text-secondary);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-semibold);
+  letter-spacing: 0.02em;
+  text-transform: capitalize;
+  white-space: nowrap;
+}
+
+.chip[data-state="completed"],
+.chip[data-state="read"] {
+  border-color: var(--success);
+  color: var(--success);
+}
+
+.chip[data-state="working"],
+.chip[data-state="delivered"] {
+  border-color: var(--signal);
+  color: var(--signal);
+}
+
+.chip[data-state="input-required"],
+.chip[data-state="submitted"],
+.chip[data-state="undelivered"] {
+  border-color: var(--attention);
+  color: var(--attention);
+}
+
+.chip[data-state="failed"],
+.chip[data-state="canceled"] {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.transitionRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.transitionRow button {
+  display: inline-flex;
+  min-height: 30px;
+  align-items: center;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-xs);
+  background: var(--surface-raised);
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+}
+
+.transitionRow button:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.expiry {
+  color: var(--text-tertiary);
+  font-size: var(--text-2xs);
+}
+
+.expiry[data-expired="true"] {
+  color: var(--danger);
+  font-weight: var(--weight-semibold);
+}
+
+.installCommand {
+  display: inline-block;
+  margin-top: 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-code);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+
+/* Designed empty/error states: centred, with the panel's own mark. The
+   management stylesheet's .emptyState keyes its mask to specific page ids,
+   so this panel carries its empty-state layout instead of borrowing a
+   solid block. */
+.emptyState {
+  display: grid;
+  min-height: 240px;
+  align-content: center;
+  justify-items: center;
+  gap: 6px;
+  padding: 28px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+  color: var(--text-tertiary);
+  text-align: center;
+}
+
+.emptyState h2 {
+  margin: 8px 0 0;
+  color: var(--text-primary);
+  font-family: var(--font-display);
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+}
+
+.emptyState p {
+  max-width: 460px;
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  line-height: 1.6;
+}
+
+.errorDetail {
+  margin: 8px 0 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}

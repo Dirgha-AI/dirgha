@@ -99,7 +99,7 @@ export function createApp(options: CreateAppOptions): ControlPlaneApp {
       res.setHeader("access-control-allow-credentials", "true");
       res.setHeader(
         "access-control-allow-headers",
-        "content-type, authorization, x-dirgha-csrf, x-github-token, last-event-id",
+        "content-type, authorization, x-dirgha-csrf, x-github-token, last-event-id, idempotency-key",
       );
       res.setHeader("access-control-allow-methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
       res.setHeader("vary", "origin");

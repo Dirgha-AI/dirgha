@@ -131,6 +131,10 @@ export const costSubcommand: Subcommand = {
   name: 'cost',
   description: 'Cumulative token usage + USD spend from the audit log',
   async run(argv): Promise<number> {
+    if (argv.includes('--help') || argv.includes('-h') || argv[0] === 'help') {
+      stdout.write(`${usage()}\n`);
+      return 0;
+    }
     const json = argv.includes('--json');
     const args = argv.filter(a => a !== '--json');
     const op = args[0] ?? 'today';

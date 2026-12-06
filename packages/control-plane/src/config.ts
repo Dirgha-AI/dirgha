@@ -4,6 +4,7 @@
  */
 
 import { loadOidcConfig, type OidcConfig } from "./auth/oidc-config.ts";
+import { RETENTION_MAX_DAYS } from "./pilot/retention.ts";
 
 export type OAuthProviderId = "github" | "google";
 
@@ -85,6 +86,30 @@ export interface McpAllowedServer {
   envKeys: string[];
 }
 
+/**
+ * Pilot OS. The pipeline belongs to exactly one workspace; with no workspace id
+ * configured the module fails closed (503) instead of guessing a tenant.
+ */
+export interface PilotConfig {
+  workspaceId: string | null;
+  /** Intake submissions allowed per client address per ten minutes. */
+  intakeLimitPerWindow: number;
+  /** Intake submissions allowed per contact email per ten minutes. */
+  intakeEmailLimitPerWindow: number;
+  /**
+   * Days after a pilot's last stage change before a `closed` request is
+   * eligible for retention. Documented, never applied silently: an admin
+   * previews the count and then purges under an explicit cutoff.
+   */
+  retentionDays: number;
+  /**
+   * Where one JSON line per lifecycle transition is written: `stderr` (the
+   * default), `off`, or a file path. Optional so a test that does not exercise
+   * logging silently keeps the sink closed.
+   */
+  eventSink?: string;
+}
+
 export interface AppConfig {
   host: string;
   port: number;
@@ -108,6 +133,7 @@ export interface AppConfig {
   billing: BillingConfig;
   mcp: { allowedServers: McpAllowedServer[] };
   acp: AcpConfig;
+  pilot: PilotConfig;
 }
 
 /**
@@ -264,6 +290,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       publicUrl: (strFromEnv(env.BILLING_PUBLIC_URL) ?? "https://dirgha.ai").replace(/\/+$/, ""),
     },
     mcp: { allowedServers: allowedMcpServers(env.DIRGHA_MCP_ALLOWED_SERVERS) },
+    pilot: {
+      workspaceId: strFromEnv(env.DIRGHA_PILOT_WORKSPACE_ID),
+      intakeLimitPerWindow: intFromEnv(env.DIRGHA_PILOT_INTAKE_LIMIT, 5),
+      intakeEmailLimitPerWindow: intFromEnv(env.DIRGHA_PILOT_INTAKE_EMAIL_LIMIT, 3),
+      retentionDays: Math.min(intFromEnv(env.DIRGHA_PILOT_RETENTION_DAYS, 365), RETENTION_MAX_DAYS),
+      eventSink: strFromEnv(env.DIRGHA_PILOT_EVENT_SINK) ?? "stderr",
+    },
     acp: {
       agentCommand: strFromEnv(env.DIRGHA_ACP_AGENT_COMMAND),
       agentArgs: (strFromEnv(env.DIRGHA_ACP_AGENT_ARGS) ?? "")

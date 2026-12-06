@@ -172,6 +172,10 @@ async function main(): Promise<void> {
 
   // Subcommand dispatch (positional 0 as verb).
   if (positionals[0] === "submit-paper") {
+    if (flags.help === true || flags.h === true || positionals[1] === "help") {
+      stdout.write("usage: dirgha submit-paper <doi> [--open-pr]\n");
+      exit(0);
+    }
     const doi = positionals[1];
     if (!doi) {
       stdout.write("usage: dirgha submit-paper <doi> [--open-pr]\n");
@@ -238,6 +242,7 @@ async function main(): Promise<void> {
       verbIdx >= 0 ? rawArgs.slice(verbIdx + 1) : positionals.slice(1);
     const code = await fleetCommand(tail, {
       cwd: cwd(),
+      config,
       model: resolveModelAlias(
         typeof flags.model === "string"
           ? flags.model
@@ -322,7 +327,20 @@ async function main(): Promise<void> {
       } catch {
         /* telemetry must never affect the user's command */
       }
-      exit(code);
+      // Drain instead of exit(code): a forced exit races async handle
+      // teardown (in-flight fetches, audit appends) and trips the Windows
+      // libuv UV_HANDLE_CLOSING assertion (-1073740791) — seen on
+      // `update`/`ping`. Same pattern as the prompt-error path below:
+      // set exitCode and return so handles close, then let the loop empty.
+      // The unref'd deadline only fires if stray handles would otherwise
+      // hold the process open — normal drains exit long before it. 6s
+      // exceeds the startup update-check's own AbortSignal.timeout(5000)
+      // (update-check.ts), so that fetch settles on its own first and the
+      // deadline never cuts across known in-flight work.
+      process.exitCode = code;
+      const drainDeadline = setTimeout(() => process.exit(code), 6000);
+      drainDeadline.unref();
+      return;
     }
   }
 
@@ -909,17 +927,32 @@ async function main(): Promise<void> {
   }
   try {
     session.close();
-    void closeSession(sessionId);
+    // Awaited, bounded teardown — then return and let the event loop drain.
+    // The previous fire-and-forget close + synchronous process.exit raced
+    // async handle closes (sqlite/session/MCP) and crashed Windows libuv
+    // (`UV_HANDLE_CLOSING` assertion) on the provider-error path (audit F3).
+    await Promise.race([
+      closeSession(sessionId),
+      new Promise((r) => setTimeout(r, 2000)),
+    ]);
+    await Promise.race([
+      mcpShutdown(),
+      new Promise((r) => setTimeout(r, 2000)),
+    ]);
   } catch {
     /* best-effort */
   }
   if (!json) stdout.write("\n");
-  if (result.stopReason === "error") exit(2);
+  if (result.stopReason === "error") {
+    process.exitCode = 2;
+    return;
+  }
   if (result.stopReason === "max_turns") {
     process.stderr.write(
       `\n[max-turns] Limit reached after ${result.turnCount} turns · resume: dirgha --resume ${sessionId} "<prompt>"\n`,
     );
-    exit(75);
+    process.exitCode = 75;
+    return;
   }
 }
 
@@ -1007,6 +1040,7 @@ Subcommands:
   orchestra <up|list|attach|kill>     Multi-agent task orchestration
   cluster <init|join|status|run>      P2P distributed inference / VRAM pooling
   fleet <launch|list|merge|...> ...   Parallel agents in git worktrees
+  agent <send|inbox|read> ...        Durable messages between local sessions
   verify "<goal>" --accept "<cmd>"    Run goal then gate on shell exit 0
   compact [sessionId]                 Force-compact a session on disk
   export-session <id> [path|-]        Dump session JSON

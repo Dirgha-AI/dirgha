@@ -230,6 +230,12 @@ async function runProviderLogin(
 }
 
 export async function runLogin(argv: string[]): Promise<number> {
+  if (argv.includes("--help") || argv.includes("-h") || argv[0] === "help") {
+    print("usage: dirgha login [--provider=<name> --key=<value>] [--api-base <url>]");
+    print("       dirgha login --url <base> --token <drg_...>");
+    print("  Device-code sign-in by default; --provider stores a BYOK key.");
+    return 0;
+  }
   const controlPlaneUrl = parseFlag(argv, "url");
   const controlPlaneToken = parseFlag(argv, "token");
   if (controlPlaneUrl || controlPlaneToken) {

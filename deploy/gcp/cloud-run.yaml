@@ -1,0 +1,58 @@
+# Google Cloud Run service for the Dirgha Control Plane.
+#
+# Apply after the image is published and pushed (see deploy/README.md):
+#   gcloud run services replace deploy/gcp/cloud-run.yaml --region <region>
+#
+# The master key is read from Secret Manager through the runtime service
+# account; no secret value appears in this file. SQLite is single-writer, so the
+# service is pinned to one instance. Cloud Run in-memory volumes are ephemeral;
+# for durable data mount a Cloud Storage bucket or Filestore share at /data.
+
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: dirgha-control-plane
+  annotations:
+    run.googleapis.com/ingress: all
+spec:
+  template:
+    metadata:
+      annotations:
+        autoscaling.knative.dev/minScale: "1"
+        autoscaling.knative.dev/maxScale: "1"
+        run.googleapis.com/execution-environment: gen2
+        run.googleapis.com/cpu-throttling: "false"
+    spec:
+      containerConcurrency: 80
+      timeoutSeconds: 300
+      containers:
+        - name: control-plane
+          image: ghcr.io/dirgha/control-plane:2.1.4@sha256:REPLACE_WITH_IMAGE_DIGEST
+          ports:
+            - name: http1
+              containerPort: 4100
+          env:
+            - name: HOST
+              value: 0.0.0.0
+            - name: PORT
+              value: "4100"
+            - name: DIRGHA_DB_PATH
+              value: /data/dirgha.db
+            - name: CORS_ORIGIN
+              value: https://console.example.com
+            - name: DIRGHA_MASTER_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: dirgha-master-key
+                  key: latest
+          resources:
+            limits:
+              cpu: "1"
+              memory: 512Mi
+          volumeMounts:
+            - name: dirgha-data
+              mountPath: /data
+      volumes:
+        - name: dirgha-data
+          emptyDir:
+            sizeLimit: 1Gi

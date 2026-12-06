@@ -20,6 +20,10 @@ export const exportSessionSubcommand: Subcommand = {
   aliases: ['export'],
   description: 'Dump a session JSONL to a JSON file (or stdout via -)',
   async run(argv, ctx): Promise<number> {
+    if (argv.includes('--help') || argv.includes('-h') || argv[0] === 'help') {
+      stdout.write('usage: dirgha export-session <id> [path|-]\n');
+      return 0;
+    }
     const [id, pathArg] = argv;
     if (!id) {
       stderr.write('usage: dirgha export-session <id> [path|-]\n');

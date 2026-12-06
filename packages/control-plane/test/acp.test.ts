@@ -16,13 +16,16 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
-import { resolveCliRoot } from "../src/acp/engine.ts";
 import { startTestServer, api, type TestServer } from "./support.ts";
 import { seedTeam, type Team } from "./team-helpers.ts";
+import { ensureBuiltCli, skipUnlessBuilt } from "./built-cli.ts";
 
 const FAKE_AGENT = fileURLToPath(new URL("./fixtures/fake-acp-agent.mjs", import.meta.url));
-const CLI_ROOT = resolveCliRoot(process.env.DIRGHA_CLI_ROOT);
-const ENGINE_BUILT = existsSync(join(CLI_ROOT, "dist", "safety", "lokahi-runtime.js"));
+
+// Build the CLI from dist/ during file load (not inside a timed test) when
+// it is missing; if that is impossible every test below named-skips with
+// needs_built_cli instead of failing on the missing artifact.
+await ensureBuiltCli();
 
 interface SseFrame {
   event: string;
@@ -51,10 +54,6 @@ interface Harness {
 }
 
 async function harness(plan: string, overrides: Parameters<typeof startTestServer>[0] = {}): Promise<Harness> {
-  assert.ok(
-    ENGINE_BUILT,
-    `the CLI build is required for the real policy engine: build it (npm run build) or set DIRGHA_CLI_ROOT (looked in ${CLI_ROOT})`,
-  );
   const root = mkdtempSync(join(tmpdir(), "dirgha-acp-test-"));
   const cwd = join(root, "workspace");
   mkdirSync(cwd, { recursive: true });
@@ -128,6 +127,7 @@ function waitFor(condition: () => boolean, timeoutMs = 8000): Promise<void> {
 }
 
 test("session requests cannot replace the operator-configured agent", { timeout: 120_000 }, async (t) => {
+  if (await skipUnlessBuilt(t)) return;
   const h = await harness("edit");
   t.after(() => h.close());
   const session = await createSession(h, {
@@ -139,6 +139,7 @@ test("session requests cannot replace the operator-configured agent", { timeout:
 });
 
 test("custom working directories are rejected unless the operator enables them", { timeout: 120_000 }, async (t) => {
+  if (await skipUnlessBuilt(t)) return;
   const h = await harness("edit");
   t.after(() => h.close());
   h.server.config.acp.allowCustomCwd = false;
@@ -152,6 +153,7 @@ test("custom working directories are rejected unless the operator enables them",
 });
 
 test("a permitted edit inside the workspace is allowed and traced", { timeout: 120_000 }, async (t) => {
+  if (await skipUnlessBuilt(t)) return;
   const h = await harness("edit");
   t.after(() => h.close());
 
@@ -191,6 +193,7 @@ test("a permitted edit inside the workspace is allowed and traced", { timeout: 1
 });
 
 test("a destructive shell command is denied at the gate, with the reason", { timeout: 120_000 }, async (t) => {
+  if (await skipUnlessBuilt(t)) return;
   const h = await harness("shell");
   t.after(() => h.close());
 
@@ -218,6 +221,7 @@ test("a destructive shell command is denied at the gate, with the reason", { tim
 });
 
 test("an escalated action waits for a human, then the agent proceeds", { timeout: 120_000 }, async (t) => {
+  if (await skipUnlessBuilt(t)) return;
   const h = await harness("escalate");
   t.after(() => h.close());
 
@@ -259,6 +263,7 @@ test("an escalated action waits for a human, then the agent proceeds", { timeout
 });
 
 test("silence past the 45-second window is a refusal", { timeout: 120_000 }, async (t) => {
+  if (await skipUnlessBuilt(t)) return;
   const h = await harness("escalate", { approvalTtlSeconds: 1 });
   t.after(() => h.close());
 
@@ -283,6 +288,7 @@ test("silence past the 45-second window is a refusal", { timeout: 120_000 }, asy
 });
 
 test("abort kills the agent process, leaving no orphan", { timeout: 120_000 }, async (t) => {
+  if (await skipUnlessBuilt(t)) return;
   const h = await harness("hang");
   t.after(() => h.close());
 
@@ -314,6 +320,7 @@ test("abort kills the agent process, leaving no orphan", { timeout: 120_000 }, a
 });
 
 test("a malformed frame becomes a typed error and the session is cleaned up", { timeout: 120_000 }, async (t) => {
+  if (await skipUnlessBuilt(t)) return;
   const h = await harness("malformed");
   t.after(() => h.close());
 
@@ -333,6 +340,7 @@ test("a malformed frame becomes a typed error and the session is cleaned up", { 
 });
 
 test("the gate answers before an agent can act: no session, no permission", { timeout: 120_000 }, async (t) => {
+  if (await skipUnlessBuilt(t)) return;
   const h = await harness("edit");
   t.after(() => h.close());
   const response = await api(h.server.baseUrl, "POST", "/api/v1/acp/sessions", {
@@ -354,6 +362,7 @@ test("the gate answers before an agent can act: no session, no permission", { ti
 
 // GET /api/v1/acp/sessions/:id/events — the live stream the console reads.
 test("the session event stream opens with a ready frame", { timeout: 60_000 }, async (t) => {
+  if (await skipUnlessBuilt(t)) return;
   const h = await harness("edit");
   t.after(() => h.close());
   const session = await createSession(h, { cwd: h.cwd });

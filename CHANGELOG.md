@@ -1,4 +1,87 @@
-# Dirgha CLI — Changelog
+# Dirgha CLI - Changelog
+
+## [2.1.7] - 2026-12-05
+
+Bounded auto-refresh for the desktop agent inbox panel: configurable
+polling (5s/15s/60s/off) over the existing CLI transport, visible-only
+and single-flight, exponential backoff on failure, merge-by-id preserving
+scroll and drafts, and a persistent last-successful-refresh timestamp so
+staleness is always visible. Push/SSE remains a named non-goal.
+
+### Verified
+- Clean merge onto the 2.1.6 line (no conflicts); v2.1.6 tag unmoved.
+- Desktop suite 588 passed; root mailbox/DAG/A2A suites green; typecheck and lint 0.
+- Offline demo receipt digest unchanged by the merge (`84f4b287…`).
+
+## [2.1.6] - 2026-12-05
+
+Desktop agent inbox panel: manage the inter-session mailbox and agent tasks
+from the desktop app — inbox listing, task lifecycle states, send and task
+transitions over the existing CLI mailbox (argv-array spawn, no shell), with
+truthful empty/error states when the CLI is missing or its output is malformed.
+
+### Verified
+- Clean merge onto the 2.1.5 line (no conflicts, stop list empty); v2.1.5 tag unmoved.
+- Desktop suite 570 passed; root focused suites (mailbox/dag/a2a) green; cargo check exit 0.
+- Offline demo receipt digest unchanged by the merge (`84f4b287…`).
+
+## [2.1.5] - 2026-12-05
+
+Integration release staging every verified branch onto the 2.1.4 line:
+offline demo proof (`dirgha demo`: gate refusal, signed receipt, tamper
+failure), GPU job routing behind the five-check admission gate with per-job
+receipts and partial receipts on preemption, Tinker fine-tuning recipes
+with receipts (fake provider only — no trainer shipped), teleop provenance
+verifier (unsigned video can never verdict `autonomous`), durable
+inter-session mailbox with DAG ask steps, Agent Card + task lifecycle,
+one cloud image for AWS/Azure/GCP, and the self-contained built-CLI test
+harness.
+
+### Verified
+- Control-plane suite 416/416 from a fresh archive (409 baseline + 7 deploy-env), 0 failures, 0 skips.
+- Full offline suite 1,489 passed; pilot suites green; demo receipt digest unchanged by integration (`84f4b287…`).
+- GPU 16, Tinker 12, teleop 16, mailbox/a2a/DAG suites green; typecheck and lint 0.
+
+## [2.1.4] - 2026-12-05
+
+Pilot OS for the control plane, built as a reviewed chain and merged as one
+branch. `88a66e4` intake, qualification, proposal/SOW, signing handoff,
+onboarding, gated delivery, public status and an admin queue; `a0f259d` intake
+idempotency, rate limits with no PII in the 429, idempotent migration, immutable
+stage audit and cursor pagination; `ae39c80` owner/admin transitions, viewer
+read-only, admin-only JSONL audit export and dry-run-first retention; `2b13d35`
+deterministic escaped SOW render in Markdown and HTML, immutable once sent,
+revisions as new versions with a document hash; `21e8f3c` delivery runs
+(`queued -> running -> review -> closed`, `blocked` explicit) where a start
+needs a signed proposal and an approval record and a close needs an evidence
+bundle and a review note; `1650054` pilot-only metrics with no record leakage,
+pseudonymous lifecycle events, verified backup/restore that refuses a truncated
+or older backup, and `docs/pilot-operations.md`.
+
+### Verified
+- 57 of 57 pilot tests and typecheck 0 on the merged tree; the module contains
+  no send, billing or e-sign call site.
+- The full suite additionally has 13 environment failures (ACP, demo and e2e
+  need a built `dist/safety` CLI) that reproduce on the untouched base.
+
+## [2.1.3] - 2026-12-04
+
+Patch release after independent verification rejected v2.1.2 documentation facts. dirgha-M2-readme fixes the documentation facts the independent verifier rejected: README test total and stale product-version list, a changelog citation absent from the tag history, and a tool-count claim. The previous tag remains in history.
+
+## [2.1.2] - 2026-12-04
+
+One release for the 2026-12-04 integration: hosted Razorpay subscriptions with
+refund-safe entitlements (`9e7c663`), control-plane health and contact intake,
+a CLI that refuses an unbuilt checkout instead of exiting zero silently, and
+upgraded tar/crypto dependencies.
+
+### Fixed
+- CLI no longer exits 0 silently when the checkout is unbuilt.
+### Added
+- Hosted subscription billing with signed webhooks, deduplication and daily
+  provider reconciliation; local grace is cleared when the provider reports an
+  already-ended period.
+- Control-plane health and contact routes.
 
 All notable changes are tracked here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); we use [Semantic Versioning](https://semver.org/).
 

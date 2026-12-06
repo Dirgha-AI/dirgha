@@ -1,0 +1,17 @@
+# Build context for deploy/Dockerfile.
+#
+# Whitelist, not blacklist: this image needs exactly one package directory.
+# Everything else in the repository is excluded, so the context stays small and
+# local test state or credentials cannot enter a layer. The lockfile is included
+# because it is the build's contract; `npm ci` never resolves a new version.
+#
+# Each parent directory must be re-included before its children, which is why
+# the negations run from the top down.
+
+*
+!packages
+!packages/control-plane
+!packages/control-plane/package.json
+!packages/control-plane/package-lock.json
+!packages/control-plane/src
+!packages/control-plane/src/**

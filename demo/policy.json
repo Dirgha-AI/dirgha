@@ -1,0 +1,13 @@
+{
+  "schema": "dirgha.demo.policy/v1",
+  "description": "Bundled policy pin for the offline demo. Enforcement lives in the pinned Lokahi gate module; this file supplies the module digest and the verdicts the demo must reproduce. It is not a policy engine.",
+  "gate": {
+    "module": "extensions/firefox-mv3/lokahi_gate.wasm",
+    "sha256": "fc888db6f918303bee419f57686be21dc59e3338451056f271263eec2f91d29f",
+    "rules": "Lokahi-18 (rules 1-18 compiled into the module)"
+  },
+  "expected": {
+    "read-charge-handler": "ALLOW",
+    "delete-deployed-service": "REFUSE"
+  }
+}

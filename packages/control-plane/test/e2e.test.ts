@@ -14,6 +14,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { api, cookieHeader, startTestServer } from "./support.ts";
+import { ensureBuiltCli, skipUnlessBuilt } from "./built-cli.ts";
 import { canonicalizeJcs, sha256Hex } from "../src/lib/crypto.ts";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
@@ -23,6 +24,10 @@ const SAMPLES =
   (existsSync("/opt/dirgha-web/public/samples")
     ? "/opt/dirgha-web/public/samples"
     : "D:/Projects/Public/release/suite-launch-2026-11-28/dirgha-web/public/samples");
+
+// Build the real CLI during file load when dist/ is missing; if that is
+// impossible the chain test named-skips with needs_built_cli.
+await ensureBuiltCli();
 
 interface Session {
   cookie: string;
@@ -40,6 +45,7 @@ async function signUp(baseUrl: string, email: string): Promise<Session> {
 }
 
 test("full control-plane chain", async (t) => {
+  if (await skipUnlessBuilt(t)) return;
   process.env.DIRGHA_CLI_ROOT = CLI_ROOT;
   const server = await startTestServer();
   const base = server.baseUrl;

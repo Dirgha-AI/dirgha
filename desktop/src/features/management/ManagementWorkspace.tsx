@@ -5,6 +5,7 @@ import { AutomationsPage } from "../automations/AutomationsPage";
 import { SkillsPage } from "../extensions/SkillsPage";
 import { PluginsPage } from "../plugins/PluginsPage";
 import { McpPage } from "../mcp/McpPage";
+import { AgentPanelPage } from "../agents/AgentPanelPage";
 import { ControlPlanePage } from "../controlplane/ControlPlanePage";
 
 interface ManagementWorkspaceProps {
@@ -46,6 +47,9 @@ export function ManagementWorkspace({
   }
   if (destination === "plugins") {
     return <PluginsPage runtime={runtime} />;
+  }
+  if (destination === "agents") {
+    return <AgentPanelPage />;
   }
   if (destination === "control-plane") {
     return <ControlPlanePage />;

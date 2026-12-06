@@ -26,3 +26,14 @@ Dirgha v2 builds upon and interoperates with the following open-source software 
    - **Author:** Sabin Ranjit (external contributor)
    - **License:** Apache-2.0 / MIT (`https://github.com/thinksabin/DTrackAuditor`)
    - **Usage in Dirgha v2:** Core OWASP Dependency-Track SBOM policy and vulnerability auditing logic integrated into `crates/arniko-audit`.
+
+6. **`marked` (`marked`) version `18.4.0`**
+   - **Author:** Christopher Jeffrey and the marked contributors
+   - **License:** MIT License (`https://github.com/markedjs/marked`)
+   - **Usage in Dirgha v2:** The one runtime dependency of `@dirgha/control-plane`. It renders the canonical Markdown snapshot of a pilot SOW into HTML in `packages/control-plane/src/pilot/sow.ts`. The adapter escapes raw HTML tokens and drops link/image destinations, so intake text cannot become active markup. Pinned exactly in `packages/control-plane/package.json` and `packages/control-plane/package-lock.json`; no install script.
+
+7. **GoogleContainerTools `distroless` (`nodejs22-debian12:nonroot`)** — the cloud image runtime base
+   - **Author:** Google LLC and the distroless contributors
+   - **License:** Apache-2.0 (`https://github.com/GoogleContainerTools/distroless`)
+   - **Usage in Dirgha v2:** `deploy/Dockerfile` uses `gcr.io/distroless/nodejs22-debian12:nonroot` as the final layer for the Dirgha Control Plane image. It supplies a maintained Node 22 runtime with no package manager, no shell and a non-root `uid 65532`; Dirgha adds only the pinned `marked` dependency and `src/`. The base is pinned by manifest digest in the Dockerfile. We do not fork or patch it.
+

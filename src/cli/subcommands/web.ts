@@ -31,6 +31,13 @@ export const webSubcommand: Subcommand = {
   name: "web",
   description: "Read-only localhost dashboard (audit / cost / ledger)",
   async run(argv): Promise<number> {
+    if (argv.includes("--help") || argv.includes("-h") || argv[0] === "help") {
+      stdout.write(
+        "usage: dirgha web [--port=<n>] [--json]\n" +
+          "  Read-only localhost dashboard (audit / cost / ledger), never binds 0.0.0.0\n",
+      );
+      return 0;
+    }
     const json = argv.includes("--json");
     const port = parsePort(argv);
 

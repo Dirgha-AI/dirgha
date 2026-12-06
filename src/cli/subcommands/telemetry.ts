@@ -157,6 +157,13 @@ export const telemetrySubcommand: Subcommand = {
   description: "Manage anonymous usage telemetry (default: OFF)",
   async run(argv: string[]): Promise<number> {
     const [verb, ...rest] = argv;
+    if (argv.includes("--help") || argv.includes("-h") || verb === "help") {
+      stdout.write(
+        `Usage: dirgha telemetry <status|enable|disable|endpoint <url>>\n`,
+      );
+      stdout.write(`Privacy: docs/privacy/CLI-TELEMETRY.md\n`);
+      return 0;
+    }
     switch (verb) {
       case undefined:
       case "":

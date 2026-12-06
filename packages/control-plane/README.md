@@ -5,13 +5,17 @@ Lokahi policy manifests signed with Ed25519, the 45-second S2 human approval
 queue, an offline-verifiable trace ledger, Arniko release evidence ingest, and
 the zero-key demo endpoint that powers `dirgha login` / `dirgha demo`.
 
-It listens on `127.0.0.1:4100` by default, stores everything in one SQLite file
-through `node:sqlite`, and has **no npm dependencies** — Node 22+ built-ins only.
+It listens on `127.0.0.1:4100` by default and stores everything in one SQLite
+file through `node:sqlite`. Every runtime dependency is pinned and listed in
+`THIRD_PARTY_NOTICES.md`; there is exactly one: **`marked` 18.4.0** (MIT), used
+to turn a pilot SOW's Markdown snapshot into HTML. Everything else is a Node 22+
+built-in.
 
 ## Run it
 
 ```bash
 cd packages/control-plane
+npm ci --ignore-scripts       # one pinned dependency: marked 18.4.0
 cp .env.example .env          # then set DIRGHA_MASTER_KEY
 npm run dev                   # node --env-file-if-exists=.env src/server.ts
 ```
@@ -23,6 +27,17 @@ npm run typecheck             # tsc --noEmit
 
 `node --test` runs the TypeScript directly (Node ≥ 22.6 strips types), so there
 is no build step and no `dist/` to keep in sync.
+
+Three slices — ACP (`acp.test.ts`), the zero-key demo (`demo.test.ts`) and the
+full chain (`e2e.test.ts`) — run the real CLI engine from the repository's
+`dist/`. Their harness (`test/built-cli.ts`) builds that artifact with the
+repository's own `npm run build` when it is missing, serialised across the
+parallel test files, so a package-only checkout is self-contained. Only where
+building is genuinely impossible do those tests skip, and then only with the
+machine-readable reason `needs_built_cli`; `test/skip-allowlist.test.ts`
+fails the suite if any test skips for a reason outside that allow-list. A
+release run should therefore report the exact pass/fail/skip counts from the
+summary — skips are counted separately, never silently absorbed into passes.
 
 ## Environment
 
@@ -38,6 +53,10 @@ is no build step and no `dist/` to keep in sync.
 | `DIRGHA_SECURE_COOKIES` | `0` | Set to `1` behind TLS. |
 | `DIRGHA_CLI_ROOT` | inferred | Where `POST /api/v1/demo/run` finds a built `bin/dirgha.mjs`. Point it at your checkout. |
 | `STATIC_DIR` | *(none)* | A built `dirgha-web/dist`. Served at `/` with SPA fallback; unset means the API serves no files, exactly as before. |
+| `DIRGHA_PILOT_WORKSPACE_ID` | *(none)* | The one workspace the Pilot OS pipeline belongs to. Unset makes every pilot route fail closed with `503 pilot_not_configured`. |
+| `DIRGHA_PILOT_INTAKE_LIMIT` | `5` | Public intake submissions per client address per ten minutes. |
+| `DIRGHA_PILOT_INTAKE_EMAIL_LIMIT` | `3` | Public intake submissions per contact email per ten minutes. |
+| `DIRGHA_PILOT_RETENTION_DAYS` | `365` | Days after a closed pilot's last stage change before it becomes eligible for the explicit, admin-run retention purge. |
 | `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | *(none)* | GitHub OAuth app. Both halves are required before `github` appears in `/api/v1/auth/providers`. |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | *(none)* | Google OAuth client, same both-or-neither rule. |
 | `OAUTH_REDIRECT_BASE` | the request origin | Public origin used to build callback URLs, e.g. `https://console.example.com`. Set it behind a reverse proxy or TLS terminator. |
@@ -282,6 +301,124 @@ Roles: `owner` > `admin` > `approver` > `viewer`.
 | GET | `/api/auth/callback/google` | — | Google callback, same contract. |
 | POST | `/api/v1/leads` | — | Lead capture, idempotent per `(email, source)`. |
 | GET | `/api/v1/local/models` | — | Discover Ollama / llama-server / vLLM on loopback. |
+
+## Pilot OS
+
+A paid pilot is a fixed forward chain:
+`intake -> qualified -> proposed -> signed -> onboarding -> running -> review -> closed`.
+`qualified`, `signed` and `running` each need a stored human approval before the
+request may enter the stage; `closed` is reachable from any live stage and is
+terminal. The pipeline lives in exactly one workspace
+(`DIRGHA_PILOT_WORKSPACE_ID`); unset, every pilot route answers
+`503 pilot_not_configured` instead of guessing a tenant.
+
+| Method | Path | Role | Purpose |
+|---|---|---|---|
+| POST | `/api/v1/pilot/intake` | - | Structured intake; idempotent per `Idempotency-Key`, rate-limited per address and email. |
+| GET | `/api/v1/pilot/status/:publicId` | - | Self-serve status by the opaque id the requester was handed. |
+| GET | `/api/v1/pilot/requests` | viewer | Queue, newest first, filtered by `stage`/`band`; cursor pagination. |
+| GET | `/api/v1/pilot/requests/:id` | viewer | One record with qualification reasons, gates, proposal, checklist and audit. |
+| POST | `/api/v1/pilot/requests/:id/approvals` | approver | Record one gate decision; a second decision for the same gate is refused. |
+| POST | `/api/v1/pilot/requests/:id/transition` | admin | Move one stage; the lifecycle gate decides whether it may. |
+| POST | `/api/v1/pilot/requests/:id/proposals` | admin | Record a proposal/SOW reference; nothing is sent. |
+| PATCH | `/api/v1/pilot/requests/:id/proposals/:proposalId` | admin | Record `sent`, `signed` or `declined` after the external act. |
+| GET | `/api/v1/pilot/requests/:id/proposals/:proposalId/document` | viewer | The rendered SOW: canonical Markdown, derived HTML and the stored SHA-256. `?format=markdown\|html\|both`. |
+| PUT | `/api/v1/pilot/requests/:id/onboarding` | admin | Merge the checklist; `running` waits for it to be complete. |
+| POST | `/api/v1/pilot/requests/:id/delivery` | admin | Open a delivery run (`queued`); one live run per request. |
+| GET | `/api/v1/pilot/requests/:id/delivery` | viewer | Every run with its approval record and evidence paths. |
+| POST | `/api/v1/pilot/requests/:id/delivery/:runId/approval` | approver | Record the run's one start decision (actor, time, reason). |
+| POST | `/api/v1/pilot/requests/:id/delivery/:runId/evidence` | admin | Append one evidence reference to a live run. Nothing is fetched. |
+| POST | `/api/v1/pilot/requests/:id/delivery/:runId/transition` | admin | Move the run; the delivery gate decides whether it may. |
+| GET | `/api/v1/pilot/audit/export` | admin | Stream `stage.changed` rows as JSONL for `?from=&to=` (UTC, at most 366 days). |
+| GET | `/api/v1/pilot/retention/preview` | admin | Dry run: the configured window, its cutoff and the eligible count. Deletes nothing. |
+| POST | `/api/v1/pilot/retention/purge` | admin | Delete one batch of eligible closed requests under the previewed cutoff. |
+
+A **viewer** is read-only: it may list and open the queue but every mutation —
+gate decision, stage move, proposal, onboarding, purge — refuses it with `403`.
+Writes require `admin` (or the workspace `owner`). Anonymous callers get `401`,
+and a member of another workspace gets `403`, never a hint that the row exists.
+
+The **audit export** is one JSON object per line:
+`{eventId, requestId, publicId, actor, from, to, reason, createdAt}`. It carries
+no contact name, address, token or proposal body — only the fields the stage
+audit already stored. A range wider than 366 days, or one that would return more
+than 50,000 lines, is refused rather than silently truncated.
+
+**Retention.** Closing a pilot never deletes it. Once a `closed` request has sat
+unchanged for `DIRGHA_PILOT_RETENTION_DAYS` (default 365), an admin can see the
+count with the preview and then purge one batch of at most 500. The purge
+requires `{"confirm": true, "cutoff": "<the previewed cutoff>"}`; a cutoff newer
+than the configured window is refused, so the retention period cannot be
+shortened by hand, and an open request is never eligible however old it is.
+Deletion removes the request together with its proposals, approvals, checklist
+and audit rows, and records the run (cutoff, count, actor) in
+`pilot_retention_runs` so the deletion itself is not silent. A timer never runs
+this: the only path is an explicit admin call, and `remaining` tells the caller
+whether another batch is needed.
+
+### Statement of Work documents
+
+Creating a proposal renders one deterministic document from the stored fields
+and the one template (`pilot-sow/1`): parties, engagement dates, scope,
+deliverables, exclusions, price band, acceptance criteria and signature
+placeholders. The canonical Markdown snapshot and its SHA-256 are stored in
+`pilot_proposal_documents`; HTML is derived from that snapshot on read. No model
+is called and nothing is sent, signed, billed or fetched.
+
+Every interpolated value is escaped twice: Markdown control characters are
+backslash-escaped before the template, and the `marked` adapter escapes any raw
+HTML token and drops link/image destinations. `renderSowHtml` additionally
+refuses to return a document containing a tag outside the static template's
+allowlist, so intake text cannot become a script, an event handler or a
+`javascript:` URL.
+
+A proposal is immutable once `sent` (or `signed`): the API has no content edit,
+and two SQLite triggers reject an update to the terms or to the stored snapshot.
+A revision creates a new version: `POST .../proposals` is accepted at `proposed`
+while the current version is `sent` or `declined`, and the new version starts as
+a `draft` with its own document and hash. A `signed` proposal is final; a new
+engagement is a new request.
+
+A proposal is refused with `400 proposal_incomplete` and `details.fields` naming
+every missing field when scope, price band, start/end dates, acceptance criteria
+or deliverables are absent. Nothing is written on refusal, so a half-document
+cannot exist.
+
+### Delivery runs
+
+A signed pilot may have one live delivery run at a time:
+
+```
+queued -> running -> review -> closed
+              \        \
+               -> blocked -> (the state it paused at) | closed
+```
+
+A run records its owner, start and end time, evidence paths and outcome. It
+starts `queued`; `running` needs a **signed proposal** and the run's own human
+approval (actor, time and reason), and `closed` needs an outcome, a review note,
+an evidence bundle reference and at least one recorded evidence path. `blocked`
+requires a reason, remembers where it paused and resumes there on unblock. A
+queued or blocked run may be abandoned straight to `closed`. A
+refused approval is final, a closed run is terminal, and every illegal move is
+refused with `409`. A correction is a new run, never an edit.
+
+Evidence paths are opaque references the operator records. Nothing in this
+process opens, uploads or fetches them; the module has no network call, no send,
+no e-sign and no billing code. The one-live-run rule is a partial unique index,
+not a read-then-write check, so two concurrent creates cannot both win. A
+closed run does not hold the slot.
+
+The **public** status endpoint adds `delivery: {state, startedAt, endedAt,
+outcome, evidence: {count, latest: {kind, recordedAt}}}` for the newest run.
+Owner, approval actor, review note, blocked reason, bundle reference and every
+evidence path stay on the admin surface: a path can carry a host or a customer
+name and a note is internal by definition.
+
+No dependency was added. The candidate was XState 5 (MIT); the five states and
+their domain gates are the differentiator, so a 50 KB interpreter would add
+supply-chain surface without removing the code that matters. The existing
+external-act test scans the whole pilot module for a network or send call site.
 
 ## ACP agent host
 
