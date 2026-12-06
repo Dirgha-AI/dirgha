@@ -1,0 +1,66 @@
+/* Read-only file viewer (T-236): numbered code with a minimap strip. The
+   20px line-height here is FILE_VIEWER_LINE_HEIGHT in FileViewer.tsx — the
+   minimap jump scrolls by whole lines. */
+
+.viewer {
+  display: grid;
+  min-height: 0;
+  height: 100%;
+  grid-template-columns: minmax(0, 1fr) 72px;
+  background: var(--surface-raised);
+}
+
+.code {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  padding: 8px 0 24px;
+  font: var(--text-xs) / 20px var(--font-mono);
+  color: var(--text-primary);
+  outline: none;
+}
+
+.line {
+  display: grid;
+  min-width: max-content;
+  grid-template-columns: 46px minmax(0, 1fr);
+  min-height: 20px;
+}
+
+.gutter {
+  padding-right: 10px;
+  border-right: 1px solid var(--border-subtle);
+  color: var(--text-tertiary);
+  text-align: right;
+  user-select: none;
+}
+
+.text {
+  padding-left: 10px;
+  white-space: pre;
+}
+
+.minimapWrap {
+  min-height: 0;
+  border-left: 1px solid var(--border-subtle);
+  background: var(--surface-code);
+}
+
+.minimap {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+}
+
+.bar {
+  fill: var(--text-tertiary);
+  opacity: 0.55;
+}
+
+.viewport {
+  fill: var(--signal-soft);
+  stroke: var(--signal);
+  stroke-width: 1;
+  pointer-events: none;
+}

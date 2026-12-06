@@ -21,6 +21,7 @@ import {
 } from "./features/execution/Composer";
 import { DesktopSidebar } from "./features/navigation/DesktopSidebar";
 import { PaneControls } from "./features/shell/PaneControls";
+import { deriveSidePaneIssues } from "./features/shell/sidePaneIssues";
 import { StatusBar } from "./features/shell/StatusBar";
 import { TabStrip } from "./features/shell/TabStrip";
 import { ConversationSplitter } from "./features/thread/ConversationSplitter";
@@ -36,9 +37,9 @@ import styles from "./App.module.css";
 // Idempotent: tests render <App> directly without main.tsx.
 initI18n();
 
-const Inspector = lazy(() =>
-  import("./features/inspector/Inspector").then((module) => ({
-    default: module.Inspector,
+const SidePane = lazy(() =>
+  import("./features/shell/SidePane").then((module) => ({
+    default: module.SidePane,
   })),
 );
 const ManagementWorkspace = lazy(() =>
@@ -175,6 +176,13 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
       turn.threadId === selectedThread?.id &&
       ["running", "waiting_approval"].includes(turn.status),
   ).length;
+  const sidePaneIssues = deriveSidePaneIssues(
+    state.items.filter((item) => item.threadId === selectedThread?.id),
+    state.approvals.filter(
+      (approval) => approval.threadId === selectedThread?.id,
+    ),
+    t("shell.sidePane.issue.approval", "Approval pending"),
+  );
   const selectThreadWithGuard = (threadId: string) => {
     if (threadId === state.selectedThreadId) return;
     void (async () => {
@@ -636,7 +644,7 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
               </LoadingSurface>
             }
           >
-            <Inspector
+            <SidePane
               runtime={runtime}
               thread={selectedThread}
               trusted={selectedProject?.trustState === "trusted"}
@@ -645,10 +653,13 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
               workflows={state.workflows}
               artifacts={state.artifacts}
               selectedItemId={state.selectedItemId}
-              tab={ui.inspectorTab}
+              inspectorTab={ui.inspectorTab}
               onSelectItem={controller.selectItem}
-              onTabChange={ui.setInspectorTab}
+              onInspectorTabChange={ui.setInspectorTab}
               onDirtyChange={ui.setInspectorDirty}
+              tab={ui.sidePaneTab}
+              onTabChange={ui.setSidePaneTab}
+              issues={sidePaneIssues}
               onClose={() => void ui.closeInspector()}
             />
           </Suspense>

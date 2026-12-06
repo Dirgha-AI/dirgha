@@ -12,6 +12,9 @@ import type {
 import type { ClientRuntime } from "../../rpc/contracts";
 import type { DesktopInspectorTab } from "../../app/useDesktopUi";
 import { confirmAction } from "../../platform/confirmAction";
+import type {
+  CodeWorkbenchController,
+} from "../workbench/useCodeWorkbench";
 import { TerminalPanel } from "../workbench/TerminalPanel";
 import { useCodeWorkbench } from "../workbench/useCodeWorkbench";
 import { ArtifactsPanel } from "./ArtifactsPanel";
@@ -22,7 +25,7 @@ import { TestsPanel } from "./TestsPanel";
 import { VerifyPanel } from "./VerifyPanel";
 import styles from "./Inspector.module.css";
 
-interface InspectorProps {
+export interface InspectorProps {
   runtime: ClientRuntime;
   thread: Thread | null;
   trusted: boolean;
@@ -50,7 +53,23 @@ const tabs: DesktopInspectorTab[] = [
   "details",
 ];
 
-export function Inspector({
+export function Inspector(props: InspectorProps) {
+  const workbench = useCodeWorkbench(props.runtime, props.thread);
+  return <InspectorView {...props} workbench={workbench} />;
+}
+
+export interface InspectorViewProps extends InspectorProps {
+  workbench: CodeWorkbenchController;
+  /** False when a host pane (the side pane, T-236) owns the close affordance. */
+  showClose?: boolean;
+}
+
+/**
+ * The inspector body over a caller-owned workbench (T-236): the right side
+ * pane owns one workbench for both its Overview (this view) and its File
+ * tab, so an editor draft survives switching between them.
+ */
+export function InspectorView({
   runtime,
   thread,
   trusted,
@@ -64,9 +83,10 @@ export function Inspector({
   onTabChange,
   onDirtyChange,
   onClose,
-}: InspectorProps) {
+  workbench,
+  showClose = true,
+}: InspectorViewProps) {
   const { t } = useTranslation();
-  const workbench = useCodeWorkbench(runtime, thread);
   const selected = items.find((item) => item.id === selectedItemId) ?? null;
   const dirty = Boolean(
     workbench.file && workbench.draft !== workbench.file.content,
@@ -165,14 +185,16 @@ export function Inspector({
           </button>
         ))}
       </div>
-      <button
-        className={styles.close}
-        type="button"
-        onClick={onClose}
-        aria-label={t("inspector.closeReview", "Close review panel")}
-      >
-        <X size={16} />
-      </button>
+      {showClose ? (
+        <button
+          className={styles.close}
+          type="button"
+          onClick={onClose}
+          aria-label={t("inspector.closeReview", "Close review panel")}
+        >
+          <X size={16} />
+        </button>
+      ) : null}
 
       <div className={styles.panel}>
         {workbench.error ? <p className={styles.error}>{workbench.error}</p> : null}

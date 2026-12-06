@@ -20,12 +20,15 @@ export type DesktopInspectorTab =
   | "tests"
   | "terminal"
   | "details";
+/** The right side pane's own tabs (T-236); Overview hosts the inspector. */
+export type DesktopSidePaneTab = "overview" | "issues" | "file";
 
 export interface DesktopUiState {
   destination: DesktopDestination;
   sessionQuery: string;
   inspectorOpen: boolean;
   inspectorTab: DesktopInspectorTab;
+  sidePaneTab: DesktopSidePaneTab;
   inspectorDirty: boolean;
   /** The settings dialog overlays the current destination (dsh style). */
   settingsOpen: boolean;
@@ -48,6 +51,7 @@ export interface DesktopUiController extends DesktopUiState {
   toggleSidebar(): void;
   toggleThreadExpanded(): void;
   setInspectorTab(tab: DesktopInspectorTab): void;
+  setSidePaneTab(tab: DesktopSidePaneTab): void;
   setInspectorDirty(dirty: boolean): void;
   confirmDiscardInspectorDraft(): Promise<boolean>;
 }
@@ -59,6 +63,8 @@ export function useDesktopUi(): DesktopUiController {
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [inspectorTab, setInspectorTab] =
     useState<DesktopInspectorTab>("changes");
+  const [sidePaneTab, setSidePaneTab] =
+    useState<DesktopSidePaneTab>("overview");
   const [inspectorDirty, setInspectorDirty] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsInitialSection, setSettingsInitialSection] =
@@ -100,6 +106,7 @@ export function useDesktopUi(): DesktopUiController {
         // in a management destination with no navigation back.
         setSidebarCollapsed(false);
         setThreadExpanded(false);
+        setSidePaneTab("overview");
       }
       return true;
     },
@@ -136,6 +143,7 @@ export function useDesktopUi(): DesktopUiController {
       sessionQuery,
       inspectorOpen,
       inspectorTab,
+      sidePaneTab,
       inspectorDirty,
       settingsOpen,
       settingsInitialSection,
@@ -152,6 +160,7 @@ export function useDesktopUi(): DesktopUiController {
       toggleSidebar,
       toggleThreadExpanded,
       setInspectorTab,
+      setSidePaneTab,
       setInspectorDirty,
       confirmDiscardInspectorDraft,
     }),
@@ -161,6 +170,7 @@ export function useDesktopUi(): DesktopUiController {
       destination,
       inspectorOpen,
       inspectorTab,
+      sidePaneTab,
       inspectorDirty,
       navigateTo,
       openInspector,

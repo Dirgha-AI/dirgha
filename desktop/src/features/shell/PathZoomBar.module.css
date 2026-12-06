@@ -1,0 +1,81 @@
+/* Path-zoom bar (T-236): breadcrumb crumbs and the zoomed folder's entries,
+   in the shell's token language. */
+
+.bar {
+  display: grid;
+  gap: 7px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--surface-code);
+}
+
+.crumbs {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+}
+
+.segment {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--text-tertiary);
+}
+
+.crumb {
+  max-width: 180px;
+  min-height: 24px;
+  padding: 0 6px;
+  overflow: hidden;
+  border-radius: var(--radius-xs);
+  color: var(--text-secondary);
+  font: var(--text-xs) var(--font-ui);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.crumb:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.crumb[data-root="true"] {
+  font-weight: var(--weight-semibold);
+}
+
+.crumb[aria-current="location"] {
+  background: var(--surface-selected);
+  color: var(--text-primary);
+  font-weight: var(--weight-semibold);
+}
+
+.entries {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.entry {
+  display: inline-flex;
+  min-height: 26px;
+  align-items: center;
+  gap: 5px;
+  padding: 0 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-xs);
+  background: var(--surface-raised);
+  color: var(--text-secondary);
+  font: var(--text-xs) var(--font-ui);
+}
+
+.entry:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.entry[data-kind="directory"] {
+  color: var(--text-primary);
+  font-weight: var(--weight-medium);
+}
