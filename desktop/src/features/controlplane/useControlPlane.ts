@@ -15,6 +15,7 @@ import type {
   ControlPlaneEvent,
   ControlPlaneIdentity,
   HealthResponse,
+  PolicyRecord,
   TraceLedger,
   TraceRecord,
   TraceVerification,
@@ -437,4 +438,64 @@ export function useTraceLedger(
     verify,
     verifyTampered,
   };
+}
+
+export interface PolicyListState {
+  policies: PolicyRecord[];
+  loading: boolean;
+  error: ControlPlaneError | null;
+  reload(): void;
+}
+
+/**
+ * The workspace's policy manifests. Signed policies are the active rules;
+ * drafts are listed as drafts and never presented as enforced. A policy event
+ * reloads the list the same way a trace event reloads the ledger.
+ */
+export function usePolicyList(
+  client: ControlPlaneClient | null,
+  workspaceId: string | null,
+  enabled: boolean,
+  event: ControlPlaneEvent | null,
+): PolicyListState {
+  const [policies, setPolicies] = useState<PolicyRecord[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<ControlPlaneError | null>(null);
+  const [revision, setRevision] = useState(0);
+
+  useEffect(() => {
+    if (!client || !workspaceId || !enabled) return;
+    const controller = new AbortController();
+    let cancelled = false;
+    setLoading(true);
+    void client
+      .policies(workspaceId, controller.signal)
+      .then((next) => {
+        if (cancelled) return;
+        setPolicies(next.policies);
+        setError(null);
+      })
+      .catch((failure: unknown) => {
+        if (cancelled) return;
+        if (failure instanceof ControlPlaneError) setError(failure);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [client, workspaceId, enabled, revision]);
+
+  useEffect(() => {
+    if (!event) return;
+    if (event.type.startsWith("policy.")) {
+      setRevision((current) => current + 1);
+    }
+  }, [event]);
+
+  const reload = useCallback(() => setRevision((current) => current + 1), []);
+
+  return { policies, loading, error, reload };
 }

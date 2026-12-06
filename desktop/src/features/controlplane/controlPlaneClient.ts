@@ -15,12 +15,14 @@ import type {
   ControlPlaneEvent,
   ControlPlaneIdentity,
   HealthResponse,
+  PolicyList,
   TraceLedger,
   TraceRecord,
   TraceVerification,
 } from "./controlPlaneContract";
 import {
   asApproval,
+  asPolicyRecord,
   asTraceRecord,
   asVerification,
   isRecord,
@@ -286,6 +288,22 @@ export class ControlPlaneClient {
     const approval = isRecord(body) ? asApproval(body.approval) : null;
     if (!approval) throw new ControlPlaneError("invalid_response", "The decision response is unreadable.");
     return approval;
+  }
+
+  /** The workspace's policy manifests: signed ones are active, drafts are not. */
+  async policies(workspaceId: string, signal?: AbortSignal): Promise<PolicyList> {
+    const body = await this.request<{ policies?: unknown }>(
+      `/api/v1/policies?workspaceId=${encodeURIComponent(workspaceId)}`,
+      { signal },
+    );
+    if (!isRecord(body) || !Array.isArray(body.policies)) {
+      throw new ControlPlaneError("invalid_response", "The policy list response has no policies.");
+    }
+    return {
+      policies: body.policies
+        .map(asPolicyRecord)
+        .filter((policy): policy is NonNullable<typeof policy> => policy !== null),
+    };
   }
 
   /** Subscribe to `/api/v1/events`; the returned function stops it. */

@@ -106,4 +106,71 @@ describe("ControlPlaneClient", () => {
     expect(init.method).toBe("POST");
     expect(JSON.parse(String(init.body))).toEqual({ trace: document, workspaceId: "wsp_1", publicKeyPem: "PEM" });
   });
+
+  it("parses signed and draft policies with their tool rules", async () => {
+    const { client, fetchImpl } = clientWith(
+      jsonResponse(200, {
+        policies: [
+          {
+            id: "pol_1",
+            name: "Developer Safe",
+            status: "signed",
+            starterKey: "developer-safe",
+            signerFingerprint: "SHA256:abc",
+            signedAt: "2026-12-01T00:00:00.000Z",
+            manifest: { manifest_version: "1.1", tools: {} },
+            signedManifest: {
+              manifest_version: "1.1",
+              frameworks: ["EU-AI-ACT"],
+              tools: {
+                shell: {
+                  class: "irreversible",
+                  args: { command: "command" },
+                  constraints: { deny: { command: ["a", "b"] } },
+                },
+                fs_read: {
+                  class: "read",
+                  args: { path: "path" },
+                  constraints: { path_scope: "workspace", max_matches: 500 },
+                },
+              },
+              signature: "ed25519:c2ln",
+            },
+          },
+          { id: "pol_2", name: "Draft ideas", status: "draft", manifest: { tools: { git: { class: "write" } } } },
+          { noId: true },
+        ],
+      }),
+    );
+    const list = await client.policies("wsp_1");
+    const [url] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("http://127.0.0.1:4100/api/v1/policies?workspaceId=wsp_1");
+    // The unreadable record is dropped, never rendered half-known.
+    expect(list.policies).toHaveLength(2);
+    const signed = list.policies[0]!;
+    expect(signed.status).toBe("signed");
+    expect(signed.manifestVersion).toBe("1.1");
+    expect(signed.frameworks).toEqual(["EU-AI-ACT"]);
+    // Rules are named in manifest order sorted by tool, with class, bound
+    // arguments and constraint counts read from the signed manifest.
+    expect(signed.rules.map((rule) => rule.tool)).toEqual(["fs_read", "shell"]);
+    expect(signed.rules[0]).toMatchObject({
+      toolClass: "read",
+      args: ["path"],
+      pathScope: "workspace",
+      maxMatches: 500,
+      denyCount: 0,
+    });
+    expect(signed.rules[1]).toMatchObject({
+      toolClass: "irreversible",
+      args: ["command"],
+      denyCount: 2,
+    });
+    expect(list.policies[1]?.status).toBe("draft");
+  });
+
+  it("refuses a policy response with no policies array", async () => {
+    const { client } = clientWith(jsonResponse(200, { starterPacks: [] }));
+    await expect(client.policies("wsp_1")).rejects.toMatchObject({ kind: "invalid_response" });
+  });
 });
