@@ -1,0 +1,243 @@
+{
+  "version": 1,
+  "generated": "Dirgha Integrations Tier 0 catalog, 2026-12-06. Endpoints are the providers' official REST APIs.",
+  "providers": [
+    {
+      "id": "github",
+      "name": "GitHub",
+      "category": "developer",
+      "description": "Repositories, issues, pull requests, code search.",
+      "apiBase": "https://api.github.com",
+      "auth": {
+        "scheme": "bearer",
+        "scopes": ["repo"],
+        "authorizeUrl": "https://github.com/login/oauth/authorize",
+        "tokenUrl": "https://github.com/login/oauth/access_token"
+      },
+      "tools": [
+        { "id": "repos.list_mine", "name": "List my repositories", "description": "List repositories for the authenticated user.", "access": "read", "method": "GET", "path": "/user/repos", "parameters": { "query": { "per_page": "number", "type": "string: owner|member|all" } } },
+        { "id": "issues.list", "name": "List repository issues", "description": "List issues in a repository.", "access": "read", "method": "GET", "path": "/repos/{owner}/{repo}/issues", "parameters": { "pathParams": { "owner": "string", "repo": "string" }, "query": { "state": "open|closed|all", "per_page": "number" } } },
+        { "id": "issues.create", "name": "Create issue", "description": "Open a new issue in a repository. Write: requires approval.", "access": "write", "method": "POST", "path": "/repos/{owner}/{repo}/issues", "parameters": { "pathParams": { "owner": "string", "repo": "string" }, "body": { "title": "string (required)", "body": "string", "labels": "string[]" } } },
+        { "id": "pulls.list", "name": "List pull requests", "description": "List pull requests in a repository.", "access": "read", "method": "GET", "path": "/repos/{owner}/{repo}/pulls", "parameters": { "pathParams": { "owner": "string", "repo": "string" }, "query": { "state": "open|closed|all" } } },
+        { "id": "search.code", "name": "Search code", "description": "Search code across repositories the token can see.", "access": "read", "method": "GET", "path": "/search/code", "parameters": { "query": { "q": "string (required)", "per_page": "number" } } },
+        { "id": "repos.get", "name": "Get repository", "description": "Fetch one repository by owner and name.", "access": "read", "method": "GET", "path": "/repos/{owner}/{repo}", "parameters": { "pathParams": { "owner": "string", "repo": "string" } } }
+      ]
+    },
+    {
+      "id": "slack",
+      "name": "Slack",
+      "category": "communication",
+      "description": "Channels, messages, users, search.",
+      "apiBase": "https://slack.com/api",
+      "auth": {
+        "scheme": "bearer",
+        "scopes": ["channels:read", "chat:write", "search:read", "users:read"],
+        "authorizeUrl": "https://slack.com/oauth/v2/authorize",
+        "tokenUrl": "https://slack.com/api/oauth.v2.access"
+      },
+      "tools": [
+        { "id": "conversations.list", "name": "List channels", "description": "List public channels in the workspace.", "access": "read", "method": "GET", "path": "/conversations.list", "parameters": { "query": { "types": "string", "limit": "number" } } },
+        { "id": "conversations.history", "name": "Channel history", "description": "Read recent messages from a channel.", "access": "read", "method": "GET", "path": "/conversations.history", "parameters": { "query": { "channel": "string (required)", "limit": "number" } } },
+        { "id": "chat.post_message", "name": "Post message", "description": "Post a message to a channel. Write: requires approval.", "access": "write", "method": "POST", "path": "/chat.postMessage", "parameters": { "body": { "channel": "string (required)", "text": "string (required)" } } },
+        { "id": "users.list", "name": "List users", "description": "List workspace users.", "access": "read", "method": "GET", "path": "/users.list", "parameters": {} },
+        { "id": "search.messages", "name": "Search messages", "description": "Full-text search messages.", "access": "read", "method": "GET", "path": "/search.messages", "parameters": { "query": { "query": "string (required)", "count": "number" } } },
+        { "id": "conversations.members", "name": "Channel members", "description": "List members of a channel.", "access": "read", "method": "GET", "path": "/conversations.members", "parameters": { "query": { "channel": "string (required)" } } }
+      ]
+    },
+    {
+      "id": "notion",
+      "name": "Notion",
+      "category": "productivity",
+      "description": "Search, read and edit pages and databases.",
+      "apiBase": "https://api.notion.com/v1",
+      "headers": { "Notion-Version": "2022-06-28" },
+      "auth": { "scheme": "bearer", "scopes": [] },
+      "tools": [
+        { "id": "search", "name": "Search workspace", "description": "Search pages and databases by title.", "access": "read", "method": "POST", "path": "/search", "parameters": { "body": { "query": "string", "filter": "object" } } },
+        { "id": "pages.create", "name": "Create page", "description": "Create a page. Write: requires approval.", "access": "write", "method": "POST", "path": "/pages", "parameters": { "body": { "parent": "object (required)", "properties": "object (required)", "children": "array" } } },
+        { "id": "databases.query", "name": "Query database", "description": "Query a database with filters and sorts.", "access": "read", "method": "POST", "path": "/databases/{database_id}/query", "parameters": { "pathParams": { "database_id": "string" }, "body": { "filter": "object", "sorts": "array", "page_size": "number" } } },
+        { "id": "users.me", "name": "Current integration user", "description": "Identify the integration's bot user.", "access": "read", "method": "GET", "path": "/users/me", "parameters": {} },
+        { "id": "pages.retrieve", "name": "Retrieve page", "description": "Fetch one page by id.", "access": "read", "method": "GET", "path": "/pages/{page_id}", "parameters": { "pathParams": { "page_id": "string" } } },
+        { "id": "databases.retrieve", "name": "Retrieve database", "description": "Fetch a database schema by id.", "access": "read", "method": "GET", "path": "/databases/{database_id}", "parameters": { "pathParams": { "database_id": "string" } } }
+      ]
+    },
+    {
+      "id": "gmail",
+      "name": "Gmail",
+      "category": "communication",
+      "description": "Read, search and send email.",
+      "apiBase": "https://gmail.googleapis.com/gmail/v1",
+      "auth": {
+        "scheme": "bearer",
+        "scopes": ["https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/gmail.send"],
+        "authorizeUrl": "https://accounts.google.com/o/oauth2/v2/auth",
+        "tokenUrl": "https://oauth2.googleapis.com/token"
+      },
+      "tools": [
+        { "id": "messages.list", "name": "List messages", "description": "List messages matching a query.", "access": "read", "method": "GET", "path": "/users/{userId}/messages", "parameters": { "pathParams": { "userId": "string, usually me" }, "query": { "q": "string (Gmail search syntax)", "maxResults": "number" } } },
+        { "id": "messages.get", "name": "Get message", "description": "Fetch one message in full.", "access": "read", "method": "GET", "path": "/users/{userId}/messages/{id}", "parameters": { "pathParams": { "userId": "string, usually me", "id": "string" }, "query": { "format": "metadata|full|raw" } } },
+        { "id": "messages.send", "name": "Send email", "description": "Send a message given a base64url-encoded RFC 822 raw body. Write: requires approval.", "access": "write", "method": "POST", "path": "/users/{userId}/messages/send", "parameters": { "pathParams": { "userId": "string, usually me" }, "body": { "raw": "string (required, base64url RFC 822)" } } },
+        { "id": "labels.list", "name": "List labels", "description": "List labels in the mailbox.", "access": "read", "method": "GET", "path": "/users/{userId}/labels", "parameters": { "pathParams": { "userId": "string, usually me" } } }
+      ]
+    },
+    {
+      "id": "google-calendar",
+      "name": "Google Calendar",
+      "category": "productivity",
+      "description": "Calendars and events.",
+      "apiBase": "https://www.googleapis.com/calendar/v3",
+      "auth": {
+        "scheme": "bearer",
+        "scopes": ["https://www.googleapis.com/auth/calendar.readonly", "https://www.googleapis.com/auth/calendar.events"],
+        "authorizeUrl": "https://accounts.google.com/o/oauth2/v2/auth",
+        "tokenUrl": "https://oauth2.googleapis.com/token"
+      },
+      "tools": [
+        { "id": "calendarList.list", "name": "List calendars", "description": "List calendars the user can access.", "access": "read", "method": "GET", "path": "/users/me/calendarList", "parameters": {} },
+        { "id": "events.list", "name": "List events", "description": "List upcoming events on a calendar.", "access": "read", "method": "GET", "path": "/calendars/{calendarId}/events", "parameters": { "pathParams": { "calendarId": "string, primary for the main calendar" }, "query": { "timeMin": "RFC3339", "maxResults": "number" } } },
+        { "id": "events.insert", "name": "Create event", "description": "Create a calendar event. Write: requires approval.", "access": "write", "method": "POST", "path": "/calendars/{calendarId}/events", "parameters": { "pathParams": { "calendarId": "string" }, "body": { "summary": "string (required)", "start": "object {dateTime}", "end": "object {dateTime}" } } }
+      ]
+    },
+    {
+      "id": "google-drive",
+      "name": "Google Drive",
+      "category": "productivity",
+      "description": "Find and inspect files.",
+      "apiBase": "https://www.googleapis.com/drive/v3",
+      "auth": {
+        "scheme": "bearer",
+        "scopes": ["https://www.googleapis.com/auth/drive.readonly"],
+        "authorizeUrl": "https://accounts.google.com/o/oauth2/v2/auth",
+        "tokenUrl": "https://oauth2.googleapis.com/token"
+      },
+      "tools": [
+        { "id": "files.list", "name": "List files", "description": "List or search Drive files with a query.", "access": "read", "method": "GET", "path": "/files", "parameters": { "query": { "q": "string (Drive query syntax)", "pageSize": "number" } } },
+        { "id": "files.get", "name": "Get file metadata", "description": "Fetch metadata for one file.", "access": "read", "method": "GET", "path": "/files/{fileId}", "parameters": { "pathParams": { "fileId": "string" } } }
+      ]
+    },
+    {
+      "id": "linear",
+      "name": "Linear",
+      "category": "developer",
+      "description": "Issues and projects over GraphQL. Body is {query, variables}.",
+      "apiBase": "https://api.linear.app",
+      "auth": { "scheme": "api_key_header", "header": "Authorization", "prefix": "", "scopes": [] },
+      "tools": [
+        { "id": "viewer", "name": "Current viewer", "description": "Identify the authenticated user.", "access": "read", "method": "POST", "path": "/graphql", "parameters": { "body": { "query": "string GraphQL (required)", "variables": "object" } } },
+        { "id": "issues.search", "name": "Search issues", "description": "Search issues with a GraphQL issues query. Pass query and variables in body.", "access": "read", "method": "POST", "path": "/graphql", "parameters": { "body": { "query": "string GraphQL (required)", "variables": "object with filter terms" } } },
+        { "id": "issues.create", "name": "Create issue", "description": "Create an issue via GraphQL mutation. Write: requires approval.", "access": "write", "method": "POST", "path": "/graphql", "parameters": { "body": { "query": "string mutation (required)", "variables": "object with input" } } }
+      ]
+    },
+    {
+      "id": "sentry",
+      "name": "Sentry",
+      "category": "developer",
+      "description": "Projects, issues and errors.",
+      "apiBase": "https://sentry.io/api/0",
+      "auth": { "scheme": "bearer", "scopes": ["project:read", "event:read"] },
+      "tools": [
+        { "id": "projects.list", "name": "List projects", "description": "List projects in an organization.", "access": "read", "method": "GET", "path": "/organizations/{organization_slug}/projects/", "parameters": { "pathParams": { "organization_slug": "string" } } },
+        { "id": "issues.list", "name": "List issues", "description": "List issues in a project.", "access": "read", "method": "GET", "path": "/projects/{organization_slug}/{project_slug}/issues/", "parameters": { "pathParams": { "organization_slug": "string", "project_slug": "string" }, "query": { "query": "string Sentry search syntax" } } }
+      ]
+    },
+    {
+      "id": "supabase",
+      "name": "Supabase",
+      "category": "developer",
+      "description": "Projects and platform management API.",
+      "apiBase": "https://api.supabase.com/v1",
+      "auth": { "scheme": "bearer", "scopes": [] },
+      "tools": [
+        { "id": "projects.list", "name": "List projects", "description": "List Supabase projects on the account.", "access": "read", "method": "GET", "path": "/projects", "parameters": {} },
+        { "id": "projects.get", "name": "Get project", "description": "Fetch one project by ref.", "access": "read", "method": "GET", "path": "/projects/{ref}", "parameters": { "pathParams": { "ref": "string project ref" } } }
+      ]
+    },
+    {
+      "id": "vercel",
+      "name": "Vercel",
+      "category": "developer",
+      "description": "Deployments and projects.",
+      "apiBase": "https://api.vercel.com",
+      "auth": { "scheme": "bearer", "scopes": [] },
+      "tools": [
+        { "id": "deployments.list", "name": "List deployments", "description": "List recent deployments.", "access": "read", "method": "GET", "path": "/v6/deployments", "parameters": { "query": { "limit": "number", "projectId": "string" } } },
+        { "id": "projects.list", "name": "List projects", "description": "List Vercel projects.", "access": "read", "method": "GET", "path": "/v9/projects", "parameters": { "query": { "limit": "number" } } }
+      ]
+    },
+    {
+      "id": "stripe",
+      "name": "Stripe",
+      "category": "payments",
+      "description": "Charges, customers, balance, payment links. Secret key is sent as HTTP Basic username.",
+      "apiBase": "https://api.stripe.com/v1",
+      "auth": { "scheme": "basic_secret", "scopes": [] },
+      "tools": [
+        { "id": "charges.list", "name": "List charges", "description": "List recent charges.", "access": "read", "method": "GET", "path": "/charges", "parameters": { "query": { "limit": "number" } } },
+        { "id": "customers.list", "name": "List customers", "description": "List customers.", "access": "read", "method": "GET", "path": "/customers", "parameters": { "query": { "limit": "number" } } },
+        { "id": "balance.get", "name": "Get balance", "description": "Current Stripe balance.", "access": "read", "method": "GET", "path": "/balance", "parameters": {} },
+        { "id": "payment_links.create", "name": "Create payment link", "description": "Create a payment link. Spend-class: approval and amount required.", "access": "spend", "method": "POST", "path": "/payment_links", "parameters": { "body": { "line_items": "array of {price, quantity} (required)", "after_completion": "object" } } }
+      ]
+    },
+    {
+      "id": "hubspot",
+      "name": "HubSpot",
+      "category": "crm",
+      "description": "Contacts, companies, deals.",
+      "apiBase": "https://api.hubapi.com",
+      "auth": {
+        "scheme": "bearer",
+        "scopes": ["crm.objects.contacts.read", "crm.objects.contacts.write"],
+        "authorizeUrl": "https://app.hubspot.com/oauth/authorize",
+        "tokenUrl": "https://api.hubapi.com/oauth/v1/token"
+      },
+      "tools": [
+        { "id": "contacts.list", "name": "List contacts", "description": "List CRM contacts.", "access": "read", "method": "GET", "path": "/crm/v3/objects/contacts", "parameters": { "query": { "limit": "number", "properties": "comma-separated string" } } },
+        { "id": "contacts.create", "name": "Create contact", "description": "Create a CRM contact. Write: requires approval.", "access": "write", "method": "POST", "path": "/crm/v3/objects/contacts", "parameters": { "body": { "properties": "object (required), e.g. {email, firstname, lastname}" } } },
+        { "id": "deals.list", "name": "List deals", "description": "List deals.", "access": "read", "method": "GET", "path": "/crm/v3/objects/deals", "parameters": { "query": { "limit": "number" } } }
+      ]
+    },
+    {
+      "id": "posthog",
+      "name": "PostHog",
+      "category": "analytics",
+      "description": "Events, insights, feature flags.",
+      "apiBase": "https://us.posthog.com/api",
+      "auth": { "scheme": "bearer", "scopes": [] },
+      "tools": [
+        { "id": "events.list", "name": "List events", "description": "List events in a project.", "access": "read", "method": "GET", "path": "/projects/{project_id}/events/", "parameters": { "pathParams": { "project_id": "string" }, "query": { "limit": "number" } } },
+        { "id": "insights.list", "name": "List insights", "description": "List saved insights.", "access": "read", "method": "GET", "path": "/projects/{project_id}/insights/", "parameters": { "pathParams": { "project_id": "string" } } },
+        { "id": "feature_flags.list", "name": "List feature flags", "description": "List feature flags.", "access": "read", "method": "GET", "path": "/projects/{project_id}/feature_flags/", "parameters": { "pathParams": { "project_id": "string" } } }
+      ]
+    },
+    {
+      "id": "resend",
+      "name": "Resend",
+      "category": "communication",
+      "description": "Send email programmatically.",
+      "apiBase": "https://api.resend.com",
+      "auth": { "scheme": "bearer", "scopes": [] },
+      "tools": [
+        { "id": "emails.send", "name": "Send email", "description": "Send an email via Resend. Write: requires approval.", "access": "write", "method": "POST", "path": "/emails", "parameters": { "body": { "from": "string (required)", "to": "string[] (required)", "subject": "string (required)", "html": "string", "text": "string" } } },
+        { "id": "domains.list", "name": "List domains", "description": "List sending domains.", "access": "read", "method": "GET", "path": "/domains", "parameters": {} }
+      ]
+    },
+    {
+      "id": "microsoft-graph",
+      "name": "Outlook / Microsoft Graph",
+      "category": "communication",
+      "description": "Mail, calendars and people via Microsoft Graph.",
+      "apiBase": "https://graph.microsoft.com/v1.0",
+      "auth": {
+        "scheme": "bearer",
+        "scopes": ["Mail.Read", "Mail.Send", "Calendars.Read"],
+        "authorizeUrl": "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
+        "tokenUrl": "https://login.microsoftonline.com/common/oauth2/v2.0/token"
+      },
+      "tools": [
+        { "id": "me.messages.list", "name": "List my mail", "description": "List mail in the signed-in user's mailbox.", "access": "read", "method": "GET", "path": "/me/messages", "parameters": { "query": { "$top": "number", "$search": "string" } } },
+        { "id": "me.send_mail", "name": "Send mail", "description": "Send mail as the signed-in user. Write: requires approval.", "access": "write", "method": "POST", "path": "/me/sendMail", "parameters": { "body": { "message": "object {subject, body, toRecipients} (required)", "saveToSentItems": "boolean" } } },
+        { "id": "me.calendars.list", "name": "List calendars", "description": "List the user's calendars.", "access": "read", "method": "GET", "path": "/me/calendars", "parameters": {} }
+      ]
+    }
+  ]
+}
