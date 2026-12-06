@@ -44,7 +44,7 @@ import { appendAudit } from "../audit/writer.js";
 import { buildAgentHooksFromConfig } from "../hooks/config-bridge.js";
 import { hydrateEnvFromKeyStore } from "../auth/keystore.js";
 import { hydrateEnvFromPool } from "../auth/keypool.js";
-import { checkStartupUpdate } from "./update-check.js";
+import { checkStartupUpdate, isUpdateCheckDisabled } from "./update-check.js";
 import { createExtensionAPI, loadExtensions } from "../extensions/api.js";
 import { createErrorClassifier } from "../intelligence/error-classifier.js";
 import { createCompactionTransform } from "../context/compaction.js";
@@ -139,8 +139,11 @@ async function main(): Promise<void> {
     hydrateEnvFromKeyStore(),
   ]);
 
-  // Fire-and-forget startup update check — doesn't block launch.
-  checkStartupUpdate(PKG_VERSION).catch(() => {});
+  // Fire-and-forget startup update check — doesn't block launch. Gated by
+  // DIRGHA_NO_UPDATE_CHECK=1 (and re-checked inside checkStartupUpdate).
+  if (!isUpdateCheckDisabled()) {
+    checkStartupUpdate(PKG_VERSION).catch(() => {});
+  }
 
   // Load user extensions from ~/.dirgha/extensions/<name>/index.mjs.
   // Extensions register tools, slashes, subcommands, and event handlers.

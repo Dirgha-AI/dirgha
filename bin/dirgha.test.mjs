@@ -7,7 +7,15 @@ import * as net from "node:net";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import { runDoctor, runWasmSelfCheck, resolveNativeBinary } from "./dirgha.mjs";
+import {
+  runDoctor,
+  runWasmSelfCheck,
+  resolveNativeBinary,
+  parseGatewayPort,
+  formatGatewayListenError,
+  nativeBuildRemediation,
+  isSourceCheckout,
+} from "./dirgha.mjs";
 import { createPolicyEngine } from "../dist/safety/policy.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -42,21 +50,100 @@ test("v1 policy engine (dist/safety/policy.js) is upgraded with <1ms lokahi_gate
   assert.ok(blockedSsrf.reason.includes("lokahi-gate-wasm"));
 });
 
-test("dirgha doctor reports DEGRADED when the native host is missing, and <25 MB native binary gate", async () => {
+test("dirgha doctor reports READY when the native host is missing, and <25 MB native binary gate", async () => {
   const rep = await runDoctor();
   const nativePresent = resolveNativeBinary() !== null;
-  // The TypeScript CLI and WASM gate can be ready while the native kernel is not:
-  // that is a degraded install, never an unqualified HEALTHY.
-  assert.equal(rep.status, nativePresent ? "HEALTHY" : "DEGRADED");
+  // Three-state verdict: core (CLI + WASM gate) healthy with the optional
+  // native host absent is READY, not DEGRADED; HEALTHY requires the native
+  // binary too. DEGRADED is reserved for a failed core check.
+  assert.equal(rep.status, nativePresent ? "HEALTHY" : "READY");
+  assert.equal(rep.rust_native_host.optional, true);
   if (!nativePresent) {
-    assert.match(rep.diagnosis, /native Rust kernel is not built/);
-    assert.match(rep.diagnosis, /build:native/);
+    assert.match(rep.diagnosis, /optional native Rust kernel is not built/);
+    assert.match(rep.diagnosis, /build:native|github\.com\/Dirgha-AI\/dirgha#build-native/);
   }
   assert.equal(rep.v1_coding_cli_integrated, true);
   assert.equal(rep.lokahi_wasm_gate.lokahi_50_red_team, "50/50 PASS");
   assert.equal(rep.rust_native_host.under_25mb_gate, true);
   assert.ok(rep.provider_router.dirgha_catalog_providers >= 38);
   assert.equal("opencode_catalog_providers" in rep.provider_router, false);
+});
+
+test("doctor CLI exits 0 with READY/HEALTHY when core checks pass and native host is optional", () => {
+  const raw = execFileSync(process.execPath, [cliPath, "doctor"], { encoding: "utf8", timeout: 120_000 });
+  const rep = JSON.parse(raw);
+  assert.ok(rep.status === "READY" || rep.status === "HEALTHY", `expected READY/HEALTHY, got ${rep.status}`);
+  assert.equal(rep.rust_native_host.optional, true);
+});
+
+test("gateway port parsing accepts --port=<n> and --port <n>; EADDRINUSE names --port", () => {
+  assert.equal(parseGatewayPort(["gateway", "--port=18080"]), 18080);
+  assert.equal(parseGatewayPort(["gateway", "--port", "18081"]), 18081);
+  assert.equal(parseGatewayPort(["gateway"]), 8080);
+  assert.equal(parseGatewayPort(["gateway", "--port=not-a-port"]), 8080);
+  const err = Object.assign(new Error("listen EADDRINUSE"), { code: "EADDRINUSE" });
+  const message = formatGatewayListenError(err, { port: 18080, host: "127.0.0.1" });
+  assert.match(message, /EADDRINUSE/);
+  assert.match(message, /18080/);
+  assert.match(message, /--port/);
+});
+
+test("native remediation prints the source-build URL outside a source checkout", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "dirgha-remediation-"));
+  try {
+    // No package.json in the resolved install root: not a source checkout.
+    assert.equal(isSourceCheckout(dir), false);
+    assert.match(nativeBuildRemediation(dir), /https:\/\/github\.com\/Dirgha-AI\/dirgha#build-native/);
+    // A source checkout (package.json + Cargo workspace) keeps build:native.
+    writeFileSync(path.join(dir, "package.json"), "{}");
+    writeFileSync(path.join(dir, "Cargo.toml"), "");
+    assert.equal(isSourceCheckout(dir), true);
+    assert.match(nativeBuildRemediation(dir), /npm run build:native/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("gateway accepts --port=<n> (equals form) and binds that port", async (t) => {
+  const portServer = net.createServer();
+  portServer.listen(0, "127.0.0.1");
+  await new Promise((resolve, reject) => {
+    portServer.once("listening", resolve);
+    portServer.once("error", reject);
+  });
+  const address = portServer.address();
+  if (!address || typeof address === "string") throw new Error("Expected a TCP server address");
+  await new Promise((resolve, reject) => portServer.close((err) => (err ? reject(err) : resolve())));
+
+  const child = spawn(process.execPath, [cliPath, "gateway", `--port=${address.port}`], {
+    cwd: path.dirname(__dirname),
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  t.after(() => {
+    if (!child.killed) child.kill();
+  });
+  let output = "";
+  await new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error(`gateway --port= did not start. Output: ${output}`)), 10_000);
+    const check = (chunk) => {
+      output += chunk.toString();
+      if (output.includes("Dirgha Agent Gateway active")) {
+        clearTimeout(timeout);
+        resolve();
+      }
+    };
+    child.stdout.on("data", check);
+    child.stderr.on("data", check);
+    child.once("error", (err) => {
+      clearTimeout(timeout);
+      reject(err);
+    });
+    child.once("exit", (code) => {
+      clearTimeout(timeout);
+      reject(new Error(`gateway exited before startup (code ${code}). Output: ${output}`));
+    });
+  });
+  assert.match(output, new RegExp(`:${address.port}`));
 });
 
 test("resolveNativeBinary ignores a fake binary under caller cwd when the install root has none", () => {
