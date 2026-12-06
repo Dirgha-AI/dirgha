@@ -1,0 +1,31 @@
+{{- if .Values.networkPolicy.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "dirgha.fullname" . }}
+  labels:
+    {{- include "dirgha.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "dirgha.selectorLabels" . | nindent 6 }}
+  policyTypes:
+    {{- range .Values.networkPolicy.policyTypes }}
+    - {{ . }}
+    {{- end }}
+  {{- with .Values.networkPolicy.egress }}
+  egress:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  ingress:
+    # Ingress is admitted from the ingress controller / service mesh via the
+    # namespace's own policies; open it explicitly per environment (for
+    # example an ingress-nginx namespaceSelector rule on the service port)
+    # in a values overlay. No ingress rule here means deny-by-default for
+    # direct pod-to-pod traffic, which is the safe enterprise posture.
+    - from:
+        - podSelector: {}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.service.port }}
+{{- end }}

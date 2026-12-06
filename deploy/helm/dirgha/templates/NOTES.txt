@@ -1,0 +1,21 @@
+Dirgha control plane installed in namespace {{ .Release.Namespace }}.
+
+Access it through the Service{{ if .Values.ingress.enabled }} or the Ingress host(s){{ end }}:
+  kubectl port-forward svc/{{ include "dirgha.fullname" . }} -n {{ .Release.Namespace }} {{ .Values.service.port }}:4100
+
+Health: GET /api/health (also /api/v1/health).
+
+Before production use:
+  - Pin the image by digest: --set image.digest=sha256:<digest>
+  - Create the referenced Secrets (master key{{ if eq .Values.database.type "postgres" }}, database DSN{{ end }}) in this namespace.
+  - Ensure the /data volume is writable by the pod uid/gid
+    ({{ .Values.podSecurityContext.runAsUser }}:{{ .Values.podSecurityContext.fsGroup }}).
+{{- if .Values.orgPolicyLock.enabled }}
+
+The organization policy lock is mounted read-only at
+{{ .Values.orgPolicyLock.policyFile }} (DIRGHA_ORG_POLICY).
+{{- end }}
+{{- if not .Values.hpa.enabled }}
+
+Tip: enable autoscaling with values-enterprise.yaml for HA deployments.
+{{- end }}
