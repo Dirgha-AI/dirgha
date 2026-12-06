@@ -1,4 +1,4 @@
-import { evaluatePolicy } from './policy.mjs';
+import { evaluatePolicy, computeSpendUsage } from './policy.mjs';
 
 /**
  * Execution gateway: catalog + vault-backed store + policy gate + HTTP
@@ -70,7 +70,7 @@ function redact(text, secret) {
   return text.split(secret).join('[REDACTED]');
 }
 
-export function createGateway({ catalog, store, fetchImpl = globalThis.fetch, timeoutMs = 15000 }) {
+export function createGateway({ catalog, store, fetchImpl = globalThis.fetch, timeoutMs = 15000, approvalKey = null, now = () => new Date() }) {
   if (!catalog) throw new GatewayError('gateway requires a catalog index', 'CONFIG', 500);
   if (!store) throw new GatewayError('gateway requires a store', 'CONFIG', 500);
   if (typeof fetchImpl !== 'function') throw new GatewayError('gateway requires a fetch implementation', 'CONFIG', 500);
@@ -250,7 +250,7 @@ export function createGateway({ catalog, store, fetchImpl = globalThis.fetch, ti
       });
     },
 
-    async executeTool({ providerId, toolId, connectionId, args = {}, approved = false, amount }) {
+    async executeTool({ providerId, toolId, connectionId, args = {}, approved = false, amount, agentId = null, approval = null }) {
       const found = catalog.getTool(providerId, toolId);
       if (!found) {
         throw new GatewayError(`unknown tool: ${providerId}.${toolId}`, 'NOT_FOUND', 404);
@@ -261,7 +261,27 @@ export function createGateway({ catalog, store, fetchImpl = globalThis.fetch, ti
         ? { id: conn.id, revoked: conn.revoked, allowedTools: conn.allowedTools, mandate: conn.mandate }
         : null;
       const effectiveAmount = amount ?? args.amount;
-      const policy = evaluatePolicy({ connection: policyConn, tool, approved, amount: effectiveAmount });
+      // T-317: window usage is derived from the persisted audit log on
+      // every decision (no trusted in-memory counters), so it survives
+      // restart and this same derivation is the approval-time budget
+      // re-check for T-318 four-eyes spends.
+      const rawNow = now();
+      const nowDate = rawNow instanceof Date ? rawNow : new Date(rawNow);
+      const windowUsage = conn && tool.access === 'spend'
+        ? computeSpendUsage(await store.listAudit(), conn.id, nowDate)
+        : undefined;
+      const policy = evaluatePolicy({
+        connection: policyConn, providerId, tool, approved, amount: effectiveAmount,
+        agentId: agentId ?? approval?.agentId ?? null, approval, approvalKey, windowUsage, now: nowDate,
+      });
+      // Recorded on every audit entry of this call (T-317/T-318): what was
+      // at stake, who asked, and who approved — approver != agent is
+      // visible in the chain itself.
+      const auditMeta = {
+        amount: typeof effectiveAmount === 'number' && Number.isFinite(effectiveAmount) ? effectiveAmount : null,
+        agentId: agentId ?? approval?.agentId ?? null,
+        approverId: approval?.approverId ?? null,
+      };
 
       if (policy.decision === 'deny') {
         await audit({
@@ -271,6 +291,7 @@ export function createGateway({ catalog, store, fetchImpl = globalThis.fetch, ti
           access: tool.access,
           decision: 'deny',
           reason: policy.code,
+          ...auditMeta,
           args,
           result: null,
         });
@@ -279,7 +300,7 @@ export function createGateway({ catalog, store, fetchImpl = globalThis.fetch, ti
       if (!conn || conn.providerId !== providerId) {
         await audit({
           connectionId: connectionId ?? null, providerId, toolId, access: tool.access,
-          decision: 'deny', reason: 'CONNECTION_PROVIDER_MISMATCH', args, result: null,
+          decision: 'deny', reason: 'CONNECTION_PROVIDER_MISMATCH', ...auditMeta, args, result: null,
         });
         throw new PolicyDeniedError({ decision: 'deny', code: 'CONNECTION_PROVIDER_MISMATCH', reason: 'connection belongs to a different provider' });
       }
@@ -290,7 +311,7 @@ export function createGateway({ catalog, store, fetchImpl = globalThis.fetch, ti
       } catch (err) {
         await audit({
           connectionId: conn.id, providerId, toolId, access: tool.access,
-          decision: 'deny', reason: err.code ?? 'OAUTH_REFRESH_FAILED', args, result: null,
+          decision: 'deny', reason: err.code ?? 'OAUTH_REFRESH_FAILED', ...auditMeta, args, result: null,
         });
         throw err;
       }
@@ -328,7 +349,7 @@ export function createGateway({ catalog, store, fetchImpl = globalThis.fetch, ti
         clearTimeout(timer);
         await audit({
           connectionId: conn.id, providerId, toolId, access: tool.access,
-          decision: 'allow', reason: 'NETWORK_ERROR', status: null, args, result: String(err?.message ?? err),
+          decision: 'allow', reason: 'NETWORK_ERROR', status: null, ...auditMeta, args, result: String(err?.message ?? err),
         });
         throw new GatewayError(`upstream request failed: ${err?.message ?? err}`, 'UPSTREAM_ERROR', 502);
       }
@@ -346,7 +367,7 @@ export function createGateway({ catalog, store, fetchImpl = globalThis.fetch, ti
       };
       const entry = await audit({
         connectionId: conn.id, providerId, toolId, access: tool.access,
-        decision: 'allow', reason: policy.code, status: response.status, args, result: data,
+        decision: 'allow', reason: policy.code, status: response.status, ...auditMeta, args, result: data,
       });
       return { ...result, auditSeq: entry.seq, auditHash: entry.hash };
     },

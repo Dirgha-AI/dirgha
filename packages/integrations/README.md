@@ -56,7 +56,7 @@ openssl rand -hex 32   # -> DIRGHA_INTEGRATIONS_TOKEN
 ```bash
 export DIRGHA_INTEGRATIONS_KEY=<64 hex chars>
 export DIRGHA_INTEGRATIONS_TOKEN=<gateway token>
-npm test               # 28 tests: vault, policy, execution, HTTP, MCP, CLI
+npm test               # 44 tests: vault, policy, mandates, execution, HTTP, MCP, CLI
 npm start              # HTTP gateway on :8787 (PORT to override)
 ```
 
@@ -103,6 +103,32 @@ DIRGHA_INTEGRATIONS_KEY=... DIRGHA_INTEGRATIONS_APPROVAL_TOKEN=... node src/mcp.
 Set the approval token for any deployment where a human, not the model,
 must approve writes: the host reveals it out-of-band per approved action,
 and the model cannot read the server's environment to mint one.
+
+## Mandate budgets & four-eyes approval
+
+A connection's `mandate` can carry cumulative caps (all optional; absent
+fields behave exactly as before):
+
+```json
+{ "maxSingleAmount": 100, "maxDailyAmount": 500, "maxMonthlyAmount": 2000,
+  "currency": "USD", "fourEyesThreshold": 250, "approvalTtlSeconds": 900 }
+```
+
+- **Rolling windows (T-317).** `maxDailyAmount` / `maxMonthlyAmount` cap
+  trailing-24h / trailing-30d spend per connection. Usage is re-derived
+  from the hash-chained audit log on every decision — no trusted counters
+  — so it survives restart. Breaches deny with `SPEND_LIMIT_WINDOW_DAILY`
+  / `SPEND_LIMIT_WINDOW_MONTHLY`, the reason naming used, amount, cap and
+  the reset time (when the oldest contributing spend ages out).
+- **Four-eyes (T-318).** With `DIRGHA_INTEGRATIONS_APPROVAL_KEY` set on the
+  server, spend at/above `fourEyesThreshold` needs a signed approval record
+  `{approverId, agentId, providerId, toolId, connectionId, amount,
+  timestamp, signature}` (HMAC-SHA256, minted out-of-band by the approver's
+  tooling via `signApproval` in `src/approvals.mjs`). Self-approval,
+  expired (default TTL 900s, overridable per mandate) and tampered records
+  deny with `SELF_APPROVAL` / `APPROVAL_EXPIRED` / `APPROVAL_INVALID`; the
+  cumulative windows are re-checked when the approval is presented. Every
+  decision is audit-logged with `amount`, `agentId` and `approverId`.
 
 ## HTTP API (summary)
 

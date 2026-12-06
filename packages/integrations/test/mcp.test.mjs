@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { dirname } from 'node:path';
 import { createMcpHandler } from '../src/mcp.mjs';
+import { signApproval } from '../src/approvals.mjs';
 
 const MCP_PATH = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'mcp.mjs');
 const KEY = 'ef'.repeat(32);
@@ -81,6 +82,42 @@ describe('mcp approval gate', () => {
     const handle = createMcpHandler(gateway);
     await call(handle, { providerId: 'github', toolId: 'issues.create', connectionId: 'c1', approved: true });
     assert.equal(gateway.seen[0].approved, true);
+  });
+
+  test('four-eyes: valid signed distinct-approver record forwards approved with identities intact', async () => {
+    const key = 'mcp-test-approval-key';
+    const approval = signApproval({
+      approverId: 'human-1', agentId: 'agent-1', providerId: 'stripe', toolId: 'payment_links.create',
+      connectionId: 'c1', amount: 60, timestamp: new Date().toISOString(),
+    }, key);
+    const gateway = fakeGateway();
+    const handle = createMcpHandler(gateway, { approvalKey: key });
+    await call(handle, {
+      providerId: 'stripe', toolId: 'payment_links.create', connectionId: 'c1',
+      agentId: 'agent-1', amount: 60, approval,
+    });
+    assert.equal(gateway.seen[0].approved, true);
+    assert.equal(gateway.seen[0].agentId, 'agent-1');
+    assert.equal(gateway.seen[0].approval.approverId, 'human-1');
+  });
+
+  test('four-eyes: self-approval and expired records do not forward approved', async () => {
+    const key = 'mcp-test-approval-key';
+    const base = { providerId: 'stripe', toolId: 'payment_links.create', connectionId: 'c1', agentId: 'agent-1', amount: 60 };
+    const selfApproval = signApproval({
+      approverId: 'agent-1', agentId: 'agent-1', providerId: 'stripe', toolId: 'payment_links.create',
+      connectionId: 'c1', amount: 60, timestamp: new Date().toISOString(),
+    }, key);
+    const expired = signApproval({
+      approverId: 'human-1', agentId: 'agent-1', providerId: 'stripe', toolId: 'payment_links.create',
+      connectionId: 'c1', amount: 60, timestamp: new Date(Date.now() - 16 * 60 * 1000).toISOString(),
+    }, key);
+    const gateway = fakeGateway();
+    const handle = createMcpHandler(gateway, { approvalKey: key });
+    await call(handle, { ...base, approval: selfApproval });
+    assert.equal(gateway.seen[0].approved, false);
+    await call(handle, { ...base, approval: expired });
+    assert.equal(gateway.seen[1].approved, false);
   });
 });
 

@@ -50,6 +50,30 @@ export function createStore({ file = null, vault, now = () => new Date().toISOSt
     await rename(tmp, file);
   }
 
+  /**
+   * Mandate guard (T-317/T-318): caps must be finite non-negative numbers
+   * when present, so a malformed mandate cannot silently disable itself
+   * (e.g. a string cap that policy would treat as unset). Absent mandate
+   * or absent fields keep the pre-T-317 behaviour exactly.
+   */
+  function validateMandate(mandate) {
+    if (mandate === null || mandate === undefined) return null;
+    if (typeof mandate !== 'object' || Array.isArray(mandate)) {
+      throw new StoreError('mandate must be an object', 'VALIDATION');
+    }
+    for (const field of ['maxSingleAmount', 'maxDailyAmount', 'maxMonthlyAmount', 'fourEyesThreshold', 'approvalTtlSeconds']) {
+      const value = mandate[field];
+      if (value === undefined || value === null) continue;
+      if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || (field === 'approvalTtlSeconds' && value === 0)) {
+        throw new StoreError(`mandate.${field} must be a finite non-negative number`, 'VALIDATION');
+      }
+    }
+    if (mandate.currency !== undefined && mandate.currency !== null && typeof mandate.currency !== 'string') {
+      throw new StoreError('mandate.currency must be a string', 'VALIDATION');
+    }
+    return mandate;
+  }
+
   function redact(conn) {
     const { encryptedCredential, ...rest } = conn;
     return { ...rest, hasCredential: Boolean(encryptedCredential) };
@@ -83,7 +107,7 @@ export function createStore({ file = null, vault, now = () => new Date().toISOSt
         createdAt: now(),
         revoked: false,
         allowedTools,
-        mandate,
+        mandate: validateMandate(mandate),
         encryptedCredential: vault.encrypt(JSON.stringify(record), aadFor(providerId, id)),
       };
       state.connections.push(conn);

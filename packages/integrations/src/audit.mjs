@@ -33,6 +33,12 @@ export function buildEntry(seq, prevHash, fields) {
     decision: fields.decision,
     reason: fields.reason ?? null,
     status: fields.status ?? null,
+    // T-317/T-318: spend amount + who requested / who approved, when the
+    // decision carries them. Older entries lack these keys entirely and
+    // still verify: verifyChain hashes whatever keys are stored.
+    amount: fields.amount ?? null,
+    agentId: fields.agentId ?? null,
+    approverId: fields.approverId ?? null,
     argsHash: fields.argsHash ?? null,
     resultHash: fields.resultHash ?? null,
   };
