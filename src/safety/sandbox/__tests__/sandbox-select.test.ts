@@ -28,18 +28,23 @@
  * tests pass on any host OS with no sandbox binaries installed — the
  * suite runs on a Windows machine.
  *
+ * Colocated under src/safety/sandbox/__tests__/ (T-258) so a coverage run
+ * scoped to src/safety/sandbox actually executes these tests — from the
+ * old src/safety/__tests__/ location that scoped run matched no test files
+ * and reported the sandbox at 0%, masking it behind the safety aggregate.
+ *
  * Licensed under the Apache License, Version 2.0.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { accessSync } from "node:fs";
 import { platform as osPlatform } from "node:os";
-import { selectSandbox } from "../sandbox/select.js";
-import { BwrapSandbox } from "../sandbox/bwrap.js";
-import { LandlockSandbox } from "../sandbox/landlock.js";
-import { NoopSandbox } from "../sandbox/noop.js";
-import { SeatbeltSandbox } from "../sandbox/seatbelt.js";
-import { WindowsSandbox } from "../sandbox/windows.js";
+import { selectSandbox } from "../select.js";
+import { BwrapSandbox } from "../bwrap.js";
+import { LandlockSandbox } from "../landlock.js";
+import { NoopSandbox } from "../noop.js";
+import { SeatbeltSandbox } from "../seatbelt.js";
+import { WindowsSandbox } from "../windows.js";
 
 vi.mock("node:os", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:os")>();
@@ -116,6 +121,39 @@ describe("selectSandbox — explicit overrides (DIRGHA_SANDBOX)", () => {
     await expect(selectSandbox("landlock")).rejects.toThrow(/LandlockSandbox is not available/);
     // available() is a hard-coded false; the probe never touches the filesystem.
     expect(accessMock).not.toHaveBeenCalled();
+  });
+
+  it("returns the landlock adapter for an explicit 'landlock' override when it reports available", async () => {
+    // LandlockSandbox.available() is hard-coded false in v1, so this branch
+    // (select.ts: `return landlock`) is unreachable without stubbing the
+    // probe. Stub it true to pin that an available landlock IS returned —
+    // the fail-closed check above must not become a blanket refusal.
+    const spy = vi
+      .spyOn(LandlockSandbox.prototype, "available")
+      .mockResolvedValue(true);
+    try {
+      const sb = await selectSandbox("landlock");
+      expect(sb).toBeInstanceOf(LandlockSandbox);
+      expect(sb.platform).toBe("linux");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("trims surrounding whitespace from the override name", async () => {
+    const sb = await selectSandbox("  bwrap  ");
+    expect(sb).toBeInstanceOf(BwrapSandbox);
+  });
+
+  it("a whitespace-only override falls through to platform detection", async () => {
+    stubAvailable([BWRAP]);
+    const sb = await selectSandbox("   ");
+    expect(sb).toBeInstanceOf(BwrapSandbox);
+    expect(accessMock).toHaveBeenCalledWith(BWRAP, expect.any(Number));
+  });
+
+  it("an uppercase override is unknown, not normalised — case is significant", async () => {
+    await expect(selectSandbox("BWRAP")).rejects.toThrow(/Unknown sandbox "BWRAP"/);
   });
 
   it("returns the bwrap adapter for 'bwrap' WITHOUT probing availability", async () => {
@@ -207,6 +245,24 @@ describe("selectSandbox — platform auto-detection", () => {
     expect(sb.platform).toBe("noop");
     // bwrap was probed and answered "missing".
     expect(accessMock).toHaveBeenCalledWith(BWRAP, expect.any(Number));
+  });
+
+  it("linux picks landlock when it reports available, without probing for bwrap", async () => {
+    // LandlockSandbox.available() is hard-coded false in v1, so the
+    // auto-detection branch that returns it is unreachable without
+    // stubbing the probe. Stub it true to pin the preference order:
+    // landlock first, bwrap only as the fallback.
+    const spy = vi
+      .spyOn(LandlockSandbox.prototype, "available")
+      .mockResolvedValue(true);
+    try {
+      osPlatformMock.mockReturnValue("linux");
+      const sb = await selectSandbox();
+      expect(sb).toBeInstanceOf(LandlockSandbox);
+      expect(sb.platform).toBe("linux");
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("win32 returns the Windows adapter unconditionally, with no availability probe", async () => {

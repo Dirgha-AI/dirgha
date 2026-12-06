@@ -10,6 +10,11 @@
  * the Windows adapter's available() check. Everything passes on a Windows
  * host with no sandbox binaries installed.
  *
+ * Colocated under src/safety/sandbox/__tests__/ (T-258) so a coverage run
+ * scoped to src/safety/sandbox actually executes these tests — from the
+ * old src/safety/__tests__/ location that scoped run matched no test files
+ * and reported the sandbox at 0%, masking it behind the safety aggregate.
+ *
  * Security focus:
  *  - an adapter may never construct a command line that grants MORE than
  *    the policy asked for;
@@ -34,12 +39,12 @@ import { EventEmitter } from "node:events";
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { accessSync } from "node:fs";
-import type { SandboxAdapter, SandboxExecOptions, SandboxResult } from "../sandbox/iface.js";
-import { BwrapSandbox } from "../sandbox/bwrap.js";
-import { LandlockSandbox } from "../sandbox/landlock.js";
-import { NoopSandbox } from "../sandbox/noop.js";
-import { SeatbeltSandbox } from "../sandbox/seatbelt.js";
-import { WindowsSandbox } from "../sandbox/windows.js";
+import type { SandboxAdapter, SandboxExecOptions, SandboxResult } from "../iface.js";
+import { BwrapSandbox } from "../bwrap.js";
+import { LandlockSandbox } from "../landlock.js";
+import { NoopSandbox } from "../noop.js";
+import { SeatbeltSandbox } from "../seatbelt.js";
+import { WindowsSandbox } from "../windows.js";
 
 vi.mock("node:child_process", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:child_process")>();
