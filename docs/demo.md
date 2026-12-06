@@ -91,6 +91,50 @@ receipt digest sha256:dcdffd439f144dc88c01323690f24537de3a441d290a5d383202fa1c42
 If your digest differs, something in `demo/` or the pinned gate module changed;
 `git status` and `git diff` will show it.
 
+## Tail truncation: the signed receipt already carries head attestation
+
+A bare hash chain cannot, by itself, detect tail truncation: every prefix of
+a valid chain is itself a valid chain, so a verifier that only recomputes
+hashes cannot tell a truncated trace from a genuinely shorter one. The
+Five-Plane paper measures this gap at **88.2% tamper detection for a bare
+hash chain versus 100% with head attestation**.
+
+The receipt here is not a bare hash chain, and it needs no separate
+head-attestation field. Its Ed25519 signature is computed over the RFC 8785
+canonical form of the whole document except the `signature` field itself
+(`signManifestEd25519` in `src/safety/lokahi-crypto.ts`, mirrored by
+`sealReceipt` in `src/demo/offline-demo.mjs`). That signed body includes the
+entries, `entryCount` (the step-count analogue) and `chainHead` (the
+head / ledger-root analogue) - in other words, the signed summary already
+binds the count and the head, exactly the two values a truncation would have
+to repair. Truncating the tail therefore fails closed on both attack paths,
+in both verifiers (`verifyTraceDocument` in `src/safety/lokahi-trace.ts` and
+`verifyReceiptWithPin` in the demo):
+
+| Attacker drops tail entries, then... | Verifier result |
+|---|---|
+| leaves `entryCount` / `chainHead` stale | `chain_head_mismatch` - the stored count/head disagree with the recomputed chain, caught before the signature check |
+| repairs `entryCount` and `chainHead` to the shorter prefix (and optionally recomputes every retained hash) | chain checks pass, then `signature_invalid:ed25519_verification_failed` - the repaired values are inside the signed body, so the original signature no longer matches |
+
+Re-signing the repaired truncation with an attacker's own key does not help
+either: against the genuine (pinned) public key it fails as
+`signature_invalid:signer_fingerprint_mismatch`. The T-21 tamper harness
+(`src/demo/__tests__/receipt-tamper-harness.test.mjs`, cases
+`truncate_tail_drop_last_entry` and `truncate_tail_repaired_head_and_count`)
+proves both rows against the demo fixture in both verifiers, and
+`src/safety/__tests__/lokahi-trace-head-attestation.test.ts` proves them
+directly against the TypeScript verifier, for truncations of one to three
+entries, including after editing and rehashing the retained prefix.
+
+The honest limit on that guarantee: it is only as strong as the verifier's
+trust anchor. Verification must use a trusted public key - the demo's pinned
+key, or a key provisioned outside the workspace on the server - and the
+signing private key must stay secret. Anyone holding the signing key can
+produce a validly signed shorter receipt; that is key compromise, not a
+truncation weakness. For the demo specifically the key is public and
+deterministic (see "What it explicitly does not prove" below), so its
+signature proves the receipt was not edited after signing, not who signed it.
+
 ## What it explicitly does not prove
 
 - **It is not a sandbox or containment test.** It shows that the gate refuses
