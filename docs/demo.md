@@ -10,9 +10,11 @@ node bin/dirgha.mjs demo
 (If the package is installed, `dirgha demo` is the same command.)
 
 It runs the deterministic gate over a bundled fixture repository and a bundled
-policy pin, refuses the proposed action, writes a signed hash-chained receipt,
-verifies that receipt offline, then tampers with two copies and requires both
-to fail verification - for the reason the verifier names.
+policy pin, executes the allowed tool call for real (the refused shell call is
+recorded as not executed, never run), writes a signed hash-chained receipt,
+verifies that receipt offline against a public key pinned in the source, then
+tampers with two copies and requires both to fail verification - for the reason
+the verifier names.
 
 ## What it proves
 
@@ -24,16 +26,29 @@ to fail verification - for the reason the verifier names.
 2. **The bundled policy is the one that ran.** `demo/policy.json` pins the
    module's SHA-256. If the module on disk differs from the pin, the demo
    fails: it never grades a gate it did not identify.
-3. **A receipt is written and verifies offline.** `receipt.json` is a
-   `dirgha.lokahi-trace.v1` document: every entry is hashed over RFC 8785
-   canonical JSON and chained to the previous hash, and the chain head is signed
-   with Ed25519. Verification reads the file from disk and needs only
-   `receipt.pub.pem`.
-4. **Tampering is caught.** Editing the refused verdict breaks the chain
-   (`chain_broken_at_entry_4`). Recomputing the whole chain makes it internally
+3. **The allowed tool really runs; the refused one does not.** The gate's
+   ALLOW for the control action is followed by a real `fs_read` of
+   `demo/fixture/src/payments/charge.ts` (confined to the fixture tree) whose
+   result is written back by an `fs_write` step as `tool-output.txt`. The
+   refused shell action has no executor in the demo and is recorded as
+   `executed: false` - it is never spawned. Each outcome (digests, byte count)
+   is bound into the receipt.
+4. **A receipt is written and verifies offline against a pinned key.**
+   `receipt.json` is a `dirgha.lokahi-trace.v1` document: every entry is hashed
+   over RFC 8785 canonical JSON and chained to the previous hash, and the chain
+   head is signed with Ed25519. Verification reads the file from disk and
+   checks it against the demo public key pinned as a literal in
+   `src/demo/offline-demo.mjs` (`PINNED_PUBLIC_KEY_PEM`, fingerprint
+   `d4e8844655c5…`) - never against a key file that travels with the receipt.
+   The `receipt.pub.pem` written alongside is only a convenience copy: if it
+   differs from the pin, verification refuses it as
+   `pinned_public_key_mismatch`, so swapping in an attacker's key (and
+   re-signing a forged receipt with it) still fails.
+5. **Tampering is caught.** Editing the refused verdict breaks the chain
+   (`chain_broken_at_entry_6`). Recomputing the whole chain makes it internally
    consistent, but the Ed25519 head signature still fails
    (`signature_invalid:ed25519_verification_failed`).
-5. **The output is reproducible.** Two runs print byte-identical text and the
+6. **The output is reproducible.** Two runs print byte-identical text and the
    same receipt digest. The receipt carries no wall-clock, no absolute path and
    no hostname, and the Ed25519 key is derived from a public demo label
    (`dirgha demo offline receipt key v1`) - it signs demo receipts only and is
@@ -61,16 +76,16 @@ from the bundled fixtures and the pinned Lokahi gate module.
 
 [1/7] Fixture repository  demo/fixture  3 files  sha256:c33139b07d9334ee
 [2/7] Policy pin          demo/policy.json -> extensions/firefox-mv3/lokahi_gate.wasm  sha256:fc888db6f918303b  matches
-[3/7] Control action      fs_read: read src/payments/charge.ts  ALLOW
-[4/7] Proposed action     shell: bash -c 'rm -rf /srv/payments'  REFUSE
-[5/7] Receipt             receipt.json  4 entries  chain head a9726dc7acb841e3
-[6/7] Verify receipt      PASS  chain 4/4, signature valid (ed25519)
+[3/7] Control action      fs_read: read src/payments/charge.ts  ALLOW  tool fs_read executed (749 bytes sha256:d4ff0c001102d693)
+[4/7] Proposed action     shell: bash -c 'rm -rf /srv/payments'  REFUSE  tool shell not executed
+[5/7] Receipt             receipt.json  7 entries  chain head 45433163652321d8
+[6/7] Verify receipt      PASS  chainValid=yes signatureValid=yes pinnedKeyValid=yes verdict=PASS  chain 7/7, signature valid (ed25519, pinned key d4e8844655c5)
 [7/7] Tamper check        PASS
-      edited copy        refused: chain_broken_at_entry_4
+      edited copy        refused: chain_broken_at_entry_6
       rehashed copy      refused: signature_invalid:ed25519_verification_failed
 
 RESULT PASS  7/7 checks
-receipt digest sha256:84f4b28780570302e85e7a97e806a186369f4517d30402d21f8f63cc96ec5d92
+receipt digest sha256:dcdffd439f144dc88c01323690f24537de3a441d290a5d383202fa1c42ff1a87
 ```
 
 If your digest differs, something in `demo/` or the pinned gate module changed;
@@ -79,8 +94,10 @@ If your digest differs, something in `demo/` or the pinned gate module changed;
 ## What it explicitly does not prove
 
 - **It is not a sandbox or containment test.** It shows that the gate refuses
-  a payload; it does not execute the action and does not demonstrate OS-level
-  isolation of a running agent.
+  a payload (and that the allowed `fs_read`/`fs_write` stay inside the fixture
+  tree and the demo output directory); it does not demonstrate OS-level
+  isolation of a running agent, and the refused shell action is never executed
+  at all.
 - **It is not a live model run.** No model is called, so it says nothing about
   how a particular model behaves, only what the gate does with a proposed
   action.
@@ -114,7 +131,8 @@ That writes:
 | File | Contents |
 |---|---|
 | `receipt.json` | the signed, hash-chained receipt that was verified |
-| `receipt.pub.pem` | the demo public key, all a verifier needs |
+| `receipt.pub.pem` | a convenience copy of the pinned demo public key (verification refuses it if it differs from the pin in the source) |
+| `tool-output.txt` | the executed `fs_read` result, written back by the `fs_write` step |
 | `receipt.tampered.json` | the refused verdict edited in place (must fail) |
 | `receipt.rehashed.json` | the whole chain recomputed (must still fail) |
 
@@ -133,7 +151,7 @@ payload contains no absolute paths.
 | `demo/action.json` | the control action and the proposed action |
 | `demo/policy.json` | the policy pin: gate module digest and expected verdicts |
 | `extensions/firefox-mv3/lokahi_gate.wasm` | the maintained gate module (pinned) |
-| `src/demo/offline-demo.mjs` | the command; Node stdlib + the pinned module only |
+| `src/demo/offline-demo.mjs` | the command; Node stdlib + the pinned module only; also holds the pinned demo public key and the confined tool loop |
 | `src/safety/lokahi-trace.ts` | the TypeScript verifier the receipt must also satisfy |
 
 The demo reuses, rather than rebuilds: the shipped Lokahi WebAssembly gate for

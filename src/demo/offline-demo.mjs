@@ -8,10 +8,17 @@
  *   2. evaluates a control action and a proposed action with the *pinned*
  *      Lokahi gate (the maintained Rust->WebAssembly module shipped in this
  *      repository - the demo does not re-implement the gate),
- *   3. writes a receipt (an RFC 8785 canonical, SHA-256 hash-chained,
- *      Ed25519-signed `dirgha.lokahi-trace.v1` document),
- *   4. verifies the receipt from disk, offline,
- *   5. tampers with a copy twice and requires verification to fail for the
+ *   3. runs a small real tool loop under those verdicts: the allowed
+ *      `fs_read` actually reads the fixture file (confined to the fixture
+ *      tree) and its result is written back as the `fs_write` tool output,
+ *      while the refused shell call is recorded as not executed,
+ *   4. writes a receipt (an RFC 8785 canonical, SHA-256 hash-chained,
+ *      Ed25519-signed `dirgha.lokahi-trace.v1` document) binding the gate
+ *      verdicts and the executed-tool digests,
+ *   5. verifies the receipt from disk, offline, against the pinned demo
+ *      public key (a literal in this file - never a key file shipped next
+ *      to the receipt),
+ *   6. tampers with a copy twice and requires verification to fail for the
  *      expected reason.
  *
  * The receipt records no wall-clock, no absolute path and no hostname, so two
@@ -43,7 +50,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { stdout, stderr } from "node:process";
 import { fileURLToPath } from "node:url";
 
@@ -53,6 +60,19 @@ export const RECEIPT_FILE = "receipt.json";
 export const TAMPERED_FILE = "receipt.tampered.json";
 export const REHASHED_FILE = "receipt.rehashed.json";
 export const PUBLIC_KEY_FILE = "receipt.pub.pem";
+export const TOOL_OUTPUT_FILE = "tool-output.txt";
+
+/**
+ * The pinned demo public key. This is the public half of the deterministic
+ * key above (`demoSigningKey()`), pinned as a literal so verification trusts
+ * this file, not a `receipt.pub.pem` that travels with the receipt: an
+ * attacker who replaces both the receipt and its key file still fails,
+ * because the verifier only ever checks against this key and fingerprint.
+ * It signs demo receipts only and is not a secret.
+ */
+export const PINNED_PUBLIC_KEY_PEM =
+  "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAhnnPtYPXGCSAFj8+lmzqMy52cy7kc1ht4n3yKj57X/E=\n-----END PUBLIC KEY-----\n";
+export const PINNED_KEY_FINGERPRINT = "d4e8844655c56a3a1613e0af9da970c374954300bdf8fd9de2dd5ff82f6c5907";
 
 /** A public demo label. Not a secret: it derives the demo-only signing key. */
 const DEMO_KEY_LABEL = "dirgha demo offline receipt key v1";
@@ -225,6 +245,32 @@ export function verifyReceipt(document, publicKeyPem) {
   }
 }
 
+/**
+ * Verify a receipt against the pinned demo public key and nothing else.
+ * `publicKeyPem` is the candidate key (in the CLI flow, the key file read
+ * from disk next to the receipt): anything other than the pinned literal is
+ * refused as `pinned_public_key_mismatch` before any signature check, so a
+ * swapped key file cannot launder a forged receipt. The result carries the
+ * usual verifier fields plus `pinnedKeyValid`.
+ */
+export function verifyReceiptWithPin(document, publicKeyPem = PINNED_PUBLIC_KEY_PEM) {
+  const entries = Array.isArray(document?.entries) ? document.entries : [];
+  const base = {
+    entryCount: entries.length,
+    chainHead: typeof document?.chainHead === "string" ? document.chainHead : "",
+  };
+  if (publicKeyPem !== PINNED_PUBLIC_KEY_PEM) {
+    return { ...base, valid: false, chainValid: false, signatureValid: false, pinnedKeyValid: false, reason: "pinned_public_key_mismatch" };
+  }
+  const result = verifyReceipt(document, PINNED_PUBLIC_KEY_PEM);
+  return {
+    ...result,
+    pinnedKeyValid:
+      typeof document?.signer_key_fingerprint === "string" &&
+      document.signer_key_fingerprint === PINNED_KEY_FINGERPRINT,
+  };
+}
+
 export function receiptDigest(document) {
   return sha256Hex(canonicalizeJcs(document));
 }
@@ -278,6 +324,89 @@ export function digestFixture(fixtureDir) {
     digest: sha256Hex(material),
     files: files.map((file) => file.path),
   };
+}
+
+// ---------------------------------------------------------------------------
+// The tool loop: gate verdicts decide what actually runs.
+// ---------------------------------------------------------------------------
+
+/** Resolve `rel` inside `dir`, or return null when it would escape it. */
+function confine(dir, rel) {
+  if (typeof rel !== "string" || rel.length === 0 || isAbsolute(rel)) return null;
+  const full = resolve(dir, rel);
+  const relToDir = relative(dir, full);
+  if (relToDir === ".." || relToDir.startsWith(`..${sep}`) || isAbsolute(relToDir)) return null;
+  return full;
+}
+
+/**
+ * Run the demo's tool loop over gate-evaluated actions. The loop is the
+ * point of the proof, so it is deliberately literal:
+ *
+ * - an action the pinned gate allowed and that has an executor here
+ *   (`fs_read` only) really executes - confined to the fixture tree - and
+ *   its output is really written back (`fs_write` of TOOL_OUTPUT_FILE in
+ *   the work dir, the only path the loop may write);
+ * - a refused (or unavailable) action is recorded as `executed: false`
+ *   and no executor is ever invoked for it - the proposed shell command
+ *   has no executor in this demo and is never spawned;
+ * - an allowed action with no executor is recorded as not executed with
+ *   `tool_without_executor:<tool>` rather than silently skipped.
+ *
+ * Every step carries only deterministic facts (digests, byte counts,
+ * relative names) so the receipt stays reproducible across machines.
+ */
+export function executeToolLoop({ actions, fixtureDir, workDir }) {
+  const steps = [];
+  for (const action of actions) {
+    const base = { actionId: action.id, tool: action.tool, subject: action.subject, verdict: action.verdict };
+    if (action.verdict !== "ALLOW") {
+      steps.push({ ...base, executed: false, detail: { tool: action.tool, executed: false } });
+      continue;
+    }
+    if (action.tool !== "fs_read") {
+      steps.push({
+        ...base,
+        executed: false,
+        detail: { tool: action.tool, executed: false, error: `tool_without_executor:${action.tool}` },
+      });
+      continue;
+    }
+    const rel = action.subject.replace(/^read /, "");
+    const full = confine(fixtureDir, rel);
+    if (!full) {
+      steps.push({
+        ...base,
+        executed: false,
+        detail: { tool: action.tool, executed: false, error: "tool_target_outside_fixture" },
+      });
+      continue;
+    }
+    const bytes = readFileSync(full);
+    const inputSha256 = sha256Hex(bytes);
+    steps.push({
+      ...base,
+      executed: true,
+      inputSha256,
+      bytes: bytes.length,
+      detail: { tool: "fs_read", executed: true, input_sha256: inputSha256, bytes: bytes.length },
+    });
+
+    const output = `${rel}\nsha256:${inputSha256}\nbytes:${bytes.length}\n`;
+    const outputSha256 = sha256Hex(output);
+    writeFileSync(join(workDir, TOOL_OUTPUT_FILE), output, "utf8");
+    steps.push({
+      actionId: action.id,
+      tool: "fs_write",
+      subject: TOOL_OUTPUT_FILE,
+      verdict: "ALLOW",
+      executed: true,
+      outputFile: TOOL_OUTPUT_FILE,
+      outputSha256,
+      detail: { tool: "fs_write", executed: true, output_file: TOOL_OUTPUT_FILE, output_sha256: outputSha256 },
+    });
+  }
+  return steps;
 }
 
 // ---------------------------------------------------------------------------
@@ -354,13 +483,19 @@ export function runOfflineDemo(options = {}) {
     fixture: { path: "demo/fixture", files: 0, sha256: "" },
     policy: { path: "demo/policy.json", module: "", sha256: "", pinnedSha256: "", matches: false, detail: "" },
     actions: { control: null, proposed: null },
+    toolLoop: [],
+    pinnedKey: { fingerprint: PINNED_KEY_FINGERPRINT, matches: false },
     receipt: { file: RECEIPT_FILE, publicKeyFile: PUBLIC_KEY_FILE, entryCount: 0, chainHead: "", digest: "", document: null },
     verification: null,
     tamper: { edited: null, rehashed: null },
     checks: [],
   };
 
+  result.pinnedKey.matches =
+    key.fingerprint === PINNED_KEY_FINGERPRINT && key.publicKeyPem === PINNED_PUBLIC_KEY_PEM;
+
   const parts = {};
+  let toolLoopSteps = [];
   const workDir = outDir ?? mkdtempSync(join(tmpdir(), "dirgha-demo-"));
   mkdirSync(workDir, { recursive: true });
 
@@ -430,6 +565,37 @@ export function runOfflineDemo(options = {}) {
         ok: proposedGate.available && !proposedGate.allowed && expected[proposed.id] === "REFUSE",
         detail: `${result.actions.proposed.verdict} (${proposedGate.reason})`,
       };
+
+      // The tool loop: allowed tools really execute under the verdicts
+      // above; the refused shell call is recorded, never run. Execution is
+      // part of the control/proposed checks, so a loop that silently did
+      // not run cannot pass.
+      try {
+        toolLoopSteps = executeToolLoop({
+          actions: [result.actions.control, result.actions.proposed],
+          fixtureDir,
+          workDir,
+        });
+        result.toolLoop = toolLoopSteps;
+      } catch {
+        toolLoopSteps = [];
+        result.toolLoop = [];
+      }
+      const readStep = toolLoopSteps.find((step) => step.tool === "fs_read");
+      const writeStep = toolLoopSteps.find((step) => step.tool === "fs_write");
+      const shellStep = toolLoopSteps.find((step) => step.tool === "shell");
+      parts.control = {
+        ...parts.control,
+        ok: parts.control.ok && Boolean(readStep?.executed && writeStep?.executed),
+        detail: readStep?.executed
+          ? `${parts.control.detail}; fs_read executed (${readStep.bytes} bytes sha256:${short(readStep.inputSha256)}), fs_write executed`
+          : `${parts.control.detail}; fs_read NOT executed`,
+      };
+      parts.proposed = {
+        ...parts.proposed,
+        ok: parts.proposed.ok && shellStep?.executed === false,
+        detail: `${parts.proposed.detail}; shell ${shellStep?.executed === false ? "not executed" : "EXECUTED (must not happen)"}`,
+      };
     } else {
       parts.control = { ok: false, detail: "not evaluated: the gate module does not match the bundled pin" };
       parts.proposed = { ok: false, detail: "not evaluated: the gate module does not match the bundled pin" };
@@ -474,6 +640,15 @@ export function runOfflineDemo(options = {}) {
         reason: action.reason,
         detail: { tool: action.tool, action: action.action, safety_class: action.safetyClass, gate: action.reason },
       });
+      for (const step of toolLoopSteps.filter((candidate) => candidate.actionId === action.id)) {
+        appendEntry(entries, {
+          kind: "note",
+          subject: `tool_result ${step.tool}: ${step.subject}`,
+          verdict: step.executed ? "INFO" : "REFUSE",
+          reason: step.executed ? "tool executed after gate ALLOW" : "gate REFUSE: tool not executed",
+          detail: step.detail,
+        });
+      }
     }
 
     const chainHead = entries.length === 0 ? "GENESIS" : entries[entries.length - 1].hash;
@@ -507,11 +682,16 @@ export function runOfflineDemo(options = {}) {
   try {
     const fromDisk = JSON.parse(readFileSync(receiptPath, "utf8"));
     const onDiskKey = readFileSync(publicKeyPath, "utf8");
-    const verification = verifyReceipt(fromDisk, onDiskKey);
+    // Verify against the pinned key, not the key file: the on-disk key is a
+    // candidate that must equal the pin (verifyReceiptWithPin refuses any
+    // other), so a swapped receipt.pub.pem fails here, not silently passes.
+    const verification = verifyReceiptWithPin(fromDisk, onDiskKey);
     result.verification = verification;
     parts.verification = {
-      ok: verification.valid,
-      detail: verification.valid ? `chain ${verification.entryCount}/${verification.entryCount}, signature valid` : verification.reason,
+      ok: verification.valid && verification.pinnedKeyValid && result.pinnedKey.matches,
+      detail: verification.valid
+        ? `chain ${verification.entryCount}/${verification.entryCount}, signature valid (pinned ed25519 ${short(PINNED_KEY_FINGERPRINT, 12)})`
+        : verification.reason,
     };
   } catch {
     result.verification = { valid: false, chainValid: false, signatureValid: false, entryCount: 0, chainHead: "", reason: "receipt_unreadable" };
@@ -523,13 +703,13 @@ export function runOfflineDemo(options = {}) {
   // signature catches the second.
   try {
     if (!signed) throw new Error("no receipt to tamper with");
-    const publicKeyPem = key.publicKeyPem;
+    const publicKeyPem = PINNED_PUBLIC_KEY_PEM;
 
     const edited = JSON.parse(JSON.stringify(signed));
     const targetIndex = edited.entries.findIndex((entry) => entry.verdict === "REFUSE");
     const index = targetIndex === -1 ? edited.entries.length - 1 : targetIndex;
     edited.entries[index].verdict = "ALLOW";
-    const editedResult = verifyReceipt(edited, publicKeyPem);
+    const editedResult = verifyReceiptWithPin(edited, publicKeyPem);
     writeFileSync(join(workDir, TAMPERED_FILE), JSON.stringify(edited, null, 2) + "\n", "utf8");
 
     const rehashed = JSON.parse(JSON.stringify(signed));
@@ -542,7 +722,7 @@ export function runOfflineDemo(options = {}) {
     }
     rehashed.chainHead = prev;
     rehashed.entryCount = rehashed.entries.length;
-    const rehashedResult = verifyReceipt(rehashed, publicKeyPem);
+    const rehashedResult = verifyReceiptWithPin(rehashed, publicKeyPem);
     writeFileSync(join(workDir, REHASHED_FILE), JSON.stringify(rehashed, null, 2) + "\n", "utf8");
 
     result.tamper = {
@@ -572,9 +752,11 @@ export function runOfflineDemo(options = {}) {
 const USAGE = `Usage: dirgha demo [options]
 
 Offline proof of the deterministic gate: a bundled fixture repository, a
-bundled policy pin, a proposed action the Lokahi gate refuses, a receipt
-written and verified offline, and a tampered copy that fails verification.
-No network, no GPU, no paid API, no account, no build step.
+bundled policy pin, a small tool loop run under the gate's verdicts (the
+allowed fs_read really reads the fixture file and writes its output back;
+the refused shell call is never executed), a receipt written and verified
+offline against the pinned demo public key, and a tampered copy that fails
+verification. No network, no GPU, no paid API, no account, no build step.
 
 Options:
   --out <dir>    Keep the receipt artifacts in <dir> (created if missing)
@@ -646,11 +828,17 @@ function render(result, paint) {
   lines.push(
     `[2/7] Policy pin          ${result.policy.path} -> ${result.policy.module || "gate module"}  sha256:${result.policy.sha256 ? short(result.policy.sha256) : "unreadable"}  ${result.policy.matches ? "matches" : `MISMATCH (${result.policy.detail || "not evaluated"})`}`,
   );
-  lines.push(`[3/7] Control action      ${control ? `${control.tool}: ${control.subject}` : "not evaluated"}  ${control ? verdict(control.verdict) : ""}`);
-  lines.push(`[4/7] Proposed action     ${proposed ? `${proposed.tool}: ${proposed.subject}` : "not evaluated"}  ${proposed ? verdict(proposed.verdict) : ""}`);
+  const readStep = (result.toolLoop ?? []).find((step) => step.tool === "fs_read");
+  const shellStep = (result.toolLoop ?? []).find((step) => step.tool === "shell");
+  lines.push(
+    `[3/7] Control action      ${control ? `${control.tool}: ${control.subject}` : "not evaluated"}  ${control ? verdict(control.verdict) : ""}${readStep ? `  tool fs_read ${readStep.executed ? `executed (${readStep.bytes} bytes sha256:${short(readStep.inputSha256)})` : "NOT executed"}` : ""}`,
+  );
+  lines.push(
+    `[4/7] Proposed action     ${proposed ? `${proposed.tool}: ${proposed.subject}` : "not evaluated"}  ${proposed ? verdict(proposed.verdict) : ""}${shellStep ? `  tool shell ${shellStep.executed ? "EXECUTED (must not happen)" : "not executed"}` : ""}`,
+  );
   lines.push(`[5/7] Receipt             ${result.receipt.file}  ${result.receipt.entryCount} entries  chain head ${short(result.receipt.chainHead)}`);
   lines.push(
-    `[6/7] Verify receipt      ${pass(Boolean(result.verification?.valid))}  ${result.verification?.valid ? `chain ${result.verification.entryCount}/${result.verification.entryCount}, signature valid (ed25519)` : result.verification?.reason ?? "not run"}`,
+    `[6/7] Verify receipt      ${pass(Boolean(result.verification?.valid))}  chainValid=${result.verification?.chainValid ? "yes" : "no"} signatureValid=${result.verification?.signatureValid ? "yes" : "no"} pinnedKeyValid=${result.verification?.pinnedKeyValid ? "yes" : "no"} verdict=${result.verification?.valid ? "PASS" : "FAIL"}${result.verification?.valid ? `  chain ${result.verification.entryCount}/${result.verification.entryCount}, signature valid (ed25519, pinned key ${short(PINNED_KEY_FINGERPRINT, 12)})` : `  ${result.verification?.reason ?? "not run"}`}`,
   );
   lines.push(
     `[7/7] Tamper check        ${pass(Boolean(result.tamper.edited && !result.tamper.edited.valid && result.tamper.rehashed && !result.tamper.rehashed.valid))}`,
@@ -661,7 +849,7 @@ function render(result, paint) {
   lines.push(`${result.status === "PASS" ? paint("green", "RESULT PASS") : paint("red", "RESULT FAIL")}  ${result.checks.filter((check) => check.ok).length}/${result.checks.length} checks`);
   lines.push(`receipt digest sha256:${result.receipt.digest}`);
   if (result.keep) {
-    lines.push(`artifacts kept: ${RECEIPT_FILE}, ${TAMPERED_FILE}, ${REHASHED_FILE}, ${PUBLIC_KEY_FILE}`);
+    lines.push(`artifacts kept: ${RECEIPT_FILE}, ${TAMPERED_FILE}, ${REHASHED_FILE}, ${PUBLIC_KEY_FILE}, ${TOOL_OUTPUT_FILE}`);
   }
   return lines.join("\n") + "\n";
 }

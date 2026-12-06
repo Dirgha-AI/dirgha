@@ -43,13 +43,16 @@ describe("demo receipt cross-verifies with the TypeScript verifier", () => {
       expect(verified.valid).toBe(true);
       expect(verified.chainValid).toBe(true);
       expect(verified.signatureValid).toBe(true);
-      expect(verified.entryCount).toBe(4);
+      expect(verified.entryCount).toBe(7);
+      expect(verified.signerKeyFingerprint).toBe(
+        "d4e8844655c56a3a1613e0af9da970c374954300bdf8fd9de2dd5ff82f6c5907",
+      );
       expect(verified.chainHead).toBe(result.receipt.chainHead);
 
       const tampered = JSON.parse(readFileSync(join(outDir, "receipt.tampered.json"), "utf8")) as TraceDocument;
       const edited = verifyTraceDocument(tampered, publicKeyPem);
       expect(edited.valid).toBe(false);
-      expect(edited.reason).toBe("chain_broken_at_entry_4");
+      expect(edited.reason).toBe("chain_broken_at_entry_6");
 
       const rehashed = JSON.parse(readFileSync(join(outDir, "receipt.rehashed.json"), "utf8")) as TraceDocument;
       const rewritten = verifyTraceDocument(rehashed, publicKeyPem);

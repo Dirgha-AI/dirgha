@@ -14,8 +14,8 @@ const cliPath = join(repoRoot, "bin", "dirgha.mjs");
  * receipt entry changes, this test fails until the documented digest is
  * updated. That is intentional - the docs promise a stranger they can compare.
  */
-const EXPECTED_DIGEST = "84f4b28780570302e85e7a97e806a186369f4517d30402d21f8f63cc96ec5d92";
-const EXPECTED_CHAIN_HEAD = "a9726dc7acb841e3f2c6e7ca83e080b1cf2f32f8c9b1c46e30639e6d1cb6e078";
+const EXPECTED_DIGEST = "dcdffd439f144dc88c01323690f24537de3a441d290a5d383202fa1c42ff1a87";
+const EXPECTED_CHAIN_HEAD = "45433163652321d836004ea0ecf9a2391e3448f32488035a0eff84c2210abff5";
 
 function runDemo(args, env = {}) {
   const result = spawnSync(process.execPath, [cliPath, "demo", ...args], {
@@ -90,21 +90,29 @@ describe("offline demo", () => {
 
       expect(result.status).toBe("PASS");
       expect(result.receipt.digest).toBe(EXPECTED_DIGEST);
-      expect(result.receipt.entryCount).toBe(4);
+      expect(result.receipt.entryCount).toBe(7);
       expect(result.verification.valid).toBe(true);
+      expect(result.verification.chainValid).toBe(true);
       expect(result.verification.signatureValid).toBe(true);
+      expect(result.verification.pinnedKeyValid).toBe(true);
+      expect(result.pinnedKey.matches).toBe(true);
+      // The tool loop really ran: allowed fs_read executed and wrote its
+      // output back; the refused shell call was not executed.
+      expect(result.toolLoop.find((s) => s.tool === "fs_read")?.executed).toBe(true);
+      expect(result.toolLoop.find((s) => s.tool === "fs_write")?.executed).toBe(true);
+      expect(result.toolLoop.find((s) => s.tool === "shell")?.executed).toBe(false);
       expect(result.actions.control.verdict).toBe("ALLOW");
       expect(result.actions.proposed.verdict).toBe("REFUSE");
 
       // The tamper step is the point: an edited copy must break the chain, and
       // a fully re-hashed copy must still fail the Ed25519 head signature.
       expect(result.tamper.edited.valid).toBe(false);
-      expect(result.tamper.edited.reason).toBe("chain_broken_at_entry_4");
+      expect(result.tamper.edited.reason).toBe("chain_broken_at_entry_6");
       expect(result.tamper.rehashed.valid).toBe(false);
       expect(result.tamper.rehashed.chainValid).toBe(true);
       expect(result.tamper.rehashed.reason).toBe("signature_invalid:ed25519_verification_failed");
 
-      for (const file of ["receipt.json", "receipt.pub.pem", "receipt.tampered.json", "receipt.rehashed.json"]) {
+      for (const file of ["receipt.json", "receipt.pub.pem", "receipt.tampered.json", "receipt.rehashed.json", "tool-output.txt"]) {
         expect(existsSync(join(outDir, file))).toBe(true);
       }
       // The written receipt is the verified one, not a second object.
