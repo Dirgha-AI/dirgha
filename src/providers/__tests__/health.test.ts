@@ -87,4 +87,46 @@ describe("provider health sliding window and score", () => {
     // error, not an empty result.
     expect(() => health.bestProvider([])).toThrow(/at least one provider/);
   });
+
+  it("returns the only candidate when there is just one", () => {
+    expect(health.bestProvider(["gemini"])).toBe("gemini");
+  });
+
+  it("keeps the first candidate on a tie instead of drifting to a later equal score", () => {
+    // gemini and fireworks share the same cost factor (1.0) and, with no
+    // records, the same default-latency score.
+    expect(health.healthScore("gemini")).toBeCloseTo(health.healthScore("fireworks"));
+    expect(health.bestProvider(["gemini", "fireworks"])).toBe("gemini");
+    expect(health.bestProvider(["fireworks", "gemini"])).toBe("fireworks");
+  });
+
+  it("picks the later candidate only when its score is strictly better", () => {
+    health.recordRequest("anthropic", false, 0);
+    expect(health.bestProvider(["anthropic", "ollama"])).toBe("ollama");
+  });
+
+  it("keeps the first candidate when a later one has degraded", () => {
+    health.recordRequest("gemini", true, 0);
+    health.recordRequest("fireworks", false, 0);
+    health.recordRateLimit("fireworks");
+    expect(health.bestProvider(["gemini", "fireworks"])).toBe("gemini");
+  });
+
+  it("resetHealth clears both the request window and the rate-limit count", () => {
+    health.recordRequest("openai", true, 0);
+    health.recordRequest("openai", false, 0);
+    health.recordRateLimit("openai");
+    const degraded = health.healthScore("openai");
+    expect(degraded).toBeLessThan(0.86);
+
+    health.resetHealth("openai");
+    // Empty window: default latency term applies and the hit count is gone.
+    expect(health.healthScore("openai")).toBeCloseTo(0.81);
+    expect(health.healthScore("openai")).toBeGreaterThan(degraded);
+  });
+
+  it("resetHealth is a no-op for a provider with no recorded state", () => {
+    expect(() => health.resetHealth("never-seen")).not.toThrow();
+    expect(health.healthScore("never-seen")).toBeCloseTo(0.85);
+  });
 });
