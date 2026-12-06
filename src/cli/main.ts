@@ -910,17 +910,32 @@ async function main(): Promise<void> {
   }
   try {
     session.close();
-    void closeSession(sessionId);
+    // Awaited, bounded teardown — then return and let the event loop drain.
+    // The previous fire-and-forget close + synchronous process.exit raced
+    // async handle closes (sqlite/session/MCP) and crashed Windows libuv
+    // (`UV_HANDLE_CLOSING` assertion) on the provider-error path (audit F3).
+    await Promise.race([
+      closeSession(sessionId),
+      new Promise((r) => setTimeout(r, 2000)),
+    ]);
+    await Promise.race([
+      mcpShutdown(),
+      new Promise((r) => setTimeout(r, 2000)),
+    ]);
   } catch {
     /* best-effort */
   }
   if (!json) stdout.write("\n");
-  if (result.stopReason === "error") exit(2);
+  if (result.stopReason === "error") {
+    process.exitCode = 2;
+    return;
+  }
   if (result.stopReason === "max_turns") {
     process.stderr.write(
       `\n[max-turns] Limit reached after ${result.turnCount} turns · resume: dirgha --resume ${sessionId} "<prompt>"\n`,
     );
-    exit(75);
+    process.exitCode = 75;
+    return;
   }
 }
 

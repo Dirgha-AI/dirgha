@@ -276,6 +276,17 @@ async function main() {
   }
 
   if (cmd === "doctor" && !args.includes("--v1")) {
+    // `--help` describes; it never runs diagnostics as a side effect
+    // (audit F12: `doctor --help` used to execute doctor and exit 1).
+    if (args.includes("--help") || args.includes("-h")) {
+      console.log(
+        "usage: dirgha doctor [--json] [--v1]\n" +
+          "  Prints environment diagnostics (kernel, WASM gate, providers) as JSON.\n" +
+          "  --json   Accepted for symmetry; doctor output is always JSON.\n" +
+          "  --v1     Run the extended v1 diagnostic suite instead.",
+      );
+      return;
+    }
     const rep = await runDoctor();
     if (rep.status !== "HEALTHY") process.exit(1);
     return;

@@ -2,6 +2,7 @@ import { Menu, MessageSquarePlus, RotateCw } from "lucide-react";
 import { lazy, Suspense, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { modKey } from "./platform/modKey";
 import { projectCanExecute } from "./app/projectPresentation";
 import { latestExecutingTurn } from "./app/interactiveTurnRouter";
 import { useAppearance } from "./app/useAppearance";
@@ -348,7 +349,7 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
                       {t("app.noSessions.newThread", "New Session")}
                     </button>
                     <span>
-                      {t("app.noSessions.shortcut", "⌘N from anywhere")}
+                      {t("app.noSessions.shortcut", `${modKey()}N from anywhere`)}
                     </span>
                   </div>
                 </div>
