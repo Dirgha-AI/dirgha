@@ -207,6 +207,26 @@ describe("Inspector", () => {
     expect(screen.getAllByText(artifactsEmpty)).toHaveLength(1);
   });
 
+  it("points Memory at the CLI and switches to Terminal from there", async () => {
+    const { runtime } = workbenchRuntime();
+    render(<TestInspector runtime={runtime} initialTab="memory" />);
+
+    // No memory RPC exists yet, so the tab must not pretend the store is
+    // empty — it names the CLI command and the on-disk location instead.
+    expect(
+      screen.getByText(/dirgha memory list/),
+    ).toBeTruthy();
+    expect(screen.getByText(/source of truth/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Open terminal" }));
+    await waitFor(() =>
+      expect(
+        screen.getByRole("tab", { name: /^terminal/ }).getAttribute("aria-selected"),
+      ).toBe("true"),
+    );
+    expect(screen.queryByText(/dirgha memory list/)).toBeNull();
+  });
+
   it("puts Verify third, after changes and files", async () => {
     const { runtime } = workbenchRuntime();
     render(<TestInspector runtime={runtime} />);

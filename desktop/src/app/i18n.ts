@@ -363,6 +363,7 @@ const ZH_CN: Record<string, string> = {
   "inspector.tab.artifacts": "产物",
   "inspector.tab.preview": "预览",
   "inspector.tab.trace": "追踪",
+  "inspector.tab.memory": "记忆",
   "inspector.tab.tests": "测试",
   "inspector.tab.terminal": "终端",
   "inspector.tab.details": "详情",
@@ -1217,6 +1218,12 @@ const ZH_CN: Record<string, string> = {
   "inspector.trace.emptyNoTurn": "本次会话尚无追踪。运行一个 Turn 后，其步骤会显示在这里。",
   "inspector.trace.emptyNoSteps": "此 Turn 尚无步骤。",
   "inspector.trace.signedNote": "这里显示的是本次会话自身的步骤。已签名的追踪记录仍位于控制平面 → 追踪。",
+  // Inspector: memory
+  "inspector.memory.eyebrow": "长期记忆",
+  "inspector.memory.title": "记忆",
+  "inspector.memory.empty": "记忆由 CLI 管理：在终端中运行 `dirgha memory list`。条目存放在 ~/.dirgha/memory。",
+  "inspector.memory.openTerminal": "打开终端",
+  "inspector.memory.note": "桌面端尚无法读取 ~/.dirgha/memory，因此本页不显示任何内容，以免猜测。CLI 仍是唯一可信来源。",
   "settings.sectionsNav": "设置分区",
   // Access labels (legacy permission modes)
   "access.legacy.readOnly": "旧版只读",

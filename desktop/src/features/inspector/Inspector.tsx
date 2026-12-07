@@ -18,6 +18,7 @@ import { ArtifactsPanel } from "./ArtifactsPanel";
 import { ChangesPanel } from "./ChangesPanel";
 import { DetailsPanel } from "./DetailsPanel";
 import { FilesPanel } from "./FilesPanel";
+import { MemoryPanel } from "./MemoryPanel";
 import { PreviewPanel } from "./PreviewPanel";
 import { TestsPanel } from "./TestsPanel";
 import { TracePanel } from "./TracePanel";
@@ -49,6 +50,7 @@ const tabs: DesktopInspectorTab[] = [
   "artifacts",
   "preview",
   "trace",
+  "memory",
   "tests",
   "terminal",
   "details",
@@ -162,6 +164,7 @@ export function Inspector({
     artifacts: t("inspector.tab.artifacts", "artifacts"),
     preview: t("inspector.tab.preview", "preview"),
     trace: t("inspector.tab.trace", "trace"),
+    memory: t("inspector.tab.memory", "memory"),
     tests: t("inspector.tab.tests", "tests"),
     terminal: t("inspector.tab.terminal", "terminal"),
     details: t("inspector.tab.details", "details"),
@@ -241,6 +244,9 @@ export function Inspector({
             folder={thread?.workspacePath ?? null}
             onSelectItem={onSelectItem}
           />
+        ) : null}
+        {tab === "memory" ? (
+          <MemoryPanel onOpenTerminal={() => onTabChange("terminal")} />
         ) : null}
         {tab === "tests" ? (
           <TestsPanel
