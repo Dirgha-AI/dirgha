@@ -136,9 +136,9 @@
  * a mapped target that no longer exists is re-created and re-registered.
  * Cleanup decision: named tabs exist to be reused, so a `--tab` run
  * never sends `Target.closeTarget` for its tab (or the registry) and
- * never stops the daemon — even one it started. Closing named tabs /
- * stopping the daemon is manual (`tinybrowser daemon stop`, daemon-
- * side). Only a duplicate registry target created by a lost creation
+ * never stops the daemon — even one it started. Closing named tabs is
+ * manual (slice 6: `dirgha browser tabs close`); stopping the daemon
+ * is manual (`tinybrowser daemon stop`, daemon-side). Only a duplicate registry target created by a lost creation
  * race (and closed before any tab is registered in it) is closed.
  * Residual races, documented rather than hidden: two truly concurrent
  * same-name invocations can both create a tab (last registration wins,
@@ -155,6 +155,57 @@
  * hash; the slice-4 verifier tolerates its absence in legacy pre-tab
  * entries and validates it when present. `--json` success gains `tab`
  * only when `--tab` was used.
+ *
+ * Slice-6 tab management (`browser tabs list|close`, sibling of the
+ * slice-4 `browser receipts` dispatch): manage the slice-5 registry
+ * without navigating. `tabs list [--json]` connects to the daemon
+ * (starting it when needed, same probe/start lifecycle as navigate),
+ * reads the registry map, and reports each named tab with its CURRENT
+ * `url`/`title` from `Target.getTargets` (the tab's own page, never a
+ * stored snapshot); a registration whose `targetId` is no longer a
+ * live page target is flagged `stale: true` with null url/title. An
+ * absent registry target reads as an empty list (no registry is
+ * created just to list it). `tabs close <name|all> [--json]` closes
+ * the named target(s) with `Target.closeTarget` and unregisters them
+ * from the registry map; `all` is reserved in this position (a tab
+ * literally named `all` is closed by `all` along with the rest) and
+ * closes every named tab only — the registry target itself persists,
+ * empty, and a pre-existing daemon is never stopped (cleanup decision
+ * below). Closing a single stale registration just unregisters it (no
+ * `closeTarget` for a target that is already gone) and reports
+ * `stale: true`. Gate decision: `close` IS gated, like click/type —
+ * each tab to close is gated immediately before any close/unregister
+ * frame through `evaluateBrowserGate(cwd, tabUrl, 'close-tab', name)`
+ * (input `{action:'close-tab', url:<current url>, selector:<name>}`;
+ * `extractToolIntent` picks the URL when present, else the selector/
+ * name, exactly the click/type shape). It is deliberately gated AFTER
+ * the registry read and BEFORE the first close frame (all tabs are
+ * gated before any is closed, so a gate block closes nothing), not
+ * pre-daemon like goto: a closing tab's identity and current URL only
+ * exist in the daemon registry, so gating a guessed name/URL first
+ * would gate the wrong target. Deny or enforce-mode approval-required
+ * blocks with exit 3 (the file-wide gate exit); advisory
+ * approval-required notes loudly on stderr and proceeds — closing is
+ * destructive (tab state is lost), so the M3 "every browser action
+ * gated" bar applies. `list` is NOT gated: it is a read-only local
+ * enumeration (getTargets + one registry evaluate), no navigation or
+ * page execution, like the offline receipts verifier. Daemon
+ * lifecycle: both verbs use the navigate probe/start lifecycle and
+ * stop the daemon ONLY when this invocation started it (a list/close
+ * against a fresh daemon therefore leaves nothing running; tabs on a
+ * pre-existing daemon, and the registry, survive). Exit codes for
+ * this group: 0 ok (empty registry → friendly empty output for list,
+ * `closed: (none)` for `close all`) · 1 daemon/connect failure
+ * (including an absent tinybrowser binary — unlike navigate's 2, this
+ * group follows the receipts-group convention) and, for `close`, a
+ * well-formed but absent tab name (documented: the name is valid
+ * input that simply is not registered, so it is a runtime miss, not
+ * usage) · 2 usage (missing/unknown subcommand, missing/extra/
+ * malformed name or option; malformed means not `all` and failing
+ * `BROWSER_TAB_NAME_RE`) · 3 close blocked by the permission gate.
+ * `--json` list: `{tabs:[{name,targetId,url,title,stale}],count}`;
+ * `--json` close: `{closed:[{name,targetId,stale}],count}`. `--help`
+ * at every level exits 0 before any config/gate/binary/daemon contact.
  *
  * Exit codes: 0 ok · 1 usage/runtime (incl. action selector not found
  * and the receipts-parent preflight) ·
@@ -193,6 +244,7 @@ export const BROWSER_USAGE = [
   '  --tab <name>       Reuse-or-create the named tab <name> ([A-Za-z0-9][A-Za-z0-9_-]{0,63}); named tabs + daemon stay alive for reuse (stop manually with `tinybrowser daemon stop`)',
   '  --receipts <path>  Append one hash-chained JSONL receipt to <path> (parent dir must exist; typed text never recorded)',
   '  browser receipts verify <path> [--json]  Verify a receipts JSONL chain offline, read-only (exit 0 valid incl. empty · 1 invalid/unreadable · 2 usage)',
+  '  browser tabs list|close [--json]  List named tabs with current url/title (stale flagged), or close one/all named tabs (exit 0 ok · 1 daemon failure/unknown tab · 2 usage · 3 close gate-blocked)',
   '  --json             Machine-readable: {url,finalUrl,title,screenshotPath,bytes,sandboxDisabled,actions:[{kind,selector,ok}],tab?,receiptPath?,receiptHash?}',
   '  --timeout <ms>     Navigation/load timeout in milliseconds (default: 30000)',
   '  -h, --help         Show this help',
@@ -670,6 +722,90 @@ export function buildTabRegistryRegisterExpression(tabName: string, targetId: st
   );
 }
 
+/** Registry expression: snapshot the whole `name -> targetId` map as a JSON string. */
+export function buildTabRegistrySnapshotExpression(): string {
+  return (
+    `(() => { /*dirgha-browser-tab:snapshot*/ return JSON.stringify(window[${JSON.stringify(TAB_REGISTRY_GLOBAL)}] || {}); })()`
+  );
+}
+
+/** Registry expression: unregister `names` (absent names are ignored in-page). */
+export function buildTabRegistryUnregisterExpression(names: readonly string[]): string {
+  return (
+    `(() => { /*dirgha-browser-tab:unregister*/ const w = window; ` +
+    `if (!w[${JSON.stringify(TAB_REGISTRY_GLOBAL)}] || typeof w[${JSON.stringify(TAB_REGISTRY_GLOBAL)}] !== "object") return "ok"; ` +
+    `for (const n of ${JSON.stringify([...names])}) delete w[${JSON.stringify(TAB_REGISTRY_GLOBAL)}][n]; return "ok"; })()`
+  );
+}
+
+/**
+ * Parse a registry snapshot evaluate value (a JSON string) into a
+ * `name -> targetId` map. Non-string values are dropped (a corrupt
+ * entry must not masquerade as a live tab); malformed JSON throws.
+ */
+export function parseBrowserTabRegistrySnapshot(value: string): Record<string, string> {
+  if (!value.trim()) return {};
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    throw new Error('tab registry snapshot is not valid JSON');
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    throw new Error('tab registry snapshot is not a JSON object');
+  }
+  const out: Record<string, string> = {};
+  for (const [name, targetId] of Object.entries(parsed as Record<string, unknown>)) {
+    if (typeof targetId === 'string' && targetId.length > 0) out[name] = targetId;
+  }
+  return out;
+}
+
+/** One named tab as reported by slice-6 `tabs list`/`tabs close`. */
+export interface BrowserNamedTabInfo {
+  name: string;
+  targetId: string;
+  /** Current page URL from `Target.getTargets`; null when stale. */
+  url: string | null;
+  /** Current page title from `Target.getTargets`; null when stale. */
+  title: string | null;
+  /** True when the registered targetId is no longer a live page target. */
+  stale: boolean;
+}
+
+/**
+ * Join a registry map with a `getTargets` list (pure): current
+ * url/title come from the live target, never from the registry; an
+ * entry whose targetId is absent (or no longer page-typed) is stale
+ * with null url/title. The registry target itself is never reported
+ * as a named tab. Sorted by name (codepoint order, stable everywhere).
+ */
+export function buildBrowserTabList(opts: {
+  registryMap: Record<string, string>;
+  targets: readonly CdpTargetInfo[];
+  registryTargetId?: string;
+}): BrowserNamedTabInfo[] {
+  const byId = new Map<string, CdpTargetInfo>();
+  for (const t of opts.targets) {
+    if (t.targetId && !byId.has(t.targetId)) byId.set(t.targetId, t);
+  }
+  const out: BrowserNamedTabInfo[] = [];
+  for (const name of Object.keys(opts.registryMap).sort()) {
+    const targetId = opts.registryMap[name];
+    if (!targetId || targetId === opts.registryTargetId) continue;
+    const live = byId.get(targetId);
+    const isLive = live !== undefined && (live.type === undefined || live.type === 'page');
+    out.push({
+      name,
+      targetId,
+      url: isLive ? (live.url ?? null) : null,
+      title: isLive ? (live.title ?? null) : null,
+      stale: !isLive,
+    });
+  }
+  return out;
+}
+
 export interface BrowserTabResolution {
   targetId: string;
   sessionId: string;
@@ -1068,6 +1204,230 @@ export async function executeBrowserActions(opts: {
   return { actions: completed, currentUrl, receiptActions };
 }
 
+// ---------------------------------------------------------------------------
+// Slice-6 tab management: list / close over an existing CDP client
+// ---------------------------------------------------------------------------
+//
+// `listNamedBrowserTabs` never creates a registry target: no registry
+// in `getTargets` means an empty registry, honestly reported.
+// `closeNamedBrowserTabs` gates EVERY tab to close (through the
+// injected `gateCheck`, built by the runner on `evaluateBrowserGate`
+// with action 'close-tab') before sending any `Target.closeTarget` or
+// unregister evaluate, so a gate block closes nothing; it then closes
+// each live target and unregisters it (stale registrations are only
+// unregistered). The registry target is never closed.
+
+/** One closed tab, as reported by slice-6 `tabs close`. */
+export interface ClosedBrowserTab {
+  name: string;
+  targetId: string;
+  stale: boolean;
+}
+
+/** Gate check for one tab to close (slice 6); see header for the input shape. */
+export type BrowserTabCloseGateCheck = (
+  tab: BrowserNamedTabInfo,
+) => Promise<BrowserActionGateDecision>;
+
+/** A well-formed tab name that is not in the registry (runner: exit 1). */
+export class BrowserTabNotFoundError extends Error {
+  readonly tabName: string;
+  constructor(tabName: string) {
+    super(`no such named tab: "${tabName}" (not in the tab registry; see \`dirgha browser tabs list\`)`);
+    this.name = 'BrowserTabNotFoundError';
+    this.tabName = tabName;
+  }
+}
+
+/** A close gate verdict blocked closing a tab (runner: exit 3). */
+export class BrowserTabGateDeniedError extends Error {
+  readonly tabName: string;
+  constructor(message: string, tabName: string) {
+    super(message);
+    this.name = 'BrowserTabGateDeniedError';
+    this.tabName = tabName;
+  }
+}
+
+async function getCdpTargets(
+  client: BrowserCdpRequester,
+  timeoutMs: number,
+): Promise<CdpTargetInfo[]> {
+  return parseCdpTargetInfos(
+    await client.request('Target.getTargets', {}, undefined, timeoutMs),
+  );
+}
+
+async function attachBrowserTarget(
+  client: BrowserCdpRequester,
+  targetId: string,
+  timeoutMs: number,
+): Promise<string> {
+  const attached = (await client.request(
+    'Target.attachToTarget',
+    { targetId, flatten: true },
+    undefined,
+    timeoutMs,
+  )) as Record<string, unknown> | null;
+  const sessionId = typeof attached?.sessionId === 'string' ? attached.sessionId : undefined;
+  if (!sessionId) throw new Error('Target.attachToTarget did not return a sessionId');
+  return sessionId;
+}
+
+/**
+ * Read the registry over `client`: `getTargets`, find the registry
+ * target, attach to it, snapshot its map. Returns a null registry id
+ * and an empty map when no registry target exists (never creates one).
+ */
+async function readBrowserTabRegistry(opts: {
+  client: BrowserCdpRequester;
+  timeoutMs: number;
+}): Promise<{
+  registryTargetId: string | null;
+  registrySessionId: string | null;
+  registryMap: Record<string, string>;
+  targets: CdpTargetInfo[];
+}> {
+  const { client, timeoutMs } = opts;
+  const targets = await getCdpTargets(client, timeoutMs);
+  const registry = findBrowserTabRegistryTarget(targets);
+  if (!registry) return { registryTargetId: null, registrySessionId: null, registryMap: {}, targets };
+  const sessionId = await attachBrowserTarget(client, registry.targetId, timeoutMs);
+  const snapshot = parseEvaluateStringValue(
+    await client.request(
+      'Runtime.evaluate',
+      { expression: buildTabRegistrySnapshotExpression(), returnByValue: true },
+      sessionId,
+      timeoutMs,
+    ),
+  );
+  return {
+    registryTargetId: registry.targetId,
+    registrySessionId: sessionId,
+    registryMap: parseBrowserTabRegistrySnapshot(snapshot),
+    targets,
+  };
+}
+
+/**
+ * List the named tabs (slice 6): current url/title from
+ * `Target.getTargets`, stale registrations flagged. Does not create
+ * a registry target and does not close anything; the caller owns the
+ * client and the daemon lifecycle.
+ */
+export async function listNamedBrowserTabs(opts: {
+  client: BrowserCdpRequester;
+  timeoutMs: number;
+}): Promise<{
+  tabs: BrowserNamedTabInfo[];
+  count: number;
+  registryTargetId: string | null;
+}> {
+  const { registryTargetId, registryMap, targets } = await readBrowserTabRegistry(opts);
+  const tabs = buildBrowserTabList({
+    registryMap,
+    targets,
+    ...(registryTargetId !== null ? { registryTargetId } : {}),
+  });
+  return { tabs, count: tabs.length, registryTargetId };
+}
+
+/**
+ * Close named tab(s) (slice 6): `targetName` is a tab name or the
+ * reserved `'all'` (every named tab; the registry target persists).
+ * Every resolved tab is gated first (when `gateCheck` is given): a
+ * deny, a gate-evaluation failure, or enforce-mode approval-required
+ * throws BrowserTabGateDeniedError before any close/unregister frame
+ * is sent; advisory approval-required invokes `onAdvisoryNote` and
+ * proceeds. Then each live target is closed (`Target.closeTarget`)
+ * and unregistered; stale registrations are only unregistered.
+ * An unknown single name throws BrowserTabNotFoundError; `'all'` on
+ * an empty registry closes nothing and succeeds.
+ */
+export async function closeNamedBrowserTabs(opts: {
+  client: BrowserCdpRequester;
+  /** Tab name, or `'all'` for every named tab (reserved: see header). */
+  targetName: string;
+  timeoutMs: number;
+  gateCheck?: BrowserTabCloseGateCheck;
+  onAdvisoryNote?: (message: string) => void;
+}): Promise<{ closed: ClosedBrowserTab[]; count: number; registryTargetId: string | null }> {
+  const { client, timeoutMs, targetName } = opts;
+  const { registryTargetId, registrySessionId, registryMap, targets } =
+    await readBrowserTabRegistry(opts);
+  const allTabs = buildBrowserTabList({
+    registryMap,
+    targets,
+    ...(registryTargetId !== null ? { registryTargetId } : {}),
+  });
+
+  let toClose: BrowserNamedTabInfo[];
+  if (targetName === 'all') {
+    toClose = allTabs;
+  } else {
+    const found = allTabs.find((t) => t.name === targetName);
+    if (!found) throw new BrowserTabNotFoundError(targetName);
+    toClose = [found];
+  }
+
+  // Gate phase: every tab first, so a block on a later tab leaves
+  // earlier ones untouched (no close/unregister frame has been sent).
+  if (opts.gateCheck && registryTargetId !== null) {
+    for (const tab of toClose) {
+      let decision: BrowserActionGateDecision;
+      try {
+        decision = await opts.gateCheck(tab);
+      } catch (err) {
+        throw new BrowserTabGateDeniedError(
+          `close-tab ${JSON.stringify(tab.name)}: gate evaluation failed: ${describeError(err)}`,
+          tab.name,
+        );
+      }
+      if (!decision.allowed) {
+        throw new BrowserTabGateDeniedError(
+          `close-tab ${JSON.stringify(tab.name)}: ${decision.reason}`,
+          tab.name,
+        );
+      }
+      if (decision.requiresApproval && decision.enforce) {
+        throw new BrowserTabGateDeniedError(
+          `close-tab ${JSON.stringify(tab.name)}: approval required (${decision.reason}); ` +
+            'this one-shot command cannot collect approvals - use the interactive/agent flow',
+          tab.name,
+        );
+      }
+      if (decision.requiresApproval) {
+        opts.onAdvisoryNote?.(
+          `dirgha browser tabs: note: close-tab ${JSON.stringify(tab.name)} would require approval in enforce mode ` +
+            `(${decision.reason}); proceeding on explicit invocation (lokahi mode != enforce)\n`,
+        );
+      }
+    }
+  }
+
+  const closed: ClosedBrowserTab[] = [];
+  if (toClose.length > 0 && registryTargetId !== null && registrySessionId !== null) {
+    const unregister = async (name: string): Promise<void> => {
+      parseEvaluateStringValue(
+        await client.request(
+          'Runtime.evaluate',
+          { expression: buildTabRegistryUnregisterExpression([name]), returnByValue: true },
+          registrySessionId,
+          timeoutMs,
+        ),
+      );
+    };
+    for (const tab of toClose) {
+      if (!tab.stale) {
+        await client.request('Target.closeTarget', { targetId: tab.targetId }, undefined, timeoutMs);
+      }
+      await unregister(tab.name);
+      closed.push({ name: tab.name, targetId: tab.targetId, stale: tab.stale });
+    }
+  }
+  return { closed, count: closed.length, registryTargetId };
+}
+
 export interface CdpSocketLike {
   send(data: string): void;
   close(): void;
@@ -1365,11 +1725,13 @@ function describeError(err: unknown): string {
  * shape and input are unchanged); `click`/`type` pass
  * `{action, url, selector}` — `extractToolIntent` maps all three to a
  * `network` check on `url` (see header). Typed text is never included.
+ * Slice 6 `close-tab` passes `{action, url?, selector:<tab name>}`
+ * (url omitted when the tab is stale/unknown), mapping the same way.
  */
 export async function evaluateBrowserGate(
   cwd: string,
   url: string,
-  action: 'goto' | 'click' | 'type' = 'goto',
+  action: 'goto' | 'click' | 'type' | 'close-tab' = 'goto',
   selector?: string,
 ): Promise<PermissionDecision & { enforce: boolean }> {
   const config = await loadConfig(cwd);
@@ -1404,9 +1766,14 @@ export async function evaluateBrowserGate(
       input:
         action === 'goto'
           ? { action: 'goto', url }
-          : selector !== undefined
-            ? { action, url, selector }
-            : { action, url },
+          : action === 'close-tab'
+            ? // Slice 6: the tab's current URL when known (stale tabs
+              // pass ''), selector carries the tab name. extractToolIntent
+              // picks url first, else selector — the click/type shape.
+              { action, ...(url ? { url } : {}), ...(selector !== undefined ? { selector } : {}) }
+            : selector !== undefined
+              ? { action, url, selector }
+              : { action, url },
     }),
     enforce,
   };
@@ -1903,6 +2270,316 @@ async function runBrowserReceipts(argv: string[], cwd: string): Promise<number> 
   return runBrowserReceiptsVerify(args, cwd);
 }
 
+// ---------------------------------------------------------------------------
+// Slice-6 tab management: `dirgha browser tabs list|close`
+// ---------------------------------------------------------------------------
+//
+// Sibling of the slice-4 receipts dispatch (see the header for the
+// full design: gate decision, daemon lifecycle, exit codes). Help is
+// handled before any binary probe or daemon contact — with a garbage
+// `$TINYBROWSER_BINARY` every help form still exits 0.
+
+export const BROWSER_TABS_USAGE = [
+  'usage: dirgha browser tabs list [--json] [--binary <path>] [--timeout <ms>]',
+  '       dirgha browser tabs close <name|all> [--json] [--binary <path>] [--timeout <ms>]',
+  '',
+  'Manage the named tabs created with `dirgha browser <url> --tab <name>`',
+  '(the registry target holds the name -> targetId map).',
+  '',
+  'subcommands:',
+  '  list            List named tabs with their CURRENT url/title from',
+  '                  Target.getTargets; stale registrations (target gone)',
+  '                  are flagged stale. Connects to the tinybrowser daemon,',
+  '                  starting it if needed (and stopping it only if this',
+  '                  invocation started it). Read-only and ungated.',
+  '  close <name|all>',
+  '                  Close the named tab(s) and unregister them. `all`',
+  '                  closes every named tab only; the empty registry',
+  '                  target persists. Each close is permission-gated',
+  '                  (close-tab) before any tab is closed.',
+  '',
+  '  --json          Machine-readable (see list/close help for the shape)',
+  '  --binary <path> Path to the tinybrowser binary (default: $TINYBROWSER_BINARY, else `tinybrowser` on PATH)',
+  '  --timeout <ms>  CDP timeout in milliseconds (default: 30000)',
+  '  -h, --help      Show this help',
+  '',
+  'exit codes: 0 ok (empty registry is ok) · 1 daemon/connect failure or',
+  '            unknown tab name on close · 2 usage error ·',
+  '            3 close blocked by the permission gate',
+].join('\n');
+
+export const BROWSER_TABS_LIST_USAGE = [
+  'usage: dirgha browser tabs list [--json] [--binary <path>] [--timeout <ms>]',
+  '',
+  'List the named tabs in the slice-5 registry with their CURRENT',
+  'url/title (from Target.getTargets TargetInfo — the tab\'s own page,',
+  'never a stored snapshot). A registration whose targetId is no longer',
+  'a live page target is reported with stale: true and null url/title.',
+  'An absent registry target (no tabs ever created) is an empty list.',
+  'Connects to the tinybrowser daemon, starting it if needed, and stops',
+  'it only if this invocation started it. Read-only; not gated.',
+  '',
+  '  --json          Machine-readable: {tabs:[{name,targetId,url,title,stale}],count}',
+  '  --binary <path> Path to the tinybrowser binary (default: $TINYBROWSER_BINARY, else `tinybrowser` on PATH)',
+  '  --timeout <ms>  CDP timeout in milliseconds (default: 30000)',
+  '  -h, --help      Show this help',
+  '',
+  'exit codes: 0 ok (incl. empty registry) · 1 daemon/connect failure · 2 usage',
+].join('\n');
+
+export const BROWSER_TABS_CLOSE_USAGE = [
+  'usage: dirgha browser tabs close <name|all> [--json] [--binary <path>] [--timeout <ms>]',
+  '',
+  'Close the named tab (Target.closeTarget on its current targetId) and',
+  'unregister it from the tab registry. `all` is reserved here: it closes',
+  'every named tab only — the registry target itself persists, empty.',
+  'Closing a stale registration (target already gone) just unregisters it.',
+  'Each tab to close is permission-gated (evaluateBrowserGate action',
+  '`close-tab`, on the tab\'s current URL) before any tab is closed:',
+  'in enforce mode a deny or approval requirement blocks the whole close.',
+  'Connects to the tinybrowser daemon, starting it if needed, and stops',
+  'it only if this invocation started it; a pre-existing daemon and the',
+  'registry survive.',
+  '',
+  '  <name|all>      Tab name ([A-Za-z0-9][A-Za-z0-9_-]{0,63}) or `all`. A',
+  '                  well-formed but unregistered name exits 1.',
+  '  --json          Machine-readable: {closed:[{name,targetId,stale}],count}',
+  '  --binary <path> Path to the tinybrowser binary (default: $TINYBROWSER_BINARY, else `tinybrowser` on PATH)',
+  '  --timeout <ms>  CDP timeout in milliseconds (default: 30000)',
+  '  -h, --help      Show this help',
+  '',
+  'exit codes: 0 ok (incl. `close all` on an empty registry) ·',
+  '            1 daemon/connect failure or unknown tab name · 2 usage ·',
+  '            3 blocked by the permission gate',
+].join('\n');
+
+export interface BrowserTabsArgs {
+  subcommand?: 'list' | 'close';
+  /** Tab name or `'all'` for close; absent for list. */
+  name?: string;
+  json: boolean;
+  binary?: string;
+  timeoutMs: number;
+  help: boolean;
+  helpTopic?: 'list' | 'close';
+  error?: string;
+}
+
+/**
+ * Pure argv parser for the tail after `browser tabs`. Never throws.
+ * Help wins over errors, matching `parseBrowserReceiptsArgs`.
+ */
+export function parseBrowserTabsArgs(argv: string[]): BrowserTabsArgs {
+  const out: BrowserTabsArgs = { json: false, timeoutMs: DEFAULT_TIMEOUT_MS, help: false };
+  if (argv.includes('--help') || argv.includes('-h') || argv[0] === 'help') {
+    out.help = true;
+    if (argv[0] === 'list' || argv[0] === 'close') out.helpTopic = argv[0];
+    return out;
+  }
+  if (argv.length === 0) {
+    return { ...out, error: 'missing subcommand (expected list or close)' };
+  }
+  if (argv[0] !== 'list' && argv[0] !== 'close') {
+    return { ...out, error: `unknown subcommand "${argv[0]}" (expected list or close)` };
+  }
+  const subcommand = argv[0];
+  out.subcommand = subcommand;
+
+  const positionals: string[] = [];
+  let endOfFlags = false;
+  for (let i = 1; i < argv.length; i++) {
+    const arg = argv[i];
+    if (endOfFlags) {
+      positionals.push(arg);
+      continue;
+    }
+    if (arg === '--') {
+      endOfFlags = true;
+      continue;
+    }
+    if (arg === '--json') {
+      out.json = true;
+      continue;
+    }
+    if (arg.startsWith('--json=')) {
+      const raw = arg.slice('--json='.length);
+      if (raw === 'true' || raw === '1') out.json = true;
+      else if (raw === 'false' || raw === '0') out.json = false;
+      else return { ...out, error: `--json expects a boolean value (got "${raw}")` };
+      continue;
+    }
+    if (arg.startsWith('--binary') || arg.startsWith('--timeout')) {
+      const eq = arg.indexOf('=');
+      const flagName = eq >= 0 ? arg.slice(2, eq) : arg.slice(2);
+      if (flagName !== 'binary' && flagName !== 'timeout') {
+        return { ...out, error: `unknown option: ${arg}` };
+      }
+      let value: string;
+      if (eq >= 0) {
+        value = arg.slice(eq + 1);
+        if (value.length === 0) return { ...out, error: `--${flagName} requires a value` };
+      } else {
+        const next = argv[i + 1];
+        if (next === undefined || next.startsWith('-')) {
+          return { ...out, error: `--${flagName} requires a value` };
+        }
+        value = next;
+        i++;
+      }
+      if (flagName === 'binary') {
+        out.binary = value;
+      } else {
+        if (!/^\d+$/.test(value) || Number.parseInt(value, 10) <= 0) {
+          return { ...out, error: `--timeout must be a positive integer (got "${value}")` };
+        }
+        out.timeoutMs = Number.parseInt(value, 10);
+      }
+      continue;
+    }
+    if (arg.startsWith('-') && arg.length > 1) {
+      return { ...out, error: `unknown option: ${arg}` };
+    }
+    positionals.push(arg);
+  }
+
+  if (subcommand === 'list') {
+    if (positionals.length > 0) {
+      return { ...out, error: `expected no positional arguments, got ${positionals.length}` };
+    }
+    return out;
+  }
+  // close
+  if (positionals.length === 0) {
+    return { ...out, error: 'missing <name|all> (named tab to close)' };
+  }
+  if (positionals.length > 1) {
+    return { ...out, error: `expected exactly one <name|all>, got ${positionals.length}` };
+  }
+  const name = positionals[0];
+  if (name !== 'all' && !isValidBrowserTabName(name)) {
+    return {
+      ...out,
+      error:
+        `invalid tab name "${name}" (expected "all" or a name matching ${BROWSER_TAB_NAME_RE.source})`,
+    };
+  }
+  out.name = name;
+  return out;
+}
+
+function browserTabsUsageFor(args: BrowserTabsArgs): string {
+  if (args.helpTopic === 'list' || args.subcommand === 'list') return BROWSER_TABS_LIST_USAGE;
+  if (args.helpTopic === 'close' || args.subcommand === 'close') return BROWSER_TABS_CLOSE_USAGE;
+  return BROWSER_TABS_USAGE;
+}
+
+function printBrowserTabsList(tabs: readonly BrowserNamedTabInfo[], json: boolean): void {
+  if (json) {
+    stdout.write(`${JSON.stringify({ tabs, count: tabs.length })}\n`);
+    return;
+  }
+  if (tabs.length === 0) {
+    stdout.write('tabs: (none)\n');
+    return;
+  }
+  stdout.write(`tabs: ${tabs.length}\n`);
+  for (const tab of tabs) {
+    const where = tab.stale ? '(stale: no such target)' : (tab.url ?? '(no url)');
+    const title = tab.title ? ` "${tab.title}"` : '';
+    stdout.write(`  ${tab.name} ${tab.targetId} ${where}${title}\n`);
+  }
+}
+
+function printBrowserTabsClose(closed: readonly ClosedBrowserTab[], json: boolean): void {
+  if (json) {
+    stdout.write(`${JSON.stringify({ closed, count: closed.length })}\n`);
+    return;
+  }
+  if (closed.length === 0) {
+    stdout.write('closed: (none)\n');
+    return;
+  }
+  for (const tab of closed) {
+    stdout.write(`closed: ${tab.name} (${tab.targetId})${tab.stale ? ' (stale)' : ''}\n`);
+  }
+}
+
+/**
+ * Tail after `browser tabs`: help first (zero side effects, no daemon
+ * contact), usage errors exit 2. Both verbs connect with the navigate
+ * probe/start lifecycle and stop the daemon only when this invocation
+ * started it. Daemon/binary/connect failures exit 1; a gate block on
+ * close exits 3; an unknown tab name on close exits 1.
+ */
+async function runBrowserTabs(argv: string[], cwd: string): Promise<number> {
+  const args = parseBrowserTabsArgs(argv);
+  if (args.help) {
+    stdout.write(`${browserTabsUsageFor(args)}\n`);
+    return 0;
+  }
+  if (args.error) {
+    stderr.write(`dirgha browser tabs: ${args.error}\n${browserTabsUsageFor(args)}\n`);
+    return 2;
+  }
+
+  const binary = resolveTinybrowserBinary({ explicit: args.binary });
+  if (!(await locateTinybrowserBinary(binary, cwd))) {
+    stderr.write(`${binaryAbsentMessage(binary)}\n`);
+    return 1;
+  }
+
+  let client: CdpClient | undefined;
+  let startedByUs = false;
+  try {
+    startedByUs = !(await probeDaemonRunning(binary, cwd));
+    const started = await startTinybrowserDaemon(binary, cwd, args.timeoutMs);
+    const wsUrl = await fetchCdpWebSocketUrl(started.info.port, args.timeoutMs);
+    client = await connectCdpWebSocket(wsUrl, args.timeoutMs);
+
+    if (args.subcommand === 'list') {
+      const result = await listNamedBrowserTabs({ client, timeoutMs: args.timeoutMs });
+      printBrowserTabsList(result.tabs, args.json);
+      return 0;
+    }
+
+    const result = await closeNamedBrowserTabs({
+      client,
+      targetName: args.name as string,
+      timeoutMs: args.timeoutMs,
+      gateCheck: (tab) => evaluateBrowserGate(cwd, tab.url ?? '', 'close-tab', tab.name),
+      onAdvisoryNote: (message) => {
+        stderr.write(message);
+      },
+    });
+    printBrowserTabsClose(result.closed, args.json);
+    return 0;
+  } catch (err) {
+    if (err instanceof BrowserTabNotFoundError) {
+      stderr.write(`dirgha browser tabs: ${err.message}\n`);
+      return 1;
+    }
+    if (err instanceof BrowserTabGateDeniedError) {
+      stderr.write(`dirgha browser tabs: denied by permission gate: ${err.message}\n`);
+      return 3;
+    }
+    stderr.write(`dirgha browser tabs: ${describeError(err)}\n`);
+    return 1;
+  } finally {
+    try {
+      client?.close();
+    } catch {
+      /* best-effort cleanup */
+    }
+    if (startedByUs) {
+      try {
+        await execTinybrowser(binary, ['daemon', 'stop'], cwd, 5_000);
+      } catch {
+        /* best-effort cleanup */
+      }
+    }
+  }
+}
+
 /** `--json` success output (slice-1/2 keys plus slice-3 additive receipts). */
 export interface BrowserResult {
   url: string;
@@ -1964,6 +2641,13 @@ export const browserSubcommand: Subcommand = {
     // valid navigate invocation is shadowed by this dispatch.
     if (argv[0] === 'receipts') {
       return runBrowserReceipts(argv.slice(1), ctx.cwd);
+    }
+    // Slice-6 sub-subcommand, sibling of `receipts`: only a leading
+    // `tabs` token delegates here (a bare `tabs` positional previously
+    // failed URL validation, so no valid navigate invocation that
+    // could reach the daemon is shadowed — `tabs` is not a valid URL).
+    if (argv[0] === 'tabs') {
+      return runBrowserTabs(argv.slice(1), ctx.cwd);
     }
     // Help first (T-333 pattern): zero side effects — do not even probe
     // the tinybrowser binary, load config, or touch the filesystem.

@@ -20,14 +20,20 @@ import {
   BROWSER_TAB_REGISTRY_URL,
   browserSubcommand,
   buildBrowserResult,
+  buildBrowserTabList,
   buildCdpMessage,
   buildClickExpression,
   buildFocusExpression,
   buildTabRegistryInitExpression,
   buildTabRegistryLookupExpression,
   buildTabRegistryRegisterExpression,
+  buildTabRegistrySnapshotExpression,
+  buildTabRegistryUnregisterExpression,
+  BrowserTabGateDeniedError,
+  BrowserTabNotFoundError,
   CdpClient,
   classifyBrowserGateDecision,
+  closeNamedBrowserTabs,
   computeBrowserReceiptHash,
   daemonStartArgs,
   executeBrowserActions,
@@ -36,7 +42,10 @@ import {
   isCdpMessageForSession,
   isPageLoadEvent,
   isValidBrowserTabName,
+  listNamedBrowserTabs,
   parseBrowserArgs,
+  parseBrowserTabRegistrySnapshot,
+  parseBrowserTabsArgs,
   parseCdpTargetInfos,
   parseDaemonJson,
   parseEvaluateStringValue,
@@ -811,6 +820,56 @@ describe("dirgha browser subcommand (hermetic integration)", () => {
         expect([...shot.subarray(0, 4)]).toEqual([0x89, 0x50, 0x4e, 0x47]);
         expect(parsedTab.bytes).toBe(shot.length);
       }
+
+      // Slice 6 (same skipIf guard): tabs list shows alpha+beta with
+      // current urls, close alpha unregisters it (list then shows only
+      // beta — no stale alpha entry), and close all empties the list.
+      const runTabs = async (tabsArgv: string[]) => {
+        const o = captureStream(process.stdout);
+        const e = captureStream(process.stderr);
+        const c = await browserSubcommand.run(tabsArgv, { cwd });
+        o.restore();
+        e.restore();
+        return { code: c, out: o.text(), err: e.text() };
+      };
+      const listed = await runTabs(["tabs", "list", "--json"]);
+      expect(listed.code).toBe(0);
+      const listedJson = JSON.parse(listed.out) as {
+        tabs: Array<{ name: string; targetId: string; url: string | null; title: string | null; stale: boolean }>;
+        count: number;
+      };
+      expect(listedJson.count).toBe(2);
+      expect(listedJson.tabs.map((t) => t.name).sort()).toEqual(["alpha", "beta"]);
+      const alphaListed = listedJson.tabs.find((t) => t.name === "alpha");
+      expect(alphaListed?.stale).toBe(false);
+      expect(alphaListed?.url).toContain("example.com");
+      const betaListed = listedJson.tabs.find((t) => t.name === "beta");
+      expect(betaListed?.stale).toBe(false);
+      expect(betaListed?.url).toContain("example.org");
+
+      const closedAlpha = await runTabs(["tabs", "close", "alpha", "--json"]);
+      expect(closedAlpha.code).toBe(0);
+      expect(JSON.parse(closedAlpha.out)).toMatchObject({
+        closed: [{ name: "alpha", stale: false }],
+        count: 1,
+      });
+
+      const relisted = await runTabs(["tabs", "list", "--json"]);
+      expect(relisted.code).toBe(0);
+      const relistedJson = JSON.parse(relisted.out) as typeof listedJson;
+      expect(relistedJson.count).toBe(1);
+      expect(relistedJson.tabs.map((t) => t.name)).toEqual(["beta"]);
+
+      const closedAll = await runTabs(["tabs", "close", "all", "--json"]);
+      expect(closedAll.code).toBe(0);
+      expect(JSON.parse(closedAll.out)).toMatchObject({
+        closed: [{ name: "beta", stale: false }],
+        count: 1,
+      });
+
+      const emptyListed = await runTabs(["tabs", "list", "--json"]);
+      expect(emptyListed.code).toBe(0);
+      expect(JSON.parse(emptyListed.out)).toEqual({ tabs: [], count: 0 });
     },
     180_000,
   );
@@ -1330,6 +1389,19 @@ describe("dirgha browser slice-5 named tabs (--tab)", () => {
           registryMaps.set(targetId, map);
           return stringResult("ok");
         }
+        if (expression.includes("dirgha-browser-tab:snapshot")) {
+          return stringResult(JSON.stringify(registryMaps.get(targetId) ?? {}));
+        }
+        if (expression.includes("dirgha-browser-tab:unregister")) {
+          const namesMatch = expression.match(/for \(const n of (\[[^\]]*\])\)/);
+          const names: unknown = namesMatch ? JSON.parse(namesMatch[1]) : [];
+          const map = registryMaps.get(targetId) ?? {};
+          if (Array.isArray(names)) {
+            for (const n of names) delete map[String(n)];
+          }
+          registryMaps.set(targetId, map);
+          return stringResult("ok");
+        }
         return stringResult("");
       }
       return {};
@@ -1799,5 +1871,387 @@ describe("dirgha browser slice-5 named tabs (--tab)", () => {
     expect(plainEntries).toHaveLength(1);
     expect(plainEntries[0].tab).toBeNull();
     expect(verifyBrowserReceipt(plainEntries[0])).toBe(true);
+  });
+
+  describe("slice-6 tabs list/close", () => {
+    function multiTabDaemon() {
+      return makeFakeTabDaemon({
+        targets: [
+          {
+            targetId: "t-reg",
+            type: "page",
+            url: BROWSER_TAB_REGISTRY_URL,
+            title: BROWSER_TAB_REGISTRY_TITLE,
+          },
+          { targetId: "t-alpha", type: "page", url: "https://example.com/", title: "Example" },
+          { targetId: "t-beta", type: "page", url: "https://example.org/", title: "Example Org" },
+        ],
+        registryTargetId: "t-reg",
+        registryMap: { beta: "t-beta", alpha: "t-alpha", ghost: "t-gone" },
+      });
+    }
+
+    async function runTabs(argv: string[]) {
+      const out = captureStream(process.stdout);
+      const err = captureStream(process.stderr);
+      let code: number;
+      try {
+        code = await browserSubcommand.run(argv, { cwd });
+      } finally {
+        out.restore();
+        err.restore();
+      }
+      return { code, out: out.text(), err: err.text() };
+    }
+
+    it("parses tabs args (list/close, --json forms, --binary/--timeout) and rejects misuse", () => {
+      expect(parseBrowserTabsArgs(["list"])).toMatchObject({ subcommand: "list", json: false });
+      expect(parseBrowserTabsArgs(["list", "--json"])).toMatchObject({ subcommand: "list", json: true });
+      expect(parseBrowserTabsArgs(["list", "--json=true"])).toMatchObject({ json: true });
+      expect(parseBrowserTabsArgs(["close", "alpha", "--json"])).toMatchObject({
+        subcommand: "close",
+        name: "alpha",
+        json: true,
+      });
+      expect(parseBrowserTabsArgs(["close", "all"])).toMatchObject({ name: "all" });
+      expect(
+        parseBrowserTabsArgs(["list", "--binary", "/x/tinybrowser", "--timeout=5000"]),
+      ).toMatchObject({ binary: "/x/tinybrowser", timeoutMs: 5000 });
+      expect(parseBrowserTabsArgs(["list", "--help"])).toMatchObject({ help: true, helpTopic: "list" });
+      expect(parseBrowserTabsArgs(["close", "--help"])).toMatchObject({ help: true, helpTopic: "close" });
+      expect(parseBrowserTabsArgs(["--help"])).toMatchObject({ help: true });
+
+      expect(parseBrowserTabsArgs([]).error).toContain("missing subcommand");
+      expect(parseBrowserTabsArgs(["bogus"]).error).toContain('unknown subcommand "bogus"');
+      expect(parseBrowserTabsArgs(["list", "extra"]).error).toContain("no positional");
+      expect(parseBrowserTabsArgs(["close"]).error).toContain("missing <name|all>");
+      expect(parseBrowserTabsArgs(["close", "a", "b"]).error).toContain("exactly one");
+      expect(parseBrowserTabsArgs(["close", "bad name"]).error).toContain("invalid tab name");
+      expect(parseBrowserTabsArgs(["list", "--bogus"]).error).toContain("unknown option");
+      expect(parseBrowserTabsArgs(["list", "--binary"]).error).toContain("--binary");
+      expect(parseBrowserTabsArgs(["list", "--timeout", "0"]).error).toContain("--timeout");
+      expect(parseBrowserTabsArgs(["list", "--json=maybe"]).error).toContain("--json");
+    });
+
+    it("builds snapshot/unregister expressions, parses snapshots, and joins list entries (stale, sorted, registry excluded)", () => {
+      expect(buildTabRegistrySnapshotExpression()).toContain("dirgha-browser-tab:snapshot");
+      expect(buildTabRegistryUnregisterExpression(["alpha", "beta"])).toContain(
+        "dirgha-browser-tab:unregister",
+      );
+      expect(buildTabRegistryUnregisterExpression(["alpha"])).toContain('["alpha"]');
+
+      expect(parseBrowserTabRegistrySnapshot("")).toEqual({});
+      expect(parseBrowserTabRegistrySnapshot('{"alpha":"t1","bad":123,"empty":""}')).toEqual({
+        alpha: "t1",
+      });
+      expect(() => parseBrowserTabRegistrySnapshot("not json")).toThrow(/not valid JSON/);
+      expect(() => parseBrowserTabRegistrySnapshot('["alpha"]')).toThrow(/not a JSON object/);
+
+      const tabs = buildBrowserTabList({
+        registryMap: { beta: "t-beta", alpha: "t-alpha", ghost: "t-gone", reg: "t-reg" },
+        registryTargetId: "t-reg",
+        targets: [
+          { targetId: "t-reg", type: "page", url: BROWSER_TAB_REGISTRY_URL },
+          { targetId: "t-alpha", type: "page", url: "https://example.com/", title: "Example" },
+          { targetId: "t-beta", type: "browser", url: "https://example.org/" },
+        ],
+      });
+      // Sorted by name; registry self-entry excluded; a non-page target
+      // counts as stale (same liveness rule as resolveBrowserTabTarget).
+      expect(tabs).toEqual([
+        { name: "alpha", targetId: "t-alpha", url: "https://example.com/", title: "Example", stale: false },
+        { name: "beta", targetId: "t-beta", url: null, title: null, stale: true },
+        { name: "ghost", targetId: "t-gone", url: null, title: null, stale: true },
+      ]);
+    });
+
+    it("list over FakeSocket reports current url/title and stale entries, creating/closing nothing", async () => {
+      const socket = new FakeSocket();
+      const daemon = multiTabDaemon();
+      installAutoResponder(socket, daemon.handler);
+      const client = new CdpClient(socket);
+
+      const result = await listNamedBrowserTabs({ client, timeoutMs: 5_000 });
+
+      expect(result.registryTargetId).toBe("t-reg");
+      expect(result.count).toBe(3);
+      expect(result.tabs).toEqual([
+        { name: "alpha", targetId: "t-alpha", url: "https://example.com/", title: "Example", stale: false },
+        { name: "beta", targetId: "t-beta", url: "https://example.org/", title: "Example Org", stale: false },
+        { name: "ghost", targetId: "t-gone", url: null, title: null, stale: true },
+      ]);
+      const sent = socket.sentJson();
+      expect(sent.map((m) => m.method)).toEqual([
+        "Target.getTargets",
+        "Target.attachToTarget",
+        "Runtime.evaluate",
+      ]);
+      expect(String((sent[2].params as Record<string, unknown>).expression)).toContain(
+        "dirgha-browser-tab:snapshot",
+      );
+      expect(sent.map((m) => m.method)).not.toContain("Target.createTarget");
+      expect(sent.map((m) => m.method)).not.toContain("Target.closeTarget");
+      // --json shape is exactly the list result's tabs+count.
+      expect(JSON.parse(JSON.stringify({ tabs: result.tabs, count: result.count }))).toEqual({
+        tabs: result.tabs,
+        count: 3,
+      });
+
+      client.close();
+    });
+
+    it("list with no registry target is empty and sends only getTargets (no registry created)", async () => {
+      const socket = new FakeSocket();
+      const daemon = makeFakeTabDaemon();
+      installAutoResponder(socket, daemon.handler);
+      const client = new CdpClient(socket);
+
+      const result = await listNamedBrowserTabs({ client, timeoutMs: 5_000 });
+
+      expect(result).toEqual({ tabs: [], count: 0, registryTargetId: null });
+      expect(socket.sentJson().map((m) => m.method)).toEqual(["Target.getTargets"]);
+      expect(daemon.targets).toEqual([]);
+
+      client.close();
+    });
+
+    it("close <name> gates on the tab info, then closeTarget + unregister (registry persists)", async () => {
+      const socket = new FakeSocket();
+      const daemon = multiTabDaemon();
+      installAutoResponder(socket, daemon.handler);
+      const client = new CdpClient(socket);
+      const gateTabs: unknown[] = [];
+
+      const result = await closeNamedBrowserTabs({
+        client,
+        targetName: "alpha",
+        timeoutMs: 5_000,
+        gateCheck: async (tab) => {
+          gateTabs.push(tab);
+          return { allowed: true, requiresApproval: false, enforce: false, reason: "" };
+        },
+      });
+
+      expect(gateTabs).toEqual([
+        { name: "alpha", targetId: "t-alpha", url: "https://example.com/", title: "Example", stale: false },
+      ]);
+      expect(result.closed).toEqual([{ name: "alpha", targetId: "t-alpha", stale: false }]);
+      expect(result.count).toBe(1);
+      const sent = socket.sentJson();
+      expect(sent.map((m) => m.method)).toEqual([
+        "Target.getTargets",
+        "Target.attachToTarget", // registry (snapshot read)
+        "Runtime.evaluate", // snapshot
+        "Target.closeTarget", // alpha
+        "Runtime.evaluate", // unregister alpha
+      ]);
+      expect(sent[3].params).toEqual({ targetId: "t-alpha" });
+      expect(sent[3]).not.toHaveProperty("sessionId");
+      expect(String((sent[4].params as Record<string, unknown>).expression)).toContain(
+        "dirgha-browser-tab:unregister",
+      );
+      expect(String((sent[4].params as Record<string, unknown>).expression)).toContain('["alpha"]');
+      expect(daemon.targets.map((t) => t.targetId)).toEqual(["t-reg", "t-beta"]);
+      expect(daemon.registryMaps.get("t-reg")).toEqual({ beta: "t-beta", ghost: "t-gone" });
+
+      client.close();
+    });
+
+    it("close unknown name throws BrowserTabNotFoundError and sends no close/unregister frames", async () => {
+      const socket = new FakeSocket();
+      const daemon = multiTabDaemon();
+      installAutoResponder(socket, daemon.handler);
+      const client = new CdpClient(socket);
+
+      await expect(
+        closeNamedBrowserTabs({ client, targetName: "missing", timeoutMs: 5_000 }),
+      ).rejects.toBeInstanceOf(BrowserTabNotFoundError);
+      const sent = socket.sentJson();
+      expect(sent.map((m) => m.method)).not.toContain("Target.closeTarget");
+      for (const frame of sent) {
+        const expr = String(((frame.params ?? {}) as Record<string, unknown>).expression ?? "");
+        expect(expr).not.toContain("dirgha-browser-tab:unregister");
+      }
+      expect(daemon.registryMaps.get("t-reg")).toEqual({
+        beta: "t-beta",
+        alpha: "t-alpha",
+        ghost: "t-gone",
+      });
+
+      client.close();
+    });
+
+    it("close of a stale registration only unregisters it (no closeTarget frame)", async () => {
+      const socket = new FakeSocket();
+      const daemon = multiTabDaemon();
+      installAutoResponder(socket, daemon.handler);
+      const client = new CdpClient(socket);
+
+      const result = await closeNamedBrowserTabs({
+        client,
+        targetName: "ghost",
+        timeoutMs: 5_000,
+      });
+
+      expect(result.closed).toEqual([{ name: "ghost", targetId: "t-gone", stale: true }]);
+      expect(socket.sentJson().map((m) => m.method)).not.toContain("Target.closeTarget");
+      expect(daemon.registryMaps.get("t-reg")).toEqual({ beta: "t-beta", alpha: "t-alpha" });
+
+      client.close();
+    });
+
+    it("close all closes every live named tab, unregisters stale ones, and keeps the registry target", async () => {
+      const socket = new FakeSocket();
+      const daemon = multiTabDaemon();
+      installAutoResponder(socket, daemon.handler);
+      const client = new CdpClient(socket);
+
+      const result = await closeNamedBrowserTabs({
+        client,
+        targetName: "all",
+        timeoutMs: 5_000,
+      });
+
+      expect(result.closed).toEqual([
+        { name: "alpha", targetId: "t-alpha", stale: false },
+        { name: "beta", targetId: "t-beta", stale: false },
+        { name: "ghost", targetId: "t-gone", stale: true },
+      ]);
+      expect(result.count).toBe(3);
+      const closes = socket.sentJson().filter((m) => m.method === "Target.closeTarget");
+      expect(closes.map((m) => (m.params as Record<string, unknown>).targetId)).toEqual([
+        "t-alpha",
+        "t-beta",
+      ]);
+      // Registry target persists, empty.
+      expect(daemon.targets.map((t) => t.targetId)).toEqual(["t-reg"]);
+      expect(daemon.registryMaps.get("t-reg")).toEqual({});
+
+      client.close();
+    });
+
+    it("gate-enforce (requiresApproval) blocks close before any close/unregister frame; advisory proceeds with a note", async () => {
+      // Enforce: blocked, nothing closed or unregistered.
+      const socketEnforce = new FakeSocket();
+      const daemonEnforce = multiTabDaemon();
+      installAutoResponder(socketEnforce, daemonEnforce.handler);
+      const clientEnforce = new CdpClient(socketEnforce);
+      await expect(
+        closeNamedBrowserTabs({
+          client: clientEnforce,
+          targetName: "alpha",
+          timeoutMs: 5_000,
+          gateCheck: async () => ({
+            allowed: true,
+            requiresApproval: true,
+            enforce: true,
+            reason: "escalate (test)",
+          }),
+        }),
+      ).rejects.toBeInstanceOf(BrowserTabGateDeniedError);
+      const enforceSent = socketEnforce.sentJson();
+      expect(enforceSent.map((m) => m.method)).not.toContain("Target.closeTarget");
+      for (const frame of enforceSent) {
+        const expr = String(((frame.params ?? {}) as Record<string, unknown>).expression ?? "");
+        expect(expr).not.toContain("dirgha-browser-tab:unregister");
+      }
+      expect(daemonEnforce.targets.map((t) => t.targetId)).toContain("t-alpha");
+      expect(daemonEnforce.registryMaps.get("t-reg")).toEqual({
+        beta: "t-beta",
+        alpha: "t-alpha",
+        ghost: "t-gone",
+      });
+      clientEnforce.close();
+
+      // Advisory: proceeds, note surfaced.
+      const socketAdvisory = new FakeSocket();
+      const daemonAdvisory = multiTabDaemon();
+      installAutoResponder(socketAdvisory, daemonAdvisory.handler);
+      const clientAdvisory = new CdpClient(socketAdvisory);
+      const notes: string[] = [];
+      const result = await closeNamedBrowserTabs({
+        client: clientAdvisory,
+        targetName: "alpha",
+        timeoutMs: 5_000,
+        gateCheck: async () => ({
+          allowed: true,
+          requiresApproval: true,
+          enforce: false,
+          reason: "escalate (test)",
+        }),
+        onAdvisoryNote: (msg) => notes.push(msg),
+      });
+      expect(result.closed).toEqual([{ name: "alpha", targetId: "t-alpha", stale: false }]);
+      expect(notes.join("")).toContain("close-tab");
+      expect(notes.join("")).toContain('"alpha"');
+      expect(notes.join("")).toContain("would require approval");
+      clientAdvisory.close();
+    });
+
+    it("--help at tabs/list/close level exits 0 with garbage binary and empty PATH (no daemon contact, no files)", async () => {
+      process.env.TINYBROWSER_BINARY = join(cwd, "definitely-not-tinybrowser.exe");
+      process.env.PATH = emptyPathDir;
+
+      const group = await runTabs(["tabs", "--help"]);
+      expect(group.code).toBe(0);
+      expect(group.out).toContain("dirgha browser tabs list");
+      expect(group.out).toContain("close <name|all>");
+      expect(group.err).toBe("");
+
+      const list = await runTabs(["tabs", "list", "--help"]);
+      expect(list.code).toBe(0);
+      expect(list.out).toContain("usage: dirgha browser tabs list");
+      expect(list.out).toContain("{tabs:[{name,targetId,url,title,stale}],count}");
+      expect(list.err).toBe("");
+
+      const close = await runTabs(["tabs", "close", "--help"]);
+      expect(close.code).toBe(0);
+      expect(close.out).toContain("usage: dirgha browser tabs close <name|all>");
+      expect(close.out).toContain("approval requirement blocks");
+      expect(close.err).toBe("");
+
+      const main = await runTabs(["--help"]);
+      expect(main.code).toBe(0);
+      expect(main.out).toContain("browser tabs list|close");
+
+      expect(readdirSync(cwd)).toEqual([]);
+    });
+
+    it("usage errors exit 2 on stderr (missing/unknown subcommand, extra/missing/malformed, unknown option)", async () => {
+      const cases: Array<{ argv: string[]; needle: string }> = [
+        { argv: ["tabs"], needle: "missing subcommand" },
+        { argv: ["tabs", "bogus"], needle: 'unknown subcommand "bogus"' },
+        { argv: ["tabs", "list", "extra"], needle: "no positional" },
+        { argv: ["tabs", "close"], needle: "missing <name|all>" },
+        { argv: ["tabs", "close", "a", "b"], needle: "exactly one" },
+        { argv: ["tabs", "close", "bad name"], needle: "invalid tab name" },
+        { argv: ["tabs", "list", "--bogus"], needle: "unknown option" },
+      ];
+      for (const c of cases) {
+        const run = await runTabs(c.argv);
+        expect(run.code).toBe(2);
+        expect(run.out).toBe("");
+        expect(run.err).toContain(c.needle);
+        expect(run.err).toContain("usage: dirgha browser tabs");
+      }
+      expect(readdirSync(cwd)).toEqual([]);
+    });
+
+    it("absent binary is a daemon failure exit 1 for list and close (not usage 2), no stdout", async () => {
+      process.env.TINYBROWSER_BINARY = join(cwd, "definitely-not-tinybrowser.exe");
+      process.env.PATH = emptyPathDir;
+
+      const list = await runTabs(["tabs", "list", "--json"]);
+      expect(list.code).toBe(1);
+      expect(list.out).toBe("");
+      expect(list.err).toContain("tinybrowser not found");
+      expect(list.err).toContain("never downloads");
+
+      const close = await runTabs(["tabs", "close", "alpha", "--json"]);
+      expect(close.code).toBe(1);
+      expect(close.out).toBe("");
+      expect(close.err).toContain("tinybrowser not found");
+      expect(readdirSync(cwd)).toEqual([]);
+    });
   });
 });
