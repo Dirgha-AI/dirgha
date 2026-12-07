@@ -134,20 +134,26 @@ impl fmt::Debug for MlDsaSigningKey {
 struct OsRng;
 
 impl fips204::RngCore for OsRng {
+    // The infallible `RngCore` methods cannot report an OS RNG failure, so they
+    // fail STOP rather than return zero-filled bytes: a signature made from a
+    // silent zero nonce would be catastrophically repeatable. Signing goes
+    // through `try_fill_bytes` (which propagates the error), so this only
+    // guards a caller that uses the infallible API.
     fn next_u32(&mut self) -> u32 {
         let mut bytes = [0u8; 4];
-        let _ = self.try_fill_bytes(&mut bytes);
+        self.fill_bytes(&mut bytes);
         u32::from_le_bytes(bytes)
     }
 
     fn next_u64(&mut self) -> u64 {
         let mut bytes = [0u8; 8];
-        let _ = self.try_fill_bytes(&mut bytes);
+        self.fill_bytes(&mut bytes);
         u64::from_le_bytes(bytes)
     }
 
     fn fill_bytes(&mut self, dest: &mut [u8]) {
-        let _ = self.try_fill_bytes(dest);
+        self.try_fill_bytes(dest)
+            .expect("OS CSPRNG failed: refusing to continue with predictable bytes");
     }
 
     fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), fips204::RngError> {
