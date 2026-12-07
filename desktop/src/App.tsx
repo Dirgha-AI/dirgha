@@ -1,5 +1,5 @@
 import { Menu, MessageSquarePlus, RotateCw } from "lucide-react";
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { modKey } from "./platform/modKey";
@@ -18,19 +18,21 @@ import { RuntimeNotice } from "./components/RuntimeNotice";
 import {
   Composer,
   type ComposerLaunchIntent,
+  type ComposerPromptInsertion,
 } from "./features/execution/Composer";
 import { DesktopSidebar } from "./features/navigation/DesktopSidebar";
 import { PaneControls } from "./features/shell/PaneControls";
 import { deriveSidePaneIssues } from "./features/shell/sidePaneIssues";
 import { StatusBar } from "./features/shell/StatusBar";
 import { TabStrip } from "./features/shell/TabStrip";
+import { useControlPlanePendingApprovalsDetail } from "./features/controlplane/useControlPlane";
 import { ConversationSplitter } from "./features/thread/ConversationSplitter";
 import { ThreadHeader } from "./features/thread/ThreadHeader";
 import { TrustFolderDialog } from "./features/thread/TrustFolderDialog";
 import { OnboardingLaunchpad } from "./features/onboarding/OnboardingLaunchpad";
 import { useTranscriptMode } from "./features/thread/transcriptMode";
 import { SessionFolderContext } from "./features/thread/sessionFolder";
-import type { SkillInfo } from "./generated/app-server";
+import type { Artifact, SkillInfo } from "./generated/app-server";
 import type { ClientRuntime } from "./rpc/contracts";
 import { initI18n } from "./app/i18n";
 import styles from "./App.module.css";
@@ -82,6 +84,21 @@ function LoadingSurface({
   );
 }
 
+/**
+ * The plain-text reference a browser capture inserts into the composer
+ * draft. A capture's storage path is where the artifact store keeps it
+ * (read back via `artifact/read`), not a workspace file the context
+ * picker handed us, so this is a reference the reader can act on —
+ * never a fake attachment chip.
+ */
+function browserCaptureReference(capture: Artifact): string {
+  const name = capture.name.trim() || capture.id;
+  const path = capture.storagePath.trim();
+  return path && path !== name
+    ? `Browser capture: ${name} (${path})`
+    : `Browser capture: ${name}`;
+}
+
 const NAVIGATION_ID = "app-navigation";
 const REVIEW_PANEL_ID = "review-panel";
 const REVIEW_TOGGLE_ID = "review-toggle";
@@ -92,6 +109,16 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
   // Mounted for its effect: paints saved appearance preferences at startup.
   useAppearance();
   const ui = useDesktopUi();
+  // Sidebar needs-me count for pending control-plane approvals. Null while
+  // the queue is loading, errored, or unsigned — the badge simply stays off.
+  // Re-reads the stored connection whenever the destination changes, so a
+  // connection edited on the control-plane page is picked up on the way back.
+  // The detail hook is called once here: the sidebar takes its count and the
+  // Agent inbox destination takes the same rows/state — one control-plane
+  // session and live-event subscription serve both, with no second one
+  // created inside the inbox page.
+  const controlPlaneApprovals = useControlPlanePendingApprovalsDetail(ui.destination);
+  const controlPlanePendingApprovals = controlPlaneApprovals.count;
   const {
     narrow,
     open: navigationOpen,
@@ -104,8 +131,6 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
   const runComposerCommand = useComposerCommands(controller, ui);
   const [composerIntent, setComposerIntent] =
     useState<ComposerLaunchIntent | null>(null);
-  // Shared by the Skills destination and Settings > Agent > Skills: both
-  // start a Session that authors the Skill through the composer intent.
   const createSkillThread = async (skill: SkillInfo) => {
     if (!(await ui.navigateTo("threads"))) return;
     const created = await controller.createThread("code", "Create a Skill");
@@ -118,6 +143,9 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
       skillIds: [skill.id],
     });
   };
+  const [composerInsertion, setComposerInsertion] =
+    useState<ComposerPromptInsertion | null>(null);
+  const promptInsertionNonce = useRef(0);
   // The project whose "Trust folder" confirmation is open, if any.
   const [trustPromptFor, setTrustPromptFor] = useState<string | null>(null);
   const { state, selectedProject, selectedThread } = controller;
@@ -225,6 +253,24 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
   useFocusHandoff(reviewFloating, REVIEW_PANEL_ID, () =>
     inspectorVisible ? null : document.getElementById(REVIEW_TOGGLE_ID),
   );
+  // The browser capture sender exists only where the agent composer is
+  // mounted for the selected thread: a paper Session shows workflow
+  // controls instead and has no draft to insert into, so its inspector
+  // gets no sender and the action stays disabled with its reason.
+  const composerThreadId =
+    selectedThread && selectedThread.mode !== "paper"
+      ? selectedThread.id
+      : null;
+  const sendCaptureToConversation = composerThreadId
+    ? (capture: Artifact) => {
+        promptInsertionNonce.current += 1;
+        setComposerInsertion({
+          threadId: composerThreadId,
+          text: browserCaptureReference(capture),
+          nonce: promptInsertionNonce.current,
+        });
+      }
+    : undefined;
 
   return (
     <main
@@ -251,6 +297,7 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
         runtime={state.runtime}
         destination={ui.destination}
         settingsOpen={ui.settingsOpen}
+        controlPlanePendingApprovals={controlPlanePendingApprovals}
         onDestination={(destination) => {
           closeNavigation();
           void ui.navigateTo(destination);
@@ -530,6 +577,8 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
                   onRetry={controller.retryWorkflow}
                   onRespond={controller.respondToWorkflow}
                   onInterrupt={() => void controller.interrupt()}
+                  artifacts={state.artifacts}
+                  onOpenArtifact={() => ui.openInspector("artifacts")}
                 />
               </Suspense>
             ) : selectedThread ? (
@@ -593,6 +642,8 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
                   onInterrupt={() => void controller.interrupt()}
                   launchIntent={composerIntent}
                   onLaunchIntentConsumed={() => setComposerIntent(null)}
+                  promptInsertion={composerInsertion}
+                  onPromptInsertionConsumed={() => setComposerInsertion(null)}
                 />
               </SessionFolderContext.Provider>
             ) : null}
@@ -609,6 +660,14 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
               destination={ui.destination}
               runtime={runtime}
               project={selectedProject}
+              threads={state.threads}
+              turns={state.turns}
+              workflows={state.workflows}
+              selectedThreadId={state.selectedThreadId}
+              controlPlaneApprovals={controlPlaneApprovals}
+              onOpenControlPlaneApprovals={() =>
+                void ui.navigateTo("control-plane")
+              }
               onThreadCreated={controller.registerThread}
               onOpenThread={(threadId) => {
                 void (async () => {
@@ -662,6 +721,7 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
               onTabChange={ui.setSidePaneTab}
               issues={sidePaneIssues}
               onClose={() => void ui.closeInspector()}
+              onSendToConversation={sendCaptureToConversation}
             />
           </Suspense>
         </section>

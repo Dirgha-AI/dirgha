@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type {
@@ -15,15 +14,18 @@ interface ArtifactsPanelProps {
   runtime: ClientRuntime;
   workflow: WorkflowRun | null;
   artifacts: Artifact[];
+  selectedId: string | null;
+  onSelectedArtifactChange(artifactId: string | null): void;
 }
 
 export function ArtifactsPanel({
   runtime,
   workflow,
   artifacts,
+  selectedId,
+  onSelectedArtifactChange,
 }: ArtifactsPanelProps) {
   const { t } = useTranslation();
-  const [selectedId, setSelectedId] = useState<string | null>(null);
   const selected = artifacts.find((a) => a.id === selectedId) ?? null;
 
   return (
@@ -58,8 +60,8 @@ export function ArtifactsPanel({
               key={artifact.id}
               data-active={selectedId === artifact.id}
               onClick={() =>
-                setSelectedId((current) =>
-                  current === artifact.id ? null : artifact.id,
+                onSelectedArtifactChange(
+                  selectedId === artifact.id ? null : artifact.id,
                 )
               }
             >
@@ -83,7 +85,7 @@ export function ArtifactsPanel({
           key={selected.id}
           runtime={runtime}
           artifact={selected}
-          onClose={() => setSelectedId(null)}
+          onClose={() => onSelectedArtifactChange(null)}
         />
       ) : null}
     </div>

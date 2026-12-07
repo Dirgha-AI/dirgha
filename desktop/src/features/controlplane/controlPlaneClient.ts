@@ -14,15 +14,21 @@ import type {
   ApprovalRecord,
   ControlPlaneEvent,
   ControlPlaneIdentity,
+  CreateScheduleRequest,
   HealthResponse,
   PolicyList,
+  ScheduleDto,
+  SkillDto,
   TraceLedger,
   TraceRecord,
   TraceVerification,
+  UpdateScheduleRequest,
 } from "./controlPlaneContract";
 import {
   asApproval,
   asPolicyRecord,
+  asSchedule,
+  asSkill,
   asTraceRecord,
   asVerification,
   isRecord,
@@ -304,6 +310,97 @@ export class ControlPlaneClient {
         .map(asPolicyRecord)
         .filter((policy): policy is NonNullable<typeof policy> => policy !== null),
     };
+  }
+
+  /**
+   * Schedules, mirroring web's client in dirgha-web
+   * `src/lib/controlPlaneContract.ts` (`listSchedules`/`createSchedule`/
+   * `updateSchedule`/`deleteSchedule`) endpoint-for-endpoint.
+   */
+  async listSchedules(workspaceId: string, signal?: AbortSignal): Promise<{ schedules: ScheduleDto[] }> {
+    const body = await this.request<{ schedules?: unknown }>(
+      `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/schedules`,
+      { signal },
+    );
+    if (!isRecord(body) || !Array.isArray(body.schedules)) {
+      throw new ControlPlaneError("invalid_response", "The schedules response has no schedules.");
+    }
+    return {
+      schedules: body.schedules
+        .map(asSchedule)
+        .filter((schedule): schedule is ScheduleDto => schedule !== null),
+    };
+  }
+
+  async createSchedule(
+    workspaceId: string,
+    scheduleBody: CreateScheduleRequest,
+    signal?: AbortSignal,
+  ): Promise<{ schedule: ScheduleDto }> {
+    const body = await this.request<{ schedule?: unknown }>(
+      `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/schedules`,
+      { method: "POST", body: scheduleBody, signal },
+    );
+    const schedule = isRecord(body) ? asSchedule(body.schedule) : null;
+    if (!schedule) throw new ControlPlaneError("invalid_response", "The created schedule response is unreadable.");
+    return { schedule };
+  }
+
+  async updateSchedule(
+    workspaceId: string,
+    scheduleId: string,
+    patch: UpdateScheduleRequest,
+    signal?: AbortSignal,
+  ): Promise<{ schedule: ScheduleDto }> {
+    const body = await this.request<{ schedule?: unknown }>(
+      `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/schedules/${encodeURIComponent(scheduleId)}`,
+      { method: "PATCH", body: patch, signal },
+    );
+    const schedule = isRecord(body) ? asSchedule(body.schedule) : null;
+    if (!schedule) throw new ControlPlaneError("invalid_response", "The updated schedule response is unreadable.");
+    return { schedule };
+  }
+
+  async deleteSchedule(workspaceId: string, scheduleId: string, signal?: AbortSignal): Promise<void> {
+    await this.request<unknown>(
+      `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/schedules/${encodeURIComponent(scheduleId)}`,
+      { method: "DELETE", signal },
+    );
+  }
+
+  /**
+   * Skills stored by the control plane for a workspace. `scanSkill` asks the
+   * server to scan one and returns the updated DTO; when no scanner is
+   * configured the server answers 503 (`skill_scan_not_configured`), which
+   * `request` already surfaces as a named error carrying the server's words.
+   */
+  async listSkills(workspaceId: string, signal?: AbortSignal): Promise<{ skills: SkillDto[] }> {
+    const body = await this.request<{ skills?: unknown }>(
+      `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/skills`,
+      { signal },
+    );
+    if (!isRecord(body) || !Array.isArray(body.skills)) {
+      throw new ControlPlaneError("invalid_response", "The skills response has no skills.");
+    }
+    return {
+      skills: body.skills
+        .map(asSkill)
+        .filter((skill): skill is SkillDto => skill !== null),
+    };
+  }
+
+  async scanSkill(
+    workspaceId: string,
+    skillId: string,
+    signal?: AbortSignal,
+  ): Promise<{ skill: SkillDto }> {
+    const body = await this.request<{ skill?: unknown }>(
+      `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/skills/${encodeURIComponent(skillId)}/scan`,
+      { method: "POST", signal },
+    );
+    const skill = isRecord(body) ? asSkill(body.skill) : null;
+    if (!skill) throw new ControlPlaneError("invalid_response", "The scanned skill response is unreadable.");
+    return { skill };
   }
 
   /** Subscribe to `/api/v1/events`; the returned function stops it. */

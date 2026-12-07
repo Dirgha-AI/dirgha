@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -18,10 +18,14 @@ import type {
 import { TerminalPanel } from "../workbench/TerminalPanel";
 import { useCodeWorkbench } from "../workbench/useCodeWorkbench";
 import { ArtifactsPanel } from "./ArtifactsPanel";
+import { BrowserPanel } from "./BrowserPanel";
 import { ChangesPanel } from "./ChangesPanel";
 import { DetailsPanel } from "./DetailsPanel";
 import { FilesPanel } from "./FilesPanel";
+import { MemoryPanel } from "./MemoryPanel";
+import { PreviewPanel } from "./PreviewPanel";
 import { TestsPanel } from "./TestsPanel";
+import { TracePanel } from "./TracePanel";
 import { VerifyPanel } from "./VerifyPanel";
 import styles from "./Inspector.module.css";
 
@@ -39,6 +43,13 @@ export interface InspectorProps {
   onTabChange(tab: DesktopInspectorTab): void;
   onDirtyChange(dirty: boolean): void;
   onClose(): void;
+  /**
+   * Insert a reference to a browser capture into the composer draft.
+   * Optional like the Files panel's download: absent when no composer
+   * can receive the capture, and the Browser panel disables its action
+   * with the reason instead of wiring a dead click.
+   */
+  onSendToConversation?(capture: Artifact): void;
 }
 
 // Verify is deliberately third: it is the tab a reviewer reaches for after
@@ -48,6 +59,10 @@ const tabs: DesktopInspectorTab[] = [
   "files",
   "verify",
   "artifacts",
+  "preview",
+  "browser",
+  "trace",
+  "memory",
   "tests",
   "terminal",
   "details",
@@ -85,9 +100,18 @@ export function InspectorView({
   onClose,
   workbench,
   showClose = true,
+  onSendToConversation,
 }: InspectorViewProps) {
   const { t } = useTranslation();
   const selected = items.find((item) => item.id === selectedItemId) ?? null;
+  // Lifted from ArtifactsPanel so its Preview (now a top-level tab) and the
+  // Artifacts list share one selection; it resets with the thread, as the
+  // Artifacts panel previously did by remounting per thread.
+  const [selectedArtifactId, setSelectedArtifactId] = useState<string | null>(
+    null,
+  );
+  const previewArtifact =
+    artifacts.find((artifact) => artifact.id === selectedArtifactId) ?? null;
   const dirty = Boolean(
     workbench.file && workbench.draft !== workbench.file.content,
   );
@@ -125,6 +149,10 @@ export function InspectorView({
     onDirtyChange(dirty);
     return () => onDirtyChange(false);
   }, [dirty, onDirtyChange]);
+
+  useEffect(() => {
+    setSelectedArtifactId(null);
+  }, [thread?.id]);
 
   // Every way of opening a file goes through here: another file replaces
   // the editor draft, so ask first.
@@ -164,6 +192,10 @@ export function InspectorView({
     files: t("inspector.tab.files", "files"),
     verify: t("inspector.tab.verify", "verify"),
     artifacts: t("inspector.tab.artifacts", "artifacts"),
+    preview: t("inspector.tab.preview", "preview"),
+    browser: t("inspector.tab.browser", "browser"),
+    trace: t("inspector.tab.trace", "trace"),
+    memory: t("inspector.tab.memory", "memory"),
     tests: t("inspector.tab.tests", "tests"),
     terminal: t("inspector.tab.terminal", "terminal"),
     details: t("inspector.tab.details", "details"),
@@ -225,7 +257,37 @@ export function InspectorView({
             runtime={runtime}
             workflow={latestWorkflow}
             artifacts={artifacts}
+            selectedId={selectedArtifactId}
+            onSelectedArtifactChange={setSelectedArtifactId}
           />
+        ) : null}
+        {tab === "preview" ? (
+          <PreviewPanel
+            runtime={runtime}
+            artifact={previewArtifact}
+            onClosePreview={() => setSelectedArtifactId(null)}
+            onOpenArtifacts={() => onTabChange("artifacts")}
+          />
+        ) : null}
+        {tab === "browser" ? (
+          <BrowserPanel
+            key={`browser:${thread?.id ?? "no-thread"}`}
+            runtime={runtime}
+            artifacts={artifacts}
+            onSendToConversation={onSendToConversation}
+          />
+        ) : null}
+        {tab === "trace" ? (
+          <TracePanel
+            selected={selected}
+            items={items}
+            turns={turns}
+            folder={thread?.workspacePath ?? null}
+            onSelectItem={onSelectItem}
+          />
+        ) : null}
+        {tab === "memory" ? (
+          <MemoryPanel runtime={runtime} onOpenTerminal={() => onTabChange("terminal")} />
         ) : null}
         {tab === "tests" ? (
           <TestsPanel

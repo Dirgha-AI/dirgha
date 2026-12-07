@@ -52,6 +52,13 @@ interface DesktopSidebarProps {
   runtime: SidecarStatus;
   destination: DesktopDestination;
   settingsOpen: boolean;
+  /**
+   * Pending control-plane approvals for the needs-me badge on the Control
+   * plane destination. `null` means the count is not known right now
+   * (unconfigured, loading, or errored) and no badge is shown — an unknown
+   * count is never rendered as a zero.
+   */
+  controlPlanePendingApprovals?: number | null;
   onDestination(destination: DesktopDestination): void;
   onOpenSettings(): void;
   onQueryChange(query: string): void;
@@ -101,6 +108,7 @@ export function DesktopSidebar({
   runtime,
   destination,
   settingsOpen,
+  controlPlanePendingApprovals,
   onDestination,
   onOpenSettings,
   onQueryChange,
@@ -118,6 +126,14 @@ export function DesktopSidebar({
   onCloseDrawer,
 }: DesktopSidebarProps) {
   const { t } = useTranslation();
+  // Only a known, non-zero pending count earns a badge. `null` (loading,
+  // errored, or no control-plane connection) and 0 both render nothing.
+  const pendingApprovals =
+    controlPlanePendingApprovals !== null &&
+    controlPlanePendingApprovals !== undefined &&
+    controlPlanePendingApprovals > 0
+      ? controlPlanePendingApprovals
+      : null;
   const searchRef = useRef<HTMLInputElement | null>(null);
   const normalizedQuery = query.trim().toLocaleLowerCase();
   const selectedProject =
@@ -344,9 +360,31 @@ export function DesktopSidebar({
           type="button"
           data-active={destination === "control-plane"}
           onClick={() => onDestination("control-plane")}
+          // The badge's count rides in the button's accessible name, so it
+          // is announced in words and never carried by colour or a bare
+          // number alone. With nothing pending there is no aria-label and
+          // the name stays exactly the visible "Control plane" label — no
+          // other destination's name changes.
+          aria-label={
+            pendingApprovals !== null
+              ? t("sidebar.controlPlanePending", {
+                  count: pendingApprovals,
+                  defaultValue_one: "Control plane, {{count}} approval needs you",
+                  defaultValue_other: "Control plane, {{count}} approvals need you",
+                })
+              : undefined
+          }
         >
           <ShieldCheck size={16} />
           {t("sidebar.controlPlane", "Control plane")}
+          {pendingApprovals !== null ? (
+            // aria-hidden: the button's aria-label already speaks the count;
+            // this visible number must not be read as a second, contextless
+            // announcement on top of it.
+            <span className={styles.needsMeBadge} aria-hidden="true">
+              {pendingApprovals}
+            </span>
+          ) : null}
         </button>
         <button
           type="button"

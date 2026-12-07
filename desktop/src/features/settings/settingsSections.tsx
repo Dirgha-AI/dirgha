@@ -24,6 +24,7 @@ import {
   Activity,
   Bot,
   CreditCard,
+  Database,
   Folder,
   Gauge,
   GitBranch,
@@ -36,6 +37,7 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Users,
+  Webhook,
 } from "lucide-react";
 
 import type {
@@ -48,6 +50,7 @@ import type {
 import type { ClientRuntime } from "../../rpc/contracts";
 import { GeneralSection } from "./sections/GeneralSection";
 import { InstructionsSection } from "./sections/InstructionsSection";
+import { HooksSection } from "./sections/HooksSection";
 import { ModelsSection } from "./sections/ModelsSection";
 import { PluginsSection } from "./sections/PluginsSection";
 import { RepositoriesSection } from "./sections/RepositoriesSection";
@@ -60,6 +63,7 @@ export type SettingsSectionId =
   | "instructions"
   | "skills"
   | "plugins"
+  | "hooks"
   | "sessions"
   | "git-prs"
   | "repositories"
@@ -205,6 +209,16 @@ const SECTIONS: readonly SettingsSection[] = [
     label: "Plugins",
     icon: SlidersHorizontal,
     component: PluginsSection,
+    availability: "available",
+  },
+  {
+    id: "hooks",
+    group: "agent",
+    order: 17,
+    labelKey: "settings.section.hooks",
+    label: "Hooks",
+    icon: Webhook,
+    component: HooksSection,
     availability: "available",
   },
   {

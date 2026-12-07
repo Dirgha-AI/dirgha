@@ -12,7 +12,18 @@ import type { ClientRuntime } from "../../rpc/contracts";
 import styles from "../management/ManagementWorkspace.module.css";
 import { MarkdownContent } from "../thread/MarkdownContent";
 import { configScopeLabel } from "../../app/configScope";
-import { skillOriginLabel, skillStatusLabel } from "./skillPresentation";
+import {
+  SKILL_SCAN_FINDINGS_CAP,
+  skillOriginLabel,
+  skillScanAt,
+  skillScanError,
+  skillScanFindingText,
+  skillScanFindings,
+  skillScanLabel,
+  skillScanState,
+  skillScanTruncated,
+  skillStatusLabel,
+} from "./skillPresentation";
 import { useSkillManagement } from "./useSkillManagement";
 
 interface SkillsPageProps {
@@ -39,6 +50,15 @@ export function SkillsPage({ runtime, project, onCreateSkill }: SkillsPageProps)
           skill.enabled,
       )
     : undefined;
+  // Scan fields are not on the local DTOs yet; every accessor reports
+  // "absent" for a Skill that carries none, and absent renders nothing.
+  const selected = catalog.selectedSkill;
+  const selectedScanState = selected ? skillScanState(selected) : null;
+  const selectedScanLabel = selected ? skillScanLabel(selected, t) : null;
+  const selectedScanFindings = selected ? skillScanFindings(selected) : [];
+  const selectedScanError = selected ? skillScanError(selected) : null;
+  const selectedScanAt = selected ? skillScanAt(selected) : null;
+  const selectedScanTruncated = selected ? skillScanTruncated(selected) : false;
 
   const createSkill = async () => {
     if (!creator || !onCreateSkill || creating) return;
@@ -145,28 +165,35 @@ export function SkillsPage({ runtime, project, onCreateSkill }: SkillsPageProps)
           <div className={styles.splitView}>
             <div className={styles.listPane}>
               {catalog.skills.length ? (
-                catalog.skills.map((skill) => (
-                  <button
-                    type="button"
-                    key={skill.id}
-                    data-active={catalog.selectedSkill?.id === skill.id}
-                    data-status={skill.status}
-                    onClick={() => void catalog.selectSkill(skill.id)}
-                  >
-                    <span className={styles.skillRowMeta}>
-                      {skillOriginLabel(skill, t)}
-                      <em data-status={skill.status}>{skillStatusLabel(skill.status, t)}</em>
-                    </span>
-                    <strong>
-                      {skill.displayName ??
-                        skill.name ??
-                        t("skills.invalid", "Invalid Skill")}
-                    </strong>
-                    <small>
-                      {skill.shortDescription ?? skill.description ?? skill.error}
-                    </small>
-                  </button>
-                ))
+                catalog.skills.map((skill) => {
+                  const scanState = skillScanState(skill);
+                  const scanLabel = scanState ? skillScanLabel(skill, t) : null;
+                  return (
+                    <button
+                      type="button"
+                      key={skill.id}
+                      data-active={catalog.selectedSkill?.id === skill.id}
+                      data-status={skill.status}
+                      onClick={() => void catalog.selectSkill(skill.id)}
+                    >
+                      <span className={styles.skillRowMeta}>
+                        {skillOriginLabel(skill, t)}
+                        {scanLabel ? (
+                          <em data-scan={scanState}>{scanLabel}</em>
+                        ) : null}
+                        <em data-status={skill.status}>{skillStatusLabel(skill.status, t)}</em>
+                      </span>
+                      <strong>
+                        {skill.displayName ??
+                          skill.name ??
+                          t("skills.invalid", "Invalid Skill")}
+                      </strong>
+                      <small>
+                        {skill.shortDescription ?? skill.description ?? skill.error}
+                      </small>
+                    </button>
+                  );
+                })
               ) : (
                 <p className={styles.emptyCopy}>
                   {t(
@@ -197,6 +224,14 @@ export function SkillsPage({ runtime, project, onCreateSkill }: SkillsPageProps)
                     >
                       {skillStatusLabel(catalog.selectedSkill.status, t)}
                     </span>
+                    {selectedScanLabel ? (
+                      <span
+                        className={styles.badge}
+                        data-scan={selectedScanState}
+                      >
+                        {selectedScanLabel}
+                      </span>
+                    ) : null}
                     <button
                       type="button"
                       onClick={() =>
@@ -272,10 +307,57 @@ export function SkillsPage({ runtime, project, onCreateSkill }: SkillsPageProps)
                       <dt>{t("skills.detail.revision", "Revision")}</dt>
                       <dd>{catalog.selectedSkill.revision}</dd>
                     </div>
+                    {selectedScanAt ? (
+                      <div>
+                        <dt>{t("skills.scan.at", "Scanned")}</dt>
+                        <dd>{selectedScanAt}</dd>
+                      </div>
+                    ) : null}
                   </dl>
                   {catalog.selectedSkill.error ? (
                     <p className={styles.errorBanner}>
                       {catalog.selectedSkill.error}
+                    </p>
+                  ) : null}
+                  {selectedScanError ? (
+                    <p className={styles.errorBanner}>{selectedScanError}</p>
+                  ) : null}
+                  {selectedScanFindings.length ? (
+                    <details className={styles.warningBlock}>
+                      <summary>
+                        {t(
+                          "skills.scan.findingsSummary",
+                          "{{count}} scan finding(s)",
+                          { count: selectedScanFindings.length },
+                        )}
+                      </summary>
+                      {selectedScanFindings
+                        .slice(0, SKILL_SCAN_FINDINGS_CAP)
+                        .map((finding, index) => (
+                          <p key={`${finding.ruleId}-${finding.file}-${finding.line}-${index}`}>
+                            {skillScanFindingText(finding)}
+                          </p>
+                        ))}
+                      {selectedScanFindings.length > SKILL_SCAN_FINDINGS_CAP ? (
+                        <p>
+                          {t(
+                            "skills.scan.findingsShown",
+                            "Showing the first {{shown}} of {{total}} findings.",
+                            {
+                              shown: SKILL_SCAN_FINDINGS_CAP,
+                              total: selectedScanFindings.length,
+                            },
+                          )}
+                        </p>
+                      ) : null}
+                    </details>
+                  ) : null}
+                  {selectedScanTruncated ? (
+                    <p className={styles.note}>
+                      {t(
+                        "skills.scan.truncated",
+                        "The scanner truncated the findings list.",
+                      )}
                     </p>
                   ) : null}
                   <MarkdownContent>

@@ -25,6 +25,9 @@ import {
   type SendMessageInput,
   type TaskTransitionInput,
 } from "./agentPanelTransport";
+import type { Thread, Turn, WorkflowRun } from "../../generated/app-server";
+import type { ApprovalRecord } from "../controlplane/controlPlaneContract";
+import type { ControlPlanePendingApprovalsState } from "../controlplane/useControlPlane";
 import { AgentPanelPage } from "./AgentPanelPage";
 
 const NOW = 1_700_000_000_000;
@@ -54,6 +57,106 @@ function task(state: AgentTaskSummary["state"], overrides: Partial<AgentTaskSumm
     createdAt: NOW,
     expiresAt: null,
     updatedAt: NOW,
+    ...overrides,
+  };
+}
+
+function approval(overrides: Partial<ApprovalRecord> = {}): ApprovalRecord {
+  return {
+    id: "apr_1",
+    workspaceId: "wsp_1",
+    tool: "bash",
+    action: "shell.run",
+    target: "git push origin main",
+    input: { command: "git push origin main" },
+    hostDigest: "d".repeat(64),
+    ruleId: "s2-push",
+    ttlSeconds: 45,
+    requestedAt: new Date(NOW).toISOString(),
+    expiresAt: new Date(NOW + 44_000).toISOString(),
+    status: "pending",
+    decidedAt: null,
+    decidedBy: null,
+    decisionNote: null,
+    decisionSignature: null,
+    secondsRemaining: 44,
+    ...overrides,
+  };
+}
+
+function approvalsSignal(
+  overrides: Partial<ControlPlanePendingApprovalsState> = {},
+): ControlPlanePendingApprovalsState {
+  return {
+    phase: "ready",
+    approvals: [],
+    count: 0,
+    known: true,
+    loading: false,
+    error: null,
+    ...overrides,
+  };
+}
+
+function threadFixture(overrides: Partial<Thread> = {}): Thread {
+  return {
+    id: "thread-1",
+    projectId: "project-1",
+    parentThreadId: null,
+    title: "Fix the flaky test",
+    mode: "code",
+    status: "idle",
+    model: null,
+    connectionId: null,
+    reasoningEffort: null,
+    contextWindow: null,
+    accessPresetOverride: null,
+    workspacePath: "/tmp/project",
+    worktreePath: null,
+    createdAt: new Date(NOW).toISOString(),
+    updatedAt: new Date(NOW).toISOString(),
+    archivedAt: null,
+    ...overrides,
+  };
+}
+
+function turnFixture(overrides: Partial<Turn> = {}): Turn {
+  return {
+    id: "turn-1",
+    threadId: "thread-1",
+    ordinal: 1,
+    prompt: "please fix it",
+    status: "failed",
+    stopReason: null,
+    errorCode: null,
+    errorMessage: null,
+    startedAt: new Date(NOW).toISOString(),
+    completedAt: new Date(NOW + 1_000).toISOString(),
+    ...overrides,
+  };
+}
+
+function workflowFixture(overrides: Partial<WorkflowRun> = {}): WorkflowRun {
+  return {
+    id: "workflow-1",
+    threadId: "thread-1",
+    turnId: "turn-9",
+    kind: "paper2code",
+    status: "failed",
+    input: {},
+    result: {},
+    attempt: 1,
+    retryOf: null,
+    currentStage: "generating",
+    progressCurrent: 1,
+    progressTotal: 2,
+    checkpoint: {},
+    createdAt: new Date(NOW).toISOString(),
+    updatedAt: new Date(NOW + 2_000).toISOString(),
+    startedAt: new Date(NOW).toISOString(),
+    completedAt: new Date(NOW + 2_000).toISOString(),
+    errorCode: null,
+    errorMessage: null,
     ...overrides,
   };
 }
@@ -291,6 +394,151 @@ describe("agent panel actions", () => {
     expect(screen.getByLabelText("Message")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Refresh" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Send message" })).toBeTruthy();
+  });
+});
+
+/* ---------------------- needs-you inbox (ux13 slice) ---------------------- */
+
+describe("agent panel needs-you", () => {
+  it("renders a pending approval row whose button jumps to the Control plane", async () => {
+    const onOpenControlPlaneApprovals = vi.fn();
+    render(
+      <AgentPanelPage
+        transport={new FakeTransport()}
+        controlPlaneApprovals={approvalsSignal({
+          approvals: [approval()],
+          count: 1,
+        })}
+        onOpenControlPlaneApprovals={onOpenControlPlaneApprovals}
+      />,
+    );
+
+    expect(await screen.findByText("git push origin main")).toBeTruthy();
+    expect(screen.getByText("Pending")).toBeTruthy();
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Review approval bash in Control plane",
+      }),
+    );
+    expect(onOpenControlPlaneApprovals).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows unavailable copy when the control plane is disconnected, never an empty queue", async () => {
+    const onOpenControlPlaneApprovals = vi.fn();
+    render(
+      <AgentPanelPage
+        transport={new FakeTransport()}
+        controlPlaneApprovals={approvalsSignal({
+          phase: "unconfigured",
+          count: null,
+          known: false,
+        })}
+        onOpenControlPlaneApprovals={onOpenControlPlaneApprovals}
+      />,
+    );
+
+    expect(await screen.findByText("Approvals unavailable")).toBeTruthy();
+    expect(screen.getByText(/This is not an empty queue/)).toBeTruthy();
+    expect(screen.queryByText("No approvals waiting")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Open Control plane" }));
+    expect(onOpenControlPlaneApprovals).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps loading, unavailable, and known-empty approvals states distinct", async () => {
+    const { unmount } = render(
+      <AgentPanelPage
+        transport={new FakeTransport()}
+        controlPlaneApprovals={approvalsSignal({
+          phase: "connecting",
+          count: null,
+          known: false,
+          loading: true,
+        })}
+      />,
+    );
+    expect(await screen.findByText("Loading pending approvals…")).toBeTruthy();
+    expect(screen.queryByText("Approvals unavailable")).toBeNull();
+    expect(screen.queryByText("No approvals waiting")).toBeNull();
+    unmount();
+
+    render(
+      <AgentPanelPage
+        transport={new FakeTransport()}
+        controlPlaneApprovals={approvalsSignal()}
+      />,
+    );
+    expect(await screen.findByText("No approvals waiting")).toBeTruthy();
+    expect(screen.queryByText("Approvals unavailable")).toBeNull();
+  });
+
+  it("lists failed and interrupted turns and failed workflows, opening their Session", async () => {
+    const onOpenThread = vi.fn();
+    render(
+      <AgentPanelPage
+        transport={new FakeTransport()}
+        threads={[threadFixture()]}
+        turns={[
+          turnFixture({
+            id: "turn-failed",
+            status: "failed",
+            errorMessage: "boom: the test run died",
+          }),
+          turnFixture({
+            id: "turn-stopped",
+            ordinal: 2,
+            status: "interrupted",
+            errorMessage: null,
+            prompt: "summarise the results",
+          }),
+          turnFixture({
+            id: "turn-ok",
+            ordinal: 3,
+            status: "completed",
+            errorMessage: "must not be listed",
+          }),
+        ]}
+        workflows={[
+          workflowFixture({ errorMessage: "boom: generation stopped" }),
+          workflowFixture({
+            id: "workflow-ok",
+            status: "completed",
+            errorMessage: "must not be listed either",
+          }),
+        ]}
+        selectedThreadId="thread-1"
+        onOpenThread={onOpenThread}
+      />,
+    );
+
+    expect(await screen.findByText("boom: the test run died")).toBeTruthy();
+    expect(screen.getByText("summarise the results")).toBeTruthy();
+    expect(screen.getByText("boom: generation stopped")).toBeTruthy();
+    expect(screen.getAllByText("Failed").length).toBeGreaterThan(0);
+    expect(screen.getByText("Interrupted")).toBeTruthy();
+    expect(screen.queryByText("must not be listed")).toBeNull();
+    expect(screen.queryByText("must not be listed either")).toBeNull();
+
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Open Session Fix the flaky test run workflow-1",
+      }),
+    );
+    expect(onOpenThread).toHaveBeenCalledWith("thread-1");
+  });
+
+  it("says no Session is loaded instead of claiming no failures when nothing is loaded", async () => {
+    render(
+      <AgentPanelPage
+        transport={new FakeTransport()}
+        threads={[threadFixture()]}
+        turns={[]}
+        workflows={[]}
+        selectedThreadId={null}
+      />,
+    );
+
+    expect(await screen.findByText("No Session is loaded")).toBeTruthy();
+    expect(screen.queryByText("No failed runs in this Session")).toBeNull();
   });
 });
 

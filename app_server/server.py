@@ -9,7 +9,9 @@ from pathlib import Path
 from typing import Any
 
 from .errors import RpcError
+from .hooks import HooksStore
 from .kernel import KernelClient
+from .memory import MemoryStore
 from .plugins import PluginCatalog
 from .store import ArtifactStore
 from .workflow import Notifier, WorkflowRunner
@@ -29,10 +31,20 @@ class AppServer:
         sink: Any = None,
         plugins: PluginCatalog | None = None,
         kernel: KernelClient | None = None,
+        memory_dir: Path | None = None,
+        hooks_home_dir: Path | None = None,
+        hooks_workspace_dir: Path | None = None,
     ) -> None:
         self._store = store
         self._sink = sink or sys.stdout
         self._plugins = plugins or PluginCatalog(Path("plugins"))
+        # Server-resolved only (~/.dirgha/memory by default); RPC params
+        # can never name a directory, so this cannot be widened by a caller.
+        self._memory = MemoryStore(memory_dir)
+        # Server-resolved only, like memory: RPC params can never name
+        # a home or workspace path. `hooks/list` therefore reads the
+        # user config in v1 (no workspace is resolved — see hooks.py).
+        self._hooks = HooksStore(hooks_home_dir, hooks_workspace_dir)
         self._runner = WorkflowRunner(store, plugins=self._plugins, kernel=kernel)
 
     def _notify(self) -> Notifier:
@@ -109,6 +121,15 @@ class AppServer:
             )
         if method == "plugins/remove":
             return self._plugins.remove(params["pluginId"])
+        if method == "memory/list":
+            return {"entries": self._memory.list()}
+        if method == "memory/read":
+            if "id" not in params:
+                raise RpcError(-32602, "memory/read requires id")
+            return self._memory.read(params["id"])
+        if method == "hooks/list":
+            # Params are deliberately ignored: no caller-named path.
+            return self._hooks.list()
         raise RpcError(-32601, f"method not found: {method}")
 
     # -- stdio loop -------------------------------------------------------

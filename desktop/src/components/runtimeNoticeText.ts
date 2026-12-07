@@ -59,6 +59,33 @@ function browserReport(
   return null;
 }
 
+/**
+ * A service message no person should ever see verbatim: markup (a raw error
+ * page from whatever answered on the local port), or a wall of text. Short
+ * plain messages from the service — including the Desktop relay's own —
+ * pass through unchanged. browserRuntime.ts applies the same rule at the
+ * source, for the surfaces that never reach this banner.
+ */
+function displayServiceMessage(serviceMessage: string, t: TFunction): string {
+  if (
+    serviceMessage.length > 300 ||
+    /<!doctype[\s>]|<html[\s>]|<\/?[a-z][a-z0-9-]*(\s[^>]*)?\/?>/i.test(
+      serviceMessage,
+    )
+  ) {
+    // Diagnostics keep the raw body; the banner never shows it.
+    console.warn(
+      "runtimeNoticeText: discarding unexpected service message",
+      serviceMessage,
+    );
+    return t(
+      "runtime.serviceUnexpected",
+      "The local service answered with something unexpected (check it is the Dirgha service). Reconnect or restart Dirgha.",
+    );
+  }
+  return serviceMessage;
+}
+
 /** The title and text of the runtime banner. */
 export function runtimeNoticeText(
   code: string | null | undefined,
@@ -72,7 +99,7 @@ export function runtimeNoticeText(
       serviceOffline
         ? t("runtime.serviceUnavailable", "Local service unavailable")
         : t("runtime.requestFailed", "Request failed"),
-      serviceMessage,
+      displayServiceMessage(serviceMessage, t),
     ]
   );
 }

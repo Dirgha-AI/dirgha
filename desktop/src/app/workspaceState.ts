@@ -82,6 +82,7 @@ export type WorkspaceAction =
   | { type: "history-loaded" }
   | { type: "snapshot"; snapshot: TurnSnapshotResult }
   | { type: "approval-upsert"; approval: Approval }
+  | { type: "workflow-upsert"; workflow: WorkflowRun }
   | { type: "workflow-snapshot"; snapshot: WorkflowSnapshotResult }
   | {
       type: "goal";
@@ -554,6 +555,11 @@ export function workspaceReducer(
       return {
         ...state,
         approvals: upsert(state.approvals, action.approval),
+      };
+    case "workflow-upsert":
+      return {
+        ...state,
+        workflows: upsert(state.workflows, action.workflow),
       };
     case "workflow-snapshot":
       return {

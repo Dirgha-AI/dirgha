@@ -20,6 +20,19 @@ const LEGACY_SESSION_PROTOCOL = "deepcode.session.";
 // Origin-scoped storage: unlike a cookie, it never reaches other local ports.
 const SESSION_KEY = "dirgha.web.session.v1";
 
+/**
+ * A service body no person should ever see verbatim: markup, or a wall of
+ * text. A short plain sentence from the service still passes through.
+ * runtimeNoticeText.ts applies the same rule at the display layer, for
+ * messages that arrive from the native runtime instead of this one.
+ */
+function isUnexpectedResponseBody(body: string): boolean {
+  return (
+    body.length > 300 ||
+    /<!doctype[\s>]|<html[\s>]|<\/?[a-z][a-z0-9-]*(\s[^>]*)?\/?>/i.test(body)
+  );
+}
+
 function storedSession(): string | null {
   try {
     return localStorage.getItem(SESSION_KEY) ?? localStorage.getItem("deepcode.web.session.v1");
@@ -132,9 +145,22 @@ export class BrowserRuntime implements ClientRuntime {
           "AUTH_REQUIRED",
           "Run dirgha web in your terminal to open a new browser access link. No Dirgha account is needed.",
         );
+      const body = await response.text();
+      if (isUnexpectedResponseBody(body)) {
+        // Diagnostics keep the raw body; no user-facing surface does.
+        console.warn(
+          "browserRuntime: discarding unexpected local service response body",
+          body,
+        );
+        throw new BrowserRuntimeError(
+          "HTTP_ERROR",
+          "The local service answered with something unexpected (check it is the Dirgha service). Reconnect or restart Dirgha.",
+          response.status >= 500,
+        );
+      }
       throw new BrowserRuntimeError(
         "HTTP_ERROR",
-        await response.text(),
+        body,
         response.status >= 500,
       );
     }

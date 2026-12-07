@@ -176,6 +176,14 @@ export interface MethodParams {
   "file/list": FileListParams;
   "file/read": FileReadParams;
   "file/write": FileWriteParams;
+  // Hand-added for ux7 (T-360): protocol/app-server.schema.json is not in
+  // this repo checkout, so these entries cannot be regenerated here.
+  // Regeneration source is that schema via desktop/scripts/
+  // generate-protocol.mjs (`npm run generate:protocol`); add memory/*
+  // to the schema and regenerate when it is available. Shapes mirror
+  // the file/list + file/read entries above.
+  "memory/list": EmptyParams;
+  "memory/read": MemoryReadParams;
   "git/status": ThreadReadParams;
   "git/diff": GitDiffParams;
   "git/discard": GitDiscardParams;
@@ -767,6 +775,9 @@ export interface FileWriteParams {
   content: string;
   expectedSha256: string | null;
 }
+export interface MemoryReadParams {
+  id: string;
+}
 export interface GitDiffParams {
   threadId: string;
   scope?: "all" | "staged" | "working";
@@ -1053,6 +1064,13 @@ export interface MethodResults {
   };
   "file/write": {
     file: FileContent;
+  };
+  "memory/list": {
+    entries: MemoryEntrySummary[];
+  };
+  "memory/read": {
+    entry: MemoryEntry;
+    truncated: boolean;
   };
   "git/status": {
     status: GitStatus;
@@ -1479,6 +1497,30 @@ export interface ProjectHooksApproval {
   digest: string;
   approvedDigest: string | null;
   status: "none" | "approved" | "unapproved";
+}
+// Hand-added for ux9 (T-355 slice 2), same regeneration caveat as the
+// memory/* entries above: the Python sidecar (app_server/hooks.py)
+// answers the same `hooks/list` method name with this user-config
+// shape, while the entries in MethodParams/MethodResults above are
+// the DeepCode service's project-scoped contract. The sidecar shape
+// therefore cannot replace those entries without breaking existing
+// callers (TrustFolderDialog); schema regeneration must reconcile the
+// two. Regeneration source is protocol/app-server.schema.json via
+// desktop/scripts/generate-protocol.mjs (`npm run generate:protocol`).
+export type HookOrigin = "user" | "project";
+export interface HooksListEntry {
+  command: string;
+  matcher?: string;
+  origin: HookOrigin;
+}
+export interface HooksListResult {
+  events: string[];
+  hooks: {
+    [event: string]: HooksListEntry[];
+  };
+  projectHooksDisabledDueToTrust: boolean;
+  userConfigPath: string;
+  projectConfigPath: string | null;
 }
 export interface McpInventory {
   servers: McpServerInfo[];
@@ -2476,6 +2518,17 @@ export interface FileContent {
   sha256: string | null;
   lineCount: number;
   truncated: boolean;
+}
+export interface MemoryEntrySummary {
+  id: string;
+  type: string;
+  name: string;
+  description: string;
+  createdAt: string;
+  updatedAt: string;
+}
+export interface MemoryEntry extends MemoryEntrySummary {
+  body: string;
 }
 export interface GitStatus {
   repositoryRoot: string;

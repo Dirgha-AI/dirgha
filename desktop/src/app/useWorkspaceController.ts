@@ -992,9 +992,9 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
       interactionId: string,
       action: "approve" | "modify" | "cancel",
       feedback?: string,
-    ) =>
-      withBusy(async () => {
-        await runtime.request("workflow/respond", {
+    ) => {
+      const send = withBusy(async () => {
+        const result = await runtime.request("workflow/respond", {
           workflowRunId,
           interactionId,
           response: {
@@ -1002,7 +1002,18 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
             ...(feedback?.trim() ? { feedback: feedback.trim() } : {}),
           },
         });
-      }),
+        // The service answers with the workflow it now holds; keep it, so
+        // the plan gate settles from the RPC result and not only the event.
+        dispatch({ type: "workflow-upsert", workflow: result.workflow });
+        return result.workflow;
+      });
+      // withBusy reports the failure globally and resolves undefined. The
+      // plan card needs the distinction: a failed answer must stay
+      // retryable and must never read as a decision.
+      return send.then((workflow) => {
+        if (!workflow) throw new Error("workflow/respond failed");
+      });
+    },
     [runtime, withBusy],
   );
 

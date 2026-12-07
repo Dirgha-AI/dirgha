@@ -13,15 +13,17 @@ import {
   type ControlPlaneConnection,
 } from "./controlPlaneConnection";
 import type { ControlPlaneEvent } from "./controlPlaneContract";
-import { useApprovalQueue, useControlPlaneSession, useLiveEvents, usePolicyList, useTraceLedger } from "./useControlPlane";
+import { pendingApprovalCount, useApprovalQueue, useControlPlaneSession, useLiveEvents, usePolicyList, useSchedules, useSkills, useTraceLedger } from "./useControlPlane";
 import { ApprovalsPanel } from "./ApprovalsPanel";
 import { PoliciesPanel } from "./PoliciesPanel";
+import { SchedulesPanel } from "./SchedulesPanel";
+import { SkillsPanel } from "./SkillsPanel";
 import { TracesPanel } from "./TracesPanel";
 import { ConnectionPanel } from "./ConnectionPanel";
 import page from "../management/ManagementWorkspace.module.css";
 import styles from "./ControlPlane.module.css";
 
-type Tab = "approvals" | "traces" | "policies";
+type Tab = "approvals" | "traces" | "policies" | "schedules" | "skills";
 
 export function ControlPlanePage() {
   const { t } = useTranslation();
@@ -52,6 +54,8 @@ export function ControlPlanePage() {
   const queue = useApprovalQueue(client, workspaceId, ready, live.event);
   const ledger = useTraceLedger(client, workspaceId, ready, live.event);
   const policies = usePolicyList(client, workspaceId, ready, live.event);
+  const schedules = useSchedules(client, workspaceId, ready);
+  const skills = useSkills(client, workspaceId, ready);
 
   // Remember the workspace the drawer is showing, so reopening the app returns
   // to the same queue instead of the first membership.
@@ -68,7 +72,7 @@ export function ControlPlanePage() {
     setSetupOpen(false);
   }, []);
 
-  const pendingCount = queue.approvals.filter((approval) => approval.status === "pending").length;
+  const pendingCount = pendingApprovalCount(queue.approvals);
   const traceCount = ledger.ledger?.counts.total ?? 0;
   const policyCount = policies.policies.length;
 
@@ -259,6 +263,28 @@ export function ControlPlanePage() {
               {t("controlPlane.tab.policies", "Policies")}
               <span className={styles.tabCount}>{policyCount}</span>
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "schedules"}
+              data-active={tab === "schedules"}
+              onClick={() => setTab("schedules")}
+            >
+              {t("controlPlane.tab.schedules", "Schedules")}
+              {schedules.loaded ? (
+                <span className={styles.tabCount}>{schedules.schedules.length}</span>
+              ) : null}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "skills"}
+              data-active={tab === "skills"}
+              onClick={() => setTab("skills")}
+            >
+              {t("controlPlane.tab.skills", "Skills")}
+              {skills.loaded ? <span className={styles.tabCount}>{skills.skills.length}</span> : null}
+            </button>
           </div>
 
           {tab === "approvals" ? (
@@ -275,8 +301,12 @@ export function ControlPlanePage() {
             />
           ) : tab === "traces" ? (
             <TracesPanel ledger={ledger} />
-          ) : (
+          ) : tab === "policies" ? (
             <PoliciesPanel list={policies} />
+          ) : tab === "skills" ? (
+            <SkillsPanel state={skills} />
+          ) : (
+            <SchedulesPanel state={schedules} />
           )}
         </>
       )}

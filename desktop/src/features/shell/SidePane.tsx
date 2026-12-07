@@ -84,6 +84,7 @@ interface SidePaneProps {
   onTabChange(tab: DesktopSidePaneTab): void;
   issues: readonly SidePaneIssue[];
   onClose(): void;
+  onSendToConversation?(capture: Artifact): void;
 }
 
 const TABS: DesktopSidePaneTab[] = ["overview", "issues", "file"];
@@ -112,6 +113,7 @@ export function SidePane({
   onTabChange,
   issues,
   onClose,
+  onSendToConversation,
 }: SidePaneProps) {
   const { t } = useTranslation();
   const workbench = useCodeWorkbench(runtime, thread);
@@ -223,6 +225,7 @@ export function SidePane({
             onTabChange={onInspectorTabChange}
             onDirtyChange={onDirtyChange}
             onClose={onClose}
+            onSendToConversation={onSendToConversation}
             workbench={workbench}
             showClose={false}
           />

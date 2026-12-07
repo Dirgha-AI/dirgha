@@ -912,6 +912,21 @@
   color: var(--danger);
 }
 
+.skillRowMeta em[data-scan="clean"] {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.skillRowMeta em[data-scan="findings"] {
+  background: var(--attention-soft);
+  color: var(--attention);
+}
+
+.skillRowMeta em[data-scan="error"] {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
 .listPane button[data-status="disabled"],
 .listPane button[data-status="shadowed"] {
   opacity: 0.72;
@@ -956,6 +971,18 @@
 }
 
 .skillActions .badge[data-status="invalid"] {
+  color: var(--danger);
+}
+
+.skillActions .badge[data-scan="clean"] {
+  color: var(--success);
+}
+
+.skillActions .badge[data-scan="findings"] {
+  color: var(--attention);
+}
+
+.skillActions .badge[data-scan="error"] {
   color: var(--danger);
 }
 

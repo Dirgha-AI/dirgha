@@ -257,6 +257,26 @@ describe("BrowserRuntime connection and retry contract", () => {
     expect(requests).toEqual([]);
   });
 
+  it("never hands a raw HTML service body to any surface", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const html =
+      "<!DOCTYPE HTML><html><head><title>404</title></head><body>Error code: 404</body></html>";
+    try {
+      vi.mocked(fetch).mockResolvedValue(new Response(html, { status: 404 }));
+      const status = await runtime.status();
+      expect(status).toMatchObject({ phase: "stopped", errorCode: "HTTP_ERROR" });
+      expect(status.message).not.toContain("DOCTYPE");
+      expect(status.message).toContain("unexpected");
+      // The raw body survives only as a diagnostic.
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining("discarding unexpected"),
+        html,
+      );
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it("clears the authorization error when another tab stores a valid session", async () => {
     vi.mocked(fetch).mockResolvedValueOnce(new Response("expired", { status: 401 }));
     expect((await runtime.status()).errorCode).toBe("AUTH_REQUIRED");

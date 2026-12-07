@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type {
   Approval,
+  Artifact,
   Automation,
   AutomationRun,
   DiagnosticsSnapshot,
@@ -275,6 +276,8 @@ class TestRuntime implements ClientRuntime {
   readonly unreadable = new Set<string>();
   /** What turn/read returns per Turn: the items as the service holds them. */
   readonly turnItems: Record<string, Item[]> = {};
+  /** When set, workflow/respond rejects instead of returning a running workflow. */
+  failWorkflowRespond = false;
 
   async request<M extends RpcMethod>(
     method: M,
@@ -1058,6 +1061,13 @@ class TestRuntime implements ClientRuntime {
             entries: [],
           },
         } as unknown as MethodResults[M];
+      case "artifact/read":
+        return {
+          content: "aGVsbG8=",
+          directory: false,
+          truncated: false,
+          nextOffset: null,
+        } as unknown as MethodResults[M];
       case "git/diff":
         return { files: [] } as unknown as MethodResults[M];
       case "test/discover":
@@ -1082,6 +1092,21 @@ class TestRuntime implements ClientRuntime {
             status: this.projectHooks.length ? "unapproved" : "none",
           },
         } as unknown as MethodResults[M];
+      case "workflow/respond": {
+        if (this.failWorkflowRespond) {
+          throw new Error("workflow/respond unavailable (test)");
+        }
+        const request = params as MethodParams["workflow/respond"];
+        return {
+          workflow: {
+            ...waitingWorkflow,
+            id: request.workflowRunId,
+            status: "running",
+            currentStage: "generating",
+            checkpoint: {},
+          },
+        } as unknown as MethodResults[M];
+      }
       default:
         throw new Error(`Unexpected test RPC method: ${method}`);
     }
@@ -1328,6 +1353,35 @@ const recoveryEvents: Event[] = [
     },
   },
 ];
+
+const browserCapture: Artifact = {
+  id: "artifact-browser-1",
+  threadId: thread.id,
+  turnId: null,
+  workflowRunId: null,
+  kind: "screenshot",
+  name: "screenshot.png",
+  mediaType: "image/png",
+  storagePath: "browser/screenshot.png",
+  byteSize: 5,
+  metadata: {},
+  createdAt: "2026-07-16T00:00:04Z",
+};
+
+function browserCaptureCreated(sequence: number): Event {
+  return {
+    eventId: `event-${sequence}`,
+    sequence,
+    type: "artifact.created",
+    threadId: thread.id,
+    turnId: turn.id,
+    itemId: null,
+    timestamp: "2026-07-16T00:00:04Z",
+    payload: {
+      artifact: browserCapture as unknown as JsonValue,
+    },
+  };
+}
 
 function durableDelta(sequence: number, delta: string): Event {
   // Older services stored streamed text in the log; their history replays.
@@ -1851,6 +1905,219 @@ describe("desktop command center", () => {
     );
   });
 
+  // The control plane is stubbed at the fetch boundary, the same client the
+  // approval-queue hook tests inject directly: health, identity and the
+  // approval list answer from the stub, and the event stream stays open
+  // until the app aborts it on unmount. Nothing leaves the test process.
+  function cpApproval(id: string, status: string) {
+    return {
+      id,
+      workspaceId: "wsp_1",
+      tool: "bash",
+      action: "shell.run",
+      target: `command-${id}`,
+      input: { command: `command-${id}` },
+      hostDigest: "d".repeat(64),
+      ruleId: "s2-push",
+      ttlSeconds: 45,
+      requestedAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 44_000).toISOString(),
+      status,
+      decidedAt: null,
+      decidedBy: null,
+      decisionNote: null,
+      decisionSignature: null,
+      secondsRemaining: 44,
+    };
+  }
+
+  function seedControlPlaneConnection() {
+    localStorage.setItem(
+      "dirgha.desktop.controlplane.v1",
+      JSON.stringify({
+        baseUrl: "http://127.0.0.1:4100",
+        authMode: "token",
+        token: "drg_live_test",
+        workspaceId: "wsp_1",
+      }),
+    );
+  }
+
+  function stubControlPlaneFetch(options: {
+    approvals: ReturnType<typeof cpApproval>[];
+    approvalsStatus?: number;
+    hangApprovals?: boolean;
+  }) {
+    const urls: string[] = [];
+    const state = { approvalsAnswered: false };
+    const hang = (signal?: AbortSignal) =>
+      new Promise<Response>((_resolve, reject) => {
+        signal?.addEventListener("abort", () => reject(new Error("aborted")), {
+          once: true,
+        });
+      });
+    const json = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), {
+        status,
+        headers: { "content-type": "application/json" },
+      });
+    vi.stubGlobal(
+      "fetch",
+      async (input: unknown, init?: { signal?: AbortSignal }) => {
+        const url = String(input);
+        urls.push(url);
+        if (url.includes("/api/v1/events")) return hang(init?.signal);
+        if (url.includes("/api/v1/health")) {
+          return json({
+            status: "ok",
+            service: "control-plane",
+            version: "test",
+            time: new Date().toISOString(),
+          });
+        }
+        if (url.includes("/api/v1/auth/me")) {
+          return json({
+            user: { id: "user-1", email: "a@example.com", name: "A" },
+            workspaces: [{ id: "wsp_1", name: "Workspace", slug: "ws" }],
+          });
+        }
+        if (url.includes("/api/v1/traces")) {
+          return json({ traces: [], counts: { total: 0, valid: 0, invalid: 0 } });
+        }
+        if (url.includes("/api/v1/approvals")) {
+          if (options.hangApprovals) return hang(init?.signal);
+          state.approvalsAnswered = true;
+          const status = options.approvalsStatus ?? 200;
+          return status === 200
+            ? json({ approvals: options.approvals, serverTime: new Date().toISOString() })
+            : json({ error: { message: "approval queue exploded" } }, status);
+        }
+        if (url.includes("/schedules")) {
+          return json({ schedules: [] });
+        }
+        throw new Error(`Unexpected fetch in test: ${url}`);
+      },
+    );
+    return { urls, state };
+  }
+
+  async function flushControlPlaneFetch() {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  }
+
+  it("badges the Control plane destination with the pending approval count", async () => {
+    seedControlPlaneConnection();
+    const { state } = stubControlPlaneFetch({
+      approvals: [
+        cpApproval("apr_1", "pending"),
+        cpApproval("apr_2", "pending"),
+        cpApproval("apr_3", "pending"),
+        cpApproval("apr_4", "approved"),
+        cpApproval("apr_5", "refused"),
+        cpApproval("apr_6", "expired"),
+      ],
+    });
+    try {
+      render(<App runtime={new TestRuntime([project], [thread], [])} />);
+      const button = await screen.findByRole("button", {
+        name: "Control plane, 3 approvals need you",
+      });
+      expect(state.approvalsAnswered).toBe(true);
+      expect(within(button).getByText("3")).toBeTruthy();
+
+      // The badge lives on the button that already opens the page.
+      fireEvent.click(button);
+      expect(
+        await screen.findByRole("heading", { name: "Control plane" }),
+      ).toBeTruthy();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("shows no Control plane badge when nothing is pending", async () => {
+    seedControlPlaneConnection();
+    const { state } = stubControlPlaneFetch({
+      approvals: [
+        cpApproval("apr_1", "approved"),
+        cpApproval("apr_2", "refused"),
+        cpApproval("apr_3", "expired"),
+      ],
+    });
+    try {
+      render(<App runtime={new TestRuntime([project], [thread], [])} />);
+      await waitFor(() => expect(state.approvalsAnswered).toBe(true));
+      await flushControlPlaneFetch();
+
+      // No fake zero: the name is the plain label and no count is rendered.
+      const button = screen.getByRole("button", { name: "Control plane" });
+      expect(
+        screen.queryByRole("button", { name: /approvals? needs? you/ }),
+      ).toBeNull();
+      expect(within(button).queryByText("0")).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("shows no Control plane badge when the approval queue errors", async () => {
+    seedControlPlaneConnection();
+    const { state } = stubControlPlaneFetch({
+      approvals: [],
+      approvalsStatus: 500,
+    });
+    try {
+      render(<App runtime={new TestRuntime([project], [thread], [])} />);
+      await waitFor(() => expect(state.approvalsAnswered).toBe(true));
+      await flushControlPlaneFetch();
+
+      expect(screen.getByRole("button", { name: "Control plane" })).toBeTruthy();
+      expect(
+        screen.queryByRole("button", { name: /approvals? needs? you/ }),
+      ).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("shows no Control plane badge while the approval queue is loading", async () => {
+    seedControlPlaneConnection();
+    const { urls } = stubControlPlaneFetch({
+      approvals: [],
+      hangApprovals: true,
+    });
+    try {
+      render(<App runtime={new TestRuntime([project], [thread], [])} />);
+      await waitFor(() =>
+        expect(urls.some((url) => url.includes("/api/v1/approvals"))).toBe(true),
+      );
+
+      expect(screen.getByRole("button", { name: "Control plane" })).toBeTruthy();
+      expect(
+        screen.queryByRole("button", { name: /approvals? needs? you/ }),
+      ).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("badges the Control plane destination in Chinese", async () => {
+    __setLocaleForTests("zh-CN");
+    seedControlPlaneConnection();
+    stubControlPlaneFetch({ approvals: [cpApproval("apr_1", "pending")] });
+    try {
+      render(<App runtime={new TestRuntime([project], [thread], [])} />);
+      const button = await screen.findByRole("button", {
+        name: "控制平面，1 项审批需要你处理",
+      });
+      expect(within(button).getByText("1")).toBeTruthy();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("lets an untrusted project be trusted from the inline callout", async () => {
     const untrusted = { ...project, trustState: "untrusted" as const };
     const runtime = new TestRuntime([untrusted], [thread], []);
@@ -1990,6 +2257,39 @@ describe("desktop command center", () => {
     expect(
       screen.getByLabelText("Selected Skills").textContent,
     ).toContain("Skill Creator");
+  });
+
+  it("inserts a browser capture reference into the existing composer draft", async () => {
+    const runtime = new TestRuntime(
+      [project],
+      [thread],
+      [...recoveryEvents, browserCaptureCreated(3)],
+    );
+    render(<App runtime={runtime} />);
+
+    await screen.findByRole("heading", { name: "Recovered task" });
+    const composer = (await screen.findByRole("textbox", {
+      name: "Task instruction",
+    })) as HTMLTextAreaElement;
+    fireEvent.change(composer, { target: { value: "explain this page" } });
+
+    fireEvent.click(screen.getByRole("button", { name: /Review/ }));
+    fireEvent.click(await screen.findByRole("tab", { name: /^browser/ }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /screenshot\.png/ }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Send to conversation" }),
+    );
+
+    // The capture is appended to the draft already typed, not over it,
+    // and focus returns to the composer so typing can continue there.
+    await waitFor(() =>
+      expect(composer.value).toBe(
+        "explain this page\nBrowser capture: screenshot.png (browser/screenshot.png)",
+      ),
+    );
+    expect(document.activeElement).toBe(composer);
   });
 
   it("runs and manages a durable automation backed by a Goal Session", async () => {
@@ -2465,6 +2765,7 @@ describe("desktop command center", () => {
       "指令",
       "技能",
       "插件",
+      "钩子",
       "会话",
       "Git 与 PR",
       "仓库",
@@ -2586,6 +2887,7 @@ describe("desktop command center", () => {
       "Instructions",
       "Skills",
       "Plugins",
+      "Hooks",
       "Sessions",
       "Git & PRs",
       "Repositories",
@@ -4033,10 +4335,88 @@ describe("desktop command center", () => {
       expect(screen.getByText("Review Implementation Plan")).toBeTruthy();
       expect(screen.getByText("65%")).toBeTruthy();
       expect(
-        screen.getByRole("button", { name: "Approve & continue" }),
+        screen.getByRole("button", { name: "Proceed" }),
       ).toBeTruthy();
     });
     expect(view.container.querySelector("#turn-prompt")).toBeNull();
+  });
+
+  it("proceeds with a waiting plan through workflow/respond and records the outcome", async () => {
+    const runtime = new TestRuntime([project], [paperThread], workflowEvents);
+    render(<App runtime={runtime} />);
+
+    const proceed = await screen.findByRole(
+      "button",
+      { name: "Proceed" },
+      { timeout: 5_000 },
+    );
+    fireEvent.click(proceed);
+
+    await waitFor(() =>
+      expect(screen.getByText("Proceeded with this plan")).toBeTruthy(),
+    );
+    const request = runtime.requests.find(
+      (candidate) => candidate.method === "workflow/respond",
+    )?.params as MethodParams["workflow/respond"];
+    expect(request).toEqual({
+      workflowRunId: "workflow-1",
+      interactionId: "wfi-1",
+      response: { action: "approve" },
+    });
+  });
+
+  it("comments on a waiting plan through workflow/respond modify", async () => {
+    const runtime = new TestRuntime([project], [paperThread], workflowEvents);
+    render(<App runtime={runtime} />);
+
+    const comment = await screen.findByLabelText("Comment on this plan", undefined, {
+      timeout: 5_000,
+    });
+    fireEvent.change(comment, {
+      target: { value: "Add the test plan first" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Send comment" }));
+
+    await waitFor(() =>
+      expect(screen.getByText("Comment sent")).toBeTruthy(),
+    );
+    const request = runtime.requests.find(
+      (candidate) => candidate.method === "workflow/respond",
+    )?.params as MethodParams["workflow/respond"];
+    expect(request.response).toEqual({
+      action: "modify",
+      feedback: "Add the test plan first",
+    });
+  });
+
+  it("keeps a waiting plan undecided when workflow/respond fails, then retries", async () => {
+    const runtime = new TestRuntime([project], [paperThread], workflowEvents);
+    runtime.failWorkflowRespond = true;
+    render(<App runtime={runtime} />);
+
+    const proceed = await screen.findByRole(
+      "button",
+      { name: "Proceed" },
+      { timeout: 5_000 },
+    );
+    fireEvent.click(proceed);
+
+    expect(
+      await screen.findByText(/Couldn't send that just now/),
+    ).toBeTruthy();
+    expect(screen.queryByText("Proceeded with this plan")).toBeNull();
+
+    runtime.failWorkflowRespond = false;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+
+    await waitFor(() =>
+      expect(screen.getByText("Proceeded with this plan")).toBeTruthy(),
+    );
+    expect(
+      runtime.requests.filter(
+        (candidate) => candidate.method === "workflow/respond",
+      ),
+    ).toHaveLength(2);
   });
 });
 
