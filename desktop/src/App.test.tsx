@@ -2459,7 +2459,7 @@ describe("desktop command center", () => {
       within(nav)
         .getAllByRole("button")
         .map((button) => button.textContent),
-    ).toEqual(["通用", "模型", "插件", "智能体预设"]);
+    ).toEqual(["通用", "模型", "插件", "钩子", "智能体预设"]);
     expect(screen.getByRole("button", { name: "打开配置文件" })).toBeTruthy();
     expect(
       within(dialog).getByRole("group", { name: "外观模式" }),
@@ -2564,7 +2564,7 @@ describe("desktop command center", () => {
       within(nav)
         .getAllByRole("button")
         .map((button) => button.textContent),
-    ).toEqual(["General", "Models", "Plugins", "Agent presets"]);
+    ).toEqual(["General", "Models", "Plugins", "Hooks", "Agent presets"]);
 
     // General is active by default and carries the permission card.
     expect(
