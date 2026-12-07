@@ -1,0 +1,78 @@
+/**
+ * Top-level `--help` text — the single source of truth.
+ *
+ * Kept dependency-free (no imports) so both `src/cli/main.ts` and the
+ * `bin/dirgha.mjs` launcher can load it without pulling in the agent-loop
+ * module graph. That is what makes `dirgha --help` exit fast instead of
+ * paying for every tool/provider/TUI import first.
+ */
+export const CLI_HELP = `dirgha — coding agent CLI
+
+Usage:
+  dirgha                              Interactive REPL
+  dirgha "prompt"                     One-shot non-interactive (equivalent to dirgha ask)
+  echo prompt | dirgha --print        Stdin prompt → stdout answer
+  dirgha --json "prompt"              NDJSON event stream
+
+Subcommands:
+  ask "<prompt>"                      Headless agent (tools, --max-turns 30 default)
+  chat "<prompt>"                     Pure LLM call, no tools
+  doctor [--json]                     Environment diagnostics
+  status [--json]                     Account / model / providers / sessions
+  stats [today|week|month|all]        Usage aggregates
+  audit [list|tail|search <q>]        Local audit log
+  init [path] [--force]               Scaffold DIRGHA.md
+  keys <list|set|get|clear> ...       BYOK key store (~/.dirgha/keys.json)
+  models <list|default|info> ...      Model catalogue + default
+  memory <list|show|add|remove> ...   Long-term memory in ~/.dirgha/memory
+  skills <list|show|where|install>    Loadable skill packs + security scan
+  desktop [--port=<n>] [--dev]        Desktop workbench (aliases: ui, workbench)
+  history [query]                     Browse + search local chat history
+  undo [n] [--session <id>]           Roll back the last N turns of a session
+  cost [today|week|all] [--json]      Token spend from the audit log
+  orchestra <up|list|attach|kill>     Multi-agent task orchestration
+  cluster <init|join|status|run>      P2P distributed inference / VRAM pooling
+  fleet <launch|list|merge|...> ...   Parallel agents in git worktrees
+  agent <send|inbox|read> ...        Durable messages between local sessions
+  verify "<goal>" --accept "<cmd>"    Run goal then gate on shell exit 0
+  compact [sessionId]                 Force-compact a session on disk
+  export-session <id> [path|-]        Dump session JSON
+  import-session <path>               Load session JSON into the store
+  import --from <claude|codex|opencode>  Import an agent session off disk
+  login / logout / setup              Auth + first-run wizard
+  update [--check] [--yes]            Check for + install latest @dirgha/code
+  telemetry <status|enable|...>      Anonymous usage opt-in (default: OFF)
+  submit-paper <doi>                  Fetch Crossref metadata, emit JSON
+  scaffold "<prompt>" [--serve]      Spin up a new project from a prompt
+  gpu <list|providers|submit|certify|budget|jobs>
+                                      Open GPU Cloud Market & provider onboarding
+  scan [--sarif] [--scanners=...]     Opt-in Arniko security scan (OASIS SARIF 2.1)
+  policy <keygen|init|sign|verify|approve|evidence>
+                                      Sign, verify and approve Lokahi/Ahimsa
+                                      policy manifests; run 'dirgha policy --help'
+  demo [--keep] [--json]              Zero-key proof: signed Lokahi manifest,
+                                      real policy verdicts, verified trace
+  web [--port=<n>] [--json]           Read-only localhost dashboard (audit /
+                                      cost / ledger), never binds 0.0.0.0
+
+Options:
+  -m, --model <id>                    Model id (default from config)
+  -t, --temperature <n>               Sampling temperature
+  -s, --system <text>                 System prompt
+      --max-turns <n>                 Max agent turns
+      --profile <name>                Stack profile: developer|safe-dev|team|enterprise|robotics
+      --lokahi / --no-lokahi          Enable/disable Lokahi runtime gate (subject to org lock)
+      --lokahi-mode <mode>            Lokahi mode: off | advisory | enforce
+      --arniko / --no-arniko          Enable/disable Arniko security scanner
+      --no-gpu                        Disable GPU Cloud Market tools for this run
+      --print                         Non-interactive; text output
+      --json                          NDJSON event output
+  -h, --help                          This help
+
+Environment:
+  DIRGHA_MODEL, DIRGHA_MAX_TURNS, DIRGHA_SHOW_THINKING
+  DIRGHA_PROFILE, DIRGHA_LOKAHI_MODE, DIRGHA_LOKAHI_MANIFEST, DIRGHA_ARNIKO,
+  DIRGHA_GPU_MARKET, DIRGHA_ORG_POLICY
+  NVIDIA_API_KEY, OPENROUTER_API_KEY, ANTHROPIC_API_KEY, OPENAI_API_KEY,
+  GEMINI_API_KEY / GOOGLE_API_KEY
+`;

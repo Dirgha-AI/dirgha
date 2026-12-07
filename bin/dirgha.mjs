@@ -319,6 +319,31 @@ async function main() {
     return;
   }
 
+  // Fast path for top-level `--help`/`-h`: print the shared help text
+  // (dist/cli/help-text.js — dependency-free) without loading the full
+  // CLI graph in dist/cli/main.js. The guard is deliberately narrow —
+  // help flag first, every argument a flag, no `--` separator — so
+  // scoped help (`dirgha fleet --help`), prompts, and subcommand flags
+  // still dispatch exactly as before. If the built help-text module is
+  // missing (unbuilt checkout, stale dist), fall through to the normal
+  // dispatch below, which reports the missing build as before.
+  if (
+    (cmd === "--help" || cmd === "-h") &&
+    !args.includes("--") &&
+    args.every((a) => a.startsWith("-"))
+  ) {
+    try {
+      const helpPath = path.join(rootDir, "dist", "cli", "help-text.js");
+      const { CLI_HELP } = await import(pathToFileURL(helpPath).href);
+      if (typeof CLI_HELP === "string") {
+        process.stdout.write(CLI_HELP);
+        return;
+      }
+    } catch {
+      // fall through to dist dispatch / not-built refusal below
+    }
+  }
+
   // Phase 3: outbound-only local machine bridge. Handle `connect` here, before
   // the generic v1 dispatch, for two reasons: (1) dist/cli/main.js would treat
   // it as an unknown command, and (2) importing the source .mjs means the
