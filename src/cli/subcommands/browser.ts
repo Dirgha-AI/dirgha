@@ -6,6 +6,7 @@
  *   dirgha browser <url> [--screenshot <path>] [--out-dir <dir>]
  *                      [--binary <path>] [--json] [--timeout <ms>]
  *                      [--click <css>] [--type <css> <text>]
+ *                      [--receipts <path>]
  *
  * Flow: gate (below) → locate tinybrowser (never downloaded) → plain
  * `tinybrowser daemon start` (retry once with `--no-sandbox` only when
@@ -58,36 +59,72 @@
  * the command proceeds with a loud stderr advisory naming the would-be
  * approval requirement. Denies (`allowed:false`) block in every mode.
  *
- * Exit codes: 0 ok · 1 usage/runtime (incl. action selector not found) ·
+ * Slice-3 receipts (opt-in audit): `--receipts <path>` appends ONE
+ * JSONL entry per invocation that passes argv/URL validation. No
+ * flag => zero receipt I/O and behaviour identical to ux8. Entry
+ * (v=1): `{v, ts, url, finalUrl, actions, outcome, exitCode, prevHash,
+ * hash}`; `actions` starts with the goto verdict (`{kind:'goto',
+ * selector:null, ok, gate}`) then one entry per attempted click/type
+ * (`{kind, selector, ok, gate}`) — typed text is never recorded
+ * (kind+selector+gate only). Gate mapping: plain allow => `'allow'`;
+ * requiresApproval in non-enforce => `'approval-advisory'`;
+ * requiresApproval in enforce => `'blocked-enforce'`; deny or
+ * gate-evaluation failure => `'denied'`. `ok` means the step itself
+ * completed (goto: navigation+load succeeded; click/type: execution
+ * succeeded), distinct from its gate verdict. Genesis `prevHash` is
+ * `null` (file absent or empty); later entries chain
+ * `prevHash` = previous entry's `hash`. `hash` = `sha256Hex(
+ * canonicalizeJcs(entry minus hash))`, reusing the RFC-8785 helpers
+ * from `safety/lokahi-crypto.ts` (canonical JSON: recursively
+ * key-sorted, no whitespace; `prevHash` is inside the hashed body),
+ * so tampering is detectable by recomputation. Outcome rules:
+ * exit 0 => `'completed'`; exit 3 (goto or mid-sequence gate block)
+ * => `'blocked'`; exit 1/exit 2 after URL validation => `'error'`.
+ * `finalUrl` is `null` until navigate+load succeed, then the
+ * best-known current URL (evaluated `location.href` on success).
+ * No entry is written for `--help`, argv/URL errors, or a missing
+ * `--receipts` parent directory: that parent is preflight-checked
+ * after URL validation (before gate/binary) and fails plain exit 1
+ * without creating directories. Other receipt-write failures (e.g.
+ * the path is a directory, corrupt last line) warn loudly on stderr
+ * and preserve the run's original exit code — receipts are audit and
+ * the browser result already happened; a failed write also omits
+ * `receiptPath`/`receiptHash` from `--json` success output.
+ *
+ * Exit codes: 0 ok · 1 usage/runtime (incl. action selector not found
+ * and the receipts-parent preflight) ·
  * 2 tinybrowser binary absent · 3 permission-gate deny. `--json` success
  * emits `{url, finalUrl, title, screenshotPath, bytes, sandboxDisabled,
  * actions}` — the slice-1 keys plus additive `actions:[{kind, selector,
- * ok}]` (typed text is never included); all diagnostics go to stderr so
- * stdout stays parseable.
+ * ok}]` (typed text is never included) and, only when `--receipts` was
+ * given and the write succeeded, `receiptPath`/`receiptHash`; all
+ * diagnostics go to stderr so stdout stays parseable.
  */
 
 import { execFile } from 'node:child_process';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { stderr, stdout } from 'node:process';
 import { promisify } from 'node:util';
 import { loadConfig } from '../config.js';
 import { resolveModulesConfig } from '../../safety/modules-config.js';
 import { createRuntimePermissionEngine } from '../../safety/lokahi-runtime.js';
+import { canonicalizeJcs, sha256Hex } from '../../safety/lokahi-crypto.js';
 import type { PermissionDecision } from '../../tools/permission.js';
 import type { Subcommand } from './index.js';
 
 const execFileAsync = promisify(execFile);
 
 export const BROWSER_USAGE = [
-  'usage: dirgha browser <url> [--screenshot <path>] [--out-dir <dir>] [--binary <path>] [--json] [--timeout <ms>] [--click <css-selector>] [--type <css-selector> <text>]',
+  'usage: dirgha browser <url> [--screenshot <path>] [--out-dir <dir>] [--binary <path>] [--json] [--timeout <ms>] [--click <css-selector>] [--type <css-selector> <text>] [--receipts <path>]',
   '  <url>              http(s) URL to navigate to (required)',
   '  --screenshot <p>   Write the PNG screenshot to this exact path',
   '  --out-dir <dir>    Directory for the default screenshot name (default: ./dirgha-browser)',
   '  --binary <path>    Path to the tinybrowser binary (default: $TINYBROWSER_BINARY, else `tinybrowser` on PATH)',
   '  --click <sel>      Click the element matching the CSS selector, after load (slice 2: at most one)',
   '  --type <sel> <txt> Focus the element matching the CSS selector and insert <txt> (slice 2: at most one)',
-  '  --json             Machine-readable: {url,finalUrl,title,screenshotPath,bytes,sandboxDisabled,actions:[{kind,selector,ok}]}',
+  '  --receipts <path>  Append one hash-chained JSONL receipt to <path> (parent dir must exist; typed text never recorded)',
+  '  --json             Machine-readable: {url,finalUrl,title,screenshotPath,bytes,sandboxDisabled,actions:[{kind,selector,ok}],receiptPath?,receiptHash?}',
   '  --timeout <ms>     Navigation/load timeout in milliseconds (default: 30000)',
   '  -h, --help         Show this help',
   '  Exit codes: 0 ok · 1 usage/runtime · 2 tinybrowser not found · 3 denied by the permission gate',
@@ -120,6 +157,8 @@ export interface BrowserArgs {
   screenshot?: string;
   outDir?: string;
   binary?: string;
+  /** `--receipts <path>` (slice 3: last occurrence wins, like `--screenshot`). */
+  receipts?: string;
   /** `--click <css-selector>` (slice 2: at most one). */
   click?: string;
   /** `--type <css-selector> <text>` selector (slice 2: at most one). */
@@ -134,7 +173,7 @@ export interface BrowserArgs {
   error?: string;
 }
 
-const VALUE_FLAGS = new Set(['screenshot', 'out-dir', 'binary', 'timeout', 'click']);
+const VALUE_FLAGS = new Set(['screenshot', 'out-dir', 'binary', 'timeout', 'click', 'receipts']);
 
 /** Pure argv parser for the browser subcommand tail. Never throws. */
 export function parseBrowserArgs(argv: string[]): BrowserArgs {
@@ -224,6 +263,7 @@ export function parseBrowserArgs(argv: string[]): BrowserArgs {
       if (name === 'screenshot') out.screenshot = value;
       else if (name === 'out-dir') out.outDir = value;
       else if (name === 'binary') out.binary = value;
+      else if (name === 'receipts') out.receipts = value;
       else if (name === 'click') {
         if (out.click !== undefined) {
           return {
@@ -479,19 +519,85 @@ export type BrowserActionGateCheck = (
   currentUrl: string,
 ) => Promise<BrowserActionGateDecision>;
 
+/** Receipt gate classification for one step (slice 3; see file header). */
+export type BrowserReceiptGate = 'allow' | 'approval-advisory' | 'blocked-enforce' | 'denied';
+
+/**
+ * One step as recorded in a slice-3 receipt: the goto verdict first
+ * (`selector: null`), then each attempted click/type. `ok` is whether
+ * the step itself completed, independent of `gate`. Typed text is
+ * never part of this record.
+ */
+export interface BrowserReceiptAction {
+  kind: 'goto' | 'click' | 'type';
+  selector: string | null;
+  ok: boolean;
+  gate: BrowserReceiptGate;
+}
+
+/** Map a gate decision to its receipt classification. */
+export function classifyBrowserGateDecision(decision: {
+  allowed: boolean;
+  requiresApproval: boolean;
+  enforce: boolean;
+}): BrowserReceiptGate {
+  if (!decision.allowed) return 'denied';
+  if (decision.requiresApproval && decision.enforce) return 'blocked-enforce';
+  if (decision.requiresApproval) return 'approval-advisory';
+  return 'allow';
+}
+
 /**
  * A per-action gate verdict blocked execution. Carries the actions that
  * already completed so the caller can report them on stderr (the run
- * stops there: no further actions, no screenshot, exit 3).
+ * stops there: no further actions, no screenshot, exit 3), plus the
+ * slice-3 receipt trail (completed steps plus the blocked step) and
+ * the last known URL for the same purpose.
  */
 export class BrowserGateDeniedError extends Error {
   readonly completed: BrowserActionResult[];
   readonly action: BrowserActionSpec;
-  constructor(message: string, completed: BrowserActionResult[], action: BrowserActionSpec) {
+  readonly receiptActions: BrowserReceiptAction[];
+  readonly currentUrl: string;
+  constructor(
+    message: string,
+    completed: BrowserActionResult[],
+    action: BrowserActionSpec,
+    opts?: { receiptActions?: BrowserReceiptAction[]; currentUrl?: string },
+  ) {
     super(message);
     this.name = 'BrowserGateDeniedError';
     this.completed = completed;
     this.action = action;
+    this.receiptActions = opts?.receiptActions ?? [];
+    this.currentUrl = opts?.currentUrl ?? '';
+  }
+}
+
+/**
+ * A click/type execution failure (e.g. selector not found). Subclasses
+ * Error with the same message the plain-Error path always produced;
+ * carries the completed actions, the receipt trail (completed steps
+ * plus the failed step, whose gate classification is the verdict that
+ * allowed the attempt), and the last known URL.
+ */
+export class BrowserActionExecutionError extends Error {
+  readonly completed: BrowserActionResult[];
+  readonly action: BrowserActionSpec;
+  readonly receiptActions: BrowserReceiptAction[];
+  readonly currentUrl: string;
+  constructor(
+    message: string,
+    completed: BrowserActionResult[],
+    action: BrowserActionSpec,
+    opts?: { receiptActions?: BrowserReceiptAction[]; currentUrl?: string },
+  ) {
+    super(message);
+    this.name = 'BrowserActionExecutionError';
+    this.completed = completed;
+    this.action = action;
+    this.receiptActions = opts?.receiptActions ?? [];
+    this.currentUrl = opts?.currentUrl ?? '';
   }
 }
 
@@ -507,10 +613,15 @@ function actionLabel(action: BrowserActionSpec): string {
 /**
  * Gate, then execute, each action in order. See the file header for the
  * gate-intent shape. Execution errors (selector not found, CDP failure)
- * throw a plain Error — the caller maps those to exit 1; gate blocks
- * throw BrowserGateDeniedError (-> exit 3) with `completed` attached.
- * Typed text is never put in the gate input, the result records, or
- * any error message.
+ * throw BrowserActionExecutionError (an Error with the historical plain
+ * message) — the caller maps those to exit 1; gate blocks throw
+ * BrowserGateDeniedError (-> exit 3) with `completed` attached.
+ * `onReceiptAction` (slice 3) receives one BrowserReceiptAction per
+ * attempted step, in order, exactly once — including the blocked or
+ * failed step — and the same trail is returned / carried on the errors
+ * so receipt writers need not rely on the callback alone.
+ * Typed text is never put in the gate input, the result records, the
+ * receipt records, or any error message.
  */
 export async function executeBrowserActions(opts: {
   client: BrowserCdpRequester;
@@ -520,10 +631,21 @@ export async function executeBrowserActions(opts: {
   currentUrl: string;
   gateCheck: BrowserActionGateCheck;
   onAdvisoryNote?: (message: string) => void;
+  /** Slice-3 receipt sink: called once per attempted action, in order. */
+  onReceiptAction?: (record: BrowserReceiptAction) => void;
   /** Re-read `location.href` after each action (a click may navigate). */
   refreshCurrentUrlFromPage?: boolean;
-}): Promise<{ actions: BrowserActionResult[]; currentUrl: string }> {
+}): Promise<{
+  actions: BrowserActionResult[];
+  currentUrl: string;
+  receiptActions: BrowserReceiptAction[];
+}> {
   const completed: BrowserActionResult[] = [];
+  const receiptActions: BrowserReceiptAction[] = [];
+  const record = (entry: BrowserReceiptAction): void => {
+    receiptActions.push(entry);
+    opts.onReceiptAction?.(entry);
+  };
   let currentUrl = opts.currentUrl;
 
   for (const action of opts.actions) {
@@ -531,27 +653,39 @@ export async function executeBrowserActions(opts: {
     try {
       decision = await opts.gateCheck(action, currentUrl);
     } catch (err) {
+      record({ kind: action.kind, selector: action.selector, ok: false, gate: 'denied' });
       throw new BrowserGateDeniedError(
         `${actionLabel(action)}: gate evaluation failed: ${describeError(err)}`,
         [...completed],
         action,
+        { receiptActions: [...receiptActions], currentUrl },
       );
     }
     if (!decision.allowed) {
+      record({ kind: action.kind, selector: action.selector, ok: false, gate: 'denied' });
       throw new BrowserGateDeniedError(
         `${actionLabel(action)}: ${decision.reason}`,
         [...completed],
         action,
+        { receiptActions: [...receiptActions], currentUrl },
       );
     }
     if (decision.requiresApproval && decision.enforce) {
+      record({
+        kind: action.kind,
+        selector: action.selector,
+        ok: false,
+        gate: 'blocked-enforce',
+      });
       throw new BrowserGateDeniedError(
         `${actionLabel(action)}: approval required (${decision.reason}); ` +
           'this one-shot command cannot collect approvals - use the interactive/agent flow',
         [...completed],
         action,
+        { receiptActions: [...receiptActions], currentUrl },
       );
     }
+    const gate = classifyBrowserGateDecision(decision);
     if (decision.requiresApproval) {
       opts.onAdvisoryNote?.(
         `dirgha browser: note: ${actionLabel(action)} would require approval in enforce mode ` +
@@ -587,10 +721,15 @@ export async function executeBrowserActions(opts: {
       }
     } catch (err) {
       const detail = err instanceof Error ? err.message.split('\n')[0] : String(err);
-      throw new Error(`${actionLabel(action)} failed: ${detail}`);
+      record({ kind: action.kind, selector: action.selector, ok: false, gate });
+      throw new BrowserActionExecutionError(`${actionLabel(action)} failed: ${detail}`, [...completed], action, {
+        receiptActions: [...receiptActions],
+        currentUrl,
+      });
     }
 
     completed.push({ kind: action.kind, selector: action.selector, ok: true });
+    record({ kind: action.kind, selector: action.selector, ok: true, gate });
 
     if (opts.refreshCurrentUrlFromPage) {
       try {
@@ -609,7 +748,7 @@ export async function executeBrowserActions(opts: {
     }
   }
 
-  return { actions: completed, currentUrl };
+  return { actions: completed, currentUrl, receiptActions };
 }
 
 export interface CdpSocketLike {
@@ -957,6 +1096,164 @@ export async function evaluateBrowserGate(
 }
 
 // ---------------------------------------------------------------------------
+// Slice-3 receipts: hash-chained JSONL audit entries (opt-in)
+// ---------------------------------------------------------------------------
+
+export type BrowserReceiptOutcome = 'completed' | 'blocked' | 'error';
+
+export interface BrowserReceiptEntry {
+  v: 1;
+  ts: string;
+  url: string;
+  finalUrl: string | null;
+  actions: BrowserReceiptAction[];
+  outcome: BrowserReceiptOutcome;
+  exitCode: number;
+  prevHash: string | null;
+  hash: string;
+}
+
+/**
+ * SHA-256 over the canonical JSON (RFC-8785 via `canonicalizeJcs` from
+ * `safety/lokahi-crypto.ts`) of the entry minus its `hash` field.
+ * `prevHash` is part of the hashed body, chaining each entry to its
+ * predecessor; recomputing this over a stored line detects tampering.
+ */
+export function computeBrowserReceiptHash(body: Omit<BrowserReceiptEntry, 'hash'>): string {
+  // Strip a stray `hash` defensively: the hashed body is by definition
+  // the entry minus its hash field, on every call path.
+  const copy = { ...(body as unknown as Record<string, unknown>) };
+  delete copy.hash;
+  return sha256Hex(canonicalizeJcs(copy));
+}
+
+/** Recompute-and-compare check for a parsed receipt entry. */
+export function verifyBrowserReceipt(entry: unknown): boolean {
+  if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) return false;
+  const rec = entry as Record<string, unknown>;
+  if (typeof rec.hash !== 'string') return false;
+  const { hash, ...rest } = rec;
+  try {
+    return computeBrowserReceiptHash(rest as Omit<BrowserReceiptEntry, 'hash'>) === hash;
+  } catch {
+    return false;
+  }
+}
+
+const RECEIPT_HASH_RE = /^[a-f0-9]{64}$/;
+
+/**
+ * The `hash` of the last entry in a receipts file, or `null` for the
+ * genesis entry (file absent or empty). A malformed last line is an
+ * error rather than a silent re-genesis: chaining onto garbage would
+ * destroy the audit trail's evidentiary value.
+ */
+async function readLastBrowserReceiptHash(path: string): Promise<string | null> {
+  let text: string;
+  try {
+    text = await readFile(path, 'utf8');
+  } catch (err) {
+    if ((err as { code?: unknown }).code === 'ENOENT') return null;
+    throw err;
+  }
+  const lines = text.split('\n').map((l) => l.trim()).filter((l) => l.length > 0);
+  if (lines.length === 0) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(lines[lines.length - 1]);
+  } catch {
+    throw new Error(`receipt file ${path} last entry is malformed JSON`);
+  }
+  const hash =
+    typeof parsed === 'object' && parsed !== null
+      ? (parsed as Record<string, unknown>).hash
+      : undefined;
+  if (typeof hash !== 'string' || !RECEIPT_HASH_RE.test(hash)) {
+    throw new Error(`receipt file ${path} last entry has no valid hash`);
+  }
+  return hash;
+}
+
+/**
+ * Append ONE receipt entry to `path` (creating the file if absent;
+ * the parent directory must already exist — the caller preflights
+ * that and fails plain exit 1, never creating directory trees).
+ * Action records are re-built field-by-field so nothing beyond
+ * kind/selector/ok/gate can reach the file — typed text cannot leak
+ * even if a caller hands over a wider object.
+ */
+export async function appendBrowserReceipt(opts: {
+  path: string;
+  url: string;
+  finalUrl: string | null;
+  actions: readonly BrowserReceiptAction[];
+  outcome: BrowserReceiptOutcome;
+  exitCode: number;
+  now?: Date;
+}): Promise<BrowserReceiptEntry> {
+  const prevHash = await readLastBrowserReceiptHash(opts.path);
+  const body: Omit<BrowserReceiptEntry, 'hash'> = {
+    v: 1,
+    ts: (opts.now ?? new Date()).toISOString(),
+    url: opts.url,
+    finalUrl: opts.finalUrl,
+    actions: opts.actions.map((a) => ({
+      kind: a.kind,
+      selector: a.selector,
+      ok: a.ok,
+      gate: a.gate,
+    })),
+    outcome: opts.outcome,
+    exitCode: opts.exitCode,
+    prevHash,
+  };
+  const entry: BrowserReceiptEntry = { ...body, hash: computeBrowserReceiptHash(body) };
+  await appendFile(opts.path, `${JSON.stringify(entry)}\n`, 'utf8');
+  return entry;
+}
+
+/** `--json` success output (slice-1/2 keys plus slice-3 additive receipts). */
+export interface BrowserResult {
+  url: string;
+  finalUrl: string;
+  title: string;
+  screenshotPath: string;
+  bytes: number;
+  sandboxDisabled: boolean;
+  actions: BrowserActionResult[];
+  receiptPath?: string;
+  receiptHash?: string;
+}
+
+export interface BrowserResultInput extends Omit<BrowserResult, 'receiptPath' | 'receiptHash'> {
+  receiptPath?: string;
+  receiptHash?: string;
+}
+
+/**
+ * Build the success result exactly as `run()` prints it. Receipt keys
+ * are added (after `actions`, preserving slice-1/2 key order) only
+ * when BOTH are supplied — i.e. `--receipts` was used and its write
+ * succeeded. Without them the object is the ux8 shape key-for-key.
+ */
+export function buildBrowserResult(opts: BrowserResultInput): BrowserResult {
+  const result: BrowserResult = {
+    url: opts.url,
+    finalUrl: opts.finalUrl,
+    title: opts.title,
+    screenshotPath: opts.screenshotPath,
+    bytes: opts.bytes,
+    sandboxDisabled: opts.sandboxDisabled,
+    actions: opts.actions,
+  };
+  if (opts.receiptPath !== undefined && opts.receiptHash !== undefined) {
+    result.receiptPath = opts.receiptPath;
+    result.receiptHash = opts.receiptHash;
+  }
+  return result;
+}
+
+// ---------------------------------------------------------------------------
 // Subcommand
 // ---------------------------------------------------------------------------
 
@@ -993,31 +1290,102 @@ export const browserSubcommand: Subcommand = {
     }
 
     const cwd = ctx.cwd;
+    const url = args.url;
+
+    // Slice-3 receipts preflight: the parent directory must already
+    // exist (never create surprising trees). Checked after URL
+    // validation but before gate/binary, so a missing parent fails
+    // plain exit 1 with no browser side effects and no entry (there
+    // is nowhere to write one). Only the read-only stat touches the
+    // filesystem here; the file itself is appended to at flush time.
+    let receiptsPath: string | undefined;
+    if (args.receipts) {
+      receiptsPath = resolve(cwd, args.receipts);
+      const parent = dirname(receiptsPath);
+      let parentIsDir = false;
+      try {
+        parentIsDir = (await stat(parent)).isDirectory();
+      } catch {
+        parentIsDir = false;
+      }
+      if (!parentIsDir) {
+        stderr.write(`dirgha browser: receipts directory does not exist: ${parent}\n`);
+        return 1;
+      }
+    }
+
+    // Receipt trail for this invocation (populated only matters when
+    // --receipts was given; without it flushReceipt is a no-op and
+    // the run is byte-identical to before slice 3). `flushReceipt`
+    // appends at most once; a write failure warns loudly and keeps
+    // the run's exit code (see header).
+    const receiptActions: BrowserReceiptAction[] = [];
+    let gotoReceipt: BrowserReceiptAction | undefined;
+    let receiptFinalUrl: string | null = null;
+    let receiptSettled = false;
+    const flushReceipt = async (
+      outcome: BrowserReceiptOutcome,
+      code: number,
+    ): Promise<BrowserReceiptEntry | undefined> => {
+      if (!receiptsPath || receiptSettled) return undefined;
+      receiptSettled = true;
+      try {
+        return await appendBrowserReceipt({
+          path: receiptsPath,
+          url,
+          finalUrl: receiptFinalUrl,
+          actions: receiptActions,
+          outcome,
+          exitCode: code,
+        });
+      } catch (err) {
+        stderr.write(
+          `dirgha browser: warning: failed to write receipt to ${receiptsPath}: ${describeError(err)} ` +
+            `(run exit ${code} unchanged)\n`,
+        );
+        return undefined;
+      }
+    };
 
     // Gate BEFORE navigate (and before touching the binary/filesystem):
     // a deny exits 3 with a reason and takes no screenshot.
     let decision: Awaited<ReturnType<typeof evaluateBrowserGate>>;
     try {
-      decision = await evaluateBrowserGate(cwd, args.url);
+      decision = await evaluateBrowserGate(cwd, url);
     } catch (err) {
+      receiptActions.push({ kind: 'goto', selector: null, ok: false, gate: 'denied' });
       stderr.write(
         `dirgha browser: denied by permission gate: gate evaluation failed: ${describeError(err)}\n`,
       );
+      await flushReceipt('blocked', 3);
       return 3;
     }
     if (!decision.allowed) {
+      receiptActions.push({ kind: 'goto', selector: null, ok: false, gate: 'denied' });
       stderr.write(`dirgha browser: denied by permission gate: ${decision.reason}\n`);
+      await flushReceipt('blocked', 3);
       return 3;
     }
     if (decision.requiresApproval && decision.enforce) {
       // Fail-closed in enforce mode: no approval bus exists on this
       // one-shot path, so an escalate verdict blocks like a deny (header).
+      receiptActions.push({ kind: 'goto', selector: null, ok: false, gate: 'blocked-enforce' });
       stderr.write(
         `dirgha browser: denied by permission gate: approval required (${decision.reason}); ` +
           `this one-shot command cannot collect approvals - use the interactive/agent flow\n`,
       );
+      await flushReceipt('blocked', 3);
       return 3;
     }
+    // Gate passed (allow or advisory): record the goto verdict now;
+    // its `ok` flips true only once navigate+load have succeeded.
+    gotoReceipt = {
+      kind: 'goto',
+      selector: null,
+      ok: false,
+      gate: classifyBrowserGateDecision(decision),
+    };
+    receiptActions.push(gotoReceipt);
     if (decision.requiresApproval) {
       // Advisory/off modes: the explicit invocation is the user's approval
       // for this URL. Say so loudly on stderr; the gate verdict and its
@@ -1031,6 +1399,7 @@ export const browserSubcommand: Subcommand = {
     const binary = resolveTinybrowserBinary({ explicit: args.binary });
     if (!(await locateTinybrowserBinary(binary, cwd))) {
       stderr.write(`${binaryAbsentMessage(binary)}\n`);
+      await flushReceipt('error', 2);
       return 2;
     }
 
@@ -1086,13 +1455,18 @@ export const browserSubcommand: Subcommand = {
         throw new Error(`navigation failed: ${nav.errorText}`);
       }
       await loadPromise;
+      // Navigation+load succeeded: the goto step completed and the
+      // page URL is now known (redirects refine it via location.href).
+      receiptFinalUrl = parsedUrl.href;
+      if (gotoReceipt) gotoReceipt.ok = true;
 
       // Slice 2: gated click/type actions, in argv order, after load and
       // before the screenshot. Each action re-gates against the current
       // URL (refreshed from the page after every action) immediately
       // before it executes; a gate block throws BrowserGateDeniedError
       // (handled below: exit 3, no screenshot), an execution failure
-      // (e.g. selector not found) throws a plain Error (-> exit 1).
+      // (e.g. selector not found) throws BrowserActionExecutionError
+      // (-> exit 1). Receipt records arrive via onReceiptAction.
       let currentUrl = parsedUrl.href;
       let completedActions: BrowserActionResult[] = [];
       if (args.actions.length > 0) {
@@ -1107,10 +1481,14 @@ export const browserSubcommand: Subcommand = {
           onAdvisoryNote: (message) => {
             stderr.write(message);
           },
+          onReceiptAction: (entry) => {
+            receiptActions.push(entry);
+          },
           refreshCurrentUrlFromPage: true,
         });
         completedActions = executed.actions;
         currentUrl = executed.currentUrl;
+        receiptFinalUrl = currentUrl;
       }
 
       const title = parseEvaluateStringValue(
@@ -1130,6 +1508,7 @@ export const browserSubcommand: Subcommand = {
             args.timeoutMs,
           ),
         ) || currentUrl;
+      receiptFinalUrl = finalUrl;
 
       const shot = (await client.request(
         'Page.captureScreenshot',
@@ -1151,15 +1530,21 @@ export const browserSubcommand: Subcommand = {
       await mkdir(dirname(screenshotPath), { recursive: true });
       await writeFile(screenshotPath, png);
 
-      const result = {
-        url: args.url,
+      // Slice 3: flush the receipt BEFORE printing so the success
+      // output can carry receiptPath/receiptHash (additive keys).
+      const receiptEntry = await flushReceipt('completed', 0);
+      const result = buildBrowserResult({
+        url,
         finalUrl,
         title,
         screenshotPath,
         bytes: png.length,
         sandboxDisabled,
         actions: completedActions,
-      };
+        ...(receiptEntry && receiptsPath
+          ? { receiptPath: receiptsPath, receiptHash: receiptEntry.hash }
+          : {}),
+      });
 
       if (args.json) {
         stdout.write(`${JSON.stringify(result)}\n`);
@@ -1168,6 +1553,9 @@ export const browserSubcommand: Subcommand = {
         stdout.write(`final: ${result.finalUrl}\n`);
         stdout.write(`title: ${result.title || '(none)'}\n`);
         stdout.write(`screenshot: ${result.screenshotPath} (${result.bytes} bytes)\n`);
+        if (receiptEntry && receiptsPath) {
+          stdout.write(`receipt: ${receiptsPath} ${receiptEntry.hash}\n`);
+        }
         if (result.actions.length > 0) {
           stdout.write(`actions: ${formatCompletedActions(result.actions)}\n`);
         }
@@ -1180,12 +1568,16 @@ export const browserSubcommand: Subcommand = {
         // Mid-sequence gate block: stop, no screenshot (we never got
         // there), exit 3, and report what already ran.
         exitCode = 3;
+        if (err.currentUrl) receiptFinalUrl = err.currentUrl;
         stderr.write(`dirgha browser: denied by permission gate: ${err.message}\n`);
         stderr.write(
           `dirgha browser: already completed actions: ${formatCompletedActions(err.completed)}\n`,
         );
       } else {
         exitCode = 1;
+        if (err instanceof BrowserActionExecutionError && err.currentUrl) {
+          receiptFinalUrl = err.currentUrl;
+        }
         stderr.write(`dirgha browser: ${describeError(err)}\n`);
       }
     } finally {
@@ -1208,6 +1600,12 @@ export const browserSubcommand: Subcommand = {
           /* best-effort cleanup */
         }
       }
+    }
+    // Error/blocked exits from the main try have not flushed yet
+    // (success flushed before printing). Flush once, after cleanup;
+    // a write failure warns and keeps `exitCode` (see header).
+    if (receiptsPath && !receiptSettled) {
+      await flushReceipt(exitCode === 3 ? 'blocked' : exitCode === 0 ? 'completed' : 'error', exitCode);
     }
     return exitCode;
   },
