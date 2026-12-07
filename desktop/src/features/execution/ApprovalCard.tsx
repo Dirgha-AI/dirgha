@@ -6,6 +6,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 
 import type { Approval, ApprovalDecision } from "../../generated/app-server";
 import { approvalCategoryLabel } from "./itemPresentation";
@@ -18,7 +19,7 @@ interface ApprovalCardProps {
   onRespond(approvalId: string, decision: ApprovalDecision): void;
 }
 
-function requestDetail(approval: Approval, t: (key: string, defaultValue: string, options?: Record<string, string>) => string): string {
+function requestDetail(approval: Approval, t: TFunction): string {
   const tool = approval.request.toolName;
   const reason = approval.request.reason;
   if (typeof reason === "string" && reason) return reason;
@@ -28,7 +29,7 @@ function requestDetail(approval: Approval, t: (key: string, defaultValue: string
 
 // What "always allow" covers ("`git status …`", "edits in this workspace"),
 // computed by the service so every client names the same scope.
-function sessionLabel(approval: Approval, t: (key: string, defaultValue: string, options?: Record<string, string>) => string): string {
+function sessionLabel(approval: Approval, t: TFunction): string {
   const scope = approval.request.sessionScope;
   const target =
     typeof scope === "object" && scope !== null && !Array.isArray(scope) ? scope.target : undefined;

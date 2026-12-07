@@ -3,6 +3,7 @@
 import { Download, Rocket } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 
 import type {
   ClientRuntime,
@@ -110,7 +111,7 @@ function updateStatusMessage(
   state: UpdateState,
   update: DesktopUpdateInfo | null,
   progress: DesktopUpdateProgress | null,
-  t: (key: string, defaultValue: string, options?: Record<string, string>) => string,
+  t: TFunction,
 ): string {
   if (state === "checking")
     return t("settings.updates.checkingNote", "Checking the configured signed release channel.");
