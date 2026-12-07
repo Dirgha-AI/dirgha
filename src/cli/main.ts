@@ -1044,6 +1044,7 @@ Subcommands:
                                       real policy verdicts, verified trace
   web [--port=<n>] [--json]           Read-only localhost dashboard (audit /
                                       cost / ledger), never binds 0.0.0.0
+  hooks <list|test> ...               Inspect/test config lifecycle hooks
 
 Options:
   -m, --model <id>                    Model id (default from config)
