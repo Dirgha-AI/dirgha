@@ -246,7 +246,7 @@ export function Inspector({
           />
         ) : null}
         {tab === "memory" ? (
-          <MemoryPanel onOpenTerminal={() => onTabChange("terminal")} />
+          <MemoryPanel runtime={runtime} onOpenTerminal={() => onTabChange("terminal")} />
         ) : null}
         {tab === "tests" ? (
           <TestsPanel

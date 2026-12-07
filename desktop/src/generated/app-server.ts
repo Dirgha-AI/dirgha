@@ -176,6 +176,14 @@ export interface MethodParams {
   "file/list": FileListParams;
   "file/read": FileReadParams;
   "file/write": FileWriteParams;
+  // Hand-added for ux7 (T-360): protocol/app-server.schema.json is not in
+  // this repo checkout, so these entries cannot be regenerated here.
+  // Regeneration source is that schema via desktop/scripts/
+  // generate-protocol.mjs (`npm run generate:protocol`); add memory/*
+  // to the schema and regenerate when it is available. Shapes mirror
+  // the file/list + file/read entries above.
+  "memory/list": EmptyParams;
+  "memory/read": MemoryReadParams;
   "git/status": ThreadReadParams;
   "git/diff": GitDiffParams;
   "git/discard": GitDiscardParams;
@@ -767,6 +775,9 @@ export interface FileWriteParams {
   content: string;
   expectedSha256: string | null;
 }
+export interface MemoryReadParams {
+  id: string;
+}
 export interface GitDiffParams {
   threadId: string;
   scope?: "all" | "staged" | "working";
@@ -1053,6 +1064,13 @@ export interface MethodResults {
   };
   "file/write": {
     file: FileContent;
+  };
+  "memory/list": {
+    entries: MemoryEntrySummary[];
+  };
+  "memory/read": {
+    entry: MemoryEntry;
+    truncated: boolean;
   };
   "git/status": {
     status: GitStatus;
@@ -2476,6 +2494,17 @@ export interface FileContent {
   sha256: string | null;
   lineCount: number;
   truncated: boolean;
+}
+export interface MemoryEntrySummary {
+  id: string;
+  type: string;
+  name: string;
+  description: string;
+  createdAt: string;
+  updatedAt: string;
+}
+export interface MemoryEntry extends MemoryEntrySummary {
+  body: string;
 }
 export interface GitStatus {
   repositoryRoot: string;

@@ -102,7 +102,8 @@
 }
 
 .content > pre,
-.artifactPreview pre {
+.artifactPreview pre,
+.memoryDetail pre {
   margin: 0;
   padding: 14px;
   overflow: auto;
@@ -481,6 +482,10 @@
 }
 
 .artifactPreview {
+  margin-top: 12px;
+}
+
+.memoryDetail {
   margin-top: 12px;
 }
 

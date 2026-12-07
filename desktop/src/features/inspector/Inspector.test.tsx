@@ -8,7 +8,12 @@ import {
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { FileDiff, Item, Thread } from "../../generated/app-server";
+import type {
+  FileDiff,
+  Item,
+  MemoryEntrySummary,
+  Thread,
+} from "../../generated/app-server";
 import type { DesktopInspectorTab } from "../../app/useDesktopUi";
 import type { ClientRuntime } from "../../rpc/contracts";
 import { DetailsPanel } from "./DetailsPanel";
@@ -100,6 +105,45 @@ function workbenchRuntime() {
         throw new Error(method);
     }
   });
+  return { request, runtime: { request } as unknown as ClientRuntime };
+}
+
+const memorySummary: MemoryEntrySummary = {
+  id: "prefers-dark",
+  type: "user",
+  name: "Prefers dark mode",
+  description: "Always use dark themes.",
+  createdAt: "2026-12-01T09:00:00Z",
+  updatedAt: "2026-12-03T10:00:00Z",
+};
+
+const otherSummary: MemoryEntrySummary = {
+  id: "project-x",
+  type: "project",
+  name: "Project X launch",
+  description: "Launch checklist lives here.",
+  createdAt: "2026-12-01T09:00:00Z",
+  updatedAt: "2026-12-02T10:00:00Z",
+};
+
+function memoryRuntime(
+  list: () => Promise<{ entries: MemoryEntrySummary[] }>,
+  read?: (id: string) => Promise<{
+    entry: MemoryEntrySummary & { body: string };
+    truncated: boolean;
+  }>,
+) {
+  const workbench = workbenchRuntime();
+  const request = vi.fn(
+    async (method: string, params: { id?: string; path?: string }) => {
+      if (method === "memory/list") return list();
+      if (method === "memory/read") {
+        if (!read) throw new Error(method);
+        return read(params.id ?? "");
+      }
+      return workbench.request(method, params);
+    },
+  );
   return { request, runtime: { request } as unknown as ClientRuntime };
 }
 
@@ -207,15 +251,15 @@ describe("Inspector", () => {
     expect(screen.getAllByText(artifactsEmpty)).toHaveLength(1);
   });
 
-  it("points Memory at the CLI and switches to Terminal from there", async () => {
-    const { runtime } = workbenchRuntime();
+  it("points Memory at the CLI when the sidecar has no memory method", async () => {
+    const { runtime } = memoryRuntime(async () => {
+      throw new Error("method not found: memory/list");
+    });
     render(<TestInspector runtime={runtime} initialTab="memory" />);
 
-    // No memory RPC exists yet, so the tab must not pretend the store is
-    // empty — it names the CLI command and the on-disk location instead.
-    expect(
-      screen.getByText(/dirgha memory list/),
-    ).toBeTruthy();
+    // An older sidecar cannot read the store, so the tab must not pretend
+    // it is empty — it names the CLI command and the on-disk location.
+    expect(await screen.findByText(/dirgha memory list/)).toBeTruthy();
     expect(screen.getByText(/source of truth/)).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Open terminal" }));
@@ -225,6 +269,60 @@ describe("Inspector", () => {
       ).toBe("true"),
     );
     expect(screen.queryByText(/dirgha memory list/)).toBeNull();
+  });
+
+  it("lists memory entries and shows the selected body read-only", async () => {
+    const { request, runtime } = memoryRuntime(
+      async () => ({ entries: [memorySummary, otherSummary] }),
+      async (id) => ({
+        entry: { ...memorySummary, id, body: `Body for ${id}` },
+        truncated: false,
+      }),
+    );
+    render(<TestInspector runtime={runtime} initialTab="memory" />);
+
+    expect(await screen.findByText("Prefers dark mode")).toBeTruthy();
+    expect(screen.getByText("Always use dark themes.")).toBeTruthy();
+    expect(screen.getByText("Project X launch")).toBeTruthy();
+    const row = screen.getByRole("button", { name: /Prefers dark mode/ });
+    expect(row.textContent).toContain("2026");
+    // A real listing replaces both empty shapes: neither the ux6 CLI
+    // fallback nor the zero-entry guidance may show.
+    expect(screen.queryByText(/dirgha memory list/)).toBeNull();
+    expect(screen.queryByText(/dirgha memory add/)).toBeNull();
+
+    fireEvent.click(row);
+    expect(await screen.findByText("Body for prefers-dark")).toBeTruthy();
+    expect(request).toHaveBeenCalledWith("memory/read", {
+      id: "prefers-dark",
+    });
+  });
+
+  it("shows the zero-entry state only when the store returns none", async () => {
+    const { runtime } = memoryRuntime(async () => ({ entries: [] }));
+    render(<TestInspector runtime={runtime} initialTab="memory" />);
+
+    expect(await screen.findByText(/dirgha memory add/)).toBeTruthy();
+    expect(screen.queryByText(/dirgha memory list/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Open terminal" })).toBeTruthy();
+  });
+
+  it("offers a retry when reading the memory list fails", async () => {
+    let attempts = 0;
+    const { runtime } = memoryRuntime(async () => {
+      attempts += 1;
+      if (attempts === 1) throw new Error("sidecar exploded");
+      return { entries: [memorySummary] };
+    });
+    render(<TestInspector runtime={runtime} initialTab="memory" />);
+
+    expect(
+      await screen.findByText(/Couldn't read memory from the app server/),
+    ).toBeTruthy();
+    expect(screen.getByText(/sidecar exploded/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Prefers dark mode")).toBeTruthy();
   });
 
   it("puts Verify third, after changes and files", async () => {
