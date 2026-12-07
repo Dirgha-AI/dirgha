@@ -162,6 +162,39 @@ export interface UpdateScheduleRequest {
   enabled?: boolean;
 }
 
+export type SkillScanVerdict = "clean" | "findings" | "error";
+
+export interface SkillScanFindingDto {
+  ruleId: string;
+  severity: string;
+  file: string;
+  line: number;
+  message: string;
+}
+
+/**
+ * A skill stored by the control plane for a workspace. Mirrors the CP skill
+ * DTO (`skillDto` in `packages/control-plane/src/state/routes.ts`); the scan
+ * fields are null/false until the first server scan records a verdict. A
+ * server that predates the scan fields sends none of them, and `asSkill`
+ * normalises that absence the same way — never a fabricated verdict.
+ */
+export interface SkillDto {
+  id: string;
+  workspaceId: string;
+  name: string;
+  trigger: string;
+  body: string;
+  enabled: boolean;
+  createdAt: string;
+  updatedAt: string | null;
+  scanVerdict: SkillScanVerdict | null;
+  scanFindings: SkillScanFindingDto[] | null;
+  scanAt: string | null;
+  scanError: string | null;
+  scanTruncated: boolean;
+}
+
 /** The one place a decision can be sent from. */
 export type ApprovalDecision = "approve" | "refuse";
 
@@ -255,6 +288,44 @@ export function asSchedule(value: unknown): ScheduleDto | null {
     createdBy: asString(value.createdBy),
     createdAt: asString(value.createdAt),
     updatedAt: asString(value.updatedAt),
+  };
+}
+
+function asSkillScanFinding(value: unknown): SkillScanFindingDto | null {
+  if (!isRecord(value)) return null;
+  const finding: SkillScanFindingDto = {
+    ruleId: asString(value.ruleId),
+    severity: asString(value.severity),
+    file: asString(value.file),
+    line: typeof value.line === "number" && value.line > 0 ? value.line : 0,
+    message: asString(value.message),
+  };
+  return finding.ruleId || finding.file || finding.message ? finding : null;
+}
+
+export function asSkill(value: unknown): SkillDto | null {
+  if (!isRecord(value)) return null;
+  if (typeof value.id !== "string" || typeof value.name !== "string") return null;
+  const verdict = value.scanVerdict;
+  return {
+    id: value.id,
+    workspaceId: asString(value.workspaceId),
+    name: value.name,
+    trigger: asString(value.trigger),
+    body: asString(value.body),
+    enabled: value.enabled === true,
+    createdAt: asString(value.createdAt),
+    updatedAt: typeof value.updatedAt === "string" ? value.updatedAt : null,
+    scanVerdict:
+      verdict === "clean" || verdict === "findings" || verdict === "error" ? verdict : null,
+    scanFindings: Array.isArray(value.scanFindings)
+      ? value.scanFindings
+          .map(asSkillScanFinding)
+          .filter((finding): finding is SkillScanFindingDto => finding !== null)
+      : null,
+    scanAt: typeof value.scanAt === "string" ? value.scanAt : null,
+    scanError: typeof value.scanError === "string" ? value.scanError : null,
+    scanTruncated: value.scanTruncated === true,
   };
 }
 

@@ -158,6 +158,99 @@ describe("ControlPlaneClient", () => {
     expect(JSON.parse(String(calls[1]?.[1].body))).toEqual({ enabled: false });
   });
 
+  it("lists skills for a workspace, parses scan fields, and defaults absent ones", async () => {
+    const { client, fetchImpl } = clientWith(
+      jsonResponse(200, {
+        skills: [
+          {
+            id: "skl_1",
+            workspaceId: "wsp_1",
+            name: "nightly-digest",
+            trigger: "every morning",
+            body: "Summarise yesterday's traces.",
+            enabled: true,
+            createdAt: "2026-12-07T09:00:00.000Z",
+            updatedAt: "2026-12-07T10:00:00.000Z",
+            scanVerdict: "findings",
+            scanFindings: [
+              { ruleId: "s1-x", severity: "high", file: "SKILL.md", line: 3, message: "bad thing" },
+            ],
+            scanAt: "2026-12-07T10:00:00.000Z",
+            scanError: null,
+            scanTruncated: false,
+          },
+          {
+            // A server predating the scan fields: none of them are present.
+            id: "skl_2",
+            workspaceId: "wsp_1",
+            name: "legacy-skill",
+            trigger: "on demand",
+            body: "Legacy shape.",
+            enabled: false,
+            createdAt: "2026-12-07T09:00:00.000Z",
+          },
+          { name: "no id, rejected at the boundary" },
+        ],
+      }),
+    );
+    const { skills } = await client.listSkills("wsp_1");
+    const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("http://127.0.0.1:4100/api/v1/workspaces/wsp_1/skills");
+    expect(init.method ?? "GET").toBe("GET");
+    expect(skills).toHaveLength(2);
+    expect(skills[0]?.scanVerdict).toBe("findings");
+    expect(skills[0]?.scanFindings?.[0]?.message).toBe("bad thing");
+    expect(skills[0]?.scanTruncated).toBe(false);
+    expect(skills[1]?.scanVerdict).toBeNull();
+    expect(skills[1]?.scanFindings).toBeNull();
+    expect(skills[1]?.scanAt).toBeNull();
+    expect(skills[1]?.scanTruncated).toBe(false);
+    expect(skills[1]?.enabled).toBe(false);
+  });
+
+  it("posts to the scan endpoint and parses the updated skill", async () => {
+    const { client, fetchImpl } = clientWith(
+      jsonResponse(200, {
+        skill: {
+          id: "skl_1",
+          workspaceId: "wsp_1",
+          name: "nightly-digest",
+          trigger: "every morning",
+          body: "Summarise yesterday's traces.",
+          enabled: true,
+          createdAt: "2026-12-07T09:00:00.000Z",
+          scanVerdict: "clean",
+          scanFindings: [],
+          scanAt: "2026-12-07T11:00:00.000Z",
+          scanError: null,
+          scanTruncated: false,
+        },
+      }),
+    );
+    const { skill } = await client.scanSkill("wsp_1", "skl_1");
+    const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("http://127.0.0.1:4100/api/v1/workspaces/wsp_1/skills/skl_1/scan");
+    expect(init.method).toBe("POST");
+    expect(skill.scanVerdict).toBe("clean");
+    expect(skill.scanAt).toBe("2026-12-07T11:00:00.000Z");
+  });
+
+  it("surfaces a 503 scan refusal with the server's code and words", async () => {
+    const { client } = clientWith(
+      jsonResponse(503, {
+        error: {
+          code: "skill_scan_not_configured",
+          message: "Skill scanning is not configured on this server.",
+        },
+      }),
+    );
+    const failure = (await client.scanSkill("wsp_1", "skl_1").catch((error: unknown) => error)) as ControlPlaneError;
+    expect(failure.kind).toBe("server");
+    expect(failure.status).toBe(503);
+    expect(failure.code).toBe("skill_scan_not_configured");
+    expect(failure.message).toBe("Skill scanning is not configured on this server.");
+  });
+
   it("posts the bundle it was given to the verifier", async () => {
     const { client, fetchImpl } = clientWith(
       jsonResponse(200, { valid: false, checkedCount: 1, failedIndex: 0, reason: "chain_broken_at_index_0" }),

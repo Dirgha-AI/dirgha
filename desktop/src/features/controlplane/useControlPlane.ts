@@ -17,6 +17,7 @@ import type {
   CreateScheduleRequest,
   HealthResponse,
   ScheduleDto,
+  SkillDto,
   TraceLedger,
   TraceRecord,
   TraceVerification,
@@ -694,5 +695,109 @@ export function useSchedules(
     create,
     toggle,
     remove,
+  };
+}
+
+export interface SkillsState {
+  skills: SkillDto[];
+  /**
+   * True only after a list request succeeded. While false the list is
+   * unknown — loading, errored, or never requested because there is no
+   * usable client — and must not be rendered as an empty skill list.
+   */
+  loaded: boolean;
+  loading: boolean;
+  error: ControlPlaneError | null;
+  /** Ids of skills with a scan in flight; scans for different skills may overlap. */
+  scanningIds: ReadonlySet<string>;
+  actionError: ControlPlaneError | null;
+  reload(): void;
+  scan(skill: SkillDto): Promise<void>;
+}
+
+/**
+ * The workspace's control-plane skills, mirroring `useSchedules`' list
+ * lifecycle (loading/error/reload, `loaded` stays false until a fetch
+ * succeeds) plus the one mutation this surface offers: asking the server to
+ * scan a skill. A scan updates its row in place from the returned DTO; a
+ * failure (including the server's 503 when no scanner is configured)
+ * surfaces in `actionError` with the server's message verbatim.
+ */
+export function useSkills(
+  client: ControlPlaneClient | null,
+  workspaceId: string | null,
+  enabled: boolean,
+): SkillsState {
+  const [skills, setSkills] = useState<SkillDto[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<ControlPlaneError | null>(null);
+  const [scanningIds, setScanningIds] = useState<ReadonlySet<string>>(new Set());
+  const [actionError, setActionError] = useState<ControlPlaneError | null>(null);
+  const [revision, setRevision] = useState(0);
+
+  useEffect(() => {
+    if (!client || !workspaceId || !enabled) return;
+    const controller = new AbortController();
+    let cancelled = false;
+    setLoading(true);
+    void client
+      .listSkills(workspaceId, controller.signal)
+      .then((result) => {
+        if (cancelled) return;
+        setSkills(result.skills);
+        setLoaded(true);
+        setError(null);
+      })
+      .catch((failure: unknown) => {
+        if (cancelled) return;
+        if (failure instanceof ControlPlaneError) setError(failure);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [client, workspaceId, enabled, revision]);
+
+  const scan = useCallback(
+    async (skill: SkillDto): Promise<void> => {
+      if (!client || !workspaceId || scanningIds.has(skill.id)) return;
+      setScanningIds((current) => new Set(current).add(skill.id));
+      setActionError(null);
+      try {
+        const updated = await client.scanSkill(workspaceId, skill.id);
+        setSkills((rows) => rows.map((row) => (row.id === skill.id ? updated.skill : row)));
+        setLoaded(true);
+      } catch (failure) {
+        setActionError(
+          failure instanceof ControlPlaneError
+            ? failure
+            : new ControlPlaneError("unknown", String(failure)),
+        );
+      } finally {
+        setScanningIds((current) => {
+          const next = new Set(current);
+          next.delete(skill.id);
+          return next;
+        });
+      }
+    },
+    [client, workspaceId, scanningIds],
+  );
+
+  const reload = useCallback(() => setRevision((current) => current + 1), []);
+
+  return {
+    skills,
+    loaded,
+    loading,
+    error,
+    scanningIds,
+    actionError,
+    reload,
+    scan,
   };
 }

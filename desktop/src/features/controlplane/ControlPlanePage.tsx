@@ -13,15 +13,16 @@ import {
   type ControlPlaneConnection,
 } from "./controlPlaneConnection";
 import type { ControlPlaneEvent } from "./controlPlaneContract";
-import { pendingApprovalCount, useApprovalQueue, useControlPlaneSession, useLiveEvents, useSchedules, useTraceLedger } from "./useControlPlane";
+import { pendingApprovalCount, useApprovalQueue, useControlPlaneSession, useLiveEvents, useSchedules, useSkills, useTraceLedger } from "./useControlPlane";
 import { ApprovalsPanel } from "./ApprovalsPanel";
 import { SchedulesPanel } from "./SchedulesPanel";
+import { SkillsPanel } from "./SkillsPanel";
 import { TracesPanel } from "./TracesPanel";
 import { ConnectionPanel } from "./ConnectionPanel";
 import page from "../management/ManagementWorkspace.module.css";
 import styles from "./ControlPlane.module.css";
 
-type Tab = "approvals" | "traces" | "schedules";
+type Tab = "approvals" | "traces" | "schedules" | "skills";
 
 export function ControlPlanePage() {
   const { t } = useTranslation();
@@ -52,6 +53,7 @@ export function ControlPlanePage() {
   const queue = useApprovalQueue(client, workspaceId, ready, live.event);
   const ledger = useTraceLedger(client, workspaceId, ready, live.event);
   const schedules = useSchedules(client, workspaceId, ready);
+  const skills = useSkills(client, workspaceId, ready);
 
   // Remember the workspace the drawer is showing, so reopening the app returns
   // to the same queue instead of the first membership.
@@ -260,6 +262,16 @@ export function ControlPlanePage() {
                 <span className={styles.tabCount}>{schedules.schedules.length}</span>
               ) : null}
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "skills"}
+              data-active={tab === "skills"}
+              onClick={() => setTab("skills")}
+            >
+              {t("controlPlane.tab.skills", "Skills")}
+              {skills.loaded ? <span className={styles.tabCount}>{skills.skills.length}</span> : null}
+            </button>
           </div>
 
           {tab === "approvals" ? (
@@ -276,6 +288,8 @@ export function ControlPlanePage() {
             />
           ) : tab === "traces" ? (
             <TracesPanel ledger={ledger} />
+          ) : tab === "skills" ? (
+            <SkillsPanel state={skills} />
           ) : (
             <SchedulesPanel state={schedules} />
           )}
