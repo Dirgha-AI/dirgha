@@ -1,0 +1,11 @@
+{
+  "title": "Dirgha data room",
+  "out": "data-room",
+  "sources": [
+    { "category": "deck", "path": "docs/deck.pdf" },
+    { "category": "pilots", "path": "evidence/pilots" },
+    { "category": "security", "path": "evidence/security" },
+    { "category": "model-cards", "path": "evidence/model-cards" },
+    { "category": "submissions", "path": "evidence/submissions" }
+  ]
+}

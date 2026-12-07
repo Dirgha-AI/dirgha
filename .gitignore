@@ -43,6 +43,9 @@ coverage/
 /verification/
 /Microsoft/
 
+# Generated data-room evidence bundles (scripts/data-room.mjs)
+/data-room/
+
 # Private deployment and infrastructure configs (never publish to public Dirgha-AI/dirgha)
 docker-compose.private-stack.yml
 deploy/k8s/
