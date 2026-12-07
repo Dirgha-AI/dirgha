@@ -361,6 +361,7 @@ const ZH_CN: Record<string, string> = {
   "inspector.tab.changes": "变更",
   "inspector.tab.files": "文件",
   "inspector.tab.artifacts": "产物",
+  "inspector.tab.preview": "预览",
   "inspector.tab.tests": "测试",
   "inspector.tab.terminal": "终端",
   "inspector.tab.details": "详情",
@@ -1203,6 +1204,10 @@ const ZH_CN: Record<string, string> = {
   "inspector.artifacts.directory": "此产物是生成的代码目录，请在“文件”中浏览。",
   "inspector.artifacts.binary": "二进制产物已记录，但不会以文本形式显示。",
   "inspector.artifacts.truncated": "预览已在 128 KiB 处截断。",
+  "inspector.preview.eyebrow": "所选产物",
+  "inspector.preview.title": "预览",
+  "inspector.preview.empty": "在“产物”中选择一个产物后，其预览会显示在这里。",
+  "inspector.preview.openArtifacts": "打开产物",
   "settings.sectionsNav": "设置分区",
   // Access labels (legacy permission modes)
   "access.legacy.readOnly": "旧版只读",

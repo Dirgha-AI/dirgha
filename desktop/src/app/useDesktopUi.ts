@@ -17,6 +17,7 @@ export type DesktopInspectorTab =
   | "files"
   | "verify"
   | "artifacts"
+  | "preview"
   | "tests"
   | "terminal"
   | "details";

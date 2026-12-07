@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -18,6 +18,7 @@ import { ArtifactsPanel } from "./ArtifactsPanel";
 import { ChangesPanel } from "./ChangesPanel";
 import { DetailsPanel } from "./DetailsPanel";
 import { FilesPanel } from "./FilesPanel";
+import { PreviewPanel } from "./PreviewPanel";
 import { TestsPanel } from "./TestsPanel";
 import { VerifyPanel } from "./VerifyPanel";
 import styles from "./Inspector.module.css";
@@ -45,6 +46,7 @@ const tabs: DesktopInspectorTab[] = [
   "files",
   "verify",
   "artifacts",
+  "preview",
   "tests",
   "terminal",
   "details",
@@ -68,6 +70,14 @@ export function Inspector({
   const { t } = useTranslation();
   const workbench = useCodeWorkbench(runtime, thread);
   const selected = items.find((item) => item.id === selectedItemId) ?? null;
+  // Lifted from ArtifactsPanel so its Preview (now a top-level tab) and the
+  // Artifacts list share one selection; it resets with the thread, as the
+  // Artifacts panel previously did by remounting per thread.
+  const [selectedArtifactId, setSelectedArtifactId] = useState<string | null>(
+    null,
+  );
+  const previewArtifact =
+    artifacts.find((artifact) => artifact.id === selectedArtifactId) ?? null;
   const dirty = Boolean(
     workbench.file && workbench.draft !== workbench.file.content,
   );
@@ -105,6 +115,10 @@ export function Inspector({
     onDirtyChange(dirty);
     return () => onDirtyChange(false);
   }, [dirty, onDirtyChange]);
+
+  useEffect(() => {
+    setSelectedArtifactId(null);
+  }, [thread?.id]);
 
   // Every way of opening a file goes through here: another file replaces
   // the editor draft, so ask first.
@@ -144,6 +158,7 @@ export function Inspector({
     files: t("inspector.tab.files", "files"),
     verify: t("inspector.tab.verify", "verify"),
     artifacts: t("inspector.tab.artifacts", "artifacts"),
+    preview: t("inspector.tab.preview", "preview"),
     tests: t("inspector.tab.tests", "tests"),
     terminal: t("inspector.tab.terminal", "terminal"),
     details: t("inspector.tab.details", "details"),
@@ -203,6 +218,16 @@ export function Inspector({
             runtime={runtime}
             workflow={latestWorkflow}
             artifacts={artifacts}
+            selectedId={selectedArtifactId}
+            onSelectedArtifactChange={setSelectedArtifactId}
+          />
+        ) : null}
+        {tab === "preview" ? (
+          <PreviewPanel
+            runtime={runtime}
+            artifact={previewArtifact}
+            onClosePreview={() => setSelectedArtifactId(null)}
+            onOpenArtifacts={() => onTabChange("artifacts")}
           />
         ) : null}
         {tab === "tests" ? (
