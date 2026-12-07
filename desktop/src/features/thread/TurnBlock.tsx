@@ -34,6 +34,7 @@ import type {
 } from "../../generated/app-server";
 import type { ClientRuntime } from "../../rpc/contracts";
 import type { DesktopInspectorTab } from "../../app/useDesktopUi";
+import type { TurnPlanState } from "../../app/workspaceState";
 import { artifactIdFromPayload, ArtifactPreview } from "../inspector/ArtifactPreview";
 import { ApprovalCard } from "../execution/ApprovalCard";
 import { effortLabel } from "../execution/effortLabel";
@@ -64,6 +65,7 @@ import {
   type TimelineWorkGroup,
   type WorkTally,
 } from "./conversationModel";
+import { EditablePlan } from "./EditablePlan";
 import { MarkdownContent } from "./MarkdownContent";
 import { ReasoningBlock } from "./ReasoningBlock";
 import { readableCommand, useSessionFolder } from "./sessionFolder";
@@ -89,6 +91,10 @@ interface TurnBlockProps {
   /** The thread's artifacts, so artifact chips can render in place. */
   runtime?: ClientRuntime;
   artifacts?: Artifact[];
+  /** The structured plan this Turn produced, edited as a local draft (T-243). */
+  plan?: TurnPlanState | null;
+  /** The gate decision for this Turn's plan as a whole. */
+  planGovernance?: StepGovernance | null;
 }
 
 const activeTurnStatuses = new Set(["queued", "running", "waiting_approval"]);
@@ -878,6 +884,8 @@ export function TurnBlock({
   goalOutcome,
   runtime,
   artifacts,
+  plan,
+  planGovernance,
 }: TurnBlockProps) {
   const { t } = useTranslation();
   const queued = group.turn?.status === "queued";
@@ -1046,6 +1054,14 @@ export function TurnBlock({
           return renderItem(entry.item);
         })}
       </div>
+
+      {plan ? (
+        <EditablePlan
+          key={plan.turnId}
+          plan={plan}
+          governance={planGovernance ?? null}
+        />
+      ) : null}
 
       {errorMessage ? <p className={styles.runError}>{errorMessage}</p> : null}
       {failed || lastExecutionItem ? (

@@ -5,7 +5,9 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { initI18n } from "../../app/i18n";
+import type { TurnPlanState } from "../../app/workspaceState";
 import type { GoalOutcome, Item, Turn } from "../../generated/app-server";
+import type { StepGovernance } from "../governance/verdict";
 import { buildConversationTurns } from "./conversationModel";
 import type { TranscriptMode } from "./transcriptMode";
 import { TurnBlock } from "./TurnBlock";
@@ -81,6 +83,8 @@ interface TurnView {
   selectedItemId?: string | null;
   following?: boolean;
   goalOutcome?: GoalOutcome | null;
+  plan?: TurnPlanState | null;
+  planGovernance?: StepGovernance | null;
   onSelectItem?: (itemId: string) => void;
   onOpenInspector?: (tab?: string) => void;
   onConfigureModel?: () => void;
@@ -114,6 +118,8 @@ function turnBlock(items: Item[], view: TurnView = {}) {
       onRetryTurn={vi.fn()}
       onCancelQueuedTurn={vi.fn()}
       onConfigureModel={view.onConfigureModel}
+      plan={view.plan ?? null}
+      planGovernance={view.planGovernance ?? null}
     />
   );
 }
@@ -781,6 +787,50 @@ describe("TurnBlock", () => {
     );
     expect(unrecorded.get("border-left-style")).toBe("dotted");
     expect(allow.get("border-left-style")).toBeUndefined();
+  });
+
+  it("renders the Turn's plan as an editable draft carrying the gate verdict", () => {
+    const plan: TurnPlanState = {
+      turnId: turn.id,
+      explanation: "Verify each layer.",
+      updatedAt: "2026-07-23T01:00:00Z",
+      steps: [
+        { step: "Inspect the repository", status: "completed" },
+        { step: "Run the regression suite", status: "pending" },
+      ],
+    };
+    const planGovernance: StepGovernance = {
+      verdict: {
+        label: "CLAMPED",
+        tone: "clamped",
+        source: "CLAMPED",
+        reason: null,
+        bound: { limit: 5, unit: "rows", consumed: 2, remainder: 3 },
+        approval: null,
+      },
+      receipt: {
+        state: "recorded",
+        ref: "sha256:feed",
+        signer: null,
+        method: null,
+      },
+    };
+    renderTurn([], { plan, planGovernance });
+
+    // The plan is a draft the reader can change, labelled as not sent…
+    const first = screen.getByLabelText("Step 1 text") as HTMLInputElement;
+    expect(first.value).toBe("Inspect the repository");
+    expect(screen.getByText("Draft — not sent")).toBeTruthy();
+    fireEvent.change(first, { target: { value: "Inspect everything" } });
+    expect(first.value).toBe("Inspect everything");
+    // …and the gate's decision for the plan as a whole rides above the steps.
+    expect(screen.getByText("CLAMPED")).toBeTruthy();
+    expect(
+      screen
+        .getByText("recorded")
+        .closest("[data-state]")
+        ?.getAttribute("data-state"),
+    ).toBe("recorded");
   });
 
   it("offers Configure model action when a turn fails from a missing API key", () => {

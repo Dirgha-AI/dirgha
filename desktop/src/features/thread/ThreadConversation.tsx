@@ -21,6 +21,7 @@ import type {
 import type { ClientRuntime } from "../../rpc/contracts";
 import type { TurnPlanState } from "../../app/workspaceState";
 import type { DesktopInspectorTab } from "../../app/useDesktopUi";
+import { turnGovernance } from "../governance/verdict";
 import { buildConversationTurns, historyBatchStart } from "./conversationModel";
 import { PlanProgress } from "./PlanProgress";
 import styles from "./ThreadConversation.module.css";
@@ -145,6 +146,18 @@ export function ThreadConversation({
     [turns],
   );
   const activePlan = activeTurn ? plansByTurnId[activeTurn.id] ?? null : null;
+  // The gate decision for each planned Turn as a whole (T-243), read from that
+  // Turn's own gated steps; Turns without a plan need no entry.
+  const planGovernances = useMemo(
+    () =>
+      new Map(
+        Object.keys(plansByTurnId).map((turnId) => [
+          turnId,
+          turnGovernance(items, turnId),
+        ]),
+      ),
+    [items, plansByTurnId],
+  );
   const setFollowing = useCallback((following: boolean) => {
     followingRef.current = following;
     setShowJumpToLatest(!following);
@@ -297,6 +310,16 @@ export function ThreadConversation({
               onConfigureModel={onConfigureModel}
               runtime={runtime}
               artifacts={artifacts}
+              plan={
+                group.turn?.id
+                  ? (plansByTurnId[group.turn.id] ?? null)
+                  : null
+              }
+              planGovernance={
+                group.turn?.id
+                  ? (planGovernances.get(group.turn.id) ?? null)
+                  : null
+              }
             />
           ))}
         </div>
@@ -304,7 +327,12 @@ export function ThreadConversation({
 
       {activePlan ? (
         <div className={styles.planProgressDock}>
-          <PlanProgress plan={activePlan} />
+          <PlanProgress
+            plan={activePlan}
+            governance={
+              activeTurn ? (planGovernances.get(activeTurn.id) ?? null) : null
+            }
+          />
         </div>
       ) : null}
 

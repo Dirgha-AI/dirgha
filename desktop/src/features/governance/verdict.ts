@@ -374,6 +374,57 @@ export function stepGovernance(item: Item): StepGovernance | null {
   return { verdict, receipt: readReceipt(payload, nested) };
 }
 
+/** The receipt a step left none of: absence stated, never implied. */
+export const MISSING_RECEIPT: StepReceipt = {
+  state: "missing",
+  ref: null,
+  signer: null,
+  method: null,
+};
+
+// How much a receipt state can be leaned on, for summarising a whole Turn:
+// a recorded check beats a bare signature, which beats an unsigned reference.
+const RECEIPT_RANK: Record<ReceiptState, number> = {
+  missing: 0,
+  recorded: 1,
+  signed: 2,
+  verified: 3,
+};
+
+/**
+ * The gate decision for a whole Turn, read from the steps the gate stood in
+ * front of in that Turn. The most restrictive verdict wins — one FORBIDDEN
+ * step makes the Turn's plan forbidden, whatever the allows around it said —
+ * and the receipt kept is the strongest any of those steps left. A Turn with
+ * no gated steps, or gated steps that recorded no verdict, keeps
+ * `verdict: null` and a missing receipt rather than borrowing an allow.
+ * Steps from other Turns never leak in.
+ */
+export function turnGovernance(
+  items: readonly Item[],
+  turnId: string,
+): StepGovernance {
+  let verdict: StepVerdict | null = null;
+  let receipt: StepReceipt = MISSING_RECEIPT;
+  for (const item of items) {
+    if (item.turnId !== turnId) continue;
+    const governance = stepGovernance(item);
+    if (!governance) continue;
+    if (
+      governance.verdict &&
+      (!verdict ||
+        verdictSeverity(governance.verdict.tone) >
+          verdictSeverity(verdict.tone))
+    ) {
+      verdict = governance.verdict;
+    }
+    if (RECEIPT_RANK[governance.receipt.state] > RECEIPT_RANK[receipt.state]) {
+      receipt = governance.receipt;
+    }
+  }
+  return { verdict, receipt };
+}
+
 /** A receipt's reference, short enough to sit in a dense row. */
 export function receiptRef(receipt: StepReceipt): string | null {
   return receipt.ref ? shortHash(receipt.ref) : null;

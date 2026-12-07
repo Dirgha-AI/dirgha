@@ -7,6 +7,7 @@ import {
   isGatedStep,
   isRefusalVerdict,
   stepGovernance,
+  turnGovernance,
   verdictLabel,
   verdictSeverity,
   verdictTone,
@@ -305,6 +306,55 @@ describe("isRefusalVerdict", () => {
     expect(
       isRefusalVerdict(verdict({ label: "UNMEASURABLE", tone: "unmeasurable" })),
     ).toBe(false);
+  });
+});
+
+describe("turnGovernance", () => {
+  it("keeps the most restrictive verdict of the Turn's gated steps", () => {
+    const items = [
+      step({ verdict: "ALLOW" }),
+      { ...step({ verdict: "CLAMPED" }), id: "item-2" },
+      { ...step({ verdict: "FORBIDDEN", reason: "outside" }), id: "item-3" },
+    ];
+    const governance = turnGovernance(items, "turn-1");
+    expect(governance.verdict?.label).toBe("FORBIDDEN");
+    expect(governance.verdict?.tone).toBe("forbidden");
+  });
+
+  it("keeps the strongest receipt any step of the Turn left", () => {
+    const items = [
+      step({ verdict: "ALLOW", receipt: { digest: "sha256:feed" } }),
+      {
+        ...step({
+          verdict: "CLAMPED",
+          receipt: { hash: "ab".repeat(32), signature: "c2ln" },
+        }),
+        id: "item-2",
+      },
+    ];
+    const governance = turnGovernance(items, "turn-1");
+    expect(governance.verdict?.label).toBe("CLAMPED");
+    expect(governance.receipt.state).toBe("signed");
+    expect(governance.receipt.ref).toBe("ab".repeat(32));
+  });
+
+  it("does not borrow a verdict from another Turn or an ungated step", () => {
+    const items = [
+      { ...step({ verdict: "FORBIDDEN" }), turnId: "turn-2" },
+      { ...step({ verdict: "ALLOW" }, "plan"), id: "item-2" },
+    ];
+    const governance = turnGovernance(items, "turn-1");
+    expect(governance.verdict).toBeNull();
+    expect(governance.receipt.state).toBe("missing");
+  });
+
+  it("records no verdict for gated steps that recorded none", () => {
+    const governance = turnGovernance(
+      [step({ activity: { kind: "run", label: "Run" } })],
+      "turn-1",
+    );
+    expect(governance.verdict).toBeNull();
+    expect(governance.receipt.state).toBe("missing");
   });
 });
 

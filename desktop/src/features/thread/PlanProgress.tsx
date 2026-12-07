@@ -15,10 +15,14 @@ import { useTranslation } from "react-i18next";
 
 import type { TurnPlanState } from "../../app/workspaceState";
 import type { TurnPlanStep } from "../../generated/app-server";
+import type { StepGovernance } from "../governance/verdict";
+import { PlanGateRow } from "./EditablePlan";
 import styles from "./PlanProgress.module.css";
 
 interface PlanProgressProps {
   plan: TurnPlanState;
+  /** The gate decision for this plan's Turn as a whole (T-243). */
+  governance?: StepGovernance | null;
 }
 
 function currentStepIndex(steps: TurnPlanStep[]): number {
@@ -41,7 +45,7 @@ function StepIcon({ step }: { step: TurnPlanStep }) {
   }
 }
 
-export function PlanProgress({ plan }: PlanProgressProps) {
+export function PlanProgress({ plan, governance }: PlanProgressProps) {
   const { t } = useTranslation();
   const rootRef = useRef<HTMLDivElement | null>(null);
   const popoverId = useId();
@@ -104,6 +108,9 @@ export function PlanProgress({ plan }: PlanProgressProps) {
             </small>
           </header>
           {plan.explanation ? <p>{plan.explanation}</p> : null}
+          {governance !== undefined ? (
+            <PlanGateRow governance={governance} />
+          ) : null}
           <ol>
             {plan.steps.map((step, stepIndex) => (
               <li
