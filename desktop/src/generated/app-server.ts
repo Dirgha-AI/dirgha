@@ -1498,6 +1498,30 @@ export interface ProjectHooksApproval {
   approvedDigest: string | null;
   status: "none" | "approved" | "unapproved";
 }
+// Hand-added for ux9 (T-355 slice 2), same regeneration caveat as the
+// memory/* entries above: the Python sidecar (app_server/hooks.py)
+// answers the same `hooks/list` method name with this user-config
+// shape, while the entries in MethodParams/MethodResults above are
+// the DeepCode service's project-scoped contract. The sidecar shape
+// therefore cannot replace those entries without breaking existing
+// callers (TrustFolderDialog); schema regeneration must reconcile the
+// two. Regeneration source is protocol/app-server.schema.json via
+// desktop/scripts/generate-protocol.mjs (`npm run generate:protocol`).
+export type HookOrigin = "user" | "project";
+export interface HooksListEntry {
+  command: string;
+  matcher?: string;
+  origin: HookOrigin;
+}
+export interface HooksListResult {
+  events: string[];
+  hooks: {
+    [event: string]: HooksListEntry[];
+  };
+  projectHooksDisabledDueToTrust: boolean;
+  userConfigPath: string;
+  projectConfigPath: string | null;
+}
 export interface McpInventory {
   servers: McpServerInfo[];
   userConfigPath: string;

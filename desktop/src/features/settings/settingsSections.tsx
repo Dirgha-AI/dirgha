@@ -7,7 +7,7 @@
 
 import type { ComponentType } from "react";
 import type { LucideIcon } from "lucide-react";
-import { Bot, Database, Settings as SettingsIcon, SlidersHorizontal } from "lucide-react";
+import { Bot, Database, Settings as SettingsIcon, SlidersHorizontal, Webhook } from "lucide-react";
 
 import type {
   ConfigScope,
@@ -17,11 +17,12 @@ import type {
 } from "../../generated/app-server";
 import type { ClientRuntime } from "../../rpc/contracts";
 import { GeneralSection } from "./sections/GeneralSection";
+import { HooksSection } from "./sections/HooksSection";
 import { ModelsSection } from "./sections/ModelsSection";
 import { PluginsSection } from "./sections/PluginsSection";
 import { PresetsSection } from "./sections/PresetsSection";
 
-export type SettingsSectionId = "general" | "models" | "plugins" | "agent-presets";
+export type SettingsSectionId = "general" | "models" | "plugins" | "hooks" | "agent-presets";
 
 /** Everything a section may need; each uses the subset it cares about. */
 export interface SettingsSectionProps {
@@ -73,6 +74,14 @@ const SECTIONS: readonly SettingsSection[] = [
     label: "Plugins",
     icon: SlidersHorizontal,
     component: PluginsSection,
+  },
+  {
+    id: "hooks",
+    order: 17,
+    labelKey: "settings.section.hooks",
+    label: "Hooks",
+    icon: Webhook,
+    component: HooksSection,
   },
   {
     id: "agent-presets",

@@ -74,6 +74,7 @@ const ZH_CN: Record<string, string> = {
   "settings.section.general": "通用",
   "settings.section.models": "模型",
   "settings.section.plugins": "插件",
+  "settings.section.hooks": "钩子",
   "settings.section.presets": "智能体预设",
   "settings.writeTo": "写入到",
   "settings.openConfig": "打开配置文件",
@@ -386,6 +387,24 @@ const ZH_CN: Record<string, string> = {
   "settings.presets.noneBefore": "未发现预设。请在项目或主目录的",
   "settings.presets.noneAfter": "下添加 Markdown 预设。",
   "settings.presets.noDescription": "无描述。",
+  // Settings: hooks (read-only)
+  "settings.hooks.title": "钩子",
+  "settings.hooks.description":
+    "智能体循环在生命周期事件时运行的 shell 命令，定义在用户配置（以及受信任项目的 .dirgha/config.json）的 \"hooks\" 对象中。此视图只读——这里不会运行任何命令。用 `dirgha hooks list` 在 CLI 中查看，用 `dirgha hooks test <event> --execute` 运行钩子。",
+  "settings.hooks.loading": "正在加载钩子…",
+  "settings.hooks.refresh": "刷新",
+  "settings.hooks.retry": "重试",
+  "settings.hooks.error": "无法从应用服务器读取钩子。",
+  "settings.hooks.emptyBefore": "尚未配置钩子。请在以下文件的 \"hooks\" 对象中定义钩子",
+  "settings.hooks.emptyAfter":
+    "（支持的事件：before_turn · after_turn · before_tool_call · after_tool_call）。CLI 等效命令：",
+  "settings.hooks.trustDisabledBefore": "此项目未受信任，因此其中的项目钩子已禁用：",
+  "settings.hooks.trustDisabledAfter": "请信任此项目（例如在该项目中交互式运行 dirgha）以启用它们。",
+  "settings.hooks.matcher": "匹配器",
+  "settings.hooks.origin.user": "用户",
+  "settings.hooks.origin.project": "项目",
+  "settings.hooks.userConfig": "用户配置",
+  "settings.hooks.projectConfig": "项目配置",
   // Settings: default agent preset
   "settings.preset.notFound": "{{id}} · 在此未找到",
   "settings.preset.note":

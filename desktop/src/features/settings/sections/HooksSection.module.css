@@ -1,0 +1,46 @@
+/* Hooks section — event blocks over the shared management styles. */
+
+.eventBlock {
+  margin-top: 18px;
+}
+
+.eventBlock h3 {
+  margin: 0 0 8px;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+}
+
+.entryList {
+  display: grid;
+  gap: 8px;
+}
+
+.entry {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+}
+
+.command {
+  min-width: 0;
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+
+.meta {
+  color: var(--text-tertiary);
+  font-size: var(--text-2xs);
+}
+
+.originBadge {
+  margin-left: auto;
+}
