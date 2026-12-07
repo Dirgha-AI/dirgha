@@ -207,6 +207,37 @@
  * `--json` close: `{closed:[{name,targetId,stale}],count}`. `--help`
  * at every level exits 0 before any config/gate/binary/daemon contact.
  *
+ * Slice-7 tab management (M3 follow-on: `browser tabs rename|gc`):
+ * `rename <old> <new>` rewrites ONE registry key (`old -> targetId`
+ * becomes `new -> the same targetId`) through a single guarded
+ * registry `Runtime.evaluate`; the tab page itself is never
+ * navigated, closed, or recreated (no `createTarget`/`closeTarget`
+ * frames, `targetId` preserved). Gate decision: rename IS gated
+ * like close — `evaluateBrowserGate(cwd, tabUrl, 'rename-tab', old)`
+ * after the registry read and before the mutation frame — because it
+ * writes the shared registry another invocation may act on (a rename
+ * can redirect a concurrent `--tab <new>` onto this tab). Deny or
+ * enforce-mode approval-required blocks with exit 3 and sends no
+ * mutation frame; advisory approval-required notes loudly on stderr
+ * and proceeds. An absent `<old>` exits 1 (mirroring close-unknown);
+ * an already-registered `<new>` (including `old === new`) also exits
+ * 1 with nothing changed — rename never merges two tabs, so close or
+ * rename the existing tab first. Renaming a STALE registration (its
+ * targetId is gone) is allowed: it is harmless bookkeeping of a dead
+ * mapping, and the result flags `stale: true` in both `--json` and
+ * human output; `gc` can then drop the renamed dead entry. `gc`
+ * removes stale registry entries only (same stale definition as
+ * list) via one unregister evaluate, never `closeTarget`, and is
+ * UNGATED: it never touches a live tab or page, only prunes dead
+ * references, like list's read of the registry. Like list, `gc`
+ * never creates a registry target just to read/collect it.
+ * `--json` rename: `{oldName,newName,targetId,stale}`; `--json` gc:
+ * `{removed:[{name,targetId,stale}],count}`. Group exit codes now
+ * also cover: rename absent-old / existing-new -> 1 (nothing
+ * changed) · rename gate-blocked -> 3 · gc 0 including
+ * nothing-to-collect (1 daemon failure, 2 usage; gc is never
+ * gate-blocked because it is ungated).
+ *
  * Exit codes: 0 ok · 1 usage/runtime (incl. action selector not found
  * and the receipts-parent preflight) ·
  * 2 tinybrowser binary absent, or invalid `--tab` name (usage) ·
@@ -244,7 +275,7 @@ export const BROWSER_USAGE = [
   '  --tab <name>       Reuse-or-create the named tab <name> ([A-Za-z0-9][A-Za-z0-9_-]{0,63}); named tabs + daemon stay alive for reuse (stop manually with `tinybrowser daemon stop`)',
   '  --receipts <path>  Append one hash-chained JSONL receipt to <path> (parent dir must exist; typed text never recorded)',
   '  browser receipts verify <path> [--json]  Verify a receipts JSONL chain offline, read-only (exit 0 valid incl. empty · 1 invalid/unreadable · 2 usage)',
-  '  browser tabs list|close [--json]  List named tabs with current url/title (stale flagged), or close one/all named tabs (exit 0 ok · 1 daemon failure/unknown tab · 2 usage · 3 close gate-blocked)',
+  '  browser tabs list|close|rename|gc [--json]  List named tabs with current url/title (stale flagged), close one/all named tabs, rename a registry entry (same targetId, gated), or gc stale entries (exit 0 ok · 1 daemon failure/unknown-or-conflicting tab name · 2 usage · 3 rename/close gate-blocked)',
   '  --json             Machine-readable: {url,finalUrl,title,screenshotPath,bytes,sandboxDisabled,actions:[{kind,selector,ok}],tab?,receiptPath?,receiptHash?}',
   '  --timeout <ms>     Navigation/load timeout in milliseconds (default: 30000)',
   '  -h, --help         Show this help',
@@ -739,6 +770,31 @@ export function buildTabRegistryUnregisterExpression(names: readonly string[]): 
 }
 
 /**
+ * Registry expression: rename `oldName` to `newName`, keeping the
+ * same `targetId`. Guarded in-page so a registry changed between the
+ * caller's snapshot read and this evaluate cannot be clobbered:
+ * returns `"missing"` when `oldName` no longer maps to `targetId`,
+ * `"exists"` when `newName` is now registered, else `"ok"` with the
+ * single key rewritten (the tab target itself is never touched).
+ */
+export function buildTabRegistryRenameExpression(
+  oldName: string,
+  newName: string,
+  targetId: string,
+): string {
+  return (
+    `(() => { /*dirgha-browser-tab:rename*/ const w = window; ` +
+    `const oldName = ${JSON.stringify(oldName)}; const newName = ${JSON.stringify(newName)}; ` +
+    `const targetId = ${JSON.stringify(targetId)}; const m = ` +
+    `(w[${JSON.stringify(TAB_REGISTRY_GLOBAL)}] && typeof w[${JSON.stringify(TAB_REGISTRY_GLOBAL)}] === "object") ` +
+    `? w[${JSON.stringify(TAB_REGISTRY_GLOBAL)}] : {}; ` +
+    `if (m[oldName] !== targetId) return "missing"; ` +
+    `if (Object.prototype.hasOwnProperty.call(m, newName)) return "exists"; ` +
+    `delete m[oldName]; m[newName] = targetId; w[${JSON.stringify(TAB_REGISTRY_GLOBAL)}] = m; return "ok"; })()`
+  );
+}
+
+/**
  * Parse a registry snapshot evaluate value (a JSON string) into a
  * `name -> targetId` map. Non-string values are dropped (a corrupt
  * entry must not masquerade as a live tab); malformed JSON throws.
@@ -1205,7 +1261,7 @@ export async function executeBrowserActions(opts: {
 }
 
 // ---------------------------------------------------------------------------
-// Slice-6 tab management: list / close over an existing CDP client
+// Slice-6/7 tab management: list / close / rename / gc over an existing CDP client
 // ---------------------------------------------------------------------------
 //
 // `listNamedBrowserTabs` never creates a registry target: no registry
@@ -1248,6 +1304,38 @@ export class BrowserTabGateDeniedError extends Error {
     this.tabName = tabName;
   }
 }
+
+/**
+ * The `new` name of a rename is already registered (runner: exit 1,
+ * nothing changed — rename never merges two tabs).
+ */
+export class BrowserTabRenameTargetExistsError extends Error {
+  readonly tabName: string;
+  constructor(tabName: string) {
+    super(
+      `tab name "${tabName}" already exists in the tab registry ` +
+        '(rename refused, nothing changed; tabs are never merged - close or rename the existing tab first)',
+    );
+    this.name = 'BrowserTabRenameTargetExistsError';
+    this.tabName = tabName;
+  }
+}
+
+/** One renamed tab, as reported by slice-7 `tabs rename`. */
+export interface RenamedBrowserTab {
+  oldName: string;
+  newName: string;
+  /** Preserved across the rename (the tab target is never recreated). */
+  targetId: string;
+  /** True when the renamed registration's targetId is already gone. */
+  stale: boolean;
+}
+
+/** Gate check for one tab to rename (slice 7); receives the OLD tab info. */
+export type BrowserTabRenameGateCheck = (
+  tab: BrowserNamedTabInfo,
+  newName: string,
+) => Promise<BrowserActionGateDecision>;
 
 async function getCdpTargets(
   client: BrowserCdpRequester,
@@ -1426,6 +1514,152 @@ export async function closeNamedBrowserTabs(opts: {
     }
   }
   return { closed, count: closed.length, registryTargetId };
+}
+
+/**
+ * Rename one registry entry (slice 7): `oldName -> targetId` becomes
+ * `newName -> the same targetId`. Registry-only: the tab page is
+ * never navigated, closed, or recreated (no `Target.createTarget` /
+ * `Target.closeTarget` frames are ever sent), and the single guarded
+ * rename evaluate is the only mutation frame. An absent `oldName`
+ * throws BrowserTabNotFoundError and an already-registered `newName`
+ * (including `oldName === newName`) throws
+ * BrowserTabRenameTargetExistsError — both before any gate check or
+ * mutation frame, with nothing changed. When `gateCheck` is given it
+ * runs on the resolved OLD tab after the registry read and before
+ * the mutation frame, exactly like close: a deny, a gate-evaluation
+ * failure, or enforce-mode approval-required throws
+ * BrowserTabGateDeniedError with no mutation sent; advisory
+ * approval-required invokes `onAdvisoryNote` and proceeds. A stale
+ * old registration may be renamed (harmless bookkeeping of a dead
+ * mapping) and is flagged `stale: true` in the result.
+ */
+export async function renameNamedBrowserTab(opts: {
+  client: BrowserCdpRequester;
+  oldName: string;
+  newName: string;
+  timeoutMs: number;
+  gateCheck?: BrowserTabRenameGateCheck;
+  onAdvisoryNote?: (message: string) => void;
+}): Promise<{ renamed: RenamedBrowserTab; registryTargetId: string | null }> {
+  const { client, timeoutMs, oldName, newName } = opts;
+  const { registryTargetId, registrySessionId, registryMap, targets } =
+    await readBrowserTabRegistry(opts);
+  const allTabs = buildBrowserTabList({
+    registryMap,
+    targets,
+    ...(registryTargetId !== null ? { registryTargetId } : {}),
+  });
+
+  const found = allTabs.find((t) => t.name === oldName);
+  if (!found) throw new BrowserTabNotFoundError(oldName);
+  if (allTabs.some((t) => t.name === newName)) {
+    throw new BrowserTabRenameTargetExistsError(newName);
+  }
+
+  // Gate phase: the OLD tab, after the registry read, before the
+  // first (and only) mutation frame — rename writes shared daemon
+  // state another invocation may act on, so it is gated like close.
+  if (opts.gateCheck && registryTargetId !== null) {
+    let decision: BrowserActionGateDecision;
+    try {
+      decision = await opts.gateCheck(found, newName);
+    } catch (err) {
+      throw new BrowserTabGateDeniedError(
+        `rename-tab ${JSON.stringify(oldName)}: gate evaluation failed: ${describeError(err)}`,
+        oldName,
+      );
+    }
+    if (!decision.allowed) {
+      throw new BrowserTabGateDeniedError(
+        `rename-tab ${JSON.stringify(oldName)}: ${decision.reason}`,
+        oldName,
+      );
+    }
+    if (decision.requiresApproval && decision.enforce) {
+      throw new BrowserTabGateDeniedError(
+        `rename-tab ${JSON.stringify(oldName)}: approval required (${decision.reason}); ` +
+          'this one-shot command cannot collect approvals - use the interactive/agent flow',
+        oldName,
+      );
+    }
+    if (decision.requiresApproval) {
+      opts.onAdvisoryNote?.(
+        `dirgha browser tabs: note: rename-tab ${JSON.stringify(oldName)} would require approval in enforce mode ` +
+          `(${decision.reason}); proceeding on explicit invocation (lokahi mode != enforce)\n`,
+      );
+    }
+  }
+
+  // `found` implies a registry target exists; this guard only keeps
+  // the types honest if that invariant ever changes.
+  if (registryTargetId === null || registrySessionId === null) {
+    throw new Error('tab registry is unavailable (rename cannot proceed)');
+  }
+  const outcome = parseEvaluateStringValue(
+    await client.request(
+      'Runtime.evaluate',
+      {
+        expression: buildTabRegistryRenameExpression(oldName, newName, found.targetId),
+        returnByValue: true,
+      },
+      registrySessionId,
+      timeoutMs,
+    ),
+  );
+  // The registry may have changed between the snapshot read and the
+  // guarded evaluate; map its verdicts onto the same errors.
+  if (outcome === 'exists') throw new BrowserTabRenameTargetExistsError(newName);
+  if (outcome === 'missing') throw new BrowserTabNotFoundError(oldName);
+  if (outcome !== 'ok') {
+    throw new Error(`tab registry rename returned an unexpected value: ${JSON.stringify(outcome)}`);
+  }
+  return {
+    renamed: { oldName, newName, targetId: found.targetId, stale: found.stale },
+    registryTargetId,
+  };
+}
+
+/**
+ * Garbage-collect stale registry entries (slice 7): unregister every
+ * registration whose targetId is no longer a live page target (the
+ * same `stale` definition as `tabs list`), via one unregister
+ * evaluate. Live tabs are never touched (no `closeTarget` frames),
+ * and an absent registry target collects nothing — a registry is
+ * never created just to collect it. Ungated by design (see header):
+ * this only prunes dead references. Succeeds with an empty `removed`
+ * list when nothing is stale.
+ */
+export async function gcNamedBrowserTabs(opts: {
+  client: BrowserCdpRequester;
+  timeoutMs: number;
+}): Promise<{ removed: ClosedBrowserTab[]; count: number; registryTargetId: string | null }> {
+  const { client, timeoutMs } = opts;
+  const { registryTargetId, registrySessionId, registryMap, targets } =
+    await readBrowserTabRegistry(opts);
+  const allTabs = buildBrowserTabList({
+    registryMap,
+    targets,
+    ...(registryTargetId !== null ? { registryTargetId } : {}),
+  });
+  const removed: ClosedBrowserTab[] = allTabs
+    .filter((t) => t.stale)
+    .map((t) => ({ name: t.name, targetId: t.targetId, stale: true }));
+
+  if (removed.length > 0 && registryTargetId !== null && registrySessionId !== null) {
+    parseEvaluateStringValue(
+      await client.request(
+        'Runtime.evaluate',
+        {
+          expression: buildTabRegistryUnregisterExpression(removed.map((t) => t.name)),
+          returnByValue: true,
+        },
+        registrySessionId,
+        timeoutMs,
+      ),
+    );
+  }
+  return { removed, count: removed.length, registryTargetId };
 }
 
 export interface CdpSocketLike {
@@ -1725,13 +1959,14 @@ function describeError(err: unknown): string {
  * shape and input are unchanged); `click`/`type` pass
  * `{action, url, selector}` — `extractToolIntent` maps all three to a
  * `network` check on `url` (see header). Typed text is never included.
- * Slice 6 `close-tab` passes `{action, url?, selector:<tab name>}`
- * (url omitted when the tab is stale/unknown), mapping the same way.
+ * Slice 6 `close-tab` and slice-7 `rename-tab` pass
+ * `{action, url?, selector:<old tab name>}` (url omitted when the tab
+ * is stale/unknown), mapping the same way.
  */
 export async function evaluateBrowserGate(
   cwd: string,
   url: string,
-  action: 'goto' | 'click' | 'type' | 'close-tab' = 'goto',
+  action: 'goto' | 'click' | 'type' | 'close-tab' | 'rename-tab' = 'goto',
   selector?: string,
 ): Promise<PermissionDecision & { enforce: boolean }> {
   const config = await loadConfig(cwd);
@@ -1766,10 +2001,11 @@ export async function evaluateBrowserGate(
       input:
         action === 'goto'
           ? { action: 'goto', url }
-          : action === 'close-tab'
-            ? // Slice 6: the tab's current URL when known (stale tabs
-              // pass ''), selector carries the tab name. extractToolIntent
-              // picks url first, else selector — the click/type shape.
+          : action === 'close-tab' || action === 'rename-tab'
+            ? // Slice 6/7: the tab's current URL when known (stale tabs
+              // pass ''), selector carries the (old) tab name.
+              // extractToolIntent picks url first, else selector — the
+              // click/type shape.
               { action, ...(url ? { url } : {}), ...(selector !== undefined ? { selector } : {}) }
             : selector !== undefined
               ? { action, url, selector }
@@ -2271,7 +2507,7 @@ async function runBrowserReceipts(argv: string[], cwd: string): Promise<number> 
 }
 
 // ---------------------------------------------------------------------------
-// Slice-6 tab management: `dirgha browser tabs list|close`
+// Slice-6/7 tab management: `dirgha browser tabs list|close|rename|gc`
 // ---------------------------------------------------------------------------
 //
 // Sibling of the slice-4 receipts dispatch (see the header for the
@@ -2282,6 +2518,8 @@ async function runBrowserReceipts(argv: string[], cwd: string): Promise<number> 
 export const BROWSER_TABS_USAGE = [
   'usage: dirgha browser tabs list [--json] [--binary <path>] [--timeout <ms>]',
   '       dirgha browser tabs close <name|all> [--json] [--binary <path>] [--timeout <ms>]',
+  '       dirgha browser tabs rename <old> <new> [--json] [--binary <path>] [--timeout <ms>]',
+  '       dirgha browser tabs gc [--json] [--binary <path>] [--timeout <ms>]',
   '',
   'Manage the named tabs created with `dirgha browser <url> --tab <name>`',
   '(the registry target holds the name -> targetId map).',
@@ -2297,15 +2535,25 @@ export const BROWSER_TABS_USAGE = [
   '                  closes every named tab only; the empty registry',
   '                  target persists. Each close is permission-gated',
   '                  (close-tab) before any tab is closed.',
+  '  rename <old> <new>',
+  '                  Rename a registry entry: <new> takes over the SAME',
+  '                  targetId; the tab page is never navigated, closed,',
+  '                  or recreated. Permission-gated (rename-tab) before',
+  '                  the registry is rewritten; renaming a stale entry',
+  '                  is allowed and flagged stale.',
+  '  gc              Remove stale registry entries only (target gone);',
+  '                  live tabs are never touched. Ungated; never creates',
+  '                  a registry just to collect it.',
   '',
-  '  --json          Machine-readable (see list/close help for the shape)',
+  '  --json          Machine-readable (see list/close/rename/gc help for the shape)',
   '  --binary <path> Path to the tinybrowser binary (default: $TINYBROWSER_BINARY, else `tinybrowser` on PATH)',
   '  --timeout <ms>  CDP timeout in milliseconds (default: 30000)',
   '  -h, --help      Show this help',
   '',
-  'exit codes: 0 ok (empty registry is ok) · 1 daemon/connect failure or',
-  '            unknown tab name on close · 2 usage error ·',
-  '            3 close blocked by the permission gate',
+  'exit codes: 0 ok (empty registry / nothing to gc is ok) · 1 daemon/connect',
+  '            failure, unknown tab name on close/rename, or rename <new>',
+  '            already registered (nothing changed; tabs are never merged) ·',
+  '            2 usage error · 3 close/rename blocked by the permission gate',
 ].join('\n');
 
 export const BROWSER_TABS_LIST_USAGE = [
@@ -2353,15 +2601,69 @@ export const BROWSER_TABS_CLOSE_USAGE = [
   '            3 blocked by the permission gate',
 ].join('\n');
 
+export const BROWSER_TABS_RENAME_USAGE = [
+  'usage: dirgha browser tabs rename <old> <new> [--json] [--binary <path>] [--timeout <ms>]',
+  '',
+  'Rename a tab-registry entry: `<new>` takes over the SAME targetId',
+  '`<old>` pointed at. Registry-only bookkeeping: the tab page itself is',
+  'never navigated, closed, or recreated (no createTarget/closeTarget).',
+  '`<new>` must not already be registered (including `<old> === <new>`):',
+  'rename never merges two tabs — a conflicting name exits 1 with',
+  'nothing changed, so close or rename the existing tab first. An absent',
+  '`<old>` also exits 1. Renaming a stale registration (its target is',
+  'already gone) is allowed and reported with stale: true. The rename is',
+  'permission-gated (evaluateBrowserGate action `rename-tab`, on the old',
+  'tab\'s current URL) after the registry read and before the registry',
+  'is rewritten: in enforce mode a deny or approval requirement blocks',
+  'the rename (exit 3, no mutation). Connects to the tinybrowser daemon,',
+  'starting it if needed, and stops it only if this invocation started',
+  'it; a pre-existing daemon and the tab survive.',
+  '',
+  '  <old>           Registered tab name ([A-Za-z0-9][A-Za-z0-9_-]{0,63})',
+  '  <new>           New tab name (same slug rule; must not be registered)',
+  '  --json          Machine-readable: {oldName,newName,targetId,stale}',
+  '  --binary <path> Path to the tinybrowser binary (default: $TINYBROWSER_BINARY, else `tinybrowser` on PATH)',
+  '  --timeout <ms>  CDP timeout in milliseconds (default: 30000)',
+  '  -h, --help      Show this help',
+  '',
+  'exit codes: 0 ok · 1 daemon/connect failure, unknown <old>, or <new>',
+  '            already registered (nothing changed) · 2 usage (missing/',
+  '            extra, or malformed name) · 3 blocked by the permission gate',
+].join('\n');
+
+export const BROWSER_TABS_GC_USAGE = [
+  'usage: dirgha browser tabs gc [--json] [--binary <path>] [--timeout <ms>]',
+  '',
+  'Garbage-collect the tab registry: unregister every stale entry (its',
+  'targetId is no longer a live page target, the same stale definition',
+  'as `tabs list`). Live named tabs are never touched (no closeTarget)',
+  'and no registry target is created just to collect it — an absent',
+  'registry collects nothing. Ungated: gc only prunes dead references',
+  'and never acts on a live tab or page. Connects to the tinybrowser',
+  'daemon, starting it if needed, and stops it only if this invocation',
+  'started it; a pre-existing daemon survives.',
+  '',
+  '  --json          Machine-readable: {removed:[{name,targetId,stale}],count}',
+  '  --binary <path> Path to the tinybrowser binary (default: $TINYBROWSER_BINARY, else `tinybrowser` on PATH)',
+  '  --timeout <ms>  CDP timeout in milliseconds (default: 30000)',
+  '  -h, --help      Show this help',
+  '',
+  'exit codes: 0 ok (incl. nothing to gc) · 1 daemon/connect failure · 2 usage',
+].join('\n');
+
 export interface BrowserTabsArgs {
-  subcommand?: 'list' | 'close';
-  /** Tab name or `'all'` for close; absent for list. */
+  subcommand?: 'list' | 'close' | 'rename' | 'gc';
+  /** Tab name or `'all'` for close; absent for list/rename/gc. */
   name?: string;
+  /** Old tab name for rename. */
+  oldName?: string;
+  /** New tab name for rename. */
+  newName?: string;
   json: boolean;
   binary?: string;
   timeoutMs: number;
   help: boolean;
-  helpTopic?: 'list' | 'close';
+  helpTopic?: 'list' | 'close' | 'rename' | 'gc';
   error?: string;
 }
 
@@ -2373,14 +2675,19 @@ export function parseBrowserTabsArgs(argv: string[]): BrowserTabsArgs {
   const out: BrowserTabsArgs = { json: false, timeoutMs: DEFAULT_TIMEOUT_MS, help: false };
   if (argv.includes('--help') || argv.includes('-h') || argv[0] === 'help') {
     out.help = true;
-    if (argv[0] === 'list' || argv[0] === 'close') out.helpTopic = argv[0];
+    if (argv[0] === 'list' || argv[0] === 'close' || argv[0] === 'rename' || argv[0] === 'gc') {
+      out.helpTopic = argv[0];
+    }
     return out;
   }
   if (argv.length === 0) {
-    return { ...out, error: 'missing subcommand (expected list or close)' };
+    return { ...out, error: 'missing subcommand (expected list, close, rename or gc)' };
   }
-  if (argv[0] !== 'list' && argv[0] !== 'close') {
-    return { ...out, error: `unknown subcommand "${argv[0]}" (expected list or close)` };
+  if (argv[0] !== 'list' && argv[0] !== 'close' && argv[0] !== 'rename' && argv[0] !== 'gc') {
+    return {
+      ...out,
+      error: `unknown subcommand "${argv[0]}" (expected list, close, rename or gc)`,
+    };
   }
   const subcommand = argv[0];
   out.subcommand = subcommand;
@@ -2442,10 +2749,39 @@ export function parseBrowserTabsArgs(argv: string[]): BrowserTabsArgs {
     positionals.push(arg);
   }
 
-  if (subcommand === 'list') {
+  if (subcommand === 'list' || subcommand === 'gc') {
     if (positionals.length > 0) {
       return { ...out, error: `expected no positional arguments, got ${positionals.length}` };
     }
+    return out;
+  }
+  if (subcommand === 'rename') {
+    if (positionals.length === 0) {
+      return { ...out, error: 'missing <old> <new> (tab names to rename)' };
+    }
+    if (positionals.length === 1) {
+      return { ...out, error: 'missing <new> (new tab name for rename)' };
+    }
+    if (positionals.length > 2) {
+      return { ...out, error: `expected exactly two <old> <new>, got ${positionals.length}` };
+    }
+    const [oldName, newName] = positionals;
+    if (!isValidBrowserTabName(oldName)) {
+      return {
+        ...out,
+        error:
+          `invalid old tab name "${oldName}" (expected a name matching ${BROWSER_TAB_NAME_RE.source})`,
+      };
+    }
+    if (!isValidBrowserTabName(newName)) {
+      return {
+        ...out,
+        error:
+          `invalid new tab name "${newName}" (expected a name matching ${BROWSER_TAB_NAME_RE.source})`,
+      };
+    }
+    out.oldName = oldName;
+    out.newName = newName;
     return out;
   }
   // close
@@ -2470,6 +2806,10 @@ export function parseBrowserTabsArgs(argv: string[]): BrowserTabsArgs {
 function browserTabsUsageFor(args: BrowserTabsArgs): string {
   if (args.helpTopic === 'list' || args.subcommand === 'list') return BROWSER_TABS_LIST_USAGE;
   if (args.helpTopic === 'close' || args.subcommand === 'close') return BROWSER_TABS_CLOSE_USAGE;
+  if (args.helpTopic === 'rename' || args.subcommand === 'rename') {
+    return BROWSER_TABS_RENAME_USAGE;
+  }
+  if (args.helpTopic === 'gc' || args.subcommand === 'gc') return BROWSER_TABS_GC_USAGE;
   return BROWSER_TABS_USAGE;
 }
 
@@ -2504,12 +2844,37 @@ function printBrowserTabsClose(closed: readonly ClosedBrowserTab[], json: boolea
   }
 }
 
+function printBrowserTabsRename(renamed: RenamedBrowserTab, json: boolean): void {
+  if (json) {
+    stdout.write(`${JSON.stringify(renamed)}\n`);
+    return;
+  }
+  stdout.write(
+    `renamed: ${renamed.oldName} -> ${renamed.newName} (${renamed.targetId})${renamed.stale ? ' (stale)' : ''}\n`,
+  );
+}
+
+function printBrowserTabsGc(removed: readonly ClosedBrowserTab[], json: boolean): void {
+  if (json) {
+    stdout.write(`${JSON.stringify({ removed, count: removed.length })}\n`);
+    return;
+  }
+  if (removed.length === 0) {
+    stdout.write('removed: (none)\n');
+    return;
+  }
+  for (const tab of removed) {
+    stdout.write(`removed: ${tab.name} (${tab.targetId})\n`);
+  }
+}
+
 /**
  * Tail after `browser tabs`: help first (zero side effects, no daemon
- * contact), usage errors exit 2. Both verbs connect with the navigate
+ * contact), usage errors exit 2. All verbs connect with the navigate
  * probe/start lifecycle and stop the daemon only when this invocation
  * started it. Daemon/binary/connect failures exit 1; a gate block on
- * close exits 3; an unknown tab name on close exits 1.
+ * close/rename exits 3; an unknown tab name on close/rename and an
+ * already-registered rename target exit 1. `gc` is ungated.
  */
 async function runBrowserTabs(argv: string[], cwd: string): Promise<number> {
   const args = parseBrowserTabsArgs(argv);
@@ -2542,6 +2907,27 @@ async function runBrowserTabs(argv: string[], cwd: string): Promise<number> {
       return 0;
     }
 
+    if (args.subcommand === 'rename') {
+      const result = await renameNamedBrowserTab({
+        client,
+        oldName: args.oldName as string,
+        newName: args.newName as string,
+        timeoutMs: args.timeoutMs,
+        gateCheck: (tab) => evaluateBrowserGate(cwd, tab.url ?? '', 'rename-tab', tab.name),
+        onAdvisoryNote: (message) => {
+          stderr.write(message);
+        },
+      });
+      printBrowserTabsRename(result.renamed, args.json);
+      return 0;
+    }
+
+    if (args.subcommand === 'gc') {
+      const result = await gcNamedBrowserTabs({ client, timeoutMs: args.timeoutMs });
+      printBrowserTabsGc(result.removed, args.json);
+      return 0;
+    }
+
     const result = await closeNamedBrowserTabs({
       client,
       targetName: args.name as string,
@@ -2555,6 +2941,10 @@ async function runBrowserTabs(argv: string[], cwd: string): Promise<number> {
     return 0;
   } catch (err) {
     if (err instanceof BrowserTabNotFoundError) {
+      stderr.write(`dirgha browser tabs: ${err.message}\n`);
+      return 1;
+    }
+    if (err instanceof BrowserTabRenameTargetExistsError) {
       stderr.write(`dirgha browser tabs: ${err.message}\n`);
       return 1;
     }

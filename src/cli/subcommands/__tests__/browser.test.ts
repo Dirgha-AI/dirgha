@@ -27,10 +27,12 @@ import {
   buildTabRegistryInitExpression,
   buildTabRegistryLookupExpression,
   buildTabRegistryRegisterExpression,
+  buildTabRegistryRenameExpression,
   buildTabRegistrySnapshotExpression,
   buildTabRegistryUnregisterExpression,
   BrowserTabGateDeniedError,
   BrowserTabNotFoundError,
+  BrowserTabRenameTargetExistsError,
   CdpClient,
   classifyBrowserGateDecision,
   closeNamedBrowserTabs,
@@ -39,6 +41,7 @@ import {
   executeBrowserActions,
   findBrowserTabRegistryTarget,
   formatCompletedActions,
+  gcNamedBrowserTabs,
   isCdpMessageForSession,
   isPageLoadEvent,
   isValidBrowserTabName,
@@ -49,6 +52,7 @@ import {
   parseCdpTargetInfos,
   parseDaemonJson,
   parseEvaluateStringValue,
+  renameNamedBrowserTab,
   resolveBrowserTabTarget,
   resolveScreenshotPath,
   resolveTinybrowserBinary,
@@ -870,6 +874,51 @@ describe("dirgha browser subcommand (hermetic integration)", () => {
       const emptyListed = await runTabs(["tabs", "list", "--json"]);
       expect(emptyListed.code).toBe(0);
       expect(JSON.parse(emptyListed.out)).toEqual({ tabs: [], count: 0 });
+
+      // Slice 7 (same skipIf guard): navigate alpha -> rename
+      // alpha->gamma (same targetId) -> list shows gamma, not alpha ->
+      // gc removes nothing (nothing stale) -> close gamma.
+      const alphaAgain = await runNamedTab("alpha", "https://example.com", "alpha-rename.png");
+      expect(alphaAgain.tab).toBe("alpha");
+      const beforeRenameList = await runTabs(["tabs", "list", "--json"]);
+      expect(beforeRenameList.code).toBe(0);
+      const beforeRenameJson = JSON.parse(beforeRenameList.out) as typeof listedJson;
+      const alphaBefore = beforeRenameJson.tabs.find((t) => t.name === "alpha");
+      expect(alphaBefore?.stale).toBe(false);
+
+      const renamedLive = await runTabs(["tabs", "rename", "alpha", "gamma", "--json"]);
+      expect(renamedLive.code).toBe(0);
+      expect(JSON.parse(renamedLive.out)).toMatchObject({
+        oldName: "alpha",
+        newName: "gamma",
+        targetId: alphaBefore?.targetId,
+        stale: false,
+      });
+
+      const gammaListedRun = await runTabs(["tabs", "list", "--json"]);
+      expect(gammaListedRun.code).toBe(0);
+      const gammaListedJson = JSON.parse(gammaListedRun.out) as typeof listedJson;
+      expect(gammaListedJson.tabs.map((t) => t.name)).toEqual(["gamma"]);
+      expect(gammaListedJson.tabs.map((t) => t.name)).not.toContain("alpha");
+      const gammaListed = gammaListedJson.tabs.find((t) => t.name === "gamma");
+      expect(gammaListed?.targetId).toBe(alphaBefore?.targetId);
+      expect(gammaListed?.stale).toBe(false);
+      expect(gammaListed?.url).toContain("example.com");
+
+      const gcLive = await runTabs(["tabs", "gc", "--json"]);
+      expect(gcLive.code).toBe(0);
+      expect(JSON.parse(gcLive.out)).toEqual({ removed: [], count: 0 });
+
+      const closedGamma = await runTabs(["tabs", "close", "gamma", "--json"]);
+      expect(closedGamma.code).toBe(0);
+      expect(JSON.parse(closedGamma.out)).toMatchObject({
+        closed: [{ name: "gamma", targetId: alphaBefore?.targetId, stale: false }],
+        count: 1,
+      });
+
+      const finalListed = await runTabs(["tabs", "list", "--json"]);
+      expect(finalListed.code).toBe(0);
+      expect(JSON.parse(finalListed.out)).toEqual({ tabs: [], count: 0 });
     },
     180_000,
   );
@@ -1402,6 +1451,23 @@ describe("dirgha browser slice-5 named tabs (--tab)", () => {
           registryMaps.set(targetId, map);
           return stringResult("ok");
         }
+        if (expression.includes("dirgha-browser-tab:rename")) {
+          const m = expression.match(
+            /const oldName = ("(?:[^"\\]|\\.)*"); const newName = ("(?:[^"\\]|\\.)*"); const targetId = ("(?:[^"\\]|\\.)*");/,
+          );
+          const renameOld = m ? (JSON.parse(m[1]) as string) : "";
+          const renameNew = m ? (JSON.parse(m[2]) as string) : "";
+          const renameTargetId = m ? (JSON.parse(m[3]) as string) : "";
+          const map = registryMaps.get(targetId) ?? {};
+          if (map[renameOld] !== renameTargetId) return stringResult("missing");
+          if (Object.prototype.hasOwnProperty.call(map, renameNew)) {
+            return stringResult("exists");
+          }
+          delete map[renameOld];
+          map[renameNew] = renameTargetId;
+          registryMaps.set(targetId, map);
+          return stringResult("ok");
+        }
         return stringResult("");
       }
       return {};
@@ -1873,7 +1939,7 @@ describe("dirgha browser slice-5 named tabs (--tab)", () => {
     expect(verifyBrowserReceipt(plainEntries[0])).toBe(true);
   });
 
-  describe("slice-6 tabs list/close", () => {
+  describe("slice-6/7 tabs list/close/rename/gc", () => {
     function multiTabDaemon() {
       return makeFakeTabDaemon({
         targets: [
@@ -1914,11 +1980,27 @@ describe("dirgha browser slice-5 named tabs (--tab)", () => {
         json: true,
       });
       expect(parseBrowserTabsArgs(["close", "all"])).toMatchObject({ name: "all" });
+      expect(parseBrowserTabsArgs(["rename", "alpha", "gamma", "--json"])).toMatchObject({
+        subcommand: "rename",
+        oldName: "alpha",
+        newName: "gamma",
+        json: true,
+      });
+      expect(parseBrowserTabsArgs(["gc"])).toMatchObject({ subcommand: "gc", json: false });
+      expect(parseBrowserTabsArgs(["gc", "--json=true"])).toMatchObject({
+        subcommand: "gc",
+        json: true,
+      });
       expect(
         parseBrowserTabsArgs(["list", "--binary", "/x/tinybrowser", "--timeout=5000"]),
       ).toMatchObject({ binary: "/x/tinybrowser", timeoutMs: 5000 });
       expect(parseBrowserTabsArgs(["list", "--help"])).toMatchObject({ help: true, helpTopic: "list" });
       expect(parseBrowserTabsArgs(["close", "--help"])).toMatchObject({ help: true, helpTopic: "close" });
+      expect(parseBrowserTabsArgs(["rename", "--help"])).toMatchObject({
+        help: true,
+        helpTopic: "rename",
+      });
+      expect(parseBrowserTabsArgs(["gc", "--help"])).toMatchObject({ help: true, helpTopic: "gc" });
       expect(parseBrowserTabsArgs(["--help"])).toMatchObject({ help: true });
 
       expect(parseBrowserTabsArgs([]).error).toContain("missing subcommand");
@@ -1927,6 +2009,19 @@ describe("dirgha browser slice-5 named tabs (--tab)", () => {
       expect(parseBrowserTabsArgs(["close"]).error).toContain("missing <name|all>");
       expect(parseBrowserTabsArgs(["close", "a", "b"]).error).toContain("exactly one");
       expect(parseBrowserTabsArgs(["close", "bad name"]).error).toContain("invalid tab name");
+      expect(parseBrowserTabsArgs(["rename"]).error).toContain("missing <old> <new>");
+      expect(parseBrowserTabsArgs(["rename", "alpha"]).error).toContain("missing <new>");
+      expect(parseBrowserTabsArgs(["rename", "a", "b", "c"]).error).toContain("exactly two");
+      expect(parseBrowserTabsArgs(["rename", "bad name", "gamma"]).error).toContain(
+        "invalid old tab name",
+      );
+      expect(parseBrowserTabsArgs(["rename", "alpha", "bad name"]).error).toContain(
+        "invalid new tab name",
+      );
+      // A flag-like token is an unknown option (still a usage error),
+      // exactly as for close names starting with '-'.
+      expect(parseBrowserTabsArgs(["rename", "-x", "gamma"]).error).toContain("unknown option");
+      expect(parseBrowserTabsArgs(["gc", "extra"]).error).toContain("no positional");
       expect(parseBrowserTabsArgs(["list", "--bogus"]).error).toContain("unknown option");
       expect(parseBrowserTabsArgs(["list", "--binary"]).error).toContain("--binary");
       expect(parseBrowserTabsArgs(["list", "--timeout", "0"]).error).toContain("--timeout");
@@ -1939,6 +2034,11 @@ describe("dirgha browser slice-5 named tabs (--tab)", () => {
         "dirgha-browser-tab:unregister",
       );
       expect(buildTabRegistryUnregisterExpression(["alpha"])).toContain('["alpha"]');
+      const renameExpr = buildTabRegistryRenameExpression("alpha", "gamma", "t-alpha");
+      expect(renameExpr).toContain("dirgha-browser-tab:rename");
+      expect(renameExpr).toContain('const oldName = "alpha"');
+      expect(renameExpr).toContain('const newName = "gamma"');
+      expect(renameExpr).toContain('const targetId = "t-alpha"');
 
       expect(parseBrowserTabRegistrySnapshot("")).toEqual({});
       expect(parseBrowserTabRegistrySnapshot('{"alpha":"t1","bad":123,"empty":""}')).toEqual({
@@ -2188,6 +2288,306 @@ describe("dirgha browser slice-5 named tabs (--tab)", () => {
       clientAdvisory.close();
     });
 
+    it("rename gates on the old tab, then ONE registry evaluate rewrites the key (same targetId; no create/closeTarget frames)", async () => {
+      const socket = new FakeSocket();
+      const daemon = multiTabDaemon();
+      installAutoResponder(socket, daemon.handler);
+      const client = new CdpClient(socket);
+      const gateCalls: Array<{ tab: unknown; newName: string }> = [];
+
+      const result = await renameNamedBrowserTab({
+        client,
+        oldName: "alpha",
+        newName: "gamma",
+        timeoutMs: 5_000,
+        gateCheck: async (tab, newName) => {
+          gateCalls.push({ tab, newName });
+          return { allowed: true, requiresApproval: false, enforce: false, reason: "" };
+        },
+      });
+
+      expect(gateCalls).toEqual([
+        {
+          tab: { name: "alpha", targetId: "t-alpha", url: "https://example.com/", title: "Example", stale: false },
+          newName: "gamma",
+        },
+      ]);
+      expect(result.renamed).toEqual({
+        oldName: "alpha",
+        newName: "gamma",
+        targetId: "t-alpha",
+        stale: false,
+      });
+      expect(result.registryTargetId).toBe("t-reg");
+      const sent = socket.sentJson();
+      expect(sent.map((m) => m.method)).toEqual([
+        "Target.getTargets",
+        "Target.attachToTarget", // registry (snapshot read)
+        "Runtime.evaluate", // snapshot
+        "Runtime.evaluate", // rename (the only mutation frame)
+      ]);
+      expect(sent.map((m) => m.method)).not.toContain("Target.createTarget");
+      expect(sent.map((m) => m.method)).not.toContain("Target.closeTarget");
+      const renameExpr = String((sent[3].params as Record<string, unknown>).expression);
+      expect(renameExpr).toContain("dirgha-browser-tab:rename");
+      expect(renameExpr).toContain('"gamma"');
+      expect(renameExpr).toContain('"t-alpha"');
+      // targetId preserved, tab target untouched, key rewritten.
+      expect(daemon.targets.map((t) => t.targetId)).toEqual(["t-reg", "t-alpha", "t-beta"]);
+      expect(daemon.registryMaps.get("t-reg")).toEqual({ beta: "t-beta", gamma: "t-alpha", ghost: "t-gone" });
+      // --json shape is exactly the renamed record.
+      expect(JSON.parse(JSON.stringify(result.renamed))).toEqual({
+        oldName: "alpha",
+        newName: "gamma",
+        targetId: "t-alpha",
+        stale: false,
+      });
+
+      client.close();
+    });
+
+    it("rename to an existing name (or to itself) refuses with nothing changed and no mutation frames", async () => {
+      const socket = new FakeSocket();
+      const daemon = multiTabDaemon();
+      installAutoResponder(socket, daemon.handler);
+      const client = new CdpClient(socket);
+
+      await expect(
+        renameNamedBrowserTab({ client, oldName: "alpha", newName: "beta", timeoutMs: 5_000 }),
+      ).rejects.toBeInstanceOf(BrowserTabRenameTargetExistsError);
+      await expect(
+        renameNamedBrowserTab({ client, oldName: "alpha", newName: "alpha", timeoutMs: 5_000 }),
+      ).rejects.toBeInstanceOf(BrowserTabRenameTargetExistsError);
+
+      const sent = socket.sentJson();
+      expect(sent.map((m) => m.method)).not.toContain("Target.createTarget");
+      expect(sent.map((m) => m.method)).not.toContain("Target.closeTarget");
+      for (const frame of sent) {
+        const expr = String(((frame.params ?? {}) as Record<string, unknown>).expression ?? "");
+        expect(expr).not.toContain("dirgha-browser-tab:rename");
+        expect(expr).not.toContain("dirgha-browser-tab:unregister");
+        expect(expr).not.toContain("dirgha-browser-tab:register");
+      }
+      expect(daemon.registryMaps.get("t-reg")).toEqual({
+        beta: "t-beta",
+        alpha: "t-alpha",
+        ghost: "t-gone",
+      });
+
+      client.close();
+    });
+
+    it("rename of an absent name throws BrowserTabNotFoundError and sends no mutation frames", async () => {
+      const socket = new FakeSocket();
+      const daemon = multiTabDaemon();
+      installAutoResponder(socket, daemon.handler);
+      const client = new CdpClient(socket);
+
+      await expect(
+        renameNamedBrowserTab({ client, oldName: "missing", newName: "gamma", timeoutMs: 5_000 }),
+      ).rejects.toBeInstanceOf(BrowserTabNotFoundError);
+      const sent = socket.sentJson();
+      expect(sent.map((m) => m.method)).not.toContain("Target.createTarget");
+      expect(sent.map((m) => m.method)).not.toContain("Target.closeTarget");
+      for (const frame of sent) {
+        const expr = String(((frame.params ?? {}) as Record<string, unknown>).expression ?? "");
+        expect(expr).not.toContain("dirgha-browser-tab:rename");
+      }
+      expect(daemon.registryMaps.get("t-reg")).toEqual({
+        beta: "t-beta",
+        alpha: "t-alpha",
+        ghost: "t-gone",
+      });
+
+      client.close();
+    });
+
+    it("rename of a stale registration is allowed and flagged stale (same dead targetId)", async () => {
+      const socket = new FakeSocket();
+      const daemon = multiTabDaemon();
+      installAutoResponder(socket, daemon.handler);
+      const client = new CdpClient(socket);
+
+      const result = await renameNamedBrowserTab({
+        client,
+        oldName: "ghost",
+        newName: "phantom",
+        timeoutMs: 5_000,
+      });
+
+      expect(result.renamed).toEqual({
+        oldName: "ghost",
+        newName: "phantom",
+        targetId: "t-gone",
+        stale: true,
+      });
+      expect(socket.sentJson().map((m) => m.method)).not.toContain("Target.closeTarget");
+      expect(socket.sentJson().map((m) => m.method)).not.toContain("Target.createTarget");
+      expect(daemon.registryMaps.get("t-reg")).toEqual({
+        beta: "t-beta",
+        alpha: "t-alpha",
+        phantom: "t-gone",
+      });
+      expect(daemon.targets.map((t) => t.targetId)).toEqual(["t-reg", "t-alpha", "t-beta"]);
+
+      client.close();
+    });
+
+    it("gate-enforce (requiresApproval) blocks rename before any mutation frame; advisory proceeds with a note", async () => {
+      // Enforce: blocked, registry untouched, zero mutation frames.
+      const socketEnforce = new FakeSocket();
+      const daemonEnforce = multiTabDaemon();
+      installAutoResponder(socketEnforce, daemonEnforce.handler);
+      const clientEnforce = new CdpClient(socketEnforce);
+      await expect(
+        renameNamedBrowserTab({
+          client: clientEnforce,
+          oldName: "alpha",
+          newName: "gamma",
+          timeoutMs: 5_000,
+          gateCheck: async () => ({
+            allowed: true,
+            requiresApproval: true,
+            enforce: true,
+            reason: "escalate (test)",
+          }),
+        }),
+      ).rejects.toBeInstanceOf(BrowserTabGateDeniedError);
+      const enforceSent = socketEnforce.sentJson();
+      expect(enforceSent.map((m) => m.method)).toEqual([
+        "Target.getTargets",
+        "Target.attachToTarget",
+        "Runtime.evaluate", // snapshot only — no rename frame after it
+      ]);
+      for (const frame of enforceSent) {
+        const expr = String(((frame.params ?? {}) as Record<string, unknown>).expression ?? "");
+        expect(expr).not.toContain("dirgha-browser-tab:rename");
+      }
+      expect(daemonEnforce.registryMaps.get("t-reg")).toEqual({
+        beta: "t-beta",
+        alpha: "t-alpha",
+        ghost: "t-gone",
+      });
+      clientEnforce.close();
+
+      // Advisory: proceeds, note surfaced.
+      const socketAdvisory = new FakeSocket();
+      const daemonAdvisory = multiTabDaemon();
+      installAutoResponder(socketAdvisory, daemonAdvisory.handler);
+      const clientAdvisory = new CdpClient(socketAdvisory);
+      const notes: string[] = [];
+      const result = await renameNamedBrowserTab({
+        client: clientAdvisory,
+        oldName: "alpha",
+        newName: "gamma",
+        timeoutMs: 5_000,
+        gateCheck: async () => ({
+          allowed: true,
+          requiresApproval: true,
+          enforce: false,
+          reason: "escalate (test)",
+        }),
+        onAdvisoryNote: (msg) => notes.push(msg),
+      });
+      expect(result.renamed).toEqual({
+        oldName: "alpha",
+        newName: "gamma",
+        targetId: "t-alpha",
+        stale: false,
+      });
+      expect(notes.join("")).toContain("rename-tab");
+      expect(notes.join("")).toContain('"alpha"');
+      expect(notes.join("")).toContain("would require approval");
+      clientAdvisory.close();
+    });
+
+    it("gc removes stale entries only (one unregister frame; live tabs/targets untouched)", async () => {
+      const socket = new FakeSocket();
+      const daemon = multiTabDaemon();
+      installAutoResponder(socket, daemon.handler);
+      const client = new CdpClient(socket);
+
+      const result = await gcNamedBrowserTabs({ client, timeoutMs: 5_000 });
+
+      expect(result.removed).toEqual([{ name: "ghost", targetId: "t-gone", stale: true }]);
+      expect(result.count).toBe(1);
+      expect(result.registryTargetId).toBe("t-reg");
+      const sent = socket.sentJson();
+      expect(sent.map((m) => m.method)).toEqual([
+        "Target.getTargets",
+        "Target.attachToTarget",
+        "Runtime.evaluate", // snapshot
+        "Runtime.evaluate", // unregister stale
+      ]);
+      expect(sent.map((m) => m.method)).not.toContain("Target.closeTarget");
+      expect(sent.map((m) => m.method)).not.toContain("Target.createTarget");
+      const unregisterExpr = String((sent[3].params as Record<string, unknown>).expression);
+      expect(unregisterExpr).toContain("dirgha-browser-tab:unregister");
+      expect(unregisterExpr).toContain('["ghost"]');
+      // Live entries and live targets untouched.
+      expect(daemon.registryMaps.get("t-reg")).toEqual({ beta: "t-beta", alpha: "t-alpha" });
+      expect(daemon.targets.map((t) => t.targetId)).toEqual(["t-reg", "t-alpha", "t-beta"]);
+      // --json shape is exactly removed+count.
+      expect(JSON.parse(JSON.stringify({ removed: result.removed, count: result.count }))).toEqual({
+        removed: [{ name: "ghost", targetId: "t-gone", stale: true }],
+        count: 1,
+      });
+
+      client.close();
+    });
+
+    it("gc with nothing stale removes nothing and sends no unregister frame", async () => {
+      const socket = new FakeSocket();
+      const daemon = makeFakeTabDaemon({
+        targets: [
+          {
+            targetId: "t-reg",
+            type: "page",
+            url: BROWSER_TAB_REGISTRY_URL,
+            title: BROWSER_TAB_REGISTRY_TITLE,
+          },
+          { targetId: "t-alpha", type: "page", url: "https://example.com/", title: "Example" },
+        ],
+        registryTargetId: "t-reg",
+        registryMap: { alpha: "t-alpha" },
+      });
+      installAutoResponder(socket, daemon.handler);
+      const client = new CdpClient(socket);
+
+      const result = await gcNamedBrowserTabs({ client, timeoutMs: 5_000 });
+
+      expect(result).toEqual({ removed: [], count: 0, registryTargetId: "t-reg" });
+      const sent = socket.sentJson();
+      expect(sent.map((m) => m.method)).toEqual([
+        "Target.getTargets",
+        "Target.attachToTarget",
+        "Runtime.evaluate",
+      ]);
+      for (const frame of sent) {
+        const expr = String(((frame.params ?? {}) as Record<string, unknown>).expression ?? "");
+        expect(expr).not.toContain("dirgha-browser-tab:unregister");
+      }
+      expect(daemon.registryMaps.get("t-reg")).toEqual({ alpha: "t-alpha" });
+      expect(daemon.targets.map((t) => t.targetId)).toEqual(["t-reg", "t-alpha"]);
+
+      client.close();
+    });
+
+    it("gc with no registry target collects nothing and sends only getTargets (no registry created)", async () => {
+      const socket = new FakeSocket();
+      const daemon = makeFakeTabDaemon();
+      installAutoResponder(socket, daemon.handler);
+      const client = new CdpClient(socket);
+
+      const result = await gcNamedBrowserTabs({ client, timeoutMs: 5_000 });
+
+      expect(result).toEqual({ removed: [], count: 0, registryTargetId: null });
+      expect(socket.sentJson().map((m) => m.method)).toEqual(["Target.getTargets"]);
+      expect(daemon.targets).toEqual([]);
+
+      client.close();
+    });
+
     it("--help at tabs/list/close level exits 0 with garbage binary and empty PATH (no daemon contact, no files)", async () => {
       process.env.TINYBROWSER_BINARY = join(cwd, "definitely-not-tinybrowser.exe");
       process.env.PATH = emptyPathDir;
@@ -2196,6 +2596,8 @@ describe("dirgha browser slice-5 named tabs (--tab)", () => {
       expect(group.code).toBe(0);
       expect(group.out).toContain("dirgha browser tabs list");
       expect(group.out).toContain("close <name|all>");
+      expect(group.out).toContain("rename <old> <new>");
+      expect(group.out).toContain("tabs gc");
       expect(group.err).toBe("");
 
       const list = await runTabs(["tabs", "list", "--help"]);
@@ -2210,9 +2612,23 @@ describe("dirgha browser slice-5 named tabs (--tab)", () => {
       expect(close.out).toContain("approval requirement blocks");
       expect(close.err).toBe("");
 
+      const rename = await runTabs(["tabs", "rename", "--help"]);
+      expect(rename.code).toBe(0);
+      expect(rename.out).toContain("usage: dirgha browser tabs rename <old> <new>");
+      expect(rename.out).toContain("{oldName,newName,targetId,stale}");
+      expect(rename.out).toContain("rename-tab");
+      expect(rename.err).toBe("");
+
+      const gc = await runTabs(["tabs", "gc", "--help"]);
+      expect(gc.code).toBe(0);
+      expect(gc.out).toContain("usage: dirgha browser tabs gc");
+      expect(gc.out).toContain("{removed:[{name,targetId,stale}],count}");
+      expect(gc.err).toBe("");
+
       const main = await runTabs(["--help"]);
       expect(main.code).toBe(0);
       expect(main.out).toContain("browser tabs list|close");
+      expect(main.out).toContain("list|close|rename|gc");
 
       expect(readdirSync(cwd)).toEqual([]);
     });
@@ -2225,6 +2641,12 @@ describe("dirgha browser slice-5 named tabs (--tab)", () => {
         { argv: ["tabs", "close"], needle: "missing <name|all>" },
         { argv: ["tabs", "close", "a", "b"], needle: "exactly one" },
         { argv: ["tabs", "close", "bad name"], needle: "invalid tab name" },
+        { argv: ["tabs", "rename"], needle: "missing <old> <new>" },
+        { argv: ["tabs", "rename", "alpha"], needle: "missing <new>" },
+        { argv: ["tabs", "rename", "a", "b", "c"], needle: "exactly two" },
+        { argv: ["tabs", "rename", "bad name", "gamma"], needle: "invalid old tab name" },
+        { argv: ["tabs", "rename", "alpha", "bad name"], needle: "invalid new tab name" },
+        { argv: ["tabs", "gc", "extra"], needle: "no positional" },
         { argv: ["tabs", "list", "--bogus"], needle: "unknown option" },
       ];
       for (const c of cases) {
@@ -2251,6 +2673,16 @@ describe("dirgha browser slice-5 named tabs (--tab)", () => {
       expect(close.code).toBe(1);
       expect(close.out).toBe("");
       expect(close.err).toContain("tinybrowser not found");
+
+      const rename = await runTabs(["tabs", "rename", "alpha", "gamma", "--json"]);
+      expect(rename.code).toBe(1);
+      expect(rename.out).toBe("");
+      expect(rename.err).toContain("tinybrowser not found");
+
+      const gc = await runTabs(["tabs", "gc", "--json"]);
+      expect(gc.code).toBe(1);
+      expect(gc.out).toBe("");
+      expect(gc.err).toContain("tinybrowser not found");
       expect(readdirSync(cwd)).toEqual([]);
     });
   });
