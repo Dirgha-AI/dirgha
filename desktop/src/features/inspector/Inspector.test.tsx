@@ -9,6 +9,7 @@ import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type {
+  Artifact,
   FileDiff,
   Item,
   MemoryEntrySummary,
@@ -147,11 +148,62 @@ function memoryRuntime(
   return { request, runtime: { request } as unknown as ClientRuntime };
 }
 
+const screenshotArtifact: Artifact = {
+  id: "artifact-browser-1",
+  threadId: thread.id,
+  turnId: null,
+  workflowRunId: null,
+  kind: "screenshot",
+  name: "screenshot.png",
+  mediaType: "image/png",
+  storagePath: "browser/screenshot.png",
+  byteSize: 5,
+  metadata: {},
+  createdAt: "2026-12-03T10:00:00Z",
+};
+
+const unrelatedArtifact: Artifact = {
+  id: "artifact-chart-1",
+  threadId: thread.id,
+  turnId: null,
+  workflowRunId: null,
+  kind: "image",
+  name: "chart.png",
+  mediaType: "image/png",
+  storagePath: "charts/chart.png",
+  byteSize: 5,
+  metadata: {},
+  createdAt: "2026-12-03T10:00:00Z",
+};
+
+function browserRuntime() {
+  const workbench = workbenchRuntime();
+  const request = vi.fn(
+    async (
+      method: string,
+      params: { artifactId?: string; offset?: number; path?: string },
+    ) => {
+      if (method === "artifact/read") {
+        return {
+          content: "aGVsbG8=",
+          directory: false,
+          truncated: false,
+          nextOffset: null,
+        };
+      }
+      return workbench.request(method, params);
+    },
+  );
+  return { request, runtime: { request } as unknown as ClientRuntime };
+}
+
 function TestInspector({
   runtime,
+  artifacts = [],
   initialTab = "files",
 }: {
   runtime: ClientRuntime;
+  artifacts?: Artifact[];
   initialTab?: DesktopInspectorTab;
 }) {
   const [tab, setTab] = useState<DesktopInspectorTab>(initialTab);
@@ -163,7 +215,7 @@ function TestInspector({
       turns={[]}
       items={[]}
       workflows={[]}
-      artifacts={[]}
+      artifacts={artifacts}
       selectedItemId={null}
       tab={tab}
       onSelectItem={vi.fn()}
@@ -323,6 +375,60 @@ describe("Inspector", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByText("Prefers dark mode")).toBeTruthy();
+  });
+
+  it("shows Browser guidance and a disabled takeover with no captures", async () => {
+    const { runtime } = workbenchRuntime();
+    render(<TestInspector runtime={runtime} initialTab="browser" />);
+
+    const tabs = screen.getAllByRole("tab");
+    expect(
+      screen.getByRole("tab", { name: /^browser/ }).getAttribute("aria-selected"),
+    ).toBe("true");
+    // Browser sits immediately after Preview, like the other top-level tabs.
+    const labels = tabs.map((tab) => tab.textContent?.trim());
+    expect(labels.indexOf("browser")).toBe(labels.indexOf("preview") + 1);
+
+    expect(
+      await screen.findByText(/dirgha browser <url> --screenshot <path>/),
+    ).toBeTruthy();
+    expect(screen.getByText(/Lokahi-gated/)).toBeTruthy();
+    expect(screen.getByText(/captures saved as artifacts in this thread appear here/)).toBeTruthy();
+
+    const takeover = screen.getByRole("button", {
+      name: "Take over live session",
+    }) as HTMLButtonElement;
+    expect(takeover.disabled).toBe(true);
+    expect(screen.getByText(/not wired yet/)).toBeTruthy();
+    expect(screen.getByText(/CLI drives the session/)).toBeTruthy();
+  });
+
+  it("lists a screenshot artifact and previews it when selected", async () => {
+    const { request, runtime } = browserRuntime();
+    render(
+      <TestInspector
+        runtime={runtime}
+        artifacts={[screenshotArtifact, unrelatedArtifact]}
+        initialTab="browser"
+      />,
+    );
+
+    const row = await screen.findByRole("button", { name: /screenshot\.png/ });
+    expect(row.textContent).toContain("2026");
+    // A generic image with no browser/screenshot signal is not a capture.
+    expect(screen.queryByRole("button", { name: /chart\.png/ })).toBeNull();
+    expect(screen.queryByText(/dirgha browser <url>/)).toBeNull();
+
+    fireEvent.click(row);
+    expect(await screen.findByAltText("screenshot.png")).toBeTruthy();
+    expect(request).toHaveBeenCalledWith("artifact/read", {
+      artifactId: "artifact-browser-1",
+      offset: 0,
+    });
+    const takeover = screen.getByRole("button", {
+      name: "Take over live session",
+    }) as HTMLButtonElement;
+    expect(takeover.disabled).toBe(true);
   });
 
   it("puts Verify third, after changes and files", async () => {

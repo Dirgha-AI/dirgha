@@ -362,6 +362,13 @@ const ZH_CN: Record<string, string> = {
   "inspector.tab.files": "文件",
   "inspector.tab.artifacts": "产物",
   "inspector.tab.preview": "预览",
+  "inspector.tab.browser": "浏览器",
+  "inspector.browser.eyebrow": "浏览器捕获",
+  "inspector.browser.title": "浏览器",
+  "inspector.browser.empty":
+    "暂无浏览器捕获。请运行 `dirgha browser <url> --screenshot <path>` —— 每个浏览器操作都受 Lokahi 门控，以产物形式保存到此线程的捕获将出现在这里。",
+  "inspector.browser.takeover": "接管实时会话",
+  "inspector.browser.takeoverReason": "实时接管尚未接入 —— 会话由 CLI 驱动。",
   "inspector.tab.trace": "追踪",
   "inspector.tab.memory": "记忆",
   "inspector.tab.tests": "测试",

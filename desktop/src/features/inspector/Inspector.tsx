@@ -15,6 +15,7 @@ import { confirmAction } from "../../platform/confirmAction";
 import { TerminalPanel } from "../workbench/TerminalPanel";
 import { useCodeWorkbench } from "../workbench/useCodeWorkbench";
 import { ArtifactsPanel } from "./ArtifactsPanel";
+import { BrowserPanel } from "./BrowserPanel";
 import { ChangesPanel } from "./ChangesPanel";
 import { DetailsPanel } from "./DetailsPanel";
 import { FilesPanel } from "./FilesPanel";
@@ -49,6 +50,7 @@ const tabs: DesktopInspectorTab[] = [
   "verify",
   "artifacts",
   "preview",
+  "browser",
   "trace",
   "memory",
   "tests",
@@ -163,6 +165,7 @@ export function Inspector({
     verify: t("inspector.tab.verify", "verify"),
     artifacts: t("inspector.tab.artifacts", "artifacts"),
     preview: t("inspector.tab.preview", "preview"),
+    browser: t("inspector.tab.browser", "browser"),
     trace: t("inspector.tab.trace", "trace"),
     memory: t("inspector.tab.memory", "memory"),
     tests: t("inspector.tab.tests", "tests"),
@@ -234,6 +237,13 @@ export function Inspector({
             artifact={previewArtifact}
             onClosePreview={() => setSelectedArtifactId(null)}
             onOpenArtifacts={() => onTabChange("artifacts")}
+          />
+        ) : null}
+        {tab === "browser" ? (
+          <BrowserPanel
+            key={`browser:${thread?.id ?? "no-thread"}`}
+            runtime={runtime}
+            artifacts={artifacts}
           />
         ) : null}
         {tab === "trace" ? (
