@@ -1,28 +1,49 @@
 /**
- * `dirgha browser <url>` — navigate the tinybrowser daemon to a URL and
- * save a PNG screenshot (Antigravity `/browser` parity, slice 1:
- * navigate + screenshot artifact only; no click/input yet).
+ * `dirgha browser <url>` — navigate the tinybrowser daemon to a URL,
+ * optionally run gated click/type actions, and save a PNG screenshot
+ * (Antigravity `/browser` parity; slice 2 adds click/type).
  *
  *   dirgha browser <url> [--screenshot <path>] [--out-dir <dir>]
  *                      [--binary <path>] [--json] [--timeout <ms>]
+ *                      [--click <css>] [--type <css> <text>]
  *
  * Flow: gate (below) → locate tinybrowser (never downloaded) → plain
  * `tinybrowser daemon start` (retry once with `--no-sandbox` only when
  * stderr/output names Landlock) → CDP over the global WebSocket
  * (`/json/version` → `Target.createTarget` → flattened
  * `Target.attachToTarget` → `Page.enable`/`Page.navigate` →
- * `Page.loadEventFired` → `Runtime.evaluate` title/href →
+ * `Page.loadEventFired` → gated actions in argv order → title/href →
  * `Page.captureScreenshot`) → write PNG → close target, and stop the
  * daemon only when this invocation started it.
+ *
+ * Slice-2 limits: at most one `--click` and one `--type` per invocation
+ * (a repeat is a usage error), applied in argv order after load and
+ * before the screenshot. Click does not wait for a load event the click
+ * itself may trigger; type only focuses the element (`scrollIntoView` +
+ * `focus`) and then sends `Input.insertText` — it does not clear any
+ * existing value, send key events, or submit forms.
  *
  * Gate seam (the non-negotiable invariant): before any binary probe,
  * navigation, or screenshot, the URL goes through the same Lokahi
  * decision path tools use — `createRuntimePermissionEngine(...).checkCall`
- * with a synthetic `browser`/`goto` tool call. Its `extractToolIntent`
- * maps that to `{tool:'browser', action:'network', target:<url>}`, so
- * manifest / WASM / policy checks evaluate the real URL. Modules are
- * resolved the way `main.ts` does (`loadConfig` + `resolveModulesConfig`)
- * so org locks and profile modes apply. This deliberately does NOT use
+ * with a synthetic `browser` tool call. Its `extractToolIntent`
+ * (safety/lokahi-runtime.ts, browser branch) picks the first non-empty
+ * of `url, href, endpoint, selector, action` as the target, so:
+ *   goto  input `{action:'goto', url}`                     (slice 1, unchanged)
+ *   click input `{action:'click', url:<currentUrl>, selector}` 
+ *   type  input `{action:'type',  url:<currentUrl>, selector}` (text is
+ *         deliberately NOT put in the gate input)
+ * all extract to `{tool:'browser', action:'network', target:<url>}` —
+ * the gate evaluates the (current) URL as a network target; the
+ * selector rides along for auditability but does not change the
+ * extracted intent. Acceptable for slice 2; a selector-aware intent
+ * would need a lokahi-runtime change. EACH click/type action is gated
+ * through `evaluateBrowserGate` immediately before it executes: a deny
+ * (or enforce-mode approval requirement) mid-sequence stops the run
+ * with exit 3, takes no screenshot, and reports the already-completed
+ * actions on stderr. Modules are resolved the way `main.ts` does
+ * (`loadConfig` + `resolveModulesConfig`) so org locks and profile
+ * modes apply. This deliberately does NOT use
  * `createHeadlessPermissionEngine`: that engine refuses `browser` by
  * design for LLM-initiated calls in `ask`/`verify`.
  *
@@ -37,10 +58,12 @@
  * the command proceeds with a loud stderr advisory naming the would-be
  * approval requirement. Denies (`allowed:false`) block in every mode.
  *
- * Exit codes: 0 ok · 1 usage/runtime · 2 tinybrowser binary absent ·
- * 3 permission-gate deny. `--json` success emits exactly
- * `{url, finalUrl, title, screenshotPath, bytes, sandboxDisabled}`;
- * all diagnostics go to stderr so stdout stays parseable.
+ * Exit codes: 0 ok · 1 usage/runtime (incl. action selector not found) ·
+ * 2 tinybrowser binary absent · 3 permission-gate deny. `--json` success
+ * emits `{url, finalUrl, title, screenshotPath, bytes, sandboxDisabled,
+ * actions}` — the slice-1 keys plus additive `actions:[{kind, selector,
+ * ok}]` (typed text is never included); all diagnostics go to stderr so
+ * stdout stays parseable.
  */
 
 import { execFile } from 'node:child_process';
@@ -57,16 +80,18 @@ import type { Subcommand } from './index.js';
 const execFileAsync = promisify(execFile);
 
 export const BROWSER_USAGE = [
-  'usage: dirgha browser <url> [--screenshot <path>] [--out-dir <dir>] [--binary <path>] [--json] [--timeout <ms>]',
+  'usage: dirgha browser <url> [--screenshot <path>] [--out-dir <dir>] [--binary <path>] [--json] [--timeout <ms>] [--click <css-selector>] [--type <css-selector> <text>]',
   '  <url>              http(s) URL to navigate to (required)',
   '  --screenshot <p>   Write the PNG screenshot to this exact path',
   '  --out-dir <dir>    Directory for the default screenshot name (default: ./dirgha-browser)',
   '  --binary <path>    Path to the tinybrowser binary (default: $TINYBROWSER_BINARY, else `tinybrowser` on PATH)',
-  '  --json             Machine-readable: {url,finalUrl,title,screenshotPath,bytes,sandboxDisabled}',
+  '  --click <sel>      Click the element matching the CSS selector, after load (slice 2: at most one)',
+  '  --type <sel> <txt> Focus the element matching the CSS selector and insert <txt> (slice 2: at most one)',
+  '  --json             Machine-readable: {url,finalUrl,title,screenshotPath,bytes,sandboxDisabled,actions:[{kind,selector,ok}]}',
   '  --timeout <ms>     Navigation/load timeout in milliseconds (default: 30000)',
   '  -h, --help         Show this help',
   '  Exit codes: 0 ok · 1 usage/runtime · 2 tinybrowser not found · 3 denied by the permission gate',
-  '  Slice 1 is navigate + screenshot only (no click/input). tinybrowser is never downloaded.',
+  '  Actions run in argv order after navigate+load, before the screenshot, and each is permission-gated. tinybrowser is never downloaded.',
 ].join('\n');
 
 export const TINYBROWSER_INSTALL_URL = 'https://github.com/tinybrowser-dev/tinybrowser';
@@ -78,22 +103,47 @@ const DEFAULT_TIMEOUT_MS = 30_000;
 // Argument parsing (pure)
 // ---------------------------------------------------------------------------
 
+/** One gated page action requested on the command line (slice 2). */
+export type BrowserActionSpec =
+  | { kind: 'click'; selector: string }
+  | { kind: 'type'; selector: string; text: string };
+
+/** One completed page action, as recorded in `--json` output. */
+export interface BrowserActionResult {
+  kind: 'click' | 'type';
+  selector: string;
+  ok: boolean;
+}
+
 export interface BrowserArgs {
   url?: string;
   screenshot?: string;
   outDir?: string;
   binary?: string;
+  /** `--click <css-selector>` (slice 2: at most one). */
+  click?: string;
+  /** `--type <css-selector> <text>` selector (slice 2: at most one). */
+  typeSelector?: string;
+  /** `--type <css-selector> <text>` text. */
+  typeText?: string;
+  /** Requested actions in argv order (click/type aliases above mirror these). */
+  actions: BrowserActionSpec[];
   json: boolean;
   timeoutMs: number;
   help: boolean;
   error?: string;
 }
 
-const VALUE_FLAGS = new Set(['screenshot', 'out-dir', 'binary', 'timeout']);
+const VALUE_FLAGS = new Set(['screenshot', 'out-dir', 'binary', 'timeout', 'click']);
 
 /** Pure argv parser for the browser subcommand tail. Never throws. */
 export function parseBrowserArgs(argv: string[]): BrowserArgs {
-  const out: BrowserArgs = { json: false, timeoutMs: DEFAULT_TIMEOUT_MS, help: false };
+  const out: BrowserArgs = {
+    json: false,
+    timeoutMs: DEFAULT_TIMEOUT_MS,
+    help: false,
+    actions: [],
+  };
   const positionals: string[] = [];
   let endOfFlags = false;
 
@@ -119,6 +169,41 @@ export function parseBrowserArgs(argv: string[]): BrowserArgs {
       const eq = arg.indexOf('=');
       const name = eq >= 0 ? arg.slice(2, eq) : arg.slice(2);
       const inlineValue = eq >= 0 ? arg.slice(eq + 1) : undefined;
+      if (name === 'type') {
+        // `--type <css-selector> <text>` (or `--type=<css-selector> <text>`):
+        // the only two-value flag. The text is taken literally even when it
+        // starts with a single '-'; a `--…` token there means the text was
+        // omitted. Slice 2 allows a single --type.
+        if (out.typeSelector !== undefined) {
+          return {
+            ...out,
+            error: '--type may only be specified once (slice 2 limit: single --type)',
+          };
+        }
+        let selector: string;
+        if (inlineValue !== undefined) {
+          if (inlineValue.length === 0) {
+            return { ...out, error: '--type requires <css-selector> <text>' };
+          }
+          selector = inlineValue;
+        } else {
+          const next = argv[i + 1];
+          if (next === undefined || next.startsWith('-')) {
+            return { ...out, error: '--type requires <css-selector> <text>' };
+          }
+          selector = next;
+          i++;
+        }
+        const text = argv[i + 1];
+        if (text === undefined || text.startsWith('--')) {
+          return { ...out, error: '--type requires <css-selector> <text>' };
+        }
+        i++;
+        out.typeSelector = selector;
+        out.typeText = text;
+        out.actions.push({ kind: 'type', selector, text });
+        continue;
+      }
       if (!VALUE_FLAGS.has(name)) {
         return { ...out, error: `unknown option: --${name}` };
       }
@@ -139,6 +224,16 @@ export function parseBrowserArgs(argv: string[]): BrowserArgs {
       if (name === 'screenshot') out.screenshot = value;
       else if (name === 'out-dir') out.outDir = value;
       else if (name === 'binary') out.binary = value;
+      else if (name === 'click') {
+        if (out.click !== undefined) {
+          return {
+            ...out,
+            error: '--click may only be specified once (slice 2 limit: single --click)',
+          };
+        }
+        out.click = value;
+        out.actions.push({ kind: 'click', selector: value });
+      }
       else if (name === 'timeout') {
         if (!/^\d+$/.test(value) || Number.parseInt(value, 10) <= 0) {
           return { ...out, error: `--timeout must be a positive integer (got "${value}")` };
@@ -338,6 +433,183 @@ export function parseEvaluateStringValue(result: unknown): string {
   if (typeof value === 'string') return value;
   if (value === undefined || value === null) return '';
   return String(value);
+}
+
+// ---------------------------------------------------------------------------
+// Gated page actions (slice 2): click / type
+// ---------------------------------------------------------------------------
+
+/** `Runtime.evaluate` expression for a click; throws in-page when absent. */
+export function buildClickExpression(selector: string): string {
+  return (
+    `(() => { const el = document.querySelector(${JSON.stringify(selector)}); ` +
+    `if (!el) throw new Error("dirgha browser: click selector not found: " + ${JSON.stringify(selector)}); ` +
+    `el.click(); return "ok"; })()`
+  );
+}
+
+/** `Runtime.evaluate` expression that scrolls to + focuses an element for typing. */
+export function buildFocusExpression(selector: string): string {
+  return (
+    `(() => { const el = document.querySelector(${JSON.stringify(selector)}); ` +
+    `if (!el) throw new Error("dirgha browser: type selector not found: " + ${JSON.stringify(selector)}); ` +
+    `el.scrollIntoView({ block: "center" }); el.focus(); return "ok"; })()`
+  );
+}
+
+/** Minimal CDP surface `executeBrowserActions` needs (satisfied by CdpClient). */
+export interface BrowserCdpRequester {
+  request(
+    method: string,
+    params?: Record<string, unknown>,
+    sessionId?: string,
+    timeoutMs?: number,
+  ): Promise<unknown>;
+}
+
+export interface BrowserActionGateDecision {
+  allowed: boolean;
+  requiresApproval: boolean;
+  enforce: boolean;
+  reason: string;
+}
+
+export type BrowserActionGateCheck = (
+  action: BrowserActionSpec,
+  currentUrl: string,
+) => Promise<BrowserActionGateDecision>;
+
+/**
+ * A per-action gate verdict blocked execution. Carries the actions that
+ * already completed so the caller can report them on stderr (the run
+ * stops there: no further actions, no screenshot, exit 3).
+ */
+export class BrowserGateDeniedError extends Error {
+  readonly completed: BrowserActionResult[];
+  readonly action: BrowserActionSpec;
+  constructor(message: string, completed: BrowserActionResult[], action: BrowserActionSpec) {
+    super(message);
+    this.name = 'BrowserGateDeniedError';
+    this.completed = completed;
+    this.action = action;
+  }
+}
+
+export function formatCompletedActions(completed: readonly BrowserActionResult[]): string {
+  if (completed.length === 0) return '(none)';
+  return completed.map((a) => `${a.kind} ${JSON.stringify(a.selector)} ok`).join('; ');
+}
+
+function actionLabel(action: BrowserActionSpec): string {
+  return `${action.kind} ${JSON.stringify(action.selector)}`;
+}
+
+/**
+ * Gate, then execute, each action in order. See the file header for the
+ * gate-intent shape. Execution errors (selector not found, CDP failure)
+ * throw a plain Error — the caller maps those to exit 1; gate blocks
+ * throw BrowserGateDeniedError (-> exit 3) with `completed` attached.
+ * Typed text is never put in the gate input, the result records, or
+ * any error message.
+ */
+export async function executeBrowserActions(opts: {
+  client: BrowserCdpRequester;
+  sessionId: string;
+  actions: readonly BrowserActionSpec[];
+  timeoutMs: number;
+  currentUrl: string;
+  gateCheck: BrowserActionGateCheck;
+  onAdvisoryNote?: (message: string) => void;
+  /** Re-read `location.href` after each action (a click may navigate). */
+  refreshCurrentUrlFromPage?: boolean;
+}): Promise<{ actions: BrowserActionResult[]; currentUrl: string }> {
+  const completed: BrowserActionResult[] = [];
+  let currentUrl = opts.currentUrl;
+
+  for (const action of opts.actions) {
+    let decision: BrowserActionGateDecision;
+    try {
+      decision = await opts.gateCheck(action, currentUrl);
+    } catch (err) {
+      throw new BrowserGateDeniedError(
+        `${actionLabel(action)}: gate evaluation failed: ${describeError(err)}`,
+        [...completed],
+        action,
+      );
+    }
+    if (!decision.allowed) {
+      throw new BrowserGateDeniedError(
+        `${actionLabel(action)}: ${decision.reason}`,
+        [...completed],
+        action,
+      );
+    }
+    if (decision.requiresApproval && decision.enforce) {
+      throw new BrowserGateDeniedError(
+        `${actionLabel(action)}: approval required (${decision.reason}); ` +
+          'this one-shot command cannot collect approvals - use the interactive/agent flow',
+        [...completed],
+        action,
+      );
+    }
+    if (decision.requiresApproval) {
+      opts.onAdvisoryNote?.(
+        `dirgha browser: note: ${actionLabel(action)} would require approval in enforce mode ` +
+          `(${decision.reason}); proceeding on explicit invocation (lokahi mode != enforce)\n`,
+      );
+    }
+
+    try {
+      if (action.kind === 'click') {
+        parseEvaluateStringValue(
+          await opts.client.request(
+            'Runtime.evaluate',
+            { expression: buildClickExpression(action.selector), returnByValue: true },
+            opts.sessionId,
+            opts.timeoutMs,
+          ),
+        );
+      } else {
+        parseEvaluateStringValue(
+          await opts.client.request(
+            'Runtime.evaluate',
+            { expression: buildFocusExpression(action.selector), returnByValue: true },
+            opts.sessionId,
+            opts.timeoutMs,
+          ),
+        );
+        await opts.client.request(
+          'Input.insertText',
+          { text: action.text },
+          opts.sessionId,
+          opts.timeoutMs,
+        );
+      }
+    } catch (err) {
+      const detail = err instanceof Error ? err.message.split('\n')[0] : String(err);
+      throw new Error(`${actionLabel(action)} failed: ${detail}`);
+    }
+
+    completed.push({ kind: action.kind, selector: action.selector, ok: true });
+
+    if (opts.refreshCurrentUrlFromPage) {
+      try {
+        const href = parseEvaluateStringValue(
+          await opts.client.request(
+            'Runtime.evaluate',
+            { expression: 'location.href', returnByValue: true },
+            opts.sessionId,
+            opts.timeoutMs,
+          ),
+        );
+        if (href) currentUrl = href;
+      } catch {
+        /* best-effort: keep the last known URL for the next gate check */
+      }
+    }
+  }
+
+  return { actions: completed, currentUrl };
 }
 
 export interface CdpSocketLike {
@@ -632,9 +904,17 @@ function describeError(err: unknown): string {
 // Permission gate (see header for the seam rationale)
 // ---------------------------------------------------------------------------
 
+/**
+ * Gate one browser action. `action` defaults to `goto` (slice-1 call
+ * shape and input are unchanged); `click`/`type` pass
+ * `{action, url, selector}` — `extractToolIntent` maps all three to a
+ * `network` check on `url` (see header). Typed text is never included.
+ */
 export async function evaluateBrowserGate(
   cwd: string,
   url: string,
+  action: 'goto' | 'click' | 'type' = 'goto',
+  selector?: string,
 ): Promise<PermissionDecision & { enforce: boolean }> {
   const config = await loadConfig(cwd);
   const resolved = resolveModulesConfig({
@@ -663,9 +943,14 @@ export async function evaluateBrowserGate(
   });
   return {
     ...engine.checkCall({
-      id: 'dirgha-browser-goto',
+      id: `dirgha-browser-${action}`,
       name: 'browser',
-      input: { action: 'goto', url },
+      input:
+        action === 'goto'
+          ? { action: 'goto', url }
+          : selector !== undefined
+            ? { action, url, selector }
+            : { action, url },
     }),
     enforce,
   };
@@ -677,7 +962,7 @@ export async function evaluateBrowserGate(
 
 export const browserSubcommand: Subcommand = {
   name: 'browser',
-  description: 'Navigate tinybrowser to a URL and save a PNG screenshot (navigate + screenshot only)',
+  description: 'Navigate tinybrowser to a URL, optionally click/type, and save a PNG screenshot',
   async run(argv, ctx): Promise<number> {
     // Help first (T-333 pattern): zero side effects — do not even probe
     // the tinybrowser binary, load config, or touch the filesystem.
@@ -703,7 +988,7 @@ export const browserSubcommand: Subcommand = {
       return 1;
     }
     if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
-      stderr.write(`dirgha browser: only http(s) URLs are supported in slice 1 (got "${args.url}")\n`);
+      stderr.write(`dirgha browser: only http(s) URLs are supported (got "${args.url}")\n`);
       return 1;
     }
 
@@ -802,6 +1087,32 @@ export const browserSubcommand: Subcommand = {
       }
       await loadPromise;
 
+      // Slice 2: gated click/type actions, in argv order, after load and
+      // before the screenshot. Each action re-gates against the current
+      // URL (refreshed from the page after every action) immediately
+      // before it executes; a gate block throws BrowserGateDeniedError
+      // (handled below: exit 3, no screenshot), an execution failure
+      // (e.g. selector not found) throws a plain Error (-> exit 1).
+      let currentUrl = parsedUrl.href;
+      let completedActions: BrowserActionResult[] = [];
+      if (args.actions.length > 0) {
+        const executed = await executeBrowserActions({
+          client,
+          sessionId,
+          actions: args.actions,
+          timeoutMs: args.timeoutMs,
+          currentUrl,
+          gateCheck: (action, url) =>
+            evaluateBrowserGate(cwd, url, action.kind, action.selector),
+          onAdvisoryNote: (message) => {
+            stderr.write(message);
+          },
+          refreshCurrentUrlFromPage: true,
+        });
+        completedActions = executed.actions;
+        currentUrl = executed.currentUrl;
+      }
+
       const title = parseEvaluateStringValue(
         await client.request(
           'Runtime.evaluate',
@@ -818,7 +1129,7 @@ export const browserSubcommand: Subcommand = {
             sessionId,
             args.timeoutMs,
           ),
-        ) || parsedUrl.href;
+        ) || currentUrl;
 
       const shot = (await client.request(
         'Page.captureScreenshot',
@@ -847,6 +1158,7 @@ export const browserSubcommand: Subcommand = {
         screenshotPath,
         bytes: png.length,
         sandboxDisabled,
+        actions: completedActions,
       };
 
       if (args.json) {
@@ -856,13 +1168,26 @@ export const browserSubcommand: Subcommand = {
         stdout.write(`final: ${result.finalUrl}\n`);
         stdout.write(`title: ${result.title || '(none)'}\n`);
         stdout.write(`screenshot: ${result.screenshotPath} (${result.bytes} bytes)\n`);
+        if (result.actions.length > 0) {
+          stdout.write(`actions: ${formatCompletedActions(result.actions)}\n`);
+        }
         if (result.sandboxDisabled) {
           stdout.write('sandbox: disabled (host kernel lacks Landlock)\n');
         }
       }
     } catch (err) {
-      exitCode = 1;
-      stderr.write(`dirgha browser: ${describeError(err)}\n`);
+      if (err instanceof BrowserGateDeniedError) {
+        // Mid-sequence gate block: stop, no screenshot (we never got
+        // there), exit 3, and report what already ran.
+        exitCode = 3;
+        stderr.write(`dirgha browser: denied by permission gate: ${err.message}\n`);
+        stderr.write(
+          `dirgha browser: already completed actions: ${formatCompletedActions(err.completed)}\n`,
+        );
+      } else {
+        exitCode = 1;
+        stderr.write(`dirgha browser: ${describeError(err)}\n`);
+      }
     } finally {
       if (client && targetId) {
         try {
