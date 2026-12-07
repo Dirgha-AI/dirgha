@@ -9,6 +9,12 @@ import { spawn } from "node:child_process";
 import type { Tool } from "./registry.js";
 import type { ToolResult } from "../kernel/types.js";
 import { isValidCwdPath } from "../utils/fs.js";
+import {
+  isSandboxEnabled,
+  policyFromContext,
+  sandboxReady,
+  sandboxRefusal,
+} from "../safety/sandbox/policy.js";
 
 type Op = "status" | "diff" | "log" | "branch" | "show";
 
@@ -54,6 +60,45 @@ export const gitTool: Tool = {
       const check = isValidCwdPath(ctx.cwd, input.cwd);
       if (!check.valid) return { content: check.error, isError: true };
       cwd = check.resolved;
+    }
+    // Sandbox routing mirrors shell.ts: an enabled policy runs git
+    // through the platform adapter (cwd the only writable path, network
+    // per policy) and fails closed when no real sandbox is available.
+    // This tool's docs always claimed git was confined in auto/strict
+    // mode; it spawned directly before, so the claim is now made true.
+    const policy = policyFromContext(ctx);
+    if (isSandboxEnabled(policy)) {
+      if (!(await sandboxReady(ctx.sandbox)) || !ctx.sandbox) {
+        return {
+          content: sandboxRefusal(policy, ctx.sandbox),
+          data: { op: input.op, exitCode: -1 },
+          isError: true,
+        };
+      }
+      try {
+        const sandboxed = await ctx.sandbox.exec({
+          command: ["git", ...full],
+          cwd,
+          env: ctx.env,
+          writablePaths: [cwd],
+          networkAllowed: policy.networkAllowed,
+          timeoutMs: 60_000,
+          signal: ctx.signal,
+        });
+        return {
+          content: [sandboxed.stdout, sandboxed.stderr]
+            .filter((s) => s && s.length > 0)
+            .join("\n"),
+          data: { op: input.op, exitCode: sandboxed.exitCode },
+          isError: sandboxed.exitCode !== 0,
+        };
+      } catch (err) {
+        return {
+          content: `Sandbox exec failed (${policy.mode}): ${err instanceof Error ? err.message : String(err)}`,
+          data: { op: input.op, exitCode: -1 },
+          isError: true,
+        };
+      }
     }
     const result = await run("git", full, cwd, ctx.env, ctx.signal);
     return {

@@ -207,8 +207,9 @@ afterEach(() => {
 describe("NoopSandbox (explicitly-accepted no-isolation fallback)", () => {
   // NoopSandbox runs the command verbatim as the current user with NO
   // isolation. It is only ever "safe" when the caller explicitly accepted
-  // no sandbox — DIRGHA_SANDBOX=noop, or shell.ts sandboxMode off/auto.
-  // Strict mode refuses any adapter whose platform is 'noop'. What noop
+  // no sandbox — DIRGHA_SANDBOX=noop, or shell.ts sandboxMode off.
+  // Enabled modes (auto/strict) refuse any adapter whose platform is 'noop'.
+  // What noop
   // DOES guarantee is pinned here: verbatim command, cwd/env pass-through,
   // piped stdio, SIGKILL on timeout and on abort, exit-code mapping, and
   // resolve (never reject) on spawn errors.

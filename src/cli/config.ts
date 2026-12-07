@@ -78,18 +78,29 @@ export interface DirghaConfig {
    */
   alternateBuffer?: boolean;
   /**
-   * Sandbox mode for tools that spawn external commands (shell, git,
-   * lsp). Default `off` = current behaviour, no containment. `auto`
-   * confines spawnable tools to the cwd via the platform sandbox
-   * (bwrap on Linux, sandbox-exec on macOS, JobObject on Windows)
-   * with network allowed. `strict` adds a network ban. Toggle live
-   * via `/sandbox <mode>`.
+   * Sandbox mode for tools that spawn external commands (shell, git).
+   * Default `off` = current behaviour, no containment. `auto` and
+   * `strict` confine spawnable tools to the cwd via the platform
+   * sandbox (bubblewrap/Landlock on Linux, Seatbelt on macOS; Windows
+   * has no containment helper yet, so an enabled mode refuses there)
+   * and FAIL CLOSED: with no real sandbox available the command is
+   * refused rather than run uncontained. Network is denied by default
+   * in both; `strict` always denies it (see `sandboxNetworkAllowed`
+   * for the auto-mode opt-in). Toggle live via `/sandbox <mode>`, or
+   * per-invocation with `--sandbox=<mode>`.
    *
    * fs-read / fs-write / fs-edit / search-glob still run inline JS
    * and are not affected by this setting today (path-allowlist work
    * is queued for a follow-up release).
    */
   sandbox?: "off" | "auto" | "strict";
+  /**
+   * Network opt-in for sandboxed tool execution. Only honoured in
+   * `sandbox: "auto"` mode; `strict` ignores it and always denies.
+   * Defaults to false (network denied). Set true in config, via
+   * `--sandbox-allow-network`, or DIRGHA_SANDBOX_NETWORK=allow.
+   */
+  sandboxNetworkAllowed?: boolean;
   /**
    * Persisted execution mode. Defaults to 'act' (normal execution).
    * Changed live via /mode; also honoured by fresh sessions.
@@ -205,6 +216,7 @@ export const DEFAULT_CONFIG: DirghaConfig = {
   kbAutoInject: true,
   alternateBuffer: false,
   sandbox: "off",
+  sandboxNetworkAllowed: false,
   profile: "developer",
   modules: structuredClone(DEFAULT_MODULES_CONFIG),
 };
@@ -396,6 +408,32 @@ function readEnvOverrides(): Partial<DirghaConfig> {
   ) {
     out.mode = modeEnv as "plan" | "act" | "yolo" | "verify" | "ask";
   }
+  const sandboxEnv = process.env.DIRGHA_SANDBOX_MODE;
+  if (
+    sandboxEnv === "off" ||
+    sandboxEnv === "auto" ||
+    sandboxEnv === "strict"
+  ) {
+    out.sandbox = sandboxEnv;
+  }
+  // DIRGHA_SANDBOX_NETWORK: allow|deny (plus true/false/1/0). Anything
+  // unrecognised leaves the field unset so resolution defaults to deny.
+  const sandboxNetEnv = process.env.DIRGHA_SANDBOX_NETWORK?.trim().toLowerCase();
+  if (
+    sandboxNetEnv === "allow" ||
+    sandboxNetEnv === "true" ||
+    sandboxNetEnv === "1" ||
+    sandboxNetEnv === "yes"
+  ) {
+    out.sandboxNetworkAllowed = true;
+  } else if (
+    sandboxNetEnv === "deny" ||
+    sandboxNetEnv === "false" ||
+    sandboxNetEnv === "0" ||
+    sandboxNetEnv === "no"
+  ) {
+    out.sandboxNetworkAllowed = false;
+  }
   if (process.env.DIRGHA_EMBEDDINGS_ENDPOINT) {
     out.embeddingsEndpoint = process.env.DIRGHA_EMBEDDINGS_ENDPOINT;
   }
@@ -491,6 +529,23 @@ function validate(cfg: DirghaConfig): void {
     process.stderr.write(
       "[dirgha] warn: model is empty; LLM calls will fail\n",
     );
+  }
+  // A hand-edited config with an unknown sandbox mode must not silently
+  // widen or narrow anything beyond a visible warning + the default.
+  // (The --sandbox CLI flag, by contrast, is a hard error — see main.ts.)
+  if (
+    cfg.sandbox !== undefined &&
+    cfg.sandbox !== "off" &&
+    cfg.sandbox !== "auto" &&
+    cfg.sandbox !== "strict"
+  ) {
+    process.stderr.write(
+      `[dirgha] warn: unknown sandbox mode "${String(cfg.sandbox)}" in config; using "off". Valid: off | auto | strict\n`,
+    );
+    cfg.sandbox = "off";
+  }
+  if (typeof cfg.sandboxNetworkAllowed !== "boolean") {
+    cfg.sandboxNetworkAllowed = false;
   }
 }
 

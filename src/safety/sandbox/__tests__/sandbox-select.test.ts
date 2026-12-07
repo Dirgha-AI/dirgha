@@ -315,7 +315,7 @@ describe("selectSandbox — the fail-closed contract", () => {
   it("what the noop fallback actually guarantees: nothing about isolation, everything labeled", async () => {
     // NoopSandbox is only ever safe when the caller explicitly accepted
     // running without a sandbox — via DIRGHA_SANDBOX=noop, or shell.ts's
-    // sandboxMode "off"/"auto" fallback paths. Its guarantees are:
+    // sandboxMode "off" path. Its guarantees are:
     // honest 'noop' platform labeling, verbatim command execution, and
     // timeout/abort kills (pinned in sandbox-adapters.test.ts). It
     // guarantees ZERO isolation; strict mode refuses it.

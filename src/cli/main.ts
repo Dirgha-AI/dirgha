@@ -99,6 +99,41 @@ async function main(): Promise<void> {
     exit(0);
   }
 
+  // Sandbox policy flags: `--sandbox=<off|auto|strict>` plus the network
+  // opt-in/out switches `--sandbox-allow-network` /
+  // `--sandbox-deny-network`. A bad --sandbox value is a hard error here:
+  // silently degrading a containment request to "off" would run commands
+  // the user explicitly asked to confine. Valid values are propagated
+  // through the process env (the same route --yolo/--mode use) so that
+  // subcommand paths (ask, verify, ...) whose executors resolve policy
+  // from DIRGHA_SANDBOX_MODE/DIRGHA_SANDBOX_NETWORK inherit them, and so
+  // the config loader's env layer picks them up for the main path.
+  // `--sandbox` is not a boolean flag, so `flags.sandbox === true` means
+  // the user wrote it with no value (`dirgha --sandbox "prompt"` would
+  // instead consume the prompt as the value and fail validation below).
+  if (flags.sandbox !== undefined) {
+    const sandboxModes = ["off", "auto", "strict"] as const;
+    if (
+      flags.sandbox === true ||
+      typeof flags.sandbox !== "string" ||
+      !(sandboxModes as readonly string[]).includes(flags.sandbox)
+    ) {
+      process.stderr.write(
+        `dirgha: invalid --sandbox value ${JSON.stringify(flags.sandbox)}. Valid: off | auto | strict\n`,
+      );
+      exit(1);
+    }
+    process.env["DIRGHA_SANDBOX_MODE"] = flags.sandbox;
+  }
+  if (flags["sandbox-allow-network"] === true) {
+    process.env["DIRGHA_SANDBOX_NETWORK"] = "allow";
+  }
+  if (flags["sandbox-deny-network"] === true) {
+    // Deny wins when both switches are given: narrowing is the safe
+    // direction for a network policy.
+    process.env["DIRGHA_SANDBOX_NETWORK"] = "deny";
+  }
+
   // Stage 1: subcommand/dispatch-only modules. Loaded after the
   // help/version exits above, before BYOK hydration and dispatch — the
   // same order their side effects ran in when they were static imports.
@@ -348,6 +383,8 @@ async function main(): Promise<void> {
   const { createSessionStore } = await import("../context/session.js");
   const { builtInTools, createToolExecutor, createToolRegistry } =
     await import("../tools/index.js");
+  const { resolveSandboxPolicy } =
+    await import("../safety/sandbox/policy.js");
   const { createEventStream } = await import("../kernel/event-stream.js");
   const { runAgentLoop } = await import("../kernel/agent-loop.js");
   const { builtinSlashCommands } = await import("./slash/index.js");
@@ -763,7 +800,14 @@ async function main(): Promise<void> {
     cwd: cwd(),
     sessionId,
     permission: permissionEngine,
-    sandboxMode: config.sandbox ?? "off",
+    // Config already folded the env layer (DIRGHA_SANDBOX_MODE /
+    // DIRGHA_SANDBOX_NETWORK, which the --sandbox* flags above also set),
+    // so resolve with an empty env: config is the top layer here.
+    sandboxPolicy: resolveSandboxPolicy({
+      mode: config.sandbox ?? "off",
+      networkAllowed: config.sandboxNetworkAllowed,
+      env: {},
+    }),
     lazyLoadPromise: mcpLoadPromise,
   });
   const sanitized = registry.sanitize({ descriptionLimit: 200 });
