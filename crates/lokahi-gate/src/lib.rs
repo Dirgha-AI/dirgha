@@ -12,7 +12,7 @@
 //!   host key management (external private seed, workspace public key) and on-disk JSONL persistence.
 //! - **WebAssembly (`wasm32-unknown-unknown`) C-ABI Exports** for portable execution in Firefox MV3 & host runtimes.
 
-use dirgha_core::{harden_private_paths, SafetyClass};
+use dirgha_core::{harden_private_paths, MlDsaSigningKey, SafetyClass, SignatureAlg};
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 #[cfg(not(target_family = "wasm"))]
 use fs2::FileExt;
@@ -1363,7 +1363,16 @@ pub struct AuditEntry {
     pub verdict: GateVerdict,
     pub prev_hash: String,
     pub entry_hash: String,
+    /// Signature algorithm identifier (`ed25519`, `ml-dsa-44`, or `ml-dsa-65`), inside the
+    /// hashed entry material when present. Absent on legacy entries, which verify as
+    /// Ed25519 under their original material (T-291).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alg: Option<String>,
+    /// Signer public key in the encoding `alg` names (32-byte Ed25519 key, or FIPS 204
+    /// pkEncode bytes for ML-DSA). Field name retained for wire compatibility.
     pub ed25519_pubkey_hex: String,
+    /// Signature over `entry_hash` in the encoding `alg` names (64-byte Ed25519, or
+    /// FIPS 204 sigEncode bytes for ML-DSA).
     pub ed25519_sig_hex: String,
 }
 
@@ -1397,6 +1406,12 @@ pub struct AuditLedger {
     entries: Vec<AuditEntry>,
     signing_key: Option<SigningKey>,
     trusted_public_key: Option<[u8; 32]>,
+    /// Optional ML-DSA entry-signing key (T-291). When set, new entries are ML-DSA-sealed
+    /// and carry `alg`; the persisted workspace flow (Ed25519 trust anchor + tip) is
+    /// unchanged and never sets this. Verification accepts mixed Ed25519/ML-DSA chains
+    /// when both trust anchors are present.
+    ml_dsa_signing_key: Option<MlDsaSigningKey>,
+    trusted_ml_dsa_public_key: Option<(SignatureAlg, Vec<u8>)>,
     persistence: Option<AuditPersistence>,
 }
 
@@ -1411,7 +1426,17 @@ fn audit_entry_material(entry: &AuditEntry) -> io::Result<String> {
     let approval_nonce = serde_json::to_string(&entry.approval_nonce).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
     let verdict = serde_json::to_string(&entry.verdict).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
     let prev_hash = serde_json::to_string(&entry.prev_hash).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
-    Ok(format!("[\"{RUST_AUDIT_ENTRY_DOMAIN}\",{},{},{prev_hash},{tool_name},{action_digest},{safety_class},{approval_nonce},{verdict}]", entry.hash_version, entry.seq))
+    let base = format!("[\"{RUST_AUDIT_ENTRY_DOMAIN}\",{},{},{prev_hash},{tool_name},{action_digest},{safety_class},{approval_nonce},{verdict}", entry.hash_version, entry.seq);
+    // `alg` rides in the hashed material for every entry that carries it, so the
+    // signature covers the algorithm choice. Legacy entries (no `alg`) reproduce their
+    // original material exactly and keep verifying as Ed25519.
+    match &entry.alg {
+        Some(alg) => {
+            let alg = serde_json::to_string(alg).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
+            Ok(format!("{base},{alg}]"))
+        }
+        None => Ok(format!("{base}]")),
+    }
 }
 
 fn audit_tip_material(tip: &AuditTip) -> String {
@@ -1599,7 +1624,24 @@ impl AuditLedger {
     pub fn with_seed(_seed: impl Into<String>) -> Self {
         let signing_key = derive_ed25519_signing_key("unit-test-random-key");
         let trusted_public_key = signing_key.verifying_key().to_bytes();
-        Self { entries: Vec::new(), signing_key: Some(signing_key), trusted_public_key: Some(trusted_public_key), persistence: None }
+        Self { entries: Vec::new(), signing_key: Some(signing_key), trusted_public_key: Some(trusted_public_key), ml_dsa_signing_key: None, trusted_ml_dsa_public_key: None, persistence: None }
+    }
+
+    /// In-memory ledger whose new entries are sealed with a dedicated ML-DSA key derived
+    /// from a 32-byte seed (FIPS 204 KeyGen_internal input; not an Ed25519 seed). The
+    /// derived public key becomes the ML-DSA trust anchor for `verify_chain`.
+    pub fn with_ml_dsa_seed(alg: SignatureAlg, seed: [u8; 32]) -> io::Result<Self> {
+        let key = MlDsaSigningKey::from_seed(alg, &seed)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error.to_string()))?;
+        let trusted_ml_dsa_public_key = (alg, key.public_key_bytes().to_vec());
+        Ok(Self {
+            entries: Vec::new(),
+            signing_key: None,
+            trusted_public_key: None,
+            ml_dsa_signing_key: Some(key),
+            trusted_ml_dsa_public_key: Some(trusted_ml_dsa_public_key),
+            persistence: None,
+        })
     }
 
     pub fn open_workspace(workspace: impl AsRef<Path>) -> io::Result<Self> {
@@ -1621,6 +1663,8 @@ impl AuditLedger {
                 entries,
                 signing_key: Some(signing_key.clone()),
                 trusted_public_key: Some(trusted_key.to_bytes()),
+                ml_dsa_signing_key: None,
+                trusted_ml_dsa_public_key: None,
                 persistence: Some(AuditPersistence {
                     workspace: workspace.clone(),
                     home: home.clone(),
@@ -1639,7 +1683,6 @@ impl AuditLedger {
     fn build_entry(&self, tool_name: impl Into<String>, action_digest: [u8; 32], safety_class: SafetyClass, approval_nonce: Option<String>, verdict: GateVerdict) -> io::Result<AuditEntry> {
         let seq = self.entries.len() as u64;
         let prev_hash = self.entries.last().map(|entry| entry.entry_hash.clone()).unwrap_or_else(|| "0".repeat(64));
-        let signing_key = self.signing_key.as_ref().ok_or_else(|| io::Error::new(io::ErrorKind::PermissionDenied, "loaded audit ledgers are verification-only; refusing to sign"))?;
         let mut entry = AuditEntry {
             hash_version: RUST_AUDIT_HASH_VERSION,
             seq,
@@ -1650,9 +1693,23 @@ impl AuditLedger {
             verdict,
             prev_hash,
             entry_hash: String::new(),
-            ed25519_pubkey_hex: hex::encode(signing_key.verifying_key().to_bytes()),
+            alg: None,
+            ed25519_pubkey_hex: String::new(),
             ed25519_sig_hex: String::new(),
         };
+        if let Some(ml_key) = &self.ml_dsa_signing_key {
+            entry.alg = Some(ml_key.alg().as_str().to_string());
+            entry.ed25519_pubkey_hex = hex::encode(ml_key.public_key_bytes());
+            let material = audit_entry_material(&entry)?;
+            entry.entry_hash = blake3::hash(material.as_bytes()).to_hex().to_string();
+            let signature = ml_key
+                .sign(entry.entry_hash.as_bytes())
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
+            entry.ed25519_sig_hex = hex::encode(signature);
+            return Ok(entry);
+        }
+        let signing_key = self.signing_key.as_ref().ok_or_else(|| io::Error::new(io::ErrorKind::PermissionDenied, "loaded audit ledgers are verification-only; refusing to sign"))?;
+        entry.ed25519_pubkey_hex = hex::encode(signing_key.verifying_key().to_bytes());
         let material = audit_entry_material(&entry)?;
         entry.entry_hash = blake3::hash(material.as_bytes()).to_hex().to_string();
         entry.ed25519_sig_hex = hex::encode(signing_key.sign(entry.entry_hash.as_bytes()).to_bytes());
@@ -1691,6 +1748,8 @@ impl AuditLedger {
                 entries: persisted_entries,
                 signing_key: None,
                 trusted_public_key: Some(trusted_key.to_bytes()),
+                ml_dsa_signing_key: None,
+                trusted_ml_dsa_public_key: None,
                 persistence: None,
             };
             if !persisted.verify_chain() {
@@ -1745,6 +1804,8 @@ impl AuditLedger {
                 entries: Self::load_entries_if_exists(&persistence.path)?,
                 signing_key: None,
                 trusted_public_key: Some(trusted_key.to_bytes()),
+                ml_dsa_signing_key: None,
+                trusted_ml_dsa_public_key: None,
                 persistence: None,
             };
             if !persisted.verify_chain() {
@@ -1793,17 +1854,45 @@ impl AuditLedger {
         self.append_decision(tool_name, [0; 32], SafetyClass::S0ReadOnly, None, verdict)
     }
 
-    /// Verify against the configured/trusted public key, never the key embedded in an entry.
+    /// Verify against the configured/trusted public keys, never a key embedded in an entry.
+    /// Each entry dispatches on its signed `alg`: Ed25519 entries need the Ed25519 trust
+    /// anchor, ML-DSA entries need the ML-DSA trust anchor, and a mixed chain needs both.
     pub fn verify_chain(&self) -> bool {
-        let Some(bytes) = self.trusted_public_key else { return false };
-        let Ok(key) = VerifyingKey::from_bytes(&bytes) else { return false };
-        self.verify_chain_with_trusted_key(&key)
+        if self.trusted_public_key.is_none() && self.trusted_ml_dsa_public_key.is_none() {
+            return false;
+        }
+        let ed_key = match self.trusted_public_key {
+            Some(bytes) => match VerifyingKey::from_bytes(&bytes) {
+                Ok(key) => Some(key),
+                Err(_) => return false,
+            },
+            None => None,
+        };
+        self.verify_chain_with_keys(ed_key.as_ref(), self.trusted_ml_dsa_public_key.as_ref())
     }
 
+    /// Ed25519-only verification against an explicit anchor. ML-DSA entries fail here;
+    /// use [`AuditLedger::verify_chain_with_trusted_ml_dsa_key`] or `verify_chain` for them.
     pub fn verify_chain_with_trusted_key(&self, trusted_key: &VerifyingKey) -> bool {
+        self.verify_chain_with_keys(Some(trusted_key), None)
+    }
+
+    /// ML-DSA-only verification against an explicit pkEncode anchor for `alg`.
+    pub fn verify_chain_with_trusted_ml_dsa_key(&self, alg: SignatureAlg, trusted_public_key: &[u8]) -> bool {
+        if dirgha_core::ml_dsa::ml_dsa_public_key_len(alg) != Some(trusted_public_key.len()) {
+            return false;
+        }
+        let trusted = (alg, trusted_public_key.to_vec());
+        self.verify_chain_with_keys(None, Some(&trusted))
+    }
+
+    fn verify_chain_with_keys(
+        &self,
+        ed_key: Option<&VerifyingKey>,
+        ml_key: Option<&(SignatureAlg, Vec<u8>)>,
+    ) -> bool {
         let mut expected_prev = "0".repeat(64);
         let mut used_nonces = BTreeSet::new();
-        let expected_public_key = hex::encode(trusted_key.to_bytes());
         for (index, entry) in self.entries.iter().enumerate() {
             if entry.hash_version != RUST_AUDIT_HASH_VERSION || entry.seq != index as u64 || entry.prev_hash != expected_prev {
                 return false;
@@ -1823,9 +1912,6 @@ impl AuditLedger {
             } else if entry.safety_class == SafetyClass::S2HardwareOrCritical && matches!(entry.verdict, GateVerdict::Allow { .. }) {
                 return false;
             }
-            if entry.ed25519_pubkey_hex != expected_public_key {
-                return false;
-            }
             let Ok(material) = audit_entry_material(entry) else { return false };
             let computed = blake3::hash(material.as_bytes()).to_hex().to_string();
             if computed != entry.entry_hash {
@@ -1835,8 +1921,33 @@ impl AuditLedger {
             if hex::encode(&signature_bytes) != entry.ed25519_sig_hex {
                 return false;
             }
-            let Ok(signature_array): Result<[u8; 64], _> = signature_bytes.try_into() else { return false };
-            if trusted_key.verify(entry.entry_hash.as_bytes(), &Signature::from_bytes(&signature_array)).is_err() {
+            // Dispatch on the entry's signed `alg` (absent = legacy Ed25519): the matching
+            // trust anchor must be present and the embedded key must be that anchor's key.
+            let Ok(alg) = SignatureAlg::resolve(entry.alg.as_deref()) else { return false };
+            let verified = match alg {
+                SignatureAlg::Ed25519 => {
+                    let Some(trusted) = ed_key else { return false };
+                    if entry.ed25519_pubkey_hex != hex::encode(trusted.to_bytes()) {
+                        return false;
+                    }
+                    let Ok(signature_array): Result<[u8; 64], _> = signature_bytes.clone().try_into() else { return false };
+                    trusted.verify(entry.entry_hash.as_bytes(), &Signature::from_bytes(&signature_array)).is_ok()
+                }
+                SignatureAlg::MlDsa44 | SignatureAlg::MlDsa65 => {
+                    let Some((trusted_alg, trusted_public_key)) = ml_key else { return false };
+                    if *trusted_alg != alg || entry.ed25519_pubkey_hex != hex::encode(trusted_public_key) {
+                        return false;
+                    }
+                    dirgha_core::verify_ml_dsa_signature(
+                        alg,
+                        trusted_public_key,
+                        entry.entry_hash.as_bytes(),
+                        &signature_bytes,
+                        b"",
+                    )
+                }
+            };
+            if !verified {
                 return false;
             }
             expected_prev = entry.entry_hash.clone();
@@ -1899,6 +2010,8 @@ impl AuditLedger {
                     entries: Self::load_entries(&path)?,
                     signing_key: None,
                     trusted_public_key: Some(trusted_key.to_bytes()),
+                    ml_dsa_signing_key: None,
+                    trusted_ml_dsa_public_key: None,
                     persistence: None,
                 };
                 if !ledger.verify_chain() {
@@ -1908,7 +2021,7 @@ impl AuditLedger {
                 Ok(ledger)
             });
         }
-        let ledger = Self { entries: Self::load_entries(path)?, signing_key: None, trusted_public_key: Some(trusted_key.to_bytes()), persistence: None };
+        let ledger = Self { entries: Self::load_entries(path)?, signing_key: None, trusted_public_key: Some(trusted_key.to_bytes()), ml_dsa_signing_key: None, trusted_ml_dsa_public_key: None, persistence: None };
         if !ledger.verify_chain() {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "Rust audit ledger BLAKE3/Ed25519 verification failed upon load"));
         }
@@ -1931,6 +2044,8 @@ impl AuditLedger {
                 entries: Self::load_entries(&path)?,
                 signing_key: None,
                 trusted_public_key: Some(trusted_key.to_bytes()),
+                ml_dsa_signing_key: None,
+                trusted_ml_dsa_public_key: None,
                 persistence: None,
             };
             if !ledger.verify_chain() {
@@ -2762,6 +2877,48 @@ mod tests {
             assert_eq!(fs::metadata(test.keys_dir()).unwrap().permissions().mode() & 0o777, 0o700);
             assert_eq!(fs::metadata(test.external_key_path()).unwrap().permissions().mode() & 0o777, 0o600);
         }
+    }
+
+    #[test]
+    fn ml_dsa_audit_entries_sign_verify_and_tamper_fails() {
+        for (alg, seed, sig_hex_len) in [
+            (SignatureAlg::MlDsa44, [9u8; 32], 2420 * 2),
+            (SignatureAlg::MlDsa65, [10u8; 32], 3309 * 2),
+        ] {
+            let mut ledger = AuditLedger::with_ml_dsa_seed(alg, seed).unwrap();
+            ledger.append("recon", GateVerdict::Allow { rule_checked: "unit".into() });
+            ledger.append("dom_read", GateVerdict::Allow { rule_checked: "unit".into() });
+            assert!(ledger.verify_chain(), "ML-DSA ledger must verify under its trust anchor");
+            assert!(ledger.verify_chain_with_trusted_ml_dsa_key(alg, &MlDsaSigningKey::from_seed(alg, &seed).unwrap().public_key_bytes().to_vec()));
+            for entry in ledger.entries() {
+                assert_eq!(entry.alg.as_deref(), Some(alg.as_str()));
+                assert_eq!(entry.ed25519_sig_hex.len(), sig_hex_len);
+            }
+
+            // Wrong ML-DSA anchor fails; the Ed25519-only API fails closed on ML-DSA entries.
+            let wrong = MlDsaSigningKey::from_seed(alg, &[11u8; 32]).unwrap();
+            assert!(!ledger.verify_chain_with_trusted_ml_dsa_key(alg, wrong.public_key_bytes()));
+            assert!(!ledger.verify_chain_with_trusted_key(&SigningKey::from_bytes(&[12u8; 32]).verifying_key()));
+
+            // One flipped signature character fails the whole chain.
+            let mut tampered = ledger.clone();
+            let first = tampered.entries[0].ed25519_sig_hex.remove(0);
+            tampered.entries[0].ed25519_sig_hex.insert(0, if first == '0' { '1' } else { '0' });
+            assert!(!tampered.verify_chain());
+
+            // Swapping the signed alg breaks the entry hash and the dispatch.
+            let mut swapped = ledger.clone();
+            swapped.entries[0].alg = Some("ed25519".to_string());
+            assert!(!swapped.verify_chain());
+        }
+
+        // No regression: the Ed25519 ledger still seals and verifies, with no alg field.
+        let mut ed_ledger = AuditLedger::with_seed("unit-test");
+        ed_ledger.append("recon", GateVerdict::Allow { rule_checked: "unit".into() });
+        assert!(ed_ledger.verify_chain());
+        assert_eq!(ed_ledger.entries()[0].alg, None);
+        let json = serde_json::to_string(&ed_ledger.entries()[0]).unwrap();
+        assert!(!json.contains("\"alg\""), "legacy Ed25519 entries carry no alg: {json}");
     }
 
     #[test]

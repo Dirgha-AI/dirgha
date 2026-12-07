@@ -8,12 +8,18 @@
 
 
 pub mod host;
+pub mod ml_dsa;
 pub mod segment;
 
 pub use segment::{verify_anchored_run, Anchor, AnchorReport, Segment, SegmentHead};
 pub use host::{
-    verify_receipt_chain, ActionEnvelope, Host, HostError, HostManifest, Observation as HostObservation, Receipt,
-    ReceiptBody, SignatureAlg, SIGNATURE_ALG_ED25519, SIGNATURE_ALG_ML_DSA_44, SIGNATURE_ALG_ML_DSA_65,
+    verify_receipt_chain, verify_receipt_chain_with_key, ActionEnvelope, Host, HostError, HostManifest,
+    Observation as HostObservation, Receipt, ReceiptBody, SignatureAlg, SignaturePublicKey,
+    SIGNATURE_ALG_ED25519, SIGNATURE_ALG_ML_DSA_44, SIGNATURE_ALG_ML_DSA_65,
+};
+pub use ml_dsa::{
+    verify_ml_dsa_signature, MlDsaSigningKey, ML_DSA_44_PUBLIC_KEY_LEN, ML_DSA_44_SIGNATURE_LEN,
+    ML_DSA_65_PUBLIC_KEY_LEN, ML_DSA_65_SIGNATURE_LEN,
 };
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use serde::{Deserialize, Serialize};

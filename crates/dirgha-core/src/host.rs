@@ -34,13 +34,12 @@ pub const CONTAINMENT_NONE: &str = "none";
 /// The chain's parent hash for `seq == 0`.
 pub const GENESIS_HASH: &str = "0000000000000000000000000000000000000000000000000000000000000000";
 
-/// Signature algorithm identifier for receipts and approval envelopes sealed today.
+/// Signature algorithm identifier for Ed25519 receipts and approval envelopes.
 pub const SIGNATURE_ALG_ED25519: &str = "ed25519";
-/// Reserved post-quantum algorithm identifiers (crypto agility seam). Recognised and
-/// versioned, but deliberately not yet implemented: verifiers must refuse them with an
-/// explicit error, never silently fall back to Ed25519.
+/// ML-DSA-44 (FIPS 204) signature algorithm identifier. Implemented since T-291 via
+/// [`crate::ml_dsa`]; verifiers dispatch on it explicitly and never fall back to Ed25519.
 pub const SIGNATURE_ALG_ML_DSA_44: &str = "ml-dsa-44";
-/// Reserved post-quantum algorithm identifier; see [`SIGNATURE_ALG_ML_DSA_44`].
+/// ML-DSA-65 (FIPS 204) signature algorithm identifier; see [`SIGNATURE_ALG_ML_DSA_44`].
 pub const SIGNATURE_ALG_ML_DSA_65: &str = "ml-dsa-65";
 
 /// A recognised signature algorithm, parsed from the `alg` field of a signed envelope.
@@ -65,8 +64,8 @@ impl SignatureAlg {
         }
     }
 
-    /// Parse a recognised `alg` identifier. Recognition is not implementation: the ML-DSA
-    /// identifiers parse here and are then refused by `ensure_implemented`.
+    /// Parse a recognised `alg` identifier. ML-DSA identifiers dispatch to real
+    /// verification (`crate::ml_dsa`) since T-291; anything else is refused fail-closed.
     pub fn parse(raw: &str) -> Result<Self, HostError> {
         match raw {
             SIGNATURE_ALG_ED25519 => Ok(SignatureAlg::Ed25519),
@@ -85,16 +84,76 @@ impl SignatureAlg {
     }
 
     pub fn is_implemented(&self) -> bool {
-        matches!(self, SignatureAlg::Ed25519)
+        // Every recognised identifier has a verifier since T-291 (Ed25519 and ML-DSA-44/65).
+        // Keeping the predicate preserves the dispatch seam: a future recognised-but-unbuilt
+        // algorithm parses here and is refused by `ensure_implemented`, never coerced.
+        true
     }
 
     /// Fail closed on recognised-but-not-yet-implemented algorithms, with an explicit
-    /// error rather than a silent Ed25519 fallback.
+    /// error rather than a silent Ed25519 fallback. Currently every recognised algorithm
+    /// is implemented, so this only guards the seam against future identifiers.
     pub fn ensure_implemented(&self) -> Result<(), HostError> {
         if self.is_implemented() {
             Ok(())
         } else {
             Err(HostError::UnimplementedSignatureAlg { alg: self.as_str().to_string() })
+        }
+    }
+}
+
+/// A trust-anchor public key for receipt verification, tagged with its algorithm.
+///
+/// Receipt verification takes the expected key from the caller, never from the receipt
+/// itself (the embedded key field is unauthenticated). The variant must match the
+/// receipt's signed `alg`; a mismatch is a signature failure, not a fallback.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SignaturePublicKey {
+    Ed25519(VerifyingKey),
+    /// ML-DSA-44 pkEncode bytes (1312 bytes); see [`SignaturePublicKey::ml_dsa_44`].
+    MlDsa44(Vec<u8>),
+    /// ML-DSA-65 pkEncode bytes (1952 bytes); see [`SignaturePublicKey::ml_dsa_65`].
+    MlDsa65(Vec<u8>),
+}
+
+impl SignaturePublicKey {
+    pub fn alg(&self) -> SignatureAlg {
+        match self {
+            SignaturePublicKey::Ed25519(_) => SignatureAlg::Ed25519,
+            SignaturePublicKey::MlDsa44(_) => SignatureAlg::MlDsa44,
+            SignaturePublicKey::MlDsa65(_) => SignatureAlg::MlDsa65,
+        }
+    }
+
+    /// Build an ML-DSA-44 trust anchor from pkEncode bytes, length-checked.
+    pub fn ml_dsa_44(public_key: &[u8]) -> Result<Self, HostError> {
+        if public_key.len() != crate::ml_dsa::ML_DSA_44_PUBLIC_KEY_LEN {
+            return Err(HostError::InvalidKey(format!(
+                "ml-dsa-44 public key must be {} bytes, got {}",
+                crate::ml_dsa::ML_DSA_44_PUBLIC_KEY_LEN,
+                public_key.len()
+            )));
+        }
+        Ok(SignaturePublicKey::MlDsa44(public_key.to_vec()))
+    }
+
+    /// Build an ML-DSA-65 trust anchor from pkEncode bytes, length-checked.
+    pub fn ml_dsa_65(public_key: &[u8]) -> Result<Self, HostError> {
+        if public_key.len() != crate::ml_dsa::ML_DSA_65_PUBLIC_KEY_LEN {
+            return Err(HostError::InvalidKey(format!(
+                "ml-dsa-65 public key must be {} bytes, got {}",
+                crate::ml_dsa::ML_DSA_65_PUBLIC_KEY_LEN,
+                public_key.len()
+            )));
+        }
+        Ok(SignaturePublicKey::MlDsa65(public_key.to_vec()))
+    }
+
+    /// The raw public-key bytes this anchor holds, in the encoding its `alg` names.
+    pub fn as_bytes(&self) -> Vec<u8> {
+        match self {
+            SignaturePublicKey::Ed25519(key) => key.to_bytes().to_vec(),
+            SignaturePublicKey::MlDsa44(bytes) | SignaturePublicKey::MlDsa65(bytes) => bytes.clone(),
         }
     }
 }
@@ -255,8 +314,10 @@ pub struct ActionEnvelope {
     pub command: String,
     pub timeout_ms: u64,
     pub issued_at_unix: u64,
-    /// Signature algorithm identifier (`ed25519` today; `ml-dsa-44`/`ml-dsa-65` reserved).
+    /// Signature algorithm identifier (`ed25519`, `ml-dsa-44`, or `ml-dsa-65`).
     /// Absent on legacy envelopes, which verify as Ed25519 under their original bytes.
+    /// `signer_public_key_hex`/`signature_hex` carry the key and signature in the encoding
+    /// the named algorithm uses (1312/2420-byte and 1952/3309-byte hex for ML-DSA-65).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alg: Option<String>,
     pub signer_public_key_hex: String,
@@ -311,6 +372,15 @@ impl ActionEnvelope {
         Ok(self)
     }
 
+    /// Sign with a dedicated ML-DSA key (T-291). Sets `alg` inside the signed bytes and
+    /// carries the pkEncode public key, exactly as [`ActionEnvelope::sign`] does for Ed25519.
+    pub fn sign_ml_dsa(mut self, key: &crate::ml_dsa::MlDsaSigningKey) -> Result<Self, HostError> {
+        self.alg = Some(key.alg().as_str().to_string());
+        self.signer_public_key_hex = hex::encode(key.public_key_bytes());
+        self.signature_hex = hex::encode(key.sign(&self.signing_message())?);
+        Ok(self)
+    }
+
     /// Fail-closed signature check: the envelope must name this host and be signed by one of the
     /// operator keys the manifest registered — never by a key the envelope merely carries.
     pub fn verify(&self, host: &Host, authorized_signer_keys: &[String]) -> Result<(), HostError> {
@@ -324,18 +394,29 @@ impl ActionEnvelope {
             return Err(HostError::SignatureMismatch { action_id: self.action_id.clone() });
         }
         // Dispatch on the signed `alg` before any cryptographic check: unknown algorithms
-        // fail closed, and reserved ML-DSA identifiers get an explicit unimplemented error
-        // instead of a silent Ed25519 fallback.
-        SignatureAlg::resolve(self.alg.as_deref())?.ensure_implemented()?;
-        let registered = verifying_key_from_hex(&self.signer_public_key_hex)?;
-        let sig_bytes = hex::decode(&self.signature_hex)
-            .map_err(|_| HostError::SignatureMismatch { action_id: self.action_id.clone() })?;
-        let sig_arr: [u8; 64] = sig_bytes
-            .try_into()
-            .map_err(|_| HostError::SignatureMismatch { action_id: self.action_id.clone() })?;
-        registered
-            .verify(&self.signing_message(), &Signature::from_bytes(&sig_arr))
-            .map_err(|_| HostError::SignatureMismatch { action_id: self.action_id.clone() })
+        // fail closed, and ML-DSA identifiers verify as ML-DSA (never an Ed25519 fallback).
+        // The authorised-key check above is the trust anchor for either primitive.
+        let alg = SignatureAlg::resolve(self.alg.as_deref())?;
+        alg.ensure_implemented()?;
+        let mismatch = || HostError::SignatureMismatch { action_id: self.action_id.clone() };
+        let sig_bytes = hex::decode(&self.signature_hex).map_err(|_| mismatch())?;
+        match alg {
+            SignatureAlg::Ed25519 => {
+                let registered = verifying_key_from_hex(&self.signer_public_key_hex)?;
+                let sig_arr: [u8; 64] = sig_bytes.try_into().map_err(|_| mismatch())?;
+                registered
+                    .verify(&self.signing_message(), &Signature::from_bytes(&sig_arr))
+                    .map_err(|_| mismatch())
+            }
+            SignatureAlg::MlDsa44 | SignatureAlg::MlDsa65 => {
+                let public_key = hex::decode(&self.signer_public_key_hex).map_err(|_| mismatch())?;
+                if crate::ml_dsa::verify_ml_dsa_signature(alg, &public_key, &self.signing_message(), &sig_bytes, b"") {
+                    Ok(())
+                } else {
+                    Err(mismatch())
+                }
+            }
+        }
     }
 }
 
@@ -361,13 +442,18 @@ pub struct Receipt {
     pub completed_at_unix: u64,
     pub prev_hash: String,
     pub entry_hash: String,
-    /// Signature algorithm identifier (`ed25519` today; `ml-dsa-44`/`ml-dsa-65` reserved).
+    /// Signature algorithm identifier (`ed25519`, `ml-dsa-44`, or `ml-dsa-65`).
     /// Included in the hashed chain material for every receipt that carries it, so the
     /// signature covers it. Absent on legacy receipts, which verify as Ed25519 under the
     /// original (algorithm-free) chain material.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alg: Option<String>,
+    /// Signer public key, hex-encoded in the encoding `alg` names: 32-byte Ed25519 key, or
+    /// FIPS 204 pkEncode bytes (1312/1952 bytes) for ML-DSA. The field name is retained for
+    /// wire compatibility with pre-`alg` receipts; `alg` is authoritative for interpretation.
     pub ed25519_pubkey_hex: String,
+    /// Signature over `entry_hash`, hex-encoded in the encoding `alg` names: 64-byte
+    /// Ed25519 signature, or FIPS 204 sigEncode bytes (2420/3309 bytes) for ML-DSA.
     pub ed25519_sig_hex: String,
 }
 
@@ -417,6 +503,35 @@ impl Receipt {
         receipt
     }
 
+    /// Hash and sign a [`ReceiptBody`] with a dedicated ML-DSA key (T-291). The signature
+    /// covers the same `entry_hash` bytes Ed25519 receipts sign; `alg` rides in the chain
+    /// material, so the algorithm cannot be swapped without breaking the entry hash.
+    pub fn seal_ml_dsa(body: ReceiptBody, key: &crate::ml_dsa::MlDsaSigningKey) -> Result<Self, HostError> {
+        let mut receipt = Self {
+            schema: "dirgha.host.receipt/v1".to_string(),
+            seq: body.seq,
+            host_id: body.host_id,
+            action_id: body.action_id,
+            verb: body.verb,
+            containment: body.containment,
+            command_digest: blake3::hash(body.command.as_bytes()).to_hex().to_string(),
+            exit_code: body.exit_code,
+            stdout_digest: blake3::hash(body.stdout.as_bytes()).to_hex().to_string(),
+            stderr_digest: blake3::hash(body.stderr.as_bytes()).to_hex().to_string(),
+            timed_out: body.timed_out,
+            duration_ms: body.duration_ms,
+            completed_at_unix: body.completed_at_unix,
+            prev_hash: body.prev_hash,
+            entry_hash: String::new(),
+            alg: Some(key.alg().as_str().to_string()),
+            ed25519_pubkey_hex: hex::encode(key.public_key_bytes()),
+            ed25519_sig_hex: String::new(),
+        };
+        receipt.entry_hash = receipt.compute_hash();
+        receipt.ed25519_sig_hex = hex::encode(key.sign(receipt.entry_hash.as_bytes())?);
+        Ok(receipt)
+    }
+
     fn chain_material(&self) -> String {
         let base = format!(
             "dirgha.host.receipt/v1\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
@@ -447,16 +562,40 @@ impl Receipt {
         blake3::hash(self.chain_material().as_bytes()).to_hex().to_string()
     }
 
-    pub fn verify_signature(&self, key: &VerifyingKey) -> Result<(), HostError> {
-        // Dispatch on the signed `alg` first: unknown algorithms fail closed, reserved
-        // ML-DSA identifiers get an explicit unimplemented error (never an Ed25519
-        // fallback), and a legacy receipt with no field resolves to Ed25519.
-        SignatureAlg::resolve(self.alg.as_deref())?.ensure_implemented()?;
+    /// Verify under a trust-anchor key of either primitive. Dispatch is on the signed
+    /// `alg`: unknown algorithms fail closed, the anchor's algorithm must match the
+    /// receipt's (a legacy receipt with no field resolves to Ed25519), and ML-DSA
+    /// receipts verify as ML-DSA — never as a fallback to Ed25519.
+    pub fn verify_signature_with_key(&self, key: &SignaturePublicKey) -> Result<(), HostError> {
+        let alg = SignatureAlg::resolve(self.alg.as_deref())?;
+        alg.ensure_implemented()?;
         let mismatch = || HostError::SignatureMismatch { action_id: self.action_id.clone() };
+        if alg != key.alg() {
+            return Err(mismatch());
+        }
         let sig_bytes = hex::decode(&self.ed25519_sig_hex).map_err(|_| mismatch())?;
-        let sig_arr: [u8; 64] = sig_bytes.try_into().map_err(|_| mismatch())?;
-        key.verify(self.entry_hash.as_bytes(), &Signature::from_bytes(&sig_arr))
-            .map_err(|_| mismatch())
+        match key {
+            SignaturePublicKey::Ed25519(verifying) => {
+                let sig_arr: [u8; 64] = sig_bytes.try_into().map_err(|_| mismatch())?;
+                verifying
+                    .verify(self.entry_hash.as_bytes(), &Signature::from_bytes(&sig_arr))
+                    .map_err(|_| mismatch())
+            }
+            SignaturePublicKey::MlDsa44(public_key) | SignaturePublicKey::MlDsa65(public_key) => {
+                if crate::ml_dsa::verify_ml_dsa_signature(alg, public_key, self.entry_hash.as_bytes(), &sig_bytes, b"") {
+                    Ok(())
+                } else {
+                    Err(mismatch())
+                }
+            }
+        }
+    }
+
+    /// Ed25519-only verification, retained for existing callers. An ML-DSA receipt under
+    /// this API fails as a signature mismatch (wrong primitive for the supplied key);
+    /// use [`Receipt::verify_signature_with_key`] with an ML-DSA trust anchor instead.
+    pub fn verify_signature(&self, key: &VerifyingKey) -> Result<(), HostError> {
+        self.verify_signature_with_key(&SignaturePublicKey::Ed25519(key.clone()))
     }
 }
 
@@ -495,6 +634,26 @@ impl Observation {
         }
         self.receipt.verify_signature(&host.verifying_key()?)
     }
+
+    /// As [`Observation::verify`], but the receipt signature is checked under a caller-supplied
+    /// trust anchor of either primitive (for ML-DSA-sealed receipts). The host argument still
+    /// fixes identity; an ML-DSA anchor whose `alg` does not match the receipt fails closed.
+    pub fn verify_with_signature_key(&self, host: &Host, key: &SignaturePublicKey) -> Result<(), HostError> {
+        if self.host_id != host.id {
+            return Err(HostError::HostMismatch { envelope: self.host_id.clone(), host: host.id.clone() });
+        }
+        let broken = |reason: &str| HostError::ChainBroken { seq: self.receipt.seq, reason: reason.to_string() };
+        if self.receipt.host_id != host.id {
+            return Err(broken("receipt names a different host"));
+        }
+        if self.receipt.action_id != self.action_id {
+            return Err(broken("receipt names a different action"));
+        }
+        if self.receipt.compute_hash() != self.receipt.entry_hash {
+            return Err(broken("receipt hash does not match its contents"));
+        }
+        self.receipt.verify_signature_with_key(key)
+    }
 }
 
 /// Read a JSONL receipt ledger from disk for offline verification. A malformed line fails the
@@ -529,6 +688,12 @@ pub fn verifying_key_from_hex(hex_str: &str) -> Result<VerifyingKey, HostError> 
 /// Verify a whole receipt chain offline: sequence unbroken, every `prev_hash` the previous
 /// `entry_hash`, every recomputed hash equal, every signature made by `key`. Any break fails.
 pub fn verify_receipt_chain(receipts: &[Receipt], key: &VerifyingKey) -> Result<(), HostError> {
+    verify_receipt_chain_with_key(receipts, &SignaturePublicKey::Ed25519(key.clone()))
+}
+
+/// As [`verify_receipt_chain`], under a trust-anchor key of either primitive. Every receipt
+/// in the chain must name the anchor's algorithm (legacy receipts resolve to Ed25519).
+pub fn verify_receipt_chain_with_key(receipts: &[Receipt], key: &SignaturePublicKey) -> Result<(), HostError> {
     if receipts.is_empty() {
         return Err(HostError::ChainBroken { seq: 0, reason: "no receipts".to_string() });
     }
@@ -548,7 +713,7 @@ pub fn verify_receipt_chain(receipts: &[Receipt], key: &VerifyingKey) -> Result<
         if receipt.compute_hash() != receipt.entry_hash {
             return Err(HostError::ChainBroken { seq, reason: "entry_hash does not match its contents".to_string() });
         }
-        receipt.verify_signature(key)?;
+        receipt.verify_signature_with_key(key)?;
         expected_prev = receipt.entry_hash.clone();
     }
     Ok(())
@@ -685,12 +850,13 @@ mod tests {
         );
 
         // `alg` is covered by the signature: changing it (or stripping it) breaks the
-        // recomputed chain hash, and dispatch refuses reserved ML-DSA ids explicitly.
+        // recomputed chain hash, and dispatch selects the primitive `alg` names — an
+        // Ed25519 signature under an ML-DSA identifier (or an Ed25519 trust anchor) fails.
         let mut tampered = receipt.clone();
         tampered.alg = Some(SIGNATURE_ALG_ML_DSA_44.to_string());
         assert!(matches!(
             tampered.verify_signature(&key.verifying_key()),
-            Err(HostError::UnimplementedSignatureAlg { alg }) if alg == SIGNATURE_ALG_ML_DSA_44
+            Err(HostError::SignatureMismatch { .. })
         ));
         assert!(
             verify_receipt_chain(&[tampered], &key.verifying_key()).is_err(),
@@ -704,7 +870,7 @@ mod tests {
         );
 
         // Unknown algorithms are rejected fail-closed with their own error, and the
-        // other reserved ML-DSA identifier is likewise explicit (never a fallback).
+        // other ML-DSA identifier likewise never falls back to Ed25519.
         let mut unknown = receipt.clone();
         unknown.alg = Some("rsa-2048".to_string());
         assert!(matches!(
@@ -716,7 +882,7 @@ mod tests {
         future.alg = Some(SIGNATURE_ALG_ML_DSA_65.to_string());
         assert!(matches!(
             future.verify_signature(&key.verifying_key()),
-            Err(HostError::UnimplementedSignatureAlg { .. })
+            Err(HostError::SignatureMismatch { .. })
         ));
 
         // The approval envelope follows the same rules.
@@ -729,7 +895,7 @@ mod tests {
         alg_tampered.alg = Some(SIGNATURE_ALG_ML_DSA_44.to_string());
         assert!(matches!(
             alg_tampered.verify(&host, &authorized),
-            Err(HostError::UnimplementedSignatureAlg { .. })
+            Err(HostError::SignatureMismatch { .. })
         ));
         let mut unknown_env = envelope.clone();
         unknown_env.alg = Some("nope".to_string());
@@ -742,6 +908,93 @@ mod tests {
         legacy_env.signer_public_key_hex = hex::encode(operator.verifying_key().to_bytes());
         legacy_env.signature_hex = hex::encode(operator.sign(&legacy_env.signing_message()).to_bytes());
         assert!(legacy_env.verify(&host, &authorized).is_ok(), "a legacy envelope without alg verifies as ed25519");
+    }
+
+    fn receipt_body(host_id: &str, action_id: &str, seq: u64, prev_hash: &str) -> ReceiptBody {
+        ReceiptBody {
+            seq,
+            host_id: host_id.to_string(),
+            action_id: action_id.to_string(),
+            verb: "run".into(),
+            containment: CONTAINMENT_NONE.to_string(),
+            command: "echo one".into(),
+            exit_code: Some(0),
+            stdout: "one".into(),
+            stderr: String::new(),
+            timed_out: false,
+            duration_ms: 1,
+            completed_at_unix: 10,
+            prev_hash: prev_hash.to_string(),
+        }
+    }
+
+    #[test]
+    fn ml_dsa_receipts_sign_dispatch_verify_and_tamper_fails() {
+        let (host, ed_key) = host_and_key();
+        for alg in [SignatureAlg::MlDsa44, SignatureAlg::MlDsa65] {
+            let anchor = |bytes: &[u8]| match alg {
+                SignatureAlg::MlDsa44 => SignaturePublicKey::ml_dsa_44(bytes),
+                SignatureAlg::MlDsa65 => SignaturePublicKey::ml_dsa_65(bytes),
+                SignatureAlg::Ed25519 => unreachable!("loop covers ML-DSA sets only"),
+            };
+            let key = crate::ml_dsa::MlDsaSigningKey::from_seed(alg, &[21u8; 32]).unwrap();
+            let receipt = Receipt::seal_ml_dsa(receipt_body(&host.id, "a0", 0, GENESIS_HASH), &key).unwrap();
+
+            // Wire shape: alg named inside the signed material, FIPS 204 lengths on the wire.
+            assert_eq!(receipt.alg.as_deref(), Some(alg.as_str()));
+            assert_eq!(receipt.ed25519_pubkey_hex.len(), crate::ml_dsa::ml_dsa_public_key_len(alg).unwrap() * 2);
+            assert_eq!(receipt.ed25519_sig_hex.len(), crate::ml_dsa::ml_dsa_signature_len(alg).unwrap() * 2);
+            let json = serde_json::to_string(&receipt).unwrap();
+            assert!(json.contains(&format!(r#""alg":"{}""#, alg.as_str())), "receipt carries alg: {json}");
+            let parsed: Receipt = serde_json::from_str(&json).unwrap();
+
+            let trusted = anchor(key.public_key_bytes()).unwrap();
+            assert!(parsed.verify_signature_with_key(&trusted).is_ok(), "ml-dsa receipt verifies under {alg:?}");
+            assert!(verify_receipt_chain_with_key(&[parsed.clone()], &trusted).is_ok());
+
+            // Wrong key (same parameter set) and wrong primitive (Ed25519 anchor) both fail.
+            let wrong = crate::ml_dsa::MlDsaSigningKey::from_seed(alg, &[22u8; 32]).unwrap();
+            assert!(matches!(
+                parsed.verify_signature_with_key(&anchor(wrong.public_key_bytes()).unwrap()),
+                Err(HostError::SignatureMismatch { .. })
+            ));
+            assert!(matches!(
+                parsed.verify_signature(&ed_key.verifying_key()),
+                Err(HostError::SignatureMismatch { .. })
+            ));
+
+            // One flipped signature byte fails; swapping alg fails (covered by the hash).
+            let mut tampered = parsed.clone();
+            let first = tampered.ed25519_sig_hex.remove(0);
+            tampered.ed25519_sig_hex.insert(0, if first == '0' { '1' } else { '0' });
+            assert!(matches!(tampered.verify_signature_with_key(&trusted), Err(HostError::SignatureMismatch { .. })));
+            let other_alg = if alg == SignatureAlg::MlDsa44 { SIGNATURE_ALG_ML_DSA_65 } else { SIGNATURE_ALG_ML_DSA_44 };
+            let mut swapped = parsed.clone();
+            swapped.alg = Some(other_alg.to_string());
+            assert!(verify_receipt_chain_with_key(&[swapped], &trusted).is_err());
+
+            // A two-entry ML-DSA chain verifies end to end under the ML-DSA anchor.
+            let second = Receipt::seal_ml_dsa(
+                receipt_body(&host.id, "a1", 1, &parsed.entry_hash),
+                &key,
+            )
+            .unwrap();
+            assert!(verify_receipt_chain_with_key(&[parsed, second], &trusted).is_ok());
+
+            // The approval envelope follows the same dispatch under its authorised-key list.
+            let authorized = vec![hex::encode(key.public_key_bytes())];
+            let envelope =
+                ActionEnvelope::unsigned(&host, "run", "echo hi", 1_000, 1).unwrap().sign_ml_dsa(&key).unwrap();
+            assert_eq!(envelope.alg.as_deref(), Some(alg.as_str()));
+            assert!(envelope.verify(&host, &authorized).is_ok(), "ml-dsa envelope verifies under {alg:?}");
+            let mut forged = envelope.clone();
+            forged.command = "echo bye".into();
+            assert!(matches!(forged.verify(&host, &authorized), Err(HostError::SignatureMismatch { .. })));
+            assert!(matches!(
+                envelope.verify(&host, &[hex::encode(wrong.public_key_bytes())]),
+                Err(HostError::SignatureMismatch { .. })
+            ));
+        }
     }
 
     #[test]
