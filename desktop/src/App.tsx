@@ -498,6 +498,8 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
                   onRetry={controller.retryWorkflow}
                   onRespond={controller.respondToWorkflow}
                   onInterrupt={() => void controller.interrupt()}
+                  artifacts={state.artifacts}
+                  onOpenArtifact={() => ui.openInspector("artifacts")}
                 />
               </Suspense>
             ) : selectedThread ? (

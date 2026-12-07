@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type {
+  Artifact,
   JsonObject,
   WorkflowRun,
   WorkflowStartParams,
@@ -13,6 +14,7 @@ import {
   type PlanInteractionView,
   type PlanOutcome,
 } from "./PlanInteraction";
+import { WorkflowWalkthrough } from "./WorkflowWalkthrough";
 import styles from "./WorkflowComposer.module.css";
 
 type SourceType = WorkflowStartParams["sourceType"];
@@ -36,6 +38,10 @@ interface WorkflowComposerProps {
     feedback?: string,
   ): Promise<void>;
   onInterrupt(): void;
+  /** State artifacts for the walkthrough's linked-outputs list. */
+  artifacts?: Artifact[];
+  /** Opens an artifact in the existing Inspector Artifacts surface. */
+  onOpenArtifact?(artifactId: string): void;
 }
 
 const sourceLabels: Array<[SourceType, string]> = [
@@ -55,6 +61,8 @@ export function WorkflowComposer({
   onRetry,
   onRespond,
   onInterrupt,
+  artifacts,
+  onOpenArtifact,
 }: WorkflowComposerProps) {
   const { t } = useTranslation();
   const [sourceType, setSourceType] = useState<SourceType>("local");
@@ -212,6 +220,12 @@ export function WorkflowComposer({
               onDecided={recordDecided}
             />
           ) : null}
+          <WorkflowWalkthrough
+            workflow={workflow}
+            artifacts={artifacts}
+            planOutcome={settledDecided?.outcome ?? null}
+            onOpenArtifact={onOpenArtifact}
+          />
           <div
             className={styles.sourceTabs}
             role="tablist"
