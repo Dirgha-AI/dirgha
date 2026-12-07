@@ -13,8 +13,10 @@ import { join } from "node:path";
 import {
   appendBrowserReceipt,
   browserSubcommand,
+  computeBrowserReceiptHash,
   parseBrowserReceiptsArgs,
   verifyBrowserReceiptChain,
+  type BrowserReceiptEntry,
   type BrowserReceiptOutcome,
 } from "../browser.js";
 
@@ -300,6 +302,56 @@ describe("dirgha browser receipts verify (slice 4)", () => {
     const extra = await runVerify([path, path]);
     expect(extra.code).toBe(2);
     expect(extra.err).toContain("expected exactly one <path>, got 2");
+  });
+
+  it("slice-5 tab field: written entries verify, legacy no-tab entries still verify, invalid tab fails missing-fields", async () => {
+    const path = join(cwd, "tabbed.jsonl");
+    const entry = await appendBrowserReceipt({
+      path,
+      url: "https://example.com",
+      finalUrl: null,
+      tab: "alpha",
+      actions: [{ kind: "goto", selector: null, ok: false, gate: "denied" }],
+      outcome: "blocked",
+      exitCode: 3,
+    });
+    expect(entry.tab).toBe("alpha");
+    expect(verifyBrowserReceiptChain(readFileSync(path, "utf8")).valid).toBe(true);
+    const tabbedRun = await runVerify([path]);
+    expect(tabbedRun.code).toBe(0);
+
+    // Legacy pre-tab entry: same body minus `tab`, hash recomputed over it.
+    const legacyRest = JSON.parse(JSON.stringify(entry)) as Record<string, unknown>;
+    delete legacyRest.tab;
+    delete legacyRest.hash;
+    const legacy = {
+      ...legacyRest,
+      hash: computeBrowserReceiptHash(
+        legacyRest as unknown as Omit<BrowserReceiptEntry, "hash">,
+      ),
+    };
+    const legacyPath = join(cwd, "legacy.jsonl");
+    writeFileSync(legacyPath, `${JSON.stringify(legacy)}\n`, "utf8");
+    expect(verifyBrowserReceiptChain(readFileSync(legacyPath, "utf8")).valid).toBe(true);
+    const legacyRun = await runVerify([legacyPath]);
+    expect(legacyRun.code).toBe(0);
+
+    // Invalid tab value (hash recomputed correctly) is a shape failure.
+    const badRest = JSON.parse(JSON.stringify(entry)) as Record<string, unknown>;
+    badRest.tab = "bad name";
+    delete badRest.hash;
+    const bad = {
+      ...badRest,
+      hash: computeBrowserReceiptHash(
+        badRest as unknown as Omit<BrowserReceiptEntry, "hash">,
+      ),
+    };
+    const badPath = join(cwd, "bad-tab.jsonl");
+    writeFileSync(badPath, `${JSON.stringify(bad)}\n`, "utf8");
+    const badResult = verifyBrowserReceiptChain(readFileSync(badPath, "utf8"));
+    expect(badResult.valid).toBe(false);
+    expect(badResult.reason).toBe("missing-fields");
+    expect(String(badResult.detail)).toContain('"tab"');
   });
 
   it("parser is pure and help wins over other argv problems", () => {

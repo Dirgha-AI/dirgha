@@ -6,7 +6,7 @@
  *   dirgha browser <url> [--screenshot <path>] [--out-dir <dir>]
  *                      [--binary <path>] [--json] [--timeout <ms>]
  *                      [--click <css>] [--type <css> <text>]
- *                      [--receipts <path>]
+ *                      [--tab <name>] [--receipts <path>]
  *
  * Flow: gate (below) → locate tinybrowser (never downloaded) → plain
  * `tinybrowser daemon start` (retry once with `--no-sandbox` only when
@@ -15,7 +15,8 @@
  * `Target.attachToTarget` → `Page.enable`/`Page.navigate` →
  * `Page.loadEventFired` → gated actions in argv order → title/href →
  * `Page.captureScreenshot`) → write PNG → close target, and stop the
- * daemon only when this invocation started it.
+ * daemon only when this invocation started it. With `--tab` neither
+ * the named target nor the daemon is closed/stopped (slice 5 below).
  *
  * Slice-2 limits: at most one `--click` and one `--type` per invocation
  * (a repeat is a usage error), applied in argv order after load and
@@ -115,12 +116,54 @@
  * `verifyBrowserReceipt` from here while this file imports its runner
  * (a circular import) — see the slice-4 section below.
  *
+ * Slice-5 named tabs (opt-in): `--tab <name>` resolve-or-creates the
+ * page target called `<name>` so concurrent invocations with different
+ * names drive different tabs and the same name reuses its tab. No flag
+ * => the slice-1/4 create → navigate → close flow is byte-identical.
+ * Names must match `/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/`; an invalid
+ * name is a usage error with exit 2 (before gate/binary/receipts, like
+ * other argv errors no receipt is written). The daemon transport is
+ * raw browser-level CDP (see Flow above), so resolution uses standard
+ * `Target.getTargets` / `Target.createTarget` / `Target.attachToTarget`
+ * on the existing socket (`resolveBrowserTabTarget`). CDP `TargetInfo`
+ * has no name field, and a working tab's `title`/`url` are overwritten
+ * by navigation, so identity cannot live on the tab itself: a single
+ * never-navigated registry target (created at
+ * `about:blank#dirgha-tab-registry`, titled `dirgha-tab-registry`)
+ * holds a `name -> targetId` map in its page JS (`window.__dirghaTabs`);
+ * it is found via `Target.getTargets` by marker URL or title, the map
+ * is read/written with `Runtime.evaluate` on its flattened session, and
+ * a mapped target that no longer exists is re-created and re-registered.
+ * Cleanup decision: named tabs exist to be reused, so a `--tab` run
+ * never sends `Target.closeTarget` for its tab (or the registry) and
+ * never stops the daemon — even one it started. Closing named tabs /
+ * stopping the daemon is manual (`tinybrowser daemon stop`, daemon-
+ * side). Only a duplicate registry target created by a lost creation
+ * race (and closed before any tab is registered in it) is closed.
+ * Residual races, documented rather than hidden: two truly concurrent
+ * same-name invocations can both create a tab (last registration wins,
+ * the loser tab is orphaned at `about:blank`); different-name races
+ * converge on the first registry target visible to `getTargets`, with
+ * the narrow window where a tab was registered in a since-closed
+ * duplicate registry degrading to a fresh tab on the next invocation.
+ * Gate semantics are unchanged per tab: goto is gated before navigation
+ * on the requested URL; click/type are gated immediately before
+ * execution on the tab's current (post-navigation, `location.href`-
+ * refreshed) URL, exactly as in slice 2, now on the resolved tab's
+ * session. Receipts (slice 3) gain an additive top-level `tab` field
+ * (`<name>` or `null` when `--tab` was not used), covered by the entry
+ * hash; the slice-4 verifier tolerates its absence in legacy pre-tab
+ * entries and validates it when present. `--json` success gains `tab`
+ * only when `--tab` was used.
+ *
  * Exit codes: 0 ok · 1 usage/runtime (incl. action selector not found
  * and the receipts-parent preflight) ·
- * 2 tinybrowser binary absent · 3 permission-gate deny. `--json` success
+ * 2 tinybrowser binary absent, or invalid `--tab` name (usage) ·
+ * 3 permission-gate deny. `--json` success
  * emits `{url, finalUrl, title, screenshotPath, bytes, sandboxDisabled,
  * actions}` — the slice-1 keys plus additive `actions:[{kind, selector,
- * ok}]` (typed text is never included) and, only when `--receipts` was
+ * ok}]` (typed text is never included), additive `tab` only when
+ * `--tab` was used, and, only when `--receipts` was
  * given and the write succeeded, `receiptPath`/`receiptHash`; all
  * diagnostics go to stderr so stdout stays parseable.
  */
@@ -140,19 +183,20 @@ import type { Subcommand } from './index.js';
 const execFileAsync = promisify(execFile);
 
 export const BROWSER_USAGE = [
-  'usage: dirgha browser <url> [--screenshot <path>] [--out-dir <dir>] [--binary <path>] [--json] [--timeout <ms>] [--click <css-selector>] [--type <css-selector> <text>] [--receipts <path>]',
+  'usage: dirgha browser <url> [--screenshot <path>] [--out-dir <dir>] [--binary <path>] [--json] [--timeout <ms>] [--click <css-selector>] [--type <css-selector> <text>] [--tab <name>] [--receipts <path>]',
   '  <url>              http(s) URL to navigate to (required)',
   '  --screenshot <p>   Write the PNG screenshot to this exact path',
   '  --out-dir <dir>    Directory for the default screenshot name (default: ./dirgha-browser)',
   '  --binary <path>    Path to the tinybrowser binary (default: $TINYBROWSER_BINARY, else `tinybrowser` on PATH)',
   '  --click <sel>      Click the element matching the CSS selector, after load (slice 2: at most one)',
   '  --type <sel> <txt> Focus the element matching the CSS selector and insert <txt> (slice 2: at most one)',
+  '  --tab <name>       Reuse-or-create the named tab <name> ([A-Za-z0-9][A-Za-z0-9_-]{0,63}); named tabs + daemon stay alive for reuse (stop manually with `tinybrowser daemon stop`)',
   '  --receipts <path>  Append one hash-chained JSONL receipt to <path> (parent dir must exist; typed text never recorded)',
   '  browser receipts verify <path> [--json]  Verify a receipts JSONL chain offline, read-only (exit 0 valid incl. empty · 1 invalid/unreadable · 2 usage)',
-  '  --json             Machine-readable: {url,finalUrl,title,screenshotPath,bytes,sandboxDisabled,actions:[{kind,selector,ok}],receiptPath?,receiptHash?}',
+  '  --json             Machine-readable: {url,finalUrl,title,screenshotPath,bytes,sandboxDisabled,actions:[{kind,selector,ok}],tab?,receiptPath?,receiptHash?}',
   '  --timeout <ms>     Navigation/load timeout in milliseconds (default: 30000)',
   '  -h, --help         Show this help',
-  '  Exit codes: 0 ok · 1 usage/runtime · 2 tinybrowser not found · 3 denied by the permission gate',
+  '  Exit codes: 0 ok · 1 usage/runtime · 2 tinybrowser not found / invalid --tab name · 3 denied by the permission gate',
   '  Actions run in argv order after navigate+load, before the screenshot, and each is permission-gated. tinybrowser is never downloaded.',
 ].join('\n');
 
@@ -190,15 +234,30 @@ export interface BrowserArgs {
   typeSelector?: string;
   /** `--type <css-selector> <text>` text. */
   typeText?: string;
+  /** `--tab <name>` named tab (slice 5: slug-validated; last occurrence wins). */
+  tab?: string;
   /** Requested actions in argv order (click/type aliases above mirror these). */
   actions: BrowserActionSpec[];
   json: boolean;
   timeoutMs: number;
   help: boolean;
   error?: string;
+  /**
+   * Exit code `run()` uses for `error` (default 1). Invalid `--tab`
+   * names set 2 (slice-5 usage exit); every other parse error keeps
+   * the historical exit 1.
+   */
+  errorExitCode?: number;
 }
 
-const VALUE_FLAGS = new Set(['screenshot', 'out-dir', 'binary', 'timeout', 'click', 'receipts']);
+/** Valid `--tab` names: 1-64 chars, alphanumerics plus `-`/`_` after the first char. */
+export const BROWSER_TAB_NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
+
+export function isValidBrowserTabName(name: string): boolean {
+  return BROWSER_TAB_NAME_RE.test(name);
+}
+
+const VALUE_FLAGS = new Set(['screenshot', 'out-dir', 'binary', 'timeout', 'click', 'tab', 'receipts']);
 
 /** Pure argv parser for the browser subcommand tail. Never throws. */
 export function parseBrowserArgs(argv: string[]): BrowserArgs {
@@ -273,7 +332,9 @@ export function parseBrowserArgs(argv: string[]): BrowserArgs {
       }
       let value: string;
       if (inlineValue !== undefined) {
-        if (inlineValue.length === 0) {
+        // `--tab=` (empty) falls through to slug validation below
+        // (exit 2); every other flag keeps the requires-value error.
+        if (inlineValue.length === 0 && name !== 'tab') {
           return { ...out, error: `--${name} requires a value` };
         }
         value = inlineValue;
@@ -288,6 +349,18 @@ export function parseBrowserArgs(argv: string[]): BrowserArgs {
       if (name === 'screenshot') out.screenshot = value;
       else if (name === 'out-dir') out.outDir = value;
       else if (name === 'binary') out.binary = value;
+      else if (name === 'tab') {
+        if (!isValidBrowserTabName(value)) {
+          return {
+            ...out,
+            error:
+              `--tab requires a valid tab name matching ${BROWSER_TAB_NAME_RE.source} ` +
+              `(got "${value}")`,
+            errorExitCode: 2,
+          };
+        }
+        out.tab = value;
+      }
       else if (name === 'receipts') out.receipts = value;
       else if (name === 'click') {
         if (out.click !== undefined) {
@@ -498,6 +571,225 @@ export function parseEvaluateStringValue(result: unknown): string {
   if (typeof value === 'string') return value;
   if (value === undefined || value === null) return '';
   return String(value);
+}
+
+// ---------------------------------------------------------------------------
+// Named tabs (slice 5): resolve-or-create a page target by name
+// ---------------------------------------------------------------------------
+//
+// Why a registry target: CDP `TargetInfo` carries only
+// `targetId`/`type`/`title`/`url`/… — there is no name/label field, and
+// a working tab's title/url are overwritten when it navigates, so a
+// name->targetId map cannot be read back off the tab itself. A single
+// extra target that never navigates (marker URL + title below) holds
+// the map in its page JS; working tabs are real, distinct targets
+// found/registered through it. See the file header for the full design,
+// cleanup decision (named tabs and the daemon stay alive), and races.
+
+/** URL the tab-registry target is created at (it never navigates away). */
+export const BROWSER_TAB_REGISTRY_URL = 'about:blank#dirgha-tab-registry';
+/** Title stamped on the tab-registry target (fallback registry marker). */
+export const BROWSER_TAB_REGISTRY_TITLE = 'dirgha-tab-registry';
+const TAB_REGISTRY_GLOBAL = '__dirghaTabs';
+
+/** One `Target.getTargets` entry, reduced to the fields resolution uses. */
+export interface CdpTargetInfo {
+  targetId: string;
+  type?: string;
+  url?: string;
+  title?: string;
+  openerId?: string;
+}
+
+/** Parse a `Target.getTargets` result; malformed entries are skipped. */
+export function parseCdpTargetInfos(result: unknown): CdpTargetInfo[] {
+  if (typeof result !== 'object' || result === null) return [];
+  const infos = (result as Record<string, unknown>).targetInfos;
+  if (!Array.isArray(infos)) return [];
+  const out: CdpTargetInfo[] = [];
+  for (const raw of infos) {
+    if (typeof raw !== 'object' || raw === null) continue;
+    const rec = raw as Record<string, unknown>;
+    if (typeof rec.targetId !== 'string' || !rec.targetId) continue;
+    const info: CdpTargetInfo = { targetId: rec.targetId };
+    if (typeof rec.type === 'string') info.type = rec.type;
+    if (typeof rec.url === 'string') info.url = rec.url;
+    if (typeof rec.title === 'string') info.title = rec.title;
+    if (typeof rec.openerId === 'string') info.openerId = rec.openerId;
+    out.push(info);
+  }
+  return out;
+}
+
+/**
+ * The (first) tab-registry target in a `getTargets` list: a page(-like)
+ * target at the marker URL or carrying the marker title. Matching both
+ * markers keeps resolution working even if one does not propagate.
+ */
+export function findBrowserTabRegistryTarget(
+  targets: readonly CdpTargetInfo[],
+): CdpTargetInfo | undefined {
+  return targets.find(
+    (t) =>
+      (t.type === undefined || t.type === 'page') &&
+      (t.url === BROWSER_TAB_REGISTRY_URL || t.title === BROWSER_TAB_REGISTRY_TITLE),
+  );
+}
+
+/**
+ * Registry expression: stamp the marker title and initialise the
+ * `name -> targetId` map. Runs on the never-navigated registry page,
+ * so the global survives for the daemon's lifetime.
+ */
+export function buildTabRegistryInitExpression(): string {
+  return (
+    `(() => { /*dirgha-browser-tab:init*/ document.title = ${JSON.stringify(BROWSER_TAB_REGISTRY_TITLE)}; ` +
+    `const w = window; ` +
+    `w[${JSON.stringify(TAB_REGISTRY_GLOBAL)}] = ` +
+    `(w[${JSON.stringify(TAB_REGISTRY_GLOBAL)}] && typeof w[${JSON.stringify(TAB_REGISTRY_GLOBAL)}] === "object") ` +
+    `? w[${JSON.stringify(TAB_REGISTRY_GLOBAL)}] : {}; return "ok"; })()`
+  );
+}
+
+/** Registry expression: read the targetId registered for `tabName` ("" when absent). */
+export function buildTabRegistryLookupExpression(tabName: string): string {
+  return (
+    `(() => { /*dirgha-browser-tab:lookup*/ const v = (window[${JSON.stringify(TAB_REGISTRY_GLOBAL)}] || {})[${JSON.stringify(tabName)}]; ` +
+    `return typeof v === "string" ? v : ""; })()`
+  );
+}
+
+/** Registry expression: register `targetId` under `tabName`. */
+export function buildTabRegistryRegisterExpression(tabName: string, targetId: string): string {
+  return (
+    `(() => { /*dirgha-browser-tab:register*/ const w = window; ` +
+    `w[${JSON.stringify(TAB_REGISTRY_GLOBAL)}] = ` +
+    `(w[${JSON.stringify(TAB_REGISTRY_GLOBAL)}] && typeof w[${JSON.stringify(TAB_REGISTRY_GLOBAL)}] === "object") ` +
+    `? w[${JSON.stringify(TAB_REGISTRY_GLOBAL)}] : {}; ` +
+    `w[${JSON.stringify(TAB_REGISTRY_GLOBAL)}][${JSON.stringify(tabName)}] = ${JSON.stringify(targetId)}; return "ok"; })()`
+  );
+}
+
+export interface BrowserTabResolution {
+  targetId: string;
+  sessionId: string;
+  /** True when this call created the tab target (false when it reused one). */
+  created: boolean;
+  registryTargetId: string;
+}
+
+/**
+ * Resolve-or-create the tab named `tabName` over an existing CDP client
+ * (`Target.getTargets` → registry lookup → `Target.createTarget` when
+ * absent/stale → `Target.attachToTarget`, flattened). Registers a newly
+ * created tab in the registry before attaching to it. Never closes the
+ * resolved tab; the only target it may close is a duplicate registry
+ * target it just created that lost a concurrent creation race (before
+ * anything was registered in it). Callers with `--tab` must likewise
+ * leave the tab and the daemon alive (see header).
+ */
+export async function resolveBrowserTabTarget(opts: {
+  client: BrowserCdpRequester;
+  tabName: string;
+  timeoutMs: number;
+}): Promise<BrowserTabResolution> {
+  const { client, tabName, timeoutMs } = opts;
+  let registryTargetId = '';
+  let registrySessionId = '';
+  const getTargets = async (): Promise<CdpTargetInfo[]> =>
+    parseCdpTargetInfos(
+      await client.request('Target.getTargets', {}, undefined, timeoutMs),
+    );
+  const attach = async (targetId: string): Promise<string> => {
+    const attached = (await client.request(
+      'Target.attachToTarget',
+      { targetId, flatten: true },
+      undefined,
+      timeoutMs,
+    )) as Record<string, unknown> | null;
+    const sessionId = typeof attached?.sessionId === 'string' ? attached.sessionId : undefined;
+    if (!sessionId) throw new Error('Target.attachToTarget did not return a sessionId');
+    return sessionId;
+  };
+  const evaluateOnRegistry = async (expression: string): Promise<string> =>
+    parseEvaluateStringValue(
+      await client.request(
+        'Runtime.evaluate',
+        { expression, returnByValue: true },
+        registrySessionId,
+        timeoutMs,
+      ),
+    );
+
+  let targets = await getTargets();
+
+  const existingRegistry = findBrowserTabRegistryTarget(targets);
+  if (!existingRegistry) {
+    const created = (await client.request(
+      'Target.createTarget',
+      { url: BROWSER_TAB_REGISTRY_URL },
+      undefined,
+      timeoutMs,
+    )) as Record<string, unknown> | null;
+    const createdId = typeof created?.targetId === 'string' ? created.targetId : undefined;
+    if (!createdId) throw new Error('Target.createTarget (tab registry) did not return a targetId');
+    registryTargetId = createdId;
+    registrySessionId = await attach(createdId);
+    await evaluateOnRegistry(buildTabRegistryInitExpression());
+    // A concurrent invocation may have created a registry first; keep
+    // the first one visible to getTargets canonical and close ours
+    // (nothing is registered in it yet, so no tab can be lost).
+    targets = await getTargets();
+    const canonical = findBrowserTabRegistryTarget(targets);
+    if (canonical && canonical.targetId !== createdId) {
+      try {
+        await client.request('Target.closeTarget', { targetId: createdId }, undefined, 5_000);
+      } catch {
+        /* best-effort: a leftover duplicate registry is harmless */
+      }
+      registryTargetId = canonical.targetId;
+      registrySessionId = await attach(canonical.targetId);
+    }
+  } else {
+    registryTargetId = existingRegistry.targetId;
+    registrySessionId = await attach(registryTargetId);
+  }
+
+  const mappedId = await evaluateOnRegistry(buildTabRegistryLookupExpression(tabName));
+  // Re-read targets so a stale registration (tab closed since) and a
+  // tab closed mid-resolution both degrade to create, not a bad attach.
+  targets = await getTargets();
+  const existingTab =
+    mappedId && mappedId !== registryTargetId
+      ? targets.find(
+          (t) =>
+            t.targetId === mappedId && (t.type === undefined || t.type === 'page'),
+        )
+      : undefined;
+  if (existingTab) {
+    return {
+      targetId: existingTab.targetId,
+      sessionId: await attach(existingTab.targetId),
+      created: false,
+      registryTargetId,
+    };
+  }
+
+  const created = (await client.request(
+    'Target.createTarget',
+    { url: 'about:blank' },
+    undefined,
+    timeoutMs,
+  )) as Record<string, unknown> | null;
+  const targetId = typeof created?.targetId === 'string' ? created.targetId : undefined;
+  if (!targetId) throw new Error('Target.createTarget did not return a targetId');
+  await evaluateOnRegistry(buildTabRegistryRegisterExpression(tabName, targetId));
+  return {
+    targetId,
+    sessionId: await attach(targetId),
+    created: true,
+    registryTargetId,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -1131,6 +1423,8 @@ export interface BrowserReceiptEntry {
   ts: string;
   url: string;
   finalUrl: string | null;
+  /** Named tab (slice 5): the `--tab` name, or `null` when unused. Legacy entries may lack the field. */
+  tab: string | null;
   actions: BrowserReceiptAction[];
   outcome: BrowserReceiptOutcome;
   exitCode: number;
@@ -1211,17 +1505,24 @@ export async function appendBrowserReceipt(opts: {
   path: string;
   url: string;
   finalUrl: string | null;
+  /** Named tab (slice 5): `--tab` name, or null/omitted for the default tab. */
+  tab?: string | null;
   actions: readonly BrowserReceiptAction[];
   outcome: BrowserReceiptOutcome;
   exitCode: number;
   now?: Date;
 }): Promise<BrowserReceiptEntry> {
+  const tab = opts.tab ?? null;
+  if (tab !== null && !isValidBrowserTabName(tab)) {
+    throw new Error(`invalid browser tab name: ${JSON.stringify(tab)}`);
+  }
   const prevHash = await readLastBrowserReceiptHash(opts.path);
   const body: Omit<BrowserReceiptEntry, 'hash'> = {
     v: 1,
     ts: (opts.now ?? new Date()).toISOString(),
     url: opts.url,
     finalUrl: opts.finalUrl,
+    tab,
     actions: opts.actions.map((a) => ({
       kind: a.kind,
       selector: a.selector,
@@ -1272,7 +1573,8 @@ export const BROWSER_RECEIPTS_VERIFY_USAGE = [
   'usage: dirgha browser receipts verify <path> [--json]',
   '',
   'Verify a hash-chained browser receipts JSONL file offline, read-only.',
-  'Each entry must have all v1 fields, `prevHash` must chain from genesis',
+  'Each entry must have all v1 fields (`tab` is a tab-name string or null,',
+  'absent only in legacy pre-tab entries), `prevHash` must chain from genesis',
   '(`null` for the first entry, then the previous entry\'s `hash`), and',
   '`hash` must equal sha256Hex(canonicalizeJcs(entry without hash)).',
   'The first failure stops the scan; `outcomes` counts only the verified',
@@ -1326,6 +1628,15 @@ function browserReceiptFieldError(rec: Record<string, unknown>): string | null {
   if (typeof rec.url !== 'string') return 'missing or invalid field "url" (expected a string)';
   if (rec.finalUrl !== null && typeof rec.finalUrl !== 'string') {
     return 'missing or invalid field "finalUrl" (expected a string or null)';
+  }
+  // Slice 5: `tab` is written by every new entry (name or null) but is
+  // absent in legacy pre-tab entries, which must keep verifying.
+  if (
+    'tab' in rec &&
+    rec.tab !== null &&
+    !(typeof rec.tab === 'string' && isValidBrowserTabName(rec.tab))
+  ) {
+    return 'missing or invalid field "tab" (expected a tab-name string or null)';
   }
   if (!Array.isArray(rec.actions)) {
     return 'missing or invalid field "actions" (expected an array)';
@@ -1601,6 +1912,8 @@ export interface BrowserResult {
   bytes: number;
   sandboxDisabled: boolean;
   actions: BrowserActionResult[];
+  /** Named tab (slice 5): present only when `--tab` was used. */
+  tab?: string;
   receiptPath?: string;
   receiptHash?: string;
 }
@@ -1611,9 +1924,10 @@ export interface BrowserResultInput extends Omit<BrowserResult, 'receiptPath' | 
 }
 
 /**
- * Build the success result exactly as `run()` prints it. Receipt keys
- * are added (after `actions`, preserving slice-1/2 key order) only
- * when BOTH are supplied — i.e. `--receipts` was used and its write
+ * Build the success result exactly as `run()` prints it. `tab` is added
+ * (after `actions`, preserving slice-1/2 key order) only when supplied
+ * — i.e. `--tab` was used. Receipt keys are added (after `tab`/`actions`)
+ * only when BOTH are supplied — i.e. `--receipts` was used and its write
  * succeeded. Without them the object is the ux8 shape key-for-key.
  */
 export function buildBrowserResult(opts: BrowserResultInput): BrowserResult {
@@ -1626,6 +1940,9 @@ export function buildBrowserResult(opts: BrowserResultInput): BrowserResult {
     sandboxDisabled: opts.sandboxDisabled,
     actions: opts.actions,
   };
+  if (opts.tab !== undefined) {
+    result.tab = opts.tab;
+  }
   if (opts.receiptPath !== undefined && opts.receiptHash !== undefined) {
     result.receiptPath = opts.receiptPath;
     result.receiptHash = opts.receiptHash;
@@ -1658,7 +1975,8 @@ export const browserSubcommand: Subcommand = {
     const args = parseBrowserArgs(argv);
     if (args.error) {
       stderr.write(`dirgha browser: ${args.error}\n${BROWSER_USAGE}\n`);
-      return 1;
+      // 1 for every parse error except invalid --tab names (2, slice 5).
+      return args.errorExitCode ?? 1;
     }
     if (!args.url) {
       stderr.write(`dirgha browser: missing <url>\n${BROWSER_USAGE}\n`);
@@ -1721,6 +2039,7 @@ export const browserSubcommand: Subcommand = {
           path: receiptsPath,
           url,
           finalUrl: receiptFinalUrl,
+          tab: args.tab ?? null,
           actions: receiptActions,
           outcome,
           exitCode: code,
@@ -1792,6 +2111,9 @@ export const browserSubcommand: Subcommand = {
 
     let client: CdpClient | undefined;
     let targetId: string | undefined;
+    // Slice 5: with `--tab`, the named target (and the daemon, even one
+    // this invocation started) must survive this invocation for reuse.
+    let leaveTabAlive = false;
     let startedByUs = false;
     let sandboxDisabled = false;
     let exitCode = 0;
@@ -1806,23 +2128,39 @@ export const browserSubcommand: Subcommand = {
       const wsUrl = await fetchCdpWebSocketUrl(started.info.port, args.timeoutMs);
       client = await connectCdpWebSocket(wsUrl, args.timeoutMs);
 
-      const created = (await client.request(
-        'Target.createTarget',
-        { url: 'about:blank' },
-        undefined,
-        args.timeoutMs,
-      )) as Record<string, unknown> | null;
-      targetId = typeof created?.targetId === 'string' ? created.targetId : undefined;
-      if (!targetId) throw new Error('Target.createTarget did not return a targetId');
+      let sessionId = '';
+      if (args.tab !== undefined) {
+        // Slice 5: resolve-or-create the named tab; it (and the daemon)
+        // stay alive after this invocation — see `finally`.
+        leaveTabAlive = true;
+        const resolved = await resolveBrowserTabTarget({
+          client,
+          tabName: args.tab,
+          timeoutMs: args.timeoutMs,
+        });
+        targetId = resolved.targetId;
+        sessionId = resolved.sessionId;
+      } else {
+        const created = (await client.request(
+          'Target.createTarget',
+          { url: 'about:blank' },
+          undefined,
+          args.timeoutMs,
+        )) as Record<string, unknown> | null;
+        targetId = typeof created?.targetId === 'string' ? created.targetId : undefined;
+        if (!targetId) throw new Error('Target.createTarget did not return a targetId');
 
-      const attached = (await client.request(
-        'Target.attachToTarget',
-        { targetId, flatten: true },
-        undefined,
-        args.timeoutMs,
-      )) as Record<string, unknown> | null;
-      const sessionId = typeof attached?.sessionId === 'string' ? attached.sessionId : undefined;
-      if (!sessionId) throw new Error('Target.attachToTarget did not return a sessionId');
+        const attached = (await client.request(
+          'Target.attachToTarget',
+          { targetId, flatten: true },
+          undefined,
+          args.timeoutMs,
+        )) as Record<string, unknown> | null;
+        const attachedSessionId =
+          typeof attached?.sessionId === 'string' ? attached.sessionId : undefined;
+        if (!attachedSessionId) throw new Error('Target.attachToTarget did not return a sessionId');
+        sessionId = attachedSessionId;
+      }
 
       await client.request('Page.enable', {}, sessionId, args.timeoutMs);
 
@@ -1928,6 +2266,7 @@ export const browserSubcommand: Subcommand = {
         bytes: png.length,
         sandboxDisabled,
         actions: completedActions,
+        ...(args.tab !== undefined ? { tab: args.tab } : {}),
         ...(receiptEntry && receiptsPath
           ? { receiptPath: receiptsPath, receiptHash: receiptEntry.hash }
           : {}),
@@ -1940,6 +2279,9 @@ export const browserSubcommand: Subcommand = {
         stdout.write(`final: ${result.finalUrl}\n`);
         stdout.write(`title: ${result.title || '(none)'}\n`);
         stdout.write(`screenshot: ${result.screenshotPath} (${result.bytes} bytes)\n`);
+        if (result.tab !== undefined) {
+          stdout.write(`tab: ${result.tab}\n`);
+        }
         if (receiptEntry && receiptsPath) {
           stdout.write(`receipt: ${receiptsPath} ${receiptEntry.hash}\n`);
         }
@@ -1968,7 +2310,10 @@ export const browserSubcommand: Subcommand = {
         stderr.write(`dirgha browser: ${describeError(err)}\n`);
       }
     } finally {
-      if (client && targetId) {
+      // Slice 5: a named tab is left alive for reuse — no closeTarget
+      // for it, and the daemon is not stopped either (cleanup is
+      // manual/daemon-side). The default path is unchanged.
+      if (client && targetId && !leaveTabAlive) {
         try {
           await client.request('Target.closeTarget', { targetId }, undefined, 5_000);
         } catch {
@@ -1980,7 +2325,7 @@ export const browserSubcommand: Subcommand = {
       } catch {
         /* best-effort cleanup */
       }
-      if (startedByUs) {
+      if (startedByUs && !leaveTabAlive) {
         try {
           await execTinybrowser(binary, ['daemon', 'stop'], cwd, 5_000);
         } catch {

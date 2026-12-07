@@ -15,22 +15,32 @@ import {
   appendBrowserReceipt,
   BrowserActionExecutionError,
   BrowserGateDeniedError,
+  BROWSER_TAB_NAME_RE,
+  BROWSER_TAB_REGISTRY_TITLE,
+  BROWSER_TAB_REGISTRY_URL,
   browserSubcommand,
   buildBrowserResult,
   buildCdpMessage,
   buildClickExpression,
   buildFocusExpression,
+  buildTabRegistryInitExpression,
+  buildTabRegistryLookupExpression,
+  buildTabRegistryRegisterExpression,
   CdpClient,
   classifyBrowserGateDecision,
   computeBrowserReceiptHash,
   daemonStartArgs,
   executeBrowserActions,
+  findBrowserTabRegistryTarget,
   formatCompletedActions,
   isCdpMessageForSession,
   isPageLoadEvent,
+  isValidBrowserTabName,
   parseBrowserArgs,
+  parseCdpTargetInfos,
   parseDaemonJson,
   parseEvaluateStringValue,
+  resolveBrowserTabTarget,
   resolveScreenshotPath,
   resolveTinybrowserBinary,
   screenshotFileName,
@@ -40,6 +50,7 @@ import {
   type BrowserReceiptAction,
   type BrowserReceiptEntry,
   type CdpSocketLike,
+  type CdpTargetInfo,
 } from "../browser.js";
 import { canonicalizeJcs, sha256Hex } from "../../../safety/lokahi-crypto.js";
 
@@ -767,8 +778,41 @@ describe("dirgha browser subcommand (hermetic integration)", () => {
       // PNG magic bytes.
       expect([...png.subarray(0, 4)]).toEqual([0x89, 0x50, 0x4e, 0x47]);
       expect(parsed.bytes).toBe(png.length);
+
+      // Slice 5 (same skipIf guard): two named tabs drive different
+      // tabs concurrently and the same name is reused. The FakeSocket
+      // resolution tests below prove target reuse precisely; here we
+      // assert the live end-to-end shape (tab key, distinct finalUrls,
+      // PNGs written, daemon/tabs left alive by design).
+      const runNamedTab = async (tab: string, url: string, shotName: string) => {
+        const o = captureStream(process.stdout);
+        const e = captureStream(process.stderr);
+        const c = await browserSubcommand.run(
+          [url, "--json", "--tab", tab, "--screenshot", join(outDir, shotName), "--timeout", "30000"],
+          { cwd },
+        );
+        o.restore();
+        e.restore();
+        expect(e.text()).toBe("");
+        expect(c).toBe(0);
+        return JSON.parse(o.text()) as Record<string, unknown>;
+      };
+      const alpha1 = await runNamedTab("alpha", "https://example.com", "alpha1.png");
+      const beta = await runNamedTab("beta", "https://example.org", "beta.png");
+      const alpha2 = await runNamedTab("alpha", "https://example.com", "alpha2.png");
+      expect(alpha1.tab).toBe("alpha");
+      expect(beta.tab).toBe("beta");
+      expect(alpha2.tab).toBe("alpha");
+      expect(alpha1.finalUrl).toContain("example.com");
+      expect(beta.finalUrl).toContain("example.org");
+      expect(alpha2.finalUrl).toContain("example.com");
+      for (const parsedTab of [alpha1, beta, alpha2]) {
+        const shot = readFileSync(parsedTab.screenshotPath as string);
+        expect([...shot.subarray(0, 4)]).toEqual([0x89, 0x50, 0x4e, 0x47]);
+        expect(parsedTab.bytes).toBe(shot.length);
+      }
     },
-    60_000,
+    180_000,
   );
 });
 
@@ -1212,5 +1256,548 @@ describe("dirgha browser slice-3 receipts (--receipts)", () => {
     expect(err.text()).toBe("");
     expect(existsSync(receiptsPath)).toBe(false);
     expect(readdirSync(cwd)).toEqual([]);
+  });
+});
+
+describe("dirgha browser slice-5 named tabs (--tab)", () => {
+  /**
+   * Fake tinybrowser/CDP daemon for resolution tests: keeps a target
+   * list and a per-target registry map, answering getTargets /
+   * createTarget / attachToTarget / closeTarget and the registry
+   * Runtime.evaluate expressions (keyed off their marker comments).
+   */
+  function makeFakeTabDaemon(seed?: {
+    targets: CdpTargetInfo[];
+    registryTargetId: string;
+    registryMap: Record<string, string>;
+  }) {
+    const targets: CdpTargetInfo[] = (seed?.targets ?? []).map((t) => ({ ...t }));
+    const registryMaps = new Map<string, Record<string, string>>();
+    if (seed) registryMaps.set(seed.registryTargetId, { ...seed.registryMap });
+    const sessionToTarget = new Map<string, string>();
+    let seq = 0;
+    const stringResult = (value: string) => ({ result: { type: "string", value } });
+    const quotedStrings = (expression: string): string[] =>
+      [...expression.matchAll(/\["((?:[^"\\]|\\.)*)"\]/g)].map((m) => JSON.parse(`"${m[1]}"`) as string);
+    const handler = (message: Record<string, unknown>): unknown => {
+      const params = (message.params ?? {}) as Record<string, unknown>;
+      if (message.method === "Target.getTargets") {
+        return { targetInfos: targets.map((t) => ({ ...t })) };
+      }
+      if (message.method === "Target.createTarget") {
+        const targetId = `t-${++seq}`;
+        targets.push({
+          targetId,
+          type: "page",
+          url: typeof params.url === "string" ? params.url : "",
+          title: "",
+        });
+        return { targetId };
+      }
+      if (message.method === "Target.attachToTarget") {
+        const targetId = String(params.targetId ?? "");
+        const sessionId = `sess-${targetId}`;
+        sessionToTarget.set(sessionId, targetId);
+        return { sessionId };
+      }
+      if (message.method === "Target.closeTarget") {
+        const targetId = String(params.targetId ?? "");
+        const index = targets.findIndex((t) => t.targetId === targetId);
+        if (index >= 0) targets.splice(index, 1);
+        return { success: true };
+      }
+      if (message.method === "Runtime.evaluate") {
+        const expression = String(params.expression ?? "");
+        const targetId = sessionToTarget.get(String(message.sessionId ?? "")) ?? "";
+        const target = targets.find((t) => t.targetId === targetId);
+        if (expression.includes("dirgha-browser-tab:init")) {
+          if (!registryMaps.has(targetId)) registryMaps.set(targetId, {});
+          if (target) target.title = BROWSER_TAB_REGISTRY_TITLE;
+          return stringResult("ok");
+        }
+        if (expression.includes("dirgha-browser-tab:lookup")) {
+          const name = quotedStrings(expression).at(-1) ?? "";
+          return stringResult(registryMaps.get(targetId)?.[name] ?? "");
+        }
+        if (expression.includes("dirgha-browser-tab:register")) {
+          const match = expression.match(
+            /\["((?:[^"\\]|\\.)*)"\]\s*=\s*("(?:[^"\\]|\\.)*")/,
+          );
+          const name = match ? (JSON.parse(`"${match[1]}"`) as string) : "";
+          const registeredId = match ? (JSON.parse(match[2]) as string) : "";
+          const map = registryMaps.get(targetId) ?? {};
+          map[name] = registeredId;
+          registryMaps.set(targetId, map);
+          return stringResult("ok");
+        }
+        return stringResult("");
+      }
+      return {};
+    };
+    return { targets, registryMaps, handler };
+  }
+
+  function seededTabDaemon() {
+    return makeFakeTabDaemon({
+      targets: [
+        {
+          targetId: "t-reg",
+          type: "page",
+          url: BROWSER_TAB_REGISTRY_URL,
+          title: BROWSER_TAB_REGISTRY_TITLE,
+        },
+        { targetId: "t-alpha", type: "page", url: "https://example.com/", title: "Example" },
+      ],
+      registryTargetId: "t-reg",
+      registryMap: { alpha: "t-alpha" },
+    });
+  }
+
+  it("parses --tab (value/= forms, last wins) and rejects invalid names with exit-code-2 parse errors", () => {
+    expect(
+      parseBrowserArgs(["https://example.com", "--tab", "alpha"]),
+    ).toMatchObject({ tab: "alpha" });
+    expect(parseBrowserArgs(["https://example.com", "--tab=beta-1_x"]).tab).toBe("beta-1_x");
+    expect(parseBrowserArgs(["https://example.com"]).tab).toBeUndefined();
+    expect(
+      parseBrowserArgs(["https://example.com", "--tab", "a", "--tab", "b"]).tab,
+    ).toBe("b");
+
+    expect(isValidBrowserTabName("a")).toBe(true);
+    expect(isValidBrowserTabName("A0_-x")).toBe(true);
+    expect(isValidBrowserTabName("a".repeat(64))).toBe(true);
+    expect(BROWSER_TAB_NAME_RE.test("alpha")).toBe(true);
+
+    const invalid = ["", "-x", "_x", "a b", "a/b", "a.b", "a".repeat(65)];
+    for (const bad of invalid) {
+      expect(isValidBrowserTabName(bad)).toBe(false);
+      const parsed = parseBrowserArgs(["https://example.com", `--tab=${bad}`]);
+      expect(parsed.error).toContain("--tab");
+      expect(parsed.errorExitCode).toBe(2);
+      expect(parsed.tab).toBeUndefined();
+    }
+    // Space form with an invalid value is rejected the same way.
+    const spaced = parseBrowserArgs(["https://example.com", "--tab", "bad name"]);
+    expect(spaced.error).toContain("--tab");
+    expect(spaced.errorExitCode).toBe(2);
+    // Missing value keeps the generic requires-value error (exit 1 path).
+    expect(parseBrowserArgs(["https://example.com", "--tab"]).error).toContain("--tab");
+  });
+
+  it("--help documents --tab", async () => {
+    const out = captureStream(process.stdout);
+    const err = captureStream(process.stderr);
+    const code = await browserSubcommand.run(["--help"], { cwd });
+    out.restore();
+    err.restore();
+    expect(code).toBe(0);
+    expect(out.text()).toContain("--tab <name>");
+    expect(err.text()).toBe("");
+  });
+
+  it("invalid --tab exits 2 with usage before gate/binary/receipts (no receipt, no files)", async () => {
+    // Enforce deny fixture: exit 3 if the gate ran, exit 2 if the binary
+    // ran — exit 2 here proves tab validation precedes both.
+    process.env.DIRGHA_LOKAHI_MODE = "enforce";
+    process.env.DIRGHA_LOKAHI_MANIFEST = join(cwd, "missing-manifest.json");
+    process.env.PATH = emptyPathDir;
+    delete process.env.TINYBROWSER_BINARY;
+    const receiptsPath = join(cwd, "receipts.jsonl");
+
+    const out = captureStream(process.stdout);
+    const err = captureStream(process.stderr);
+    const code = await browserSubcommand.run(
+      ["https://example.com", "--tab", "bad name", "--receipts", receiptsPath],
+      { cwd },
+    );
+    out.restore();
+    err.restore();
+
+    expect(code).toBe(2);
+    expect(out.text()).toBe("");
+    expect(err.text()).toContain("--tab requires a valid tab name");
+    expect(err.text()).toContain("dirgha browser <url>");
+    expect(existsSync(receiptsPath)).toBe(false);
+    expect(readdirSync(cwd)).toEqual([]);
+  });
+
+  it("parseCdpTargetInfos / findBrowserTabRegistryTarget / registry expressions", () => {
+    expect(
+      parseCdpTargetInfos({
+        targetInfos: [
+          { targetId: "a", type: "page", url: "u", title: "t", openerId: "o", attached: true },
+          { nope: 1 },
+          null,
+          { targetId: "b" },
+        ],
+      }),
+    ).toEqual([
+      { targetId: "a", type: "page", url: "u", title: "t", openerId: "o" },
+      { targetId: "b" },
+    ]);
+    expect(parseCdpTargetInfos(null)).toEqual([]);
+    expect(parseCdpTargetInfos({})).toEqual([]);
+    expect(parseCdpTargetInfos("junk")).toEqual([]);
+
+    const byUrl: CdpTargetInfo = { targetId: "r1", type: "page", url: BROWSER_TAB_REGISTRY_URL };
+    const byTitle: CdpTargetInfo = { targetId: "r2", type: "page", title: BROWSER_TAB_REGISTRY_TITLE };
+    const browserLevel: CdpTargetInfo = {
+      targetId: "r3",
+      type: "browser",
+      url: BROWSER_TAB_REGISTRY_URL,
+    };
+    expect(findBrowserTabRegistryTarget([byUrl])).toBe(byUrl);
+    expect(findBrowserTabRegistryTarget([byTitle])).toBe(byTitle);
+    expect(findBrowserTabRegistryTarget([browserLevel])).toBeUndefined();
+    expect(findBrowserTabRegistryTarget([byTitle, byUrl])?.targetId).toBe("r2");
+    expect(findBrowserTabRegistryTarget([])).toBeUndefined();
+
+    expect(buildTabRegistryInitExpression()).toContain("dirgha-browser-tab:init");
+    expect(buildTabRegistryInitExpression()).toContain(
+      `document.title = ${JSON.stringify(BROWSER_TAB_REGISTRY_TITLE)}`,
+    );
+    expect(buildTabRegistryLookupExpression("alpha")).toContain('"alpha"');
+    expect(buildTabRegistryRegisterExpression("alpha", "t-9")).toContain('"t-9"');
+    // Names/targetIds are JSON-escaped into the expressions.
+    expect(buildTabRegistryLookupExpression(`a"b`)).toContain(JSON.stringify(`a"b`));
+  });
+
+  it("resolve creates registry + tab when absent (create/register/attach frames; nothing closed)", async () => {
+    const socket = new FakeSocket();
+    const daemon = makeFakeTabDaemon();
+    installAutoResponder(socket, daemon.handler);
+    const client = new CdpClient(socket);
+
+    const res = await resolveBrowserTabTarget({
+      client,
+      tabName: "alpha",
+      timeoutMs: 5_000,
+    });
+
+    expect(res.created).toBe(true);
+    expect(res.registryTargetId).toBe("t-1");
+    expect(res.targetId).toBe("t-2");
+    expect(res.sessionId).toBe("sess-t-2");
+
+    const sent = socket.sentJson();
+    expect(sent.map((m) => m.method)).toEqual([
+      "Target.getTargets",
+      "Target.createTarget", // registry
+      "Target.attachToTarget", // registry
+      "Runtime.evaluate", // registry init
+      "Target.getTargets",
+      "Runtime.evaluate", // lookup
+      "Target.getTargets",
+      "Target.createTarget", // the tab
+      "Runtime.evaluate", // register
+      "Target.attachToTarget", // the tab
+    ]);
+    expect(sent[1].params).toEqual({ url: BROWSER_TAB_REGISTRY_URL });
+    expect(sent[1]).not.toHaveProperty("sessionId");
+    expect(sent[3].sessionId).toBe("sess-t-1");
+    expect(String((sent[3].params as Record<string, unknown>).expression)).toContain(
+      "dirgha-browser-tab:init",
+    );
+    expect(sent[5].sessionId).toBe("sess-t-1");
+    const lookupExpr = String((sent[5].params as Record<string, unknown>).expression);
+    expect(lookupExpr).toContain("dirgha-browser-tab:lookup");
+    expect(lookupExpr).toContain('"alpha"');
+    expect(sent[7].params).toEqual({ url: "about:blank" });
+    expect(sent[8].sessionId).toBe("sess-t-1");
+    const registerExpr = String((sent[8].params as Record<string, unknown>).expression);
+    expect(registerExpr).toContain("dirgha-browser-tab:register");
+    expect(registerExpr).toContain('"alpha"');
+    expect(registerExpr).toContain('"t-2"');
+    expect(sent[9].params).toEqual({ targetId: "t-2", flatten: true });
+    // Named tabs are left alive: resolution never closes a target.
+    expect(sent.map((m) => m.method)).not.toContain("Target.closeTarget");
+    expect(daemon.targets.map((t) => t.targetId)).toEqual(["t-1", "t-2"]);
+    expect(daemon.registryMaps.get("t-1")).toEqual({ alpha: "t-2" });
+
+    client.close();
+  });
+
+  it("resolve reuses a registered tab (attach only; no create frames)", async () => {
+    const socket = new FakeSocket();
+    const daemon = seededTabDaemon();
+    installAutoResponder(socket, daemon.handler);
+    const client = new CdpClient(socket);
+
+    const res = await resolveBrowserTabTarget({
+      client,
+      tabName: "alpha",
+      timeoutMs: 5_000,
+    });
+
+    expect(res.created).toBe(false);
+    expect(res.targetId).toBe("t-alpha");
+    expect(res.registryTargetId).toBe("t-reg");
+    expect(res.sessionId).toBe("sess-t-alpha");
+
+    const sent = socket.sentJson();
+    expect(sent.map((m) => m.method)).toEqual([
+      "Target.getTargets",
+      "Target.attachToTarget", // registry
+      "Runtime.evaluate", // lookup
+      "Target.getTargets",
+      "Target.attachToTarget", // existing tab
+    ]);
+    expect(sent[1].params).toEqual({ targetId: "t-reg", flatten: true });
+    expect(sent[2].sessionId).toBe("sess-t-reg");
+    expect(sent[4].params).toEqual({ targetId: "t-alpha", flatten: true });
+    expect(sent.map((m) => m.method)).not.toContain("Target.createTarget");
+    expect(sent.map((m) => m.method)).not.toContain("Target.closeTarget");
+
+    client.close();
+  });
+
+  it("resolve re-creates and re-registers when the mapped target is stale (closed)", async () => {
+    const socket = new FakeSocket();
+    const daemon = makeFakeTabDaemon({
+      targets: [
+        {
+          targetId: "t-reg",
+          type: "page",
+          url: BROWSER_TAB_REGISTRY_URL,
+          title: BROWSER_TAB_REGISTRY_TITLE,
+        },
+      ],
+      registryTargetId: "t-reg",
+      registryMap: { alpha: "t-gone" },
+    });
+    installAutoResponder(socket, daemon.handler);
+    const client = new CdpClient(socket);
+
+    const res = await resolveBrowserTabTarget({
+      client,
+      tabName: "alpha",
+      timeoutMs: 5_000,
+    });
+
+    expect(res.created).toBe(true);
+    expect(res.targetId).not.toBe("t-gone");
+    expect(res.registryTargetId).toBe("t-reg");
+    expect(daemon.registryMaps.get("t-reg")).toEqual({ alpha: res.targetId });
+    expect(daemon.targets.map((t) => t.targetId)).toContain(res.targetId);
+    // Exactly one tab creation (the stale mapping was not re-attached).
+    const creates = socket
+      .sentJson()
+      .filter((m) => m.method === "Target.createTarget");
+    expect(creates).toHaveLength(1);
+    expect(creates[0].params).toEqual({ url: "about:blank" });
+
+    client.close();
+  });
+
+  it("different names get different tabs, same name reuses, and actions gate on the tab session/URL", async () => {
+    const socket = new FakeSocket();
+    const daemon = makeFakeTabDaemon();
+    installAutoResponder(socket, daemon.handler);
+    const client = new CdpClient(socket);
+
+    const alpha = await resolveBrowserTabTarget({
+      client,
+      tabName: "alpha",
+      timeoutMs: 5_000,
+    });
+    expect(alpha.created).toBe(true);
+
+    const beforeBeta = socket.sentJson().length;
+    const beta = await resolveBrowserTabTarget({
+      client,
+      tabName: "beta",
+      timeoutMs: 5_000,
+    });
+    expect(beta.created).toBe(true);
+    expect(beta.targetId).not.toBe(alpha.targetId);
+    expect(beta.registryTargetId).toBe(alpha.registryTargetId);
+    const betaSent = socket.sentJson().slice(beforeBeta);
+    // Registry is reused: the only create is beta's about:blank tab.
+    const betaCreates = betaSent.filter((m) => m.method === "Target.createTarget");
+    expect(betaCreates).toHaveLength(1);
+    expect(betaCreates[0].params).toEqual({ url: "about:blank" });
+    expect(daemon.registryMaps.get(alpha.registryTargetId)).toEqual({
+      alpha: alpha.targetId,
+      beta: beta.targetId,
+    });
+
+    const alphaAgain = await resolveBrowserTabTarget({
+      client,
+      tabName: "alpha",
+      timeoutMs: 5_000,
+    });
+    expect(alphaAgain.created).toBe(false);
+    expect(alphaAgain.targetId).toBe(alpha.targetId);
+    expect(alphaAgain.sessionId).toBe(alpha.sessionId);
+
+    // Gate semantics per tab: actions run on alpha's session and the
+    // gate sees alpha tab's (post-navigation) current URL.
+    const beforeActions = socket.sentJson().length;
+    const gateCalls: Array<{ kind: string; url: string }> = [];
+    const executed = await executeBrowserActions({
+      client,
+      sessionId: alphaAgain.sessionId,
+      actions: [{ kind: "click", selector: "#btn" }],
+      timeoutMs: 5_000,
+      currentUrl: "https://alpha.example/start",
+      gateCheck: async (action, url) => {
+        gateCalls.push({ kind: action.kind, url });
+        return { allowed: true, requiresApproval: false, enforce: false, reason: "" };
+      },
+      refreshCurrentUrlFromPage: true,
+    });
+    expect(executed.actions).toEqual([{ kind: "click", selector: "#btn", ok: true }]);
+    expect(gateCalls).toEqual([{ kind: "click", url: "https://alpha.example/start" }]);
+    const actionSent = socket.sentJson().slice(beforeActions);
+    expect(actionSent.length).toBeGreaterThan(0);
+    for (const frame of actionSent) {
+      expect(frame.sessionId).toBe(alpha.sessionId);
+    }
+    expect(actionSent.map((m) => m.sessionId)).not.toContain(beta.sessionId);
+
+    client.close();
+  });
+
+  it("buildBrowserResult adds tab only when supplied (after actions, before receipt keys)", () => {
+    const base = {
+      url: "https://example.com",
+      finalUrl: "https://example.com/",
+      title: "Example",
+      screenshotPath: "/tmp/shot.png",
+      bytes: 123,
+      sandboxDisabled: false,
+      actions: [{ kind: "click" as const, selector: "#btn", ok: true }],
+    };
+    expect(Object.keys(buildBrowserResult(base))).toEqual([
+      "url",
+      "finalUrl",
+      "title",
+      "screenshotPath",
+      "bytes",
+      "sandboxDisabled",
+      "actions",
+    ]);
+    const withTab = buildBrowserResult({ ...base, tab: "alpha" });
+    expect(Object.keys(withTab)).toEqual([
+      "url",
+      "finalUrl",
+      "title",
+      "screenshotPath",
+      "bytes",
+      "sandboxDisabled",
+      "actions",
+      "tab",
+    ]);
+    expect(withTab.tab).toBe("alpha");
+    const withTabAndReceipt = buildBrowserResult({
+      ...base,
+      tab: "alpha",
+      receiptPath: "/tmp/r.jsonl",
+      receiptHash: "ab".repeat(32),
+    });
+    expect(Object.keys(withTabAndReceipt)).toEqual([
+      "url",
+      "finalUrl",
+      "title",
+      "screenshotPath",
+      "bytes",
+      "sandboxDisabled",
+      "actions",
+      "tab",
+      "receiptPath",
+      "receiptHash",
+    ]);
+  });
+
+  it("receipt entries carry tab (name or null), the hash covers it, invalid tab names are rejected", async () => {
+    const path = join(cwd, "receipts.jsonl");
+    const first = await appendBrowserReceipt({
+      path,
+      url: "https://example.com",
+      finalUrl: "https://example.com/",
+      tab: "alpha",
+      actions: [{ kind: "goto", selector: null, ok: true, gate: "allow" }],
+      outcome: "completed",
+      exitCode: 0,
+      now: new Date("2026-12-07T00:00:00.000Z"),
+    });
+    expect(first.tab).toBe("alpha");
+    expect(verifyBrowserReceipt(first)).toBe(true);
+    const { hash, ...firstRest } = first;
+    expect(sha256Hex(canonicalizeJcs(firstRest))).toBe(hash);
+    expect(readFileSync(path, "utf8")).toContain('"tab":"alpha"');
+
+    const second = await appendBrowserReceipt({
+      path,
+      url: "https://example.com/blocked",
+      finalUrl: null,
+      actions: [{ kind: "goto", selector: null, ok: false, gate: "denied" }],
+      outcome: "blocked",
+      exitCode: 3,
+    });
+    expect(second.tab).toBeNull();
+    expect(second.prevHash).toBe(first.hash);
+    expect(verifyBrowserReceipt(second)).toBe(true);
+    expect(readFileSync(path, "utf8")).toContain('"tab":null');
+
+    await expect(
+      appendBrowserReceipt({
+        path,
+        url: "https://example.com",
+        finalUrl: null,
+        tab: "bad name",
+        actions: [],
+        outcome: "error",
+        exitCode: 1,
+      }),
+    ).rejects.toThrow(/invalid browser tab name/);
+  });
+
+  it("gate-denied --tab run records the tab name in its receipt entry; no-tab run records null", async () => {
+    process.env.DIRGHA_LOKAHI_MODE = "enforce";
+    process.env.DIRGHA_LOKAHI_MANIFEST = join(cwd, "missing-manifest.json");
+    process.env.PATH = emptyPathDir;
+    delete process.env.TINYBROWSER_BINARY;
+
+    const runOnce = async (argv: string[]) => {
+      const out = captureStream(process.stdout);
+      const err = captureStream(process.stderr);
+      const code = await browserSubcommand.run(argv, { cwd });
+      out.restore();
+      err.restore();
+      return { code, out: out.text(), err: err.text() };
+    };
+
+    const tabbedPath = join(cwd, "tabbed.jsonl");
+    const tabbed = await runOnce([
+      "https://example.com",
+      "--tab",
+      "alpha",
+      "--click",
+      "#btn",
+      "--receipts",
+      tabbedPath,
+    ]);
+    expect(tabbed.code).toBe(3);
+    expect(tabbed.err).toContain("denied by permission gate");
+    const tabbedEntries = readFileSync(tabbedPath, "utf8")
+      .split("\n")
+      .filter((l) => l.trim().length > 0)
+      .map((l) => JSON.parse(l) as BrowserReceiptEntry);
+    expect(tabbedEntries).toHaveLength(1);
+    expect(tabbedEntries[0].tab).toBe("alpha");
+    expect(tabbedEntries[0].outcome).toBe("blocked");
+    expect(verifyBrowserReceipt(tabbedEntries[0])).toBe(true);
+
+    const plainPath = join(cwd, "plain.jsonl");
+    const plain = await runOnce(["https://example.com", "--receipts", plainPath]);
+    expect(plain.code).toBe(3);
+    const plainEntries = readFileSync(plainPath, "utf8")
+      .split("\n")
+      .filter((l) => l.trim().length > 0)
+      .map((l) => JSON.parse(l) as BrowserReceiptEntry);
+    expect(plainEntries).toHaveLength(1);
+    expect(plainEntries[0].tab).toBeNull();
+    expect(verifyBrowserReceipt(plainEntries[0])).toBe(true);
   });
 });
