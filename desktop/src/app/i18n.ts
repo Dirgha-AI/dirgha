@@ -242,6 +242,8 @@ const ZH_CN: Record<string, string> = {
   "runtime.connectionLost": "与 Dirgha 的连接已断开",
   "runtime.serviceUnavailable": "本地服务不可用",
   "runtime.requestFailed": "请求失败",
+  "runtime.serviceUnexpected":
+    "本地服务返回了意外内容（请确认这确实是 Dirgha 服务）。请重新连接或重启 Dirgha。",
   "runtime.connectionLostHelp": "连接已断开，服务可能仍在运行。",
   "runtime.connectionLostOffline": "服务不可用。等它就绪后再重新连接。",
   "runtime.responseTimeout": "Dirgha 没有回应",
