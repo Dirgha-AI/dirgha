@@ -79,6 +79,8 @@
     "verify:exa": "node scripts/verify-exa-mcp.mjs",
     "data-room": "node scripts/data-room.mjs",
     "test:data-room": "node --test scripts/data-room.test.mjs",
+    "orch-schedule": "node scripts/orch-schedule.mjs",
+    "test:orch-schedule": "node --test scripts/orch-schedule.test.mjs",
     "prepublishOnly": "npm run lint && npm run typecheck && npm run build && npm test && npm run test:conformance && npm run test:pack",
     "test:control-plane": "node --test packages/control-plane/test/*.test.ts",
     "control-plane:dev": "node packages/control-plane/src/server.ts"
