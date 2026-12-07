@@ -120,13 +120,48 @@ describe("tui theme", () => {
     }
   });
 
-  it("wraps text in the token and a trailing reset", () => {
-    expect(style("\x1b[31m", "boom")).toBe("\x1b[31mboom\x1b[0m");
-    expect(style("", "plain")).toBe("plain\x1b[0m");
+  it("wraps text in the token and a trailing reset on a TTY", () => {
+    const wasTTY = process.stdout.isTTY;
+    Object.defineProperty(process.stdout, "isTTY", { value: true, configurable: true });
+    try {
+      const saved = process.env.NO_COLOR;
+      delete process.env.NO_COLOR;
+      try {
+        expect(style("\x1b[31m", "boom")).toBe("\x1b[31mboom\x1b[0m");
+        expect(style("", "plain")).toBe("plain\x1b[0m");
+      } finally {
+        if (saved !== undefined) process.env.NO_COLOR = saved;
+      }
+    } finally {
+      Object.defineProperty(process.stdout, "isTTY", { value: wasTTY, configurable: true });
+    }
+  });
+
+  it("returns plain text off-TTY and under NO_COLOR (audit F11)", () => {
+    const wasTTY = process.stdout.isTTY;
+    Object.defineProperty(process.stdout, "isTTY", { value: undefined, configurable: true });
+    try {
+      expect(style("\x1b[31m", "boom")).toBe("boom");
+      expect(styleDim("hidden")).toBe("hidden");
+    } finally {
+      Object.defineProperty(process.stdout, "isTTY", { value: wasTTY, configurable: true });
+    }
   });
 
   it("dims text with the default theme mute token", () => {
-    expect(styleDim("hidden")).toBe(`${defaultTheme.muted}hidden\x1b[0m`);
+    const wasTTY = process.stdout.isTTY;
+    Object.defineProperty(process.stdout, "isTTY", { value: true, configurable: true });
+    try {
+      const saved = process.env.NO_COLOR;
+      delete process.env.NO_COLOR;
+      try {
+        expect(styleDim("hidden")).toBe(`${defaultTheme.muted}hidden\x1b[0m`);
+      } finally {
+        if (saved !== undefined) process.env.NO_COLOR = saved;
+      }
+    } finally {
+      Object.defineProperty(process.stdout, "isTTY", { value: wasTTY, configurable: true });
+    }
     expect(defaultTheme).toBe(darkTheme);
   });
 });

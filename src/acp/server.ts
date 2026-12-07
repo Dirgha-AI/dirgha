@@ -17,6 +17,7 @@ import type { ProviderRegistry } from '../providers/index.js';
 import type { ToolRegistry } from '../tools/registry.js';
 import { createToolExecutor } from '../tools/exec.js';
 import { createRuntimePermissionEngine } from '../safety/lokahi-runtime.js';
+import { resolveSandboxPolicy } from '../safety/sandbox/policy.js';
 import type { SessionStore } from '../context/session.js';
 import type { DirghaConfig } from '../cli/config.js';
 
@@ -126,7 +127,11 @@ export class AcpServer {
       cwd: this.opts.cwd,
       sessionId: active.sessionId,
       permission,
-      sandboxMode: this.opts.config.sandbox ?? 'off',
+      sandboxPolicy: resolveSandboxPolicy({
+        mode: this.opts.config.sandbox ?? 'off',
+        networkAllowed: this.opts.config.sandboxNetworkAllowed,
+        env: {},
+      }),
     });
     const sanitized = this.opts.registry.sanitize({ descriptionLimit: 200 });
 

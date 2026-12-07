@@ -11,7 +11,7 @@
 //! and the root covers exactly that ordered list. Nothing here signs on behalf of a host: a head
 //! is only ever sealed with that host's own key.
 
-use crate::host::{HostError, Receipt, GENESIS_HASH};
+use crate::host::{HostError, Receipt, SignatureAlg, SignaturePublicKey, SIGNATURE_ALG_ED25519, GENESIS_HASH};
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -29,6 +29,10 @@ pub struct SegmentHead {
     pub segment_seq: u64,
     pub entry_count: u64,
     pub head_hash: String,
+    /// Signature algorithm identifier, inside the signed bytes when present. Absent on
+    /// legacy heads, which verify as Ed25519 under their original bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alg: Option<String>,
     pub ed25519_pubkey_hex: String,
     pub ed25519_sig_hex: String,
 }
@@ -60,6 +64,7 @@ impl SegmentHead {
             segment_seq,
             entry_count: receipts.len() as u64,
             head_hash: Self::head_hash_of(receipts),
+            alg: Some(SIGNATURE_ALG_ED25519.to_string()),
             ed25519_pubkey_hex: hex::encode(key.verifying_key().to_bytes()),
             ed25519_sig_hex: String::new(),
         };
@@ -67,28 +72,80 @@ impl SegmentHead {
         Ok(head)
     }
 
+    /// Seal a head with a dedicated ML-DSA key (T-291). Same foreign-receipt refusal as
+    /// [`SegmentHead::seal`]; `alg` rides in the signed bytes and the pubkey/signature
+    /// fields carry FIPS 204 encodings for the named parameter set.
+    pub fn seal_ml_dsa(
+        host_id: &str,
+        segment_seq: u64,
+        receipts: &[Receipt],
+        key: &crate::ml_dsa::MlDsaSigningKey,
+    ) -> Result<Self, HostError> {
+        if let Some(foreign) = receipts.iter().find(|receipt| receipt.host_id != host_id) {
+            return Err(HostError::ChainBroken {
+                seq: foreign.seq,
+                reason: format!("receipt belongs to '{}', not '{host_id}'", foreign.host_id),
+            });
+        }
+        let mut head = Self {
+            schema: SEGMENT_HEAD_SCHEMA.to_string(),
+            host_id: host_id.to_string(),
+            segment_seq,
+            entry_count: receipts.len() as u64,
+            head_hash: Self::head_hash_of(receipts),
+            alg: Some(key.alg().as_str().to_string()),
+            ed25519_pubkey_hex: hex::encode(key.public_key_bytes()),
+            ed25519_sig_hex: String::new(),
+        };
+        head.ed25519_sig_hex = hex::encode(key.sign(&head.signing_message())?);
+        Ok(head)
+    }
+
     /// Signed bytes. The host id is inside them, which is what makes a relabelled head
     /// unverifiable without the other host's key.
     pub fn signing_message(&self) -> Vec<u8> {
-        format!(
+        let base = format!(
             "{SEGMENT_HEAD_SCHEMA}\n{}\n{}\n{}\n{}",
             self.host_id, self.segment_seq, self.entry_count, self.head_hash
-        )
-        .into_bytes()
+        );
+        match &self.alg {
+            Some(alg) => format!("{base}\n{alg}").into_bytes(),
+            None => base.into_bytes(),
+        }
     }
 
     /// Verify under the key registered for the host this head names.
     pub fn verify(&self, key: &VerifyingKey) -> Result<(), HostError> {
+        self.verify_with_key(&SignaturePublicKey::Ed25519(key.clone()))
+    }
+
+    /// Verify under a trust-anchor key of either primitive (T-291). Same fail-closed
+    /// dispatch as receipts: unknown `alg` is refused, absent means legacy Ed25519, and
+    /// the anchor's algorithm must match the head's signed `alg`.
+    pub fn verify_with_key(&self, key: &SignaturePublicKey) -> Result<(), HostError> {
+        let alg = SignatureAlg::resolve(self.alg.as_deref())?;
+        alg.ensure_implemented()?;
         let mismatch = || HostError::ChainBroken {
             seq: self.segment_seq,
             reason: format!("segment head for '{}' does not verify under its registered key", self.host_id),
         };
-        if self.ed25519_pubkey_hex != hex::encode(key.to_bytes()) {
+        if alg != key.alg() || self.ed25519_pubkey_hex != hex::encode(key.as_bytes()) {
             return Err(mismatch());
         }
         let sig_bytes = hex::decode(&self.ed25519_sig_hex).map_err(|_| mismatch())?;
-        let sig_arr: [u8; 64] = sig_bytes.try_into().map_err(|_| mismatch())?;
-        key.verify(&self.signing_message(), &Signature::from_bytes(&sig_arr)).map_err(|_| mismatch())
+        match key {
+            SignaturePublicKey::Ed25519(verifying) => {
+                let sig_arr: [u8; 64] = sig_bytes.try_into().map_err(|_| mismatch())?;
+                verifying.verify(&self.signing_message(), &Signature::from_bytes(&sig_arr)).map_err(|_| mismatch())
+            }
+            SignaturePublicKey::MlDsa44(public_key) | SignaturePublicKey::MlDsa65(public_key) => {
+                if crate::ml_dsa::verify_ml_dsa_signature(alg, public_key, &self.signing_message(), &sig_bytes, b"") {
+                    Ok(())
+                } else {
+                    Err(mismatch())
+                }
+            }
+        }
     }
 }
 
@@ -149,6 +206,8 @@ pub struct AnchorReport {
 
 /// Verify a run against its anchor. Every anchored segment must be present, name the host it was
 /// anchored under, reproduce its head hash and entry count, and verify under that host's key.
+/// Anchored-run verification is Ed25519-keyed (`hosts` holds Ed25519 keys): an ML-DSA-sealed
+/// head fails closed here and must be checked with [`SegmentHead::verify_with_key`] instead.
 pub fn verify_anchored_run(
     anchor: &Anchor,
     segments: &[Segment],
@@ -325,6 +384,7 @@ mod tests {
             segment_seq: 0,
             entry_count: receipts.len() as u64,
             head_hash: SegmentHead::head_hash_of(&receipts),
+            alg: Some(SIGNATURE_ALG_ED25519.to_string()),
             ed25519_pubkey_hex: hex::encode(b.key.verifying_key().to_bytes()),
             ed25519_sig_hex: String::new(),
         };
@@ -376,6 +436,23 @@ mod tests {
         reordered.heads.swap(0, 1);
         assert_ne!(Anchor::root_of(&reordered.heads), reordered.root);
         assert!(verify_anchored_run(&reordered, &segments, &keyring).is_err());
+    }
+
+    #[test]
+    fn ml_dsa_segment_head_seals_and_verifies() {
+        let a = host_fixture("host-aaaa", 8);
+        let receipts = receipts_for(&a, 2, "a");
+        let ml_key = crate::ml_dsa::MlDsaSigningKey::from_seed(SignatureAlg::MlDsa44, &[31u8; 32]).unwrap();
+        let head = SegmentHead::seal_ml_dsa(&a.host.id, 0, &receipts, &ml_key).unwrap();
+        assert_eq!(head.alg.as_deref(), Some(crate::host::SIGNATURE_ALG_ML_DSA_44));
+
+        let trusted = SignaturePublicKey::ml_dsa_44(ml_key.public_key_bytes()).unwrap();
+        assert!(head.verify_with_key(&trusted).is_ok());
+
+        // Wrong ML-DSA key and the Ed25519 dispatch path both fail closed.
+        let wrong = crate::ml_dsa::MlDsaSigningKey::from_seed(SignatureAlg::MlDsa44, &[32u8; 32]).unwrap();
+        assert!(head.verify_with_key(&SignaturePublicKey::ml_dsa_44(wrong.public_key_bytes()).unwrap()).is_err());
+        assert!(head.verify(&a.key.verifying_key()).is_err());
     }
 
     #[test]

@@ -131,6 +131,13 @@ export function createHttpServer({ gateway, store, catalog, gatewayToken }) {
         const result = await gateway.executeTool(body);
         return sendJson(res, 200, { ok: true, result });
       }
+      if (req.method === 'GET' && path === '/audit/settlements') {
+        const paymentId = url.searchParams.get('paymentId');
+        const settlements = paymentId
+          ? await gateway.getSettlementByPaymentId(paymentId)
+          : await gateway.listSettlements();
+        return sendJson(res, 200, { ok: true, settlements });
+      }
       if (req.method === 'GET' && path === '/audit') {
         return sendJson(res, 200, { ok: true, entries: await store.listAudit() });
       }
@@ -146,16 +153,22 @@ export function createHttpServer({ gateway, store, catalog, gatewayToken }) {
   return server;
 }
 
+/** Bind host: loopback by default; HOST env opts into a wider bind (SEC-GAP-1). */
+export function resolveBindHost(env = process.env) {
+  return typeof env.HOST === 'string' && env.HOST.length > 0 ? env.HOST : '127.0.0.1';
+}
+
 async function main() {
   const port = Number(process.env.PORT ?? 8787);
+  const host = resolveBindHost();
   const dataFile = process.env.DIRGHA_INTEGRATIONS_DATA ?? join(process.cwd(), 'data', 'store.json');
   const runtime = await createRuntime({ dataFile });
   const server = createHttpServer({
     ...runtime,
     gatewayToken: process.env.DIRGHA_INTEGRATIONS_TOKEN ?? '',
   });
-  server.listen(port, () => {
-    process.stderr.write(`dirgha-integrations listening on :${port} (${runtime.catalog.providers.length} providers, ${runtime.catalog.toolCount()} tools)\n`);
+  server.listen(port, host, () => {
+    process.stderr.write(`dirgha-integrations listening on ${host}:${port} (${runtime.catalog.providers.length} providers, ${runtime.catalog.toolCount()} tools)\n`);
   });
 }
 

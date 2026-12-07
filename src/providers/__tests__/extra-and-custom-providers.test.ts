@@ -24,6 +24,7 @@ import {
 import { CustomProvider, CUSTOM_PROVIDERS, loadCustomProviders } from "../custom-provider.js";
 import { ProviderRegistry } from "../index.js";
 import type { StreamRequest } from "../../kernel/types.js";
+import { ProviderError } from "../iface.js";
 
 function sseResponse(chunks: string[]): Response {
   const encoder = new TextEncoder();
@@ -56,6 +57,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
   delete process.env.GLM_API_KEY;
   delete process.env.ZAI_API_KEY;
+  delete process.env.CUSTOM_PRIVATE_API_KEY;
+  delete process.env.CUSTOM_GHOST_API_KEY;
   file.readFileSync.mockReset().mockImplementation(() => {
     throw new Error("file not present");
   });
@@ -107,6 +110,86 @@ describe("additional OpenAI-compatible providers", () => {
     await consume(zai.stream(request("glm/glm-4.5")));
     expect(fetchMock.mock.calls[2][1].headers.Authorization).toBe("Bearer sk-test-glm-fallback");
     expect(JSON.parse(fetchMock.mock.calls[2][1].body).model).toBe("glm-4.5");
+  });
+
+  it("resolves thinking and tools per catalogue for the remaining extra providers", () => {
+    const mistral = new MistralProvider({ apiKey: "sk-test" });
+    expect(mistral.supportsThinking("mistral/mistral-large-latest")).toBe(false);
+    expect(mistral.supportsThinking("mistral/no-such-model")).toBe(false);
+    expect(mistral.supportsTools("mistral/mistral-large-latest")).toBe(true);
+    expect(mistral.supportsTools("mistral/no-such-model")).toBe(true);
+
+    const cohere = new CohereProvider({ apiKey: "sk-test" });
+    expect(cohere.supportsThinking("cohere/command-a-03-2025")).toBe(false);
+    expect(cohere.supportsThinking("cohere/no-such-model")).toBe(false);
+    expect(cohere.supportsTools("cohere/command-a-03-2025")).toBe(true);
+    expect(cohere.supportsTools("cohere/no-such-model")).toBe(true);
+
+    const cerebras = new CerebrasProvider({ apiKey: "sk-test" });
+    expect(cerebras.supportsThinking("cerebras/qwen-3-32b")).toBe(true);
+    expect(cerebras.supportsThinking("cerebras/llama-3.3-70b")).toBe(false);
+    expect(cerebras.supportsThinking("cerebras/no-such-model")).toBe(false);
+    expect(cerebras.supportsTools("cerebras/qwen-3-32b")).toBe(true);
+    expect(cerebras.supportsTools("cerebras/no-such-model")).toBe(true);
+
+    const together = new TogetherProvider({ apiKey: "sk-test" });
+    expect(together.supportsThinking("deepseek-ai/DeepSeek-R1")).toBe(true);
+    expect(together.supportsThinking("meta-llama/Llama-3.3-70B-Instruct-Turbo")).toBe(false);
+    expect(together.supportsThinking("no-such-model")).toBe(false);
+    expect(together.supportsTools("deepseek-ai/DeepSeek-R1")).toBe(true);
+    expect(together.supportsTools("no-such-model")).toBe(true);
+
+    const perplexity = new PerplexityProvider({ apiKey: "sk-test" });
+    expect(perplexity.supportsThinking("perplexity/sonar-reasoning-pro")).toBe(true);
+    expect(perplexity.supportsThinking("perplexity/sonar-pro")).toBe(false);
+    expect(perplexity.supportsTools("perplexity/sonar-pro")).toBe(true);
+    expect(perplexity.supportsTools("perplexity/sonar-reasoning-pro")).toBe(false);
+
+    const xai = new XaiProvider({ apiKey: "sk-test" });
+    expect(xai.supportsThinking("xai/grok-3-mini")).toBe(true);
+    expect(xai.supportsThinking("grok-3-mini")).toBe(true);
+    expect(xai.supportsThinking("xai/grok-3")).toBe(false);
+    expect(xai.supportsThinking("xai/no-such-model")).toBe(false);
+    expect(xai.supportsTools("xai/grok-3")).toBe(true);
+    expect(xai.supportsTools("xai/no-such-model")).toBe(true);
+
+    const groq = new GroqProvider({ apiKey: "sk-test" });
+    expect(groq.supportsThinking("groq/llama-3.3-70b-versatile")).toBe(false);
+    expect(groq.supportsThinking("groq/no-such-model")).toBe(false);
+    expect(groq.supportsTools("groq/llama-3.3-70b-versatile")).toBe(true);
+    expect(groq.supportsTools("groq/no-such-model")).toBe(true);
+
+    // Z.AI defines no capability callbacks, so the factory defaults apply.
+    const zai = new ZaiProvider({ apiKey: "sk-test" });
+    expect(zai.supportsTools("glm-4.5")).toBe(true);
+    expect(zai.supportsThinking("glm-4.5")).toBe(false);
+  });
+
+  it("prefers ZAI_API_KEY over the GLM_API_KEY fallback and strips the z-ai/ prefix", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(sseResponse(["data: [DONE]\n\n"]));
+    vi.stubGlobal("fetch", fetchMock);
+    process.env.ZAI_API_KEY = "sk-zai-primary";
+    process.env.GLM_API_KEY = "sk-glm-secondary";
+
+    await consume(new ZaiProvider().stream(request("z-ai/glm-4.5")));
+
+    expect(fetchMock.mock.calls[0][1].headers.Authorization).toBe("Bearer sk-zai-primary");
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).model).toBe("glm-4.5");
+  });
+
+  it("throws a ProviderError naming both env vars when Z.AI has no key at all", () => {
+    delete process.env.ZAI_API_KEY;
+    delete process.env.GLM_API_KEY;
+
+    let thrown: unknown;
+    try {
+      new ZaiProvider();
+    } catch (err) {
+      thrown = err;
+    }
+    expect(thrown).toBeInstanceOf(ProviderError);
+    expect((thrown as ProviderError).provider).toBe("zai");
+    expect((thrown as ProviderError).message).toBe("ZAI_API_KEY or GLM_API_KEY is required");
   });
 });
 
@@ -170,6 +253,64 @@ describe("custom OpenAI-compatible providers", () => {
 
     expect(fetchMock.mock.calls[0][0]).toBe("https://custom.example/v1/chat/completions");
     expect(fetchMock.mock.calls[0][1].headers.Authorization).toBe("Bearer sk-test-custom");
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).model).toBe("model-a");
+  });
+
+  it("defaults to tools on and thinking off, and falls back to CUSTOM_<ID>_API_KEY", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(sseResponse(["data: [DONE]\n\n"]));
+    vi.stubGlobal("fetch", fetchMock);
+    process.env.CUSTOM_PRIVATE_API_KEY = "sk-env-custom";
+    const provider = new CustomProvider({
+      id: "private",
+      label: "Private",
+      baseUrl: "https://private.example/v1/",
+    });
+
+    expect(provider.supportsTools("anything")).toBe(true);
+    expect(provider.supportsThinking("anything")).toBe(false);
+
+    await consume(
+      provider.stream({
+        ...request("private/model-a"),
+        tools: [
+          {
+            name: "read_file",
+            description: "Read a file",
+            inputSchema: { type: "object", properties: { path: { type: "string" } } },
+          },
+        ],
+      }),
+    );
+
+    expect(fetchMock.mock.calls[0][0]).toBe("https://private.example/v1/chat/completions");
+    expect(fetchMock.mock.calls[0][1].headers.Authorization).toBe("Bearer sk-env-custom");
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(body.model).toBe("model-a");
+    expect(body.tools).toEqual([
+      {
+        type: "function",
+        function: {
+          name: "read_file",
+          description: "Read a file",
+          parameters: { type: "object", properties: { path: { type: "string" } } },
+        },
+      },
+    ]);
+  });
+
+  it("still posts when neither an entry key nor a CUSTOM_* env key exists", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(sseResponse(["data: [DONE]\n\n"]));
+    vi.stubGlobal("fetch", fetchMock);
+    delete process.env.CUSTOM_GHOST_API_KEY;
+    const provider = new CustomProvider({
+      id: "ghost",
+      label: "Ghost",
+      baseUrl: "https://ghost.example/v1",
+    });
+
+    await consume(provider.stream(request("ghost/model-a")));
+
+    expect(fetchMock.mock.calls[0][0]).toBe("https://ghost.example/v1/chat/completions");
     expect(JSON.parse(fetchMock.mock.calls[0][1].body).model).toBe("model-a");
   });
 });

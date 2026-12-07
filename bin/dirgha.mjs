@@ -181,6 +181,72 @@ function discoverAuthenticatedProviders() {
   return Array.from(providers);
 }
 
+/** True when the resolved install root carries a package.json. */
+export function hasPackageJson(installationRoot = rootDir) {
+  return fs.existsSync(path.join(installationRoot, "package.json"));
+}
+
+/**
+ * True only for a real source checkout. A global npm install ships a
+ * package.json but no Cargo workspace (Cargo.toml), so `npm run build:native`
+ * cannot succeed there; when there is no package.json in the resolved install
+ * root at all it likewise is not a source checkout.
+ */
+export function isSourceCheckout(installationRoot = rootDir) {
+  return (
+    hasPackageJson(installationRoot) &&
+    fs.existsSync(path.join(installationRoot, "Cargo.toml"))
+  );
+}
+
+/** Remediation for a missing native binary that can actually run in place. */
+export function nativeBuildRemediation(installationRoot = rootDir) {
+  return isSourceCheckout(installationRoot)
+    ? "Run: npm run build:native (requires Rust: https://rustup.rs)"
+    : "See the source-build instructions: https://github.com/Dirgha-AI/dirgha#build-native";
+}
+
+/** Parse `--port=<n>` and `--port <n>` (gateway/web shared convention). */
+export function parseGatewayPort(args, fallback = 8080) {
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    let raw;
+    if (arg.startsWith("--port=")) raw = arg.slice("--port=".length);
+    else if (arg === "--port") raw = args[i + 1];
+    else continue;
+    const port = Number.parseInt(raw ?? "", 10);
+    if (Number.isInteger(port) && port > 0 && port < 65536) return port;
+  }
+  return fallback;
+}
+
+/** Parse `--host=<h>` and `--host <h>`. */
+export function parseGatewayHost(args, fallback = "127.0.0.1") {
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg.startsWith("--host=")) {
+      const host = arg.slice("--host=".length);
+      if (host) return host;
+    } else if (arg === "--host" && args[i + 1]) {
+      return args[i + 1];
+    }
+  }
+  return fallback;
+}
+
+/** Turn a listen failure into a clean message naming the --port flag. */
+export function formatGatewayListenError(error, { port, host }) {
+  const code = error && typeof error === "object" ? error.code : undefined;
+  if (code === "EADDRINUSE") {
+    return (
+      `Cannot start gateway: ${host}:${port} is already in use (EADDRINUSE). ` +
+      `Choose a different port with --port=<n> (or --port <n>).`
+    );
+  }
+  const message = error instanceof Error ? error.message : String(error);
+  return `Cannot start gateway on ${host}:${port}: ${message} (choose another port with --port=<n>)`;
+}
+
 /**
  * Execute `dirgha doctor` combining v2.0 Sovereign Kernel + WASM + provider diagnostics
  * and TypeScript coding CLI status.
@@ -192,18 +258,22 @@ export async function runDoctor() {
   const v1DistPresent = fs.existsSync(path.join(rootDir, "dist", "cli", "main.js"));
   const authenticatedProviders = discoverAuthenticatedProviders();
 
-  // Health must not claim more than was actually checked. The TypeScript CLI
-  // and the portable WASM gate can be ready while the native Rust kernel has
-  // never been built — and the native-only verbs then refuse to run. Calling
-  // that HEALTHY is how a user reads `doctor` as a green light for a command
-  // that cannot work.
+  // Three-state verdict. Health must not claim more than was actually
+  // checked, but an absent optional component is not a core failure: the
+  // TypeScript CLI + portable WASM gate are the core install, and the native
+  // Rust kernel is optional (native-only verbs refuse to run without it).
+  // READY/HEALTHY exit 0; only a failed core check (CLI or WASM gate) is
+  // DEGRADED and exits 1.
   const wasmHealthy = wasmCheck.redTeamPassed === 50 && wasmCheck.cAbiVerified;
-  const status = wasmHealthy && nativeBin ? "HEALTHY" : "DEGRADED";
-  const diagnosis = nativeBin
-    ? wasmHealthy
+  const coreHealthy = wasmHealthy && v1DistPresent;
+  const status = !coreHealthy ? "DEGRADED" : nativeBin ? "HEALTHY" : "READY";
+  const diagnosis = !coreHealthy
+    ? !v1DistPresent
+      ? "TypeScript CLI is not built (run: npm run build); the core CLI check failed."
+      : "The portable WASM gate did not pass; inspect lokahi_wasm_gate. The core WASM check failed."
+    : nativeBin
       ? "TypeScript CLI, portable WASM gate and native Rust kernel are ready."
-      : "Native Rust kernel is present, but the portable WASM gate did not pass; inspect lokahi_wasm_gate."
-    : `TypeScript CLI ${v1DistPresent ? "is built and ready" : "is not built (run: npm run build)"}; the native Rust kernel is not built, so native-only verbs refuse to run. Run: npm run build:native (requires Rust: https://rustup.rs).`;
+      : `TypeScript CLI is built and ready and the portable WASM gate passes; the optional native Rust kernel is not built, so native-only verbs refuse to run. ${nativeBuildRemediation()}`;
 
   const report = {
     status,
@@ -224,6 +294,7 @@ export async function runDoctor() {
     },
     rust_native_host: {
       present: Boolean(nativeBin),
+      optional: true,
       binary_path: nativeBin,
       size_mb: nativeSizeBytes ? Number((nativeSizeBytes / (1024 * 1024)).toFixed(3)) : null,
       under_25mb_gate: nativeSizeBytes ? nativeSizeBytes < 25 * 1024 * 1024 : true,
@@ -246,6 +317,31 @@ async function main() {
   if (cmd === "--version" || cmd === "-v" || cmd === "-V") {
     console.log(`@dirgha/code ${PKG_VERSION}`);
     return;
+  }
+
+  // Fast path for top-level `--help`/`-h`: print the shared help text
+  // (dist/cli/help-text.js — dependency-free) without loading the full
+  // CLI graph in dist/cli/main.js. The guard is deliberately narrow —
+  // help flag first, every argument a flag, no `--` separator — so
+  // scoped help (`dirgha fleet --help`), prompts, and subcommand flags
+  // still dispatch exactly as before. If the built help-text module is
+  // missing (unbuilt checkout, stale dist), fall through to the normal
+  // dispatch below, which reports the missing build as before.
+  if (
+    (cmd === "--help" || cmd === "-h") &&
+    !args.includes("--") &&
+    args.every((a) => a.startsWith("-"))
+  ) {
+    try {
+      const helpPath = path.join(rootDir, "dist", "cli", "help-text.js");
+      const { CLI_HELP } = await import(pathToFileURL(helpPath).href);
+      if (typeof CLI_HELP === "string") {
+        process.stdout.write(CLI_HELP);
+        return;
+      }
+    } catch {
+      // fall through to dist dispatch / not-built refusal below
+    }
   }
 
   // Phase 3: outbound-only local machine bridge. Handle `connect` here, before
@@ -276,8 +372,21 @@ async function main() {
   }
 
   if (cmd === "doctor" && !args.includes("--v1")) {
+    // `--help` describes; it never runs diagnostics as a side effect
+    // (audit F12: `doctor --help` used to execute doctor and exit 1).
+    if (args.includes("--help") || args.includes("-h")) {
+      console.log(
+        "usage: dirgha doctor [--json] [--v1]\n" +
+          "  Prints environment diagnostics (kernel, WASM gate, providers) as JSON.\n" +
+          "  --json   Accepted for symmetry; doctor output is always JSON.\n" +
+          "  --v1     Run the extended v1 diagnostic suite instead.",
+      );
+      return;
+    }
     const rep = await runDoctor();
-    if (rep.status !== "HEALTHY") process.exit(1);
+    // READY (core healthy, optional native host absent) and HEALTHY exit 0;
+    // only a failed core check (DEGRADED) exits 1.
+    if (rep.status === "DEGRADED" || rep.status === "BROKEN") process.exit(1);
     return;
   }
 
@@ -302,7 +411,7 @@ async function main() {
               command: cmd,
               message:
                 "The experimental Rust gateway requires the dirgha-native-host binary.",
-              remediation: "Run: npm run build:native (requires Rust toolchain: https://rustup.rs)",
+              remediation: nativeBuildRemediation(),
             },
             null,
             2
@@ -336,23 +445,24 @@ async function main() {
       process.exit(1);
     }
 
-    let port = 8080;
-    let host = "127.0.0.1";
-    const portIdx = args.indexOf("--port");
-    if (portIdx !== -1 && args[portIdx + 1]) {
-      port = parseInt(args[portIdx + 1], 10);
-    }
-    const hostIdx = args.indexOf("--host");
-    if (hostIdx !== -1 && args[hostIdx + 1]) {
-      host = args[hostIdx + 1];
-    }
+    const port = parseGatewayPort(args, 8080);
+    const host = parseGatewayHost(args, "127.0.0.1");
     const gatewayDistPath = path.join(rootDir, "dist", "gateway", "server.js");
     if (fs.existsSync(gatewayDistPath)) {
       const mod = await import(pathToFileURL(gatewayDistPath).href);
       try {
-        mod.startGatewayServer({ port, host });
+        const server = mod.startGatewayServer({ port, host });
+        // Listen failures (EADDRINUSE) surface as an async 'error' event on
+        // the returned server, not a sync throw — wrap them cleanly and name
+        // the --port flag instead of dying on a raw Node stack.
+        if (server && typeof server.on === "function") {
+          server.on("error", (error) => {
+            console.error(formatGatewayListenError(error, { port, host }));
+            process.exit(1);
+          });
+        }
       } catch (error) {
-        console.error(`Cannot start Gateway: ${error instanceof Error ? error.message : String(error)}`);
+        console.error(formatGatewayListenError(error, { port, host }));
         process.exit(1);
       }
       return;
@@ -403,7 +513,7 @@ async function main() {
           reason: "native_host_missing",
           command: cmd,
           message: `The Rust kernel binary (dirgha-native-host) is required for '${cmd}' but is not built.`,
-          remediation: "Run: npm run build:native (requires Rust toolchain: https://rustup.rs)",
+          remediation: nativeBuildRemediation(),
         },
         null,
         2

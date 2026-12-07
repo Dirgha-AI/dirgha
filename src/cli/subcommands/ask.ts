@@ -78,6 +78,10 @@ export const askSubcommand: Subcommand = {
   description: "Headless one-shot agent (with tools, --max-turns 30 default)",
   async run(argv, ctx): Promise<number> {
     const { flags, positionals } = parseFlags(argv);
+    if (flags.help === true || flags.h === true) {
+      stdout.write('usage: dirgha ask "your prompt" [-m <model>] [-s <system>] [--mode <plan|act|verify|ask>] [--max-turns N] [--cwd <dir>] [--json]\n');
+      return 0;
+    }
     const prompt = positionals.join(" ").trim();
     if (!prompt) {
       stderr.write(

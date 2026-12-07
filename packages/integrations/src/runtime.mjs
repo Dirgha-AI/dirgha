@@ -19,6 +19,7 @@ export async function createRuntime({
   key = process.env.DIRGHA_INTEGRATIONS_KEY,
   fetchImpl = globalThis.fetch,
   timeoutMs = 15000,
+  approvalKey = process.env.DIRGHA_INTEGRATIONS_APPROVAL_KEY || null,
 } = {}) {
   if (!key) {
     throw new Error('DIRGHA_INTEGRATIONS_KEY is required (32 bytes, hex or base64)');
@@ -28,6 +29,6 @@ export async function createRuntime({
   const catalog = createCatalogIndex(catalogData);
   const store = createStore({ file: dataFile, vault });
   await store.init();
-  const gateway = createGateway({ catalog, store, fetchImpl, timeoutMs });
+  const gateway = createGateway({ catalog, store, fetchImpl, timeoutMs, approvalKey });
   return { vault, catalog, store, gateway };
 }

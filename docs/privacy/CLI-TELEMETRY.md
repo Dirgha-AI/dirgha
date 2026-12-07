@@ -14,19 +14,21 @@
 
 ## What we send (when enabled) — the *minimum* possible
 
-Each ping is a single HTTP POST to `${DIRGHA_TELEMETRY_URL}` (defaults to Posthog Cloud). The body contains exactly these fields and no others:
+Each ping is a single HTTP POST to `https://t.dirgha.ai/v1/cli` (the default endpoint; override it with `dirgha telemetry endpoint <url>`). This matches `src/telemetry/sender.ts` exactly. The JSON body contains exactly these top-level fields and no others:
 
 | Field | Example | Why we need it |
 |---|---|---|
+| `api_key` | `"phc_…"` (public project key) | Capture-only Posthog project key; it allows event capture, not data read. It is not a secret and not user data. |
 | `event` | `"cli_command"` or `"cli_error"` | Tells us what kind of ping this is |
-| `version` | `"1.7.12"` | To detect when a release regresses |
-| `command` | `"ask"`, `"doctor"`, `"telemetry"` | To know which features are used |
-| `os` | `"linux"`, `"macos"`, or `"win"` | OS-specific bug triage. Coarse — never a kernel version. |
-| `node` | `"v22"`, `"v20"` | Major only. Never the patch version. |
-| `error_class` | `"TypeError"`, `"AbortError"` | **Only on error events.** No message, no stack. |
 | `distinct_id` | hash of session id (16 hex) | Counts unique users. |
+| `properties.version` | `"1.7.12"` | To detect when a release regresses |
+| `properties.command` | `"ask"`, `"doctor"`, `"telemetry"` | To know which features are used |
+| `properties.os` | `"linux"`, `"macos"`, `"win"`, or `"other"` | OS-specific bug triage. Coarse — never a kernel version. |
+| `properties.node` | `"v22"`, `"v20"` | Major only. Never the patch version. |
+| `properties.error_class` | `"TypeError"`, `"AbortError"` | **Only on error events.** No message, no stack. |
+| `timestamp` | `"2026-12-06T00:00:00.000Z"` (ISO 8601) | When the event occurred. |
 
-**Six fields** (five for command events, six for error events). That's it. We deliberately do NOT send:
+That is **five top-level fields** (`api_key`, `event`, `distinct_id`, `properties`, `timestamp`); inside `properties` there are three base fields (`version`, `os`, `node`), plus `command` on command events and `error_class` on error events. That's it. We deliberately do NOT send:
 
 - `os_release` (kernel version) — too granular, fingerprintable
 - `arch` (x64 / arm64) — useful for arm64 bugs but rare; ask via `doctor` if needed
@@ -86,6 +88,10 @@ dirgha telemetry endpoint <url>   # Override endpoint (e.g. for self-hosted Post
 
 You see the bundle preview before it sends. Cancel before submit and nothing leaves the machine.
 
+## Update check
+
+Separately from telemetry, the CLI checks the npm registry (`registry.npmjs.org`) for a newer `@dirgha/code` at most once every 6 hours and prints a notice if one is available. No prompts, file contents, keys, or identifiers are sent — it is a plain version lookup. Opt out with `DIRGHA_NO_UPDATE_CHECK=1`.
+
 ## Self-hosted
 
 If you run a corporate Posthog (or any OpenTelemetry-compatible endpoint), point the CLI at it:
@@ -95,7 +101,7 @@ dirgha telemetry endpoint https://posthog.your-corp.example/capture
 dirgha telemetry enable
 ```
 
-The default endpoint is `https://t.dirgha.ai/v1/cli` (Posthog Cloud, operated by Salik Shah, the maintainer).
+The default endpoint is `https://t.dirgha.ai/v1/cli` (operated by Salik Shah, the maintainer).
 
 ## Retention
 

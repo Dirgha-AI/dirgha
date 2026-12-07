@@ -401,6 +401,11 @@ export function listThemes(): ThemeName[] {
 }
 
 export function style(token: string, text: string): string {
+  // No ANSI off-TTY (pipes, files, agent harnesses) or under NO_COLOR:
+  // captured human output must stay parseable plain text (audit F11).
+  if (typeof process === "undefined" || process.env?.NO_COLOR !== undefined || !process.stdout?.isTTY) {
+    return text;
+  }
   return `${token}${text}${RESET}`;
 }
 

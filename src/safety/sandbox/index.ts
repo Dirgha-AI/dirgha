@@ -5,3 +5,4 @@ export * from './landlock.js';
 export * from './bwrap.js';
 export * from './windows.js';
 export * from './select.js';
+export * from './policy.js';

@@ -1,8 +1,10 @@
 /**
  * Shell command execution.
  *
- * Runs through a sandbox adapter when one is configured; otherwise
- * spawns a child process with inherited env. Output is captured with a
+ * Runs through a sandbox adapter when the sandbox policy is enabled
+ * (config/CLI/env, default off) and FAILS CLOSED — refusing to spawn —
+ * when enabled but no real platform sandbox is available; otherwise
+ * spawns a child process directly. Output is captured with a
  * byte cap; on overflow we truncate and indicate the remaining size so
  * the model does not misread a capped stream as a complete one.
  *
@@ -27,6 +29,12 @@ import { promisify } from "node:util";
 import type { Tool } from "./registry.js";
 import type { ToolResult } from "../kernel/types.js";
 import { canonicalizePath } from "../utils/fs.js";
+import {
+  isSandboxEnabled,
+  policyFromContext,
+  sandboxReady,
+  sandboxRefusal,
+} from "../safety/sandbox/policy.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -141,31 +149,25 @@ export const shellTool: Tool = {
       }
     }
 
-    // Sandbox routing — when the user enabled `auto` or `strict` mode
-    // via `/sandbox`, forward the command to the platform sandbox
-    // adapter (bwrap / sandbox-exec / Job Object) so the spawned
-    // child can only write inside `cwd`. `strict` additionally bans
-    // network and MUST fail closed if no real sandbox is available.
+    // Sandbox routing — the resolved policy (config `sandbox` +
+    // `sandboxNetworkAllowed`, `--sandbox[=...]` CLI flags,
+    // DIRGHA_SANDBOX_MODE/DIRGHA_SANDBOX_NETWORK, or the /sandbox slash
+    // command) decides. When enabled ("auto" or "strict") the command
+    // is forwarded to the platform sandbox adapter (bubblewrap/Landlock
+    // on Linux, Seatbelt on macOS; Windows has no containment helper yet
+    // and its adapter always refuses) so the child can only write inside
+    // `cwd`, and network is denied unless the policy explicitly opted
+    // in. An enabled policy FAILS CLOSED: with no real adapter available
+    // the command is refused — it is never spawned directly. Only the
+    // default "off" policy takes the direct-spawn path below.
     const sandbox = ctx.sandbox;
-    const sandboxReady =
-      sandbox !== null &&
-      sandbox.platform !== "noop" &&
-      (await sandbox.available().catch(() => false));
+    const policy = policyFromContext(ctx);
 
-    if (ctx.sandboxMode === "strict" && !sandboxReady) {
-      return {
-        content:
-          `Strict sandbox mode refused execution: no real OS sandbox is available on this host ` +
-          `(detected: ${sandbox?.platform ?? "none"}). Install bubblewrap (Linux), use sandbox-exec (macOS), ` +
-          `or switch /sandbox to "auto" or "off".`,
-        isError: true,
-      };
+    if (isSandboxEnabled(policy) && !(await sandboxReady(sandbox))) {
+      return { content: sandboxRefusal(policy, sandbox), isError: true };
     }
 
-    const sandboxActive =
-      (ctx.sandboxMode === "auto" || ctx.sandboxMode === "strict") &&
-      sandboxReady &&
-      sandbox !== null;
+    const sandboxActive = isSandboxEnabled(policy) && sandbox !== null;
     if (sandboxActive && sandbox !== null) {
       const cmd =
         process.platform === "win32"
@@ -179,9 +181,13 @@ export const shellTool: Tool = {
         const result = await sandbox.exec({
           command: fullCmd,
           cwd,
+          // Exactly the executor's intended env (safeEnvironment() by
+          // default, or the caller's injection) — the sandbox wrapper
+          // adds nothing from process.env and strips nothing either:
+          // adapters receive this verbatim as the child's env.
           env: ctx.env,
           writablePaths: [cwd],
-          networkAllowed: ctx.sandboxMode !== "strict",
+          networkAllowed: policy.networkAllowed,
           timeoutMs,
           signal: ctx.signal,
         });
@@ -194,7 +200,7 @@ export const shellTool: Tool = {
         const truncated =
           result.stdout.length > MAX_OUTPUT_BYTES ||
           result.stderr.length > MAX_OUTPUT_BYTES;
-        const sandboxLabel = `[sandbox: ${result.platform}/${ctx.sandboxMode}]`;
+        const sandboxLabel = `[sandbox: ${result.platform}/${policy.mode}]`;
         const content =
           [
             sandboxLabel,
@@ -218,7 +224,7 @@ export const shellTool: Tool = {
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         return {
-          content: `Sandbox exec failed (${ctx.sandboxMode}): ${msg}`,
+          content: `Sandbox exec failed (${policy.mode}): ${msg}`,
           isError: true,
         };
       }

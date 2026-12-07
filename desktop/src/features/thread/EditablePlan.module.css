@@ -1,0 +1,223 @@
+/* The editable plan surface (T-243): a Turn's steps as a draft list, with the
+   gate decision for the plan as a whole above the steps. The draft label is
+   part of the surface, not a footnote — there is no plan-edit RPC behind it. */
+
+.root {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0 0;
+  padding: 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--surface-overlay) 60%, transparent);
+  color: var(--text-primary);
+}
+
+.root > header {
+  display: flex;
+  min-height: 24px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.root > header > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-bold);
+}
+
+.root > header svg {
+  color: var(--signal);
+}
+
+.headerMeta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.headerMeta small {
+  color: var(--text-tertiary);
+  font: var(--text-2xs) var(--font-ui);
+}
+
+.draftLabel {
+  padding: 1px 7px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  color: var(--text-tertiary);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-semibold);
+  white-space: nowrap;
+}
+
+.explanation {
+  margin: 2px 4px 0;
+  color: var(--text-tertiary);
+  font-size: var(--text-2xs);
+  line-height: 1.5;
+}
+
+.gateRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 4px 2px;
+}
+
+.gateLabel {
+  color: var(--text-tertiary);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-wide);
+  text-transform: uppercase;
+}
+
+.unrecorded {
+  color: var(--text-tertiary);
+  font-size: var(--text-2xs);
+  font-style: italic;
+}
+
+.steps {
+  display: grid;
+  gap: 2px;
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.steps li {
+  display: grid;
+  min-height: 32px;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 6px;
+  border-radius: var(--radius-sm);
+  color: var(--text-tertiary);
+}
+
+.steps li[data-status="in_progress"] {
+  background: var(--signal-faint);
+  color: var(--signal);
+}
+
+.steps li[data-status="completed"] {
+  color: var(--success);
+}
+
+.stepIcon {
+  display: grid;
+  height: 18px;
+  place-items: center;
+}
+
+.stepInput {
+  min-width: 0;
+  padding: 4px 6px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font: var(--weight-medium) var(--text-2xs) var(--font-ui);
+  line-height: 1.55;
+}
+
+.stepInput:hover {
+  border-color: var(--border-subtle);
+}
+
+.stepInput:focus-visible {
+  border-color: var(--border-emphasis);
+  background: var(--surface-overlay);
+  color: var(--text-primary);
+  outline: none;
+}
+
+.steps li[data-status="in_progress"] .stepInput {
+  color: var(--text-primary);
+  font-weight: var(--weight-bold);
+}
+
+.steps li[data-status="completed"] .stepInput {
+  color: var(--text-tertiary);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--text-tertiary) 45%, transparent);
+}
+
+.stepActions {
+  display: inline-flex;
+  gap: 2px;
+}
+
+.stepActions button,
+.addButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+}
+
+.stepActions button {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+}
+
+.stepActions button:hover:not(:disabled),
+.stepActions button:focus-visible {
+  border-color: var(--border-subtle);
+  color: var(--text-primary);
+  outline: none;
+}
+
+.stepActions button:disabled {
+  cursor: default;
+  opacity: 0.35;
+}
+
+.empty {
+  margin: 4px;
+  color: var(--text-tertiary);
+  font-size: var(--text-2xs);
+}
+
+.addButton {
+  justify-self: start;
+  gap: 5px;
+  padding: 4px 9px 4px 6px;
+  border-color: var(--border-subtle);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-semibold);
+}
+
+.addButton:hover,
+.addButton:focus-visible {
+  border-color: var(--border-emphasis);
+  color: var(--text-primary);
+  outline: none;
+}
+
+.spinning {
+  animation: plan-spin 1.2s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinning {
+    animation: none;
+  }
+}
+
+@keyframes plan-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}

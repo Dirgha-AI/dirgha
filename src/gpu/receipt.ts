@@ -63,13 +63,15 @@ export interface GpuJobReceipt {
   /** SHA-256 over the canonical body (everything except hash/signature). */
   hash: string;
   signature_algorithm?: "RFC8785-Ed25519";
+  /** Signature algorithm identifier, inside the signed bytes. Absent on legacy receipts. */
+  alg?: "ed25519";
   signer_key_fingerprint?: string;
   signature?: string;
 }
 
 type ReceiptPayload = Omit<
   GpuJobReceipt,
-  "hash" | "signature" | "signature_algorithm" | "signer_key_fingerprint"
+  "hash" | "signature" | "signature_algorithm" | "alg" | "signer_key_fingerprint"
 >;
 
 export interface GpuReceiptInput {
@@ -119,6 +121,7 @@ const RECEIPT_FIELDS = new Set([
   "completion",
   "hash",
   "signature_algorithm",
+  "alg",
   "signer_key_fingerprint",
   "signature",
 ]);

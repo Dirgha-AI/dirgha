@@ -125,6 +125,7 @@ Environment:
   DIRGHA_INTEGRATIONS_DATA               store file (default ~/.dirgha/integrations/store.json)
   DIRGHA_INTEGRATIONS_TOKEN              bearer token for the HTTP gateway (serve)
   DIRGHA_INTEGRATIONS_APPROVAL_TOKEN     out-of-band human token for MCP writes (mcp)
+  DIRGHA_INTEGRATIONS_APPROVAL_KEY       HMAC key verifying signed four-eyes spend approvals (mcp, serve)
 `);
 }
 
@@ -253,10 +254,11 @@ export const integrationsSubcommand: Subcommand = {
           createMcpHandler(g: GatewayLike, opts?: Record<string, unknown>): (m: unknown) => Promise<unknown>;
         };
         const approvalToken = env.DIRGHA_INTEGRATIONS_APPROVAL_TOKEN || null;
-        if (!approvalToken) {
+        const approvalKey = env.DIRGHA_INTEGRATIONS_APPROVAL_KEY || null;
+        if (!approvalToken && !approvalKey) {
           stderr.write("warning: DIRGHA_INTEGRATIONS_APPROVAL_TOKEN unset — MCP write approval relies on the host client UX\n");
         }
-        const handle = mcpMod.createMcpHandler(gateway, { approvalToken });
+        const handle = mcpMod.createMcpHandler(gateway, { approvalToken, approvalKey });
         const rl = createInterface({ input: process.stdin });
         for await (const line of rl) {
           const trimmed = line.trim();

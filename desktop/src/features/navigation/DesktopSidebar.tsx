@@ -26,6 +26,7 @@ import {
 import type { Project, Thread } from "../../generated/app-server";
 import type { DesktopDestination } from "../../app/useDesktopUi";
 import type { SidecarStatus } from "../../rpc/contracts";
+import { modKey } from "../../platform/modKey";
 import { runtimePhaseLabel } from "./runtimePhaseLabel";
 import { SessionRow } from "./SessionRow";
 import { useProjectDisclosure } from "./useProjectDisclosure";
@@ -258,7 +259,7 @@ export function DesktopSidebar({
           >
             <Plus size={16} strokeWidth={1.9} />
             {t("sidebar.newThread", "New Session")}
-            <kbd>⌘N</kbd>
+            <kbd>{modKey()}N</kbd>
           </button>
 
           <label className={styles.search}>
@@ -277,7 +278,7 @@ export function DesktopSidebar({
               placeholder={t("sidebar.searchSessions", "Search Sessions")}
               spellCheck={false}
             />
-            <kbd>⌘K</kbd>
+            <kbd>{modKey()}K</kbd>
           </label>
         </>
       ) : null}

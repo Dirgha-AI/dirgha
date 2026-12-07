@@ -75,6 +75,15 @@ export interface BillingConfig {
    * no hosted subscription rail is still a valid config.
    */
   razorpayPlanTeamMonthly?: string | null;
+  /**
+   * Periodic Razorpay subscription reconciliation (T-309). Off unless
+   * explicitly enabled: with no scheduler running, an unattended deployment
+   * still has webhooks, it just cannot claim drift is being repaired. Optional
+   * so hand-built configs stay valid; `undefined` means off.
+   */
+  reconciliationEnabled?: boolean;
+  /** Interval between reconciliation runs in milliseconds; defaults to 24h when enabled. */
+  reconciliationIntervalMs?: number;
   /** Public origin used for checkout return URLs. */
   publicUrl: string;
 }
@@ -287,6 +296,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       razorpayKeySecret: strFromEnv(env.RAZORPAY_KEY_SECRET),
       razorpayWebhookSecret: strFromEnv(env.RAZORPAY_WEBHOOK_SECRET),
       razorpayPlanTeamMonthly: strFromEnv(env.RAZORPAY_PLAN_TEAM_MONTHLY),
+      reconciliationEnabled: env.DIRGHA_BILLING_RECONCILIATION_ENABLED === "1",
+      reconciliationIntervalMs: intFromEnv(env.DIRGHA_BILLING_RECONCILIATION_INTERVAL_MS, 86_400_000),
       publicUrl: (strFromEnv(env.BILLING_PUBLIC_URL) ?? "https://dirgha.ai").replace(/\/+$/, ""),
     },
     mcp: { allowedServers: allowedMcpServers(env.DIRGHA_MCP_ALLOWED_SERVERS) },

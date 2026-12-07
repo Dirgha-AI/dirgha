@@ -21,16 +21,23 @@ export type DesktopInspectorTab =
   | "tests"
   | "terminal"
   | "details";
+/** The right side pane's own tabs (T-236); Overview hosts the inspector. */
+export type DesktopSidePaneTab = "overview" | "issues" | "file";
 
 export interface DesktopUiState {
   destination: DesktopDestination;
   sessionQuery: string;
   inspectorOpen: boolean;
   inspectorTab: DesktopInspectorTab;
+  sidePaneTab: DesktopSidePaneTab;
   inspectorDirty: boolean;
   /** The settings dialog overlays the current destination (dsh style). */
   settingsOpen: boolean;
   settingsInitialSection: SettingsSectionId | undefined;
+  /** The navigation pane is collapsed (Capy-style pane chrome, T-235). */
+  sidebarCollapsed: boolean;
+  /** The thread pane is expanded over the review pane. */
+  threadExpanded: boolean;
 }
 
 export interface DesktopUiController extends DesktopUiState {
@@ -42,7 +49,10 @@ export interface DesktopUiController extends DesktopUiState {
   openInspector(tab?: DesktopInspectorTab): void;
   closeInspector(): Promise<void>;
   toggleInspector(): Promise<void>;
+  toggleSidebar(): void;
+  toggleThreadExpanded(): void;
   setInspectorTab(tab: DesktopInspectorTab): void;
+  setSidePaneTab(tab: DesktopSidePaneTab): void;
   setInspectorDirty(dirty: boolean): void;
   confirmDiscardInspectorDraft(): Promise<boolean>;
 }
@@ -54,10 +64,14 @@ export function useDesktopUi(): DesktopUiController {
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [inspectorTab, setInspectorTab] =
     useState<DesktopInspectorTab>("changes");
+  const [sidePaneTab, setSidePaneTab] =
+    useState<DesktopSidePaneTab>("overview");
   const [inspectorDirty, setInspectorDirty] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsInitialSection, setSettingsInitialSection] =
     useState<SettingsSectionId | undefined>();
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [threadExpanded, setThreadExpanded] = useState(false);
   const openSettings = useCallback((section?: SettingsSectionId) => {
     setSettingsInitialSection(section);
     setSettingsOpen(true);
@@ -86,7 +100,15 @@ export function useDesktopUi(): DesktopUiController {
     async (nextDestination: DesktopDestination) => {
       if (!(await confirmDiscardInspectorDraft())) return false;
       setDestination(nextDestination);
-      if (nextDestination !== "threads") setInspectorOpen(false);
+      if (nextDestination !== "threads") {
+        setInspectorOpen(false);
+        // The pane chrome lives in the threads view; leaving it restores the
+        // ordinary layout so a collapsed sidebar can never strand the user
+        // in a management destination with no navigation back.
+        setSidebarCollapsed(false);
+        setThreadExpanded(false);
+        setSidePaneTab("overview");
+      }
       return true;
     },
     [confirmDiscardInspectorDraft],
@@ -107,15 +129,27 @@ export function useDesktopUi(): DesktopUiController {
     setInspectorOpen(true);
   }, [confirmDiscardInspectorDraft, inspectorOpen]);
 
+  const toggleSidebar = useCallback(
+    () => setSidebarCollapsed((current) => !current),
+    [],
+  );
+  const toggleThreadExpanded = useCallback(
+    () => setThreadExpanded((current) => !current),
+    [],
+  );
+
   return useMemo(
     () => ({
       destination,
       sessionQuery,
       inspectorOpen,
       inspectorTab,
+      sidePaneTab,
       inspectorDirty,
       settingsOpen,
       settingsInitialSection,
+      sidebarCollapsed,
+      threadExpanded,
       setDestination,
       navigateTo,
       setSessionQuery,
@@ -124,7 +158,10 @@ export function useDesktopUi(): DesktopUiController {
       openInspector,
       closeInspector,
       toggleInspector,
+      toggleSidebar,
+      toggleThreadExpanded,
       setInspectorTab,
+      setSidePaneTab,
       setInspectorDirty,
       confirmDiscardInspectorDraft,
     }),
@@ -134,6 +171,7 @@ export function useDesktopUi(): DesktopUiController {
       destination,
       inspectorOpen,
       inspectorTab,
+      sidePaneTab,
       inspectorDirty,
       navigateTo,
       openInspector,
@@ -141,7 +179,11 @@ export function useDesktopUi(): DesktopUiController {
       sessionQuery,
       settingsOpen,
       settingsInitialSection,
+      sidebarCollapsed,
+      threadExpanded,
       toggleInspector,
+      toggleSidebar,
+      toggleThreadExpanded,
       confirmDiscardInspectorDraft,
     ],
   );

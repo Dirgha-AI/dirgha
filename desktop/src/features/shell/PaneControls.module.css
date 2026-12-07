@@ -1,0 +1,26 @@
+.controls {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 2px;
+  padding-right: 6px;
+}
+
+.controls button {
+  display: grid;
+  width: 29px;
+  height: 29px;
+  place-items: center;
+  border-radius: var(--radius-xs);
+  color: var(--text-secondary);
+}
+
+.controls button:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.controls button[aria-pressed="true"] {
+  background: var(--signal-soft);
+  color: var(--signal-strong);
+}

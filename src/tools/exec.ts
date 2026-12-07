@@ -16,8 +16,10 @@ import type {
   ToolContext,
   ToolRegistry,
   SandboxMode,
+  SandboxPolicy,
 } from "./registry.js";
 import type { SandboxAdapter } from "../safety/sandbox/iface.js";
+import { resolveSandboxPolicy } from "../safety/sandbox/policy.js";
 import type { PermissionDecision, PermissionEngine } from "./permission.js";
 import { safeEnvironment } from "../utils/env.js";
 import { selectSandbox } from "../safety/sandbox/select.js";
@@ -43,6 +45,13 @@ export interface ToolExecutorOptions {
    *  Defaults to "off" when omitted (backwards compatible). */
   autoApprove?: boolean;
   sandboxMode?: SandboxMode;
+  /** Resolved sandbox policy (mode + network opt-in). Takes precedence
+   *  over `sandboxMode`; fields left undefined fall back to
+   *  DIRGHA_SANDBOX_MODE / DIRGHA_SANDBOX_NETWORK, then to the defaults
+   *  (mode "off", network denied). When the resolved mode is enabled
+   *  ("auto"/"strict"), spawning tools fail closed if no real platform
+   *  sandbox is available — see src/safety/sandbox/policy.ts. */
+  sandboxPolicy?: SandboxPolicy;
   /**
    * Optional promise that, when pending, defers the "not registered" error
    * until after it resolves. Used for lazy-loaded MCP servers: the first
@@ -65,6 +74,17 @@ function toolError(kind: ToolErrorKind, message: string, opts: { durationMs?: nu
 
 export function createToolExecutor(opts: ToolExecutorOptions): ToolExecutor {
   const env = opts.env ?? safeEnvironment();
+
+  // Resolve the sandbox policy once per executor: explicit policy >
+  // explicit mode > DIRGHA_SANDBOX_MODE/DIRGHA_SANDBOX_NETWORK > default
+  // (off, network denied). Callers that pass neither field (ask, fleet,
+  // daemon, subagents) therefore still honour the env layer, exactly as
+  // they honoured DIRGHA_SANDBOX_MODE before this resolver existed.
+  const sandboxPolicy = resolveSandboxPolicy({
+    mode: opts.sandboxPolicy?.mode ?? opts.sandboxMode,
+    networkAllowed: opts.sandboxPolicy?.networkAllowed,
+    env: process.env,
+  });
 
   // Resolve the platform sandbox adapter once per executor instance.
   // Falls back to null if selectSandbox throws (unsupported platform or
@@ -138,13 +158,8 @@ export function createToolExecutor(opts: ToolExecutorOptions): ToolExecutor {
         sessionId: opts.sessionId,
         signal,
         sandbox,
-        sandboxMode:
-          opts.sandboxMode ??
-          (["off", "auto", "strict"].includes(
-            process.env.DIRGHA_SANDBOX_MODE ?? "",
-          )
-            ? (process.env.DIRGHA_SANDBOX_MODE as SandboxMode)
-            : "off"),
+        sandboxMode: sandboxPolicy.mode,
+        sandboxPolicy,
         autoApprove: opts.autoApprove,
         log: opts.log,
         onProgress: opts.onProgress

@@ -1,0 +1,91 @@
+/* The shell reserves the bottom row for this bar (App.module.css); the
+   height token is shared so the floating review pane can stop above it. */
+.bar {
+  display: flex;
+  grid-column: 1 / -1;
+  min-height: var(--shell-status-height, 29px);
+  align-items: center;
+  gap: 9px;
+  padding: 0 12px;
+  overflow: hidden;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--surface-overlay);
+  color: var(--text-secondary);
+  font: var(--text-2xs) var(--font-ui);
+  white-space: nowrap;
+}
+
+.host,
+.checkout,
+.trusted,
+.untrusted,
+.unavailable,
+.activity {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+}
+
+.host strong {
+  color: var(--text-primary);
+  font-weight: var(--weight-semibold);
+}
+
+/* The sidebar footer's runtime dot, mirrored on the bar. */
+.dot {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: var(--text-tertiary);
+}
+
+.dot[data-phase="ready"] {
+  background: var(--success);
+}
+
+.dot[data-phase="crashed"],
+.dot[data-phase="stopped"] {
+  background: var(--danger);
+}
+
+.separator {
+  color: var(--text-tertiary);
+}
+
+.checkout {
+  overflow: hidden;
+}
+
+.checkoutName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.worktree {
+  color: var(--text-tertiary);
+}
+
+.trusted {
+  color: var(--success);
+}
+
+.untrusted {
+  color: var(--attention);
+}
+
+.unavailable {
+  color: var(--text-tertiary);
+}
+
+.activity {
+  color: var(--signal-strong);
+}
+
+@media (max-width: 720px) {
+  .activity,
+  .worktree {
+    display: none;
+  }
+}

@@ -7,8 +7,11 @@
  *      invalid input.
  *   B. Shell tool routing — when sandboxMode is "auto"/"strict", the
  *      tool MUST route through the platform sandbox adapter; when
- *      "off" it MUST spawn directly. Tested via a mock adapter that
- *      records every call so we know the right path was taken.
+ *      "off" it MUST spawn directly. An enabled mode with no usable
+ *      adapter MUST refuse (fail closed) — `auto` included — and
+ *      network is denied unless the resolved policy opted in. Tested
+ *      via a mock adapter that records every call so we know the right
+ *      path was taken.
  *   C. Edge cases — adapter unavailable, sandbox throws, mode toggles
  *      mid-session, concurrent invocations, malformed mode, default
  *      fallback for missing config.
@@ -248,7 +251,7 @@ describe("shell tool sandbox routing", () => {
     }
   });
 
-  test("mode=auto: routes through sandbox.exec with cwd writable + network allowed", async () => {
+  test("mode=auto: routes through sandbox.exec with cwd writable + network DENIED by default", async () => {
     const sb = new RecordingSandbox();
     const ctx = makeCtx(sb, "auto", "/some/cwd");
     const result = await shellTool.execute(
@@ -259,10 +262,24 @@ describe("shell tool sandbox routing", () => {
     const call = sb.calls[0]!;
     expect(call.cwd).toBe("/some/cwd");
     expect(call.writablePaths).toEqual(["/some/cwd"]);
-    expect(call.networkAllowed).toBe(true);
+    // Network is denied unless the policy explicitly opted in
+    // (sandboxNetworkAllowed / --sandbox-allow-network /
+    // DIRGHA_SANDBOX_NETWORK=allow) — auto used to allow it outright.
+    expect(call.networkAllowed).toBe(false);
     expect(result.isError).toBe(false);
     expect(result.content).toContain("[sandbox: linux-bwrap/auto]");
     expect(result.content).toContain("OK");
+  });
+
+  test("mode=auto with policy network opt-in: routes with network allowed", async () => {
+    const sb = new RecordingSandbox();
+    const ctx: ToolContext = {
+      ...makeCtx(sb, "auto", "/some/cwd"),
+      sandboxPolicy: { mode: "auto", networkAllowed: true },
+    };
+    await shellTool.execute({ command: "npm ping" }, ctx);
+    expect(sb.calls).toHaveLength(1);
+    expect(sb.calls[0]!.networkAllowed).toBe(true);
   });
 
   test("mode=strict: routes through sandbox.exec with network BLOCKED", async () => {
@@ -275,19 +292,20 @@ describe("shell tool sandbox routing", () => {
     expect(call.writablePaths).toEqual(["/some/cwd"]);
   });
 
-  test("mode=auto but adapter is null: falls back to direct spawn", async () => {
+  test("mode=auto but adapter is null: FAILS CLOSED, never spawns directly", async () => {
     const ctx = makeCtx(null, "auto", process.cwd());
     const result = await shellTool.execute(
       { command: "echo OK" },
       ctx,
     );
-    // No adapter to call — must have spawned directly.
-    if (process.platform !== "win32") {
-      expect(result.isError).toBe(false);
-    }
+    // `auto` used to fall back to a direct spawn here; an enabled
+    // policy must refuse instead of running uncontained.
+    expect(result.isError).toBe(true);
+    expect(result.content).toContain("Sandbox mode refused execution");
+    expect(result.content).toContain('"auto"');
   });
 
-  test("mode=auto but adapter.available() returns false: falls back to direct spawn", async () => {
+  test("mode=auto but adapter.available() returns false: FAILS CLOSED", async () => {
     const sb = new RecordingSandbox();
     sb.available_returns = false;
     const ctx = makeCtx(sb, "auto", process.cwd());
@@ -295,11 +313,9 @@ describe("shell tool sandbox routing", () => {
       { command: "echo OK" },
       ctx,
     );
-    // Sandbox was probed but skipped.
+    expect(result.isError).toBe(true);
+    expect(result.content).toContain("Sandbox mode refused execution");
     expect(sb.calls).toHaveLength(0);
-    if (process.platform !== "win32") {
-      expect(result.isError).toBe(false);
-    }
   });
 
   /**

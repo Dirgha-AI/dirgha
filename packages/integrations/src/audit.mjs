@@ -33,11 +33,33 @@ export function buildEntry(seq, prevHash, fields) {
     decision: fields.decision,
     reason: fields.reason ?? null,
     status: fields.status ?? null,
+    // T-317/T-318: spend amount + who requested / who approved, when the
+    // decision carries them. Older entries lack these keys entirely and
+    // still verify: verifyChain hashes whatever keys are stored.
+    amount: fields.amount ?? null,
+    agentId: fields.agentId ?? null,
+    approverId: fields.approverId ?? null,
+    // T-319: settlement evidence for executed spend, as one nested object
+    // ({paymentId, paymentIdReason, currency, ruleIds, decisionSeq,
+    // approvalRef}) or null on every non-settlement entry. Older entries
+    // lack the key entirely and still verify, same as amount above.
+    settlement: fields.settlement ?? null,
     argsHash: fields.argsHash ?? null,
     resultHash: fields.resultHash ?? null,
   };
   entry.hash = hashEntry(entry);
   return entry;
+}
+
+/** All settlement entries in a chain (entries whose `settlement` is set). */
+export function listSettlements(entries) {
+  return (entries ?? []).filter((entry) => entry.settlement !== null && entry.settlement !== undefined);
+}
+
+/** Settlement entries whose provider payment/transaction id matches exactly. */
+export function findSettlementByPaymentId(entries, paymentId) {
+  if (typeof paymentId !== 'string' || paymentId.length === 0) return [];
+  return listSettlements(entries).filter((entry) => entry.settlement.paymentId === paymentId);
 }
 
 export function verifyChain(entries) {

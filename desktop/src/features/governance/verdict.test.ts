@@ -5,10 +5,13 @@ import { verdictTone as traceVerdictTone } from "../controlplane/tracePresentati
 import {
   formatBound,
   isGatedStep,
+  isRefusalVerdict,
   stepGovernance,
+  turnGovernance,
   verdictLabel,
   verdictSeverity,
   verdictTone,
+  type StepVerdict,
   type VerdictTone,
 } from "./verdict";
 
@@ -179,12 +182,56 @@ describe("stepGovernance", () => {
     });
   });
 
-  it("calls a receipt without a signature unsigned, not signed", () => {
+  it("calls a receipt without a signature recorded, not signed", () => {
     const governance = stepGovernance(
       step({ verdict: "ALLOW", receipt: { digest: "sha256:feed" } }),
     );
-    expect(governance?.receipt.state).toBe("unsigned");
+    expect(governance?.receipt.state).toBe("recorded");
     expect(governance?.receipt.ref).toBe("sha256:feed");
+  });
+
+  it("calls a receipt verified only when a signature and a recorded check agree", () => {
+    const verified = stepGovernance(
+      step({
+        verdict: "ALLOW",
+        receipt: {
+          hash: "ab".repeat(32),
+          signature: "c2ln",
+          verification: { valid: true },
+        },
+      }),
+    );
+    expect(verified?.receipt.state).toBe("verified");
+
+    const flagOnly = stepGovernance(
+      step({
+        verdict: "ALLOW",
+        gate: {
+          verdict: "ALLOW",
+          receipt: { hash: "ab".repeat(32), signature: "c2ln" },
+          verificationValid: true,
+        },
+      }),
+    );
+    expect(flagOnly?.receipt.state).toBe("verified");
+
+    // A signature nobody recorded checking is signed, never verified.
+    const signedOnly = stepGovernance(
+      step({
+        verdict: "ALLOW",
+        receipt: { hash: "ab".repeat(32), signature: "c2ln" },
+      }),
+    );
+    expect(signedOnly?.receipt.state).toBe("signed");
+
+    // A verification claim on an unsigned reference proves nothing.
+    const unsignedClaim = stepGovernance(
+      step({
+        verdict: "ALLOW",
+        receipt: { hash: "ab".repeat(32), verified: true },
+      }),
+    );
+    expect(unsignedClaim?.receipt.state).toBe("recorded");
   });
 
   it("reads a receipt recorded beside the decision in the gate record", () => {
@@ -192,7 +239,7 @@ describe("stepGovernance", () => {
       step({ gate: { verdict: "ALLOW", receipt: { receiptId: "rcpt-1" } } }),
     );
     expect(governance?.receipt).toEqual({
-      state: "unsigned",
+      state: "recorded",
       ref: "rcpt-1",
       signer: null,
       method: null,
@@ -208,6 +255,106 @@ describe("stepGovernance", () => {
     expect(isGatedStep(step({}, "reasoning_summary"))).toBe(false);
     expect(isGatedStep(step({}, "assistant_message"))).toBe(false);
     expect(stepGovernance(step({ verdict: "ALLOW" }, "plan"))).toBeNull();
+  });
+});
+
+describe("isRefusalVerdict", () => {
+  const verdict = (partial: Partial<StepVerdict>): StepVerdict => ({
+    label: "ALLOW",
+    tone: "allow",
+    source: "ALLOW",
+    reason: null,
+    bound: null,
+    approval: null,
+    ...partial,
+  });
+
+  it("names the refusal words, in every spelling the gate uses", () => {
+    for (const label of ["FORBIDDEN", "REFUSE", "REFUSED", "DENY", "DENIED", "BLOCK", "BLOCKED"]) {
+      expect(
+        isRefusalVerdict(verdict({ label, tone: "forbidden" })),
+      ).toBe(true);
+    }
+  });
+
+  it("does not call an escalation a refusal while it waits for a human", () => {
+    expect(
+      isRefusalVerdict(
+        verdict({ label: "ESCALATE", tone: "forbidden", approval: "pending" }),
+      ),
+    ).toBe(false);
+    expect(
+      isRefusalVerdict(
+        verdict({ label: "ESCALATE", tone: "forbidden", approval: "required" }),
+      ),
+    ).toBe(false);
+  });
+
+  it("calls an escalation a refusal once the human refused it", () => {
+    expect(
+      isRefusalVerdict(
+        verdict({ label: "ESCALATE", tone: "forbidden", approval: "refused" }),
+      ),
+    ).toBe(true);
+  });
+
+  it("leaves allows and bounded permissions alone", () => {
+    expect(isRefusalVerdict(verdict({}))).toBe(false);
+    expect(
+      isRefusalVerdict(verdict({ label: "CLAMPED", tone: "clamped" })),
+    ).toBe(false);
+    expect(
+      isRefusalVerdict(verdict({ label: "UNMEASURABLE", tone: "unmeasurable" })),
+    ).toBe(false);
+  });
+});
+
+describe("turnGovernance", () => {
+  it("keeps the most restrictive verdict of the Turn's gated steps", () => {
+    const items = [
+      step({ verdict: "ALLOW" }),
+      { ...step({ verdict: "CLAMPED" }), id: "item-2" },
+      { ...step({ verdict: "FORBIDDEN", reason: "outside" }), id: "item-3" },
+    ];
+    const governance = turnGovernance(items, "turn-1");
+    expect(governance.verdict?.label).toBe("FORBIDDEN");
+    expect(governance.verdict?.tone).toBe("forbidden");
+  });
+
+  it("keeps the strongest receipt any step of the Turn left", () => {
+    const items = [
+      step({ verdict: "ALLOW", receipt: { digest: "sha256:feed" } }),
+      {
+        ...step({
+          verdict: "CLAMPED",
+          receipt: { hash: "ab".repeat(32), signature: "c2ln" },
+        }),
+        id: "item-2",
+      },
+    ];
+    const governance = turnGovernance(items, "turn-1");
+    expect(governance.verdict?.label).toBe("CLAMPED");
+    expect(governance.receipt.state).toBe("signed");
+    expect(governance.receipt.ref).toBe("ab".repeat(32));
+  });
+
+  it("does not borrow a verdict from another Turn or an ungated step", () => {
+    const items = [
+      { ...step({ verdict: "FORBIDDEN" }), turnId: "turn-2" },
+      { ...step({ verdict: "ALLOW" }, "plan"), id: "item-2" },
+    ];
+    const governance = turnGovernance(items, "turn-1");
+    expect(governance.verdict).toBeNull();
+    expect(governance.receipt.state).toBe("missing");
+  });
+
+  it("records no verdict for gated steps that recorded none", () => {
+    const governance = turnGovernance(
+      [step({ activity: { kind: "run", label: "Run" } })],
+      "turn-1",
+    );
+    expect(governance.verdict).toBeNull();
+    expect(governance.receipt.state).toBe("missing");
   });
 });
 

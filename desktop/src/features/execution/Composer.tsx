@@ -54,6 +54,7 @@ import {
   type ComposerCommand,
 } from "./commands";
 import styles from "./Composer.module.css";
+import { modKey, shiftKey } from "../../platform/modKey";
 import { attachmentErrorText } from "./attachmentErrorText";
 import { useDictation } from "./useDictation";
 import { usePromptDraft } from "./usePromptDraft";
@@ -468,11 +469,11 @@ export function Composer({
             active
               ? t(
                   "composer.placeholder.active",
-                  "Send guidance or corrections to the active Turn…",
+                  "Send guidance or corrections to the active Turn… Type / for commands, @ to mention a file",
                 )
               : t(
                   "composer.placeholder.idle",
-                  "Ask Dirgha to build, inspect, or verify…",
+                  "Ask Dirgha to build, inspect, or verify… Type / for commands, @ to mention a file",
                 )
           }
           rows={1}
@@ -867,10 +868,14 @@ export function Composer({
         <span>
           {active
             ? busyEnter === "queue"
-              ? t("composer.hint.queueSteer", "↵ queue · ⌘↵ steer")
-              : t("composer.hint.steerQueue", "↵ steer · ⌘↵ queue")
+              ? t("composer.hint.queueSteer", "↵ queue · {{modKey}}↵ steer", {
+                  modKey: modKey(),
+                })
+              : t("composer.hint.steerQueue", "↵ steer · {{modKey}}↵ queue", {
+                  modKey: modKey(),
+                })
             : t("composer.hint.send", "↵ send")}{" "}
-          · {t("composer.hint.newline", "⇧↵ newline")}
+          · {t("composer.hint.newline", `${shiftKey()}↵ newline`)}
         </span>
       </p>
     </footer>

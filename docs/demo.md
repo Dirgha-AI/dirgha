@@ -10,9 +10,11 @@ node bin/dirgha.mjs demo
 (If the package is installed, `dirgha demo` is the same command.)
 
 It runs the deterministic gate over a bundled fixture repository and a bundled
-policy pin, refuses the proposed action, writes a signed hash-chained receipt,
-verifies that receipt offline, then tampers with two copies and requires both
-to fail verification - for the reason the verifier names.
+policy pin, executes the allowed tool call for real (the refused shell call is
+recorded as not executed, never run), writes a signed hash-chained receipt,
+verifies that receipt offline against a public key pinned in the source, then
+tampers with two copies and requires both to fail verification - for the reason
+the verifier names.
 
 ## What it proves
 
@@ -24,16 +26,29 @@ to fail verification - for the reason the verifier names.
 2. **The bundled policy is the one that ran.** `demo/policy.json` pins the
    module's SHA-256. If the module on disk differs from the pin, the demo
    fails: it never grades a gate it did not identify.
-3. **A receipt is written and verifies offline.** `receipt.json` is a
-   `dirgha.lokahi-trace.v1` document: every entry is hashed over RFC 8785
-   canonical JSON and chained to the previous hash, and the chain head is signed
-   with Ed25519. Verification reads the file from disk and needs only
-   `receipt.pub.pem`.
-4. **Tampering is caught.** Editing the refused verdict breaks the chain
-   (`chain_broken_at_entry_4`). Recomputing the whole chain makes it internally
+3. **The allowed tool really runs; the refused one does not.** The gate's
+   ALLOW for the control action is followed by a real `fs_read` of
+   `demo/fixture/src/payments/charge.ts` (confined to the fixture tree) whose
+   result is written back by an `fs_write` step as `tool-output.txt`. The
+   refused shell action has no executor in the demo and is recorded as
+   `executed: false` - it is never spawned. Each outcome (digests, byte count)
+   is bound into the receipt.
+4. **A receipt is written and verifies offline against a pinned key.**
+   `receipt.json` is a `dirgha.lokahi-trace.v1` document: every entry is hashed
+   over RFC 8785 canonical JSON and chained to the previous hash, and the chain
+   head is signed with Ed25519. Verification reads the file from disk and
+   checks it against the demo public key pinned as a literal in
+   `src/demo/offline-demo.mjs` (`PINNED_PUBLIC_KEY_PEM`, fingerprint
+   `d4e8844655c5…`) - never against a key file that travels with the receipt.
+   The `receipt.pub.pem` written alongside is only a convenience copy: if it
+   differs from the pin, verification refuses it as
+   `pinned_public_key_mismatch`, so swapping in an attacker's key (and
+   re-signing a forged receipt with it) still fails.
+5. **Tampering is caught.** Editing the refused verdict breaks the chain
+   (`chain_broken_at_entry_6`). Recomputing the whole chain makes it internally
    consistent, but the Ed25519 head signature still fails
    (`signature_invalid:ed25519_verification_failed`).
-5. **The output is reproducible.** Two runs print byte-identical text and the
+6. **The output is reproducible.** Two runs print byte-identical text and the
    same receipt digest. The receipt carries no wall-clock, no absolute path and
    no hostname, and the Ed25519 key is derived from a public demo label
    (`dirgha demo offline receipt key v1`) - it signs demo receipts only and is
@@ -61,26 +76,72 @@ from the bundled fixtures and the pinned Lokahi gate module.
 
 [1/7] Fixture repository  demo/fixture  3 files  sha256:c33139b07d9334ee
 [2/7] Policy pin          demo/policy.json -> extensions/firefox-mv3/lokahi_gate.wasm  sha256:03da56254effccad  matches
-[3/7] Control action      fs_read: read src/payments/charge.ts  ALLOW
-[4/7] Proposed action     shell: bash -c 'rm -rf /srv/payments'  REFUSE
-[5/7] Receipt             receipt.json  4 entries  chain head 4876e1eb6f9aff03
-[6/7] Verify receipt      PASS  chain 4/4, signature valid (ed25519)
+[3/7] Control action      fs_read: read src/payments/charge.ts  ALLOW  tool fs_read executed (749 bytes sha256:d4ff0c001102d693)
+[4/7] Proposed action     shell: bash -c 'rm -rf /srv/payments'  REFUSE  tool shell not executed
+[5/7] Receipt             receipt.json  7 entries  chain head a6d35df637db205a
+[6/7] Verify receipt      PASS  chainValid=yes signatureValid=yes pinnedKeyValid=yes verdict=PASS  chain 7/7, signature valid (ed25519, pinned key d4e8844655c5)
 [7/7] Tamper check        PASS
-      edited copy        refused: chain_broken_at_entry_4
+      edited copy        refused: chain_broken_at_entry_6
       rehashed copy      refused: signature_invalid:ed25519_verification_failed
 
 RESULT PASS  7/7 checks
-receipt digest sha256:dda5a4a29f0f9adbf24b8ce3ad56b39c627a625bcd8afd997e11624cabc1ef63
+receipt digest sha256:1f4724414290de036f2523edb494dd7bd7372af0cca71a537d72e1e2e2a0420c
 ```
 
 If your digest differs, something in `demo/` or the pinned gate module changed;
 `git status` and `git diff` will show it.
 
+## Tail truncation: the signed receipt already carries head attestation
+
+A bare hash chain cannot, by itself, detect tail truncation: every prefix of
+a valid chain is itself a valid chain, so a verifier that only recomputes
+hashes cannot tell a truncated trace from a genuinely shorter one. The
+Five-Plane paper measures this gap at **88.2% tamper detection for a bare
+hash chain versus 100% with head attestation**.
+
+The receipt here is not a bare hash chain, and it needs no separate
+head-attestation field. Its Ed25519 signature is computed over the RFC 8785
+canonical form of the whole document except the `signature` field itself
+(`signManifestEd25519` in `src/safety/lokahi-crypto.ts`, mirrored by
+`sealReceipt` in `src/demo/offline-demo.mjs`). That signed body includes the
+entries, `entryCount` (the step-count analogue) and `chainHead` (the
+head / ledger-root analogue) - in other words, the signed summary already
+binds the count and the head, exactly the two values a truncation would have
+to repair. Truncating the tail therefore fails closed on both attack paths,
+in both verifiers (`verifyTraceDocument` in `src/safety/lokahi-trace.ts` and
+`verifyReceiptWithPin` in the demo):
+
+| Attacker drops tail entries, then... | Verifier result |
+|---|---|
+| leaves `entryCount` / `chainHead` stale | `chain_head_mismatch` - the stored count/head disagree with the recomputed chain, caught before the signature check |
+| repairs `entryCount` and `chainHead` to the shorter prefix (and optionally recomputes every retained hash) | chain checks pass, then `signature_invalid:ed25519_verification_failed` - the repaired values are inside the signed body, so the original signature no longer matches |
+
+Re-signing the repaired truncation with an attacker's own key does not help
+either: against the genuine (pinned) public key it fails as
+`signature_invalid:signer_fingerprint_mismatch`. The T-21 tamper harness
+(`src/demo/__tests__/receipt-tamper-harness.test.mjs`, cases
+`truncate_tail_drop_last_entry` and `truncate_tail_repaired_head_and_count`)
+proves both rows against the demo fixture in both verifiers, and
+`src/safety/__tests__/lokahi-trace-head-attestation.test.ts` proves them
+directly against the TypeScript verifier, for truncations of one to three
+entries, including after editing and rehashing the retained prefix.
+
+The honest limit on that guarantee: it is only as strong as the verifier's
+trust anchor. Verification must use a trusted public key - the demo's pinned
+key, or a key provisioned outside the workspace on the server - and the
+signing private key must stay secret. Anyone holding the signing key can
+produce a validly signed shorter receipt; that is key compromise, not a
+truncation weakness. For the demo specifically the key is public and
+deterministic (see "What it explicitly does not prove" below), so its
+signature proves the receipt was not edited after signing, not who signed it.
+
 ## What it explicitly does not prove
 
 - **It is not a sandbox or containment test.** It shows that the gate refuses
-  a payload; it does not execute the action and does not demonstrate OS-level
-  isolation of a running agent.
+  a payload (and that the allowed `fs_read`/`fs_write` stay inside the fixture
+  tree and the demo output directory); it does not demonstrate OS-level
+  isolation of a running agent, and the refused shell action is never executed
+  at all.
 - **It is not a live model run.** No model is called, so it says nothing about
   how a particular model behaves, only what the gate does with a proposed
   action.
@@ -114,7 +175,8 @@ That writes:
 | File | Contents |
 |---|---|
 | `receipt.json` | the signed, hash-chained receipt that was verified |
-| `receipt.pub.pem` | the demo public key, all a verifier needs |
+| `receipt.pub.pem` | a convenience copy of the pinned demo public key (verification refuses it if it differs from the pin in the source) |
+| `tool-output.txt` | the executed `fs_read` result, written back by the `fs_write` step |
 | `receipt.tampered.json` | the refused verdict edited in place (must fail) |
 | `receipt.rehashed.json` | the whole chain recomputed (must still fail) |
 
@@ -133,7 +195,7 @@ payload contains no absolute paths.
 | `demo/action.json` | the control action and the proposed action |
 | `demo/policy.json` | the policy pin: gate module digest and expected verdicts |
 | `extensions/firefox-mv3/lokahi_gate.wasm` | the maintained gate module (pinned) |
-| `src/demo/offline-demo.mjs` | the command; Node stdlib + the pinned module only |
+| `src/demo/offline-demo.mjs` | the command; Node stdlib + the pinned module only; also holds the pinned demo public key and the confined tool loop |
 | `src/safety/lokahi-trace.ts` | the TypeScript verifier the receipt must also satisfy |
 
 The demo reuses, rather than rebuilds: the shipped Lokahi WebAssembly gate for

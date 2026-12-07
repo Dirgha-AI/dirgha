@@ -23,11 +23,12 @@ export function mockFetch(handler) {
   return { fetchImpl, calls };
 }
 
-export async function makeGateway(fetchImpl) {
+export async function makeGateway(fetchImpl, { approvalKey = null, now = null, file = null } = {}) {
   const catalog = createCatalogIndex(await loadCatalog(DEFAULT_CATALOG));
   const vault = createVault(TEST_KEY);
-  const store = createStore({ file: null, vault });
+  // `now` (when given) is a function returning a Date; the store wants ISO strings.
+  const store = createStore({ file, vault, now: now ? () => new Date(now()).toISOString() : undefined });
   await store.init();
-  const gateway = createGateway({ catalog, store, fetchImpl });
+  const gateway = createGateway({ catalog, store, fetchImpl, approvalKey, now: now ?? undefined });
   return { catalog, vault, store, gateway };
 }

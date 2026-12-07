@@ -1,10 +1,22 @@
 .shell {
+  --shell-status-height: 29px;
   display: grid;
   width: 100vw;
   height: 100vh;
   grid-template-columns: 264px minmax(0, 1fr);
+  /* The last row is the host/checkout status bar (StatusBar.module.css). */
+  grid-template-rows: minmax(0, 1fr) auto;
   overflow: hidden;
   background: var(--surface-shell);
+}
+
+/* The tab strip and pane controls share one chrome row over the thread
+   header; the strip takes the slack, the controls stay at the right edge
+   even when there are no tabs yet. */
+.chromeRow {
+  display: flex;
+  min-width: 0;
+  align-items: center;
 }
 
 .shell[data-inspector="true"] {
@@ -197,7 +209,8 @@
   top: 8px;
   right: 8px;
   width: min(430px, calc(100vw - 72px));
-  height: calc(100% - 16px);
+  /* Stops above the status bar instead of painting over it. */
+  height: calc(100% - 16px - var(--shell-status-height));
   margin: 0;
   box-shadow: var(--shadow-float);
 }
@@ -217,6 +230,22 @@
     padding-inline: 38px;
   }
 
+}
+
+/* Pane chrome (T-235): a collapsed sidebar unmounts, so the workspace takes
+   its column; the review pane keeps its column when it is open. Expanding
+   the thread pane wins over both — one column, review hidden. Placed after
+   the width media queries above so these win at every wider width. */
+.shell[data-sidebar-collapsed="true"] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.shell[data-sidebar-collapsed="true"][data-inspector="true"] {
+  grid-template-columns: minmax(0, 1fr) minmax(370px, 420px);
+}
+
+.shell[data-pane-expanded="thread"] {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 /* The narrow layout (data-layout, set from src/app/layout.ts): the

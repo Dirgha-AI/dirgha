@@ -90,6 +90,39 @@ export interface ApprovalQueue {
   serverTime: string;
 }
 
+export type PolicyStatus = "draft" | "signed";
+
+/** One tool rule from a policy manifest's `tools` table, as the pane shows it. */
+export interface PolicyToolRule {
+  tool: string;
+  /** The manifest's own class word (`read` / `write` / `irreversible`), kept verbatim. */
+  toolClass: string;
+  /** Argument names the rule binds, in manifest order. */
+  args: string[];
+  pathScope: string | null;
+  /** Deny patterns across every constrained argument. */
+  denyCount: number;
+  maxMatches: number | null;
+}
+
+export interface PolicyRecord {
+  id: string;
+  name: string;
+  status: PolicyStatus;
+  starterKey: string | null;
+  signerFingerprint: string | null;
+  signedAt: string | null;
+  /** `manifest_version` from the manifest, when it carries one. */
+  manifestVersion: string | null;
+  expires: string | null;
+  frameworks: string[];
+  rules: PolicyToolRule[];
+}
+
+export interface PolicyList {
+  policies: PolicyRecord[];
+}
+
 export interface ControlPlaneEvent {
   id: string;
   workspaceId: string;
@@ -202,6 +235,68 @@ export function asApproval(value: unknown): ApprovalRecord | null {
       typeof value.decisionSignature === "string" ? value.decisionSignature : null,
     secondsRemaining:
       typeof value.secondsRemaining === "number" ? value.secondsRemaining : 0,
+  };
+}
+
+function asPolicyRule(tool: string, value: unknown): PolicyToolRule | null {
+  if (!isRecord(value)) return null;
+  const constraints = isRecord(value.constraints) ? value.constraints : null;
+  const deny = constraints && isRecord(constraints.deny) ? constraints.deny : null;
+  let denyCount = 0;
+  if (deny) {
+    for (const patterns of Object.values(deny)) {
+      if (Array.isArray(patterns)) denyCount += patterns.length;
+    }
+  }
+  return {
+    tool,
+    toolClass: asString(value.class, "unknown") || "unknown",
+    args: isRecord(value.args) ? Object.keys(value.args) : [],
+    pathScope:
+      constraints && typeof constraints.path_scope === "string"
+        ? constraints.path_scope
+        : null,
+    denyCount,
+    maxMatches:
+      constraints && typeof constraints.max_matches === "number"
+        ? constraints.max_matches
+        : null,
+  };
+}
+
+/**
+ * One policy as `GET /api/v1/policies` returns it. The signed manifest is the
+ * enforced document, so its tools table wins when both are present; a record
+ * with no readable tools table is still a policy, just one with no rules this
+ * pane can name — never invented rules.
+ */
+export function asPolicyRecord(value: unknown): PolicyRecord | null {
+  if (!isRecord(value) || typeof value.id !== "string") return null;
+  const manifest = isRecord(value.signedManifest)
+    ? value.signedManifest
+    : isRecord(value.manifest)
+      ? value.manifest
+      : {};
+  const tools = isRecord(manifest.tools) ? manifest.tools : {};
+  const rules = Object.entries(tools)
+    .map(([tool, rule]) => asPolicyRule(tool, rule))
+    .filter((rule): rule is PolicyToolRule => rule !== null)
+    .sort((left, right) => left.tool.localeCompare(right.tool));
+  return {
+    id: value.id,
+    name: asString(value.name) || value.id,
+    status: value.status === "signed" ? "signed" : "draft",
+    starterKey: typeof value.starterKey === "string" ? value.starterKey : null,
+    signerFingerprint:
+      typeof value.signerFingerprint === "string" ? value.signerFingerprint : null,
+    signedAt: typeof value.signedAt === "string" ? value.signedAt : null,
+    manifestVersion:
+      typeof manifest.manifest_version === "string" ? manifest.manifest_version : null,
+    expires: typeof manifest.expires === "string" ? manifest.expires : null,
+    frameworks: Array.isArray(manifest.frameworks)
+      ? manifest.frameworks.filter((entry): entry is string => typeof entry === "string")
+      : [],
+    rules,
   };
 }
 

@@ -2,6 +2,7 @@ import { Menu, MessageSquarePlus, RotateCw } from "lucide-react";
 import { lazy, Suspense, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { modKey } from "./platform/modKey";
 import { projectCanExecute } from "./app/projectPresentation";
 import { latestExecutingTurn } from "./app/interactiveTurnRouter";
 import { useAppearance } from "./app/useAppearance";
@@ -19,12 +20,17 @@ import {
   type ComposerLaunchIntent,
 } from "./features/execution/Composer";
 import { DesktopSidebar } from "./features/navigation/DesktopSidebar";
+import { PaneControls } from "./features/shell/PaneControls";
+import { deriveSidePaneIssues } from "./features/shell/sidePaneIssues";
+import { StatusBar } from "./features/shell/StatusBar";
+import { TabStrip } from "./features/shell/TabStrip";
 import { ConversationSplitter } from "./features/thread/ConversationSplitter";
 import { ThreadHeader } from "./features/thread/ThreadHeader";
 import { TrustFolderDialog } from "./features/thread/TrustFolderDialog";
 import { OnboardingLaunchpad } from "./features/onboarding/OnboardingLaunchpad";
 import { useTranscriptMode } from "./features/thread/transcriptMode";
 import { SessionFolderContext } from "./features/thread/sessionFolder";
+import type { SkillInfo } from "./generated/app-server";
 import type { ClientRuntime } from "./rpc/contracts";
 import { initI18n } from "./app/i18n";
 import styles from "./App.module.css";
@@ -32,9 +38,9 @@ import styles from "./App.module.css";
 // Idempotent: tests render <App> directly without main.tsx.
 initI18n();
 
-const Inspector = lazy(() =>
-  import("./features/inspector/Inspector").then((module) => ({
-    default: module.Inspector,
+const SidePane = lazy(() =>
+  import("./features/shell/SidePane").then((module) => ({
+    default: module.SidePane,
   })),
 );
 const ManagementWorkspace = lazy(() =>
@@ -98,6 +104,20 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
   const runComposerCommand = useComposerCommands(controller, ui);
   const [composerIntent, setComposerIntent] =
     useState<ComposerLaunchIntent | null>(null);
+  // Shared by the Skills destination and Settings > Agent > Skills: both
+  // start a Session that authors the Skill through the composer intent.
+  const createSkillThread = async (skill: SkillInfo) => {
+    if (!(await ui.navigateTo("threads"))) return;
+    const created = await controller.createThread("code", "Create a Skill");
+    if (!created) return;
+    setComposerIntent({
+      threadId: created.id,
+      prompt:
+        skill.defaultPrompt ??
+        `Use $${skill.name} to create a focused reusable Skill for this project.`,
+      skillIds: [skill.id],
+    });
+  };
   // The project whose "Trust folder" confirmation is open, if any.
   const [trustPromptFor, setTrustPromptFor] = useState<string | null>(null);
   const { state, selectedProject, selectedThread } = controller;
@@ -120,6 +140,10 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
   const activeWorkflow = latestWorkflow
     ? ["queued", "running", "waiting"].includes(latestWorkflow.status)
     : false;
+  const hasConfiguredModel = state.settings
+    ? state.settings.providers.some((provider) => provider.configured) ||
+      state.settings.models.length > 0
+    : true;
   const workspaceAvailable = projectCanExecute(selectedProject);
   const threadUnreadable =
     selectedThread !== null && state.unreadableThreadId === selectedThread.id;
@@ -151,9 +175,44 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
                 )
               : null;
   const showingThreads = ui.destination === "threads";
+  // Pane chrome (T-235): expanding the thread pane takes the whole shell row,
+  // and a collapsed sidebar unmounts the same way. On a narrow window the
+  // sidebar is a drawer, never collapsed, so its menu button keeps working.
+  const sidebarHidden =
+    (ui.sidebarCollapsed || ui.threadExpanded) && !narrow;
   const inspectorVisible = Boolean(
-    showingThreads && selectedThread && ui.inspectorOpen,
+    showingThreads && selectedThread && ui.inspectorOpen && !ui.threadExpanded,
   );
+  const projectThreads = selectedProject
+    ? state.threads.filter((thread) => thread.projectId === selectedProject.id)
+    : [];
+  const activeTurnCount = state.turns.filter(
+    (turn) =>
+      turn.threadId === selectedThread?.id &&
+      ["running", "waiting_approval"].includes(turn.status),
+  ).length;
+  const sidePaneIssues = deriveSidePaneIssues(
+    state.items.filter((item) => item.threadId === selectedThread?.id),
+    state.approvals.filter(
+      (approval) => approval.threadId === selectedThread?.id,
+    ),
+    t("shell.sidePane.issue.approval", "Approval pending"),
+  );
+  const selectThreadWithGuard = (threadId: string) => {
+    if (threadId === state.selectedThreadId) return;
+    void (async () => {
+      if (await ui.confirmDiscardInspectorDraft()) {
+        await controller.selectThread(threadId);
+      }
+    })();
+  };
+  const createThreadWithGuard = () => {
+    void (async () => {
+      if (await ui.confirmDiscardInspectorDraft()) {
+        await controller.createThread();
+      }
+    })();
+  };
   // On a narrower window the review panel floats over the page: it holds the
   // keyboard and Escape until it is closed, like a dialog. Its Escape layer
   // exists while the panel is open, so a dialog opened later stays above it
@@ -173,8 +232,11 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
       data-inspector={inspectorVisible}
       data-layout={narrow ? "narrow" : undefined}
       data-review={reviewFloating ? "floating" : undefined}
+      data-sidebar-collapsed={sidebarHidden || undefined}
+      data-pane-expanded={ui.threadExpanded ? "thread" : undefined}
     >
-      <DesktopSidebar
+      {sidebarHidden ? null : (
+        <DesktopSidebar
         id={NAVIGATION_ID}
         drawer={narrow ? (navigationOpen ? "open" : "closed") : undefined}
         inert={reviewFloating}
@@ -249,7 +311,8 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
           }
           await controller.deleteThread(threadId);
         }}
-      />
+        />
+      )}
 
       {navigationOpen ? (
         // A pointer target only: Escape and the menu button close it too.
@@ -282,6 +345,22 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
         />
         {showingThreads ? (
           <>
+            <div className={styles.chromeRow}>
+              <TabStrip
+                threads={projectThreads}
+                selectedThreadId={state.selectedThreadId}
+                busy={state.busy}
+                onSelectThread={selectThreadWithGuard}
+                onCreateThread={createThreadWithGuard}
+              />
+              <PaneControls
+                sidebarCollapsed={ui.sidebarCollapsed}
+                onToggleSidebar={ui.toggleSidebar}
+                threadExpanded={ui.threadExpanded}
+                onToggleThreadExpanded={ui.toggleThreadExpanded}
+                canToggleSidebar={!narrow}
+              />
+            </div>
             <ThreadHeader
               project={selectedProject}
               thread={selectedThread}
@@ -311,6 +390,7 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
             <section className={styles.threadViewport}>
               {!selectedProject ? (
                 <OnboardingLaunchpad
+                  hasConfiguredModel={hasConfiguredModel}
                   onOpenProject={() => {
                     void (async () => {
                       if (await ui.confirmDiscardInspectorDraft()) {
@@ -318,7 +398,7 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
                       }
                     })();
                   }}
-                  onConfigureModel={() => ui.openSettings("models")}
+                  onConfigureModel={() => ui.openSettings("agent-config")}
                   onOpenControlPlane={() => void ui.navigateTo("control-plane")}
                 />
               ) : !selectedThread ? (
@@ -348,7 +428,9 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
                       {t("app.noSessions.newThread", "New Session")}
                     </button>
                     <span>
-                      {t("app.noSessions.shortcut", "⌘N from anywhere")}
+                      {t("app.noSessions.shortcut", "{{modKey}}N from anywhere", {
+                        modKey: modKey(),
+                      })}
                     </span>
                   </div>
                 </div>
@@ -409,6 +491,7 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
                       onCancelQueuedTurn={(turnId) =>
                         void controller.interruptTurn(turnId)
                       }
+                      onConfigureModel={() => ui.openSettings("agent-config")}
                     />
                   </SessionFolderContext.Provider>
                 </Suspense>
@@ -534,21 +617,7 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
                   }
                 })();
               }}
-              onCreateSkill={async (skill) => {
-                if (!(await ui.navigateTo("threads"))) return;
-                const created = await controller.createThread(
-                  "code",
-                  "Create a Skill",
-                );
-                if (!created) return;
-                setComposerIntent({
-                  threadId: created.id,
-                  prompt:
-                    skill.defaultPrompt ??
-                    `Use $${skill.name} to create a focused reusable Skill for this project.`,
-                  skillIds: [skill.id],
-                });
-              }}
+              onCreateSkill={createSkillThread}
             />
           </Suspense>
         )}
@@ -576,7 +645,7 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
               </LoadingSurface>
             }
           >
-            <Inspector
+            <SidePane
               runtime={runtime}
               thread={selectedThread}
               trusted={selectedProject?.trustState === "trusted"}
@@ -585,15 +654,27 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
               workflows={state.workflows}
               artifacts={state.artifacts}
               selectedItemId={state.selectedItemId}
-              tab={ui.inspectorTab}
+              inspectorTab={ui.inspectorTab}
               onSelectItem={controller.selectItem}
-              onTabChange={ui.setInspectorTab}
+              onInspectorTabChange={ui.setInspectorTab}
               onDirtyChange={ui.setInspectorDirty}
+              tab={ui.sidePaneTab}
+              onTabChange={ui.setSidePaneTab}
+              issues={sidePaneIssues}
               onClose={() => void ui.closeInspector()}
             />
           </Suspense>
         </section>
       ) : null}
+
+      <StatusBar
+        runtime={state.runtime}
+        hostKind={runtime.host?.kind}
+        project={selectedProject}
+        thread={selectedThread}
+        activeTurns={activeTurnCount}
+        queuedTurns={queuedTurns.length}
+      />
 
       {ui.settingsOpen ? (
         <Suspense fallback={null}>
@@ -604,6 +685,7 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
             busy={state.busy}
             onRefresh={controller.refreshSettings}
             onUpdate={controller.updateSettings}
+            onCreateSkill={createSkillThread}
             onClose={ui.closeSettings}
             initialSection={ui.settingsInitialSection}
             // Opened from the drawer, its button is hidden once it closes.

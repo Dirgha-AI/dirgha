@@ -3,12 +3,17 @@
  *
  * Modes:
  *   off    — current behaviour. Tools run with user privileges.
- *   auto   — shell/git/lsp confined to cwd via the platform sandbox
- *            adapter (bwrap on Linux, sandbox-exec on macOS, JobObject
- *            on Windows). Network allowed (npm, git pull, pip install
- *            still work).
- *   strict — same fs confinement plus network ban. Catches network
- *            exfiltration and `curl ... | sh` style attacks.
+ *   auto   — shell/git confined to cwd via the platform sandbox
+ *            adapter (bubblewrap/Landlock on Linux, Seatbelt on macOS;
+ *            Windows has no containment helper yet). Network DENIED by
+ *            default — opt in with config `sandboxNetworkAllowed`,
+ *            `--sandbox-allow-network`, or DIRGHA_SANDBOX_NETWORK=allow.
+ *   strict — same fs confinement; network always denied, even if an
+ *            allow was configured. Catches network exfiltration and
+ *            `curl ... | sh` style attacks.
+ *
+ * Both enabled modes FAIL CLOSED: where no real platform sandbox is
+ * available the command is refused, never run uncontained.
  *
  * fs-* tools and search-glob still run inline JS today and are not
  * affected by this setting (path-allowlist work is queued for a
@@ -51,16 +56,16 @@ function describe(mode: SandboxMode): string {
     case "off":
       return "off — tools run with user privileges (default)";
     case "auto":
-      return "auto — shell/git/lsp confined to cwd; network allowed";
+      return "auto — shell/git confined to cwd; network denied unless opted in (--sandbox-allow-network)";
     case "strict":
-      return "strict — cwd-only writes + network blocked";
+      return "strict — cwd-only writes + network always blocked";
   }
 }
 
 export const sandboxCommand: SlashCommand = {
   name: "sandbox",
   description:
-    "View or change tool sandbox mode (off | auto | strict). Affects shell/git/lsp; fs-* tools unsandboxed today.",
+    "View or change tool sandbox mode (off | auto | strict). Affects shell/git; fs-* tools unsandboxed today. Enabled modes fail closed.",
   async execute(args, ctx) {
     const current = ctx.getSandbox();
     if (args.length === 0) {
@@ -74,6 +79,8 @@ export const sandboxCommand: SlashCommand = {
         ``,
         `Note: fs-read/fs-write/fs-edit/search-glob still run unsandboxed`,
         `      regardless of this setting (path-allowlist work in progress).`,
+        `      Enabled modes fail closed where no OS sandbox is available;`,
+        `      sandboxed network is denied unless opted in.`,
       ].join("\n");
     }
     const next = args[0] as SandboxMode;

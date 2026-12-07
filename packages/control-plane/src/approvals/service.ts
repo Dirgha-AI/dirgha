@@ -269,6 +269,8 @@ export function decideApproval(
     action: row.action,
     target: row.target,
     actionHash,
+    // Inside the signed payload, so the algorithm identifier itself is signature-covered.
+    alg: "ed25519",
   };
   const decisionSignature = signCanonical(signedPayload, privateKeyPem);
   const decisionTicket = {
@@ -278,6 +280,7 @@ export function decideApproval(
     approverKeyFingerprint: key.keyFingerprint,
     expiresAt: row.expiresAt,
     signature_algorithm: "RFC8785-Ed25519",
+    alg: "ed25519",
     signature: decisionSignature,
   };
 

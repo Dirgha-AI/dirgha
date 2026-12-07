@@ -1,0 +1,154 @@
+/* Right side pane (T-236): Overview / Issues / File tabs over the
+   inspector, an issues list, and browser mode (path-zoom bar + file
+   viewer). Tab chrome follows Inspector.module.css so the pane reads as
+   one surface with the review tools it hosts. */
+
+.pane {
+  position: relative;
+  display: grid;
+  height: 100%;
+  min-width: 0;
+  grid-template-rows: minmax(44px, auto) minmax(0, 1fr);
+  overflow: hidden;
+  background: var(--surface-raised);
+}
+
+.tabs {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 4px;
+  padding: 7px 40px 7px 10px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--border-subtle);
+  background: color-mix(in srgb, var(--surface-sidebar) 68%, var(--surface-raised));
+  scrollbar-width: none;
+}
+
+.tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.tabs button {
+  flex: 0 0 auto;
+  min-height: 30px;
+  padding: 0 9px;
+  border-radius: var(--radius-xs);
+  color: var(--text-tertiary);
+  font: var(--text-xs) var(--font-ui);
+}
+
+.tabs button:hover {
+  color: var(--text-primary);
+}
+
+.tabs button[aria-selected="true"] {
+  background: var(--surface-selected);
+  color: var(--text-primary);
+}
+
+.close {
+  position: absolute;
+  z-index: 4;
+  top: 10px;
+  right: 9px;
+  display: grid;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  border-radius: var(--radius-sm);
+  color: var(--text-tertiary);
+}
+
+.close:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.panel {
+  position: relative;
+  display: grid;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.fill {
+  min-height: 0;
+  height: 100%;
+}
+
+.error {
+  position: absolute;
+  z-index: 3;
+  top: 8px;
+  right: 10px;
+  left: 10px;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--danger) 28%, var(--border-subtle));
+  border-radius: var(--radius-sm);
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: var(--text-2xs);
+  line-height: 1.5;
+}
+
+.issues {
+  min-height: 0;
+  padding: 14px 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.issueList {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.issue {
+  display: grid;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-left: 3px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+}
+
+.issue[data-tone="danger"] {
+  border-left-color: var(--danger);
+}
+
+.issue[data-tone="attention"] {
+  border-left-color: var(--attention);
+}
+
+.issueTitle {
+  color: var(--text-primary);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+
+.issueDetail {
+  color: var(--text-tertiary);
+  font: var(--text-micro) var(--font-mono);
+  text-transform: uppercase;
+}
+
+.filePanel {
+  display: grid;
+  min-height: 0;
+  grid-template-rows: auto minmax(0, 1fr);
+  overflow: hidden;
+}
+
+.empty {
+  margin: 0;
+  padding: 22px 18px;
+  color: var(--text-tertiary);
+  font-size: var(--text-sm);
+  line-height: 1.6;
+}

@@ -13,62 +13,17 @@ import { randomUUID } from "node:crypto";
 import { statSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
-import { createEventStream } from "../kernel/event-stream.js";
-import { runAgentLoop } from "../kernel/agent-loop.js";
 import type { Message } from "../kernel/types.js";
-import { ProviderRegistry } from "../providers/index.js";
-import {
-  builtInTools,
-  createToolExecutor,
-  createToolRegistry,
-} from "../tools/index.js";
-import { loadConfig } from "./config.js";
 import { parseFlags } from "./flags.js";
-import { runInteractive } from "./interactive.js";
-import { resolveModulesConfig } from "../safety/modules-config.js";
-import { createRuntimePermissionEngine } from "../safety/lokahi-runtime.js";
-import { builtinSlashCommands } from "./slash/index.js";
-import { renderStreamingEvents } from "../tui/renderer.js";
-import { createSessionStore } from "../context/session.js";
-import { registerSession, closeSession } from "../state/index.js";
-import { runSubmitPaper } from "./submit-paper.js";
-import { runAuth } from "./auth-cmd.js";
-import {
-  runLogin,
-  runLogout,
-  runSetup,
-  findSubcommand,
-  suggestCommand,
-} from "./subcommands/index.js";
-import { appendAudit } from "../audit/writer.js";
-import { buildAgentHooksFromConfig } from "../hooks/config-bridge.js";
-import { hydrateEnvFromKeyStore } from "../auth/keystore.js";
-import { hydrateEnvFromPool } from "../auth/keypool.js";
-import { checkStartupUpdate } from "./update-check.js";
-import { createExtensionAPI, loadExtensions } from "../extensions/api.js";
-import { createErrorClassifier } from "../intelligence/error-classifier.js";
-import { createCompactionTransform } from "../context/compaction.js";
-import {
-  contextWindowFor,
-  findPrice,
-  resolveModelAlias,
-} from "../intelligence/prices.js";
-import { routeModel } from "../providers/dispatch.js";
-import { loadProjectPrimer, composeSystemPrompt } from "../context/primer.js";
-import { loadSoul } from "../context/soul.js";
-import { ledgerScope, renderLedgerContext } from "../context/ledger.js";
-import {
-  modePreamble,
-  resolveMode,
-  isAutoApprove,
-  type Mode,
-} from "../context/mode.js";
-import { enforceMode, composeHooks } from "../context/mode-enforcement.js";
-import { loadSkills } from "../skills/loader.js";
-import { matchSkills } from "../skills/matcher.js";
-import { injectSkills } from "../skills/runtime.js";
+import { CLI_HELP } from "./help-text.js";
+import type { Mode } from "../context/mode.js";
 import { createRequire } from "node:module";
-import { checkFirstRun, showWelcomeWizard } from "./first-run.js";
+
+// Everything heavy (agent loop, tools, providers, TUI, subcommand barrel,
+// extensions) is lazy-loaded inside main() — see the staged imports there.
+// Static imports on the help/version path are limited to Node builtins,
+// the flag parser, and the dependency-free help text, so `dirgha --help`
+// and `dirgha --version` exit without loading the full module graph.
 
 // `--version` / `-V` prints the package version and exits, matching every
 // other CLI on the planet. Without this, the flag-parser strips `--version`
@@ -93,21 +48,43 @@ async function main(): Promise<void> {
   // the wizard blocking them.
   const rawArgs = argv.slice(2);
   const isBareInvocation = rawArgs.length === 0;
-  if (isBareInvocation && checkFirstRun()) {
-    const outcome = await showWelcomeWizard();
-    if (outcome === "exit" || outcome === "demo") exit(0);
-    if (outcome === "desktop") argv.push("desktop");
+  if (isBareInvocation) {
+    const { checkFirstRun, showWelcomeWizard } =
+      await import("./first-run.js");
+    if (checkFirstRun()) {
+      const outcome = await showWelcomeWizard();
+      if (outcome === "exit" || outcome === "demo") exit(0);
+      if (outcome === "desktop") argv.push("desktop");
+    }
   }
 
   const { flags, positionals } = parseFlags(argv.slice(2));
 
+  // Top-level help only fires when there's no verb. With a verb present
+  // (e.g. `dirgha fleet --help`), let the subcommand handle its own help
+  // so users get scoped docs. This check runs before any heavy module is
+  // loaded — `--help` is typically the first command a new user runs and
+  // must exit fast (the subcommand barrel, tools, providers, and TUI all
+  // load lazily below). Typo detection below is a no-op here because it
+  // requires a positional verb, so help-before-typo preserves precedence.
+  if ((flags.help || flags.h) && positionals.length === 0) {
+    stdout.write(CLI_HELP);
+    exit(0);
+  }
+
   // Upfront typo detection — runs before any hardcoded dispatch so that
   // a misspelled verb (e.g. `logi`, `lgout`, `udpate`) never falls through
-  // to interactive mode.
+  // to interactive mode. Loads the subcommand barrel only when a verb is
+  // present. Kept before the version check to preserve precedence:
+  // `dirgha --version logi` reports the typo, not the version.
+  let subcommandBarrel:
+    | typeof import("./subcommands/index.js")
+    | undefined;
   {
     const verb = positionals[0];
     if (verb && !verb.startsWith('--')) {
-      const suggestion = suggestCommand(verb);
+      subcommandBarrel = await import("./subcommands/index.js");
+      const suggestion = subcommandBarrel.suggestCommand(verb);
       if (suggestion) {
         process.stderr.write(
           `dirgha: unknown command "${verb}"\n\nDid you mean "${suggestion}"?\n\n  dirgha ${suggestion} --help\n\n`
@@ -117,17 +94,60 @@ async function main(): Promise<void> {
     }
   }
 
-  // Top-level help/version only fire when there's no verb. With a verb
-  // present (e.g. `dirgha fleet --help`), let the subcommand handle its
-  // own help so users get scoped docs.
-  if ((flags.help || flags.h) && positionals.length === 0) {
-    printHelp();
-    exit(0);
-  }
   if (flags.version || flags.V) {
     stdout.write(`dirgha ${PKG_VERSION}\n`);
     exit(0);
   }
+
+  // Sandbox policy flags: `--sandbox=<off|auto|strict>` plus the network
+  // opt-in/out switches `--sandbox-allow-network` /
+  // `--sandbox-deny-network`. A bad --sandbox value is a hard error here:
+  // silently degrading a containment request to "off" would run commands
+  // the user explicitly asked to confine. Valid values are propagated
+  // through the process env (the same route --yolo/--mode use) so that
+  // subcommand paths (ask, verify, ...) whose executors resolve policy
+  // from DIRGHA_SANDBOX_MODE/DIRGHA_SANDBOX_NETWORK inherit them, and so
+  // the config loader's env layer picks them up for the main path.
+  // `--sandbox` is not a boolean flag, so `flags.sandbox === true` means
+  // the user wrote it with no value (`dirgha --sandbox "prompt"` would
+  // instead consume the prompt as the value and fail validation below).
+  if (flags.sandbox !== undefined) {
+    const sandboxModes = ["off", "auto", "strict"] as const;
+    if (
+      flags.sandbox === true ||
+      typeof flags.sandbox !== "string" ||
+      !(sandboxModes as readonly string[]).includes(flags.sandbox)
+    ) {
+      process.stderr.write(
+        `dirgha: invalid --sandbox value ${JSON.stringify(flags.sandbox)}. Valid: off | auto | strict\n`,
+      );
+      exit(1);
+    }
+    process.env["DIRGHA_SANDBOX_MODE"] = flags.sandbox;
+  }
+  if (flags["sandbox-allow-network"] === true) {
+    process.env["DIRGHA_SANDBOX_NETWORK"] = "allow";
+  }
+  if (flags["sandbox-deny-network"] === true) {
+    // Deny wins when both switches are given: narrowing is the safe
+    // direction for a network policy.
+    process.env["DIRGHA_SANDBOX_NETWORK"] = "deny";
+  }
+
+  // Stage 1: subcommand/dispatch-only modules. Loaded after the
+  // help/version exits above, before BYOK hydration and dispatch — the
+  // same order their side effects ran in when they were static imports.
+  subcommandBarrel ??= await import("./subcommands/index.js");
+  const { findSubcommand, runLogin, runLogout, runSetup } =
+    subcommandBarrel;
+  const { runSubmitPaper } = await import("./submit-paper.js");
+  const { runAuth } = await import("./auth-cmd.js");
+  const { hydrateEnvFromKeyStore } = await import("../auth/keystore.js");
+  const { hydrateEnvFromPool } = await import("../auth/keypool.js");
+  const { checkStartupUpdate, isUpdateCheckDisabled } =
+    await import("./update-check.js");
+  const { createExtensionAPI, loadExtensions } =
+    await import("../extensions/api.js");
 
   // BYOK hydration: run both in parallel — pool first (highest-priority
   // non-exhausted entry wins), then the legacy single-slot keystore for
@@ -139,8 +159,11 @@ async function main(): Promise<void> {
     hydrateEnvFromKeyStore(),
   ]);
 
-  // Fire-and-forget startup update check — doesn't block launch.
-  checkStartupUpdate(PKG_VERSION).catch(() => {});
+  // Fire-and-forget startup update check — doesn't block launch. Gated by
+  // DIRGHA_NO_UPDATE_CHECK=1 (and re-checked inside checkStartupUpdate).
+  if (!isUpdateCheckDisabled()) {
+    checkStartupUpdate(PKG_VERSION).catch(() => {});
+  }
 
   // Load user extensions from ~/.dirgha/extensions/<name>/index.mjs.
   // Extensions register tools, slashes, subcommands, and event handlers.
@@ -172,6 +195,10 @@ async function main(): Promise<void> {
 
   // Subcommand dispatch (positional 0 as verb).
   if (positionals[0] === "submit-paper") {
+    if (flags.help === true || flags.h === true || positionals[1] === "help") {
+      stdout.write("usage: dirgha submit-paper <doi> [--open-pr]\n");
+      exit(0);
+    }
     const doi = positionals[1];
     if (!doi) {
       stdout.write("usage: dirgha submit-paper <doi> [--open-pr]\n");
@@ -232,6 +259,8 @@ async function main(): Promise<void> {
     // --branch=<x>, --auto-merge, --strategy that the top-level
     // parser doesn't know about.
     const { fleetCommand } = await import("../fleet/cli-command.js");
+    const { loadConfig } = await import("./config.js");
+    const { resolveModelAlias } = await import("../intelligence/prices.js");
     const config = await loadConfig(cwd());
     const verbIdx = rawArgs.indexOf("fleet");
     const tail =
@@ -323,9 +352,66 @@ async function main(): Promise<void> {
       } catch {
         /* telemetry must never affect the user's command */
       }
-      exit(code);
+      // Drain instead of exit(code): a forced exit races async handle
+      // teardown (in-flight fetches, audit appends) and trips the Windows
+      // libuv UV_HANDLE_CLOSING assertion (-1073740791) — seen on
+      // `update`/`ping`. Same pattern as the prompt-error path below:
+      // set exitCode and return so handles close, then let the loop empty.
+      // The unref'd deadline only fires if stray handles would otherwise
+      // hold the process open — normal drains exit long before it. 6s
+      // exceeds the startup update-check's own AbortSignal.timeout(5000)
+      // (update-check.ts), so that fetch settles on its own first and the
+      // deadline never cuts across known in-flight work.
+      process.exitCode = code;
+      const drainDeadline = setTimeout(() => process.exit(code), 6000);
+      drainDeadline.unref();
+      return;
     }
   }
+
+  // Stage 2: agent-loop modules. Loaded only after every subcommand
+  // dispatch above has had its chance to exit, so subcommand-only
+  // invocations never pay for the tools/providers/TUI graph.
+  const { loadConfig } = await import("./config.js");
+  const { resolveModulesConfig } =
+    await import("../safety/modules-config.js");
+  const { createRuntimePermissionEngine } =
+    await import("../safety/lokahi-runtime.js");
+  const { contextWindowFor, findPrice, resolveModelAlias } =
+    await import("../intelligence/prices.js");
+  const { ProviderRegistry } = await import("../providers/index.js");
+  const { createSessionStore } = await import("../context/session.js");
+  const { builtInTools, createToolExecutor, createToolRegistry } =
+    await import("../tools/index.js");
+  const { resolveSandboxPolicy } =
+    await import("../safety/sandbox/policy.js");
+  const { createEventStream } = await import("../kernel/event-stream.js");
+  const { runAgentLoop } = await import("../kernel/agent-loop.js");
+  const { builtinSlashCommands } = await import("./slash/index.js");
+  const { renderStreamingEvents } = await import("../tui/renderer.js");
+  const { runInteractive } = await import("./interactive.js");
+  const { registerSession, closeSession } =
+    await import("../state/index.js");
+  const { appendAudit } = await import("../audit/writer.js");
+  const { buildAgentHooksFromConfig } =
+    await import("../hooks/config-bridge.js");
+  const { createErrorClassifier } =
+    await import("../intelligence/error-classifier.js");
+  const { createCompactionTransform } =
+    await import("../context/compaction.js");
+  const { routeModel } = await import("../providers/dispatch.js");
+  const { loadProjectPrimer, composeSystemPrompt } =
+    await import("../context/primer.js");
+  const { loadSoul } = await import("../context/soul.js");
+  const { ledgerScope, renderLedgerContext } =
+    await import("../context/ledger.js");
+  const { modePreamble, resolveMode, isAutoApprove } =
+    await import("../context/mode.js");
+  const { enforceMode, composeHooks } =
+    await import("../context/mode-enforcement.js");
+  const { loadSkills } = await import("../skills/loader.js");
+  const { matchSkills } = await import("../skills/matcher.js");
+  const { injectSkills } = await import("../skills/runtime.js");
 
   const config = await loadConfig(cwd());
 
@@ -714,7 +800,14 @@ async function main(): Promise<void> {
     cwd: cwd(),
     sessionId,
     permission: permissionEngine,
-    sandboxMode: config.sandbox ?? "off",
+    // Config already folded the env layer (DIRGHA_SANDBOX_MODE /
+    // DIRGHA_SANDBOX_NETWORK, which the --sandbox* flags above also set),
+    // so resolve with an empty env: config is the top layer here.
+    sandboxPolicy: resolveSandboxPolicy({
+      mode: config.sandbox ?? "off",
+      networkAllowed: config.sandboxNetworkAllowed,
+      env: {},
+    }),
     lazyLoadPromise: mcpLoadPromise,
   });
   const sanitized = registry.sanitize({ descriptionLimit: 200 });
@@ -910,17 +1003,32 @@ async function main(): Promise<void> {
   }
   try {
     session.close();
-    void closeSession(sessionId);
+    // Awaited, bounded teardown — then return and let the event loop drain.
+    // The previous fire-and-forget close + synchronous process.exit raced
+    // async handle closes (sqlite/session/MCP) and crashed Windows libuv
+    // (`UV_HANDLE_CLOSING` assertion) on the provider-error path (audit F3).
+    await Promise.race([
+      closeSession(sessionId),
+      new Promise((r) => setTimeout(r, 2000)),
+    ]);
+    await Promise.race([
+      mcpShutdown(),
+      new Promise((r) => setTimeout(r, 2000)),
+    ]);
   } catch {
     /* best-effort */
   }
   if (!json) stdout.write("\n");
-  if (result.stopReason === "error") exit(2);
+  if (result.stopReason === "error") {
+    process.exitCode = 2;
+    return;
+  }
   if (result.stopReason === "max_turns") {
     process.stderr.write(
       `\n[max-turns] Limit reached after ${result.turnCount} turns · resume: dirgha --resume ${sessionId} "<prompt>"\n`,
     );
-    exit(75);
+    process.exitCode = 75;
+    return;
   }
 }
 
@@ -981,76 +1089,7 @@ function readAllStdin(): Promise<string> {
 }
 
 function printHelp(): void {
-  stdout.write(`dirgha — coding agent CLI
-
-Usage:
-  dirgha                              Interactive REPL
-  dirgha "prompt"                     One-shot non-interactive (equivalent to dirgha ask)
-  echo prompt | dirgha --print        Stdin prompt → stdout answer
-  dirgha --json "prompt"              NDJSON event stream
-
-Subcommands:
-  ask "<prompt>"                      Headless agent (tools, --max-turns 30 default)
-  chat "<prompt>"                     Pure LLM call, no tools
-  doctor [--json]                     Environment diagnostics
-  status [--json]                     Account / model / providers / sessions
-  stats [today|week|month|all]        Usage aggregates
-  audit [list|tail|search <q>]        Local audit log
-  init [path] [--force]               Scaffold DIRGHA.md
-  keys <list|set|get|clear> ...       BYOK key store (~/.dirgha/keys.json)
-  models <list|default|info> ...      Model catalogue + default
-  memory <list|show|add|remove> ...   Long-term memory in ~/.dirgha/memory
-  skills <list|show|where|install>    Loadable skill packs + security scan
-  desktop [--port=<n>] [--dev]        Desktop workbench (aliases: ui, workbench)
-  history [query]                     Browse + search local chat history
-  undo [n] [--session <id>]           Roll back the last N turns of a session
-  cost [today|week|all] [--json]      Token spend from the audit log
-  orchestra <up|list|attach|kill>     Multi-agent task orchestration
-  cluster <init|join|status|run>      P2P distributed inference / VRAM pooling
-  fleet <launch|list|merge|...> ...   Parallel agents in git worktrees
-  agent <send|inbox|read> ...        Durable messages between local sessions
-  verify "<goal>" --accept "<cmd>"    Run goal then gate on shell exit 0
-  compact [sessionId]                 Force-compact a session on disk
-  export-session <id> [path|-]        Dump session JSON
-  import-session <path>               Load session JSON into the store
-  import --from <claude|codex|opencode>  Import an agent session off disk
-  login / logout / setup              Auth + first-run wizard
-  update [--check] [--yes]            Check for + install latest @dirgha/code
-  telemetry <status|enable|...>      Anonymous usage opt-in (default: OFF)
-  submit-paper <doi>                  Fetch Crossref metadata, emit JSON
-  scaffold "<prompt>" [--serve]      Spin up a new project from a prompt
-  gpu <list|providers|submit|certify|budget|jobs>
-                                      Open GPU Cloud Market & provider onboarding
-  scan [--sarif] [--scanners=...]     Opt-in Arniko security scan (OASIS SARIF 2.1)
-  policy <keygen|init|sign|verify|approve|evidence>
-                                      Sign, verify and approve Lokahi/Ahimsa
-                                      policy manifests; run 'dirgha policy --help'
-  demo [--keep] [--json]              Zero-key proof: signed Lokahi manifest,
-                                      real policy verdicts, verified trace
-  web [--port=<n>] [--json]           Read-only localhost dashboard (audit /
-                                      cost / ledger), never binds 0.0.0.0
-
-Options:
-  -m, --model <id>                    Model id (default from config)
-  -t, --temperature <n>               Sampling temperature
-  -s, --system <text>                 System prompt
-      --max-turns <n>                 Max agent turns
-      --profile <name>                Stack profile: developer|safe-dev|team|enterprise|robotics
-      --lokahi / --no-lokahi          Enable/disable Lokahi runtime gate (subject to org lock)
-      --lokahi-mode <mode>            Lokahi mode: off | advisory | enforce
-      --arniko / --no-arniko          Enable/disable Arniko security scanner
-      --no-gpu                        Disable GPU Cloud Market tools for this run
-      --print                         Non-interactive; text output
-      --json                          NDJSON event output
-  -h, --help                          This help
-
-Environment:
-  DIRGHA_MODEL, DIRGHA_MAX_TURNS, DIRGHA_SHOW_THINKING
-  DIRGHA_PROFILE, DIRGHA_LOKAHI_MODE, DIRGHA_LOKAHI_MANIFEST, DIRGHA_ARNIKO,
-  DIRGHA_GPU_MARKET, DIRGHA_ORG_POLICY
-  NVIDIA_API_KEY, OPENROUTER_API_KEY, ANTHROPIC_API_KEY, OPENAI_API_KEY,
-  GEMINI_API_KEY / GOOGLE_API_KEY
-`);
+  stdout.write(CLI_HELP);
 }
 
 // Suppress EPIPE/EIO — these occur when the user closes the terminal or

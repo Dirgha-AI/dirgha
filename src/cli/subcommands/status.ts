@@ -50,7 +50,13 @@ export const statusSubcommand: Subcommand = {
   name: 'status',
   description: 'Show current config, model, providers, and login state',
   async run(argv, ctx): Promise<number> {
-    const json = argv.includes('--json');
+    if (argv.includes('--help') || argv.includes('-h') || argv.includes('help')) {
+      stdout.write('usage: dirgha status [--json]\n  --json   Machine-readable snapshot (also the default when stdout is not a TTY)\n');
+      return 0;
+    }
+    // Agent-safe default: piped/redirected stdout gets the JSON form —
+    // human tables are for terminals (audit F12).
+    const json = argv.includes('--json') || !stdout.isTTY;
     const config = await loadConfig(ctx.cwd);
     const token = await loadToken();
     const sessions = await sessionCount();

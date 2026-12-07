@@ -14,6 +14,7 @@ import {
   RotateCcw,
   ScrollText,
   Search,
+  Settings2,
   Sparkles,
   Target,
   TerminalSquare,
@@ -33,11 +34,13 @@ import type {
 } from "../../generated/app-server";
 import type { ClientRuntime } from "../../rpc/contracts";
 import type { DesktopInspectorTab } from "../../app/useDesktopUi";
+import type { TurnPlanState } from "../../app/workspaceState";
 import { artifactIdFromPayload, ArtifactPreview } from "../inspector/ArtifactPreview";
 import { ApprovalCard } from "../execution/ApprovalCard";
 import { effortLabel } from "../execution/effortLabel";
 import { ReceiptBadge, VerdictBadge } from "../governance/VerdictBadge";
 import {
+  isRefusalVerdict,
   stepGovernance,
   type StepGovernance,
   type VerdictTone,
@@ -62,6 +65,7 @@ import {
   type TimelineWorkGroup,
   type WorkTally,
 } from "./conversationModel";
+import { EditablePlan } from "./EditablePlan";
 import { MarkdownContent } from "./MarkdownContent";
 import { ReasoningBlock } from "./ReasoningBlock";
 import { readableCommand, useSessionFolder } from "./sessionFolder";
@@ -83,9 +87,14 @@ interface TurnBlockProps {
   onRespondToApproval(approvalId: string, decision: ApprovalDecision): void;
   onRetryTurn(turnId: string): void;
   onCancelQueuedTurn(turnId: string): void;
+  onConfigureModel?: () => void;
   /** The thread's artifacts, so artifact chips can render in place. */
   runtime?: ClientRuntime;
   artifacts?: Artifact[];
+  /** The structured plan this Turn produced, edited as a local draft (T-243). */
+  plan?: TurnPlanState | null;
+  /** The gate decision for this Turn's plan as a whole. */
+  planGovernance?: StepGovernance | null;
 }
 
 const activeTurnStatuses = new Set(["queued", "running", "waiting_approval"]);
@@ -293,6 +302,13 @@ function ActivityItem({
   // A tool step carries the gate's verdict and, if the gate left one, its
   // receipt. Steps that no gate stands in front of get neither.
   const governance = stepGovernance(item);
+  // A refusal is its own outcome, not a generic failure: the row says so in
+  // words, carries the gate's reason where there is room for it, and never
+  // falls back to "failed" or "Execution error" for a call the gate stopped.
+  const refusal = governance?.verdict
+    ? isRefusalVerdict(governance.verdict)
+    : false;
+  const refusalReason = refusal ? governance?.verdict?.reason ?? null : null;
   const body = presentation.body;
   const hasBody = Boolean(body && body.trim() && body.trim() !== item.summary.trim());
   const subject = readableCommand(stepSubject(item, t), folder);
@@ -317,13 +333,25 @@ function ActivityItem({
       <span className={styles.runStepMeta}>
         {governance?.verdict ? (
           <VerdictBadge verdict={governance.verdict} />
+        ) : governance ? (
+          <span className={styles.runStepUnrecorded} data-unrecorded="true">
+            {t("governance.verdict.none", "not recorded")}
+          </span>
         ) : null}
         {governance ? (
           <span className={styles.runStepReceipt}>
             <ReceiptBadge receipt={governance.receipt} />
           </span>
         ) : null}
-        {warning ? null : (
+        {refusal ? (
+          <span
+            className={styles.runStepStatus}
+            data-refused="true"
+            title={refusalReason ?? undefined}
+          >
+            {t("governance.refused", "Refused")}
+          </span>
+        ) : warning ? null : (
           <span className={styles.runStepStatus}>
             {itemStatusText(item.status, t)}
           </span>
@@ -342,6 +370,7 @@ function ActivityItem({
         data-warning={warning || undefined}
         data-verdict={stepVerdictAttribute(governance)}
         data-receipt={governance?.receipt.state}
+        data-refused={refusal || undefined}
       >
         {heading}
       </div>
@@ -377,6 +406,9 @@ function ActivityItem({
           data-active={active}
           data-status={item.status}
           data-warning={warning || undefined}
+          data-verdict={stepVerdictAttribute(governance)}
+          data-receipt={governance?.receipt.state}
+          data-refused={refusal || undefined}
         >
           {heading}
         </div>
@@ -390,6 +422,7 @@ function ActivityItem({
         data-warning={warning || undefined}
         data-verdict={stepVerdictAttribute(governance)}
         data-receipt={governance?.receipt.state}
+        data-refused={refusal || undefined}
       >
         {heading}
       </div>
@@ -404,6 +437,7 @@ function ActivityItem({
         data-warning={warning || undefined}
         data-verdict={stepVerdictAttribute(governance)}
         data-receipt={governance?.receipt.state}
+        data-refused={refusal || undefined}
         open={
           item.status === "in_progress" ||
           active ||
@@ -412,6 +446,20 @@ function ActivityItem({
       >
         <summary>{heading}</summary>
         <div className={styles.runStepDetail}>
+          {refusal ? (
+            <p className={styles.runStepRefusal} data-refusal-reason="true">
+              {refusalReason
+                ? t(
+                    "governance.refusal.reason",
+                    "Refused by policy: {{reason}}",
+                    { reason: refusalReason },
+                  )
+                : t(
+                    "governance.refusal.plain",
+                    "Refused by policy. The tool did not run.",
+                  )}
+            </p>
+          ) : null}
           {markdownDetail ? (
             <MarkdownContent compact>{body ?? ""}</MarkdownContent>
           ) : (
@@ -438,6 +486,7 @@ function ActivityItem({
       data-warning={warning || undefined}
       data-verdict={stepVerdictAttribute(governance)}
       data-receipt={governance?.receipt.state}
+      data-refused={refusal || undefined}
       open={
         item.status === "in_progress" ||
         active ||
@@ -446,6 +495,18 @@ function ActivityItem({
     >
       <summary>{heading}</summary>
       <div className={styles.runStepDetail}>
+        {refusal ? (
+          <p className={styles.runStepRefusal} data-refusal-reason="true">
+            {refusalReason
+              ? t("governance.refusal.reason", "Refused by policy: {{reason}}", {
+                  reason: refusalReason,
+                })
+              : t(
+                  "governance.refusal.plain",
+                  "Refused by policy. The tool did not run.",
+                )}
+          </p>
+        ) : null}
         {markdownDetail ? (
           <MarkdownContent compact>{body ?? ""}</MarkdownContent>
         ) : (
@@ -673,6 +734,10 @@ function WorkGroup({
 }) {
   const { t } = useTranslation();
   const summary = summarizeWork(group.items);
+  const refusedCount = group.items.filter((item) => {
+    const verdict = stepGovernance(item)?.verdict;
+    return verdict ? isRefusalVerdict(verdict) : false;
+  }).length;
   const disclosure = useRunDisclosure({
     live,
     following,
@@ -716,6 +781,15 @@ function WorkGroup({
               <span data-failed="true">
                 {t("turn.work.failed", "Failed {{count}}", {
                   count: summary.failed,
+                })}
+              </span>
+            ) : null}
+            {/* A folded run still names its refusals: governance is an outcome
+                of the group, not only of the steps inside it. */}
+            {refusedCount > 0 ? (
+              <span data-refused-count="true">
+                {t("turn.work.refused", "Refused {{count}}", {
+                  count: refusedCount,
                 })}
               </span>
             ) : null}
@@ -783,6 +857,17 @@ function timelineItems(group: ConversationTurn): Item[] {
   );
 }
 
+export function isMissingModelOrKeyError(
+  errorMessage: string | null | undefined,
+  errorCode?: string | null,
+): boolean {
+  if (errorCode && /(?:KEY|MODEL|PROVIDER)/i.test(errorCode)) return true;
+  if (!errorMessage) return false;
+  return /\b(?:api[_\s-]*key|credential|missing\s+key|no\s+(?:api\s*)?key|no\s+model|model\s+not\s+configured|provider\s+(?:not\s+configured|missing|unavailable)|connect\s+(?:a\s+)?model|ollama)\b/i.test(
+    errorMessage,
+  );
+}
+
 export function TurnBlock({
   group,
   approvalsByItem,
@@ -793,11 +878,14 @@ export function TurnBlock({
   onRespondToApproval,
   onRetryTurn,
   onCancelQueuedTurn,
+  onConfigureModel,
   transcriptMode,
   following,
   goalOutcome,
   runtime,
   artifacts,
+  plan,
+  planGovernance,
 }: TurnBlockProps) {
   const { t } = useTranslation();
   const queued = group.turn?.status === "queued";
@@ -967,9 +1055,23 @@ export function TurnBlock({
         })}
       </div>
 
+      {plan ? (
+        <EditablePlan
+          key={plan.turnId}
+          plan={plan}
+          governance={planGovernance ?? null}
+        />
+      ) : null}
+
       {errorMessage ? <p className={styles.runError}>{errorMessage}</p> : null}
       {failed || lastExecutionItem ? (
         <div className={styles.runActions}>
+          {failed && onConfigureModel && isMissingModelOrKeyError(errorMessage, group.turn?.errorCode) ? (
+            <button type="button" onClick={onConfigureModel} disabled={busy}>
+              <Settings2 size={14} />
+              {t("turn.configureModel", "Configure model")}
+            </button>
+          ) : null}
           {failed && turnId ? (
             <button
               type="button"

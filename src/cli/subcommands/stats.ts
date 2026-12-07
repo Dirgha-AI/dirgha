@@ -145,6 +145,10 @@ export const statsSubcommand: Subcommand = {
   name: 'stats',
   description: 'Usage stats (sessions, tokens, cost) — today / week / month / all',
   async run(argv): Promise<number> {
+    if (argv.includes('--help') || argv.includes('-h') || argv[0] === 'help') {
+      stdout.write('usage: dirgha stats [today|week|month|all] [--json]\n');
+      return 0;
+    }
     const json = argv.includes('--json');
     const rest = argv.filter(a => a !== '--json');
     const op = (rest[0] ?? 'all') as Window;

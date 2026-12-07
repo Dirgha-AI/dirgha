@@ -3,6 +3,7 @@ import { createInterface } from 'node:readline';
 import { join } from 'node:path';
 import { createRuntime } from './runtime.mjs';
 import { tokenMatches } from './vault.mjs';
+import { verifyApproval, DEFAULT_APPROVAL_TTL_SECONDS } from './approvals.mjs';
 
 /**
  * MCP server over stdio: newline-delimited JSON-RPC 2.0.
@@ -22,6 +23,15 @@ import { tokenMatches } from './vault.mjs';
  * Recommended for every non-trivial deployment; unset means approval is
  * governed by the host client's own UX, exactly like other local MCP
  * servers.
+ *
+ * Four-eyes spend approval (T-318): when DIRGHA_INTEGRATIONS_APPROVAL_KEY
+ * is set, a spend at/above the connection mandate's `fourEyesThreshold`
+ * additionally needs a signed approval record (see approvals.mjs) whose
+ * approver differs from the requesting `agentId`. The MCP layer verifies
+ * the record before forwarding `approved: true`; the gateway re-verifies
+ * it and re-checks the cumulative mandate windows at presentation time,
+ * so a stale or self approval never reaches upstream and every decision
+ * is audit-logged with approver and agent identities.
  */
 const SERVER_INFO = { name: 'dirgha-integrations', version: '0.1.0' };
 const DEFAULT_PROTOCOL = '2025-03-26';
@@ -68,6 +78,8 @@ const META_TOOLS = [
         args: { type: 'object', description: 'pathParams, query and body for the tool' },
         approved: { type: 'boolean' },
         approvalToken: { type: 'string', description: 'out-of-band human approval token when the server requires one; never guess this' },
+        agentId: { type: 'string', description: 'identity of the requesting agent, asserted by the host (for four-eyes approval binding)' },
+        approval: { type: 'object', description: 'signed four-eyes approval record {approverId, agentId, providerId, toolId, connectionId, amount, timestamp, signature} minted out-of-band by a human approver' },
         amount: { type: 'number' },
       },
     },
@@ -81,7 +93,7 @@ function textResult(payload, isError = false) {
   };
 }
 
-export function createMcpHandler(gateway, { approvalToken = null } = {}) {
+export function createMcpHandler(gateway, { approvalToken = null, approvalKey = null } = {}) {
   async function callTool(name, args = {}) {
     switch (name) {
       case 'integrations.list_providers':
@@ -101,9 +113,25 @@ export function createMcpHandler(gateway, { approvalToken = null } = {}) {
       case 'integrations.execute_tool': {
         // Approval is never self-service when the operator has configured an
         // approval token: `approved:true` from the model is not enough.
-        const effectiveApproved = approvalToken
-          ? args.approved === true && tokenMatches(args.approvalToken, approvalToken)
-          : args.approved === true;
+        // With an approval key configured, a presented four-eyes record is
+        // verified here first (signature, expiry, distinct approver,
+        // binding to this exact call); the gateway re-verifies it and
+        // re-checks the mandate windows at presentation time.
+        let effectiveApproved;
+        if (approvalKey && args.approval && typeof args.approval === 'object') {
+          const verdict = verifyApproval(args.approval, approvalKey, {
+            ttlSeconds: DEFAULT_APPROVAL_TTL_SECONDS,
+            expected: {
+              agentId: args.agentId, providerId: args.providerId, toolId: args.toolId,
+              connectionId: args.connectionId, amount: args.amount ?? args.args?.amount,
+            },
+          });
+          effectiveApproved = verdict.ok === true;
+        } else if (approvalToken) {
+          effectiveApproved = args.approved === true && tokenMatches(args.approvalToken, approvalToken);
+        } else {
+          effectiveApproved = args.approved === true;
+        }
         try {
           const result = await gateway.executeTool({ ...args, approved: effectiveApproved });
           return textResult(result, !result.ok);
@@ -153,10 +181,11 @@ async function main() {
   const dataFile = process.env.DIRGHA_INTEGRATIONS_DATA ?? join(process.cwd(), 'data', 'store.json');
   const { gateway } = await createRuntime({ dataFile });
   const approvalToken = process.env.DIRGHA_INTEGRATIONS_APPROVAL_TOKEN || null;
-  if (!approvalToken) {
+  const approvalKey = process.env.DIRGHA_INTEGRATIONS_APPROVAL_KEY || null;
+  if (!approvalToken && !approvalKey) {
     process.stderr.write('warning: DIRGHA_INTEGRATIONS_APPROVAL_TOKEN unset — MCP write approval relies on the host client UX\n');
   }
-  const handle = createMcpHandler(gateway, { approvalToken });
+  const handle = createMcpHandler(gateway, { approvalToken, approvalKey });
   const rl = createInterface({ input: process.stdin });
   for await (const line of rl) {
     const trimmed = line.trim();

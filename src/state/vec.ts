@@ -11,6 +11,11 @@ import { recordDbError } from "./db-telemetry.js";
 
 const _require = createRequire(import.meta.url);
 
+/** Format a sqlite-vec version without doubling an existing `v` prefix. */
+export function formatVecVersion(version: string): string {
+  return version.startsWith("v") ? version : `v${version}`;
+}
+
 let _sqliteVec: typeof import("sqlite-vec") | null = null;
 try {
   _sqliteVec = _require("sqlite-vec");
@@ -35,7 +40,7 @@ export function loadVecExtension(
         .prepare("SELECT vec_version() AS version")
         .get() as { version?: string };
       if (row?.version) {
-        process.stderr.write(`[Dirgha] sqlite-vec v${row.version} loaded\n`);
+        process.stderr.write(`[Dirgha] sqlite-vec ${formatVecVersion(row.version)} loaded\n`);
       }
     } catch {
       /* extension loaded but version probe failed — unusual, non-fatal */

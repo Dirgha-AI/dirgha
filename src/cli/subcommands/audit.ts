@@ -115,6 +115,10 @@ export const auditSubcommand: Subcommand = {
   name: 'audit',
   description: 'Read the local audit log (list / tail / search)',
   async run(argv): Promise<number> {
+    if (argv.includes('--help') || argv.includes('-h') || argv[0] === 'help') {
+      stdout.write(`${usage()}\n`);
+      return 0;
+    }
     const json = argv.includes('--json');
     const noFollow = argv.includes('--no-follow');
     const filterFlag = argv.find(a => a.startsWith('--filter='))?.split('=')[1];

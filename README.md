@@ -30,7 +30,8 @@ Node.js 22 or newer. Rust stable is optional and only needed to compile the nati
 
 ```bash
 npm install -g @dirgha/code
-dirgha doctor
+dirgha demo     # zero-key offline proof — no account or API key needed
+dirgha doctor   # exits 0 when the CLI + WASM gate are healthy (native host is optional)
 ```
 
 The npm release trails the repository; to build the current source instead:

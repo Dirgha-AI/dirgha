@@ -1,18 +1,19 @@
 /**
- * General — the dsh General page adapted: session defaults first
- * (permissions; the default agent preset joins in the presets section),
- * machine-local appearance next, application maintenance last.
+ * General (Organization group, T-238) — the dsh General page adapted:
+ * the default Session access preset first (the safety default every new
+ * Session inherits unless it overrides), then machine-local language and
+ * appearance, application maintenance last. Session-start defaults that
+ * are not safety policy — the starting preset, Goal checking, busy-Enter
+ * behavior — live in Sessions, where they describe a Session's start
+ * rather than this machine.
  */
 
 import { useTranslation } from "react-i18next";
 
 import { AppearanceSettings } from "../AppearanceSettings";
 import type { SettingsSectionProps } from "../settingsSections";
-import { ComposerBehaviorCard } from "./ComposerBehaviorCard";
 import { LanguageCard } from "./LanguageCard";
-import { DefaultPresetCard } from "./DefaultPresetCard";
 import { DiagnosticsCard } from "./DiagnosticsCard";
-import { GoalCheckingCard } from "./GoalCheckingCard";
 import { PermissionCard } from "./PermissionCard";
 import { ServiceCard } from "./ServiceCard";
 import { UpdatesCard } from "./UpdatesCard";
@@ -23,14 +24,7 @@ export function GeneralSection(props: SettingsSectionProps) {
   const { t } = useTranslation();
   return (
     <div className={styles.settingsGrid}>
-      <DefaultPresetCard {...props} />
       <PermissionCard
-        settings={settings}
-        busy={busy}
-        scope={scope}
-        onUpdate={onUpdate}
-      />
-      <GoalCheckingCard
         settings={settings}
         busy={busy}
         scope={scope}
@@ -38,7 +32,6 @@ export function GeneralSection(props: SettingsSectionProps) {
       />
       <LanguageCard />
       <AppearanceSettings />
-      <ComposerBehaviorCard />
       <ServiceCard runtime={runtime} />
       <UpdatesCard runtime={runtime} />
       <DiagnosticsCard runtime={runtime} project={project} />
