@@ -1975,6 +1975,9 @@ describe("desktop command center", () => {
             ? json({ approvals: options.approvals, serverTime: new Date().toISOString() })
             : json({ error: { message: "approval queue exploded" } }, status);
         }
+        if (url.includes("/schedules")) {
+          return json({ schedules: [] });
+        }
         throw new Error(`Unexpected fetch in test: ${url}`);
       },
     );

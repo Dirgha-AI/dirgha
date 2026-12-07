@@ -127,6 +127,41 @@ export interface DecisionResponse {
   approval: ApprovalRecord;
 }
 
+/**
+ * A stored schedule, mirrored field-for-field from web's `ScheduleDto` in
+ * dirgha-web `src/lib/controlPlaneContract.ts` (the shape the control-plane
+ * schedules API returns). The server computes `nextRunAt` for a valid,
+ * enabled cron expression; execution itself happens only via an executor
+ * configured on the server — nothing runs from this list.
+ */
+export interface ScheduleDto {
+  id: string;
+  workspaceId: string;
+  name: string;
+  cronExpr: string;
+  command: string;
+  enabled: boolean;
+  lastRunAt: string | null;
+  nextRunAt: string | null;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateScheduleRequest {
+  name: string;
+  cronExpr: string;
+  command: string;
+  enabled?: boolean;
+}
+
+export interface UpdateScheduleRequest {
+  name?: string;
+  cronExpr?: string;
+  command?: string;
+  enabled?: boolean;
+}
+
 /** The one place a decision can be sent from. */
 export type ApprovalDecision = "approve" | "refuse";
 
@@ -202,6 +237,24 @@ export function asApproval(value: unknown): ApprovalRecord | null {
       typeof value.decisionSignature === "string" ? value.decisionSignature : null,
     secondsRemaining:
       typeof value.secondsRemaining === "number" ? value.secondsRemaining : 0,
+  };
+}
+
+export function asSchedule(value: unknown): ScheduleDto | null {
+  if (!isRecord(value)) return null;
+  if (typeof value.id !== "string" || typeof value.name !== "string") return null;
+  return {
+    id: value.id,
+    workspaceId: asString(value.workspaceId),
+    name: value.name,
+    cronExpr: asString(value.cronExpr),
+    command: asString(value.command),
+    enabled: value.enabled === true,
+    lastRunAt: typeof value.lastRunAt === "string" ? value.lastRunAt : null,
+    nextRunAt: typeof value.nextRunAt === "string" ? value.nextRunAt : null,
+    createdBy: asString(value.createdBy),
+    createdAt: asString(value.createdAt),
+    updatedAt: asString(value.updatedAt),
   };
 }
 

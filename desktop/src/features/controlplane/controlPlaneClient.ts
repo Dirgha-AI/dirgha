@@ -14,13 +14,17 @@ import type {
   ApprovalRecord,
   ControlPlaneEvent,
   ControlPlaneIdentity,
+  CreateScheduleRequest,
   HealthResponse,
+  ScheduleDto,
   TraceLedger,
   TraceRecord,
   TraceVerification,
+  UpdateScheduleRequest,
 } from "./controlPlaneContract";
 import {
   asApproval,
+  asSchedule,
   asTraceRecord,
   asVerification,
   isRecord,
@@ -286,6 +290,62 @@ export class ControlPlaneClient {
     const approval = isRecord(body) ? asApproval(body.approval) : null;
     if (!approval) throw new ControlPlaneError("invalid_response", "The decision response is unreadable.");
     return approval;
+  }
+
+  /**
+   * Schedules, mirroring web's client in dirgha-web
+   * `src/lib/controlPlaneContract.ts` (`listSchedules`/`createSchedule`/
+   * `updateSchedule`/`deleteSchedule`) endpoint-for-endpoint.
+   */
+  async listSchedules(workspaceId: string, signal?: AbortSignal): Promise<{ schedules: ScheduleDto[] }> {
+    const body = await this.request<{ schedules?: unknown }>(
+      `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/schedules`,
+      { signal },
+    );
+    if (!isRecord(body) || !Array.isArray(body.schedules)) {
+      throw new ControlPlaneError("invalid_response", "The schedules response has no schedules.");
+    }
+    return {
+      schedules: body.schedules
+        .map(asSchedule)
+        .filter((schedule): schedule is ScheduleDto => schedule !== null),
+    };
+  }
+
+  async createSchedule(
+    workspaceId: string,
+    scheduleBody: CreateScheduleRequest,
+    signal?: AbortSignal,
+  ): Promise<{ schedule: ScheduleDto }> {
+    const body = await this.request<{ schedule?: unknown }>(
+      `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/schedules`,
+      { method: "POST", body: scheduleBody, signal },
+    );
+    const schedule = isRecord(body) ? asSchedule(body.schedule) : null;
+    if (!schedule) throw new ControlPlaneError("invalid_response", "The created schedule response is unreadable.");
+    return { schedule };
+  }
+
+  async updateSchedule(
+    workspaceId: string,
+    scheduleId: string,
+    patch: UpdateScheduleRequest,
+    signal?: AbortSignal,
+  ): Promise<{ schedule: ScheduleDto }> {
+    const body = await this.request<{ schedule?: unknown }>(
+      `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/schedules/${encodeURIComponent(scheduleId)}`,
+      { method: "PATCH", body: patch, signal },
+    );
+    const schedule = isRecord(body) ? asSchedule(body.schedule) : null;
+    if (!schedule) throw new ControlPlaneError("invalid_response", "The updated schedule response is unreadable.");
+    return { schedule };
+  }
+
+  async deleteSchedule(workspaceId: string, scheduleId: string, signal?: AbortSignal): Promise<void> {
+    await this.request<unknown>(
+      `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/schedules/${encodeURIComponent(scheduleId)}`,
+      { method: "DELETE", signal },
+    );
   }
 
   /** Subscribe to `/api/v1/events`; the returned function stops it. */

@@ -93,6 +93,71 @@ describe("ControlPlaneClient", () => {
     expect(queue.approvals[0]?.ruleId).toBe("s2-push");
   });
 
+  it("lists schedules for a workspace and parses the stored rows", async () => {
+    const { client, fetchImpl } = clientWith(
+      jsonResponse(200, {
+        schedules: [
+          {
+            id: "sch_1",
+            workspaceId: "wsp_1",
+            name: "nightly-report",
+            cronExpr: "0 9 * * *",
+            command: "Summarise yesterday's traces",
+            enabled: true,
+            lastRunAt: null,
+            nextRunAt: "2026-12-08T09:00:00.000Z",
+            createdBy: "usr_1",
+            createdAt: "2026-12-07T09:00:00.000Z",
+            updatedAt: "2026-12-07T09:00:00.000Z",
+          },
+          { name: "no id, rejected at the boundary" },
+        ],
+      }),
+    );
+    const { schedules } = await client.listSchedules("wsp_1");
+    const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("http://127.0.0.1:4100/api/v1/workspaces/wsp_1/schedules");
+    expect(init.method ?? "GET").toBe("GET");
+    expect(schedules).toHaveLength(1);
+    expect(schedules[0]?.nextRunAt).toBe("2026-12-08T09:00:00.000Z");
+    expect(schedules[0]?.lastRunAt).toBeNull();
+  });
+
+  it("creates, updates and deletes schedules against the workspace endpoints", async () => {
+    const stored = {
+      id: "sch_1",
+      workspaceId: "wsp_1",
+      name: "nightly-report",
+      cronExpr: "0 9 * * *",
+      command: "Summarise yesterday's traces",
+      enabled: true,
+      lastRunAt: null,
+      nextRunAt: "2026-12-08T09:00:00.000Z",
+      createdBy: "usr_1",
+      createdAt: "2026-12-07T09:00:00.000Z",
+      updatedAt: "2026-12-07T09:00:00.000Z",
+    };
+    const { client, fetchImpl } = clientWith(jsonResponse(200, { schedule: stored }));
+
+    const created = await client.createSchedule("wsp_1", {
+      name: "nightly-report",
+      cronExpr: "0 9 * * *",
+      command: "Summarise yesterday's traces",
+    });
+    expect(created.schedule.id).toBe("sch_1");
+    await client.updateSchedule("wsp_1", "sch_1", { enabled: false });
+    await client.deleteSchedule("wsp_1", "sch_1");
+
+    const calls = fetchImpl.mock.calls as unknown as Array<[string, RequestInit]>;
+    expect(calls.map(([url]) => url)).toEqual([
+      "http://127.0.0.1:4100/api/v1/workspaces/wsp_1/schedules",
+      "http://127.0.0.1:4100/api/v1/workspaces/wsp_1/schedules/sch_1",
+      "http://127.0.0.1:4100/api/v1/workspaces/wsp_1/schedules/sch_1",
+    ]);
+    expect(calls.map(([, init]) => init.method)).toEqual(["POST", "PATCH", "DELETE"]);
+    expect(JSON.parse(String(calls[1]?.[1].body))).toEqual({ enabled: false });
+  });
+
   it("posts the bundle it was given to the verifier", async () => {
     const { client, fetchImpl } = clientWith(
       jsonResponse(200, { valid: false, checkedCount: 1, failedIndex: 0, reason: "chain_broken_at_index_0" }),

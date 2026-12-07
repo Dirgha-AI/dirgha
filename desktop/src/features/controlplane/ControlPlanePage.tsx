@@ -13,14 +13,15 @@ import {
   type ControlPlaneConnection,
 } from "./controlPlaneConnection";
 import type { ControlPlaneEvent } from "./controlPlaneContract";
-import { pendingApprovalCount, useApprovalQueue, useControlPlaneSession, useLiveEvents, useTraceLedger } from "./useControlPlane";
+import { pendingApprovalCount, useApprovalQueue, useControlPlaneSession, useLiveEvents, useSchedules, useTraceLedger } from "./useControlPlane";
 import { ApprovalsPanel } from "./ApprovalsPanel";
+import { SchedulesPanel } from "./SchedulesPanel";
 import { TracesPanel } from "./TracesPanel";
 import { ConnectionPanel } from "./ConnectionPanel";
 import page from "../management/ManagementWorkspace.module.css";
 import styles from "./ControlPlane.module.css";
 
-type Tab = "approvals" | "traces";
+type Tab = "approvals" | "traces" | "schedules";
 
 export function ControlPlanePage() {
   const { t } = useTranslation();
@@ -50,6 +51,7 @@ export function ControlPlanePage() {
   const live = useLiveEvents(client, workspaceId, ready, setEvent);
   const queue = useApprovalQueue(client, workspaceId, ready, live.event);
   const ledger = useTraceLedger(client, workspaceId, ready, live.event);
+  const schedules = useSchedules(client, workspaceId, ready);
 
   // Remember the workspace the drawer is showing, so reopening the app returns
   // to the same queue instead of the first membership.
@@ -246,6 +248,18 @@ export function ControlPlanePage() {
               {t("controlPlane.tab.traces", "Traces")}
               <span className={styles.tabCount}>{traceCount}</span>
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "schedules"}
+              data-active={tab === "schedules"}
+              onClick={() => setTab("schedules")}
+            >
+              {t("controlPlane.tab.schedules", "Schedules")}
+              {schedules.loaded ? (
+                <span className={styles.tabCount}>{schedules.schedules.length}</span>
+              ) : null}
+            </button>
           </div>
 
           {tab === "approvals" ? (
@@ -260,8 +274,10 @@ export function ControlPlanePage() {
               onDecide={(approvalId, decision) => void queue.decide(approvalId, decision)}
               onReload={queue.reload}
             />
-          ) : (
+          ) : tab === "traces" ? (
             <TracesPanel ledger={ledger} />
+          ) : (
+            <SchedulesPanel state={schedules} />
           )}
         </>
       )}

@@ -14,7 +14,9 @@ import type {
   ApprovalRecord,
   ControlPlaneEvent,
   ControlPlaneIdentity,
+  CreateScheduleRequest,
   HealthResponse,
+  ScheduleDto,
   TraceLedger,
   TraceRecord,
   TraceVerification,
@@ -499,5 +501,159 @@ export function useTraceLedger(
     select,
     verify,
     verifyTampered,
+  };
+}
+
+export interface SchedulesState {
+  schedules: ScheduleDto[];
+  /**
+   * True only after a list request succeeded. While false the list is
+   * unknown — loading, errored, or never requested because there is no
+   * usable client — and must not be rendered as an empty schedule list.
+   */
+  loaded: boolean;
+  loading: boolean;
+  error: ControlPlaneError | null;
+  busyId: string | null;
+  actionError: ControlPlaneError | null;
+  creating: boolean;
+  formError: ControlPlaneError | null;
+  reload(): void;
+  create(input: CreateScheduleRequest): Promise<boolean>;
+  toggle(schedule: ScheduleDto): Promise<void>;
+  remove(schedule: ScheduleDto): Promise<void>;
+}
+
+/**
+ * The workspace's stored schedules, mirroring `useTraceLedger`'s list
+ * lifecycle (loading/error/reload) plus the create/toggle/delete mutations
+ * web's Automations section performs. `loaded` stays false until a fetch
+ * succeeds, so a disconnected window can show an honest not-connected
+ * panel instead of a fabricated empty list.
+ */
+export function useSchedules(
+  client: ControlPlaneClient | null,
+  workspaceId: string | null,
+  enabled: boolean,
+): SchedulesState {
+  const [schedules, setSchedules] = useState<ScheduleDto[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<ControlPlaneError | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<ControlPlaneError | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [formError, setFormError] = useState<ControlPlaneError | null>(null);
+  const [revision, setRevision] = useState(0);
+
+  useEffect(() => {
+    if (!client || !workspaceId || !enabled) return;
+    const controller = new AbortController();
+    let cancelled = false;
+    setLoading(true);
+    void client
+      .listSchedules(workspaceId, controller.signal)
+      .then((result) => {
+        if (cancelled) return;
+        setSchedules(result.schedules);
+        setLoaded(true);
+        setError(null);
+      })
+      .catch((failure: unknown) => {
+        if (cancelled) return;
+        if (failure instanceof ControlPlaneError) setError(failure);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [client, workspaceId, enabled, revision]);
+
+  const create = useCallback(
+    async (input: CreateScheduleRequest): Promise<boolean> => {
+      if (!client || !workspaceId || creating) return false;
+      setCreating(true);
+      setFormError(null);
+      try {
+        const created = await client.createSchedule(workspaceId, input);
+        setSchedules((rows) => [created.schedule, ...rows]);
+        setLoaded(true);
+        return true;
+      } catch (failure) {
+        setFormError(
+          failure instanceof ControlPlaneError
+            ? failure
+            : new ControlPlaneError("unknown", String(failure)),
+        );
+        return false;
+      } finally {
+        setCreating(false);
+      }
+    },
+    [client, workspaceId, creating],
+  );
+
+  const toggle = useCallback(
+    async (schedule: ScheduleDto): Promise<void> => {
+      if (!client || !workspaceId || busyId) return;
+      setBusyId(schedule.id);
+      setActionError(null);
+      try {
+        const updated = await client.updateSchedule(workspaceId, schedule.id, {
+          enabled: !schedule.enabled,
+        });
+        setSchedules((rows) => rows.map((row) => (row.id === schedule.id ? updated.schedule : row)));
+      } catch (failure) {
+        setActionError(
+          failure instanceof ControlPlaneError
+            ? failure
+            : new ControlPlaneError("unknown", String(failure)),
+        );
+      } finally {
+        setBusyId(null);
+      }
+    },
+    [client, workspaceId, busyId],
+  );
+
+  const remove = useCallback(
+    async (schedule: ScheduleDto): Promise<void> => {
+      if (!client || !workspaceId || busyId) return;
+      setBusyId(schedule.id);
+      setActionError(null);
+      try {
+        await client.deleteSchedule(workspaceId, schedule.id);
+        setSchedules((rows) => rows.filter((row) => row.id !== schedule.id));
+      } catch (failure) {
+        setActionError(
+          failure instanceof ControlPlaneError
+            ? failure
+            : new ControlPlaneError("unknown", String(failure)),
+        );
+      } finally {
+        setBusyId(null);
+      }
+    },
+    [client, workspaceId, busyId],
+  );
+
+  const reload = useCallback(() => setRevision((current) => current + 1), []);
+
+  return {
+    schedules,
+    loaded,
+    loading,
+    error,
+    busyId,
+    actionError,
+    creating,
+    formError,
+    reload,
+    create,
+    toggle,
+    remove,
   };
 }
