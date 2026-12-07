@@ -27,12 +27,15 @@
  * design for LLM-initiated calls in `ask`/`verify`.
  *
  * `decision.allowed` is authoritative; on deny this command prints the
- * reason, exits 3, and takes no screenshot. Fail-closed invariant: a
- * `requiresApproval` verdict ALSO blocks here (exit 3) — this one-shot
- * path has no approval bus, and an escalate rule must never be silently
- * proceeded past because a human typed the URL. Approval-required
- * navigations belong to the interactive/agent paths that can actually
- * collect a signed approval.
+ * reason, exits 3, and takes no screenshot. A `requiresApproval` verdict
+ * blocks (exit 3) only when the resolved Lokahi mode is `enforce`
+ * (team/enterprise profiles and org policy locks): this one-shot path has
+ * no approval bus, and an escalate rule in enforce mode must never be
+ * silently proceeded past because a human typed the URL. In `off` /
+ * `advisory` modes (developer/safe-dev defaults) the explicit
+ * `dirgha browser <url>` invocation IS the user's approval for that URL:
+ * the command proceeds with a loud stderr advisory naming the would-be
+ * approval requirement. Denies (`allowed:false`) block in every mode.
  *
  * Exit codes: 0 ok · 1 usage/runtime · 2 tinybrowser binary absent ·
  * 3 permission-gate deny. `--json` success emits exactly
@@ -632,7 +635,7 @@ function describeError(err: unknown): string {
 export async function evaluateBrowserGate(
   cwd: string,
   url: string,
-): Promise<PermissionDecision> {
+): Promise<PermissionDecision & { enforce: boolean }> {
   const config = await loadConfig(cwd);
   const resolved = resolveModulesConfig({
     profile: config.profile,
@@ -642,11 +645,13 @@ export async function evaluateBrowserGate(
   for (const warning of resolved.warnings) {
     stderr.write(`[dirgha] warning: ${warning}\n`);
   }
+  const enforce = resolved.modules.lokahi.mode === 'enforce';
   if (resolved.errors.length > 0) {
     return {
       allowed: false,
       reason: resolved.errors.join('; '),
       requiresApproval: false,
+      enforce,
     };
   }
   const engine = createRuntimePermissionEngine({
@@ -656,11 +661,14 @@ export async function evaluateBrowserGate(
       stderr.write(`${msg}\n`);
     },
   });
-  return engine.checkCall({
-    id: 'dirgha-browser-goto',
-    name: 'browser',
-    input: { action: 'goto', url },
-  });
+  return {
+    ...engine.checkCall({
+      id: 'dirgha-browser-goto',
+      name: 'browser',
+      input: { action: 'goto', url },
+    }),
+    enforce,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -716,15 +724,23 @@ export const browserSubcommand: Subcommand = {
       stderr.write(`dirgha browser: denied by permission gate: ${decision.reason}\n`);
       return 3;
     }
-    if (decision.requiresApproval) {
-      // Fail-closed: no approval bus exists on this one-shot path, so an
-      // escalate verdict blocks like a deny (see header). Never proceed
-      // past an approval requirement silently.
+    if (decision.requiresApproval && decision.enforce) {
+      // Fail-closed in enforce mode: no approval bus exists on this
+      // one-shot path, so an escalate verdict blocks like a deny (header).
       stderr.write(
         `dirgha browser: denied by permission gate: approval required (${decision.reason}); ` +
           `this one-shot command cannot collect approvals - use the interactive/agent flow\n`,
       );
       return 3;
+    }
+    if (decision.requiresApproval) {
+      // Advisory/off modes: the explicit invocation is the user's approval
+      // for this URL. Say so loudly on stderr; the gate verdict and its
+      // reason are preserved in the decision for auditability.
+      stderr.write(
+        `dirgha browser: note: network action would require approval in enforce mode (${decision.reason}); ` +
+          `proceeding on explicit invocation (lokahi mode != enforce)\n`,
+      );
     }
 
     const binary = resolveTinybrowserBinary({ explicit: args.binary });
