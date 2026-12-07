@@ -76,6 +76,7 @@
     "test:e2e": "vitest run --dir src --config vitest.e2e.config.ts",
     "test:pack": "node scripts/pack-smoke.mjs",
     "doctor": "node ./bin/dirgha.mjs doctor",
+    "sbom": "node scripts/sbom.mjs",
     "verify:exa": "node scripts/verify-exa-mcp.mjs",
     "data-room": "node scripts/data-room.mjs",
     "test:data-room": "node --test scripts/data-room.test.mjs",

@@ -46,6 +46,10 @@ coverage/
 # Generated data-room evidence bundles (scripts/data-room.mjs)
 /data-room/
 
+# Generated SBOM release artefacts (scripts/sbom.mjs) — attach to the release,
+# do not commit
+/sbom/
+
 # Private deployment and infrastructure configs (never publish to public Dirgha-AI/dirgha)
 docker-compose.private-stack.yml
 deploy/k8s/
