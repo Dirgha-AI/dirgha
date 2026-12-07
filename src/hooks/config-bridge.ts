@@ -76,7 +76,18 @@ async function runHook(
   });
 }
 
-function matches(entry: HookEntry, name: string): boolean {
+/**
+ * Whether a hook entry fires for a tool call named `name`: no matcher
+ * fires for every call, otherwise the matcher regex is tested against
+ * the tool name (`call.name` at the `beforeToolCall`/`afterToolCall`
+ * call sites below) and an invalid regex never fires. Exported so
+ * `dirgha hooks test --tool` filters with exactly these semantics
+ * instead of a divergent copy.
+ */
+export function hookEntryMatchesTool(
+  entry: HookEntry,
+  name: string,
+): boolean {
   if (!entry.matcher) return true;
   try {
     return new RegExp(entry.matcher).test(name);
@@ -127,7 +138,7 @@ export function buildAgentHooksFromConfig(
   if (hasBeforeTool) {
     hooks.beforeToolCall = async (call: ToolCall) => {
       for (const entry of cfg.before_tool_call!) {
-        if (!matches(entry, call.name)) continue;
+        if (!hookEntryMatchesTool(entry, call.name)) continue;
         const r = await runHook(entry, { event: "before_tool_call", call });
         if (r.exit !== 0) {
           return {
@@ -146,7 +157,7 @@ export function buildAgentHooksFromConfig(
     hooks.afterToolCall = async (call: ToolCall, result: ToolResult) => {
       let current = result;
       for (const entry of cfg.after_tool_call!) {
-        if (!matches(entry, call.name)) continue;
+        if (!hookEntryMatchesTool(entry, call.name)) continue;
         const r = await runHook(entry, {
           event: "after_tool_call",
           call,

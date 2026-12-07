@@ -27,10 +27,24 @@
  * `spawn(bin, args, { shell: false, env: safeEnvironment() })`, JSON
  * payload on stdin, 10s timeout → SIGTERM → exit 124. Because there is no
  * shell, commands get no redirection/quoting — `echo hi >> f` passes
- * `>>` and `f` as literal arguments. Unlike the bridge, `test` runs every
- * configured entry for the event (matcher filtering needs a real tool
- * call, which a test does not have) and reports all exit codes instead of
- * stopping at the first failure.
+ * `>>` and `f` as literal arguments. `test` reports all exit codes instead
+ * of stopping at the first failure.
+ *
+ * Matcher filtering (tool events only): `test --tool <name>` synthesizes a
+ * ToolCall-shaped payload (`call.name` is the given name; `--input <json>`
+ * supplies `call.input`) and applies the bridge's own matcher
+ * (`hookEntryMatchesTool` in hooks/config-bridge.ts — a regex against the
+ * tool name, no matcher always fires, an invalid regex never fires), so
+ * non-matching entries are reported `skipped: matcher` and never run.
+ * Without `--tool` the entries are unfiltered (every entry would run /
+ * runs): that preserves the behaviour from before `--tool` existed, where
+ * `test` had no tool call to filter against. `--tool`/`--input` on
+ * `before_turn`/`after_turn` are usage errors — those events have no tool
+ * call and no matcher concept. `--input` without `--tool` is accepted and
+ * flows into the synthetic call's input, with entries left unfiltered.
+ * Per-entry status is `would-run` (dry-run match), `skipped: matcher`, or
+ * `ran: exit N` (executed match), in text and as an additive `status` field
+ * in JSON.
  *
  * Exit codes: 0 ok · 1 a tested hook command exited non-zero · 2 usage
  * error. `--help` is handled before any config read: zero side effects.
@@ -43,6 +57,7 @@ import { join } from 'node:path';
 import { stderr, stdout } from 'node:process';
 import { style, defaultTheme } from '../../tui/theme.js';
 import { safeEnvironment } from '../../utils/env.js';
+import { hookEntryMatchesTool } from '../../hooks/config-bridge.js';
 import type { Subcommand } from './index.js';
 
 /** Config `hooks` events, in catalogue order (see header). */
@@ -66,7 +81,7 @@ const EVENTS_LINE = HOOK_EVENTS.join(' · ');
 
 export const HOOKS_USAGE = [
   'usage: dirgha hooks list [--json]',
-  '       dirgha hooks test <event> [--execute] [--json]',
+  '       dirgha hooks test <event> [--execute] [--json] [--tool <name>] [--input <json>]',
   '',
   'Lifecycle hooks are shell commands defined in the "hooks" object of',
   '~/.dirgha/config.json (project .dirgha/config.json hooks only load when',
@@ -78,6 +93,10 @@ export const HOOKS_USAGE = [
   '',
   'options:',
   '  --execute       test only: actually run the commands (same invocation as the agent loop)',
+  '  --tool <name>   test before_tool_call/after_tool_call only: apply each entry matcher',
+  '                  to this tool name; non-matching entries are skipped: matcher',
+  '  --input <json>  test before_tool_call/after_tool_call only: parsed JSON used as the',
+  '                  synthetic tool call input (default {})',
   '  --json          Machine-readable output (one JSON object)',
   '  -h, --help      Show this help',
   '',
@@ -98,14 +117,25 @@ export const HOOKS_LIST_USAGE = [
 ].join('\n');
 
 export const HOOKS_TEST_USAGE = [
-  'usage: dirgha hooks test <event> [--execute] [--json]',
+  'usage: dirgha hooks test <event> [--execute] [--json] [--tool <name>] [--input <json>]',
   '',
   'Without --execute, report the commands that would run for <event> and run',
   'nothing. With --execute, run them through the same spawn path the agent',
   'loop uses and report each exit code.',
   '',
+  'For before_tool_call/after_tool_call, --tool <name> synthesizes a tool call',
+  'with that name and applies the bridge matcher semantics: entries whose',
+  'matcher does not match the tool name are reported skipped: matcher and are',
+  'never run. Without --tool, entries for those events are unfiltered (every',
+  'entry would run / runs) — the behaviour from before --tool existed.',
+  '--tool/--input are usage errors for before_turn/after_turn.',
+  '',
   '  --execute       Run the commands (the only flag that spawns anything)',
+  '  --tool <name>   Tool name for the synthetic call; filters entries by matcher',
+  '  --input <json>  Parsed JSON used as the synthetic tool call input (default {})',
   '  --json          Machine-readable: {event, dryRun, executed, commands, results, projectHooksDisabledDueToTrust}',
+  '                  plus per-entry status (would-run / skipped: matcher / ran: exit N),',
+  '                  and tool/input when --tool/--input are given',
   '  -h, --help      Show this help',
   '',
   `events: ${EVENTS_LINE}`,
@@ -265,9 +295,44 @@ export interface HooksArgs {
   event?: string;
   json: boolean;
   execute: boolean;
+  /** `--tool <name>` (test only, tool events only): matcher-filter by this tool name. */
+  tool?: string;
+  /** `--input <json>` (test only, tool events only): parsed JSON tool-call input. */
+  input?: unknown;
+  /** True when `--input` was given (its parsed value may legitimately be `null`). */
+  hasInput?: boolean;
   help: boolean;
   helpTopic?: 'list' | 'test';
   error?: string;
+}
+
+/**
+ * Value for a `--name <value>` / `--name=<value>` flag at `argv[index]`.
+ * `allowDashValue` lets `--input -1` (a JSON number) through; for
+ * `--tool` a following `-…` token means the value was omitted.
+ */
+function parseValueFlag(
+  argv: string[],
+  index: number,
+  token: string,
+  name: string,
+  allowDashValue: boolean,
+): { value: string; nextIndex: number } | { error: string } {
+  const eq = token.indexOf('=');
+  if (eq >= 0) {
+    const value = token.slice(eq + 1);
+    if (value.length === 0) return { error: `--${name} requires a value` };
+    return { value, nextIndex: index };
+  }
+  const next = argv[index + 1];
+  if (
+    next === undefined ||
+    next.length === 0 ||
+    (!allowDashValue && next.startsWith('-'))
+  ) {
+    return { error: `--${name} requires a value` };
+  }
+  return { value: next, nextIndex: index + 1 };
 }
 
 function parseBooleanFlag(
@@ -328,6 +393,31 @@ export function parseHooksArgs(argv: string[]): HooksArgs {
       out.execute = parsed.value;
       continue;
     }
+    if (arg === '--tool' || arg.startsWith('--tool=')) {
+      if (sub !== 'test') {
+        return { ...out, error: '--tool is only valid for `dirgha hooks test`' };
+      }
+      const parsed = parseValueFlag(argv, i, arg, 'tool', false);
+      if ('error' in parsed) return { ...out, error: parsed.error };
+      out.tool = parsed.value;
+      i = parsed.nextIndex;
+      continue;
+    }
+    if (arg === '--input' || arg.startsWith('--input=')) {
+      if (sub !== 'test') {
+        return { ...out, error: '--input is only valid for `dirgha hooks test`' };
+      }
+      const parsed = parseValueFlag(argv, i, arg, 'input', true);
+      if ('error' in parsed) return { ...out, error: parsed.error };
+      try {
+        out.input = JSON.parse(parsed.value) as unknown;
+      } catch {
+        return { ...out, error: `invalid JSON for --input (got "${parsed.value}")` };
+      }
+      out.hasInput = true;
+      i = parsed.nextIndex;
+      continue;
+    }
     if (arg.startsWith('-') && arg.length > 1) {
       return { ...out, error: `unknown option: ${arg}` };
     }
@@ -356,6 +446,24 @@ export function parseHooksArgs(argv: string[]): HooksArgs {
     };
   }
   out.event = event;
+  if (event === 'before_turn' || event === 'after_turn') {
+    if (out.tool !== undefined) {
+      return {
+        ...out,
+        error:
+          `--tool is only valid for before_tool_call/after_tool_call ` +
+          `(event "${event}" has no tool matcher)`,
+      };
+    }
+    if (out.hasInput) {
+      return {
+        ...out,
+        error:
+          `--input is only valid for before_tool_call/after_tool_call ` +
+          `(event "${event}" has no tool input)`,
+      };
+    }
+  }
   return out;
 }
 
@@ -378,21 +486,42 @@ interface HookRunResult {
 }
 
 /** Synthetic stand-in payload per event, same shape the bridge sends. */
-function testPayload(event: HookEventName): unknown {
+function testPayload(
+  event: HookEventName,
+  toolName?: string,
+  input?: unknown,
+  hasInput = false,
+): unknown {
+  // ToolCall-shaped call (kernel/types.ts ToolCall): --tool supplies the
+  // name the bridge matcher runs against, --input the parsed input.
+  const call = {
+    id: 'dirgha-hooks-test',
+    name: toolName ?? '',
+    input: hasInput ? input : {},
+  };
   switch (event) {
     case 'before_turn':
       return { event, turnIndex: 0, messages: [] };
     case 'after_turn':
       return { event, turnIndex: 0, usage: { inputTokens: 0, outputTokens: 0, cachedTokens: 0 } };
     case 'before_tool_call':
-      return { event, call: { id: 'dirgha-hooks-test', name: '', input: {} } };
+      return { event, call };
     case 'after_tool_call':
       return {
         event,
-        call: { id: 'dirgha-hooks-test', name: '', input: {} },
+        call,
         result: { content: '', isError: false },
       };
   }
+}
+
+type HookEntryStatus = 'would-run' | 'skipped: matcher' | `ran: exit ${number}`;
+
+interface EvaluatedEntry {
+  entry: HookCommandEntry;
+  /** Bridge matcher verdict; always true when unfiltered (no --tool). */
+  matched: boolean;
+  status: HookEntryStatus;
 }
 
 async function runHookCommand(
@@ -505,14 +634,35 @@ async function runTest(args: HooksArgs, cwd: string): Promise<number> {
   const eff = await resolveEffectiveHooks(cwd);
   const entries = (eff.hooks[event] ?? []).map(entryJson);
 
+  // Matcher filtering is active only when --tool was given (tool events;
+  // the parser rejects --tool elsewhere). Without it, entries are
+  // unfiltered — the preserved pre---tool behaviour (see header).
+  const toolFiltering = args.tool !== undefined;
+  const evaluate = (entry: HookCommandEntry): EvaluatedEntry => {
+    const matched = !toolFiltering || hookEntryMatchesTool(entry, args.tool as string);
+    return { entry, matched, status: matched ? 'would-run' : 'skipped: matcher' };
+  };
+  const evaluated = entries.map(evaluate);
+  const wouldRun = evaluated.filter((e) => e.matched).length;
+  const skipped = evaluated.length - wouldRun;
+  // Additive JSON fields, present only when the matching flag was given.
+  const toolFields = {
+    ...(toolFiltering ? { tool: args.tool } : {}),
+    ...(args.hasInput ? { input: args.input } : {}),
+  };
+  const matcherNote = (entry: HookCommandEntry): string =>
+    entry.matcher !== undefined ? `  (matcher: ${entry.matcher})` : '';
+
   if (!args.execute) {
+    const commands = evaluated.map(({ entry, status }) => ({ ...entry, status }));
     if (args.json) {
       stdout.write(
         `${JSON.stringify({
           event,
           dryRun: true,
           executed: false,
-          commands: entries,
+          ...toolFields,
+          commands,
           results: [],
           projectHooksDisabledDueToTrust: eff.projectHooksDisabledDueToTrust,
         })}\n`,
@@ -526,12 +676,19 @@ async function runTest(args: HooksArgs, cwd: string): Promise<number> {
           `(events: ${EVENTS_LINE}).\n`,
       );
     } else {
-      stdout.write(
-        `${style(defaultTheme.accent, `Dry run for ${event}`)} — ${entries.length} command(s) would run (nothing executed; pass --execute to run):\n`,
-      );
-      for (const entry of entries) {
-        const matcher = entry.matcher !== undefined ? `  (matcher: ${entry.matcher})` : '';
-        stdout.write(`  - ${entry.command}${matcher}\n`);
+      if (toolFiltering) {
+        stdout.write(
+          `${style(defaultTheme.accent, `Dry run for ${event}`)} (tool: ${args.tool}) — ` +
+            `${wouldRun} would-run, ${skipped} skipped: matcher ` +
+            `(nothing executed; pass --execute to run):\n`,
+        );
+      } else {
+        stdout.write(
+          `${style(defaultTheme.accent, `Dry run for ${event}`)} — ${entries.length} command(s) would run (nothing executed; pass --execute to run):\n`,
+        );
+      }
+      for (const { entry, status } of evaluated) {
+        stdout.write(`  - ${entry.command}${matcherNote(entry)} — ${status}\n`);
       }
     }
     if (eff.projectHooksDisabledDueToTrust) {
@@ -540,10 +697,18 @@ async function runTest(args: HooksArgs, cwd: string): Promise<number> {
     return 0;
   }
 
-  const results: Array<HookCommandEntry & HookRunResult> = [];
-  for (const entry of entries) {
-    const result = await runHookCommand(entry, testPayload(event));
-    results.push({ ...entry, ...result });
+  const payload = testPayload(event, args.tool, args.input, args.hasInput ?? false);
+  const results: Array<HookCommandEntry & HookRunResult & { status: HookEntryStatus }> = [];
+  const executed: Array<EvaluatedEntry & { result?: HookRunResult }> = [];
+  for (const item of evaluated) {
+    if (!item.matched) {
+      executed.push({ ...item, status: 'skipped: matcher' });
+      continue;
+    }
+    const result = await runHookCommand(item.entry, payload);
+    const status: HookEntryStatus = `ran: exit ${result.exit}`;
+    results.push({ ...item.entry, ...result, status });
+    executed.push({ ...item, status, result });
   }
   const failed = results.some((r) => r.exit !== 0);
 
@@ -553,7 +718,8 @@ async function runTest(args: HooksArgs, cwd: string): Promise<number> {
         event,
         dryRun: false,
         executed: true,
-        commands: entries,
+        ...toolFields,
+        commands: executed.map(({ entry, status }) => ({ ...entry, status })),
         results,
         projectHooksDisabledDueToTrust: eff.projectHooksDisabledDueToTrust,
       })}\n`,
@@ -561,15 +727,20 @@ async function runTest(args: HooksArgs, cwd: string): Promise<number> {
     return failed ? 1 : 0;
   }
 
-  if (results.length === 0) {
+  if (executed.length === 0) {
     stdout.write(`${style(defaultTheme.muted, `No hooks configured for ${event} — nothing to run.`)}\n`);
   } else {
-    stdout.write(`${style(defaultTheme.accent, `Test ${event}`)} — ${results.length} command(s):\n`);
-    for (const result of results) {
-      const mark = result.exit === 0 ? style(defaultTheme.success, '✓') : style(defaultTheme.danger, '✗');
-      stdout.write(`  ${mark} ${result.command} — exit ${result.exit}\n`);
-      stdout.write(formatCaptured(result.stdout));
-      stdout.write(formatCaptured(result.stderr));
+    stdout.write(`${style(defaultTheme.accent, `Test ${event}`)} — ${executed.length} command(s):\n`);
+    for (const item of executed) {
+      if (!item.matched || !item.result) {
+        stdout.write(`  - ${item.entry.command}${matcherNote(item.entry)} — ${item.status}\n`);
+        continue;
+      }
+      const mark =
+        item.result.exit === 0 ? style(defaultTheme.success, '✓') : style(defaultTheme.danger, '✗');
+      stdout.write(`  ${mark} ${item.entry.command} — ${item.status}\n`);
+      stdout.write(formatCaptured(item.result.stdout));
+      stdout.write(formatCaptured(item.result.stderr));
     }
   }
   if (eff.projectHooksDisabledDueToTrust) {
