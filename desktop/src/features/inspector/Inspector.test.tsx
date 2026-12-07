@@ -201,10 +201,12 @@ function TestInspector({
   runtime,
   artifacts = [],
   initialTab = "files",
+  onSendToConversation,
 }: {
   runtime: ClientRuntime;
   artifacts?: Artifact[];
   initialTab?: DesktopInspectorTab;
+  onSendToConversation?: (capture: Artifact) => void;
 }) {
   const [tab, setTab] = useState<DesktopInspectorTab>(initialTab);
   return (
@@ -222,6 +224,7 @@ function TestInspector({
       onTabChange={setTab}
       onDirtyChange={vi.fn()}
       onClose={vi.fn()}
+      onSendToConversation={onSendToConversation}
     />
   );
 }
@@ -425,6 +428,73 @@ describe("Inspector", () => {
       artifactId: "artifact-browser-1",
       offset: 0,
     });
+    const takeover = screen.getByRole("button", {
+      name: "Take over live session",
+    }) as HTMLButtonElement;
+    expect(takeover.disabled).toBe(true);
+  });
+
+  it("sends the selected browser capture to the conversation", async () => {
+    const onSendToConversation = vi.fn();
+    const { runtime } = browserRuntime();
+    render(
+      <TestInspector
+        runtime={runtime}
+        artifacts={[screenshotArtifact, unrelatedArtifact]}
+        initialTab="browser"
+        onSendToConversation={onSendToConversation}
+      />,
+    );
+
+    // The action belongs to the selected capture, not the list as a whole.
+    expect(
+      screen.queryByRole("button", { name: "Send to conversation" }),
+    ).toBeNull();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: /screenshot\.png/ }),
+    );
+    const send = screen.getByRole("button", {
+      name: "Send to conversation",
+    }) as HTMLButtonElement;
+    expect(send.disabled).toBe(false);
+    expect(
+      screen.queryByText(/No conversation composer is available/),
+    ).toBeNull();
+
+    fireEvent.click(send);
+    expect(onSendToConversation).toHaveBeenCalledTimes(1);
+    expect(onSendToConversation).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: screenshotArtifact.id,
+        name: screenshotArtifact.name,
+        storagePath: screenshotArtifact.storagePath,
+      }),
+    );
+  });
+
+  it("disables Send to conversation without a conversation composer", async () => {
+    const { runtime } = browserRuntime();
+    render(
+      <TestInspector
+        runtime={runtime}
+        artifacts={[screenshotArtifact]}
+        initialTab="browser"
+      />,
+    );
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: /screenshot\.png/ }),
+    );
+    const send = screen.getByRole("button", {
+      name: "Send to conversation",
+    }) as HTMLButtonElement;
+    expect(send.disabled).toBe(true);
+    expect(
+      screen.getByText(/No conversation composer is available/),
+    ).toBeTruthy();
+
+    // The still-unwired takeover keeps its own disabled reason.
     const takeover = screen.getByRole("button", {
       name: "Take over live session",
     }) as HTMLButtonElement;

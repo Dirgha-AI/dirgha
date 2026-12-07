@@ -10,6 +10,14 @@ import styles from "./Inspector.module.css";
 interface BrowserPanelProps {
   runtime: ClientRuntime;
   artifacts: Artifact[];
+  /**
+   * Send the selected capture to the conversation composer. Absent when
+   * no composer is available for this thread (no thread selected, or a
+   * paper Session with workflow controls instead of a composer): the
+   * action renders disabled with its reason rather than pretending it
+   * can insert a draft that nothing will receive.
+   */
+  onSendToConversation?(capture: Artifact): void;
 }
 
 /**
@@ -60,8 +68,18 @@ function formatCreatedAt(value: string): string {
  * pretend to be usable. With no captures the panel says how captures get
  * here instead of inventing an error — an empty artifact list is the only
  * signal this surface has.
+ *
+ * A selected capture can be sent to the conversation: the parent inserts
+ * a plain-text reference (name and storage path) into the composer draft.
+ * It is deliberately not an attachment — captures are read back through
+ * `artifact/read` by id, not picked as workspace files, so claiming an
+ * attachment chip would fake a file the prompt builder cannot attach.
  */
-export function BrowserPanel({ runtime, artifacts }: BrowserPanelProps) {
+export function BrowserPanel({
+  runtime,
+  artifacts,
+  onSendToConversation,
+}: BrowserPanelProps) {
   const { t } = useTranslation();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const captures = useMemo(
@@ -127,12 +145,33 @@ export function BrowserPanel({ runtime, artifacts }: BrowserPanelProps) {
             ))}
           </div>
           {selected ? (
-            <ArtifactPreview
-              key={selected.id}
-              runtime={runtime}
-              artifact={selected}
-              onClose={() => setSelectedId(null)}
-            />
+            <>
+              <button
+                className={styles.outlinedAction}
+                type="button"
+                disabled={!onSendToConversation}
+                onClick={() => onSendToConversation?.(selected)}
+              >
+                {t(
+                  "inspector.browser.sendToConversation",
+                  "Send to conversation",
+                )}
+              </button>
+              {!onSendToConversation ? (
+                <p className={styles.note}>
+                  {t(
+                    "inspector.browser.sendToConversationReason",
+                    "No conversation composer is available for this Session.",
+                  )}
+                </p>
+              ) : null}
+              <ArtifactPreview
+                key={selected.id}
+                runtime={runtime}
+                artifact={selected}
+                onClose={() => setSelectedId(null)}
+              />
+            </>
           ) : null}
         </>
       )}

@@ -105,12 +105,28 @@ interface ComposerProps {
   onInterrupt(): void;
   launchIntent: ComposerLaunchIntent | null;
   onLaunchIntentConsumed(): void;
+  /**
+   * Append text to the existing draft (never replace it) and focus the
+   * prompt — the browser capture "send to conversation" path. Unlike a
+   * launch intent, which only seeds the draft of a freshly mounted
+   * composer, an insertion lands in the already-mounted one beside an
+   * open inspector. Optional so callers without a sender need not
+   * invent one; `nonce` tells a repeat send of the same text apart.
+   */
+  promptInsertion?: ComposerPromptInsertion | null;
+  onPromptInsertionConsumed?(): void;
 }
 
 export interface ComposerLaunchIntent {
   threadId: string;
   prompt: string;
   skillIds: string[];
+}
+
+export interface ComposerPromptInsertion {
+  threadId: string;
+  text: string;
+  nonce: number;
 }
 
 export function Composer({
@@ -148,6 +164,8 @@ export function Composer({
   onInterrupt,
   launchIntent,
   onLaunchIntentConsumed,
+  promptInsertion = null,
+  onPromptInsertionConsumed,
 }: ComposerProps) {
   const active = executingTurn !== null;
   const { busyEnter } = useComposerBehavior();
@@ -171,6 +189,7 @@ export function Composer({
   const regionRef = useRef<HTMLElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const caretRef = useRef<number | null>(null);
+  const consumedInsertionRef = useRef<number | null>(null);
   const [contextError, setContextError] = useState<string | null>(null);
   const [commandError, setCommandError] = useState<string | null>(null);
   const [skillPickerOpen, setSkillPickerOpen] = useState(false);
@@ -272,6 +291,36 @@ export function Composer({
     textareaRef.current?.focus();
     onLaunchIntentConsumed();
   }, [initialLaunch, onLaunchIntentConsumed]);
+
+  // Append an insertion at the end of the draft the user already has,
+  // then hand focus back to the prompt. The nonce guard keeps a rerun
+  // (the prompt itself changes here) from inserting twice before the
+  // parent has cleared the insertion; an insertion minted for another
+  // thread is consumed without landing, so switching back to its
+  // thread later cannot resurrect it.
+  useEffect(() => {
+    if (!promptInsertion) return;
+    if (promptInsertion.threadId !== thread?.id) {
+      onPromptInsertionConsumed?.();
+      return;
+    }
+    if (consumedInsertionRef.current === promptInsertion.nonce) return;
+    consumedInsertionRef.current = promptInsertion.nonce;
+    const separator = prompt && !prompt.endsWith("\n") ? "\n" : "";
+    const nextPrompt = `${prompt}${separator}${promptInsertion.text}`;
+    setPrompt(nextPrompt);
+    caretRef.current = nextPrompt.length;
+    setCommandError(null);
+    setDeliveryNotice(null);
+    textareaRef.current?.focus();
+    onPromptInsertionConsumed?.();
+  }, [
+    prompt,
+    promptInsertion,
+    setPrompt,
+    thread?.id,
+    onPromptInsertionConsumed,
+  ]);
 
   /**
    * Insert a transcript at the caret.

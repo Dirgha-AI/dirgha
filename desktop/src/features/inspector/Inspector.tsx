@@ -40,6 +40,13 @@ interface InspectorProps {
   onTabChange(tab: DesktopInspectorTab): void;
   onDirtyChange(dirty: boolean): void;
   onClose(): void;
+  /**
+   * Insert a reference to a browser capture into the composer draft.
+   * Optional like the Files panel's download: absent when no composer
+   * can receive the capture, and the Browser panel disables its action
+   * with the reason instead of wiring a dead click.
+   */
+  onSendToConversation?(capture: Artifact): void;
 }
 
 // Verify is deliberately third: it is the tab a reviewer reaches for after
@@ -72,6 +79,7 @@ export function Inspector({
   onTabChange,
   onDirtyChange,
   onClose,
+  onSendToConversation,
 }: InspectorProps) {
   const { t } = useTranslation();
   const workbench = useCodeWorkbench(runtime, thread);
@@ -244,6 +252,7 @@ export function Inspector({
             key={`browser:${thread?.id ?? "no-thread"}`}
             runtime={runtime}
             artifacts={artifacts}
+            onSendToConversation={onSendToConversation}
           />
         ) : null}
         {tab === "trace" ? (

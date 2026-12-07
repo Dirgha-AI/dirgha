@@ -1,5 +1,5 @@
 import { Menu, MessageSquarePlus, RotateCw } from "lucide-react";
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { modKey } from "./platform/modKey";
@@ -18,6 +18,7 @@ import { RuntimeNotice } from "./components/RuntimeNotice";
 import {
   Composer,
   type ComposerLaunchIntent,
+  type ComposerPromptInsertion,
 } from "./features/execution/Composer";
 import { DesktopSidebar } from "./features/navigation/DesktopSidebar";
 import { ConversationSplitter } from "./features/thread/ConversationSplitter";
@@ -26,6 +27,7 @@ import { TrustFolderDialog } from "./features/thread/TrustFolderDialog";
 import { OnboardingLaunchpad } from "./features/onboarding/OnboardingLaunchpad";
 import { useTranscriptMode } from "./features/thread/transcriptMode";
 import { SessionFolderContext } from "./features/thread/sessionFolder";
+import type { Artifact } from "./generated/app-server";
 import type { ClientRuntime } from "./rpc/contracts";
 import { initI18n } from "./app/i18n";
 import styles from "./App.module.css";
@@ -77,6 +79,21 @@ function LoadingSurface({
   );
 }
 
+/**
+ * The plain-text reference a browser capture inserts into the composer
+ * draft. A capture's storage path is where the artifact store keeps it
+ * (read back via `artifact/read`), not a workspace file the context
+ * picker handed us, so this is a reference the reader can act on —
+ * never a fake attachment chip.
+ */
+function browserCaptureReference(capture: Artifact): string {
+  const name = capture.name.trim() || capture.id;
+  const path = capture.storagePath.trim();
+  return path && path !== name
+    ? `Browser capture: ${name} (${path})`
+    : `Browser capture: ${name}`;
+}
+
 const NAVIGATION_ID = "app-navigation";
 const REVIEW_PANEL_ID = "review-panel";
 const REVIEW_TOGGLE_ID = "review-toggle";
@@ -99,6 +116,9 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
   const runComposerCommand = useComposerCommands(controller, ui);
   const [composerIntent, setComposerIntent] =
     useState<ComposerLaunchIntent | null>(null);
+  const [composerInsertion, setComposerInsertion] =
+    useState<ComposerPromptInsertion | null>(null);
+  const promptInsertionNonce = useRef(0);
   // The project whose "Trust folder" confirmation is open, if any.
   const [trustPromptFor, setTrustPromptFor] = useState<string | null>(null);
   const { state, selectedProject, selectedThread } = controller;
@@ -167,6 +187,24 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
   useFocusHandoff(reviewFloating, REVIEW_PANEL_ID, () =>
     inspectorVisible ? null : document.getElementById(REVIEW_TOGGLE_ID),
   );
+  // The browser capture sender exists only where the agent composer is
+  // mounted for the selected thread: a paper Session shows workflow
+  // controls instead and has no draft to insert into, so its inspector
+  // gets no sender and the action stays disabled with its reason.
+  const composerThreadId =
+    selectedThread && selectedThread.mode !== "paper"
+      ? selectedThread.id
+      : null;
+  const sendCaptureToConversation = composerThreadId
+    ? (capture: Artifact) => {
+        promptInsertionNonce.current += 1;
+        setComposerInsertion({
+          threadId: composerThreadId,
+          text: browserCaptureReference(capture),
+          nonce: promptInsertionNonce.current,
+        });
+      }
+    : undefined;
 
   return (
     <main
@@ -511,6 +549,8 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
                   onInterrupt={() => void controller.interrupt()}
                   launchIntent={composerIntent}
                   onLaunchIntentConsumed={() => setComposerIntent(null)}
+                  promptInsertion={composerInsertion}
+                  onPromptInsertionConsumed={() => setComposerInsertion(null)}
                 />
               </SessionFolderContext.Provider>
             ) : null}
@@ -591,6 +631,7 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
               onTabChange={ui.setInspectorTab}
               onDirtyChange={ui.setInspectorDirty}
               onClose={() => void ui.closeInspector()}
+              onSendToConversation={sendCaptureToConversation}
             />
           </Suspense>
         </section>

@@ -370,6 +370,9 @@ const ZH_CN: Record<string, string> = {
     "暂无浏览器捕获。请运行 `dirgha browser <url> --screenshot <path>` —— 每个浏览器操作都受 Lokahi 门控，以产物形式保存到此线程的捕获将出现在这里。",
   "inspector.browser.takeover": "接管实时会话",
   "inspector.browser.takeoverReason": "实时接管尚未接入 —— 会话由 CLI 驱动。",
+  "inspector.browser.sendToConversation": "发送到对话",
+  "inspector.browser.sendToConversationReason":
+    "此会话暂无可用的对话编辑器。",
   "inspector.tab.trace": "追踪",
   "inspector.tab.memory": "记忆",
   "inspector.tab.tests": "测试",

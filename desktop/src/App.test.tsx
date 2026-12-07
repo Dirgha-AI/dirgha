@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type {
   Approval,
+  Artifact,
   Automation,
   AutomationRun,
   DiagnosticsSnapshot,
@@ -1058,6 +1059,13 @@ class TestRuntime implements ClientRuntime {
             entries: [],
           },
         } as unknown as MethodResults[M];
+      case "artifact/read":
+        return {
+          content: "aGVsbG8=",
+          directory: false,
+          truncated: false,
+          nextOffset: null,
+        } as unknown as MethodResults[M];
       case "git/diff":
         return { files: [] } as unknown as MethodResults[M];
       case "test/discover":
@@ -1328,6 +1336,35 @@ const recoveryEvents: Event[] = [
     },
   },
 ];
+
+const browserCapture: Artifact = {
+  id: "artifact-browser-1",
+  threadId: thread.id,
+  turnId: null,
+  workflowRunId: null,
+  kind: "screenshot",
+  name: "screenshot.png",
+  mediaType: "image/png",
+  storagePath: "browser/screenshot.png",
+  byteSize: 5,
+  metadata: {},
+  createdAt: "2026-07-16T00:00:04Z",
+};
+
+function browserCaptureCreated(sequence: number): Event {
+  return {
+    eventId: `event-${sequence}`,
+    sequence,
+    type: "artifact.created",
+    threadId: thread.id,
+    turnId: turn.id,
+    itemId: null,
+    timestamp: "2026-07-16T00:00:04Z",
+    payload: {
+      artifact: browserCapture as unknown as JsonValue,
+    },
+  };
+}
 
 function durableDelta(sequence: number, delta: string): Event {
   // Older services stored streamed text in the log; their history replays.
@@ -1990,6 +2027,39 @@ describe("desktop command center", () => {
     expect(
       screen.getByLabelText("Selected Skills").textContent,
     ).toContain("Skill Creator");
+  });
+
+  it("inserts a browser capture reference into the existing composer draft", async () => {
+    const runtime = new TestRuntime(
+      [project],
+      [thread],
+      [...recoveryEvents, browserCaptureCreated(3)],
+    );
+    render(<App runtime={runtime} />);
+
+    await screen.findByRole("heading", { name: "Recovered task" });
+    const composer = (await screen.findByRole("textbox", {
+      name: "Task instruction",
+    })) as HTMLTextAreaElement;
+    fireEvent.change(composer, { target: { value: "explain this page" } });
+
+    fireEvent.click(screen.getByRole("button", { name: /Review/ }));
+    fireEvent.click(await screen.findByRole("tab", { name: /^browser/ }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /screenshot\.png/ }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Send to conversation" }),
+    );
+
+    // The capture is appended to the draft already typed, not over it,
+    // and focus returns to the composer so typing can continue there.
+    await waitFor(() =>
+      expect(composer.value).toBe(
+        "explain this page\nBrowser capture: screenshot.png (browser/screenshot.png)",
+      ),
+    );
+    expect(document.activeElement).toBe(composer);
   });
 
   it("runs and manages a durable automation backed by a Goal Session", async () => {
