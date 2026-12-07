@@ -91,6 +91,30 @@
  * the browser result already happened; a failed write also omits
  * `receiptPath`/`receiptHash` from `--json` success output.
  *
+ * Slice-4 verification (offline, read-only): `dirgha browser receipts
+ * verify <path> [--json]` re-checks a slice-3 JSONL file with no
+ * browser/gate/config access and never modifies it. Per entry: required
+ * fields are validated, `prevHash` must chain from genesis (`null`),
+ * and `hash` must match `verifyBrowserReceipt`'s recomputation
+ * (`sha256Hex(canonicalizeJcs(entry minus hash))`). The first failure
+ * stops the scan and is reported by 0-based index + 1-based line with
+ * reason `hash-mismatch` / `chain-break` / `malformed-json` /
+ * `missing-fields`; `outcomes` counts only the verified prefix before
+ * that failure. An empty file is valid (0 entries). Exit: 0 valid ·
+ * 1 verification failure or unreadable file · 2 usage error. `--json`
+ * prints one object `{path,valid,entries,verifiedEntries,outcomes,
+ * firstBadLine,firstBadIndex,reason,detail}` to stdout (also on
+ * verification failure); usage errors go to stderr. Human output is
+ * plain text with no ANSI (matching this file's existing output, so
+ * captured output stays parseable). Dispatch is scoped by
+ * `argv[0] === 'receipts'` at the top of `run()` (hooks-style
+ * sub-subcommand): a bare `receipts` positional previously failed URL
+ * validation, so no valid navigate invocation is shadowed. The
+ * verifier lives in this file, next to the slice-3 helpers it builds
+ * on, rather than a separate module that would import
+ * `verifyBrowserReceipt` from here while this file imports its runner
+ * (a circular import) — see the slice-4 section below.
+ *
  * Exit codes: 0 ok · 1 usage/runtime (incl. action selector not found
  * and the receipts-parent preflight) ·
  * 2 tinybrowser binary absent · 3 permission-gate deny. `--json` success
@@ -124,6 +148,7 @@ export const BROWSER_USAGE = [
   '  --click <sel>      Click the element matching the CSS selector, after load (slice 2: at most one)',
   '  --type <sel> <txt> Focus the element matching the CSS selector and insert <txt> (slice 2: at most one)',
   '  --receipts <path>  Append one hash-chained JSONL receipt to <path> (parent dir must exist; typed text never recorded)',
+  '  browser receipts verify <path> [--json]  Verify a receipts JSONL chain offline, read-only (exit 0 valid incl. empty · 1 invalid/unreadable · 2 usage)',
   '  --json             Machine-readable: {url,finalUrl,title,screenshotPath,bytes,sandboxDisabled,actions:[{kind,selector,ok}],receiptPath?,receiptHash?}',
   '  --timeout <ms>     Navigation/load timeout in milliseconds (default: 30000)',
   '  -h, --help         Show this help',
@@ -1212,6 +1237,361 @@ export async function appendBrowserReceipt(opts: {
   return entry;
 }
 
+// ---------------------------------------------------------------------------
+// Slice-4 receipts verification: `dirgha browser receipts verify <path>`
+// ---------------------------------------------------------------------------
+//
+// Kept in this file (not a separate `browserReceipts.ts`) because the
+// dispatch lives in `browserSubcommand.run` below and the verifier
+// builds directly on the slice-3 exports above (`verifyBrowserReceipt`,
+// `computeBrowserReceiptHash`) plus the module-private
+// `RECEIPT_HASH_RE`. A separate runner module would have to import
+// those helpers from `browser.ts` while `browser.ts` imports the
+// runner — a circular import — for no benefit: this is the same
+// sectioning slice 3 already used for receipts in this file.
+
+export const BROWSER_RECEIPTS_USAGE = [
+  'usage: dirgha browser receipts verify <path> [--json]',
+  '',
+  'Verify a hash-chained browser receipts JSONL file (written with',
+  '`dirgha browser --receipts <path>`) offline. Read-only: the file is',
+  'never modified, and no browser, permission gate, or config is touched.',
+  '',
+  'subcommands:',
+  '  verify <path>   Recompute every entry hash and check the prevHash',
+  '                  chain from genesis; report the first bad entry',
+  '',
+  '  --json          Machine-readable: one JSON object to stdout',
+  '  -h, --help      Show this help',
+  '',
+  'exit codes: 0 chain valid (an empty file is valid, 0 entries) ·',
+  '            1 verification failure or unreadable file · 2 usage error',
+].join('\n');
+
+export const BROWSER_RECEIPTS_VERIFY_USAGE = [
+  'usage: dirgha browser receipts verify <path> [--json]',
+  '',
+  'Verify a hash-chained browser receipts JSONL file offline, read-only.',
+  'Each entry must have all v1 fields, `prevHash` must chain from genesis',
+  '(`null` for the first entry, then the previous entry\'s `hash`), and',
+  '`hash` must equal sha256Hex(canonicalizeJcs(entry without hash)).',
+  'The first failure stops the scan; `outcomes` counts only the verified',
+  'prefix before it. Reasons: hash-mismatch · chain-break ·',
+  'malformed-json · missing-fields. An empty file is valid (0 entries).',
+  '',
+  '  --json          Machine-readable: {path,valid,entries,verifiedEntries,',
+  '                  outcomes:{completed,blocked,error},firstBadLine,',
+  '                  firstBadIndex,reason,detail} (firstBadLine is 1-based,',
+  '                  firstBadIndex 0-based; both null when valid)',
+  '  -h, --help      Show this help',
+  '',
+  'exit codes: 0 chain valid (incl. empty file) ·',
+  '            1 verification failure or unreadable file · 2 usage error',
+].join('\n');
+
+/** Why a receipts chain failed verification (`unreadable` is runner-level). */
+export type BrowserReceiptsVerifyReason =
+  | 'malformed-json'
+  | 'missing-fields'
+  | 'chain-break'
+  | 'hash-mismatch'
+  | 'unreadable';
+
+export interface BrowserReceiptsVerifyResult {
+  valid: boolean;
+  /** Non-empty JSONL lines in the file (blank lines are ignored, as in slice 3). */
+  entries: number;
+  /** Entries that passed every check before the first failure. */
+  verifiedEntries: number;
+  /** Per-outcome counts over the verified prefix only. */
+  outcomes: Record<BrowserReceiptOutcome, number>;
+  /** 1-based line of the first bad entry, or null when valid/unreadable. */
+  firstBadLine: number | null;
+  /** 0-based index of the first bad entry, or null when valid/unreadable. */
+  firstBadIndex: number | null;
+  reason: BrowserReceiptsVerifyReason | null;
+  detail: string | null;
+}
+
+/**
+ * Validate the required v1 fields of one parsed entry. Returns a
+ * detail message for the first problem, or null when the shape is
+ * complete. Extra fields are tolerated: they are covered by `hash`.
+ */
+function browserReceiptFieldError(rec: Record<string, unknown>): string | null {
+  if (rec.v !== 1) return 'missing or invalid field "v" (expected 1)';
+  if (typeof rec.ts !== 'string' || rec.ts.length === 0) {
+    return 'missing or invalid field "ts" (expected a timestamp string)';
+  }
+  if (typeof rec.url !== 'string') return 'missing or invalid field "url" (expected a string)';
+  if (rec.finalUrl !== null && typeof rec.finalUrl !== 'string') {
+    return 'missing or invalid field "finalUrl" (expected a string or null)';
+  }
+  if (!Array.isArray(rec.actions)) {
+    return 'missing or invalid field "actions" (expected an array)';
+  }
+  const gates: readonly string[] = ['allow', 'approval-advisory', 'blocked-enforce', 'denied'];
+  for (let a = 0; a < rec.actions.length; a++) {
+    const action = rec.actions[a] as unknown;
+    if (typeof action !== 'object' || action === null || Array.isArray(action)) {
+      return `actions[${a}] is not an object`;
+    }
+    const act = action as Record<string, unknown>;
+    if (act.kind !== 'goto' && act.kind !== 'click' && act.kind !== 'type') {
+      return `actions[${a}] missing or invalid field "kind"`;
+    }
+    if (act.selector !== null && typeof act.selector !== 'string') {
+      return `actions[${a}] missing or invalid field "selector"`;
+    }
+    if (typeof act.ok !== 'boolean') return `actions[${a}] missing or invalid field "ok"`;
+    if (typeof act.gate !== 'string' || !gates.includes(act.gate)) {
+      return `actions[${a}] missing or invalid field "gate"`;
+    }
+  }
+  if (rec.outcome !== 'completed' && rec.outcome !== 'blocked' && rec.outcome !== 'error') {
+    return 'missing or invalid field "outcome" (expected completed|blocked|error)';
+  }
+  if (typeof rec.exitCode !== 'number' || !Number.isInteger(rec.exitCode)) {
+    return 'missing or invalid field "exitCode" (expected an integer)';
+  }
+  if (
+    rec.prevHash !== null &&
+    (typeof rec.prevHash !== 'string' || !RECEIPT_HASH_RE.test(rec.prevHash))
+  ) {
+    return 'missing or invalid field "prevHash" (expected null or a sha256 hex string)';
+  }
+  if (typeof rec.hash !== 'string' || !RECEIPT_HASH_RE.test(rec.hash)) {
+    return 'missing or invalid field "hash" (expected a sha256 hex string)';
+  }
+  return null;
+}
+
+/**
+ * Verify a whole receipts file's text (pure; no I/O). Extends the
+ * slice-3 single-entry `verifyBrowserReceipt` with field validation
+ * and `prevHash` chaining. Check order per entry is deliberate:
+ * malformed JSON → missing fields → chain break → hash mismatch, so a
+ * deleted entry surfaces as a chain break at the following entry
+ * (whose own hash still recomputes) and an edited field surfaces as a
+ * hash mismatch. Blank lines are ignored, mirroring the slice-3
+ * last-line reader; indices count non-empty lines only.
+ */
+export function verifyBrowserReceiptChain(text: string): BrowserReceiptsVerifyResult {
+  const lines = text.split('\n').map((l) => l.trim()).filter((l) => l.length > 0);
+  const outcomes: Record<BrowserReceiptOutcome, number> = {
+    completed: 0,
+    blocked: 0,
+    error: 0,
+  };
+  let prevHash: string | null = null;
+  let verifiedEntries = 0;
+  const fail = (
+    index: number,
+    reason: BrowserReceiptsVerifyReason,
+    detail: string,
+  ): BrowserReceiptsVerifyResult => ({
+    valid: false,
+    entries: lines.length,
+    verifiedEntries,
+    outcomes,
+    firstBadLine: index + 1,
+    firstBadIndex: index,
+    reason,
+    detail,
+  });
+
+  for (let i = 0; i < lines.length; i++) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(lines[i]);
+    } catch {
+      return fail(i, 'malformed-json', `line ${i + 1} is not valid JSON`);
+    }
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      return fail(i, 'missing-fields', 'entry is not a JSON object');
+    }
+    const rec = parsed as Record<string, unknown>;
+    const fieldError = browserReceiptFieldError(rec);
+    if (fieldError) return fail(i, 'missing-fields', fieldError);
+    if (rec.prevHash !== prevHash) {
+      return fail(
+        i,
+        'chain-break',
+        i === 0
+          ? `genesis entry prevHash must be null (got ${JSON.stringify(rec.prevHash)})`
+          : 'prevHash does not match the previous entry\'s hash',
+      );
+    }
+    if (!verifyBrowserReceipt(parsed)) {
+      return fail(
+        i,
+        'hash-mismatch',
+        'hash does not match the recomputed sha256 of the canonical entry without hash',
+      );
+    }
+    outcomes[rec.outcome as BrowserReceiptOutcome]++;
+    verifiedEntries++;
+    prevHash = rec.hash as string;
+  }
+
+  return {
+    valid: true,
+    entries: lines.length,
+    verifiedEntries,
+    outcomes,
+    firstBadLine: null,
+    firstBadIndex: null,
+    reason: null,
+    detail: null,
+  };
+}
+
+export interface BrowserReceiptsArgs {
+  subcommand?: 'verify';
+  path?: string;
+  json: boolean;
+  help: boolean;
+  helpTopic?: 'verify';
+  error?: string;
+}
+
+/**
+ * Pure argv parser for the tail after `browser receipts` (hooks-style:
+ * `argv[0]` is the sub-subcommand). Never throws. Help wins over
+ * errors, matching `parseHooksArgs`.
+ */
+export function parseBrowserReceiptsArgs(argv: string[]): BrowserReceiptsArgs {
+  const out: BrowserReceiptsArgs = { json: false, help: false };
+  if (argv.includes('--help') || argv.includes('-h') || argv[0] === 'help') {
+    out.help = true;
+    if (argv[0] === 'verify') out.helpTopic = 'verify';
+    return out;
+  }
+  if (argv.length === 0) {
+    return { ...out, error: 'missing subcommand (expected verify)' };
+  }
+  if (argv[0] !== 'verify') {
+    return { ...out, error: `unknown subcommand "${argv[0]}" (expected verify)` };
+  }
+  out.subcommand = 'verify';
+
+  const positionals: string[] = [];
+  let endOfFlags = false;
+  for (let i = 1; i < argv.length; i++) {
+    const arg = argv[i];
+    if (endOfFlags) {
+      positionals.push(arg);
+      continue;
+    }
+    if (arg === '--') {
+      endOfFlags = true;
+      continue;
+    }
+    if (arg === '--json') {
+      out.json = true;
+      continue;
+    }
+    if (arg.startsWith('--json=')) {
+      const raw = arg.slice('--json='.length);
+      if (raw === 'true' || raw === '1') out.json = true;
+      else if (raw === 'false' || raw === '0') out.json = false;
+      else return { ...out, error: `--json expects a boolean value (got "${raw}")` };
+      continue;
+    }
+    if (arg.startsWith('-') && arg.length > 1) {
+      return { ...out, error: `unknown option: ${arg}` };
+    }
+    positionals.push(arg);
+  }
+
+  if (positionals.length === 0) {
+    return { ...out, error: 'missing <path> (receipts JSONL file to verify)' };
+  }
+  if (positionals.length > 1) {
+    return { ...out, error: `expected exactly one <path>, got ${positionals.length}` };
+  }
+  out.path = positionals[0];
+  return out;
+}
+
+function browserReceiptsUsageFor(args: BrowserReceiptsArgs): string {
+  return args.helpTopic === 'verify' || args.subcommand === 'verify'
+    ? BROWSER_RECEIPTS_VERIFY_USAGE
+    : BROWSER_RECEIPTS_USAGE;
+}
+
+function formatReceiptOutcomes(outcomes: Record<BrowserReceiptOutcome, number>): string {
+  return `completed: ${outcomes.completed}, blocked: ${outcomes.blocked}, error: ${outcomes.error}`;
+}
+
+function printBrowserReceiptsVerifyResult(
+  path: string,
+  result: BrowserReceiptsVerifyResult,
+  json: boolean,
+): void {
+  if (json) {
+    stdout.write(`${JSON.stringify({ path, ...result })}\n`);
+    return;
+  }
+  // Plain text only (no ANSI, like the rest of this file): captured
+  // output stays parseable on and off a TTY.
+  stdout.write(`browser receipts verify: ${path}\n`);
+  if (result.valid) {
+    stdout.write(
+      `valid: ${result.verifiedEntries} entries (${formatReceiptOutcomes(result.outcomes)})\n`,
+    );
+    return;
+  }
+  if (result.reason === 'unreadable') {
+    stdout.write(`invalid: unreadable: ${result.detail}\n`);
+  } else {
+    stdout.write(
+      `invalid: ${result.reason} at line ${result.firstBadLine} (index ${result.firstBadIndex}): ${result.detail}\n`,
+    );
+  }
+  stdout.write(
+    `entries: ${result.entries}, verified: ${result.verifiedEntries} (${formatReceiptOutcomes(result.outcomes)})\n`,
+  );
+}
+
+async function runBrowserReceiptsVerify(args: BrowserReceiptsArgs, cwd: string): Promise<number> {
+  const path = resolve(cwd, args.path as string);
+  let text: string;
+  try {
+    text = await readFile(path, 'utf8');
+  } catch (err) {
+    const result: BrowserReceiptsVerifyResult = {
+      valid: false,
+      entries: 0,
+      verifiedEntries: 0,
+      outcomes: { completed: 0, blocked: 0, error: 0 },
+      firstBadLine: null,
+      firstBadIndex: null,
+      reason: 'unreadable',
+      detail: `cannot read receipts file: ${describeError(err)}`,
+    };
+    printBrowserReceiptsVerifyResult(path, result, args.json);
+    return 1;
+  }
+  const result = verifyBrowserReceiptChain(text);
+  printBrowserReceiptsVerifyResult(path, result, args.json);
+  return result.valid ? 0 : 1;
+}
+
+/** Tail after `browser receipts`: help first (zero side effects), usage errors exit 2. */
+async function runBrowserReceipts(argv: string[], cwd: string): Promise<number> {
+  const args = parseBrowserReceiptsArgs(argv);
+  if (args.help) {
+    stdout.write(`${browserReceiptsUsageFor(args)}\n`);
+    return 0;
+  }
+  if (args.error) {
+    stderr.write(`dirgha browser receipts: ${args.error}\n${browserReceiptsUsageFor(args)}\n`);
+    return 2;
+  }
+  return runBrowserReceiptsVerify(args, cwd);
+}
+
 /** `--json` success output (slice-1/2 keys plus slice-3 additive receipts). */
 export interface BrowserResult {
   url: string;
@@ -1261,6 +1641,13 @@ export const browserSubcommand: Subcommand = {
   name: 'browser',
   description: 'Navigate tinybrowser to a URL, optionally click/type, and save a PNG screenshot',
   async run(argv, ctx): Promise<number> {
+    // Slice-4 sub-subcommand, scoped like hooks' `list|test`: only a
+    // leading `receipts` token delegates here. A bare `receipts`
+    // positional previously failed URL validation (exit 1), so no
+    // valid navigate invocation is shadowed by this dispatch.
+    if (argv[0] === 'receipts') {
+      return runBrowserReceipts(argv.slice(1), ctx.cwd);
+    }
     // Help first (T-333 pattern): zero side effects — do not even probe
     // the tinybrowser binary, load config, or touch the filesystem.
     if (argv.includes('--help') || argv.includes('-h')) {
