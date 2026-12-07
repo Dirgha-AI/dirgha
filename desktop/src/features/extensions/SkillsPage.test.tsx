@@ -85,7 +85,7 @@ class SkillsRuntime {
         warnings: [],
         catalogRevision: `sha256:${"b".repeat(64)}`,
         authoringSkillId: null,
-      } as MethodResults[M];
+      } as unknown as MethodResults[M];
     }
     if (method === "skill/read") {
       return { skill: this.detail } as MethodResults[M];
