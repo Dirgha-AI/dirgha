@@ -80,13 +80,15 @@ export interface TinkerJobReceipt {
   /** SHA-256 over the canonical body (everything except hash/signature). */
   hash: string;
   signature_algorithm?: "RFC8785-Ed25519";
+  /** Signature algorithm identifier, inside the signed bytes. Absent on legacy receipts. */
+  alg?: "ed25519";
   signer_key_fingerprint?: string;
   signature?: string;
 }
 
 type ReceiptPayload = Omit<
   TinkerJobReceipt,
-  "hash" | "signature" | "signature_algorithm" | "signer_key_fingerprint"
+  "hash" | "signature" | "signature_algorithm" | "alg" | "signer_key_fingerprint"
 >;
 
 export interface TinkerReceiptInput {
@@ -143,6 +145,7 @@ const RECEIPT_FIELDS = new Set([
   "endedAt",
   "hash",
   "signature_algorithm",
+  "alg",
   "signer_key_fingerprint",
   "signature",
 ]);

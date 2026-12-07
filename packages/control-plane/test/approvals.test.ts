@@ -206,6 +206,7 @@ describe("approvals", () => {
       action: approval.action,
       target: approval.target,
       actionHash,
+      alg: "ed25519",
     };
     assert.equal(verifyCanonical(payload, approval.decisionSignature as string, key.publicKeyPem), true);
 
@@ -217,6 +218,7 @@ describe("approvals", () => {
     ) as Record<string, unknown>;
     assert.equal(ticket.ticketVersion, "lokahi.s2.v1");
     assert.equal(ticket.actionHash, actionHash);
+    assert.equal(ticket.alg, "ed25519");
     assert.equal(ticket.signature, approval.decisionSignature);
 
     const decidedEvent = server.repo

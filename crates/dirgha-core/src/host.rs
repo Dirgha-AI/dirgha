@@ -34,6 +34,71 @@ pub const CONTAINMENT_NONE: &str = "none";
 /// The chain's parent hash for `seq == 0`.
 pub const GENESIS_HASH: &str = "0000000000000000000000000000000000000000000000000000000000000000";
 
+/// Signature algorithm identifier for receipts and approval envelopes sealed today.
+pub const SIGNATURE_ALG_ED25519: &str = "ed25519";
+/// Reserved post-quantum algorithm identifiers (crypto agility seam). Recognised and
+/// versioned, but deliberately not yet implemented: verifiers must refuse them with an
+/// explicit error, never silently fall back to Ed25519.
+pub const SIGNATURE_ALG_ML_DSA_44: &str = "ml-dsa-44";
+/// Reserved post-quantum algorithm identifier; see [`SIGNATURE_ALG_ML_DSA_44`].
+pub const SIGNATURE_ALG_ML_DSA_65: &str = "ml-dsa-65";
+
+/// A recognised signature algorithm, parsed from the `alg` field of a signed envelope.
+///
+/// `alg` is part of the signed bytes for every envelope that carries it, so dispatching on
+/// it cannot be used to downgrade a signature. Envelopes that predate the field carry no
+/// `alg` at all; [`SignatureAlg::resolve`] maps that absence to Ed25519 (the only algorithm
+/// that existed then), which keeps legacy receipts verifiable under their original bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignatureAlg {
+    Ed25519,
+    MlDsa44,
+    MlDsa65,
+}
+
+impl SignatureAlg {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            SignatureAlg::Ed25519 => SIGNATURE_ALG_ED25519,
+            SignatureAlg::MlDsa44 => SIGNATURE_ALG_ML_DSA_44,
+            SignatureAlg::MlDsa65 => SIGNATURE_ALG_ML_DSA_65,
+        }
+    }
+
+    /// Parse a recognised `alg` identifier. Recognition is not implementation: the ML-DSA
+    /// identifiers parse here and are then refused by `ensure_implemented`.
+    pub fn parse(raw: &str) -> Result<Self, HostError> {
+        match raw {
+            SIGNATURE_ALG_ED25519 => Ok(SignatureAlg::Ed25519),
+            SIGNATURE_ALG_ML_DSA_44 => Ok(SignatureAlg::MlDsa44),
+            SIGNATURE_ALG_ML_DSA_65 => Ok(SignatureAlg::MlDsa65),
+            other => Err(HostError::UnsupportedSignatureAlg { alg: other.to_string() }),
+        }
+    }
+
+    /// Resolve the `alg` field of an envelope: absent means a legacy Ed25519 envelope.
+    pub fn resolve(raw: Option<&str>) -> Result<Self, HostError> {
+        match raw {
+            None => Ok(SignatureAlg::Ed25519),
+            Some(value) => Self::parse(value),
+        }
+    }
+
+    pub fn is_implemented(&self) -> bool {
+        matches!(self, SignatureAlg::Ed25519)
+    }
+
+    /// Fail closed on recognised-but-not-yet-implemented algorithms, with an explicit
+    /// error rather than a silent Ed25519 fallback.
+    pub fn ensure_implemented(&self) -> Result<(), HostError> {
+        if self.is_implemented() {
+            Ok(())
+        } else {
+            Err(HostError::UnimplementedSignatureAlg { alg: self.as_str().to_string() })
+        }
+    }
+}
+
 /// Failures that must abort an action instead of degrading it.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum HostError {
@@ -45,6 +110,10 @@ pub enum HostError {
     HostMismatch { envelope: String, host: String },
     #[error("SIGNATURE_MISMATCH: action envelope '{action_id}' did not verify against the registered host key")]
     SignatureMismatch { action_id: String },
+    #[error("SIGNATURE_ALG_UNSUPPORTED: '{alg}' is not a recognised signature algorithm")]
+    UnsupportedSignatureAlg { alg: String },
+    #[error("SIGNATURE_ALG_UNIMPLEMENTED: '{alg}' is a recognised signature algorithm with no verifier implemented yet")]
+    UnimplementedSignatureAlg { alg: String },
     #[error("VERB_NOT_SUPPORTED: host '{host}' does not advertise verb '{verb}'")]
     VerbNotSupported { host: String, verb: String },
     #[error("RECEIPT_CHAIN_BROKEN: {reason} (seq {seq})")]
@@ -186,6 +255,10 @@ pub struct ActionEnvelope {
     pub command: String,
     pub timeout_ms: u64,
     pub issued_at_unix: u64,
+    /// Signature algorithm identifier (`ed25519` today; `ml-dsa-44`/`ml-dsa-65` reserved).
+    /// Absent on legacy envelopes, which verify as Ed25519 under their original bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alg: Option<String>,
     pub signer_public_key_hex: String,
     pub signature_hex: String,
 }
@@ -208,24 +281,31 @@ impl ActionEnvelope {
             command: command.into(),
             timeout_ms,
             issued_at_unix,
+            alg: None,
             signer_public_key_hex: String::new(),
             signature_hex: String::new(),
         })
     }
 
     /// Canonical bytes the signature covers: newline-joined fields, no JSON, so field order or
-    /// whitespace in transit can never change the meaning of a signature.
+    /// whitespace in transit can never change the meaning of a signature. New envelopes carry
+    /// `alg` as the final signed line; legacy envelopes (no `alg`) keep their original bytes.
     pub fn signing_message(&self) -> Vec<u8> {
-        format!(
+        let base = format!(
             "dirgha.host.action/v1\n{}\n{}\n{}\n{}\n{}\n{}",
             self.action_id, self.host_id, self.verb, self.command, self.timeout_ms, self.issued_at_unix
-        )
-        .into_bytes()
+        );
+        match &self.alg {
+            Some(alg) => format!("{base}\n{alg}").into_bytes(),
+            None => base.into_bytes(),
+        }
     }
 
     /// Sign with the operator credential (K2). Any key can sign here; whether the host accepts
-    /// it is decided by the keys its manifest registered.
+    /// it is decided by the keys its manifest registered. New signatures always name their
+    /// algorithm in `alg`, inside the signed bytes.
     pub fn sign(mut self, key: &SigningKey) -> Result<Self, HostError> {
+        self.alg = Some(SIGNATURE_ALG_ED25519.to_string());
         self.signer_public_key_hex = hex::encode(key.verifying_key().to_bytes());
         self.signature_hex = hex::encode(key.sign(&self.signing_message()).to_bytes());
         Ok(self)
@@ -243,6 +323,10 @@ impl ActionEnvelope {
         if !authorized_signer_keys.iter().any(|k| k == &self.signer_public_key_hex) {
             return Err(HostError::SignatureMismatch { action_id: self.action_id.clone() });
         }
+        // Dispatch on the signed `alg` before any cryptographic check: unknown algorithms
+        // fail closed, and reserved ML-DSA identifiers get an explicit unimplemented error
+        // instead of a silent Ed25519 fallback.
+        SignatureAlg::resolve(self.alg.as_deref())?.ensure_implemented()?;
         let registered = verifying_key_from_hex(&self.signer_public_key_hex)?;
         let sig_bytes = hex::decode(&self.signature_hex)
             .map_err(|_| HostError::SignatureMismatch { action_id: self.action_id.clone() })?;
@@ -277,6 +361,12 @@ pub struct Receipt {
     pub completed_at_unix: u64,
     pub prev_hash: String,
     pub entry_hash: String,
+    /// Signature algorithm identifier (`ed25519` today; `ml-dsa-44`/`ml-dsa-65` reserved).
+    /// Included in the hashed chain material for every receipt that carries it, so the
+    /// signature covers it. Absent on legacy receipts, which verify as Ed25519 under the
+    /// original (algorithm-free) chain material.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alg: Option<String>,
     pub ed25519_pubkey_hex: String,
     pub ed25519_sig_hex: String,
 }
@@ -318,6 +408,7 @@ impl Receipt {
             completed_at_unix: body.completed_at_unix,
             prev_hash: body.prev_hash,
             entry_hash: String::new(),
+            alg: Some(SIGNATURE_ALG_ED25519.to_string()),
             ed25519_pubkey_hex: hex::encode(key.verifying_key().to_bytes()),
             ed25519_sig_hex: String::new(),
         };
@@ -327,7 +418,7 @@ impl Receipt {
     }
 
     fn chain_material(&self) -> String {
-        format!(
+        let base = format!(
             "dirgha.host.receipt/v1\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
             self.seq,
             self.host_id,
@@ -342,7 +433,14 @@ impl Receipt {
             self.duration_ms,
             self.completed_at_unix,
             self.prev_hash
-        )
+        );
+        // `alg` rides in the chain material (and therefore in `entry_hash`, which is what
+        // the signature covers) for every receipt that carries it. Legacy receipts without
+        // the field reproduce their original hash exactly.
+        match &self.alg {
+            Some(alg) => format!("{base}\n{alg}"),
+            None => base,
+        }
     }
 
     pub fn compute_hash(&self) -> String {
@@ -350,6 +448,10 @@ impl Receipt {
     }
 
     pub fn verify_signature(&self, key: &VerifyingKey) -> Result<(), HostError> {
+        // Dispatch on the signed `alg` first: unknown algorithms fail closed, reserved
+        // ML-DSA identifiers get an explicit unimplemented error (never an Ed25519
+        // fallback), and a legacy receipt with no field resolves to Ed25519.
+        SignatureAlg::resolve(self.alg.as_deref())?.ensure_implemented()?;
         let mismatch = || HostError::SignatureMismatch { action_id: self.action_id.clone() };
         let sig_bytes = hex::decode(&self.ed25519_sig_hex).map_err(|_| mismatch())?;
         let sig_arr: [u8; 64] = sig_bytes.try_into().map_err(|_| mismatch())?;
@@ -539,6 +641,107 @@ mod tests {
         let mut edited = receipt;
         edited.containment = "sandboxed".into();
         assert!(verify_receipt_chain(&[edited], &key.verifying_key()).is_err(), "the tier cannot be edited after the fact");
+    }
+
+    #[test]
+    fn receipt_alg_is_signed_dispatched_and_legacy_compatible() {
+        let (host, key) = host_and_key();
+        let receipt = Receipt::seal(ReceiptBody {
+            seq: 0,
+            host_id: host.id.clone(),
+            action_id: "a0".into(),
+            verb: "run".into(),
+            containment: CONTAINMENT_NONE.to_string(),
+            command: "echo one".into(),
+            exit_code: Some(0),
+            stdout: "one".into(),
+            stderr: String::new(),
+            timed_out: false,
+            duration_ms: 1,
+            completed_at_unix: 10,
+            prev_hash: GENESIS_HASH.to_string(),
+        }, &key);
+
+        // Round-trip: new receipts always name their algorithm, and it survives JSON.
+        assert_eq!(receipt.alg.as_deref(), Some(SIGNATURE_ALG_ED25519));
+        let json = serde_json::to_string(&receipt).unwrap();
+        assert!(json.contains(r#""alg":"ed25519""#), "new receipts carry alg: {json}");
+        let parsed: Receipt = serde_json::from_str(&json).unwrap();
+        assert!(verify_receipt_chain(&[parsed], &key.verifying_key()).is_ok());
+
+        // Legacy: a receipt sealed before `alg` existed (signed over the original
+        // algorithm-free chain material, no field on the wire) still verifies.
+        let mut legacy = receipt.clone();
+        legacy.alg = None;
+        legacy.entry_hash = legacy.compute_hash();
+        legacy.ed25519_sig_hex = hex::encode(key.sign(legacy.entry_hash.as_bytes()).to_bytes());
+        let legacy_json = serde_json::to_string(&legacy).unwrap();
+        assert!(!legacy_json.contains("\"alg\""), "legacy receipts carry no alg field: {legacy_json}");
+        let parsed_legacy: Receipt = serde_json::from_str(&legacy_json).unwrap();
+        assert_eq!(parsed_legacy.alg, None);
+        assert!(
+            verify_receipt_chain(&[parsed_legacy], &key.verifying_key()).is_ok(),
+            "a legacy receipt without alg verifies as ed25519"
+        );
+
+        // `alg` is covered by the signature: changing it (or stripping it) breaks the
+        // recomputed chain hash, and dispatch refuses reserved ML-DSA ids explicitly.
+        let mut tampered = receipt.clone();
+        tampered.alg = Some(SIGNATURE_ALG_ML_DSA_44.to_string());
+        assert!(matches!(
+            tampered.verify_signature(&key.verifying_key()),
+            Err(HostError::UnimplementedSignatureAlg { alg }) if alg == SIGNATURE_ALG_ML_DSA_44
+        ));
+        assert!(
+            verify_receipt_chain(&[tampered], &key.verifying_key()).is_err(),
+            "tampering alg must fail verification"
+        );
+        let mut stripped = receipt.clone();
+        stripped.alg = None;
+        assert!(
+            verify_receipt_chain(&[stripped], &key.verifying_key()).is_err(),
+            "stripping alg from a new receipt must fail verification"
+        );
+
+        // Unknown algorithms are rejected fail-closed with their own error, and the
+        // other reserved ML-DSA identifier is likewise explicit (never a fallback).
+        let mut unknown = receipt.clone();
+        unknown.alg = Some("rsa-2048".to_string());
+        assert!(matches!(
+            unknown.verify_signature(&key.verifying_key()),
+            Err(HostError::UnsupportedSignatureAlg { alg }) if alg == "rsa-2048"
+        ));
+        assert!(verify_receipt_chain(&[unknown], &key.verifying_key()).is_err());
+        let mut future = receipt.clone();
+        future.alg = Some(SIGNATURE_ALG_ML_DSA_65.to_string());
+        assert!(matches!(
+            future.verify_signature(&key.verifying_key()),
+            Err(HostError::UnimplementedSignatureAlg { .. })
+        ));
+
+        // The approval envelope follows the same rules.
+        let operator = SigningKey::from_bytes(&[5u8; 32]);
+        let authorized = vec![hex::encode(operator.verifying_key().to_bytes())];
+        let envelope = ActionEnvelope::unsigned(&host, "run", "echo hi", 1_000, 1).unwrap().sign(&operator).unwrap();
+        assert_eq!(envelope.alg.as_deref(), Some(SIGNATURE_ALG_ED25519));
+        assert!(envelope.verify(&host, &authorized).is_ok());
+        let mut alg_tampered = envelope.clone();
+        alg_tampered.alg = Some(SIGNATURE_ALG_ML_DSA_44.to_string());
+        assert!(matches!(
+            alg_tampered.verify(&host, &authorized),
+            Err(HostError::UnimplementedSignatureAlg { .. })
+        ));
+        let mut unknown_env = envelope.clone();
+        unknown_env.alg = Some("nope".to_string());
+        assert!(matches!(
+            unknown_env.verify(&host, &authorized),
+            Err(HostError::UnsupportedSignatureAlg { .. })
+        ));
+        // A legacy envelope signed over the algorithm-free bytes still verifies.
+        let mut legacy_env = ActionEnvelope::unsigned(&host, "run", "echo hi", 1_000, 1).unwrap();
+        legacy_env.signer_public_key_hex = hex::encode(operator.verifying_key().to_bytes());
+        legacy_env.signature_hex = hex::encode(operator.sign(&legacy_env.signing_message()).to_bytes());
+        assert!(legacy_env.verify(&host, &authorized).is_ok(), "a legacy envelope without alg verifies as ed25519");
     }
 
     #[test]

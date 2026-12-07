@@ -13,7 +13,7 @@ pub mod segment;
 pub use segment::{verify_anchored_run, Anchor, AnchorReport, Segment, SegmentHead};
 pub use host::{
     verify_receipt_chain, ActionEnvelope, Host, HostError, HostManifest, Observation as HostObservation, Receipt,
-    ReceiptBody,
+    ReceiptBody, SignatureAlg, SIGNATURE_ALG_ED25519, SIGNATURE_ALG_ML_DSA_44, SIGNATURE_ALG_ML_DSA_65,
 };
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use serde::{Deserialize, Serialize};

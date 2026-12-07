@@ -78,6 +78,39 @@ export interface Ed25519Keypair {
 /**
  * Generate a fresh Ed25519 policy-signing keypair (OS CSPRNG via OpenSSL/Node crypto).
  */
+/**
+ * Signature algorithm identifiers carried in the signed envelope's `alg` field.
+ * `ed25519` is implemented today; the ML-DSA ids are recognised and reserved for the
+ * post-quantum migration — verifiers refuse them with an explicit error and never fall
+ * back to Ed25519 silently.
+ */
+export type SignatureAlg = "ed25519" | "ml-dsa-44" | "ml-dsa-65";
+
+export const SIGNATURE_ALG_ED25519: SignatureAlg = "ed25519";
+export const SIGNATURE_ALG_ML_DSA_44: SignatureAlg = "ml-dsa-44";
+export const SIGNATURE_ALG_ML_DSA_65: SignatureAlg = "ml-dsa-65";
+
+export type SignatureAlgResolution =
+  | { ok: true; alg: SignatureAlg }
+  | { ok: false; reason: string };
+
+/**
+ * Dispatch on an envelope's `alg` field, fail-closed.
+ *
+ * Absent `alg` is a legacy envelope signed before the field existed and resolves to
+ * Ed25519 (its signed bytes then also carry no `alg`, so its signature still verifies
+ * exactly as issued). A present but unknown value is rejected, and the reserved ML-DSA
+ * identifiers resolve to an explicit unimplemented error — never an Ed25519 fallback.
+ */
+export function resolveSignatureAlg(value: unknown): SignatureAlgResolution {
+  if (value === undefined) return { ok: true, alg: SIGNATURE_ALG_ED25519 };
+  if (value === SIGNATURE_ALG_ED25519) return { ok: true, alg: SIGNATURE_ALG_ED25519 };
+  if (value === SIGNATURE_ALG_ML_DSA_44 || value === SIGNATURE_ALG_ML_DSA_65) {
+    return { ok: false, reason: `signature_alg_unimplemented:${String(value)}` };
+  }
+  return { ok: false, reason: `unsupported_signature_alg:${String(value)}` };
+}
+
 export function generateEd25519Keypair(): Ed25519Keypair {
   const { publicKey, privateKey } = generateKeyPairSync("ed25519", {
     publicKeyEncoding: { type: "spki", format: "pem" },
@@ -104,6 +137,8 @@ export interface SignedManifestResult<T extends Record<string, unknown>> {
   signedManifest: T & {
     signature: string;
     signature_algorithm: "RFC8785-Ed25519";
+    /** Signature algorithm identifier, inside the signed bytes. */
+    alg: "ed25519";
     signer_key_fingerprint: string;
   };
   canonicalPayloadSha256: string;
@@ -123,6 +158,7 @@ export function signManifestEd25519<T extends Record<string, unknown>>(
   const bodyToSign = {
     ...stripSignatureFields(manifest),
     signature_algorithm: "RFC8785-Ed25519" as const,
+    alg: SIGNATURE_ALG_ED25519 as "ed25519",
     signer_key_fingerprint: fingerprint,
   };
   const canonical = canonicalizeJcs(bodyToSign);
@@ -134,6 +170,7 @@ export function signManifestEd25519<T extends Record<string, unknown>>(
     signedManifest: {
       ...(bodyToSign as unknown as T),
       signature_algorithm: "RFC8785-Ed25519",
+      alg: SIGNATURE_ALG_ED25519 as "ed25519",
       signer_key_fingerprint: fingerprint,
       signature,
     },
@@ -146,6 +183,8 @@ export interface ManifestSignatureVerification {
   reason?: string;
   canonicalPayloadSha256?: string;
   signerKeyFingerprint?: string;
+  /** The dispatched signature algorithm (`ed25519`), including the legacy default. */
+  alg?: SignatureAlg;
 }
 
 /**
@@ -156,6 +195,13 @@ export function verifyManifestEd25519(
   manifest: Record<string, unknown>,
   publicKeyPem: string,
 ): ManifestSignatureVerification {
+  // Dispatch on the signed `alg` field first: unknown algorithms fail closed and
+  // reserved ML-DSA identifiers are an explicit unimplemented error, never a silent
+  // Ed25519 fallback. Absent `alg` resolves to legacy Ed25519.
+  const algResolution = resolveSignatureAlg(manifest.alg);
+  if (!algResolution.ok) {
+    return { valid: false, reason: algResolution.reason };
+  }
   const rawSig = manifest.signature;
   if (typeof rawSig !== "string" || !rawSig.startsWith("ed25519:")) {
     return {
@@ -198,6 +244,7 @@ export function verifyManifestEd25519(
       valid: true,
       canonicalPayloadSha256: sha256Hex(payloadBytes),
       signerKeyFingerprint: expectedFingerprint,
+      alg: algResolution.alg,
     };
   } catch (err) {
     return {
@@ -240,6 +287,7 @@ export interface ComplianceEvidencePack {
   };
   evidence_sha256: string;
   signature_algorithm?: "RFC8785-Ed25519";
+  alg?: "ed25519";
   signer_key_fingerprint?: string;
   signature?: string;
 }

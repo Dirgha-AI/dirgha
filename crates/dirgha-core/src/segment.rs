@@ -11,7 +11,7 @@
 //! and the root covers exactly that ordered list. Nothing here signs on behalf of a host: a head
 //! is only ever sealed with that host's own key.
 
-use crate::host::{HostError, Receipt, GENESIS_HASH};
+use crate::host::{HostError, Receipt, SignatureAlg, SIGNATURE_ALG_ED25519, GENESIS_HASH};
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -29,6 +29,10 @@ pub struct SegmentHead {
     pub segment_seq: u64,
     pub entry_count: u64,
     pub head_hash: String,
+    /// Signature algorithm identifier, inside the signed bytes when present. Absent on
+    /// legacy heads, which verify as Ed25519 under their original bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alg: Option<String>,
     pub ed25519_pubkey_hex: String,
     pub ed25519_sig_hex: String,
 }
@@ -60,6 +64,7 @@ impl SegmentHead {
             segment_seq,
             entry_count: receipts.len() as u64,
             head_hash: Self::head_hash_of(receipts),
+            alg: Some(SIGNATURE_ALG_ED25519.to_string()),
             ed25519_pubkey_hex: hex::encode(key.verifying_key().to_bytes()),
             ed25519_sig_hex: String::new(),
         };
@@ -70,15 +75,22 @@ impl SegmentHead {
     /// Signed bytes. The host id is inside them, which is what makes a relabelled head
     /// unverifiable without the other host's key.
     pub fn signing_message(&self) -> Vec<u8> {
-        format!(
+        let base = format!(
             "{SEGMENT_HEAD_SCHEMA}\n{}\n{}\n{}\n{}",
             self.host_id, self.segment_seq, self.entry_count, self.head_hash
-        )
-        .into_bytes()
+        );
+        match &self.alg {
+            Some(alg) => format!("{base}\n{alg}").into_bytes(),
+            None => base.into_bytes(),
+        }
     }
 
     /// Verify under the key registered for the host this head names.
     pub fn verify(&self, key: &VerifyingKey) -> Result<(), HostError> {
+        // Same fail-closed dispatch as receipts: unknown `alg` is refused, reserved
+        // ML-DSA identifiers are an explicit unimplemented error, absent means legacy
+        // Ed25519.
+        SignatureAlg::resolve(self.alg.as_deref())?.ensure_implemented()?;
         let mismatch = || HostError::ChainBroken {
             seq: self.segment_seq,
             reason: format!("segment head for '{}' does not verify under its registered key", self.host_id),
@@ -325,6 +337,7 @@ mod tests {
             segment_seq: 0,
             entry_count: receipts.len() as u64,
             head_hash: SegmentHead::head_hash_of(&receipts),
+            alg: Some(SIGNATURE_ALG_ED25519.to_string()),
             ed25519_pubkey_hex: hex::encode(b.key.verifying_key().to_bytes()),
             ed25519_sig_hex: String::new(),
         };

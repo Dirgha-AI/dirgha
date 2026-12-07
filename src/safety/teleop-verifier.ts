@@ -91,6 +91,8 @@ export interface TelemetryRow {
 export interface TeleopSignatureFile {
   signature: string;
   signature_algorithm: "RFC8785-Ed25519";
+  /** Signature algorithm identifier, inside the signed manifest bytes. Absent on legacy `.sig` files. */
+  alg?: string;
   signer_key_fingerprint: string;
 }
 
@@ -119,6 +121,8 @@ export interface TeleopReport {
   };
   signerKeyFingerprint: string | null;
   signature_algorithm?: "RFC8785-Ed25519";
+  /** Signature algorithm identifier, inside the signed report bytes. Absent on legacy reports. */
+  alg?: "ed25519";
   signer_key_fingerprint?: string;
   signature?: string;
 }
@@ -245,6 +249,7 @@ export function signTeleopManifest(
   const signatureFile: TeleopSignatureFile = {
     signature: signedManifest.signature,
     signature_algorithm: signedManifest.signature_algorithm,
+    alg: signedManifest.alg,
     signer_key_fingerprint: signedManifest.signer_key_fingerprint,
   };
   return { manifest, signatureFile };
@@ -410,10 +415,11 @@ function parseSignatureFile(text: string): TeleopSignatureFile {
     malformed("manifest_sig_not_json");
   }
   if (!isRecord(parsed)) malformed("manifest_sig_not_an_object");
-  assertAllowedKeys(parsed, ["signature", "signature_algorithm", "signer_key_fingerprint"], "manifest.sig");
+  assertAllowedKeys(parsed, ["signature", "signature_algorithm", "alg", "signer_key_fingerprint"], "manifest.sig");
   if (
     typeof parsed.signature !== "string" ||
     parsed.signature_algorithm !== "RFC8785-Ed25519" ||
+    (parsed.alg !== undefined && typeof parsed.alg !== "string") ||
     typeof parsed.signer_key_fingerprint !== "string"
   ) {
     malformed("manifest_sig_malformed");
@@ -532,7 +538,7 @@ function getEntry(entries: Map<string, Buffer>, name: BundleFileName): Buffer | 
 }
 
 function buildReport(
-  core: Omit<TeleopReport, "digests" | "signature_algorithm" | "signer_key_fingerprint" | "signature"> & {
+  core: Omit<TeleopReport, "digests" | "signature_algorithm" | "alg" | "signer_key_fingerprint" | "signature"> & {
     digests: Omit<TeleopReport["digests"], "reportSha256">;
   },
   reportPrivateKeyPem?: string,

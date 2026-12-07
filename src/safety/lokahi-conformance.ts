@@ -15,7 +15,13 @@ import {
   sign as cryptoSign,
   verify as cryptoVerify,
 } from "node:crypto";
-import { canonicalizeJcs, sha256Hex } from "./lokahi-crypto.js";
+import {
+  canonicalizeJcs,
+  resolveSignatureAlg,
+  sha256Hex,
+  SIGNATURE_ALG_ED25519,
+  type SignatureAlg,
+} from "./lokahi-crypto.js";
 import type { LokahiManifestPolicy } from "./lokahi-runtime.js";
 import { resolveSafeFetchTarget, type DnsLookupFn, type SafeFetchTarget } from "../utils/url-guard.js";
 import { isRedirectStatus, safeFetch, type ConnectorFn } from "../utils/safe-fetch.js";
@@ -144,6 +150,8 @@ export interface S2ApprovalTicket {
   issuedAt: string;
   expiresAt: string;
   signature_algorithm: "RFC8785-Ed25519";
+  /** Signature algorithm identifier, inside the signed bytes. Absent on legacy tickets. */
+  alg?: SignatureAlg;
   signature: string;
 }
 
@@ -179,6 +187,7 @@ export function createS2ApprovalToken(opts: {
     issuedAt: now.toISOString(),
     expiresAt: new Date(now.getTime() + ttlSec * 1000).toISOString(),
     signature_algorithm: "RFC8785-Ed25519" as const,
+    alg: SIGNATURE_ALG_ED25519,
   };
 
   const canonical = canonicalizeJcs(unsigned);
@@ -222,6 +231,13 @@ export function verifyS2ApprovalToken(
 ): S2ApprovalVerifyResult {
   if (!ticket || ticket.ticketVersion !== "lokahi.s2.v1") {
     return { approved: false, reason: "s2_approval_missing" };
+  }
+  // Dispatch on the signed `alg` field: unknown algorithms fail closed, reserved ML-DSA
+  // identifiers are an explicit unimplemented error, and a legacy ticket with no field
+  // resolves to Ed25519 under its original signed bytes.
+  const algResolution = resolveSignatureAlg(ticket.alg);
+  if (!algResolution.ok) {
+    return { approved: false, reason: algResolution.reason };
   }
   if (!opts.trustedApproverPublicKeysPem || opts.trustedApproverPublicKeysPem.length === 0) {
     return { approved: false, reason: "no_trusted_approvers_configured" };

@@ -180,6 +180,46 @@ describe("Dual-Control S2 Ed25519 Approval Tickets (Rule 14: 45s Ahimsa TTL)", (
     expect(selfRes.reason).toBe("s2_self_approval_forbidden");
   });
 
+  it("seals the signature algorithm in S2 tickets and dispatches on it fail-closed", () => {
+    const humanKp = generateEd25519Keypair();
+    const t0 = new Date("2026-06-01T12:00:00Z");
+    const ticket = createS2ApprovalToken({
+      tool: "shell",
+      input: { command: "deploy" },
+      approverId: "ciso@acme.example",
+      approverPrivateKeyPem: humanKp.privateKeyPem,
+      now: t0,
+    });
+    expect(ticket.alg).toBe("ed25519");
+
+    const verifyOpts = {
+      tool: "shell",
+      input: { command: "deploy" },
+      trustedApproverPublicKeysPem: [humanKp.publicKeyPem],
+      now: new Date("2026-06-01T12:00:10Z"),
+    };
+    expect(verifyS2ApprovalToken(ticket, verifyOpts).approved).toBe(true);
+
+    // Reserved ML-DSA identifiers: explicit unimplemented refusal, never an Ed25519 fallback.
+    const future = verifyS2ApprovalToken({ ...ticket, alg: "ml-dsa-44" }, verifyOpts);
+    expect(future.approved).toBe(false);
+    expect(future.reason).toBe("signature_alg_unimplemented:ml-dsa-44");
+
+    // Unknown algorithms are rejected fail-closed.
+    const unknown = verifyS2ApprovalToken(
+      { ...ticket, alg: "rsa-2048" as unknown as S2ApprovalTicket["alg"] },
+      verifyOpts,
+    );
+    expect(unknown.approved).toBe(false);
+    expect(unknown.reason).toBe("unsupported_signature_alg:rsa-2048");
+
+    // `alg` is inside the signed bytes: stripping it from a new ticket breaks the signature.
+    const { alg: _ticketAlg, ...withoutAlg } = ticket;
+    const stripped = verifyS2ApprovalToken(withoutAlg, verifyOpts);
+    expect(stripped.approved).toBe(false);
+    expect(stripped.reason).toBe("s2_signature_untrusted_or_invalid");
+  });
+
   it("evaluates end-to-end Lokahi conformance and issues valid tickets via `dirgha policy approve`", async () => {
     const dir = makeTempDir();
     const approverKp = generateEd25519Keypair();
