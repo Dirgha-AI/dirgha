@@ -1,0 +1,331 @@
+/**
+ * Standalone, offline-verifiable decision evidence for Dirgha.
+ *
+ * A decision receipt records what the core decided about an exact action. It
+ * links evaluation evidence and outcome attestations by reference; it does not
+ * turn either of them into permission to act. A valid signature proves
+ * integrity and authorship, not truth, safety, or successful execution.
+ *
+ * Canonicalization and SHA-256 come from the shared Lokahi crypto module.
+ * Ed25519 uses the same Node.js primitive as that module directly because its
+ * manifest helper injects extra signed envelope fields that are not part of
+ * the frozen `dirgha.decision-receipt/1` schema.
+ *
+ * Licensed under the Apache License, Version 2.0.
+ */
+
+import {
+  createPrivateKey,
+  createPublicKey,
+  sign as cryptoSign,
+  verify as cryptoVerify,
+  type KeyObject,
+} from "node:crypto";
+import type { EvidenceReference } from "../modules/contracts.js";
+import { isDecision, type Decision } from "../modules/decisions.js";
+import { canonicalizeJcs, sha256Hex } from "../safety/lokahi-crypto.js";
+
+export const DECISION_RECEIPT_SCHEMA = "dirgha.decision-receipt/1" as const;
+export const EVIDENCE_BUNDLE_SCHEMA = "dirgha.evidence-bundle/1" as const;
+
+export interface DecisionReceiptSignature {
+  alg: "Ed25519";
+  kid: string;
+  value: string;
+}
+
+export interface DecisionReceipt {
+  schema: typeof DECISION_RECEIPT_SCHEMA;
+  receiptId?: string;
+  actionId: string;
+  actionDigest: string;
+  decision: Decision;
+  reasonCode: string;
+  policy: Record<string, unknown>;
+  approvals: unknown[];
+  obligations: unknown[];
+  evidenceRefs: EvidenceReference[];
+  outcomeRef: EvidenceReference | null;
+  issuedAt: string;
+  issuer: string | null;
+  signature: DecisionReceiptSignature | null;
+}
+
+export interface DecisionReceiptInput {
+  receiptId?: string;
+  actionId: string;
+  actionDigest: string;
+  decision: Decision;
+  reasonCode: string;
+  policy: Record<string, unknown>;
+  approvals?: readonly unknown[];
+  obligations?: readonly unknown[];
+  evidenceRefs?: readonly EvidenceReference[];
+  outcomeRef?: EvidenceReference | null;
+  issuedAt?: string;
+  issuer?: string | null;
+}
+
+export interface ReceiptVerificationResult {
+  ok: boolean;
+  errors: string[];
+}
+
+export interface EvidenceBundleMetadata {
+  bundleId?: string;
+  createdAt?: string;
+  scope?: string | null;
+  limitations?: readonly unknown[];
+}
+
+export interface EvidenceBundle {
+  schema: typeof EVIDENCE_BUNDLE_SCHEMA;
+  bundleId?: string;
+  createdAt: string;
+  scope: string | null;
+  limitations: unknown[];
+  receipts: DecisionReceipt[];
+}
+
+export interface BundleReceiptFailure {
+  /** Zero-based index in `EvidenceBundle.receipts`. */
+  index: number;
+  errors: string[];
+}
+
+export interface BundleVerificationResult {
+  ok: boolean;
+  errors: Array<string | BundleReceiptFailure>;
+  verified: number;
+}
+
+type CryptoKey = string | KeyObject;
+
+const SHA256_DIGEST_RE = /^sha256:[A-Za-z0-9_-]{16,}$/;
+const BASE64URL_RE = /^[A-Za-z0-9_-]+$/;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+function isIssuedAt(value: unknown): value is string {
+  return isNonEmptyString(value) && Number.isFinite(Date.parse(value));
+}
+
+function publicKeyFingerprint(publicKey: CryptoKey): string {
+  const der = createPublicKey(publicKey).export({ type: "spki", format: "der" });
+  return `key:sha256:${sha256Hex(der)}`;
+}
+
+function receiptErrors(receipt: Record<string, unknown>): string[] {
+  const errors: string[] = [];
+  if (!isDecision(receipt.decision)) errors.push("invalid decision");
+  if (typeof receipt.actionDigest !== "string" || !SHA256_DIGEST_RE.test(receipt.actionDigest)) {
+    errors.push("invalid action digest");
+  }
+  if (!isNonEmptyString(receipt.actionId)) errors.push("invalid actionId");
+  if (!isNonEmptyString(receipt.reasonCode)) errors.push("invalid reasonCode");
+  if (!isRecord(receipt.policy)) errors.push("invalid policy");
+  for (const key of ["approvals", "obligations", "evidenceRefs"] as const) {
+    if (!Array.isArray(receipt[key])) errors.push(`invalid ${key}: expected an array`);
+  }
+  if (!isIssuedAt(receipt.issuedAt)) errors.push("invalid issuedAt");
+  return errors;
+}
+
+function unsignedPayload(receipt: Record<string, unknown>): Record<string, unknown> {
+  const { signature: _signature, ...payload } = receipt;
+  return payload;
+}
+
+function assertReceiptForSigning(receipt: unknown): asserts receipt is DecisionReceipt {
+  if (!isRecord(receipt) || receipt.schema !== DECISION_RECEIPT_SCHEMA) {
+    throw new Error("unsupported receipt schema");
+  }
+  const errors = receiptErrors(receipt);
+  if (errors.length > 0) throw new Error(errors.join("; "));
+}
+
+/** Create an unsigned canonical decision receipt. No execution is authorized. */
+export function createDecisionReceipt(input: DecisionReceiptInput): DecisionReceipt {
+  if (!isRecord(input)) throw new Error("receipt input must be an object");
+  if (!isDecision(input.decision)) {
+    throw new Error("decision must be one of ALLOW, DENY, INDETERMINATE, ESCALATE");
+  }
+  if (typeof input.actionDigest !== "string" || !SHA256_DIGEST_RE.test(input.actionDigest)) {
+    throw new Error("actionDigest must be a sha256 digest");
+  }
+  for (const key of ["approvals", "obligations", "evidenceRefs"] as const) {
+    if (input[key] !== undefined && !Array.isArray(input[key])) {
+      throw new Error(`${key} must be an array`);
+    }
+  }
+  if (input.issuer !== undefined && input.issuer !== null && !isNonEmptyString(input.issuer)) {
+    throw new Error("issuer must be a non-empty string or null");
+  }
+
+  const receipt: DecisionReceipt = {
+    schema: DECISION_RECEIPT_SCHEMA,
+    receiptId: input.receiptId,
+    actionId: input.actionId,
+    actionDigest: input.actionDigest,
+    decision: input.decision,
+    reasonCode: input.reasonCode,
+    policy: input.policy,
+    approvals: [...(input.approvals ?? [])],
+    obligations: [...(input.obligations ?? [])],
+    evidenceRefs: [...(input.evidenceRefs ?? [])],
+    outcomeRef: input.outcomeRef ?? null,
+    issuedAt: input.issuedAt ?? new Date().toISOString(),
+    issuer: input.issuer ?? null,
+    signature: null,
+  };
+  const errors = receiptErrors(receipt as unknown as Record<string, unknown>);
+  if (errors.length > 0) throw new Error(errors.join("; "));
+  return receipt;
+}
+
+/**
+ * Sign the exact returned unsigned payload, including its issuer. An explicit
+ * issuer is preserved so verification can reject a receipt signed under a
+ * mismatched identity instead of silently rewriting it.
+ */
+export function signReceipt(
+  receipt: DecisionReceipt,
+  privateKey: CryptoKey,
+  keyId: string,
+): DecisionReceipt {
+  assertReceiptForSigning(receipt);
+  const issuer = receipt.issuer ?? publicKeyFingerprint(privateKey);
+  const payload = unsignedPayload({ ...receipt, issuer });
+  const privateKeyObject = typeof privateKey === "string" ? createPrivateKey(privateKey) : privateKey;
+  const signature = cryptoSign(
+    null,
+    Buffer.from(canonicalizeJcs(payload), "utf8"),
+    privateKeyObject,
+  ).toString("base64url");
+
+  return {
+    ...receipt,
+    issuer,
+    signature: { alg: "Ed25519", kid: keyId, value: signature },
+  };
+}
+
+/** Verify a receipt offline against a trusted Ed25519 public key. Fails closed. */
+export function verifyReceipt(
+  receipt: unknown,
+  publicKey: CryptoKey,
+): ReceiptVerificationResult {
+  if (!isRecord(receipt) || receipt.schema !== DECISION_RECEIPT_SCHEMA) {
+    return { ok: false, errors: ["unsupported receipt schema"] };
+  }
+
+  const errors = receiptErrors(receipt);
+  const signature = receipt.signature;
+  if (!isRecord(signature) || signature.alg !== "Ed25519") {
+    return { ok: false, errors: [...errors, "missing or unsupported signature"] };
+  }
+  if (
+    typeof signature.kid !== "string" ||
+    signature.kid.length === 0 ||
+    typeof signature.value !== "string"
+  ) {
+    return { ok: false, errors: [...errors, "incomplete signature envelope"] };
+  }
+
+  let expectedIssuer: string;
+  try {
+    expectedIssuer = publicKeyFingerprint(publicKey);
+  } catch (error) {
+    return {
+      ok: false,
+      errors: [...errors, `invalid verification key: ${error instanceof Error ? error.message : String(error)}`],
+    };
+  }
+  if (!isNonEmptyString(receipt.issuer)) {
+    errors.push("invalid issuer");
+  } else if (receipt.issuer !== expectedIssuer) {
+    errors.push("issuer does not match verification key");
+  }
+
+  if (!BASE64URL_RE.test(signature.value)) {
+    errors.push("signature encoding invalid");
+    return { ok: false, errors };
+  }
+  const signatureBytes = Buffer.from(signature.value, "base64url");
+  if (signatureBytes.length !== 64 || signatureBytes.toString("base64url") !== signature.value) {
+    errors.push("signature encoding invalid");
+    return { ok: false, errors };
+  }
+
+  try {
+    const payloadBytes = Buffer.from(canonicalizeJcs(unsignedPayload(receipt)), "utf8");
+    if (!cryptoVerify(null, payloadBytes, createPublicKey(publicKey), signatureBytes)) {
+      errors.push("signature verification failed");
+    }
+  } catch (error) {
+    errors.push(`signature verification failed: ${error instanceof Error ? error.message : String(error)}`);
+  }
+
+  return { ok: errors.length === 0, errors };
+}
+
+/** Group receipts for transport. Bundle creation does not grant permission. */
+export function createEvidenceBundle(
+  receipts: readonly DecisionReceipt[],
+  metadata: EvidenceBundleMetadata = {},
+): EvidenceBundle {
+  if (!Array.isArray(receipts)) throw new Error("receipts must be an array");
+  return {
+    schema: EVIDENCE_BUNDLE_SCHEMA,
+    bundleId: metadata.bundleId,
+    createdAt: metadata.createdAt ?? new Date().toISOString(),
+    scope: metadata.scope ?? null,
+    limitations: [...(metadata.limitations ?? [])],
+    receipts: [...receipts],
+  };
+}
+
+/** Export one canonical receipt per line, with a trailing newline. */
+export function exportJsonl(bundle: unknown): string {
+  if (!isRecord(bundle) || bundle.schema !== EVIDENCE_BUNDLE_SCHEMA || !Array.isArray(bundle.receipts)) {
+    throw new Error("unsupported evidence bundle");
+  }
+  return `${bundle.receipts.map((receipt) => canonicalizeJcs(receipt)).join("\n")}\n`;
+}
+
+/** Parse JSONL receipts. Blank lines are ignored; malformed JSON throws. */
+export function parseJsonl(text: string): DecisionReceipt[] {
+  if (typeof text !== "string") throw new Error("JSONL input must be a string");
+  return text
+    .split(/\r?\n/)
+    .filter((line) => line.trim().length > 0)
+    .map((line) => JSON.parse(line) as DecisionReceipt);
+}
+
+/** Verify every receipt and report each failure by its zero-based index. */
+export function verifyBundle(
+  bundle: unknown,
+  publicKey: CryptoKey,
+): BundleVerificationResult {
+  if (!isRecord(bundle) || bundle.schema !== EVIDENCE_BUNDLE_SCHEMA || !Array.isArray(bundle.receipts)) {
+    return { ok: false, errors: ["unsupported evidence bundle"], verified: 0 };
+  }
+  if (bundle.receipts.length === 0) {
+    return { ok: false, errors: ["evidence bundle has no receipts"], verified: 0 };
+  }
+
+  const failures: BundleReceiptFailure[] = [];
+  let verified = 0;
+  for (let index = 0; index < bundle.receipts.length; index += 1) {
+    const result = verifyReceipt(bundle.receipts[index], publicKey);
+    if (result.ok) verified += 1;
+    else failures.push({ index, errors: result.errors });
+  }
+  return { ok: failures.length === 0, errors: failures, verified };
+}
