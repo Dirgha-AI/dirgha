@@ -71,6 +71,37 @@ def test_read_binary_is_base64(store):
     assert base64.b64decode(result["content"]) == b"\x89PNG\r\n"
 
 
+def test_write_roundtrips_http_source_url_metadata(store):
+    record = put(
+        store,
+        name="shot.png",
+        media_type="image/png",
+        content=b"\x89PNG\r\n",
+        metadata={"sourceUrl": "https://example.com/page?q=1"},
+    )
+    assert record["metadata"] == {"sourceUrl": "https://example.com/page?q=1"}
+    listed = store.list("thread-1")
+    assert listed[0]["metadata"]["sourceUrl"] == "https://example.com/page?q=1"
+    read = store.read("art-1")
+    assert read["artifact"]["metadata"]["sourceUrl"] == "https://example.com/page?q=1"
+
+
+@pytest.mark.parametrize(
+    "bad_url",
+    ["javascript:alert(1)", "data:text/html;base64,eA==", "about:blank", "", 42, None],
+)
+def test_write_omits_non_http_source_url_metadata(store, bad_url):
+    record = put(
+        store,
+        name="shot.png",
+        media_type="image/png",
+        content=b"\x89PNG\r\n",
+        metadata={"sourceUrl": bad_url, "keep": "yes"},
+    )
+    assert record["metadata"] == {"keep": "yes"}
+    assert store.list("thread-1")[0]["metadata"] == {"keep": "yes"}
+
+
 def test_server_initialize_and_roundtrip(store):
     sink = io.StringIO()
     server = AppServer(store, sink)
