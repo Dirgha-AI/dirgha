@@ -711,7 +711,7 @@ export const browserSubcommand: Subcommand = {
 
     // Gate BEFORE navigate (and before touching the binary/filesystem):
     // a deny exits 3 with a reason and takes no screenshot.
-    let decision: PermissionDecision;
+    let decision: Awaited<ReturnType<typeof evaluateBrowserGate>>;
     try {
       decision = await evaluateBrowserGate(cwd, args.url);
     } catch (err) {
