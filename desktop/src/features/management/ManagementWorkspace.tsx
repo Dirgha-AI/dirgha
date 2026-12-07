@@ -1,6 +1,13 @@
-import type { Project, SkillInfo, Thread } from "../../generated/app-server";
+import type {
+  Project,
+  SkillInfo,
+  Thread,
+  Turn,
+  WorkflowRun,
+} from "../../generated/app-server";
 import type { DesktopDestination } from "../../app/useDesktopUi";
 import type { ClientRuntime } from "../../rpc/contracts";
+import type { ControlPlanePendingApprovalsState } from "../controlplane/useControlPlane";
 import { AutomationsPage } from "../automations/AutomationsPage";
 import { SkillsPage } from "../extensions/SkillsPage";
 import { PluginsPage } from "../plugins/PluginsPage";
@@ -15,6 +22,17 @@ interface ManagementWorkspaceProps {
   onThreadCreated(thread: Thread): void;
   onOpenThread(threadId: string): void;
   onCreateSkill(skill: SkillInfo): Promise<void>;
+  /**
+   * Agent-inbox needs-you inputs, forwarded only to that destination. The
+   * approvals signal is the App-level hook result shared with the sidebar
+   * badge — this layer creates no second control-plane session.
+   */
+  threads?: Thread[];
+  turns?: Turn[];
+  workflows?: WorkflowRun[];
+  selectedThreadId?: string | null;
+  controlPlaneApprovals?: ControlPlanePendingApprovalsState;
+  onOpenControlPlaneApprovals?: () => void;
 }
 
 export function ManagementWorkspace({
@@ -24,6 +42,12 @@ export function ManagementWorkspace({
   onThreadCreated,
   onOpenThread,
   onCreateSkill,
+  threads,
+  turns,
+  workflows,
+  selectedThreadId,
+  controlPlaneApprovals,
+  onOpenControlPlaneApprovals,
 }: ManagementWorkspaceProps) {
   if (destination === "automations") {
     return (
@@ -49,7 +73,17 @@ export function ManagementWorkspace({
     return <PluginsPage runtime={runtime} />;
   }
   if (destination === "agents") {
-    return <AgentPanelPage />;
+    return (
+      <AgentPanelPage
+        threads={threads}
+        turns={turns}
+        workflows={workflows}
+        selectedThreadId={selectedThreadId}
+        controlPlaneApprovals={controlPlaneApprovals}
+        onOpenControlPlaneApprovals={onOpenControlPlaneApprovals}
+        onOpenThread={onOpenThread}
+      />
+    );
   }
   if (destination === "control-plane") {
     return <ControlPlanePage />;

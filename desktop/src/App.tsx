@@ -21,7 +21,7 @@ import {
   type ComposerPromptInsertion,
 } from "./features/execution/Composer";
 import { DesktopSidebar } from "./features/navigation/DesktopSidebar";
-import { useControlPlanePendingApprovals } from "./features/controlplane/useControlPlane";
+import { useControlPlanePendingApprovalsDetail } from "./features/controlplane/useControlPlane";
 import { ConversationSplitter } from "./features/thread/ConversationSplitter";
 import { ThreadHeader } from "./features/thread/ThreadHeader";
 import { TrustFolderDialog } from "./features/thread/TrustFolderDialog";
@@ -109,7 +109,12 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
   // the queue is loading, errored, or unsigned — the badge simply stays off.
   // Re-reads the stored connection whenever the destination changes, so a
   // connection edited on the control-plane page is picked up on the way back.
-  const controlPlanePendingApprovals = useControlPlanePendingApprovals(ui.destination);
+  // The detail hook is called once here: the sidebar takes its count and the
+  // Agent inbox destination takes the same rows/state — one control-plane
+  // session and live-event subscription serve both, with no second one
+  // created inside the inbox page.
+  const controlPlaneApprovals = useControlPlanePendingApprovalsDetail(ui.destination);
+  const controlPlanePendingApprovals = controlPlaneApprovals.count;
   const {
     narrow,
     open: navigationOpen,
@@ -574,6 +579,14 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
               destination={ui.destination}
               runtime={runtime}
               project={selectedProject}
+              threads={state.threads}
+              turns={state.turns}
+              workflows={state.workflows}
+              selectedThreadId={state.selectedThreadId}
+              controlPlaneApprovals={controlPlaneApprovals}
+              onOpenControlPlaneApprovals={() =>
+                void ui.navigateTo("control-plane")
+              }
               onThreadCreated={controller.registerThread}
               onOpenThread={(threadId) => {
                 void (async () => {

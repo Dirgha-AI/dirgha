@@ -58,6 +58,8 @@ import {
   type RefreshIntervalMs,
 } from "./agentAutoRefresh";
 import { createDesktopAgentTransport } from "./desktopAgentTransport";
+import type { ControlPlanePendingApprovalsState } from "../controlplane/useControlPlane";
+import type { Thread, Turn, WorkflowRun } from "../../generated/app-server";
 import page from "../management/ManagementWorkspace.module.css";
 import styles from "./AgentPanel.module.css";
 
@@ -92,16 +94,117 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** One failed/interrupted run already loaded in the workbench, ready to list. */
+export interface FailedRunEntry {
+  id: string;
+  kind: "turn" | "workflow";
+  threadId: string;
+  threadTitle: string;
+  status: "failed" | "interrupted";
+  detail: string;
+  /** ISO time used for newest-first ordering and display; may be empty. */
+  sortTime: string;
+}
+
+function promptDetail(prompt: string): string {
+  const firstLine =
+    prompt
+      .split("\n")
+      .map((line) => line.trim())
+      .find((line) => line.length > 0) ?? "";
+  return firstLine.length > 160 ? `${firstLine.slice(0, 160)}…` : firstLine;
+}
+
+/**
+ * The typed failure signals the workbench already holds: turns marked
+ * `failed`/`interrupted` and workflow runs marked `failed`. Both lists in
+ * `WorkspaceState` belong to the Session loaded in the workbench (they are
+ * cleared on a Session switch), so this derivation is honestly scoped to
+ * that Session — it never claims other Sessions were scanned.
+ */
+export function failedRunEntries({
+  threads = [],
+  turns = [],
+  workflows = [],
+}: {
+  threads?: Thread[];
+  turns?: Turn[];
+  workflows?: WorkflowRun[];
+}): FailedRunEntry[] {
+  const titleByThreadId = new Map(threads.map((thread) => [thread.id, thread.title]));
+  const entries: FailedRunEntry[] = [];
+  for (const turn of turns) {
+    if (turn.status !== "failed" && turn.status !== "interrupted") continue;
+    entries.push({
+      id: turn.id,
+      kind: "turn",
+      threadId: turn.threadId,
+      threadTitle: titleByThreadId.get(turn.threadId) ?? turn.threadId,
+      status: turn.status,
+      detail: turn.errorMessage?.trim() || promptDetail(turn.prompt) || turn.id,
+      sortTime: turn.completedAt ?? turn.startedAt ?? "",
+    });
+  }
+  for (const workflow of workflows) {
+    if (workflow.status !== "failed") continue;
+    entries.push({
+      id: workflow.id,
+      kind: "workflow",
+      threadId: workflow.threadId,
+      threadTitle: titleByThreadId.get(workflow.threadId) ?? workflow.threadId,
+      status: "failed",
+      detail:
+        workflow.errorMessage?.trim() ||
+        workflow.currentStage?.replaceAll("_", " ") ||
+        workflow.id,
+      sortTime: workflow.completedAt ?? workflow.updatedAt ?? "",
+    });
+  }
+  return entries.sort(
+    (left, right) =>
+      right.sortTime.localeCompare(left.sortTime) || right.id.localeCompare(left.id),
+  );
+}
+
+function formatIsoTime(value: string): string {
+  if (!value) return "";
+  const parsed = Date.parse(value);
+  return Number.isNaN(parsed) ? "" : new Date(parsed).toLocaleString();
+}
+
 interface AgentPanelPageProps {
   /** Injected in tests; the desktop app builds the CLI transport. */
   transport?: AgentPanelTransport;
   /** Session whose inbox/tasks are shown first. Defaults to the CLI's `cli`. */
   initialSession?: string;
+  /**
+   * Pending control-plane approvals from the App-level hook (one shared
+   * session/subscription with the sidebar badge). Omitted means the signal
+   * is not wired here, which the approvals section reports as unavailable —
+   * never as an empty queue.
+   */
+  controlPlaneApprovals?: ControlPlanePendingApprovalsState;
+  /** Jump to the Control plane destination (its Approvals tab is the default). */
+  onOpenControlPlaneApprovals?: () => void;
+  /** The workbench's loaded threads/turns/workflows, for the failed-runs list. */
+  threads?: Thread[];
+  turns?: Turn[];
+  workflows?: WorkflowRun[];
+  selectedThreadId?: string | null;
+  /** Open a Session in the workbench (the existing thread surface). */
+  onOpenThread?: (threadId: string) => void;
 }
 
 export function AgentPanelPage({
   transport,
   initialSession = "cli",
+  controlPlaneApprovals,
+  onOpenControlPlaneApprovals,
+  threads,
+  turns,
+  workflows,
+  selectedThreadId,
+  onOpenThread,
 }: AgentPanelPageProps) {
   const { t } = useTranslation();
   const resolvedTransport = useMemo(
@@ -453,6 +556,20 @@ export function AgentPanelPage({
         </p>
       ) : null}
 
+      {/* Needs-you signals live outside the mailbox read below: a missing or
+          unreadable CLI mailbox must not hide a pending approval, and the
+          failed-run list comes from workbench state, not the CLI. */}
+      <NeedsYouSection
+        controlPlaneApprovals={controlPlaneApprovals}
+        onOpenControlPlaneApprovals={onOpenControlPlaneApprovals}
+        failedRuns={failedRunEntries({ threads, turns, workflows })}
+        hasSelectedThread={Boolean(selectedThreadId)}
+        selectedThreadTitle={
+          threads?.find((thread) => thread.id === selectedThreadId)?.title ?? null
+        }
+        onOpenThread={onOpenThread}
+      />
+
       {loading && messages === null && loadError === null ? (
         <p role="status">
           {t("agents.loading", "Loading agent inbox…")}
@@ -525,6 +642,270 @@ export function AgentPanelPage({
         </>
       )}
     </section>
+  );
+}
+
+interface NeedsYouSectionProps {
+  controlPlaneApprovals?: ControlPlanePendingApprovalsState;
+  onOpenControlPlaneApprovals?: () => void;
+  failedRuns: FailedRunEntry[];
+  hasSelectedThread: boolean;
+  selectedThreadTitle?: string | null;
+  onOpenThread?: (threadId: string) => void;
+}
+
+function NeedsYouSection({
+  controlPlaneApprovals,
+  onOpenControlPlaneApprovals,
+  failedRuns,
+  hasSelectedThread,
+  selectedThreadTitle,
+  onOpenThread,
+}: NeedsYouSectionProps) {
+  const { t } = useTranslation();
+  return (
+    <section className={styles.section} aria-labelledby="agents-needs-title">
+      <header className={page.sectionHeader}>
+        <div>
+          <h2 id="agents-needs-title">{t("agents.needs.title", "Needs you")}</h2>
+          <p>
+            {t(
+              "agents.needs.hint",
+              "Control-plane approvals waiting for a decision, and failed runs in the Session loaded in the workbench. Review and decide where the work already lives — this page only points there.",
+            )}
+          </p>
+        </div>
+      </header>
+      <ApprovalsNeedsSection
+        signal={controlPlaneApprovals}
+        onOpenControlPlane={onOpenControlPlaneApprovals}
+      />
+      <FailedRunsNeedsSection
+        entries={failedRuns}
+        hasSelectedThread={hasSelectedThread}
+        selectedThreadTitle={selectedThreadTitle}
+        onOpenThread={onOpenThread}
+      />
+    </section>
+  );
+}
+
+function ApprovalsNeedsSection({
+  signal,
+  onOpenControlPlane,
+}: {
+  signal?: ControlPlanePendingApprovalsState;
+  onOpenControlPlane?: () => void;
+}) {
+  const { t } = useTranslation();
+  const approvals = signal?.approvals ?? [];
+  const known = signal?.known ?? false;
+  const loading = signal?.loading ?? false;
+  return (
+    <div className={styles.needsSubsection}>
+      <header className={page.sectionHeader}>
+        <div>
+          <h3 id="agents-approvals-title">
+            {t("agents.approvals.title", "Approvals waiting")}
+          </h3>
+          <p>
+            {t(
+              "agents.approvals.hint",
+              "Pending control-plane approvals from the shared queue. Deciding happens on the Control plane page.",
+            )}
+          </p>
+        </div>
+        {known ? <span>{approvals.length}</span> : null}
+      </header>
+      {loading ? (
+        <p role="status">{t("agents.approvals.loading", "Loading pending approvals…")}</p>
+      ) : !known ? (
+        <div className={styles.needsEmpty}>
+          <p className={styles.needsEmptyTitle}>
+            {t("agents.approvals.unavailableTitle", "Approvals unavailable")}
+          </p>
+          <p>
+            {t(
+              "agents.approvals.unavailableBody",
+              "The control plane is not connected here, so pending approvals cannot be listed. This is not an empty queue — connect on the Control plane page to see them.",
+            )}
+          </p>
+          {signal?.error ? (
+            <p className={styles.errorDetail}>{signal.error.message}</p>
+          ) : null}
+          {onOpenControlPlane ? (
+            <div className={styles.transitionRow}>
+              <button type="button" onClick={onOpenControlPlane}>
+                {t("agents.approvals.openControlPlane", "Open Control plane")}
+              </button>
+            </div>
+          ) : null}
+        </div>
+      ) : approvals.length === 0 ? (
+        <div className={styles.needsEmpty}>
+          <p className={styles.needsEmptyTitle}>
+            {t("agents.approvals.emptyTitle", "No approvals waiting")}
+          </p>
+          <p>
+            {t(
+              "agents.approvals.emptyBody",
+              "The control-plane queue is connected and nothing is pending right now.",
+            )}
+          </p>
+        </div>
+      ) : (
+        <ul className={styles.messageList} aria-labelledby="agents-approvals-title">
+          {approvals.map((approval) => {
+            const requested = formatIsoTime(approval.requestedAt);
+            const expires = formatIsoTime(approval.expiresAt);
+            const detail = approval.target?.trim() || approval.action;
+            return (
+              <li key={approval.id} className={styles.messageCard}>
+                <div className={styles.messageHead}>
+                  <strong>{approval.tool}</strong>
+                  <span className={styles.chip} data-state="pending">
+                    {t("agents.approvals.pending", "Pending")}
+                  </span>
+                  {requested ? (
+                    <time dateTime={approval.requestedAt}>
+                      {t("agents.approvals.requested", "Requested {{time}}", {
+                        time: requested,
+                      })}
+                    </time>
+                  ) : null}
+                </div>
+                {/* Text children only, as with mailbox bodies above. */}
+                <p className={styles.messageBody}>{detail}</p>
+                <p className={styles.meta}>
+                  {approval.action ? <span>{approval.action}</span> : null}
+                  <code>{approval.id}</code>
+                  {expires ? (
+                    <span>
+                      {t("agents.approvals.expires", "Expires {{time}}", {
+                        time: expires,
+                      })}
+                    </span>
+                  ) : null}
+                </p>
+                {onOpenControlPlane ? (
+                  <div className={styles.transitionRow}>
+                    <button
+                      type="button"
+                      aria-label={t(
+                        "agents.approvals.reviewLabel",
+                        "Review approval {{tool}} in Control plane",
+                        { tool: approval.tool },
+                      )}
+                      onClick={onOpenControlPlane}
+                    >
+                      {t("agents.approvals.review", "Review in Control plane")}
+                    </button>
+                  </div>
+                ) : null}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function FailedRunsNeedsSection({
+  entries,
+  hasSelectedThread,
+  selectedThreadTitle,
+  onOpenThread,
+}: {
+  entries: FailedRunEntry[];
+  hasSelectedThread: boolean;
+  selectedThreadTitle?: string | null;
+  onOpenThread?: (threadId: string) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className={styles.needsSubsection}>
+      <header className={page.sectionHeader}>
+        <div>
+          <h3 id="agents-failed-title">{t("agents.failedRuns.title", "Failed runs")}</h3>
+          <p>
+            {selectedThreadTitle
+              ? t(
+                  "agents.failedRuns.hintSelected",
+                  "Failed or interrupted turns and failed workflow runs in {{title}}, the Session loaded in the workbench. Other Sessions are not scanned here.",
+                  { title: selectedThreadTitle },
+                )
+              : t(
+                  "agents.failedRuns.hintUnselected",
+                  "Failed or interrupted turns and failed workflow runs in the Session loaded in the workbench. Other Sessions are not scanned here.",
+                )}
+          </p>
+        </div>
+        <span>{entries.length}</span>
+      </header>
+      {entries.length === 0 ? (
+        <div className={styles.needsEmpty}>
+          <p className={styles.needsEmptyTitle}>
+            {hasSelectedThread
+              ? t("agents.failedRuns.emptyTitle", "No failed runs in this Session")
+              : t("agents.failedRuns.noSessionTitle", "No Session is loaded")}
+          </p>
+          <p>
+            {hasSelectedThread
+              ? t(
+                  "agents.failedRuns.emptyBody",
+                  "No loaded turn is marked failed or interrupted, and no loaded workflow run failed.",
+                )
+              : t(
+                  "agents.failedRuns.noSessionBody",
+                  "Open a Session in the workbench first. This section only reads the loaded Session's turns and workflow runs, so it cannot say other Sessions have no failures.",
+                )}
+          </p>
+        </div>
+      ) : (
+        <ul className={styles.messageList} aria-labelledby="agents-failed-title">
+          {entries.map((entry) => {
+            const when = formatIsoTime(entry.sortTime);
+            return (
+              <li key={`${entry.kind}:${entry.id}`} className={styles.messageCard}>
+                <div className={styles.messageHead}>
+                  <strong>{entry.threadTitle}</strong>
+                  <span className={styles.chip}>
+                    {t(`agents.failedRuns.kind.${entry.kind}`, entry.kind)}
+                  </span>
+                  <span className={styles.chip} data-state={entry.status}>
+                    {t(
+                      `agents.failedRuns.status.${entry.status}`,
+                      entry.status === "failed" ? "Failed" : "Interrupted",
+                    )}
+                  </span>
+                  {when ? <time dateTime={entry.sortTime}>{when}</time> : null}
+                </div>
+                <p className={styles.messageBody}>{entry.detail}</p>
+                <p className={styles.meta}>
+                  <code>{entry.id}</code>
+                </p>
+                {onOpenThread ? (
+                  <div className={styles.transitionRow}>
+                    <button
+                      type="button"
+                      aria-label={t(
+                        "agents.failedRuns.openLabel",
+                        "Open Session {{title}} run {{id}}",
+                        { title: entry.threadTitle, id: entry.id },
+                      )}
+                      onClick={() => onOpenThread(entry.threadId)}
+                    >
+                      {t("agents.failedRuns.open", "Open Session")}
+                    </button>
+                  </div>
+                ) : null}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
   );
 }
 

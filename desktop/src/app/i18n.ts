@@ -168,6 +168,43 @@ const ZH_CN: Record<string, string> = {
   "sidebar.controlPlane": "控制平面",
   "sidebar.controlPlanePending_one": "控制平面，{{count}} 项审批需要你处理",
   "sidebar.controlPlanePending_other": "控制平面，{{count}} 项审批需要你处理",
+  // Agent inbox: needs-you (pending approvals + failed runs)
+  "agents.needs.title": "需要你处理",
+  "agents.needs.hint":
+    "等待你决定的控制平面审批，以及工作台当前加载会话中的失败运行。在已有位置审查和决定——此页仅指向那里。",
+  "agents.approvals.title": "等待审批",
+  "agents.approvals.hint":
+    "来自共享队列的待处理控制平面审批。决定在控制平面页面进行。",
+  "agents.approvals.loading": "正在加载待处理审批…",
+  "agents.approvals.unavailableTitle": "审批不可用",
+  "agents.approvals.unavailableBody":
+    "此处未连接控制平面，因此无法列出待处理审批。这不是空队列——请在控制平面页面连接后查看。",
+  "agents.approvals.emptyTitle": "没有等待审批",
+  "agents.approvals.emptyBody":
+    "控制平面队列已连接，目前没有待处理项。",
+  "agents.approvals.openControlPlane": "打开控制平面",
+  "agents.approvals.review": "在控制平面中审查",
+  "agents.approvals.reviewLabel": "在控制平面中审查审批 {{tool}}",
+  "agents.approvals.pending": "待处理",
+  "agents.approvals.requested": "已请求 {{time}}",
+  "agents.approvals.expires": "到期 {{time}}",
+  "agents.failedRuns.title": "失败的运行",
+  "agents.failedRuns.hintSelected":
+    "{{title}} 中失败或中断的回合和失败的工作流运行，即工作台加载的会话。不会扫描其他会话。",
+  "agents.failedRuns.hintUnselected":
+    "工作台加载会话中失败或中断的回合和失败的工作流运行。不会扫描其他会话。",
+  "agents.failedRuns.emptyTitle": "此会话没有失败运行",
+  "agents.failedRuns.emptyBody":
+    "没有已加载回合标记为失败或中断，也没有工作流运行失败。",
+  "agents.failedRuns.noSessionTitle": "未加载会话",
+  "agents.failedRuns.noSessionBody":
+    "请先在工作台打开一个会话。此部分仅读取已加载会话的回合和工作流运行，因此无法断言其他会话没有失败。",
+  "agents.failedRuns.kind.turn": "回合",
+  "agents.failedRuns.kind.workflow": "工作流",
+  "agents.failedRuns.status.failed": "失败",
+  "agents.failedRuns.status.interrupted": "已中断",
+  "agents.failedRuns.open": "打开会话",
+  "agents.failedRuns.openLabel": "打开会话 {{title}} 的运行 {{id}}",
   // Control plane: schedules tab
   "controlPlane.tab.schedules": "计划任务",
   "controlPlane.schedules.title": "计划任务",

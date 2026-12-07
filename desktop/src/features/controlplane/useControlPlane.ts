@@ -298,7 +298,32 @@ export function pendingApprovalCount(approvals: ApprovalRecord[]): number {
  * the user came back), so the badge re-probes instead of sticking to the
  * connection it first mounted with.
  */
-export function useControlPlanePendingApprovals(refreshKey?: unknown): number | null {
+/**
+ * The detailed form of the sidebar needs-me signal: the pending rows
+ * themselves plus enough phase/loading/error state for a caller (the Agent
+ * inbox) to render honest loading, unavailable, and empty states instead of
+ * collapsing every unknown into the badge's `null`. `count` keeps the
+ * badge's contract exactly — `null` unless the queue is known — and `known`
+ * is that same condition spelled out for surfaces that must never render an
+ * unknown queue as zero. One call owns one session, one client, and one
+ * live-event subscription; the shell calls it once at App level and shares
+ * the result with the sidebar (count) and the inbox (rows).
+ */
+export interface ControlPlanePendingApprovalsState {
+  phase: ConnectionPhase;
+  /** Pending approvals only, soonest expiry first (the Approvals tab order). */
+  approvals: ApprovalRecord[];
+  /** `null` while loading, errored, or not connected — never a fake zero. */
+  count: number | null;
+  /** True only when `count`/`approvals` reflect a successfully read queue. */
+  known: boolean;
+  loading: boolean;
+  error: ControlPlaneError | null;
+}
+
+export function useControlPlanePendingApprovalsDetail(
+  refreshKey?: unknown,
+): ControlPlanePendingApprovalsState {
   const [connection, setConnection] = useState<ControlPlaneConnection>(() => loadConnection());
 
   useEffect(() => {
@@ -326,8 +351,22 @@ export function useControlPlanePendingApprovals(refreshKey?: unknown): number | 
   useLiveEvents(client, workspaceId, ready, setEvent);
   const queue = useApprovalQueue(client, workspaceId, ready, event);
 
-  if (!ready || queue.loading || queue.error) return null;
-  return pendingApprovalCount(queue.approvals);
+  const pending = queue.approvals
+    .filter((approval) => approval.status === "pending")
+    .sort((left, right) => left.expiresAt.localeCompare(right.expiresAt));
+  const known = ready && !queue.loading && !queue.error;
+  return {
+    phase: session.phase,
+    approvals: pending,
+    count: known ? pendingApprovalCount(queue.approvals) : null,
+    known,
+    loading: session.phase === "connecting" || queue.loading,
+    error: session.error ?? queue.error,
+  };
+}
+
+export function useControlPlanePendingApprovals(refreshKey?: unknown): number | null {
+  return useControlPlanePendingApprovalsDetail(refreshKey).count;
 }
 
 export interface TraceVerificationState {
