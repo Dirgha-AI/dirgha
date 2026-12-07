@@ -4095,7 +4095,7 @@ describe("a long Session's history", () => {
     localStorage.clear();
   });
 
-  /** 40 Turns, each a prompt, ten runs of six commands with a note, and an answer. */
+  /** 40 Turns, each a prompt, ten runs of two commands with a note, and an answer. */
   function longSession(): Event[] {
     const events: Event[] = [];
     const push = (event: Omit<Event, "sequence" | "eventId">) => {
@@ -4142,7 +4142,7 @@ describe("a long Session's history", () => {
       };
       add("user_message", `Prompt ${index}`);
       for (let run = 0; run < 10; run += 1) {
-        for (let step = 0; step < 6; step += 1) add("command_execution", `command ${step}`);
+        for (let step = 0; step < 2; step += 1) add("command_execution", `command ${step}`);
         add("assistant_message", `Turn ${index} note ${run}`, { phase: "commentary" });
       }
       add("assistant_message", `Turn ${index} answer`, { phase: "final_answer" });
@@ -4163,12 +4163,16 @@ describe("a long Session's history", () => {
     }
   }
 
+  // Replaying this Session's 1,320 events takes ~13s alone on the 8 GB dev
+  // host — 36s before the per-run filler was cut from six commands to the
+  // two a folded work group needs. The default 5s test budget (and 1s find
+  // budget) are host-bound here, so both are raised explicitly.
   it("opens at its recent history once every replayed page is in", async () => {
     const events = longSession();
     const runtime = new PagedReplayRuntime([project], [thread], events);
     render(<App runtime={runtime} />);
 
-    await screen.findByText("Turn 39 answer", {}, { timeout: 5000 });
+    await screen.findByText("Turn 39 answer", {}, { timeout: 30_000 });
     expect(
       runtime.requests.filter((request) => request.method === "event/replay").length,
     ).toBeGreaterThan(1);
@@ -4228,7 +4232,7 @@ describe("a long Session's history", () => {
         ),
       ),
     );
-    await screen.findByText("Turn 40 note 21");
+    await screen.findByText("Turn 40 note 21", {}, { timeout: 30_000 });
     expect(screen.getByText("Turn 31 answer")).toBeTruthy();
-  });
+  }, 60_000);
 });
