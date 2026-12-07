@@ -54,6 +54,44 @@ export interface ReceiptSnapshot {
   byKind: Record<string, { valid: number; invalid: number }>;
 }
 
+/** How a reconciliation repair moved paid access: granted, revoked, or neither. */
+export type BillingRepairDirection = "grant" | "revoke" | "update";
+
+/** One completed reconciliation run, recorded by the billing reconciler. */
+export interface BillingReconciliationInput {
+  /** Rows whose provider state differed from the cached row (repaired + unresolved). */
+  driftFound: number;
+  /** Repairs by access direction; absent directions count as zero. */
+  repairedByDirection: Partial<Record<BillingRepairDirection, number>>;
+  /** Mismatches the run could not decide and flagged for a human. */
+  unresolved: number;
+  /** When the run finished. */
+  lastRunAt: Date | string;
+  /**
+   * `last_synced_at` of the stalest cached entitlement after the run: rows a
+   * run verified (repaired or confirmed) carry the run time, rows it could
+   * not decide keep their old stamp. `null` only before the first run.
+   */
+  entitlementStalestLastSyncedAt: Date | string | null;
+}
+
+export interface BillingSnapshot {
+  runsTotal: number;
+  driftFoundTotal: number;
+  driftRepairedTotal: number;
+  unresolvedTotal: number;
+  /** Unresolved mismatches at the latest run; `null` until the first run. */
+  unresolvedMismatches: number | null;
+  lastRunAt: string | null;
+  entitlementStalestLastSyncedAt: string | null;
+  /**
+   * Age of that stalest stamp at snapshot time. It grows between runs and
+   * resets when a run verifies every row — which is exactly how a dead
+   * scheduler becomes visible. `null` until the first run.
+   */
+  entitlementAgeSeconds: number | null;
+}
+
 export interface MetricsSnapshot {
   schemaVersion: 1;
   generatedAt: string;
@@ -77,6 +115,7 @@ export interface MetricsSnapshot {
   };
   audit: AuditContinuitySnapshot;
   receipts: ReceiptSnapshot;
+  billing: BillingSnapshot;
 }
 
 export const DEFAULT_LATENCY_BUCKETS_SECONDS: readonly number[] = [
@@ -171,12 +210,38 @@ export class MetricsRegistry {
   private readonly gauges = new Map<string, Map<string, Series>>();
   private readonly histograms = new Map<string, Map<string, { labels: MetricLabels; histogram: Histogram }>>();
   private audit: Required<AuditContinuityInput> = { lastEntryAt: null, lastEntryHash: null, entries: null };
+  private billing: {
+    runsTotal: number;
+    driftFoundTotal: number;
+    driftRepairedTotal: number;
+    unresolvedTotal: number;
+    unresolvedMismatches: number | null;
+    lastRunAt: string | null;
+    entitlementStalestLastSyncedAt: string | null;
+  } = {
+    runsTotal: 0,
+    driftFoundTotal: 0,
+    driftRepairedTotal: 0,
+    unresolvedTotal: 0,
+    unresolvedMismatches: null,
+    lastRunAt: null,
+    entitlementStalestLastSyncedAt: null,
+  };
 
   reset(): void {
     this.counters.clear();
     this.gauges.clear();
     this.histograms.clear();
     this.audit = { lastEntryAt: null, lastEntryHash: null, entries: null };
+    this.billing = {
+      runsTotal: 0,
+      driftFoundTotal: 0,
+      driftRepairedTotal: 0,
+      unresolvedTotal: 0,
+      unresolvedMismatches: null,
+      lastRunAt: null,
+      entitlementStalestLastSyncedAt: null,
+    };
   }
 
   // ── generic primitives ───────────────────────────────────────────────────
@@ -256,6 +321,69 @@ export class MetricsRegistry {
       kind,
       result: valid ? "valid" : "invalid",
     });
+  }
+
+  // ── Billing reconciliation ───────────────────────────────────────────────
+
+  /**
+   * One completed reconciliation run. Counters are cumulative for the process;
+   * `unresolvedMismatches` and the stalest-sync stamp describe the latest run
+   * only, so the gauges answer "is anything waiting on a human right now" and
+   * "how stale is the stalest cached entitlement" instead of lifetime sums.
+   * Direction is a closed three-value label set — never a workspace or
+   * subscription id, which would explode cardinality.
+   */
+  recordBillingReconciliation(input: BillingReconciliationInput): void {
+    const driftFound = Math.max(0, Math.trunc(input.driftFound));
+    const unresolved = Math.max(0, Math.trunc(input.unresolved));
+    const directions: BillingRepairDirection[] = ["grant", "revoke", "update"];
+    let repairedTotal = 0;
+    for (const direction of directions) {
+      const count = Math.max(0, Math.trunc(input.repairedByDirection[direction] ?? 0));
+      repairedTotal += count;
+      if (count > 0) {
+        this.incCounter("dirgha_billing_reconciliation_drift_repaired_total", { direction }, count);
+      }
+    }
+    this.incCounter("dirgha_billing_reconciliation_runs_total", {}, 1);
+    if (driftFound > 0) {
+      this.incCounter("dirgha_billing_reconciliation_drift_found_total", {}, driftFound);
+    }
+    if (unresolved > 0) {
+      this.incCounter("dirgha_billing_reconciliation_unresolved_total", {}, unresolved);
+    }
+    const lastRunMs = toTimeMs(input.lastRunAt);
+    const stalestMs =
+      input.entitlementStalestLastSyncedAt === null ? null : toTimeMs(input.entitlementStalestLastSyncedAt);
+    this.billing = {
+      runsTotal: this.billing.runsTotal + 1,
+      driftFoundTotal: this.billing.driftFoundTotal + driftFound,
+      driftRepairedTotal: this.billing.driftRepairedTotal + repairedTotal,
+      unresolvedTotal: this.billing.unresolvedTotal + unresolved,
+      unresolvedMismatches: unresolved,
+      lastRunAt: lastRunMs === null ? null : new Date(lastRunMs).toISOString(),
+      entitlementStalestLastSyncedAt:
+        stalestMs === null ? null : new Date(stalestMs).toISOString(),
+    };
+  }
+
+  billingSnapshot(now: Date = new Date()): BillingSnapshot {
+    const stalestMs =
+      this.billing.entitlementStalestLastSyncedAt === null
+        ? null
+        : toTimeMs(this.billing.entitlementStalestLastSyncedAt);
+    return {
+      runsTotal: this.billing.runsTotal,
+      driftFoundTotal: this.billing.driftFoundTotal,
+      driftRepairedTotal: this.billing.driftRepairedTotal,
+      unresolvedTotal: this.billing.unresolvedTotal,
+      unresolvedMismatches: this.billing.unresolvedMismatches,
+      lastRunAt: this.billing.lastRunAt,
+      entitlementStalestLastSyncedAt: this.billing.entitlementStalestLastSyncedAt,
+      // A future-dated stamp (clock skew) reads as age 0, never negative.
+      entitlementAgeSeconds:
+        stalestMs === null ? null : Math.max(0, Math.floor((now.getTime() - stalestMs) / 1000)),
+    };
   }
 
   // ── Audit continuity ─────────────────────────────────────────────────────
@@ -339,6 +467,7 @@ export class MetricsRegistry {
         successRate: receiptTotal === 0 ? null : valid / receiptTotal,
         byKind,
       },
+      billing: this.billingSnapshot(now),
     };
   }
 
@@ -430,6 +559,35 @@ export class MetricsRegistry {
     lines.push("# TYPE dirgha_audit_last_entry_hash_info gauge");
     if (audit.lastEntryHash) {
       lines.push(`dirgha_audit_last_entry_hash_info${formatLabels({ chain_head: audit.lastEntryHash })} 1`);
+    }
+
+    // Billing reconciliation gauges describe the latest run only, so they are
+    // rendered from registry state (with age computed at scrape time) rather
+    // than stored as series a later run would have to overwrite. The lifetime
+    // counters above/below carry the cumulative totals.
+    const billing = this.billingSnapshot(now);
+    lines.push(
+      "# HELP dirgha_billing_reconciliation_unresolved_mismatches Unresolved mismatches at the latest reconciliation run.",
+    );
+    lines.push("# TYPE dirgha_billing_reconciliation_unresolved_mismatches gauge");
+    if (billing.unresolvedMismatches !== null) {
+      lines.push(`dirgha_billing_reconciliation_unresolved_mismatches ${billing.unresolvedMismatches}`);
+    }
+    lines.push(
+      "# HELP dirgha_billing_entitlement_age_seconds Age of the stalest cached entitlement since it was last verified with the provider.",
+    );
+    lines.push("# TYPE dirgha_billing_entitlement_age_seconds gauge");
+    if (billing.entitlementAgeSeconds !== null) {
+      lines.push(`dirgha_billing_entitlement_age_seconds ${billing.entitlementAgeSeconds}`);
+    }
+    lines.push(
+      "# HELP dirgha_billing_reconciliation_last_run_timestamp_seconds Unix seconds when the latest reconciliation run finished.",
+    );
+    lines.push("# TYPE dirgha_billing_reconciliation_last_run_timestamp_seconds gauge");
+    if (billing.lastRunAt !== null) {
+      lines.push(
+        `dirgha_billing_reconciliation_last_run_timestamp_seconds ${Math.floor(Date.parse(billing.lastRunAt) / 1000)}`,
+      );
     }
 
     for (const name of [...this.gauges.keys()].sort()) {

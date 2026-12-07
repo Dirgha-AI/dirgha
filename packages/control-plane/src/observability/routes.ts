@@ -23,7 +23,7 @@ import type { AppContext, RequestContext } from "../http/context.ts";
 import type { Router } from "../http/router.ts";
 import { AlertEvaluator } from "./alerts.ts";
 import { MetricsRegistry } from "./metrics.ts";
-import { SLO_DEFINITIONS, evaluateSlos } from "./slo.ts";
+import { BILLING_SLO_DEFINITIONS, SLO_DEFINITIONS, evaluateSlos } from "./slo.ts";
 
 export const OBSERVABILITY_SCHEMA_VERSION = 1;
 export const PROMETHEUS_CONTENT_TYPE = "text/plain; version=0.0.4; charset=utf-8";
@@ -98,11 +98,17 @@ export function registerObservabilityRoutes(router: Router, ctx: AppContext): vo
     const snapshot = metrics.snapshot(request.now());
     const evaluations = evaluateSlos(snapshot);
     const alertRecords = alerts.evaluate(evaluations, request.now());
-    return { snapshot, evaluations, alertRecords };
+    // Billing reconciliation alerts (T-309) ride alongside the service SLOs
+    // under their own key: the `evaluations`/`alerts` arrays above keep their
+    // exact five-entry contract, while an operator can still see a stuck
+    // reconciler or a mismatch waiting on a human.
+    const billingEvaluations = evaluateSlos(snapshot, BILLING_SLO_DEFINITIONS);
+    const billingAlertRecords = alerts.evaluateBilling(billingEvaluations, request.now());
+    return { snapshot, evaluations, alertRecords, billingEvaluations, billingAlertRecords };
   };
 
   router.get("/api/v1/observability/slo", async (request) => {
-    const { snapshot, evaluations, alertRecords } = evaluate(request);
+    const { snapshot, evaluations, alertRecords, billingEvaluations, billingAlertRecords } = evaluate(request);
     return {
       body: {
         schemaVersion: OBSERVABILITY_SCHEMA_VERSION,
@@ -110,19 +116,29 @@ export function registerObservabilityRoutes(router: Router, ctx: AppContext): vo
         definitions: SLO_DEFINITIONS,
         evaluations,
         alerts: alertRecords,
+        billing: {
+          definitions: BILLING_SLO_DEFINITIONS,
+          evaluations: billingEvaluations,
+          alerts: billingAlertRecords,
+        },
         snapshot,
       },
     };
   });
 
   router.get("/api/v1/observability/alerts", async (request) => {
-    const { evaluations, alertRecords } = evaluate(request);
+    const { evaluations, alertRecords, billingEvaluations, billingAlertRecords } = evaluate(request);
     return {
       body: {
         schemaVersion: OBSERVABILITY_SCHEMA_VERSION,
         generatedAt: request.now().toISOString(),
         evaluations,
         alerts: alertRecords,
+        billing: {
+          definitions: BILLING_SLO_DEFINITIONS,
+          evaluations: billingEvaluations,
+          alerts: billingAlertRecords,
+        },
       },
     };
   });

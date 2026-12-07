@@ -87,6 +87,43 @@ export const SLO_DEFINITIONS: readonly SloDefinition[] = [
   },
 ];
 
+/**
+ * Billing reconciliation SLOs (T-309), evaluated alongside — not inside — the
+ * five service SLOs above: they describe an operational loop gated off by
+ * default, so they stay out of the `slo.json` contract and are evaluated from
+ * `BILLING_SLO_DEFINITIONS` by the observability routes. Both read `null`
+ * until the first reconciliation run completes, which the evaluator treats as
+ * insufficient data (alert `warn`), never as a pass.
+ *
+ *  - unresolved mismatches: a mismatch exists only when a human has to decide
+ *    something the reconciler must not guess, so the target is zero.
+ *  - entitlement age: the stalest cached entitlement since it was last
+ *    verified with the provider. Warn at 24h (one missed daily cycle), breach
+ *    at 48h (the scheduler, the provider read, or the database is broken).
+ */
+export const BILLING_SLO_DEFINITIONS: readonly SloDefinition[] = [
+  {
+    id: "billing_reconciliation_unresolved",
+    name: "Billing reconciliation unresolved mismatches",
+    description: "Mismatches at the latest reconciliation run that were flagged for a human instead of guessed.",
+    metric: "billingUnresolvedMismatches",
+    comparator: "lte",
+    target: 0,
+    warnThreshold: 0,
+    unit: "count",
+  },
+  {
+    id: "billing_entitlement_age",
+    name: "Billing entitlement freshness",
+    description: "Age of the stalest cached entitlement since it was last verified against the provider.",
+    metric: "billingEntitlementAgeSeconds",
+    comparator: "lte",
+    target: 172800,
+    warnThreshold: 86400,
+    unit: "seconds",
+  },
+];
+
 export type SloStatus = "within" | "breach" | "insufficient_data";
 
 export interface SloEvaluation extends SloDefinition {
@@ -108,6 +145,10 @@ export function measurementOf(metric: string, snapshot: MetricsSnapshot): number
       return snapshot.audit.lastEntryAgeSeconds;
     case "receiptVerificationSuccessRate":
       return snapshot.receipts.successRate;
+    case "billingUnresolvedMismatches":
+      return snapshot.billing.unresolvedMismatches;
+    case "billingEntitlementAgeSeconds":
+      return snapshot.billing.entitlementAgeSeconds;
     default:
       return null;
   }

@@ -1010,6 +1010,44 @@ export const MIGRATIONS: string[] = [
     SELECT RAISE(ABORT, 'delivery evidence is append-only');
   END;
   `,
+  `
+  -- Billing reconciliation audit (T-309). One append-only row per decided
+  -- repair, per undecidable mismatch flagged for a human, and per failed
+  -- provider read. No-drift checks write nothing, so this table is an action
+  -- log a reviewer can replay run by run (run_id groups one sweep).
+  CREATE TABLE IF NOT EXISTS billing_reconciliation_audit (
+    id               TEXT PRIMARY KEY,
+    run_id           TEXT NOT NULL,
+    workspace_id     TEXT NOT NULL,
+    provider         TEXT NOT NULL,
+    subscription_id  TEXT NOT NULL,
+    action           TEXT NOT NULL CHECK (action IN ('repaired', 'unresolved', 'failed')),
+    direction        TEXT CHECK (direction IS NULL OR direction IN ('grant', 'revoke', 'update')),
+    reason           TEXT NOT NULL,
+    from_status      TEXT,
+    to_status        TEXT,
+    from_current_end TEXT,
+    to_current_end   TEXT,
+    from_paid_count  INTEGER,
+    to_paid_count    INTEGER,
+    checked_at       TEXT NOT NULL,
+    created_at       TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS billing_reconciliation_audit_workspace_idx
+    ON billing_reconciliation_audit(workspace_id, created_at);
+  CREATE INDEX IF NOT EXISTS billing_reconciliation_audit_subscription_idx
+    ON billing_reconciliation_audit(provider, subscription_id, created_at);
+  CREATE TRIGGER IF NOT EXISTS billing_reconciliation_audit_append_only_update
+  BEFORE UPDATE ON billing_reconciliation_audit
+  BEGIN
+    SELECT RAISE(ABORT, 'billing reconciliation audit is append-only');
+  END;
+  CREATE TRIGGER IF NOT EXISTS billing_reconciliation_audit_append_only_delete
+  BEFORE DELETE ON billing_reconciliation_audit
+  BEGIN
+    SELECT RAISE(ABORT, 'billing reconciliation audit is append-only');
+  END;
+  `,
 ];
 
 export function migrate(db: DatabaseSync): void {

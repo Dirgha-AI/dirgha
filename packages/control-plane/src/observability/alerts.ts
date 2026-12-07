@@ -49,10 +49,12 @@ export function alertStateFor(evaluation: SloEvaluation): AlertState {
 export class AlertEvaluator {
   private readonly states = new Map<string, { state: AlertState; since: Date }>();
   private lastRecords: AlertRecord[] = [];
+  private lastBillingRecords: AlertRecord[] = [];
 
   reset(): void {
     this.states.clear();
     this.lastRecords = [];
+    this.lastBillingRecords = [];
   }
 
   /** Records from the most recent `evaluate` call (empty before the first). */
@@ -60,31 +62,51 @@ export class AlertEvaluator {
     return this.lastRecords;
   }
 
+  /** Records from the most recent `evaluateBilling` call (empty before the first). */
+  currentBilling(): AlertRecord[] {
+    return this.lastBillingRecords;
+  }
+
   evaluate(evaluations: readonly SloEvaluation[], now: Date = new Date()): AlertRecord[] {
-    const records = evaluations.map((evaluation) => {
-      const state = alertStateFor(evaluation);
-      const previous = this.states.get(evaluation.id);
-      const changed = previous === undefined || previous.state !== state;
-      const since = changed || previous === undefined ? now : previous.since;
-      if (changed || previous === undefined) {
-        this.states.set(evaluation.id, { state, since: now });
-      }
-      return {
-        id: `slo:${evaluation.id}`,
-        sloId: evaluation.id,
-        state,
-        previousState: previous?.state ?? null,
-        changed: previous !== undefined && changed,
-        currentValue: evaluation.currentValue,
-        target: evaluation.target,
-        warnThreshold: evaluation.warnThreshold,
-        unit: evaluation.unit,
-        message: evaluation.message,
-        since: since.toISOString(),
-        evaluatedAt: now.toISOString(),
-      } satisfies AlertRecord;
-    });
+    const records = evaluations.map((evaluation) => this.recordFor(evaluation, now));
     this.lastRecords = records;
     return records;
+  }
+
+  /**
+   * Billing reconciliation alerts (T-309) over `BILLING_SLO_DEFINITIONS`
+   * evaluations. Same state machine and same shared state map — the billing
+   * ids never collide with the service SLO ids — but kept out of `current()`
+   * so the service-SLO alert list the dashboard renders is unchanged. Missing
+   * data (no run yet) alerts `warn`, exactly like a service SLO.
+   */
+  evaluateBilling(evaluations: readonly SloEvaluation[], now: Date = new Date()): AlertRecord[] {
+    const records = evaluations.map((evaluation) => this.recordFor(evaluation, now));
+    this.lastBillingRecords = records;
+    return records;
+  }
+
+  private recordFor(evaluation: SloEvaluation, now: Date): AlertRecord {
+    const state = alertStateFor(evaluation);
+    const previous = this.states.get(evaluation.id);
+    const changed = previous === undefined || previous.state !== state;
+    const since = changed || previous === undefined ? now : previous.since;
+    if (changed || previous === undefined) {
+      this.states.set(evaluation.id, { state, since: now });
+    }
+    return {
+      id: `slo:${evaluation.id}`,
+      sloId: evaluation.id,
+      state,
+      previousState: previous?.state ?? null,
+      changed: previous !== undefined && changed,
+      currentValue: evaluation.currentValue,
+      target: evaluation.target,
+      warnThreshold: evaluation.warnThreshold,
+      unit: evaluation.unit,
+      message: evaluation.message,
+      since: since.toISOString(),
+      evaluatedAt: now.toISOString(),
+    } satisfies AlertRecord;
   }
 }

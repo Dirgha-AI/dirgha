@@ -255,6 +255,38 @@ export interface BillingWebhookEventRow {
  * for status and the paid period; this row is a cache with exactly the fields
  * the entitlement predicate needs, plus enough audit to explain a change.
  */
+/** What one reconciliation decision did to a cached subscription row. */
+export type BillingReconciliationAction = "repaired" | "unresolved" | "failed";
+
+/** How a repair moved paid access, judged at the moment of the repair. */
+export type BillingReconciliationDirection = "grant" | "revoke" | "update";
+
+/**
+ * One append-only audit record from a reconciliation run: a drift that was
+ * repaired, a mismatch a human must decide, or a subscription whose provider
+ * read failed. No-drift checks write nothing, so the table stays an action log.
+ */
+export interface BillingReconciliationAuditRow {
+  id: string;
+  runId: string;
+  workspaceId: string;
+  provider: string;
+  subscriptionId: string;
+  action: BillingReconciliationAction;
+  /** Set only for `repaired`; `null` for unresolved/failed rows. */
+  direction: BillingReconciliationDirection | null;
+  /** Bounded code: the drift cause, the undecidable reason, or the error code. */
+  reason: string;
+  fromStatus: string | null;
+  toStatus: string | null;
+  fromCurrentEnd: string | null;
+  toCurrentEnd: string | null;
+  fromPaidCount: number | null;
+  toPaidCount: number | null;
+  checkedAt: string;
+  createdAt: string;
+}
+
 export interface WorkspaceEntitlementRow {
   workspaceId: string;
   provider: string;

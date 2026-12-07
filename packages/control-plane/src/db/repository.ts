@@ -36,6 +36,8 @@ import type {
   ApiTokenRow,
   ApprovalRow,
   BillingOrderRow,
+  BillingReconciliationAction,
+  BillingReconciliationAuditRow,
   BillingWebhookEventRow,
   WorkspaceEntitlementRow,
   ApprovalStatus,
@@ -342,6 +344,28 @@ function toBillingOrder(row: Row): BillingOrderRow {
     createdBy: str(row.created_by),
     createdAt: str(row.created_at),
     updatedAt: str(row.updated_at),
+  };
+}
+
+function toBillingReconciliationAudit(row: Row): BillingReconciliationAuditRow {
+  return {
+    id: str(row.id),
+    runId: str(row.run_id),
+    workspaceId: str(row.workspace_id),
+    provider: str(row.provider),
+    subscriptionId: str(row.subscription_id),
+    action: str(row.action) as BillingReconciliationAction,
+    direction: nullableStr(row.direction) as BillingReconciliationAuditRow["direction"],
+    reason: str(row.reason),
+    fromStatus: nullableStr(row.from_status),
+    toStatus: nullableStr(row.to_status),
+    fromCurrentEnd: nullableStr(row.from_current_end),
+    toCurrentEnd: nullableStr(row.to_current_end),
+    fromPaidCount:
+      row.from_paid_count === null || row.from_paid_count === undefined ? null : num(row.from_paid_count),
+    toPaidCount: row.to_paid_count === null || row.to_paid_count === undefined ? null : num(row.to_paid_count),
+    checkedAt: str(row.checked_at),
+    createdAt: str(row.created_at),
   };
 }
 
@@ -1882,6 +1906,81 @@ export class Repository {
         input.updatedAt,
       );
     return this.workspaceEntitlement(input.workspaceId) as WorkspaceEntitlementRow;
+  }
+
+  // ── billing reconciliation audit (append-only) ───────────────────────────
+
+  /** Append one reconciliation decision. There is deliberately no update/delete path. */
+  recordBillingReconciliationAudit(input: BillingReconciliationAuditRow): BillingReconciliationAuditRow {
+    this.db
+      .prepare(
+        `INSERT INTO billing_reconciliation_audit
+           (id, run_id, workspace_id, provider, subscription_id, action, direction, reason,
+            from_status, to_status, from_current_end, to_current_end, from_paid_count, to_paid_count,
+            checked_at, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        input.id,
+        input.runId,
+        input.workspaceId,
+        input.provider,
+        input.subscriptionId,
+        input.action,
+        input.direction,
+        input.reason,
+        input.fromStatus,
+        input.toStatus,
+        input.fromCurrentEnd,
+        input.toCurrentEnd,
+        input.fromPaidCount,
+        input.toPaidCount,
+        input.checkedAt,
+        input.createdAt,
+      );
+    const row = this.db.prepare("SELECT * FROM billing_reconciliation_audit WHERE id = ?").get(input.id) as
+      | Row
+      | undefined;
+    return row ? toBillingReconciliationAudit(row) : input;
+  }
+
+  /** Newest reconciliation decisions first, optionally narrowed to one workspace/subscription/action. */
+  listBillingReconciliationAudit(
+    opts: {
+      workspaceId?: string;
+      subscriptionId?: string;
+      provider?: string;
+      action?: BillingReconciliationAction;
+      limit?: number;
+    } = {},
+  ): BillingReconciliationAuditRow[] {
+    const clauses: string[] = [];
+    const params: Array<string | number> = [];
+    if (opts.workspaceId) {
+      clauses.push("workspace_id = ?");
+      params.push(opts.workspaceId);
+    }
+    if (opts.subscriptionId) {
+      clauses.push("subscription_id = ?");
+      params.push(opts.subscriptionId);
+    }
+    if (opts.provider) {
+      clauses.push("provider = ?");
+      params.push(opts.provider);
+    }
+    if (opts.action) {
+      clauses.push("action = ?");
+      params.push(opts.action);
+    }
+    const limit = Math.min(Math.max(opts.limit ?? 100, 1), 500);
+    const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM billing_reconciliation_audit ${where}
+         ORDER BY created_at DESC, rowid DESC LIMIT ?`,
+      )
+      .all(...params, limit) as Row[];
+    return rows.map(toBillingReconciliationAudit);
   }
 
   // ── events ───────────────────────────────────────────────────────────────
