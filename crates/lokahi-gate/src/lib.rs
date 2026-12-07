@@ -29,8 +29,6 @@ use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _, PermissionsExt};
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 #[cfg(windows)]
 use std::os::windows::fs::MetadataExt as _;
-#[cfg(all(windows, test))]
-use std::process::Command;
 use std::path::{Path, PathBuf};
 #[cfg(not(target_family = "wasm"))]
 use std::time::Duration;
@@ -1578,6 +1576,11 @@ fn atomic_write_private_file(path: &Path, contents: &[u8]) -> io::Result<()> {
         file.write_all(contents)?;
         file.sync_all()?;
         drop(file);
+        // Harden the temporary file before the rename, as write_new_private_file
+        // hardens after creation: a renamed-over destination otherwise keeps
+        // only the parent's inherited (unprotected) DACL instead of the
+        // explicit, protected DACL every other private path carries.
+        harden_private_file(&temporary)?;
         if path_exists(path)? {
             ensure_unlinked_path(path)?;
         }
@@ -2886,18 +2889,343 @@ mod tests {
     }
 
     #[cfg(windows)]
+    struct WindowsLocalAllocation(*mut std::ffi::c_void);
+
+    #[cfg(windows)]
+    impl Drop for WindowsLocalAllocation {
+        fn drop(&mut self) {
+            #[link(name = "kernel32")]
+            unsafe extern "system" {
+                fn LocalFree(handle: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
+            }
+            unsafe {
+                LocalFree(self.0);
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    struct WindowsHandle(*mut std::ffi::c_void);
+
+    #[cfg(windows)]
+    impl Drop for WindowsHandle {
+        fn drop(&mut self) {
+            #[link(name = "kernel32")]
+            unsafe extern "system" {
+                fn CloseHandle(handle: *mut std::ffi::c_void) -> i32;
+            }
+            unsafe {
+                CloseHandle(self.0);
+            }
+        }
+    }
+
+    /// Load a SID (`TOKEN_USER` = 1 or `TOKEN_OWNER` = 4) from the current
+    /// process token, mirroring dirgha-core's test-only use of its private
+    /// token helpers. Both token info classes begin with the SID pointer.
+    #[cfg(windows)]
+    fn load_windows_token_sid(information_class: i32, sid_label: &str) -> Vec<usize> {
+        #[link(name = "advapi32")]
+        unsafe extern "system" {
+            fn OpenProcessToken(
+                process: *mut std::ffi::c_void,
+                desired_access: u32,
+                token: *mut *mut std::ffi::c_void,
+            ) -> i32;
+            fn GetTokenInformation(
+                token: *mut std::ffi::c_void,
+                information_class: i32,
+                information: *mut std::ffi::c_void,
+                information_length: u32,
+                return_length: *mut u32,
+            ) -> i32;
+            fn GetLengthSid(sid: *mut std::ffi::c_void) -> u32;
+            fn IsValidSid(sid: *mut std::ffi::c_void) -> i32;
+        }
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetCurrentProcess() -> *mut std::ffi::c_void;
+        }
+
+        const TOKEN_QUERY: u32 = 0x0000_0008;
+        let mut token = std::ptr::null_mut();
+        let opened = unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) };
+        assert_ne!(opened, 0, "OpenProcessToken failed for the {sid_label}");
+        let token = WindowsHandle(token);
+        let mut required = 0u32;
+        unsafe {
+            GetTokenInformation(token.0, information_class, std::ptr::null_mut(), 0, &mut required);
+        }
+        assert_ne!(required, 0, "GetTokenInformation failed for the {sid_label}");
+        let words = (required as usize).div_ceil(std::mem::size_of::<usize>());
+        let mut storage = vec![0usize; words];
+        let queried = unsafe {
+            GetTokenInformation(
+                token.0,
+                information_class,
+                storage.as_mut_ptr().cast(),
+                required,
+                &mut required,
+            )
+        };
+        assert_ne!(queried, 0, "GetTokenInformation failed for the {sid_label}");
+        let sid_pointer = unsafe { *storage.as_ptr() };
+        assert_ne!(sid_pointer, 0, "Windows token returned a null {sid_label}");
+        let sid = sid_pointer as *mut std::ffi::c_void;
+        let length = unsafe { GetLengthSid(sid) };
+        assert_ne!(length, 0, "GetLengthSid failed for the {sid_label}");
+        assert!(
+            u64::from(length) <= storage.len() as u64 * std::mem::size_of::<usize>() as u64,
+            "Windows token returned an oversized {sid_label}"
+        );
+        let sid_words = (length as usize).div_ceil(std::mem::size_of::<usize>());
+        let mut sid_storage = vec![0usize; sid_words];
+        unsafe {
+            std::ptr::copy_nonoverlapping(
+                sid_pointer as *const u8,
+                sid_storage.as_mut_ptr().cast::<u8>(),
+                length as usize,
+            );
+        }
+        assert_ne!(
+            unsafe { IsValidSid(sid_storage.as_mut_ptr().cast()) },
+            0,
+            "Windows token returned an invalid {sid_label}"
+        );
+        sid_storage
+    }
+
+    /// Assert, via the Windows security API directly (no shell, no
+    /// external tool), that `path` is owned by the current
+    /// user or the token owner, has a protected DACL with exactly two
+    /// explicit Allow/FullControl ACEs (current user + SYSTEM), no
+    /// inherited ACEs, and inheritance flags matching whether `path` is
+    /// a directory. Returns the raw owner SID bytes so the caller can
+    /// assert every path shares one owner, as the old shell-based test
+    /// did. Mirrors the T-218 fix in dirgha-core.
+    #[cfg(windows)]
+    fn assert_windows_private_acl(path: &Path) -> Vec<u8> {
+        #[link(name = "advapi32")]
+        unsafe extern "system" {
+            fn ConvertStringSidToSidW(string: *const u16, sid: *mut *mut std::ffi::c_void) -> i32;
+            fn EqualSid(first: *const std::ffi::c_void, second: *const std::ffi::c_void) -> i32;
+            fn GetAce(acl: *mut std::ffi::c_void, index: u32, ace: *mut *mut std::ffi::c_void) -> i32;
+            fn GetLengthSid(sid: *mut std::ffi::c_void) -> u32;
+            fn GetNamedSecurityInfoW(
+                object_name: *const u16,
+                object_type: i32,
+                security_information: u32,
+                owner: *mut *mut std::ffi::c_void,
+                group: *mut *mut std::ffi::c_void,
+                dacl: *mut *mut std::ffi::c_void,
+                sacl: *mut *mut std::ffi::c_void,
+                descriptor: *mut *mut std::ffi::c_void,
+            ) -> u32;
+            fn GetSecurityDescriptorControl(
+                descriptor: *const std::ffi::c_void,
+                control: *mut u16,
+                revision: *mut u32,
+            ) -> i32;
+            fn GetSecurityDescriptorDacl(
+                descriptor: *const std::ffi::c_void,
+                present: *mut i32,
+                dacl: *mut *mut std::ffi::c_void,
+                defaulted: *mut i32,
+            ) -> i32;
+        }
+
+        const SE_FILE_OBJECT: i32 = 1;
+        const OWNER_SECURITY_INFORMATION: u32 = 0x0000_0001;
+        const DACL_SECURITY_INFORMATION: u32 = 0x0000_0004;
+        const SE_DACL_PROTECTED: u16 = 0x1000;
+        const ACCESS_ALLOWED_ACE_TYPE: u8 = 0;
+        const OBJECT_INHERIT_ACE_FLAG: u8 = 0x01;
+        const CONTAINER_INHERIT_ACE_FLAG: u8 = 0x02;
+        const INHERITED_ACE_FLAG: u8 = 0x10;
+        const FILE_ALL_ACCESS: u32 = 0x001f_01ff;
+
+        #[repr(C)]
+        struct AclHeader {
+            _revision: u8,
+            _reserved: u8,
+            size: u16,
+            ace_count: u16,
+            _reserved_2: u16,
+        }
+        #[repr(C)]
+        struct AceHeader {
+            ace_type: u8,
+            ace_flags: u8,
+            ace_size: u16,
+        }
+        #[repr(C)]
+        struct AccessAllowedAce {
+            header: AceHeader,
+            mask: u32,
+            sid_start: u32,
+        }
+
+        let directory = path.is_dir();
+        let mut wide_path: Vec<u16> = path.as_os_str().encode_wide().collect();
+        assert!(!wide_path.contains(&0), "Windows ACL path contains a NUL character");
+        wide_path.push(0);
+
+        let mut owner = std::ptr::null_mut();
+        let mut _named_dacl = std::ptr::null_mut();
+        let mut descriptor = std::ptr::null_mut();
+        let status = unsafe {
+            GetNamedSecurityInfoW(
+                wide_path.as_ptr(),
+                SE_FILE_OBJECT,
+                OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+                &mut owner,
+                std::ptr::null_mut(),
+                &mut _named_dacl,
+                std::ptr::null_mut(),
+                &mut descriptor,
+            )
+        };
+        assert_eq!(status, 0, "GetNamedSecurityInfoW failed for {}: {status}", path.display());
+        let _descriptor_guard = WindowsLocalAllocation(descriptor);
+
+        assert!(!owner.is_null(), "GetNamedSecurityInfoW returned no owner for {}", path.display());
+        let owner_length = unsafe { GetLengthSid(owner) };
+        assert_ne!(owner_length, 0, "GetLengthSid failed for the owner of {}", path.display());
+        let owner_bytes: Vec<u8> =
+            unsafe { std::slice::from_raw_parts(owner.cast::<u8>(), owner_length as usize) }.to_vec();
+
+        // The owner is whatever the creating token stamps: the current user, or the token owner
+        // when that token is elevated (BUILTIN\Administrators). dirgha-core's
+        // is_current_windows_private_owner accepts either, and this test must agree with it.
+        let user_sid = load_windows_token_sid(1, "user SID");
+        let token_owner_sid = load_windows_token_sid(4, "token owner SID");
+        assert!(
+            unsafe { EqualSid(user_sid.as_ptr().cast(), owner) } != 0
+                || unsafe { EqualSid(token_owner_sid.as_ptr().cast(), owner) } != 0,
+            "unexpected owner for {} (expected the current user or the token owner)",
+            path.display()
+        );
+
+        let mut control = 0u16;
+        let mut _revision = 0u32;
+        assert_ne!(
+            unsafe { GetSecurityDescriptorControl(descriptor, &mut control, &mut _revision) },
+            0,
+            "GetSecurityDescriptorControl failed for {}",
+            path.display()
+        );
+        assert_ne!(
+            control & SE_DACL_PROTECTED,
+            0,
+            "DACL is not protected from inheritance for {}",
+            path.display()
+        );
+
+        let mut present = 0i32;
+        let mut dacl = std::ptr::null_mut();
+        let mut defaulted = 0i32;
+        assert_ne!(
+            unsafe { GetSecurityDescriptorDacl(descriptor, &mut present, &mut dacl, &mut defaulted) },
+            0,
+            "GetSecurityDescriptorDacl failed for {}",
+            path.display()
+        );
+        assert!(
+            present != 0 && !dacl.is_null() && defaulted == 0,
+            "no explicit DACL for {}",
+            path.display()
+        );
+
+        let acl_header = unsafe { &*dacl.cast::<AclHeader>() };
+        assert!(
+            acl_header.size >= std::mem::size_of::<AclHeader>() as u16,
+            "DACL is invalid for {}",
+            path.display()
+        );
+        let ace_count = u32::from(acl_header.ace_count);
+        assert_eq!(ace_count, 2, "DACL must contain exactly the current-user and SYSTEM entries for {}", path.display());
+
+        let system_sid_string: Vec<u16> = "S-1-5-18".encode_utf16().chain(Some(0)).collect();
+        let mut system_sid = std::ptr::null_mut();
+        assert_ne!(
+            unsafe { ConvertStringSidToSidW(system_sid_string.as_ptr(), &mut system_sid) },
+            0,
+            "ConvertStringSidToSidW failed for the SYSTEM SID"
+        );
+        let _system_sid_guard = WindowsLocalAllocation(system_sid);
+        let expected_flags = if directory {
+            OBJECT_INHERIT_ACE_FLAG | CONTAINER_INHERIT_ACE_FLAG
+        } else {
+            0
+        };
+        let mut seen_user = false;
+        let mut seen_system = false;
+        for index in 0..ace_count {
+            let mut ace = std::ptr::null_mut();
+            assert_ne!(
+                unsafe { GetAce(dacl, index, &mut ace) },
+                0,
+                "GetAce failed for {}",
+                path.display()
+            );
+            assert!(!ace.is_null(), "GetAce returned a null ACE for {}", path.display());
+            let header = unsafe { &*ace.cast::<AceHeader>() };
+            assert_eq!(
+                header.ace_type, ACCESS_ALLOWED_ACE_TYPE,
+                "ACE {index} for {} must be an access-allowed entry",
+                path.display()
+            );
+            assert_eq!(
+                header.ace_flags & INHERITED_ACE_FLAG,
+                0,
+                "ACE {index} for {} must not be inherited",
+                path.display()
+            );
+            assert_eq!(
+                header.ace_flags, expected_flags,
+                "ACE {index} for {} has the wrong inheritance flags",
+                path.display()
+            );
+            assert!(
+                header.ace_size >= std::mem::size_of::<AccessAllowedAce>() as u16,
+                "ACE {index} for {} is too small",
+                path.display()
+            );
+            let access_allowed = unsafe { &*ace.cast::<AccessAllowedAce>() };
+            assert_eq!(
+                access_allowed.mask, FILE_ALL_ACCESS,
+                "ACE {index} for {} must grant FullControl",
+                path.display()
+            );
+            let sid = std::ptr::addr_of!(access_allowed.sid_start).cast::<std::ffi::c_void>();
+            let sid_length = unsafe { GetLengthSid(sid.cast_mut()) };
+            assert!(
+                sid_length != 0 && 8u32.saturating_add(sid_length) <= u32::from(header.ace_size),
+                "ACE {index} for {} contains an invalid SID",
+                path.display()
+            );
+            if unsafe { EqualSid(user_sid.as_ptr().cast(), sid) } != 0 {
+                assert!(!seen_user, "duplicate current-user ACE for {}", path.display());
+                seen_user = true;
+            } else if unsafe { EqualSid(system_sid, sid) } != 0 {
+                assert!(!seen_system, "duplicate SYSTEM ACE for {}", path.display());
+                seen_system = true;
+            } else {
+                panic!("DACL for {} contains an unauthorized principal", path.display());
+            }
+        }
+        assert!(seen_user, "DACL for {} is missing the current user", path.display());
+        assert!(seen_system, "DACL for {} is missing SYSTEM", path.display());
+        owner_bytes
+    }
+
+    #[cfg(windows)]
     #[test]
     fn windows_audit_acl_owner_is_current_user_or_token_owner() {
         let test = TestWorkspace::new();
         let mut ledger = AuditLedger::open_workspace_with_home(&test.workspace, &test.home).unwrap();
         ledger.append_persisted("acl-test", GateVerdict::Allow { rule_checked: "TEST".into() }).unwrap();
         let location = test.trust_location();
-        let system_root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
-        let whoami = Command::new(PathBuf::from(&system_root).join("System32/whoami.exe"))
-            .args(["/user", "/fo", "csv", "/nh"])
-            .output().unwrap();
-        let whoami = String::from_utf8(whoami.stdout).unwrap();
-        let sid = whoami.split(',').nth(1).unwrap().trim().trim_matches('"').to_string();
         let paths = vec![
             test.workspace.join("data"),
             test.keys_dir(),
@@ -2907,61 +3235,15 @@ mod tests {
             location.anchor_path,
             location.tip_path,
         ];
-        let script = r#"
-$ErrorActionPreference = 'Stop'
-$paths = @($env:DIRGHA_ACL_TEST_PATHS | ConvertFrom-Json)
-$identities = @()
-$owners = @()
-foreach ($path in $paths) {
-  $acl = Get-Acl -LiteralPath $path
-  $owners += $acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value
-  foreach ($rule in @($acl.Access)) {
-    $identities += $rule.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value
-  }
-}
-$identities | Sort-Object -Unique
-$owners | Sort-Object -Unique | ForEach-Object { "OWNER=$_" }
-"TOKENOWNER=$([System.Security.Principal.WindowsIdentity]::GetCurrent().Owner.Value)"
-"#;
-        // Windows PowerShell 5.1 cannot autoload Microsoft.PowerShell.Security when the inherited
-        // PSModulePath also lists PowerShell 7 module directories, which is the case when the suite
-        // runs from a PowerShell 7 session or on a runner that installs PowerShell 7.
-        let windows_ps_module_path = format!(
-            "{}\\Documents\\WindowsPowerShell\\Modules;{}\\WindowsPowerShell\\Modules;{}\\system32\\WindowsPowerShell\\v1.0\\Modules",
-            std::env::var("USERPROFILE").unwrap_or_default(),
-            std::env::var("ProgramFiles").unwrap_or_else(|_| "C:\\Program Files".into()),
-            system_root,
-        );
-        let output = Command::new(PathBuf::from(&system_root).join("System32/WindowsPowerShell/v1.0/powershell.exe"))
-            .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script])
-            .env("DIRGHA_ACL_TEST_PATHS", serde_json::to_string(&paths).unwrap())
-            .env("PSModulePath", &windows_ps_module_path)
-            .output().unwrap();
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-        let lines: Vec<&str> = std::str::from_utf8(&output.stdout).unwrap().lines().filter(|line| !line.is_empty()).collect();
-        let mut identities: Vec<&str> = lines
-            .iter()
-            .copied()
-            .filter(|line| !line.starts_with("OWNER=") && !line.starts_with("TOKENOWNER="))
-            .collect();
-        let owners: Vec<&str> = lines.iter().copied().filter(|line| line.starts_with("OWNER=")).collect();
-        let token_owner = lines
-            .iter()
-            .find_map(|line| line.strip_prefix("TOKENOWNER="))
-            .expect("the script must report the token owner");
-        identities.sort();
-        let mut expected_identities = vec![sid.as_str(), "S-1-5-18"];
-        expected_identities.sort();
-        assert_eq!(identities, expected_identities);
-        // The owner is whatever the creating token stamps: the current user, or the token owner
-        // when that token is elevated (BUILTIN\Administrators). dirgha-core's
-        // is_current_windows_private_owner accepts either, and this test must agree with it.
-        assert_eq!(owners.len(), 1, "every hardened path must share one owner: {owners:?}");
-        let expected_owners = [format!("OWNER={sid}"), format!("OWNER={token_owner}")];
+        // Each path: owner is the current user or the token owner, DACL is
+        // protected, and the only ACEs are explicit FullControl entries for
+        // the current user and SYSTEM with no inherited ACEs (asserted in
+        // assert_windows_private_acl, mirroring dirgha-core's T-218 helper
+        // instead of shelling out to an external shell tool).
+        let owners: Vec<Vec<u8>> = paths.iter().map(|path| assert_windows_private_acl(path)).collect();
         assert!(
-            expected_owners.iter().any(|expected| expected == owners[0]),
-            "unexpected owner {}; expected the current user ({sid}) or the token owner ({token_owner})",
-            owners[0]
+            owners.iter().all(|owner| owner == &owners[0]),
+            "every hardened path must share one owner"
         );
     }
 
