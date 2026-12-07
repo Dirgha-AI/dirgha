@@ -36,9 +36,11 @@ import { registerAcpRoutes } from "./acp/routes.ts";
 import { registerMcpRoutes } from "./mcp/routes.ts";
 import { registerPilotRoutes } from "./pilot/routes.ts";
 import { registerScimRoutes } from "./auth/scim-routes.ts";
+import { registerObservabilityRoutes } from "./observability/routes.ts";
 
 export function registerRoutes(router: Router, ctx: AppContext): void {
   registerHealthRoutes(router, ctx);
+  registerObservabilityRoutes(router, ctx);
   registerAuthRoutes(router, ctx);
   registerOAuthRoutes(router, ctx);
   registerOidcRoutes(router, ctx);

@@ -201,6 +201,7 @@ export function registerTraceRoutes(router: Router, _ctx: AppContext): void {
     }
 
     const verification = verifyTraceBundle(bundle, publicKeyPem);
+    ctx.metrics?.recordReceiptVerification(verification.valid, "trace");
     const entries = Array.isArray(bundle.entries) ? bundle.entries : [];
     const row = ctx.repo.createTrace({
       id: newId("trc"),
@@ -247,7 +248,9 @@ export function registerTraceRoutes(router: Router, _ctx: AppContext): void {
       publicKeyPem = ctx.repo.workspaceKey(workspaceId)?.publicKeyPem;
     }
 
-    return { body: verifyTraceBundle(record.trace, publicKeyPem) };
+    const verification = verifyTraceBundle(record.trace, publicKeyPem);
+    ctx.metrics?.recordReceiptVerification(verification.valid, "trace");
+    return { body: verification };
   });
 
   router.get("/api/v1/traces", async (ctx) => {

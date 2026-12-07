@@ -5,6 +5,8 @@ import type { AppConfig } from "../config.ts";
 import type { Repository } from "../db/repository.ts";
 import type { EventBus } from "../events/bus.ts";
 import type { Identity } from "../types.ts";
+import type { AlertEvaluator } from "../observability/alerts.ts";
+import type { MetricsRegistry } from "../observability/metrics.ts";
 import type { Router } from "./router.ts";
 
 export interface AppContext {
@@ -13,6 +15,13 @@ export interface AppContext {
   events: EventBus;
   router: Router;
   now(): Date;
+  /**
+   * Per-process observability state, created by `createApp`. Optional so a
+   * hand-built context (tests, probes) stays valid; `ensureObservability`
+   * creates the pair on first use. Handlers that record into it use `?.`.
+   */
+  metrics?: MetricsRegistry;
+  alerts?: AlertEvaluator;
 }
 
 export type Query = Record<string, string>;
