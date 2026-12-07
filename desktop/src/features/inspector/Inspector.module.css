@@ -716,6 +716,72 @@
   overflow-wrap: anywhere;
 }
 
+.traceList {
+  display: grid;
+  gap: 7px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.traceEntry {
+  display: grid;
+  width: 100%;
+  gap: 5px;
+  padding: 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  text-align: left;
+}
+
+.traceEntry:hover {
+  background: var(--surface-hover);
+}
+
+.traceEntry[data-selected="true"] {
+  border-color: var(--signal);
+  background: var(--signal-faint);
+  box-shadow: 0 0 0 2px var(--signal-soft);
+}
+
+.traceEntryTop {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.traceEntryTop strong {
+  font-size: var(--text-xs);
+}
+
+.traceMeta {
+  color: var(--text-tertiary);
+  font-size: var(--text-2xs);
+  white-space: nowrap;
+}
+
+.traceSummary {
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.traceGovernance {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  color: var(--text-tertiary);
+  font-size: var(--text-2xs);
+}
+
+.traceReason {
+  overflow-wrap: anywhere;
+}
+
 .empty {
   display: grid;
   min-height: 100%;

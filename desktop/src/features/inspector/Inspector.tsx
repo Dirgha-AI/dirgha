@@ -20,6 +20,7 @@ import { DetailsPanel } from "./DetailsPanel";
 import { FilesPanel } from "./FilesPanel";
 import { PreviewPanel } from "./PreviewPanel";
 import { TestsPanel } from "./TestsPanel";
+import { TracePanel } from "./TracePanel";
 import { VerifyPanel } from "./VerifyPanel";
 import styles from "./Inspector.module.css";
 
@@ -47,6 +48,7 @@ const tabs: DesktopInspectorTab[] = [
   "verify",
   "artifacts",
   "preview",
+  "trace",
   "tests",
   "terminal",
   "details",
@@ -159,6 +161,7 @@ export function Inspector({
     verify: t("inspector.tab.verify", "verify"),
     artifacts: t("inspector.tab.artifacts", "artifacts"),
     preview: t("inspector.tab.preview", "preview"),
+    trace: t("inspector.tab.trace", "trace"),
     tests: t("inspector.tab.tests", "tests"),
     terminal: t("inspector.tab.terminal", "terminal"),
     details: t("inspector.tab.details", "details"),
@@ -228,6 +231,15 @@ export function Inspector({
             artifact={previewArtifact}
             onClosePreview={() => setSelectedArtifactId(null)}
             onOpenArtifacts={() => onTabChange("artifacts")}
+          />
+        ) : null}
+        {tab === "trace" ? (
+          <TracePanel
+            selected={selected}
+            items={items}
+            turns={turns}
+            folder={thread?.workspacePath ?? null}
+            onSelectItem={onSelectItem}
           />
         ) : null}
         {tab === "tests" ? (

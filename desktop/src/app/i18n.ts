@@ -362,6 +362,7 @@ const ZH_CN: Record<string, string> = {
   "inspector.tab.files": "文件",
   "inspector.tab.artifacts": "产物",
   "inspector.tab.preview": "预览",
+  "inspector.tab.trace": "追踪",
   "inspector.tab.tests": "测试",
   "inspector.tab.terminal": "终端",
   "inspector.tab.details": "详情",
@@ -1208,6 +1209,14 @@ const ZH_CN: Record<string, string> = {
   "inspector.preview.title": "预览",
   "inspector.preview.empty": "在“产物”中选择一个产物后，其预览会显示在这里。",
   "inspector.preview.openArtifacts": "打开产物",
+  // Inspector: trace
+  "inspector.trace.eyebrowSelected": "所选条目的 Turn",
+  "inspector.trace.eyebrowLatest": "最新 Turn",
+  "inspector.trace.title": "追踪",
+  "inspector.trace.steps": "步骤",
+  "inspector.trace.emptyNoTurn": "本次会话尚无追踪。运行一个 Turn 后，其步骤会显示在这里。",
+  "inspector.trace.emptyNoSteps": "此 Turn 尚无步骤。",
+  "inspector.trace.signedNote": "这里显示的是本次会话自身的步骤。已签名的追踪记录仍位于控制平面 → 追踪。",
   "settings.sectionsNav": "设置分区",
   // Access labels (legacy permission modes)
   "access.legacy.readOnly": "旧版只读",
