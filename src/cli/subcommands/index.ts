@@ -28,6 +28,7 @@ import { setupSubcommand, runSetup } from './setup.js';
 import { auditSubcommand } from './audit.js';
 import { statsSubcommand } from './stats.js';
 import { statusSubcommand } from './status.js';
+import { statuslineSubcommand } from './statusline.js';
 import { initSubcommand } from './init.js';
 import { keysSubcommand } from './keys.js';
 import { modelsSubcommand } from './models.js';
@@ -74,6 +75,7 @@ export const subcommands: Subcommand[] = [
   auditSubcommand,
   statsSubcommand,
   statusSubcommand,
+  statuslineSubcommand,
   initSubcommand,
   keysSubcommand,
   modelsSubcommand,
@@ -172,6 +174,7 @@ export {
   auditSubcommand,
   statsSubcommand,
   statusSubcommand,
+  statuslineSubcommand,
   pingSubcommand,
   initSubcommand,
   keysSubcommand,
