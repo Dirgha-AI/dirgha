@@ -29,6 +29,7 @@ import { auditSubcommand } from './audit.js';
 import { statsSubcommand } from './stats.js';
 import { statusSubcommand } from './status.js';
 import { statuslineSubcommand } from './statusline.js';
+import { diffSubcommand } from './diff.js';
 import { initSubcommand } from './init.js';
 import { keysSubcommand } from './keys.js';
 import { modelsSubcommand } from './models.js';
@@ -76,6 +77,7 @@ export const subcommands: Subcommand[] = [
   statsSubcommand,
   statusSubcommand,
   statuslineSubcommand,
+  diffSubcommand,
   initSubcommand,
   keysSubcommand,
   modelsSubcommand,
@@ -175,6 +177,7 @@ export {
   statsSubcommand,
   statusSubcommand,
   statuslineSubcommand,
+  diffSubcommand,
   pingSubcommand,
   initSubcommand,
   keysSubcommand,
