@@ -15,6 +15,7 @@ export interface ParsedFlags {
 }
 
 const BOOLEAN_FLAGS = new Set<string>([
+  "goal",
   "json",
   "print",
   "help",
