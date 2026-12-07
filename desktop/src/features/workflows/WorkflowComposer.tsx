@@ -8,6 +8,11 @@ import type {
   WorkflowStartParams,
 } from "../../generated/app-server";
 import { attachmentErrorText } from "../execution/attachmentErrorText";
+import {
+  PlanInteraction,
+  type PlanInteractionView,
+  type PlanOutcome,
+} from "./PlanInteraction";
 import styles from "./WorkflowComposer.module.css";
 
 type SourceType = WorkflowStartParams["sourceType"];
@@ -56,7 +61,14 @@ export function WorkflowComposer({
   const [source, setSource] = useState("");
   const [enableIndexing, setEnableIndexing] = useState(false);
   const [planReview, setPlanReview] = useState(true);
-  const [feedback, setFeedback] = useState("");
+  // The last plan decision this screen completed, kept so its outcome stays
+  // visible after the server moves the workflow past `waiting`. Set only
+  // from PlanInteraction's post-RPC callback — never ahead of the answer.
+  const [decided, setDecided] = useState<{
+    workflowRunId: string;
+    interaction: PlanInteractionView;
+    outcome: PlanOutcome;
+  } | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
   const active =
     workflow && ["queued", "running", "waiting"].includes(workflow.status);
@@ -84,11 +96,26 @@ export function WorkflowComposer({
     await onStart(sourceType, value, { enableIndexing, planReview });
   };
 
-  const respond = async (action: "approve" | "modify" | "cancel") => {
+  const recordDecided = (outcome: PlanOutcome) => {
     if (!workflow || !interaction) return;
-    await onRespond(workflow.id, interaction.id, action, feedback);
-    if (action !== "modify") setFeedback("");
+    setDecided({ workflowRunId: workflow.id, interaction, outcome });
   };
+  // A decided plan for a previous interaction (a comment usually brings a
+  // revised plan) stays on screen above the next decision.
+  const previousDecided =
+    decided &&
+    workflow &&
+    decided.workflowRunId === workflow.id &&
+    interaction &&
+    decided.interaction.id !== interaction.id
+      ? decided
+      : null;
+  // Once the server moves past `waiting`, the gate itself is gone; the
+  // recorded outcome is what remains of it.
+  const settledDecided =
+    decided && workflow && decided.workflowRunId === workflow.id && !interaction
+      ? decided
+      : null;
 
   return (
     <footer className={styles.region}>
@@ -116,49 +143,45 @@ export function WorkflowComposer({
           >
             <span style={{ width: `${progress}%` }} />
           </div>
+          {previousDecided ? (
+            <PlanInteraction
+              key={`decided-${previousDecided.interaction.id}`}
+              workflowRunId={workflow.id}
+              interaction={previousDecided.interaction}
+              busy={busy}
+              outcome={previousDecided.outcome}
+              onRespond={onRespond}
+              onDecided={recordDecided}
+            />
+          ) : null}
           {interaction ? (
-            <div className={styles.review}>
-              <div>
-                <span className={styles.kicker}>
-                  {t("workflow.reviewGate", "Review gate")}
-                </span>
-                <h3>{interaction.title}</h3>
-                <p>{interaction.description}</p>
-              </div>
-              {interaction.planPreview ? (
-                <pre>{interaction.planPreview}</pre>
-              ) : null}
-              <textarea
-                value={feedback}
-                onChange={(event) => setFeedback(event.target.value)}
-                placeholder={t(
-                  "workflow.feedbackPlaceholder",
-                  "Optional feedback for a revised plan…",
-                )}
-                rows={2}
-              />
-              <div className={styles.reviewActions}>
-                <button type="button" onClick={() => void respond("cancel")}>
-                  {t("workflow.cancelRun", "Cancel run")}
-                </button>
-                <button
-                  type="button"
-                  disabled={!feedback.trim() || busy}
-                  onClick={() => void respond("modify")}
-                >
-                  {t("workflow.requestChanges", "Request changes")}
-                </button>
-                <button
-                  className={styles.primary}
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void respond("approve")}
-                >
-                  {t("workflow.approve", "Approve & continue")}
-                </button>
-              </div>
-            </div>
-          ) : (
+            <PlanInteraction
+              key={interaction.id}
+              workflowRunId={workflow.id}
+              interaction={interaction}
+              busy={busy}
+              outcome={
+                decided &&
+                decided.workflowRunId === workflow.id &&
+                decided.interaction.id === interaction.id
+                  ? decided.outcome
+                  : null
+              }
+              onRespond={onRespond}
+              onDecided={recordDecided}
+            />
+          ) : settledDecided ? (
+            <PlanInteraction
+              key={`decided-${settledDecided.interaction.id}`}
+              workflowRunId={settledDecided.workflowRunId}
+              interaction={settledDecided.interaction}
+              busy={busy}
+              outcome={settledDecided.outcome}
+              onRespond={onRespond}
+              onDecided={recordDecided}
+            />
+          ) : null}
+          {!interaction ? (
             <div className={styles.runningRow}>
               <span>
                 {t(
@@ -174,10 +197,21 @@ export function WorkflowComposer({
                 {t("workflow.stop", "Stop workflow")}
               </button>
             </div>
-          )}
+          ) : null}
         </section>
       ) : (
         <section className={styles.composer}>
+          {settledDecided ? (
+            <PlanInteraction
+              key={`decided-${settledDecided.interaction.id}`}
+              workflowRunId={settledDecided.workflowRunId}
+              interaction={settledDecided.interaction}
+              busy={busy}
+              outcome={settledDecided.outcome}
+              onRespond={onRespond}
+              onDecided={recordDecided}
+            />
+          ) : null}
           <div
             className={styles.sourceTabs}
             role="tablist"
@@ -278,17 +312,10 @@ export function WorkflowComposer({
   );
 }
 
-interface InteractionView {
-  id: string;
-  title: string;
-  description: string;
-  planPreview: string | null;
-}
-
 function workflowInteraction(
   workflow: WorkflowRun | null,
   t: TFunction,
-): InteractionView | null {
+): PlanInteractionView | null {
   if (!workflow || workflow.status !== "waiting") return null;
   const interaction = recordValue(workflow.checkpoint.interaction);
   if (!interaction || typeof interaction.id !== "string") return null;

@@ -276,6 +276,8 @@ class TestRuntime implements ClientRuntime {
   readonly unreadable = new Set<string>();
   /** What turn/read returns per Turn: the items as the service holds them. */
   readonly turnItems: Record<string, Item[]> = {};
+  /** When set, workflow/respond rejects instead of returning a running workflow. */
+  failWorkflowRespond = false;
 
   async request<M extends RpcMethod>(
     method: M,
@@ -1090,6 +1092,21 @@ class TestRuntime implements ClientRuntime {
             status: this.projectHooks.length ? "unapproved" : "none",
           },
         } as unknown as MethodResults[M];
+      case "workflow/respond": {
+        if (this.failWorkflowRespond) {
+          throw new Error("workflow/respond unavailable (test)");
+        }
+        const request = params as MethodParams["workflow/respond"];
+        return {
+          workflow: {
+            ...waitingWorkflow,
+            id: request.workflowRunId,
+            status: "running",
+            currentStage: "generating",
+            checkpoint: {},
+          },
+        } as unknown as MethodResults[M];
+      }
       default:
         throw new Error(`Unexpected test RPC method: ${method}`);
     }
@@ -4281,10 +4298,88 @@ describe("desktop command center", () => {
       expect(screen.getByText("Review Implementation Plan")).toBeTruthy();
       expect(screen.getByText("65%")).toBeTruthy();
       expect(
-        screen.getByRole("button", { name: "Approve & continue" }),
+        screen.getByRole("button", { name: "Proceed" }),
       ).toBeTruthy();
     });
     expect(view.container.querySelector("#turn-prompt")).toBeNull();
+  });
+
+  it("proceeds with a waiting plan through workflow/respond and records the outcome", async () => {
+    const runtime = new TestRuntime([project], [paperThread], workflowEvents);
+    render(<App runtime={runtime} />);
+
+    const proceed = await screen.findByRole(
+      "button",
+      { name: "Proceed" },
+      { timeout: 5_000 },
+    );
+    fireEvent.click(proceed);
+
+    await waitFor(() =>
+      expect(screen.getByText("Proceeded with this plan")).toBeTruthy(),
+    );
+    const request = runtime.requests.find(
+      (candidate) => candidate.method === "workflow/respond",
+    )?.params as MethodParams["workflow/respond"];
+    expect(request).toEqual({
+      workflowRunId: "workflow-1",
+      interactionId: "wfi-1",
+      response: { action: "approve" },
+    });
+  });
+
+  it("comments on a waiting plan through workflow/respond modify", async () => {
+    const runtime = new TestRuntime([project], [paperThread], workflowEvents);
+    render(<App runtime={runtime} />);
+
+    const comment = await screen.findByLabelText("Comment on this plan", undefined, {
+      timeout: 5_000,
+    });
+    fireEvent.change(comment, {
+      target: { value: "Add the test plan first" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Send comment" }));
+
+    await waitFor(() =>
+      expect(screen.getByText("Comment sent")).toBeTruthy(),
+    );
+    const request = runtime.requests.find(
+      (candidate) => candidate.method === "workflow/respond",
+    )?.params as MethodParams["workflow/respond"];
+    expect(request.response).toEqual({
+      action: "modify",
+      feedback: "Add the test plan first",
+    });
+  });
+
+  it("keeps a waiting plan undecided when workflow/respond fails, then retries", async () => {
+    const runtime = new TestRuntime([project], [paperThread], workflowEvents);
+    runtime.failWorkflowRespond = true;
+    render(<App runtime={runtime} />);
+
+    const proceed = await screen.findByRole(
+      "button",
+      { name: "Proceed" },
+      { timeout: 5_000 },
+    );
+    fireEvent.click(proceed);
+
+    expect(
+      await screen.findByText(/Couldn't send that just now/),
+    ).toBeTruthy();
+    expect(screen.queryByText("Proceeded with this plan")).toBeNull();
+
+    runtime.failWorkflowRespond = false;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+
+    await waitFor(() =>
+      expect(screen.getByText("Proceeded with this plan")).toBeTruthy(),
+    );
+    expect(
+      runtime.requests.filter(
+        (candidate) => candidate.method === "workflow/respond",
+      ),
+    ).toHaveLength(2);
   });
 });
 

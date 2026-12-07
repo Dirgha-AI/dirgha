@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { WorkflowRun } from "../../generated/app-server";
@@ -29,17 +29,42 @@ const waiting: WorkflowRun = {
   errorMessage: null,
 };
 
-function composer(workflow: WorkflowRun | null) {
+function waitingWithPlan(planPreview: string): WorkflowRun {
+  return {
+    ...waiting,
+    checkpoint: {
+      interaction: {
+        id: "interaction-1",
+        request: {
+          title: "Review plan",
+          description: "Check the plan before code generation.",
+          data: { plan_preview: planPreview },
+        },
+      },
+    },
+  };
+}
+
+function composer(
+  workflow: WorkflowRun | null,
+  onRespond: (
+    workflowRunId: string,
+    interactionId: string,
+    action: "approve" | "modify" | "cancel",
+    feedback?: string,
+  ) => Promise<void> = vi.fn(async () => undefined),
+  busy = false,
+) {
   return (
     <WorkflowComposer
       enabled
-      busy={false}
+      busy={busy}
       workflow={workflow}
       disabledReason={null}
       onPickFile={vi.fn(async () => null)}
       onStart={vi.fn(async () => undefined)}
       onRetry={vi.fn(async () => undefined)}
-      onRespond={vi.fn(async () => undefined)}
+      onRespond={onRespond}
       onInterrupt={vi.fn()}
     />
   );
@@ -65,6 +90,123 @@ describe("WorkflowComposer", () => {
     render(composer(waiting));
     expect(screen.getByText("Paper2Code · 第 2 次尝试")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "审查实现计划" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "批准并继续" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "继续执行" })).toBeTruthy();
+  });
+
+  it("proceeds through the respond RPC and then shows the decided outcome", async () => {
+    const onRespond = vi.fn(async () => undefined);
+    render(composer(waitingWithPlan("steps:\n  - write the module"), onRespond));
+
+    fireEvent.click(screen.getByRole("button", { name: "Proceed" }));
+
+    await waitFor(() =>
+      expect(screen.getByText("Proceeded with this plan")).toBeTruthy(),
+    );
+    expect(onRespond).toHaveBeenCalledTimes(1);
+    expect(onRespond).toHaveBeenCalledWith(
+      "workflow-1",
+      "interaction-1",
+      "approve",
+      undefined,
+    );
+    expect(screen.queryByRole("button", { name: "Proceed" })).toBeNull();
+  });
+
+  it("sends a comment as a modify response with trimmed feedback", async () => {
+    const onRespond = vi.fn(async () => undefined);
+    render(composer(waitingWithPlan("steps:\n  - write the module"), onRespond));
+
+    const sendComment = screen.getByRole("button", { name: "Send comment" }) as HTMLButtonElement;
+    expect(sendComment.disabled).toBe(true);
+    const comment = screen.getByLabelText("Comment on this plan");
+    fireEvent.change(comment, { target: { value: "   " } });
+    expect(sendComment.disabled).toBe(true);
+
+    fireEvent.change(comment, { target: { value: "  cover the edge cases  " } });
+    expect(sendComment.disabled).toBe(false);
+    fireEvent.click(sendComment);
+
+    await waitFor(() =>
+      expect(screen.getByText("Comment sent")).toBeTruthy(),
+    );
+    expect(onRespond).toHaveBeenCalledWith(
+      "workflow-1",
+      "interaction-1",
+      "modify",
+      "cover the edge cases",
+    );
+  });
+
+  it("keeps the plan undecided after a failed respond and offers a retry", async () => {
+    const onRespond = vi.fn(async () => undefined);
+    onRespond.mockRejectedValueOnce(new Error("workflow/respond unavailable"));
+    render(composer(waitingWithPlan("steps:\n  - write the module"), onRespond));
+
+    fireEvent.click(screen.getByRole("button", { name: "Proceed" }));
+
+    expect(
+      await screen.findByText(/Couldn't send that just now/),
+    ).toBeTruthy();
+    expect(screen.queryByText("Proceeded with this plan")).toBeNull();
+    expect(
+      (screen.getByRole("button", { name: "Proceed" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(false);
+
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+
+    await waitFor(() =>
+      expect(screen.getByText("Proceeded with this plan")).toBeTruthy(),
+    );
+    expect(onRespond).toHaveBeenCalledTimes(2);
+  });
+
+  it("renders the plan preview as plain text, never markup", () => {
+    const view = render(
+      composer(waitingWithPlan('<img src=x onerror="alert(1)">')),
+    );
+
+    expect(view.container.querySelector("img")).toBeNull();
+    expect(
+      screen.getByText((content) => content.includes("<img src=x")),
+    ).toBeTruthy();
+  });
+
+  it("disables the plan actions while another operation is in flight", () => {
+    render(composer(waitingWithPlan("steps"), vi.fn(async () => undefined), true));
+
+    expect(
+      (screen.getByRole("button", { name: "Proceed" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByRole("button", { name: "Cancel run" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+  });
+
+  it("keeps the proceeded outcome after the workflow leaves waiting", async () => {
+    const onRespond = vi.fn(async () => undefined);
+    const view = render(composer(waitingWithPlan("steps"), onRespond));
+
+    fireEvent.click(screen.getByRole("button", { name: "Proceed" }));
+    await waitFor(() =>
+      expect(screen.getByText("Proceeded with this plan")).toBeTruthy(),
+    );
+
+    view.rerender(
+      composer(
+        {
+          ...waitingWithPlan("steps"),
+          status: "running",
+          currentStage: "generating",
+          checkpoint: {},
+        },
+        onRespond,
+      ),
+    );
+
+    expect(screen.getByText("Proceeded with this plan")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Proceed" })).toBeNull();
   });
 });
