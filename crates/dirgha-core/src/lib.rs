@@ -23,8 +23,6 @@ use std::io::{Read, Write};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-#[cfg(all(windows, test))]
-use std::process::Command;
 #[cfg(windows)]
 use std::os::windows::ffi::OsStrExt;
 #[cfg(windows)]
@@ -1878,6 +1876,222 @@ impl SiteAcceptanceDossier {
 mod tests {
     use super::*;
 
+    /// Assert, via the Windows security API directly (no PowerShell and no
+    /// external tool), that `path` is owned by the current user or token
+    /// owner, has a protected DACL with exactly two explicit
+    /// Allow/FullControl ACEs (current user + SYSTEM), no inherited ACEs,
+    /// and inheritance flags matching `directory`.
+    ///
+    /// This replaces the old shell-based ACL check, which failed wherever
+    /// the shell's security module could not autoload -- an
+    /// ambient-machine dependency unrelated to the ACLs under test.
+    /// Forcing the child's module path papered over some hosts but left
+    /// the test host-dependent either way.
+    #[cfg(windows)]
+    fn assert_windows_private_acl(path: &Path, directory: bool) {
+        use std::os::windows::ffi::OsStrExt;
+
+        #[link(name = "advapi32")]
+        unsafe extern "system" {
+            fn ConvertStringSidToSidW(string: *const u16, sid: *mut *mut std::ffi::c_void) -> i32;
+            fn EqualSid(first: *const std::ffi::c_void, second: *const std::ffi::c_void) -> i32;
+            fn GetAce(acl: *mut std::ffi::c_void, index: u32, ace: *mut *mut std::ffi::c_void) -> i32;
+            fn GetLengthSid(sid: *mut std::ffi::c_void) -> u32;
+            fn GetNamedSecurityInfoW(
+                object_name: *const u16,
+                object_type: i32,
+                security_information: u32,
+                owner: *mut *mut std::ffi::c_void,
+                group: *mut *mut std::ffi::c_void,
+                dacl: *mut *mut std::ffi::c_void,
+                sacl: *mut *mut std::ffi::c_void,
+                descriptor: *mut *mut std::ffi::c_void,
+            ) -> u32;
+            fn GetSecurityDescriptorControl(
+                descriptor: *const std::ffi::c_void,
+                control: *mut u16,
+                revision: *mut u32,
+            ) -> i32;
+            fn GetSecurityDescriptorDacl(
+                descriptor: *const std::ffi::c_void,
+                present: *mut i32,
+                dacl: *mut *mut std::ffi::c_void,
+                defaulted: *mut i32,
+            ) -> i32;
+        }
+
+        const SE_FILE_OBJECT: i32 = 1;
+        const OWNER_SECURITY_INFORMATION: u32 = 0x0000_0001;
+        const DACL_SECURITY_INFORMATION: u32 = 0x0000_0004;
+        const SE_DACL_PROTECTED: u16 = 0x1000;
+        const ACCESS_ALLOWED_ACE_TYPE: u8 = 0;
+        const OBJECT_INHERIT_ACE_FLAG: u8 = 0x01;
+        const CONTAINER_INHERIT_ACE_FLAG: u8 = 0x02;
+        const INHERITED_ACE_FLAG: u8 = 0x10;
+        const FILE_ALL_ACCESS: u32 = 0x001f_01ff;
+
+        #[repr(C)]
+        struct AclHeader {
+            _revision: u8,
+            _reserved: u8,
+            size: u16,
+            ace_count: u16,
+            _reserved_2: u16,
+        }
+        #[repr(C)]
+        struct AceHeader {
+            ace_type: u8,
+            ace_flags: u8,
+            ace_size: u16,
+        }
+        #[repr(C)]
+        struct AccessAllowedAce {
+            header: AceHeader,
+            mask: u32,
+            sid_start: u32,
+        }
+
+        let mut wide_path: Vec<u16> = path.as_os_str().encode_wide().collect();
+        assert!(!wide_path.contains(&0), "Windows ACL path contains a NUL character");
+        wide_path.push(0);
+
+        let mut owner = std::ptr::null_mut();
+        let mut _named_dacl = std::ptr::null_mut();
+        let mut descriptor = std::ptr::null_mut();
+        let status = unsafe {
+            GetNamedSecurityInfoW(
+                wide_path.as_ptr(),
+                SE_FILE_OBJECT,
+                OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+                &mut owner,
+                std::ptr::null_mut(),
+                &mut _named_dacl,
+                std::ptr::null_mut(),
+                &mut descriptor,
+            )
+        };
+        assert_eq!(status, 0, "GetNamedSecurityInfoW failed for {}: {status}", path.display());
+        let _descriptor_guard = WindowsLocalAllocation(descriptor);
+
+        assert!(
+            is_current_windows_private_owner(owner).unwrap(),
+            "unexpected owner for {} (expected the current user or the token owner)",
+            path.display()
+        );
+
+        let mut control = 0u16;
+        let mut _revision = 0u32;
+        assert_ne!(
+            unsafe { GetSecurityDescriptorControl(descriptor, &mut control, &mut _revision) },
+            0,
+            "GetSecurityDescriptorControl failed for {}",
+            path.display()
+        );
+        assert_ne!(
+            control & SE_DACL_PROTECTED,
+            0,
+            "DACL is not protected from inheritance for {}",
+            path.display()
+        );
+
+        let mut present = 0i32;
+        let mut dacl = std::ptr::null_mut();
+        let mut defaulted = 0i32;
+        assert_ne!(
+            unsafe { GetSecurityDescriptorDacl(descriptor, &mut present, &mut dacl, &mut defaulted) },
+            0,
+            "GetSecurityDescriptorDacl failed for {}",
+            path.display()
+        );
+        assert!(
+            present != 0 && !dacl.is_null() && defaulted == 0,
+            "no explicit DACL for {}",
+            path.display()
+        );
+
+        let acl_header = unsafe { &*dacl.cast::<AclHeader>() };
+        assert!(
+            acl_header.size >= std::mem::size_of::<AclHeader>() as u16,
+            "DACL is invalid for {}",
+            path.display()
+        );
+        let ace_count = u32::from(acl_header.ace_count);
+        assert_eq!(ace_count, 2, "DACL must contain exactly the current-user and SYSTEM entries for {}", path.display());
+
+        let system_sid_string: Vec<u16> = "S-1-5-18".encode_utf16().chain(Some(0)).collect();
+        let mut system_sid = std::ptr::null_mut();
+        assert_ne!(
+            unsafe { ConvertStringSidToSidW(system_sid_string.as_ptr(), &mut system_sid) },
+            0,
+            "ConvertStringSidToSidW failed for the SYSTEM SID"
+        );
+        let _system_sid_guard = WindowsLocalAllocation(system_sid);
+        let user_sid = current_user_sid().unwrap();
+        let expected_flags = if directory {
+            OBJECT_INHERIT_ACE_FLAG | CONTAINER_INHERIT_ACE_FLAG
+        } else {
+            0
+        };
+        let mut seen_user = false;
+        let mut seen_system = false;
+        for index in 0..ace_count {
+            let mut ace = std::ptr::null_mut();
+            assert_ne!(
+                unsafe { GetAce(dacl, index, &mut ace) },
+                0,
+                "GetAce failed for {}",
+                path.display()
+            );
+            assert!(!ace.is_null(), "GetAce returned a null ACE for {}", path.display());
+            let header = unsafe { &*ace.cast::<AceHeader>() };
+            assert_eq!(
+                header.ace_type, ACCESS_ALLOWED_ACE_TYPE,
+                "ACE {index} for {} must be an access-allowed entry",
+                path.display()
+            );
+            assert_eq!(
+                header.ace_flags & INHERITED_ACE_FLAG,
+                0,
+                "ACE {index} for {} must not be inherited",
+                path.display()
+            );
+            assert_eq!(
+                header.ace_flags, expected_flags,
+                "ACE {index} for {} has the wrong inheritance flags",
+                path.display()
+            );
+            assert!(
+                header.ace_size >= std::mem::size_of::<AccessAllowedAce>() as u16,
+                "ACE {index} for {} is too small",
+                path.display()
+            );
+            let access_allowed = unsafe { &*ace.cast::<AccessAllowedAce>() };
+            assert_eq!(
+                access_allowed.mask, FILE_ALL_ACCESS,
+                "ACE {index} for {} must grant FullControl",
+                path.display()
+            );
+            let sid = std::ptr::addr_of!(access_allowed.sid_start).cast::<std::ffi::c_void>();
+            let sid_length = unsafe { GetLengthSid(sid.cast_mut()) };
+            assert!(
+                sid_length != 0 && 8u32.saturating_add(sid_length) <= u32::from(header.ace_size),
+                "ACE {index} for {} contains an invalid SID",
+                path.display()
+            );
+            if unsafe { EqualSid(user_sid.as_ptr().cast(), sid) } != 0 {
+                assert!(!seen_user, "duplicate current-user ACE for {}", path.display());
+                seen_user = true;
+            } else if unsafe { EqualSid(system_sid, sid) } != 0 {
+                assert!(!seen_system, "duplicate SYSTEM ACE for {}", path.display());
+                seen_system = true;
+            } else {
+                panic!("DACL for {} contains an unauthorized principal", path.display());
+            }
+        }
+        assert!(seen_user, "DACL for {} is missing the current user", path.display());
+        assert!(seen_system, "DACL for {} is missing SYSTEM", path.display());
+    }
+
     #[test]
     fn test_persistent_key_creation_restricts_parent_and_file() {
         let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
@@ -1896,91 +2110,8 @@ mod tests {
         }
         #[cfg(windows)]
         {
-            let system_root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
-            let script = r#"
-$ErrorActionPreference = 'Stop'
-$entries = @(
-  [pscustomobject]@{ Path = $env:DIRGHA_ACL_TEST_DIRECTORY; Directory = $true },
-  [pscustomobject]@{ Path = $env:DIRGHA_ACL_TEST_FILE; Directory = $false }
-)
-$identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
-$me = $identity.User.Value
-$tokenOwner = $identity.Owner.Value
-$reports = @()
-foreach ($entry in $entries) {
-  $acl = Get-Acl -LiteralPath $entry.Path
-  $rules = @($acl.Access | ForEach-Object {
-    [pscustomobject]@{
-      Identity = $_.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value
-      Type = $_.AccessControlType.ToString()
-      Rights = $_.FileSystemRights.ToString()
-      Inherited = [bool]$_.IsInherited
-      Propagation = $_.PropagationFlags.ToString()
-      ObjectInherit = [bool]([int]$_.InheritanceFlags -band 1)
-      ContainerInherit = [bool]([int]$_.InheritanceFlags -band 2)
-    }
-  })
-  $reports += [pscustomobject]@{
-    Directory = [bool]$entry.Directory
-    CurrentUser = $me
-    TokenOwner = $tokenOwner
-    Owner = $acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value
-    Protected = [bool]$acl.AreAccessRulesProtected
-    Rules = $rules
-  }
-}
-$reports | ForEach-Object { $_ | ConvertTo-Json -Depth 6 -Compress }
-"#;
-            // Windows PowerShell 5.1 cannot autoload Microsoft.PowerShell.Security when the
-            // inherited PSModulePath also lists PowerShell 7 module directories, which is the
-            // case when the suite is run from a PowerShell 7 session, or on a CI runner that
-            // installs PowerShell 7. Give the child the module path it expects.
-            let windows_ps_module_path = format!(
-                "{}\\Documents\\WindowsPowerShell\\Modules;{}\\WindowsPowerShell\\Modules;{}\\system32\\WindowsPowerShell\\v1.0\\Modules",
-                std::env::var("USERPROFILE").unwrap_or_default(),
-                std::env::var("ProgramFiles").unwrap_or_else(|_| "C:\\Program Files".into()),
-                system_root,
-            );
-            let output = Command::new(PathBuf::from(&system_root).join("System32/WindowsPowerShell/v1.0/powershell.exe"))
-                .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script])
-                .env("DIRGHA_ACL_TEST_DIRECTORY", &directory)
-                .env("DIRGHA_ACL_TEST_FILE", &path)
-                .env("PSModulePath", &windows_ps_module_path)
-                .output().unwrap();
-            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-            let reports: Vec<serde_json::Value> = std::str::from_utf8(&output.stdout)
-                .unwrap()
-                .lines()
-                .filter(|line| !line.trim().is_empty())
-                .map(|line| serde_json::from_str(line).unwrap())
-                .collect();
-            assert_eq!(reports.len(), 2);
-            for report in reports {
-                let current_sid = report["CurrentUser"].as_str().unwrap();
-                let token_owner_sid = report["TokenOwner"].as_str().unwrap();
-                let actual_owner = report["Owner"].as_str().unwrap();
-                assert!(
-                    actual_owner == current_sid || actual_owner == token_owner_sid,
-                    "unexpected owner {actual_owner} (expected {current_sid} or {token_owner_sid})"
-                );
-                assert_eq!(report["Protected"], true);
-                let rules = report["Rules"].as_array().unwrap();
-                assert_eq!(rules.len(), 2);
-                let mut identities: Vec<&str> = rules.iter().map(|rule| rule["Identity"].as_str().unwrap()).collect();
-                identities.sort();
-                let mut expected = vec!["S-1-5-18", current_sid];
-                expected.sort();
-                assert_eq!(identities, expected);
-                let directory_entry = report["Directory"].as_bool().unwrap();
-                for rule in rules {
-                    assert_eq!(rule["Type"], "Allow");
-                    assert_eq!(rule["Rights"], "FullControl");
-                    assert_eq!(rule["Inherited"], false);
-                    assert_eq!(rule["Propagation"], "None");
-                    assert_eq!(rule["ObjectInherit"], directory_entry);
-                    assert_eq!(rule["ContainerInherit"], directory_entry);
-                }
-            }
+            assert_windows_private_acl(&directory, true);
+            assert_windows_private_acl(&path, false);
         }
         fs::remove_dir_all(&directory).unwrap();
     }
