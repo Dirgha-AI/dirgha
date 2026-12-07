@@ -1,0 +1,11 @@
+/**
+ * Public stack API for Dirgha-native manifest, lock and compatibility support.
+ *
+ * Licensed under the Apache License, Version 2.0.
+ */
+
+export * from "./types.js";
+export * from "./stack.js";
+export * from "./lockfile.js";
+export * from "./doctor.js";
+export * from "./io.js";
