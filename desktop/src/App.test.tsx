@@ -1888,6 +1888,216 @@ describe("desktop command center", () => {
     );
   });
 
+  // The control plane is stubbed at the fetch boundary, the same client the
+  // approval-queue hook tests inject directly: health, identity and the
+  // approval list answer from the stub, and the event stream stays open
+  // until the app aborts it on unmount. Nothing leaves the test process.
+  function cpApproval(id: string, status: string) {
+    return {
+      id,
+      workspaceId: "wsp_1",
+      tool: "bash",
+      action: "shell.run",
+      target: `command-${id}`,
+      input: { command: `command-${id}` },
+      hostDigest: "d".repeat(64),
+      ruleId: "s2-push",
+      ttlSeconds: 45,
+      requestedAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 44_000).toISOString(),
+      status,
+      decidedAt: null,
+      decidedBy: null,
+      decisionNote: null,
+      decisionSignature: null,
+      secondsRemaining: 44,
+    };
+  }
+
+  function seedControlPlaneConnection() {
+    localStorage.setItem(
+      "dirgha.desktop.controlplane.v1",
+      JSON.stringify({
+        baseUrl: "http://127.0.0.1:4100",
+        authMode: "token",
+        token: "drg_live_test",
+        workspaceId: "wsp_1",
+      }),
+    );
+  }
+
+  function stubControlPlaneFetch(options: {
+    approvals: ReturnType<typeof cpApproval>[];
+    approvalsStatus?: number;
+    hangApprovals?: boolean;
+  }) {
+    const urls: string[] = [];
+    const state = { approvalsAnswered: false };
+    const hang = (signal?: AbortSignal) =>
+      new Promise<Response>((_resolve, reject) => {
+        signal?.addEventListener("abort", () => reject(new Error("aborted")), {
+          once: true,
+        });
+      });
+    const json = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), {
+        status,
+        headers: { "content-type": "application/json" },
+      });
+    vi.stubGlobal(
+      "fetch",
+      async (input: unknown, init?: { signal?: AbortSignal }) => {
+        const url = String(input);
+        urls.push(url);
+        if (url.includes("/api/v1/events")) return hang(init?.signal);
+        if (url.includes("/api/v1/health")) {
+          return json({
+            status: "ok",
+            service: "control-plane",
+            version: "test",
+            time: new Date().toISOString(),
+          });
+        }
+        if (url.includes("/api/v1/auth/me")) {
+          return json({
+            user: { id: "user-1", email: "a@example.com", name: "A" },
+            workspaces: [{ id: "wsp_1", name: "Workspace", slug: "ws" }],
+          });
+        }
+        if (url.includes("/api/v1/traces")) {
+          return json({ traces: [], counts: { total: 0, valid: 0, invalid: 0 } });
+        }
+        if (url.includes("/api/v1/approvals")) {
+          if (options.hangApprovals) return hang(init?.signal);
+          state.approvalsAnswered = true;
+          const status = options.approvalsStatus ?? 200;
+          return status === 200
+            ? json({ approvals: options.approvals, serverTime: new Date().toISOString() })
+            : json({ error: { message: "approval queue exploded" } }, status);
+        }
+        throw new Error(`Unexpected fetch in test: ${url}`);
+      },
+    );
+    return { urls, state };
+  }
+
+  async function flushControlPlaneFetch() {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  }
+
+  it("badges the Control plane destination with the pending approval count", async () => {
+    seedControlPlaneConnection();
+    const { state } = stubControlPlaneFetch({
+      approvals: [
+        cpApproval("apr_1", "pending"),
+        cpApproval("apr_2", "pending"),
+        cpApproval("apr_3", "pending"),
+        cpApproval("apr_4", "approved"),
+        cpApproval("apr_5", "refused"),
+        cpApproval("apr_6", "expired"),
+      ],
+    });
+    try {
+      render(<App runtime={new TestRuntime([project], [thread], [])} />);
+      const button = await screen.findByRole("button", {
+        name: "Control plane, 3 approvals need you",
+      });
+      expect(state.approvalsAnswered).toBe(true);
+      expect(within(button).getByText("3")).toBeTruthy();
+
+      // The badge lives on the button that already opens the page.
+      fireEvent.click(button);
+      expect(
+        await screen.findByRole("heading", { name: "Control plane" }),
+      ).toBeTruthy();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("shows no Control plane badge when nothing is pending", async () => {
+    seedControlPlaneConnection();
+    const { state } = stubControlPlaneFetch({
+      approvals: [
+        cpApproval("apr_1", "approved"),
+        cpApproval("apr_2", "refused"),
+        cpApproval("apr_3", "expired"),
+      ],
+    });
+    try {
+      render(<App runtime={new TestRuntime([project], [thread], [])} />);
+      await waitFor(() => expect(state.approvalsAnswered).toBe(true));
+      await flushControlPlaneFetch();
+
+      // No fake zero: the name is the plain label and no count is rendered.
+      const button = screen.getByRole("button", { name: "Control plane" });
+      expect(
+        screen.queryByRole("button", { name: /approvals? needs? you/ }),
+      ).toBeNull();
+      expect(within(button).queryByText("0")).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("shows no Control plane badge when the approval queue errors", async () => {
+    seedControlPlaneConnection();
+    const { state } = stubControlPlaneFetch({
+      approvals: [],
+      approvalsStatus: 500,
+    });
+    try {
+      render(<App runtime={new TestRuntime([project], [thread], [])} />);
+      await waitFor(() => expect(state.approvalsAnswered).toBe(true));
+      await flushControlPlaneFetch();
+
+      expect(screen.getByRole("button", { name: "Control plane" })).toBeTruthy();
+      expect(
+        screen.queryByRole("button", { name: /approvals? needs? you/ }),
+      ).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("shows no Control plane badge while the approval queue is loading", async () => {
+    seedControlPlaneConnection();
+    const { urls } = stubControlPlaneFetch({
+      approvals: [],
+      hangApprovals: true,
+    });
+    try {
+      render(<App runtime={new TestRuntime([project], [thread], [])} />);
+      await waitFor(() =>
+        expect(urls.some((url) => url.includes("/api/v1/approvals"))).toBe(true),
+      );
+
+      expect(screen.getByRole("button", { name: "Control plane" })).toBeTruthy();
+      expect(
+        screen.queryByRole("button", { name: /approvals? needs? you/ }),
+      ).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("badges the Control plane destination in Chinese", async () => {
+    __setLocaleForTests("zh-CN");
+    seedControlPlaneConnection();
+    stubControlPlaneFetch({ approvals: [cpApproval("apr_1", "pending")] });
+    try {
+      render(<App runtime={new TestRuntime([project], [thread], [])} />);
+      const button = await screen.findByRole("button", {
+        name: "控制平面，1 项审批需要你处理",
+      });
+      expect(within(button).getByText("1")).toBeTruthy();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("lets an untrusted project be trusted from the inline callout", async () => {
     const untrusted = { ...project, trustState: "untrusted" as const };
     const runtime = new TestRuntime([untrusted], [thread], []);

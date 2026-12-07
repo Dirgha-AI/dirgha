@@ -21,6 +21,7 @@ import {
   type ComposerPromptInsertion,
 } from "./features/execution/Composer";
 import { DesktopSidebar } from "./features/navigation/DesktopSidebar";
+import { useControlPlanePendingApprovals } from "./features/controlplane/useControlPlane";
 import { ConversationSplitter } from "./features/thread/ConversationSplitter";
 import { ThreadHeader } from "./features/thread/ThreadHeader";
 import { TrustFolderDialog } from "./features/thread/TrustFolderDialog";
@@ -104,6 +105,11 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
   // Mounted for its effect: paints saved appearance preferences at startup.
   useAppearance();
   const ui = useDesktopUi();
+  // Sidebar needs-me count for pending control-plane approvals. Null while
+  // the queue is loading, errored, or unsigned — the badge simply stays off.
+  // Re-reads the stored connection whenever the destination changes, so a
+  // connection edited on the control-plane page is picked up on the way back.
+  const controlPlanePendingApprovals = useControlPlanePendingApprovals(ui.destination);
   const {
     narrow,
     open: navigationOpen,
@@ -228,6 +234,7 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
         runtime={state.runtime}
         destination={ui.destination}
         settingsOpen={ui.settingsOpen}
+        controlPlanePendingApprovals={controlPlanePendingApprovals}
         onDestination={(destination) => {
           closeNavigation();
           void ui.navigateTo(destination);

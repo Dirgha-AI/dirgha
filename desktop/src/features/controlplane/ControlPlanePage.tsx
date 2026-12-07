@@ -13,7 +13,7 @@ import {
   type ControlPlaneConnection,
 } from "./controlPlaneConnection";
 import type { ControlPlaneEvent } from "./controlPlaneContract";
-import { useApprovalQueue, useControlPlaneSession, useLiveEvents, useTraceLedger } from "./useControlPlane";
+import { pendingApprovalCount, useApprovalQueue, useControlPlaneSession, useLiveEvents, useTraceLedger } from "./useControlPlane";
 import { ApprovalsPanel } from "./ApprovalsPanel";
 import { TracesPanel } from "./TracesPanel";
 import { ConnectionPanel } from "./ConnectionPanel";
@@ -66,7 +66,7 @@ export function ControlPlanePage() {
     setSetupOpen(false);
   }, []);
 
-  const pendingCount = queue.approvals.filter((approval) => approval.status === "pending").length;
+  const pendingCount = pendingApprovalCount(queue.approvals);
   const traceCount = ledger.ledger?.counts.total ?? 0;
 
   const status = connectionStatusLabel(session.phase, t);

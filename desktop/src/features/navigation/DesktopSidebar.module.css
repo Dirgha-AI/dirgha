@@ -70,7 +70,9 @@
   position: relative;
   display: grid;
   min-height: 32px;
-  grid-template-columns: 18px minmax(0, 1fr);
+  /* Third column holds a destination badge when one is shown (the control
+     plane needs-me count); it collapses to zero when there is none. */
+  grid-template-columns: 18px minmax(0, 1fr) auto;
   align-items: center;
   gap: 9px;
   padding: 0 10px;
@@ -79,6 +81,16 @@
   font-size: var(--text-sm);
   font-weight: var(--weight-medium);
   text-align: left;
+}
+
+.needsMeBadge {
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--attention) 16%, transparent);
+  color: var(--attention);
+  font: var(--weight-medium) var(--text-2xs) var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .destinations button:hover {

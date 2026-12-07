@@ -21,7 +21,7 @@ import type {
 } from "./controlPlaneContract";
 import { asApproval } from "./controlPlaneContract";
 import { ControlPlaneClient, ControlPlaneError, targetKey, targetOf } from "./controlPlaneClient";
-import { connectionUsable, type ControlPlaneConnection } from "./controlPlaneConnection";
+import { connectionUsable, loadConnection, type ControlPlaneConnection } from "./controlPlaneConnection";
 import { serverOffset } from "./approvalWindow";
 import type { StreamState } from "./sseStream";
 import { tamperBundle, type TamperedBundle } from "./tracePresentation";
@@ -263,6 +263,69 @@ export function useApprovalQueue(
   const reload = useCallback(() => setRevision((current) => current + 1), []);
 
   return { approvals, offsetMs, loading, error, deciding, notices, reload, decide };
+}
+
+/**
+ * Pending means `status === "pending"` — the one filter the Approvals tab
+ * count already uses. Decided rows (approved/refused) and expired rows never
+ * count needs-you work; expiry is its own status on the record, so no clock
+ * check belongs in this definition.
+ */
+export function pendingApprovalCount(approvals: ApprovalRecord[]): number {
+  return approvals.filter((approval) => approval.status === "pending").length;
+}
+
+/**
+ * The sidebar needs-me signal: how many control-plane approvals are waiting
+ * on this person, without opening the control-plane page.
+ *
+ * This is a read-only mirror of the page's wiring — the stored connection,
+ * the session probe, the wanted-or-first workspace, then the same approval
+ * queue kept current by the same live-event stream — because the sidebar
+ * sits outside that page (the inspector's bundle verifier reads the stored
+ * connection the same way). It never writes the connection back; the page
+ * still owns saving the resolved workspace.
+ *
+ * The result is honest about what it does not know: while the connection is
+ * unconfigured/connecting, the queue is loading, or the queue fetch errored,
+ * it returns `null` and the caller must show no badge at all — never a fake
+ * zero, and never a stale count dressed up as live.
+ *
+ * `refreshKey` lets the shell re-read the stored connection after navigating
+ * (for example after the connection was edited on the control-plane page and
+ * the user came back), so the badge re-probes instead of sticking to the
+ * connection it first mounted with.
+ */
+export function useControlPlanePendingApprovals(refreshKey?: unknown): number | null {
+  const [connection, setConnection] = useState<ControlPlaneConnection>(() => loadConnection());
+
+  useEffect(() => {
+    setConnection(loadConnection());
+  }, [refreshKey]);
+
+  const session = useControlPlaneSession(connection);
+  const workspaces = session.identity?.workspaces ?? [];
+  const workspaceId = useMemo(() => {
+    if (workspaces.length === 0) return null;
+    const wanted = workspaces.find((workspace) => workspace.id === connection.workspaceId);
+    return (wanted ?? workspaces[0]).id;
+  }, [workspaces, connection.workspaceId]);
+
+  const key = targetKey(targetOf(connection));
+  const client = useMemo(() => {
+    if (session.phase !== "ready" || !workspaceId) return null;
+    return new ControlPlaneClient(targetOf(connection));
+    // `key` covers address, mode and token, as on the control-plane page.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, session.phase, workspaceId]);
+
+  const ready = session.phase === "ready" && client !== null;
+  const [event, setEvent] = useState<ControlPlaneEvent | null>(null);
+  useLiveEvents(client, workspaceId, ready, setEvent);
+  const queue = useApprovalQueue(client, workspaceId, ready, event);
+
+  if (!ready || queue.loading || queue.error) return null;
+  return pendingApprovalCount(queue.approvals);
 }
 
 export interface TraceVerificationState {
