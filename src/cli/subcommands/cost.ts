@@ -115,6 +115,19 @@ function isoDay(d: Date): string {
   return d.toISOString().slice(0, 10);
 }
 
+/**
+ * Today's USD spend, computed exactly as `dirgha cost today` does:
+ * `turn-end` audit entries whose ISO timestamp starts with today's
+ * (UTC) date, folded through `aggregate`/`tokensToCost`. Exported so
+ * `dirgha statusline` reports the same number instead of forking
+ * the calculation.
+ */
+export async function todayCostUsd(now: Date = new Date()): Promise<number> {
+  const day = isoDay(now);
+  const totals = aggregate((await readTurnEnds()).filter(e => e.ts.startsWith(day)));
+  return totals.reduce((sum, t) => sum + t.costUsd, 0);
+}
+
 function usage(): string {
   return [
     'usage:',

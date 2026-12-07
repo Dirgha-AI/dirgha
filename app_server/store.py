@@ -9,6 +9,15 @@ Layout under the root:
 Every `write` appends a new version directory, so a workflow attempt's
 output is never overwritten by a later run. `read` returns the latest
 version unless a specific one is requested.
+
+Producer contract (T-367 step 1): ``metadata.sourceUrl`` is written
+ONLY by browser-screenshot ingestion (the kernel browser tool's
+screenshot result ``data.url``; that ingestion wiring does not exist
+yet) and will be read by the desktop Open-live-page action (future).
+This store only validates the key's shape: an http(s) URL with a host
+round-trips, any other value (``javascript:``, ``data:``, ``about:``,
+non-string) is omitted rather than persisted. Other metadata keys are
+stored untouched.
 """
 
 from __future__ import annotations
@@ -18,6 +27,7 @@ import json
 import re
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from .errors import RpcError
 
@@ -30,6 +40,37 @@ def _safe_id(value: str, field: str) -> str:
     if not isinstance(value, str) or not _ID_PATTERN.match(value):
         raise RpcError(-32602, f"invalid {field}")
     return value
+
+
+def _sanitize_metadata(metadata: dict[str, Any] | None) -> dict[str, Any]:
+    """Copy caller metadata, applying the `sourceUrl` producer contract.
+
+    `sourceUrl` survives only as a stripped http(s) URL with a host;
+    anything else is dropped so a screenshot of e.g. `javascript:` or
+    `data:` page can never persist a live-page link. The caller's dict
+    is not mutated, and no other key is touched.
+    """
+    clean = dict(metadata) if metadata else {}
+    if "sourceUrl" in clean:
+        value = clean["sourceUrl"]
+        valid: str | None = None
+        if isinstance(value, str):
+            candidate = value.strip()
+            try:
+                parts = urlsplit(candidate)
+            except ValueError:
+                parts = None
+            if (
+                parts is not None
+                and parts.scheme.lower() in ("http", "https")
+                and parts.netloc
+            ):
+                valid = candidate
+        if valid is None:
+            del clean["sourceUrl"]
+        else:
+            clean["sourceUrl"] = valid
+    return clean
 
 
 class ArtifactStore:
@@ -72,7 +113,7 @@ class ArtifactStore:
             "mediaType": media_type,
             "storagePath": str(version_dir / name),
             "byteSize": len(content),
-            "metadata": metadata or {},
+            "metadata": _sanitize_metadata(metadata),
             "createdAt": (artifact_dir / "meta.json").exists()
             and self._meta(artifact_dir)["createdAt"]
             or _now(),

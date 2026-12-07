@@ -28,6 +28,9 @@ import { setupSubcommand, runSetup } from './setup.js';
 import { auditSubcommand } from './audit.js';
 import { statsSubcommand } from './stats.js';
 import { statusSubcommand } from './status.js';
+import { statuslineSubcommand } from './statusline.js';
+import { diffSubcommand } from './diff.js';
+import { browserSubcommand } from './browser.js';
 import { initSubcommand } from './init.js';
 import { keysSubcommand } from './keys.js';
 import { modelsSubcommand } from './models.js';
@@ -66,6 +69,8 @@ import { scienceSubcommand } from './science.js';
 import { clusterSubcommand } from './cluster.js';
 import { integrationsSubcommand } from './integrations.js';
 import { agentSubcommand } from './agent.js';
+import { hooksSubcommand } from './hooks.js';
+import { schedulesSubcommand } from './schedules.js';
 
 export const subcommands: Subcommand[] = [
   doctorSubcommand,
@@ -75,6 +80,9 @@ export const subcommands: Subcommand[] = [
   auditSubcommand,
   statsSubcommand,
   statusSubcommand,
+  statuslineSubcommand,
+  diffSubcommand,
+  browserSubcommand,
   initSubcommand,
   keysSubcommand,
   modelsSubcommand,
@@ -113,6 +121,8 @@ export const subcommands: Subcommand[] = [
   clusterSubcommand,
   integrationsSubcommand,
   agentSubcommand,
+  hooksSubcommand,
+  schedulesSubcommand,
 ];
 
 export function findSubcommand(verb: string): Subcommand | undefined {
@@ -174,6 +184,9 @@ export {
   auditSubcommand,
   statsSubcommand,
   statusSubcommand,
+  statuslineSubcommand,
+  diffSubcommand,
+  browserSubcommand,
   pingSubcommand,
   initSubcommand,
   keysSubcommand,

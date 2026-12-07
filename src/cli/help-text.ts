@@ -54,6 +54,16 @@ Subcommands:
                                       real policy verdicts, verified trace
   web [--port=<n>] [--json]           Read-only localhost dashboard (audit /
                                       cost / ledger), never binds 0.0.0.0
+  hooks <list|test> ...               Inspect/test config lifecycle hooks
+  integrations ...                    Governed third-party app gateway
+                                      (providers/search/execute); run
+                                      'dirgha integrations --help'
+  science ...                         Dirgha Science sealed runs
+                                      (list/detail/verify evidence)
+  statusline ...                      Configure/render the status line
+  diff [--json]                       Pending change diff as JSON/text
+  browser ...                         Gated headless browsing
+                                      (Lokahi-enforced; --help for verbs)
 
 Options:
   -m, --model <id>                    Model id (default from config)

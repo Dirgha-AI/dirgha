@@ -179,15 +179,36 @@ async function doClick(input: Input): Promise<ToolResult<BrowserOutput>> {
   return ok({ action: "click" }, `clicked text: ${input.text}`);
 }
 
-async function doScreenshot(input: Input): Promise<ToolResult<BrowserOutput>> {
-  const p = await ensureBrowser();
+/**
+ * Producer contract (T-367 step 1): a screenshot result carries the page
+ * URL at capture time in `data.url`, mirroring goto/content. A future
+ * screenshot-to-artifact ingestion step copies an http(s) `data.url` to
+ * artifact `metadata.sourceUrl` — the documented key the desktop
+ * Open-live-page action will read. This tool returns `page.url()`
+ * verbatim (including non-http(s) values such as `about:blank`);
+ * ingestion/store side must omit anything that is not http(s) rather
+ * than persisting it as `sourceUrl`.
+ *
+ * Exported with an injected page so tests can drive it with a fake page
+ * (url/screenshot only) without launching Chromium.
+ */
+export async function captureScreenshot(
+  p: Pick<PwPage, "url" | "screenshot">,
+  input: Input,
+): Promise<ToolResult<BrowserOutput>> {
   const outPath = input.path ?? join(SCREENSHOT_DIR, `shot-${Date.now()}.png`);
-  await mkdir(SCREENSHOT_DIR, { recursive: true }).catch(() => undefined);
+  const url = p.url();
   await p.screenshot({ path: outPath, fullPage: input.fullPage ?? false });
   return ok(
-    { action: "screenshot", path: outPath },
+    { action: "screenshot", path: outPath, url },
     `screenshot saved: ${outPath}`,
   );
+}
+
+async function doScreenshot(input: Input): Promise<ToolResult<BrowserOutput>> {
+  const p = await ensureBrowser();
+  await mkdir(SCREENSHOT_DIR, { recursive: true }).catch(() => undefined);
+  return captureScreenshot(p, input);
 }
 
 async function doContent(_input: Input): Promise<ToolResult<BrowserOutput>> {

@@ -51,11 +51,23 @@ interface VerifyResult {
   attempts: number;
 }
 
-async function runShell(
+export interface ShellResult {
+  exit: number;
+  stdout: string;
+  stderr: string;
+}
+
+/**
+ * Shared shell runner for developer-supplied acceptance commands.
+ * Exported so `dirgha ask --goal` (ask.ts) gates on the exact same
+ * spawn semantics instead of copying the helper — see the T-74 note
+ * inside: this is the only unconditional `shell: true` site.
+ */
+export async function runShell(
   cmd: string,
   cwd: string,
   timeoutMs: number,
-): Promise<{ exit: number; stdout: string; stderr: string }> {
+): Promise<ShellResult> {
   return new Promise((resolvePromise) => {
     // T-74 (accept): shell: true is intentional - accept commands are
     // developer-supplied shell expressions (pipes, quoting, subshells) that
