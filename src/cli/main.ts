@@ -383,6 +383,7 @@ async function main(): Promise<void> {
   const { createSessionStore } = await import("../context/session.js");
   const { builtInTools, createToolExecutor, createToolRegistry } =
     await import("../tools/index.js");
+  const { createCliModuleHost } = await import("../modules/runtime.js");
   const { resolveSandboxPolicy } =
     await import("../safety/sandbox/policy.js");
   const { createEventStream } = await import("../kernel/event-stream.js");
@@ -795,6 +796,11 @@ async function main(): Promise<void> {
     }
   });
 
+  const governedModules = await createCliModuleHost({
+    cwd: cwd(),
+    sessionId,
+    agentVersion: PKG_VERSION,
+  });
   const executor = createToolExecutor({
     registry,
     cwd: cwd(),
@@ -809,6 +815,12 @@ async function main(): Promise<void> {
       env: {},
     }),
     lazyLoadPromise: mcpLoadPromise,
+    ...(governedModules
+      ? {
+          moduleHost: governedModules.host,
+          actionContextBuilder: governedModules.actionContextBuilder,
+        }
+      : {}),
   });
   const sanitized = registry.sanitize({ descriptionLimit: 200 });
 
@@ -961,7 +973,7 @@ async function main(): Promise<void> {
   const userHooks = buildAgentHooksFromConfig(config);
   const composedHooks = composeHooks(enforceMode(mode), userHooks);
   const errorClassifier = createErrorClassifier();
-  const result = await runAgentLoop({
+  const agentRun = runAgentLoop({
     sessionId,
     model: activeModel,
     messages,
@@ -980,6 +992,11 @@ async function main(): Promise<void> {
     session,
     ...(composedHooks !== undefined ? { hooks: composedHooks } : {}),
   });
+  // Governance cleanup covers success, provider errors, thrown failures and
+  // every later stop-reason return. The default-off path keeps its old await.
+  const result = governedModules
+    ? await agentRun.finally(() => governedModules.shutdown())
+    : await agentRun;
   // v1.15.0: no mid-session runtime failover — model switches during a
   // running session cause confusion and inconsistent results. If the
   // provider returns a transient error the agent loop surfaces it as a
