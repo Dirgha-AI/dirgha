@@ -1551,7 +1551,8 @@ export class Repository {
         `INSERT OR IGNORE INTO evidence_bundles
           (id, workspace_id, bundle_id, bundle_digest, receipt_count, signer_fingerprint,
            bundle_json, public_key_pem, verified, created_by, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+         ON CONFLICT(workspace_id, bundle_digest) DO NOTHING`,
       )
       .run(
         input.id,

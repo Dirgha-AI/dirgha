@@ -30,13 +30,8 @@ export interface EvidenceBundleDto {
 }
 
 function dto(row: EvidenceBundleRow): EvidenceBundleDto {
-  let document: Record<string, unknown> = {};
-  try {
-    const parsed: unknown = JSON.parse(row.bundleJson);
-    if (isRecord(parsed)) document = parsed;
-  } catch {
-    document = {};
-  }
+  const parsed: unknown = JSON.parse(row.bundleJson);
+  if (!isRecord(parsed)) throw new Error("stored evidence bundle is not an object");
   return {
     id: row.id,
     workspaceId: row.workspaceId,
@@ -46,7 +41,7 @@ function dto(row: EvidenceBundleRow): EvidenceBundleDto {
     signerFingerprint: row.signerFingerprint,
     verified: row.verified === 1,
     createdAt: row.createdAt,
-    document,
+    document: parsed,
   };
 }
 
