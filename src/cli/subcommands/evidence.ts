@@ -8,49 +8,77 @@ import { readFile, writeFile } from "node:fs/promises";
 import { createPublicKey, type KeyObject } from "node:crypto";
 import { stdout, stderr } from "node:process";
 import type { Subcommand, SubcommandCtx } from "./index.js";
-import { EvidenceLedger, evidenceLedgerPath } from "../../evidence/index.js";
+import {
+  EvidenceLedger,
+  createEvidenceBundle,
+  evidenceLedgerPath,
+  exportJsonl,
+  parseEvidenceBundle,
+  parseJsonl,
+  verifyBundle,
+} from "../../evidence/index.js";
 
 const HELP = `Usage: dirgha evidence <command> [options]
 
 Commands:
-  export [--out <bundle.json>] [--json]
+  export [--out <bundle.json>] [--format json|jsonl] [--json]
       Export the local canonical receipt ledger as an evidence bundle.
-  verify [--key <public.pem>] [--json]
-      Verify every local receipt offline. A trusted public key is required.
+  verify [--in <bundle.json|bundle.jsonl>] [--key <public.pem>] [--format json|jsonl] [--json]
+      Verify a bundle file, or every local receipt when --in is omitted.
+      A trusted public key is required.
   path
       Print the local evidence ledger path.
 
 Options:
   --out <path>    Write the exported bundle to this file.
+  --in <path>     Verify a bundle file instead of the local ledger.
   --key <path>    Trusted Ed25519 public key PEM for verification.
+  --format <fmt>  Export format, or input format for verify --in (json or jsonl).
   --json          Print machine-readable JSON (default for export/verify).
   --help, -h      Show this help.
 `;
 
+type EvidenceFormat = "json" | "jsonl";
+
 interface ParsedArgs {
   readonly command?: string;
   readonly out?: string;
+  readonly input?: string;
   readonly key?: string;
+  readonly format?: EvidenceFormat;
   readonly errors: string[];
 }
 
 function parseArgs(argv: string[]): ParsedArgs {
   let command: string | undefined;
   let out: string | undefined;
+  let input: string | undefined;
   let key: string | undefined;
+  let format: EvidenceFormat | undefined;
   const errors: string[] = [];
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index]!;
-    if (argument === "--help" || argument === "-h") return { command: "help", out, key, errors };
+    if (argument === "--help" || argument === "-h") return { command: "help", out, input, key, format, errors };
     if (argument === "--json") continue;
     if (argument === "--out") {
       out = argv[++index];
       if (!out) errors.push("--out requires a path");
       continue;
     }
+    if (argument === "--in") {
+      input = argv[++index];
+      if (!input) errors.push("--in requires a path");
+      continue;
+    }
     if (argument === "--key") {
       key = argv[++index];
       if (!key) errors.push("--key requires a path");
+      continue;
+    }
+    if (argument === "--format") {
+      const value = argv[++index];
+      if (value === "json" || value === "jsonl") format = value;
+      else errors.push("--format must be json or jsonl");
       continue;
     }
     if (argument.startsWith("--")) {
@@ -60,7 +88,7 @@ function parseArgs(argv: string[]): ParsedArgs {
     if (command === undefined) command = argument;
     else errors.push(`unexpected argument: ${argument}`);
   }
-  return { command, out, key, errors };
+  return { command, out, input, key, format, errors };
 }
 
 async function loadPublicKey(path: string): Promise<KeyObject> {
@@ -89,7 +117,9 @@ export const evidenceSubcommand: Subcommand = {
       }
       if (parsed.command === "export") {
         const bundle = await ledger.export({ scope: ctx.cwd });
-        const json = `${JSON.stringify(bundle, null, 2)}\n`;
+        const json = parsed.format === "jsonl"
+          ? exportJsonl(bundle)
+          : `${JSON.stringify(bundle, null, 2)}\n`;
         if (parsed.out) await writeFile(parsed.out, json, "utf8");
         else stdout.write(json);
         return 0;
@@ -99,7 +129,21 @@ export const evidenceSubcommand: Subcommand = {
           stderr.write("dirgha evidence verify requires --key <public.pem>\n");
           return 2;
         }
-        const result = await ledger.verify(await loadPublicKey(parsed.key));
+        if (parsed.format === "jsonl" && !parsed.input) {
+          stderr.write("--format jsonl requires --in <bundle.jsonl>\n");
+          return 2;
+        }
+        const publicKey = await loadPublicKey(parsed.key);
+        let result;
+        if (parsed.input) {
+          const text = await readFile(parsed.input, "utf8");
+          const bundle = parsed.format === "jsonl"
+            ? createEvidenceBundle(parseJsonl(text))
+            : parseEvidenceBundle(text);
+          result = verifyBundle(bundle, publicKey);
+        } else {
+          result = await ledger.verify(publicKey);
+        }
         stdout.write(`${JSON.stringify(result, null, 2)}\n`);
         return result.ok ? 0 : 1;
       }

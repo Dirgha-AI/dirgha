@@ -116,13 +116,20 @@ function isIssuedAt(value: unknown): value is string {
   return isNonEmptyString(value) && Number.isFinite(Date.parse(value));
 }
 
+function asPublicKey(publicKey: CryptoKey): KeyObject {
+  return typeof publicKey === "string" || publicKey.type !== "public"
+    ? createPublicKey(publicKey)
+    : publicKey;
+}
+
 function publicKeyFingerprint(publicKey: CryptoKey): string {
-  const der = createPublicKey(publicKey).export({ type: "spki", format: "der" });
+  const der = asPublicKey(publicKey).export({ type: "spki", format: "der" });
   return `key:sha256:${sha256Hex(der)}`;
 }
 
 function receiptErrors(receipt: Record<string, unknown>): string[] {
   const errors: string[] = [];
+  if (receipt.schema !== DECISION_RECEIPT_SCHEMA) errors.push("unsupported receipt schema");
   if (!isDecision(receipt.decision)) errors.push("invalid decision");
   if (typeof receipt.actionDigest !== "string" || !SHA256_DIGEST_RE.test(receipt.actionDigest)) {
     errors.push("invalid action digest");
@@ -216,36 +223,20 @@ export function signReceipt(
   };
 }
 
-/** Verify a receipt offline against a trusted Ed25519 public key. Fails closed. */
-export function verifyReceipt(
+function verifyReceiptWithIssuer(
   receipt: unknown,
   publicKey: CryptoKey,
+  expectedIssuer: string,
 ): ReceiptVerificationResult {
-  if (!isRecord(receipt) || receipt.schema !== DECISION_RECEIPT_SCHEMA) {
-    return { ok: false, errors: ["unsupported receipt schema"] };
-  }
+  if (!isRecord(receipt)) return { ok: false, errors: ["unsupported receipt schema"] };
 
   const errors = receiptErrors(receipt);
   const signature = receipt.signature;
   if (!isRecord(signature) || signature.alg !== "Ed25519") {
     return { ok: false, errors: [...errors, "missing or unsupported signature"] };
   }
-  if (
-    typeof signature.kid !== "string" ||
-    signature.kid.length === 0 ||
-    typeof signature.value !== "string"
-  ) {
+  if (!isNonEmptyString(signature.kid) || typeof signature.value !== "string") {
     return { ok: false, errors: [...errors, "incomplete signature envelope"] };
-  }
-
-  let expectedIssuer: string;
-  try {
-    expectedIssuer = publicKeyFingerprint(publicKey);
-  } catch (error) {
-    return {
-      ok: false,
-      errors: [...errors, `invalid verification key: ${error instanceof Error ? error.message : String(error)}`],
-    };
   }
   if (!isNonEmptyString(receipt.issuer)) {
     errors.push("invalid issuer");
@@ -265,7 +256,7 @@ export function verifyReceipt(
 
   try {
     const payloadBytes = Buffer.from(canonicalizeJcs(unsignedPayload(receipt)), "utf8");
-    if (!cryptoVerify(null, payloadBytes, createPublicKey(publicKey), signatureBytes)) {
+    if (!cryptoVerify(null, payloadBytes, asPublicKey(publicKey), signatureBytes)) {
       errors.push("signature verification failed");
     }
   } catch (error) {
@@ -273,6 +264,24 @@ export function verifyReceipt(
   }
 
   return { ok: errors.length === 0, errors };
+}
+
+/** Verify a receipt offline against a trusted Ed25519 public key. Fails closed. */
+export function verifyReceipt(
+  receipt: unknown,
+  publicKey: CryptoKey,
+): ReceiptVerificationResult {
+  if (!isRecord(receipt)) return { ok: false, errors: ["unsupported receipt schema"] };
+  let expectedIssuer: string;
+  try {
+    expectedIssuer = publicKeyFingerprint(publicKey);
+  } catch (error) {
+    return {
+      ok: false,
+      errors: [`invalid verification key: ${error instanceof Error ? error.message : String(error)}`],
+    };
+  }
+  return verifyReceiptWithIssuer(receipt, publicKey, expectedIssuer);
 }
 
 /** Group receipts for transport. Bundle creation does not grant permission. */
@@ -308,6 +317,16 @@ export function parseJsonl(text: string): DecisionReceipt[] {
     .map((line) => JSON.parse(line) as DecisionReceipt);
 }
 
+/** Parse a JSON bundle without hiding malformed input behind an empty result. */
+export function parseEvidenceBundle(text: string): unknown {
+  if (typeof text !== "string") throw new Error("evidence input must be a string");
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    throw new Error("malformed evidence JSON");
+  }
+}
+
 /** Verify every receipt and report each failure by its zero-based index. */
 export function verifyBundle(
   bundle: unknown,
@@ -320,10 +339,21 @@ export function verifyBundle(
     return { ok: false, errors: ["evidence bundle has no receipts"], verified: 0 };
   }
 
+  let expectedIssuer: string;
+  try {
+    expectedIssuer = publicKeyFingerprint(publicKey);
+  } catch (error) {
+    return {
+      ok: false,
+      errors: [`invalid verification key: ${error instanceof Error ? error.message : String(error)}`],
+      verified: 0,
+    };
+  }
+
   const failures: BundleReceiptFailure[] = [];
   let verified = 0;
   for (let index = 0; index < bundle.receipts.length; index += 1) {
-    const result = verifyReceipt(bundle.receipts[index], publicKey);
+    const result = verifyReceiptWithIssuer(bundle.receipts[index], publicKey, expectedIssuer);
     if (result.ok) verified += 1;
     else failures.push({ index, errors: result.errors });
   }

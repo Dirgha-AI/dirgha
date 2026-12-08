@@ -57,7 +57,7 @@ function receiptErrors(receipt: Record<string, unknown>): string[] {
 }
 
 function verifyReceipt(receipt: unknown, publicKeyPem: string, expectedIssuer: string): string[] {
-  if (!isRecord(receipt)) return ["receipt must be an object"];
+  if (!isRecord(receipt)) return ["unsupported receipt schema"];
   const errors = receiptErrors(receipt);
   const signature = receipt.signature;
   if (!isRecord(signature) || signature.alg !== "Ed25519") {
@@ -66,7 +66,8 @@ function verifyReceipt(receipt: unknown, publicKeyPem: string, expectedIssuer: s
   if (!isNonEmptyString(signature.kid) || typeof signature.value !== "string") {
     return [...errors, "incomplete signature envelope"];
   }
-  if (receipt.issuer !== expectedIssuer) errors.push("issuer does not match verification key");
+  if (!isNonEmptyString(receipt.issuer)) errors.push("invalid issuer");
+  else if (receipt.issuer !== expectedIssuer) errors.push("issuer does not match verification key");
   if (!BASE64URL_RE.test(signature.value)) {
     return [...errors, "signature encoding invalid"];
   }
@@ -84,6 +85,16 @@ function verifyReceipt(receipt: unknown, publicKeyPem: string, expectedIssuer: s
     errors.push(`signature verification failed: ${error instanceof Error ? error.message : String(error)}`);
   }
   return errors;
+}
+
+/** Parse the same JSON bundle representation as the CLI, failing closed. */
+export function parseEvidenceBundle(text: string): unknown {
+  if (typeof text !== "string") throw new Error("evidence input must be a string");
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    throw new Error("malformed evidence JSON");
+  }
 }
 
 export function verifyEvidenceBundle(bundle: unknown, publicKeyPem: string): EvidenceVerification {

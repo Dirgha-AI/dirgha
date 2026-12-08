@@ -12,6 +12,7 @@ export {
   createDecisionReceipt,
   createEvidenceBundle,
   exportJsonl,
+  parseEvidenceBundle,
   parseJsonl,
   signReceipt,
   verifyBundle,
