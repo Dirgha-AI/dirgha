@@ -118,6 +118,23 @@ describe("stack service supervisor", () => {
     expect(await stackServicesStatus(statePath)).toEqual({ running: false, services: [] });
   }, 15_000);
 
+  it("rejects a service that exits during the post-health stability window", async () => {
+    const directory = await tempDir();
+    const { url } = await healthServer();
+    const statePath = stackServicesStatePath(directory);
+    statePaths.push(statePath);
+
+    await expect(startStackServices({
+      shortLived: {
+        command: [process.execPath, "-e", "setTimeout(() => process.exit(1), 120)"],
+        health: { type: "http", url },
+        startupTimeoutMs: 1_000,
+      },
+    }, directory, statePath)).rejects.toThrow(/exited before becoming healthy/);
+
+    expect(await stackServicesStatus(statePath)).toEqual({ running: false, services: [] });
+  }, 15_000);
+
   it("supports TCP health probes", async () => {
     const directory = await tempDir();
     const server = createTcpServer((socket) => socket.end());
