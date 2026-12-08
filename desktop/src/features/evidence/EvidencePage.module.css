@@ -167,6 +167,14 @@
   color: var(--attention);
 }
 
+.unsignedMetadata {
+  margin: 0 0 12px;
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  line-height: 1.6;
+}
+
 .metadata {
   display: grid;
   margin: 0 0 26px;

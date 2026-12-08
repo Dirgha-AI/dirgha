@@ -259,6 +259,12 @@ export function EvidencePage({
 
       {bundle ? (
         <>
+          <p className={styles.unsignedMetadata}>
+            {t(
+              "evidence.unsignedMetadata",
+              "Bundle metadata and limitations: unsigned — not authenticated by receipt verification.",
+            )}
+          </p>
           <dl className={styles.metadata}>
             <div>
               <dt>Bundle ID</dt>

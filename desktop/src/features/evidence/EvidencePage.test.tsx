@@ -75,6 +75,13 @@ describe("EvidencePage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Verify offline" }));
 
     expect(await screen.findByText("Verified")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "Bundle metadata and limitations: unsigned — not authenticated by receipt verification.",
+      ),
+    ).toBeTruthy();
+    expect(screen.getByText("bundle-ui")).toBeTruthy();
+    expect(screen.getByText("Outcome not checked")).toBeTruthy();
     expect(verifier).toHaveBeenCalledOnce();
   });
 
