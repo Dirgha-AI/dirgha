@@ -7,6 +7,7 @@
 export * from "./types.js";
 export * from "./stack.js";
 export * from "./lockfile.js";
+export * from "./signing.js";
 export * from "./doctor.js";
 export * from "./io.js";
 export * from "./supervisor.js";

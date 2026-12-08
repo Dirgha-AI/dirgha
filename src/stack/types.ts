@@ -134,6 +134,25 @@ export interface StackLockfile {
   readonly evidence?: StackEvidence;
   readonly controlPlane?: StackControlPlane;
   readonly services?: Readonly<Record<string, StackService>>;
+  readonly signature?: StackLockSignature;
+}
+
+/**
+ * A lockfile's own signature. The `signature` member is excluded from the
+ * signed bytes, so it covers the whole lock body including every module.
+ */
+export interface StackLockSignature {
+  readonly alg: "Ed25519";
+  readonly kid: string;
+  readonly domain: string;
+  readonly value: string;
+}
+
+export interface StackLockVerificationOptions {
+  /** Pinned public key, PEM. Enables cryptographic verification of the lock. */
+  readonly publicKeyPem?: string;
+  /** Refuse an unsigned lock. A stack with `compatibility.refuseUnsigned` must set this. */
+  readonly requireSignature?: boolean;
 }
 
 export interface StackLockVerification {

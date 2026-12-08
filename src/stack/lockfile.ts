@@ -5,6 +5,7 @@
  */
 
 import { resolveStack } from "./stack.js";
+import { verifyLockfileSignature } from "./signing.js";
 import {
   cloneResolvedModule,
   isNonEmptyString,
@@ -17,6 +18,7 @@ import type {
   ResolvedStackModule,
   StackLockfile,
   StackLockVerification,
+  StackLockVerificationOptions,
   StackManifest,
   StackModuleManifest,
 } from "./types.js";
@@ -61,13 +63,27 @@ function lockedSourceCommit(module: ResolvedStackModule): string | undefined {
 /**
  * Compare a lockfile with the module registry now available. Any substitution
  * of version, API, artifact digest, signer or pinned source commit fails closed.
+ *
+ * `options.publicKeyPem` turns on cryptographic verification of the lock's own
+ * signature; `options.requireSignature` refuses an unsigned lock. A stack whose
+ * manifest sets `compatibility.refuseUnsigned` must pass `requireSignature`.
+ * Without options the behaviour is unchanged, so existing callers keep working.
  */
 export function verifyLockfile(
   lock: StackLockfile,
   availableModules: readonly StackModuleManifest[],
+  options: StackLockVerificationOptions = {},
 ): StackLockVerification {
   const errors: string[] = [...validateStackLockfile(lock)];
   if (errors.length > 0) return { ok: false, verified: [], errors };
+
+  if (options.requireSignature && !isObject(lock.signature)) {
+    errors.push("stack lock is unsigned but the stack requires a signature");
+  }
+  if (options.publicKeyPem) {
+    const signatureCheck = verifyLockfileSignature(lock, options.publicKeyPem);
+    errors.push(...signatureCheck.errors);
+  }
 
   const byName = new Map<string, StackModuleManifest>();
   for (const [index, module] of availableModules.entries()) {
