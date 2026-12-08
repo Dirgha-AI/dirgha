@@ -474,7 +474,15 @@ async function main() {
   // Canonical evidence export/verify/path are TypeScript commands; other
   // `evidence` invocations remain native-host verbs.
   const canonicalEvidenceCommand = cmd === "evidence"
-    && (args[0] === "export" || args[0] === "verify" || args[0] === "path");
+    && (
+      args[1] === undefined
+      || args[1] === "--help"
+      || args[1] === "-h"
+      || args[1] === "help"
+      || args[1] === "export"
+      || args[1] === "verify"
+      || args[1] === "path"
+    );
 
   // Route v2.0 Sovereign Kernel & Physical AI verbs directly to `dirgha-native-host`
   if (cmd && V2_KERNEL_VERBS.has(cmd) && !canonicalEvidenceCommand) {

@@ -76,6 +76,15 @@ test("doctor CLI exits 0 with READY/HEALTHY when core checks pass and native hos
   assert.equal(rep.rust_native_host.optional, true);
 });
 
+test("canonical evidence commands route to TypeScript when the native host is absent", () => {
+  const raw = execFileSync(process.execPath, [cliPath, "evidence", "--help"], {
+    encoding: "utf8",
+    timeout: 120_000,
+  });
+  assert.match(raw, /Usage: dirgha evidence/);
+  assert.match(raw, /export \[--out <bundle\.json>\]/);
+});
+
 test("gateway port parsing accepts --port=<n> and --port <n>; EADDRINUSE names --port", () => {
   assert.equal(parseGatewayPort(["gateway", "--port=18080"]), 18080);
   assert.equal(parseGatewayPort(["gateway", "--port", "18081"]), 18081);
