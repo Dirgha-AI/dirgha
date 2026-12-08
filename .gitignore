@@ -38,6 +38,8 @@ data/*.jsonl
 coverage/
 .nyc_output/
 .playwright-cli/
+/.dirgha/stack-services.json
+/.dirgha/stack-services.json.*.tmp
 
 # Local release evidence and generated Windows metadata
 /verification/

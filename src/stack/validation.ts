@@ -80,6 +80,57 @@ function validateControlPlane(document: unknown, path: string): string[] {
   return errors;
 }
 
+function validateServices(document: unknown, path: string): string[] {
+  if (document === undefined) return [];
+  if (!isObject(document)) return [`${path} must be an object`];
+  const errors: string[] = [];
+  for (const [name, service] of Object.entries(document)) {
+    const servicePath = `${path}.${name}`;
+    if (!isObject(service)) {
+      errors.push(`${servicePath} must be an object`);
+      continue;
+    }
+    if (!Array.isArray(service.command) || service.command.length === 0 || !service.command.every(isNonEmptyString)) {
+      errors.push(`${servicePath}.command must be a non-empty string array`);
+    }
+    if (service.cwd !== undefined && !isNonEmptyString(service.cwd)) {
+      errors.push(`${servicePath}.cwd must be a non-empty string`);
+    }
+    if (service.env !== undefined) {
+      if (!isObject(service.env)) errors.push(`${servicePath}.env must be an object`);
+      else for (const [key, value] of Object.entries(service.env)) {
+        if (!isNonEmptyString(key) || typeof value !== "string") {
+          errors.push(`${servicePath}.env must contain string keys and values`);
+        }
+      }
+    }
+    for (const key of ["startupTimeoutMs", "shutdownTimeoutMs"] as const) {
+      if (service[key] !== undefined && (!isPositiveInteger(service[key]))) {
+        errors.push(`${servicePath}.${key} must be a positive integer`);
+      }
+    }
+    if (service.health !== undefined) {
+      if (!isObject(service.health)) {
+        errors.push(`${servicePath}.health must be an object`);
+      } else if (service.health.type === "http") {
+        try {
+          const url = new URL(String(service.health.url));
+          if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error("protocol");
+        } catch {
+          errors.push(`${servicePath}.health.url must be an absolute HTTP(S) URL`);
+        }
+      } else if (service.health.type === "tcp") {
+        if (!isNonEmptyString(service.health.host) || !isPositiveInteger(service.health.port) || (service.health.port as number) > 65535) {
+          errors.push(`${servicePath}.health must name a host and port from 1 to 65535`);
+        }
+      } else {
+        errors.push(`${servicePath}.health.type must be http or tcp`);
+      }
+    }
+  }
+  return errors;
+}
+
 export function validateStackManifest(document: unknown): string[] {
   if (!isObject(document)) return ["stack manifest must be an object"];
 
@@ -123,6 +174,7 @@ export function validateStackManifest(document: unknown): string[] {
   errors.push(...validatePolicy(document.policy, "stack manifest.policy"));
   errors.push(...validateEvidence(document.evidence, "stack manifest.evidence"));
   errors.push(...validateControlPlane(document.controlPlane, "stack manifest.controlPlane"));
+  errors.push(...validateServices(document.services, "stack manifest.services"));
   return errors;
 }
 
@@ -269,6 +321,7 @@ export function validateStackLockfile(document: unknown): string[] {
   if (document.controlPlane !== undefined) {
     errors.push(...validateControlPlane(document.controlPlane, "stack lock.controlPlane"));
   }
+  errors.push(...validateServices(document.services, "stack lock.services"));
   return errors;
 }
 

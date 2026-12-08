@@ -41,6 +41,7 @@ export function createLockfile(
     policy: { ...manifest.policy },
     evidence: { ...manifest.evidence },
     controlPlane: { ...manifest.controlPlane },
+    ...(manifest.services ? { services: structuredClone(manifest.services) } : {}),
   };
 }
 

@@ -34,6 +34,19 @@ export interface StackControlPlane {
   readonly [key: string]: unknown;
 }
 
+export type StackServiceHealth =
+  | { readonly type: "http"; readonly url: string }
+  | { readonly type: "tcp"; readonly host: string; readonly port: number };
+
+export interface StackService {
+  readonly command: readonly string[];
+  readonly cwd?: string;
+  readonly env?: Readonly<Record<string, string>>;
+  readonly health?: StackServiceHealth;
+  readonly startupTimeoutMs?: number;
+  readonly shutdownTimeoutMs?: number;
+}
+
 export interface StackModuleConstraint {
   /** Exact product version, or "none" for an explicitly disabled module. */
   readonly version: string;
@@ -57,6 +70,7 @@ export interface StackManifest {
   readonly policy: StackPolicy;
   readonly evidence: StackEvidence;
   readonly controlPlane: StackControlPlane;
+  readonly services?: Readonly<Record<string, StackService>>;
 }
 
 export interface StackModuleSource {
@@ -119,6 +133,7 @@ export interface StackLockfile {
   readonly policy?: StackPolicy;
   readonly evidence?: StackEvidence;
   readonly controlPlane?: StackControlPlane;
+  readonly services?: Readonly<Record<string, StackService>>;
 }
 
 export interface StackLockVerification {

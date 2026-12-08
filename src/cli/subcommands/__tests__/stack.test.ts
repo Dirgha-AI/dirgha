@@ -3,8 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { findSubcommand, stackSubcommand } from "../index.js";
-import { availableModules, stackManifest } from "../../../stack/__tests__/fixtures.js";
+import { availableModules, DIGEST, OTHER_DIGEST, stackManifest } from "../../../stack/__tests__/fixtures.js";
 import type { StackLockfile } from "../../../stack/types.js";
+import { stackServicesStatePath, stopStackServices } from "../../../stack/supervisor.js";
 
 function captureOutput(): { stdout: string; stderr: string; restore(): void } {
   const out: string[] = [];
@@ -48,7 +49,12 @@ describe("dirgha stack CLI", () => {
 
   afterEach(async () => {
     vi.restoreAllMocks();
-    await rm(directory, { recursive: true, force: true });
+    try {
+      await stopStackServices(stackServicesStatePath(directory));
+    } catch {
+      // No lifecycle state, or a test deliberately left malformed state.
+    }
+    await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   it("is registered in the existing subcommand registry", () => {
@@ -62,7 +68,7 @@ describe("dirgha stack CLI", () => {
     output.restore();
     expect(code).toBe(0);
     expect(output.stdout).toContain("resolve <manifest.json> <modules.json>");
-    expect(output.stdout).toContain("YAML is not implemented");
+    expect(output.stdout).toContain("supported YAML subset");
   });
 
   it("resolves, writes and verifies a lockfile in one command each", async () => {
@@ -117,16 +123,146 @@ describe("dirgha stack CLI", () => {
     expect(plan.modules).toHaveLength(2);
   });
 
-  it("up without --dry-run refuses explicitly", async () => {
+  it("loads YAML manifests and YAML module registries", async () => {
+    const yamlManifestPath = join(directory, "dirgha.stack.yaml");
+    const yamlModulesPath = join(directory, "modules.yaml");
+    await writeFile(yamlManifestPath, `
+stack: dirgha/1
+profile: team
+modules:
+  lokahi:
+    version: 1.4.0
+    api: 1
+  arniko:
+    version: 0.3.0
+    api: 1
+policy:
+  pack: team-default/1
+  mode: enforce
+evidence:
+  receipt: dirgha.decision-receipt/1
+  export: scitt+jsonl
+controlPlane:
+  enabled: true
+  requiredForEnforcement: false
+`, "utf8");
+    await writeFile(yamlModulesPath, `
+- name: lokahi
+  version: 1.4.0
+  apiVersion: 1
+  artifact:
+    digest: ${DIGEST}
+    signatureRef: release-signing-key
+  source:
+    repository: lokahi
+    commit: abc123
+- name: arniko
+  version: 0.3.0
+  apiVersion: 1
+  artifact:
+    digest: ${OTHER_DIGEST}
+    signatureRef: release-signing-key
+  source:
+    repository: arniko
+    commit: def456
+`, "utf8");
+
+    const output = captureOutput();
+    const code = await stackSubcommand.run(["doctor", yamlManifestPath, yamlModulesPath], {
+      cwd: directory,
+    });
+    output.restore();
+    expect(code).toBe(0);
+    expect(JSON.parse(output.stdout)).toMatchObject({ ok: true, lifecycle: "not-started" });
+  });
+
+  it("dry-run lists service commands without printing environment values", async () => {
+    await writeFile(manifestPath, JSON.stringify({
+      ...stackManifest(),
+      services: {
+        probe: {
+          command: [process.execPath, "-e", "setInterval(() => {}, 1000)"],
+          env: { DIRGHA_TEST_SECRET: "redact-me" },
+        },
+      },
+    }), "utf8");
+    const output = captureOutput();
+    const code = await stackSubcommand.run(["up", "--dry-run", manifestPath, modulesPath], {
+      cwd: directory,
+    });
+    output.restore();
+    expect(code).toBe(0);
+    expect(output.stdout).toContain("setInterval");
+    expect(output.stdout).toContain("DIRGHA_TEST_SECRET");
+    expect(output.stdout).not.toContain("redact-me");
+  });
+
+  it("up without --dry-run records an empty service state when no services are declared", async () => {
     const output = captureOutput();
     const code = await stackSubcommand.run(["up", manifestPath, modulesPath], {
       cwd: directory,
     });
     output.restore();
-    expect(code).toBe(2);
-    expect(output.stderr).toContain("STACK_UP_NOT_IMPLEMENTED");
-    expect(output.stderr).toContain("real service startup is not implemented");
-    expect(output.stdout).toBe("");
+    expect(code).toBe(0);
+    expect(JSON.parse(output.stdout)).toMatchObject({
+      ok: true,
+      dryRun: false,
+      state: { schema: "dirgha.stack-services/1", services: [] },
+    });
+  });
+
+  it("up, status and down run a declared service through the CLI", async () => {
+    await writeFile(manifestPath, JSON.stringify({
+      ...stackManifest(),
+      services: {
+        probe: {
+          command: [process.execPath, "-e", "setInterval(() => {}, 1000)"],
+          shutdownTimeoutMs: 1_000,
+        },
+      },
+    }), "utf8");
+
+    const up = captureOutput();
+    const upCode = await stackSubcommand.run(["up", manifestPath, modulesPath], { cwd: directory });
+    up.restore();
+    expect(upCode).toBe(0);
+    expect(JSON.parse(up.stdout)).toMatchObject({
+      ok: true,
+      state: { services: [{ name: "probe" }] },
+    });
+
+    const status = captureOutput();
+    const statusCode = await stackSubcommand.run(["status"], { cwd: directory });
+    status.restore();
+    expect(statusCode).toBe(0);
+    expect(JSON.parse(status.stdout)).toMatchObject({
+      running: true,
+      services: [{ name: "probe", running: true, health: "unknown" }],
+    });
+
+    const down = captureOutput();
+    const downCode = await stackSubcommand.run(["down"], { cwd: directory });
+    down.restore();
+    expect(downCode).toBe(0);
+    expect(JSON.parse(down.stdout).ok).toBe(true);
+  }, 15_000);
+
+  it("down removes the recorded service state and status reports stopped", async () => {
+    const up = captureOutput();
+    await stackSubcommand.run(["up", manifestPath, modulesPath], { cwd: directory });
+    up.restore();
+
+    const status = captureOutput();
+    const statusCode = await stackSubcommand.run(["status"], { cwd: directory });
+    status.restore();
+    expect(statusCode).toBe(1);
+    expect(JSON.parse(status.stdout)).toEqual({ running: false, services: [] });
+
+    const down = captureOutput();
+    const downCode = await stackSubcommand.run(["down"], { cwd: directory });
+    down.restore();
+    expect(downCode).toBe(0);
+    expect(JSON.parse(down.stdout).ok).toBe(true);
   });
 
   it("returns non-zero for a missing module", async () => {

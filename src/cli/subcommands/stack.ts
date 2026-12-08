@@ -1,16 +1,25 @@
 /**
- * `dirgha stack` — JSON stack manifest/lock resolution and diagnostics.
+ * `dirgha stack` — manifest/lock resolution, diagnostics and service lifecycle.
  *
- * Real service startup is intentionally outside this milestone. `up` only
- * supports --dry-run and never aliases the legacy development server.
+ * `up` supervises only services explicitly declared by the stack manifest; it
+ * never aliases the legacy development server.
  *
  * Licensed under the Apache License, Version 2.0.
  */
 
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { stderr, stdout } from "node:process";
 import type { Subcommand, SubcommandCtx } from "./index.js";
-import { createLockfile, doctorStack, resolveStack, verifyLockfile } from "../../stack/index.js";
+import {
+  createLockfile,
+  doctorStack,
+  resolveStack,
+  verifyLockfile,
+  stackServicesStatePath,
+  stackServicesStatus,
+  startStackServices,
+  stopStackServices,
+} from "../../stack/index.js";
 import {
   loadLockfile,
   loadModuleManifests,
@@ -28,8 +37,13 @@ Commands:
       Verify a lockfile against the available module manifests.
   doctor <manifest.json> <modules.json>
       Report compatibility and declared module health metadata as JSON.
-  up <manifest.json> <modules.json> --dry-run
-      Print the resolved startup plan without starting anything.
+  up <manifest.json> <modules.json> [--dry-run]
+      Start configured services, health-check them and persist their PIDs.
+      --dry-run prints the resolved startup plan without starting anything.
+  down
+      Stop services recorded in the local stack state file.
+  status
+      Report local stack service status.
 
 Options:
   --manifest <path>   Manifest path (alternative to the first positional).
@@ -39,8 +53,8 @@ Options:
   --json              Accepted for explicit machine-readable output; output is JSON by default.
   --help, -h          Show this help.
 
-Manifests are JSON with stack "dirgha/1". YAML is not implemented yet.
-Non-dry-run "dirgha stack up" is not implemented and exits non-zero.
+Manifests and module registries accept JSON or the supported YAML subset.
+Services are spawned without a shell. A manifest must explicitly declare them.
 `;
 
 type StackFlags = Record<string, string | boolean>;
@@ -198,32 +212,68 @@ function dryRunPlan(
     policy: manifest.policy,
     evidence: manifest.evidence,
     controlPlane: manifest.controlPlane,
+    services: Object.fromEntries(
+      Object.entries(manifest.services ?? {}).map(([name, service]) => [
+        name,
+        {
+          command: service.command,
+          cwd: service.cwd,
+          health: service.health,
+          startupTimeoutMs: service.startupTimeoutMs,
+          shutdownTimeoutMs: service.shutdownTimeoutMs,
+          envKeys: Object.keys(service.env ?? {}),
+        },
+      ]),
+    ),
   };
 }
 
 async function runUp(parsed: ParsedStackArgs, ctx: SubcommandCtx): Promise<number> {
-  if (parsed.flags["dry-run"] !== true) {
-    stderr.write(
-      "STACK_UP_NOT_IMPLEMENTED: real service startup is not implemented; use --dry-run\n",
-    );
-    return 2;
-  }
   if (parsed.positionals.length > 2) return fail("up accepts one manifest and one module registry");
   const paths = inputPaths(parsed);
   if (!paths.manifestPath || !paths.modulesPath) {
-    return fail("usage: dirgha stack up <manifest.json> <modules.json> --dry-run");
+    return fail("usage: dirgha stack up <manifest.json> <modules.json> [--dry-run]");
   }
 
-  const manifest = await loadStackManifest(absolutePath(ctx.cwd, paths.manifestPath));
+  const manifestPath = absolutePath(ctx.cwd, paths.manifestPath);
+  const manifest = await loadStackManifest(manifestPath);
   const modules = await loadModuleManifests(absolutePath(ctx.cwd, paths.modulesPath));
-  const plan = dryRunPlan(manifest, modules);
-  printJson(plan);
-  return plan.ok ? 0 : 1;
+  const resolution = resolveStack(manifest, modules);
+  if (!resolution.ok) {
+    printJson({ ok: false, dryRun: parsed.flags["dry-run"] === true, errors: resolution.errors });
+    return 1;
+  }
+  if (parsed.flags["dry-run"] === true) {
+    printJson(dryRunPlan(manifest, modules));
+    return 0;
+  }
+
+  const state = await startStackServices(
+    manifest.services ?? {},
+    dirname(manifestPath),
+    stackServicesStatePath(ctx.cwd),
+  );
+  printJson({ ok: true, dryRun: false, state });
+  return 0;
+}
+
+async function runDown(parsed: ParsedStackArgs, ctx: SubcommandCtx): Promise<number> {
+  if (parsed.positionals.length > 0) return fail("down accepts no arguments");
+  const state = await stopStackServices(stackServicesStatePath(ctx.cwd));
+  printJson({ ok: true, state });
+  return 0;
+}
+
+async function runStatus(parsed: ParsedStackArgs, ctx: SubcommandCtx): Promise<number> {
+  if (parsed.positionals.length > 0) return fail("status accepts no arguments");
+  const status = await stackServicesStatus(stackServicesStatePath(ctx.cwd));
+  printJson(status);
+  return status.running ? 0 : 1;
 }
 
 export const stackSubcommand: Subcommand = {
   name: "stack",
-  description: "Resolve, verify and diagnose JSON stack manifests and lockfiles",
+  description: "Resolve, verify, diagnose and run stack manifests and lockfiles",
   async run(argv: string[], ctx: SubcommandCtx): Promise<number> {
     const parsed = parseStackArgs(argv);
     if (parsed.errors.length > 0) return fail(parsed.errors.join("; "));
@@ -239,6 +289,8 @@ export const stackSubcommand: Subcommand = {
       if (command === "verify") return await runVerify(parsed, ctx);
       if (command === "doctor") return await runDoctor(parsed, ctx);
       if (command === "up") return await runUp(parsed, ctx);
+      if (command === "down") return await runDown(parsed, ctx);
+      if (command === "status") return await runStatus(parsed, ctx);
       stderr.write(`Unknown stack subcommand: "${command}"\n${HELP}`);
       return 2;
     } catch (error) {

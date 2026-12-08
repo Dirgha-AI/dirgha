@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { resolveStack } from "../stack.js";
+import { createLockfile } from "../lockfile.js";
 import { validateStackManifest } from "../validation.js";
 import { availableModules, DIGEST, moduleManifest, OTHER_DIGEST, stackManifest } from "./fixtures.js";
 
@@ -116,5 +117,34 @@ describe("stack resolution and compatibility", () => {
     expect(errors.some((error) => error.includes("policy"))).toBe(true);
     expect(errors.some((error) => error.includes("evidence"))).toBe(true);
     expect(errors.some((error) => error.includes("controlPlane"))).toBe(true);
+  });
+
+  it("accepts explicitly declared supervised services", () => {
+    const manifest = {
+      ...stackManifest(),
+      services: {
+        "control-plane": {
+          command: ["node", "packages/control-plane/src/server.ts"],
+          health: { type: "http" as const, url: "http://127.0.0.1:4100/api/health" },
+          startupTimeoutMs: 5_000,
+        },
+      },
+    };
+    expect(validateStackManifest(manifest)).toEqual([]);
+    expect(createLockfile(manifest, availableModules()).services).toEqual(manifest.services);
+  });
+
+  it("rejects malformed service commands, environments and health checks", () => {
+    const errors = validateStackManifest({
+      ...stackManifest(),
+      services: {
+        empty: { command: [] },
+        badEnv: { command: ["node"], env: { PORT: 4100 } },
+        badHealth: { command: ["node"], health: { type: "http", url: "not-a-url" } },
+      },
+    });
+    expect(errors.some((error) => error.includes("empty.command"))).toBe(true);
+    expect(errors.some((error) => error.includes("badEnv.env"))).toBe(true);
+    expect(errors.some((error) => error.includes("badHealth.health.url"))).toBe(true);
   });
 });

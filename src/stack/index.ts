@@ -9,3 +9,5 @@ export * from "./stack.js";
 export * from "./lockfile.js";
 export * from "./doctor.js";
 export * from "./io.js";
+export * from "./supervisor.js";
+export * from "./yaml.js";
