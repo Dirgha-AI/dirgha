@@ -123,6 +123,10 @@ export interface ResourceRequirements {
 export interface ModuleArtifact {
   readonly digest: string;
   readonly signatureRef: string;
+  /** Artifact path relative to the module registry that declares it. */
+  readonly path?: string;
+  /** Base64url Ed25519 signature over the exact artifact bytes. */
+  readonly signature?: string;
 }
 
 export interface ModuleManifest {
@@ -391,6 +395,18 @@ export function validateModuleManifest(document: unknown): string[] {
       errors.push("$.artifact.digest must be a sha256 digest");
     }
     requireString(errors, artifact, "signatureRef", "$.artifact");
+    if (
+      artifact.path !== undefined &&
+      (typeof artifact.path !== "string" || artifact.path.trim().length === 0)
+    ) {
+      errors.push("$.artifact.path must be a non-empty string");
+    }
+    if (
+      artifact.signature !== undefined &&
+      (typeof artifact.signature !== "string" || !/^[A-Za-z0-9_-]{86}$/.test(artifact.signature))
+    ) {
+      errors.push("$.artifact.signature must be base64url");
+    }
   }
 
   if (document.requires !== undefined) {

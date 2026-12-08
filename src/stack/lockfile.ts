@@ -106,6 +106,12 @@ export function verifyLockfile(
     if (module.artifact?.signatureRef !== locked.artifact?.signatureRef) {
       errors.push(`signature identity mismatch for ${locked.name}`);
     }
+    if ((module.artifact?.path ?? null) !== (locked.artifact?.path ?? null)) {
+      errors.push(`artifact path mismatch for ${locked.name}`);
+    }
+    if ((module.artifact?.signature ?? null) !== (locked.artifact?.signature ?? null)) {
+      errors.push(`artifact signature mismatch for ${locked.name}`);
+    }
 
     const lockedCommit = lockedSourceCommit(locked);
     if (lockedCommit !== undefined) {

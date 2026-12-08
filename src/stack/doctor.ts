@@ -45,6 +45,12 @@ export function doctorStack(
   const warnings = health
     .filter((entry) => entry.status === "unknown")
     .map((entry) => `${entry.name}: ${entry.message ?? "health unknown"}`);
+  for (const [name, constraint] of Object.entries(constraints)) {
+    if (constraint.version === "none") continue;
+    const module = byName.get(name);
+    if (module && !module.artifact.path) warnings.push(`${name}: artifact.path not declared; verify/up will refuse`);
+    if (module && !module.artifact.signature) warnings.push(`${name}: artifact.signature not declared; verify/up will refuse`);
+  }
   const unhealthy = health.some((entry) => entry.status === "unhealthy");
 
   return {

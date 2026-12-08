@@ -7,6 +7,7 @@
  * Licensed under the Apache License, Version 2.0.
  */
 
+import { readFile, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { stderr, stdout } from "node:process";
 import type { Subcommand, SubcommandCtx } from "./index.js";
@@ -19,6 +20,11 @@ import {
   stackServicesStatus,
   startStackServices,
   stopStackServices,
+  loadArtifactKeyring,
+  loadArtifactKey,
+  signStackArtifact,
+  verifyStackArtifacts,
+  type ArtifactKeyring,
 } from "../../stack/index.js";
 import {
   loadLockfile,
@@ -26,20 +32,23 @@ import {
   loadStackManifest,
   writeLockfile,
 } from "../../stack/io.js";
-import type { StackManifest, StackModuleManifest } from "../../stack/types.js";
+import type { ResolvedStackModule, StackManifest, StackModuleManifest } from "../../stack/types.js";
 
 const HELP = `Usage: dirgha stack <command> [options]
 
 Commands:
   resolve <manifest.json> <modules.json> [--out <lock.json>]
       Resolve exact module versions/APIs and print the lockfile as JSON.
-  verify <lock.json> <modules.json>
-      Verify a lockfile against the available module manifests.
+  verify <lock.json> <modules.json> --key <public.pem> --key-id <id>
+      Verify the lockfile, artifact digests and Ed25519 signatures.
+      --keys <keyring.json> may replace --key/--key-id for multiple signers.
   doctor <manifest.json> <modules.json>
       Report compatibility and declared module health metadata as JSON.
-  up <manifest.json> <modules.json> [--dry-run]
-      Start configured services, health-check them and persist their PIDs.
-      --dry-run prints the resolved startup plan without starting anything.
+  up <manifest.json> <modules.json> [--dry-run] [--key <public.pem> --key-id <id>]
+      Verify active module artifacts, start configured services, health-check
+      them and persist their PIDs. --dry-run does not require keys.
+  sign-artifact <file> --key <private.pem> --key-id <id> [--out <metadata.json>]
+      Sign exact artifact bytes and print registry metadata as JSON.
   down
       Stop services recorded in the local stack state file.
   status
@@ -49,12 +58,16 @@ Options:
   --manifest <path>   Manifest path (alternative to the first positional).
   --modules <path>    Module registry path (alternative to the second positional).
   --lock <path>       Lockfile path for verify (alternative to the first positional).
-  --out <path>        Write the resolved lockfile to this path.
+  --out <path>        Write the resolved lockfile or signed metadata to this path.
+  --key <path>        Ed25519 key PEM (public for verify/up, private for sign-artifact).
+  --key-id <id>       Signer reference bound to --key.
+  --keys <path>       JSON keyring mapping signer references to public keys.
   --json              Accepted for explicit machine-readable output; output is JSON by default.
   --help, -h          Show this help.
 
 Manifests and module registries accept JSON or the supported YAML subset.
 Services are spawned without a shell. A manifest must explicitly declare them.
+Active modules must declare artifact.path and artifact.signature for verify/up.
 `;
 
 type StackFlags = Record<string, string | boolean>;
@@ -65,7 +78,7 @@ interface ParsedStackArgs {
   readonly errors: string[];
 }
 
-const VALUE_FLAGS = new Set(["manifest", "modules", "lock", "out"]);
+const VALUE_FLAGS = new Set(["manifest", "modules", "lock", "out", "key", "key-id", "keys"]);
 const BOOLEAN_FLAGS = new Set(["dry-run", "json", "help", "h"]);
 
 function parseStackArgs(argv: string[]): ParsedStackArgs {
@@ -134,6 +147,27 @@ function inputPaths(
   };
 }
 
+async function verificationKeys(
+  parsed: ParsedStackArgs,
+  activeModules: readonly ResolvedStackModule[],
+  ctx: SubcommandCtx,
+): Promise<ArtifactKeyring> {
+  const keyPath = flagPath(parsed.flags, "key");
+  const keyringPath = flagPath(parsed.flags, "keys");
+  const keyId = flagPath(parsed.flags, "key-id");
+  if (keyPath && keyringPath) throw new Error("use either --key or --keys, not both");
+  if (keyringPath && keyId) throw new Error("--key-id cannot be combined with --keys");
+  if (!keyPath && keyId) throw new Error("--key-id requires --key");
+  if (keyringPath) return loadArtifactKeyring(absolutePath(ctx.cwd, keyringPath));
+  if (!keyPath) return {};
+  if (!keyId) throw new Error("--key requires --key-id");
+  const signerRefs = new Set(activeModules.map((module) => module.artifact?.signatureRef));
+  if (signerRefs.size !== 1 || !signerRefs.has(keyId)) {
+    throw new Error("--key-id must match the single signer reference used by active modules; use --keys for multiple signers");
+  }
+  return { [keyId]: await loadArtifactKey(absolutePath(ctx.cwd, keyPath)) };
+}
+
 function printJson(value: unknown): void {
   stdout.write(`${JSON.stringify(value, null, 2)}\n`);
 }
@@ -168,10 +202,24 @@ async function runVerify(parsed: ParsedStackArgs, ctx: SubcommandCtx): Promise<n
   }
 
   const lock = await loadLockfile(absolutePath(ctx.cwd, lockPath));
-  const modules = await loadModuleManifests(absolutePath(ctx.cwd, modulesPath));
+  const modulesPathAbsolute = absolutePath(ctx.cwd, modulesPath);
+  const modules = await loadModuleManifests(modulesPathAbsolute);
   const result = verifyLockfile(lock, modules);
-  printJson(result);
-  return result.ok ? 0 : 1;
+  if (!result.ok) {
+    printJson(result);
+    return 1;
+  }
+  const activeModules = lock.modules.filter((module) => module.version !== "none");
+  const keys = await verificationKeys(parsed, activeModules, ctx);
+  if (activeModules.length > 0 && Object.keys(keys).length === 0) {
+    return fail("artifact verification requires --key with --key-id or --keys");
+  }
+  const artifacts = await verifyStackArtifacts(lock, modules, {
+    registryDir: dirname(modulesPathAbsolute),
+    keys,
+  });
+  printJson({ ...result, ok: artifacts.ok, errors: artifacts.errors, artifacts });
+  return artifacts.ok ? 0 : 1;
 }
 
 async function runDoctor(parsed: ParsedStackArgs, ctx: SubcommandCtx): Promise<number> {
@@ -237,7 +285,8 @@ async function runUp(parsed: ParsedStackArgs, ctx: SubcommandCtx): Promise<numbe
 
   const manifestPath = absolutePath(ctx.cwd, paths.manifestPath);
   const manifest = await loadStackManifest(manifestPath);
-  const modules = await loadModuleManifests(absolutePath(ctx.cwd, paths.modulesPath));
+  const modulesPathAbsolute = absolutePath(ctx.cwd, paths.modulesPath);
+  const modules = await loadModuleManifests(modulesPathAbsolute);
   const resolution = resolveStack(manifest, modules);
   if (!resolution.ok) {
     printJson({ ok: false, dryRun: parsed.flags["dry-run"] === true, errors: resolution.errors });
@@ -248,12 +297,25 @@ async function runUp(parsed: ParsedStackArgs, ctx: SubcommandCtx): Promise<numbe
     return 0;
   }
 
+  const activeModules = resolution.resolved.filter((module) => module.version !== "none");
+  const keys = await verificationKeys(parsed, activeModules, ctx);
+  if (activeModules.length > 0 && Object.keys(keys).length === 0) {
+    return fail("artifact verification requires --key with --key-id or --keys before services start");
+  }
+  const artifacts = await verifyStackArtifacts(createLockfile(manifest, modules), modules, {
+    registryDir: dirname(modulesPathAbsolute),
+    keys,
+  });
+  if (!artifacts.ok) {
+    printJson({ ok: false, dryRun: false, artifacts, errors: artifacts.errors });
+    return 1;
+  }
   const state = await startStackServices(
     manifest.services ?? {},
     dirname(manifestPath),
     stackServicesStatePath(ctx.cwd),
   );
-  printJson({ ok: true, dryRun: false, state });
+  printJson({ ok: true, dryRun: false, artifacts, state });
   return 0;
 }
 
@@ -271,9 +333,28 @@ async function runStatus(parsed: ParsedStackArgs, ctx: SubcommandCtx): Promise<n
   return status.running ? 0 : 1;
 }
 
+async function runSignArtifact(parsed: ParsedStackArgs, ctx: SubcommandCtx): Promise<number> {
+  if (parsed.positionals.length !== 1) return fail("sign-artifact accepts one artifact file");
+  const keyPath = flagPath(parsed.flags, "key");
+  const keyId = flagPath(parsed.flags, "key-id");
+  if (!keyPath || !keyId) return fail("usage: dirgha stack sign-artifact <file> --key <private.pem> --key-id <id>");
+  const bytes = await readFile(absolutePath(ctx.cwd, parsed.positionals[0]!));
+  const metadata = signStackArtifact(
+    bytes,
+    await loadArtifactKey(absolutePath(ctx.cwd, keyPath)),
+    keyId,
+  );
+  const outPath = flagPath(parsed.flags, "out");
+  if (outPath) {
+    await writeFile(absolutePath(ctx.cwd, outPath), `${JSON.stringify(metadata, null, 2)}\n`, "utf8");
+  }
+  printJson(metadata);
+  return 0;
+}
+
 export const stackSubcommand: Subcommand = {
   name: "stack",
-  description: "Resolve, verify, diagnose and run stack manifests and lockfiles",
+  description: "Resolve, verify, sign and run stack manifests and lockfiles",
   async run(argv: string[], ctx: SubcommandCtx): Promise<number> {
     const parsed = parseStackArgs(argv);
     if (parsed.errors.length > 0) return fail(parsed.errors.join("; "));
@@ -291,6 +372,7 @@ export const stackSubcommand: Subcommand = {
       if (command === "up") return await runUp(parsed, ctx);
       if (command === "down") return await runDown(parsed, ctx);
       if (command === "status") return await runStatus(parsed, ctx);
+      if (command === "sign-artifact") return await runSignArtifact(parsed, ctx);
       stderr.write(`Unknown stack subcommand: "${command}"\n${HELP}`);
       return 2;
     } catch (error) {

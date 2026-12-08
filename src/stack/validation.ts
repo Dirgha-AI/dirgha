@@ -33,6 +33,10 @@ export function isSha256Digest(value: unknown): value is string {
   return typeof value === "string" && /^sha256:[A-Za-z0-9_-]{16,}$/.test(value);
 }
 
+export function isBase64urlSignature(value: unknown): value is string {
+  return typeof value === "string" && /^[A-Za-z0-9_-]{86}$/.test(value);
+}
+
 export function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every(isNonEmptyString);
 }
@@ -202,6 +206,12 @@ export function validateStackModuleManifest(document: unknown, path = "module"):
     if (!isNonEmptyString(document.artifact.signatureRef)) {
       errors.push(`${path}.artifact.signatureRef must be a non-empty string`);
     }
+    if (document.artifact.path !== undefined && !isNonEmptyString(document.artifact.path)) {
+      errors.push(`${path}.artifact.path must be a non-empty string`);
+    }
+    if (document.artifact.signature !== undefined && !isBase64urlSignature(document.artifact.signature)) {
+      errors.push(`${path}.artifact.signature must be a base64url Ed25519 signature`);
+    }
   }
 
   if (document.source !== undefined) {
@@ -274,6 +284,12 @@ function validateLockedModule(document: unknown, index: number): string[] {
     }
     if (!isNonEmptyString(document.artifact.signatureRef)) {
       errors.push(`${path}.artifact.signatureRef must be a non-empty string`);
+    }
+    if (document.artifact.path !== undefined && !isNonEmptyString(document.artifact.path)) {
+      errors.push(`${path}.artifact.path must be a non-empty string`);
+    }
+    if (document.artifact.signature !== undefined && !isBase64urlSignature(document.artifact.signature)) {
+      errors.push(`${path}.artifact.signature must be a base64url Ed25519 signature`);
     }
   }
 

@@ -28,7 +28,8 @@ describe("stack doctor", () => {
     const report = doctorStack(stackManifest(), availableModules());
     expect(report.ok).toBe(true);
     expect(report.health.every((entry) => entry.status === "unknown")).toBe(true);
-    expect(report.warnings).toHaveLength(2);
+    expect(report.warnings.filter((warning) => warning.includes("health metadata not reported"))).toHaveLength(2);
+    expect(report.warnings.filter((warning) => warning.includes("artifact."))).toHaveLength(4);
   });
 
   it("fails closed when a module reports unhealthy", () => {

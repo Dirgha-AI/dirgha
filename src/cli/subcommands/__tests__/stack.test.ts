@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,6 +7,7 @@ import { findSubcommand, stackSubcommand } from "../index.js";
 import { availableModules, DIGEST, OTHER_DIGEST, stackManifest } from "../../../stack/__tests__/fixtures.js";
 import type { StackLockfile } from "../../../stack/types.js";
 import { stackServicesStatePath, stopStackServices } from "../../../stack/supervisor.js";
+import { signStackArtifact } from "../../../stack/artifacts.js";
 
 function captureOutput(): { stdout: string; stderr: string; restore(): void } {
   const out: string[] = [];
@@ -37,14 +39,39 @@ describe("dirgha stack CLI", () => {
   let manifestPath: string;
   let modulesPath: string;
   let lockPath: string;
+  let publicKeyPath: string;
+  let privateKeyPath: string;
 
   beforeEach(async () => {
     directory = await mkdtemp(join(tmpdir(), "dirgha-stack-cli-"));
     manifestPath = join(directory, "dirgha.stack.json");
     modulesPath = join(directory, "modules.json");
     lockPath = join(directory, "dirgha.stack.lock");
+    publicKeyPath = join(directory, "public.pem");
+    privateKeyPath = join(directory, "private.pem");
+    const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+    const publicPem = publicKey.export({ type: "spki", format: "pem" }).toString();
+    const privatePem = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+    await writeFile(publicKeyPath, publicPem, "utf8");
+    await writeFile(privateKeyPath, privatePem, "utf8");
+    const modules = availableModules().map((module) => {
+      const bytes = Buffer.from(`${module.name} artifact\n`);
+      return {
+        ...module,
+        artifact: {
+          ...module.artifact,
+          ...signStackArtifact(bytes, privatePem, "release-signing-key"),
+          path: `${module.name}.bin`,
+        },
+      };
+    });
+    await Promise.all(modules.map((module) => writeFile(
+      join(directory, `${module.name}.bin`),
+      `${module.name} artifact\n`,
+      "utf8",
+    )));
     await writeFile(manifestPath, JSON.stringify(stackManifest()), "utf8");
-    await writeFile(modulesPath, JSON.stringify(availableModules()), "utf8");
+    await writeFile(modulesPath, JSON.stringify(modules), "utf8");
   });
 
   afterEach(async () => {
@@ -69,6 +96,7 @@ describe("dirgha stack CLI", () => {
     expect(code).toBe(0);
     expect(output.stdout).toContain("resolve <manifest.json> <modules.json>");
     expect(output.stdout).toContain("supported YAML subset");
+    expect(output.stdout).toContain("sign-artifact");
   });
 
   it("resolves, writes and verifies a lockfile in one command each", async () => {
@@ -84,12 +112,125 @@ describe("dirgha stack CLI", () => {
     expect(JSON.parse(await readFile(lockPath, "utf8"))).toEqual(lock);
 
     const verified = captureOutput();
-    const verifyCode = await stackSubcommand.run(["verify", lockPath, modulesPath], {
-      cwd: directory,
-    });
+    const verifyCode = await stackSubcommand.run([
+      "verify", lockPath, modulesPath,
+      "--key", publicKeyPath, "--key-id", "release-signing-key",
+    ], { cwd: directory });
     verified.restore();
     expect(verifyCode).toBe(0);
     expect(JSON.parse(verified.stdout)).toMatchObject({ ok: true, errors: [] });
+  });
+
+  it("keeps disabled-only stacks keyless", async () => {
+    await writeFile(manifestPath, JSON.stringify({
+      ...stackManifest(),
+      modules: {
+        lokahi: { version: "none", api: 1 },
+        arniko: { version: "none", api: 1 },
+      },
+    }), "utf8");
+    await writeFile(modulesPath, "[]", "utf8");
+    const resolved = captureOutput();
+    const resolveCode = await stackSubcommand.run(["resolve", manifestPath, modulesPath, "--out", lockPath], {
+      cwd: directory,
+    });
+    resolved.restore();
+    expect(resolveCode).toBe(0);
+
+    const output = captureOutput();
+    const code = await stackSubcommand.run(["verify", lockPath, modulesPath], { cwd: directory });
+    output.restore();
+    expect(code).toBe(0);
+    expect(JSON.parse(output.stdout)).toMatchObject({ ok: true, artifacts: { ok: true, verified: [] } });
+  });
+
+  it("verifies artifacts through a signer keyring", async () => {
+    const keyringPath = join(directory, "keyring.json");
+    await writeFile(keyringPath, JSON.stringify({ "release-signing-key": "public.pem" }), "utf8");
+    const resolved = captureOutput();
+    await stackSubcommand.run(["resolve", manifestPath, modulesPath, "--out", lockPath], { cwd: directory });
+    resolved.restore();
+
+    const output = captureOutput();
+    const code = await stackSubcommand.run(["verify", lockPath, modulesPath, "--keys", keyringPath], {
+      cwd: directory,
+    });
+    output.restore();
+    expect(code).toBe(0);
+    expect(JSON.parse(output.stdout)).toMatchObject({ ok: true, artifacts: { ok: true } });
+  });
+
+  it("requires a trusted key before verifying active artifacts", async () => {
+    const resolved = captureOutput();
+    await stackSubcommand.run(["resolve", manifestPath, modulesPath, "--out", lockPath], { cwd: directory });
+    resolved.restore();
+
+    const output = captureOutput();
+    const code = await stackSubcommand.run(["verify", lockPath, modulesPath], { cwd: directory });
+    output.restore();
+    expect(code).toBe(1);
+    expect(output.stderr).toContain("artifact verification requires --key");
+  });
+
+  it("refuses to start services before artifact verification", async () => {
+    const output = captureOutput();
+    const code = await stackSubcommand.run(["up", manifestPath, modulesPath], { cwd: directory });
+    output.restore();
+    expect(code).toBe(1);
+    expect(output.stderr).toContain("before services start");
+    await expect(readFile(stackServicesStatePath(directory), "utf8")).rejects.toThrow();
+  });
+
+  it("refuses to start services when an artifact fails verification", async () => {
+    await writeFile(join(directory, "lokahi.bin"), "tampered", "utf8");
+    const output = captureOutput();
+    const code = await stackSubcommand.run([
+      "up", manifestPath, modulesPath,
+      "--key", publicKeyPath, "--key-id", "release-signing-key",
+    ], { cwd: directory });
+    output.restore();
+    expect(code).toBe(1);
+    expect(JSON.parse(output.stdout)).toMatchObject({ ok: false, artifacts: { ok: false } });
+    await expect(readFile(stackServicesStatePath(directory), "utf8")).rejects.toThrow();
+  });
+
+  it("signs exact artifact bytes and emits registry metadata", async () => {
+    const output = captureOutput();
+    const code = await stackSubcommand.run([
+      "sign-artifact", join(directory, "lokahi.bin"),
+      "--key", privateKeyPath, "--key-id", "release-signing-key",
+    ], { cwd: directory });
+    output.restore();
+    expect(code).toBe(0);
+    const metadata = JSON.parse(output.stdout) as { digest: string; signatureRef: string; signature: string };
+    const modules = JSON.parse(await readFile(modulesPath, "utf8")) as Array<{
+      name: string;
+      artifact: { digest: string; signatureRef: string; signature: string };
+    }>;
+    const artifact = modules.find((module) => module.name === "lokahi")!.artifact;
+    expect(metadata).toEqual({
+      digest: artifact.digest,
+      signatureRef: artifact.signatureRef,
+      signature: artifact.signature,
+    });
+  });
+
+  it("rejects tampered artifact bytes during verify", async () => {
+    const resolved = captureOutput();
+    await stackSubcommand.run(["resolve", manifestPath, modulesPath, "--out", lockPath], { cwd: directory });
+    resolved.restore();
+    await writeFile(join(directory, "lokahi.bin"), "tampered", "utf8");
+
+    const output = captureOutput();
+    const code = await stackSubcommand.run([
+      "verify", lockPath, modulesPath,
+      "--key", publicKeyPath, "--key-id", "release-signing-key",
+    ], { cwd: directory });
+    output.restore();
+    expect(code).toBe(1);
+    const result = JSON.parse(output.stdout) as { artifacts: { ok: boolean; errors: string[] } };
+    expect(result.artifacts.ok).toBe(false);
+    expect(result.artifacts.errors.some((error) => error.includes("digest mismatch"))).toBe(true);
   });
 
   it("doctor reports compatibility and health metadata", async () => {
@@ -199,7 +340,7 @@ controlPlane:
 
   it("up without --dry-run records an empty service state when no services are declared", async () => {
     const output = captureOutput();
-    const code = await stackSubcommand.run(["up", manifestPath, modulesPath], {
+    const code = await stackSubcommand.run(["up", manifestPath, modulesPath, "--key", publicKeyPath, "--key-id", "release-signing-key"], {
       cwd: directory,
     });
     output.restore();
@@ -223,7 +364,7 @@ controlPlane:
     }), "utf8");
 
     const up = captureOutput();
-    const upCode = await stackSubcommand.run(["up", manifestPath, modulesPath], { cwd: directory });
+    const upCode = await stackSubcommand.run(["up", manifestPath, modulesPath, "--key", publicKeyPath, "--key-id", "release-signing-key"], { cwd: directory });
     up.restore();
     expect(upCode).toBe(0);
     expect(JSON.parse(up.stdout)).toMatchObject({
@@ -249,7 +390,7 @@ controlPlane:
 
   it("down removes the recorded service state and status reports stopped", async () => {
     const up = captureOutput();
-    await stackSubcommand.run(["up", manifestPath, modulesPath], { cwd: directory });
+    await stackSubcommand.run(["up", manifestPath, modulesPath, "--key", publicKeyPath, "--key-id", "release-signing-key"], { cwd: directory });
     up.restore();
 
     const status = captureOutput();
