@@ -12,3 +12,4 @@ export * from "./io.js";
 export * from "./supervisor.js";
 export * from "./yaml.js";
 export * from "./artifacts.js";
+export * from "./release.js";

@@ -24,6 +24,12 @@ import {
   loadArtifactKey,
   signStackArtifact,
   verifyStackArtifacts,
+  initializeStackRelease,
+  readStackReleaseState,
+  rollbackStackRelease,
+  sameStackLock,
+  stackLockPath,
+  upgradeStackRelease,
   type ArtifactKeyring,
 } from "../../stack/index.js";
 import {
@@ -46,7 +52,12 @@ Commands:
       Report compatibility and declared module health metadata as JSON.
   up <manifest.json> <modules.json> [--dry-run] [--key <public.pem> --key-id <id>]
       Verify active module artifacts, start configured services, health-check
-      them and persist their PIDs. --dry-run does not require keys.
+      them and persist their PIDs and current lock. --dry-run does not require keys.
+  upgrade <manifest.json> <modules.json> --key <public.pem> --key-id <id>
+      Verify a candidate release, replace running services and keep the prior
+      lock for rollback. A failed upgrade restores the prior release.
+  rollback [--key <public.pem> --key-id <id>]
+      Verify and restore the previous locked release.
   sign-artifact <file> --key <private.pem> --key-id <id> [--out <metadata.json>]
       Sign exact artifact bytes and print registry metadata as JSON.
   down
@@ -302,7 +313,8 @@ async function runUp(parsed: ParsedStackArgs, ctx: SubcommandCtx): Promise<numbe
   if (activeModules.length > 0 && Object.keys(keys).length === 0) {
     return fail("artifact verification requires --key with --key-id or --keys before services start");
   }
-  const artifacts = await verifyStackArtifacts(createLockfile(manifest, modules), modules, {
+  const lock = createLockfile(manifest, modules);
+  const artifacts = await verifyStackArtifacts(lock, modules, {
     registryDir: dirname(modulesPathAbsolute),
     keys,
   });
@@ -310,12 +322,75 @@ async function runUp(parsed: ParsedStackArgs, ctx: SubcommandCtx): Promise<numbe
     printJson({ ok: false, dryRun: false, artifacts, errors: artifacts.errors });
     return 1;
   }
+  const existingRelease = await readStackReleaseState(ctx.cwd);
+  if (existingRelease) {
+    const currentLock = await loadLockfile(existingRelease.current.lockPath);
+    if (!sameStackLock(currentLock, lock)) {
+      return fail("stack release already exists with a different lock; use dirgha stack upgrade");
+    }
+  }
   const state = await startStackServices(
     manifest.services ?? {},
     dirname(manifestPath),
     stackServicesStatePath(ctx.cwd),
   );
-  printJson({ ok: true, dryRun: false, artifacts, state });
+  try {
+    if (!existingRelease) {
+      await initializeStackRelease(ctx.cwd, lock, {
+        lockPath: stackLockPath(ctx.cwd),
+        baseDir: dirname(manifestPath),
+        modulesPath: modulesPathAbsolute,
+      });
+    }
+  } catch (error) {
+    await stopStackServices(stackServicesStatePath(ctx.cwd));
+    throw error;
+  }
+  printJson({ ok: true, dryRun: false, artifacts, state, lockPath: stackLockPath(ctx.cwd) });
+  return 0;
+}
+
+async function runUpgrade(parsed: ParsedStackArgs, ctx: SubcommandCtx): Promise<number> {
+  if (parsed.positionals.length > 2) return fail("upgrade accepts one manifest and one module registry");
+  const paths = inputPaths(parsed);
+  if (!paths.manifestPath || !paths.modulesPath) {
+    return fail("usage: dirgha stack upgrade <manifest.json> <modules.json> --key <public.pem> --key-id <id>");
+  }
+
+  const manifestPath = absolutePath(ctx.cwd, paths.manifestPath);
+  const manifest = await loadStackManifest(manifestPath);
+  const modulesPathAbsolute = absolutePath(ctx.cwd, paths.modulesPath);
+  const modules = await loadModuleManifests(modulesPathAbsolute);
+  const resolution = resolveStack(manifest, modules);
+  if (!resolution.ok) {
+    printJson({ ok: false, errors: resolution.errors });
+    return 1;
+  }
+  if (parsed.flags["dry-run"] === true) {
+    printJson(dryRunPlan(manifest, modules));
+    return 0;
+  }
+
+  const activeModules = resolution.resolved.filter((module) => module.version !== "none");
+  const keys = await verificationKeys(parsed, activeModules, ctx);
+  if (activeModules.length > 0 && Object.keys(keys).length === 0) {
+    return fail("artifact verification requires --key with --key-id or --keys before upgrade");
+  }
+  const lock = createLockfile(manifest, modules);
+  const artifacts = await verifyStackArtifacts(lock, modules, {
+    registryDir: dirname(modulesPathAbsolute),
+    keys,
+  });
+  if (!artifacts.ok) {
+    printJson({ ok: false, artifacts, errors: artifacts.errors });
+    return 1;
+  }
+  const result = await upgradeStackRelease(ctx.cwd, lock, {
+    lockPath: stackLockPath(ctx.cwd),
+    baseDir: dirname(manifestPath),
+    modulesPath: modulesPathAbsolute,
+  });
+  printJson({ ok: true, artifacts, ...result });
   return 0;
 }
 
@@ -331,6 +406,35 @@ async function runStatus(parsed: ParsedStackArgs, ctx: SubcommandCtx): Promise<n
   const status = await stackServicesStatus(stackServicesStatePath(ctx.cwd));
   printJson(status);
   return status.running ? 0 : 1;
+}
+
+async function runRollback(parsed: ParsedStackArgs, ctx: SubcommandCtx): Promise<number> {
+  if (parsed.positionals.length > 0) return fail("rollback accepts no arguments");
+  const release = await readStackReleaseState(ctx.cwd);
+  if (!release?.previous) return fail("no previous stack release is available");
+  const lock = await loadLockfile(release.previous.lockPath);
+  const modules = await loadModuleManifests(release.previous.modulesPath);
+  const verification = verifyLockfile(lock, modules);
+  if (!verification.ok) {
+    printJson(verification);
+    return 1;
+  }
+  const activeModules = lock.modules.filter((module) => module.version !== "none");
+  const keys = await verificationKeys(parsed, activeModules, ctx);
+  if (activeModules.length > 0 && Object.keys(keys).length === 0) {
+    return fail("artifact verification requires --key with --key-id or --keys before rollback");
+  }
+  const artifacts = await verifyStackArtifacts(lock, modules, {
+    registryDir: dirname(release.previous.modulesPath),
+    keys,
+  });
+  if (!artifacts.ok) {
+    printJson({ ok: false, artifacts, errors: artifacts.errors });
+    return 1;
+  }
+  const result = await rollbackStackRelease(ctx.cwd);
+  printJson({ ok: true, artifacts, ...result });
+  return 0;
 }
 
 async function runSignArtifact(parsed: ParsedStackArgs, ctx: SubcommandCtx): Promise<number> {
@@ -354,7 +458,7 @@ async function runSignArtifact(parsed: ParsedStackArgs, ctx: SubcommandCtx): Pro
 
 export const stackSubcommand: Subcommand = {
   name: "stack",
-  description: "Resolve, verify, sign and run stack manifests and lockfiles",
+  description: "Resolve, verify, sign, run, upgrade and roll back stack releases",
   async run(argv: string[], ctx: SubcommandCtx): Promise<number> {
     const parsed = parseStackArgs(argv);
     if (parsed.errors.length > 0) return fail(parsed.errors.join("; "));
@@ -370,6 +474,8 @@ export const stackSubcommand: Subcommand = {
       if (command === "verify") return await runVerify(parsed, ctx);
       if (command === "doctor") return await runDoctor(parsed, ctx);
       if (command === "up") return await runUp(parsed, ctx);
+      if (command === "upgrade") return await runUpgrade(parsed, ctx);
+      if (command === "rollback") return await runRollback(parsed, ctx);
       if (command === "down") return await runDown(parsed, ctx);
       if (command === "status") return await runStatus(parsed, ctx);
       if (command === "sign-artifact") return await runSignArtifact(parsed, ctx);

@@ -40,6 +40,12 @@ coverage/
 .playwright-cli/
 /.dirgha/stack-services.json
 /.dirgha/stack-services.json.*.tmp
+/.dirgha/stack.lock.json
+/.dirgha/stack.lock.json.*.tmp
+/.dirgha/stack.lock.previous.json
+/.dirgha/stack.lock.previous.json.*.tmp
+/.dirgha/stack-release.json
+/.dirgha/stack-release.json.*.tmp
 
 # Local release evidence and generated Windows metadata
 /verification/

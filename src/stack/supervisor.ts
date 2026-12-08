@@ -88,21 +88,26 @@ async function processIdentity(pid: number): Promise<string | null> {
 
   if (process.platform === "win32") {
     const command = `$p = Get-Process -Id ${pid} -ErrorAction Stop; $p.StartTime.ToUniversalTime().ToString('o')`;
-    try {
-      const { stdout } = await execFileAsync(
-        "powershell.exe",
-        ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", command],
-        { windowsHide: true, timeout: 5_000 },
-      );
-      return `windows:${stdout.trim()}`;
-    } catch (error) {
+    let lastError: unknown;
+    for (let attempt = 0; attempt < 5; attempt += 1) {
       try {
-        process.kill(pid, 0);
-      } catch (killError) {
-        if ((killError as NodeJS.ErrnoException).code === "ESRCH") return null;
+        const { stdout } = await execFileAsync(
+          "powershell.exe",
+          ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", command],
+          { windowsHide: true, timeout: 5_000 },
+        );
+        return `windows:${stdout.trim()}`;
+      } catch (error) {
+        lastError = error;
+        try {
+          process.kill(pid, 0);
+        } catch (killError) {
+          if ((killError as NodeJS.ErrnoException).code === "ESRCH") return null;
+        }
+        if (attempt < 4) await delay(25);
       }
-      throw error;
     }
+    throw lastError;
   }
 
   try {

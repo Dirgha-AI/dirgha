@@ -5,8 +5,13 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { findSubcommand, stackSubcommand } from "../index.js";
 import { availableModules, DIGEST, OTHER_DIGEST, stackManifest } from "../../../stack/__tests__/fixtures.js";
-import type { StackLockfile } from "../../../stack/types.js";
+import type { StackLockfile, StackManifest, StackModuleManifest } from "../../../stack/types.js";
 import { stackServicesStatePath, stopStackServices } from "../../../stack/supervisor.js";
+import {
+  readStackReleaseState,
+  stackLockPath,
+  stackPreviousLockPath,
+} from "../../../stack/release.js";
 import { signStackArtifact } from "../../../stack/artifacts.js";
 
 function captureOutput(): { stdout: string; stderr: string; restore(): void } {
@@ -84,6 +89,65 @@ describe("dirgha stack CLI", () => {
     await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
+  function manifestWithProbe(): StackManifest {
+    return {
+      ...stackManifest(),
+      services: {
+        probe: {
+          command: [process.execPath, "-e", "setInterval(() => {}, 1000)"],
+          shutdownTimeoutMs: 1_000,
+        },
+      },
+    };
+  }
+
+  async function upgradeCandidate(options: { brokenService?: boolean; tamper?: boolean } = {}): Promise<{
+    manifestPath: string;
+    modulesPath: string;
+  }> {
+    const modules = JSON.parse(await readFile(modulesPath, "utf8")) as StackModuleManifest[];
+    const privatePem = await readFile(privateKeyPath, "utf8");
+    const bytes = Buffer.from("lokahi artifact 1.5.0\n");
+    await writeFile(join(directory, "lokahi-v2.bin"), options.tamper ? "tampered" : bytes);
+    const upgraded = modules.map((module) => module.name === "lokahi"
+      ? {
+          ...module,
+          version: "1.5.0",
+          artifact: {
+            ...module.artifact,
+            ...signStackArtifact(bytes, privatePem, "release-signing-key"),
+            path: "lokahi-v2.bin",
+          },
+        }
+      : module);
+    const candidateModulesPath = join(directory, "modules-v2.json");
+    const candidateManifestPath = join(directory, "dirgha-v2.stack.json");
+    const manifest = manifestWithProbe() as unknown as {
+      modules: Record<string, { version: string }>;
+      services: Record<string, { command: string[] }>;
+    };
+    manifest.modules.lokahi!.version = "1.5.0";
+    if (options.brokenService) manifest.services.probe!.command = ["dirgha-missing-command-2026-12-08"];
+    await writeFile(candidateModulesPath, JSON.stringify(upgraded), "utf8");
+    await writeFile(candidateManifestPath, JSON.stringify(manifest), "utf8");
+    return { manifestPath: candidateManifestPath, modulesPath: candidateModulesPath };
+  }
+
+  async function readLock(path: string): Promise<StackLockfile> {
+    return JSON.parse(await readFile(path, "utf8")) as StackLockfile;
+  }
+
+  async function startProbeStack(): Promise<void> {
+    await writeFile(manifestPath, JSON.stringify(manifestWithProbe()), "utf8");
+    const output = captureOutput();
+    const code = await stackSubcommand.run([
+      "up", manifestPath, modulesPath,
+      "--key", publicKeyPath, "--key-id", "release-signing-key",
+    ], { cwd: directory });
+    output.restore();
+    expect(code).toBe(0);
+  }
+
   it("is registered in the existing subcommand registry", () => {
     expect(findSubcommand("stack")).toBe(stackSubcommand);
     expect(stackSubcommand.name).toBe("stack");
@@ -97,6 +161,8 @@ describe("dirgha stack CLI", () => {
     expect(output.stdout).toContain("resolve <manifest.json> <modules.json>");
     expect(output.stdout).toContain("supported YAML subset");
     expect(output.stdout).toContain("sign-artifact");
+    expect(output.stdout).toContain("upgrade <manifest.json>");
+    expect(output.stdout).toContain("rollback [--key");
   });
 
   it("resolves, writes and verifies a lockfile in one command each", async () => {
@@ -387,6 +453,110 @@ controlPlane:
     expect(downCode).toBe(0);
     expect(JSON.parse(down.stdout).ok).toBe(true);
   }, 15_000);
+
+  it("upgrades to a verified release and rolls back to the previous lock", async () => {
+    await startProbeStack();
+    expect((await readLock(stackLockPath(directory))).modules[0]).toMatchObject({
+      name: "lokahi", version: "1.4.0",
+    });
+    expect(await readStackReleaseState(directory)).toMatchObject({
+      schema: "dirgha.stack-release/1",
+      previous: null,
+    });
+    const candidate = await upgradeCandidate();
+
+    const upgraded = captureOutput();
+    const upgradeCode = await stackSubcommand.run([
+      "upgrade", candidate.manifestPath, candidate.modulesPath,
+      "--key", publicKeyPath, "--key-id", "release-signing-key",
+    ], { cwd: directory });
+    upgraded.restore();
+    expect(upgradeCode).toBe(0);
+    expect((await readLock(stackLockPath(directory))).modules[0]).toMatchObject({
+      name: "lokahi", version: "1.5.0",
+    });
+    expect((await readLock(stackPreviousLockPath(directory))).modules[0]).toMatchObject({
+      name: "lokahi", version: "1.4.0",
+    });
+
+    const rolledBack = captureOutput();
+    const rollbackCode = await stackSubcommand.run([
+      "rollback", "--key", publicKeyPath, "--key-id", "release-signing-key",
+    ], { cwd: directory });
+    rolledBack.restore();
+    expect(rollbackCode).toBe(0);
+    expect((await readLock(stackLockPath(directory))).modules[0]).toMatchObject({
+      name: "lokahi", version: "1.4.0",
+    });
+    const status = captureOutput();
+    expect(await stackSubcommand.run(["status"], { cwd: directory })).toBe(0);
+    status.restore();
+    expect(JSON.parse(status.stdout).running).toBe(true);
+  }, 30_000);
+
+  it("does not stop the current release when upgrade artifact verification fails", async () => {
+    await startProbeStack();
+    const candidate = await upgradeCandidate({ tamper: true });
+    const output = captureOutput();
+    const code = await stackSubcommand.run([
+      "upgrade", candidate.manifestPath, candidate.modulesPath,
+      "--key", publicKeyPath, "--key-id", "release-signing-key",
+    ], { cwd: directory });
+    output.restore();
+    expect(code).toBe(1);
+    expect(JSON.parse(output.stdout)).toMatchObject({ ok: false, artifacts: { ok: false } });
+    const status = captureOutput();
+    expect(await stackSubcommand.run(["status"], { cwd: directory })).toBe(0);
+    status.restore();
+    expect(JSON.parse(status.stdout).running).toBe(true);
+    expect((await readLock(stackLockPath(directory))).modules[0]).toMatchObject({
+      name: "lokahi", version: "1.4.0",
+    });
+  }, 30_000);
+
+  it("restores the previous release when upgraded services fail to start", async () => {
+    await startProbeStack();
+    const candidate = await upgradeCandidate({ brokenService: true });
+    const output = captureOutput();
+    const code = await stackSubcommand.run([
+      "upgrade", candidate.manifestPath, candidate.modulesPath,
+      "--key", publicKeyPath, "--key-id", "release-signing-key",
+    ], { cwd: directory });
+    output.restore();
+    expect(code).toBe(1);
+    expect(output.stderr).toContain("stack upgrade failed");
+    expect((await readLock(stackLockPath(directory))).modules[0]).toMatchObject({
+      name: "lokahi", version: "1.4.0",
+    });
+    const status = captureOutput();
+    expect(await stackSubcommand.run(["status"], { cwd: directory })).toBe(0);
+    status.restore();
+    expect(JSON.parse(status.stdout).running).toBe(true);
+  }, 30_000);
+
+  it("requires upgrade instead of overwriting an initialized release", async () => {
+    await startProbeStack();
+    const candidate = await upgradeCandidate();
+    const output = captureOutput();
+    const code = await stackSubcommand.run([
+      "up", candidate.manifestPath, candidate.modulesPath,
+      "--key", publicKeyPath, "--key-id", "release-signing-key",
+    ], { cwd: directory });
+    output.restore();
+    expect(code).toBe(1);
+    expect(output.stderr).toContain("use dirgha stack upgrade");
+  });
+
+  it("refuses rollback when no previous release exists", async () => {
+    await startProbeStack();
+    const output = captureOutput();
+    const code = await stackSubcommand.run([
+      "rollback", "--key", publicKeyPath, "--key-id", "release-signing-key",
+    ], { cwd: directory });
+    output.restore();
+    expect(code).toBe(1);
+    expect(output.stderr).toContain("no previous stack release");
+  });
 
   it("down removes the recorded service state and status reports stopped", async () => {
     const up = captureOutput();
