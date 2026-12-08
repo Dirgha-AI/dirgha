@@ -1048,6 +1048,27 @@ export const MIGRATIONS: string[] = [
     SELECT RAISE(ABORT, 'billing reconciliation audit is append-only');
   END;
   `,
+  `
+  -- Canonical Dirgha decision-evidence bundles. A bundle is stored only after
+  -- every receipt verifies under the workspace signing key. The digest makes
+  -- ingestion idempotent for the same workspace and exact canonical bytes.
+  CREATE TABLE IF NOT EXISTS evidence_bundles (
+    id                TEXT PRIMARY KEY,
+    workspace_id      TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    bundle_id         TEXT,
+    bundle_digest     TEXT NOT NULL,
+    receipt_count     INTEGER NOT NULL,
+    signer_fingerprint TEXT,
+    bundle_json       TEXT NOT NULL,
+    public_key_pem    TEXT NOT NULL,
+    verified          INTEGER NOT NULL DEFAULT 1 CHECK (verified IN (0,1)),
+    created_by        TEXT,
+    created_at        TEXT NOT NULL,
+    UNIQUE (workspace_id, bundle_digest)
+  );
+  CREATE INDEX IF NOT EXISTS evidence_bundles_workspace_idx
+    ON evidence_bundles(workspace_id, created_at DESC);
+  `,
 ];
 
 export function migrate(db: DatabaseSync): void {

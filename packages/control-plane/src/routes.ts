@@ -14,6 +14,7 @@ import { registerTokenRoutes } from "./tokens/routes.ts";
 import { registerPolicyRoutes } from "./policies/routes.ts";
 import { registerApprovalRoutes } from "./approvals/routes.ts";
 import { registerTraceRoutes } from "./traces/routes.ts";
+import { registerEvidenceRoutes } from "./evidence/routes.ts";
 import { registerScanRoutes } from "./scans/routes.ts";
 import { registerDemoRoutes } from "./demo/routes.ts";
 import { registerHealthRoutes } from "./health/routes.ts";
@@ -50,6 +51,7 @@ export function registerRoutes(router: Router, ctx: AppContext): void {
   registerPolicyRoutes(router, ctx);
   registerApprovalRoutes(router, ctx);
   registerTraceRoutes(router, ctx);
+  registerEvidenceRoutes(router, ctx);
   registerScanRoutes(router, ctx);
   registerDemoRoutes(router, ctx);
   registerContactRoutes(router, ctx);

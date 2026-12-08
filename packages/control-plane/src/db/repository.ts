@@ -42,6 +42,7 @@ import type {
   WorkspaceEntitlementRow,
   ApprovalStatus,
   EventRow,
+  EvidenceBundleRow,
   LeadConfirmation,
   LeadRow,
   MembershipRow,
@@ -280,6 +281,22 @@ function toTrace(row: Row): TraceRow {
     publicKeyPem: str(row.public_key_pem),
     valid: num(row.valid),
     verificationReason: nullableStr(row.verification_reason),
+    createdBy: nullableStr(row.created_by),
+    createdAt: str(row.created_at),
+  };
+}
+
+function toEvidenceBundle(row: Row): EvidenceBundleRow {
+  return {
+    id: str(row.id),
+    workspaceId: str(row.workspace_id),
+    bundleId: nullableStr(row.bundle_id),
+    bundleDigest: str(row.bundle_digest),
+    receiptCount: num(row.receipt_count),
+    signerFingerprint: nullableStr(row.signer_fingerprint),
+    bundleJson: str(row.bundle_json),
+    publicKeyPem: str(row.public_key_pem),
+    verified: num(row.verified),
     createdBy: nullableStr(row.created_by),
     createdAt: str(row.created_at),
   };
@@ -702,6 +719,19 @@ export interface CreateTraceInput {
   publicKeyPem: string;
   valid: boolean;
   verificationReason?: string | null;
+  createdBy?: string | null;
+  createdAt: string;
+}
+
+export interface CreateEvidenceBundleInput {
+  id: string;
+  workspaceId: string;
+  bundleId?: string | null;
+  bundleDigest: string;
+  receiptCount: number;
+  signerFingerprint?: string | null;
+  bundleJson: string;
+  publicKeyPem: string;
   createdBy?: string | null;
   createdAt: string;
 }
@@ -1512,6 +1542,49 @@ export class Repository {
       .prepare("SELECT * FROM traces WHERE workspace_id = ? ORDER BY created_at DESC LIMIT ?")
       .all(workspaceId, Math.min(Math.max(limit, 1), 500)) as Row[];
     return rows.map(toTrace);
+  }
+
+  // ── canonical evidence bundles ───────────────────────────────────────────
+  createEvidenceBundle(input: CreateEvidenceBundleInput): EvidenceBundleRow {
+    this.db
+      .prepare(
+        `INSERT OR IGNORE INTO evidence_bundles
+          (id, workspace_id, bundle_id, bundle_digest, receipt_count, signer_fingerprint,
+           bundle_json, public_key_pem, verified, created_by, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+      )
+      .run(
+        input.id,
+        input.workspaceId,
+        input.bundleId ?? null,
+        input.bundleDigest,
+        input.receiptCount,
+        input.signerFingerprint ?? null,
+        input.bundleJson,
+        input.publicKeyPem,
+        input.createdBy ?? null,
+        input.createdAt,
+      );
+    return this.evidenceBundleByDigest(input.workspaceId, input.bundleDigest) as EvidenceBundleRow;
+  }
+
+  evidenceBundleById(id: string): EvidenceBundleRow | undefined {
+    const row = this.db.prepare("SELECT * FROM evidence_bundles WHERE id = ?").get(id) as Row | undefined;
+    return row ? toEvidenceBundle(row) : undefined;
+  }
+
+  evidenceBundleByDigest(workspaceId: string, bundleDigest: string): EvidenceBundleRow | undefined {
+    const row = this.db
+      .prepare("SELECT * FROM evidence_bundles WHERE workspace_id = ? AND bundle_digest = ?")
+      .get(workspaceId, bundleDigest) as Row | undefined;
+    return row ? toEvidenceBundle(row) : undefined;
+  }
+
+  listEvidenceBundles(workspaceId: string, limit = 100): EvidenceBundleRow[] {
+    const rows = this.db
+      .prepare("SELECT * FROM evidence_bundles WHERE workspace_id = ? ORDER BY created_at DESC LIMIT ?")
+      .all(workspaceId, Math.min(Math.max(limit, 1), 500)) as Row[];
+    return rows.map(toEvidenceBundle);
   }
 
   // ── scans ────────────────────────────────────────────────────────────────

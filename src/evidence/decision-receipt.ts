@@ -6,8 +6,8 @@
  * turn either of them into permission to act. A valid signature proves
  * integrity and authorship, not truth, safety, or successful execution.
  *
- * Canonicalization and SHA-256 come from the shared Lokahi crypto module.
- * Ed25519 uses the same Node.js primitive as that module directly because its
+ * Canonicalization and SHA-256 use the dependency-free evidence helper.
+ * Ed25519 uses the same Node.js primitive as the policy module directly because its
  * manifest helper injects extra signed envelope fields that are not part of
  * the frozen `dirgha.decision-receipt/1` schema.
  *
@@ -23,7 +23,7 @@ import {
 } from "node:crypto";
 import type { EvidenceReference } from "../modules/contracts.js";
 import { isDecision, type Decision } from "../modules/decisions.js";
-import { canonicalizeJcs, sha256Hex } from "../safety/lokahi-crypto.js";
+import { canonicalizeJcs, sha256Hex } from "./canonical.js";
 
 export const DECISION_RECEIPT_SCHEMA = "dirgha.decision-receipt/1" as const;
 export const EVIDENCE_BUNDLE_SCHEMA = "dirgha.evidence-bundle/1" as const;

@@ -1,0 +1,218 @@
+/**
+ * Control Plane canonical evidence bundle slice.
+ *
+ * Bundles are signed by the real Dirgha receipt implementation, ingested through
+ * the HTTP API, verified offline and projected back for Desktop/audit clients.
+ *
+ * Licensed under the Apache License, Version 2.0.
+ */
+
+import assert from "node:assert/strict";
+import test from "node:test";
+import { createPrivateKey, sign as cryptoSign } from "node:crypto";
+import {
+  canonicalizeJcs,
+  generateEd25519Keypair,
+  newId,
+  randomToken,
+  sha256Hex,
+  type Ed25519Keypair,
+} from "../src/lib/crypto.ts";
+import { api, startTestServer, type TestServer } from "./support.ts";
+
+interface Seeded {
+  userId: string;
+  workspaceId: string;
+  cookie: string;
+  csrf: string;
+}
+
+async function seed(server: TestServer): Promise<Seeded> {
+  const now = new Date().toISOString();
+  const user = server.repo.createUser({
+    id: newId("usr"),
+    email: `${randomToken(6).toLowerCase()}@example.test`,
+    name: "Evidence Tester",
+    passwordHash: "not-used-in-this-slice",
+    createdAt: now,
+  });
+  const workspace = server.repo.createWorkspace({
+    id: newId("wsp"),
+    name: "Evidence workspace",
+    slug: `evidence-${randomToken(6).toLowerCase()}`,
+    createdBy: user.id,
+    createdAt: now,
+  });
+  server.repo.addMember({ workspaceId: workspace.id, userId: user.id, role: "owner", createdAt: now });
+  const sessionToken = randomToken(24);
+  const csrf = randomToken(16);
+  server.repo.createSession({
+    id: newId("sess"),
+    userId: user.id,
+    tokenHash: sha256Hex(sessionToken),
+    csrfHash: sha256Hex(csrf),
+    createdAt: now,
+    expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+  });
+  return {
+    userId: user.id,
+    workspaceId: workspace.id,
+    cookie: `dirgha_session=${sessionToken}; dirgha_csrf=${csrf}`,
+    csrf,
+  };
+}
+
+function saveKey(server: TestServer, workspaceId: string, keys: Ed25519Keypair): void {
+  server.repo.saveWorkspaceKey({
+    workspaceId,
+    publicKeyPem: keys.publicKeyPem,
+    privateKeyCiphertext: "test-only-placeholder",
+    keyFingerprint: keys.keyFingerprintSha256,
+    algorithm: "ed25519",
+    createdAt: new Date().toISOString(),
+  });
+}
+
+function buildBundle(keys: Ed25519Keypair): Record<string, unknown> {
+  const unsigned = {
+    schema: "dirgha.decision-receipt/1",
+    actionId: "action-1",
+    actionDigest: `sha256:${"a".repeat(64)}`,
+    decision: "ALLOW",
+    reasonCode: "test_allow",
+    policy: { pack: "test/1", mode: "enforce" },
+    approvals: [],
+    obligations: [],
+    evidenceRefs: [],
+    outcomeRef: null,
+    issuedAt: "2026-12-08T00:00:00.000Z",
+    issuer: `key:sha256:${keys.keyFingerprintSha256}`,
+  };
+  const signature = cryptoSign(
+    null,
+    Buffer.from(canonicalizeJcs(unsigned), "utf8"),
+    createPrivateKey(keys.privateKeyPem),
+  ).toString("base64url");
+  return {
+    schema: "dirgha.evidence-bundle/1",
+    bundleId: `bundle-${randomToken(6).toLowerCase()}`,
+    createdAt: "2026-12-08T00:00:00.000Z",
+    scope: null,
+    limitations: [],
+    receipts: [{ ...unsigned, signature: { alg: "Ed25519", kid: "evidence-key", value: signature } }],
+  };
+}
+
+function clone<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
+test("ingest verifies and stores a canonical signed bundle, then lists and reads it", async () => {
+  const server = await startTestServer();
+  try {
+    const { workspaceId, cookie, csrf } = await seed(server);
+    const keys = generateEd25519Keypair();
+    saveKey(server, workspaceId, keys);
+    const bundle = buildBundle(keys);
+
+    const ingested = await api<{
+      bundle: { id: string; verified: boolean; receiptCount: number; document: Record<string, unknown> };
+      verification: { ok: boolean; verified: number; errors: unknown[] };
+      duplicate: boolean;
+    }>(server.baseUrl, "POST", "/api/v1/evidence/bundles/ingest", {
+      body: { workspaceId, bundle }, cookie, csrf,
+    });
+    assert.equal(ingested.status, 201);
+    assert.equal(ingested.body.verification.ok, true);
+    assert.equal(ingested.body.verification.verified, 1);
+    assert.equal(ingested.body.bundle.verified, true);
+    assert.equal(ingested.body.bundle.receiptCount, 1);
+    assert.equal(ingested.body.bundle.document.schema, "dirgha.evidence-bundle/1");
+    assert.equal(ingested.body.duplicate, false);
+
+    const duplicate = await api<{ duplicate: boolean }>(server.baseUrl, "POST", "/api/v1/evidence/bundles/ingest", {
+      body: { workspaceId, bundle }, cookie, csrf,
+    });
+    assert.equal(duplicate.status, 200);
+    assert.equal(duplicate.body.duplicate, true);
+
+    const listed = await api<{ bundles: Array<{ id: string }> }>(
+      server.baseUrl, "GET", `/api/v1/evidence/bundles?workspaceId=${workspaceId}`, { cookie },
+    );
+    assert.equal(listed.status, 200);
+    assert.equal(listed.body.bundles.length, 1);
+
+    const read = await api<{ bundle: { id: string; document: Record<string, unknown> } }>(
+      server.baseUrl, "GET", `/api/v1/evidence/bundles/${ingested.body.bundle.id}?workspaceId=${workspaceId}`, { cookie },
+    );
+    assert.equal(read.status, 200);
+    assert.equal(read.body.bundle.id, ingested.body.bundle.id);
+    assert.equal(read.body.bundle.document.schema, "dirgha.evidence-bundle/1");
+  } finally {
+    await server.close();
+  }
+});
+
+test("tampered evidence is rejected before persistence", async () => {
+  const server = await startTestServer();
+  try {
+    const { workspaceId, cookie, csrf } = await seed(server);
+    const keys = generateEd25519Keypair();
+    saveKey(server, workspaceId, keys);
+    const bundle = clone(buildBundle(keys));
+    const receipts = bundle.receipts as Array<Record<string, unknown>>;
+    receipts[0]!.decision = "DENY";
+
+    const response = await api<Record<string, unknown>>(server.baseUrl, "POST", "/api/v1/evidence/bundles/ingest", {
+      body: { workspaceId, bundle }, cookie, csrf,
+    });
+    assert.equal(response.status, 422);
+    assert.equal((response.body.error as { code: string }).code, "evidence_verification_failed");
+    assert.equal(server.repo.listEvidenceBundles(workspaceId).length, 0);
+  } finally {
+    await server.close();
+  }
+});
+
+test("verify endpoint checks signatures without writing a bundle", async () => {
+  const server = await startTestServer();
+  try {
+    const { workspaceId, cookie } = await seed(server);
+    const keys = generateEd25519Keypair();
+    saveKey(server, workspaceId, keys);
+    const bundle = buildBundle(keys);
+
+    const valid = await api<{ ok: boolean; verified: number }>(server.baseUrl, "POST", "/api/v1/evidence/bundles/verify", {
+      body: { workspaceId, bundle }, cookie,
+    });
+    assert.equal(valid.status, 200);
+    assert.equal(valid.body.ok, true);
+    assert.equal(valid.body.verified, 1);
+    assert.equal(server.repo.listEvidenceBundles(workspaceId).length, 0);
+
+    const tampered = clone(bundle);
+    (tampered.receipts as Array<Record<string, unknown>>)[0]!.reasonCode = "tampered";
+    const invalid = await api<{ ok: boolean }>(server.baseUrl, "POST", "/api/v1/evidence/bundles/verify", {
+      body: { workspaceId, bundle: tampered }, cookie,
+    });
+    assert.equal(invalid.status, 200);
+    assert.equal(invalid.body.ok, false);
+  } finally {
+    await server.close();
+  }
+});
+
+test("ingest fails closed when the workspace has no trusted signing key", async () => {
+  const server = await startTestServer();
+  try {
+    const { workspaceId, cookie, csrf } = await seed(server);
+    const bundle = buildBundle(generateEd25519Keypair());
+    const response = await api<Record<string, unknown>>(server.baseUrl, "POST", "/api/v1/evidence/bundles/ingest", {
+      body: { workspaceId, bundle }, cookie, csrf,
+    });
+    assert.equal(response.status, 400);
+    assert.equal((response.body.error as { code: string }).code, "evidence_key_required");
+  } finally {
+    await server.close();
+  }
+});

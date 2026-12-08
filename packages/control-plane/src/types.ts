@@ -148,6 +148,20 @@ export interface TraceRow {
   createdAt: string;
 }
 
+export interface EvidenceBundleRow {
+  id: string;
+  workspaceId: string;
+  bundleId: string | null;
+  bundleDigest: string;
+  receiptCount: number;
+  signerFingerprint: string | null;
+  bundleJson: string;
+  publicKeyPem: string;
+  verified: number;
+  createdBy: string | null;
+  createdAt: string;
+}
+
 export interface ScanRow {
   id: string;
   workspaceId: string;
