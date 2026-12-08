@@ -66,6 +66,7 @@ import { clusterSubcommand } from './cluster.js';
 import { integrationsSubcommand } from './integrations.js';
 import { agentSubcommand } from './agent.js';
 import { stackSubcommand } from './stack.js';
+import { evidenceSubcommand } from './evidence.js';
 
 export const subcommands: Subcommand[] = [
   doctorSubcommand,
@@ -113,6 +114,7 @@ export const subcommands: Subcommand[] = [
   integrationsSubcommand,
   agentSubcommand,
   stackSubcommand,
+  evidenceSubcommand,
 ];
 
 export function findSubcommand(verb: string): Subcommand | undefined {

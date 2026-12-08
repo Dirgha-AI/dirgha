@@ -4,6 +4,7 @@
  * Licensed under the Apache License, Version 2.0.
  */
 
+export { EvidenceLedger, evidenceLedgerPath } from "./ledger.js";
 export {
   DECISION_RECEIPT_SCHEMA,
   EVIDENCE_BUNDLE_SCHEMA,
