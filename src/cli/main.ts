@@ -384,6 +384,8 @@ async function main(): Promise<void> {
   const { builtInTools, createToolExecutor, createToolRegistry } =
     await import("../tools/index.js");
   const { createCliModuleHost } = await import("../modules/runtime.js");
+  const { receiptIdForToolCall, receiptInputsFromMetadata } =
+    await import("../evidence/index.js");
   const { resolveSandboxPolicy } =
     await import("../safety/sandbox/policy.js");
   const { createEventStream } = await import("../kernel/event-stream.js");
@@ -766,10 +768,48 @@ async function main(): Promise<void> {
       /* never let persistence I/O break the run */
     }
   });
+  let governedModules: Awaited<ReturnType<typeof createCliModuleHost>> = null;
+  const pendingEvidenceWrites = new Set<Promise<void>>();
+  const flushEvidenceWrites = async (): Promise<void> => {
+    while (pendingEvidenceWrites.size > 0) {
+      await Promise.allSettled([...pendingEvidenceWrites]);
+    }
+  };
+  const queueEvidenceCapture = (event: { id: string; metadata?: unknown }): void => {
+    if (!governedModules || !event.metadata) return;
+    const receiptInputs = receiptInputsFromMetadata(
+      event.metadata,
+      receiptIdForToolCall(sessionId, event.id),
+    );
+    if (!receiptInputs) return;
+    const write = (async (): Promise<void> => {
+      const [{ EvidenceLedger, evidenceLedgerPath }, { getOrCreateAuditKeyPair }] =
+        await Promise.all([
+          import("../evidence/index.js"),
+          import("../gateway/interceptor.js"),
+        ]);
+      const keyPair = getOrCreateAuditKeyPair(cwd());
+      const ledger = new EvidenceLedger(evidenceLedgerPath(cwd()));
+      await ledger.append(
+        receiptInputs,
+        keyPair.privateKey,
+        `dirgha-cli:${keyPair.pubKeyHex.slice(0, 16)}`,
+      );
+    })().catch((error) => {
+      console.error(
+        `[evidence] failed to persist receipt for ${event.id}:`,
+        error instanceof Error ? error.message : String(error),
+      );
+    });
+    pendingEvidenceWrites.add(write);
+    void write.finally(() => pendingEvidenceWrites.delete(write));
+  };
+
   // Audit writer: produce entries the `dirgha audit` reader can show.
   // Tool executions, errors, and end-of-turn are the high-signal ones.
   events.subscribe((ev) => {
     if (ev.type === "tool_exec_end") {
+      queueEvidenceCapture(ev);
       void appendAudit({
         kind: "tool",
         actor: sessionId,
@@ -796,7 +836,7 @@ async function main(): Promise<void> {
     }
   });
 
-  const governedModules = await createCliModuleHost({
+  governedModules = await createCliModuleHost({
     cwd: cwd(),
     sessionId,
     agentVersion: PKG_VERSION,
@@ -994,8 +1034,12 @@ async function main(): Promise<void> {
   });
   // Governance cleanup covers success, provider errors, thrown failures and
   // every later stop-reason return. The default-off path keeps its old await.
-  const result = governedModules
-    ? await agentRun.finally(() => governedModules.shutdown())
+  const activeGovernance = governedModules;
+  const result = activeGovernance
+    ? await agentRun.finally(async () => {
+        await flushEvidenceWrites();
+        await activeGovernance.shutdown();
+      })
     : await agentRun;
   // v1.15.0: no mid-session runtime failover — model switches during a
   // running session cause confusion and inconsistent results. If the

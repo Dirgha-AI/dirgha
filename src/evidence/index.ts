@@ -5,6 +5,7 @@
  */
 
 export { EvidenceLedger, evidenceLedgerPath } from "./ledger.js";
+export { receiptIdForToolCall, receiptInputsFromMetadata } from "./capture.js";
 export {
   DECISION_RECEIPT_SCHEMA,
   EVIDENCE_BUNDLE_SCHEMA,

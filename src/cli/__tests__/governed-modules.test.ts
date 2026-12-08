@@ -27,10 +27,11 @@ describe("main CLI governed-module wiring", () => {
     );
   });
 
-  it("shuts down on success and thrown agent failures while default-off keeps its original await", () => {
+  it("flushes evidence and shuts down on success and thrown agent failures while default-off keeps its original await", () => {
     expect(mainSource).toContain("const agentRun = runAgentLoop({");
+    expect(mainSource).toContain("await flushEvidenceWrites();");
     expect(mainSource).toMatch(
-      /const result = governedModules\s*\? await agentRun\.finally\(\(\) => governedModules\.shutdown\(\)\)\s*: await agentRun;/,
+      /const activeGovernance = governedModules;\s*const result = activeGovernance\s*\? await agentRun\.finally\(async \(\) => \{\s*await flushEvidenceWrites\(\);\s*await activeGovernance\.shutdown\(\);\s*\}\)\s*: await agentRun;/,
     );
   });
 });
