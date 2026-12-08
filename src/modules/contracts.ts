@@ -52,6 +52,8 @@ export interface ActionContext {
   readonly schema: "dirgha.action-context/1";
   readonly actionId: string;
   readonly argumentsDigest: string;
+  /** Exact canonical tool arguments when policy must evaluate argument-aware rules. */
+  readonly arguments?: unknown;
   readonly timestamp: string;
   readonly nonce: string;
   readonly principal: {
