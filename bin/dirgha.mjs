@@ -471,8 +471,13 @@ async function main() {
     process.exit(1);
   }
 
+  // Canonical evidence export/verify/path are TypeScript commands; other
+  // `evidence` invocations remain native-host verbs.
+  const canonicalEvidenceCommand = cmd === "evidence"
+    && (args[0] === "export" || args[0] === "verify" || args[0] === "path");
+
   // Route v2.0 Sovereign Kernel & Physical AI verbs directly to `dirgha-native-host`
-  if (cmd && V2_KERNEL_VERBS.has(cmd)) {
+  if (cmd && V2_KERNEL_VERBS.has(cmd) && !canonicalEvidenceCommand) {
     const nativeBin = resolveNativeBinary();
     if (nativeBin) {
       const res = spawnSync(nativeBin, args, {
