@@ -64,3 +64,21 @@ export {
   type ModuleVerificationEvaluation,
   type RegisterModuleOptions,
 } from "./host.js";
+export {
+  ABUNDANCE_AUTHORIZATION_SCHEMA,
+  ABUNDANCE_EVIDENCE_SCHEMAS,
+  ABUNDANCE_SETTLEMENT_SCHEMA,
+  abundanceEvidenceDigest,
+  createAbundanceModule,
+  isAbundanceMandate,
+  type AbundanceAuthorizationResponse,
+  type AbundanceAuthorizationStatus,
+  type AbundanceBackend,
+  type AbundanceJsonValue,
+  type AbundanceMandate,
+  type AbundanceModuleOptions,
+  type AbundanceSettlement,
+  type AbundanceSettlementStatus,
+  type AbundanceSpend,
+  type AbundanceSpendRequest,
+} from "./abundance/index.js";
