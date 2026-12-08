@@ -1,8 +1,9 @@
 /**
  * Supervised lifecycle for stack services declared in a stack manifest.
  *
- * Service commands are executed without a shell. Environment values are never
- * written to the PID state file. Health checks support HTTP and TCP; a service
+ * Service commands are executed without a shell and with ignored stdio, so the
+ * caller can return without retaining the child's pipes. Environment values are
+ * never written to the PID state file. Health checks support HTTP and TCP; a service
  * without a health check is reported as started, not healthy. OS process start
  * identifiers prevent `down` from signalling an unrelated reused PID.
  *
@@ -58,7 +59,8 @@ function delay(ms: number): Promise<void> {
 }
 
 function isMissing(error: unknown): boolean {
-  return (error as NodeJS.ErrnoException).code === "ENOENT";
+  const code = (error as NodeJS.ErrnoException).code;
+  return code === "ENOENT" || code === "ESRCH";
 }
 
 async function processIdentity(pid: number): Promise<string | null> {
@@ -249,7 +251,7 @@ export async function startStackServices(
       const child = spawn(service.command[0]!, service.command.slice(1), {
         cwd,
         env: { ...process.env, ...(service.env ?? {}) },
-        stdio: "inherit",
+        stdio: "ignore",
         shell: false,
         detached: true,
         windowsHide: true,
