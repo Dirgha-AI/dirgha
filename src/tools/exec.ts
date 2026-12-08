@@ -28,8 +28,16 @@ import {
   extractToolIntent,
 } from "../safety/lokahi-runtime.js";
 import { resolveModulesConfig } from "../safety/modules-config.js";
+import { canonicalizeJcs, sha256Hex } from "../safety/lokahi-crypto.js";
 import { wrapLegacyResult, internalError } from './result-wrappers.js';
 import { distillToolResult } from './distill.js';
+import type { ActionContext, ModuleHost } from "../modules/index.js";
+import {
+  buildActionContext,
+  executeGovernedAction,
+  type ActionContextInput,
+  type GovernedActionResult,
+} from "../kernel/action-pipeline.js";
 
 export type { ToolExecutor } from "../kernel/types.js";
 
@@ -60,6 +68,22 @@ export interface ToolExecutorOptions {
    * and retries the lookup once.
    */
   lazyLoadPromise?: Promise<void>;
+  /** Optional governed-action host. Requires an actionContextBuilder. */
+  moduleHost?: ModuleHost;
+  /** Builds the exact action snapshot evaluated by the module host. */
+  actionContextBuilder?: (call: ToolCall) => ActionContextInput;
+}
+
+function governedMetadata(result: GovernedActionResult): Record<string, unknown> {
+  return {
+    decision: result.decision,
+    reasonCode: result.reasonCode,
+    actionDigest: result.actionDigest,
+    receiptInputs: result.receiptInputs,
+    ...(result.afterAction && result.afterAction.failures.length > 0
+      ? { afterActionFailures: result.afterAction.failures }
+      : {}),
+  };
 }
 
 function toolError(kind: ToolErrorKind, message: string, opts: { durationMs?: number; fatal_to_loop?: boolean; cause?: unknown } = {}): ToolResult {
@@ -73,6 +97,11 @@ function toolError(kind: ToolErrorKind, message: string, opts: { durationMs?: nu
 }
 
 export function createToolExecutor(opts: ToolExecutorOptions): ToolExecutor {
+  if (opts.moduleHost !== undefined && opts.actionContextBuilder === undefined) {
+    throw new Error("moduleHost requires an actionContextBuilder");
+  }
+  const moduleHost = opts.moduleHost;
+  const actionContextBuilder = opts.actionContextBuilder;
   const env = opts.env ?? safeEnvironment();
 
   // Resolve the sandbox policy once per executor: explicit policy >
@@ -167,6 +196,56 @@ export function createToolExecutor(opts: ToolExecutorOptions): ToolExecutor {
           : undefined,
       };
       try {
+        if (moduleHost) {
+          let action: ActionContext;
+          try {
+            const actionInput = { ...actionContextBuilder!(call) };
+            const argumentsDigest = `sha256:${sha256Hex(canonicalizeJcs(call.input))}`;
+            action = buildActionContext({
+              ...actionInput,
+              argumentsDigest,
+              arguments: call.input,
+            });
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            return toolError(
+              'malformed_input',
+              `Invalid action context for tool "${call.name}": ${msg}`,
+              { cause: err },
+            );
+          }
+
+          let executionResult: ToolResult | undefined;
+          const governed = await executeGovernedAction(
+            action,
+            moduleHost,
+            async (_approvedContext) => {
+              executionResult = await runTool(
+                tool,
+                call.input,
+                ctx,
+                call.id,
+              );
+              return executionResult;
+            },
+          );
+          const metadata = governedMetadata(governed);
+          if (governed.decision !== "ALLOW") {
+            const refusal = toolError(
+              governed.decision === "INDETERMINATE" ? 'internal' : 'permission',
+              `Governed action ${governed.decision}: ${governed.reasonCode}`,
+            );
+            refusal.metadata = metadata;
+            return refusal;
+          }
+
+          const result = executionResult ?? toolError(
+            'internal',
+            governed.outcome.error?.message ?? `Governed action ${governed.outcome.status}`,
+          );
+          result.metadata = { ...result.metadata, ...metadata };
+          return result;
+        }
         return await runTool(tool, call.input, ctx, call.id);
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
