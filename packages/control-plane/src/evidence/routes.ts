@@ -45,18 +45,6 @@ function dto(row: EvidenceBundleRow): EvidenceBundleDto {
   };
 }
 
-function emit(ctx: RequestContext, workspaceId: string, type: string, payload: unknown): void {
-  const event = {
-    id: newId("evt"),
-    workspaceId,
-    type,
-    payload,
-    createdAt: ctx.now().toISOString(),
-  };
-  ctx.repo.appendEvent({ ...event, payloadJson: JSON.stringify(payload) });
-  ctx.events.publish(event);
-}
-
 function workspaceKey(ctx: RequestContext, workspaceId: string): { publicKeyPem: string; keyFingerprint: string } {
   const key = ctx.repo.workspaceKey(workspaceId);
   if (!key) {
@@ -87,28 +75,52 @@ export function registerEvidenceRoutes(router: Router, _ctx: AppContext): void {
 
     const bundleJson = canonicalizeJcs(bundle);
     const bundleDigest = sha256Hex(bundleJson);
-    const existing = ctx.repo.evidenceBundleByDigest(workspaceId, bundleDigest);
-    const row = existing ?? ctx.repo.createEvidenceBundle({
-      id: newId("evb"),
-      workspaceId,
+    const createdAt = ctx.now().toISOString();
+    const receiptCount = Array.isArray(bundle.receipts) ? bundle.receipts.length : verification.verified;
+    const payload = {
+      evidenceBundleId: newId("evb"),
       bundleId: optionalString(bundle, "bundleId") ?? null,
       bundleDigest,
-      receiptCount: Array.isArray(bundle.receipts) ? bundle.receipts.length : verification.verified,
-      signerFingerprint: key.keyFingerprint,
-      bundleJson,
-      publicKeyPem: key.publicKeyPem,
-      createdBy: identity.userId,
-      createdAt: ctx.now().toISOString(),
-    });
-    if (!existing) {
-      emit(ctx, workspaceId, "evidence.ingested", {
-        evidenceBundleId: row.id,
-        bundleId: row.bundleId,
-        bundleDigest: row.bundleDigest,
-        receiptCount: row.receiptCount,
+      receiptCount,
+    };
+    // Bundle row and its ingestion event commit together: a failed event
+    // write rolls the bundle back, so a retry re-ingests with its event.
+    // `inserted` is the actual insert outcome, so concurrent writers cannot
+    // both claim 201 or both emit. SSE publishes only after the commit.
+    const eventId = newId("evt");
+    const result = ctx.repo.ingestEvidenceBundle(
+      {
+        id: payload.evidenceBundleId,
+        workspaceId,
+        bundleId: payload.bundleId,
+        bundleDigest,
+        receiptCount,
+        signerFingerprint: key.keyFingerprint,
+        bundleJson,
+        publicKeyPem: key.publicKeyPem,
+        createdBy: identity.userId,
+        createdAt,
+      },
+      {
+        id: eventId,
+        type: "evidence.ingested",
+        payloadJson: JSON.stringify(payload),
+        createdAt,
+      },
+    );
+    if (result.inserted) {
+      ctx.events.publish({
+        id: eventId,
+        workspaceId,
+        type: "evidence.ingested",
+        payload: { ...payload, evidenceBundleId: result.bundle.id },
+        createdAt,
       });
     }
-    return { status: existing ? 200 : 201, body: { bundle: dto(row), verification, duplicate: existing !== undefined } };
+    return {
+      status: result.inserted ? 201 : 200,
+      body: { bundle: dto(result.bundle), verification, duplicate: !result.inserted },
+    };
   });
 
   router.post("/api/v1/evidence/bundles/verify", async (ctx) => {
