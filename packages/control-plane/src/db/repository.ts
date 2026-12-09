@@ -843,6 +843,7 @@ export class Repository {
     if (resolved !== ":memory:") mkdirSync(dirname(resolved), { recursive: true });
     this.db = new DatabaseSync(resolved);
     this.db.exec("PRAGMA journal_mode = WAL");
+    this.db.exec("PRAGMA busy_timeout = 5000");
     this.db.exec("PRAGMA foreign_keys = ON");
     migrate(this.db);
   }
@@ -1573,13 +1574,6 @@ export class Repository {
         input.createdAt,
       );
     return Number(result.changes) > 0;
-  }
-
-  createEvidenceBundle(input: CreateEvidenceBundleInput): EvidenceBundleRow {
-    this.insertEvidenceBundle(input);
-    const row = this.evidenceBundleByDigest(input.workspaceId, input.bundleDigest);
-    if (!row) throw new Error("evidence bundle was not stored");
-    return row;
   }
 
   /**
