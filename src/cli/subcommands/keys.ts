@@ -3,8 +3,9 @@
  * `~/.dirgha/keys.json` (mode 0600).
  *
  * Mirrors the `/keys` slash but is callable non-interactively from
- * shells and scripts. `list` masks values; `get` prints the raw value
- * (supported but noisy by design so nobody leans on it). `set` writes
+ * shells and scripts. `list` masks values; `get` masks by default and
+ * prints the raw value only with explicit `--raw` (plus a stderr warning).
+ * `set` writes
  * the file with a 0600 chmod. `clear` removes one key or everything
  * when given `all`.
  */
@@ -91,7 +92,7 @@ function usage(): string {
     'usage:',
     '  dirgha keys list                       List env + stored + pool (masked)',
     '  dirgha keys set <ENV> <value> [--force]  Set the legacy single-slot key (unknown names need --force)',
-    '  dirgha keys get <ENV>                  Print the raw value (avoid)',
+    '  dirgha keys get <ENV> [--raw]           Print masked value (--raw prints the full secret and warns)',
     '  dirgha keys clear <ENV|all>            Remove a key (or all)',
     '  dirgha keys pool add <ENV> <value> [--label=…] [--priority=N]',
     '                                         Add an entry to the multi-key pool',
@@ -245,7 +246,12 @@ export const keysSubcommand: Subcommand = {
       const store = await read();
       const v = store[envVar] ?? process.env[envVar];
       if (!v) { stderr.write(`${envVar} is not set.\n`); return 1; }
-      stdout.write(`${v}\n`);
+      if (argv.includes('--raw')) {
+        stderr.write('warning: printing the full secret to stdout — it may land in shell history, logs, or transcripts. Prefer `dirgha keys list` (masked) or env injection.\n');
+        stdout.write(`${v}\n`);
+      } else {
+        stdout.write(`${mask(v)}\n`);
+      }
       return 0;
     }
 

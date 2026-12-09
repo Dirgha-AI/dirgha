@@ -571,6 +571,14 @@ export const doctorSubcommand: Subcommand = {
   description:
     "Environment diagnostics (node, git, providers). Pass --strict to gate on remote auth.",
   async run(argv): Promise<number> {
+    if (argv.includes("--help") || argv.includes("-h") || argv[0] === "help") {
+      stdout.write(
+        "usage: dirgha doctor [--json] [--strict] [--send-crash-report]\n" +
+          "  Environment diagnostics (node, git, providers, probes). --json emits NDJSON;\n" +
+          "  --strict also gates the exit code on remote-auth checks.\n",
+      );
+      return 0;
+    }
     // CI-6b: --send-crash-report builds a sanitised bundle of doctor
     // output + audit log tail + recent error, shows the user a preview,
     // and only sends with explicit consent.
