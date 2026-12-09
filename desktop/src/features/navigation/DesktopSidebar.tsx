@@ -4,6 +4,7 @@ import {
   Folder,
   FolderClock,
   FolderOpen,
+  FileJson,
   Inbox,
   MessageSquare,
   Plus,
@@ -338,6 +339,14 @@ export function DesktopSidebar({
         >
           <ShieldCheck size={16} />
           {t("sidebar.controlPlane", "Control plane")}
+        </button>
+        <button
+          type="button"
+          data-active={destination === "evidence"}
+          onClick={() => onDestination("evidence")}
+        >
+          <FileJson size={16} />
+          {t("sidebar.evidence", "Evidence")}
         </button>
         <button
           type="button"
