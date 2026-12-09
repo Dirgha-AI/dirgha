@@ -43,6 +43,13 @@ export {
   type VerificationResult,
 } from "./contracts.js";
 export {
+  canonicalBundleToHostBundle,
+  evidenceRefsToCanonical,
+  hostBundleToCanonicalReceiptInput,
+  type CanonicalEvidencePublicKey,
+  type HostBundleCanonicalReceiptInput,
+} from "./evidence-canonical.js";
+export {
   ModuleHost,
   createModuleHost,
   type AfterActionResult,
