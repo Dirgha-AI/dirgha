@@ -1,0 +1,60 @@
+{
+  "schema": "dirgha.evidence-vectors/1",
+  "note": "Golden RFC 8785 canonical bytes. Both dirgha and dirgha-stack assert these exactly.",
+  "vectors": [
+    {
+      "name": "object-key-order",
+      "canonical": "{\"a\":2,\"b\":1}",
+      "sha256": "d3626ac30a87e6f7a6428233b3c68299976865fa5508e4267c5415c76af7a772",
+      "value": {
+        "b": 1,
+        "a": 2
+      }
+    },
+    {
+      "name": "negative-zero",
+      "canonical": "{\"n\":0}",
+      "sha256": "f3013f933b9fb80ab6d995e7ad9da36f683837ba1d81e950c943d40111eac2f0",
+      "value": {
+        "n": 0
+      }
+    },
+    {
+      "name": "nested-and-unicode",
+      "canonical": "{\"a\":null,\"z\":[{\"x\":1,\"y\":\"é\"}]}",
+      "sha256": "23c7761a91b6f9588147061292bbff40a53b6704d3d33ef079ce21e131b08fbf",
+      "value": {
+        "z": [
+          {
+            "y": "é",
+            "x": 1
+          }
+        ],
+        "a": null
+      }
+    },
+    {
+      "name": "decision-receipt-without-optional-id",
+      "canonical": "{\"actionDigest\":\"sha256:0123456789abcdef0123456789abcdef\",\"actionId\":\"act-1\",\"approvals\":[],\"decision\":\"ALLOW\",\"evidenceRefs\":[],\"issuedAt\":\"2026-12-08T00:00:00.000Z\",\"issuer\":null,\"obligations\":[],\"outcomeRef\":null,\"policy\":{\"pack\":\"solo-default/1\",\"version\":3},\"reasonCode\":\"policy_allow\",\"schema\":\"dirgha.decision-receipt/1\",\"signature\":null}",
+      "sha256": "8784fe80c887a527575dbb78357c4f42f7efb1e58a585b369ced2a67b4428d6a",
+      "value": {
+        "schema": "dirgha.decision-receipt/1",
+        "actionId": "act-1",
+        "actionDigest": "sha256:0123456789abcdef0123456789abcdef",
+        "decision": "ALLOW",
+        "reasonCode": "policy_allow",
+        "policy": {
+          "pack": "solo-default/1",
+          "version": 3
+        },
+        "approvals": [],
+        "obligations": [],
+        "evidenceRefs": [],
+        "outcomeRef": null,
+        "issuedAt": "2026-12-08T00:00:00.000Z",
+        "issuer": null,
+        "signature": null
+      }
+    }
+  ]
+}
