@@ -44,6 +44,19 @@ async function healthServer(): Promise<{ server: Server; url: string }> {
   return { server, url: `http://127.0.0.1:${address.port}/health` };
 }
 
+async function freePort(): Promise<number> {
+  const server = createServer();
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => resolve());
+  });
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("Expected TCP address");
+  const port = address.port;
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+  return port;
+}
+
 afterEach(async () => {
   for (const statePath of statePaths.splice(0)) {
     try {
@@ -112,6 +125,37 @@ describe("stack service supervisor", () => {
         command: [process.execPath, "-e", "process.exit(1)"],
         health: { type: "http", url },
         startupTimeoutMs: 1_000,
+      },
+    }, directory, statePath)).rejects.toThrow(/exited before becoming healthy/);
+
+    expect(await stackServicesStatus(statePath)).toEqual({ running: false, services: [] });
+  }, 15_000);
+
+  it("rejects a service that exits during the post-health stability window", async () => {
+    const directory = await tempDir();
+    // The child answers its own health endpoint and exits 30 ms after the
+    // first answer, so the exit lands inside the supervisor's post-health
+    // stability window regardless of platform startup latency.
+    const port = await freePort();
+    const url = `http://127.0.0.1:${port}/health`;
+    const statePath = stackServicesStatePath(directory);
+    statePaths.push(statePath);
+    const script = [
+      'const http = require("node:http");',
+      "const server = http.createServer((_req, res) => {",
+      '  res.writeHead(200, { "content-type": "application/json" });',
+      "  res.end('{\"ok\":true}');",
+      "  setTimeout(() => process.exit(1), 30);",
+      "});",
+      'server.listen(Number(process.env.DIRGHA_TEST_PORT), "127.0.0.1");',
+    ].join("\n");
+
+    await expect(startStackServices({
+      shortLived: {
+        command: [process.execPath, "-e", script],
+        env: { DIRGHA_TEST_PORT: String(port) },
+        health: { type: "http", url },
+        startupTimeoutMs: 3_000,
       },
     }, directory, statePath)).rejects.toThrow(/exited before becoming healthy/);
 

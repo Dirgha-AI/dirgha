@@ -1,8 +1,9 @@
 /**
  * Control Plane canonical evidence bundle slice.
  *
- * Bundles are signed by the real Dirgha receipt implementation, ingested through
- * the HTTP API, verified offline and projected back for Desktop/audit clients.
+ * Bundles use the canonical Dirgha wire format, are ingested through the HTTP
+ * API, verified offline and projected back for Desktop/audit clients. The
+ * root-side compatibility test covers receipts produced by the real signer.
  *
  * Licensed under the Apache License, Version 2.0.
  */
@@ -27,7 +28,7 @@ interface Seeded {
   csrf: string;
 }
 
-async function seed(server: TestServer): Promise<Seeded> {
+async function seed(server: TestServer, role: "owner" | "viewer" = "owner"): Promise<Seeded> {
   const now = new Date().toISOString();
   const user = server.repo.createUser({
     id: newId("usr"),
@@ -43,7 +44,7 @@ async function seed(server: TestServer): Promise<Seeded> {
     createdBy: user.id,
     createdAt: now,
   });
-  server.repo.addMember({ workspaceId: workspace.id, userId: user.id, role: "owner", createdAt: now });
+  server.repo.addMember({ workspaceId: workspace.id, userId: user.id, role, createdAt: now });
   const sessionToken = randomToken(24);
   const csrf = randomToken(16);
   server.repo.createSession({
@@ -129,6 +130,10 @@ test("ingest verifies and stores a canonical signed bundle, then lists and reads
     assert.equal(ingested.body.bundle.receiptCount, 1);
     assert.equal(ingested.body.bundle.document.schema, "dirgha.evidence-bundle/1");
     assert.equal(ingested.body.duplicate, false);
+    const stored = server.repo.listEvidenceBundles(workspaceId)[0]!;
+    assert.equal(stored.bundleJson, canonicalizeJcs(bundle));
+    assert.equal(stored.bundleDigest, sha256Hex(canonicalizeJcs(bundle)));
+    assert.equal(stored.publicKeyPem, keys.publicKeyPem);
 
     const duplicate = await api<{ duplicate: boolean }>(server.baseUrl, "POST", "/api/v1/evidence/bundles/ingest", {
       body: { workspaceId, bundle }, cookie, csrf,
@@ -212,6 +217,135 @@ test("ingest fails closed when the workspace has no trusted signing key", async 
     });
     assert.equal(response.status, 400);
     assert.equal((response.body.error as { code: string }).code, "evidence_key_required");
+  } finally {
+    await server.close();
+  }
+});
+
+test("a bundle signed by a different key is rejected before persistence", async () => {
+  const server = await startTestServer();
+  try {
+    const { workspaceId, cookie, csrf } = await seed(server);
+    saveKey(server, workspaceId, generateEd25519Keypair());
+    const bundle = buildBundle(generateEd25519Keypair());
+    const response = await api<Record<string, unknown>>(server.baseUrl, "POST", "/api/v1/evidence/bundles/ingest", {
+      body: { workspaceId, bundle }, cookie, csrf,
+    });
+    assert.equal(response.status, 422);
+    assert.equal((response.body.error as { code: string }).code, "evidence_verification_failed");
+    assert.equal(server.repo.listEvidenceBundles(workspaceId).length, 0);
+  } finally {
+    await server.close();
+  }
+});
+
+test("ingest requires an authenticated approver and a valid CSRF token", async () => {
+  const server = await startTestServer();
+  try {
+    const { workspaceId, cookie, csrf } = await seed(server, "viewer");
+    const keys = generateEd25519Keypair();
+    saveKey(server, workspaceId, keys);
+    const bundle = buildBundle(keys);
+
+    const anonymous = await api<Record<string, unknown>>(server.baseUrl, "POST", "/api/v1/evidence/bundles/ingest", {
+      body: { workspaceId, bundle },
+    });
+    assert.equal(anonymous.status, 401);
+
+    const missingCsrf = await api<Record<string, unknown>>(server.baseUrl, "POST", "/api/v1/evidence/bundles/ingest", {
+      body: { workspaceId, bundle }, cookie,
+    });
+    assert.equal(missingCsrf.status, 403);
+
+    const viewer = await api<Record<string, unknown>>(server.baseUrl, "POST", "/api/v1/evidence/bundles/ingest", {
+      body: { workspaceId, bundle }, cookie, csrf,
+    });
+    assert.equal(viewer.status, 403);
+    assert.equal(server.repo.listEvidenceBundles(workspaceId).length, 0);
+  } finally {
+    await server.close();
+  }
+});
+
+test("evidence reads and writes are isolated by workspace", async () => {
+  const server = await startTestServer();
+  try {
+    const owner = await seed(server);
+    const stranger = await seed(server);
+    const keys = generateEd25519Keypair();
+    saveKey(server, owner.workspaceId, keys);
+    const ingested = await api<{ bundle: { id: string } }>(
+      server.baseUrl,
+      "POST",
+      "/api/v1/evidence/bundles/ingest",
+      { body: { workspaceId: owner.workspaceId, bundle: buildBundle(keys) }, cookie: owner.cookie, csrf: owner.csrf },
+    );
+    assert.equal(ingested.status, 201);
+
+    const strangerList = await api<{ bundles: unknown[] }>(
+      server.baseUrl,
+      "GET",
+      `/api/v1/evidence/bundles?workspaceId=${stranger.workspaceId}`,
+      { cookie: stranger.cookie },
+    );
+    assert.equal(strangerList.status, 200);
+    assert.deepEqual(strangerList.body.bundles, []);
+
+    const crossTenantRead = await api<Record<string, unknown>>(
+      server.baseUrl,
+      "GET",
+      `/api/v1/evidence/bundles/${ingested.body.bundle.id}?workspaceId=${stranger.workspaceId}`,
+      { cookie: stranger.cookie },
+    );
+    assert.equal(crossTenantRead.status, 404);
+
+    const crossTenantWrite = await api<Record<string, unknown>>(
+      server.baseUrl,
+      "POST",
+      "/api/v1/evidence/bundles/ingest",
+      { body: { workspaceId: owner.workspaceId, bundle: buildBundle(keys) }, cookie: stranger.cookie, csrf: stranger.csrf },
+    );
+    assert.equal(crossTenantWrite.status, 403);
+    assert.equal(server.repo.listEvidenceBundles(owner.workspaceId).length, 1);
+  } finally {
+    await server.close();
+  }
+});
+
+test("a failed event write rolls back the bundle so a retry ingests it with its event", async () => {
+  const server = await startTestServer();
+  try {
+    const { workspaceId, cookie, csrf } = await seed(server);
+    const keys = generateEd25519Keypair();
+    saveKey(server, workspaceId, keys);
+    const bundle = buildBundle(keys);
+    const original = server.repo.appendEvent.bind(server.repo);
+    server.repo.appendEvent = (
+      _input: { id: string; workspaceId: string; type: string; payloadJson: string; createdAt: string },
+    ): never => {
+      throw new Error("injected event failure");
+    };
+    const failed = await api<Record<string, unknown>>(server.baseUrl, "POST", "/api/v1/evidence/bundles/ingest", {
+      body: { workspaceId, bundle }, cookie, csrf,
+    });
+    server.repo.appendEvent = original;
+    assert.equal(failed.status, 500);
+    assert.equal(server.repo.listEvidenceBundles(workspaceId).length, 0);
+    assert.equal(
+      server.repo.listEvents(workspaceId).filter((event) => event.type === "evidence.ingested").length,
+      0,
+    );
+
+    const retried = await api<{ duplicate: boolean }>(server.baseUrl, "POST", "/api/v1/evidence/bundles/ingest", {
+      body: { workspaceId, bundle }, cookie, csrf,
+    });
+    assert.equal(retried.status, 201);
+    assert.equal(retried.body.duplicate, false);
+    assert.equal(server.repo.listEvidenceBundles(workspaceId).length, 1);
+    assert.equal(
+      server.repo.listEvents(workspaceId).filter((event) => event.type === "evidence.ingested").length,
+      1,
+    );
   } finally {
     await server.close();
   }

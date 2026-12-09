@@ -736,6 +736,12 @@ export interface CreateEvidenceBundleInput {
   createdAt: string;
 }
 
+export interface EvidenceBundleIngestResult {
+  bundle: EvidenceBundleRow;
+  /** True only when this call inserted the row (and its event) itself. */
+  inserted: boolean;
+}
+
 export interface CreateScanInput {
   id: string;
   workspaceId: string;
@@ -1545,13 +1551,14 @@ export class Repository {
   }
 
   // ── canonical evidence bundles ───────────────────────────────────────────
-  createEvidenceBundle(input: CreateEvidenceBundleInput): EvidenceBundleRow {
-    this.db
+  private insertEvidenceBundle(input: CreateEvidenceBundleInput): boolean {
+    const result = this.db
       .prepare(
-        `INSERT OR IGNORE INTO evidence_bundles
+        `INSERT INTO evidence_bundles
           (id, workspace_id, bundle_id, bundle_digest, receipt_count, signer_fingerprint,
            bundle_json, public_key_pem, verified, created_by, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+         ON CONFLICT(workspace_id, bundle_digest) DO NOTHING`,
       )
       .run(
         input.id,
@@ -1565,7 +1572,42 @@ export class Repository {
         input.createdBy ?? null,
         input.createdAt,
       );
-    return this.evidenceBundleByDigest(input.workspaceId, input.bundleDigest) as EvidenceBundleRow;
+    return Number(result.changes) > 0;
+  }
+
+  createEvidenceBundle(input: CreateEvidenceBundleInput): EvidenceBundleRow {
+    this.insertEvidenceBundle(input);
+    const row = this.evidenceBundleByDigest(input.workspaceId, input.bundleDigest);
+    if (!row) throw new Error("evidence bundle was not stored");
+    return row;
+  }
+
+  /**
+   * Insert a bundle and its ingestion event in one transaction. A failed
+   * event write rolls the bundle back, so a 500 never leaves a persisted
+   * bundle with no event, and a retry cannot lose the event. `inserted`
+   * reports the actual insert outcome, which serialises concurrent writers:
+   * exactly one caller inserts (and emits), the rest observe the duplicate.
+   */
+  ingestEvidenceBundle(
+    input: CreateEvidenceBundleInput,
+    event: { id: string; type: string; payloadJson: string; createdAt: string },
+  ): EvidenceBundleIngestResult {
+    return this.transaction(() => {
+      const inserted = this.insertEvidenceBundle(input);
+      const bundle = this.evidenceBundleByDigest(input.workspaceId, input.bundleDigest);
+      if (!bundle) throw new Error("evidence bundle was not stored");
+      if (inserted) {
+        this.appendEvent({
+          id: event.id,
+          workspaceId: input.workspaceId,
+          type: event.type,
+          payloadJson: event.payloadJson,
+          createdAt: event.createdAt,
+        });
+      }
+      return { bundle, inserted };
+    });
   }
 
   evidenceBundleById(id: string): EvidenceBundleRow | undefined {

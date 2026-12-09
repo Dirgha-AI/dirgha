@@ -20,6 +20,7 @@ import type { StackService, StackServiceHealth } from "./types.js";
 const execFileAsync = promisify(execFile);
 const DEFAULT_STARTUP_TIMEOUT_MS = 15_000;
 const DEFAULT_SHUTDOWN_TIMEOUT_MS = 5_000;
+const HEALTH_STABILITY_WINDOW_MS = 100;
 
 export interface RunningStackService {
   readonly name: string;
@@ -77,6 +78,9 @@ async function processIdentity(pid: number): Promise<string | null> {
       const close = stat.lastIndexOf(")");
       if (close < 0) throw new Error(`invalid process stat for PID ${pid}`);
       const fields = stat.slice(close + 1).trim().split(/\s+/);
+      // A zombie still accepts signal 0 and has a /proc entry, but it has
+      // exited. Treat it as dead before Node delivers the child exit event.
+      if (fields[0] === "Z" || fields[0] === "X") return null;
       const startTime = fields[19];
       if (!startTime) throw new Error(`missing process start time for PID ${pid}`);
       return `linux:${startTime}`;
@@ -154,6 +158,7 @@ async function waitForHealth(
   service: StackService,
   child: ChildProcess,
   timeoutMs: number,
+  expectedProcessIdentity: string,
 ): Promise<void> {
   if (!service.health) return;
   const deadline = Date.now() + timeoutMs;
@@ -162,8 +167,14 @@ async function waitForHealth(
       throw new Error("service exited before becoming healthy");
     }
     if (await checkHealth(service.health)) {
-      if (child.exitCode === null && child.signalCode === null && child.pid !== undefined) return;
-      throw new Error("service exited before becoming healthy");
+      await delay(HEALTH_STABILITY_WINDOW_MS);
+      if (child.exitCode !== null || child.signalCode !== null || child.pid === undefined) {
+        throw new Error("service exited before becoming healthy");
+      }
+      if (await processIdentity(child.pid) !== expectedProcessIdentity) {
+        throw new Error("service exited before becoming healthy");
+      }
+      return;
     }
     await delay(100);
   }
@@ -294,7 +305,12 @@ export async function startStackServices(
         startedAt,
         services: started.map((item) => item.service),
       });
-      await waitForHealth(service, child, service.startupTimeoutMs ?? DEFAULT_STARTUP_TIMEOUT_MS);
+      await waitForHealth(
+        service,
+        child,
+        service.startupTimeoutMs ?? DEFAULT_STARTUP_TIMEOUT_MS,
+        identity,
+      );
     }
   } catch (error) {
     for (const item of [...started].reverse()) await stopChild(item.child, item.service.shutdownTimeoutMs);
