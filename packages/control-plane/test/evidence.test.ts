@@ -311,3 +311,42 @@ test("evidence reads and writes are isolated by workspace", async () => {
     await server.close();
   }
 });
+
+test("a failed event write rolls back the bundle so a retry ingests it with its event", async () => {
+  const server = await startTestServer();
+  try {
+    const { workspaceId, cookie, csrf } = await seed(server);
+    const keys = generateEd25519Keypair();
+    saveKey(server, workspaceId, keys);
+    const bundle = buildBundle(keys);
+    const original = server.repo.appendEvent.bind(server.repo);
+    server.repo.appendEvent = (
+      _input: { id: string; workspaceId: string; type: string; payloadJson: string; createdAt: string },
+    ): never => {
+      throw new Error("injected event failure");
+    };
+    const failed = await api<Record<string, unknown>>(server.baseUrl, "POST", "/api/v1/evidence/bundles/ingest", {
+      body: { workspaceId, bundle }, cookie, csrf,
+    });
+    server.repo.appendEvent = original;
+    assert.equal(failed.status, 500);
+    assert.equal(server.repo.listEvidenceBundles(workspaceId).length, 0);
+    assert.equal(
+      server.repo.listEvents(workspaceId).filter((event) => event.type === "evidence.ingested").length,
+      0,
+    );
+
+    const retried = await api<{ duplicate: boolean }>(server.baseUrl, "POST", "/api/v1/evidence/bundles/ingest", {
+      body: { workspaceId, bundle }, cookie, csrf,
+    });
+    assert.equal(retried.status, 201);
+    assert.equal(retried.body.duplicate, false);
+    assert.equal(server.repo.listEvidenceBundles(workspaceId).length, 1);
+    assert.equal(
+      server.repo.listEvents(workspaceId).filter((event) => event.type === "evidence.ingested").length,
+      1,
+    );
+  } finally {
+    await server.close();
+  }
+});
