@@ -96,6 +96,14 @@ function cloneBundle(bundle: CanonicalEvidenceBundle): CanonicalEvidenceBundle {
   return JSON.parse(JSON.stringify(bundle)) as CanonicalEvidenceBundle;
 }
 
+/** `["a", <hole>, "c"]` — index 1 is not an own property. */
+function sparseStrings(): string[] {
+  const sparse = new Array<string>(3);
+  sparse[0] = "a";
+  sparse[2] = "c";
+  return sparse;
+}
+
 describe("canonicalBundleToHostBundle", () => {
   it("maps a signed canonical bundle to a valid host bundle with the same actionId and refs", () => {
     const bundle = signedBundle();
@@ -219,6 +227,26 @@ describe("canonicalBundleToHostBundle", () => {
       canonicalBundleToHostBundle(sneaky, signer.publicKeyPem),
     ).toThrow(/canonical JSON/);
   });
+
+  it("rejects a signed bundle whose ref extra contains a sparse-array hole", () => {
+    // Signing canonicalises the hole to invalid JSON text (`[a,,c]`), and
+    // verification recomputes the same text, so the signature verifies; the
+    // adapter must still reject the hole instead of cloning it through.
+    const bundle = signedBundle({
+      evidenceRefs: [
+        {
+          type: "x/1",
+          digest: DIGEST,
+          state: "present",
+          extra: { tags: sparseStrings() },
+        },
+      ],
+    });
+
+    expect(() =>
+      canonicalBundleToHostBundle(bundle, signer.publicKeyPem),
+    ).toThrow(/canonical JSON.*sparse array hole/);
+  });
 });
 
 describe("host -> canonical conversion", () => {
@@ -294,6 +322,64 @@ describe("host -> canonical conversion", () => {
     expect(() => evidenceRefsToCanonical(bundle)).toThrow(/canonical JSON/);
     expect(() => hostBundleToCanonicalReceiptInput(bundle)).toThrow(
       /canonical JSON/,
+    );
+  });
+
+  it("rejects a sparse array at the top level of an extra", () => {
+    const bundle = hostBundle({
+      evidenceRefs: [
+        {
+          type: "x/1",
+          digest: DIGEST,
+          state: "present",
+          extra: sparseStrings(),
+        } as EvidenceReference,
+      ],
+    });
+    expect(() => evidenceRefsToCanonical(bundle)).toThrow(
+      /\$\.evidenceRefs\[0\]\.extra\[1\] must be canonical JSON: sparse array hole/,
+    );
+    expect(() => hostBundleToCanonicalReceiptInput(bundle)).toThrow(
+      /canonical JSON.*sparse array hole/,
+    );
+  });
+
+  it("rejects a sparse array nested inside extras", () => {
+    const bundle = hostBundle({
+      evidenceRefs: [
+        {
+          type: "x/1",
+          digest: DIGEST,
+          state: "present",
+          extra: { detail: { tags: sparseStrings() } },
+        } as EvidenceReference,
+      ],
+    });
+    expect(() => evidenceRefsToCanonical(bundle)).toThrow(
+      /\$\.evidenceRefs\[0\]\.extra\.detail\.tags\[1\] must be canonical JSON: sparse array hole/,
+    );
+    expect(() => hostBundleToCanonicalReceiptInput(bundle)).toThrow(
+      /canonical JSON.*sparse array hole/,
+    );
+  });
+
+  it("rejects a sparse evidenceRefs array itself", () => {
+    const sparseRefs = new Array<EvidenceReference>(3);
+    sparseRefs[0] = { type: "x/1", digest: DIGEST, state: "present" };
+    sparseRefs[2] = { type: "y/1", digest: DIGEST, state: "present" };
+
+    // Bare reference list.
+    expect(() => evidenceRefsToCanonical(sparseRefs)).toThrow(
+      /\$\.evidenceRefs\[1\] must be canonical JSON: sparse array hole/,
+    );
+    // Host bundle forms: host validation skips the hole, so the adapter's
+    // own check in the clone path is the one that must reject it.
+    const bundle = hostBundle({ evidenceRefs: sparseRefs });
+    expect(() => evidenceRefsToCanonical(bundle)).toThrow(
+      /\$\.evidenceRefs\[1\] must be canonical JSON: sparse array hole/,
+    );
+    expect(() => hostBundleToCanonicalReceiptInput(bundle)).toThrow(
+      /canonical JSON.*sparse array hole/,
     );
   });
 

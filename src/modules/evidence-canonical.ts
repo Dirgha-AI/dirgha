@@ -89,9 +89,17 @@ function assertCanonicalJsonValue(
       throw new Error(`${path} must be canonical JSON: circular structure`);
     }
     seen.add(value);
-    value.forEach((item, index) => {
-      assertCanonicalJsonValue(item, `${path}[${index}]`, seen);
-    });
+    // Index iteration, not `forEach`/`map`: those skip sparse-array holes,
+    // which JSON would coerce to `null` and JCS would emit as invalid
+    // text such as `[,]`. A missing index is not canonical JSON.
+    for (let index = 0; index < value.length; index += 1) {
+      if (!Object.hasOwn(value, String(index))) {
+        throw new Error(
+          `${path}[${index}] must be canonical JSON: sparse array hole`,
+        );
+      }
+      assertCanonicalJsonValue(value[index], `${path}[${index}]`, seen);
+    }
     seen.delete(value);
     return;
   }
@@ -121,7 +129,21 @@ function assertCanonicalJsonValue(
 
 function cloneJsonValue(value: unknown): unknown {
   if (Array.isArray(value)) {
-    return value.map((item) => cloneJsonValue(item));
+    // Index iteration with an own-property check: `map` would silently
+    // preserve a sparse-array hole (and the clone would escape canonical
+    // JSON as `null`/`[,]`). Every public entry point asserts first via
+    // `assertCanonicalJsonValue`; this guard keeps the clone itself safe
+    // if it is ever reached directly.
+    const clone: unknown[] = [];
+    for (let index = 0; index < value.length; index += 1) {
+      if (!Object.hasOwn(value, String(index))) {
+        throw new Error(
+          `value[${index}] must be canonical JSON: sparse array hole`,
+        );
+      }
+      clone.push(cloneJsonValue(value[index]));
+    }
+    return clone;
   }
   if (isRecord(value)) {
     return Object.fromEntries(
@@ -132,13 +154,31 @@ function cloneJsonValue(value: unknown): unknown {
 }
 
 function cloneCanonicalRefs(refs: readonly unknown[]): EvidenceReference[] {
-  const errors = refs.flatMap((ref, index) =>
-    validateEvidenceReference(ref, `$.evidenceRefs[${index}]`),
-  );
+  // Reject a hole in the refs array itself before any `forEach`/`flatMap`/
+  // `map` iteration, all of which skip missing indices (so host-bundle
+  // validation, which also skips holes, cannot be the only gate here).
+  // This is the funnel every public entry point clones through:
+  // `canonicalRefsFromUnknown` (canonical -> host), the bare-list and
+  // bundle paths of `evidenceRefsToCanonical`, and
+  // `hostBundleToCanonicalReceiptInput` via `evidenceRefsToCanonical`.
+  for (let index = 0; index < refs.length; index += 1) {
+    if (!Object.hasOwn(refs, String(index))) {
+      throw new Error(
+        `$.evidenceRefs[${index}] must be canonical JSON: sparse array hole`,
+      );
+    }
+  }
+  const errors: string[] = [];
+  for (let index = 0; index < refs.length; index += 1) {
+    errors.push(
+      ...validateEvidenceReference(refs[index], `$.evidenceRefs[${index}]`),
+    );
+  }
   if (errors.length > 0) {
     throw new Error(`invalid evidence reference: ${errors.join("; ")}`);
   }
-  refs.forEach((ref, index) => {
+  for (let index = 0; index < refs.length; index += 1) {
+    const ref = refs[index];
     const path = `$.evidenceRefs[${index}]`;
     assertCanonicalJsonValue(ref, path, new Set());
     try {
@@ -150,8 +190,12 @@ function cloneCanonicalRefs(refs: readonly unknown[]): EvidenceReference[] {
         }`,
       );
     }
-  });
-  return refs.map((ref) => cloneJsonValue(ref) as EvidenceReference);
+  }
+  const cloned: EvidenceReference[] = [];
+  for (let index = 0; index < refs.length; index += 1) {
+    cloned.push(cloneJsonValue(refs[index]) as EvidenceReference);
+  }
+  return cloned;
 }
 
 function canonicalRefsFromUnknown(
