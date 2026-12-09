@@ -199,7 +199,7 @@ export const keysSubcommand: Subcommand = {
   name: 'keys',
   description: 'Manage BYOK API keys at ~/.dirgha/keys.json',
   async run(argv): Promise<number> {
-    const [op, envVar, value] = argv;
+    const [op, envVar] = argv;
     if (op === '--help' || op === '-h' || op === 'help') {
       stdout.write(`${usage()}\n`);
       return 0;

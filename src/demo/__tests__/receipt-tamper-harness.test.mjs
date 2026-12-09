@@ -1,8 +1,7 @@
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   computeEntryHash,
@@ -38,9 +37,6 @@ import { verifyTraceDocument } from "../../safety/lokahi-trace.js";
  * BEFORE any assertion runs, so a case that slips through shows up in the
  * table as detected=no and fails the test as a finding, not silently.
  */
-
-const here = dirname(fileURLToPath(import.meta.url));
-const repoRoot = resolve(here, "..", "..", "..");
 
 function sha256Hex(input) {
   return createHash("sha256").update(input).digest("hex");
