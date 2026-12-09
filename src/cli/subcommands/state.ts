@@ -13,6 +13,10 @@ export const stateSubcommand: Subcommand = {
   description: 'Query unified session state (sessions, checkpoints, cron jobs)',
   aliases: [],
   async run(args: string[]): Promise<number> {
+    if (args.includes('--help') || args.includes('-h') || args[0] === 'help') {
+      process.stdout.write('usage: dirgha state [--session <id>]\n  Query unified session state (sessions, checkpoints, cron jobs)\n');
+      return 0;
+    }
     const sessionArg =
       args.find(a => a.startsWith('--session='))?.split('=')[1] ??
       (args[0] === '--session' ? args[1] : undefined);

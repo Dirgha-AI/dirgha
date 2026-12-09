@@ -13,6 +13,10 @@ export const historySubcommand: Subcommand = {
   description: "Search and browse local chat history stored in ~/.dirgha/dirgha.db",
   aliases: ["h"],
   async run(argv: string[]): Promise<number> {
+    if (argv.includes('--help') || argv.includes('-h') || argv[0] === 'help') {
+      process.stdout.write('usage: dirgha history [query]\n  Browse recent sessions, or full-text search local chat history in ~/.dirgha/dirgha.db\n');
+      return 0;
+    }
     const query = argv.filter(a => !a.startsWith("-")).join(" ").trim();
 
     if (query) {

@@ -11,7 +11,7 @@
  * Non-REPL variant of the `/login` slash command. Returns POSIX exit codes.
  */
 
-import { stdin, stdout } from "node:process";
+import { stdin, stdout, stderr } from "node:process";
 import { mkdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -193,6 +193,11 @@ async function runProviderLogin(
     return 1;
   }
   let key = parseFlag(argv, "key");
+  if (key && argv.some((a) => a === "--key" || a.startsWith("--key="))) {
+    stderr.write(
+      "warning: --key on the command line is visible in shell history and process lists; prefer the hidden prompt or an environment variable.\n",
+    );
+  }
   if (!key) {
     print(style(defaultTheme.accent, `\nBYOK login for ${provider}`));
     print(
