@@ -48,6 +48,70 @@ CI (Node 24) runs lint, typecheck, build, `npm test`, `npm run test:coverage` an
 6. **Licence.** New files are Apache-2.0. Don't copy code from projects with incompatible licences; record third-party code in `THIRD_PARTY_NOTICES.md`.
 7. **Sign off commits** (`git commit -s`).
 
+## Release readiness, performance budgets, and the integration process
+
+**What this process is called.** We develop on a **release train**: trunk-based
+development with short-lived feature branches, one integrator merging to the
+integration branch, and **gated verification at the merged tip** (local
+typecheck/lint/focused tests, then the authoritative Linux suite, then an
+independent read-only review) before anything is pushed to the private forge.
+Architecturally the stack grows by **evolutionary architecture / the
+strangler-fig pattern**: thin federated contracts (`dirgha-stack`) with product
+repos adopting them one slice at a time, never a big-bang rewrite. Performance
+is managed with **performance budgets** measured on the reference host, the
+same way correctness is managed with test gates. Never rewrite or force-push a
+published tag: post-release defects ship in a new SemVer PATCH.
+
+**Release dry run (required before any tag).** On a clean Linux clone of the
+exact tip to be tagged, sequentially: `npm run build`, `npm test`,
+`npm run test:pack` (packs, installs into a temp dir, runs the installed bin —
+this is the customer dry run), Control Plane typecheck + evidence tests, and
+`npm ci --ignore-scripts --dry-run` to prove the committed lockfile is in sync
+(the SBOM job installs nothing and trusts the lockfile). Review
+`npm pack --dry-run --json --ignore-scripts` output: no `.env`, keys, `data/`,
+or other local artifacts may ship. The tag must point at the commit whose
+`package.json` version equals the tag; GitHub Actions then runs the Rust
+matrix (`cargo test --workspace`), WASM build, SBOM, and trusted npm publish.
+Bump PATCH for fixes atop a published version (e.g. published 2.1.7 → next
+2.1.8); reserve MINOR for release-note-worthy capability whose marketing claims
+match measured reality in every named surface.
+
+**Performance budgets (measured 2026-12-09 at integ `785442d` on
+`dirgha-server`, Linux reference host; evidence:
+`swarm/2026-12-08-unified-stack/evidence/benchmarks-release-2026-12-09.json`).**
+Tarball 1,317,641 B packed / 4,503,784 B unpacked / 1,034 files (`dist/` is
+79% of unpacked weight). Cold `--help` p50 72 ms / 49 MB RSS; trivial verbs
+still pay the full import graph (`evidence path` p50 1,233 ms / 81 MB,
+`doctor` p50 1,798 ms p95 5,012 ms / 110 MB); Control Plane startup-to-health
+419 ms at 112 MB idle RSS; receipt verify is not a bottleneck (0.15 ms per
+receipt in a 100-receipt bundle, warm). Budgets: investigate any >20%
+regression against these numbers at a release candidate; ceilings — packed
+≤1.5 MiB, unpacked ≤5 MiB, `--help` p95 ≤250 ms, one-shot CLI peak ≤150 MB,
+Control Plane idle ≤150 MB. Measure only on the idle Linux reference clone,
+sequentially, with `/usr/bin/time -v` for RSS; never quote numbers taken on
+the loaded Windows laptop as release evidence.
+
+**Efficiency rules learned (apply to new work).**
+1. **Lazy-load heavy graphs.** `--help` is fast because it bypasses the TUI/
+   provider/MCP import graph; every verb should declare its import weight and
+   fast-path trivial commands the same way. Importing everything to print a
+   path costs ~1.2 s and ~80 MB today — that is the main cold-start tax, not
+   crypto or I/O.
+2. **A process is a budget unit.** Each supervised service pays a full runtime
+   baseline (~50–110 MB). Prefer in-process modules (module host) for
+   same-language work; reserve sidecars for non-Node runtimes. Stack RAM is
+   the sum of processes, so count them in `stack.yaml` reviews.
+3. **No shell-outs in polling paths.** Windows process-identity checks spawn
+   PowerShell per call; cache the spawn-time identity and only re-verify when
+   signalling. Health waits should back off instead of fixed high-frequency
+   polling under load.
+4. **Fail-closed can still be fast.** Receipt verification (0.15 ms) and
+   atomic SQLite ingest are negligible beside startup costs; keep them
+   synchronous and simple, and spend optimization effort on import graphs and
+   process count first.
+5. **Re-measure at the merged tip, on the reference host, every release.**
+   Branch-level numbers do not compose; budgets apply to the shipped artifact.
+
 ## Using Dirgha's tools from another agent
 
 Start the MCP server over stdio:
