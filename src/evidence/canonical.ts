@@ -7,7 +7,7 @@
  * Licensed under the Apache License, Version 2.0.
  */
 
-import { createHash } from "node:crypto";
+import { createHash, createPublicKey, type KeyObject } from "node:crypto";
 
 export function canonicalizeJcs(value: unknown): string {
   if (value === null) return "null";
@@ -35,4 +35,19 @@ export function canonicalizeJcs(value: unknown): string {
 
 export function sha256Hex(input: string | Buffer | Uint8Array): string {
   return createHash("sha256").update(input).digest("hex");
+}
+
+/**
+ * Stable `key:sha256:<hex>` fingerprint of an Ed25519 public key (SPKI DER).
+ * Receipts, checkpoints, and DSSE envelopes bind their `issuer` to this
+ * fingerprint so verification can reject a payload signed under a different
+ * identity than the trusted key.
+ */
+export function publicKeyFingerprint(publicKey: string | KeyObject): string {
+  const keyObject =
+    typeof publicKey === "string" || publicKey.type !== "public"
+      ? createPublicKey(publicKey)
+      : publicKey;
+  const der = keyObject.export({ type: "spki", format: "der" });
+  return `key:sha256:${sha256Hex(der)}`;
 }

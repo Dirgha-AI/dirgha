@@ -53,14 +53,8 @@ describe("Control Plane evidence wire compatibility", () => {
 
   it.each([
     ["wrong bundle schema", (bundle: Record<string, unknown>) => { bundle.schema = "other/1"; }],
-    ["wrong receipt schema", (bundle: Record<string, unknown>) => {
-      (bundle.receipts as Array<Record<string, unknown>>)[0]!.schema = "other/1";
-    }],
     ["non-object receipt", (bundle: Record<string, unknown>) => {
       (bundle.receipts as unknown[])[0] = null;
-    }],
-    ["missing issuer", (bundle: Record<string, unknown>) => {
-      delete (bundle.receipts as Array<Record<string, unknown>>)[0]!.issuer;
     }],
     ["blank key id", (bundle: Record<string, unknown>) => {
       ((bundle.receipts as Array<Record<string, unknown>>)[0]!.signature as Record<string, unknown>).kid = " ";
@@ -68,15 +62,46 @@ describe("Control Plane evidence wire compatibility", () => {
     ["missing signature", (bundle: Record<string, unknown>) => {
       (bundle.receipts as Array<Record<string, unknown>>)[0]!.signature = null;
     }],
-    ["tampered receipt", (bundle: Record<string, unknown>) => {
-      (bundle.receipts as Array<Record<string, unknown>>)[0]!.decision = "DENY";
-    }],
   ])("returns identical errors for %s", (_label, mutate) => {
     const { keys, bundle } = signedBundle();
     mutate(bundle as unknown as Record<string, unknown>);
     const controlPlane = verifyEvidenceBundle(bundle, keys.publicKeyPem);
     expect(controlPlane.ok).toBe(false);
     expect(controlPlane).toEqual(verifyBundle(bundle, keys.publicKeyPem));
+  });
+
+  it.each([
+    ["tampered decision", "decision", (receipt: Record<string, unknown>) => { receipt.decision = "DENY"; }],
+    ["wrong receipt schema", "schema", (receipt: Record<string, unknown>) => { receipt.schema = "other/1"; }],
+    ["missing issuer", "issuer", (receipt: Record<string, unknown>) => { delete receipt.issuer; }],
+  ] as const)("agrees on the verdict for %s, with field naming on the canonical side only", (_label, field, mutate) => {
+    // Wire compatibility is about accepting/rejecting the same bytes: a
+    // receipt signed by the canonical implementation (fieldDigests included
+    // in the signed payload) still verifies/fails identically as a verdict
+    // in the Control Plane verifier, which ignores the extra field. The
+    // canonical verifier additionally names the tampered field; the
+    // Control Plane mirror does not (yet) — L6 owns that surface. See
+    // src/evidence/SURFACES.md.
+    const { keys, bundle } = signedBundle();
+    mutate((bundle.receipts as Array<Record<string, unknown>>)[0]!);
+
+    const controlPlane = verifyEvidenceBundle(bundle, keys.publicKeyPem);
+    const canonical = verifyBundle(bundle, keys.publicKeyPem);
+    expect(controlPlane.ok).toBe(false);
+    expect(canonical.ok).toBe(false);
+    expect(controlPlane.verified).toBe(canonical.verified);
+    expect(JSON.stringify(canonical.errors)).toContain(`tampered field: ${field}`);
+    // Every legacy error the Control Plane reports is still reported by the
+    // canonical verifier (it only adds the field name).
+    for (const failure of controlPlane.errors) {
+      if (typeof failure === "string") {
+        expect(JSON.stringify(canonical.errors)).toContain(failure);
+      } else {
+        for (const message of failure.errors) {
+          expect(JSON.stringify(canonical.errors)).toContain(message);
+        }
+      }
+    }
   });
 
   it("returns identical errors for a wrong trusted key", () => {
