@@ -17,6 +17,7 @@ import { stdout, stderr } from "node:process";
 import type { Subcommand, SubcommandCtx } from "./index.js";
 import { parseFlags } from "../flags.js";
 import { runDemoProof, type DemoProofResult, type DemoVerdict } from "../../safety/demo-engine.js";
+import { checkDemoClaims, renderOfflineDemo, runOfflineDemo } from "../demo-pack.js";
 import { defaultTheme } from "../../tui/theme.js";
 
 function printDemoHelp(): void {
@@ -28,6 +29,13 @@ calls through the policy engine (allow / refuse / escalate), writes a
 hash-chained trace, verifies it offline, then proves a tampered copy fails.
 
 Options:
+  --offline       Pilot evidence pack (G16): allow/deny/escalate/timeout beats
+                  through the governed path, canonical signed receipts exported
+                  as a bundle, verified offline, then one field tampered and
+                  shown failing by name. Writes the pack to --out (default
+                  ./dirgha-demo-pack). Exit 0 only if all five beats behave.
+  --check         Assert every claim printed by --offline (and in the pilot
+                  docs) maps to a proof id in the claim->proof table.
   --out=<dir>     Use <dir> as the demo workspace (created if missing)
   --keep          Keep the generated workspace (default: keep only with --out)
   --color         Force ANSI colour (auto-detected for a TTY)
@@ -166,6 +174,52 @@ export const demoSubcommand: Subcommand = {
     if (flags.help || flags.h) {
       printDemoHelp();
       return 0;
+    }
+
+    if (flags.check === true) {
+      try {
+        const check = await checkDemoClaims({ cwd: ctx.cwd });
+        if (flags.json === true) {
+          stdout.write(`${JSON.stringify(check, null, 2)}\n`);
+        } else {
+          const lines: string[] = ["", "dirgha demo --check — claim -> proof coverage (G16)", ""];
+          for (const entry of check.coverage) {
+            lines.push(`  [proof:${entry.proofId}] ${entry.claim}`);
+            lines.push(`      proof: ${entry.proof} (found on: ${entry.foundOn.join(", ") || "none"})`);
+          }
+          for (const warning of check.warnings) lines.push(`  warning: ${warning}`);
+          lines.push("");
+          lines.push(
+            `${check.ok ? "PASS" : "FAIL"} — ${check.coverage.length} claims mapped` +
+              (check.errors.length > 0 ? ` · errors: ${check.errors.join("; ")}` : ""),
+          );
+          lines.push(`docs scanned: ${check.docsScanned.length > 0 ? check.docsScanned.join(", ") : "(none found in this install)"}`);
+          lines.push("");
+          stdout.write(`${lines.join("\n")}\n`);
+        }
+        return check.ok ? 0 : 1;
+      } catch (error) {
+        stderr.write(`dirgha demo --check failed: ${error instanceof Error ? error.message : String(error)}\n`);
+        return 1;
+      }
+    }
+
+    if (flags.offline === true) {
+      try {
+        const outDir =
+          typeof flags.out === "string" ? resolve(ctx.cwd, flags.out) : resolve(ctx.cwd, "dirgha-demo-pack");
+        const result = await runOfflineDemo({ outDir });
+        if (flags.json === true) {
+          stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+        } else {
+          stdout.write(`${renderOfflineDemo(result).join("\n")}\n`);
+          stdout.write(`pack written to ${outDir}\n\n`);
+        }
+        return result.status === "PASS" ? 0 : 1;
+      } catch (error) {
+        stderr.write(`dirgha demo --offline failed: ${error instanceof Error ? error.message : String(error)}\n`);
+        return 1;
+      }
     }
 
     const explicitOut = typeof flags.out === "string" ? resolve(ctx.cwd, flags.out) : undefined;
