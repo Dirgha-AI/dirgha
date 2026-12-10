@@ -8,7 +8,7 @@
  * Licensed under the Apache License, Version 2.0.
  */
 
-import { appendFile, mkdir, readFile } from "node:fs/promises";
+import { mkdir, open, readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { createHash } from "node:crypto";
@@ -48,7 +48,15 @@ export class EvidenceLedger {
     }
     const receipt = signReceipt(createDecisionReceipt(input), privateKey, keyId);
     await mkdir(dirname(this.path), { recursive: true, mode: 0o700 });
-    await appendFile(this.path, `${canonicalizeJcs(receipt)}\n`, { encoding: "utf8", mode: 0o600 });
+    // Durable append: fsync before returning, so a receipt that append()
+    // acknowledged survives a crash/power loss, not just a process exit.
+    const handle = await open(this.path, "a", 0o600);
+    try {
+      await handle.appendFile(`${canonicalizeJcs(receipt)}\n`, "utf8");
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
     return receipt;
   }
 
