@@ -9,7 +9,7 @@
  * Licensed under the Apache License, Version 2.0.
  */
 
-import { rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -32,8 +32,9 @@ Options:
   --offline       Pilot evidence pack (G16): allow/deny/escalate/timeout beats
                   through the governed path, canonical signed receipts exported
                   as a bundle, verified offline, then one field tampered and
-                  shown failing by name. Writes the pack to --out (default
-                  ./.dirgha-demo). Exit 0 only if all five beats behave.
+                  shown failing by name. Writes the pack to --out (default:
+                  a fresh random OS temp directory). Exit 0 only if all
+                  five beats behave.
                   Generated private keys are deleted on exit unless
                   --keep-pack is passed.
   --check         Assert every claim printed by --offline (and in the pilot
@@ -210,7 +211,9 @@ export const demoSubcommand: Subcommand = {
     if (flags.offline === true) {
       try {
         const outDir =
-          typeof flags.out === "string" ? resolve(ctx.cwd, flags.out) : resolve(ctx.cwd, ".dirgha-demo");
+          typeof flags.out === "string"
+            ? resolve(ctx.cwd, flags.out)
+            : mkdtempSync(join(tmpdir(), "dirgha-demo-pack-"));
         const result = await runOfflineDemo({ outDir, keepPack: flags["keep-pack"] === true });
         if (flags.json === true) {
           stdout.write(`${JSON.stringify(result, null, 2)}\n`);
