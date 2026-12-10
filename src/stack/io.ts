@@ -15,7 +15,8 @@
  */
 
 import { readFile, stat, writeFile } from "node:fs/promises";
-import { extname, join } from "node:path";
+import { dirname, extname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { normalizeStackProfile } from "./presets.js";
 import {
   assertStackLockfile,
@@ -64,6 +65,42 @@ export const STACK_LOCK_CANDIDATES = [
   join(".dirgha", "stack.lock.json"),
   "dirgha.stack.lock.json",
 ] as const;
+
+/**
+ * Package root (two levels above this module in both `src/` and `dist/`
+ * layouts) and the shipped stack profiles directory inside the package.
+ * Shipped profiles let `dirgha stack up --profile solo` work from any
+ * working directory after a clean global install, with no fixture files.
+ */
+export function stackPackageRoot(): string {
+  return join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+}
+
+export const SHIPPED_PROFILES_DIR = join(stackPackageRoot(), "profiles");
+export const SHIPPED_RELEASE_PUBLIC_KEY = join(SHIPPED_PROFILES_DIR, "release.pub.pem");
+
+async function firstExistingFile(candidates: readonly string[]): Promise<string | undefined> {
+  for (const candidate of candidates) {
+    try {
+      await stat(candidate);
+      return candidate;
+    } catch {
+      // try the next candidate
+    }
+  }
+  return undefined;
+}
+
+/** Shipped manifest for a profile name (`solo`/`developer` share one file), if present. */
+export async function shippedProfileFile(profile: string): Promise<string | undefined> {
+  const stem = profile === "solo" || profile === "developer" ? "solo" : profile;
+  return firstExistingFile([join(SHIPPED_PROFILES_DIR, `${stem}.stack.json`)]);
+}
+
+/** Shipped module registry (`profiles/modules.json`), if present. */
+export async function shippedModulesFile(): Promise<string | undefined> {
+  return firstExistingFile([join(SHIPPED_PROFILES_DIR, "modules.json")]);
+}
 
 /** Locate stack files by convention in `cwd` (no arguments required). */
 export async function findStackFiles(cwd: string): Promise<StackFileDiscovery> {

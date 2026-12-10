@@ -41,6 +41,10 @@ import {
   loadLockfile,
   loadModuleManifests,
   loadStackManifest,
+  shippedModulesFile,
+  shippedProfileFile,
+  SHIPPED_PROFILES_DIR,
+  SHIPPED_RELEASE_PUBLIC_KEY,
   writeLockfile,
 } from "../../stack/io.js";
 import type { ResolvedStackModule, StackManifest, StackModuleManifest } from "../../stack/types.js";
@@ -197,6 +201,11 @@ async function discoverInputs(
     const beside = await findStackFiles(dirname(resolve(ctx.cwd, manifestPath)));
     modulesPath = beside.modulesPath;
   }
+  if (!modulesPath) {
+    // Stranger path: fall back to the shipped package registry so
+    // `stack up --profile solo` works from any directory with no fixtures.
+    modulesPath = await shippedModulesFile();
+  }
   return { manifestPath, modulesPath };
 }
 
@@ -237,6 +246,31 @@ async function verificationKeys(
     throw new Error("--key-id must match the single signer reference used by active modules; use --keys for multiple signers");
   }
   return { [keyId]: await loadArtifactKey(absolutePath(ctx.cwd, keyPath)) };
+}
+
+/**
+ * Trusted keyring from the shipped release public key, used when the
+ * registry in use is the shipped package registry and the caller supplied
+ * no --key/--keys. Only applies when active signed modules share exactly
+ * one signer reference.
+ */
+async function shippedKeyring(
+  modulesPathAbsolute: string,
+  activeModules: readonly ResolvedStackModule[],
+): Promise<ArtifactKeyring> {
+  if (dirname(modulesPathAbsolute) !== SHIPPED_PROFILES_DIR) return {};
+  const refs = new Set(
+    activeModules
+      .map((module) => (module.artifact?.signature ? module.artifact.signatureRef : undefined))
+      .filter((ref): ref is string => typeof ref === "string"),
+  );
+  if (refs.size !== 1) return {};
+  try {
+    const key = await loadArtifactKey(SHIPPED_RELEASE_PUBLIC_KEY);
+    return { [refs.values().next().value as string]: key };
+  } catch {
+    return {};
+  }
 }
 
 function printJson(value: unknown): void {
@@ -282,7 +316,8 @@ async function runVerify(parsed: ParsedStackArgs, ctx: SubcommandCtx): Promise<n
     return 1;
   }
   const activeModules = lock.modules.filter((module) => module.version !== "none");
-  const keys = await verificationKeys(parsed, activeModules, ctx);
+  let keys = await verificationKeys(parsed, activeModules, ctx);
+  if (Object.keys(keys).length === 0) keys = await shippedKeyring(modulesPathAbsolute, activeModules);
   const refuseUnsigned = lock.compatibility?.refuseUnsigned === true;
   if (activeModules.length > 0 && Object.keys(keys).length === 0) {
     return fail(
@@ -340,6 +375,12 @@ async function runDoctor(parsed: ParsedStackArgs, ctx: SubcommandCtx): Promise<n
       parsed,
       resolution.resolved.filter((module) => module.version !== "none"),
       ctx,
+    );
+  } else {
+    const resolution = resolveStack(manifest, modules);
+    keys = await shippedKeyring(
+      modulesPathAbsolute,
+      resolution.resolved.filter((module) => module.version !== "none"),
     );
   }
   const report = await doctorStackStrict(manifest, modules, {
@@ -403,14 +444,22 @@ async function runUp(parsed: ParsedStackArgs, ctx: SubcommandCtx): Promise<numbe
     const profileError = profileFlagError(parsed, manifest);
     if (profileError) return fail(profileError);
   } else if (rawProfile) {
-    const preset = presetStackManifest(rawProfile);
-    if (!preset) {
-      return fail(
-        `unknown stack profile: ${rawProfile} (expected solo|developer|safe-dev|team|enterprise|robotics)`,
-      );
+    const shipped = await shippedProfileFile(rawProfile);
+    if (shipped) {
+      manifestPath = shipped;
+      manifest = await loadStackManifest(shipped);
+      const profileError = profileFlagError(parsed, manifest);
+      if (profileError) return fail(profileError);
+    } else {
+      const preset = presetStackManifest(rawProfile);
+      if (!preset) {
+        return fail(
+          `unknown stack profile: ${rawProfile} (expected solo|developer|safe-dev|team|enterprise|robotics)`,
+        );
+      }
+      manifest = preset;
+      manifestPath = join(ctx.cwd, "dirgha.stack.json");
     }
-    manifest = preset;
-    manifestPath = join(ctx.cwd, "dirgha.stack.json");
   } else if (paths.modulesPath) {
     return fail(
       "usage: dirgha stack up <manifest.json> <modules.json> [--dry-run] (or --profile solo with a discovered modules.json)",
@@ -436,7 +485,8 @@ async function runUp(parsed: ParsedStackArgs, ctx: SubcommandCtx): Promise<numbe
   }
 
   const activeModules = resolution.resolved.filter((module) => module.version !== "none");
-  const keys = await verificationKeys(parsed, activeModules, ctx);
+  let keys = await verificationKeys(parsed, activeModules, ctx);
+  if (Object.keys(keys).length === 0) keys = await shippedKeyring(modulesPathAbsolute, activeModules);
   const refuseUnsigned = manifest.compatibility?.refuseUnsigned === true;
   if (activeModules.length > 0 && Object.keys(keys).length === 0) {
     return fail(

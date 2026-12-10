@@ -335,7 +335,17 @@ export async function startStackServices(
 export async function stopStackServices(
   statePath: string = stackServicesStatePath(process.cwd()),
 ): Promise<StackServicesState> {
-  const state = await readState(statePath);
+  let state: StackServicesState;
+  try {
+    state = await readState(statePath);
+  } catch (error) {
+    // Nothing running is a clean no-op, not an error: `stack down` on a
+    // fresh machine (or twice in a row) succeeds with an empty state.
+    if (isMissing(error)) {
+      return { schema: "dirgha.stack-services/1", startedAt: new Date().toISOString(), services: [] };
+    }
+    throw error;
+  }
   for (const service of [...state.services].reverse()) {
     const identity = await processIdentity(service.pid);
     if (identity === null || identity !== service.processIdentity) continue;

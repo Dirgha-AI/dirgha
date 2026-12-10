@@ -23,9 +23,18 @@ import { createRequire } from "node:module";
 import { style, defaultTheme } from "../../tui/theme.js";
 import type { Subcommand } from "./index.js";
 import { getDbTelemetry } from "../../state/db-telemetry.js";
-import { findStackFiles, loadLockfile, loadModuleManifests, loadStackManifest } from "../../stack/io.js";
+import {
+  findStackFiles,
+  loadLockfile,
+  loadModuleManifests,
+  loadStackManifest,
+  shippedModulesFile,
+  shippedProfileFile,
+  SHIPPED_PROFILES_DIR,
+  SHIPPED_RELEASE_PUBLIC_KEY,
+} from "../../stack/io.js";
 import { doctorStackStrict } from "../../stack/doctor.js";
-import { loadArtifactKeyring } from "../../stack/artifacts.js";
+import { loadArtifactKey, loadArtifactKeyring } from "../../stack/artifacts.js";
 import type { StackLockfile, StackManifest, StackModuleManifest } from "../../stack/types.js";
 
 const DIRGHA_DIR = join(homedir(), ".dirgha");
@@ -566,20 +575,33 @@ async function probeLocal(p: LocalProbe): Promise<CheckResult> {
  */
 async function checkStackStrict(cwd: string): Promise<CheckResult[]> {
   const found = await findStackFiles(cwd);
-  if (!found.manifestPath) return [];
   const fail = (detail: string): CheckResult[] => [{ name: "stack", status: "fail", detail }];
-  if (!found.modulesPath) {
+  let manifestPath = found.manifestPath;
+  let modulesPath = found.modulesPath;
+  let lock: StackLockfile | undefined;
+  if (!manifestPath && found.lockPath) {
+    // Stranger path: `stack up --profile solo` from a bare directory writes
+    // only the lock here; locate the shipped profile it was brought up with.
+    try {
+      lock = await loadLockfile(found.lockPath);
+      manifestPath = await shippedProfileFile(lock.profile);
+    } catch (error) {
+      return fail(`stack files unreadable: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  if (!manifestPath) return [];
+  if (!modulesPath) modulesPath = await shippedModulesFile();
+  if (!modulesPath) {
     return fail(
-      `stack manifest found at ${found.manifestPath} but no module registry (modules.json/modules.yaml) was found`,
+      `stack manifest found at ${manifestPath} but no module registry (modules.json/modules.yaml) was found`,
     );
   }
   let manifest: StackManifest;
   let modules: StackModuleManifest[];
-  let lock: StackLockfile | undefined;
   try {
-    manifest = await loadStackManifest(found.manifestPath);
-    modules = await loadModuleManifests(found.modulesPath);
-    if (found.lockPath) lock = await loadLockfile(found.lockPath);
+    manifest = await loadStackManifest(manifestPath);
+    modules = await loadModuleManifests(modulesPath);
+    if (!lock && found.lockPath) lock = await loadLockfile(found.lockPath);
   } catch (error) {
     return fail(`stack files unreadable: ${error instanceof Error ? error.message : String(error)}`);
   }
@@ -594,8 +616,20 @@ async function checkStackStrict(cwd: string): Promise<CheckResult[]> {
       );
     }
   }
+  if (!keys && dirname(modulesPath) === SHIPPED_PROFILES_DIR) {
+    const refs = new Set(
+      modules.map((m) => (m.artifact.signature ? m.artifact.signatureRef : undefined)).filter(Boolean),
+    );
+    if (refs.size === 1) {
+      try {
+        keys = { [refs.values().next().value as string]: await loadArtifactKey(SHIPPED_RELEASE_PUBLIC_KEY) };
+      } catch {
+        keys = undefined;
+      }
+    }
+  }
   const report = await doctorStackStrict(manifest, modules, {
-    registryDir: dirname(found.modulesPath),
+    registryDir: dirname(modulesPath),
     ...(keys ? { keys } : {}),
     ...(lock ? { lock } : {}),
   });
@@ -633,7 +667,8 @@ export const doctorSubcommand: Subcommand = {
       stdout.write(
         "usage: dirgha doctor [--json] [--strict] [--send-crash-report]\n" +
           "  Environment diagnostics (node, git, providers, probes). --json emits NDJSON;\n" +
-          "  --strict also gates the exit code on remote-auth checks. When a stack\n" +
+          "  --strict also gates the exit code on remote-auth checks (the git-repo\n" +
+          "  check is informational and never gates --strict). When a stack\n" +
           "  manifest (dirgha.stack.json|yaml) is present, stack checks are added:\n" +
           "  resolution, artifact content digests, refuseUnsigned, lock drift,\n" +
           "  stale policy and control-plane reachability (keys via DIRGHA_STACK_KEYRING).\n",

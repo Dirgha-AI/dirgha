@@ -26,6 +26,7 @@
     "src/connect/bridge.mjs",
     "src/demo/offline-demo.mjs",
     "demo/",
+    "profiles/",
     "packages/integrations/src/",
     "packages/integrations/catalog/",
     "packages/integrations/package.json",

@@ -51,6 +51,14 @@ export function soloStackManifest(): StackManifest {
     policy: { pack: "solo-default/1", mode: "advisory" },
     evidence: { receipt: "dirgha.decision-receipt/1", export: "scitt+jsonl" },
     controlPlane: { enabled: false },
+    services: {
+      dashboard: {
+        command: ["node", "../dist/cli/main.js", "web"],
+        health: { type: "http", url: "http://127.0.0.1:7878/" },
+        startupTimeoutMs: 15_000,
+        shutdownTimeoutMs: 5_000,
+      },
+    },
   };
 }
 
