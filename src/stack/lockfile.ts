@@ -43,6 +43,7 @@ export function createLockfile(
     policy: { ...manifest.policy },
     evidence: { ...manifest.evidence },
     controlPlane: { ...manifest.controlPlane },
+    ...(manifest.compatibility ? { compatibility: { ...manifest.compatibility } } : {}),
     ...(manifest.services ? { services: structuredClone(manifest.services) } : {}),
   };
 }
@@ -65,9 +66,10 @@ function lockedSourceCommit(module: ResolvedStackModule): string | undefined {
  * of version, API, artifact digest, signer or pinned source commit fails closed.
  *
  * `options.publicKeyPem` turns on cryptographic verification of the lock's own
- * signature; `options.requireSignature` refuses an unsigned lock. A stack whose
- * manifest sets `compatibility.refuseUnsigned` must pass `requireSignature`.
- * Without options the behaviour is unchanged, so existing callers keep working.
+ * signature; `options.requireSignature` refuses an unsigned lock. A lock
+ * carrying `compatibility.refuseUnsigned=true` (copied from the manifest at
+ * creation) is refused by name when unsigned, even without options. Without
+ * options and without that flag the behaviour is unchanged.
  */
 export function verifyLockfile(
   lock: StackLockfile,
@@ -80,20 +82,27 @@ export function verifyLockfile(
   if (options.requireSignature && !isObject(lock.signature)) {
     errors.push("stack lock is unsigned but the stack requires a signature");
   }
+  if (lock.compatibility?.refuseUnsigned === true && !isObject(lock.signature)) {
+    errors.push(
+      "REFUSE_UNSIGNED: stack lock is unsigned but compatibility.refuseUnsigned=true",
+    );
+  }
   if (options.publicKeyPem) {
     const signatureCheck = verifyLockfileSignature(lock, options.publicKeyPem);
     errors.push(...signatureCheck.errors);
   }
 
-  const byName = new Map<string, StackModuleManifest>();
+  const byName = new Map<string, StackModuleManifest[]>();
   for (const [index, module] of availableModules.entries()) {
     const moduleErrors = validateStackModuleManifest(module, `module registry[${index}]`);
     errors.push(...moduleErrors);
-    if (isObject(module) && isNonEmptyString(module.name)) {
-      if (byName.has(module.name)) {
-        errors.push(`duplicate available module: ${module.name}`);
+    if (isObject(module) && isNonEmptyString(module.name) && isNonEmptyString(module.version)) {
+      const candidates = byName.get(module.name) ?? [];
+      if (candidates.some((candidate) => candidate.version === module.version)) {
+        errors.push(`duplicate available module: ${module.name}@${module.version}`);
       } else {
-        byName.set(module.name, module);
+        candidates.push(module);
+        byName.set(module.name, candidates);
       }
     }
   }
@@ -101,15 +110,19 @@ export function verifyLockfile(
   for (const locked of lock.modules) {
     if (locked.version === "none") continue;
 
-    const module = byName.get(locked.name);
-    if (!module) {
+    const candidates = byName.get(locked.name) ?? [];
+    if (candidates.length === 0) {
       errors.push(`missing module: ${locked.name}`);
       continue;
     }
-    if (module.version !== locked.version) {
+    const module = candidates.find((candidate) => candidate.version === locked.version);
+    if (!module) {
       errors.push(
-        `version mismatch for ${locked.name}: lock ${locked.version}, found ${module.version}`,
+        `version mismatch for ${locked.name}: lock ${locked.version}, found ${candidates
+          .map((candidate) => candidate.version)
+          .join(", ")}`,
       );
+      continue;
     }
     if (module.apiVersion !== locked.apiVersion) {
       errors.push(

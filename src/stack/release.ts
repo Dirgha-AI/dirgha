@@ -115,6 +115,7 @@ export function sameStackLock(left: StackLockfile, right: StackLockfile): boolea
     policy: lock.policy,
     evidence: lock.evidence,
     controlPlane: lock.controlPlane,
+    compatibility: lock.compatibility,
     services: lock.services,
   });
   return stable(left) === stable(right);

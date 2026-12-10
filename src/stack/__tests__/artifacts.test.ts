@@ -13,6 +13,7 @@ import { createLockfile } from "../lockfile.js";
 import {
   loadArtifactKeyring,
   signStackArtifact,
+  verifyArtifactContents,
   verifyStackArtifacts,
 } from "../artifacts.js";
 import { stackManifest } from "./fixtures.js";
@@ -135,6 +136,56 @@ describe("stack artifact signatures", () => {
     });
     expect(result.ok).toBe(false);
     expect(result.errors.some((error) => error.includes("escapes the registry directory"))).toBe(true);
+  });
+
+  it("recomputes content digests from bytes without trusted keys", async () => {
+    const directory = await tempDir();
+    const bytes = Buffer.from("content-addressed artifact\n");
+    const keys = keypair();
+    await writeFile(join(directory, "module.bin"), bytes);
+    const module = moduleFor(bytes, keys.privatePem);
+    const result = await verifyArtifactContents(lockFor(module).modules, [module], {
+      registryDir: directory,
+    });
+    expect(result).toMatchObject({
+      ok: true,
+      errors: [],
+      verified: [{ name: "lokahi", digest: `sha256:${createHash("sha256").update(bytes).digest("hex")}` }],
+    });
+  });
+
+  it("names the module when one artifact byte is mutated", async () => {
+    const directory = await tempDir();
+    const bytes = Buffer.from("content-addressed artifact\n");
+    const keys = keypair();
+    const mutated = Buffer.from(bytes);
+    mutated[0] = mutated[0]! ^ 0xff;
+    await writeFile(join(directory, "module.bin"), mutated);
+    const module = moduleFor(bytes, keys.privatePem);
+    const result = await verifyArtifactContents(lockFor(module).modules, [module], {
+      registryDir: directory,
+    });
+    expect(result.ok).toBe(false);
+    expect(result.errors).toHaveLength(1);
+    expect(result.errors[0]).toContain("module lokahi artifact content digest mismatch");
+  });
+
+  it("refuses an unsigned artifact by name when refuseUnsigned is set", async () => {
+    const directory = await tempDir();
+    const bytes = Buffer.from("artifact");
+    const keys = keypair();
+    await writeFile(join(directory, "module.bin"), bytes);
+    const module = moduleFor(bytes, keys.privatePem);
+    const unsigned = { ...module, artifact: { ...module.artifact, signature: undefined } };
+    const result = await verifyStackArtifacts(lockFor(unsigned), [unsigned], {
+      registryDir: directory,
+      keys: { "release-key": keys.publicPem },
+      refuseUnsigned: true,
+    });
+    expect(result.ok).toBe(false);
+    expect(result.errors).toContain(
+      "REFUSE_UNSIGNED: module lokahi artifact is unsigned but compatibility.refuseUnsigned=true",
+    );
   });
 
   it("loads keyrings with relative key files and inline PEM values", async () => {

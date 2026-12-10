@@ -129,7 +129,14 @@ async function processIdentity(pid: number): Promise<string | null> {
   }
 }
 
-async function checkHealth(health: StackServiceHealth, timeoutMs = 1_000): Promise<boolean> {
+/**
+ * Probe a declared service health endpoint (HTTP 2xx or TCP connect).
+ * Exported for `doctor --strict` control-plane reachability checks.
+ */
+export async function checkStackServiceHealth(
+  health: StackServiceHealth,
+  timeoutMs = 1_000,
+): Promise<boolean> {
   if (health.type === "http") {
     try {
       const response = await fetch(health.url, { signal: AbortSignal.timeout(timeoutMs) });
@@ -166,7 +173,7 @@ async function waitForHealth(
     if (child.exitCode !== null || child.signalCode !== null || child.pid === undefined) {
       throw new Error("service exited before becoming healthy");
     }
-    if (await checkHealth(service.health)) {
+    if (await checkStackServiceHealth(service.health)) {
       await delay(HEALTH_STABILITY_WINDOW_MS);
       if (child.exitCode !== null || child.signalCode !== null || child.pid === undefined) {
         throw new Error("service exited before becoming healthy");
@@ -369,7 +376,7 @@ export async function stackServicesStatus(
     const identity = await processIdentity(service.pid);
     const running = identity !== null && identity === service.processIdentity;
     const health = service.health
-      ? (running && await checkHealth(service.health) ? "healthy" : "unhealthy")
+      ? (running && await checkStackServiceHealth(service.health) ? "healthy" : "unhealthy")
       : (running ? "unknown" : "disabled");
     services.push({ name: service.name, pid: service.pid, running, health });
   }

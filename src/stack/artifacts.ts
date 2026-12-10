@@ -19,7 +19,7 @@ import {
 import { readFile, realpath } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { sha256Hex } from "../safety/lokahi-crypto.js";
-import type { StackLockfile, StackModuleManifest } from "./types.js";
+import type { ResolvedStackModule, StackLockfile, StackModuleManifest } from "./types.js";
 
 const SIGNATURE_RE = /^[A-Za-z0-9_-]{86}$/;
 
@@ -48,6 +48,50 @@ export interface StackArtifactVerification {
 export interface StackArtifactVerificationOptions {
   readonly registryDir: string;
   readonly keys: ArtifactKeyring;
+  /**
+   * Refuse an active module whose artifact carries no signature, by name
+   * (`REFUSE_UNSIGNED: ...`). Set from `compatibility.refuseUnsigned`.
+   */
+  readonly refuseUnsigned?: boolean;
+}
+
+export interface StackContentVerificationOptions {
+  readonly registryDir: string;
+}
+
+function moduleIndex(
+  availableModules: readonly StackModuleManifest[],
+  errors: string[],
+): Map<string, StackModuleManifest[]> {
+  const byName = new Map<string, StackModuleManifest[]>();
+  for (const module of availableModules) {
+    const candidates = byName.get(module.name) ?? [];
+    if (candidates.some((candidate) => candidate.version === module.version)) {
+      errors.push(`duplicate available module: ${module.name}@${module.version}`);
+    } else {
+      candidates.push(module);
+      byName.set(module.name, candidates);
+    }
+  }
+  return byName;
+}
+
+function findLockedCandidate(
+  byName: ReadonlyMap<string, readonly StackModuleManifest[]>,
+  locked: ResolvedStackModule,
+): StackModuleManifest | undefined {
+  return byName.get(locked.name)?.find((candidate) => candidate.version === locked.version);
+}
+
+function lockedCandidateError(
+  byName: ReadonlyMap<string, readonly StackModuleManifest[]>,
+  locked: ResolvedStackModule,
+): string {
+  const candidates = byName.get(locked.name) ?? [];
+  if (candidates.length === 0) return `missing module: ${locked.name}`;
+  return `module ${locked.name} version mismatch: lock ${locked.version}, available ${candidates
+    .map((candidate) => candidate.version)
+    .join(", ")}`;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -115,17 +159,13 @@ export async function verifyStackArtifacts(
 ): Promise<StackArtifactVerification> {
   const errors: string[] = [];
   const verified: VerifiedStackArtifact[] = [];
-  const byName = new Map<string, StackModuleManifest>();
-  for (const module of availableModules) {
-    if (byName.has(module.name)) errors.push(`duplicate available module: ${module.name}`);
-    else byName.set(module.name, module);
-  }
+  const byName = moduleIndex(availableModules, errors);
 
   for (const locked of lock.modules) {
     if (locked.version === "none") continue;
-    const module = byName.get(locked.name);
+    const module = findLockedCandidate(byName, locked);
     if (!module) {
-      errors.push(`missing module: ${locked.name}`);
+      errors.push(lockedCandidateError(byName, locked));
       continue;
     }
     const artifact = locked.artifact;
@@ -140,6 +180,12 @@ export async function verifyStackArtifacts(
       (module.artifact.signature ?? null) !== (artifact.signature ?? null)
     ) {
       errors.push(`module ${locked.name} artifact differs from the lockfile`);
+      continue;
+    }
+    if (options.refuseUnsigned && !artifact.signature) {
+      errors.push(
+        `REFUSE_UNSIGNED: module ${locked.name} artifact is unsigned but compatibility.refuseUnsigned=true`,
+      );
       continue;
     }
     if (!artifact.path || !artifact.signature) {
@@ -185,6 +231,77 @@ export async function verifyStackArtifacts(
     }
     if (moduleErrors.length > 0) {
       errors.push(...moduleErrors.map((message) => `module ${locked.name} ${message}`));
+      continue;
+    }
+    verified.push({
+      name: locked.name,
+      version: locked.version,
+      digest: artifact.digest,
+      signatureRef: artifact.signatureRef,
+    });
+  }
+
+  return { ok: errors.length === 0, verified, errors };
+}
+
+/**
+ * Recompute each locked artifact's digest from its exact registry bytes and
+ * compare it with the lock. This is the content check behind
+ * `doctor --strict`: a single mutated byte fails by module name, with no
+ * trusted keys required. Signature verification stays in
+ * `verifyStackArtifacts` for callers that hold keys.
+ */
+export async function verifyArtifactContents(
+  lockedModules: readonly ResolvedStackModule[],
+  availableModules: readonly StackModuleManifest[],
+  options: StackContentVerificationOptions,
+): Promise<StackArtifactVerification> {
+  const errors: string[] = [];
+  const verified: VerifiedStackArtifact[] = [];
+  const byName = moduleIndex(availableModules, errors);
+
+  for (const locked of lockedModules) {
+    if (locked.version === "none") continue;
+    const module = findLockedCandidate(byName, locked);
+    if (!module) {
+      errors.push(lockedCandidateError(byName, locked));
+      continue;
+    }
+    const artifact = locked.artifact;
+    if (!artifact) {
+      errors.push(`module ${locked.name} has no locked artifact`);
+      continue;
+    }
+    if (
+      module.artifact.digest !== artifact.digest ||
+      module.artifact.signatureRef !== artifact.signatureRef ||
+      (module.artifact.path ?? null) !== (artifact.path ?? null) ||
+      (module.artifact.signature ?? null) !== (artifact.signature ?? null)
+    ) {
+      errors.push(`module ${locked.name} artifact differs from the lockfile`);
+      continue;
+    }
+    if (!artifact.path) {
+      errors.push(`module ${locked.name} must declare artifact.path for content verification`);
+      continue;
+    }
+    const artifactPath = await confinedArtifactPath(options.registryDir, artifact.path);
+    if (!artifactPath) {
+      errors.push(`module ${locked.name} artifact path escapes the registry directory`);
+      continue;
+    }
+    let bytes: Buffer;
+    try {
+      bytes = await readFile(artifactPath);
+    } catch (error) {
+      errors.push(`module ${locked.name} artifact could not be read: ${error instanceof Error ? error.message : String(error)}`);
+      continue;
+    }
+    const actualDigest = `sha256:${sha256Hex(bytes)}`;
+    if (actualDigest !== artifact.digest) {
+      errors.push(
+        `module ${locked.name} artifact content digest mismatch: lock ${artifact.digest}, found ${actualDigest}`,
+      );
       continue;
     }
     verified.push({
