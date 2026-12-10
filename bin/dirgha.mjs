@@ -371,15 +371,26 @@ async function main() {
     }
   }
 
-  if (cmd === "doctor" && !args.includes("--v1")) {
+  // `--strict` in a stack directory gates on the stack (manifest
+  // resolution, artifact content digests, refuseUnsigned, lock, policy,
+  // control-plane) — that lives in the TypeScript doctor subcommand, so
+  // fall through to dist dispatch when a stack manifest is present.
+  const strictStackDoctor =
+    args.includes("--strict") &&
+    ["dirgha.stack.json", "dirgha.stack.yaml", "dirgha.stack.yml"].some((name) =>
+      fs.existsSync(path.join(process.cwd(), name)),
+    );
+
+  if (cmd === "doctor" && !args.includes("--v1") && !strictStackDoctor) {
     // `--help` describes; it never runs diagnostics as a side effect
     // (audit F12: `doctor --help` used to execute doctor and exit 1).
     if (args.includes("--help") || args.includes("-h")) {
       console.log(
-        "usage: dirgha doctor [--json] [--v1]\n" +
+        "usage: dirgha doctor [--json] [--strict] [--v1]\n" +
           "  Prints environment diagnostics (kernel, WASM gate, providers) as JSON.\n" +
-          "  --json   Accepted for symmetry; doctor output is always JSON.\n" +
-          "  --v1     Run the extended v1 diagnostic suite instead.",
+          "  --json     Accepted for symmetry; doctor output is always JSON.\n" +
+          "  --strict   With a stack manifest present, gate on stack checks instead.\n" +
+          "  --v1       Run the extended v1 diagnostic suite instead.",
       );
       return;
     }

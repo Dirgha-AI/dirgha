@@ -8,13 +8,17 @@
  */
 
 import { readFile, writeFile } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { stderr, stdout } from "node:process";
 import type { Subcommand, SubcommandCtx } from "./index.js";
 import {
   createLockfile,
   doctorStack,
+  doctorStackStrict,
+  normalizeStackProfile,
+  presetStackManifest,
   resolveStack,
+  signLockfile,
   verifyLockfile,
   stackServicesStatePath,
   stackServicesStatus,
@@ -33,6 +37,7 @@ import {
   type ArtifactKeyring,
 } from "../../stack/index.js";
 import {
+  findStackFiles,
   loadLockfile,
   loadModuleManifests,
   loadStackManifest,
@@ -44,15 +49,27 @@ const HELP = `Usage: dirgha stack <command> [options]
 
 Commands:
   resolve <manifest.json> <modules.json> [--out <lock.json>]
-      Resolve exact module versions/APIs and print the lockfile as JSON.
+      Resolve module versions/APIs (exact pins or semver ranges such as
+      ^1.3.3) and print the lockfile as JSON. Ranges resolve to the highest
+      satisfying version; the lock records that exact version.
   verify <lock.json> <modules.json> --key <public.pem> --key-id <id>
-      Verify the lockfile, artifact digests and Ed25519 signatures.
-      --keys <keyring.json> may replace --key/--key-id for multiple signers.
-  doctor <manifest.json> <modules.json>
+      Verify the lockfile, artifact content digests recomputed from bytes
+      and Ed25519 signatures. --keys <keyring.json> may replace
+      --key/--key-id for multiple signers. A lock or manifest with
+      compatibility.refuseUnsigned=true is refused by name when unsigned.
+  doctor <manifest.json> <modules.json> [--strict]
       Report compatibility and declared module health metadata as JSON.
-  up <manifest.json> <modules.json> [--dry-run] [--key <public.pem> --key-id <id>]
+      --strict also recomputes artifact content digests from bytes, enforces
+      refuseUnsigned, checks lock drift, stale policy and control-plane
+      reachability; failures exit non-zero and name the artifact/module.
+  up <manifest.json> <modules.json> [--profile solo] [--dry-run] [--key <public.pem> --key-id <id>]
       Verify active module artifacts, start configured services, health-check
       them and persist their PIDs and current lock. --dry-run does not require keys.
+      --profile solo|developer|safe-dev|team|enterprise|robotics selects a
+      preset when no manifest file is present and must otherwise match the
+      manifest profile (solo maps to developer).
+  sign-lock <lock.json> --key <private.pem> [--key-id <id>] [--out <path>]
+      Ed25519-sign a lockfile in place (or to --out) for provenance pinning.
   upgrade <manifest.json> <modules.json> --key <public.pem> --key-id <id>
       Verify a candidate release, replace running services and keep the prior
       lock for rollback. A failed upgrade restores the prior release.
@@ -73,10 +90,15 @@ Options:
   --key <path>        Ed25519 key PEM (public for verify/up, private for sign-artifact).
   --key-id <id>       Signer reference bound to --key.
   --keys <path>       JSON keyring mapping signer references to public keys.
+  --profile <name>    Stack profile preset: solo|developer|safe-dev|team|enterprise|robotics.
+  --strict            Doctor only: gate the exit code on content/policy/control-plane checks.
   --json              Accepted for explicit machine-readable output; output is JSON by default.
   --help, -h          Show this help.
 
 Manifests and module registries accept JSON or the supported YAML subset.
+When positional paths are omitted, dirgha.stack.json|yaml|yml and
+modules.json|yaml|yml are discovered in the working directory (modules may
+also sit beside the manifest), and the lock defaults to .dirgha/stack.lock.json.
 Services are spawned without a shell. A manifest must explicitly declare them.
 Active modules must declare artifact.path and artifact.signature for verify/up.
 `;
@@ -89,8 +111,8 @@ interface ParsedStackArgs {
   readonly errors: string[];
 }
 
-const VALUE_FLAGS = new Set(["manifest", "modules", "lock", "out", "key", "key-id", "keys"]);
-const BOOLEAN_FLAGS = new Set(["dry-run", "json", "help", "h"]);
+const VALUE_FLAGS = new Set(["manifest", "modules", "lock", "out", "key", "key-id", "keys", "profile"]);
+const BOOLEAN_FLAGS = new Set(["dry-run", "json", "help", "h", "strict"]);
 
 function parseStackArgs(argv: string[]): ParsedStackArgs {
   const positionals: string[] = [];
@@ -158,6 +180,44 @@ function inputPaths(
   };
 }
 
+/**
+ * Positional/flag paths first, then working-directory discovery
+ * (`dirgha.stack.*`, `modules.*`, and modules beside the manifest).
+ */
+async function discoverInputs(
+  parsed: ParsedStackArgs,
+  ctx: SubcommandCtx,
+): Promise<{ manifestPath?: string; modulesPath?: string }> {
+  const explicit = inputPaths(parsed);
+  if (explicit.manifestPath && explicit.modulesPath) return explicit;
+  const found = await findStackFiles(ctx.cwd);
+  const manifestPath = explicit.manifestPath ?? found.manifestPath;
+  let modulesPath = explicit.modulesPath ?? found.modulesPath;
+  if (!modulesPath && manifestPath) {
+    const beside = await findStackFiles(dirname(resolve(ctx.cwd, manifestPath)));
+    modulesPath = beside.modulesPath;
+  }
+  return { manifestPath, modulesPath };
+}
+
+/** Error when `--profile` is unknown or disagrees with the manifest profile. */
+function profileFlagError(parsed: ParsedStackArgs, manifest: StackManifest): string | null {
+  const raw = flagPath(parsed.flags, "profile");
+  if (!raw) return null;
+  const normalized = normalizeStackProfile(raw);
+  if (!normalized) {
+    return `unknown stack profile: ${raw} (expected solo|developer|safe-dev|team|enterprise|robotics)`;
+  }
+  if (normalized !== manifest.profile) {
+    return `profile mismatch: manifest profile ${manifest.profile} does not match --profile ${raw} (solo maps to developer)`;
+  }
+  return null;
+}
+
+function refuseUnsignedMessage(context: string): string {
+  return `REFUSE_UNSIGNED: stack requires signed artifacts (compatibility.refuseUnsigned=true); artifact verification requires --key with --key-id or --keys ${context}`;
+}
+
 async function verificationKeys(
   parsed: ParsedStackArgs,
   activeModules: readonly ResolvedStackModule[],
@@ -190,7 +250,7 @@ function fail(error: unknown): number {
 
 async function runResolve(parsed: ParsedStackArgs, ctx: SubcommandCtx): Promise<number> {
   if (parsed.positionals.length > 2) return fail("resolve accepts one manifest and one module registry");
-  const paths = inputPaths(parsed);
+  const paths = await discoverInputs(parsed, ctx);
   if (!paths.manifestPath || !paths.modulesPath) {
     return fail("usage: dirgha stack resolve <manifest.json> <modules.json> [--out <lock.json>]");
   }
@@ -206,8 +266,9 @@ async function runResolve(parsed: ParsedStackArgs, ctx: SubcommandCtx): Promise<
 
 async function runVerify(parsed: ParsedStackArgs, ctx: SubcommandCtx): Promise<number> {
   if (parsed.positionals.length > 2) return fail("verify accepts one lockfile and one module registry");
-  const lockPath = parsed.positionals[0] ?? flagPath(parsed.flags, "lock");
-  const modulesPath = parsed.positionals[1] ?? flagPath(parsed.flags, "modules");
+  const found = await findStackFiles(ctx.cwd);
+  const lockPath = parsed.positionals[0] ?? flagPath(parsed.flags, "lock") ?? found.lockPath;
+  const modulesPath = parsed.positionals[1] ?? flagPath(parsed.flags, "modules") ?? found.modulesPath;
   if (!lockPath || !modulesPath) {
     return fail("usage: dirgha stack verify <lock.json> <modules.json>");
   }
@@ -222,12 +283,18 @@ async function runVerify(parsed: ParsedStackArgs, ctx: SubcommandCtx): Promise<n
   }
   const activeModules = lock.modules.filter((module) => module.version !== "none");
   const keys = await verificationKeys(parsed, activeModules, ctx);
+  const refuseUnsigned = lock.compatibility?.refuseUnsigned === true;
   if (activeModules.length > 0 && Object.keys(keys).length === 0) {
-    return fail("artifact verification requires --key with --key-id or --keys");
+    return fail(
+      refuseUnsigned
+        ? refuseUnsignedMessage("")
+        : "artifact verification requires --key with --key-id or --keys",
+    );
   }
   const artifacts = await verifyStackArtifacts(lock, modules, {
     registryDir: dirname(modulesPathAbsolute),
     keys,
+    refuseUnsigned,
   });
   printJson({ ...result, ok: artifacts.ok, errors: artifacts.errors, artifacts });
   return artifacts.ok ? 0 : 1;
@@ -235,14 +302,51 @@ async function runVerify(parsed: ParsedStackArgs, ctx: SubcommandCtx): Promise<n
 
 async function runDoctor(parsed: ParsedStackArgs, ctx: SubcommandCtx): Promise<number> {
   if (parsed.positionals.length > 2) return fail("doctor accepts one manifest and one module registry");
-  const paths = inputPaths(parsed);
+  const paths = await discoverInputs(parsed, ctx);
   if (!paths.manifestPath || !paths.modulesPath) {
     return fail("usage: dirgha stack doctor <manifest.json> <modules.json>");
   }
 
   const manifest = await loadStackManifest(absolutePath(ctx.cwd, paths.manifestPath));
-  const modules = await loadModuleManifests(absolutePath(ctx.cwd, paths.modulesPath));
-  const report = doctorStack(manifest, modules);
+  const profileError = profileFlagError(parsed, manifest);
+  if (profileError) return fail(profileError);
+  const modulesPathAbsolute = absolutePath(ctx.cwd, paths.modulesPath);
+  const modules = await loadModuleManifests(modulesPathAbsolute);
+  if (parsed.flags.strict !== true) {
+    const report = doctorStack(manifest, modules);
+    printJson(report);
+    return report.ok ? 0 : 1;
+  }
+
+  const found = await findStackFiles(ctx.cwd);
+  const lockPath = flagPath(parsed.flags, "lock") ?? found.lockPath;
+  let lock;
+  if (lockPath) {
+    try {
+      lock = await loadLockfile(absolutePath(ctx.cwd, lockPath));
+    } catch (error) {
+      printJson({
+        ok: false,
+        strict: true,
+        errors: [`stack lock unreadable: ${error instanceof Error ? error.message : String(error)}`],
+      });
+      return 1;
+    }
+  }
+  let keys: ArtifactKeyring = {};
+  if (flagPath(parsed.flags, "key") || flagPath(parsed.flags, "keys")) {
+    const resolution = resolveStack(manifest, modules);
+    keys = await verificationKeys(
+      parsed,
+      resolution.resolved.filter((module) => module.version !== "none"),
+      ctx,
+    );
+  }
+  const report = await doctorStackStrict(manifest, modules, {
+    registryDir: dirname(modulesPathAbsolute),
+    keys,
+    ...(lock ? { lock } : {}),
+  });
   printJson(report);
   return report.ok ? 0 : 1;
 }
@@ -289,13 +393,36 @@ function dryRunPlan(
 
 async function runUp(parsed: ParsedStackArgs, ctx: SubcommandCtx): Promise<number> {
   if (parsed.positionals.length > 2) return fail("up accepts one manifest and one module registry");
-  const paths = inputPaths(parsed);
-  if (!paths.manifestPath || !paths.modulesPath) {
+  const paths = await discoverInputs(parsed, ctx);
+  const rawProfile = flagPath(parsed.flags, "profile");
+  let manifest: StackManifest;
+  let manifestPath: string;
+  if (paths.manifestPath) {
+    manifestPath = absolutePath(ctx.cwd, paths.manifestPath);
+    manifest = await loadStackManifest(manifestPath);
+    const profileError = profileFlagError(parsed, manifest);
+    if (profileError) return fail(profileError);
+  } else if (rawProfile) {
+    const preset = presetStackManifest(rawProfile);
+    if (!preset) {
+      return fail(
+        `unknown stack profile: ${rawProfile} (expected solo|developer|safe-dev|team|enterprise|robotics)`,
+      );
+    }
+    manifest = preset;
+    manifestPath = join(ctx.cwd, "dirgha.stack.json");
+  } else if (paths.modulesPath) {
+    return fail(
+      "usage: dirgha stack up <manifest.json> <modules.json> [--dry-run] (or --profile solo with a discovered modules.json)",
+    );
+  } else {
     return fail("usage: dirgha stack up <manifest.json> <modules.json> [--dry-run]");
   }
-
-  const manifestPath = absolutePath(ctx.cwd, paths.manifestPath);
-  const manifest = await loadStackManifest(manifestPath);
+  if (!paths.modulesPath) {
+    return fail(
+      "module registry not found: pass <modules.json>, --modules, or place modules.json beside the manifest",
+    );
+  }
   const modulesPathAbsolute = absolutePath(ctx.cwd, paths.modulesPath);
   const modules = await loadModuleManifests(modulesPathAbsolute);
   const resolution = resolveStack(manifest, modules);
@@ -310,13 +437,19 @@ async function runUp(parsed: ParsedStackArgs, ctx: SubcommandCtx): Promise<numbe
 
   const activeModules = resolution.resolved.filter((module) => module.version !== "none");
   const keys = await verificationKeys(parsed, activeModules, ctx);
+  const refuseUnsigned = manifest.compatibility?.refuseUnsigned === true;
   if (activeModules.length > 0 && Object.keys(keys).length === 0) {
-    return fail("artifact verification requires --key with --key-id or --keys before services start");
+    return fail(
+      refuseUnsigned
+        ? refuseUnsignedMessage("before services start")
+        : "artifact verification requires --key with --key-id or --keys before services start",
+    );
   }
   const lock = createLockfile(manifest, modules);
   const artifacts = await verifyStackArtifacts(lock, modules, {
     registryDir: dirname(modulesPathAbsolute),
     keys,
+    refuseUnsigned,
   });
   if (!artifacts.ok) {
     printJson({ ok: false, dryRun: false, artifacts, errors: artifacts.errors });
@@ -352,7 +485,7 @@ async function runUp(parsed: ParsedStackArgs, ctx: SubcommandCtx): Promise<numbe
 
 async function runUpgrade(parsed: ParsedStackArgs, ctx: SubcommandCtx): Promise<number> {
   if (parsed.positionals.length > 2) return fail("upgrade accepts one manifest and one module registry");
-  const paths = inputPaths(parsed);
+  const paths = await discoverInputs(parsed, ctx);
   if (!paths.manifestPath || !paths.modulesPath) {
     return fail("usage: dirgha stack upgrade <manifest.json> <modules.json> --key <public.pem> --key-id <id>");
   }
@@ -373,13 +506,19 @@ async function runUpgrade(parsed: ParsedStackArgs, ctx: SubcommandCtx): Promise<
 
   const activeModules = resolution.resolved.filter((module) => module.version !== "none");
   const keys = await verificationKeys(parsed, activeModules, ctx);
+  const refuseUnsigned = manifest.compatibility?.refuseUnsigned === true;
   if (activeModules.length > 0 && Object.keys(keys).length === 0) {
-    return fail("artifact verification requires --key with --key-id or --keys before upgrade");
+    return fail(
+      refuseUnsigned
+        ? refuseUnsignedMessage("before upgrade")
+        : "artifact verification requires --key with --key-id or --keys before upgrade",
+    );
   }
   const lock = createLockfile(manifest, modules);
   const artifacts = await verifyStackArtifacts(lock, modules, {
     registryDir: dirname(modulesPathAbsolute),
     keys,
+    refuseUnsigned,
   });
   if (!artifacts.ok) {
     printJson({ ok: false, artifacts, errors: artifacts.errors });
@@ -421,12 +560,18 @@ async function runRollback(parsed: ParsedStackArgs, ctx: SubcommandCtx): Promise
   }
   const activeModules = lock.modules.filter((module) => module.version !== "none");
   const keys = await verificationKeys(parsed, activeModules, ctx);
+  const refuseUnsigned = lock.compatibility?.refuseUnsigned === true;
   if (activeModules.length > 0 && Object.keys(keys).length === 0) {
-    return fail("artifact verification requires --key with --key-id or --keys before rollback");
+    return fail(
+      refuseUnsigned
+        ? refuseUnsignedMessage("before rollback")
+        : "artifact verification requires --key with --key-id or --keys before rollback",
+    );
   }
   const artifacts = await verifyStackArtifacts(lock, modules, {
     registryDir: dirname(release.previous.modulesPath),
     keys,
+    refuseUnsigned,
   });
   if (!artifacts.ok) {
     printJson({ ok: false, artifacts, errors: artifacts.errors });
@@ -456,6 +601,19 @@ async function runSignArtifact(parsed: ParsedStackArgs, ctx: SubcommandCtx): Pro
   return 0;
 }
 
+async function runSignLock(parsed: ParsedStackArgs, ctx: SubcommandCtx): Promise<number> {
+  if (parsed.positionals.length !== 1) return fail("sign-lock accepts one lockfile");
+  const keyPath = flagPath(parsed.flags, "key");
+  if (!keyPath) return fail("usage: dirgha stack sign-lock <lock.json> --key <private.pem> [--key-id <id>] [--out <path>]");
+  const lockPath = absolutePath(ctx.cwd, parsed.positionals[0]!);
+  const lock = await loadLockfile(lockPath);
+  const signed = signLockfile(lock, await loadArtifactKey(absolutePath(ctx.cwd, keyPath)), flagPath(parsed.flags, "key-id"));
+  const outPath = flagPath(parsed.flags, "out");
+  await writeLockfile(outPath ? absolutePath(ctx.cwd, outPath) : lockPath, signed);
+  printJson(signed);
+  return 0;
+}
+
 export const stackSubcommand: Subcommand = {
   name: "stack",
   description: "Resolve, verify, sign, run, upgrade and roll back stack releases",
@@ -479,6 +637,7 @@ export const stackSubcommand: Subcommand = {
       if (command === "down") return await runDown(parsed, ctx);
       if (command === "status") return await runStatus(parsed, ctx);
       if (command === "sign-artifact") return await runSignArtifact(parsed, ctx);
+      if (command === "sign-lock") return await runSignLock(parsed, ctx);
       stderr.write(`Unknown stack subcommand: "${command}"\n${HELP}`);
       return 2;
     } catch (error) {

@@ -8,6 +8,7 @@
  */
 
 import { isValidProfile } from "../safety/modules-config.js";
+import { isValidVersionRange } from "./semver.js";
 import {
   STACK_CONTRACT,
   STACK_LOCK_SCHEMA,
@@ -55,6 +56,22 @@ function validatePolicy(document: unknown, path: string): string[] {
   }
   if (document.digest !== undefined && !isSha256Digest(document.digest)) {
     errors.push(`${path}.digest must be a sha256 digest`);
+  }
+  if (
+    document.expiresAt !== undefined &&
+    (typeof document.expiresAt !== "string" || Number.isNaN(Date.parse(document.expiresAt)))
+  ) {
+    errors.push(`${path}.expiresAt must be an ISO timestamp string`);
+  }
+  return errors;
+}
+
+function validateCompatibility(document: unknown, path: string): string[] {
+  if (document === undefined) return [];
+  if (!isObject(document)) return [`${path} must be an object`];
+  const errors: string[] = [];
+  if (document.refuseUnsigned !== undefined && typeof document.refuseUnsigned !== "boolean") {
+    errors.push(`${path}.refuseUnsigned must be a boolean`);
   }
   return errors;
 }
@@ -156,6 +173,10 @@ export function validateStackManifest(document: unknown): string[] {
       }
       if (!isNonEmptyString(constraint.version)) {
         errors.push(`${path}.version must be a non-empty string`);
+      } else if (constraint.version !== "none" && !isValidVersionRange(constraint.version)) {
+        errors.push(
+          `${path}.version is not a valid semver version or range: ${constraint.version}`,
+        );
       }
       if (!isPositiveInteger(constraint.api)) {
         errors.push(`${path}.api must be a positive integer`);
@@ -178,6 +199,7 @@ export function validateStackManifest(document: unknown): string[] {
   errors.push(...validatePolicy(document.policy, "stack manifest.policy"));
   errors.push(...validateEvidence(document.evidence, "stack manifest.evidence"));
   errors.push(...validateControlPlane(document.controlPlane, "stack manifest.controlPlane"));
+  errors.push(...validateCompatibility(document.compatibility, "stack manifest.compatibility"));
   errors.push(...validateServices(document.services, "stack manifest.services"));
   return errors;
 }
@@ -337,6 +359,7 @@ export function validateStackLockfile(document: unknown): string[] {
   if (document.controlPlane !== undefined) {
     errors.push(...validateControlPlane(document.controlPlane, "stack lock.controlPlane"));
   }
+  errors.push(...validateCompatibility(document.compatibility, "stack lock.compatibility"));
   errors.push(...validateServices(document.services, "stack lock.services"));
   return errors;
 }
@@ -354,5 +377,6 @@ export function cloneResolvedModule(module: ResolvedStackModule): ResolvedStackM
     apiVersion: module.apiVersion,
     artifact: module.artifact ? { ...module.artifact } : null,
     ...(module.source ? { source: { ...module.source } } : {}),
+    ...(module.requestedVersion ? { requestedVersion: module.requestedVersion } : {}),
   };
 }

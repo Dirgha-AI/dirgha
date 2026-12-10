@@ -4,6 +4,7 @@
  * Licensed under the Apache License, Version 2.0.
  */
 
+import { compareVersions, isExactVersionRange, parseVersion, satisfiesRange } from "./semver.js";
 import {
   isNonEmptyString,
   isObject,
@@ -40,9 +41,14 @@ function disabledModule(name: string, api: number): ResolvedStackModule {
 /**
  * Resolve desired state against the available module registry.
  *
- * Every active module must match the exact version and API, carry a valid
+ * A constraint version is either exact or a semver range (`^1.3.3`,
+ * `~1.4.0`, `>=1.0.0 <2.0.0`, ...). Ranges resolve to the highest satisfying
+ * candidate; the resolution records that exact version so the lockfile stays
+ * an exact pin. Every active module must match the API, carry a valid
  * SHA-256 artifact digest and a signer identity, and satisfy any optional
- * desired-state capability, signer, digest or source-commit pin.
+ * desired-state capability, signer, digest or source-commit pin. When the
+ * manifest sets `compatibility.refuseUnsigned`, an active module without an
+ * artifact signature is refused by name.
  */
 export function resolveStack(
   manifest: StackManifest,
@@ -55,17 +61,19 @@ export function resolveStack(
   errors.push(...validateStackManifest(manifest));
   if (errors.length > 0) return { ok: false, resolved, compatibility, errors };
 
-  const byName = new Map<string, StackModuleManifest>();
+  const byName = new Map<string, StackModuleManifest[]>();
   for (const [index, module] of availableModules.entries()) {
     const moduleErrors = validateStackModuleManifest(module, `module registry[${index}]`);
     errors.push(...moduleErrors);
-    if (isObject(module) && isNonEmptyString(module.name)) {
-      if (byName.has(module.name)) {
-        errors.push(`duplicate available module: ${module.name}`);
+    if (isObject(module) && isNonEmptyString(module.name) && isNonEmptyString(module.version)) {
+      // Multiple versions of one module may be present (range resolution
+      // picks among them); the same name+version twice is ambiguous.
+      const candidates = byName.get(module.name) ?? [];
+      if (candidates.some((candidate) => candidate.version === module.version)) {
+        errors.push(`duplicate available module: ${module.name}@${module.version}`);
       } else {
-        // Keep a named module visible for precise compatibility diagnostics.
-        // Its validation errors already make the overall resolution fail.
-        byName.set(module.name, module);
+        candidates.push(module);
+        byName.set(module.name, candidates);
       }
     }
   }
@@ -84,25 +92,54 @@ export function resolveStack(
       continue;
     }
 
-    const module = byName.get(name);
-    if (!module) {
+    const candidates = byName.get(name) ?? [];
+    if (candidates.length === 0) {
       moduleErrors.push(`missing module: ${name}`);
       compatibility.push({ name, compatible: false, checks, errors: moduleErrors });
       errors.push(...moduleErrors);
       continue;
     }
 
+    // Version selection: exact pins match by string; ranges resolve to the
+    // highest satisfying candidate. On mismatch keep the first candidate so
+    // the remaining checks still produce precise diagnostics.
+    const exact = isExactVersionRange(constraint.version);
+    let module: StackModuleManifest;
+    if (exact) {
+      module = candidates.find((candidate) => candidate.version === constraint.version) ?? candidates[0]!;
+      checks.version = module.version === constraint.version;
+      if (!checks.version) {
+        moduleErrors.push(
+          `module ${name} version mismatch: want ${constraint.version}, found ${module.version}`,
+        );
+      }
+    } else {
+      const satisfying = candidates.filter((candidate) =>
+        satisfiesRange(candidate.version, constraint.version),
+      );
+      if (satisfying.length > 0) {
+        module = satisfying.reduce((best, candidate) => {
+          const bestParsed = parseVersion(best.version);
+          const candidateParsed = parseVersion(candidate.version);
+          return bestParsed && candidateParsed && compareVersions(candidateParsed, bestParsed) > 0
+            ? candidate
+            : best;
+        });
+        checks.version = true;
+      } else {
+        module = candidates[0]!;
+        checks.version = false;
+        moduleErrors.push(
+          `module ${name} version ${module.version} does not satisfy range ${constraint.version}` +
+            ` (available: ${candidates.map((candidate) => candidate.version).join(", ")})`,
+        );
+      }
+    }
+
     checks.api = module.apiVersion === constraint.api;
     if (!checks.api) {
       moduleErrors.push(
         `module ${name} API mismatch: want ${constraint.api}, found ${module.apiVersion}`,
-      );
-    }
-
-    checks.version = module.version === constraint.version;
-    if (!checks.version) {
-      moduleErrors.push(
-        `module ${name} version mismatch: want ${constraint.version}, found ${module.version}`,
       );
     }
 
@@ -126,6 +163,12 @@ export function resolveStack(
       checks.signer = false;
       moduleErrors.push(
         `module ${name} signer mismatch: want ${constraint.signatureRef}, found ${module.artifact.signatureRef}`,
+      );
+    }
+
+    if (manifest.compatibility?.refuseUnsigned === true && !isNonEmptyString(module.artifact?.signature)) {
+      moduleErrors.push(
+        `REFUSE_UNSIGNED: module ${name} artifact is unsigned but compatibility.refuseUnsigned=true`,
       );
     }
 
@@ -157,6 +200,7 @@ export function resolveStack(
         apiVersion: module.apiVersion,
         artifact: { ...module.artifact },
         ...(sourceFor(module) ? { source: sourceFor(module) } : {}),
+        ...(!exact ? { requestedVersion: constraint.version } : {}),
       });
     }
   }

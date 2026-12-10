@@ -19,6 +19,19 @@ export interface StackPolicy {
   readonly pack: string;
   readonly mode?: StackPolicyMode;
   readonly digest?: string;
+  /** ISO timestamp after which this policy bundle is stale and must be refused. */
+  readonly expiresAt?: string;
+  readonly [key: string]: unknown;
+}
+
+/**
+ * Signature enforcement for the stack. When `refuseUnsigned` is true, an
+ * active module without an Ed25519 artifact signature — or a lock without a
+ * lock signature where one is required — is refused by name
+ * (`REFUSE_UNSIGNED: ...`), never silently accepted.
+ */
+export interface StackCompatibility {
+  readonly refuseUnsigned?: boolean;
   readonly [key: string]: unknown;
 }
 
@@ -48,7 +61,12 @@ export interface StackService {
 }
 
 export interface StackModuleConstraint {
-  /** Exact product version, or "none" for an explicitly disabled module. */
+  /**
+   * Exact product version, a semver range (e.g. `^1.3.3`, `~1.4.0`,
+   * `>=1.0.0 <2.0.0`), or "none" for an explicitly disabled module.
+   * Ranges resolve to the highest satisfying available version and the lock
+   * records that exact version.
+   */
   readonly version: string;
   /** Exact module API major. */
   readonly api: number;
@@ -70,6 +88,7 @@ export interface StackManifest {
   readonly policy: StackPolicy;
   readonly evidence: StackEvidence;
   readonly controlPlane: StackControlPlane;
+  readonly compatibility?: StackCompatibility;
   readonly services?: Readonly<Record<string, StackService>>;
 }
 
@@ -99,10 +118,13 @@ export interface StackModuleManifest {
 
 export interface ResolvedStackModule {
   readonly name: string;
+  /** Exact resolved version (the lock pin), even when the manifest used a range. */
   readonly version: string;
   readonly apiVersion: number;
   readonly artifact: ModuleArtifact | null;
   readonly source?: StackModuleSource;
+  /** The manifest range this was resolved from, when it was not an exact version. */
+  readonly requestedVersion?: string;
 }
 
 export interface ModuleCompatibility {
@@ -133,6 +155,7 @@ export interface StackLockfile {
   readonly policy?: StackPolicy;
   readonly evidence?: StackEvidence;
   readonly controlPlane?: StackControlPlane;
+  readonly compatibility?: StackCompatibility;
   readonly services?: Readonly<Record<string, StackService>>;
   readonly signature?: StackLockSignature;
 }
@@ -186,4 +209,29 @@ export interface StackDoctorReport {
 
 export interface CreateLockfileOptions {
   readonly createdAt?: string;
+}
+
+export type StackDoctorCheckStatus = "pass" | "fail" | "warn";
+
+export interface StackDoctorCheck {
+  readonly name: string;
+  readonly status: StackDoctorCheckStatus;
+  readonly detail: string;
+}
+
+/** Strict stack doctor report: every named check that gates `stack up`. */
+export interface StackStrictDoctorReport {
+  readonly ok: boolean;
+  readonly strict: true;
+  readonly stack: typeof STACK_CONTRACT;
+  readonly profile: DirghaProfile;
+  readonly lifecycle: "not-started";
+  readonly checks: readonly StackDoctorCheck[];
+  readonly compatibility: readonly ModuleCompatibility[];
+  readonly health: readonly StackModuleHealth[];
+  readonly errors: readonly string[];
+  readonly warnings: readonly string[];
+  readonly policy?: StackPolicy;
+  readonly evidence?: StackEvidence;
+  readonly controlPlane?: StackControlPlane;
 }

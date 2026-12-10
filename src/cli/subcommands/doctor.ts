@@ -9,18 +9,24 @@
  *
  * Pass `--strict` to fail on remote-auth/provider checks; by default
  * only local checks (node, git, disk-space, store writes, etc.)
- * affect the exit code.
+ * affect the exit code. When a stack manifest is present in cwd, strict
+ * stack checks (resolution, artifact content, refuseUnsigned, lock,
+ * policy, control-plane) are added and gate the exit code in both modes.
  */
 
 import { stat, access, mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { stdout } from "node:process";
 import { constants } from "node:fs";
 import { createRequire } from "node:module";
 import { style, defaultTheme } from "../../tui/theme.js";
 import type { Subcommand } from "./index.js";
 import { getDbTelemetry } from "../../state/db-telemetry.js";
+import { findStackFiles, loadLockfile, loadModuleManifests, loadStackManifest } from "../../stack/io.js";
+import { doctorStackStrict } from "../../stack/doctor.js";
+import { loadArtifactKeyring } from "../../stack/artifacts.js";
+import type { StackLockfile, StackManifest, StackModuleManifest } from "../../stack/types.js";
 
 const DIRGHA_DIR = join(homedir(), ".dirgha");
 
@@ -275,10 +281,12 @@ async function checkNetworkConnectivity(): Promise<CheckResult> {
   } catch (err) {
     clearTimeout(timer);
     const msg = err instanceof Error ? err.message : String(err);
+    // Remote probe: warn like the provider probes. An offline host must
+    // still be able to pass `doctor --strict` on a good local stack.
     return {
       name: "api.dirgha.ai",
-      status: "fail",
-      detail: `unreachable: ${msg}`,
+      status: "warn",
+      detail: `unreachable (remote probe): ${msg}`,
     };
   }
 }
@@ -548,6 +556,56 @@ async function probeLocal(p: LocalProbe): Promise<CheckResult> {
   }
 }
 
+/**
+ * Stack checks, only when a stack manifest is present in `cwd`
+ * (`dirgha.stack.json|yaml|yml` discovered by convention). Runs the strict
+ * stack doctor: resolution, artifact content digests recomputed from bytes,
+ * refuseUnsigned enforcement, lock drift, stale policy and control-plane
+ * reachability. Trusted keys come from `DIRGHA_STACK_KEYRING` when set;
+ * without keys, content digests still gate (signatures warn).
+ */
+async function checkStackStrict(cwd: string): Promise<CheckResult[]> {
+  const found = await findStackFiles(cwd);
+  if (!found.manifestPath) return [];
+  const fail = (detail: string): CheckResult[] => [{ name: "stack", status: "fail", detail }];
+  if (!found.modulesPath) {
+    return fail(
+      `stack manifest found at ${found.manifestPath} but no module registry (modules.json/modules.yaml) was found`,
+    );
+  }
+  let manifest: StackManifest;
+  let modules: StackModuleManifest[];
+  let lock: StackLockfile | undefined;
+  try {
+    manifest = await loadStackManifest(found.manifestPath);
+    modules = await loadModuleManifests(found.modulesPath);
+    if (found.lockPath) lock = await loadLockfile(found.lockPath);
+  } catch (error) {
+    return fail(`stack files unreadable: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  let keys;
+  const keyringPath = process.env.DIRGHA_STACK_KEYRING;
+  if (keyringPath) {
+    try {
+      keys = await loadArtifactKeyring(resolve(cwd, keyringPath));
+    } catch (error) {
+      return fail(
+        `stack artifact keyring unreadable: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+  const report = await doctorStackStrict(manifest, modules, {
+    registryDir: dirname(found.modulesPath),
+    ...(keys ? { keys } : {}),
+    ...(lock ? { lock } : {}),
+  });
+  return report.checks.map((check) => ({
+    name: check.name,
+    status: check.status,
+    detail: check.detail,
+  }));
+}
+
 function printTable(results: CheckResult[]): void {
   stdout.write(style(defaultTheme.accent, "\nDirgha doctor\n\n"));
   for (const r of results) {
@@ -570,12 +628,15 @@ export const doctorSubcommand: Subcommand = {
   name: "doctor",
   description:
     "Environment diagnostics (node, git, providers). Pass --strict to gate on remote auth.",
-  async run(argv): Promise<number> {
+  async run(argv, ctx): Promise<number> {
     if (argv.includes("--help") || argv.includes("-h") || argv[0] === "help") {
       stdout.write(
         "usage: dirgha doctor [--json] [--strict] [--send-crash-report]\n" +
           "  Environment diagnostics (node, git, providers, probes). --json emits NDJSON;\n" +
-          "  --strict also gates the exit code on remote-auth checks.\n",
+          "  --strict also gates the exit code on remote-auth checks. When a stack\n" +
+          "  manifest (dirgha.stack.json|yaml) is present, stack checks are added:\n" +
+          "  resolution, artifact content digests, refuseUnsigned, lock drift,\n" +
+          "  stale policy and control-plane reachability (keys via DIRGHA_STACK_KEYRING).\n",
       );
       return 0;
     }
@@ -589,10 +650,11 @@ export const doctorSubcommand: Subcommand = {
     }
 
     const json = argv.includes("--json");
+    const cwd = resolve(ctx?.cwd ?? process.cwd());
     const results: CheckResult[] = [];
 
     results.push(await checkNode());
-    results.push(await checkGit(process.cwd()));
+    results.push(await checkGit(cwd));
     results.push(await checkDirgaDir());
     results.push(checkTerminal());
 
@@ -619,6 +681,18 @@ export const doctorSubcommand: Subcommand = {
     results.push(await checkNetworkConnectivity());
     results.push(await checkDbTelemetry());
 
+    // Stack checks run only when a stack manifest is present; a broken
+    // stack fails doctor in both modes (it would refuse to start).
+    results.push(
+      ...(await checkStackStrict(cwd).catch((error: unknown) => [
+        {
+          name: "stack",
+          status: "fail" as const,
+          detail: `stack diagnostics failed: ${error instanceof Error ? error.message : String(error)}`,
+        },
+      ])),
+    );
+
     if (json) printNdjson(results);
     else printTable(results);
 
@@ -627,6 +701,9 @@ export const doctorSubcommand: Subcommand = {
       (r) => r.status === "fail" && LOCAL_CHECK_NAMES.has(r.name),
     );
     const failedAny = results.some((r) => r.status === "fail");
-    return (strict ? failedAny : failedLocal) ? 1 : 0;
+    const failedStack = results.some(
+      (r) => r.status === "fail" && (r.name === "stack" || r.name.startsWith("stack.")),
+    );
+    return (strict ? failedAny : failedLocal || failedStack) ? 1 : 0;
   },
 };

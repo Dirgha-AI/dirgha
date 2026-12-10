@@ -13,6 +13,7 @@ import {
   stackPreviousLockPath,
 } from "../../../stack/release.js";
 import { signStackArtifact } from "../../../stack/artifacts.js";
+import { verifyLockfileSignature } from "../../../stack/signing.js";
 
 function captureOutput(): { stdout: string; stderr: string; restore(): void } {
   const out: string[] = [];
@@ -608,5 +609,83 @@ controlPlane:
     verified.restore();
     expect(code).toBe(1);
     expect(JSON.parse(verified.stdout).errors).toContain("signature identity mismatch for lokahi");
+  });
+
+  it("doctor --strict passes on a good stack and fails by name on mutated bytes", async () => {
+    const good = captureOutput();
+    const goodCode = await stackSubcommand.run(["doctor", "--strict", manifestPath, modulesPath], {
+      cwd: directory,
+    });
+    good.restore();
+    expect(goodCode).toBe(0);
+    expect(good.stdout).toContain("stack.content:lokahi");
+
+    await writeFile(join(directory, "lokahi.bin"), "tampered", "utf8");
+    const bad = captureOutput();
+    const badCode = await stackSubcommand.run(["doctor", "--strict", manifestPath, modulesPath], {
+      cwd: directory,
+    });
+    bad.restore();
+    expect(badCode).toBe(1);
+    expect(bad.stdout).toContain("lokahi");
+    expect(bad.stdout).toContain("digest mismatch");
+  });
+
+  it("refuses to start unsigned-keyless stacks by name when refuseUnsigned is set", async () => {
+    await writeFile(manifestPath, JSON.stringify({
+      ...stackManifest(),
+      compatibility: { refuseUnsigned: true },
+    }), "utf8");
+    const output = captureOutput();
+    const code = await stackSubcommand.run(["up", manifestPath, modulesPath], { cwd: directory });
+    output.restore();
+    expect(code).toBe(1);
+    expect(output.stderr).toContain("REFUSE_UNSIGNED");
+    await expect(readFile(stackServicesStatePath(directory), "utf8")).rejects.toThrow();
+  });
+
+  it("discovers dirgha.stack.json and modules.json without positional arguments", async () => {
+    const output = captureOutput();
+    const code = await stackSubcommand.run(["resolve"], { cwd: directory });
+    output.restore();
+    expect(code).toBe(0);
+    expect(JSON.parse(output.stdout).modules).toHaveLength(2);
+  });
+
+  it("accepts --profile solo for a solo manifest and refuses a mismatched profile", async () => {
+    await writeFile(manifestPath, JSON.stringify({ ...stackManifest(), profile: "solo" }), "utf8");
+    const solo = captureOutput();
+    const soloCode = await stackSubcommand.run(
+      ["up", "--dry-run", "--profile", "solo", manifestPath, modulesPath],
+      { cwd: directory },
+    );
+    solo.restore();
+    expect(soloCode).toBe(0);
+
+    await writeFile(manifestPath, JSON.stringify(stackManifest()), "utf8");
+    const mismatch = captureOutput();
+    const mismatchCode = await stackSubcommand.run(
+      ["up", "--dry-run", "--profile", "solo", manifestPath, modulesPath],
+      { cwd: directory },
+    );
+    mismatch.restore();
+    expect(mismatchCode).toBe(1);
+    expect(mismatch.stderr).toContain("profile mismatch");
+  });
+
+  it("signs a lockfile that verifies against the pinned public key", async () => {
+    const resolved = captureOutput();
+    await stackSubcommand.run(["resolve", manifestPath, modulesPath, "--out", lockPath], { cwd: directory });
+    resolved.restore();
+    const signedPath = join(directory, "signed.lock.json");
+    const output = captureOutput();
+    const code = await stackSubcommand.run(
+      ["sign-lock", lockPath, "--key", privateKeyPath, "--key-id", "release-signing-key", "--out", signedPath],
+      { cwd: directory },
+    );
+    output.restore();
+    expect(code).toBe(0);
+    const signed = JSON.parse(await readFile(signedPath, "utf8")) as StackLockfile;
+    expect(verifyLockfileSignature(signed, await readFile(publicKeyPath, "utf8"))).toEqual({ ok: true, errors: [] });
   });
 });

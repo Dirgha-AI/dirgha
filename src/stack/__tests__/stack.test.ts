@@ -147,4 +147,64 @@ describe("stack resolution and compatibility", () => {
     expect(errors.some((error) => error.includes("badEnv.env"))).toBe(true);
     expect(errors.some((error) => error.includes("badHealth.health.url"))).toBe(true);
   });
+
+  it("resolves a semver range to the highest satisfying candidate", () => {
+    const manifest = {
+      ...stackManifest(),
+      modules: {
+        lokahi: { version: "^1.3.0", api: 1 },
+        arniko: { version: "0.3.0", api: 1 },
+      },
+    };
+    const older = moduleManifest({ version: "1.3.9" });
+    const result = resolveStack(manifest, [older, moduleManifest(), ...availableModules().slice(1)]);
+    expect(result.ok).toBe(true);
+    expect(result.resolved[0]).toMatchObject({ name: "lokahi", version: "1.4.0", requestedVersion: "^1.3.0" });
+  });
+
+  it("names the range when no candidate satisfies it", () => {
+    const manifest = {
+      ...stackManifest(),
+      modules: {
+        lokahi: { version: "^2.0.0", api: 1 },
+        arniko: { version: "0.3.0", api: 1 },
+      },
+    };
+    const result = resolveStack(manifest, availableModules());
+    expect(result.ok).toBe(false);
+    expect(result.errors.some((error) => error.includes("does not satisfy range ^2.0.0"))).toBe(true);
+  });
+
+  it("rejects an invalid version range at manifest validation", () => {
+    const manifest = stackManifest();
+    const invalid = {
+      ...manifest,
+      modules: { ...manifest.modules, lokahi: { version: "not-a-range!!", api: 1 } },
+    };
+    const errors = validateStackManifest(invalid);
+    expect(errors.some((error) => error.includes("not a valid semver"))).toBe(true);
+  });
+
+  it("refuses unsigned artifacts by name when compatibility.refuseUnsigned is set", () => {
+    const manifest = { ...stackManifest(), compatibility: { refuseUnsigned: true } };
+    const result = resolveStack(manifest, availableModules());
+    expect(result.ok).toBe(false);
+    expect(result.errors).toContain(
+      "REFUSE_UNSIGNED: module lokahi artifact is unsigned but compatibility.refuseUnsigned=true",
+    );
+    expect(result.errors).toContain(
+      "REFUSE_UNSIGNED: module arniko artifact is unsigned but compatibility.refuseUnsigned=true",
+    );
+  });
+
+  it("allows unsigned artifacts when refuseUnsigned is not set", () => {
+    const manifest = { ...stackManifest(), compatibility: { refuseUnsigned: false } };
+    expect(resolveStack(manifest, availableModules()).ok).toBe(true);
+  });
+
+  it("still rejects a duplicate name+version candidate", () => {
+    const result = resolveStack(stackManifest(), [moduleManifest(), moduleManifest(), ...availableModules().slice(1)]);
+    expect(result.ok).toBe(false);
+    expect(result.errors.some((error) => error.includes("duplicate available module: lokahi@1.4.0"))).toBe(true);
+  });
 });
