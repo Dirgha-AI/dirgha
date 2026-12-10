@@ -96,6 +96,16 @@ describe("dirgha demo --offline (pilot pack)", () => {
     expect(existsSync(join(outDir, "evidence", "evidence-bundle.json"))).toBe(true);
     expect(existsSync(join(outDir, "evidence", "evidence-bundle.tampered.json"))).toBe(true);
     expect(existsSync(join(outDir, "pack-manifest.json"))).toBe(true);
+    // Generated private keys must not survive the run by default.
+    expect(existsSync(join(outDir, "demo-workspace", "keys", "agent-signing.private.pem"))).toBe(false);
+    expect(existsSync(join(outDir, "demo-workspace", "keys", "human-approver.private.pem"))).toBe(false);
+  });
+
+  it("subcommand --offline --keep-pack retains generated private keys", async () => {
+    const outDir = join(directory, "via-cli-keep");
+    const code = await demoSubcommand.run(["--offline", "--out", outDir, "--keep-pack"], { cwd: directory });
+    expect(code).toBe(0);
+    expect(existsSync(join(outDir, "demo-workspace", "keys", "agent-signing.private.pem"))).toBe(true);
   });
 });
 

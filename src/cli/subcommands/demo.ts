@@ -33,10 +33,13 @@ Options:
                   through the governed path, canonical signed receipts exported
                   as a bundle, verified offline, then one field tampered and
                   shown failing by name. Writes the pack to --out (default
-                  ./dirgha-demo-pack). Exit 0 only if all five beats behave.
+                  ./.dirgha-demo). Exit 0 only if all five beats behave.
+                  Generated private keys are deleted on exit unless
+                  --keep-pack is passed.
   --check         Assert every claim printed by --offline (and in the pilot
                   docs) maps to a proof id in the claim->proof table.
   --out=<dir>     Use <dir> as the demo workspace (created if missing)
+  --keep-pack     Keep generated private keys in the pack (default: deleted)
   --keep          Keep the generated workspace (default: keep only with --out)
   --color         Force ANSI colour (auto-detected for a TTY)
   --no-color      Disable ANSI colour
@@ -207,8 +210,8 @@ export const demoSubcommand: Subcommand = {
     if (flags.offline === true) {
       try {
         const outDir =
-          typeof flags.out === "string" ? resolve(ctx.cwd, flags.out) : resolve(ctx.cwd, "dirgha-demo-pack");
-        const result = await runOfflineDemo({ outDir });
+          typeof flags.out === "string" ? resolve(ctx.cwd, flags.out) : resolve(ctx.cwd, ".dirgha-demo");
+        const result = await runOfflineDemo({ outDir, keepPack: flags["keep-pack"] === true });
         if (flags.json === true) {
           stdout.write(`${JSON.stringify(result, null, 2)}\n`);
         } else {
