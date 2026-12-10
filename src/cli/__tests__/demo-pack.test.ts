@@ -6,11 +6,11 @@
  */
 
 import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CLAIM_PROOF_TABLE,
   checkDemoClaims,
@@ -99,6 +99,29 @@ describe("dirgha demo --offline (pilot pack)", () => {
     // Generated private keys must not survive the run by default.
     expect(existsSync(join(outDir, "demo-workspace", "keys", "agent-signing.private.pem"))).toBe(false);
     expect(existsSync(join(outDir, "demo-workspace", "keys", "human-approver.private.pem"))).toBe(false);
+  });
+
+  it("subcommand --offline defaults to a fresh temp pack dir without private keys", async () => {
+    const chunks: string[] = [];
+    const spy = vi.spyOn(process.stdout, "write").mockImplementation((chunk: unknown) => {
+      chunks.push(String(chunk));
+      return true;
+    });
+    let packDir = "";
+    try {
+      const code = await demoSubcommand.run(["--offline"], { cwd: directory });
+      expect(code).toBe(0);
+    } finally {
+      spy.mockRestore();
+    }
+    const match = /pack written to (.+)/.exec(chunks.join(""));
+    expect(match?.[1]).toBeTruthy();
+    packDir = (match?.[1] ?? "").trim();
+    expect(packDir.startsWith(tmpdir())).toBe(true);
+    expect(existsSync(join(packDir, "evidence", "evidence-bundle.json"))).toBe(true);
+    expect(existsSync(join(packDir, "demo-workspace", "keys", "agent-signing.private.pem"))).toBe(false);
+    expect(existsSync(join(packDir, "demo-workspace", "keys", "human-approver.private.pem"))).toBe(false);
+    rmSync(packDir, { recursive: true, force: true });
   });
 
   it("subcommand --offline --keep-pack retains generated private keys", async () => {
