@@ -3,6 +3,8 @@ export * from './modules-config.js';
 export * from './lokahi-runtime.js';
 export * from './lokahi-crypto.js';
 export * from './lokahi-conformance.js';
+export * from './approval-contract.js';
+export * from './offline-policy.js';
 export * from './ahimsa-bridge.js';
 export * from './approval-bus.js';
 export * from './audit-log.js';
