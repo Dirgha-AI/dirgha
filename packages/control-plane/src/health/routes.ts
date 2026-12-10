@@ -10,8 +10,8 @@
 import type { AppContext } from "../http/context.ts";
 import type { Router } from "../http/router.ts";
 
-const SERVICE = "dirgha-control-plane";
-const VERSION = "0.1.0";
+export const SERVICE = "dirgha-control-plane";
+export const VERSION = "0.1.0";
 
 /** True when the SQLite handle still answers. Never throws, never reports why. */
 export function databaseHealthy(ctx: Pick<AppContext, "repo">): boolean {

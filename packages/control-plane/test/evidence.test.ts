@@ -350,3 +350,140 @@ test("a failed event write rolls back the bundle so a retry ingests it with its 
     await server.close();
   }
 });
+
+function signedReceipt(keys: Ed25519Keypair, actionId: string): Record<string, unknown> {
+  const unsigned = {
+    schema: "dirgha.decision-receipt/1",
+    actionId,
+    actionDigest: `sha256:${"a".repeat(64)}`,
+    decision: "ALLOW",
+    reasonCode: "test_allow",
+    policy: { pack: "test/1", mode: "enforce" },
+    approvals: [],
+    obligations: [],
+    evidenceRefs: [],
+    outcomeRef: null,
+    issuedAt: "2026-12-08T00:00:00.000Z",
+    issuer: `key:sha256:${keys.keyFingerprintSha256}`,
+  };
+  const signature = cryptoSign(
+    null,
+    Buffer.from(canonicalizeJcs(unsigned), "utf8"),
+    createPrivateKey(keys.privateKeyPem),
+  ).toString("base64url");
+  return { ...unsigned, signature: { alg: "Ed25519", kid: "evidence-key", value: signature } };
+}
+
+function signedCheckpoint(
+  keys: Ed25519Keypair,
+  receipts: Array<Record<string, unknown>>,
+): Record<string, unknown> {
+  const unsigned = {
+    schema: "dirgha.evidence-checkpoint/1",
+    count: receipts.length,
+    headDigest: `sha256:${sha256Hex(canonicalizeJcs(receipts[receipts.length - 1]))}`,
+    chainDigest: `sha256:${sha256Hex(receipts.map((receipt) => canonicalizeJcs(receipt)).join("\n"))}`,
+    createdAt: "2026-12-08T00:00:00.000Z",
+    issuer: `key:sha256:${keys.keyFingerprintSha256}`,
+  };
+  const signature = cryptoSign(
+    null,
+    Buffer.from(canonicalizeJcs(unsigned), "utf8"),
+    createPrivateKey(keys.privateKeyPem),
+  ).toString("base64url");
+  return { ...unsigned, signature: { alg: "Ed25519", kid: "evidence-key", value: signature } };
+}
+
+function checkpointBundle(keys: Ed25519Keypair): Record<string, unknown> {
+  const receipts = [signedReceipt(keys, "action-1"), signedReceipt(keys, "action-2")];
+  return {
+    schema: "dirgha.evidence-bundle/1",
+    bundleId: `bundle-${randomToken(6).toLowerCase()}`,
+    createdAt: "2026-12-08T00:00:00.000Z",
+    scope: null,
+    limitations: [],
+    receipts,
+    checkpoint: signedCheckpoint(keys, receipts),
+  };
+}
+
+test("a bundle carrying a valid signed checkpoint ingests and reads back with the checkpoint", async () => {
+  const server = await startTestServer();
+  try {
+    const { workspaceId, cookie, csrf } = await seed(server);
+    const keys = generateEd25519Keypair();
+    saveKey(server, workspaceId, keys);
+    const bundle = checkpointBundle(keys);
+
+    const ingested = await api<{
+      bundle: { id: string; document: Record<string, unknown> };
+      verification: { ok: boolean; verified: number };
+    }>(server.baseUrl, "POST", "/api/v1/evidence/bundles/ingest", {
+      body: { workspaceId, bundle }, cookie, csrf,
+    });
+    assert.equal(ingested.status, 201);
+    assert.equal(ingested.body.verification.ok, true);
+    assert.equal(ingested.body.verification.verified, 2);
+
+    // The audit/export read emits the canonical stored document, checkpoint
+    // included verbatim, so an auditor can re-verify truncation offline.
+    const read = await api<{ bundle: { document: Record<string, unknown> } }>(
+      server.baseUrl, "GET", `/api/v1/evidence/bundles/${ingested.body.bundle.id}?workspaceId=${workspaceId}`, { cookie },
+    );
+    assert.equal(read.status, 200);
+    const checkpoint = read.body.bundle.document.checkpoint as Record<string, unknown>;
+    assert.equal(checkpoint.schema, "dirgha.evidence-checkpoint/1");
+    assert.equal(checkpoint.count, 2);
+  } finally {
+    await server.close();
+  }
+});
+
+test("a truncated bundle is rejected at ingest and named truncated by verify", async () => {
+  const server = await startTestServer();
+  try {
+    const { workspaceId, cookie, csrf } = await seed(server);
+    const keys = generateEd25519Keypair();
+    saveKey(server, workspaceId, keys);
+    const truncated = clone(checkpointBundle(keys));
+    truncated.receipts = (truncated.receipts as unknown[]).slice(0, 1);
+
+    const verified = await api<{ ok: boolean; errors: unknown[] }>(
+      server.baseUrl, "POST", "/api/v1/evidence/bundles/verify",
+      { body: { workspaceId, bundle: truncated }, cookie },
+    );
+    assert.equal(verified.status, 200);
+    assert.equal(verified.body.ok, false);
+    assert.ok(
+      JSON.stringify(verified.body.errors).includes("truncated"),
+      `expected a truncated error, saw ${JSON.stringify(verified.body.errors)}`,
+    );
+
+    const ingested = await api<Record<string, unknown>>(server.baseUrl, "POST", "/api/v1/evidence/bundles/ingest", {
+      body: { workspaceId, bundle: truncated }, cookie, csrf,
+    });
+    assert.equal(ingested.status, 422);
+    assert.equal(server.repo.listEvidenceBundles(workspaceId).length, 0);
+  } finally {
+    await server.close();
+  }
+});
+
+test("a checkpoint edited after signing is rejected before persistence", async () => {
+  const server = await startTestServer();
+  try {
+    const { workspaceId, cookie, csrf } = await seed(server);
+    const keys = generateEd25519Keypair();
+    saveKey(server, workspaceId, keys);
+    const tampered = clone(checkpointBundle(keys));
+    (tampered.checkpoint as Record<string, unknown>).count = 1;
+
+    const ingested = await api<Record<string, unknown>>(server.baseUrl, "POST", "/api/v1/evidence/bundles/ingest", {
+      body: { workspaceId, bundle: tampered }, cookie, csrf,
+    });
+    assert.equal(ingested.status, 422);
+    assert.equal(server.repo.listEvidenceBundles(workspaceId).length, 0);
+  } finally {
+    await server.close();
+  }
+});

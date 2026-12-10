@@ -14,8 +14,11 @@ import type {
   ApprovalRecord,
   ControlPlaneEvent,
   ControlPlaneIdentity,
+  EvidenceBundleDetail,
+  EvidenceBundleSummary,
   HealthResponse,
   PolicyRecord,
+  StackHealth,
   TraceLedger,
   TraceRecord,
   TraceVerification,
@@ -498,4 +501,167 @@ export function usePolicyList(
   const reload = useCallback(() => setRevision((current) => current + 1), []);
 
   return { policies, loading, error, reload };
+}
+
+export interface EvidenceBundlesState {
+  bundles: EvidenceBundleSummary[];
+  loading: boolean;
+  error: ControlPlaneError | null;
+  reload(): void;
+}
+
+/**
+ * Stored canonical evidence bundles for the workspace — the audit-export
+ * surface. An `evidence.ingested` event reloads the list. Until the first
+ * load lands the list is empty with `loading` set; a failed load surfaces the
+ * named error, never a fabricated bundle.
+ */
+export function useEvidenceBundles(
+  client: ControlPlaneClient | null,
+  workspaceId: string | null,
+  enabled: boolean,
+  event: ControlPlaneEvent | null,
+): EvidenceBundlesState {
+  const [bundles, setBundles] = useState<EvidenceBundleSummary[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<ControlPlaneError | null>(null);
+  const [revision, setRevision] = useState(0);
+
+  useEffect(() => {
+    if (!client || !workspaceId || !enabled) return;
+    const controller = new AbortController();
+    let cancelled = false;
+    setLoading(true);
+    void client
+      .evidenceBundles(workspaceId, controller.signal)
+      .then((next) => {
+        if (cancelled) return;
+        setBundles(next.bundles);
+        setError(null);
+      })
+      .catch((failure: unknown) => {
+        if (cancelled) return;
+        if (failure instanceof ControlPlaneError) setError(failure);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [client, workspaceId, enabled, revision]);
+
+  useEffect(() => {
+    if (!event) return;
+    if (event.type === "evidence.ingested") {
+      setRevision((current) => current + 1);
+    }
+  }, [event]);
+
+  const reload = useCallback(() => setRevision((current) => current + 1), []);
+
+  return { bundles, loading, error, reload };
+}
+
+export interface EvidenceBundleState {
+  bundle: EvidenceBundleDetail | null;
+  loading: boolean;
+  error: ControlPlaneError | null;
+}
+
+/** One stored bundle's canonical document, fetched on selection. */
+export function useEvidenceBundle(
+  client: ControlPlaneClient | null,
+  workspaceId: string | null,
+  bundleId: string | null,
+  enabled: boolean,
+): EvidenceBundleState {
+  const [bundle, setBundle] = useState<EvidenceBundleDetail | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<ControlPlaneError | null>(null);
+
+  useEffect(() => {
+    if (!client || !workspaceId || !bundleId || !enabled) {
+      setBundle(null);
+      setError(null);
+      return;
+    }
+    const controller = new AbortController();
+    let cancelled = false;
+    setLoading(true);
+    void client
+      .evidenceBundle(bundleId, workspaceId, controller.signal)
+      .then((next) => {
+        if (cancelled) return;
+        setBundle(next);
+        setError(null);
+      })
+      .catch((failure: unknown) => {
+        if (cancelled) return;
+        if (failure instanceof ControlPlaneError) setError(failure);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [client, workspaceId, bundleId, enabled]);
+
+  return { bundle, loading, error };
+}
+
+export interface StackHealthState {
+  health: StackHealth | null;
+  loading: boolean;
+  error: ControlPlaneError | null;
+  reload(): void;
+}
+
+/**
+ * The stack-health projection: module/policy/artifact state projected from
+ * the stack lockfile the control plane was pointed at. `health.stack` is null
+ * with the reason named in `health.unknowns` when no lock is readable — the
+ * UI must render that as an explicit unknown, not as a healthy stack.
+ */
+export function useStackHealth(
+  client: ControlPlaneClient | null,
+  workspaceId: string | null,
+  enabled: boolean,
+): StackHealthState {
+  const [health, setHealth] = useState<StackHealth | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<ControlPlaneError | null>(null);
+  const [revision, setRevision] = useState(0);
+
+  useEffect(() => {
+    if (!client || !workspaceId || !enabled) return;
+    const controller = new AbortController();
+    let cancelled = false;
+    setLoading(true);
+    void client
+      .stackHealth(workspaceId, controller.signal)
+      .then((next) => {
+        if (cancelled) return;
+        setHealth(next);
+        setError(null);
+      })
+      .catch((failure: unknown) => {
+        if (cancelled) return;
+        if (failure instanceof ControlPlaneError) setError(failure);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [client, workspaceId, enabled, revision]);
+
+  const reload = useCallback(() => setRevision((current) => current + 1), []);
+
+  return { health, loading, error, reload };
 }

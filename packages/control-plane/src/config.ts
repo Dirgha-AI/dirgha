@@ -143,6 +143,13 @@ export interface AppConfig {
   mcp: { allowedServers: McpAllowedServer[] };
   acp: AcpConfig;
   pilot: PilotConfig;
+  /**
+   * Path to the stack lockfile (`dirgha.stack-lock/1`) the stack-health
+   * projection reads. `null` (the default) means no lock is configured and
+   * `GET /api/v1/stack/health` reports explicit unknowns instead of inventing
+   * module state. Optional so hand-built configs stay valid.
+   */
+  stackLockPath?: string | null;
 }
 
 /**
@@ -321,6 +328,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       maxSessions: intFromEnv(env.DIRGHA_ACP_MAX_SESSIONS, 8),
       requestTimeoutMs: intFromEnv(env.DIRGHA_ACP_REQUEST_TIMEOUT_MS, 30_000),
     },
+    stackLockPath: strFromEnv(env.DIRGHA_STACK_LOCK_PATH),
   };
 }
 

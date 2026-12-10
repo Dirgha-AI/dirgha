@@ -3,7 +3,13 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { ApprovalRecord, ControlPlaneEvent, TraceRecord } from "./controlPlaneContract";
 import { ControlPlaneClient, ControlPlaneError } from "./controlPlaneClient";
-import { useApprovalQueue, useTraceLedger } from "./useControlPlane";
+import {
+  useApprovalQueue,
+  useEvidenceBundle,
+  useEvidenceBundles,
+  useStackHealth,
+  useTraceLedger,
+} from "./useControlPlane";
 
 function approval(overrides: Partial<ApprovalRecord> = {}): ApprovalRecord {
   return {
@@ -188,5 +194,103 @@ describe("useTraceLedger", () => {
     expect(result.current.verification.result?.valid).toBe(true);
     expect(result.current.verification.result?.checkedCount).toBe(1);
     expect(result.current.verification.tampered).toBeNull();
+  });
+});
+
+describe("useEvidenceBundles / useEvidenceBundle", () => {
+  const summary = {
+    id: "evb_1",
+    workspaceId: "wsp_1",
+    bundleId: "bundle-1",
+    bundleDigest: "a".repeat(64),
+    receiptCount: 2,
+    signerFingerprint: null,
+    verified: true,
+    createdAt: new Date().toISOString(),
+  };
+
+  it("loads the bundle list and reloads on an evidence.ingested event", async () => {
+    const evidenceBundles = vi.fn(async () => ({ bundles: [summary] }));
+    const stub = { evidenceBundles } as unknown as ControlPlaneClient;
+
+    const { result, rerender } = renderHook(
+      ({ event }: { event: ControlPlaneEvent | null }) =>
+        useEvidenceBundles(stub, "wsp_1", true, event),
+      { initialProps: { event: null as ControlPlaneEvent | null } },
+    );
+    await waitFor(() => expect(result.current.bundles).toHaveLength(1));
+    expect(result.current.error).toBeNull();
+
+    rerender({
+      event: {
+        id: "evt_1",
+        workspaceId: "wsp_1",
+        type: "evidence.ingested",
+        payload: {},
+        createdAt: new Date().toISOString(),
+      },
+    });
+    await waitFor(() => expect(evidenceBundles).toHaveBeenCalledTimes(2));
+  });
+
+  it("surfaces a failed load as a named error, never as an empty ok list", async () => {
+    const stub = {
+      evidenceBundles: vi.fn(async () => {
+        throw new ControlPlaneError("forbidden", "Not a member", 403);
+      }),
+    } as unknown as ControlPlaneClient;
+
+    const { result } = renderHook(() => useEvidenceBundles(stub, "wsp_1", true, null));
+    await waitFor(() => expect(result.current.error?.kind).toBe("forbidden"));
+    expect(result.current.bundles).toHaveLength(0);
+    expect(result.current.loading).toBe(false);
+  });
+
+  it("fetches one bundle's document on selection and stays null without one", async () => {
+    const detail = { ...summary, document: { schema: "dirgha.evidence-bundle/1", receipts: [] } };
+    const evidenceBundle = vi.fn(async () => detail);
+    const stub = { evidenceBundle } as unknown as ControlPlaneClient;
+
+    const idle = renderHook(() => useEvidenceBundle(stub, "wsp_1", null, true));
+    expect(idle.result.current.bundle).toBeNull();
+    expect(evidenceBundle).not.toHaveBeenCalled();
+
+    const { result } = renderHook(() => useEvidenceBundle(stub, "wsp_1", "evb_1", true));
+    await waitFor(() => expect(result.current.bundle?.document.schema).toBeDefined());
+    expect(evidenceBundle).toHaveBeenCalledWith("evb_1", "wsp_1", expect.any(AbortSignal));
+  });
+});
+
+describe("useStackHealth", () => {
+  it("holds the projection with stack null and named unknowns, not invented state", async () => {
+    const health = {
+      workspaceId: "wsp_1",
+      generatedAt: new Date().toISOString(),
+      status: "unknown",
+      service: { name: "dirgha-control-plane", version: "0.1.0", database: "ok" },
+      receiptSchema: "dirgha.decision-receipt/1",
+      bundleSchema: "dirgha.evidence-bundle/1",
+      checkpointSchema: "dirgha.evidence-checkpoint/1",
+      stack: null,
+      unknowns: ["stack lockfile not configured (DIRGHA_STACK_LOCK_PATH unset)"],
+    };
+    const stub = { stackHealth: vi.fn(async () => health) } as unknown as ControlPlaneClient;
+
+    const { result } = renderHook(() => useStackHealth(stub, "wsp_1", true));
+    await waitFor(() => expect(result.current.health?.stack).toBeNull());
+    expect(result.current.health?.unknowns[0]).toMatch(/not configured/);
+    expect(result.current.error).toBeNull();
+  });
+
+  it("surfaces a failed read as a named error", async () => {
+    const stub = {
+      stackHealth: vi.fn(async () => {
+        throw new ControlPlaneError("unauthorized", "Sign in required", 401);
+      }),
+    } as unknown as ControlPlaneClient;
+
+    const { result } = renderHook(() => useStackHealth(stub, "wsp_1", true));
+    await waitFor(() => expect(result.current.error?.kind).toBe("unauthorized"));
+    expect(result.current.health).toBeNull();
   });
 });
