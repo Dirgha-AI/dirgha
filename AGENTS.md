@@ -112,6 +112,14 @@ the loaded Windows laptop as release evidence.
 5. **Re-measure at the merged tip, on the reference host, every release.**
    Branch-level numbers do not compose; budgets apply to the shipped artifact.
 
+**Competitor naming / IP hygiene.** Parity research stays internal. Never name
+competitor products in releases, release notes, changelogs, marketing, or
+public docs, and never frame Dirgha work as copying them. Studying public
+surfaces and building to the same standards is fine; integrating third-party
+code is fine when its licence permits (record it in `THIRD_PARTY_NOTICES.md`
+with a compatibility test). Competitor names belong only in internal
+research/evidence files — or a future dedicated comparison page if approved.
+
 ## Using Dirgha's tools from another agent
 
 Start the MCP server over stdio:
