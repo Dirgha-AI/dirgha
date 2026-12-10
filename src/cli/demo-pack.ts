@@ -35,7 +35,7 @@
  */
 
 import { createHash, createPrivateKey, createPublicKey, type KeyObject } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -263,6 +263,8 @@ export interface RunOfflineDemoOptions {
   outDir: string;
   now?: Date;
   workspace?: string;
+  /** Keep generated private keys in the pack. Default false: deleted on exit. */
+  keepPack?: boolean;
 }
 
 export async function runOfflineDemo(opts: RunOfflineDemoOptions): Promise<OfflineDemoResult> {
@@ -270,10 +272,28 @@ export async function runOfflineDemo(opts: RunOfflineDemoOptions): Promise<Offli
   const now = opts.now ?? new Date();
   const nowIso = now.toISOString();
   const workspace = opts.workspace ?? join(outDir, "demo-workspace");
-  mkdirSync(outDir, { recursive: true });
+  mkdirSync(outDir, { recursive: true, mode: 0o700 });
 
   // 1. Real governed path: manifest + WASM gate + conformance + policy + S2.
   const proof = runDemoProof({ workspace, now });
+
+  // The governed proof writes ephemeral signing keys under workspace/keys.
+  // They are never needed again (pack receipts use the in-memory derived
+  // pack key), so delete private keys on exit unless --keep-pack was passed.
+  // A pack that outlives the demo must never carry private keys by default.
+  if (opts.keepPack !== true) {
+    const keysDir = join(workspace, "keys");
+    if (existsSync(keysDir)) {
+      try {
+        chmodSync(keysDir, 0o700);
+      } catch {
+        // Best-effort on platforms without POSIX modes.
+      }
+      for (const name of readdirSync(keysDir)) {
+        if (name.endsWith(".private.pem")) rmSync(join(keysDir, name), { force: true });
+      }
+    }
+  }
 
   const allowScenario = scenarioById(proof, "workspace-edit");
   const destructiveScenario = scenarioById(proof, "destructive-shell");
