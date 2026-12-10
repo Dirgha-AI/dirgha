@@ -362,7 +362,14 @@ async function main() {
   // network, no account, one command". Handle it here from the source .mjs
   // (stdlib + the shipped lokahi_gate.wasm only), exactly like `connect`.
   // `demo --stack` keeps the older zero-key manifest proof in dist/cli/main.js.
-  if (cmd === "demo" && !args.includes("--stack")) {
+  // `demo --offline` / `demo --check` are the G16 pilot pack: they consume the
+  // canonical receipt APIs, so they also live in dist (fall through below).
+  if (
+    cmd === "demo" &&
+    !args.includes("--stack") &&
+    !args.includes("--offline") &&
+    !args.includes("--check")
+  ) {
     const demoPath = path.join(rootDir, "src", "demo", "offline-demo.mjs");
     if (fs.existsSync(demoPath)) {
       const { runDemoCli } = await import(pathToFileURL(demoPath).href);
