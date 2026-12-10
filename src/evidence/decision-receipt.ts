@@ -23,7 +23,11 @@ import {
 } from "node:crypto";
 import type { EvidenceReference } from "../modules/contracts.js";
 import { isDecision, type Decision } from "../modules/decisions.js";
-import { canonicalizeJcs, sha256Hex } from "./canonical.js";
+import { canonicalizeJcs, publicKeyFingerprint, sha256Hex } from "./canonical.js";
+import {
+  checkpointReceiptErrors,
+  type EvidenceCheckpoint,
+} from "./checkpoint.js";
 
 export const DECISION_RECEIPT_SCHEMA = "dirgha.decision-receipt/1" as const;
 export const EVIDENCE_BUNDLE_SCHEMA = "dirgha.evidence-bundle/1" as const;
@@ -48,6 +52,17 @@ export interface DecisionReceipt {
   outcomeRef: EvidenceReference | null;
   issuedAt: string;
   issuer: string | null;
+  /**
+   * Per-field SHA-256 digests (`sha256:<hex>`) over each signed field,
+   * computed at creation/signing time and covered by the receipt signature.
+   * They let the verifier name the exact field a tamper changed
+   * (`tampered field: decision`) instead of only reporting that the
+   * signature failed. Optional for legacy receipts signed before this
+   * field existed; legacy receipts still verify by signature alone, and
+   * verifiers that predate the field ignore it (the signature covers the
+   * whole payload either way).
+   */
+  fieldDigests?: Record<string, string>;
   signature: DecisionReceiptSignature | null;
 }
 
@@ -76,6 +91,13 @@ export interface EvidenceBundleMetadata {
   createdAt?: string;
   scope?: string | null;
   limitations?: readonly unknown[];
+  /**
+   * Signed ledger checkpoint covering `receipts` (see `checkpoint.ts`).
+   * Attached by `EvidenceLedger.export()` when a checkpoint file exists, so
+   * an exported JSON bundle carries its own truncation evidence. JSONL
+   * export carries receipts only and therefore no checkpoint.
+   */
+  checkpoint?: EvidenceCheckpoint | null;
 }
 
 export interface EvidenceBundle {
@@ -85,6 +107,7 @@ export interface EvidenceBundle {
   scope: string | null;
   limitations: unknown[];
   receipts: DecisionReceipt[];
+  checkpoint?: EvidenceCheckpoint | null;
 }
 
 export interface BundleReceiptFailure {
@@ -122,9 +145,62 @@ function asPublicKey(publicKey: CryptoKey): KeyObject {
     : publicKey;
 }
 
-function publicKeyFingerprint(publicKey: CryptoKey): string {
-  const der = asPublicKey(publicKey).export({ type: "spki", format: "der" });
-  return `key:sha256:${sha256Hex(der)}`;
+/**
+ * Signed payload fields covered by `fieldDigests`. Everything in the
+ * payload except `signature` and `fieldDigests` itself.
+ */
+const SIGNED_RECEIPT_FIELDS = [
+  "schema",
+  "receiptId",
+  "actionId",
+  "actionDigest",
+  "decision",
+  "reasonCode",
+  "policy",
+  "approvals",
+  "obligations",
+  "evidenceRefs",
+  "outcomeRef",
+  "issuedAt",
+  "issuer",
+] as const;
+
+const FIELD_DIGEST_RE = /^sha256:[a-f0-9]{64}$/;
+
+function fieldDigest(value: unknown): string {
+  return `sha256:${sha256Hex(canonicalizeJcs({ v: value === undefined ? null : value }))}`;
+}
+
+function computeFieldDigests(payload: Record<string, unknown>): Record<string, string> {
+  const digests: Record<string, string> = {};
+  for (const field of SIGNED_RECEIPT_FIELDS) {
+    digests[field] = fieldDigest(payload[field]);
+  }
+  return digests;
+}
+
+/**
+ * Fields whose current value disagrees with their signed digest. A mismatch
+ * means the field value or its digest was changed after signing; either way
+ * the pair is inconsistent and verification fails. This is what lets a
+ * tamper error name the field instead of only the signature.
+ */
+function tamperedFieldErrors(receipt: Record<string, unknown>): string[] {
+  const digests = receipt.fieldDigests;
+  if (!isRecord(digests)) return [];
+  const errors: string[] = [];
+  for (const field of SIGNED_RECEIPT_FIELDS) {
+    const expected = digests[field];
+    if (typeof expected !== "string" || !FIELD_DIGEST_RE.test(expected)) continue;
+    let actual: string;
+    try {
+      actual = fieldDigest(receipt[field]);
+    } catch {
+      continue;
+    }
+    if (actual !== expected) errors.push(`tampered field: ${field}`);
+  }
+  return errors;
 }
 
 function receiptErrors(receipt: Record<string, unknown>): string[] {
@@ -141,6 +217,20 @@ function receiptErrors(receipt: Record<string, unknown>): string[] {
     if (!Array.isArray(receipt[key])) errors.push(`invalid ${key}: expected an array`);
   }
   if (!isIssuedAt(receipt.issuedAt)) errors.push("invalid issuedAt");
+  if (receipt.fieldDigests !== undefined) {
+    const digests = receipt.fieldDigests;
+    if (
+      !isRecord(digests) ||
+      Object.entries(digests).some(
+        ([field, digest]) =>
+          !(SIGNED_RECEIPT_FIELDS as readonly string[]).includes(field) ||
+          typeof digest !== "string" ||
+          !FIELD_DIGEST_RE.test(digest),
+      )
+    ) {
+      errors.push("invalid fieldDigests");
+    }
+  }
   return errors;
 }
 
@@ -193,6 +283,9 @@ export function createDecisionReceipt(input: DecisionReceiptInput): DecisionRece
   };
   const errors = receiptErrors(receipt as unknown as Record<string, unknown>);
   if (errors.length > 0) throw new Error(errors.join("; "));
+  receipt.fieldDigests = computeFieldDigests(
+    receipt as unknown as Record<string, unknown>,
+  );
   return receipt;
 }
 
@@ -208,7 +301,12 @@ export function signReceipt(
 ): DecisionReceipt {
   assertReceiptForSigning(receipt);
   const issuer = receipt.issuer ?? publicKeyFingerprint(privateKey);
-  const payload = unsignedPayload({ ...receipt, issuer });
+  // Digests are (re)computed over the exact payload being signed, after the
+  // issuer is resolved, so a receipt created with `issuer: null` still
+  // carries digests that match its signed form.
+  const base = { ...receipt, issuer };
+  const fieldDigests = computeFieldDigests(base as unknown as Record<string, unknown>);
+  const payload = unsignedPayload({ ...base, fieldDigests });
   const privateKeyObject = typeof privateKey === "string" ? createPrivateKey(privateKey) : privateKey;
   const signature = cryptoSign(
     null,
@@ -217,8 +315,8 @@ export function signReceipt(
   ).toString("base64url");
 
   return {
-    ...receipt,
-    issuer,
+    ...base,
+    fieldDigests,
     signature: { alg: "Ed25519", kid: keyId, value: signature },
   };
 }
@@ -231,6 +329,7 @@ function verifyReceiptWithIssuer(
   if (!isRecord(receipt)) return { ok: false, errors: ["unsupported receipt schema"] };
 
   const errors = receiptErrors(receipt);
+  errors.push(...tamperedFieldErrors(receipt));
   const signature = receipt.signature;
   if (!isRecord(signature) || signature.alg !== "Ed25519") {
     return { ok: false, errors: [...errors, "missing or unsupported signature"] };
@@ -297,6 +396,9 @@ export function createEvidenceBundle(
     scope: metadata.scope ?? null,
     limitations: [...(metadata.limitations ?? [])],
     receipts: [...receipts],
+    // Only present when a checkpoint is supplied, so bundles created
+    // without one keep their exact legacy JSON shape.
+    ...(metadata.checkpoint !== undefined ? { checkpoint: metadata.checkpoint } : {}),
   };
 }
 
@@ -335,9 +437,6 @@ export function verifyBundle(
   if (!isRecord(bundle) || bundle.schema !== EVIDENCE_BUNDLE_SCHEMA || !Array.isArray(bundle.receipts)) {
     return { ok: false, errors: ["unsupported evidence bundle"], verified: 0 };
   }
-  if (bundle.receipts.length === 0) {
-    return { ok: false, errors: ["evidence bundle has no receipts"], verified: 0 };
-  }
 
   let expectedIssuer: string;
   try {
@@ -350,6 +449,21 @@ export function verifyBundle(
     };
   }
 
+  // A bundle may carry a signed checkpoint (JSON bundles exported from a
+  // ledger do). Its failures are bundle-level strings, reported before the
+  // per-receipt failures; a truncated bundle names `truncated` here even
+  // though every remaining receipt verifies individually.
+  const checkpointErrors: string[] =
+    bundle.checkpoint !== undefined && bundle.checkpoint !== null
+      ? checkpointReceiptErrors(bundle.checkpoint, bundle.receipts, publicKey)
+      : [];
+
+  if (bundle.receipts.length === 0) {
+    return checkpointErrors.length > 0
+      ? { ok: false, errors: checkpointErrors, verified: 0 }
+      : { ok: false, errors: ["evidence bundle has no receipts"], verified: 0 };
+  }
+
   const failures: BundleReceiptFailure[] = [];
   let verified = 0;
   for (let index = 0; index < bundle.receipts.length; index += 1) {
@@ -357,7 +471,11 @@ export function verifyBundle(
     if (result.ok) verified += 1;
     else failures.push({ index, errors: result.errors });
   }
-  return { ok: failures.length === 0, errors: failures, verified };
+  return {
+    ok: failures.length === 0 && checkpointErrors.length === 0,
+    errors: [...checkpointErrors, ...failures],
+    verified,
+  };
 }
 
 // -- DSSE export (SCITT-decision slice, 2026-12-10) ---------------------------

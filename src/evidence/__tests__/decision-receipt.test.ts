@@ -4,7 +4,12 @@
  * Licensed under the Apache License, Version 2.0.
  */
 
-import { createPublicKey, verify as cryptoVerify } from "node:crypto";
+import {
+  createPrivateKey,
+  createPublicKey,
+  sign as cryptoSign,
+  verify as cryptoVerify,
+} from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
   canonicalizeJcs,
@@ -78,6 +83,12 @@ describe("decision receipts", () => {
       issuer: null,
       signature: null,
     });
+    // Signed per-field digests are derived at creation time.
+    expect(receipt.fieldDigests).toMatchObject({
+      decision: expect.stringMatching(/^sha256:[a-f0-9]{64}$/),
+      approvals: expect.stringMatching(/^sha256:[a-f0-9]{64}$/),
+      outcomeRef: expect.stringMatching(/^sha256:[a-f0-9]{64}$/),
+    });
   });
 
   it("signs and verifies the exact returned unsigned payload, including issuer", () => {
@@ -116,6 +127,51 @@ describe("decision receipts", () => {
     const result = verifyReceipt(tampered, signer.publicKeyPem);
     expect(result.ok).toBe(false);
     expect(result.errors).toContain("signature verification failed");
+  });
+
+  it.each([
+    ["decision", { decision: "DENY" }],
+    ["outcomeRef", { outcomeRef: { type: "executor.outcome/1", state: "present" } }],
+    ["approvals", { approvals: [{ approver: "mallory", verdict: "APPROVED" }] }],
+    ["policy", { policy: { id: "other-policy/1", digest: POLICY_DIGEST } }],
+    ["actionDigest", { actionDigest: `sha256:${"f".repeat(64)}` }],
+    ["obligations", { obligations: [{ kind: "injected" }] }],
+    ["evidenceRefs", { evidenceRefs: [] }],
+  ] as const)("names the tampered %s field", (field, override) => {
+    const receipt = signedReceipt();
+    const tampered = { ...receipt, ...override } as DecisionReceipt;
+
+    const result = verifyReceipt(tampered, signer.publicKeyPem);
+    expect(result.ok).toBe(false);
+    expect(result.errors).toContain(`tampered field: ${field}`);
+    // The legacy signature error code is preserved alongside the field name.
+    expect(result.errors).toContain("signature verification failed");
+  });
+
+  it("still verifies a legacy receipt signed without fieldDigests", () => {
+    // A receipt in the pre-fieldDigests wire shape: same payload minus the
+    // digests, re-signed over exactly that payload. Signature-only
+    // verification must keep accepting it.
+    const { fieldDigests: _digests, signature: _sig, ...unsigned } = signedReceipt();
+    const value = cryptoSign(
+      null,
+      Buffer.from(canonicalizeJcs(unsigned), "utf8"),
+      createPrivateKey(signer.privateKeyPem),
+    ).toString("base64url");
+    const legacy = {
+      ...unsigned,
+      signature: { alg: "Ed25519", kid: "test-key-1", value },
+    } as DecisionReceipt;
+    expect(legacy.fieldDigests).toBeUndefined();
+    expect(verifyReceipt(legacy, signer.publicKeyPem)).toEqual({ ok: true, errors: [] });
+
+    // Without digests a tamper cannot be attributed to a field; it still
+    // fails closed on the signature.
+    const tampered = { ...legacy, decision: "DENY" as const };
+    const result = verifyReceipt(tampered, signer.publicKeyPem);
+    expect(result.ok).toBe(false);
+    expect(result.errors).toContain("signature verification failed");
+    expect(result.errors.some((error) => error.startsWith("tampered field:"))).toBe(false);
   });
 
   it("rejects a receipt verified with the wrong key", () => {
@@ -253,7 +309,10 @@ describe("evidence JSONL and bundles", () => {
     expect(result.ok).toBe(false);
     expect(result.verified).toBe(2);
     expect(result.errors).toEqual([
-      { index: 1, errors: ["signature verification failed"] },
+      {
+        index: 1,
+        errors: ["tampered field: reasonCode", "signature verification failed"],
+      },
     ]);
   });
 

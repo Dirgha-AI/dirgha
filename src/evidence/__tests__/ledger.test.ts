@@ -18,7 +18,15 @@ const signer = generateEd25519Keypair();
 async function tempLedger(): Promise<{ ledger: EvidenceLedger; directory: string }> {
   const directory = await mkdtemp(join(tmpdir(), "dirgha-evidence-ledger-"));
   directories.push(directory);
-  return { ledger: new EvidenceLedger(join(directory, "evidence.jsonl")), directory };
+  // Ledger and checkpoint live in different directories under one temp
+  // container, so cleanup removes both and the checkpoint is never inside
+  // the ledger directory.
+  return {
+    ledger: new EvidenceLedger(join(directory, "ledger", "evidence.jsonl"), {
+      checkpointPath: join(directory, "checkpoint", "evidence.checkpoint.json"),
+    }),
+    directory,
+  };
 }
 
 function input(receiptId = "dr_1", actionId = "act_1") {
@@ -76,6 +84,7 @@ describe("EvidenceLedger", () => {
     const result = await ledger.verify(signer.publicKeyPem);
     expect(result.ok).toBe(false);
     expect(result.verified).toBe(0);
+    expect(JSON.stringify(result.errors)).toContain("tampered field: decision");
   });
 
   it("fails verification with the wrong public key", async () => {
