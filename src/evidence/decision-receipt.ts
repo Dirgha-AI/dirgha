@@ -359,3 +359,117 @@ export function verifyBundle(
   }
   return { ok: failures.length === 0, errors: failures, verified };
 }
+
+// -- DSSE export (SCITT-decision slice, 2026-12-10) ---------------------------
+// Offline DSSE envelope around a canonical signed receipt: payload is the
+// canonical receipt JSON (base64), signature is Ed25519 over the DSSE PAE.
+// Verification re-checks BOTH the inner receipt signature/issuer binding and
+// the outer DSSE signature, against the same pinned public key. A valid
+// envelope proves integrity/authorship only — never permission or truth.
+
+export const DSSE_RECEIPT_PAYLOAD_TYPE = "application/vnd.dirgha.decision-receipt.v1+json" as const;
+
+export interface DsseSignature {
+  keyid: string;
+  sig: string;
+}
+
+export interface DsseEnvelope {
+  payloadType: string;
+  payload: string;
+  signatures: DsseSignature[];
+}
+
+export interface DsseVerificationResult {
+  ok: boolean;
+  errors: string[];
+}
+
+/** DSSE pre-auth encoding: `DSSEv1 SP LEN(type) SP type SP LEN(payload) SP payload`. */
+export function dssePae(payloadType: string, payload: Buffer): Buffer {
+  return Buffer.concat([
+    Buffer.from("DSSEv1 ", "utf8"),
+    Buffer.from(String(Buffer.byteLength(payloadType, "utf8")), "utf8"),
+    Buffer.from(" ", "utf8"),
+    Buffer.from(payloadType, "utf8"),
+    Buffer.from(" ", "utf8"),
+    Buffer.from(String(payload.length), "utf8"),
+    Buffer.from(" ", "utf8"),
+    payload,
+  ]);
+}
+
+function decodeBase64Strict(value: string): Buffer | null {
+  if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value)) return null;
+  const bytes = Buffer.from(value, "base64");
+  return bytes.toString("base64") === value ? bytes : null;
+}
+
+/** Wrap a signed receipt in a DSSE envelope. Throws if the receipt is unsigned. */
+export function exportDsseReceipt(
+  receipt: DecisionReceipt,
+  privateKey: CryptoKey,
+  keyId?: string,
+): DsseEnvelope {
+  assertReceiptForSigning(receipt);
+  if (!isRecord(receipt.signature) || receipt.signature.alg !== "Ed25519") {
+    throw new Error("DSSE export requires a signed receipt");
+  }
+  const payload = Buffer.from(canonicalizeJcs(receipt), "utf8");
+  const privateKeyObject = typeof privateKey === "string" ? createPrivateKey(privateKey) : privateKey;
+  const sig = cryptoSign(null, dssePae(DSSE_RECEIPT_PAYLOAD_TYPE, payload), privateKeyObject).toString("base64");
+  return {
+    payloadType: DSSE_RECEIPT_PAYLOAD_TYPE,
+    payload: payload.toString("base64"),
+    signatures: [{ keyid: keyId ?? receipt.signature.kid, sig }],
+  };
+}
+
+/** Verify a DSSE receipt envelope offline against a pinned public key. Fails closed. */
+export function verifyDsseReceipt(
+  envelope: unknown,
+  publicKey: CryptoKey,
+): DsseVerificationResult {
+  if (!isRecord(envelope)) return { ok: false, errors: ["envelope must be an object"] };
+  if (envelope.payloadType !== DSSE_RECEIPT_PAYLOAD_TYPE) {
+    return { ok: false, errors: ["unsupported DSSE payloadType"] };
+  }
+  if (typeof envelope.payload !== "string" || !Array.isArray(envelope.signatures)) {
+    return { ok: false, errors: ["incomplete DSSE envelope"] };
+  }
+  const payload = decodeBase64Strict(envelope.payload);
+  if (payload === null) return { ok: false, errors: ["payload encoding invalid"] };
+
+  let receipt: unknown;
+  try {
+    receipt = JSON.parse(payload.toString("utf8")) as unknown;
+  } catch {
+    return { ok: false, errors: ["payload is not JSON"] };
+  }
+  const inner = verifyReceipt(receipt, publicKey);
+  if (!inner.ok) return { ok: false, errors: inner.errors };
+
+  const kid = isRecord(receipt) && isRecord(receipt.signature) ? receipt.signature.kid : undefined;
+  const pae = dssePae(DSSE_RECEIPT_PAYLOAD_TYPE, payload);
+  let publicKeyObject: ReturnType<typeof createPublicKey>;
+  try {
+    publicKeyObject = createPublicKey(publicKey);
+  } catch (error) {
+    return { ok: false, errors: [`invalid verification key: ${error instanceof Error ? error.message : String(error)}`] };
+  }
+  let matched = false;
+  for (const entry of envelope.signatures) {
+    if (!isRecord(entry) || typeof entry.sig !== "string") continue;
+    if (typeof kid === "string" && entry.keyid !== kid) continue;
+    const sigBytes = decodeBase64Strict(entry.sig);
+    if (sigBytes === null || sigBytes.length !== 64) continue;
+    try {
+      if (cryptoVerify(null, pae, publicKeyObject, sigBytes)) matched = true;
+    } catch {
+      // A malformed candidate never counts as a match.
+    }
+  }
+  return matched
+    ? { ok: true, errors: [] }
+    : { ok: false, errors: ["DSSE signature verification failed"] };
+}
