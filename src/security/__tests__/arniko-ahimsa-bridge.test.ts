@@ -10,7 +10,7 @@ import {
   runArnikoScan,
   toSarifV210,
   type ScannerCommandRunner,
-} from "../arniko-bridge.js";
+} from "../../modules/arniko/local-scan.js";
 import {
   DEFAULT_DIRGHA_TOOL_POLICY,
   mergeAhimsaWithToolPolicy,

@@ -10,6 +10,8 @@
 
 import { createHash } from "node:crypto";
 import { canonicalizeJcs } from "../../safety/lokahi-crypto.js";
+import { ARNIKO_STAGED_ARTIFACT } from "./artifact.js";
+import { ARNIKO_MODULE_VERSION } from "./scan-profile.js";
 import type {
   ActionContext,
   ActionResult,
@@ -63,11 +65,25 @@ export interface ArnikoBackend {
 export interface ArnikoModuleOptions {
   readonly backend: ArnikoBackend;
   readonly version?: string;
-  readonly artifactDigest: string;
-  readonly signatureRef: string;
+  /**
+   * Artifact digest pin. Defaults to the staged digest in `./artifact.ts`
+   * (digest-pinned, unsigned until the founder-gated publish signs it).
+   */
+  readonly artifactDigest?: string;
+  /** Signer reference. Defaults to the staged `arniko-release-unassigned`. */
+  readonly signatureRef?: string;
   readonly platforms?: readonly string[];
   readonly source?: { readonly repository?: string; readonly commit?: string };
 }
+
+const ARNIKO_FINDING_STATES: ReadonlySet<string> = new Set([
+  "exploitable",
+  "reachable",
+  "present",
+  "unreachable",
+  "not_applicable",
+  "unknown",
+]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -104,6 +120,28 @@ export function validateArnikoFindingsDocument(document: unknown): string[] {
       if (scanner.version !== null && !isNonEmptyString(scanner.version)) {
         errors.push(`scanners[${index}].version must be a non-empty string or null`);
       }
+      // Lane L4 evidence rule (stricter than the upstream contract, which
+      // permits a null version): Dirgha only records evidence from a
+      // completed scanner whose version is known, and a scanner that did
+      // not complete must say why. A missing version or reason can never
+      // be presented as a clean scan.
+      if (scanner.status === "completed" && !isNonEmptyString(scanner.version)) {
+        errors.push(`scanners[${index}].version must be a non-empty string for completed scanners`);
+      }
+      if (
+        scanner.status === "skipped" &&
+        !isNonEmptyString(scanner.skipReason) &&
+        !isNonEmptyString(scanner.reason)
+      ) {
+        errors.push(`scanners[${index}] is skipped but records no skip reason`);
+      }
+      if (
+        scanner.status === "failed" &&
+        !isNonEmptyString(scanner.failureKind) &&
+        !isNonEmptyString(scanner.reason)
+      ) {
+        errors.push(`scanners[${index}] failed but records no failure kind or reason`);
+      }
       if (typeof scanner.findings !== "number" || !Number.isInteger(scanner.findings) || scanner.findings < 0) {
         errors.push(`scanners[${index}].findings must be a non-negative integer`);
       }
@@ -128,6 +166,54 @@ export function validateArnikoFindingsDocument(document: unknown): string[] {
     if (document.coverage.requested !== (Array.isArray(document.scanners) ? document.scanners.length : -1)) {
       errors.push("coverage.requested does not match scanner count");
     }
+    // The named skipped/failed lists must name exactly the scanners with
+    // those statuses — a census that quietly drops a scanner is how a
+    // partial scan starts reading as a complete one.
+    const scannersList = Array.isArray(document.scanners) ? document.scanners : [];
+    for (const [field, status] of [
+      ["skippedScanners", "skipped"],
+      ["failedScanners", "failed"],
+    ] as const) {
+      const listed = document.coverage[field];
+      if (listed === undefined) continue;
+      if (!Array.isArray(listed) || listed.some((entry) => typeof entry !== "string")) {
+        errors.push(`coverage.${field} must be an array of scanner ids`);
+        continue;
+      }
+      const expected = scannersList
+        .filter((s) => isRecord(s) && s.status === status && typeof s.id === "string")
+        .map((s) => (s as Record<string, unknown>).id as string);
+      const sameList =
+        listed.length === expected.length && listed.every((entry, i) => entry === expected[i]);
+      if (!sameList) {
+        errors.push(`coverage.${field} does not match the ${status} scanners`);
+      }
+    }
+  }
+
+  // Finding states and graph paths are preserved, never downgraded: a
+  // `reachable`/`exploitable` finding must carry the recorded path it
+  // claims, and an unrecognized state is invalid rather than unknown.
+  if (Array.isArray(document.findings)) {
+    document.findings.forEach((finding, index) => {
+      if (!isRecord(finding) || finding.state === undefined) return;
+      if (typeof finding.state !== "string" || !ARNIKO_FINDING_STATES.has(finding.state)) {
+        errors.push(`findings[${index}].state is invalid`);
+        return;
+      }
+      if (finding.state === "reachable" || finding.state === "exploitable") {
+        const path = finding.path;
+        if (
+          !isRecord(path) ||
+          !Array.isArray(path.hops) ||
+          path.hops.length === 0
+        ) {
+          errors.push(
+            `findings[${index}] state "${finding.state}" requires a recorded graph path`,
+          );
+        }
+      }
+    });
   }
 
   if (Array.isArray(document.findings) && isRecord(document.summary)) {
@@ -154,7 +240,7 @@ function evidenceReference(document: ArnikoFindingsDocument): EvidenceReference 
 export function createArnikoModule(options: ArnikoModuleOptions): DirghaModule {
   const manifest: ModuleManifest = {
     name: "arniko",
-    version: options.version ?? "0.3.0",
+    version: options.version ?? ARNIKO_MODULE_VERSION,
     apiVersion: 1,
     capabilities: ["scan.execute", "evidence.findings"],
     decisionOwnership: [],
@@ -167,7 +253,10 @@ export function createArnikoModule(options: ArnikoModuleOptions): DirghaModule {
       decisionBudgetP95Ms: 30_000,
     },
     evidenceSchemas: [ARNIKO_FINDINGS_SCHEMA],
-    artifact: { digest: options.artifactDigest, signatureRef: options.signatureRef },
+    artifact: {
+      digest: options.artifactDigest ?? ARNIKO_STAGED_ARTIFACT.digest,
+      signatureRef: options.signatureRef ?? ARNIKO_STAGED_ARTIFACT.signatureRef,
+    },
     ...(options.source ? { source: options.source } : {}),
   };
 

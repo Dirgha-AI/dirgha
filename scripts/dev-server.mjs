@@ -387,7 +387,7 @@ const server = http.createServer(async (req, res) => {
     try {
       const body = await readJsonBody(req);
       const scannerMod = await loadDistModule("security/builtin-secret-scanner.js");
-      const arnikoMod = await loadDistModule("security/arniko-bridge.js");
+      const arnikoMod = await loadDistModule("modules/arniko/local-scan.js");
 
       if (!scannerMod?.scanTextForSecrets || !scannerMod?.scanDirectoryForSecrets) {
         sendJson(res, 503, {
