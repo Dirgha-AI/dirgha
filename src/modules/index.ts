@@ -72,6 +72,54 @@ export {
   type RegisterModuleOptions,
 } from "./host.js";
 export {
+  ARNIKO_FINDINGS_SCHEMA,
+  arnikoFindingsDigest,
+  createArnikoModule,
+  validateArnikoFindingsDocument,
+  type ArnikoBackend,
+  type ArnikoCoverage,
+  type ArnikoFindingsDocument,
+  type ArnikoModuleOptions,
+  type ArnikoScannerEntry,
+} from "./arniko/index.js";
+export {
+  ARNIKO_BUILTIN_SCANNER_VERSION,
+  ARNIKO_LOCAL_SCANNERS,
+  ARNIKO_MODULE_VERSION,
+  ARNIKO_SCAN_PROFILES,
+  DEFAULT_ARNIKO_SCAN_PROFILE_NAME,
+  auditArnikoVersionDrift,
+  dirghaPackageVersion,
+  isArnikoLocalScanner,
+  resolveArnikoScanProfile,
+  type ArnikoLocalScanProfile,
+  type ArnikoLocalScannerName,
+  type ArnikoScanProfile,
+  type ArnikoServiceScanProfile,
+  type ArnikoVersionAudit,
+  type ArnikoVersionObservation,
+} from "./arniko/scan-profile.js";
+export {
+  createLocalArnikoBackend,
+  runArnikoScan,
+  scanReportToFindingsDocument,
+  toSarifV210,
+  type ArnikoFinding,
+  type ArnikoScanReport,
+  type ArnikoScannerName,
+  type ArnikoSeverity,
+  type ScannerCommandRunner,
+  type ScannerExecutionResult,
+} from "./arniko/local-scan.js";
+export {
+  ARNIKO_STAGED_ARTIFACT,
+  ARNIKO_STAGED_SIGNATURE_REF,
+  arnikoArtifactDigest,
+  buildArnikoArtifactBytes,
+  stageArnikoArtifactSigning,
+  type ArnikoStagedArtifact,
+} from "./arniko/artifact.js";
+export {
   ABUNDANCE_AUTHORIZATION_SCHEMA,
   ABUNDANCE_EVIDENCE_SCHEMAS,
   ABUNDANCE_SETTLEMENT_SCHEMA,
