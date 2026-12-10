@@ -100,6 +100,7 @@ export const SUBCOMMAND_MANIFEST: readonly SubcommandManifestEntry[] = [
   entry("agent", async () => (await import("./agent.js")).agentSubcommand),
   entry("stack", async () => (await import("./stack.js")).stackSubcommand),
   entry("evidence", async () => (await import("./evidence.js")).evidenceSubcommand),
+  entry("support", async () => (await import("./support.js")).supportSubcommand),
 ];
 
 /** Sync manifest lookup by name or alias. Loads no subcommand module. */
