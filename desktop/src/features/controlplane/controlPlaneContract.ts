@@ -313,6 +313,176 @@ export function asVerification(value: unknown): TraceVerification | null {
   };
 }
 
+/**
+ * One stored canonical evidence bundle, as `GET /api/v1/evidence/bundles`
+ * lists it. `verified` is the flag recorded at ingest; this pane shows it
+ * as stored and never re-derives a verdict of its own.
+ */
+export interface EvidenceBundleSummary {
+  id: string;
+  workspaceId: string;
+  bundleId: string | null;
+  bundleDigest: string;
+  receiptCount: number;
+  signerFingerprint: string | null;
+  verified: boolean;
+  createdAt: string;
+}
+
+export interface EvidenceBundleDetail extends EvidenceBundleSummary {
+  /** The canonical bundle document exactly as stored, checkpoint included. */
+  document: Record<string, unknown>;
+}
+
+export interface EvidenceBundleList {
+  bundles: EvidenceBundleSummary[];
+}
+
+/**
+ * `GET /api/v1/stack/health`: the lockfile projection. Fields the lock does
+ * not carry are `null` here and named in `unknowns`; a missing lockfile
+ * arrives as `stack: null` with the reason in `unknowns`, never as invented
+ * module state.
+ */
+export interface StackHealthModule {
+  name: string;
+  version: string | null;
+  apiVersion: number | null;
+  artifactDigest: string | null;
+  sourceCommit: string | null;
+}
+
+export interface StackHealthService {
+  name: string;
+  /** Always "unknown" from this server: it does not supervise stack services. */
+  readiness: string;
+  healthTarget: Record<string, unknown> | null;
+}
+
+export interface StackHealth {
+  workspaceId: string;
+  generatedAt: string;
+  status: string;
+  service: { name: string; version: string; database: string };
+  receiptSchema: string;
+  bundleSchema: string;
+  checkpointSchema: string;
+  stack: {
+    source: string;
+    schema: string;
+    contract: string;
+    profile: string | null;
+    createdAt: string | null;
+    signaturePresent: boolean;
+    modules: StackHealthModule[];
+    policy: { pack: string | null; mode: string | null; digest: string | null };
+    evidence: { receipt: string | null; export: string | null };
+    controlPlane: { enabled: boolean | null };
+    services: StackHealthService[];
+  } | null;
+  unknowns: string[];
+}
+
+export function asEvidenceBundleSummary(value: unknown): EvidenceBundleSummary | null {
+  if (!isRecord(value) || typeof value.id !== "string") return null;
+  return {
+    id: value.id,
+    workspaceId: asString(value.workspaceId),
+    bundleId: typeof value.bundleId === "string" ? value.bundleId : null,
+    bundleDigest: asString(value.bundleDigest),
+    receiptCount: typeof value.receiptCount === "number" ? value.receiptCount : 0,
+    signerFingerprint: typeof value.signerFingerprint === "string" ? value.signerFingerprint : null,
+    verified: value.verified === true,
+    createdAt: asString(value.createdAt),
+  };
+}
+
+export function asEvidenceBundleDetail(value: unknown): EvidenceBundleDetail | null {
+  const summary = asEvidenceBundleSummary(value);
+  if (!summary || !isRecord(value) || !isRecord((value as Record<string, unknown>).document)) {
+    return null;
+  }
+  return { ...summary, document: (value as Record<string, unknown>).document as Record<string, unknown> };
+}
+
+function asStackHealthModule(value: unknown): StackHealthModule | null {
+  if (!isRecord(value) || typeof value.name !== "string") return null;
+  return {
+    name: value.name,
+    version: typeof value.version === "string" ? value.version : null,
+    apiVersion: typeof value.apiVersion === "number" ? value.apiVersion : null,
+    artifactDigest: typeof value.artifactDigest === "string" ? value.artifactDigest : null,
+    sourceCommit: typeof value.sourceCommit === "string" ? value.sourceCommit : null,
+  };
+}
+
+export function asStackHealth(value: unknown): StackHealth | null {
+  if (!isRecord(value) || typeof value.workspaceId !== "string") return null;
+  const service = isRecord(value.service) ? value.service : {};
+  let stack: StackHealth["stack"] = null;
+  if (isRecord(value.stack)) {
+    const raw = value.stack;
+    const policy = isRecord(raw.policy) ? raw.policy : {};
+    const evidence = isRecord(raw.evidence) ? raw.evidence : {};
+    const controlPlane = isRecord(raw.controlPlane) ? raw.controlPlane : {};
+    stack = {
+      source: asString(raw.source),
+      schema: asString(raw.schema),
+      contract: asString(raw.contract),
+      profile: typeof raw.profile === "string" ? raw.profile : null,
+      createdAt: typeof raw.createdAt === "string" ? raw.createdAt : null,
+      signaturePresent: raw.signaturePresent === true,
+      modules: Array.isArray(raw.modules)
+        ? raw.modules
+            .map(asStackHealthModule)
+            .filter((entry): entry is StackHealthModule => entry !== null)
+        : [],
+      policy: {
+        pack: typeof policy.pack === "string" ? policy.pack : null,
+        mode: typeof policy.mode === "string" ? policy.mode : null,
+        digest: typeof policy.digest === "string" ? policy.digest : null,
+      },
+      evidence: {
+        receipt: typeof evidence.receipt === "string" ? evidence.receipt : null,
+        export: typeof evidence.export === "string" ? evidence.export : null,
+      },
+      controlPlane: {
+        enabled: typeof controlPlane.enabled === "boolean" ? controlPlane.enabled : null,
+      },
+      services: Array.isArray(raw.services)
+        ? raw.services.flatMap((entry) =>
+            isRecord(entry) && typeof entry.name === "string"
+              ? [
+                  {
+                    name: entry.name,
+                    readiness: asString(entry.readiness, "unknown"),
+                    healthTarget: isRecord(entry.healthTarget) ? entry.healthTarget : null,
+                  },
+                ]
+              : [],
+          )
+        : [],
+    };
+  }
+  return {
+    workspaceId: value.workspaceId,
+    generatedAt: asString(value.generatedAt),
+    status: asString(value.status, "unknown"),
+    service: {
+      name: asString(service.name),
+      version: asString(service.version),
+      database: asString(service.database),
+    },
+    receiptSchema: asString(value.receiptSchema),
+    bundleSchema: asString(value.bundleSchema),
+    checkpointSchema: asString(value.checkpointSchema),
+    stack,
+    unknowns: Array.isArray(value.unknowns)
+      ? value.unknowns.filter((entry): entry is string => typeof entry === "string")
+      : [],
+  };
+}
+
 export function asControlPlaneEvent(value: unknown): ControlPlaneEvent | null {
   if (!isRecord(value)) return null;
   if (typeof value.id !== "string" || typeof value.type !== "string") return null;

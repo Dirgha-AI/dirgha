@@ -14,15 +14,21 @@ import type {
   ApprovalRecord,
   ControlPlaneEvent,
   ControlPlaneIdentity,
+  EvidenceBundleDetail,
+  EvidenceBundleList,
   HealthResponse,
   PolicyList,
+  StackHealth,
   TraceLedger,
   TraceRecord,
   TraceVerification,
 } from "./controlPlaneContract";
 import {
   asApproval,
+  asEvidenceBundleDetail,
+  asEvidenceBundleSummary,
   asPolicyRecord,
+  asStackHealth,
   asTraceRecord,
   asVerification,
   isRecord,
@@ -304,6 +310,57 @@ export class ControlPlaneClient {
         .map(asPolicyRecord)
         .filter((policy): policy is NonNullable<typeof policy> => policy !== null),
     };
+  }
+
+  /**
+   * Stored canonical evidence bundles for a workspace: the audit-export read
+   * surface. Summaries only — open one with `evidenceBundle` for the document
+   * exactly as stored, checkpoint included.
+   */
+  async evidenceBundles(workspaceId: string, signal?: AbortSignal): Promise<EvidenceBundleList> {
+    const body = await this.request<{ bundles?: unknown }>(
+      `/api/v1/evidence/bundles?workspaceId=${encodeURIComponent(workspaceId)}`,
+      { signal },
+    );
+    if (!isRecord(body) || !Array.isArray(body.bundles)) {
+      throw new ControlPlaneError("invalid_response", "The evidence bundle list response has no bundles.");
+    }
+    return {
+      bundles: body.bundles
+        .map(asEvidenceBundleSummary)
+        .filter((bundle): bundle is NonNullable<typeof bundle> => bundle !== null),
+    };
+  }
+
+  /** One stored bundle with its canonical document, verbatim. */
+  async evidenceBundle(
+    id: string,
+    workspaceId: string,
+    signal?: AbortSignal,
+  ): Promise<EvidenceBundleDetail> {
+    const body = await this.request<{ bundle?: unknown }>(
+      `/api/v1/evidence/bundles/${encodeURIComponent(id)}?workspaceId=${encodeURIComponent(workspaceId)}`,
+      { signal },
+    );
+    const bundle = isRecord(body) ? asEvidenceBundleDetail(body.bundle) : null;
+    if (!bundle) throw new ControlPlaneError("invalid_response", "That evidence bundle response is unreadable.");
+    return bundle;
+  }
+
+  /**
+   * The stack-health projection for a workspace: module versions, policy and
+   * artifact digests, receipt schema versions, and explicit unknowns wherever
+   * the stack lockfile cannot source a field. `stack` is null (with the reason
+   * in `unknowns`) when no lock is configured — never invented state.
+   */
+  async stackHealth(workspaceId: string, signal?: AbortSignal): Promise<StackHealth> {
+    const body = await this.request<unknown>(
+      `/api/v1/stack/health?workspaceId=${encodeURIComponent(workspaceId)}`,
+      { signal },
+    );
+    const health = asStackHealth(body);
+    if (!health) throw new ControlPlaneError("invalid_response", "The stack health response is unreadable.");
+    return health;
   }
 
   /** Subscribe to `/api/v1/events`; the returned function stops it. */
