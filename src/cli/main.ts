@@ -18,6 +18,15 @@ import { parseFlags } from "./flags.js";
 import { CLI_HELP } from "./help-text.js";
 import type { Mode } from "../context/mode.js";
 import { createRequire } from "node:module";
+// Manifest-only subcommand barrel (T-395): importing it loads no subcommand
+// module — `suggestCommand` answers from names/aliases, `loadSubcommand`
+// dynamically imports exactly one verb's module. Safe as a static import
+// precisely because the barrel holds no static subcommand imports.
+import {
+  findSubcommandManifest,
+  loadSubcommand,
+  suggestCommand,
+} from "./subcommands/index.js";
 
 // Everything heavy (agent loop, tools, providers, TUI, subcommand barrel,
 // extensions) is lazy-loaded inside main() — see the staged imports there.
@@ -74,17 +83,15 @@ async function main(): Promise<void> {
 
   // Upfront typo detection — runs before any hardcoded dispatch so that
   // a misspelled verb (e.g. `logi`, `lgout`, `udpate`) never falls through
-  // to interactive mode. Loads the subcommand barrel only when a verb is
-  // present. Kept before the version check to preserve precedence:
+  // to interactive mode. Manifest-only since T-395: `suggestCommand` reads
+  // verb names/aliases from the lightweight barrel manifest and loads NO
+  // subcommand module, so typo checks on the `--version`/help paths stay
+  // cheap. Kept before the version check to preserve precedence:
   // `dirgha --version logi` reports the typo, not the version.
-  let subcommandBarrel:
-    | typeof import("./subcommands/index.js")
-    | undefined;
   {
     const verb = positionals[0];
     if (verb && !verb.startsWith('--')) {
-      subcommandBarrel = await import("./subcommands/index.js");
-      const suggestion = subcommandBarrel.suggestCommand(verb);
+      const suggestion = suggestCommand(verb);
       if (suggestion) {
         process.stderr.write(
           `dirgha: unknown command "${verb}"\n\nDid you mean "${suggestion}"?\n\n  dirgha ${suggestion} --help\n\n`
@@ -134,64 +141,74 @@ async function main(): Promise<void> {
     process.env["DIRGHA_SANDBOX_NETWORK"] = "deny";
   }
 
-  // Stage 1: subcommand/dispatch-only modules. Loaded after the
-  // help/version exits above, before BYOK hydration and dispatch — the
-  // same order their side effects ran in when they were static imports.
-  subcommandBarrel ??= await import("./subcommands/index.js");
-  const { findSubcommand, runLogin, runLogout, runSetup } =
-    subcommandBarrel;
-  const { runSubmitPaper } = await import("./submit-paper.js");
-  const { runAuth } = await import("./auth-cmd.js");
-  const { hydrateEnvFromKeyStore } = await import("../auth/keystore.js");
-  const { hydrateEnvFromPool } = await import("../auth/keypool.js");
-  const { checkStartupUpdate, isUpdateCheckDisabled } =
-    await import("./update-check.js");
-  const { createExtensionAPI, loadExtensions } =
-    await import("../extensions/api.js");
+  // Stage 1 (startup services): BYOK hydration, update check, extension
+  // loading. Since T-395 this runs lazily via `ensureStage1()` at the point
+  // of real dispatch below — NOT unconditionally after the help/version
+  // exits. Help-scoped invocations (`doctor --help`, `login --help`, …)
+  // skip it: printing usage needs no API keys, no update check, and no
+  // extension graph. Non-help paths keep the historical order (hydration
+  // before the dispatched module runs; extensions fire-and-forget).
+  let stage1Done = false;
+  const ensureStage1 = async (): Promise<void> => {
+    if (stage1Done) return;
+    stage1Done = true;
+    const { hydrateEnvFromKeyStore } = await import("../auth/keystore.js");
+    const { hydrateEnvFromPool } = await import("../auth/keypool.js");
+    const { checkStartupUpdate, isUpdateCheckDisabled } =
+      await import("./update-check.js");
+    const { createExtensionAPI, loadExtensions } =
+      await import("../extensions/api.js");
 
-  // BYOK hydration: run both in parallel — pool first (highest-priority
-  // non-exhausted entry wins), then the legacy single-slot keystore for
-  // backwards compat. Real env vars beat both, so a shell-exported override
-  // still wins. Parallelised so a slow key-pool response doesn't block the
-  // keystore read (or vice versa).
-  await Promise.all([
-    hydrateEnvFromPool(),
-    hydrateEnvFromKeyStore(),
-  ]);
+    // BYOK hydration: run both in parallel — pool first (highest-priority
+    // non-exhausted entry wins), then the legacy single-slot keystore for
+    // backwards compat. Real env vars beat both, so a shell-exported override
+    // still wins. Parallelised so a slow key-pool response doesn't block the
+    // keystore read (or vice versa).
+    await Promise.all([
+      hydrateEnvFromPool(),
+      hydrateEnvFromKeyStore(),
+    ]);
 
-  // Fire-and-forget startup update check — doesn't block launch. Gated by
-  // DIRGHA_NO_UPDATE_CHECK=1 (and re-checked inside checkStartupUpdate).
-  if (!isUpdateCheckDisabled()) {
-    checkStartupUpdate(PKG_VERSION).catch(() => {});
-  }
-
-  // Load user extensions from ~/.dirgha/extensions/<name>/index.mjs.
-  // Extensions register tools, slashes, subcommands, and event handlers.
-  // Loading failures are non-fatal — the failing extension is named on
-  // stderr and the rest of the CLI continues.
-  //
-  // Extensions are loaded fire-and-forget — they register on the extAPI
-  // object and are picked up downstream regardless of load order. A slow
-  // extension (e.g. one that pulls in heavy dependencies) must never block
-  // the TUI from mounting. Failed extensions are reported via callback.
-  const { api: extAPI, registry: extRegistry } = createExtensionAPI();
-  void (async () => {
-    const { join: pathJoin } = await import("node:path");
-    const { homedir: hd } = await import("node:os");
-    const extResult = await loadExtensions({
-      rootDir: pathJoin(hd(), ".dirgha", "extensions"),
-      api: extAPI,
-    });
-    for (const f of extResult.failed) {
-      process.stderr.write(
-        `[extensions] ${f.name} failed to load: ${f.error.message}\n`,
-      );
+    // Fire-and-forget startup update check — doesn't block launch. Gated by
+    // DIRGHA_NO_UPDATE_CHECK=1 (and re-checked inside checkStartupUpdate).
+    if (!isUpdateCheckDisabled()) {
+      checkStartupUpdate(PKG_VERSION).catch(() => {});
     }
-  })();
-  // Fire-and-forget: let extension loading race with TUI mount.
-  // The TUI's slash/tool registries are updated lazily when extensions
-  // finish loading.
-  void extRegistry; // surface for downstream wiring (slashes / tools / events)
+
+    // Load user extensions from ~/.dirgha/extensions/<name>/index.mjs.
+    // Extensions register tools, slashes, subcommands, and event handlers.
+    // Loading failures are non-fatal — the failing extension is named on
+    // stderr and the rest of the CLI continues.
+    //
+    // Extensions are loaded fire-and-forget — they register on the extAPI
+    // object and are picked up downstream regardless of load order. A slow
+    // extension (e.g. one that pulls in heavy dependencies) must never block
+    // the TUI from mounting. Failed extensions are reported via callback.
+    const { api: extAPI, registry: extRegistry } = createExtensionAPI();
+    void (async () => {
+      const { join: pathJoin } = await import("node:path");
+      const { homedir: hd } = await import("node:os");
+      const extResult = await loadExtensions({
+        rootDir: pathJoin(hd(), ".dirgha", "extensions"),
+        api: extAPI,
+      });
+      for (const f of extResult.failed) {
+        process.stderr.write(
+          `[extensions] ${f.name} failed to load: ${f.error.message}\n`,
+        );
+      }
+    })();
+    // Fire-and-forget: let extension loading race with TUI mount.
+    // The TUI's slash/tool registries are updated lazily when extensions
+    // finish loading.
+    void extRegistry; // surface for downstream wiring (slashes / tools / events)
+  };
+
+  // Help-scoped detection for hardcoded verbs: `--help`/`-h` anywhere in the
+  // tail, or a leading `help` positional — the same conventions the generic
+  // subcommands use to print usage and exit 0.
+  const isHelpTail = (tail: string[]): boolean =>
+    tail.includes("--help") || tail.includes("-h") || tail[0] === "help";
 
   // Subcommand dispatch (positional 0 as verb).
   if (positionals[0] === "submit-paper") {
@@ -204,6 +221,8 @@ async function main(): Promise<void> {
       stdout.write("usage: dirgha submit-paper <doi> [--open-pr]\n");
       exit(1);
     }
+    await ensureStage1();
+    const { runSubmitPaper } = await import("./submit-paper.js");
     const code = await runSubmitPaper({
       doi,
       openPr: flags["open-pr"] === true,
@@ -216,18 +235,24 @@ async function main(): Promise<void> {
     const verbIdx = rawArgs.indexOf("login");
     const tail =
       verbIdx >= 0 ? rawArgs.slice(verbIdx + 1) : positionals.slice(1);
+    if (!isHelpTail(tail)) await ensureStage1();
+    const { runLogin } = await import("./subcommands/login.js");
     exit(await runLogin(tail));
   }
   if (positionals[0] === "logout") {
     const verbIdx = rawArgs.indexOf("logout");
     const tail =
       verbIdx >= 0 ? rawArgs.slice(verbIdx + 1) : positionals.slice(1);
+    if (!isHelpTail(tail)) await ensureStage1();
+    const { runLogout } = await import("./subcommands/logout.js");
     exit(await runLogout(tail));
   }
   if (positionals[0] === "setup") {
     const verbIdx = rawArgs.indexOf("setup");
     const tail =
       verbIdx >= 0 ? rawArgs.slice(verbIdx + 1) : positionals.slice(1);
+    if (!isHelpTail(tail)) await ensureStage1();
+    const { runSetup } = await import("./subcommands/setup.js");
     exit(await runSetup(tail));
   }
   if (positionals[0] === "auth") {
@@ -249,6 +274,8 @@ async function main(): Promise<void> {
       exit(0);
     }
     const op = (tail[0] as "login" | "logout" | "whoami") ?? "login";
+    await ensureStage1();
+    const { runAuth } = await import("./auth-cmd.js");
     exit(await runAuth({ op, gatewayUrl: process.env.DIRGHA_GATEWAY_URL }));
   }
   if (positionals[0] === "fleet") {
@@ -258,6 +285,7 @@ async function main(): Promise<void> {
     // can read its own subcommand-specific flags like --single,
     // --branch=<x>, --auto-merge, --strategy that the top-level
     // parser doesn't know about.
+    await ensureStage1();
     const { fleetCommand } = await import("../fleet/cli-command.js");
     const { loadConfig } = await import("./config.js");
     const { resolveModelAlias } = await import("../intelligence/prices.js");
@@ -294,6 +322,7 @@ async function main(): Promise<void> {
     // manages them in an in-memory registry, and provides a TUI
     // dashboard. No tmux dependency — agents are child processes
     // managed by the dirgha CLI itself.
+    await ensureStage1();
     const { orchestraCommand } = await import("../orchestra/bin.js");
     const verbIdx = rawArgs.indexOf("orchestra");
     const tail =
@@ -314,11 +343,22 @@ async function main(): Promise<void> {
   // first occurrence of the verb in argv.
   {
     const verb = positionals[0];
-    const cmd = verb ? findSubcommand(verb) : undefined;
-    if (cmd) {
+    // Lazy dispatch (T-395): resolve the verb from the manifest first.
+    // Unknown verbs (prompt text) load nothing and fall through to the
+    // interactive/one-shot path below, exactly as before. Known verbs load
+    // ONLY their own module via `loadSubcommand` — never the full barrel.
+    // Non-help invocations run Stage-1 hydration before the module loads,
+    // preserving the historical env-before-module order; help-scoped
+    // invocations skip hydration/update-check/extensions entirely.
+    const manifestEntry = verb ? findSubcommandManifest(verb) : undefined;
+    if (verb && manifestEntry) {
       const verbIdx = rawArgs.indexOf(verb);
       let tail =
         verbIdx >= 0 ? rawArgs.slice(verbIdx + 1) : positionals.slice(1);
+      const helpScoped = isHelpTail(tail);
+      if (!helpScoped) await ensureStage1();
+      const cmd = await loadSubcommand(verb);
+      if (cmd) {
       // Propagate top-level --mode=<value> into the subcommand's argv so
       // that `dirgha --mode=plan ask "prompt"` is equivalent to
       // `dirgha ask --mode=plan "prompt"`. Only inject when the subcommand
@@ -343,14 +383,18 @@ async function main(): Promise<void> {
       // false. Events that don't land within 1s drop silently — the
       // sender's internal 8s budget keeps the request alive in case
       // Node's event loop survives long enough for it to flush.
-      try {
-        const { trackCommand } = await import("../telemetry/sender.js");
-        await Promise.race([
-          trackCommand(verb, PKG_VERSION),
-          new Promise((r) => setTimeout(r, 1000)),
-        ]);
-      } catch {
-        /* telemetry must never affect the user's command */
+      // Help-scoped invocations skip telemetry entirely (T-395): printing
+      // usage must not import the telemetry sender graph.
+      if (!helpScoped) {
+        try {
+          const { trackCommand } = await import("../telemetry/sender.js");
+          await Promise.race([
+            trackCommand(verb, PKG_VERSION),
+            new Promise((r) => setTimeout(r, 1000)),
+          ]);
+        } catch {
+          /* telemetry must never affect the user's command */
+        }
       }
       // Drain instead of exit(code): a forced exit races async handle
       // teardown (in-flight fetches, audit appends) and trips the Windows
@@ -366,12 +410,17 @@ async function main(): Promise<void> {
       const drainDeadline = setTimeout(() => process.exit(code), 6000);
       drainDeadline.unref();
       return;
+      }
     }
   }
 
   // Stage 2: agent-loop modules. Loaded only after every subcommand
   // dispatch above has had its chance to exit, so subcommand-only
   // invocations never pay for the tools/providers/TUI graph.
+  // Stage-1 startup services run first (T-395): BYOK hydration must precede
+  // config/provider resolution on the prompt path, as it did when Stage 1
+  // was unconditional.
+  await ensureStage1();
   const { loadConfig } = await import("./config.js");
   const { resolveModulesConfig } =
     await import("../safety/modules-config.js");

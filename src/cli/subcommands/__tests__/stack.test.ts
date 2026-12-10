@@ -3,7 +3,8 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { findSubcommand, stackSubcommand } from "../index.js";
+import { findSubcommand } from "../index.js";
+import { stackSubcommand } from "../stack.js";
 import { availableModules, DIGEST, OTHER_DIGEST, stackManifest } from "../../../stack/__tests__/fixtures.js";
 import type { StackLockfile, StackManifest, StackModuleManifest } from "../../../stack/types.js";
 import { stackServicesStatePath, stopStackServices } from "../../../stack/supervisor.js";
@@ -148,8 +149,8 @@ describe("dirgha stack CLI", () => {
     expect(code).toBe(0);
   }
 
-  it("is registered in the existing subcommand registry", () => {
-    expect(findSubcommand("stack")).toBe(stackSubcommand);
+  it("is registered in the existing subcommand registry", async () => {
+    expect(await findSubcommand("stack")).toBe(stackSubcommand);
     expect(stackSubcommand.name).toBe("stack");
   });
 
