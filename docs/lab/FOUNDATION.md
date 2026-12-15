@@ -37,6 +37,15 @@ The JSON Schemas are canonical. TypeScript validators provide fail-closed struct
 
 The governed CLI module runtime now computes `argumentsDigest` as SHA-256 over RFC-8785 canonical JSON of the exact tool input. The previous all-zero placeholder is removed. Policy and approval therefore bind the real command rather than a constant.
 
+## Wave 1 packages
+
+- `packages/lab-compiler`: deterministic protocol-to-capability compilation with parameter and safety validation.
+- `packages/lab-sim`: sequential workcell simulation, fault injection and hash-chained event traces.
+- `packages/lab-runtime`: vendor-neutral runtime contract and deterministic mock runtime with approval gating and audit.
+- Shared compiled-protocol and workcell contracts live in `packages/lab-contracts`.
+
+The offline lab gate is `npm run test:lab`; the type gate is `npm run typecheck:lab`.
+
 ## Non-goals
 
 This foundation does not add hardware adapters, actuation, network calls, lab scheduling, or autonomous campaigns. Those belong to later waves and must pass the frozen contracts first.

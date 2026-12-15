@@ -7,6 +7,8 @@
 - Dirgha Lab foundation contracts for protocols, experiments, observations,
   outcomes and instrument capabilities, with offline conformance tests.
 - Science Kit and governed module host converged onto one integration branch.
+- Wave 1 lab compiler, digital twin and mock runtime with deterministic traces,
+  fault injection, approval gating and 56 offline lab tests.
 
 ### Fixed
 

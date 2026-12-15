@@ -7,7 +7,11 @@ import {
   LAB_OBSERVATION_SCHEMA,
   LAB_OUTCOME_SCHEMA,
   LAB_PROTOCOL_SCHEMA,
+  COMPILED_PROTOCOL_SCHEMA,
+  WORKCELL_SCHEMA,
   validateCapability,
+  validateCompiledProtocol,
+  validateWorkcell,
   validateExperiment,
   validateObservation,
   validateOutcome,
@@ -172,5 +176,36 @@ describe("Dirgha Lab contracts", () => {
     const value = experiment();
     value.provenance = "physical";
     expect(validateExperiment(value)).toContain("provenance must be real or simulated");
+  });
+
+  it("validates compiled protocols and workcells", () => {
+    const compiled = {
+      schema: COMPILED_PROTOCOL_SCHEMA,
+      source: { protocol_id: "dsf-v2", version: "2.0.0", sha256: SHA },
+      actions: [{
+        id: "dispense",
+        capability: "dispense",
+        instrument_id: "opentrons-01",
+        parameters: { volume_ul: 20 },
+        effect: "physical",
+        risk: "moderate",
+        reversible: false,
+        preconditions: ["deck_ready"],
+      }],
+      required_instruments: ["opentrons-01"],
+      estimated_duration_s: 30,
+      warnings: [],
+    };
+    expect(validateCompiledProtocol(compiled)).toEqual([]);
+    expect(validateCompiledProtocol({ ...compiled, actions: [] })).toContain("actions must be a non-empty array");
+
+    const workcell = {
+      schema: WORKCELL_SCHEMA,
+      workcell_id: "cell-01",
+      instruments: [capability()],
+      provenance: "simulated",
+    };
+    expect(validateWorkcell(workcell)).toEqual([]);
+    expect(validateWorkcell({ ...workcell, workcell_id: "" })).toContain("workcell_id must be a non-empty string");
   });
 });
