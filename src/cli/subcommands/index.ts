@@ -62,6 +62,7 @@ import { policySubcommand } from './policy.js';
 import { demoSubcommand } from './demo.js';
 import { teleopSubcommand } from './teleop.js';
 import { desktopSubcommand } from './desktop.js';
+import { scienceSubcommand } from './science.js';
 import { clusterSubcommand } from './cluster.js';
 import { integrationsSubcommand } from './integrations.js';
 import { agentSubcommand } from './agent.js';
@@ -108,6 +109,7 @@ export const subcommands: Subcommand[] = [
   demoSubcommand,
   teleopSubcommand,
   desktopSubcommand,
+  scienceSubcommand,
   clusterSubcommand,
   integrationsSubcommand,
   agentSubcommand,

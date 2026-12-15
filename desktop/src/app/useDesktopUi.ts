@@ -11,6 +11,7 @@ export type DesktopDestination =
   | "plugins"
   | "mcp"
   | "agents"
+  | "science"
   | "control-plane";
 export type DesktopInspectorTab =
   | "changes"

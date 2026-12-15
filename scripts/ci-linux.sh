@@ -17,7 +17,7 @@ npm run test:pack
 npm audit --omit=dev
 
 rustup target add wasm32-unknown-unknown
-cargo build --release --target wasm32-unknown-unknown -p lokahi-gate --locked
+bash scripts/build-wasm-reproducible.sh
 cargo test --workspace --locked
 cargo build --release -p native-host --locked
 
