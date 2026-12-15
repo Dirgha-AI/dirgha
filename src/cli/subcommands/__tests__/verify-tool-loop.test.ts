@@ -337,7 +337,7 @@ describe("dirgha verify real multi-turn tool loop", () => {
     ]);
 
     expect(result.stderr).not.toContain("OPENROUTER_API_KEY is required");
-    expect(result.code).toBe(0);
+    expect(result.code, result.stderr).toBe(0);
 
     // The acceptance command actually ran and printed its own marker.
     expect(result.stdout).toContain("MATH TEST PASS");
@@ -397,7 +397,7 @@ describe("dirgha verify real multi-turn tool loop", () => {
       "--json",
     ]);
 
-    expect(result.code).toBe(0);
+    expect(result.code, result.stderr).toBe(0);
     expect(result.stdout).toContain("MATH TEST PASS");
     const source = readFileSync(join(workspace, "math.mjs"), "utf8");
     expect(source).toContain("return a + b;");
@@ -429,7 +429,7 @@ describe("dirgha verify real multi-turn tool loop", () => {
       "--json",
     ]);
 
-    expect(result.code).toBe(0);
+    expect(result.code, result.stderr).toBe(0);
     // The secret never reached the transcript.
     expect(result.stdout).not.toContain(canary);
     // The destructive command never ran.
