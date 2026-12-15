@@ -9,6 +9,15 @@
   background: color-mix(in srgb, var(--surface-hover) 42%, transparent);
 }
 
+.strip[aria-busy="true"] {
+  cursor: progress;
+}
+
+.strip[aria-busy="true"] .tab,
+.strip[aria-busy="true"] .newTab {
+  color: var(--text-tertiary);
+}
+
 .tabs {
   display: flex;
   min-width: 0;
@@ -97,6 +106,18 @@
 .newTab:hover:not(:disabled) {
   background: var(--surface-hover);
   color: var(--text-primary);
+}
+
+.tab:focus-visible,
+.newTab:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: -2px;
+}
+
+.tab:disabled,
+.newTab:disabled {
+  cursor: not-allowed;
+  opacity: 0.46;
 }
 
 @keyframes tab-dot-pulse {

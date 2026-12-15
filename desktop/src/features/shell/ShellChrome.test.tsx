@@ -142,6 +142,7 @@ describe("TabStrip", () => {
       />,
     );
 
+    expect(screen.getByRole("tablist").getAttribute("aria-busy")).toBe("false");
     expect(tabByTitle("Idle session").getAttribute("aria-selected")).toBe(
       "true",
     );
@@ -166,6 +167,35 @@ describe("TabStrip", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "New tab" }));
     expect(onCreateThread).toHaveBeenCalledTimes(1);
+  });
+
+  it("marks the strip busy and disables every tab action", () => {
+    const onSelectThread = vi.fn();
+    const onCreateThread = vi.fn();
+    render(
+      <TabStrip
+        threads={[running, idle]}
+        selectedThreadId={running.id}
+        busy
+        onSelectThread={onSelectThread}
+        onCreateThread={onCreateThread}
+      />,
+    );
+
+    const strip = screen.getByRole("tablist", { name: "Open Sessions" });
+    expect(strip.getAttribute("aria-busy")).toBe("true");
+    for (const tab of screen.getAllByRole("tab")) {
+      expect((tab as HTMLButtonElement).disabled).toBe(true);
+    }
+    const newTab = screen.getByRole("button", {
+      name: "New tab",
+    }) as HTMLButtonElement;
+    expect(newTab.disabled).toBe(true);
+
+    fireEvent.click(tabByTitle("Idle session"));
+    fireEvent.click(newTab);
+    expect(onSelectThread).not.toHaveBeenCalled();
+    expect(onCreateThread).not.toHaveBeenCalled();
   });
 
   it("renders nothing when the project has no Sessions", () => {
@@ -280,6 +310,7 @@ describe("StatusBar", () => {
     );
 
     const bar = screen.getByRole("contentinfo", { name: "Host and checkout" });
+    expect(bar.getAttribute("aria-busy")).toBe("true");
     expect(bar.textContent).toContain("Desktop host");
     expect(bar.textContent).toContain("Ready");
     expect(bar.querySelector('[data-phase="ready"]')).not.toBeNull();
@@ -304,11 +335,34 @@ describe("StatusBar", () => {
     );
 
     const bar = screen.getByRole("contentinfo", { name: "Host and checkout" });
+    expect(bar.getAttribute("aria-busy")).toBe("false");
     expect(bar.textContent).toContain("Browser host");
     expect(bar.textContent).toContain("Stopped unexpectedly");
     expect(bar.textContent).toContain("No checkout open");
     expect(bar.querySelector('[data-phase="crashed"]')).not.toBeNull();
   });
+
+  it.each(["starting", "stopping"] as const)(
+    "marks the %s runtime phase busy",
+    (phase) => {
+      render(
+        <StatusBar
+          runtime={{ ...readyRuntime, phase }}
+          hostKind="desktop"
+          project={null}
+          thread={null}
+          activeTurns={0}
+          queuedTurns={0}
+        />,
+      );
+
+      const bar = screen.getByRole("contentinfo", {
+        name: "Host and checkout",
+      });
+      expect(bar.getAttribute("aria-busy")).toBe("true");
+      expect(bar.querySelector(`[data-phase="${phase}"]`)).not.toBeNull();
+    },
+  );
 
   it("never claims trust for a recovered-history checkout", () => {
     render(

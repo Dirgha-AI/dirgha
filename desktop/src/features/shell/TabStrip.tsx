@@ -41,6 +41,7 @@ export function TabStrip({
       className={styles.strip}
       role="tablist"
       aria-label={t("shell.tabs.label", "Open Sessions")}
+      aria-busy={busy}
     >
       <div className={styles.tabs}>
         {visible.map((thread) => {

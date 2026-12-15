@@ -65,11 +65,16 @@ export function StatusBar({
   // A recovered-history checkout has no folder to trust; ThreadHeader says
   // the same, and the bar must not contradict it with a trust claim.
   const recovered = isRecoveredHistoryProject(project);
+  const busy =
+    runtime.phase === "starting" ||
+    runtime.phase === "stopping" ||
+    activeTurns > 0;
 
   return (
     <footer
       className={styles.bar}
       aria-label={t("shell.status.label", "Host and checkout")}
+      aria-busy={busy}
     >
       <span className={styles.host} title={server ? `${server.name} ${server.version}` : undefined}>
         <span
