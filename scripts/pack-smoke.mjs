@@ -53,6 +53,10 @@ try {
     ![...shipped].some((p) => /(^|\/)\.env($|\.)/.test(p)),
     "tarball ships no .env files"
   );
+  check(
+    ![...shipped].some((p) => p.includes("__pycache__/") || /\.py[co]$/.test(p)),
+    "tarball ships no Python bytecode caches"
+  );
   for (const [name, target] of Object.entries(pkg.bin ?? {})) {
     check(shipped.has(target), `bin "${name}" is shipped (${target})`);
   }
@@ -65,6 +69,9 @@ try {
   check(shipped.has("plugins/dsh-plugin-dirgha/cordis.patch.yml"), "tarball ships the dsh Cordis bundle");
   check(shipped.has("plugins/robotics-physical-ai/mujoco_eval_sidecar.py"), "tarball ships the robotics sidecar");
   check(shipped.has("docs/safety.md"), "tarball ships linked safety documentation");
+  check(shipped.has("packages/lab-sdk/dist/packages/lab-sdk/src/index.js"), "tarball ships the built Lab SDK");
+  check(shipped.has("examples/lab-workcell/workcell.json"), "tarball ships the Lab reference workcell");
+  check(shipped.has("docs/lab/QUICKSTART.md"), "tarball ships the Lab quickstart");
   check(shipped.has("llms.txt"), "tarball ships the linked LLM documentation index");
   check(shipped.has("AGENTS.md"), "tarball ships the linked contributor agent guide");
   check(!shipped.has("docs/ROADMAP.md"), "tarball excludes the strategy roadmap");
