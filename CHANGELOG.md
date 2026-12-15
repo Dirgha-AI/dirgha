@@ -17,6 +17,8 @@
   and approval-gated supervised assay execution.
 - Wave 5 random/grid/kernel-UCB optimization, deterministic benchmarks, budgeted
   campaign orchestration and reproducibility manifests.
+- Wave 6 public Lab SDK and `dirgha lab` CLI, offline reference workcell pack and
+  quickstart. Supervised SDK execution remains offline-only.
 
 ### Fixed
 

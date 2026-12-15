@@ -96,6 +96,7 @@ export const SUBCOMMAND_MANIFEST: readonly SubcommandManifestEntry[] = [
   entry("teleop", async () => (await import("./teleop.js")).teleopSubcommand),
   entry("desktop", async () => (await import("./desktop.js")).desktopSubcommand, ["ui", "workbench"]),
   entry("science", async () => (await import("./science.js")).scienceSubcommand, ["sci"]),
+  entry("lab", async () => (await import("./lab.js")).labSubcommand, ["wetlab"]),
   entry("cluster", async () => (await import("./cluster.js")).clusterSubcommand, ["cl", "swarm-infer"]),
   entry("integrations", async () => (await import("./integrations.js")).integrationsSubcommand),
   entry("agent", async () => (await import("./agent.js")).agentSubcommand),

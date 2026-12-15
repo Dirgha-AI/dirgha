@@ -1,0 +1,142 @@
+# Dirgha Lab quickstart
+
+This guide runs the offline reference pack in `examples/lab-workcell` through the Wave 6 `dirgha lab` CLI and Lab SDK. It requires Node.js 22 or newer and npm. The runs require no laboratory hardware, model provider, service, or credentials.
+
+The CLI is backed by `packages/lab-sdk`. Build that package before using `node bin/dirgha.mjs lab ...`; the launcher fails with a clear error if the SDK is not built.
+
+## 1. Clone and install
+
+Replace the URL and branch with the reviewed repository location you are authorized to use.
+
+```bash
+git clone <DIRGHA_REPOSITORY_URL> dirgha-lab
+cd dirgha-lab
+git checkout <REVIEWED_LAB_BRANCH>
+npm ci
+```
+
+`npm ci` is an install-time network operation. The reference runs themselves are offline.
+
+## 2. Build and test
+
+Build the Lab SDK first, then the CLI:
+
+```bash
+npm run build:lab-sdk
+npm run build
+npm run typecheck:lab
+npm run test:lab
+npx vitest run --config vitest.offline.config.ts examples/lab-workcell/reference-pack.test.ts
+```
+
+The last command validates all six JSON documents, checks that request embeddings match the standalone workcell/protocol/samples, and runs shadow, supervised, and campaign workflows through the SDK.
+
+## 3. Validate and compile
+
+```bash
+node bin/dirgha.mjs lab check examples/lab-workcell/workcell.json examples/lab-workcell/protocol.json
+node bin/dirgha.mjs lab compile examples/lab-workcell/workcell.json examples/lab-workcell/protocol.json
+node bin/dirgha.mjs lab simulate examples/lab-workcell/workcell.json examples/lab-workcell/protocol.json
+```
+
+Expected: four compiled actions and a succeeded simulation lasting 4 simulated seconds. After the package is linked globally, `dirgha lab ...` is equivalent to `node bin/dirgha.mjs lab ...`.
+
+## 4. Run shadow mode and save output
+
+The CLI writes one JSON value to stdout. Save the complete report, then extract its embedded evidence bundle:
+
+```bash
+mkdir -p examples/lab-workcell/out/shadow
+node bin/dirgha.mjs lab shadow examples/lab-workcell/shadow-request.json > examples/lab-workcell/out/shadow/result.json
+node --input-type=module -e "import fs from 'node:fs'; const r=JSON.parse(fs.readFileSync(process.argv[1],'utf8')); if(!r.ok) process.exit(1); fs.writeFileSync(process.argv[2],JSON.stringify(r.evidence,null,2)+'\n');" examples/lab-workcell/out/shadow/result.json examples/lab-workcell/out/shadow/evidence.json
+```
+
+Expected: four successful simulated actions, no observations, and `verification.trust: "unsigned-dev"`. Shadow mode must not call a driver's `execute` method.
+
+## 5. Run supervised simulation through the CLI
+
+The `supervise` command uses the same `SupervisedRequest` loader as the SDK and preserves the offline-only refusal for real workcells:
+
+```bash
+mkdir -p examples/lab-workcell/out/supervised
+node bin/dirgha.mjs lab supervise examples/lab-workcell/supervised-request.json > examples/lab-workcell/out/supervised/result.json
+node --input-type=module -e "import fs from 'node:fs'; const r=JSON.parse(fs.readFileSync(process.argv[1],'utf8')); if(!r.ok) process.exit(1); fs.writeFileSync(process.argv[2],JSON.stringify(r.evidence,null,2)+'\n');" examples/lab-workcell/out/supervised/result.json examples/lab-workcell/out/supervised/evidence.json
+```
+
+Expected: six observations, two samples with three replicates each, passing assay QC, released reservations, and valid development evidence. The example approval authorizes only this simulated reference campaign.
+
+## 6. Run the deterministic quadratic campaign
+
+```bash
+mkdir -p examples/lab-workcell/out/campaign
+node bin/dirgha.mjs lab campaign examples/lab-workcell/campaign.json > examples/lab-workcell/out/campaign/result.json
+node --input-type=module -e "import fs from 'node:fs'; const r=JSON.parse(fs.readFileSync(process.argv[1],'utf8')); if(!r.ok) process.exit(1); fs.writeFileSync(process.argv[2],JSON.stringify(r.evidence,null,2)+'\n'); fs.writeFileSync(process.argv[3],JSON.stringify(r.reproducibility,null,2)+'\n');" examples/lab-workcell/out/campaign/result.json examples/lab-workcell/out/campaign/evidence.json examples/lab-workcell/out/campaign/reproducibility.json
+```
+
+Expected: five grid experiments, best value `0` at `x = 0, y = 0`, total cost `0` cents, and stop reason `target_reached`. Repeat into a fresh directory and compare the reports and reproducibility manifests; they must be identical. The reference-pack test performs this comparison automatically.
+
+## 7. Verify evidence
+
+The CLI accepts unsigned development evidence by default:
+
+```bash
+node bin/dirgha.mjs lab verify examples/lab-workcell/out/shadow/evidence.json
+node bin/dirgha.mjs lab verify examples/lab-workcell/out/supervised/evidence.json
+node bin/dirgha.mjs lab verify examples/lab-workcell/out/campaign/evidence.json
+```
+
+Expected: `ok: true` and `trust: "unsigned-dev"`. This proves schema and hash-chain consistency, not signer identity. A tampered bundle exits nonzero.
+
+Signed evidence requires the TypeScript API and the verifier's key:
+
+```ts
+import { verifyEvidenceFile } from "@dirgha/lab-sdk";
+
+const result = await verifyEvidenceFile("./evidence.json", {
+  allowUnsigned: false,
+  publicKey, // Ed25519 public key from the approved key store
+});
+if (!result.ok) throw new Error(result.errors.join("; "));
+```
+
+Never place private keys in a request file or repository. A failed verification must block downstream use of the result.
+
+## 8. File schemas
+
+| File | SDK shape |
+| --- | --- |
+| `workcell.json` | Frozen `LabWorkcell` (`dirgha.lab.workcell/1`). |
+| `protocol.json` | Frozen `LabProtocol` (`dirgha.lab.protocol/1`). |
+| `shadow-request.json` | `ShadowCampaignInput`: embedded workcell/protocol plus campaign, simulation, agent, and seal fields. |
+| `supervised-request.json` | `SupervisedRequest`: embedded simulated workcell/protocol, approval, samples, controls, agent, and seal. |
+| `campaign.json` | `OptimizationCampaignRequest`: campaign ID, objective, policy, seed, and seal. |
+| `samples.json` | Plain array of two `SupervisedSample` records, identical to the supervised request's `samples`. |
+
+The SDK ignores unknown request fields; this pack uses only documented fields. The objective is the built-in sum of squared parameters, so it has no separate `kind` or `optimum` field. Its cost is always zero.
+
+## 9. Clinic deployment notes
+
+A clinic deployment handles regulated or sensitive work and must not start from the simulated approval or development seal.
+
+- Use synthetic or properly governed de-identified data. The Lab policy rejects clinical and personal data classes; do not route patient records through this reference path.
+- Obtain legal, privacy, biosafety, and information-security review for the intended use. This pack is not a certified medical device or a validated diagnostic workflow.
+- Bind approvals to the protocol hash, exact parameters, sample IDs, operator, instrument identity, and execution window. Require a trained operator to remain in control.
+- Commission calibrated instruments, emergency stops, access control, sample chain of custody, and audit retention before enabling physical actions.
+- Keep real evidence keys in the clinic's approved key store. Use Ed25519 verification and separate signing from verification duties.
+- Prefer on-premises execution and deny instrument network egress by default. If remote access is required, use an explicitly reviewed path and independently verified device identity.
+- Validate failure behavior with dry runs: unavailable instrument, expired calibration, missing approval, identity mismatch, scheduler conflict, and emergency stop.
+- Record software versions, contract hashes, driver versions, calibration records, and approval records alongside every run.
+
+## 10. Company deployment notes
+
+For a company pilot, keep the reference pack as the acceptance fixture and add a separately reviewed supervised workcell for the site.
+
+- Assign one owner for protocol approval, one for instrument commissioning, and one for evidence verification.
+- Replace simulated drivers with implementations of the existing `LabDriver` interface in a separately reviewed runtime. Set `mode: "supervised"` and preserve exact capability metadata; changing provenance in JSON is not a substitute for a real driver.
+- Replace the example approval reference with a verifiable approval from the deployment's approval system. Scope it to one campaign and expire it after the run window.
+- Replace `unsigned-dev` with a production signature scheme and define key custody, rotation, recovery, and verifier availability.
+- Keep generated reports and evidence in an access-controlled artifact store. Hash verification does not replace authorization, retention policy, or tamper-resistant storage.
+- Run the reference pack in CI as a deterministic regression fixture, then run a site acceptance test with hardware isolated before supervised commissioning.
+- Do not enable network or hardware flags globally. Each workcell should declare and enforce its own boundary.
+
+The reference pack demonstrates contract integration and evidence flow. Scientific validity, operator safety, regulatory compliance, and production readiness remain the deploying organization's responsibility.

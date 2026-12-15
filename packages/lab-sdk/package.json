@@ -1,0 +1,17 @@
+{
+  "name": "@dirgha/lab-sdk",
+  "version": "0.1.0",
+  "private": true,
+  "description": "High-level TypeScript API and JSON CLI for deterministic offline Dirgha Lab workflows.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/packages/lab-sdk/src/index.js",
+  "types": "./dist/packages/lab-sdk/src/index.d.ts",
+  "bin": {
+    "dirgha-lab-sdk": "./dist/packages/lab-sdk/src/cli-entry.js"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run --config ../../vitest.offline.config.ts tests"
+  }
+}

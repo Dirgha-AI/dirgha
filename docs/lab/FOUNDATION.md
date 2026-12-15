@@ -70,6 +70,13 @@ The offline lab gate is `npm run test:lab`; the type gate is `npm run typecheck:
 - `packages/lab-bench`: deterministic objectives, policy comparison, cost/experiment-to-target metrics and reproducibility checks.
 - `packages/lab-campaign`: budgeted propose → execute → record → optimize orchestration with signed evidence and reproducibility manifests.
 
+## Wave 6 public surface
+
+- `packages/lab-sdk`: high-level TypeScript API and JSON-only CLI for init, check, compile, simulate, shadow, supervise, assay, campaign and verify.
+- `dirgha lab` / `dirgha wetlab`: root CLI entry point backed by the SDK.
+- `examples/lab-workcell`: complete offline reference pack with workcell, protocol, requests, samples, campaign and integration tests.
+- `docs/lab/QUICKSTART.md`: install, build, run, verify and deployment guidance.
+
 ## Non-goals
 
 This foundation does not add hardware adapters, actuation, network calls, lab scheduling, or autonomous campaigns. Those belong to later waves and must pass the frozen contracts first.

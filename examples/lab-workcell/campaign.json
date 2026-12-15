@@ -1,0 +1,18 @@
+{
+  "campaign_id": "quadratic-reference-001",
+  "objective": {
+    "metric": "squared_error",
+    "direction": "minimize",
+    "bounds": {
+      "x": { "min": -2, "max": 2 },
+      "y": { "min": -2, "max": 2 }
+    },
+    "target": 0.01,
+    "max_experiments": 9
+  },
+  "policy": "grid",
+  "seed": 42,
+  "seal": {
+    "scheme": "unsigned-dev"
+  }
+}
