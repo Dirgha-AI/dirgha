@@ -15,6 +15,7 @@ import { describe, it, expect } from "vitest";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import type { Provider, AgentEvent } from "../kernel/types.js";
+import { WINDOWS_DACL_WRITABLE } from "../test-support/windows-capabilities.js";
 
 // ============================================================================
 // regression: reasoning_content echo-back for deepseek-v4-flash multi-turn
@@ -142,7 +143,7 @@ describe("regression: YOLO mode tool blocking", () => {
 // fixed: 2026-05-03
 // ============================================================================
 
-describe("regression: /keys set hydrates process.env", () => {
+describe.skipIf(!WINDOWS_DACL_WRITABLE)("regression: /keys set hydrates process.env", () => {
   it("saveKey sets process.env immediately", async () => {
     const { saveKey } = await import("../auth/keystore.js");
     const keyName = `DIRGHA_REGRESSION_${randomUUID().slice(0, 8).toUpperCase()}`;

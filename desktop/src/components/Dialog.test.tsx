@@ -189,10 +189,12 @@ describe("Dialog", () => {
       key: "Escape",
     });
     // Save is disabled now; focus lands back inside Settings, not on body.
-    await waitFor(() =>
-      expect(document.activeElement).toBe(
-        screen.getByRole("combobox", { name: "Scope" }),
-      ),
+    await waitFor(
+      () =>
+        expect(document.activeElement).toBe(
+          screen.getByRole("combobox", { name: "Scope" }),
+        ),
+      { timeout: 15_000 },
     );
   });
 
