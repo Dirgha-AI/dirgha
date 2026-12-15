@@ -7,6 +7,7 @@ import { writeFile, mkdir } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { fingerprintKey, type EvalFingerprint } from './fingerprint.js';
 import type { GateDecision } from './gate.js';
+import { redactValue } from './redact.js';
 import { mean, percentile, wilsonInterval } from './stats.js';
 import type { EvalReport } from './types.js';
 
@@ -86,6 +87,10 @@ export function renderMarkdown(report: EvalReport, extras?: ReportExtras): strin
  * always, extras appended when supplied). JSON paths keep the exact
  * `EvalReport` shape for the old two-argument call and only wrap into
  * `{ report, extras }` when extras are supplied.
+ *
+ * This is a persistence boundary (SEC-01): report and extras are redacted
+ * before either format is rendered or serialized, so a secret that reached a
+ * result reason, a gate reason or a fingerprint field never lands on disk.
  */
 export async function writeReport(
   path: string,
@@ -93,10 +98,13 @@ export async function writeReport(
   extras?: ReportExtras,
 ): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
+  const safeReport = redactValue(report) as EvalReport;
+  const safeExtras = extras === undefined ? undefined : (redactValue(extras) as ReportExtras);
   if (path.endsWith('.md')) {
-    await writeFile(path, renderMarkdown(report, extras), 'utf8');
+    await writeFile(path, renderMarkdown(safeReport, safeExtras), 'utf8');
   } else {
-    const payload = extras === undefined ? report : { report, extras };
+    const payload =
+      safeExtras === undefined ? safeReport : { report: safeReport, extras: safeExtras };
     await writeFile(path, JSON.stringify(payload, null, 2), 'utf8');
   }
 }

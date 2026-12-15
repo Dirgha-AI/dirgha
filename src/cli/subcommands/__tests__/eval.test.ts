@@ -3,17 +3,19 @@
 /**
  * Offline tests for the `dirgha eval` subcommand.
  *
- * Every command here is pure file work: no provider, model or network is
- * touched. The live `run` path (agent-loop executor) is deliberately not
- * exercised; only its argument validation and suite-loading errors are.
+ * The agent-loop executor is mocked with a scripted fake, so no provider,
+ * model, tool or network is ever touched: the `run` path is exercised end to
+ * end (sandbox, artifact and command verification, timeout, exit code) with
+ * the same fake the regression track uses.
  */
 
+import { existsSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { evalSubcommand } from '../eval.js';
-import { findSubcommandManifest } from '../index.js';
+import { UNFINALIZED_REASON, replayTrajectories } from '../../../eval/replay.js';
+import type { TaskExecution, TaskExecutor } from '../../../eval/runner.js';
 import {
   appendStep,
   createTrajectory,
@@ -22,6 +24,38 @@ import {
 } from '../../../eval/trajectory.js';
 import { writeTrajectoriesJsonl } from '../../../eval/trajectory-io.js';
 import type { EvalReport, EvalResult } from '../../../eval/types.js';
+
+interface StubOptions {
+  model?: string;
+  cwd?: string;
+  signal?: AbortSignal;
+}
+
+interface StubState {
+  executor: TaskExecutor | null;
+  options: StubOptions | null;
+  createCalls: number;
+}
+
+const stub = vi.hoisted<StubState>(() => ({
+  executor: null,
+  options: null,
+  createCalls: 0,
+}));
+
+vi.mock('../../../eval/executors/agent-loop.js', () => ({
+  createAgentLoopExecutor: (options: StubOptions) => {
+    stub.createCalls += 1;
+    stub.options = options;
+    return async (task: Parameters<TaskExecutor>[0]): Promise<TaskExecution> => {
+      if (stub.executor === null) throw new Error('stub executor not installed');
+      return stub.executor(task);
+    };
+  },
+}));
+
+import { evalSubcommand } from '../eval.js';
+import { findSubcommandManifest } from '../index.js';
 
 const FIXED_NOW = '2026-12-15T00:00:00.000Z';
 
@@ -33,6 +67,9 @@ beforeEach(async () => {
   directory = await mkdtemp(join(tmpdir(), 'dirgha-eval-cli-'));
   stdout = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
   stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+  stub.executor = async (task) => ({ result: makeResult(task.id, true) });
+  stub.options = null;
+  stub.createCalls = 0;
 });
 
 afterEach(async () => {
@@ -82,6 +119,14 @@ async function writeJson(name: string, value: unknown): Promise<string> {
   const path = join(directory, name);
   await writeFile(path, JSON.stringify(value, null, 2), 'utf8');
   return path;
+}
+
+/** Write a valid v1 suite manifest and return its path. */
+async function writeSuite(
+  name: string,
+  tasks: Array<Record<string, unknown>>,
+): Promise<string> {
+  return writeJson(name, { schemaVersion: 1, name: 'unit-suite', tasks });
 }
 
 function trajectory(taskId: string, outcome?: { ok: boolean; reason: string }): TrajectoryRecord {
@@ -150,6 +195,7 @@ describe('dirgha eval command', () => {
   it('reports a suite-loading failure without importing the executor', async () => {
     expect(await evalSubcommand.run(['run', 'missing-suite.json'], { cwd: directory })).toBe(1);
     expect(stderrText()).toContain('EVAL_ERROR');
+    expect(stub.createCalls).toBe(0);
   });
 
   it('passes the gate for an improving candidate', async () => {
@@ -221,6 +267,18 @@ describe('dirgha eval command', () => {
     expect(text).toContain('- pass rate: 1/2');
   });
 
+  it('redacts secrets before printing a report', async () => {
+    const secret = 'sk-abcdefgh12345678';
+    const report = makeReport([['leaky', false]], {
+      results: [makeResult('leaky', false, { reason: `provider error: API_KEY=${secret}` })],
+    });
+    const path = await writeJson('leaky.json', report);
+
+    expect(await evalSubcommand.run(['report', path], { cwd: directory })).toBe(0);
+    expect(stdoutText()).not.toContain(secret);
+    expect(stdoutText()).toContain('[REDACTED]');
+  });
+
   it('prints report JSON with --json and keeps the extras', async () => {
     const report = makeReport([['a', true]]);
     const extras = {
@@ -247,7 +305,7 @@ describe('dirgha eval command', () => {
     expect(stderrText()).toContain('expected an eval report');
   });
 
-  it('replays finalized and unfinalized trajectories', async () => {
+  it('replays finalized and unfinalized trajectories through the library', async () => {
     const path = await writeTrajectories([
       trajectory('pass-task', { ok: true, reason: 'artifact passed' }),
       trajectory('fail-task', { ok: false, reason: 'artifact missing' }),
@@ -260,7 +318,7 @@ describe('dirgha eval command', () => {
     stdout.mockClear();
     expect(await evalSubcommand.run(['replay', path, '--json'], { cwd: directory })).toBe(0);
     const report = JSON.parse(stdoutText()) as EvalReport;
-    expect(report.suite).toBe('unit');
+    expect(report.suite).toBe('replay');
     expect(report.model).toBe('fixture-model');
     expect(report.total).toBe(3);
     expect(report.passed).toBe(1);
@@ -272,8 +330,10 @@ describe('dirgha eval command', () => {
     });
     expect(report.results.find(result => result.taskId === 'open-task')).toMatchObject({
       ok: false,
-      reason: 'trajectory not finalized',
+      reason: UNFINALIZED_REASON,
     });
+    // Parity: the CLI is the library implementation, not a second one.
+    expect(report).toEqual(await replayTrajectories(path));
   });
 
   it('replays an empty trajectories file', async () => {
@@ -289,5 +349,109 @@ describe('dirgha eval command', () => {
     expect(await evalSubcommand.run(['replay', path], { cwd: directory })).toBe(1);
     expect(stderrText()).toContain('EVAL_ERROR');
     expect(stderrText()).toContain('line 1: invalid JSON');
+  });
+});
+
+describe('dirgha eval run', () => {
+  it('runs each task in its own sandbox and verifies the expected artifact', async () => {
+    const sandboxes: string[] = [];
+    stub.executor = async (task) => {
+      const cwd = stub.options?.cwd;
+      if (cwd === undefined) throw new Error('executor was not given a cwd');
+      sandboxes.push(cwd);
+      await writeFile(join(cwd, 'out.txt'), 'hello world');
+      return { result: makeResult(task.id, true, { reason: 'agent loop stopped: end_turn' }) };
+    };
+    const suite = await writeSuite('artifact.json', [
+      {
+        id: 'artifact-ok',
+        prompt: 'write it',
+        expectedArtifact: { path: 'out.txt', containsAnyOf: ['hello'] },
+      },
+    ]);
+
+    expect(await evalSubcommand.run(['run', suite, '--model', 'm'], { cwd: directory })).toBe(0);
+    expect(stdoutText()).toContain('| `artifact-ok` | pass |');
+    expect(stdoutText()).toContain('artifact passed');
+    expect(stub.createCalls).toBe(1);
+    expect(sandboxes).toHaveLength(1);
+    // The sandbox is removed even when the task passes.
+    expect(existsSync(sandboxes[0])).toBe(false);
+  });
+
+  it('fails a task whose expected artifact is missing', async () => {
+    const suite = await writeSuite('artifact-missing.json', [
+      { id: 'artifact-missing', prompt: 'write it', expectedArtifact: { path: 'out.txt' } },
+    ]);
+
+    expect(await evalSubcommand.run(['run', suite, '--model', 'm'], { cwd: directory })).toBe(1);
+    expect(stdoutText()).toContain('| `artifact-missing` | fail |');
+    expect(stdoutText()).toContain('artifact missing: out.txt');
+  });
+
+  it('runs the acceptance command inside the sandbox', async () => {
+    stub.executor = async (task) => {
+      const cwd = stub.options?.cwd;
+      if (cwd === undefined) throw new Error('executor was not given a cwd');
+      await writeFile(join(cwd, 'check.txt'), 'ok');
+      return { result: makeResult(task.id, true) };
+    };
+    const suite = await writeSuite('accept.json', [
+      {
+        id: 'accept-ok',
+        prompt: 'write it',
+        acceptCommand: `node -e "process.exit(require('fs').readFileSync('check.txt','utf8')==='ok'?0:1)"`,
+      },
+    ]);
+
+    expect(await evalSubcommand.run(['run', suite, '--model', 'm'], { cwd: directory })).toBe(0);
+    expect(stdoutText()).toContain('| `accept-ok` | pass |');
+    expect(stdoutText()).toContain('command passed');
+  });
+
+  it('fails a task whose acceptance command exits non-zero', async () => {
+    const suite = await writeSuite('accept-fail.json', [
+      { id: 'accept-fail', prompt: 'write it', acceptCommand: 'node -e "process.exit(3)"' },
+    ]);
+
+    expect(await evalSubcommand.run(['run', suite, '--model', 'm'], { cwd: directory })).toBe(1);
+    expect(stdoutText()).toContain('command failed with exit code 3');
+  });
+
+  it('honors a suite-declared per-task timeout', async () => {
+    stub.executor = (task) =>
+      new Promise<TaskExecution>((settle) => {
+        stub.options?.signal?.addEventListener(
+          'abort',
+          () => settle({ result: makeResult(task.id, false, { reason: 'aborted' }) }),
+          { once: true },
+        );
+      });
+    const suite = await writeSuite('timeout.json', [{ id: 'slow', prompt: 'p', timeoutMs: 25 }]);
+
+    expect(await evalSubcommand.run(['run', suite, '--model', 'm'], { cwd: directory })).toBe(1);
+    expect(stdoutText()).toContain('task timeout after 25ms');
+  });
+
+  it('exits non-zero when every executed task failed', async () => {
+    stub.executor = async (task) => ({ result: makeResult(task.id, false, { reason: 'boom' }) });
+    const suite = await writeSuite('all-fail.json', [
+      { id: 'a', prompt: 'p' },
+      { id: 'b', prompt: 'p' },
+    ]);
+
+    expect(await evalSubcommand.run(['run', suite, '--model', 'm'], { cwd: directory })).toBe(1);
+    expect(stdoutText()).toContain('- pass rate: 0/2');
+  });
+
+  it('exits zero when at least one task passed', async () => {
+    stub.executor = async (task) => ({ result: makeResult(task.id, task.id === 'a') });
+    const suite = await writeSuite('mixed.json', [
+      { id: 'a', prompt: 'p' },
+      { id: 'b', prompt: 'p' },
+    ]);
+
+    expect(await evalSubcommand.run(['run', suite, '--model', 'm'], { cwd: directory })).toBe(0);
+    expect(stdoutText()).toContain('- pass rate: 1/2');
   });
 });

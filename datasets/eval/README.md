@@ -24,13 +24,13 @@ A suite is a JSON document with this shape (`schemaVersion` must be `1`):
       "id": "unique-task-id",           // non-empty, unique within the suite
       "prompt": "what the agent should do",
       "system": "optional system prompt",
-      "tags": ["docs", "artifact"],     // suite-only label; dropped by toEvalTasks
+      "tags": ["docs", "artifact"],     // labels; kept by toEvalTasks
       "expectedArtifact": {
         "path": "relative/path.txt",    // must stay inside the suite root
         "containsAnyOf": ["marker"],    // passes if any marker is present
         "excludes": ["forbidden"]       // fails if any marker is present
       },
-      "acceptCommand": "node scripts/check.mjs", // suite-only; runs in the task root
+      "acceptCommand": "node scripts/check.mjs", // kept by toEvalTasks; runs in the task root
       "maxTurns": 8,                   // positive integer
       "timeoutMs": 120000              // positive integer, milliseconds
     }
@@ -65,8 +65,9 @@ const report = await runRegressionSuite(tasks, {
 });
 ```
 
-Status: foundation. The harness modules exist but the `dirgha eval` CLI
-subcommand is not wired yet; until it lands, load and run suites through the
+The `dirgha eval` CLI is wired: run this suite with
+`dirgha eval run datasets/eval/regression-smoke.json` (add `--gate smoke` to
+apply the smoke policy). You can still load and run suites through the
 modules above. The unit tests for the suite format live in
 `src/eval/__tests__/suite.test.ts`.
 

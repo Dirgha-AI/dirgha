@@ -4,7 +4,8 @@
  * Named gate policies for `evaluateGate`.
  *
  * - `smoke` is the lenient pre-merge check: regressions are tolerated within a
- *   small allowance and significance is not required.
+ *   small allowance, significance is not required, and the task floor matches
+ *   the committed five-task smoke suite instead of the gate default of 10.
  * - `release` is the ship bar: no regressions, a 2pp minimum lift and a
  *   significant McNemar result at alpha 0.05.
  * - `rsi` is the stricter self-improvement bar: a 3pp minimum lift, at most a
@@ -19,6 +20,12 @@ import type { GatePolicy } from './gate.js';
 
 export const GATE_PRESETS: { smoke: GatePolicy; release: GatePolicy; rsi: GatePolicy } = {
   smoke: {
+    // The committed smoke suite (datasets/eval/regression-smoke.json) has
+    // exactly five tasks, and `minTotal` counts paired tasks. Inheriting the
+    // gate default of 10 made `npm run eval:smoke` fail with
+    // "too few tasks: 5 < 10" regardless of run quality (cli-review H2), so
+    // the floor is pinned to the suite size. Raise it if the suite grows.
+    minTotal: 5,
     maxRegressionPp: 20,
     requireSignificance: false,
   },

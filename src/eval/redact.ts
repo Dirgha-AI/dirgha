@@ -5,6 +5,9 @@
  * Every pattern runs against plain text; `redactValue` applies the same
  * text redaction to string leaves of arrays, plain objects and the common
  * non-plain carriers (Error, Buffer/TypedArray, Map, Set, class instances).
+ * An own `toJSON` member is never copied through: its serialized result is
+ * redacted instead, because `JSON.stringify` would invoke it after the walk
+ * and could re-introduce a secret (SEC-05).
  */
 
 export interface RedactionOptions {
@@ -190,6 +193,18 @@ function isPlainObject(value: object): value is Record<string, unknown> {
   return proto === Object.prototype || proto === null;
 }
 
+/**
+ * True when `value` defines its own callable `toJSON` (enumerable or not):
+ * `JSON.stringify` invokes it regardless of enumerability, so the raw object
+ * cannot be walked safely (SEC-05).
+ */
+function hasOwnToJSON(value: object): boolean {
+  return (
+    Object.prototype.hasOwnProperty.call(value, 'toJSON') &&
+    typeof (value as { toJSON?: unknown }).toJSON === 'function'
+  );
+}
+
 function binaryToText(value: ArrayBufferView | ArrayBuffer): string {
   if (value instanceof ArrayBuffer) return Buffer.from(value).toString('utf8');
   return Buffer.from(value.buffer, value.byteOffset, value.byteLength).toString('utf8');
@@ -204,9 +219,37 @@ function walkObject(
   const result: Record<string, unknown> = {};
   for (const [key, child] of Object.entries(value)) {
     if (UNSAFE_KEYS.has(key)) continue;
+    // `JSON.stringify` would call this after the walk; never copy it through.
+    if (key === 'toJSON' && typeof child === 'function') continue;
     result[key] = walkValue(child, depth + 1, maxDepth, opts);
   }
   return result;
+}
+
+/**
+ * Redact what an own `toJSON` member would serialize instead of the raw
+ * object (SEC-05). The serialized form is parsed back and walked so nested
+ * secrets are redacted like any other value; if it cannot be serialized or
+ * parsed, the own properties are walked with the `toJSON` member dropped.
+ */
+function walkToJSON(
+  value: object,
+  depth: number,
+  maxDepth: number,
+  opts: RedactionOptions,
+): unknown {
+  let serialized: string | undefined;
+  try {
+    serialized = JSON.stringify(value);
+  } catch {
+    return walkObject(value, depth, maxDepth, opts);
+  }
+  if (serialized === undefined) return undefined;
+  try {
+    return walkValue(JSON.parse(serialized), depth, maxDepth, opts);
+  } catch {
+    return redactText(serialized, opts);
+  }
 }
 
 function walkError(
@@ -243,6 +286,9 @@ function walkValue(
   if (typeof value === 'string') return redactText(value, opts);
   if (value === null || typeof value !== 'object') return value;
   if (depth >= maxDepth) return DEPTH_LIMIT;
+  // Checked before arrays and carriers: an own toJSON overrides how the
+  // value serializes, whatever its shape.
+  if (hasOwnToJSON(value)) return walkToJSON(value, depth, maxDepth, opts);
   if (Array.isArray(value)) {
     return value.map((item) => walkValue(item, depth + 1, maxDepth, opts));
   }
@@ -266,10 +312,12 @@ function walkValue(
 /**
  * Redact every string leaf of an array/object tree, including `Error`
  * messages/stacks/causes, Buffer/TypedArray bytes, and Map/Set entries
- * (Map becomes an array of `[key, value]` pairs, Set an array). Containers
- * beyond `maxDepth` (default 8) collapse to `[DEPTH_LIMIT]`; numbers,
- * booleans, null and Dates are preserved. `__proto__`, `constructor` and
- * `prototype` keys are dropped rather than copied (SEC-16).
+ * (Map becomes an array of `[key, value]` pairs, Set an array). An object
+ * with an own `toJSON` member is replaced by its redacted serialized form so
+ * the member cannot leak at `JSON.stringify`. Containers beyond `maxDepth`
+ * (default 8) collapse to `[DEPTH_LIMIT]`; numbers, booleans, null and Dates
+ * are preserved. `__proto__`, `constructor` and `prototype` keys are dropped
+ * rather than copied (SEC-16).
  */
 export function redactValue(value: unknown, opts: RedactionOptions = {}): unknown {
   return walkValue(value, 0, resolveMaxDepth(opts.maxDepth), opts);

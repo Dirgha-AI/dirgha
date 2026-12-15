@@ -10,8 +10,9 @@
   sandbox directories, secret redaction, artifact and acceptance-command
   verifiers, and Markdown/JSON report output. `docs/eval-harness.md`
   documents the module map and formats, and `datasets/eval/` carries the
-  offline regression smoke suite. SWE-Bench Lite and Terminal-Bench remain
-  runner stubs, so no benchmark results are claimed.
+  offline regression smoke suite. SWE-Bench Lite and Terminal-Bench
+  loaders/runners are in this tree behind an injected executor; no benchmark
+  results are claimed.
 - `dirgha eval` CLI: `run` executes a suite through the agent-loop executor
   with optional model, report, trajectory, budget and gate flags; `gate`
   compares a baseline and candidate report against a preset; `report`

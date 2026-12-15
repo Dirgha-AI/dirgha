@@ -16,6 +16,9 @@ import { renderMarkdown, renderSummary, writeReport } from '../reporter.js';
 import type { EvalReport } from '../types.js';
 import { makeEvalReport, makeEvalResult } from './fixtures.js';
 
+/** Obviously fake secret used to prove the persistence boundary redacts. */
+const FAKE_SECRET = 'sk-fake-1234567890abcdef';
+
 const FINGERPRINT: EvalFingerprint = {
   schemaVersion: 1,
   gitSha: 'abc123',
@@ -268,5 +271,56 @@ describe('writeReport', () => {
     const report = mixedReport();
     await writeReport(path, report, {});
     expect(JSON.parse(await readFile(path, 'utf8'))).toEqual({ report, extras: {} });
+  });
+
+  it('redacts secrets in Markdown output before writing', async () => {
+    const path = join(dir, 'report.md');
+    const report = makeEvalReport({
+      results: [
+        makeEvalResult({ taskId: 'a', ok: false, reason: `provider error: ${FAKE_SECRET}` }),
+      ],
+    });
+    const extras = { gate: gate({ pass: false, reasons: [`token ${FAKE_SECRET}`] }) };
+    await writeReport(path, report, extras);
+    const markdown = await readFile(path, 'utf8');
+    expect(markdown).not.toContain(FAKE_SECRET);
+    expect(markdown).toContain('[REDACTED]');
+  });
+
+  it('redacts secrets in JSON output before writing, including extras', async () => {
+    const path = join(dir, 'report.json');
+    const report = makeEvalReport({
+      results: [
+        makeEvalResult({ taskId: 'a', ok: false, reason: `provider error: ${FAKE_SECRET}` }),
+      ],
+    });
+    const extras = {
+      fingerprint: { ...FINGERPRINT, model: FAKE_SECRET },
+      gate: gate({ pass: false, reasons: [`token ${FAKE_SECRET}`] }),
+    };
+    await writeReport(path, report, extras);
+    const raw = await readFile(path, 'utf8');
+    expect(raw).not.toContain(FAKE_SECRET);
+    expect(raw).toContain('[REDACTED]');
+  });
+
+  it('redacts the two-argument JSON call', async () => {
+    const path = join(dir, 'report.json');
+    const report = makeEvalReport({
+      results: [makeEvalResult({ taskId: 'a', reason: `failed with ${FAKE_SECRET}` })],
+    });
+    await writeReport(path, report);
+    const raw = await readFile(path, 'utf8');
+    expect(raw).not.toContain(FAKE_SECRET);
+    expect(JSON.parse(raw)).not.toHaveProperty('report');
+  });
+
+  it('does not leak through an own toJSON member in extras', async () => {
+    const path = join(dir, 'report.json');
+    const carrier = { toJSON: () => ({ leaked: FAKE_SECRET }) } as unknown as GateDecision;
+    await writeReport(path, mixedReport(), { gate: carrier });
+    const raw = await readFile(path, 'utf8');
+    expect(raw).not.toContain(FAKE_SECRET);
+    expect(raw).toContain('[REDACTED]');
   });
 });

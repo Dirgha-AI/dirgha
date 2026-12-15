@@ -30,8 +30,9 @@ function taskSet(passed: number): Array<[string, boolean]> {
 }
 
 describe('GATE_PRESETS', () => {
-  it('defines smoke as lenient and not significance-gated', () => {
+  it('defines smoke as lenient, not significance-gated, and sized for the 5-task smoke suite', () => {
     expect(GATE_PRESETS.smoke).toEqual({
+      minTotal: 5,
       maxRegressionPp: 20,
       requireSignificance: false,
     });
@@ -111,6 +112,36 @@ describe('resolveGatePreset', () => {
     expect(() => resolveGatePreset('toString' as keyof typeof GATE_PRESETS)).toThrow(
       'unknown gate preset: toString',
     );
+  });
+
+  it('passes a perfect 5/5 report under smoke but fails a 4/5 report with a regression', () => {
+    // The committed smoke suite has exactly five tasks
+    // (datasets/eval/regression-smoke.json), so smoke.minTotal must admit five
+    // paired tasks; the gate default of 10 made the preset unsatisfiable.
+    const perfect: Array<[string, boolean]> = Array.from({ length: 5 }, (_, index) => [
+      `task-${index + 1}`,
+      true,
+    ]);
+
+    const clean = evaluateGate(
+      { baseline: makeReport(perfect), candidate: makeReport(perfect) },
+      GATE_PRESETS.smoke,
+    );
+    expect(clean.pass).toBe(true);
+    expect(clean.reasons).toEqual([]);
+
+    const regressed: Array<[string, boolean]> = perfect.map(([taskId, ok]) => [taskId, ok]);
+    regressed[4] = ['task-5', false];
+    const failed = evaluateGate(
+      { baseline: makeReport(perfect), candidate: makeReport(regressed) },
+      GATE_PRESETS.smoke,
+    );
+    // One regression in five tasks is exactly the 20pp allowance, so the
+    // failure comes from the negative lift (-20pp < 0); the regression is
+    // still reported in the decision.
+    expect(failed.regressions).toEqual(['task-5']);
+    expect(failed.liftPp).toBe(-20);
+    expect(failed.pass).toBe(false);
   });
 
   it('keeps smoke lenient where release fails', () => {

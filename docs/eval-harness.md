@@ -17,8 +17,8 @@ no network calls.
 
 **Status: foundation for the benchmark adapters.** The harness modules, the
 `dirgha eval` subcommand and their offline unit tests are in this tree.
-SWE-Bench Lite and Terminal-Bench expose runner interfaces only, so no
-benchmark numbers are claimed.
+SWE-Bench Lite and Terminal-Bench expose offline dataset loaders and runners
+behind an injected executor; no benchmark numbers are claimed.
 
 ## Architecture
 
@@ -74,9 +74,9 @@ split keeps the runner testable with fake executors and lets
 | `redact.ts` | `RedactionOptions`, `redactText`, `redactValue` | Secret redaction for text and JSON-ish values. |
 | `regression.ts` | `RegressionOptions`, `runRegressionSuite`, `loadTasksFromJson` | Existing adapter that runs the kernel agent loop per task in a sandbox and verifies the artifact. |
 | `executors/agent-loop.ts` | `AgentLoopExecutorOptions`, `createAgentLoopExecutor` | `TaskExecutor` adapter that drives the kernel agent loop and records a trajectory. |
-| `swe-bench.ts` | `SweBenchConfig`, `runSweBench` | SWE-Bench Lite runner interface; currently a stub. |
-| `terminal-bench.ts` | `TerminalBenchConfig`, `runTerminalBench` | Terminal-Bench runner interface; currently a stub. |
-| `index.ts` | re-exports | Barrel. It re-exports the modules above except `schema.ts`, `replay.ts` and `compare.ts`. |
+| `swe-bench.ts` | `SweBenchRecord`, `SweBenchConfig`, `parseSweBenchRecord`, `loadSweBenchTasks`, `runSweBench` | Offline JSONL loader and runner; the executor owns checkout, patch and test execution. |
+| `terminal-bench.ts` | `TerminalBenchRecord`, `TerminalBenchConfig`, `parseTerminalBenchRecord`, `loadTerminalBenchTasks`, `runTerminalBench` | Sandboxed JSONL runner with setup/test commands. |
+| `index.ts` | re-exports | Barrel; re-exports every top-level eval module. |
 | `__tests__/fixtures.ts` | `FIXED_NOW`, `makeEvalTask`, `makeEvalResult`, `makeEvalReport` | Deterministic factories shared by the eval tests. |
 
 ## Suite format
@@ -446,7 +446,7 @@ Named presets are available through `policy-presets.ts`:
 
 | Preset | Policy |
 | --- | --- |
-| `smoke` | `maxRegressionPp: 20`, significance not required. |
+| `smoke` | `minTotal: 5` (the committed smoke suite size), `maxRegressionPp: 20`, significance not required. |
 | `release` | No regressions, `minLiftPp: 2`, significance required at `alpha: 0.05`. |
 | `rsi` | No regressions, `minLiftPp: 3`, `maxCostIncreasePct: 10`, significance required at `alpha: 0.01`. |
 
@@ -727,13 +727,23 @@ ISO `runAt` and derived totals.
 
 ## Benchmarks
 
-`swe-bench.ts` and `terminal-bench.ts` declare their config interfaces and
-return an empty `EvalReport` (zero totals, no results). `SweBenchConfig` has
-`datasetPath`, `model`, `suite` (`lite` or `full`) and an optional
-`taskFilter`; `TerminalBenchConfig` has `datasetPath`, `model` and an optional
-`taskFilter`. The filters and paths are not used yet. **Status: foundation.**
-The real harnesses need dataset loading, repo checkout at a commit, patch
-application and test execution, and ship in a later sprint.
+`swe-bench.ts` and `terminal-bench.ts` are offline dataset loaders and
+runners behind an injected executor. `SweBenchConfig` has `datasetPath`,
+`model`, `suite` (`lite` or `full`), an optional `taskFilter` and an optional
+`execute` (a `TaskExecutor`, required at runtime); `TerminalBenchConfig` has
+`datasetPath`, `model`, an optional `taskFilter`, an optional `execute`
+(required at runtime) and an optional `sandboxParent`.
+
+`loadSweBenchTasks` reads SWE-bench JSONL, normalizes `FAIL_TO_PASS` and
+`PASS_TO_PASS` to arrays, drops unknown fields and applies the id filter;
+`runSweBench` runs the loaded tasks through `runEvalSuite`. Repository
+checkout, patch application and test execution are delegated to the injected
+executor. `loadTerminalBenchTasks` reads terminal-bench JSONL;
+`runTerminalBench` gives each task a sandbox, runs its setup command, hands
+the task to the executor, runs the test command in the same sandbox and
+removes the sandbox in `finally`. Both runners throw when `execute` is
+missing instead of returning an empty report. No benchmark numbers are
+claimed: no benchmark dataset ships in `datasets/`.
 
 ## CLI surface
 
@@ -824,7 +834,7 @@ The eval tests are offline, deterministic and live in `src/eval/__tests__/`:
 | `reporter.test.ts` | Summary lines, Markdown compatibility, `.md`/`.json` writing. |
 | `agent-loop-executor.test.ts` | Scripted provider, event recording, trajectory finalization. |
 | `regression.test.ts` | Sandbox per task, shared verifier, cleanup. |
-| `swe-bench.test.ts`, `terminal-bench.test.ts` | Stub configs and empty reports. |
+| `swe-bench.test.ts`, `terminal-bench.test.ts` | Record parsing, JSONL loading, filters, executor-required rejection, sandboxed execution and empty-dataset behaviour. |
 | `security-regressions.test.ts` | Option-like git commit, escaping archive symlink, hardlinked and oversized artifacts, secret env inheritance, grandchild timeout, redaction before a trajectory write. |
 | `fixtures.test.ts` | Fixture determinism and overrides. |
 
@@ -838,19 +848,13 @@ or `npm test` for the full offline suite.
 
 ## Limits
 
-- **Partial barrel.** `index.ts` does not re-export `schema.ts`, `replay.ts`
-  or `compare.ts`; import them from their modules.
-- **Two replay implementations.** `dirgha eval replay` builds its report
-  inside `eval.ts` (suite, model and runAt from the first record), while
-  `replay.ts`'s `replayTrajectories` uses suite `replay`, lists the distinct
-  models and takes the latest timestamp. They agree on the verdict semantics
-  but not on the report metadata.
 - **Removed tasks read differently.** `diffReports` buckets a baseline-only
   task as `removed`, while `evaluateGate` treats a task missing from either
   side as a failure. Removing a passing task therefore blocks a gate but looks
   neutral in the diff.
-- **Benchmark runners are stubs.** SWE-Bench Lite and Terminal-Bench return
-  empty reports and claim no numbers.
+- **Benchmark tracks are offline loaders/runners behind an injected
+  executor.** SWE-Bench Lite and Terminal-Bench throw without an executor,
+  and no benchmark numbers are claimed.
 - **`EvalReport` is unvalidated at the boundary.** Producers derive the
   totals, and `EVAL_REPORT_SCHEMA` exists, but nothing enforces it
   automatically.

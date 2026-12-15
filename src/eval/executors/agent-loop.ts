@@ -36,6 +36,12 @@ export interface AgentLoopExecutorOptions {
   maxTurns?: number;
   /** Default system prompt; a task's own `system` takes precedence. */
   system?: string;
+  /**
+   * Cancels the loop between turns and during a stream or tool call. The
+   * eval CLI's per-task timeout aborts through this signal so a timed-out
+   * task stops doing work instead of running on in a discarded sandbox.
+   */
+  signal?: AbortSignal;
 }
 
 const DEFAULT_MAX_TURNS = 12;
@@ -164,6 +170,7 @@ export function createAgentLoopExecutor(opts: AgentLoopExecutorOptions): TaskExe
         provider,
         toolExecutor,
         events,
+        ...(opts.signal !== undefined ? { signal: opts.signal } : {}),
       });
       stopReason = result.stopReason;
     } catch (error) {

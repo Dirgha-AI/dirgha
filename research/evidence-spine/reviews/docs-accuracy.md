@@ -1,0 +1,42 @@
+# Documentation accuracy review (verifier #4)
+
+- Branch: `feat/2.1.12-evidence-spine`
+- HEAD: `252a1cb62 feat(eval): eval CLI, schemas, replay, compare and type unification`
+- Scope: `docs/eval-harness.md`, `README.md` (Eval harness section), `CHANGELOG.md` (Unreleased), `datasets/eval/README.md`, cross-checked against `src/eval/`, `src/cli/subcommands/eval.ts`, `package.json` and `datasets/`
+- Mode: read-only on source. No source or docs edited, nothing committed.
+
+## Verdict
+
+**15 mismatches.** Every one is a stale claim: the docs still describe the
+SWE-Bench and Terminal-Bench tracks as empty-report stubs and the eval barrel
+as partial, and the dataset README still says the `dirgha eval` CLI is not
+wired. No invented CLI flag or API was found, and no unmeasured benchmark
+number is claimed anywhere (the "no benchmark numbers" half of each sentence
+is still true; only the "stubs / interfaces only" half is stale).
+
+| ID | Severity | Claim (location) | Reality | Fix |
+| --- | --- | --- | --- | --- |
+| D1 | Medium | "SWE-Bench Lite and Terminal-Bench expose runner interfaces only" (`docs/eval-harness.md:18-21`) | Both modules ship dataset loaders and runners: `loadSweBenchTasks`/`runSweBench` (`src/eval/swe-bench.ts:125-172`) and `loadTerminalBenchTasks`/`runTerminalBench` (`src/eval/terminal-bench.ts:125-192`). They refuse to run without an injected executor instead of fabricating a report. | Reword to "expose offline dataset loaders and runners behind an injected executor; no benchmark numbers are claimed." |
+| D2 | Medium | "`swe-bench.ts` ... SWE-Bench Lite runner interface; currently a stub." (`docs/eval-harness.md:77`) | Loads and validates SWE-bench JSONL, normalizes `FAIL_TO_PASS`/`PASS_TO_PASS`, filters by id and runs the suite through `runEvalSuite` (`src/eval/swe-bench.ts:90-172`). | Replace "currently a stub" with "offline JSONL loader and runner; the executor owns checkout, patch and test execution." |
+| D3 | Medium | "`terminal-bench.ts` ... Terminal-Bench runner interface; currently a stub." (`docs/eval-harness.md:78`) | Loads terminal-bench JSONL, runs each task in a sandbox, runs setup and test commands, and removes the sandbox in `finally` (`src/eval/terminal-bench.ts:134-192`). | Replace "currently a stub" with "sandboxed JSONL runner with setup/test commands." |
+| D4 | Low | "`index.ts` ... re-exports the modules above except `schema.ts`, `replay.ts` and `compare.ts`." (`docs/eval-harness.md:79`) | `index.ts` re-exports every module, including `schema.js`, `replay.js` and `compare.js` (`src/eval/index.ts:20-22`). | Drop the exception clause; say the barrel re-exports all eval modules. |
+| D5 | Medium | "`swe-bench.ts` and `terminal-bench.ts` ... return an empty `EvalReport` (zero totals, no results). ... The filters and paths are not used yet. **Status: foundation.** The real harnesses need dataset loading ... and ship in a later sprint." (`docs/eval-harness.md:730-736`) | Neither returns an empty report: both throw when `execute` is missing, and with an executor they load the dataset, apply the filter and run the suite (`src/eval/swe-bench.ts:158-172`, `src/eval/terminal-bench.ts:134-192`). `datasetPath` and `taskFilter` are used (`swe-bench.ts:164`, `terminal-bench.ts:140-144`); terminal-bench also runs the test command. | Rewrite the section: dataset loading, filtering and execution are implemented; repo checkout/patch application for SWE-bench is delegated to the injected executor; no benchmark numbers are claimed because no benchmark dataset ships in `datasets/`. |
+| D6 | Medium | "`SweBenchConfig` has `datasetPath`, `model`, `suite` (`lite` or `full`) and an optional `taskFilter`" (`docs/eval-harness.md:731-733`) | The interface also has `execute?: TaskExecutor`, which is required at runtime (`src/eval/swe-bench.ts:37-44`, `:158-163`). | Add `execute` and state that it is required at runtime. |
+| D7 | Medium | "`TerminalBenchConfig` has `datasetPath`, `model` and an optional `taskFilter`" (`docs/eval-harness.md:733-734`) | The interface also has `execute?: TaskExecutor` (required at runtime) and `sandboxParent?: string` (`src/eval/terminal-bench.ts:33-39`, `:134-138`). | Add `execute` (required at runtime) and `sandboxParent`. |
+| D8 | Low | "`swe-bench.test.ts`, `terminal-bench.test.ts` | Stub configs and empty reports." (`docs/eval-harness.md:827`) | The tests cover record parsing, JSONL loading, line-numbered errors, filters, executor-required rejection, runner execution, sandbox cleanup, setup/test command verdicts and empty datasets (`src/eval/__tests__/swe-bench.test.ts`, `src/eval/__tests__/terminal-bench.test.ts`). | Replace with "Record parsing, JSONL loading, filters, sandboxed execution and empty-dataset behaviour." |
+| D9 | Low | "**Partial barrel.** `index.ts` does not re-export `schema.ts`, `replay.ts` or `compare.ts`; import them from their modules." (`docs/eval-harness.md:841-842`) | The barrel re-exports all three (`src/eval/index.ts:20-22`). | Delete this limit, or replace it with a note that the barrel is complete. |
+| D10 | Medium | "**Benchmark runners are stubs.** SWE-Bench Lite and Terminal-Bench return empty reports and claim no numbers." (`docs/eval-harness.md:852-853`) | They return real reports when given an executor and throw without one; they never return empty reports as a default (`src/eval/swe-bench.ts:158-172`, `src/eval/terminal-bench.ts:134-192`). | Replace with "Benchmark tracks are offline loaders/runners behind an injected executor; no benchmark numbers are claimed." |
+| D11 | Medium | "SWE-Bench Lite and Terminal-Bench expose runner interfaces only, so no benchmark numbers are claimed." (`README.md:88`) | Same as D1: loaders and runners are implemented; only the "no benchmark numbers" half is still accurate. | Reword the sentence; keep the no-numbers statement. |
+| D12 | Medium | "SWE-Bench Lite and Terminal-Bench remain runner stubs, so no benchmark results are claimed." (`CHANGELOG.md:13-14`, Unreleased → Added) | Same as D1. | Change to "SWE-Bench Lite and Terminal-Bench loaders/runners are in this tree behind an injected executor; no benchmark results are claimed." |
+| D13 | Medium | "Status: foundation. The harness modules exist but the `dirgha eval` CLI subcommand is not wired yet; until it lands, load and run suites through the modules above." (`datasets/eval/README.md:68-70`) | `dirgha eval` is registered (`src/cli/subcommands/index.ts:103`) and implements `run`, `gate`, `report` and `replay` (`src/cli/subcommands/eval.ts:369-407`). | Replace with the current status: the CLI is wired; point to `dirgha eval run datasets/eval/regression-smoke.json`. |
+| D14 | Low | `"tags": [...] // suite-only label; dropped by toEvalTasks` (`datasets/eval/README.md:27`) | `toEvalTasks` copies `tags` into the runtime task (`src/eval/suite.ts:158`), as `docs/eval-harness.md:125-127` also states. | Change to "labels; kept by `toEvalTasks`". |
+| D15 | Low | `"acceptCommand": "..." // suite-only; runs in the task root` (`datasets/eval/README.md:33`) | `toEvalTasks` keeps `acceptCommand` on the runtime task (`src/eval/suite.ts:162`); "runs in the task root" is accurate for the verifier. | Change "suite-only" to "kept by `toEvalTasks`; runs in the task root". |
+
+## Checked and accurate (no finding)
+
+- CLI surface in `docs/eval-harness.md:740-769`: `run`, `gate`, `report`, `replay`, `--model`/`--m`, `--out`, `--trajectories`, `--budget-usd`, `--gate`, `--preset`, `--json`, exit codes 2 (usage) and 1 (runtime/failed gate) all match `src/cli/subcommands/eval.ts`. No invented flag.
+- `package.json` scripts `eval`, `eval:smoke` (`run ... --gate smoke`), `eval:gate` and `bench:capability` exist and match the documented surface.
+- `datasets/eval/regression-smoke.json` has exactly five tasks and validates against the documented suite shape.
+- Gate policy defaults (`minTotal: 10`, `minLiftPp: 0`, `maxRegressionPp: 0`, `alpha: 0.05`) and the `smoke`/`release`/`rsi` presets match `src/eval/gate.ts:60-69` and `src/eval/policy-presets.ts:29-47`.
+- Wilson/p50/p95 summary, fingerprint key (16 hex chars), budget caps and `>=` exhaustion, replay metadata split between `eval.ts` and `replay.ts`, sandbox git-archive limits, verifier caps and minimal environment, and PEM redaction all match their modules.
+- `package.json` still declares version `2.1.10` while the branch targets the 2.1.12 evidence spine. No reviewed document claims a version, so this is not counted as a documentation mismatch; it is a release-staging observation only.

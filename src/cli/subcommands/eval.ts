@@ -20,17 +20,20 @@ import { join, resolve } from 'node:path';
 import { stderr, stdout } from 'node:process';
 import { evaluateGate, type GateDecision, type GatePolicy } from '../../eval/gate.js';
 import { GATE_PRESETS, resolveGatePreset } from '../../eval/policy-presets.js';
+import { redactText } from '../../eval/redact.js';
+import { replayTrajectories } from '../../eval/replay.js';
 import {
   renderMarkdown,
   renderSummary,
   writeReport,
   type ReportExtras,
 } from '../../eval/reporter.js';
-import { runEvalSuite } from '../../eval/runner.js';
+import { runEvalSuite, type TaskExecution, type TaskExecutor } from '../../eval/runner.js';
+import { createSandbox } from '../../eval/sandbox.js';
 import { loadEvalSuite, toEvalTasks } from '../../eval/suite.js';
-import type { TrajectoryRecord } from '../../eval/trajectory.js';
-import { readTrajectoriesJsonl, writeTrajectoriesJsonl } from '../../eval/trajectory-io.js';
-import type { EvalReport, EvalResult } from '../../eval/types.js';
+import { writeTrajectoriesJsonl } from '../../eval/trajectory-io.js';
+import type { EvalReport, EvalTask } from '../../eval/types.js';
+import { verifyArtifact, verifyCommand } from '../../eval/verifier.js';
 import { parseFlags, type ParsedFlags } from '../flags.js';
 import type { Subcommand, SubcommandCtx } from './index.js';
 
@@ -170,41 +173,111 @@ function formatDecision(decision: GateDecision): string {
   return `${lines.join('\n')}\n`;
 }
 
+/** Write report content to stdout after redacting secret-shaped text. */
+function writeStdout(text: string): void {
+  stdout.write(redactText(text));
+}
+
+const TASK_TIMEOUT = Symbol('task-timeout');
+
+/** A limit is enabled only by a finite, positive number; anything else is "no timeout". */
+function timeoutLimit(value: number | undefined): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined;
+}
+
 /**
- * Rebuild a report from finalized trajectories. A record without an `ok`
- * field was never finalized and counts as a failure. Step durations are not
- * stored in a trajectory, so every replayed result reports `durationMs: 0`.
+ * Run one task with its own timeout. The controller is aborted when the
+ * limit fires so the agent loop can stop doing work; the race still settles
+ * as a timeout even if the executor ignores the signal.
  */
-function replayReport(records: TrajectoryRecord[]): EvalReport {
-  const results: EvalResult[] = records.map(record => {
-    const ok = record.ok === true;
-    const reason =
-      record.reason ??
-      (record.ok === undefined
-        ? 'trajectory not finalized'
-        : ok
-          ? 'replayed pass'
-          : 'replayed fail');
-    return {
-      taskId: record.taskId,
-      ok,
-      reason,
-      durationMs: 0,
-      usage: { ...record.usage },
-    };
-  });
-  const passed = results.filter(result => result.ok).length;
-  const first = records.length > 0 ? records[0] : undefined;
-  return {
-    suite: first?.suite ?? 'replay',
-    model: first?.model ?? 'unknown',
-    // Deterministic: the first record's start, or the Unix epoch when empty.
-    runAt: first?.startedAt ?? new Date(0).toISOString(),
-    total: results.length,
-    passed,
-    failed: results.length - passed,
-    durationMs: 0,
-    results,
+async function runTaskWithTimeout(
+  execute: TaskExecutor,
+  task: EvalTask,
+  controller: AbortController,
+): Promise<TaskExecution | typeof TASK_TIMEOUT> {
+  const pending = Promise.resolve().then(() => execute(task));
+  const timeoutMs = timeoutLimit(task.timeoutMs);
+  if (timeoutMs === undefined) return pending;
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const timeout = new Promise<typeof TASK_TIMEOUT>((settle) => {
+      timer = setTimeout(() => {
+        settle(TASK_TIMEOUT);
+        controller.abort();
+      }, timeoutMs);
+    });
+    return await Promise.race([pending, timeout]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+/**
+ * Merge the suite's own checks into the agent-loop verdict: the expected
+ * artifact is verified in the sandbox and the acceptance command runs there.
+ * A failed check becomes the result reason; a passing one is recorded so the
+ * report shows what was actually checked.
+ */
+async function verifyExecution(
+  execution: TaskExecution,
+  dir: string,
+  task: EvalTask,
+  started: number,
+): Promise<TaskExecution> {
+  let ok = execution.result.ok;
+  let reason = execution.result.reason;
+
+  if (ok && task.expectedArtifact !== undefined) {
+    const artifact = await verifyArtifact(dir, task.expectedArtifact);
+    ok = artifact.ok;
+    reason = artifact.reason;
+  }
+  if (ok && task.acceptCommand !== undefined) {
+    const command = await verifyCommand(dir, task.acceptCommand, { timeoutMs: task.timeoutMs });
+    ok = command.ok;
+    reason = command.reason;
+  }
+
+  const result = { ...execution.result, ok, reason, durationMs: Date.now() - started };
+  if (execution.trajectory !== undefined) {
+    execution.trajectory.ok = ok;
+    execution.trajectory.reason = reason;
+  }
+  return { result, trajectory: execution.trajectory };
+}
+
+/**
+ * Per-task executor for `run`: one fresh sandbox per task, the agent loop in
+ * that sandbox, then the artifact and acceptance checks. The sandbox is
+ * always removed and the per-task `timeoutMs` aborts a task that overruns.
+ */
+function createSuiteExecutor(
+  model: string,
+  makeExecutor: (opts: { model: string; cwd: string; signal: AbortSignal }) => TaskExecutor,
+): TaskExecutor {
+  return async (task) => {
+    const sandbox = await createSandbox();
+    const started = Date.now();
+    const controller = new AbortController();
+    try {
+      const execute = makeExecutor({ model, cwd: sandbox.dir, signal: controller.signal });
+      const execution = await runTaskWithTimeout(execute, task, controller);
+      if (execution === TASK_TIMEOUT) {
+        return {
+          result: {
+            taskId: task.id,
+            ok: false,
+            reason: `task timeout after ${task.timeoutMs}ms`,
+            durationMs: Date.now() - started,
+          },
+        };
+      }
+      return await verifyExecution(execution, sandbox.dir, task, started);
+    } finally {
+      controller.abort();
+      await sandbox.cleanup();
+    }
   };
 }
 
@@ -251,7 +324,7 @@ async function runCommand(
     suiteName: suite.name,
     model,
     tasks,
-    execute: createAgentLoopExecutor({ model, cwd }),
+    execute: createSuiteExecutor(model, createAgentLoopExecutor),
     budget,
     onProgress: (done, total, result) => {
       stderr.write(`[${done}/${total}] ${result.taskId}: ${result.ok ? 'pass' : 'fail'}\n`);
@@ -279,10 +352,10 @@ async function runCommand(
     await writeReport(outPath, outcome.report, extras);
     stdout.write(`report: ${outPath}\n`);
     if (extras !== undefined && extras.gate !== undefined) {
-      stdout.write(formatDecision(extras.gate));
+      writeStdout(formatDecision(extras.gate));
     }
   } else {
-    stdout.write(`${renderMarkdown(outcome.report, extras)}\n`);
+    writeStdout(`${renderMarkdown(outcome.report, extras)}\n`);
   }
 
   if (trajectoriesDir !== undefined) {
@@ -291,7 +364,10 @@ async function runCommand(
     stdout.write(`trajectories: ${path}\n`);
   }
 
-  return gateFailed ? 1 : 0;
+  // A run where every executed task failed is a failed run, even without a
+  // gate: otherwise a completely broken run exits 0 and looks green in CI.
+  const allFailed = outcome.report.total > 0 && outcome.report.passed === 0;
+  return gateFailed || allFailed ? 1 : 0;
 }
 
 async function gateCommand(
@@ -322,7 +398,7 @@ async function gateCommand(
     },
     policy,
   );
-  stdout.write(formatDecision(decision));
+  writeStdout(formatDecision(decision));
   return decision.pass ? 0 : 1;
 }
 
@@ -342,9 +418,9 @@ async function reportCommand(
       loaded.extras === undefined
         ? loaded.report
         : { report: loaded.report, extras: loaded.extras };
-    stdout.write(`${JSON.stringify(payload, null, 2)}\n`);
+    writeStdout(`${JSON.stringify(payload, null, 2)}\n`);
   } else {
-    stdout.write(`${renderMarkdown(loaded.report, loaded.extras)}\n`);
+    writeStdout(`${renderMarkdown(loaded.report, loaded.extras)}\n`);
   }
   return 0;
 }
@@ -359,10 +435,10 @@ async function replayCommand(
   if (!path) usage('replay requires a trajectories JSONL path');
   if (positionals.length > 1) usage(`unexpected argument: ${positionals[1]}`);
 
-  const records = await readTrajectoriesJsonl(resolve(ctx?.cwd ?? process.cwd(), path));
-  const report = replayReport(records);
-  if (flags.json === true) stdout.write(`${JSON.stringify(report, null, 2)}\n`);
-  else stdout.write(`${renderSummary(report)}\n`);
+  // One replay implementation: the library's, not a local copy.
+  const report = await replayTrajectories(resolve(ctx?.cwd ?? process.cwd(), path));
+  if (flags.json === true) writeStdout(`${JSON.stringify(report, null, 2)}\n`);
+  else writeStdout(`${renderSummary(report)}\n`);
   return 0;
 }
 

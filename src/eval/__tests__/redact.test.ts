@@ -283,6 +283,57 @@ describe('redactValue', () => {
     expect(redactValue(new Carrier())).toEqual({ secret: '[REDACTED]', label: 'clean' });
   });
 
+  it('drops an own toJSON member and redacts what it would serialize', () => {
+    const carrier = {
+      label: 'clean',
+      toJSON() {
+        return { leaked: FAKE_SK_KEY };
+      },
+    };
+    const output = redactValue(carrier);
+    expect(output).toEqual({ leaked: '[REDACTED]' });
+    expect(output).not.toHaveProperty('toJSON');
+    expect(JSON.stringify(output)).not.toContain(FAKE_SK_KEY);
+  });
+
+  it('redacts a toJSON result that is a bare string', () => {
+    const carrier = { toJSON: () => `leaked ${FAKE_AWS_KEY}` };
+    expect(redactValue(carrier)).toBe('leaked [REDACTED]');
+  });
+
+  it('redacts own toJSON members nested in objects and arrays', () => {
+    const input = {
+      step: { toolInput: { toJSON: () => ({ token: FAKE_SK_KEY }) } },
+      list: [Object.assign([], { toJSON: () => FAKE_GITHUB_TOKEN })],
+    };
+    const json = JSON.stringify(redactValue(input));
+    expect(json).not.toContain(FAKE_SK_KEY);
+    expect(json).not.toContain(FAKE_GITHUB_TOKEN);
+    expect(json).toContain('[REDACTED]');
+  });
+
+  it('does not invoke a prototype toJSON', () => {
+    class PrototypeCarrier {
+      readonly secret = FAKE_SK_KEY;
+      toJSON() {
+        return { data: 'harmless' };
+      }
+    }
+    expect(redactValue(new PrototypeCarrier())).toEqual({ secret: '[REDACTED]' });
+  });
+
+  it('falls back to own properties when toJSON cannot serialize', () => {
+    const unrepresentable = {
+      secret: FAKE_SK_KEY,
+      toJSON: () => 1n,
+    };
+    expect(redactValue(unrepresentable)).toEqual({ secret: '[REDACTED]' });
+  });
+
+  it('returns undefined when toJSON serializes to nothing', () => {
+    expect(redactValue({ toJSON: () => undefined })).toBeUndefined();
+  });
+
   it('drops __proto__/constructor/prototype keys instead of copying them', () => {
     const input = JSON.parse(
       '{"__proto__":{"polluted":true},"constructor":{"bad":true},"prototype":"x","safe":"ok"}',
