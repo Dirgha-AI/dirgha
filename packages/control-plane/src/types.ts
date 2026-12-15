@@ -5,6 +5,9 @@
 
 export type Role = "owner" | "admin" | "approver" | "viewer";
 
+/** Billing rails understood by the control plane. Mock is server-config only. */
+export type BillingProviderId = "stripe" | "razorpay" | "mock";
+
 export const ROLE_RANK: Record<Role, number> = {
   viewer: 1,
   approver: 2,
