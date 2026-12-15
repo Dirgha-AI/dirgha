@@ -1,11 +1,12 @@
-# DeepSeek Harness (`dsh`) Cordis Bundle Overlay (2.0.0 §4.3)
-# Mounts `dsh-plugin-dirgha` into `dsh` profiles (`web`, `headless`, `sdk`, `acp`)
-plugins:
-  - id: dirgha-sovereign-governance
-    module: ./index.ts
-    config:
-      nativeHostBin: "../../target/release/dirgha-native-host.exe"
-      lokahiMode: "strict"
-      privacyFlowMasking: true
-      xirynSlidingWindowMaxImages: 2
-      xirynSlidingWindowMaxTools: 6
+# DeepSeek Harness (dsh 0.3) Cordis bundle patch for dsh-plugin-dirgha.
+#
+# Installed into a profile with:
+#   dsh plugin --profile <name> add ./plugins/dsh-plugin-dirgha
+# The row references the installed package by name, as dsh 0.3 bundle patches
+# require; the earlier `plugins:` / `module:` shape is not a valid patch layer.
+- insert:
+    - id: dirgha-sovereign-governance
+      name: dsh-plugin-dirgha
+      config:
+        lokahiMode: strict
+        privacyFlowMasking: true
