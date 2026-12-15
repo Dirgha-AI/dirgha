@@ -15,9 +15,19 @@
   color: var(--text-secondary);
 }
 
-.controls button:hover {
+.controls button:hover:not(:disabled) {
   background: var(--surface-hover);
   color: var(--text-primary);
+}
+
+.controls button:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: -2px;
+}
+
+.controls button:disabled {
+  cursor: not-allowed;
+  opacity: 0.46;
 }
 
 .controls button[aria-pressed="true"] {

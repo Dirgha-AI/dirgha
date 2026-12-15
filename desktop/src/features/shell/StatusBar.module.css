@@ -83,6 +83,29 @@
   color: var(--signal-strong);
 }
 
+.bar[aria-busy="true"] .activity {
+  color: var(--signal);
+}
+
+.bar[aria-busy="true"] .dot[data-phase="starting"],
+.bar[aria-busy="true"] .dot[data-phase="stopping"] {
+  background: var(--signal);
+  animation: status-dot-pulse 1.8s ease-in-out infinite;
+}
+
+@keyframes status-dot-pulse {
+  50% {
+    opacity: 0.46;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bar[aria-busy="true"] .dot[data-phase="starting"],
+  .bar[aria-busy="true"] .dot[data-phase="stopping"] {
+    animation: none;
+  }
+}
+
 @media (max-width: 720px) {
   .activity,
   .worktree {
