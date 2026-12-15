@@ -12,7 +12,7 @@ The same binary is also the control layer around it. Enforcement is a set of hum
 
 For a solo developer none of that is in the way — the default profile leaves policy off and you get a fast local agent. For a team it is the same binary with a profile that fails closed.
 
-**Contents** · [Why this exists](#why-this-exists) · [Install](#install) · [Quick start](#quick-start) · [Progressive governance](#progressive-governance) · [Core capabilities](#core-capabilities) · [The Dirgha Suite](#the-dirgha-suite) · [Documentation and scope](#documentation-and-scope)
+**Contents** · [Why this exists](#why-this-exists) · [Install](#install) · [Quick start](#quick-start) · [Progressive governance](#progressive-governance) · [Core capabilities](#core-capabilities) · [Eval harness](#eval-harness) · [The Dirgha Suite](#the-dirgha-suite) · [Documentation and scope](#documentation-and-scope)
 
 ## Why this exists
 
@@ -80,6 +80,12 @@ Switch profiles per session (`--profile team`, `--lokahi`, `--arniko`), or deplo
 - **Governed third-party integrations.** `dirgha integrations` connects agents to Gmail, GitHub, Slack, Notion, Stripe and more through a self-hosted gateway ([`packages/integrations`](packages/integrations)): credentials encrypted at rest and injected server-side, writes gated by approval, spend gated by mandate caps, every call written to a hash-chained audit log. No third-party integration cloud holds your users' tokens.
 - **Desktop client and sidecar.** The bundled Tauri desktop app (`desktop/`) is backed by the JSON-RPC sidecar (`app_server/`), with sandboxed artifact previews and progressive streaming.
 - **MuJoCo robotics evaluation.** Run seeded simulation rollouts (`dirgha eval-robot`) with confidence intervals, CSP-escaped HTML replays, and 45-second fail-closed S2 human approvals.
+
+## Eval harness
+
+`src/eval/` is the measurement layer for agent changes: strict JSON suite manifests ([`datasets/eval/`](datasets/eval)), a sequential runner with token, cost and wall-clock budgets, per-task trajectory records, and a reproducibility fingerprint over git state, runtime, model and suite hash. Reports diff task by task, and a baseline-vs-candidate gate applies an exact McNemar test with `smoke`, `release` and `rsi` presets. The harness also provides throwaway sandbox directories, artifact and acceptance-command verifiers, secret redaction for artifacts and reports, and Wilson-interval summary statistics.
+
+**Status: foundation.** The modules and their offline tests are in this tree; the `dirgha eval` CLI is not wired yet. SWE-Bench Lite and Terminal-Bench expose runner interfaces only, so no benchmark numbers are claimed. See [`docs/eval-harness.md`](docs/eval-harness.md) for the module map, suite and trajectory formats, budget model, gate policy, fingerprinting, sandboxing and redaction, and how to add a dataset.
 
 ## The Dirgha Suite
 

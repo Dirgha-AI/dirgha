@@ -1,0 +1,104 @@
+# Eval datasets
+
+Suite manifests for the Dirgha eval harness. Each `*.json` file here is an
+`EvalSuite` validated by `parseEvalSuite` in `src/eval/suite.ts`, and can be
+converted to runtime tasks with `toEvalTasks`.
+
+## Suites
+
+| File | Suite name | Tasks | Purpose |
+| --- | --- | --- | --- |
+| `regression-smoke.json` | `regression-smoke` | 5 | Fast offline smoke coverage for artifact checks, acceptance commands, tags, turn limits and timeouts. |
+
+## Schema
+
+A suite is a JSON document with this shape (`schemaVersion` must be `1`):
+
+```jsonc
+{
+  "schemaVersion": 1,
+  "name": "regression-smoke",          // non-empty, stable suite name
+  "description": "optional summary",
+  "tasks": [
+    {
+      "id": "unique-task-id",           // non-empty, unique within the suite
+      "prompt": "what the agent should do",
+      "system": "optional system prompt",
+      "tags": ["docs", "artifact"],     // suite-only label; dropped by toEvalTasks
+      "expectedArtifact": {
+        "path": "relative/path.txt",    // must stay inside the suite root
+        "containsAnyOf": ["marker"],    // passes if any marker is present
+        "excludes": ["forbidden"]       // fails if any marker is present
+      },
+      "acceptCommand": "node scripts/check.mjs", // suite-only; runs in the task root
+      "maxTurns": 8,                   // positive integer
+      "timeoutMs": 120000              // positive integer, milliseconds
+    }
+  ]
+}
+```
+
+Validation is strict and errors name the offending path (for example
+`tasks[2].id`). Unknown fields are dropped, task ids must be unique, and
+`maxTurns`/`timeoutMs` must be positive integers when present.
+
+## Running
+
+Validate or load a suite programmatically:
+
+```ts
+import { loadEvalSuite, toEvalTasks } from '../../src/eval/suite.js';
+
+const suite = await loadEvalSuite('datasets/eval/regression-smoke.json');
+const tasks = toEvalTasks(suite);
+```
+
+Execute it against a model with the regression runner
+(`src/eval/regression.ts`):
+
+```ts
+import { runRegressionSuite } from '../../src/eval/regression.js';
+
+const report = await runRegressionSuite(tasks, {
+  model: '<model-id>',
+  suiteName: suite.name,
+});
+```
+
+Status: foundation. The harness modules exist but the `dirgha eval` CLI
+subcommand is not wired yet; until it lands, load and run suites through the
+modules above. The unit tests for the suite format live in
+`src/eval/__tests__/suite.test.ts`.
+
+## Offline and deterministic
+
+- No network: every task can be completed with local files and Node
+  built-ins. Nothing fetches from the internet or calls an external service.
+- Each task runs in its own temporary working directory; artifact paths are
+  relative and must not escape it.
+- `containsAnyOf`/`excludes` are plain substring checks, and acceptance
+  commands are plain shell commands, so results are reproducible for a fixed
+  model output.
+- Running a suite against a model still spends tokens and money; validating
+  the JSON does not.
+
+## Provenance
+
+`regression-smoke.json` was authored in this repository for the 2.1.12
+evidence-spine work (Wave 2, dataset contract). It is not derived from an
+external benchmark or third-party dataset. The repository is Apache-2.0;
+see `LICENSE`.
+
+## Adding a suite
+
+1. Copy an existing file and give the suite a stable `name`.
+2. Keep task ids unique and prompts self-contained: the agent starts in an
+   empty temporary directory.
+3. Prefer relative artifact paths and at least one `containsAnyOf` marker.
+4. Validate before committing:
+
+```bash
+node --experimental-strip-types --input-type=module -e "import { readFileSync } from 'node:fs'; import { parseEvalSuite } from './src/eval/suite.ts'; const suite = parseEvalSuite(JSON.parse(readFileSync('datasets/eval/regression-smoke.json', 'utf8'))); console.log(suite.name, suite.tasks.length);"
+```
+
+5. Add a row to the table above.

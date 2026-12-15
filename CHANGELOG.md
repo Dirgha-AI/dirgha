@@ -1,5 +1,18 @@
 # Dirgha CLI - Changelog
 
+## [Unreleased]
+
+### Added
+- Eval harness foundation (`src/eval/`): strict JSON suite manifests,
+  sequential runner with token/cost/wall-clock budgets, trajectory records,
+  reproducibility fingerprints, report diffing, Wilson/McNemar statistics,
+  baseline-vs-candidate gate with `smoke`/`release`/`rsi` presets, throwaway
+  sandbox directories, secret redaction, artifact and acceptance-command
+  verifiers, and Markdown/JSON report output. `docs/eval-harness.md`
+  documents the module map and formats, and `datasets/eval/` carries the
+  offline regression smoke suite. SWE-Bench Lite and Terminal-Bench remain
+  runner stubs, so no benchmark results are claimed.
+
 ## [2.1.10] - 2026-12-10
 
 Staged candidate (publish pending founder decision). Highlights since 2.1.9:

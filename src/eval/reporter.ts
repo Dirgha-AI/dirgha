@@ -5,9 +5,61 @@
 
 import { writeFile, mkdir } from 'node:fs/promises';
 import { dirname } from 'node:path';
+import { fingerprintKey, type EvalFingerprint } from './fingerprint.js';
+import type { GateDecision } from './gate.js';
+import { mean, percentile, wilsonInterval } from './stats.js';
 import type { EvalReport } from './types.js';
 
-export function renderMarkdown(report: EvalReport): string {
+export interface ReportExtras {
+  fingerprint?: EvalFingerprint;
+  gate?: GateDecision;
+}
+
+function formatPct(value: number): string {
+  return `${(value * 100).toFixed(1)}%`;
+}
+
+function formatMs(value: number): string {
+  return `${value.toFixed(1)}ms`;
+}
+
+function formatUsd(value: number): string {
+  return `$${value.toFixed(4)}`;
+}
+
+/**
+ * Compact Markdown block over a report: pass rate with its Wilson 95%
+ * interval, mean/p50/p95 task duration, total cost when any result reports
+ * usage, and the optional fingerprint key and gate decision.
+ */
+export function renderSummary(report: EvalReport, extras: ReportExtras = {}): string {
+  const interval = wilsonInterval(report.passed, report.total);
+  const durations = report.results.map(result => result.durationMs);
+  const lines = [
+    `## Summary`,
+    ``,
+    `- pass rate: ${report.passed}/${report.total} (${formatPct(interval.rate)}, 95% CI ${formatPct(interval.low)}-${formatPct(interval.high)})`,
+    `- duration: mean ${formatMs(mean(durations))}, p50 ${formatMs(percentile(durations, 0.5))}, p95 ${formatMs(percentile(durations, 0.95))}`,
+  ];
+  const costs = report.results.flatMap(result =>
+    result.usage === undefined ? [] : [result.usage.costUsd],
+  );
+  if (costs.length > 0) {
+    lines.push(`- total cost: ${formatUsd(costs.reduce((sum, cost) => sum + cost, 0))}`);
+  }
+  if (extras.fingerprint !== undefined) {
+    lines.push(`- fingerprint: \`${fingerprintKey(extras.fingerprint)}\``);
+  }
+  if (extras.gate !== undefined) {
+    lines.push(`- gate: ${extras.gate.pass ? 'PASS' : 'FAIL'}`);
+    for (const reason of extras.gate.reasons) {
+      lines.push(`  - ${reason}`);
+    }
+  }
+  return lines.join('\n');
+}
+
+export function renderMarkdown(report: EvalReport, extras?: ReportExtras): string {
   const passRate = report.total === 0 ? 0 : (report.passed / report.total) * 100;
   const lines = [
     `# Eval report: ${report.suite}`,
@@ -25,6 +77,7 @@ export function renderMarkdown(report: EvalReport): string {
   for (const r of report.results) {
     lines.push(`| \`${r.taskId}\` | ${r.ok ? 'pass' : 'fail'} | ${r.durationMs}ms | ${r.reason} |`);
   }
+  lines.push('', renderSummary(report, extras));
   return lines.join('\n');
 }
 

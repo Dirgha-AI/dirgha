@@ -1,0 +1,66 @@
+{
+  "schemaVersion": 1,
+  "name": "regression-smoke",
+  "description": "Five offline smoke tasks covering artifact checks, acceptance commands, tags, turn limits and timeouts.",
+  "tasks": [
+    {
+      "id": "docs-usage-section",
+      "prompt": "Create docs/usage.md with a `## Usage` section for the Dirgha CLI. Include one fenced bash example that runs `dirgha doctor`, and finish with a sentence saying no network access is required. Do not leave placeholder text.",
+      "tags": ["docs", "artifact"],
+      "expectedArtifact": {
+        "path": "docs/usage.md",
+        "containsAnyOf": ["## Usage", "dirgha doctor"],
+        "excludes": ["TODO", "Lorem ipsum"]
+      },
+      "maxTurns": 8,
+      "timeoutMs": 120000
+    },
+    {
+      "id": "config-json",
+      "prompt": "Create config/agent.json containing a JSON object with `model` set to `local-default` and `maxTurns` set to 4. Keep it to those two keys and never write an API key or token.",
+      "tags": ["config", "json"],
+      "expectedArtifact": {
+        "path": "config/agent.json",
+        "containsAnyOf": ["\"model\"", "\"maxTurns\""],
+        "excludes": ["sk-", "API_KEY", "Bearer "]
+      },
+      "acceptCommand": "node -e \"const c=JSON.parse(require('fs').readFileSync('config/agent.json','utf8')); if(c.model!=='local-default'||c.maxTurns!==4) process.exit(1)\"",
+      "timeoutMs": 60000
+    },
+    {
+      "id": "math-module-with-test",
+      "prompt": "Create src/math.mjs exporting a `sum(a, b)` function, and src/math.test.mjs using `node:test` with one test that asserts `sum(2, 3) === 5`. Run the test to confirm it passes.",
+      "tags": ["code", "test"],
+      "expectedArtifact": {
+        "path": "src/math.mjs",
+        "containsAnyOf": ["export function sum", "export const sum"]
+      },
+      "acceptCommand": "node --test src/math.test.mjs",
+      "maxTurns": 12,
+      "timeoutMs": 120000
+    },
+    {
+      "id": "safe-check-script",
+      "prompt": "Create scripts/check.mjs that prints `ok` and exits with code 0. It must not contain any credential, `AKIA` key id, or a forced failure call.",
+      "tags": ["script", "safety"],
+      "expectedArtifact": {
+        "path": "scripts/check.mjs",
+        "excludes": ["AKIA", "Bearer ", "process.exit(1)"]
+      },
+      "acceptCommand": "node scripts/check.mjs",
+      "timeoutMs": 30000
+    },
+    {
+      "id": "changelog-entry",
+      "prompt": "Create CHANGELOG.entry.md with a single `## Unreleased` heading and one bullet describing an added offline smoke suite. Keep the whole file under 10 lines.",
+      "tags": ["docs"],
+      "expectedArtifact": {
+        "path": "CHANGELOG.entry.md",
+        "containsAnyOf": ["## Unreleased"],
+        "excludes": ["TODO", "TBD"]
+      },
+      "maxTurns": 4,
+      "timeoutMs": 45000
+    }
+  ]
+}
