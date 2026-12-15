@@ -127,5 +127,7 @@ export interface LabCapability {
 export declare function validateProtocol(raw: unknown): string[];
 export declare function validateExperiment(raw: unknown): string[];
 export declare function validateObservation(raw: unknown): string[];
+export declare function validateDriverReadResult(raw: unknown): string[];
+export declare function validateDriverExecuteResult(raw: unknown): string[];
 export declare function validateOutcome(raw: unknown): string[];
 export declare function validateCapability(raw: unknown): string[];

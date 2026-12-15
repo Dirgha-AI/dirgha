@@ -37,11 +37,22 @@ import {
 
 export { runCli, type CliOutput } from "./cli.js";
 export { LabSdkError } from "./io.js";
+export type { LabDriver } from "../../lab-contracts/src/index.js";
 export { OfflineDriver } from "./offline-driver.js";
 export { quadraticInstrument } from "./campaign.js";
 export type { SupervisedSample } from "./templates.js";
 export type { ShadowCampaignInput, ShadowCampaignReport } from "../../lab-shadow/src/index.js";
 export type { SupervisedAssayInput, SupervisedAssayReport } from "../../lab-supervised/src/index.js";
+export {
+  DRIVER_CONFORMANCE_SCHEMA,
+  runDriverConformance,
+  runSimulatedDriverConformance,
+  validateDriverConformanceReport,
+  type DriverConformanceCheck,
+  type DriverConformanceOptions,
+  type DriverConformanceReport,
+  type SimulatedConformanceDriver,
+} from "../../lab-conformance/src/index.js";
 
 export interface SupervisedRequest extends Omit<SupervisedAssayInput, "controls"> {
   readonly samples: readonly SupervisedSample[];

@@ -23,6 +23,7 @@ export { runCli } from "./cli.js";
 export { LabSdkError } from "./io.js";
 export { OfflineDriver } from "./offline-driver.js";
 export { quadraticInstrument } from "./campaign.js";
+export { DRIVER_CONFORMANCE_SCHEMA, runDriverConformance, runSimulatedDriverConformance, validateDriverConformanceReport, } from "../../lab-conformance/src/index.js";
 function validationFailure(kind, errors) {
     throw new LabSdkError("INVALID_INPUT", `Invalid ${kind}: ${errors.join("; ")}`);
 }

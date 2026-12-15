@@ -77,6 +77,14 @@ The offline lab gate is `npm run test:lab`; the type gate is `npm run typecheck:
 - `examples/lab-workcell`: complete offline reference pack with workcell, protocol, requests, samples, campaign and integration tests.
 - `docs/lab/QUICKSTART.md`: install, build, run, verify and deployment guidance.
 
+## Wave 7 driver conformance
+
+- `packages/lab-conformance`: reusable fail-closed driver suite with deterministic JSON reports.
+- Shared driver read/execute result validators in `lab-contracts`.
+- `dirgha lab conformance` for built-in simulated liquid-handler and plate-reader vectors.
+- Physical execution on real instruments requires explicit opt-in and an approval reference.
+- `docs/lab/DRIVER-CONFORMANCE.md`: vendor integration contract, safety rules and contribution gate.
+
 ## Non-goals
 
 This foundation does not add hardware adapters, actuation, network calls, lab scheduling, or autonomous campaigns. Those belong to later waves and must pass the frozen contracts first.

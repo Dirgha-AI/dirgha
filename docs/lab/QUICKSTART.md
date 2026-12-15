@@ -140,3 +140,17 @@ For a company pilot, keep the reference pack as the acceptance fixture and add a
 - Do not enable network or hardware flags globally. Each workcell should declare and enforce its own boundary.
 
 The reference pack demonstrates contract integration and evidence flow. Scientific validity, operator safety, regulatory compliance, and production readiness remain the deploying organization's responsibility.
+
+## 11. Driver conformance
+
+Run the built-in deterministic vectors before integrating a driver:
+
+```bash
+node bin/dirgha.mjs lab conformance simulated-liquid-handler
+node bin/dirgha.mjs lab conformance simulated-plate-reader
+```
+
+For third-party drivers, call `runDriverConformance(driver, options)` from
+`@dirgha/lab-sdk` and store the JSON report with the driver evidence. The full
+check list, report contract and physical-execution approval rules are in
+[`DRIVER-CONFORMANCE.md`](DRIVER-CONFORMANCE.md).

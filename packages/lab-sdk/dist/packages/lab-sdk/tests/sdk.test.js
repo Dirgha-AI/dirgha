@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { initWorkcell, loadProtocol, loadWorkcell, runCli, runOptimizationCampaign, runShadowRequest, runSupervisedRequest, verifyEvidenceFile, } from "../src/index.js";
+import { initWorkcell, loadProtocol, loadWorkcell, runCli, runOptimizationCampaign, runShadowRequest, runSimulatedDriverConformance, runSupervisedRequest, validateDriverConformanceReport, verifyEvidenceFile, } from "../src/index.js";
 import { protocolTemplate, supervisedRequestTemplate, workcellTemplate } from "../src/templates.js";
 const testsDir = fileURLToPath(new URL(".", import.meta.url));
 let scratch;
@@ -279,6 +279,23 @@ describe("CLI", () => {
         const result = await cli(["verify", "one.json", "two.json"]);
         expect(result.code).toBe(2);
         expect(result.stderr).toMatchObject({ ok: false, error: { code: "USAGE" } });
+    });
+});
+describe("driver conformance API and CLI", () => {
+    it("runs and validates a simulated driver conformance report", async () => {
+        const report = await runSimulatedDriverConformance("simulated-liquid-handler");
+        expect(report.passed).toBe(true);
+        expect(validateDriverConformanceReport(report)).toEqual([]);
+    });
+    it("runs conformance through the CLI", async () => {
+        const result = await cli(["conformance", "simulated-plate-reader"]);
+        expect(result.code).toBe(0);
+        expect(result.stdout).toMatchObject({ schema: "dirgha.lab.driver-conformance/1", passed: true });
+    });
+    it("rejects unknown conformance drivers", async () => {
+        const result = await cli(["conformance", "real-hardware"]);
+        expect(result.code).toBe(1);
+        expect(result.stderr).toMatchObject({ ok: false, error: { code: "INVALID_INPUT" } });
     });
 });
 describe("evidence verification API", () => {

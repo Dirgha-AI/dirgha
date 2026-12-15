@@ -296,6 +296,35 @@ export function validateObservation(raw: unknown): string[] {
   return errors;
 }
 
+function validateDriverResult(raw: unknown, kind: "read" | "execute"): string[] {
+  if (!isRecord(raw)) return [`driver ${kind} result must be an object`];
+  const errors: string[] = [];
+  if (kind === "execute" && !["succeeded", "failed", "unknown"].includes(String(raw.status))) errors.push("status is unknown");
+  if (!Array.isArray(raw.observations)) errors.push("observations must be an array");
+  else raw.observations.forEach((observation, index) => {
+    validateObservation(observation).forEach((error) => errors.push(`observations[${index}]: ${error}`));
+  });
+  if (!Array.isArray(raw.artifacts)) errors.push("artifacts must be an array");
+  else raw.artifacts.forEach((artifact, index) => validateRawArtifact(artifact, `artifacts[${index}]`, errors));
+  validateMetadata(raw.metadata, "metadata", errors);
+  if (kind === "execute" && raw.error !== undefined) {
+    if (!isRecord(raw.error)) errors.push("error must be an object");
+    else {
+      if (!isNonEmptyString(raw.error.code)) errors.push("error.code must be a non-empty string");
+      if (!isNonEmptyString(raw.error.message)) errors.push("error.message must be a non-empty string");
+    }
+  }
+  return errors;
+}
+
+export function validateDriverReadResult(raw: unknown): string[] {
+  return validateDriverResult(raw, "read");
+}
+
+export function validateDriverExecuteResult(raw: unknown): string[] {
+  return validateDriverResult(raw, "execute");
+}
+
 export function validateOutcome(raw: unknown): string[] {
   const errors: string[] = [];
   if (!isRecord(raw)) return ["outcome must be an object"];

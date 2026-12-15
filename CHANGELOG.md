@@ -19,6 +19,8 @@
   campaign orchestration and reproducibility manifests.
 - Wave 6 public Lab SDK and `dirgha lab` CLI, offline reference workcell pack and
   quickstart. Supervised SDK execution remains offline-only.
+- Wave 7 driver conformance kit, shared result validators, deterministic simulator
+  vectors and approval-gated physical conformance.
 
 ### Fixed
 

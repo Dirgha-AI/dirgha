@@ -2,10 +2,10 @@
 import { validateCapability, } from "../../lab-contracts/src/index.js";
 import { compileProtocol } from "../../lab-compiler/src/index.js";
 import { runThermostabilityAssay } from "../../lab-assay/src/index.js";
-import { checkAndCompile, initWorkcell, loadProtocol, loadWorkcell, runOptimizationCampaign, runShadowRequest, runSupervisedRequest, simulateProtocol, verifyEvidenceFile, } from "./index.js";
+import { checkAndCompile, initWorkcell, loadProtocol, loadWorkcell, runOptimizationCampaign, runShadowRequest, runSupervisedRequest, simulateProtocol, runSimulatedDriverConformance, verifyEvidenceFile, } from "./index.js";
 import { LabSdkError, readJsonFile } from "./io.js";
 const USAGE = {
-    commands: ["init <dir>", "check <workcell.json> [protocol.json]", "compile <workcell.json> <protocol.json>", "simulate <workcell.json> <protocol.json>", "shadow <request.json>", "supervise <request.json>", "assay <request.json>", "campaign <request.json>", "verify <evidence.json>"],
+    commands: ["init <dir>", "check <workcell.json> [protocol.json]", "compile <workcell.json> <protocol.json>", "simulate <workcell.json> <protocol.json>", "shadow <request.json>", "supervise <request.json>", "assay <request.json>", "campaign <request.json>", "verify <evidence.json>", "conformance <simulated-liquid-handler|simulated-plate-reader>"],
 };
 function emit(output, value) {
     output.log(JSON.stringify(value));
@@ -107,6 +107,15 @@ export async function runCli(argv, output = console) {
                 const result = await runOptimizationCampaign(request);
                 emit(output, result);
                 return status(result);
+            }
+            case "conformance": {
+                requireArity(command, args, 1);
+                if (args[0] !== "simulated-liquid-handler" && args[0] !== "simulated-plate-reader") {
+                    throw new LabSdkError("INVALID_INPUT", "conformance driver must be simulated-liquid-handler or simulated-plate-reader");
+                }
+                const result = await runSimulatedDriverConformance(args[0]);
+                emit(output, result);
+                return result.passed ? 0 : 1;
             }
             case "verify": {
                 requireArity(command, args, 1);

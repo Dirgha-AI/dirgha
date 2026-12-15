@@ -70,6 +70,8 @@ try {
   check(shipped.has("plugins/robotics-physical-ai/mujoco_eval_sidecar.py"), "tarball ships the robotics sidecar");
   check(shipped.has("docs/safety.md"), "tarball ships linked safety documentation");
   check(shipped.has("packages/lab-sdk/dist/packages/lab-sdk/src/index.js"), "tarball ships the built Lab SDK");
+  check(shipped.has("packages/lab-sdk/dist/packages/lab-conformance/src/index.js"), "tarball ships the built driver conformance kit");
+  check(shipped.has("docs/lab/DRIVER-CONFORMANCE.md"), "tarball ships the driver conformance guide");
   check(shipped.has("examples/lab-workcell/workcell.json"), "tarball ships the Lab reference workcell");
   check(shipped.has("docs/lab/QUICKSTART.md"), "tarball ships the Lab quickstart");
   check(shipped.has("llms.txt"), "tarball ships the linked LLM documentation index");
