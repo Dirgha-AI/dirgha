@@ -11,7 +11,9 @@
 
 export const EVIDENCE_BUNDLE_SCHEMA = "dirgha.evidence-bundle/1";
 export const DECISION_RECEIPT_SCHEMA = "dirgha.decision-receipt/1";
+export const EVIDENCE_CHECKPOINT_SCHEMA = "dirgha.evidence-checkpoint/1";
 
+const SHA256_DIGEST_RE = /^sha256:[a-f0-9]{64}$/;
 const DECISIONS = new Set(["ALLOW", "DENY", "INDETERMINATE", "ESCALATE"]);
 const BASE64URL_RE = /^[A-Za-z0-9_-]+$/;
 
@@ -82,18 +84,20 @@ function isNonEmptyString(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
 }
 
-function hasBundleShape(value: unknown): value is JsonRecord & {
-  schema: typeof EVIDENCE_BUNDLE_SCHEMA;
-  receipts: unknown[];
-} {
+function hasBundleShape(value: unknown): value is EvidenceBundle {
   return (
     isRecord(value) &&
     value.schema === EVIDENCE_BUNDLE_SCHEMA &&
-    Array.isArray(value.receipts)
+    Array.isArray(value.receipts) &&
+    isNonEmptyString(value.createdAt) &&
+    Number.isFinite(Date.parse(value.createdAt)) &&
+    (value.scope === null || typeof value.scope === "string") &&
+    Array.isArray(value.limitations) &&
+    (value.bundleId === undefined || typeof value.bundleId === "string")
   );
 }
 
-/** Parse the file envelope. Receipt validation happens during verification. */
+/** Parse the file envelope. Receipt and checkpoint validation happen during verification. */
 export function parseEvidenceBundle(text: string): EvidenceBundle {
   let parsed: unknown;
   try {
@@ -105,7 +109,7 @@ export function parseEvidenceBundle(text: string): EvidenceBundle {
   }
   if (!hasBundleShape(parsed)) {
     throw new Error(
-      `Unsupported evidence bundle: expected schema "${EVIDENCE_BUNDLE_SCHEMA}" and a receipts array.`,
+      `Unsupported evidence bundle: incomplete or invalid envelope; expected schema "${EVIDENCE_BUNDLE_SCHEMA}", a receipts array, a valid createdAt, a string or null scope, and a limitations array.`,
     );
   }
   return parsed as EvidenceBundle;
@@ -267,6 +271,117 @@ function receiptErrors(receipt: JsonRecord): string[] {
   return errors;
 }
 
+async function sha256Hex(bytes: ArrayBuffer): Promise<string> {
+  return Array.from(new Uint8Array(bytes), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+}
+
+function checkpointErrors(checkpoint: unknown): string[] {
+  if (!isRecord(checkpoint)) return ["unsupported checkpoint schema"];
+  const errors: string[] = [];
+  if (checkpoint.schema !== EVIDENCE_CHECKPOINT_SCHEMA) {
+    errors.push("unsupported checkpoint schema");
+  }
+  if (
+    typeof checkpoint.count !== "number" ||
+    !Number.isSafeInteger(checkpoint.count) ||
+    checkpoint.count < 0
+  ) {
+    errors.push("invalid checkpoint count");
+  }
+  if (
+    typeof checkpoint.headDigest !== "string" ||
+    !SHA256_DIGEST_RE.test(checkpoint.headDigest)
+  ) {
+    errors.push("invalid checkpoint headDigest");
+  }
+  if (
+    typeof checkpoint.chainDigest !== "string" ||
+    !SHA256_DIGEST_RE.test(checkpoint.chainDigest)
+  ) {
+    errors.push("invalid checkpoint chainDigest");
+  }
+  if (
+    !isNonEmptyString(checkpoint.createdAt) ||
+    !Number.isFinite(Date.parse(checkpoint.createdAt))
+  ) {
+    errors.push("invalid checkpoint createdAt");
+  }
+  return errors;
+}
+
+/** Verify the signed checkpoint that binds the covered receipt prefix. */
+async function verifyCheckpoint(
+  bundle: EvidenceBundle,
+  expectedIssuer: string,
+  key: unknown,
+  cryptoApi: EvidenceCrypto,
+): Promise<string[]> {
+  if (bundle.checkpoint === undefined || bundle.checkpoint === null) return [];
+  const checkpoint = bundle.checkpoint;
+  const errors = checkpointErrors(checkpoint);
+  if (!isRecord(checkpoint)) return errors;
+  const signature = checkpoint.signature;
+  if (!isRecord(signature) || signature.alg !== "Ed25519") {
+    return [...errors, "missing or unsupported checkpoint signature"];
+  }
+  if (!isNonEmptyString(signature.kid) || typeof signature.value !== "string") {
+    return [...errors, "incomplete checkpoint signature envelope"];
+  }
+  if (!isNonEmptyString(checkpoint.issuer)) errors.push("invalid checkpoint issuer");
+  else if (checkpoint.issuer !== expectedIssuer) {
+    errors.push("checkpoint issuer does not match verification key");
+  }
+  const signatureBytes = decodeSignature(signature.value);
+  if (!signatureBytes) return [...errors, "checkpoint signature encoding invalid"];
+  try {
+    const { signature: _signature, ...payload } = checkpoint;
+    const valid = await cryptoApi.subtle.verify(
+      { name: "Ed25519" },
+      key,
+      arrayBuffer(signatureBytes),
+      arrayBuffer(new TextEncoder().encode(canonicalizeEvidenceJson(payload))),
+    );
+    if (!valid) errors.push("checkpoint signature verification failed");
+  } catch (error) {
+    errors.push(
+      `checkpoint signature verification failed: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
+  }
+  if (errors.length > 0) return errors;
+  const count = checkpoint.count as number;
+  if (bundle.receipts.length < count) {
+    return [`truncated: checkpoint covers ${count} receipts but only ${bundle.receipts.length} are present`];
+  }
+  const prefix = bundle.receipts.slice(0, count);
+  try {
+    const headDigest = `sha256:${await sha256Hex(
+      await cryptoApi.subtle.digest(
+        { name: "SHA-256" },
+        arrayBuffer(new TextEncoder().encode(canonicalizeEvidenceJson(prefix[prefix.length - 1] ?? null))),
+      ),
+    )}`;
+    const chainDigest = `sha256:${await sha256Hex(
+      await cryptoApi.subtle.digest(
+        { name: "SHA-256" },
+        arrayBuffer(new TextEncoder().encode(prefix.map(canonicalizeEvidenceJson).join("\n"))),
+      ),
+    )}`;
+    if (checkpoint.headDigest !== headDigest) errors.push("checkpoint headDigest mismatch");
+    if (checkpoint.chainDigest !== chainDigest) errors.push("checkpoint chainDigest mismatch");
+  } catch (error) {
+    errors.push(
+      `checkpoint digest verification failed: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
+  }
+  return errors;
+}
+
 /**
  * Verify a loaded bundle offline against an explicitly supplied pinned key.
  * Missing analysis is a failure result; it is never reported as verified.
@@ -335,7 +450,9 @@ export async function verifyEvidenceBundle(
     };
   }
 
-  const errors: EvidenceVerificationError[] = [];
+  const errors: EvidenceVerificationError[] = [
+    ...(await verifyCheckpoint(bundle, expectedIssuer, key, cryptoApi)),
+  ];
   let verified = 0;
   for (const [index, receipt] of bundle.receipts.entries()) {
     if (!isRecord(receipt)) {

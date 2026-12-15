@@ -2,6 +2,7 @@ import {
   Download,
   FileJson,
   KeyRound,
+  LoaderCircle,
   ShieldCheck,
   ShieldX,
   Upload,
@@ -51,7 +52,7 @@ export function EvidencePage({
   const [busy, setBusy] = useState(false);
   const verificationSequence = useRef(0);
 
-  const clearVerification = () => {
+  const invalidateVerification = () => {
     verificationSequence.current += 1;
     setResult(null);
     setError(null);
@@ -59,7 +60,11 @@ export function EvidencePage({
   };
 
   const loadFile = async (file: File | null) => {
-    clearVerification();
+    const sequence = verificationSequence.current + 1;
+    verificationSequence.current = sequence;
+    setResult(null);
+    setError(null);
+    setBusy(false);
     setBundle(null);
     setFileName(null);
     if (!file) {
@@ -69,10 +74,11 @@ export function EvidencePage({
     setFileName(file.name);
     try {
       const loaded = parseEvidenceBundle(await file.text());
-      setBundle(loaded);
-      setError(null);
+      if (sequence === verificationSequence.current) setBundle(loaded);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      if (sequence === verificationSequence.current) {
+        setError(cause instanceof Error ? cause.message : String(cause));
+      }
     }
   };
 
@@ -112,12 +118,16 @@ export function EvidencePage({
     }
   };
 
+  const canClaimVerified =
+    result?.ok === true &&
+    result.errors.length === 0 &&
+    result.verified === bundle?.receipts.length;
   const verificationState = !bundle
     ? "empty"
     : busy
       ? "checking"
       : result
-        ? result.ok
+        ? canClaimVerified
           ? "verified"
           : "failed"
         : "unverified";
@@ -139,7 +149,7 @@ export function EvidencePage({
           <button
             className={page.secondaryButton}
             type="button"
-            disabled={!bundle}
+            disabled={!bundle || busy}
             onClick={exportFile}
           >
             <Download size={14} />
@@ -175,10 +185,11 @@ export function EvidencePage({
         </span>
         <textarea
           aria-label={t("evidence.keyInput", "Pinned Ed25519 public key")}
+          aria-describedby={error ? "evidence-error" : undefined}
           value={publicKey}
           onChange={(event) => {
             setPublicKey(event.target.value);
-            clearVerification();
+            invalidateVerification();
           }}
           spellCheck={false}
           rows={4}
@@ -204,12 +215,19 @@ export function EvidencePage({
       </div>
 
       {error ? (
-        <p className={styles.error} role="alert">
+        <p className={styles.error} id="evidence-error" role="alert">
           {error}
         </p>
       ) : null}
 
-      <div className={styles.status} data-state={verificationState} role="status">
+      <div
+        className={styles.status}
+        data-state={verificationState}
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        aria-busy={busy}
+      >
         {verificationState === "empty" ? (
           <>
             <FileJson size={20} />
@@ -219,8 +237,11 @@ export function EvidencePage({
             </div>
           </>
         ) : verificationState === "checking" ? (
-          <strong>{t("evidence.checking", "Checking receipt schemas, issuers, and signatures…")}</strong>
-        ) : verificationState === "verified" ? (
+          <>
+            <LoaderCircle size={20} aria-hidden="true" />
+            <strong>{t("evidence.checking", "Checking receipt schemas, issuers, checkpoints, and signatures…")}</strong>
+          </>
+        ) : verificationState === "verified" && result ? (
           <>
             <ShieldCheck size={20} />
             <div>
