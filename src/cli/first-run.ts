@@ -299,22 +299,27 @@ export type FirstRunOutcome = "launch" | "demo" | "desktop" | "exit";
 export interface FirstRunWizardOptions {
   /** Override TTY detection (tests / embedders). */
   isTTY?: boolean;
-  /** Override single-line input. */
-  readLine?: (prompt: string) => Promise<string>;
+  /** Override single-line input. Return null when the input stream reaches EOF. */
+  readLine?: (prompt: string) => Promise<string | null>;
   /** Override local Ollama detection. */
   probeOllama?: () => Promise<OllamaProbeResult>;
   /** Override the zero-key demo. Returns a process exit code. */
   runDemo?: () => Promise<number>;
 }
 
-async function defaultReadLine(prompt: string): Promise<string> {
+async function defaultReadLine(prompt: string): Promise<string | null> {
   const rl = createInterface({ input: stdin, output: stdout });
   stdout.write(prompt);
-  return new Promise<string>((resolve) => {
-    rl.once("line", (line) => {
+  return new Promise<string | null>((resolve) => {
+    let settled = false;
+    const finish = (line: string | null): void => {
+      if (settled) return;
+      settled = true;
       rl.close();
-      resolve(line.trim());
-    });
+      resolve(line);
+    };
+    rl.once("line", (line) => finish(line.trim()));
+    rl.once("close", () => finish(null));
   });
 }
 
@@ -426,7 +431,14 @@ export async function showWelcomeWizard(
   );
 
   const read = options.readLine ?? defaultReadLine;
-  let input = (await read(`  > `)).trim();
+  const firstInput = await read(`  > `);
+  if (firstInput === null) {
+    stdout.write(
+      `\n  ${warning("Input closed.")} Run ${accent("dirgha setup")} when you are ready to configure a provider.\n\n`,
+    );
+    return "exit";
+  }
+  let input = firstInput.trim();
   const lower = input.toLowerCase();
 
   const chosen = choices.find((choice) => choice.key === lower);
@@ -442,8 +454,22 @@ export async function showWelcomeWizard(
             ? "skip"
             : undefined);
   if (action === "key") {
-    input = (await read(`  Paste API key: `)).trim();
+    const keyInput = await read(`  Paste API key: `);
+    if (keyInput === null) {
+      stdout.write(
+        `\n  ${warning("Input closed.")} Run ${accent("dirgha setup")} when you are ready to configure a provider.\n\n`,
+      );
+      return "exit";
+    }
+    input = keyInput.trim();
     action = undefined;
+  }
+
+  if (action === undefined && /^\d+$/.test(input)) {
+    stdout.write(
+      `\n  ${warning("Invalid selection.")} Choose a listed option or paste an API key, then rerun ${accent("dirgha setup")}.\n\n`,
+    );
+    return "exit";
   }
 
   if (action === "ollama") {
@@ -485,27 +511,39 @@ export async function showWelcomeWizard(
         `\n  ${muted("The demo needs no key. Add one whenever you are ready with /keys set.")}\n\n`,
       );
       return code === 0 ? "demo" : "exit";
-    } catch (error) {
+    } catch {
       stdout.write(
-        `\n  ${warning("Demo failed:")} ${error instanceof Error ? error.message : String(error)}\n\n`,
+        `\n  ${warning("Demo failed.")} Run ${accent("dirgha demo")} to retry, or rerun ${accent("dirgha setup")}.\n\n`,
       );
       return "exit";
     }
   }
 
-  if (input.length === 0) return "exit";
+  if (input.length < 6 || /\s/.test(input)) {
+    stdout.write(
+      `\n  ${warning("Invalid API key.")} Keys must have at least 6 characters and no whitespace. Rerun ${accent("dirgha setup")} to try again.\n\n`,
+    );
+    return "exit";
+  }
 
   const envVar = detectProviderFromKey(input);
   try {
     await saveKey(envVar, input);
-  } catch (error) {
+  } catch {
     stdout.write(
-      `\n  ${warning("Could not save the key:")} ${error instanceof Error ? error.message : String(error)}\n\n`,
+      `\n  ${warning("Could not save the key.")} Check ~/.dirgha/keys.json permissions, then retry with ${accent("dirgha setup")} or ${accent("dirgha keys set <PROVIDER> <key>")}.\n\n`,
     );
     return "exit";
   }
-  await hydrateEnvFromKeyStore();
   setDefaultModel(envVar);
+  try {
+    await hydrateEnvFromKeyStore();
+  } catch {
+    stdout.write(
+      `\n  ${warning("Key saved, but could not be loaded for this session.")} Run ${accent("dirgha")} again; if the problem persists, check ~/.dirgha/keys.json permissions.\n\n`,
+    );
+    return "exit";
+  }
 
   const modelName = PROVIDER_DEFAULTS[envVar] || "configured";
   stdout.write(`\n  ${success("Key saved")} as ${bold(envVar)}.\n`);
