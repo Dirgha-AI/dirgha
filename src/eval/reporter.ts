@@ -81,8 +81,22 @@ export function renderMarkdown(report: EvalReport, extras?: ReportExtras): strin
   return lines.join('\n');
 }
 
-export async function writeReport(path: string, report: EvalReport): Promise<void> {
+/**
+ * Persist a report. Markdown paths get the full rendered document (summary
+ * always, extras appended when supplied). JSON paths keep the exact
+ * `EvalReport` shape for the old two-argument call and only wrap into
+ * `{ report, extras }` when extras are supplied.
+ */
+export async function writeReport(
+  path: string,
+  report: EvalReport,
+  extras?: ReportExtras,
+): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
-  if (path.endsWith('.md')) await writeFile(path, renderMarkdown(report), 'utf8');
-  else await writeFile(path, JSON.stringify(report, null, 2), 'utf8');
+  if (path.endsWith('.md')) {
+    await writeFile(path, renderMarkdown(report, extras), 'utf8');
+  } else {
+    const payload = extras === undefined ? report : { report, extras };
+    await writeFile(path, JSON.stringify(payload, null, 2), 'utf8');
+  }
 }

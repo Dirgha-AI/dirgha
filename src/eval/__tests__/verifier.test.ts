@@ -3,16 +3,17 @@
  * Contract tests for the eval verifiers.
  *
  * `verifyArtifact` must contain the artifact inside the task root, require a
- * regular file, and apply the content constraints. `verifyCommand` must run in
- * the task root, capture both streams, map a timeout to exit code 124, and
+ * single-linked regular file, cap the read, and apply the content constraints.
+ * `verifyCommand` must run in the task root with a minimal environment, capture
+ * both streams, map a timeout to exit code 124 while killing grandchildren, and
  * never reject for a non-zero exit.
  */
 
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { link, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { verifyArtifact, verifyCommand } from '../verifier.js';
+import { MAX_ARTIFACT_BYTES, verifyArtifact, verifyCommand } from '../verifier.js';
 
 let root: string;
 
@@ -121,6 +122,34 @@ describe('verifyArtifact', () => {
       await rm(outside, { recursive: true, force: true });
     }
   });
+
+  it.runIf(process.platform !== 'win32')('rejects a hardlink to a file outside root', async () => {
+    const outside = await mkdtemp(join(tmpdir(), 'verifier-outside-'));
+    try {
+      const target = join(outside, 'secret.txt');
+      await writeFile(target, 'TOP SECRET');
+      await link(target, join(root, 'hard.txt'));
+      const result = await verifyArtifact(root, { path: 'hard.txt' });
+      expect(result.ok).toBe(false);
+      expect(result.reason).toContain('hard links');
+    } finally {
+      await rm(outside, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects an artifact larger than the default byte cap', async () => {
+    await writeFile(join(root, 'big.txt'), Buffer.alloc(MAX_ARTIFACT_BYTES + 1, 0x61));
+    const result = await verifyArtifact(root, { path: 'big.txt' });
+    expect(result.ok).toBe(false);
+    expect(result.reason).toContain('exceeds');
+  });
+
+  it('honours a per-check byte cap', async () => {
+    await writeFile(join(root, 'small.txt'), '0123456789');
+    const result = await verifyArtifact(root, { path: 'small.txt', maxBytes: 4 });
+    expect(result.ok).toBe(false);
+    expect(result.reason).toContain('exceeds 4 byte limit');
+  });
 });
 
 describe('verifyCommand', () => {
@@ -177,4 +206,86 @@ describe('verifyCommand', () => {
     expect(result.exitCode).toBe(124);
     expect(result.reason).toContain('timed out');
   });
+
+  it('does not leak host environment secrets into the command', async () => {
+    process.env.VERIFIER_SECRET_PROBE = 'leaked';
+    try {
+      const result = await verifyCommand(
+        root,
+        'node -e "process.stdout.write(process.env.VERIFIER_SECRET_PROBE ?? \'absent\')"',
+      );
+      expect(result.ok).toBe(true);
+      expect(result.stdout).toBe('absent');
+    } finally {
+      delete process.env.VERIFIER_SECRET_PROBE;
+    }
+  });
+
+  it('passes PATH, HOME and TMPDIR to the command', async () => {
+    const result = await verifyCommand(
+      root,
+      'node -e "process.stdout.write([process.env.PATH, process.env.HOME, process.env.TMPDIR].map(v => v === undefined ? \'unset\' : \'set\').join(\',\'))"',
+    );
+    expect(result.ok).toBe(true);
+    expect(result.stdout).toBe('set,set,set');
+  });
+
+  it('merges opts.env over the minimal environment', async () => {
+    const result = await verifyCommand(
+      root,
+      'node -e "process.stdout.write(process.env.VERIFIER_ENV ?? \'\')"',
+      { env: { VERIFIER_ENV: 'only-extra' } },
+    );
+    expect(result.ok).toBe(true);
+    expect(result.stdout).toBe('only-extra');
+  });
+
+  it.runIf(process.platform !== 'win32')(
+    'kills grandchildren when a command times out',
+    async () => {
+      const pidFile = join(root, 'grandchild.pid');
+      let pid: number | undefined;
+      try {
+        const result = await verifyCommand(
+          root,
+          `sleep 30 & echo $! > "${pidFile}"; wait`,
+          { timeoutMs: 500 },
+        );
+        expect(result.ok).toBe(false);
+        expect(result.exitCode).toBe(124);
+        pid = Number((await readFile(pidFile, 'utf8')).trim());
+        expect(Number.isInteger(pid)).toBe(true);
+        expect(pid).toBeGreaterThan(0);
+        expect(await waitForProcessExit(pid)).toBe(true);
+      } finally {
+        if (pid !== undefined && Number.isInteger(pid) && pid > 0) {
+          try {
+            process.kill(pid, 'SIGKILL');
+          } catch {
+            /* already gone */
+          }
+        }
+      }
+    },
+  );
 });
+
+function processExists(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+async function waitForProcessExit(pid: number, timeoutMs = 2000): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (!processExists(pid)) {
+      return true;
+    }
+    await new Promise(resolve => setTimeout(resolve, 25));
+  }
+  return !processExists(pid);
+}

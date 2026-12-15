@@ -1,22 +1,62 @@
 /**
  * Offline tests for the eval fingerprint.
  *
- * Git state is injected or read from a path that cannot be a repository, so
- * nothing here depends on the checkout the tests run in or on network access.
+ * Most cases inject git state or read from a path that cannot be a
+ * repository; the real-git cases build a throwaway repository under
+ * os.tmpdir(). Nothing here depends on the checkout the tests run in or on
+ * network access.
  *
  * Licensed under the Apache License, Version 2.0.
  */
 
+import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import {
   collectFingerprint,
   fingerprintKey,
   hashJson,
   type EvalFingerprint,
 } from '../fingerprint.js';
+
+const scratch: string[] = [];
+
+async function scratchDir(prefix: string): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), prefix));
+  scratch.push(dir);
+  return dir;
+}
+
+function run(file: string, args: string[], cwd?: string): Promise<string> {
+  return new Promise((resolvePromise, reject) => {
+    execFile(file, args, { cwd }, (error, stdout) => {
+      if (error) {
+        reject(error);
+        return;
+      }
+      resolvePromise(stdout);
+    });
+  });
+}
+
+async function createGitRepo(): Promise<string> {
+  const repo = await scratchDir('dirgha-fingerprint-git-');
+  await run('git', ['init', '--quiet'], repo);
+  await run('git', ['config', 'user.email', 'eval@example.com'], repo);
+  await run('git', ['config', 'user.name', 'Eval Fingerprint'], repo);
+  await run('git', ['config', 'commit.gpgsign', 'false'], repo);
+  await writeFile(join(repo, 'tracked.txt'), 'one\n');
+  await run('git', ['add', 'tracked.txt'], repo);
+  await run('git', ['commit', '--quiet', '-m', 'initial'], repo);
+  return repo;
+}
+
+afterEach(async () => {
+  await Promise.all(scratch.splice(0).map(dir => rm(dir, { recursive: true, force: true })));
+});
 
 function missingDir(): string {
   return join(tmpdir(), `dirgha-fingerprint-missing-${randomUUID()}`);
@@ -112,6 +152,33 @@ describe('collectFingerprint', () => {
     const second = await collectFingerprint(input);
 
     expect({ ...first, createdAt: '' }).toEqual({ ...second, createdAt: '' });
+  });
+});
+
+describe('collectFingerprint in a real git checkout', () => {
+  it('captures HEAD, reports a clean tree, then a dirty tree after an edit', async () => {
+    const repo = await createGitRepo();
+    const head = (await run('git', ['rev-parse', 'HEAD'], repo)).trim();
+    const suite = { name: 'git-fixture' };
+
+    const clean = await collectFingerprint({ cwd: repo, model: 'model-a', suite });
+    expect(clean.gitSha).toBe(head);
+    expect(clean.gitDirty).toBe(false);
+
+    await writeFile(join(repo, 'tracked.txt'), 'two\n');
+    const dirty = await collectFingerprint({ cwd: repo, model: 'model-a', suite });
+    expect(dirty.gitSha).toBe(head);
+    expect(dirty.gitDirty).toBe(true);
+    expect(fingerprintKey(dirty)).not.toBe(fingerprintKey(clean));
+  });
+
+  it('keeps the falsy clean flag distinct in the fingerprint key', async () => {
+    const repo = await createGitRepo();
+    const fp = await collectFingerprint({ cwd: repo, model: 'model-a', suite: {} });
+
+    expect(fp.gitDirty).toBe(false);
+    expect(fingerprintKey(fp)).not.toBe(fingerprintKey({ ...fp, gitDirty: true }));
+    expect(fingerprintKey(fp)).not.toBe(fingerprintKey({ ...fp, gitDirty: undefined }));
   });
 });
 

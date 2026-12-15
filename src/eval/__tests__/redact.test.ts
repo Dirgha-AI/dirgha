@@ -1,7 +1,8 @@
 // Licensed under the Apache License, Version 2.0.
 /**
  * Tests for eval secret redaction: every default pattern, clean text that
- * must not change, custom options, and deep object redaction.
+ * must not change, custom options, non-plain carriers and deep object
+ * redaction.
  *
  * All secrets below are obviously fake values.
  */
@@ -11,10 +12,23 @@ import { redactText, redactValue } from '../redact.js';
 
 const FAKE_SK_KEY = 'sk-fake-1234567890abcdef';
 const FAKE_AWS_KEY = 'AKIAFAKEFAKEFAKE1234';
+const FAKE_GITHUB_TOKEN = 'ghp_fakefakefakefakefakefakefake123456';
+const FAKE_GITHUB_PAT = 'github_pat_fakefakefakefake_1234567890';
+const FAKE_GITLAB_TOKEN = 'glpat-fakefakefake1234';
+const FAKE_SLACK_TOKEN = 'xoxb-fake-fake-fake1234';
+const FAKE_GOOGLE_KEY = 'AIzaFakeFakeFakeFakeFakeFakeFakeFake1';
+const FAKE_STRIPE_KEY = 'sk_live_fakefakefake1234';
+const FAKE_HF_TOKEN = 'hf_fakefakefakefake1234';
+const FAKE_JWT = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJmYWtlIn0.fake-signature_123';
+const FAKE_BASIC = 'dXNlcjpwYXNzd29yZA==';
 const FAKE_PEM = [
   '-----BEGIN RSA PRIVATE KEY-----',
   'MIIEfakefakefakefakefake',
   '-----END RSA PRIVATE KEY-----',
+].join('\n');
+const FAKE_TRUNCATED_PEM = [
+  '-----BEGIN OPENSSH PRIVATE KEY-----',
+  'MIIEfakefakefakefakefake',
 ].join('\n');
 
 describe('redactText default patterns', () => {
@@ -22,9 +36,50 @@ describe('redactText default patterns', () => {
     expect(redactText(`prefix ${FAKE_SK_KEY} suffix`)).toBe('prefix [REDACTED] suffix');
   });
 
+  it('redacts GitHub classic and fine-grained tokens', () => {
+    expect(redactText(`token ${FAKE_GITHUB_TOKEN} end`)).toBe('token [REDACTED] end');
+    expect(redactText(`token ${FAKE_GITHUB_PAT} end`)).toBe('token [REDACTED] end');
+  });
+
+  it('redacts GitLab tokens', () => {
+    expect(redactText(`token ${FAKE_GITLAB_TOKEN} end`)).toBe('token [REDACTED] end');
+  });
+
+  it('redacts Slack tokens', () => {
+    expect(redactText(`token ${FAKE_SLACK_TOKEN} end`)).toBe('token [REDACTED] end');
+  });
+
+  it('redacts Google API keys', () => {
+    expect(redactText(`key ${FAKE_GOOGLE_KEY} end`)).toBe('key [REDACTED] end');
+  });
+
+  it('redacts Stripe keys', () => {
+    expect(redactText(`key ${FAKE_STRIPE_KEY} end`)).toBe('key [REDACTED] end');
+  });
+
+  it('redacts Hugging Face tokens', () => {
+    expect(redactText(`token ${FAKE_HF_TOKEN} end`)).toBe('token [REDACTED] end');
+  });
+
+  it('redacts JWTs', () => {
+    expect(redactText(`auth ${FAKE_JWT} end`)).toBe('auth [REDACTED] end');
+  });
+
   it('redacts Bearer tokens but keeps the scheme', () => {
     expect(redactText('Authorization: Bearer fake.token-123')).toBe(
       'Authorization: Bearer [REDACTED]',
+    );
+  });
+
+  it('redacts Basic auth credentials but keeps the scheme', () => {
+    expect(redactText(`Authorization: Basic ${FAKE_BASIC}`)).toBe(
+      'Authorization: Basic [REDACTED]',
+    );
+  });
+
+  it('redacts credentials embedded in URLs', () => {
+    expect(redactText('clone https://user:supersecret@example.com/repo now')).toBe(
+      'clone https://[REDACTED]@example.com/repo now',
     );
   });
 
@@ -34,6 +89,23 @@ describe('redactText default patterns', () => {
 
   it('redacts PEM private key blocks', () => {
     expect(redactText(`before\n${FAKE_PEM}\nafter`)).toBe('before\n[REDACTED]\nafter');
+  });
+
+  it('redacts every PEM block in a text', () => {
+    expect(redactText(`${FAKE_PEM}\nmiddle\n${FAKE_PEM}`)).toBe('[REDACTED]\nmiddle\n[REDACTED]');
+  });
+
+  it('redacts a truncated PEM block to the end of the text', () => {
+    expect(redactText(`before\n${FAKE_TRUNCATED_PEM}`)).toBe('before\n[REDACTED]');
+  });
+
+  it('redacts a large truncated PEM block without quadratic blowup', () => {
+    const huge = `-----BEGIN RSA PRIVATE KEY-----\n${'A'.repeat(1_000_000)}`;
+    const started = performance.now();
+    const output = redactText(huge);
+    const elapsed = performance.now() - started;
+    expect(output).toBe('[REDACTED]');
+    expect(elapsed).toBeLessThan(1_000);
   });
 
   it('redacts KEY/TOKEN/SECRET/PASSWORD assignment values', () => {
@@ -50,6 +122,16 @@ describe('redactText default patterns', () => {
     const report = 'model gpt-5 answered 42 questions in 3 turns';
     expect(redactText(report)).toBe(report);
     expect(redactText('')).toBe('');
+  });
+
+  it('leaves benign look-alikes unchanged', () => {
+    expect(redactText('Basic usage of the API')).toBe('Basic usage of the API');
+    expect(redactText('see https://example.com/path for details')).toBe(
+      'see https://example.com/path for details',
+    );
+    expect(redactText('the eyJ prefix alone is not a token')).toBe(
+      'the eyJ prefix alone is not a token',
+    );
   });
 
   it('redacts every occurrence, not just the first', () => {
@@ -78,6 +160,7 @@ describe('redactText options', () => {
   it('replaces the defaults when patterns are supplied', () => {
     expect(redactText(FAKE_SK_KEY, { patterns: [/never-matches/] })).toBe(FAKE_SK_KEY);
     expect(redactText(FAKE_SK_KEY, { patterns: [] })).toBe(FAKE_SK_KEY);
+    expect(redactText(FAKE_PEM, { patterns: [] })).toBe(FAKE_PEM);
   });
 });
 
@@ -102,7 +185,7 @@ describe('redactValue', () => {
     expect(output.missing).toBeNull();
   });
 
-  it('preserves primitives and non-plain objects', () => {
+  it('preserves primitives and Dates', () => {
     const date = new Date('2026-01-01T00:00:00.000Z');
     expect(redactValue(42)).toBe(42);
     expect(redactValue(true)).toBe(true);
@@ -111,6 +194,64 @@ describe('redactValue', () => {
     expect(redactValue(date)).toBe(date);
     expect(redactValue(FAKE_SK_KEY)).toBe('[REDACTED]');
     expect(redactValue([FAKE_SK_KEY, 1, null])).toEqual(['[REDACTED]', 1, null]);
+  });
+
+  it('redacts Error messages, stacks, causes and own properties', () => {
+    const error = new Error(`request failed with ${FAKE_SK_KEY}`);
+    error.stack = `Error: ${FAKE_AWS_KEY}\n    at fake`;
+    error.cause = new Error(`cause ${FAKE_GITHUB_TOKEN}`);
+    Object.assign(error, { apiKey: FAKE_SK_KEY });
+
+    const output = redactValue(error) as Record<string, unknown>;
+    expect(output.name).toBe('Error');
+    expect(output.message).toBe('request failed with [REDACTED]');
+    expect(output.stack).toBe('Error: [REDACTED]\n    at fake');
+    expect((output.cause as Record<string, unknown>).message).toBe('cause [REDACTED]');
+    expect(output.apiKey).toBe('[REDACTED]');
+
+    const json = JSON.stringify(output);
+    expect(json).not.toContain('sk-fake');
+    expect(json).not.toContain('AKIAFAKE');
+    expect(json).not.toContain('ghp_fake');
+  });
+
+  it('redacts Buffer and TypedArray bytes as text', () => {
+    expect(redactValue(Buffer.from('API_KEY=supersecret-fake'))).toBe('API_KEY=[REDACTED]');
+    expect(redactValue(new TextEncoder().encode(`token ${FAKE_GITHUB_TOKEN}`))).toBe(
+      'token [REDACTED]',
+    );
+  });
+
+  it('walks Map and Set entries', () => {
+    const map = new Map<string, unknown>([
+      ['token', FAKE_SK_KEY],
+      ['clean', 'hello'],
+    ]);
+    expect(redactValue(map)).toEqual([
+      ['token', '[REDACTED]'],
+      ['clean', 'hello'],
+    ]);
+    expect(redactValue(new Set([FAKE_AWS_KEY, 'clean']))).toEqual(['[REDACTED]', 'clean']);
+  });
+
+  it('walks class instances through their own enumerable properties', () => {
+    class Carrier {
+      readonly secret = FAKE_SK_KEY;
+      readonly label = 'clean';
+    }
+    expect(redactValue(new Carrier())).toEqual({ secret: '[REDACTED]', label: 'clean' });
+  });
+
+  it('drops __proto__/constructor/prototype keys instead of copying them', () => {
+    const input = JSON.parse(
+      '{"__proto__":{"polluted":true},"constructor":{"bad":true},"prototype":"x","safe":"ok"}',
+    ) as Record<string, unknown>;
+    const output = redactValue(input) as Record<string, unknown>;
+
+    expect(Object.prototype.hasOwnProperty.call(output, '__proto__')).toBe(false);
+    expect(output.polluted).toBeUndefined();
+    expect(Object.keys(output)).toEqual(['safe']);
+    expect(({} as { polluted?: unknown }).polluted).toBeUndefined();
   });
 
   it('does not mutate the input', () => {
@@ -126,6 +267,38 @@ describe('redactValue', () => {
     >;
     expect(Object.keys(output)).toEqual(['apiKey', 'nested']);
     expect(output.apiKey).toBe('clean');
+  });
+
+  it('redacts secrets nested through mixed containers', () => {
+    const input = {
+      steps: [
+        { content: `a ${FAKE_SK_KEY}` },
+        {
+          toolInput: {
+            nested: [new Map([['k', FAKE_AWS_KEY]]), Buffer.from(`Bearer ${FAKE_JWT}`)],
+          },
+        },
+        { error: new Error(FAKE_GITHUB_TOKEN), gitlab: FAKE_GITLAB_TOKEN },
+        { slack: FAKE_SLACK_TOKEN, google: FAKE_GOOGLE_KEY, stripe: FAKE_STRIPE_KEY },
+        { hf: FAKE_HF_TOKEN, pem: FAKE_PEM },
+      ],
+    };
+    const json = JSON.stringify(redactValue(input));
+    for (const secret of [
+      FAKE_SK_KEY,
+      FAKE_AWS_KEY,
+      FAKE_JWT,
+      FAKE_GITHUB_TOKEN,
+      FAKE_GITLAB_TOKEN,
+      FAKE_SLACK_TOKEN,
+      FAKE_GOOGLE_KEY,
+      FAKE_STRIPE_KEY,
+      FAKE_HF_TOKEN,
+      'MIIEfake',
+    ]) {
+      expect(json).not.toContain(secret);
+    }
+    expect(json).toContain('[REDACTED]');
   });
 
   it('returns [DEPTH_LIMIT] beyond maxDepth', () => {

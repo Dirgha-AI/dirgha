@@ -2,6 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { evaluateGate } from '../gate.js';
+import { pairedComparison } from '../stats.js';
 import type { EvalReport } from '../types.js';
 
 function makeReport(entries: Array<[string, boolean]>): EvalReport {
@@ -26,6 +27,23 @@ function makeReport(entries: Array<[string, boolean]>): EvalReport {
 /** `count` tasks named task-1..task-N where the first `passed` ones pass. */
 function taskSet(count: number, passed: number): Array<[string, boolean]> {
   return Array.from({ length: count }, (_, index) => [`task-${index + 1}`, index < passed]);
+}
+
+/**
+ * Baseline/candidate reports with `regressions` pass->fail pairs and
+ * `improvements` fail->pass pairs, in the same task order on both sides.
+ */
+function pairedReports(
+  regressions: number,
+  improvements: number,
+): { baseline: EvalReport; candidate: EvalReport } {
+  const entries: Array<[string, boolean, boolean]> = [];
+  for (let index = 1; index <= regressions; index += 1) entries.push([`regression-${index}`, true, false]);
+  for (let index = 1; index <= improvements; index += 1) entries.push([`improvement-${index}`, false, true]);
+  return {
+    baseline: makeReport(entries.map(([taskId, before]) => [taskId, before])),
+    candidate: makeReport(entries.map(([taskId, , after]) => [taskId, after])),
+  };
 }
 
 describe('evaluateGate', () => {
@@ -183,6 +201,46 @@ describe('evaluateGate', () => {
     expect(decision.pass).toBe(true);
   });
 
+  it.each([
+    [1, 1],
+    [10, 10],
+    [600, 600],
+    [100, 50],
+    [400, 800],
+  ])('agrees with pairedComparison at %i regressions and %i improvements', (regressions, improvements) => {
+    const { baseline, candidate } = pairedReports(regressions, improvements);
+    const decision = evaluateGate({ baseline, candidate }, { minTotal: 0, maxRegressionPp: 100 });
+    const expected = pairedComparison(
+      baseline.results.map(result => result.ok),
+      candidate.results.map(result => result.ok),
+    );
+    expect(decision.pValue).toBe(expected.pValue);
+  });
+
+  it('returns p = 1 for a large balanced comparison instead of underflowing to 0', () => {
+    const { baseline, candidate } = pairedReports(600, 600);
+    const decision = evaluateGate({ baseline, candidate }, { minTotal: 0, maxRegressionPp: 100 });
+    expect(decision.pValue).toBe(1);
+  });
+
+  it('rejects duplicate task ids in the baseline report', () => {
+    expect(() =>
+      evaluateGate({
+        baseline: makeReport([['dup', true], ['dup', false]]),
+        candidate: makeReport([['dup', true]]),
+      }),
+    ).toThrow(/duplicate task id in baseline report: dup/);
+  });
+
+  it('rejects duplicate task ids in the candidate report', () => {
+    expect(() =>
+      evaluateGate({
+        baseline: makeReport([['dup', true]]),
+        candidate: makeReport([['dup', true], ['dup', false]]),
+      }),
+    ).toThrow(/duplicate task id in candidate report: dup/);
+  });
+
   it('fails the significance requirement for a single improvement', () => {
     const decision = evaluateGate(
       { baseline: makeReport(taskSet(10, 0)), candidate: makeReport(taskSet(10, 1)) },
@@ -227,6 +285,21 @@ describe('evaluateGate', () => {
       { maxCostIncreasePct: 10 },
     );
     expect(decision.pass).toBe(true);
+  });
+
+  it('treats any spend above a zero baseline as an infinite cost increase', () => {
+    const decision = evaluateGate(
+      {
+        baseline: makeReport(taskSet(10, 5)),
+        candidate: makeReport(taskSet(10, 5)),
+        baselineCostUsd: 0,
+        candidateCostUsd: 1,
+      },
+      { maxCostIncreasePct: 10 },
+    );
+    expect(decision.pass).toBe(false);
+    expect(decision.reasons.some(reason => reason.includes('cost increase'))).toBe(true);
+    expect(decision.reasons.some(reason => reason.includes('Infinity'))).toBe(true);
   });
 
   it('ignores cost without a cap or without both costs', () => {

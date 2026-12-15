@@ -231,4 +231,42 @@ describe('writeReport', () => {
     expect(raw).toBe(JSON.stringify(report, null, 2));
     expect(JSON.parse(raw)).toEqual(report);
   });
+
+  it('keeps the old JSON shape for the two-argument call (no extras wrapper)', async () => {
+    const path = join(dir, 'report.json');
+    const report = mixedReport();
+    await writeReport(path, report);
+    const parsed = JSON.parse(await readFile(path, 'utf8'));
+    expect(parsed).toEqual(report);
+    expect(parsed).not.toHaveProperty('report');
+    expect(parsed).not.toHaveProperty('extras');
+  });
+
+  it('appends extras to Markdown output', async () => {
+    const path = join(dir, 'report.md');
+    const report = mixedReport();
+    const extras = { fingerprint: FINGERPRINT, gate: gate() };
+    await writeReport(path, report, extras);
+    const markdown = await readFile(path, 'utf8');
+    expect(markdown).toBe(renderMarkdown(report, extras));
+    expect(markdown).toContain('- fingerprint:');
+    expect(markdown).toContain('- gate: PASS');
+  });
+
+  it('writes { report, extras } JSON only when extras are supplied', async () => {
+    const path = join(dir, 'report.json');
+    const report = mixedReport();
+    const extras = { fingerprint: FINGERPRINT, gate: gate({ pass: false, reasons: ['nope'] }) };
+    await writeReport(path, report, extras);
+    const raw = await readFile(path, 'utf8');
+    expect(raw).toBe(JSON.stringify({ report, extras }, null, 2));
+    expect(JSON.parse(raw)).toEqual({ report, extras });
+  });
+
+  it('treats an empty extras object as supplied for JSON', async () => {
+    const path = join(dir, 'report.json');
+    const report = mixedReport();
+    await writeReport(path, report, {});
+    expect(JSON.parse(await readFile(path, 'utf8'))).toEqual({ report, extras: {} });
+  });
 });

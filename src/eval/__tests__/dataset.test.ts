@@ -76,6 +76,22 @@ describe('parseDatasetManifest', () => {
     expect(parseDatasetManifest(valid({ path: './data/x.jsonl' })).path).toBe('./data/x.jsonl');
   });
 
+  it('rejects traversal that only appears after backslash normalization', () => {
+    const bad = ['..\\secrets.jsonl', 'data\\..\\..\\x', 'sub\\..\\..\\escape.jsonl', '..\\..'];
+    for (const path of bad) {
+      expect(() => parseDatasetManifest(valid({ path }))).toThrow(DatasetManifestError);
+    }
+    // A plain backslash path has no '..' segment, stays inside and is returned unchanged.
+    expect(parseDatasetManifest(valid({ path: 'data\\x.jsonl' })).path).toBe('data\\x.jsonl');
+  });
+
+  it('rejects absolute Windows paths (drive, drive-relative, UNC, rooted)', () => {
+    const bad = ['C:\\data\\x.jsonl', 'C:data\\x.jsonl', '\\\\server\\share\\x.jsonl', '\\data\\x.jsonl'];
+    for (const path of bad) {
+      expect(() => parseDatasetManifest(valid({ path }))).toThrow(DatasetManifestError);
+    }
+  });
+
   it('rejects non-positive or fractional task counts', () => {
     for (const tasks of [0, -1, 1.5, '10']) {
       expect(() => parseDatasetManifest(valid({ tasks }))).toThrow(/tasks/);
@@ -125,6 +141,14 @@ describe('datasetCachePath', () => {
     const absolute = { ...parseDatasetManifest(VALID), path: '/etc/passwd' };
     expect(() => datasetCachePath(absolute, '/cache')).toThrow(DatasetManifestError);
   });
+
+  it('rejects hand-built manifest paths that normalize outside the cache root', () => {
+    const manifest = parseDatasetManifest(VALID);
+    const escaping = ['data/../../secrets.jsonl', '..\\secrets.jsonl', 'a/b/../../../x', '..'];
+    for (const path of escaping) {
+      expect(() => datasetCachePath({ ...manifest, path }, '/cache')).toThrow(DatasetManifestError);
+    }
+  });
 });
 
 describe('verifyDatasetChecksum', () => {
@@ -150,5 +174,13 @@ describe('verifyDatasetChecksum', () => {
     const path = join(dir, 'data.txt');
     await writeFile(path, 'hello world!', 'utf8');
     await expect(verifyDatasetChecksum(path, HELLO_SHA256)).resolves.toBe(false);
+  });
+
+  it('rejects a missing file with the raw ENOENT error, not DatasetManifestError', async () => {
+    const missing = join(dir, 'missing.bin');
+    const error = await verifyDatasetChecksum(missing, HELLO_SHA256).catch((err: unknown) => err);
+    expect(error).toBeInstanceOf(Error);
+    expect(error).not.toBeInstanceOf(DatasetManifestError);
+    expect((error as Error & { code?: string }).code).toBe('ENOENT');
   });
 });

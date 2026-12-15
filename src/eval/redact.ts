@@ -3,7 +3,8 @@
  * Secret redaction for eval artifacts, trajectories and reports.
  *
  * Every pattern runs against plain text; `redactValue` applies the same
- * text redaction to string leaves of arrays and plain objects.
+ * text redaction to string leaves of arrays, plain objects and the common
+ * non-plain carriers (Error, Buffer/TypedArray, Map, Set, class instances).
  */
 
 export interface RedactionOptions {
@@ -16,18 +17,40 @@ const DEFAULT_REPLACEMENT = '[REDACTED]';
 const DEFAULT_MAX_DEPTH = 8;
 const DEPTH_LIMIT = '[DEPTH_LIMIT]';
 
+/** Keys that would mutate a prototype if copied verbatim (SEC-16). */
+const UNSAFE_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype']);
+
 /** `sk-` style API keys (OpenAI, Anthropic, project-scoped variants). */
 const API_KEY_PATTERN = /\bsk-[A-Za-z0-9_-]{8,}\b/g;
+/** GitHub classic (`ghp_`, ...) and fine-grained (`github_pat_`) tokens. */
+const GITHUB_TOKEN_PATTERN = /\b(?:gh[pousr]_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{8,})\b/g;
+/** GitLab personal access tokens. */
+const GITLAB_TOKEN_PATTERN = /\bglpat-[A-Za-z0-9_-]{8,}\b/g;
+/** Slack bot/app/user/refresh tokens. */
+const SLACK_TOKEN_PATTERN = /\bxox[baprs]-[A-Za-z0-9-]{8,}\b/g;
+/** Google API keys. */
+const GOOGLE_API_KEY_PATTERN = /\bAIza[0-9A-Za-z_-]{10,}\b/g;
+/** Stripe secret and restricted keys. */
+const STRIPE_KEY_PATTERN = /\b[rs]k_(?:live|test)_[A-Za-z0-9]{8,}\b/g;
+/** Hugging Face access tokens. */
+const HUGGING_FACE_TOKEN_PATTERN = /\bhf_[A-Za-z0-9]{8,}\b/g;
+/** JSON Web Tokens: base64url header.payload.signature. */
+const JWT_PATTERN = /\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g;
 /** `Bearer <token>` authorization headers. */
 const BEARER_PATTERN = /\b(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi;
+/** `Basic <base64>` headers; the lookahead skips prose such as "Basic usage". */
+const BASIC_AUTH_PATTERN = /\b(Basic\s+)(?=[A-Za-z0-9+/=]*[0-9+/=])[A-Za-z0-9+/=]{8,}/gi;
+/** Credentials embedded in a URL: `scheme://user:password@host`. */
+const URL_CREDENTIALS_PATTERN = /\b([a-z][a-z0-9+.-]*:\/\/)[^\s/?#@]*:[^\s/?#@]+@/gi;
 /** AWS access key ids. */
 const AWS_ACCESS_KEY_PATTERN = /\bAKIA[0-9A-Z]{16}\b/g;
-/** PEM private key blocks (RSA, EC, OPENSSH, PKCS#8, encrypted). */
-const PEM_PRIVATE_KEY_PATTERN =
-  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g;
 /** `KEY|TOKEN|SECRET|PASSWORD` assignments, quoted or bare. */
 const ASSIGNMENT_PATTERN =
   /(["']?)([A-Za-z0-9_.-]*(?:KEY|TOKEN|SECRET|PASSWORD)[A-Za-z0-9_.-]*)\1(\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;&}]+)/gi;
+
+/** PEM armor markers; the block body is scanned line by line, not by regex. */
+const PEM_BEGIN_PATTERN = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/g;
+const PEM_END_PATTERN = /-----END [A-Z0-9 ]*PRIVATE KEY-----/g;
 
 type Replacer = (substring: string, ...args: string[]) => string;
 
@@ -39,11 +62,25 @@ interface DefaultRule {
 const plainReplacer = (replacement: string): Replacer => () => replacement;
 
 const DEFAULT_RULES: readonly DefaultRule[] = [
-  { pattern: PEM_PRIVATE_KEY_PATTERN, replacer: plainReplacer },
+  { pattern: GITHUB_TOKEN_PATTERN, replacer: plainReplacer },
+  { pattern: GITLAB_TOKEN_PATTERN, replacer: plainReplacer },
+  { pattern: SLACK_TOKEN_PATTERN, replacer: plainReplacer },
+  { pattern: GOOGLE_API_KEY_PATTERN, replacer: plainReplacer },
+  { pattern: STRIPE_KEY_PATTERN, replacer: plainReplacer },
+  { pattern: HUGGING_FACE_TOKEN_PATTERN, replacer: plainReplacer },
+  { pattern: JWT_PATTERN, replacer: plainReplacer },
   { pattern: API_KEY_PATTERN, replacer: plainReplacer },
   {
     pattern: BEARER_PATTERN,
     replacer: (replacement) => (_match: string, scheme: string) => `${scheme}${replacement}`,
+  },
+  {
+    pattern: BASIC_AUTH_PATTERN,
+    replacer: (replacement) => (_match: string, scheme: string) => `${scheme}${replacement}`,
+  },
+  {
+    pattern: URL_CREDENTIALS_PATTERN,
+    replacer: (replacement) => (_match: string, scheme: string) => `${scheme}${replacement}@`,
   },
   { pattern: AWS_ACCESS_KEY_PATTERN, replacer: plainReplacer },
   {
@@ -52,6 +89,31 @@ const DEFAULT_RULES: readonly DefaultRule[] = [
       `${quote}${name}${quote}${separator}${replacement}`,
   },
 ];
+
+/**
+ * Redact PEM private key blocks with a single forward scan (SEC-13): each
+ * `BEGIN` searches for the next `END` and the cursor jumps past it, so every
+ * character is visited a bounded number of times. A `BEGIN` without a matching
+ * `END` redacts to the end of the text (truncated keys, SEC-04).
+ */
+function redactPemPrivateKeys(text: string, replacement: string): string {
+  const begin = new RegExp(PEM_BEGIN_PATTERN.source, 'g');
+  const end = new RegExp(PEM_END_PATTERN.source, 'g');
+  let result = '';
+  let cursor = 0;
+  for (let match = begin.exec(text); match !== null; match = begin.exec(text)) {
+    end.lastIndex = match.index + match[0].length;
+    const endMatch = end.exec(text);
+    result += text.slice(cursor, match.index) + replacement;
+    if (endMatch === null) {
+      cursor = text.length;
+      break;
+    }
+    cursor = endMatch.index + endMatch[0].length;
+    begin.lastIndex = cursor;
+  }
+  return result + text.slice(cursor);
+}
 
 function applyPattern(text: string, pattern: RegExp, replacer: Replacer): string {
   const flags = pattern.flags.includes('g') ? pattern.flags : `${pattern.flags}g`;
@@ -71,9 +133,10 @@ export function redactText(text: string, opts: RedactionOptions = {}): string {
       text,
     );
   }
+  const withoutPem = redactPemPrivateKeys(text, replacement);
   return DEFAULT_RULES.reduce(
     (result, rule) => applyPattern(result, rule.pattern, rule.replacer(replacement)),
-    text,
+    withoutPem,
   );
 }
 
@@ -87,28 +150,87 @@ function isPlainObject(value: object): value is Record<string, unknown> {
   return proto === Object.prototype || proto === null;
 }
 
-/**
- * Redact every string leaf of an array/plain-object tree. Containers beyond
- * `maxDepth` (default 8) collapse to `[DEPTH_LIMIT]`; numbers, booleans, null
- * and non-plain objects are preserved as-is.
- */
-export function redactValue(value: unknown, opts: RedactionOptions = {}): unknown {
-  return walkValue(value, 0, resolveMaxDepth(opts.maxDepth), opts);
+function binaryToText(value: ArrayBufferView | ArrayBuffer): string {
+  if (value instanceof ArrayBuffer) return Buffer.from(value).toString('utf8');
+  return Buffer.from(value.buffer, value.byteOffset, value.byteLength).toString('utf8');
 }
 
-function walkValue(value: unknown, depth: number, maxDepth: number, opts: RedactionOptions): unknown {
+function walkObject(
+  value: object,
+  depth: number,
+  maxDepth: number,
+  opts: RedactionOptions,
+): Record<string, unknown> {
+  const result: Record<string, unknown> = {};
+  for (const [key, child] of Object.entries(value)) {
+    if (UNSAFE_KEYS.has(key)) continue;
+    result[key] = walkValue(child, depth + 1, maxDepth, opts);
+  }
+  return result;
+}
+
+function walkError(
+  error: Error,
+  depth: number,
+  maxDepth: number,
+  opts: RedactionOptions,
+): Record<string, unknown> {
+  const result: Record<string, unknown> = {
+    name: redactText(error.name, opts),
+    message: redactText(error.message, opts),
+  };
+  if (typeof error.stack === 'string') result.stack = redactText(error.stack, opts);
+  if (error.cause !== undefined) {
+    result.cause = walkValue(error.cause, depth + 1, maxDepth, opts);
+  }
+  const aggregate = error as AggregateError;
+  if (Array.isArray(aggregate.errors)) {
+    result.errors = walkValue(aggregate.errors, depth + 1, maxDepth, opts);
+  }
+  for (const [key, child] of Object.entries(error)) {
+    if (UNSAFE_KEYS.has(key)) continue;
+    result[key] = walkValue(child, depth + 1, maxDepth, opts);
+  }
+  return result;
+}
+
+function walkValue(
+  value: unknown,
+  depth: number,
+  maxDepth: number,
+  opts: RedactionOptions,
+): unknown {
   if (typeof value === 'string') return redactText(value, opts);
   if (value === null || typeof value !== 'object') return value;
   if (depth >= maxDepth) return DEPTH_LIMIT;
   if (Array.isArray(value)) {
     return value.map((item) => walkValue(item, depth + 1, maxDepth, opts));
   }
-  if (isPlainObject(value)) {
-    const result: Record<string, unknown> = {};
-    for (const [key, child] of Object.entries(value)) {
-      result[key] = walkValue(child, depth + 1, maxDepth, opts);
-    }
-    return result;
+  if (value instanceof Error) return walkError(value, depth, maxDepth, opts);
+  if (ArrayBuffer.isView(value) || value instanceof ArrayBuffer) {
+    return redactText(binaryToText(value), opts);
   }
-  return value;
+  if (value instanceof Map) {
+    return Array.from(value, ([key, child]) => [
+      walkValue(key, depth + 1, maxDepth, opts),
+      walkValue(child, depth + 1, maxDepth, opts),
+    ]);
+  }
+  if (value instanceof Set) {
+    return Array.from(value, (item) => walkValue(item, depth + 1, maxDepth, opts));
+  }
+  if (value instanceof Date) return value;
+  return walkObject(value, depth, maxDepth, opts);
+}
+
+/**
+ * Redact every string leaf of an array/object tree, including `Error`
+ * messages/stacks/causes, Buffer/TypedArray bytes, and Map/Set entries
+ * (Map becomes an array of `[key, value]` pairs, Set an array). Containers
+ * beyond `maxDepth` (default 8) collapse to `[DEPTH_LIMIT]`; numbers,
+ * booleans, null and Dates are preserved. `__proto__`, `constructor` and
+ * `prototype` keys are dropped rather than copied (SEC-16).
+ */
+export function redactValue(value: unknown, opts: RedactionOptions = {}): unknown {
+  return walkValue(value, 0, resolveMaxDepth(opts.maxDepth), opts);
 }

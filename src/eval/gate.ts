@@ -7,8 +7,9 @@
  * Tasks are paired by id across the two reports; a task missing from either
  * side counts as a failure. `liftPp` is the change in pass rate in percentage
  * points. Significance is the exact two-sided McNemar test over the
- * discordant pairs, computed locally so the gate does not depend on the stats
- * module.
+ * discordant pairs, shared with the stats module (`pairedComparison`).
+ *
+ * Duplicate task ids within one report are rejected, matching `report-diff`.
  *
  * Interpretation notes (the contract leaves these open):
  * - `minTotal` is checked against the number of paired tasks (union of ids).
@@ -19,6 +20,7 @@
  *   costs are finite numbers.
  */
 
+import { pairedComparison } from './stats.js';
 import type { EvalReport } from './types.js';
 
 export interface GatePolicy {
@@ -66,27 +68,14 @@ function resolvePolicy(policy: GatePolicy | undefined): ResolvedPolicy {
   };
 }
 
-/**
- * Exact two-sided McNemar p-value. Under the null hypothesis the discordant
- * pairs split evenly, so `b ~ Binomial(b + c, 0.5)` and the two-sided p is
- * twice the smaller tail, capped at 1.
- */
-function mcnemarExactTwoSided(b: number, c: number): number {
-  const n = b + c;
-  if (n === 0) return 1;
-  let pmf = Math.pow(0.5, n);
-  let tail = pmf;
-  const smaller = Math.min(b, c);
-  for (let k = 1; k <= smaller; k += 1) {
-    pmf *= (n - k + 1) / k;
-    tail += pmf;
-  }
-  return Math.min(1, 2 * tail);
-}
-
-function okByTask(report: EvalReport): Map<string, boolean> {
+function okByTask(report: EvalReport, label: 'baseline' | 'candidate'): Map<string, boolean> {
   const map = new Map<string, boolean>();
-  for (const result of report.results) map.set(result.taskId, result.ok);
+  for (const result of report.results) {
+    if (map.has(result.taskId)) {
+      throw new Error(`duplicate task id in ${label} report: ${result.taskId}`);
+    }
+    map.set(result.taskId, result.ok);
+  }
   return map;
 }
 
@@ -97,8 +86,8 @@ function formatNumber(value: number): string {
 
 export function evaluateGate(input: GateInput, policy?: GatePolicy): GateDecision {
   const resolved = resolvePolicy(policy);
-  const baseline = okByTask(input.baseline);
-  const candidate = okByTask(input.candidate);
+  const baseline = okByTask(input.baseline, 'baseline');
+  const candidate = okByTask(input.candidate, 'candidate');
   const taskIds = [
     ...baseline.keys(),
     ...[...candidate.keys()].filter(taskId => !baseline.has(taskId)),
@@ -109,10 +98,14 @@ export function evaluateGate(input: GateInput, policy?: GatePolicy): GateDecisio
   let candidatePassed = 0;
   const regressions: string[] = [];
   const improvements: string[] = [];
+  const baselineOutcomes: boolean[] = [];
+  const candidateOutcomes: boolean[] = [];
 
   for (const taskId of taskIds) {
     const before = baseline.get(taskId) ?? false;
     const after = candidate.get(taskId) ?? false;
+    baselineOutcomes.push(before);
+    candidateOutcomes.push(after);
     if (before) baselinePassed += 1;
     if (after) candidatePassed += 1;
     if (before && !after) regressions.push(taskId);
@@ -121,7 +114,7 @@ export function evaluateGate(input: GateInput, policy?: GatePolicy): GateDecisio
 
   const liftPp = total === 0 ? 0 : ((candidatePassed - baselinePassed) * 100) / total;
   const regressionPp = total === 0 ? 0 : (regressions.length * 100) / total;
-  const pValue = mcnemarExactTwoSided(regressions.length, improvements.length);
+  const pValue = pairedComparison(baselineOutcomes, candidateOutcomes).pValue;
 
   const reasons: string[] = [];
 

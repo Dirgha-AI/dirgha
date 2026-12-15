@@ -18,6 +18,26 @@ function execution(id: string, overrides: Partial<EvalResult> = {}): TaskExecuti
   return { result: makeEvalResult({ taskId: id, ...overrides }) };
 }
 
+interface Deferred<T> {
+  promise: Promise<T>;
+  resolve: (value: T) => void;
+  reject: (error: unknown) => void;
+}
+
+function deferred<T>(): Deferred<T> {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 describe('runEvalSuite', () => {
   it('runs tasks sequentially in input order and derives the report', async () => {
     const order: string[] = [];
@@ -298,5 +318,98 @@ describe('runEvalSuite', () => {
 
     expect(outcome.trajectories).toHaveLength(1);
     expect(outcome.trajectories[0]).toBe(trajectory);
+  });
+});
+
+describe('runEvalSuite task timeout', () => {
+  it('times out a late task, discards its result and continues the suite', async () => {
+    const late = deferred<TaskExecution>();
+    const executed: string[] = [];
+    const outcome = await runEvalSuite({
+      suiteName: 's',
+      model: 'm',
+      tasks: [task('a'), task('b')],
+      taskTimeoutMs: 10,
+      execute: (current) => {
+        executed.push(current.id);
+        return current.id === 'a' ? late.promise : Promise.resolve(execution('b'));
+      },
+    });
+
+    expect(executed).toEqual(['a', 'b']);
+    expect(outcome.stoppedReason).toBe('completed');
+    expect(outcome.report).toMatchObject({ total: 2, passed: 1, failed: 1 });
+    const [first, second] = outcome.report.results;
+    expect(first).toMatchObject({ taskId: 'a', ok: false, reason: 'task timeout after 10ms' });
+    expect(Number.isFinite(first.durationMs)).toBe(true);
+    expect(first.durationMs).toBeGreaterThanOrEqual(0);
+    expect(second).toMatchObject({ taskId: 'b', ok: true });
+
+    // The abandoned executor is not cancelled; its late result is ignored.
+    late.resolve(execution('a', { reason: 'late pass' }));
+    await Promise.resolve();
+    expect(outcome.report.results[0]).toMatchObject({ ok: false, reason: 'task timeout after 10ms' });
+  });
+
+  it('ignores an executor rejection that arrives after the timeout', async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      const late = deferred<TaskExecution>();
+      const outcome = await runEvalSuite({
+        suiteName: 's',
+        model: 'm',
+        tasks: [task('a'), task('b')],
+        taskTimeoutMs: 10,
+        execute: (current) => (current.id === 'a' ? late.promise : Promise.resolve(execution('b'))),
+      });
+
+      expect(outcome.report.results[0]).toMatchObject({
+        taskId: 'a',
+        ok: false,
+        reason: 'task timeout after 10ms',
+      });
+      expect(outcome.report.results[1]).toMatchObject({ taskId: 'b', ok: true });
+
+      late.reject(new Error('late boom'));
+      await sleep(0);
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
+
+  it('reports an executor error that happens before the timeout', async () => {
+    const outcome = await runEvalSuite({
+      suiteName: 's',
+      model: 'm',
+      tasks: [task('a')],
+      taskTimeoutMs: 1000,
+      execute: async () => {
+        throw new Error('boom');
+      },
+    });
+
+    expect(outcome.stoppedReason).toBe('completed');
+    expect(outcome.report.results[0]).toMatchObject({
+      taskId: 'a',
+      ok: false,
+      reason: 'executor error: boom',
+    });
+  });
+
+  it('treats a non-positive timeout as no timeout', async () => {
+    const outcome = await runEvalSuite({
+      suiteName: 's',
+      model: 'm',
+      tasks: [task('a')],
+      taskTimeoutMs: 0,
+      execute: async (current) => execution(current.id),
+    });
+
+    expect(outcome.report.results[0]).toMatchObject({ taskId: 'a', ok: true });
   });
 });

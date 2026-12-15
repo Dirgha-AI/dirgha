@@ -153,4 +153,18 @@ describe('pairedComparison', () => {
     expect(run(3, 3).pValue).toBe(1);
     expect(run(1, 1).pValue).toBe(1);
   });
+
+  it('does not underflow at large balanced discordant counts', () => {
+    // 0.5^1200 and 0.5^2150 are 0 in double precision; the log-space
+    // accumulation must still return the correct p of 1.
+    expect(run(600, 600).pValue).toBe(1);
+    expect(run(1075, 1075).pValue).toBe(1);
+  });
+
+  it('stays positive and symmetric at a large asymmetric count', () => {
+    const pValue = run(400, 800).pValue;
+    expect(pValue).toBeGreaterThan(0);
+    expect(pValue).toBeLessThan(1e-20);
+    expect(run(800, 400).pValue).toBe(pValue);
+  });
 });

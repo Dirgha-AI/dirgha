@@ -93,17 +93,29 @@ export function pairedComparison(a: boolean[], b: boolean[]): PairedCounts {
 /**
  * Exact two-sided McNemar p-value: double the smaller binomial tail with
  * `n = aOnly + bOnly` fair trials, capped at 1. Terms are accumulated in log
- * space so large discordant counts do not underflow.
+ * space with a log-sum-exp shift so large discordant counts do not underflow
+ * (a naive sum starts at the smallest term, which is 0 in double precision).
  */
 function mcnemarExactP(aOnly: number, bOnly: number): number {
   const discordant = aOnly + bOnly;
   if (discordant === 0) return 1;
   const tail = Math.min(aOnly, bOnly);
+
+  // First pass: the largest log-term (the binomial mode, or the boundary when
+  // the tail stops before it). Shifting by it keeps every exp() in range.
   let logTerm = -discordant * Math.LN2;
-  let sum = 0;
-  for (let i = 0; i <= tail; i += 1) {
-    if (i > 0) logTerm += Math.log(discordant - i + 1) - Math.log(i);
-    sum += Math.exp(logTerm);
+  let maxLogTerm = logTerm;
+  for (let i = 1; i <= tail; i += 1) {
+    logTerm += Math.log(discordant - i + 1) - Math.log(i);
+    if (logTerm > maxLogTerm) maxLogTerm = logTerm;
   }
-  return Math.min(1, 2 * sum);
+
+  // Second pass: sum the shifted terms, then undo the shift.
+  logTerm = -discordant * Math.LN2;
+  let sum = Math.exp(logTerm - maxLogTerm);
+  for (let i = 1; i <= tail; i += 1) {
+    logTerm += Math.log(discordant - i + 1) - Math.log(i);
+    sum += Math.exp(logTerm - maxLogTerm);
+  }
+  return Math.min(1, 2 * Math.exp(maxLogTerm) * sum);
 }
