@@ -9,10 +9,11 @@ import { useTranslation } from "react-i18next";
 
 import type { Approval, ApprovalDecision } from "../../generated/app-server";
 import { approvalCategoryLabel } from "./itemPresentation";
+import { approvalState, canRespond } from "./approvalState";
 import styles from "./ApprovalCard.module.css";
 
 interface ApprovalCardProps {
-  /** A pending approval: once answered, its row says the outcome. */
+  /** Actions are exposed only while the protocol status is pending. */
   approval: Approval;
   busy: boolean;
   onRespond(approvalId: string, decision: ApprovalDecision): void;
@@ -75,11 +76,41 @@ function CategoryIcon({ category }: { category: Approval["category"] }) {
   }
 }
 
+function outcomeLabel(
+  status: ReturnType<typeof approvalState>["status"],
+  t: (key: string, defaultValue: string) => string,
+): string {
+  switch (status) {
+    case "pending":
+      return t("approval.pending", "Waiting for approval");
+    case "approved_once":
+      return t("approval.approvedOnce", "Allowed once");
+    case "approved_session":
+      return t("approval.approvedSession", "Allowed for this Session");
+    case "denied":
+      return t("approval.denied", "Denied");
+    case "cancelled":
+      return t("approval.cancelled", "Cancelled");
+    case "expired":
+      return t("approval.expired", "Expired");
+    default:
+      return t("approval.unknown", "Approval status unavailable; no action is allowed.");
+  }
+}
+
 export function ApprovalCard({ approval, busy, onRespond }: ApprovalCardProps) {
   const { t } = useTranslation();
   const argumentsPreview = requestArguments(approval);
+  const state = approvalState(approval.status);
+  const respond = (decision: ApprovalDecision) => {
+    if (canRespond(approval.status, decision)) onRespond(approval.id, decision);
+  };
   return (
-    <div className={styles.card} aria-label={t("approval.label", "Approval required")}>
+    <div
+      className={styles.card}
+      data-state={state.tone}
+      aria-label={t("approval.label", "Approval required")}
+    >
       <div className={styles.operation}>
         <CategoryIcon category={approval.category} />
         <span>
@@ -94,30 +125,36 @@ export function ApprovalCard({ approval, busy, onRespond }: ApprovalCardProps) {
           <pre>{argumentsPreview}</pre>
         </details>
       ) : null}
-      <div className={styles.actions}>
-        <button
-          type="button"
-          onClick={() => onRespond(approval.id, "approved_once")}
-          disabled={busy}
-        >
-          {t("approval.allowOnce", "Allow once")}
-        </button>
-        <button
-          type="button"
-          onClick={() => onRespond(approval.id, "approved_session")}
-          disabled={busy}
-        >
-          {sessionLabel(approval, t)}
-        </button>
-        <button
-          className={styles.danger}
-          type="button"
-          onClick={() => onRespond(approval.id, "denied")}
-          disabled={busy}
-        >
-          {t("approval.deny", "Deny")}
-        </button>
-      </div>
+      {state.status === "pending" ? (
+        <div className={styles.actions}>
+          <button
+            type="button"
+            onClick={() => respond("approved_once")}
+            disabled={busy}
+          >
+            {t("approval.allowOnce", "Allow once")}
+          </button>
+          <button
+            type="button"
+            onClick={() => respond("approved_session")}
+            disabled={busy}
+          >
+            {sessionLabel(approval, t)}
+          </button>
+          <button
+            className={styles.danger}
+            type="button"
+            onClick={() => respond("denied")}
+            disabled={busy}
+          >
+            {t("approval.deny", "Deny")}
+          </button>
+        </div>
+      ) : (
+        <p className={styles.outcome} role="status" aria-live="polite" aria-atomic="true">
+          {outcomeLabel(state.status, t)}
+        </p>
+      )}
     </div>
   );
 }

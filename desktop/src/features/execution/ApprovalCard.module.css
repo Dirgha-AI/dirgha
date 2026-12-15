@@ -6,6 +6,28 @@
   background: color-mix(in srgb, var(--attention-soft) 58%, var(--surface-raised));
 }
 
+.card[data-state="approved"] {
+  border-color: color-mix(in srgb, var(--success) 40%, var(--border-subtle));
+  background: color-mix(in srgb, var(--success-soft) 58%, var(--surface-raised));
+}
+
+.card[data-state="denied"] {
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--border-subtle));
+  background: color-mix(in srgb, var(--danger-soft) 58%, var(--surface-raised));
+}
+
+.card[data-state="cancelled"],
+.card[data-state="unknown"] {
+  border-color: var(--border-subtle);
+  background: var(--surface-raised);
+}
+
+.card[data-state="expired"] {
+  border-color: color-mix(in srgb, var(--attention) 45%, var(--border-subtle));
+  border-style: dashed;
+  background: color-mix(in srgb, var(--attention-soft) 58%, var(--surface-raised));
+}
+
 .operation {
   display: flex;
   align-items: center;
@@ -63,6 +85,28 @@
   font: var(--text-2xs)/1.62 var(--font-mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.outcome {
+  margin-top: 12px;
+  font-weight: var(--weight-semibold);
+}
+
+.card[data-state="approved"] .outcome {
+  color: var(--success);
+}
+
+.card[data-state="denied"] .outcome {
+  color: var(--danger);
+}
+
+.card[data-state="expired"] .outcome {
+  color: var(--attention);
+}
+
+.card[data-state="cancelled"] .outcome,
+.card[data-state="unknown"] .outcome {
+  color: var(--text-secondary);
 }
 
 .actions {
