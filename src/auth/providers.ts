@@ -40,7 +40,7 @@ export const PROVIDERS: readonly ProviderInfo[] = [
   { id: 'openrouter', displayName: 'OpenRouter',        envVars: ['OPENROUTER_API_KEY'], baseUrl: 'https://openrouter.ai/api/v1',                homepage: 'https://openrouter.ai/keys',                            authType: 'gateway' },
   { id: 'nvidia',     displayName: 'NVIDIA NIM',        envVars: ['NVIDIA_API_KEY'],     baseUrl: 'https://integrate.api.nvidia.com/v1',         homepage: 'https://build.nvidia.com',                              authType: 'api_key' },
   { id: 'fireworks',  displayName: 'Fireworks AI',      envVars: ['FIREWORKS_API_KEY'],  baseUrl: 'https://api.fireworks.ai/inference/v1',       homepage: 'https://fireworks.ai/settings/users/api-keys',         authType: 'api_key' },
-  { id: 'deepseek',   displayName: 'DeepSeek',          envVars: ['DEEPSEEK_API_KEY'],   baseUrl: 'https://api.deepseek.com/v1',                 homepage: 'https://platform.deepseek.com/api_keys',                authType: 'api_key' },
+  { id: 'deepseek',   displayName: 'DeepSeek',          envVars: ['DEEPSEEK_API_KEY'],   baseUrl: 'https://api.deepseek.com/v1',   baseUrlEnv: 'DEEPSEEK_BASE_URL',      homepage: 'https://platform.deepseek.com/api_keys',                authType: 'api_key' },
 
   // Inference-only (fast, OpenAI-compat)
   { id: 'groq',        displayName: 'Groq',             envVars: ['GROQ_API_KEY'],       baseUrl: 'https://api.groq.com/openai/v1',              homepage: 'https://console.groq.com/keys',                         authType: 'api_key' },

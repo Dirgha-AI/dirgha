@@ -138,6 +138,19 @@ describe("DeepSeekProvider request shape", () => {
     expect(sent.url).toBe("https://api.deepseek.com/v1/chat/completions");
   });
 
+  it("honours DEEPSEEK_BASE_URL for self-hosted gateways; explicit config wins", async () => {
+    vi.stubEnv("DEEPSEEK_BASE_URL", "http://127.0.0.1:9000/v1/");
+    const envSent = await run(new DeepSeekProvider({ apiKey: "sk-test" }), stopChunks, baseReq);
+    expect(envSent.url).toBe("http://127.0.0.1:9000/v1/chat/completions");
+
+    const explicitSent = await run(
+      new DeepSeekProvider({ apiKey: "sk-test", baseUrl: "https://gateway.example/v1" }),
+      stopChunks,
+      baseReq,
+    );
+    expect(explicitSent.url).toBe("https://gateway.example/v1/chat/completions");
+  });
+
   it("forwards temperature, maxTokens and tools, and streams content plus usage", async () => {
     const tools: ToolDefinition[] = [
       {

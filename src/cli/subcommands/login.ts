@@ -23,16 +23,12 @@ import {
 } from "../../integrations/device-auth.js";
 import { defaultTheme, style } from "../../tui/theme.js";
 import { writePrivateFile } from "../../utils/fs.js";
+import {
+  findProviderById,
+  findProviderByEnv,
+  listProviders,
+} from "../../auth/providers.js";
 import type { Subcommand } from "./index.js";
-
-const PROVIDER_ENV: Record<string, string> = {
-  nvidia: "NVIDIA_API_KEY",
-  openrouter: "OPENROUTER_API_KEY",
-  anthropic: "ANTHROPIC_API_KEY",
-  openai: "OPENAI_API_KEY",
-  gemini: "GEMINI_API_KEY",
-  fireworks: "FIREWORKS_API_KEY",
-};
 
 function print(line: string): void {
   stdout.write(`${line}\n`);
@@ -182,12 +178,17 @@ async function runProviderLogin(
   provider: string,
   argv: string[],
 ): Promise<number> {
-  const env = PROVIDER_ENV[provider.toLowerCase()];
-  if (!env) {
+  // Resolve against the canonical provider registry, not a second hand-written
+  // map. The stale map omitted DeepSeek and ten other providers, so the exact
+  // `dirgha login --provider=deepseek --key=...` command recommended by the
+  // provider's missing-key error failed with "Unknown provider".
+  const info = findProviderById(provider) ?? findProviderByEnv(provider);
+  const env = info?.envVars[0];
+  if (!info || !env) {
     print(
       style(
         defaultTheme.danger,
-        `\n✗ Unknown provider "${provider}". Known: ${Object.keys(PROVIDER_ENV).join(", ")}`,
+        `\n✗ Unknown provider "${provider}". Known: ${listProviders().map((p) => p.id).join(", ")}`,
       ),
     );
     return 1;

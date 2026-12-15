@@ -16,6 +16,7 @@ import {
   PROVIDER_DEFAULTS,
   checkFirstRun,
   detectProviderFromKey,
+  firstRunHint,
   probeLocalOllama,
   showWelcomeWizard,
 } from "../first-run.js";
@@ -380,7 +381,19 @@ describe("showWelcomeWizard", () => {
   });
 });
 
-describe("checkFirstRun — local zero-key path", () => {
+describe("firstRunHint", () => {
+  it("gives one-shot users the same zero-key and guided paths as the wizard", () => {
+    const hint = firstRunHint();
+    expect(hint).toContain("New to Dirgha?");
+    expect(hint).toContain("dirgha setup");
+    expect(hint).toContain("dirgha demo");
+    expect(hint).toContain("7/7 checks");
+    expect(hint).not.toContain("API_KEY");
+    expect(hint).not.toContain("sk-");
+  });
+});
+
+describe("checkFirstRun - local zero-key path", () => {
   it("returns true when nothing is configured", () => {
     expect(checkFirstRun()).toBe(true);
   });

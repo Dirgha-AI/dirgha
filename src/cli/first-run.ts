@@ -105,6 +105,21 @@ function configUsesLocalModel(): boolean {
   }
 }
 
+/**
+ * Actionable recovery shown when a first prompt reaches a provider before any
+ * key exists. The interactive wizard covers a bare `dirgha`; this hint covers
+ * the one-shot path (`dirgha "prompt" --print`, piped prompts) that cannot ask
+ * questions. It intentionally contains no provider-specific or secret data.
+ */
+export function firstRunHint(): string {
+  return [
+    "",
+    "New to Dirgha?",
+    "  dirgha setup    Guided setup: choose a provider or local Ollama",
+    "  dirgha demo     Zero-key proof: 7/7 checks, no account",
+  ].join("\n");
+}
+
 export function checkFirstRun(): boolean {
   if (existsSync(KEYSTORE_PATH)) {
     try {

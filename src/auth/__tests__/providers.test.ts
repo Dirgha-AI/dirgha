@@ -116,6 +116,10 @@ describe("provider registry", () => {
     expect(listEnvVars()).toEqual(expected);
   });
 
+  it("advertises DeepSeek's self-hosted base URL override", () => {
+    expect(findProviderById("deepseek")?.baseUrlEnv).toBe("DEEPSEEK_BASE_URL");
+  });
+
   it("covers the providers the CLI documents in its own help", () => {
     for (const id of ["anthropic", "openai", "gemini", "openrouter", "groq", "deepseek"]) {
       expect(findProviderById(id), id).toBeDefined();

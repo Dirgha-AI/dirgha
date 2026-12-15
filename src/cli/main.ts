@@ -1239,10 +1239,18 @@ process.on("unhandledRejection", (reason: unknown) => {
 
 rotateCrashLog();
 
-main().catch((err: unknown) => {
-  stdout.write(
-    `\nFatal: ${err instanceof Error ? err.message : String(err)}\n`,
-  );
+main().catch(async (err: unknown) => {
+  const message = err instanceof Error ? err.message : String(err);
+  if (
+    err instanceof Error &&
+    err.name === "ProviderError" &&
+    message.includes("_API_KEY is required")
+  ) {
+    const { firstRunHint } = await import("./first-run.js");
+    stdout.write(`\nFatal: ${message}\n${firstRunHint()}\n`);
+  } else {
+    stdout.write(`\nFatal: ${message}\n`);
+  }
   exit(2);
 });
 

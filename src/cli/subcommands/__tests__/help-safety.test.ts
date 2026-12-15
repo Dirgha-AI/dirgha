@@ -23,6 +23,7 @@ import { stateSubcommand } from "../state.js";
 import { keysSubcommand } from "../keys.js";
 import { runLogin } from "../login.js";
 import { runLogout } from "../logout.js";
+import { PROVIDERS } from "../../../auth/providers.js";
 
 const CANARY = "sk-canary-1234567890abcdef";
 const dirghaDir = join(homedir(), ".dirgha");
@@ -128,6 +129,60 @@ describe("--help is inert on previously bare verbs (GAP-25)", () => {
       cap.restore();
     }
     expect(cap.text()).toContain("usage: dirgha login");
+  });
+});
+
+describe("login --provider resolves the canonical registry", () => {
+  it.each(PROVIDERS.map((p) => [p.id, p.envVars[0]] as const))(
+    "login --provider=%s stores the canonical %s key",
+    async (id, env) => {
+      const cap = capture();
+      try {
+        expect(await runLogin([`--provider=${id}`, `--key=${CANARY}`])).toBe(0);
+      } finally {
+        cap.restore();
+      }
+      const stored = JSON.parse(readFileSync(storePath("keys.json"), "utf8")) as Record<string, string>;
+      expect(stored[env]).toBe(CANARY);
+      expect(cap.text()).toContain(`Stored ${env}`);
+      // The inline-key warning must survive the registry refactor.
+      expect(cap.errText()).toContain("visible in shell history");
+    },
+  );
+
+  it("accepts a provider id case-insensitively (the DeepSeek regression)", async () => {
+    const cap = capture();
+    try {
+      expect(await runLogin(["--provider=DEEPSEEK", `--key=${CANARY}`])).toBe(0);
+    } finally {
+      cap.restore();
+    }
+    const stored = JSON.parse(readFileSync(storePath("keys.json"), "utf8")) as Record<string, string>;
+    expect(stored.DEEPSEEK_API_KEY).toBe(CANARY);
+  });
+
+  it("accepts an env-var alias and stores under the canonical name", async () => {
+    const cap = capture();
+    try {
+      expect(await runLogin(["--provider=GLM_API_KEY", `--key=${CANARY}`])).toBe(0);
+    } finally {
+      cap.restore();
+    }
+    const stored = JSON.parse(readFileSync(storePath("keys.json"), "utf8")) as Record<string, string>;
+    expect(stored.ZAI_API_KEY).toBe(CANARY);
+    expect(stored.GLM_API_KEY).toBeUndefined();
+  });
+
+  it("rejects an unknown provider and lists every registered id", async () => {
+    const cap = capture();
+    try {
+      expect(await runLogin(["--provider=not-a-provider", `--key=${CANARY}`])).toBe(1);
+    } finally {
+      cap.restore();
+    }
+    expect(cap.text()).toContain("Unknown provider");
+    for (const p of PROVIDERS) expect(cap.text()).toContain(p.id);
+    expect(existsSync(storePath("keys.json"))).toBe(false);
   });
 });
 
