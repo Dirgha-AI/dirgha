@@ -14,6 +14,8 @@ import {
   CAMPAIGN_BUNDLE_SCHEMA,
   validateCampaignBundle,
   validateAssayResult,
+  validateCampaignObjective,
+  validateOptimizationReport,
   validateCalibrationRecord,
   validateDriverHealth,
   validateDriverIdentity,
@@ -184,6 +186,28 @@ describe("Dirgha Lab contracts", () => {
     const value = experiment();
     value.provenance = "physical";
     expect(validateExperiment(value)).toContain("provenance must be real or simulated");
+  });
+
+  it("validates campaign objectives and optimization reports", () => {
+    const objective = {
+      metric: "yield",
+      direction: "maximize",
+      bounds: { temperature: { min: 20, max: 80 } },
+      target: 0.9,
+      max_experiments: 10,
+      max_cost_cents: 10000,
+    };
+    expect(validateCampaignObjective(objective)).toEqual([]);
+    expect(validateCampaignObjective({ ...objective, max_experiments: 0 })).toContain("max_experiments must be a positive integer");
+    const report = {
+      policy: "random",
+      experiments: [{ experiment_id: "e1", parameters: { temperature: 50 }, value: 0.8, cost_cents: 100, raw_sha256: SHA }],
+      best_value: 0.8,
+      best_parameters: { temperature: 50 },
+      total_cost_cents: 100,
+      stopped_reason: "budget_experiments",
+    };
+    expect(validateOptimizationReport(report)).toEqual([]);
   });
 
   it("validates assay results and QC reports", () => {

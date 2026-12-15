@@ -15,6 +15,8 @@
   a no-actuation shadow workcell runner.
 - Wave 4 simulated liquid-handler/plate-reader drivers, thermostability assay QC
   and approval-gated supervised assay execution.
+- Wave 5 random/grid/kernel-UCB optimization, deterministic benchmarks, budgeted
+  campaign orchestration and reproducibility manifests.
 
 ### Fixed
 

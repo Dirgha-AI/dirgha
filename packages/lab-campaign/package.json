@@ -1,0 +1,14 @@
+{
+  "name": "@dirgha/lab-campaign",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Budgeted closed-loop campaign orchestration with signed evidence and reproducibility manifests.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run --config ../../vitest.offline.config.ts tests"
+  }
+}

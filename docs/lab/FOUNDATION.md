@@ -64,6 +64,12 @@ The offline lab gate is `npm run test:lab`; the type gate is `npm run typecheck:
 - Simulated liquid-handler and plate-reader drivers with deterministic observations.
 - `packages/lab-supervised`: approval-gated execution, inventory/scheduler reservations, evidence sealing and assay output. Physical actions require supervised drivers.
 
+## Wave 5 closed-loop campaigns
+
+- `packages/lab-optimize`: seeded random, deterministic grid and kernel-UCB policies.
+- `packages/lab-bench`: deterministic objectives, policy comparison, cost/experiment-to-target metrics and reproducibility checks.
+- `packages/lab-campaign`: budgeted propose → execute → record → optimize orchestration with signed evidence and reproducibility manifests.
+
 ## Non-goals
 
 This foundation does not add hardware adapters, actuation, network calls, lab scheduling, or autonomous campaigns. Those belong to later waves and must pass the frozen contracts first.
