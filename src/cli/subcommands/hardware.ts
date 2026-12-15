@@ -14,6 +14,10 @@ export const hardwareSubcommand: Subcommand = {
   aliases: ['sysinfo', 'system'],
   description: 'Detect machine specs and recommend matching local models',
   async run(argv) {
+    if (argv.includes('--help') || argv.includes('-h') || argv[0] === 'help') {
+      stdout.write('usage: dirgha hardware [--json]\n  Detect machine specs and recommend matching local models (read-only, no network)\n');
+      return 0;
+    }
     const json = argv.includes('--json');
     const hw = await detectHardware();
     const recs = recommendModels(hw, 5);

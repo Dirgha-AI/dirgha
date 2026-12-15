@@ -1,5 +1,30 @@
 # Dirgha CLI - Changelog
 
+## [2.1.10] - 2026-12-10
+
+Staged candidate (publish pending founder decision). Highlights since 2.1.9:
+- `dirgha demo --offline` pilot pack: governed allow/deny/escalate/timeout
+  beats with canonical signed receipts, offline verification, tamper-by-name,
+  DSSE envelope, and proof-mapped claims (`demo --check`). Default pack goes
+  to a fresh OS temp directory; generated private keys are deleted on exit
+  unless `--keep-pack` is passed.
+- Evidence: truncation-detecting signed checkpoints, field-named tamper
+  errors, durable fsynced ledger appends, DSSE export/verification.
+- Stack: semantic version ranges, artifact content-digest verification,
+  enforced `refuseUnsigned`, real `stack up/status/down` lifecycle, and
+  `doctor --strict` refusal cases.
+- Control Plane `GET /api/v1/stack/health` with honest unknowns; Arniko as a
+  single-profile module adapter with complete scan evidence; support bundle
+  command with redacted diagnostics.
+- Performance: lazy subcommand loading (barrel-exposed verbs 60–90% faster
+  median in local before/after measurements on a loaded host).
+
+### Verified
+- 2.1.8 publish attempt failed in CI on a fresh-checkout test dependency
+  (`marked`); fixed and published as 2.1.9 (all release jobs green).
+- This candidate: Linux full suite and build recorded in the program
+  evidence (see `swarm/2026-12-10-gap-closure/` in the project brain).
+
 ## [2.1.7] - 2026-12-05
 
 Bounded auto-refresh for the desktop agent inbox panel: configurable

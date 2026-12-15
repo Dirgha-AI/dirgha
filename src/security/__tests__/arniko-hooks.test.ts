@@ -13,7 +13,7 @@ import {
   scanDirectoryForSecrets,
 } from "../builtin-secret-scanner.js";
 import { checkArnikoToolGuard } from "../arniko-hooks.js";
-import { runArnikoScan, toSarifV210 } from "../arniko-bridge.js";
+import { runArnikoScan, toSarifV210 } from "../../modules/arniko/local-scan.js";
 import { PROFILE_PRESETS } from "../../safety/modules-config.js";
 import { createRuntimePermissionEngine } from "../../safety/lokahi-runtime.js";
 

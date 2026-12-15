@@ -14,8 +14,8 @@ function captureStdout(): { text(): string; restore(): void } {
 describe("dirgha integrations subcommand", () => {
   afterEach(() => vi.restoreAllMocks());
 
-  it("is registered and its package catalog is present", () => {
-    expect(findSubcommand("integrations")?.name).toBe("integrations");
+  it("is registered and its package catalog is present", async () => {
+    expect((await findSubcommand("integrations"))?.name).toBe("integrations");
     expect(integrationsPackagePresent()).toBe(true);
   });
 

@@ -16,8 +16,10 @@ import type {
   ToolContext,
   ToolRegistry,
   SandboxMode,
+  SandboxPolicy,
 } from "./registry.js";
 import type { SandboxAdapter } from "../safety/sandbox/iface.js";
+import { resolveSandboxPolicy } from "../safety/sandbox/policy.js";
 import type { PermissionDecision, PermissionEngine } from "./permission.js";
 import { safeEnvironment } from "../utils/env.js";
 import { selectSandbox } from "../safety/sandbox/select.js";
@@ -26,8 +28,16 @@ import {
   extractToolIntent,
 } from "../safety/lokahi-runtime.js";
 import { resolveModulesConfig } from "../safety/modules-config.js";
+import { canonicalizeJcs, sha256Hex } from "../safety/lokahi-crypto.js";
 import { wrapLegacyResult, internalError } from './result-wrappers.js';
 import { distillToolResult } from './distill.js';
+import type { ActionContext, ModuleHost } from "../modules/index.js";
+import {
+  buildActionContext,
+  executeGovernedAction,
+  type ActionContextInput,
+  type GovernedActionResult,
+} from "../kernel/action-pipeline.js";
 
 export type { ToolExecutor } from "../kernel/types.js";
 
@@ -43,6 +53,13 @@ export interface ToolExecutorOptions {
    *  Defaults to "off" when omitted (backwards compatible). */
   autoApprove?: boolean;
   sandboxMode?: SandboxMode;
+  /** Resolved sandbox policy (mode + network opt-in). Takes precedence
+   *  over `sandboxMode`; fields left undefined fall back to
+   *  DIRGHA_SANDBOX_MODE / DIRGHA_SANDBOX_NETWORK, then to the defaults
+   *  (mode "off", network denied). When the resolved mode is enabled
+   *  ("auto"/"strict"), spawning tools fail closed if no real platform
+   *  sandbox is available — see src/safety/sandbox/policy.ts. */
+  sandboxPolicy?: SandboxPolicy;
   /**
    * Optional promise that, when pending, defers the "not registered" error
    * until after it resolves. Used for lazy-loaded MCP servers: the first
@@ -51,6 +68,22 @@ export interface ToolExecutorOptions {
    * and retries the lookup once.
    */
   lazyLoadPromise?: Promise<void>;
+  /** Optional governed-action host. Requires an actionContextBuilder. */
+  moduleHost?: ModuleHost;
+  /** Builds the exact action snapshot evaluated by the module host. */
+  actionContextBuilder?: (call: ToolCall) => ActionContextInput;
+}
+
+function governedMetadata(result: GovernedActionResult): Record<string, unknown> {
+  return {
+    decision: result.decision,
+    reasonCode: result.reasonCode,
+    actionDigest: result.actionDigest,
+    receiptInputs: result.receiptInputs,
+    ...(result.afterAction && result.afterAction.failures.length > 0
+      ? { afterActionFailures: result.afterAction.failures }
+      : {}),
+  };
 }
 
 function toolError(kind: ToolErrorKind, message: string, opts: { durationMs?: number; fatal_to_loop?: boolean; cause?: unknown } = {}): ToolResult {
@@ -64,7 +97,23 @@ function toolError(kind: ToolErrorKind, message: string, opts: { durationMs?: nu
 }
 
 export function createToolExecutor(opts: ToolExecutorOptions): ToolExecutor {
+  if (opts.moduleHost !== undefined && opts.actionContextBuilder === undefined) {
+    throw new Error("moduleHost requires an actionContextBuilder");
+  }
+  const moduleHost = opts.moduleHost;
+  const actionContextBuilder = opts.actionContextBuilder;
   const env = opts.env ?? safeEnvironment();
+
+  // Resolve the sandbox policy once per executor: explicit policy >
+  // explicit mode > DIRGHA_SANDBOX_MODE/DIRGHA_SANDBOX_NETWORK > default
+  // (off, network denied). Callers that pass neither field (ask, fleet,
+  // daemon, subagents) therefore still honour the env layer, exactly as
+  // they honoured DIRGHA_SANDBOX_MODE before this resolver existed.
+  const sandboxPolicy = resolveSandboxPolicy({
+    mode: opts.sandboxPolicy?.mode ?? opts.sandboxMode,
+    networkAllowed: opts.sandboxPolicy?.networkAllowed,
+    env: process.env,
+  });
 
   // Resolve the platform sandbox adapter once per executor instance.
   // Falls back to null if selectSandbox throws (unsupported platform or
@@ -138,13 +187,8 @@ export function createToolExecutor(opts: ToolExecutorOptions): ToolExecutor {
         sessionId: opts.sessionId,
         signal,
         sandbox,
-        sandboxMode:
-          opts.sandboxMode ??
-          (["off", "auto", "strict"].includes(
-            process.env.DIRGHA_SANDBOX_MODE ?? "",
-          )
-            ? (process.env.DIRGHA_SANDBOX_MODE as SandboxMode)
-            : "off"),
+        sandboxMode: sandboxPolicy.mode,
+        sandboxPolicy,
         autoApprove: opts.autoApprove,
         log: opts.log,
         onProgress: opts.onProgress
@@ -152,6 +196,56 @@ export function createToolExecutor(opts: ToolExecutorOptions): ToolExecutor {
           : undefined,
       };
       try {
+        if (moduleHost) {
+          let action: ActionContext;
+          try {
+            const actionInput = { ...actionContextBuilder!(call) };
+            const argumentsDigest = `sha256:${sha256Hex(canonicalizeJcs(call.input))}`;
+            action = buildActionContext({
+              ...actionInput,
+              argumentsDigest,
+              arguments: call.input,
+            });
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            return toolError(
+              'malformed_input',
+              `Invalid action context for tool "${call.name}": ${msg}`,
+              { cause: err },
+            );
+          }
+
+          let executionResult: ToolResult | undefined;
+          const governed = await executeGovernedAction(
+            action,
+            moduleHost,
+            async (_approvedContext) => {
+              executionResult = await runTool(
+                tool,
+                call.input,
+                ctx,
+                call.id,
+              );
+              return executionResult;
+            },
+          );
+          const metadata = governedMetadata(governed);
+          if (governed.decision !== "ALLOW") {
+            const refusal = toolError(
+              governed.decision === "INDETERMINATE" ? 'internal' : 'permission',
+              `Governed action ${governed.decision}: ${governed.reasonCode}`,
+            );
+            refusal.metadata = metadata;
+            return refusal;
+          }
+
+          const result = executionResult ?? toolError(
+            'internal',
+            governed.outcome.error?.message ?? `Governed action ${governed.outcome.status}`,
+          );
+          result.metadata = { ...result.metadata, ...metadata };
+          return result;
+        }
         return await runTool(tool, call.input, ctx, call.id);
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);

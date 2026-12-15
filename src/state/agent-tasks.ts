@@ -1298,6 +1298,8 @@ export interface TaskBundle {
   receipts: TaskReceipt[];
   signer_public_key_pem: string;
   signature_algorithm: "RFC8785-Ed25519";
+  /** Signature algorithm identifier, inside the signed bytes. Absent on legacy bundles. */
+  alg?: "ed25519";
   signer_key_fingerprint: string;
   signature: string;
 }

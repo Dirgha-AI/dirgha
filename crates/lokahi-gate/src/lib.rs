@@ -12,7 +12,7 @@
 //!   host key management (external private seed, workspace public key) and on-disk JSONL persistence.
 //! - **WebAssembly (`wasm32-unknown-unknown`) C-ABI Exports** for portable execution in Firefox MV3 & host runtimes.
 
-use dirgha_core::{harden_private_paths, SafetyClass};
+use dirgha_core::{harden_private_paths, MlDsaSigningKey, SafetyClass, SignatureAlg};
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 #[cfg(not(target_family = "wasm"))]
 use fs2::FileExt;
@@ -29,8 +29,6 @@ use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _, PermissionsExt};
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 #[cfg(windows)]
 use std::os::windows::fs::MetadataExt as _;
-#[cfg(all(windows, test))]
-use std::process::Command;
 use std::path::{Path, PathBuf};
 #[cfg(not(target_family = "wasm"))]
 use std::time::Duration;
@@ -1365,7 +1363,16 @@ pub struct AuditEntry {
     pub verdict: GateVerdict,
     pub prev_hash: String,
     pub entry_hash: String,
+    /// Signature algorithm identifier (`ed25519`, `ml-dsa-44`, or `ml-dsa-65`), inside the
+    /// hashed entry material when present. Absent on legacy entries, which verify as
+    /// Ed25519 under their original material (T-291).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alg: Option<String>,
+    /// Signer public key in the encoding `alg` names (32-byte Ed25519 key, or FIPS 204
+    /// pkEncode bytes for ML-DSA). Field name retained for wire compatibility.
     pub ed25519_pubkey_hex: String,
+    /// Signature over `entry_hash` in the encoding `alg` names (64-byte Ed25519, or
+    /// FIPS 204 sigEncode bytes for ML-DSA).
     pub ed25519_sig_hex: String,
 }
 
@@ -1399,6 +1406,12 @@ pub struct AuditLedger {
     entries: Vec<AuditEntry>,
     signing_key: Option<SigningKey>,
     trusted_public_key: Option<[u8; 32]>,
+    /// Optional ML-DSA entry-signing key (T-291). When set, new entries are ML-DSA-sealed
+    /// and carry `alg`; the persisted workspace flow (Ed25519 trust anchor + tip) is
+    /// unchanged and never sets this. Verification accepts mixed Ed25519/ML-DSA chains
+    /// when both trust anchors are present.
+    ml_dsa_signing_key: Option<MlDsaSigningKey>,
+    trusted_ml_dsa_public_key: Option<(SignatureAlg, Vec<u8>)>,
     persistence: Option<AuditPersistence>,
 }
 
@@ -1413,7 +1426,17 @@ fn audit_entry_material(entry: &AuditEntry) -> io::Result<String> {
     let approval_nonce = serde_json::to_string(&entry.approval_nonce).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
     let verdict = serde_json::to_string(&entry.verdict).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
     let prev_hash = serde_json::to_string(&entry.prev_hash).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
-    Ok(format!("[\"{RUST_AUDIT_ENTRY_DOMAIN}\",{},{},{prev_hash},{tool_name},{action_digest},{safety_class},{approval_nonce},{verdict}]", entry.hash_version, entry.seq))
+    let base = format!("[\"{RUST_AUDIT_ENTRY_DOMAIN}\",{},{},{prev_hash},{tool_name},{action_digest},{safety_class},{approval_nonce},{verdict}", entry.hash_version, entry.seq);
+    // `alg` rides in the hashed material for every entry that carries it, so the
+    // signature covers the algorithm choice. Legacy entries (no `alg`) reproduce their
+    // original material exactly and keep verifying as Ed25519.
+    match &entry.alg {
+        Some(alg) => {
+            let alg = serde_json::to_string(alg).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
+            Ok(format!("{base},{alg}]"))
+        }
+        None => Ok(format!("{base}]")),
+    }
 }
 
 fn audit_tip_material(tip: &AuditTip) -> String {
@@ -1578,6 +1601,11 @@ fn atomic_write_private_file(path: &Path, contents: &[u8]) -> io::Result<()> {
         file.write_all(contents)?;
         file.sync_all()?;
         drop(file);
+        // Harden the temporary file before the rename, as write_new_private_file
+        // hardens after creation: a renamed-over destination otherwise keeps
+        // only the parent's inherited (unprotected) DACL instead of the
+        // explicit, protected DACL every other private path carries.
+        harden_private_file(&temporary)?;
         if path_exists(path)? {
             ensure_unlinked_path(path)?;
         }
@@ -1596,7 +1624,24 @@ impl AuditLedger {
     pub fn with_seed(_seed: impl Into<String>) -> Self {
         let signing_key = derive_ed25519_signing_key("unit-test-random-key");
         let trusted_public_key = signing_key.verifying_key().to_bytes();
-        Self { entries: Vec::new(), signing_key: Some(signing_key), trusted_public_key: Some(trusted_public_key), persistence: None }
+        Self { entries: Vec::new(), signing_key: Some(signing_key), trusted_public_key: Some(trusted_public_key), ml_dsa_signing_key: None, trusted_ml_dsa_public_key: None, persistence: None }
+    }
+
+    /// In-memory ledger whose new entries are sealed with a dedicated ML-DSA key derived
+    /// from a 32-byte seed (FIPS 204 KeyGen_internal input; not an Ed25519 seed). The
+    /// derived public key becomes the ML-DSA trust anchor for `verify_chain`.
+    pub fn with_ml_dsa_seed(alg: SignatureAlg, seed: [u8; 32]) -> io::Result<Self> {
+        let key = MlDsaSigningKey::from_seed(alg, &seed)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error.to_string()))?;
+        let trusted_ml_dsa_public_key = (alg, key.public_key_bytes().to_vec());
+        Ok(Self {
+            entries: Vec::new(),
+            signing_key: None,
+            trusted_public_key: None,
+            ml_dsa_signing_key: Some(key),
+            trusted_ml_dsa_public_key: Some(trusted_ml_dsa_public_key),
+            persistence: None,
+        })
     }
 
     pub fn open_workspace(workspace: impl AsRef<Path>) -> io::Result<Self> {
@@ -1618,6 +1663,8 @@ impl AuditLedger {
                 entries,
                 signing_key: Some(signing_key.clone()),
                 trusted_public_key: Some(trusted_key.to_bytes()),
+                ml_dsa_signing_key: None,
+                trusted_ml_dsa_public_key: None,
                 persistence: Some(AuditPersistence {
                     workspace: workspace.clone(),
                     home: home.clone(),
@@ -1636,7 +1683,6 @@ impl AuditLedger {
     fn build_entry(&self, tool_name: impl Into<String>, action_digest: [u8; 32], safety_class: SafetyClass, approval_nonce: Option<String>, verdict: GateVerdict) -> io::Result<AuditEntry> {
         let seq = self.entries.len() as u64;
         let prev_hash = self.entries.last().map(|entry| entry.entry_hash.clone()).unwrap_or_else(|| "0".repeat(64));
-        let signing_key = self.signing_key.as_ref().ok_or_else(|| io::Error::new(io::ErrorKind::PermissionDenied, "loaded audit ledgers are verification-only; refusing to sign"))?;
         let mut entry = AuditEntry {
             hash_version: RUST_AUDIT_HASH_VERSION,
             seq,
@@ -1647,9 +1693,23 @@ impl AuditLedger {
             verdict,
             prev_hash,
             entry_hash: String::new(),
-            ed25519_pubkey_hex: hex::encode(signing_key.verifying_key().to_bytes()),
+            alg: None,
+            ed25519_pubkey_hex: String::new(),
             ed25519_sig_hex: String::new(),
         };
+        if let Some(ml_key) = &self.ml_dsa_signing_key {
+            entry.alg = Some(ml_key.alg().as_str().to_string());
+            entry.ed25519_pubkey_hex = hex::encode(ml_key.public_key_bytes());
+            let material = audit_entry_material(&entry)?;
+            entry.entry_hash = blake3::hash(material.as_bytes()).to_hex().to_string();
+            let signature = ml_key
+                .sign(entry.entry_hash.as_bytes())
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
+            entry.ed25519_sig_hex = hex::encode(signature);
+            return Ok(entry);
+        }
+        let signing_key = self.signing_key.as_ref().ok_or_else(|| io::Error::new(io::ErrorKind::PermissionDenied, "loaded audit ledgers are verification-only; refusing to sign"))?;
+        entry.ed25519_pubkey_hex = hex::encode(signing_key.verifying_key().to_bytes());
         let material = audit_entry_material(&entry)?;
         entry.entry_hash = blake3::hash(material.as_bytes()).to_hex().to_string();
         entry.ed25519_sig_hex = hex::encode(signing_key.sign(entry.entry_hash.as_bytes()).to_bytes());
@@ -1688,6 +1748,8 @@ impl AuditLedger {
                 entries: persisted_entries,
                 signing_key: None,
                 trusted_public_key: Some(trusted_key.to_bytes()),
+                ml_dsa_signing_key: None,
+                trusted_ml_dsa_public_key: None,
                 persistence: None,
             };
             if !persisted.verify_chain() {
@@ -1742,6 +1804,8 @@ impl AuditLedger {
                 entries: Self::load_entries_if_exists(&persistence.path)?,
                 signing_key: None,
                 trusted_public_key: Some(trusted_key.to_bytes()),
+                ml_dsa_signing_key: None,
+                trusted_ml_dsa_public_key: None,
                 persistence: None,
             };
             if !persisted.verify_chain() {
@@ -1790,17 +1854,45 @@ impl AuditLedger {
         self.append_decision(tool_name, [0; 32], SafetyClass::S0ReadOnly, None, verdict)
     }
 
-    /// Verify against the configured/trusted public key, never the key embedded in an entry.
+    /// Verify against the configured/trusted public keys, never a key embedded in an entry.
+    /// Each entry dispatches on its signed `alg`: Ed25519 entries need the Ed25519 trust
+    /// anchor, ML-DSA entries need the ML-DSA trust anchor, and a mixed chain needs both.
     pub fn verify_chain(&self) -> bool {
-        let Some(bytes) = self.trusted_public_key else { return false };
-        let Ok(key) = VerifyingKey::from_bytes(&bytes) else { return false };
-        self.verify_chain_with_trusted_key(&key)
+        if self.trusted_public_key.is_none() && self.trusted_ml_dsa_public_key.is_none() {
+            return false;
+        }
+        let ed_key = match self.trusted_public_key {
+            Some(bytes) => match VerifyingKey::from_bytes(&bytes) {
+                Ok(key) => Some(key),
+                Err(_) => return false,
+            },
+            None => None,
+        };
+        self.verify_chain_with_keys(ed_key.as_ref(), self.trusted_ml_dsa_public_key.as_ref())
     }
 
+    /// Ed25519-only verification against an explicit anchor. ML-DSA entries fail here;
+    /// use [`AuditLedger::verify_chain_with_trusted_ml_dsa_key`] or `verify_chain` for them.
     pub fn verify_chain_with_trusted_key(&self, trusted_key: &VerifyingKey) -> bool {
+        self.verify_chain_with_keys(Some(trusted_key), None)
+    }
+
+    /// ML-DSA-only verification against an explicit pkEncode anchor for `alg`.
+    pub fn verify_chain_with_trusted_ml_dsa_key(&self, alg: SignatureAlg, trusted_public_key: &[u8]) -> bool {
+        if dirgha_core::ml_dsa::ml_dsa_public_key_len(alg) != Some(trusted_public_key.len()) {
+            return false;
+        }
+        let trusted = (alg, trusted_public_key.to_vec());
+        self.verify_chain_with_keys(None, Some(&trusted))
+    }
+
+    fn verify_chain_with_keys(
+        &self,
+        ed_key: Option<&VerifyingKey>,
+        ml_key: Option<&(SignatureAlg, Vec<u8>)>,
+    ) -> bool {
         let mut expected_prev = "0".repeat(64);
         let mut used_nonces = BTreeSet::new();
-        let expected_public_key = hex::encode(trusted_key.to_bytes());
         for (index, entry) in self.entries.iter().enumerate() {
             if entry.hash_version != RUST_AUDIT_HASH_VERSION || entry.seq != index as u64 || entry.prev_hash != expected_prev {
                 return false;
@@ -1820,9 +1912,6 @@ impl AuditLedger {
             } else if entry.safety_class == SafetyClass::S2HardwareOrCritical && matches!(entry.verdict, GateVerdict::Allow { .. }) {
                 return false;
             }
-            if entry.ed25519_pubkey_hex != expected_public_key {
-                return false;
-            }
             let Ok(material) = audit_entry_material(entry) else { return false };
             let computed = blake3::hash(material.as_bytes()).to_hex().to_string();
             if computed != entry.entry_hash {
@@ -1832,8 +1921,33 @@ impl AuditLedger {
             if hex::encode(&signature_bytes) != entry.ed25519_sig_hex {
                 return false;
             }
-            let Ok(signature_array): Result<[u8; 64], _> = signature_bytes.try_into() else { return false };
-            if trusted_key.verify(entry.entry_hash.as_bytes(), &Signature::from_bytes(&signature_array)).is_err() {
+            // Dispatch on the entry's signed `alg` (absent = legacy Ed25519): the matching
+            // trust anchor must be present and the embedded key must be that anchor's key.
+            let Ok(alg) = SignatureAlg::resolve(entry.alg.as_deref()) else { return false };
+            let verified = match alg {
+                SignatureAlg::Ed25519 => {
+                    let Some(trusted) = ed_key else { return false };
+                    if entry.ed25519_pubkey_hex != hex::encode(trusted.to_bytes()) {
+                        return false;
+                    }
+                    let Ok(signature_array): Result<[u8; 64], _> = signature_bytes.clone().try_into() else { return false };
+                    trusted.verify(entry.entry_hash.as_bytes(), &Signature::from_bytes(&signature_array)).is_ok()
+                }
+                SignatureAlg::MlDsa44 | SignatureAlg::MlDsa65 => {
+                    let Some((trusted_alg, trusted_public_key)) = ml_key else { return false };
+                    if *trusted_alg != alg || entry.ed25519_pubkey_hex != hex::encode(trusted_public_key) {
+                        return false;
+                    }
+                    dirgha_core::verify_ml_dsa_signature(
+                        alg,
+                        trusted_public_key,
+                        entry.entry_hash.as_bytes(),
+                        &signature_bytes,
+                        b"",
+                    )
+                }
+            };
+            if !verified {
                 return false;
             }
             expected_prev = entry.entry_hash.clone();
@@ -1896,6 +2010,8 @@ impl AuditLedger {
                     entries: Self::load_entries(&path)?,
                     signing_key: None,
                     trusted_public_key: Some(trusted_key.to_bytes()),
+                    ml_dsa_signing_key: None,
+                    trusted_ml_dsa_public_key: None,
                     persistence: None,
                 };
                 if !ledger.verify_chain() {
@@ -1905,7 +2021,7 @@ impl AuditLedger {
                 Ok(ledger)
             });
         }
-        let ledger = Self { entries: Self::load_entries(path)?, signing_key: None, trusted_public_key: Some(trusted_key.to_bytes()), persistence: None };
+        let ledger = Self { entries: Self::load_entries(path)?, signing_key: None, trusted_public_key: Some(trusted_key.to_bytes()), ml_dsa_signing_key: None, trusted_ml_dsa_public_key: None, persistence: None };
         if !ledger.verify_chain() {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "Rust audit ledger BLAKE3/Ed25519 verification failed upon load"));
         }
@@ -1928,6 +2044,8 @@ impl AuditLedger {
                 entries: Self::load_entries(&path)?,
                 signing_key: None,
                 trusted_public_key: Some(trusted_key.to_bytes()),
+                ml_dsa_signing_key: None,
+                trusted_ml_dsa_public_key: None,
                 persistence: None,
             };
             if !ledger.verify_chain() {
@@ -2762,6 +2880,48 @@ mod tests {
     }
 
     #[test]
+    fn ml_dsa_audit_entries_sign_verify_and_tamper_fails() {
+        for (alg, seed, sig_hex_len) in [
+            (SignatureAlg::MlDsa44, [9u8; 32], 2420 * 2),
+            (SignatureAlg::MlDsa65, [10u8; 32], 3309 * 2),
+        ] {
+            let mut ledger = AuditLedger::with_ml_dsa_seed(alg, seed).unwrap();
+            ledger.append("recon", GateVerdict::Allow { rule_checked: "unit".into() });
+            ledger.append("dom_read", GateVerdict::Allow { rule_checked: "unit".into() });
+            assert!(ledger.verify_chain(), "ML-DSA ledger must verify under its trust anchor");
+            assert!(ledger.verify_chain_with_trusted_ml_dsa_key(alg, &MlDsaSigningKey::from_seed(alg, &seed).unwrap().public_key_bytes().to_vec()));
+            for entry in ledger.entries() {
+                assert_eq!(entry.alg.as_deref(), Some(alg.as_str()));
+                assert_eq!(entry.ed25519_sig_hex.len(), sig_hex_len);
+            }
+
+            // Wrong ML-DSA anchor fails; the Ed25519-only API fails closed on ML-DSA entries.
+            let wrong = MlDsaSigningKey::from_seed(alg, &[11u8; 32]).unwrap();
+            assert!(!ledger.verify_chain_with_trusted_ml_dsa_key(alg, wrong.public_key_bytes()));
+            assert!(!ledger.verify_chain_with_trusted_key(&SigningKey::from_bytes(&[12u8; 32]).verifying_key()));
+
+            // One flipped signature character fails the whole chain.
+            let mut tampered = ledger.clone();
+            let first = tampered.entries[0].ed25519_sig_hex.remove(0);
+            tampered.entries[0].ed25519_sig_hex.insert(0, if first == '0' { '1' } else { '0' });
+            assert!(!tampered.verify_chain());
+
+            // Swapping the signed alg breaks the entry hash and the dispatch.
+            let mut swapped = ledger.clone();
+            swapped.entries[0].alg = Some("ed25519".to_string());
+            assert!(!swapped.verify_chain());
+        }
+
+        // No regression: the Ed25519 ledger still seals and verifies, with no alg field.
+        let mut ed_ledger = AuditLedger::with_seed("unit-test");
+        ed_ledger.append("recon", GateVerdict::Allow { rule_checked: "unit".into() });
+        assert!(ed_ledger.verify_chain());
+        assert_eq!(ed_ledger.entries()[0].alg, None);
+        let json = serde_json::to_string(&ed_ledger.entries()[0]).unwrap();
+        assert!(!json.contains("\"alg\""), "legacy Ed25519 entries carry no alg: {json}");
+    }
+
+    #[test]
     fn legacy_audit_key_migrates_without_changing_its_public_key() {
         let test = TestWorkspace::new();
         fs::create_dir_all(test.keys_dir()).unwrap();
@@ -2886,18 +3046,343 @@ mod tests {
     }
 
     #[cfg(windows)]
+    struct WindowsLocalAllocation(*mut std::ffi::c_void);
+
+    #[cfg(windows)]
+    impl Drop for WindowsLocalAllocation {
+        fn drop(&mut self) {
+            #[link(name = "kernel32")]
+            unsafe extern "system" {
+                fn LocalFree(handle: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
+            }
+            unsafe {
+                LocalFree(self.0);
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    struct WindowsHandle(*mut std::ffi::c_void);
+
+    #[cfg(windows)]
+    impl Drop for WindowsHandle {
+        fn drop(&mut self) {
+            #[link(name = "kernel32")]
+            unsafe extern "system" {
+                fn CloseHandle(handle: *mut std::ffi::c_void) -> i32;
+            }
+            unsafe {
+                CloseHandle(self.0);
+            }
+        }
+    }
+
+    /// Load a SID (`TOKEN_USER` = 1 or `TOKEN_OWNER` = 4) from the current
+    /// process token, mirroring dirgha-core's test-only use of its private
+    /// token helpers. Both token info classes begin with the SID pointer.
+    #[cfg(windows)]
+    fn load_windows_token_sid(information_class: i32, sid_label: &str) -> Vec<usize> {
+        #[link(name = "advapi32")]
+        unsafe extern "system" {
+            fn OpenProcessToken(
+                process: *mut std::ffi::c_void,
+                desired_access: u32,
+                token: *mut *mut std::ffi::c_void,
+            ) -> i32;
+            fn GetTokenInformation(
+                token: *mut std::ffi::c_void,
+                information_class: i32,
+                information: *mut std::ffi::c_void,
+                information_length: u32,
+                return_length: *mut u32,
+            ) -> i32;
+            fn GetLengthSid(sid: *mut std::ffi::c_void) -> u32;
+            fn IsValidSid(sid: *mut std::ffi::c_void) -> i32;
+        }
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetCurrentProcess() -> *mut std::ffi::c_void;
+        }
+
+        const TOKEN_QUERY: u32 = 0x0000_0008;
+        let mut token = std::ptr::null_mut();
+        let opened = unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) };
+        assert_ne!(opened, 0, "OpenProcessToken failed for the {sid_label}");
+        let token = WindowsHandle(token);
+        let mut required = 0u32;
+        unsafe {
+            GetTokenInformation(token.0, information_class, std::ptr::null_mut(), 0, &mut required);
+        }
+        assert_ne!(required, 0, "GetTokenInformation failed for the {sid_label}");
+        let words = (required as usize).div_ceil(std::mem::size_of::<usize>());
+        let mut storage = vec![0usize; words];
+        let queried = unsafe {
+            GetTokenInformation(
+                token.0,
+                information_class,
+                storage.as_mut_ptr().cast(),
+                required,
+                &mut required,
+            )
+        };
+        assert_ne!(queried, 0, "GetTokenInformation failed for the {sid_label}");
+        let sid_pointer = unsafe { *storage.as_ptr() };
+        assert_ne!(sid_pointer, 0, "Windows token returned a null {sid_label}");
+        let sid = sid_pointer as *mut std::ffi::c_void;
+        let length = unsafe { GetLengthSid(sid) };
+        assert_ne!(length, 0, "GetLengthSid failed for the {sid_label}");
+        assert!(
+            u64::from(length) <= storage.len() as u64 * std::mem::size_of::<usize>() as u64,
+            "Windows token returned an oversized {sid_label}"
+        );
+        let sid_words = (length as usize).div_ceil(std::mem::size_of::<usize>());
+        let mut sid_storage = vec![0usize; sid_words];
+        unsafe {
+            std::ptr::copy_nonoverlapping(
+                sid_pointer as *const u8,
+                sid_storage.as_mut_ptr().cast::<u8>(),
+                length as usize,
+            );
+        }
+        assert_ne!(
+            unsafe { IsValidSid(sid_storage.as_mut_ptr().cast()) },
+            0,
+            "Windows token returned an invalid {sid_label}"
+        );
+        sid_storage
+    }
+
+    /// Assert, via the Windows security API directly (no shell, no
+    /// external tool), that `path` is owned by the current
+    /// user or the token owner, has a protected DACL with exactly two
+    /// explicit Allow/FullControl ACEs (current user + SYSTEM), no
+    /// inherited ACEs, and inheritance flags matching whether `path` is
+    /// a directory. Returns the raw owner SID bytes so the caller can
+    /// assert every path shares one owner, as the old shell-based test
+    /// did. Mirrors the T-218 fix in dirgha-core.
+    #[cfg(windows)]
+    fn assert_windows_private_acl(path: &Path) -> Vec<u8> {
+        #[link(name = "advapi32")]
+        unsafe extern "system" {
+            fn ConvertStringSidToSidW(string: *const u16, sid: *mut *mut std::ffi::c_void) -> i32;
+            fn EqualSid(first: *const std::ffi::c_void, second: *const std::ffi::c_void) -> i32;
+            fn GetAce(acl: *mut std::ffi::c_void, index: u32, ace: *mut *mut std::ffi::c_void) -> i32;
+            fn GetLengthSid(sid: *mut std::ffi::c_void) -> u32;
+            fn GetNamedSecurityInfoW(
+                object_name: *const u16,
+                object_type: i32,
+                security_information: u32,
+                owner: *mut *mut std::ffi::c_void,
+                group: *mut *mut std::ffi::c_void,
+                dacl: *mut *mut std::ffi::c_void,
+                sacl: *mut *mut std::ffi::c_void,
+                descriptor: *mut *mut std::ffi::c_void,
+            ) -> u32;
+            fn GetSecurityDescriptorControl(
+                descriptor: *const std::ffi::c_void,
+                control: *mut u16,
+                revision: *mut u32,
+            ) -> i32;
+            fn GetSecurityDescriptorDacl(
+                descriptor: *const std::ffi::c_void,
+                present: *mut i32,
+                dacl: *mut *mut std::ffi::c_void,
+                defaulted: *mut i32,
+            ) -> i32;
+        }
+
+        const SE_FILE_OBJECT: i32 = 1;
+        const OWNER_SECURITY_INFORMATION: u32 = 0x0000_0001;
+        const DACL_SECURITY_INFORMATION: u32 = 0x0000_0004;
+        const SE_DACL_PROTECTED: u16 = 0x1000;
+        const ACCESS_ALLOWED_ACE_TYPE: u8 = 0;
+        const OBJECT_INHERIT_ACE_FLAG: u8 = 0x01;
+        const CONTAINER_INHERIT_ACE_FLAG: u8 = 0x02;
+        const INHERITED_ACE_FLAG: u8 = 0x10;
+        const FILE_ALL_ACCESS: u32 = 0x001f_01ff;
+
+        #[repr(C)]
+        struct AclHeader {
+            _revision: u8,
+            _reserved: u8,
+            size: u16,
+            ace_count: u16,
+            _reserved_2: u16,
+        }
+        #[repr(C)]
+        struct AceHeader {
+            ace_type: u8,
+            ace_flags: u8,
+            ace_size: u16,
+        }
+        #[repr(C)]
+        struct AccessAllowedAce {
+            header: AceHeader,
+            mask: u32,
+            sid_start: u32,
+        }
+
+        let directory = path.is_dir();
+        let mut wide_path: Vec<u16> = path.as_os_str().encode_wide().collect();
+        assert!(!wide_path.contains(&0), "Windows ACL path contains a NUL character");
+        wide_path.push(0);
+
+        let mut owner = std::ptr::null_mut();
+        let mut _named_dacl = std::ptr::null_mut();
+        let mut descriptor = std::ptr::null_mut();
+        let status = unsafe {
+            GetNamedSecurityInfoW(
+                wide_path.as_ptr(),
+                SE_FILE_OBJECT,
+                OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+                &mut owner,
+                std::ptr::null_mut(),
+                &mut _named_dacl,
+                std::ptr::null_mut(),
+                &mut descriptor,
+            )
+        };
+        assert_eq!(status, 0, "GetNamedSecurityInfoW failed for {}: {status}", path.display());
+        let _descriptor_guard = WindowsLocalAllocation(descriptor);
+
+        assert!(!owner.is_null(), "GetNamedSecurityInfoW returned no owner for {}", path.display());
+        let owner_length = unsafe { GetLengthSid(owner) };
+        assert_ne!(owner_length, 0, "GetLengthSid failed for the owner of {}", path.display());
+        let owner_bytes: Vec<u8> =
+            unsafe { std::slice::from_raw_parts(owner.cast::<u8>(), owner_length as usize) }.to_vec();
+
+        // The owner is whatever the creating token stamps: the current user, or the token owner
+        // when that token is elevated (BUILTIN\Administrators). dirgha-core's
+        // is_current_windows_private_owner accepts either, and this test must agree with it.
+        let user_sid = load_windows_token_sid(1, "user SID");
+        let token_owner_sid = load_windows_token_sid(4, "token owner SID");
+        assert!(
+            unsafe { EqualSid(user_sid.as_ptr().cast(), owner) } != 0
+                || unsafe { EqualSid(token_owner_sid.as_ptr().cast(), owner) } != 0,
+            "unexpected owner for {} (expected the current user or the token owner)",
+            path.display()
+        );
+
+        let mut control = 0u16;
+        let mut _revision = 0u32;
+        assert_ne!(
+            unsafe { GetSecurityDescriptorControl(descriptor, &mut control, &mut _revision) },
+            0,
+            "GetSecurityDescriptorControl failed for {}",
+            path.display()
+        );
+        assert_ne!(
+            control & SE_DACL_PROTECTED,
+            0,
+            "DACL is not protected from inheritance for {}",
+            path.display()
+        );
+
+        let mut present = 0i32;
+        let mut dacl = std::ptr::null_mut();
+        let mut defaulted = 0i32;
+        assert_ne!(
+            unsafe { GetSecurityDescriptorDacl(descriptor, &mut present, &mut dacl, &mut defaulted) },
+            0,
+            "GetSecurityDescriptorDacl failed for {}",
+            path.display()
+        );
+        assert!(
+            present != 0 && !dacl.is_null() && defaulted == 0,
+            "no explicit DACL for {}",
+            path.display()
+        );
+
+        let acl_header = unsafe { &*dacl.cast::<AclHeader>() };
+        assert!(
+            acl_header.size >= std::mem::size_of::<AclHeader>() as u16,
+            "DACL is invalid for {}",
+            path.display()
+        );
+        let ace_count = u32::from(acl_header.ace_count);
+        assert_eq!(ace_count, 2, "DACL must contain exactly the current-user and SYSTEM entries for {}", path.display());
+
+        let system_sid_string: Vec<u16> = "S-1-5-18".encode_utf16().chain(Some(0)).collect();
+        let mut system_sid = std::ptr::null_mut();
+        assert_ne!(
+            unsafe { ConvertStringSidToSidW(system_sid_string.as_ptr(), &mut system_sid) },
+            0,
+            "ConvertStringSidToSidW failed for the SYSTEM SID"
+        );
+        let _system_sid_guard = WindowsLocalAllocation(system_sid);
+        let expected_flags = if directory {
+            OBJECT_INHERIT_ACE_FLAG | CONTAINER_INHERIT_ACE_FLAG
+        } else {
+            0
+        };
+        let mut seen_user = false;
+        let mut seen_system = false;
+        for index in 0..ace_count {
+            let mut ace = std::ptr::null_mut();
+            assert_ne!(
+                unsafe { GetAce(dacl, index, &mut ace) },
+                0,
+                "GetAce failed for {}",
+                path.display()
+            );
+            assert!(!ace.is_null(), "GetAce returned a null ACE for {}", path.display());
+            let header = unsafe { &*ace.cast::<AceHeader>() };
+            assert_eq!(
+                header.ace_type, ACCESS_ALLOWED_ACE_TYPE,
+                "ACE {index} for {} must be an access-allowed entry",
+                path.display()
+            );
+            assert_eq!(
+                header.ace_flags & INHERITED_ACE_FLAG,
+                0,
+                "ACE {index} for {} must not be inherited",
+                path.display()
+            );
+            assert_eq!(
+                header.ace_flags, expected_flags,
+                "ACE {index} for {} has the wrong inheritance flags",
+                path.display()
+            );
+            assert!(
+                header.ace_size >= std::mem::size_of::<AccessAllowedAce>() as u16,
+                "ACE {index} for {} is too small",
+                path.display()
+            );
+            let access_allowed = unsafe { &*ace.cast::<AccessAllowedAce>() };
+            assert_eq!(
+                access_allowed.mask, FILE_ALL_ACCESS,
+                "ACE {index} for {} must grant FullControl",
+                path.display()
+            );
+            let sid = std::ptr::addr_of!(access_allowed.sid_start).cast::<std::ffi::c_void>();
+            let sid_length = unsafe { GetLengthSid(sid.cast_mut()) };
+            assert!(
+                sid_length != 0 && 8u32.saturating_add(sid_length) <= u32::from(header.ace_size),
+                "ACE {index} for {} contains an invalid SID",
+                path.display()
+            );
+            if unsafe { EqualSid(user_sid.as_ptr().cast(), sid) } != 0 {
+                assert!(!seen_user, "duplicate current-user ACE for {}", path.display());
+                seen_user = true;
+            } else if unsafe { EqualSid(system_sid, sid) } != 0 {
+                assert!(!seen_system, "duplicate SYSTEM ACE for {}", path.display());
+                seen_system = true;
+            } else {
+                panic!("DACL for {} contains an unauthorized principal", path.display());
+            }
+        }
+        assert!(seen_user, "DACL for {} is missing the current user", path.display());
+        assert!(seen_system, "DACL for {} is missing SYSTEM", path.display());
+        owner_bytes
+    }
+
+    #[cfg(windows)]
     #[test]
     fn windows_audit_acl_owner_is_current_user_or_token_owner() {
         let test = TestWorkspace::new();
         let mut ledger = AuditLedger::open_workspace_with_home(&test.workspace, &test.home).unwrap();
         ledger.append_persisted("acl-test", GateVerdict::Allow { rule_checked: "TEST".into() }).unwrap();
         let location = test.trust_location();
-        let system_root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
-        let whoami = Command::new(PathBuf::from(&system_root).join("System32/whoami.exe"))
-            .args(["/user", "/fo", "csv", "/nh"])
-            .output().unwrap();
-        let whoami = String::from_utf8(whoami.stdout).unwrap();
-        let sid = whoami.split(',').nth(1).unwrap().trim().trim_matches('"').to_string();
         let paths = vec![
             test.workspace.join("data"),
             test.keys_dir(),
@@ -2907,61 +3392,15 @@ mod tests {
             location.anchor_path,
             location.tip_path,
         ];
-        let script = r#"
-$ErrorActionPreference = 'Stop'
-$paths = @($env:DIRGHA_ACL_TEST_PATHS | ConvertFrom-Json)
-$identities = @()
-$owners = @()
-foreach ($path in $paths) {
-  $acl = Get-Acl -LiteralPath $path
-  $owners += $acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value
-  foreach ($rule in @($acl.Access)) {
-    $identities += $rule.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value
-  }
-}
-$identities | Sort-Object -Unique
-$owners | Sort-Object -Unique | ForEach-Object { "OWNER=$_" }
-"TOKENOWNER=$([System.Security.Principal.WindowsIdentity]::GetCurrent().Owner.Value)"
-"#;
-        // Windows PowerShell 5.1 cannot autoload Microsoft.PowerShell.Security when the inherited
-        // PSModulePath also lists PowerShell 7 module directories, which is the case when the suite
-        // runs from a PowerShell 7 session or on a runner that installs PowerShell 7.
-        let windows_ps_module_path = format!(
-            "{}\\Documents\\WindowsPowerShell\\Modules;{}\\WindowsPowerShell\\Modules;{}\\system32\\WindowsPowerShell\\v1.0\\Modules",
-            std::env::var("USERPROFILE").unwrap_or_default(),
-            std::env::var("ProgramFiles").unwrap_or_else(|_| "C:\\Program Files".into()),
-            system_root,
-        );
-        let output = Command::new(PathBuf::from(&system_root).join("System32/WindowsPowerShell/v1.0/powershell.exe"))
-            .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script])
-            .env("DIRGHA_ACL_TEST_PATHS", serde_json::to_string(&paths).unwrap())
-            .env("PSModulePath", &windows_ps_module_path)
-            .output().unwrap();
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-        let lines: Vec<&str> = std::str::from_utf8(&output.stdout).unwrap().lines().filter(|line| !line.is_empty()).collect();
-        let mut identities: Vec<&str> = lines
-            .iter()
-            .copied()
-            .filter(|line| !line.starts_with("OWNER=") && !line.starts_with("TOKENOWNER="))
-            .collect();
-        let owners: Vec<&str> = lines.iter().copied().filter(|line| line.starts_with("OWNER=")).collect();
-        let token_owner = lines
-            .iter()
-            .find_map(|line| line.strip_prefix("TOKENOWNER="))
-            .expect("the script must report the token owner");
-        identities.sort();
-        let mut expected_identities = vec![sid.as_str(), "S-1-5-18"];
-        expected_identities.sort();
-        assert_eq!(identities, expected_identities);
-        // The owner is whatever the creating token stamps: the current user, or the token owner
-        // when that token is elevated (BUILTIN\Administrators). dirgha-core's
-        // is_current_windows_private_owner accepts either, and this test must agree with it.
-        assert_eq!(owners.len(), 1, "every hardened path must share one owner: {owners:?}");
-        let expected_owners = [format!("OWNER={sid}"), format!("OWNER={token_owner}")];
+        // Each path: owner is the current user or the token owner, DACL is
+        // protected, and the only ACEs are explicit FullControl entries for
+        // the current user and SYSTEM with no inherited ACEs (asserted in
+        // assert_windows_private_acl, mirroring dirgha-core's T-218 helper
+        // instead of shelling out to an external shell tool).
+        let owners: Vec<Vec<u8>> = paths.iter().map(|path| assert_windows_private_acl(path)).collect();
         assert!(
-            expected_owners.iter().any(|expected| expected == owners[0]),
-            "unexpected owner {}; expected the current user ({sid}) or the token owner ({token_owner})",
-            owners[0]
+            owners.iter().all(|owner| owner == &owners[0]),
+            "every hardened path must share one owner"
         );
     }
 

@@ -53,12 +53,16 @@ export interface StepVerdict {
 }
 
 /**
- * A receipt is `signed` when the payload carries a signature for it,
- * `unsigned` when one was recorded without a signature, and `missing` when the
- * step left no receipt at all. Absence is a state, not an omission: the UI says
- * so rather than leaving the reader to guess.
+ * The receipt a step left, in one of four states a reader can act on:
+ * `verified` when the payload carries both a signature and an explicit
+ * verification result for it, `signed` when it carries a signature nobody has
+ * recorded checking, `recorded` when a reference was left without a signature,
+ * and `missing` when the step left no receipt at all. A signature alone is
+ * never called verified: nobody in this pane has recomputed anything, and the
+ * Verify tab is where that answer comes from. Absence is a state, not an
+ * omission: the UI says so rather than leaving the reader to guess.
  */
-export type ReceiptState = "signed" | "unsigned" | "missing";
+export type ReceiptState = "recorded" | "signed" | "verified" | "missing";
 
 export interface StepReceipt {
   state: ReceiptState;
@@ -156,6 +160,31 @@ export function formatBound(bound: VerdictBound): string | null {
   return parts.length ? parts.join(" · ") : null;
 }
 
+// The verdict words that refuse outright, as opposed to escalating: the tool
+// did not run and no human was asked. ESCALATE is deliberately absent — it
+// waits for a person, and only becomes a refusal when that person (or the
+// approval window) says no, which is the `approval: "refused"` case below.
+const REFUSAL_LABELS = new Set([
+  "FORBIDDEN",
+  "REFUSE",
+  "REFUSED",
+  "DENY",
+  "DENIED",
+  "BLOCK",
+  "BLOCKED",
+]);
+
+/**
+ * Whether this verdict is a refusal: its own first-class outcome, rendered as
+ * refused rather than as a generic failure. A refusal word on the forbidden
+ * tone counts, and so does an escalation a human refused — `approval:
+ * "refused"` — because in both cases the action was stopped by the gate.
+ */
+export function isRefusalVerdict(verdict: StepVerdict): boolean {
+  if (verdict.approval === "refused") return true;
+  return verdict.tone === "forbidden" && REFUSAL_LABELS.has(verdict.label);
+}
+
 // Steps the gate stands in front of: a command, a tool call, and the file
 // change it produced. Reasoning, plans and messages are not actions; a test
 // result is the outcome of a command that is already shown as its own step.
@@ -250,7 +279,33 @@ function readVerdict(record: Record<string, unknown>): StepVerdict | null {
   };
 }
 
-function receiptFromRecord(record: Record<string, unknown>): StepReceipt {
+/**
+ * Whether a record states, in so many words, that this receipt was verified:
+ * a `verified` / `verificationValid` / `isVerified` flag, or a nested
+ * `verification` result saying it held. Presence of a signature is not enough
+ * — that is `signed`, a claim nobody here has checked.
+ */
+function receiptVerified(record: Record<string, unknown>): boolean {
+  if (
+    record.verified === true ||
+    record.verificationValid === true ||
+    record.isVerified === true
+  ) {
+    return true;
+  }
+  const nested = record.verification;
+  if (!isRecord(nested)) return false;
+  return (
+    nested.valid === true ||
+    nested.verified === true ||
+    nested.status === "verified"
+  );
+}
+
+function receiptFromRecord(
+  record: Record<string, unknown>,
+  verified: boolean,
+): StepReceipt {
   const signature = stringField(record, [
     "signature",
     "signatureValue",
@@ -266,7 +321,10 @@ function receiptFromRecord(record: Record<string, unknown>): StepReceipt {
     "receiptId",
   ]);
   return {
-    state: signature ? "signed" : "unsigned",
+    // Verified needs both halves: a signature to check and a recorded answer
+    // saying the check was done and held. A "verified" flag on an unsigned
+    // reference is still only a recorded reference.
+    state: signature ? (verified ? "verified" : "signed") : "recorded",
     ref,
     signer: stringField(record, [
       "signer",
@@ -285,13 +343,19 @@ function readReceipt(
 ): StepReceipt {
   const raw = payload.receipt ?? gate?.receipt;
   if (typeof raw === "string" && raw.trim()) {
-    return { state: "unsigned", ref: raw.trim(), signer: null, method: null };
+    return { state: "recorded", ref: raw.trim(), signer: null, method: null };
   }
-  if (isRecord(raw)) return receiptFromRecord(raw);
+  if (isRecord(raw)) {
+    // The verification answer may sit on the receipt itself or beside it in
+    // the gate record that carried it.
+    const verified =
+      receiptVerified(raw) || (gate ? receiptVerified(gate) : false);
+    return receiptFromRecord(raw, verified);
+  }
   // Older payloads record only the reference: still a receipt, not one this
   // pane can call signed.
   const loose = stringField(payload, ["receiptHash", "receiptId", "receiptDigest"]);
-  if (loose) return { state: "unsigned", ref: loose, signer: null, method: null };
+  if (loose) return { state: "recorded", ref: loose, signer: null, method: null };
   return { state: "missing", ref: null, signer: null, method: null };
 }
 
@@ -308,6 +372,57 @@ export function stepGovernance(item: Item): StepGovernance | null {
   const verdict =
     readVerdict(payload) ?? (nested ? readVerdict(nested) : null);
   return { verdict, receipt: readReceipt(payload, nested) };
+}
+
+/** The receipt a step left none of: absence stated, never implied. */
+export const MISSING_RECEIPT: StepReceipt = {
+  state: "missing",
+  ref: null,
+  signer: null,
+  method: null,
+};
+
+// How much a receipt state can be leaned on, for summarising a whole Turn:
+// a recorded check beats a bare signature, which beats an unsigned reference.
+const RECEIPT_RANK: Record<ReceiptState, number> = {
+  missing: 0,
+  recorded: 1,
+  signed: 2,
+  verified: 3,
+};
+
+/**
+ * The gate decision for a whole Turn, read from the steps the gate stood in
+ * front of in that Turn. The most restrictive verdict wins — one FORBIDDEN
+ * step makes the Turn's plan forbidden, whatever the allows around it said —
+ * and the receipt kept is the strongest any of those steps left. A Turn with
+ * no gated steps, or gated steps that recorded no verdict, keeps
+ * `verdict: null` and a missing receipt rather than borrowing an allow.
+ * Steps from other Turns never leak in.
+ */
+export function turnGovernance(
+  items: readonly Item[],
+  turnId: string,
+): StepGovernance {
+  let verdict: StepVerdict | null = null;
+  let receipt: StepReceipt = MISSING_RECEIPT;
+  for (const item of items) {
+    if (item.turnId !== turnId) continue;
+    const governance = stepGovernance(item);
+    if (!governance) continue;
+    if (
+      governance.verdict &&
+      (!verdict ||
+        verdictSeverity(governance.verdict.tone) >
+          verdictSeverity(verdict.tone))
+    ) {
+      verdict = governance.verdict;
+    }
+    if (RECEIPT_RANK[governance.receipt.state] > RECEIPT_RANK[receipt.state]) {
+      receipt = governance.receipt;
+    }
+  }
+  return { verdict, receipt };
 }
 
 /** A receipt's reference, short enough to sit in a dense row. */

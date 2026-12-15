@@ -12,6 +12,7 @@ description = "Core types, Generation-Bound Compact Agent-DOM, Xiryn sliding-win
 [dependencies]
 blake3 = { workspace = true }
 ed25519-dalek = { workspace = true }
+fips204 = { workspace = true }
 hex = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

@@ -1,0 +1,123 @@
+# Evidence surfaces vs the canonical receipt
+
+One canonical record exists: the `dirgha.decision-receipt/1` receipt signed
+in `src/evidence/decision-receipt.ts`, exported in a
+`dirgha.evidence-bundle/1` bundle. Every other surface below is a projection
+of (or a parallel record to) that receipt. This file states exactly what
+each surface emits so nobody has to guess where a field went. No format
+migration is forced by this audit: each surface keeps its own verifier, and
+the divergences are documented limitations, not silent gaps.
+
+## 1. Canonical receipt (CLI, Control Plane ingest, modules)
+
+- Record: `schema`, `receiptId?`, `actionId`, `actionDigest`
+  (`sha256:<base64url-or-hex>`), `decision`
+  (`ALLOW|DENY|INDETERMINATE|ESCALATE`), `reasonCode`, `policy` (object),
+  `approvals[]`, `obligations[]`, `evidenceRefs[]`, `outcomeRef|null`,
+  `issuedAt`, `issuer` (`key:sha256:<hex>` fingerprint or `null` before
+  signing), `fieldDigests?` (per-signed-field `sha256:<hex>` digests,
+  covered by the signature), `signature {alg:"Ed25519", kid, value}`.
+- Signature: Ed25519 over the RFC 8785 canonical payload (everything except
+  `signature`). Verifiers: canonical `verifyReceipt`/`verifyBundle` here and
+  the Control Plane mirror
+  (`packages/control-plane/src/evidence/verify.ts`, PEM keys).
+- Tamper errors name the field: `tampered field: decision` (etc.) from
+  `fieldDigests`, plus the legacy `signature verification failed`. Legacy
+  receipts without `fieldDigests` verify by signature alone. The Control
+  Plane mirror ignores `fieldDigests` (verdict identical, no field naming
+  yet — L6 owns that surface).
+- Truncation: a signed checkpoint
+  (`dirgha.evidence-checkpoint/1`: `count`, `headDigest`, `chainDigest`,
+  `createdAt`, `issuer`, `signature`) is written outside the ledger
+  directory on every `EvidenceLedger.append()` and embedded in JSON bundle
+  exports. Verification fails with `truncated:` when fewer receipts are
+  present than the checkpoint covers. JSONL export carries receipts only —
+  no checkpoint — so JSONL bundles cannot detect truncation by themselves.
+- DSSE: `exportDsseReceipt` wraps one signed receipt in a DSSE envelope
+  (PAE signature + inner receipt signature, both checked by
+  `verifyDsseReceipt`). Same key, PEM, offline.
+
+## 2. Gateway audit ledger ("gateway trace")
+
+- Code: `src/gateway/interceptor.ts` (`S2LedgerEntry`,
+  `verifyGatewayAuditLedger`).
+- Record per entry: `hashVersion:2`, `index`, `timestamp`, `tool`, `action`,
+  `target`, `verdict` (`ALLOW|ESCALATE|REFUSE`), `reason`, `prevHash`,
+  `hash`, `ed25519_pubkey_hex?`, `ed25519_sig_hex?` (hex keys, not PEM).
+- Chain: SHA-256 over a JSON-array material string
+  (`["dirgha-gateway-audit-v2", …]`); each entry signs its own `hash`.
+- Truncation: already detected — signed tip/high-water files live in the
+  audit-trust directory (`~/.dirgha/audit-trust/`), outside the data dir,
+  and verification fails closed when the ledger does not reach the tip.
+- vs canonical: no `actionDigest`, `policy`, `approvals`, `obligations`,
+  `evidenceRefs`, `outcomeRef`, `issuer`, or `reasonCode`. `verdict` uses
+  `REFUSE` where the canonical receipt uses `DENY`. It is a parallel
+  per-tool activity record, **not** a canonical receipt and not verifiable
+  by `verifyBundle`. Mapping, where it exists: `tool/action/target` ~
+  action subject, `verdict` ~ `decision` (vocabulary differs), `index` ~
+  ledger count, `hash` ~ checkpoint head.
+
+## 3. Rust host receipt
+
+- Code: `crates/dirgha-core/src/host.rs` (`Receipt`, `verify_receipt_chain`),
+  appended by `crates/dirgha-hostd`.
+- Record: `schema:"dirgha.host.receipt/v1"`, `seq`, `host_id`, `action_id`,
+  `verb`, `containment`, `command_digest` (BLAKE3 of the command; the
+  command itself is not stored), `exit_code|null`, `stdout_digest`,
+  `stderr_digest` (BLAKE3), `timed_out`, `duration_ms`,
+  `completed_at_unix`, `prev_hash`, `entry_hash`, `alg?`, hex public key and
+  signature fields (`ed25519_pubkey_hex`/`ed25519_sig_hex`, also used for
+  ML-DSA-44/65 encodings).
+- Chain: BLAKE3 over newline-joined chain material; signature over
+  `entry_hash`. Anchored segments (`crates/dirgha-core/src/segment.rs`):
+  signed segment heads + an anchor root let a verifier fail closed on a
+  missing segment, a count mismatch, or a head mismatch — i.e. truncation
+  of an anchored run is detected in the Rust surface already.
+- vs canonical: this is an execution-outcome record for a remote host, not
+  a policy decision record: no `decision`, `policy`, `approvals`,
+  `actionDigest`, or `outcomeRef` in canonical form; `command_digest` and
+  output digests have no canonical counterpart. It references the same
+  `action_id` an envelope carried. Not verifiable by `verifyBundle`; do not
+  feed host receipts into the canonical verifier (or vice versa).
+
+## 4. Policy trace documents
+
+- Code: `src/safety/lokahi-trace.ts` (`TraceDocument`,
+  `verifyTraceDocument`); used by `dirgha demo` and the control-plane API.
+- Record: `schemaVersion:"dirgha.lokahi-trace.v1"`, `traceId`, `createdAt`,
+  `workspace`, `entryCount`, `chainHead`, `entries[]`
+  (`seq`, `ts`, `kind`, `subject`, `verdict`
+  `ALLOW|REFUSE|ESCALATE|APPROVED|INFO`, `reason`, `detail`, `prevHash`,
+  `hash`), plus signer fingerprint/signature over the whole document.
+- Truncation: the signed summary binds `entryCount`+`chainHead`, so a
+  truncated tail fails (`chain_head_mismatch` or signature failure).
+- vs canonical: a trace is a sequence of policy events, not one decision
+  receipt: no `actionDigest`/`approvals`/`outcomeRef` binding per receipt.
+  Verdict vocabulary again uses `REFUSE`, not `DENY`.
+
+## 5. Module host bundles
+
+- Code: `src/modules/evidence-canonical.ts`.
+- `canonicalBundleToHostBundle` verifies a canonical bundle with the
+  pinned key, then flattens `evidenceRefs` (deep-cloned) under the single
+  shared `actionId`. Decisions, signatures, policy, and bundle metadata are
+  deliberately **not** carried into the host bundle — mapping is not module
+  verification. The reverse helpers only convert references; they create
+  and sign nothing.
+- Note the schema-string collision: the host bundle also uses
+  `dirgha.evidence-bundle/1` but shapes it as `{actionId, evidenceRefs}`,
+  which `verifyBundle` rejects (no `receipts` array). Same tag, different
+  shape — always check the shape before choosing a verifier.
+
+## Known limitations (accepted, documented)
+
+1. Four verdict vocabularies coexist (`DENY` canonical, `REFUSE` in the
+   gateway ledger and traces). No surface renames another surface's values.
+2. Key encodings differ per surface: PEM (canonical, CP, DSSE), raw hex
+   (gateway, Rust host). A public key from one surface is not directly
+   usable in another surface's verifier.
+3. Truncation detection exists per surface (canonical checkpoint, gateway
+   signed tips, Rust anchors, trace signed summary) but proofs do not
+   transfer across surfaces.
+4. The Control Plane mirror verifier does not yet name tampered fields or
+   check bundle checkpoints; verdicts still agree on accept/reject.

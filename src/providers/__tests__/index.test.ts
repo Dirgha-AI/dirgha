@@ -1,16 +1,37 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  AnthropicProvider,
+  ClusterProvider,
+  DeepSeekProvider,
+  DirghaProvider,
+  FireworksProvider,
+  GeminiProvider,
+  LlamaCppProvider,
+  Machine1Provider,
   NvidiaProvider,
+  OllamaProvider,
   OpenAIProvider,
   OpenRouterProvider,
+  ProviderError,
   ProviderRegistry,
 } from "../index.js";
+import {
+  CerebrasProvider,
+  CohereProvider,
+  GroqProvider,
+  MistralProvider,
+  PerplexityProvider,
+  TogetherProvider,
+  XaiProvider,
+  ZaiProvider,
+} from "../extra-providers.js";
 import { CUSTOM_PROVIDERS, CustomProvider } from "../custom-provider.js";
 import { routeModel } from "../dispatch.js";
 
 const originalCustomProviders = [...CUSTOM_PROVIDERS.entries()];
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   vi.useRealTimers();
   CUSTOM_PROVIDERS.clear();
   for (const [id, provider] of originalCustomProviders) CUSTOM_PROVIDERS.set(id, provider);
@@ -79,5 +100,77 @@ describe("ProviderRegistry", () => {
     const afterExpiry = registry.forModel("gpt-4o");
     expect(afterExpiry).not.toBe(first);
     expect(afterExpiry.id).toBe("openai");
+  });
+
+  it("constructs every remaining routed provider from registry config", () => {
+    const keyed = { apiKey: "sk-test-registry" };
+    const registry = new ProviderRegistry({
+      anthropic: keyed,
+      gemini: keyed,
+      fireworks: keyed,
+      deepseek: keyed,
+      mistral: keyed,
+      cohere: keyed,
+      cerebras: keyed,
+      together: keyed,
+      perplexity: keyed,
+      xai: keyed,
+      groq: keyed,
+      zai: keyed,
+      ollama: keyed,
+      llamacpp: keyed,
+      machine1: keyed,
+      cluster: keyed,
+      dirgha: keyed,
+    });
+
+    const cases: Array<[string, abstract new (...args: never[]) => unknown, string]> = [
+      ["claude-3-5-sonnet-20241022", AnthropicProvider, "anthropic"],
+      ["gemini-2.0-flash", GeminiProvider, "gemini"],
+      ["ollama/llama3.1", OllamaProvider, "ollama"],
+      ["llamacpp/qwen2.5-coder", LlamaCppProvider, "llamacpp"],
+      ["fireworks/accounts/fireworks/models/llama-v3p1-8b-instruct", FireworksProvider, "fireworks"],
+      ["deepseek/deepseek-chat", DeepSeekProvider, "deepseek"],
+      ["mistral/mistral-large-latest", MistralProvider, "mistral"],
+      ["cohere/command-a-03-2025", CohereProvider, "cohere"],
+      ["cerebras/llama-3.3-70b", CerebrasProvider, "cerebras"],
+      ["together/meta-llama/Llama-3.3-70B-Instruct-Turbo", TogetherProvider, "together"],
+      ["perplexity/sonar-pro", PerplexityProvider, "perplexity"],
+      ["xai/grok-3", XaiProvider, "xai"],
+      ["groq/llama-3.3-70b-versatile", GroqProvider, "groq"],
+      ["zai/glm-4.5", ZaiProvider, "zai"],
+      ["machine1:latest", Machine1Provider, "machine1"],
+      ["cluster/qwen3-32b", ClusterProvider, "cluster"],
+      ["dirgha/some-model", DirghaProvider, "dirgha"],
+    ];
+
+    for (const [model, cls, id] of cases) {
+      const provider = registry.forModel(model);
+      expect(provider, model).toBeInstanceOf(cls);
+      expect(provider.id, model).toBe(id);
+    }
+  });
+
+  it("constructs keyless local providers from an empty config", () => {
+    const registry = new ProviderRegistry();
+    expect(registry.forModel("ollama/llama3.1")).toBeInstanceOf(OllamaProvider);
+    expect(registry.forModel("llamacpp/qwen2.5-coder")).toBeInstanceOf(LlamaCppProvider);
+    expect(registry.forModel("machine1")).toBeInstanceOf(Machine1Provider);
+    expect(registry.forModel("local/qwen3-32b")).toBeInstanceOf(ClusterProvider);
+    expect(registry.forModel("dirgha/some-model")).toBeInstanceOf(DirghaProvider);
+  });
+
+  it("surfaces the provider's own missing-key error when a keyed provider has no config or env key", () => {
+    vi.stubEnv("ANTHROPIC_API_KEY", undefined);
+    const registry = new ProviderRegistry();
+    let thrown: unknown;
+    try {
+      registry.forModel("claude-3-5-sonnet-20241022");
+    } catch (err) {
+      thrown = err;
+    }
+    expect(thrown).toBeInstanceOf(ProviderError);
+    expect((thrown as ProviderError).provider).toBe("anthropic");
+    expect((thrown as ProviderError).message).toContain("ANTHROPIC_API_KEY is required");
   });
 });

@@ -38,10 +38,25 @@ data/*.jsonl
 coverage/
 .nyc_output/
 .playwright-cli/
+/.dirgha/stack-services.json
+/.dirgha/stack-services.json.*.tmp
+/.dirgha/stack.lock.json
+/.dirgha/stack.lock.json.*.tmp
+/.dirgha/stack.lock.previous.json
+/.dirgha/stack.lock.previous.json.*.tmp
+/.dirgha/stack-release.json
+/.dirgha/stack-release.json.*.tmp
 
 # Local release evidence and generated Windows metadata
 /verification/
 /Microsoft/
+
+# Generated data-room evidence bundles (scripts/data-room.mjs)
+/data-room/
+
+# Generated SBOM release artefacts (scripts/sbom.mjs) — attach to the release,
+# do not commit
+/sbom/
 
 # Private deployment and infrastructure configs (never publish to public Dirgha-AI/dirgha)
 docker-compose.private-stack.yml

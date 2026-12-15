@@ -38,7 +38,8 @@ specs/                JSON Schemas & Rust adapter traits (incl. GPU_PROVIDER_SCH
 src/
 ├── kernel/           agent loop, message types, event stream, projection
 ├── safety/           modules-config, lokahi-runtime, policy (WASM gate), ahimsa-bridge
-├── security/         arniko-bridge (SARIF v2.1.0), skill scanner
+├── security/         builtin secret scanner, skill scanner (scan engine lives in modules/arniko/)
+├── modules/arniko/   scan profiles, local scan engine + SARIF v2.1.0, findings evidence adapter
 ├── gpu/              Open GPU Cloud Market (RunPod/Modal/Lambda/Vast + third-party provider-spec)
 ├── providers/        wire transports + provider classes; rate-limit middleware
 ├── intelligence/     model catalogue, cost tracker, error classifier, models refresh

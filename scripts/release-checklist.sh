@@ -10,6 +10,8 @@
 #   5. CHANGELOG is up to date
 #   6. Version tag doesn't exist yet
 #   7. dist/ is committed
+#   8. SBOM (CycloneDX + SPDX via scripts/sbom.mjs; needs Syft — T-159)
+#   9. cosign signing placeholder (warns until cosign + identity land — T-159)
 #
 # Exit: 0 if all pass, 1 if any fail.
 set -euo pipefail
@@ -133,6 +135,40 @@ check "dist/ is committed" bash -c "
   fi
   exit 0
 "
+
+# 8. SBOM generation (CycloneDX + SPDX via Syft; docs/SUPPLY-CHAIN.md)
+if [ "$DRY_RUN" = true ]; then
+  echo -e "${YELLOW}[*]${NC} DRY RUN — skipping SBOM (run node scripts/sbom.mjs manually)"
+else
+  check "SBOM via Syft (sbom.mjs)" bash -c "
+    cd '$ROOT'
+    node scripts/sbom.mjs > /tmp/dirgha-release-sbom.log 2>&1 || {
+      echo 'ERROR: SBOM generation failed (is Syft installed?)' >&2
+      cat /tmp/dirgha-release-sbom.log >&2
+      exit 1
+    }
+    exit 0
+  "
+fi
+
+# 9. cosign signing placeholder (T-159) — warns, does not gate, until cosign
+# and a signing identity (key pair or keyless OIDC) are in place. See
+# docs/SUPPLY-CHAIN.md for the exact sign/verify commands. Never commit a
+# private signing key (*.key is gitignored).
+echo ""
+echo "cosign signing (placeholder):"
+if command -v cosign >/dev/null 2>&1; then
+  if [ -n "${COSIGN_KEY:-}" ]; then
+    echo "  cosign found and COSIGN_KEY set — sign release artefacts before publishing:"
+    echo "    cosign sign-blob --key \$COSIGN_KEY --output-signature <artefact>.sig <artefact>"
+  else
+    echo "  cosign found but COSIGN_KEY unset — signing identity missing (needs-a-credential)"
+  fi
+else
+  echo "  cosign NOT FOUND — signing skipped (needs-a-tool; see docs/SUPPLY-CHAIN.md)"
+fi
+echo "  keyless: cosign sign-blob --yes --output-signature <artefact>.sig <artefact>"
+echo "  verify:  cosign verify-blob --key cosign.pub --signature <artefact>.sig <artefact>"
 
 # Summary
 echo ""

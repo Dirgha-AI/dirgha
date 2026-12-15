@@ -543,6 +543,7 @@ export class AcpHost {
       chainHead: head.hash,
       entries: session.entries,
       signature_algorithm: "RFC8785-Ed25519",
+      alg: "ed25519",
       signer_key_fingerprint: key.keyFingerprint,
     };
     const signature = signCanonical(body, privateKey);

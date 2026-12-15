@@ -4,8 +4,23 @@ import { stat } from "node:fs/promises";
 import { resolve } from "node:path";
 import { spawn } from "node:child_process";
 import { jsonRequest, IntegrationError } from "./http.js";
+import { resolveArnikoScanProfile } from "../modules/arniko/scan-profile.js";
 import type { ConnectorFn } from "../utils/safe-fetch.js";
 import type { DnsLookupFn } from "../utils/url-guard.js";
+
+/**
+ * One scanner row as reported by the Arniko service. Preserved verbatim so
+ * coverage (which scanners ran, their versions, which skipped/failed) is
+ * never dropped on the way into Dirgha evidence.
+ */
+export interface ArnikoServiceScannerReport {
+  tool?: string;
+  id?: string;
+  version?: string | null;
+  status?: string;
+  findings?: number;
+  [key: string]: unknown;
+}
 
 export interface Finding {
   id: string;
@@ -16,6 +31,16 @@ export interface Finding {
   reason: string;
   tool?: string;
   ruleId?: string;
+  /**
+   * Analysis state reported by the service (`present`, `reachable`, …).
+   * Preserved as-is: a `reachable` finding must never be flattened into
+   * an unqualified finding an evidence consumer reads as `unknown`.
+   */
+  state?: string;
+  /** Recorded graph path when the service provides one; preserved verbatim. */
+  path?: unknown;
+  /** State support (how the state was established); preserved verbatim. */
+  stateSupport?: unknown;
 }
 
 export interface ScanResult {
@@ -24,6 +49,15 @@ export interface ScanResult {
   taskId: string;
   status: "completed" | "failed" | "cancelled" | "skipped";
   reason?: string;
+  /** Scanner census from the service, when reported. */
+  scanners?: ArnikoServiceScannerReport[];
+  summary?: ScanFindingsResponseSummary;
+  /**
+   * True only when the service reported a scanner census and every
+   * reported scanner completed. `passed` requires this: a scan with no
+   * reported coverage, or any skipped/failed scanner, is never clean.
+   */
+  coverageComplete: boolean;
 }
 
 interface ScanStartResponse {
@@ -38,6 +72,13 @@ interface ScanStatusResponse {
   error?: string;
 }
 
+interface ScanFindingsResponseSummary {
+  total?: number;
+  bySeverity?: Record<string, number>;
+  byTool?: Record<string, number>;
+  [key: string]: unknown;
+}
+
 interface ScanFindingsResponse {
   scanId: string;
   status: string;
@@ -49,7 +90,12 @@ interface ScanFindingsResponse {
     file?: string;
     line?: number;
     ruleId?: string;
+    state?: string;
+    path?: unknown;
+    stateSupport?: unknown;
   }>;
+  scanners?: ArnikoServiceScannerReport[];
+  summary?: ScanFindingsResponseSummary;
 }
 
 export interface ArnikoClientOptions {
@@ -105,6 +151,11 @@ export function createArnikoClient(opts: ArnikoClientOptions = {}) {
       const info = await stat(abs).catch(() => undefined);
       if (!info?.isDirectory()) throw new IntegrationError(`Repository path does not exist or is not a directory: ${path}`);
 
+      // Default tool set from the single scan-profile definition (the
+      // `service` profile mirrors the service's own DEFAULT_TOOLS), never
+      // a list hardcoded in this client.
+      const serviceProfile = resolveArnikoScanProfile("service");
+      const defaultTools = serviceProfile && "tools" in serviceProfile ? [...serviceProfile.tools] : [];
       const started = await jsonRequest<ScanStartResponse>({
         baseUrl,
         path: "/api/arniko/scans",
@@ -113,7 +164,7 @@ export function createArnikoClient(opts: ArnikoClientOptions = {}) {
         body: {
           targetType: "repo",
           targetId: abs,
-          tools: scanOpts.tools ?? ["opengrep", "trufflehog"],
+          tools: scanOpts.tools ?? defaultTools,
           ...(projectId ? { projectId } : {}),
         },
         timeoutMs,
@@ -163,16 +214,51 @@ export function createArnikoClient(opts: ArnikoClientOptions = {}) {
         reason: finding.description ?? finding.title,
         tool: finding.tool,
         ruleId: finding.ruleId,
+        // Preserve the analysis verdict and any recorded graph path —
+        // lane L4 found this mapping previously dropped both, which
+        // downgraded reachable findings to unqualified ones downstream.
+        ...(finding.state !== undefined ? { state: finding.state } : {}),
+        ...(finding.path !== undefined ? { path: finding.path } : {}),
+        ...(finding.stateSupport !== undefined ? { stateSupport: finding.stateSupport } : {}),
       }));
-      const passed = status === "completed" && !findings.some((finding) => finding.severity === "critical" || finding.severity === "high");
+
+      // Never clean-from-missing: a pass needs the service's scanner
+      // census to show every scanner completed. Absent census or any
+      // skipped/failed scanner means coverage is unproven — not passed.
+      const scanners = Array.isArray(result.scanners) ? result.scanners : undefined;
+      const coverageComplete =
+        scanners !== undefined &&
+        scanners.length > 0 &&
+        scanners.every((s) => s.status === "completed");
+      const hasBlockingFinding = findings.some(
+        (finding) => finding.severity === "critical" || finding.severity === "high",
+      );
+      const passed = status === "completed" && coverageComplete && !hasBlockingFinding;
 
       const finalStatus = status as ScanResult["status"];
+      let coverageReason: string | undefined;
+      if (finalStatus === "completed" && !coverageComplete) {
+        coverageReason =
+          scanners === undefined || scanners.length === 0
+            ? "Arniko scan completed but reported no scanner coverage census; the target is not proven clean."
+            : `Arniko scan completed with incomplete scanner coverage (${scanners
+                .filter((s) => s.status !== "completed")
+                .map((s) => `${s.tool ?? s.id ?? "unknown"}:${s.status ?? "unknown"}`)
+                .join(", ")}); the target is not proven clean.`;
+      }
       return {
         passed,
         findings,
         taskId: started.scanId,
         status: finalStatus,
-        ...(finalStatus !== "completed" ? { reason: scanError ?? `Arniko scan ended with status ${finalStatus}.` } : {}),
+        coverageComplete,
+        ...(scanners !== undefined ? { scanners } : {}),
+        ...(result.summary !== undefined ? { summary: result.summary } : {}),
+        ...(finalStatus !== "completed"
+          ? { reason: scanError ?? `Arniko scan ended with status ${finalStatus}.` }
+          : coverageReason
+            ? { reason: coverageReason }
+            : {}),
       };
     },
 

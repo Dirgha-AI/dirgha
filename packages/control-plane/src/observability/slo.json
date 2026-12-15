@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "service": "dirgha-control-plane",
+  "definitions": [
+    {
+      "id": "availability",
+      "name": "API availability",
+      "description": "Share of requests not answered with a 5xx status, since process start.",
+      "metric": "availability",
+      "comparator": "gte",
+      "target": 0.999,
+      "warnThreshold": 0.9995,
+      "unit": "ratio"
+    },
+    {
+      "id": "p95_latency",
+      "name": "p95 request latency",
+      "description": "95th percentile of HTTP request latency over the retained observation window.",
+      "metric": "p95LatencySeconds",
+      "comparator": "lte",
+      "target": 1,
+      "warnThreshold": 0.5,
+      "unit": "seconds"
+    },
+    {
+      "id": "error_rate",
+      "name": "HTTP error rate",
+      "description": "Share of requests answered with a 5xx status, since process start.",
+      "metric": "errorRate",
+      "comparator": "lte",
+      "target": 0.01,
+      "warnThreshold": 0.005,
+      "unit": "ratio"
+    },
+    {
+      "id": "audit_continuity_max_age",
+      "name": "Audit continuity freshness",
+      "description": "Age of the newest entry in the audit (trace) ledger; an empty ledger has no value.",
+      "metric": "auditLastEntryAgeSeconds",
+      "comparator": "lte",
+      "target": 900,
+      "warnThreshold": 450,
+      "unit": "seconds"
+    },
+    {
+      "id": "receipt_verification_success",
+      "name": "Offline receipt verification success",
+      "description": "Share of offline receipt verifications whose verdict was valid.",
+      "metric": "receiptVerificationSuccessRate",
+      "comparator": "gte",
+      "target": 0.99,
+      "warnThreshold": 0.995,
+      "unit": "ratio"
+    }
+  ]
+}

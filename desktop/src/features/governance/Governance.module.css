@@ -4,7 +4,10 @@
    not a warning and must not read like one. */
 
 .verdict {
+  display: inline-flex;
   flex: 0 0 auto;
+  align-items: center;
+  gap: 4px;
   padding: 1px 6px;
   border: 1px solid transparent;
   border-radius: var(--radius-pill);
@@ -52,6 +55,20 @@
 
 .receipt[data-state="signed"] {
   color: var(--text-secondary);
+}
+
+/* Verified is the receipt state a reader can lean on, so it takes the success
+   colour the ALLOW verdict uses — and its label, never the colour alone. */
+.receipt[data-state="verified"] {
+  color: var(--success);
+}
+
+.receipt[data-state="recorded"] {
+  color: var(--text-tertiary);
+}
+
+.verdict svg {
+  flex: 0 0 auto;
 }
 
 .receipt[data-state="missing"] {

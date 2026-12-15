@@ -12,6 +12,8 @@ import type { AppContext, RequestContext } from "./http/context.ts";
 import type { AppConfig } from "./config.ts";
 import type { Repository } from "./db/repository.ts";
 import { EventBus } from "./events/bus.ts";
+import { AlertEvaluator } from "./observability/alerts.ts";
+import { MetricsRegistry } from "./observability/metrics.ts";
 import { registerRoutes } from "./routes.ts";
 import { createStaticHandler } from "./static.ts";
 
@@ -22,6 +24,9 @@ export interface CreateAppOptions {
   repo: Repository;
   events?: EventBus;
   now?: () => Date;
+  /** Observability state; a fresh pair is created when not supplied. */
+  metrics?: MetricsRegistry;
+  alerts?: AlertEvaluator;
 }
 
 export interface ControlPlaneApp {
@@ -80,13 +85,35 @@ export function createApp(options: CreateAppOptions): ControlPlaneApp {
   const events = options.events ?? new EventBus();
   const now = options.now ?? (() => new Date());
   const router = new Router();
-  const ctx: AppContext = { config: options.config, repo: options.repo, events, router, now };
+  const metrics = options.metrics ?? new MetricsRegistry();
+  const alerts = options.alerts ?? new AlertEvaluator();
+  const ctx: AppContext = { config: options.config, repo: options.repo, events, router, now, metrics, alerts };
   const staticFiles = options.config.staticDir ? createStaticHandler(options.config.staticDir) : null;
   registerRoutes(router, ctx);
 
   const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const startedAt = Date.now();
     const requestId = randomUUID();
+    // Record exactly once, on whichever exit path runs first. The label is the
+    // matched route pattern (or "unmatched"), never the raw path, so ids and
+    // attacker-chosen URLs cannot grow the series space. Metrics must never
+    // break a request, hence the swallow.
+    let routePattern = "unmatched";
+    let recorded = false;
+    const recordRequest = (): void => {
+      if (recorded) return;
+      recorded = true;
+      try {
+        metrics.recordRequest({
+          method: req.method ?? "GET",
+          route: routePattern,
+          status: res.statusCode,
+          durationMs: Date.now() - startedAt,
+        });
+      } catch {
+        // Observability is a passenger, never the driver.
+      }
+    };
     res.setHeader("x-request-id", requestId);
     res.setHeader("x-content-type-options", "nosniff");
     res.setHeader("x-frame-options", "DENY");
@@ -107,6 +134,7 @@ export function createApp(options: CreateAppOptions): ControlPlaneApp {
     if (req.method === "OPTIONS") {
       res.writeHead(204);
       res.end();
+      recordRequest();
       return;
     }
 
@@ -117,10 +145,13 @@ export function createApp(options: CreateAppOptions): ControlPlaneApp {
     } catch (error) {
       if (error instanceof MethodNotAllowed) {
         sendJson(res, 405, { error: { code: error.code, message: error.message } });
+        recordRequest();
         return;
       }
+      recordRequest();
       throw error;
     }
+    if (route) routePattern = route.pattern;
 
     try {
       if (!route) {
@@ -169,6 +200,7 @@ export function createApp(options: CreateAppOptions): ControlPlaneApp {
         sendJson(res, 500, { error: { code: "internal_error", message: "Internal server error" } });
       }
     } finally {
+      recordRequest();
       if (process.env.DIRGHA_CP_DEBUG === "1") {
         process.stderr.write(
           `[control-plane] ${req.method} ${url.pathname} ${res.statusCode} ${Date.now() - startedAt}ms\n`,

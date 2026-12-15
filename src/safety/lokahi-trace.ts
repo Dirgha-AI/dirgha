@@ -11,6 +11,20 @@
  * which means a trace produced offline verifies byte-for-byte on the server
  * and vice versa.
  *
+ * Head attestation (T-132): the Ed25519 signature covers the whole RFC 8785
+ * canonical document except `signature`, so `entries`, `entryCount` (the
+ * step-count analogue) and `chainHead` (the head analogue) are all inside the
+ * signed body. A bare hash chain cannot detect tail truncation - any prefix
+ * is itself a valid chain (the Five-Plane paper measures 88.2% tamper
+ * detection for a bare chain versus 100% with head attestation) - but here a
+ * truncated tail fails closed either way: leaving `entryCount`/`chainHead`
+ * stale trips `chain_head_mismatch`, and repairing them changes the signed
+ * body and fails Ed25519. There is therefore no separate head-attestation
+ * field to add; the signed summary already binds the head. The guarantee
+ * rests on the verifier's trusted public key and on the signing private key
+ * staying secret. See `docs/demo.md` and
+ * `src/safety/__tests__/lokahi-trace-head-attestation.test.ts`.
+ *
  * Licensed under the Apache License, Version 2.0.
  */
 

@@ -31,6 +31,11 @@ const BOOLEAN_FLAGS = new Set<string>([
   "no-gpu",
   "sarif",
   "all",
+  // Sandbox network opt-in/out are switches, not value carriers: without
+  // this entry `--sandbox-allow-network "prompt"` would swallow the
+  // prompt as the flag's value. (--sandbox itself takes a value.)
+  "sandbox-allow-network",
+  "sandbox-deny-network",
 ]);
 
 export function parseFlags(argv: string[]): ParsedFlags {

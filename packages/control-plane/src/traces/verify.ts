@@ -11,7 +11,7 @@
  * document. Any missing, malformed or unsupported field fails closed.
  */
 
-import { canonicalizeJcs, sha256Hex, verifyManifest } from "../lib/crypto.ts";
+import { canonicalizeJcs, resolveSignatureAlg, sha256Hex, verifyManifest } from "../lib/crypto.ts";
 
 export const TRACE_SCHEMA_VERSION = "dirgha.lokahi-trace.v1" as const;
 export const TRACE_SIGNATURE_ALGORITHM = "RFC8785-Ed25519" as const;
@@ -126,6 +126,21 @@ export function verifyTraceBundle(input: unknown, publicKeyPem?: string): TraceV
       checkedCount: checked,
       failedIndex: entries.length - 1,
     });
+  }
+
+  // Dispatch on the signed `alg` field before the legacy composite name: unknown
+  // algorithms fail closed, reserved ML-DSA identifiers are an explicit unimplemented
+  // error (never an Ed25519 fallback), and a legacy bundle with no `alg` resolves to
+  // Ed25519 under its original signed bytes.
+  const algResolution = resolveSignatureAlg(document.alg);
+  if (!algResolution.ok) {
+    return {
+      valid: false,
+      chainValid: true,
+      signatureValid: false,
+      checkedCount: checked,
+      reason: algResolution.reason,
+    };
   }
 
   if (document.signature_algorithm !== TRACE_SIGNATURE_ALGORITHM) {

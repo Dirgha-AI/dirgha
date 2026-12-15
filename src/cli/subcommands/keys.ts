@@ -3,8 +3,9 @@
  * `~/.dirgha/keys.json` (mode 0600).
  *
  * Mirrors the `/keys` slash but is callable non-interactively from
- * shells and scripts. `list` masks values; `get` prints the raw value
- * (supported but noisy by design so nobody leans on it). `set` writes
+ * shells and scripts. `list` masks values; `get` masks by default and
+ * prints the raw value only with explicit `--raw` (plus a stderr warning).
+ * `set` writes
  * the file with a 0600 chmod. `clear` removes one key or everything
  * when given `all`.
  */
@@ -35,8 +36,22 @@ async function read(): Promise<KeyStore> {
 
 async function write(store: KeyStore): Promise<void> {
   const path = keyPath();
-  await mkdir(join(homedir(), '.dirgha'), { recursive: true });
+  await mkdir(join(homedir(), '.dirgha'), { recursive: true, mode: 0o700 });
   await writePrivateFile(path, JSON.stringify(store, null, 2) + '\n');
+}
+
+/** True when `name` is a recognised provider env var (case-insensitive). */
+export function isKnownKeyName(name: string): boolean {
+  const upper = name.toUpperCase();
+  return KNOWN_PROVIDERS.some((envVar) => envVar.toUpperCase() === upper);
+}
+
+/** Message for a refused unknown key name, listing the valid names. */
+export function unknownKeyMessage(name: string): string {
+  return (
+    `Unknown key name "${name}". Valid key names: ${KNOWN_PROVIDERS.join(', ')}. ` +
+    `Refusing to store it; pass --force to store an unknown name anyway.\n`
+  );
 }
 
 function mask(value: string): string {
@@ -76,8 +91,8 @@ function usage(): string {
   return [
     'usage:',
     '  dirgha keys list                       List env + stored + pool (masked)',
-    '  dirgha keys set <ENV> <value>          Set the legacy single-slot key',
-    '  dirgha keys get <ENV>                  Print the raw value (avoid)',
+    '  dirgha keys set <ENV> <value> [--force]  Set the legacy single-slot key (unknown names need --force)',
+    '  dirgha keys get <ENV> [--raw]           Print masked value (--raw prints the full secret and warns)',
     '  dirgha keys clear <ENV|all>            Remove a key (or all)',
     '  dirgha keys pool add <ENV> <value> [--label=…] [--priority=N]',
     '                                         Add an entry to the multi-key pool',
@@ -153,6 +168,10 @@ async function runPool(args: string[]): Promise<number> {
     const envName = (args[1] ?? '').toUpperCase();
     const value = args[2];
     if (!envName || !value) { stderr.write(`${usage()}\n`); return 1; }
+    if (!args.includes('--force') && !isKnownKeyName(envName)) {
+      stderr.write(unknownKeyMessage(envName));
+      return 2;
+    }
     const entry = await addEntry(envName, value, { label: parseLabel(args), priority: parsePriority(args) });
     stdout.write(`${style(defaultTheme.success, '✓')} pool[${envName}] += ${entry.label} (id=${entry.id}, prio=${entry.priority})\n`);
     return 0;
@@ -181,22 +200,35 @@ export const keysSubcommand: Subcommand = {
   name: 'keys',
   description: 'Manage BYOK API keys at ~/.dirgha/keys.json',
   async run(argv): Promise<number> {
-    const [op, envVar, value] = argv;
+    const [op, envVar] = argv;
+    if (op === '--help' || op === '-h' || op === 'help') {
+      stdout.write(`${usage()}\n`);
+      return 0;
+    }
     if (!op || op === 'list') return runList();
 
     if (op === 'pool') return runPool(argv.slice(1));
 
     if (op === 'set') {
-      if (!envVar || !value) { stderr.write(`${usage()}\n`); return 1; }
+      // `--force` may appear anywhere in the tail; strip it before taking
+      // the positional <ENV> <value> pair.
+      const force = argv.includes('--force');
+      const positional = argv.slice(1).filter((a) => a !== '--force');
+      const [setEnvVar, setValue] = positional;
+      if (!setEnvVar || !setValue) { stderr.write(`${usage()}\n`); return 1; }
+      if (!force && !isKnownKeyName(setEnvVar)) {
+        stderr.write(unknownKeyMessage(setEnvVar));
+        return 2;
+      }
       const store = await read();
-      store[envVar] = value;
+      store[setEnvVar] = setValue;
       await write(store);
-      stdout.write(`${style(defaultTheme.success, '✓')} stored ${envVar} (${mask(value)})\n`);
+      stdout.write(`${style(defaultTheme.success, '✓')} stored ${setEnvVar} (${mask(setValue)})\n`);
 
       // NVIDIA key: probe with llama-3.3-70b (not kimi/minimax — they hang on standard NIM tier)
-      if (envVar === 'NVIDIA_API_KEY' || envVar === 'NVIDIA_API_KEY_2') {
+      if (setEnvVar === 'NVIDIA_API_KEY' || setEnvVar === 'NVIDIA_API_KEY_2') {
         stdout.write(style(defaultTheme.muted, '  verifying key against NVIDIA NIM…\n'));
-        const verified = await verifyNvidiaKey(value);
+        const verified = await verifyNvidiaKey(setValue);
         if (verified === true) {
           stdout.write(`${style(defaultTheme.success, '  ✓ NIM reachable — key is valid')}\n`);
         } else if (verified === 'timeout') {
@@ -214,7 +246,12 @@ export const keysSubcommand: Subcommand = {
       const store = await read();
       const v = store[envVar] ?? process.env[envVar];
       if (!v) { stderr.write(`${envVar} is not set.\n`); return 1; }
-      stdout.write(`${v}\n`);
+      if (argv.includes('--raw')) {
+        stderr.write('warning: printing the full secret to stdout — it may land in shell history, logs, or transcripts. Prefer `dirgha keys list` (masked) or env injection.\n');
+        stdout.write(`${v}\n`);
+      } else {
+        stdout.write(`${mask(v)}\n`);
+      }
       return 0;
     }
 

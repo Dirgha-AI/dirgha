@@ -5,7 +5,9 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { initI18n } from "../../app/i18n";
+import type { TurnPlanState } from "../../app/workspaceState";
 import type { GoalOutcome, Item, Turn } from "../../generated/app-server";
+import type { StepGovernance } from "../governance/verdict";
 import { buildConversationTurns } from "./conversationModel";
 import type { TranscriptMode } from "./transcriptMode";
 import { TurnBlock } from "./TurnBlock";
@@ -81,8 +83,11 @@ interface TurnView {
   selectedItemId?: string | null;
   following?: boolean;
   goalOutcome?: GoalOutcome | null;
+  plan?: TurnPlanState | null;
+  planGovernance?: StepGovernance | null;
   onSelectItem?: (itemId: string) => void;
   onOpenInspector?: (tab?: string) => void;
+  onConfigureModel?: () => void;
 }
 
 function turnBlock(items: Item[], view: TurnView = {}) {
@@ -112,6 +117,9 @@ function turnBlock(items: Item[], view: TurnView = {}) {
       onRespondToApproval={vi.fn()}
       onRetryTurn={vi.fn()}
       onCancelQueuedTurn={vi.fn()}
+      onConfigureModel={view.onConfigureModel}
+      plan={view.plan ?? null}
+      planGovernance={view.planGovernance ?? null}
     />
   );
 }
@@ -576,7 +584,7 @@ describe("TurnBlock", () => {
       document.querySelector('[data-verdict="unmeasurable"]'),
     ).not.toBeNull();
     // A signed receipt shows its short hash; the rest say so.
-    expect(screen.getByText("receipt").closest("[data-state]")?.getAttribute("data-state")).toBe(
+    expect(screen.getByText("signed").closest("[data-state]")?.getAttribute("data-state")).toBe(
       "signed",
     );
     expect(screen.getAllByText("no receipt")).toHaveLength(3);
@@ -599,6 +607,137 @@ describe("TurnBlock", () => {
     // The word the gate used stays; the rail is the refusal colour.
     expect(row.dataset.verdict).toBe("forbidden");
     expect(row.textContent).not.toContain("not recorded");
+  });
+
+  it("renders a refused tool call as a refusal, carrying the gate's reason", () => {
+    renderTurn(
+      [
+        {
+          ...item("refused", 1, "tool_call", "Write outside the workspace", {
+            activity: { kind: "edit", label: "Edit", subject: "/etc/hosts" },
+            verdict: "FORBIDDEN",
+            reason: "outside the workspace",
+            resultPreview: "the gate stopped this call before it ran",
+          }),
+          status: "failed",
+        },
+      ],
+      { transcriptMode: "verbose" },
+    );
+
+    const row = document.querySelector('[data-verdict="forbidden"]') as HTMLElement;
+    expect(row).not.toBeNull();
+    // Its own state, in the row's attributes and in words.
+    expect(row.dataset.refused).toBe("true");
+    expect(
+      [...row.querySelectorAll("span")].some(
+        (span) => span.textContent === "Refused",
+      ),
+    ).toBe(true);
+    expect(
+      screen.getByText(/Refused by policy: outside the workspace/),
+    ).toBeTruthy();
+    // Not a generic error, and not the generic failure word either.
+    expect(row.textContent).not.toContain("Execution error");
+    expect(row.textContent).not.toMatch(/\bfailed\b/i);
+  });
+
+  it("leaves an escalation awaiting a human as an escalation, not a refusal", () => {
+    renderTurn(
+      [
+        item("escalate", 1, "tool_call", "Call an unknown MCP tool", {
+          activity: { kind: "run", label: "Run", subject: "unknown.mcp" },
+          verdict: "ESCALATE",
+          reason: "unknown MCP tool",
+          approvalStatus: "pending",
+          resultPreview: "waiting on a human",
+        }),
+      ],
+      { transcriptMode: "verbose" },
+    );
+
+    expect(document.querySelector("[data-refused]")).toBeNull();
+    expect(screen.queryByText(/Refused by policy/)).toBeNull();
+  });
+
+  it("names refusals on a folded run before its steps are opened", () => {
+    renderTurn([
+      item("refused", 1, "tool_call", "Write outside the workspace", {
+        activity: { kind: "edit", label: "Edit", subject: "/etc/hosts" },
+        verdict: "FORBIDDEN",
+        reason: "outside the workspace",
+      }),
+      run("test", 2, "npm test"),
+    ]);
+
+    // The run is folded, so the refused step itself is not in the DOM yet…
+    expect(screen.queryByText("Write outside the workspace")).toBeNull();
+    expect(document.querySelector("[data-refused]")).toBeNull();
+    // …but its refusal is already named on the group's own line.
+    expect(screen.getByText("Refused 1")).toBeTruthy();
+
+    fireEvent.click(screen.getByText("Steps").closest("details")!.querySelector("summary")!);
+    expect(document.querySelector('[data-refused="true"]')).not.toBeNull();
+  });
+
+  it("gives every verdict chip an icon beside its word, never colour alone", () => {
+    renderTurn(
+      [
+        item("allow", 1, "command_execution", "npm test", {
+          activity: { kind: "run", label: "Run", subject: "npm test" },
+          verdict: "ALLOW",
+        }),
+        item("clamped", 2, "tool_call", "Read rows", {
+          activity: { kind: "read", label: "Read", subject: "rows.db" },
+          verdict: "CLAMPED",
+        }),
+        item("forbidden", 3, "tool_call", "Write secret", {
+          activity: { kind: "edit", label: "Edit", subject: "secret.txt" },
+          verdict: "FORBIDDEN",
+        }),
+        item("unknown", 4, "file_change", "Widen scope", {
+          activity: { kind: "edit", label: "Edit", subject: "scope.json" },
+          verdict: "UNMEASURABLE",
+        }),
+      ],
+      { transcriptMode: "verbose" },
+    );
+
+    for (const label of ["ALLOW", "CLAMPED", "FORBIDDEN", "UNMEASURABLE"]) {
+      const chip = screen.getByText(label);
+      expect(chip.querySelector("svg")).not.toBeNull();
+    }
+  });
+
+  it("shows verified and recorded receipts in their own words", () => {
+    renderTurn(
+      [
+        item("verified", 1, "command_execution", "npm test", {
+          activity: { kind: "run", label: "Run", subject: "npm test" },
+          verdict: "ALLOW",
+          receipt: {
+            hash: "ab".repeat(32),
+            signature: "c2ln",
+            verification: { valid: true },
+          },
+        }),
+        item("recorded", 2, "command_execution", "npm run build", {
+          activity: { kind: "run", label: "Run", subject: "npm run build" },
+          verdict: "ALLOW",
+          receipt: { digest: "sha256:feed" },
+        }),
+      ],
+      { transcriptMode: "verbose" },
+    );
+
+    expect(document.querySelector('[data-receipt="verified"]')).not.toBeNull();
+    expect(document.querySelector('[data-receipt="recorded"]')).not.toBeNull();
+    expect(
+      screen.getByText("verified").closest("[data-state]")?.getAttribute("data-state"),
+    ).toBe("verified");
+    expect(
+      screen.getByText("recorded").closest("[data-state]")?.getAttribute("data-state"),
+    ).toBe("recorded");
   });
 
   it("does not paint verdicts for steps inside a folded run", () => {
@@ -627,6 +766,8 @@ describe("TurnBlock", () => {
     expect(row).not.toBeNull();
     expect(row.dataset.receipt).toBe("missing");
     expect(row.textContent).toContain("no receipt");
+    // Silence is named in words, never left to colour alone.
+    expect(screen.getByText("not recorded")).toBeTruthy();
     expect(row.textContent).not.toContain("ALLOW");
   });
 
@@ -646,5 +787,80 @@ describe("TurnBlock", () => {
     );
     expect(unrecorded.get("border-left-style")).toBe("dotted");
     expect(allow.get("border-left-style")).toBeUndefined();
+  });
+
+  it("renders the Turn's plan as an editable draft carrying the gate verdict", () => {
+    const plan: TurnPlanState = {
+      turnId: turn.id,
+      explanation: "Verify each layer.",
+      updatedAt: "2026-07-23T01:00:00Z",
+      steps: [
+        { step: "Inspect the repository", status: "completed" },
+        { step: "Run the regression suite", status: "pending" },
+      ],
+    };
+    const planGovernance: StepGovernance = {
+      verdict: {
+        label: "CLAMPED",
+        tone: "clamped",
+        source: "CLAMPED",
+        reason: null,
+        bound: { limit: 5, unit: "rows", consumed: 2, remainder: 3 },
+        approval: null,
+      },
+      receipt: {
+        state: "recorded",
+        ref: "sha256:feed",
+        signer: null,
+        method: null,
+      },
+    };
+    renderTurn([], { plan, planGovernance });
+
+    // The plan is a draft the reader can change, labelled as not sent…
+    const first = screen.getByLabelText("Step 1 text") as HTMLInputElement;
+    expect(first.value).toBe("Inspect the repository");
+    expect(screen.getByText("Draft — not sent")).toBeTruthy();
+    fireEvent.change(first, { target: { value: "Inspect everything" } });
+    expect(first.value).toBe("Inspect everything");
+    // …and the gate's decision for the plan as a whole rides above the steps.
+    expect(screen.getByText("CLAMPED")).toBeTruthy();
+    expect(
+      screen
+        .getByText("recorded")
+        .closest("[data-state]")
+        ?.getAttribute("data-state"),
+    ).toBe("recorded");
+  });
+
+  it("offers Configure model action when a turn fails from a missing API key", () => {
+    const onConfigureModel = vi.fn();
+    renderTurn(
+      [item("user", 1, "user_message", turn.prompt, { text: turn.prompt })],
+      {
+        status: "failed",
+        errorCode: "MISSING_API_KEY",
+        errorMessage: "No API key configured for provider openai.",
+        onConfigureModel,
+      },
+    );
+
+    const configureButton = screen.getByRole("button", { name: "Configure model" });
+    fireEvent.click(configureButton);
+    expect(onConfigureModel).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not show Configure model action for non-credential failures", () => {
+    renderTurn(
+      [item("user", 1, "user_message", turn.prompt, { text: turn.prompt })],
+      {
+        status: "failed",
+        errorCode: "COMMAND_FAILED",
+        errorMessage: "Command exited with status 2.",
+        onConfigureModel: vi.fn(),
+      },
+    );
+
+    expect(screen.queryByRole("button", { name: "Configure model" })).toBeNull();
   });
 });

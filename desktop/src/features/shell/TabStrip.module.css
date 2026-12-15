@@ -1,0 +1,112 @@
+.strip {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 2px;
+  padding: 5px 8px 5px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: color-mix(in srgb, var(--surface-hover) 42%, transparent);
+}
+
+.tabs {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 3px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.tab {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 220px;
+  min-height: 27px;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 7px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+}
+
+.tab:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.tab[data-active="true"] {
+  border-color: var(--border-subtle);
+  background: var(--surface-selected);
+  color: var(--text-primary);
+}
+
+.title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The SessionRow beacon, at tab size: idle is a hollow success ring, running
+   fills and pulses, waiting asks for attention, failed is danger. */
+.dot {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 auto;
+  border: 1.5px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background: var(--surface-sidebar);
+}
+
+.dot[data-status="running"] {
+  border-color: var(--signal);
+  background: var(--signal);
+  box-shadow: 0 0 0 3px var(--signal-soft);
+  animation: tab-dot-pulse 1.8s ease-in-out infinite;
+}
+
+.dot[data-status="waiting"] {
+  border-color: var(--attention);
+  background: var(--attention);
+}
+
+.dot[data-status="failed"] {
+  border-color: var(--danger);
+  background: var(--danger);
+}
+
+.dot[data-status="idle"] {
+  border-color: var(--success);
+}
+
+.newTab {
+  display: grid;
+  width: 27px;
+  height: 27px;
+  flex: 0 0 auto;
+  place-items: center;
+  border-radius: var(--radius-xs);
+  color: var(--text-secondary);
+}
+
+.newTab:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+@keyframes tab-dot-pulse {
+  50% {
+    box-shadow: 0 0 0 5px var(--signal-faint);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dot[data-status="running"] {
+    animation: none;
+  }
+}

@@ -1,10 +1,19 @@
 version: 2
 
+# Supply-chain cooldown (T-159, docs/SUPPLY-CHAIN.md): nothing is proposed
+# younger than 7 days; major updates wait 14 days. Mirrors the
+# minimumReleaseAge in renovate.json (GitHub-only; Renovate covers other
+# forges).
 updates:
   - package-ecosystem: npm
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
+      semver-major-days: 14
+      semver-minor-days: 7
+      semver-patch-days: 7
     open-pull-requests-limit: 5
     groups:
       dev-dependencies:
@@ -16,10 +25,20 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
+      semver-major-days: 14
+      semver-minor-days: 7
+      semver-patch-days: 7
     open-pull-requests-limit: 5
 
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
+      semver-major-days: 14
+      semver-minor-days: 7
+      semver-patch-days: 7
     open-pull-requests-limit: 5

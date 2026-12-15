@@ -32,6 +32,10 @@ export const chatSubcommand: Subcommand = {
   description: 'Pure chat turn (no tools) — one-shot LLM call',
   async run(argv, ctx): Promise<number> {
     const { flags, positionals } = parseFlags(argv);
+    if (flags.help === true || flags.h === true) {
+      stdout.write('usage: dirgha chat "your prompt" [-m <model>] [-s <system>] [--json]\n');
+      return 0;
+    }
     const prompt = positionals.join(' ').trim();
     if (!prompt) {
       stderr.write('usage: dirgha chat "your prompt" [-m <model>] [-s <system>] [--json]\n');

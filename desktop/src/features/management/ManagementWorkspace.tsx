@@ -8,6 +8,7 @@ import { McpPage } from "../mcp/McpPage";
 import { AgentPanelPage } from "../agents/AgentPanelPage";
 import { SciencePanelPage } from "../science/SciencePanelPage";
 import { ControlPlanePage } from "../controlplane/ControlPlanePage";
+import { EvidencePage } from "../evidence/EvidencePage";
 
 interface ManagementWorkspaceProps {
   destination: DesktopDestination;
@@ -57,6 +58,9 @@ export function ManagementWorkspace({
   }
   if (destination === "control-plane") {
     return <ControlPlanePage />;
+  }
+  if (destination === "evidence") {
+    return <EvidencePage />;
   }
   return <McpPage runtime={runtime} project={project} />;
 }

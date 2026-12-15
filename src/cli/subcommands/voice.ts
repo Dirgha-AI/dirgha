@@ -121,6 +121,15 @@ export const voiceSubcommand: Subcommand = {
   name: "voice",
   description: "Record speech from microphone and transcribe it",
   async run(argv: string[], _ctx: any): Promise<number> {
+    if (argv.includes("--help") || argv.includes("-h") || argv[0] === "help") {
+      process.stdout.write(
+        "usage:\n" +
+        "  dirgha voice              Record → transcribe → print text\n" +
+        "  dirgha voice \"prompt\"     Record → transcribe → send as ask prompt\n" +
+        "  dirgha voice --list       List audio input devices\n",
+      );
+      return 0;
+    }
     const recorder = detectRecorder();
     if (!recorder) {
       process.stderr.write(

@@ -16,6 +16,7 @@ import type { ProviderRegistry } from "../providers/index.js";
 import type { ToolRegistry } from "../tools/registry.js";
 import { createToolExecutor } from "../tools/exec.js";
 import { createRuntimePermissionEngine } from "../safety/lokahi-runtime.js";
+import { resolveSandboxPolicy } from "../safety/sandbox/policy.js";
 import { renderStreamingEvents } from "../tui/renderer.js";
 import { getTheme, style, type Theme, type ThemeName } from "../tui/theme.js";
 import { createTuiApprovalBus } from "../tui/approval.js";
@@ -375,7 +376,13 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
         cwd: opts.cwd,
         sessionId,
         permission,
-        sandboxMode: currentSandboxMode,
+        // Mode may have been toggled live via /sandbox; the network
+        // opt-in stays at its config/CLI value for the session.
+        sandboxPolicy: resolveSandboxPolicy({
+          mode: currentSandboxMode,
+          networkAllowed: opts.config.sandboxNetworkAllowed,
+          env: {},
+        }),
       });
       const sanitized = opts.registry.sanitize({ descriptionLimit: 200 });
       const provider = opts.providers.forModel(currentModel);

@@ -41,6 +41,7 @@ import type { ProviderRegistry } from "../../providers/index.js";
 import type { ToolRegistry } from "../../tools/registry.js";
 import { createToolExecutor } from "../../tools/exec.js";
 import { createRuntimePermissionEngine } from "../../safety/lokahi-runtime.js";
+import { resolveSandboxPolicy } from "../../safety/sandbox/policy.js";
 import {
   createInkApprovalBus,
   type InkApprovalBus,
@@ -1001,7 +1002,11 @@ export function App(props: AppProps): React.JSX.Element {
         cwd: props.cwd,
         sessionId: sessionIdRef.current,
         permission,
-        sandboxMode: sandboxModeRef.current,
+        sandboxPolicy: resolveSandboxPolicy({
+          mode: sandboxModeRef.current,
+          networkAllowed: props.config.sandboxNetworkAllowed,
+          env: {},
+        }),
         onProgress: (toolId: string, message: string): void => {
           props.events.emit({
             type: "tool_exec_progress",

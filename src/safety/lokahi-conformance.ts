@@ -15,7 +15,13 @@ import {
   sign as cryptoSign,
   verify as cryptoVerify,
 } from "node:crypto";
-import { canonicalizeJcs, sha256Hex } from "./lokahi-crypto.js";
+import {
+  canonicalizeJcs,
+  resolveSignatureAlg,
+  sha256Hex,
+  SIGNATURE_ALG_ED25519,
+  type SignatureAlg,
+} from "./lokahi-crypto.js";
 import type { LokahiManifestPolicy } from "./lokahi-runtime.js";
 import { resolveSafeFetchTarget, type DnsLookupFn, type SafeFetchTarget } from "../utils/url-guard.js";
 import { isRedirectStatus, safeFetch, type ConnectorFn } from "../utils/safe-fetch.js";
@@ -144,6 +150,8 @@ export interface S2ApprovalTicket {
   issuedAt: string;
   expiresAt: string;
   signature_algorithm: "RFC8785-Ed25519";
+  /** Signature algorithm identifier, inside the signed bytes. Absent on legacy tickets. */
+  alg?: SignatureAlg;
   signature: string;
 }
 
@@ -179,6 +187,7 @@ export function createS2ApprovalToken(opts: {
     issuedAt: now.toISOString(),
     expiresAt: new Date(now.getTime() + ttlSec * 1000).toISOString(),
     signature_algorithm: "RFC8785-Ed25519" as const,
+    alg: SIGNATURE_ALG_ED25519,
   };
 
   const canonical = canonicalizeJcs(unsigned);
@@ -222,6 +231,13 @@ export function verifyS2ApprovalToken(
 ): S2ApprovalVerifyResult {
   if (!ticket || ticket.ticketVersion !== "lokahi.s2.v1") {
     return { approved: false, reason: "s2_approval_missing" };
+  }
+  // Dispatch on the signed `alg` field: unknown algorithms fail closed, reserved ML-DSA
+  // identifiers are an explicit unimplemented error, and a legacy ticket with no field
+  // resolves to Ed25519 under its original signed bytes.
+  const algResolution = resolveSignatureAlg(ticket.alg);
+  if (!algResolution.ok) {
+    return { approved: false, reason: algResolution.reason };
   }
   if (!opts.trustedApproverPublicKeysPem || opts.trustedApproverPublicKeysPem.length === 0) {
     return { approved: false, reason: "no_trusted_approvers_configured" };
@@ -399,6 +415,18 @@ export interface ConformanceEvaluationInput {
   agentKeyFingerprint?: string;
   usedNonces?: Set<string>;
   now?: Date;
+  /**
+   * Optional unified-approval verifier (see approval-contract.ts). When
+   * supplied, irreversible tools are decided by it (digest-bound m-of-n
+   * quorum + expiry window) instead of the legacy single S2 ticket above.
+   * Injected as a callback so this module keeps no import cycle with the
+   * approval contract, which builds on the S2 primitives defined here.
+   */
+  approvalVerifier?: (ctx: {
+    tool: string;
+    input: unknown;
+    now: Date;
+  }) => { approved: boolean; reason?: string };
 }
 
 export interface ConformanceEvaluationResult {
@@ -452,6 +480,21 @@ export function evaluateLokahiConformance(
 
   // Irreversible actions (S2) require a verified second-person Ed25519 approval ticket
   if (toolPolicy.class === "irreversible") {
+    if (req.approvalVerifier) {
+      const unified = req.approvalVerifier({ tool: req.tool, input: req.input, now });
+      if (!unified.approved) {
+        return {
+          allowed: false,
+          reason: unified.reason ?? "unified_approval_refused",
+          ruleClass: "irreversible",
+        };
+      }
+      return {
+        allowed: true,
+        reason: "lokahi_conformance_pass",
+        ruleClass: toolPolicy.class,
+      };
+    }
     const s2 = verifyS2ApprovalToken(req.s2Ticket, {
       tool: req.tool,
       input: req.input,

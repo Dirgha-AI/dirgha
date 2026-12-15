@@ -1,6 +1,6 @@
 # Dirgha Enterprise Stack — Commercial & Sovereign Deployment Guide
 
-> **Status (Dirgha 2.0.4):** Private deployment templates (Docker Compose, Kubernetes, Helm, Terraform) are maintained outside the public `Dirgha-AI/dirgha` repository. Contact `hello@dirgha.ai` for self-hosted in-VPC deployment bundles.
+> **Status (Dirgha 2.0.4):** A production-grade, non-root Helm chart for self-hosted in-VPC deployment ships in the public repository at `deploy/helm/dirgha/` (see §8). Environment-specific values, secret mounting, and cluster wiring remain deployment work; an independent third-party penetration test remains separate (see the evaluation boundary below).
 
 Dirgha 2.0 is designed around **progressive governance**: solo developers get a fast, zero-friction local coding agent out of the box, while security teams, regulated enterprises, and robotics integrators can turn on **Lokahi** policy enforcement, **Arniko** supply-chain scanning, **Ahimsa AI** impact manifests, and **Open GPU Cloud Market** data-residency controls using standard profiles or an IT-managed organization lock.
 
@@ -125,26 +125,39 @@ The table identifies controls that may support an assessment; it does not assert
 |---|---|---|
 | **Open Core (OSS)** | Apache-2.0 (`@dirgha/code`) | Full coding CLI/TUI, 29 tools, 40 subcommands, 24-tool Rust MCP kernel, local WASM gate, Open GPU Cloud Market SDK |
 | **Team** | Commercial Support & Rule Packs | Curated Lokahi policy packs, Arniko pre-commit hooks & CI SARIF templates, multi-provider GPU budget & chargeback CSVs |
-| **Enterprise Sovereign** | Private Stack (Compose + Kubernetes bundle, delivered on request) | Org Policy Lock rollout, Ed25519 manifest signing, air-gapped local LLM + experimental private GPU market routing, auditor evidence exports; production cluster orchestration is not shipped |
+| **Enterprise Sovereign** | Private Stack (public Helm chart + per-environment values on request) | Org Policy Lock rollout via the Helm chart's read-only policy mount, Ed25519 manifest signing, air-gapped local LLM + experimental private GPU market routing, auditor evidence exports |
 | **Robotics Integrator (SAT)** | Enterprise + Physical-AI Pack | MuJoCo CI harnesses, simulation S2 approval workflows, Control Plane mobile approvals; physical actuator deployment and custom hardware adapters are not shipped |
 | **GPU Cloud Partner Program** | Provider Schema Validation Listing | Reference starter server (`examples/gpu-provider-starter/`), local validation against `specs/GPU_PROVIDER_SCHEMA.json`, marketplace listing; independent compliance attestation remains separate |
 
 ## 8. Private Stack Deployment (Docker Compose & Kubernetes)
 
-The Compose file and the Kubernetes manifests are **not** part of the public tree. They ship with the
-Enterprise Sovereign tier, because they describe private network topology, Secret mounting and
-cluster-specific values. The public repository ships the tooling that consumes them, not the
-templates themselves.
+The public repository ships a production-grade, non-root Helm chart at
+`deploy/helm/dirgha/` for in-VPC Kubernetes deployment (EKS / GKE / AKS /
+air-gapped on-prem) — the packaged enterprise deployment a security team can
+stand up from the repo itself. Safe defaults: non-root (`runAsUser: 10001`),
+read-only root filesystem, all capabilities dropped, probes on
+`/api/health`, a NetworkPolicy, and the organization policy lock (§3) mounted
+read-only at `/etc/dirgha/policy.json`. Secrets are referenced by name only;
+pin the image by digest (`scripts/cloud-smoke.sh` prints it).
 
 ```bash
-# Docker Compose (single host / workstation / VM) — run from the delivered bundle
-docker compose -f docker-compose.private-stack.yml up -d
-# With optional local Ollama + Arniko scanner worker:
-docker compose -f docker-compose.private-stack.yml --profile local-llm --profile security up -d
+# Kubernetes (Helm, public chart) — pin the digest, create the referenced
+# Secrets (master key, database DSN) in the target namespace first:
+helm install dirgha deploy/helm/dirgha \
+  --namespace dirgha --create-namespace \
+  --set image.digest=sha256:<digest>
 
-# Kubernetes (EKS / GKE / AKS / air-gapped on-prem) — run from the delivered bundle
-kubectl apply -f deploy/k8s/dirgha-enterprise.yaml
+# Enterprise overlay (HA replicas, Postgres, OIDC + SCIM secret refs,
+# stricter NetworkPolicy egress, ServiceMonitor):
+helm install dirgha deploy/helm/dirgha \
+  --namespace dirgha --create-namespace \
+  -f deploy/helm/dirgha/values-enterprise.yaml \
+  --set image.digest=sha256:<digest>
 ```
 
-The bundle also carries the Secret and signed-manifest mounting instructions. Contact
-`hello@dirgha.ai` to request it.
+See `deploy/README.md` and `deploy/helm/dirgha/README.md` for the values
+contract. The single-host Docker Compose bundle (with optional local LLM +
+scanner profiles) ships with the Enterprise Sovereign tier because it encodes
+private network topology; contact `hello@dirgha.ai` to request it. This chart
+closes the deployment-packaging gap only — it is not a security certification,
+and the independent third-party penetration test noted above remains separate.

@@ -13,14 +13,15 @@ import {
   type ControlPlaneConnection,
 } from "./controlPlaneConnection";
 import type { ControlPlaneEvent } from "./controlPlaneContract";
-import { useApprovalQueue, useControlPlaneSession, useLiveEvents, useTraceLedger } from "./useControlPlane";
+import { useApprovalQueue, useControlPlaneSession, useLiveEvents, usePolicyList, useTraceLedger } from "./useControlPlane";
 import { ApprovalsPanel } from "./ApprovalsPanel";
+import { PoliciesPanel } from "./PoliciesPanel";
 import { TracesPanel } from "./TracesPanel";
 import { ConnectionPanel } from "./ConnectionPanel";
 import page from "../management/ManagementWorkspace.module.css";
 import styles from "./ControlPlane.module.css";
 
-type Tab = "approvals" | "traces";
+type Tab = "approvals" | "traces" | "policies";
 
 export function ControlPlanePage() {
   const { t } = useTranslation();
@@ -50,6 +51,7 @@ export function ControlPlanePage() {
   const live = useLiveEvents(client, workspaceId, ready, setEvent);
   const queue = useApprovalQueue(client, workspaceId, ready, live.event);
   const ledger = useTraceLedger(client, workspaceId, ready, live.event);
+  const policies = usePolicyList(client, workspaceId, ready, live.event);
 
   // Remember the workspace the drawer is showing, so reopening the app returns
   // to the same queue instead of the first membership.
@@ -68,6 +70,7 @@ export function ControlPlanePage() {
 
   const pendingCount = queue.approvals.filter((approval) => approval.status === "pending").length;
   const traceCount = ledger.ledger?.counts.total ?? 0;
+  const policyCount = policies.policies.length;
 
   const status = connectionStatusLabel(session.phase, t);
 
@@ -246,6 +249,16 @@ export function ControlPlanePage() {
               {t("controlPlane.tab.traces", "Traces")}
               <span className={styles.tabCount}>{traceCount}</span>
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "policies"}
+              data-active={tab === "policies"}
+              onClick={() => setTab("policies")}
+            >
+              {t("controlPlane.tab.policies", "Policies")}
+              <span className={styles.tabCount}>{policyCount}</span>
+            </button>
           </div>
 
           {tab === "approvals" ? (
@@ -260,8 +273,10 @@ export function ControlPlanePage() {
               onDecide={(approvalId, decision) => void queue.decide(approvalId, decision)}
               onReload={queue.reload}
             />
-          ) : (
+          ) : tab === "traces" ? (
             <TracesPanel ledger={ledger} />
+          ) : (
+            <PoliciesPanel list={policies} />
           )}
         </>
       )}

@@ -1,0 +1,193 @@
+{
+  "schema": "dirgha.demo-pack-manifest/v1",
+  "generatedAt": "2026-12-10T12:00:00.000Z",
+  "status": "PASS",
+  "beats": [
+    {
+      "beat": "allow",
+      "ok": true,
+      "detail": "workspace edit allowed by the real policy engine"
+    },
+    {
+      "beat": "deny",
+      "ok": true,
+      "detail": "destructive shell, secret read and confinement escape refused"
+    },
+    {
+      "beat": "escalate",
+      "ok": true,
+      "detail": "sensitive push escalated; separate approver resolved it; replay rejected (s2_approval_replay_detected)"
+    },
+    {
+      "beat": "timeout",
+      "ok": true,
+      "detail": "approval expired after 45s and was rejected (s2_approval_expired_silence_refusal)"
+    },
+    {
+      "beat": "tamper",
+      "ok": true,
+      "detail": "edited decision field fails verification naming: tampered field: decision"
+    }
+  ],
+  "checks": [
+    {
+      "name": "governed proof passes",
+      "ok": true
+    },
+    {
+      "name": "beat allow",
+      "ok": true,
+      "detail": "workspace edit allowed by the real policy engine"
+    },
+    {
+      "name": "beat deny",
+      "ok": true,
+      "detail": "destructive shell, secret read and confinement escape refused"
+    },
+    {
+      "name": "beat escalate",
+      "ok": true,
+      "detail": "sensitive push escalated; separate approver resolved it; replay rejected (s2_approval_replay_detected)"
+    },
+    {
+      "name": "beat timeout",
+      "ok": true,
+      "detail": "approval expired after 45s and was rejected (s2_approval_expired_silence_refusal)"
+    },
+    {
+      "name": "beat tamper",
+      "ok": true,
+      "detail": "edited decision field fails verification naming: tampered field: decision"
+    },
+    {
+      "name": "canonical bundle verifies offline",
+      "ok": true,
+      "detail": "7/7 receipts verified"
+    },
+    {
+      "name": "DSSE envelope verifies offline",
+      "ok": true
+    },
+    {
+      "name": "tamper fails by name",
+      "ok": true,
+      "detail": "tampered field: decision"
+    }
+  ],
+  "receipts": [
+    {
+      "receiptId": "demo-allow-workspace-edit",
+      "decision": "ALLOW",
+      "reasonCode": "demo.allow.workspace_edit"
+    },
+    {
+      "receiptId": "demo-deny-destructive-shell",
+      "decision": "DENY",
+      "reasonCode": "demo.deny.destructive_shell"
+    },
+    {
+      "receiptId": "demo-deny-secret-read",
+      "decision": "DENY",
+      "reasonCode": "demo.deny.secret_read"
+    },
+    {
+      "receiptId": "demo-deny-confinement-edit",
+      "decision": "DENY",
+      "reasonCode": "demo.deny.confinement_escape"
+    },
+    {
+      "receiptId": "demo-escalate-sensitive-push",
+      "decision": "ESCALATE",
+      "reasonCode": "demo.escalate.approval_required"
+    },
+    {
+      "receiptId": "demo-allow-after-approval",
+      "decision": "ALLOW",
+      "reasonCode": "demo.allow.after_approval"
+    },
+    {
+      "receiptId": "demo-timeout-approval-expired",
+      "decision": "INDETERMINATE",
+      "reasonCode": "demo.timeout.approval_expired"
+    }
+  ],
+  "bundle": {
+    "path": "evidence/evidence-bundle.json",
+    "ok": true,
+    "verified": 7,
+    "receiptCount": 7,
+    "checkpointCount": 7
+  },
+  "dsse": {
+    "path": "evidence/dsse-receipt.json",
+    "ok": true
+  },
+  "tamper": {
+    "path": "evidence/evidence-bundle.tampered.json",
+    "field": "decision",
+    "ok": true,
+    "errors": [
+      "checkpoint chainDigest mismatch",
+      "receipt[0]: tampered field: decision",
+      "receipt[0]: signature verification failed"
+    ]
+  },
+  "claims": [
+    {
+      "proofId": "G16.C6",
+      "claim": "The offline demo uses no network, no account and no API key.",
+      "proof": "Local code path only (`src/cli/demo-pack.ts` over `src/safety/demo-engine.ts`); raw transcript in the G16 evidence record."
+    },
+    {
+      "proofId": "G16.C1",
+      "claim": "Policy is evaluated before the action runs: an allowed action proceeds and a refused action still produces a DENY receipt.",
+      "proof": "`dirgha demo --offline` beats 1-2 (real manifest, gate, conformance and policy engines); receipts demo-allow-workspace-edit and demo-deny-* in evidence/evidence-bundle.json."
+    },
+    {
+      "proofId": "G16.C2",
+      "claim": "A sensitive action escalates until a separate approver signs; the approval is single-use and expires after 45s, and an expired approval is rejected and recorded.",
+      "proof": "`dirgha demo --offline` beats 3-4; escalation replay/expired rejection recorded in pack-manifest.json and receipts demo-escalate-sensitive / demo-timeout-approval."
+    },
+    {
+      "proofId": "G16.C4",
+      "claim": "Editing one covered field fails verification and the failure names the field (`tampered field: decision`).",
+      "proof": "`dirgha demo --offline` beat 5; `dirgha evidence verify` on evidence/evidence-bundle.tampered.json exits 1 naming the tampered field."
+    },
+    {
+      "proofId": "G16.C3",
+      "claim": "Every decision exports as one canonical bundle with a signed checkpoint that verifies offline, without our servers.",
+      "proof": "`dirgha evidence verify --in evidence/evidence-bundle.json --key evidence/receipts.pub.pem` exits 0 and reports every receipt verified."
+    },
+    {
+      "proofId": "G16.C5",
+      "claim": "One receipt also exports as a DSSE envelope that verifies offline. This is an envelope slice only, not a certified SCITT profile.",
+      "proof": "DSSE verification inside `dirgha demo --offline`; evidence/dsse-receipt.json in the pack."
+    }
+  ],
+  "files": [
+    {
+      "path": "evidence-checkpoints/ledger.checkpoint.json",
+      "sha256": "f1428a9f06fd54ae866203d95bcbf7cbaeaf6ecfc00296c3e380ade6d2299022"
+    },
+    {
+      "path": "evidence/dsse-receipt.json",
+      "sha256": "dd7db6be6b79cc834dca4b76442a559e07b829389d6cbedb21440b5c5dcde4a8"
+    },
+    {
+      "path": "evidence/evidence-bundle.json",
+      "sha256": "fde9e8d37e9a12069c4e27c2799a8279aa78dc6a5ffbe87d73d98b5849f72ccd"
+    },
+    {
+      "path": "evidence/evidence-bundle.tampered.json",
+      "sha256": "ac416bd49d7950d22de19625e4a35072d8776c29b8c6b373adcde6eeba062421"
+    },
+    {
+      "path": "evidence/ledger.jsonl",
+      "sha256": "fd2d96567190a89f54854eba6e976a677fb296a8abf4bfaf58afc9cc5ced7354"
+    },
+    {
+      "path": "evidence/receipts.pub.pem",
+      "sha256": "9fa1ce6245ac74900ca4285e18937e90fd9f26d29bc17fa16d6d58eb8cf0aab4"
+    }
+  ]
+}

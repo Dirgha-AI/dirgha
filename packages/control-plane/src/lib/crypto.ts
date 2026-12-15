@@ -74,6 +74,35 @@ export function generateEd25519Keypair(): Ed25519Keypair {
   };
 }
 
+/**
+ * Signature algorithm identifiers carried in a signed envelope's `alg` field.
+ * `ed25519` is implemented today; the ML-DSA ids are recognised and reserved for the
+ * post-quantum migration — verifiers refuse them explicitly, never silently fall back.
+ */
+export type SignatureAlg = "ed25519" | "ml-dsa-44" | "ml-dsa-65";
+
+export const SIGNATURE_ALG_ED25519: SignatureAlg = "ed25519";
+export const SIGNATURE_ALG_ML_DSA_44: SignatureAlg = "ml-dsa-44";
+export const SIGNATURE_ALG_ML_DSA_65: SignatureAlg = "ml-dsa-65";
+
+export type SignatureAlgResolution =
+  | { ok: true; alg: SignatureAlg }
+  | { ok: false; reason: string };
+
+/**
+ * Dispatch on an envelope's `alg` field, fail-closed. Absent `alg` is a legacy envelope
+ * and resolves to Ed25519; unknown values are rejected; reserved ML-DSA identifiers are
+ * an explicit unimplemented error.
+ */
+export function resolveSignatureAlg(value: unknown): SignatureAlgResolution {
+  if (value === undefined) return { ok: true, alg: SIGNATURE_ALG_ED25519 };
+  if (value === SIGNATURE_ALG_ED25519) return { ok: true, alg: SIGNATURE_ALG_ED25519 };
+  if (value === SIGNATURE_ALG_ML_DSA_44 || value === SIGNATURE_ALG_ML_DSA_65) {
+    return { ok: false, reason: `signature_alg_unimplemented:${String(value)}` };
+  }
+  return { ok: false, reason: `unsupported_signature_alg:${String(value)}` };
+}
+
 export function fingerprintOfPublicKey(publicKeyPem: string): string {
   const der = createPublicKey(publicKeyPem).export({ type: "spki", format: "der" });
   return sha256Hex(Buffer.from(der));
@@ -113,7 +142,12 @@ export function signManifest(manifest: Record<string, unknown>, privateKeyPem: s
   const fingerprint = fingerprintOfPublicKey(
     createPublicKey(privateKeyPem).export({ type: "spki", format: "pem" }) as string,
   );
-  const toSign = { ...body, signature_algorithm: "RFC8785-Ed25519", signer_key_fingerprint: fingerprint };
+  const toSign = {
+    ...body,
+    signature_algorithm: "RFC8785-Ed25519",
+    alg: SIGNATURE_ALG_ED25519,
+    signer_key_fingerprint: fingerprint,
+  };
   const canonical = canonicalizeJcs(toSign);
   const signature = cryptoSign(null, Buffer.from(canonical, "utf8"), createPrivateKey(privateKeyPem));
   return {
@@ -130,10 +164,19 @@ export interface ManifestVerification {
   valid: boolean;
   reason?: string;
   signerKeyFingerprint?: string;
+  /** The dispatched signature algorithm (`ed25519`), including the legacy default. */
+  alg?: SignatureAlg;
 }
 
 /** Verify a Lokahi manifest signature, fail-closed on any malformed input. */
 export function verifyManifest(manifest: Record<string, unknown>, publicKeyPem: string): ManifestVerification {
+  // Dispatch on the signed `alg` field first: unknown algorithms fail closed and
+  // reserved ML-DSA identifiers are an explicit unimplemented error, never a silent
+  // Ed25519 fallback. Absent `alg` resolves to legacy Ed25519.
+  const algResolution = resolveSignatureAlg(manifest.alg);
+  if (!algResolution.ok) {
+    return { valid: false, reason: algResolution.reason };
+  }
   const signature = manifest.signature;
   if (typeof signature !== "string" || !signature.startsWith("ed25519:")) {
     return { valid: false, reason: "signature_format_invalid" };
@@ -152,7 +195,7 @@ export function verifyManifest(manifest: Record<string, unknown>, publicKeyPem: 
       Buffer.from(signature.slice("ed25519:".length), "base64"),
     );
     if (!ok) return { valid: false, reason: "ed25519_verification_failed" };
-    return { valid: true, signerKeyFingerprint: fingerprint };
+    return { valid: true, signerKeyFingerprint: fingerprint, alg: algResolution.alg };
   } catch (error) {
     return { valid: false, reason: `crypto_verify_error:${error instanceof Error ? error.message : String(error)}` };
   }

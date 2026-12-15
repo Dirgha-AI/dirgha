@@ -34,6 +34,10 @@ import {
 } from "../../safety/lokahi-crypto.js";
 import { checkLokahiManifestToolPolicy } from "../../safety/lokahi-runtime.js";
 import { createS2ApprovalToken } from "../../safety/lokahi-conformance.js";
+import {
+  createOfflinePolicyBundle,
+  verifyOfflinePolicyBundle,
+} from "../../safety/offline-policy.js";
 
 function printPolicyHelp(): void {
   stdout.write(`Usage: dirgha policy <command> [options]
@@ -55,6 +59,10 @@ Commands:
                                       Issue a Dual-Control S2 Ed25519 approval ticket (45s Ahimsa TTL)
   evidence [--out=<file>] [--key=<private.pem>] [--json]
                                       Generate a hashed (and optionally signed) compliance pack
+  offline-sign --key=<issuer.private.pem> --issuer=<id> --bundle-id=<id> --policy-version=<v> --policy=<policy.json> [--ttl=86400] [--revoke=<id,id>] [--out=<file>] [--json]
+                                      Issue a signed offline policy bundle (expiry + revocation list)
+  offline-verify <bundle.json> --pubkey=<issuer.public.pem> [--revoke=<id,id>] [--require-revocation-list] [--json]
+                                      Verify an offline bundle at act time; exit 1 when refused
 `);
 }
 
@@ -325,6 +333,108 @@ export const policySubcommand: Subcommand = {
         stdout.write(jsonStr);
       }
       return 0;
+    }
+
+    if (sub === "offline-sign") {
+      const keyPath = typeof flags.key === "string" ? resolve(ctx.cwd, flags.key) : undefined;
+      const policyPath = typeof flags.policy === "string" ? resolve(ctx.cwd, flags.policy) : undefined;
+      const issuer = typeof flags.issuer === "string" ? flags.issuer : undefined;
+      const bundleId = typeof flags["bundle-id"] === "string" ? flags["bundle-id"] : undefined;
+      const policyVersion =
+        typeof flags["policy-version"] === "string" ? flags["policy-version"] : undefined;
+      if (!keyPath || !existsSync(keyPath) || !policyPath || !existsSync(policyPath) || !issuer || !bundleId || !policyVersion) {
+        stderr.write(
+          "Usage: dirgha policy offline-sign --key=<private.pem> --issuer=<id> --bundle-id=<id> --policy-version=<v> --policy=<policy.json> [--ttl=86400] [--revoke=<id,id>] [--out=<file>]\n",
+        );
+        return 1;
+      }
+      let policyPayload: Record<string, unknown>;
+      try {
+        const parsed = JSON.parse(readFileSync(policyPath, "utf8")) as unknown;
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("not an object");
+        policyPayload = parsed as Record<string, unknown>;
+      } catch {
+        stderr.write("Offline policy payload must be a JSON object file (--policy)\n");
+        return 1;
+      }
+      const ttlSeconds =
+        typeof flags.ttl === "string" && Number.isFinite(Number(flags.ttl)) && Number(flags.ttl) > 0
+          ? Number(flags.ttl)
+          : 86_400;
+      const revocations =
+        typeof flags.revoke === "string"
+          ? flags.revoke.split(",").map((s) => s.trim()).filter(Boolean)
+          : [];
+      let bundle;
+      try {
+        bundle = createOfflinePolicyBundle({
+          issuer,
+          bundleId,
+          policyVersion,
+          policy: policyPayload,
+          issuerPrivateKeyPem: readFileSync(keyPath, "utf8"),
+          ttlSeconds,
+          revocations,
+        });
+      } catch (err) {
+        stderr.write(`Cannot issue offline policy bundle: ${err instanceof Error ? err.message : String(err)}\n`);
+        return 1;
+      }
+      const jsonStr = JSON.stringify(bundle, null, 2) + "\n";
+      if (typeof flags.out === "string") {
+        writeFileEnsureDir(resolve(ctx.cwd, flags.out), jsonStr);
+      }
+      if (asJson || typeof flags.out === "string") {
+        stdout.write(jsonStr);
+      } else {
+        stdout.write(`Signed offline policy bundle ${bundleId} (issuer ${issuer}) -> stdout\n`);
+        stdout.write(`  Expires: ${bundle.expiresAt}\n`);
+        stdout.write(`  Revoked predecessors: ${revocations.length > 0 ? revocations.join(",") : "none"}\n`);
+      }
+      return 0;
+    }
+
+    if (sub === "offline-verify") {
+      const target = positionals[1];
+      const pubPath = typeof flags.pubkey === "string" ? resolve(ctx.cwd, flags.pubkey) : undefined;
+      if (!target || !pubPath || !existsSync(resolve(ctx.cwd, target)) || !existsSync(pubPath)) {
+        stderr.write("Usage: dirgha policy offline-verify <bundle.json> --pubkey=<public.pem> [--revoke=<id,id>] [--require-revocation-list]\n");
+        return 1;
+      }
+      let bundleRaw: unknown;
+      try {
+        bundleRaw = JSON.parse(readFileSync(resolve(ctx.cwd, target), "utf8"));
+      } catch {
+        stderr.write("Offline policy bundle is not valid JSON\n");
+        return 1;
+      }
+      const res = verifyOfflinePolicyBundle(
+        bundleRaw as Parameters<typeof verifyOfflinePolicyBundle>[0],
+        {
+          trustedIssuerPublicKeysPem: [readFileSync(pubPath, "utf8")],
+          ...(typeof flags.revoke === "string"
+            ? {
+                revocationList: flags.revoke
+                  .split(",")
+                  .map((s) => s.trim())
+                  .filter(Boolean),
+              }
+            : {}),
+          ...(flags["require-revocation-list"] === true ||
+          typeof flags["require-revocation-list"] === "string"
+            ? { requireRevocationList: true }
+            : {}),
+        },
+      );
+      if (asJson) {
+        stdout.write(JSON.stringify(res, null, 2) + "\n");
+      } else {
+        stdout.write(`Offline Policy Bundle: ${res.usable ? "VALID" : "REFUSED"} (${res.reason})\n`);
+        if (res.bundleId) {
+          stdout.write(`  Bundle: ${res.bundleId} policy ${res.policyVersion ?? "?"} issuer ${res.issuer ?? "?"}\n`);
+        }
+      }
+      return res.usable ? 0 : 1;
     }
 
     stderr.write(`Unknown policy subcommand: "${sub}"\n`);

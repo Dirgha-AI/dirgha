@@ -67,3 +67,23 @@ jobs:
         run: npm run test:coverage
       - name: Packaged-install smoke test
         run: npm run test:pack
+
+  receipt-conformance:
+    name: Receipt conformance (617 vectors, draft-gruszka-12)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - uses: actions/setup-go@v5
+        with:
+          # verifier/BUILD.txt records go1.24.7 output; pin it so the
+          # byte-equality gate (checker exit 6) is reproducible.
+          go-version: '1.24.7'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Receipt conformance (617 vectors)
+        run: npm run test:conformance

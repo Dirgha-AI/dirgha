@@ -32,6 +32,8 @@ jobs:
           npm ci --no-audit --no-fund
           npm run typecheck
           npm run build
+      - name: Receipt conformance (617 vectors, draft-gruszka-12)
+        run: node packages/receipt-conformance/check.mjs
       - name: Rust workspace tests (all 13 crates)
         env:
           DIRGHA_HOSTD_ALLOW_PLAINTEXT_KEY: "1"

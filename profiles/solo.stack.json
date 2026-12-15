@@ -1,0 +1,25 @@
+{
+  "stack": "dirgha/1",
+  "profile": "solo",
+  "compatibility": { "refuseUnsigned": true },
+  "modules": {
+    "lokahi": {
+      "version": "1.3.3",
+      "api": 1,
+      "digest": "sha256:6e8a265681c250862fad09b349a2ac3056fad74908d1cc79ff4e57f27a4ca14a",
+      "sourceCommit": "355ff48a8ed10c81068d2da18bdc523b33aa16d5"
+    },
+    "arniko": { "version": "none", "api": 1 }
+  },
+  "policy": { "pack": "solo-default/1", "mode": "advisory" },
+  "evidence": { "receipt": "dirgha.decision-receipt/1", "export": "scitt+jsonl" },
+  "controlPlane": { "enabled": false },
+  "services": {
+    "dashboard": {
+      "command": ["node", "../dist/cli/main.js", "web"],
+      "health": { "type": "http", "url": "http://127.0.0.1:7878/" },
+      "startupTimeoutMs": 15000,
+      "shutdownTimeoutMs": 5000
+    }
+  }
+}

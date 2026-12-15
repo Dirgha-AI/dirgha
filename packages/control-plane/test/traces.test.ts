@@ -15,9 +15,11 @@ import {
   newId,
   randomToken,
   sha256Hex,
+  signCanonical,
   signManifest,
   type Ed25519Keypair,
 } from "../src/lib/crypto.ts";
+import { verifyTraceBundle } from "../src/traces/verify.ts";
 import { api, startTestServer, type TestServer } from "./support.ts";
 
 const SCHEMA = "dirgha.lokahi-trace.v1";
@@ -409,4 +411,65 @@ test("a self-signed bundle verifies against the key it records, not the workspac
   } finally {
     await server.close();
   }
+});
+
+test("the signed `alg` field dispatches fail-closed and legacy bundles without it still verify", () => {
+  const keys = generateEd25519Keypair();
+  const trace = buildTrace("wsp-alg", keys);
+
+  // Round-trip: new bundles name their algorithm inside the signed bytes and verify.
+  assert.equal(trace.alg, "ed25519");
+  const ok = verifyTraceBundle(trace, keys.publicKeyPem);
+  assert.equal(ok.valid, true);
+  assert.equal(ok.signatureValid, true);
+
+  // Reserved ML-DSA identifiers: recognised, explicitly unimplemented, never a fallback.
+  for (const alg of ["ml-dsa-44", "ml-dsa-65"]) {
+    const res = verifyTraceBundle({ ...trace, alg }, keys.publicKeyPem);
+    assert.equal(res.valid, false);
+    assert.equal(res.chainValid, true);
+    assert.equal(res.signatureValid, false);
+    assert.equal(res.reason, `signature_alg_unimplemented:${alg}`);
+  }
+
+  // Unknown algorithms are rejected fail-closed.
+  const unknown = verifyTraceBundle({ ...trace, alg: "rsa-2048" }, keys.publicKeyPem);
+  assert.equal(unknown.valid, false);
+  assert.equal(unknown.reason, "unsupported_signature_alg:rsa-2048");
+
+  // `alg` is covered by the signature: stripping it changes the canonical signed bytes.
+  const stripped = clone(trace) as Record<string, unknown>;
+  delete stripped.alg;
+  const strippedRes = verifyTraceBundle(stripped, keys.publicKeyPem);
+  assert.equal(strippedRes.valid, false);
+  assert.match(String(strippedRes.reason), /^signature_invalid:/);
+
+  // Legacy: a bundle signed before `alg` existed (signed bytes carry no `alg`) verifies.
+  const unsigned = {
+    seq: 1,
+    ts: new Date(Date.UTC(2026, 10, 29, 12, 0, 0)).toISOString(),
+    kind: "policy_decision",
+    subject: "legacy-entry",
+    verdict: "ALLOW",
+    reason: "legacy bundle",
+    detail: null,
+    prevHash: "GENESIS",
+  };
+  const entryHash = sha256Hex(canonicalizeJcs(unsigned));
+  const legacyBody: Record<string, unknown> = {
+    schemaVersion: SCHEMA,
+    traceId: "trace-legacy",
+    createdAt: new Date(Date.UTC(2026, 10, 29, 12, 0, 0)).toISOString(),
+    workspace: "wsp-alg",
+    entryCount: 1,
+    chainHead: entryHash,
+    entries: [{ ...unsigned, hash: entryHash }],
+    signature_algorithm: "RFC8785-Ed25519",
+    signer_key_fingerprint: fingerprintOfPublicKey(keys.publicKeyPem),
+  };
+  const legacy = { ...legacyBody, signature: signCanonical(legacyBody, keys.privateKeyPem) };
+  assert.equal("alg" in legacy, false);
+  const legacyRes = verifyTraceBundle(legacy, keys.publicKeyPem);
+  assert.equal(legacyRes.valid, true);
+  assert.equal(legacyRes.signatureValid, true);
 });

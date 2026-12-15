@@ -67,6 +67,33 @@ is in [`docs/deploy/env.md`](../docs/deploy/env.md). The image sets
 `DIRGHA_DB_PATH` stops the container with exit code `78` and a line naming the
 variable, instead of failing on the first request.
 
+## Kubernetes (Helm)
+
+`helm/dirgha/` is a packaged, non-root Helm chart for running the same image
+in your own VPC (EKS / GKE / AKS / air-gapped on-prem). Safe enterprise
+defaults: `runAsNonRoot` with uid `10001`, read-only root filesystem, all
+capabilities dropped, probes on `/api/health`, a NetworkPolicy, and the
+organization policy lock mountable read-only at `/etc/dirgha/policy.json`:
+
+```bash
+helm install dirgha deploy/helm/dirgha \
+  --namespace dirgha --create-namespace \
+  --set image.digest=sha256:<digest>
+
+# Enterprise overlay (HA replicas, Postgres, OIDC + SCIM secret refs,
+# stricter NetworkPolicy egress, ServiceMonitor):
+helm install dirgha deploy/helm/dirgha \
+  --namespace dirgha --create-namespace \
+  -f deploy/helm/dirgha/values-enterprise.yaml \
+  --set image.digest=sha256:<digest>
+```
+
+Pin `image.digest` (the value printed by `scripts/cloud-smoke.sh`) for any
+real deployment, create the referenced Secrets (master key, optional
+database DSN) in the target namespace, and make sure the `/data` volume is
+writable by uid/gid `10001` — the same ownership trap as the EFS access
+point above. See `helm/dirgha/README.md` for the chart's values contract.
+
 ## What is not claimed
 
 No cloud is claimed supported without `scripts/cloud-smoke.sh` passing locally

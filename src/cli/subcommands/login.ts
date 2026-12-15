@@ -11,7 +11,7 @@
  * Non-REPL variant of the `/login` slash command. Returns POSIX exit codes.
  */
 
-import { stdin, stdout } from "node:process";
+import { stdin, stdout, stderr } from "node:process";
 import { mkdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -193,6 +193,11 @@ async function runProviderLogin(
     return 1;
   }
   let key = parseFlag(argv, "key");
+  if (key && argv.some((a) => a === "--key" || a.startsWith("--key="))) {
+    stderr.write(
+      "warning: --key on the command line is visible in shell history and process lists; prefer the hidden prompt or an environment variable.\n",
+    );
+  }
   if (!key) {
     print(style(defaultTheme.accent, `\nBYOK login for ${provider}`));
     print(
@@ -230,6 +235,12 @@ async function runProviderLogin(
 }
 
 export async function runLogin(argv: string[]): Promise<number> {
+  if (argv.includes("--help") || argv.includes("-h") || argv[0] === "help") {
+    print("usage: dirgha login [--provider=<name> --key=<value>] [--api-base <url>]");
+    print("       dirgha login --url <base> --token <drg_...>");
+    print("  Device-code sign-in by default; --provider stores a BYOK key.");
+    return 0;
+  }
   const controlPlaneUrl = parseFlag(argv, "url");
   const controlPlaneToken = parseFlag(argv, "token");
   if (controlPlaneUrl || controlPlaneToken) {

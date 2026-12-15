@@ -36,10 +36,13 @@ import type {
   ApiTokenRow,
   ApprovalRow,
   BillingOrderRow,
+  BillingReconciliationAction,
+  BillingReconciliationAuditRow,
   BillingWebhookEventRow,
   WorkspaceEntitlementRow,
   ApprovalStatus,
   EventRow,
+  EvidenceBundleRow,
   LeadConfirmation,
   LeadRow,
   MembershipRow,
@@ -283,6 +286,22 @@ function toTrace(row: Row): TraceRow {
   };
 }
 
+function toEvidenceBundle(row: Row): EvidenceBundleRow {
+  return {
+    id: str(row.id),
+    workspaceId: str(row.workspace_id),
+    bundleId: nullableStr(row.bundle_id),
+    bundleDigest: str(row.bundle_digest),
+    receiptCount: num(row.receipt_count),
+    signerFingerprint: nullableStr(row.signer_fingerprint),
+    bundleJson: str(row.bundle_json),
+    publicKeyPem: str(row.public_key_pem),
+    verified: num(row.verified),
+    createdBy: nullableStr(row.created_by),
+    createdAt: str(row.created_at),
+  };
+}
+
 function toScan(row: Row): ScanRow {
   return {
     id: str(row.id),
@@ -342,6 +361,28 @@ function toBillingOrder(row: Row): BillingOrderRow {
     createdBy: str(row.created_by),
     createdAt: str(row.created_at),
     updatedAt: str(row.updated_at),
+  };
+}
+
+function toBillingReconciliationAudit(row: Row): BillingReconciliationAuditRow {
+  return {
+    id: str(row.id),
+    runId: str(row.run_id),
+    workspaceId: str(row.workspace_id),
+    provider: str(row.provider),
+    subscriptionId: str(row.subscription_id),
+    action: str(row.action) as BillingReconciliationAction,
+    direction: nullableStr(row.direction) as BillingReconciliationAuditRow["direction"],
+    reason: str(row.reason),
+    fromStatus: nullableStr(row.from_status),
+    toStatus: nullableStr(row.to_status),
+    fromCurrentEnd: nullableStr(row.from_current_end),
+    toCurrentEnd: nullableStr(row.to_current_end),
+    fromPaidCount:
+      row.from_paid_count === null || row.from_paid_count === undefined ? null : num(row.from_paid_count),
+    toPaidCount: row.to_paid_count === null || row.to_paid_count === undefined ? null : num(row.to_paid_count),
+    checkedAt: str(row.checked_at),
+    createdAt: str(row.created_at),
   };
 }
 
@@ -682,6 +723,25 @@ export interface CreateTraceInput {
   createdAt: string;
 }
 
+export interface CreateEvidenceBundleInput {
+  id: string;
+  workspaceId: string;
+  bundleId?: string | null;
+  bundleDigest: string;
+  receiptCount: number;
+  signerFingerprint?: string | null;
+  bundleJson: string;
+  publicKeyPem: string;
+  createdBy?: string | null;
+  createdAt: string;
+}
+
+export interface EvidenceBundleIngestResult {
+  bundle: EvidenceBundleRow;
+  /** True only when this call inserted the row (and its event) itself. */
+  inserted: boolean;
+}
+
 export interface CreateScanInput {
   id: string;
   workspaceId: string;
@@ -783,6 +843,7 @@ export class Repository {
     if (resolved !== ":memory:") mkdirSync(dirname(resolved), { recursive: true });
     this.db = new DatabaseSync(resolved);
     this.db.exec("PRAGMA journal_mode = WAL");
+    this.db.exec("PRAGMA busy_timeout = 5000");
     this.db.exec("PRAGMA foreign_keys = ON");
     migrate(this.db);
   }
@@ -1490,6 +1551,78 @@ export class Repository {
     return rows.map(toTrace);
   }
 
+  // ── canonical evidence bundles ───────────────────────────────────────────
+  private insertEvidenceBundle(input: CreateEvidenceBundleInput): boolean {
+    const result = this.db
+      .prepare(
+        `INSERT INTO evidence_bundles
+          (id, workspace_id, bundle_id, bundle_digest, receipt_count, signer_fingerprint,
+           bundle_json, public_key_pem, verified, created_by, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+         ON CONFLICT(workspace_id, bundle_digest) DO NOTHING`,
+      )
+      .run(
+        input.id,
+        input.workspaceId,
+        input.bundleId ?? null,
+        input.bundleDigest,
+        input.receiptCount,
+        input.signerFingerprint ?? null,
+        input.bundleJson,
+        input.publicKeyPem,
+        input.createdBy ?? null,
+        input.createdAt,
+      );
+    return Number(result.changes) > 0;
+  }
+
+  /**
+   * Insert a bundle and its ingestion event in one transaction. A failed
+   * event write rolls the bundle back, so a 500 never leaves a persisted
+   * bundle with no event, and a retry cannot lose the event. `inserted`
+   * reports the actual insert outcome, which serialises concurrent writers:
+   * exactly one caller inserts (and emits), the rest observe the duplicate.
+   */
+  ingestEvidenceBundle(
+    input: CreateEvidenceBundleInput,
+    event: { id: string; type: string; payloadJson: string; createdAt: string },
+  ): EvidenceBundleIngestResult {
+    return this.transaction(() => {
+      const inserted = this.insertEvidenceBundle(input);
+      const bundle = this.evidenceBundleByDigest(input.workspaceId, input.bundleDigest);
+      if (!bundle) throw new Error("evidence bundle was not stored");
+      if (inserted) {
+        this.appendEvent({
+          id: event.id,
+          workspaceId: input.workspaceId,
+          type: event.type,
+          payloadJson: event.payloadJson,
+          createdAt: event.createdAt,
+        });
+      }
+      return { bundle, inserted };
+    });
+  }
+
+  evidenceBundleById(id: string): EvidenceBundleRow | undefined {
+    const row = this.db.prepare("SELECT * FROM evidence_bundles WHERE id = ?").get(id) as Row | undefined;
+    return row ? toEvidenceBundle(row) : undefined;
+  }
+
+  evidenceBundleByDigest(workspaceId: string, bundleDigest: string): EvidenceBundleRow | undefined {
+    const row = this.db
+      .prepare("SELECT * FROM evidence_bundles WHERE workspace_id = ? AND bundle_digest = ?")
+      .get(workspaceId, bundleDigest) as Row | undefined;
+    return row ? toEvidenceBundle(row) : undefined;
+  }
+
+  listEvidenceBundles(workspaceId: string, limit = 100): EvidenceBundleRow[] {
+    const rows = this.db
+      .prepare("SELECT * FROM evidence_bundles WHERE workspace_id = ? ORDER BY created_at DESC LIMIT ?")
+      .all(workspaceId, Math.min(Math.max(limit, 1), 500)) as Row[];
+    return rows.map(toEvidenceBundle);
+  }
+
   // ── scans ────────────────────────────────────────────────────────────────
   createScan(input: CreateScanInput): ScanRow {
     this.db
@@ -1882,6 +2015,81 @@ export class Repository {
         input.updatedAt,
       );
     return this.workspaceEntitlement(input.workspaceId) as WorkspaceEntitlementRow;
+  }
+
+  // ── billing reconciliation audit (append-only) ───────────────────────────
+
+  /** Append one reconciliation decision. There is deliberately no update/delete path. */
+  recordBillingReconciliationAudit(input: BillingReconciliationAuditRow): BillingReconciliationAuditRow {
+    this.db
+      .prepare(
+        `INSERT INTO billing_reconciliation_audit
+           (id, run_id, workspace_id, provider, subscription_id, action, direction, reason,
+            from_status, to_status, from_current_end, to_current_end, from_paid_count, to_paid_count,
+            checked_at, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        input.id,
+        input.runId,
+        input.workspaceId,
+        input.provider,
+        input.subscriptionId,
+        input.action,
+        input.direction,
+        input.reason,
+        input.fromStatus,
+        input.toStatus,
+        input.fromCurrentEnd,
+        input.toCurrentEnd,
+        input.fromPaidCount,
+        input.toPaidCount,
+        input.checkedAt,
+        input.createdAt,
+      );
+    const row = this.db.prepare("SELECT * FROM billing_reconciliation_audit WHERE id = ?").get(input.id) as
+      | Row
+      | undefined;
+    return row ? toBillingReconciliationAudit(row) : input;
+  }
+
+  /** Newest reconciliation decisions first, optionally narrowed to one workspace/subscription/action. */
+  listBillingReconciliationAudit(
+    opts: {
+      workspaceId?: string;
+      subscriptionId?: string;
+      provider?: string;
+      action?: BillingReconciliationAction;
+      limit?: number;
+    } = {},
+  ): BillingReconciliationAuditRow[] {
+    const clauses: string[] = [];
+    const params: Array<string | number> = [];
+    if (opts.workspaceId) {
+      clauses.push("workspace_id = ?");
+      params.push(opts.workspaceId);
+    }
+    if (opts.subscriptionId) {
+      clauses.push("subscription_id = ?");
+      params.push(opts.subscriptionId);
+    }
+    if (opts.provider) {
+      clauses.push("provider = ?");
+      params.push(opts.provider);
+    }
+    if (opts.action) {
+      clauses.push("action = ?");
+      params.push(opts.action);
+    }
+    const limit = Math.min(Math.max(opts.limit ?? 100, 1), 500);
+    const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM billing_reconciliation_audit ${where}
+         ORDER BY created_at DESC, rowid DESC LIMIT ?`,
+      )
+      .all(...params, limit) as Row[];
+    return rows.map(toBillingReconciliationAudit);
   }
 
   // ── events ───────────────────────────────────────────────────────────────

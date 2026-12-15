@@ -15,12 +15,17 @@ import type {
   JsonObject,
   Project,
   SettingsSnapshot,
+  SkillInfo,
 } from "../../generated/app-server";
 import { configScopeLabel } from "../../app/configScope";
 import { Dialog } from "../../components/Dialog";
 import type { ClientRuntime } from "../../rpc/contracts";
 import {
+  DEFAULT_SETTINGS_SECTION_ID,
+  SETTINGS_GROUPS,
   SETTINGS_SECTIONS,
+  normalizeSettingsSectionId,
+  settingsSectionsForGroup,
   type SettingsSectionId,
 } from "./settingsSections";
 import styles from "./SettingsDialog.module.css";
@@ -37,6 +42,8 @@ interface SettingsDialogProps {
     riskAcknowledged?: boolean,
   ): Promise<boolean>;
   onClose(): void;
+  /** Starts a Session that authors a Skill; threaded into Skills. */
+  onCreateSkill?(skill: SkillInfo): Promise<void>;
   initialSection?: SettingsSectionId;
   /** Where focus goes on close when the button that opened it is gone. */
   returnFocus?: RefObject<HTMLElement | null>;
@@ -50,12 +57,15 @@ export function SettingsDialog({
   onRefresh,
   onUpdate,
   onClose,
+  onCreateSkill,
   initialSection,
   returnFocus,
 }: SettingsDialogProps) {
   const { t } = useTranslation();
-  const [activeId, setActiveId] = useState<SettingsSectionId>(
-    initialSection ?? SETTINGS_SECTIONS[0].id,
+  // Untargeted opens land on General, the conventional entry section;
+  // a targeted open (or a legacy section id) lands where it was aimed.
+  const [activeId, setActiveId] = useState<SettingsSectionId>(() =>
+    normalizeSettingsSectionId(initialSection),
   );
   const [scope, setScope] = useState<ConfigScope>("user");
   const [openError, setOpenError] = useState<string | null>(null);
@@ -64,6 +74,9 @@ export function SettingsDialog({
     scope === "project" && canWriteProject ? "project" : "user";
   const active =
     SETTINGS_SECTIONS.find((section) => section.id === activeId) ??
+    SETTINGS_SECTIONS.find(
+      (section) => section.id === DEFAULT_SETTINGS_SECTION_ID,
+    ) ??
     SETTINGS_SECTIONS[0];
   const ActiveSection = active.component;
 
@@ -153,21 +166,28 @@ export function SettingsDialog({
           className={styles.rail}
           aria-label={t("settings.sectionsNav", "Settings sections")}
         >
-          {SETTINGS_SECTIONS.map((section) => {
-            const Icon = section.icon;
-            return (
-              <button
-                key={section.id}
-                type="button"
-                className={styles.railButton}
-                data-active={section.id === active.id}
-                onClick={() => setActiveId(section.id)}
-              >
-                <Icon size={16} />
-                {t(section.labelKey, section.label)}
-              </button>
-            );
-          })}
+          {SETTINGS_GROUPS.map((group) => (
+            <div key={group.id} className={styles.railGroup}>
+              <p className={styles.railGroupLabel}>
+                {t(group.labelKey, group.label)}
+              </p>
+              {settingsSectionsForGroup(group.id).map((section) => {
+                const Icon = section.icon;
+                return (
+                  <button
+                    key={section.id}
+                    type="button"
+                    className={styles.railButton}
+                    data-active={section.id === active.id}
+                    onClick={() => setActiveId(section.id)}
+                  >
+                    <Icon size={16} />
+                    {t(section.labelKey, section.label)}
+                  </button>
+                );
+              })}
+            </div>
+          ))}
         </nav>
         <div className={styles.content}>
           <ActiveSection
@@ -176,6 +196,7 @@ export function SettingsDialog({
             settings={settings}
             busy={busy}
             scope={effectiveScope}
+            onCreateSkill={onCreateSkill}
             onRefresh={onRefresh}
             onUpdate={onUpdate}
           />

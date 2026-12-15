@@ -1,0 +1,64 @@
+# Known limits — Dirgha pilot scope
+
+This page states plainly what the pilot does **not** cover. Anything not
+listed here as covered by a proof-backed claim (checked by
+`dirgha demo --check`) should be read as out of scope until a proof ID says
+otherwise. [proof:G16.C7]
+
+## Desktop RPC surface
+
+The desktop contract defines 111 RPC methods. In the current build, 4 of 16
+sampled methods are implemented in the desktop server; the wider method set
+is a separate, scoped epic. Unimplemented desktop states are labelled as
+such in the UI — they are not filled with fake data. The pilot pack
+(`dirgha demo --offline`) exercises the CLI governed path and the canonical
+receipt layer, not the full desktop surface.
+
+## SCITT / DSSE profile scope
+
+The pilot exports one receipt as a DSSE envelope
+(`evidence/dsse-receipt.json`) that verifies offline against the pack key.
+[proof:G16.C5] That is an evidence-envelope slice compatible with the SCITT
+model. It is **not** a certified SCITT profile, and it does not claim
+registry participation.
+
+## High availability and multi-tenancy
+
+The pilot scope is a single host (laptop, VPC instance or edge box run from
+one stack lock). There is no HA claim, no failover claim, and no
+multi-tenant isolation proof beyond local tests. Running the pilot on one
+host is the supported shape; anything larger needs a design pass first.
+
+## Robotics
+
+Robotics coverage in this slice is a CPU-simulation refusal check only: a
+proposed action is refused or escalated before execution, and the decision
+is recorded. There is no hardware safety claim and no teleoperation claim.
+No robot hardware is driven by the demo.
+
+## Payments
+
+The pilot pack contains no payment action and no funds move. Payment
+settlement remains local/test-only behind its own gate; the demo proves
+policy, approval and evidence, not settlement.
+
+## Compliance wording
+
+Dirgha produces evidence a customer's auditor can check offline:
+[proof:G16.C3] a tampered bundle fails verification and names the field.
+[proof:G16.C4] Dirgha is not the auditor and does not certify anyone's
+compliance; a valid receipt proves what was decided and recorded, not that a
+decision was wise.
+
+## Performance
+
+Budgets are measured on named hardware with published raw samples. The demo
+is timed on the host it runs on (see the pilot transcript); there is no
+universal SLA behind these numbers.
+
+## Demo signing key
+
+Pilot-pack receipts are signed with a deterministic demo key derived from a
+public label. It signs demo receipts only and is not a secret; it proves the
+integrity of the demo run, not an operator identity. Production deployments
+sign with per-host or per-organisation keys via `dirgha evidence`.

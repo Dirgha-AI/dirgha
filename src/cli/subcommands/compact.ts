@@ -66,6 +66,10 @@ export const compactSubcommand: Subcommand = {
   name: 'compact',
   description: 'Force-compact a session on disk (token savings summary)',
   async run(argv): Promise<number> {
+    if (argv.includes('--help') || argv.includes('-h') || argv[0] === 'help') {
+      stdout.write('usage: dirgha compact [sessionId]\n  Force-compact a session on disk (default: most recent)\n');
+      return 0;
+    }
     const sessionId = argv[0] ?? await mostRecentSession();
     if (!sessionId) { stderr.write('no sessions found\n'); return 1; }
 

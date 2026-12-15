@@ -1,0 +1,18 @@
+[
+  {
+    "project": "AI-Scientist-v2",
+    "path": "dirgha_os/AI-Scientist-v2",
+    "licence": "AI Scientist Source Code License v1.0",
+    "verdict": "do-not-copy",
+    "placeholder": true,
+    "note": "PLACEHOLDER path: T-191 records AI-Scientist-v2 vendored inside dirgha_os/ under the AI Scientist Source Code License v1.0 (forbids diagnosing a medical condition without human oversight; s3.3 pushes restrictions downstream). Confirm the exact sub-path against a real LICENSE file and drop placeholder once verified (T-155/T-191)."
+  },
+  {
+    "project": "openform",
+    "path": "reference-repos/openform",
+    "licence": "none",
+    "verdict": "do-not-copy",
+    "placeholder": true,
+    "note": "PLACEHOLDER path: its README claims MIT but no licence file grants anything, so the licence is none (all rights reserved) and the verdict is do-not-copy (B194). Confirm the actual vendored path; if a LICENSE file is present, the licence must be re-recorded before placeholder is dropped."
+  }
+]
