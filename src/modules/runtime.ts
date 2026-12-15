@@ -25,6 +25,7 @@ import {
   createLokahiModule,
   type LokahiBackend,
 } from "./lokahi/index.js";
+import { createLabModule } from "./lab/index.js";
 
 const DEFAULT_POLICY_PACK = "dirgha-cli-default/1";
 const DEFAULT_JURISDICTION = "IN";
@@ -201,9 +202,13 @@ export async function createCliModuleHost(
     );
   }
 
+  const labEnabled = env["DIRGHA_LAB_MODULE"] === "1";
   const host = createModuleHost({
-    modules: [createLokahiModule({ backend, ...config.moduleOptions })],
-    requiredModules: ["lokahi"],
+    modules: [
+      createLokahiModule({ backend, ...config.moduleOptions }),
+      ...(labEnabled ? [createLabModule()] : []),
+    ],
+    requiredModules: labEnabled ? ["lokahi", "lab"] : ["lokahi"],
   });
   let shutdownPromise: Promise<void> | undefined;
   const shutdown = (): Promise<void> => {

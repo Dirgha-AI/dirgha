@@ -46,6 +46,12 @@ The governed CLI module runtime now computes `argumentsDigest` as SHA-256 over R
 
 The offline lab gate is `npm run test:lab`; the type gate is `npm run typecheck:lab`.
 
+## Wave 2 evidence and physical policy
+
+- `packages/lab-evidence`: append-only campaign manifests, hash-chained events, artifact sealing, HMAC/Ed25519/unsigned receipts and offline verification.
+- `src/modules/lab`: fail-closed physical-action policy, stop/estop priority, outcome evidence and campaign-bundle verification.
+- The lab module is opt-in through `DIRGHA_LAB_MODULE=1`; it is never registered by default.
+
 ## Non-goals
 
 This foundation does not add hardware adapters, actuation, network calls, lab scheduling, or autonomous campaigns. Those belong to later waves and must pass the frozen contracts first.

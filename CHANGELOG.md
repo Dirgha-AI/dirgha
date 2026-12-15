@@ -9,6 +9,8 @@
 - Science Kit and governed module host converged onto one integration branch.
 - Wave 1 lab compiler, digital twin and mock runtime with deterministic traces,
   fault injection, approval gating and 56 offline lab tests.
+- Wave 2 signed campaign evidence with HMAC/Ed25519 receipts and an opt-in
+  fail-closed physical lab module with stop/estop priority.
 
 ### Fixed
 

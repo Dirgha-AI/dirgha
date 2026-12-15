@@ -11,6 +11,7 @@
 
 export * from "./compiler.js";
 export * from "./runtime.js";
+export * from "./evidence.js";
 
 export const LAB_PROTOCOL_SCHEMA = "dirgha.lab.protocol/1" as const;
 export const LAB_EXPERIMENT_SCHEMA = "dirgha.lab.experiment/1" as const;

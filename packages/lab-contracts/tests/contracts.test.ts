@@ -9,6 +9,10 @@ import {
   LAB_PROTOCOL_SCHEMA,
   COMPILED_PROTOCOL_SCHEMA,
   WORKCELL_SCHEMA,
+  CAMPAIGN_MANIFEST_SCHEMA,
+  CAMPAIGN_RECEIPT_SCHEMA,
+  CAMPAIGN_BUNDLE_SCHEMA,
+  validateCampaignBundle,
   validateCapability,
   validateCompiledProtocol,
   validateWorkcell,
@@ -176,6 +180,45 @@ describe("Dirgha Lab contracts", () => {
     const value = experiment();
     value.provenance = "physical";
     expect(validateExperiment(value)).toContain("provenance must be real or simulated");
+  });
+
+  it("validates campaign evidence envelopes", () => {
+    const bundle = {
+      schema: CAMPAIGN_BUNDLE_SCHEMA,
+      manifest: {
+        schema: CAMPAIGN_MANIFEST_SCHEMA,
+        campaign_id: "campaign-1",
+        protocol: { protocol_id: "dsf-v2", version: "2.0.0", sha256: SHA },
+        workcell_id: "cell-1",
+        created_at: "2026-12-15T00:00:00Z",
+        agent: "dirgha-science",
+        provenance: "simulated",
+      },
+      events: [{
+        seq: 0,
+        ts: "2026-12-15T00:00:01Z",
+        type: "campaign_started",
+        payload: {},
+        prev_hash: SHA,
+        hash: SHA,
+      }],
+      receipt: {
+        schema: CAMPAIGN_RECEIPT_SCHEMA,
+        campaign_id: "campaign-1",
+        manifest_sha256: SHA,
+        head_hash: SHA,
+        last_seq: 0,
+        scheme: "unsigned-dev",
+        signature: null,
+        issued_at: "2026-12-15T00:00:02Z",
+      },
+      artifacts: [{ sha256: SHA }],
+    };
+    expect(validateCampaignBundle(bundle)).toEqual([]);
+    expect(validateCampaignBundle({ ...bundle, receipt: { ...bundle.receipt, campaign_id: "other" } }))
+      .toContain("manifest and receipt campaign_id must match");
+    expect(validateCampaignBundle({ ...bundle, receipt: { ...bundle.receipt, scheme: "ed25519-v1" } }))
+      .toContain("receipt: signed schemes require a signature");
   });
 
   it("validates compiled protocols and workcells", () => {
