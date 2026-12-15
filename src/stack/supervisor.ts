@@ -21,6 +21,7 @@ const execFileAsync = promisify(execFile);
 const DEFAULT_STARTUP_TIMEOUT_MS = 15_000;
 const DEFAULT_SHUTDOWN_TIMEOUT_MS = 5_000;
 const HEALTH_STABILITY_WINDOW_MS = 100;
+const STARTUP_STABILITY_WINDOW_MS = 200;
 
 export interface RunningStackService {
   readonly name: string;
@@ -295,14 +296,28 @@ export async function startStackServices(
         child.once("spawn", resolveSpawn);
         child.once("error", rejectSpawn);
       });
-      child.unref();
       if (child.pid === undefined) throw new Error(`service ${name} did not start`);
+      // Keep the child referenced until it is verified, and watch for exit from
+      // the moment it exists. A service that dies during the stability window
+      // (for example a one-shot process) must fail startup even when Node has
+      // not delivered the exit event yet; re-sampling the OS identity after the
+      // window catches a dead/zombie process instead of trusting one early
+      // sample of a short-lived child.
+      let exitedEarly = false;
+      child.once("exit", () => {
+        exitedEarly = true;
+      });
       const identity = await processIdentity(child.pid);
       if (identity === null) throw new Error(`service ${name} exited before becoming healthy`);
-      await delay(50);
-      if (child.exitCode !== null || child.signalCode !== null) {
+      await delay(STARTUP_STABILITY_WINDOW_MS);
+      if (exitedEarly || child.exitCode !== null || child.signalCode !== null) {
         throw new Error(`service ${name} exited before becoming healthy`);
       }
+      const stableIdentity = await processIdentity(child.pid);
+      if (stableIdentity !== identity) {
+        throw new Error(`service ${name} exited before becoming healthy`);
+      }
+      child.unref();
       started[started.length - 1] = {
         child,
         service: { ...running, pid: child.pid, processIdentity: identity },

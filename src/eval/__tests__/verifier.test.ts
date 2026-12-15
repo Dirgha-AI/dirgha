@@ -9,6 +9,7 @@
  * never reject for a non-zero exit.
  */
 
+import { readFileSync } from 'node:fs';
 import { link, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
@@ -273,10 +274,24 @@ describe('verifyCommand', () => {
 function processExists(pid: number): boolean {
   try {
     process.kill(pid, 0);
-    return true;
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === 'EPERM';
   }
+  if (process.platform === 'linux') {
+    // Containers whose PID 1 does not reap leave a killed grandchild as a
+    // zombie: signal 0 still succeeds, but the process has already exited.
+    try {
+      const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+      const close = stat.lastIndexOf(')');
+      if (close >= 0) {
+        const state = stat.slice(close + 1).trim().split(/\s+/)[0];
+        if (state === 'Z' || state === 'X') return false;
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    }
+  }
+  return true;
 }
 
 async function waitForProcessExit(pid: number, timeoutMs = 2000): Promise<boolean> {

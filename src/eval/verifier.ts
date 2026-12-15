@@ -251,6 +251,10 @@ export async function verifyCommand(
     const child = spawn(command, {
       cwd: root,
       env: childEnv(opts?.env),
+      // T-74 (accept): the command is a trusted eval-suite/benchmark shell
+      // expression, the same trust boundary as `dirgha verify --accept`. It
+      // runs in the task root with a minimal environment, capped output and a
+      // process-group kill on timeout, and is never built from model output.
       shell: true,
       // Own process group on POSIX so a timeout can kill grandchildren too.
       detached: process.platform !== 'win32',
