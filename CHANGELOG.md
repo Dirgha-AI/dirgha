@@ -11,6 +11,8 @@
   fault injection, approval gating and 56 offline lab tests.
 - Wave 2 signed campaign evidence with HMAC/Ed25519 receipts and an opt-in
   fail-closed physical lab module with stop/estop priority.
+- Wave 3 Opentrons shadow driver, calibration/scheduling/inventory operations and
+  a no-actuation shadow workcell runner.
 
 ### Fixed
 

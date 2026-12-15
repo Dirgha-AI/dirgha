@@ -13,6 +13,9 @@ import {
   CAMPAIGN_RECEIPT_SCHEMA,
   CAMPAIGN_BUNDLE_SCHEMA,
   validateCampaignBundle,
+  validateCalibrationRecord,
+  validateDriverHealth,
+  validateDriverIdentity,
   validateCapability,
   validateCompiledProtocol,
   validateWorkcell,
@@ -180,6 +183,14 @@ describe("Dirgha Lab contracts", () => {
     const value = experiment();
     value.provenance = "physical";
     expect(validateExperiment(value)).toContain("provenance must be real or simulated");
+  });
+
+  it("validates driver identity, health and calibration records", () => {
+    expect(validateDriverIdentity({ instrument_id: "ot2-1", kind: "liquid_handler", firmware: "10.0.0" })).toEqual([]);
+    expect(validateDriverHealth({ state: "healthy", checked_at: "2026-12-15T00:00:00Z", message: "ok" })).toEqual([]);
+    expect(validateCalibrationRecord({ instrument_id: "ot2-1", status: "valid", valid_until: "2027-01-01T00:00:00Z" })).toEqual([]);
+    expect(validateDriverIdentity({ instrument_id: "", kind: "liquid_handler" })).toContain("instrument_id must be a non-empty string");
+    expect(validateCalibrationRecord({ instrument_id: "ot2-1", status: "unknown" })).toContain("status is unknown");
   });
 
   it("validates campaign evidence envelopes", () => {

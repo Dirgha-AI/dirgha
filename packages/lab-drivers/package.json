@@ -1,0 +1,15 @@
+{
+  "name": "@dirgha/lab-drivers",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Fail-closed Dirgha Lab instrument drivers with a guarded JSON transport.",
+  "license": "Apache-2.0",
+  "author": "Salik Shah",
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run --config ../../vitest.offline.config.ts tests"
+  }
+}

@@ -52,6 +52,12 @@ The offline lab gate is `npm run test:lab`; the type gate is `npm run typecheck:
 - `src/modules/lab`: fail-closed physical-action policy, stop/estop priority, outcome evidence and campaign-bundle verification.
 - The lab module is opt-in through `DIRGHA_LAB_MODULE=1`; it is never registered by default.
 
+## Wave 3 drivers and shadow workcell
+
+- `packages/lab-drivers`: guarded HTTP transport and Opentrons Flex/OT-2 adapter. Shadow mode is the default and never sends actuation requests; supervised mode supports only safety stop.
+- `packages/lab-ops`: calibration store, resource scheduler, inventory and workcell readiness registry.
+- `packages/lab-shadow`: compile → simulate → readiness → reserve → evidence → release, with no call to any driver execute path.
+
 ## Non-goals
 
 This foundation does not add hardware adapters, actuation, network calls, lab scheduling, or autonomous campaigns. Those belong to later waves and must pass the frozen contracts first.
