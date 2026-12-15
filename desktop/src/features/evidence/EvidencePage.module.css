@@ -164,7 +164,25 @@
 
 .status[data-state="unverified"],
 .status[data-state="checking"] {
+  border-color: color-mix(in srgb, var(--attention) 35%, transparent);
+  background: color-mix(in srgb, var(--attention) 7%, transparent);
   color: var(--attention);
+}
+
+.status[data-state="checking"] svg {
+  animation: evidence-spin 1s linear infinite;
+}
+
+@keyframes evidence-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .status[data-state="checking"] svg {
+    animation: none;
+  }
 }
 
 .unsignedMetadata {
