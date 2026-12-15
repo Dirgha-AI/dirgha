@@ -9,6 +9,7 @@ import type { ToolCall } from "../../kernel/types.js";
 import { ModuleHost } from "../index.js";
 import type { LokahiBackend } from "../lokahi/index.js";
 import { createCliModuleHost } from "../runtime.js";
+import { canonicalizeJcs, sha256Hex } from "../../safety/lokahi-crypto.js";
 
 const DIGEST = `sha256:${"a".repeat(64)}`;
 const REQUIRED_ENV: Record<string, string> = {
@@ -239,7 +240,7 @@ describe("CLI action context construction", () => {
     const context = runtime!.actionContextBuilder(call);
     expect(context).toMatchObject({
       actionId: call.id,
-      argumentsDigest: `sha256:${"0".repeat(64)}`,
+      argumentsDigest: `sha256:${sha256Hex(canonicalizeJcs(input))}`,
       arguments: input,
       principal: { id: "principal_cli", type: "service" },
       agent: { id: "dirgha-cli", version: "9.8.7-test" },

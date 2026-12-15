@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dirgha.dev/schemas/lab/observation/v1.json",
+  "title": "Dirgha Lab Observation",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "observation_id", "experiment_id", "sample_id", "instrument_id", "occurred_at", "unit", "value", "raw_artifact", "qc", "provenance"],
+  "properties": {
+    "schema": { "const": "dirgha.lab.observation/1" },
+    "observation_id": { "type": "string", "minLength": 1 },
+    "experiment_id": { "type": "string", "minLength": 1 },
+    "sample_id": { "type": "string", "minLength": 1 },
+    "instrument_id": { "type": "string", "minLength": 1 },
+    "occurred_at": { "type": "string", "format": "date-time" },
+    "unit": { "type": "string", "minLength": 1 },
+    "value": { "type": "number" },
+    "raw_artifact": { "$ref": "#/$defs/artifact" },
+    "qc": { "enum": ["pass", "fail", "warn", "unknown"] },
+    "provenance": { "enum": ["real", "simulated"] },
+    "metadata": { "type": "object" }
+  },
+  "$defs": {
+    "artifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sha256"],
+      "properties": {
+        "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "uri": { "type": "string", "minLength": 1 },
+        "media_type": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}

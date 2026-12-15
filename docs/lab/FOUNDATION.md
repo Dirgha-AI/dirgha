@@ -1,0 +1,42 @@
+# Dirgha Lab foundation
+
+This branch converges three existing Dirgha lines before new lab execution code is added:
+
+- current integrations gateway at `9f28f03`;
+- M42 Science Kit and desktop inspector;
+- unified-stack module host with `effect: "physical"`.
+
+No version bump is made on this branch.
+
+## Frozen contracts
+
+`packages/lab-contracts` defines:
+
+- `dirgha.lab.protocol/1`;
+- `dirgha.lab.experiment/1`;
+- `dirgha.lab.observation/1`;
+- `dirgha.lab.outcome/1`;
+- `dirgha.lab-capability/1`.
+
+The JSON Schemas are canonical. TypeScript validators provide fail-closed structural checks for producers and consumers.
+
+## Robotics-to-lab mapping
+
+| Existing Dirgha concept | Lab concept |
+|---|---|
+| `dirgha_sim_reset/step/observe` | `LabEnv.reset/step/observe` |
+| Robot action | Instrument capability action |
+| Episode trace | Protocol run trace |
+| Site acceptance dossier | Workcell acceptance dossier |
+| `S0ReadOnly` | Lab read |
+| `S1Simulation` | Lab simulate |
+| `S2HardwareOrCritical` | Lab physical action |
+| Science run envelope | Signed campaign evidence |
+
+## Safety changes
+
+The governed CLI module runtime now computes `argumentsDigest` as SHA-256 over RFC-8785 canonical JSON of the exact tool input. The previous all-zero placeholder is removed. Policy and approval therefore bind the real command rather than a constant.
+
+## Non-goals
+
+This foundation does not add hardware adapters, actuation, network calls, lab scheduling, or autonomous campaigns. Those belong to later waves and must pass the frozen contracts first.

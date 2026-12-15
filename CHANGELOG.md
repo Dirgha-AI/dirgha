@@ -1,5 +1,18 @@
 # Dirgha CLI - Changelog
 
+## [Unreleased]
+
+### Added
+
+- Dirgha Lab foundation contracts for protocols, experiments, observations,
+  outcomes and instrument capabilities, with offline conformance tests.
+- Science Kit and governed module host converged onto one integration branch.
+
+### Fixed
+
+- Governed CLI action contexts now bind the SHA-256 digest of canonical tool
+  arguments instead of an all-zero placeholder.
+
 ## [2.1.10] - 2026-12-10
 
 Staged candidate (publish pending founder decision). Highlights since 2.1.9:

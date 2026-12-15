@@ -1,0 +1,176 @@
+/** Offline conformance tests for the frozen Dirgha Lab contracts. */
+
+import { describe, expect, it } from "vitest";
+import {
+  LAB_CAPABILITY_SCHEMA,
+  LAB_EXPERIMENT_SCHEMA,
+  LAB_OBSERVATION_SCHEMA,
+  LAB_OUTCOME_SCHEMA,
+  LAB_PROTOCOL_SCHEMA,
+  validateCapability,
+  validateExperiment,
+  validateObservation,
+  validateOutcome,
+  validateProtocol,
+} from "../src/index.js";
+
+const SHA = "a".repeat(64);
+
+function protocol() {
+  return {
+    schema: LAB_PROTOCOL_SCHEMA,
+    protocol_id: "dsf-v2",
+    version: "2.0.0",
+    name: "Thermostability screen",
+    steps: [
+      {
+        id: "dispense",
+        action: "liquid_handler.dispense",
+        instrument: "opentrons-01",
+        parameters: { volume_ul: 20 },
+        hazard: "moderate",
+      },
+      {
+        id: "read",
+        action: "plate_reader.measure",
+        instrument: "reader-01",
+        parameters: { mode: "fluorescence" },
+      },
+    ],
+    parameters: { replicates: 3 },
+    hazards: ["moderate"],
+    stop_conditions: ["instrument_health_unavailable", "budget_exceeded"],
+  };
+}
+
+function experiment() {
+  return {
+    schema: LAB_EXPERIMENT_SCHEMA,
+    experiment_id: "exp-001",
+    hypothesis_id: "hyp-001",
+    protocol: { protocol_id: "dsf-v2", version: "2.0.0", sha256: SHA },
+    samples: [{ sample_id: "sample-001", kind: "protein" }],
+    instruments: ["opentrons-01", "reader-01"],
+    budget: { max_cost_cents: 50000, max_duration_s: 3600, max_experiments: 10 },
+    approvals: [],
+    status: "draft",
+    provenance: "simulated",
+  };
+}
+
+function observation() {
+  return {
+    schema: LAB_OBSERVATION_SCHEMA,
+    observation_id: "obs-001",
+    experiment_id: "exp-001",
+    sample_id: "sample-001",
+    instrument_id: "reader-01",
+    occurred_at: "2026-12-15T00:00:00Z",
+    unit: "C",
+    value: 62.4,
+    raw_artifact: { sha256: SHA, media_type: "application/json" },
+    qc: "pass",
+    provenance: "simulated",
+  };
+}
+
+function outcome() {
+  return {
+    schema: LAB_OUTCOME_SCHEMA,
+    outcome_id: "out-001",
+    experiment_id: "exp-001",
+    status: "succeeded",
+    reason: "assay completed within limits",
+    artifacts: [{ sha256: SHA }],
+  };
+}
+
+function capability() {
+  return {
+    schema: LAB_CAPABILITY_SCHEMA,
+    instrument_id: "opentrons-01",
+    kind: "liquid_handler",
+    firmware: "10.0.0",
+    actions: [
+      { name: "status", effect: "read", risk: "low", reversible: true },
+      { name: "dispense", effect: "physical", risk: "moderate", reversible: false },
+      { name: "stop", effect: "safety", risk: "low", reversible: true },
+    ],
+    limits: { max_volume_ul: 1000, max_cartesian_velocity_ms: 0.25 },
+    health: "healthy",
+    provenance: "simulated",
+  };
+}
+
+describe("Dirgha Lab contracts", () => {
+  it("accepts the canonical positive vectors", () => {
+    expect(validateProtocol(protocol())).toEqual([]);
+    expect(validateExperiment(experiment())).toEqual([]);
+    expect(validateObservation(observation())).toEqual([]);
+    expect(validateOutcome(outcome())).toEqual([]);
+    expect(validateCapability(capability())).toEqual([]);
+  });
+
+  it("rejects non-object and wrong-schema inputs", () => {
+    expect(validateProtocol(null)).toEqual(["protocol must be an object"]);
+    expect(validateExperiment([])).toEqual(["experiment must be an object"]);
+    expect(validateObservation({ ...observation(), schema: "other" })).toContain(
+      `schema must be ${LAB_OBSERVATION_SCHEMA}`,
+    );
+  });
+
+  it("requires unique protocol steps and at least one stop condition", () => {
+    const value = protocol();
+    value.steps[1].id = value.steps[0].id;
+    value.stop_conditions = [];
+    const errors = validateProtocol(value);
+    expect(errors).toContain("steps[1].id must be unique");
+    expect(errors).toContain("stop_conditions must be a non-empty string array");
+  });
+
+  it("rejects duplicate samples, bad protocol hashes and negative budgets", () => {
+    const value = experiment();
+    value.samples.push({ ...value.samples[0] });
+    value.protocol.sha256 = "ABC";
+    value.budget.max_cost_cents = -1;
+    const errors = validateExperiment(value);
+    expect(errors).toContain("samples[1].sample_id must be unique");
+    expect(errors).toContain("protocol.sha256 must be lowercase sha256 hex");
+    expect(errors).toContain("budget.max_cost_cents must be a non-negative number");
+  });
+
+  it("requires finite observations and raw-artifact hashes", () => {
+    const value = observation();
+    value.value = Number.NaN;
+    value.raw_artifact.sha256 = "";
+    const errors = validateObservation(value);
+    expect(errors).toContain("value must be a finite number");
+    expect(errors).toContain("raw_artifact.sha256 must be lowercase sha256 hex");
+  });
+
+  it("rejects unknown outcomes and malformed artifacts", () => {
+    const value = outcome();
+    value.status = "maybe";
+    value.artifacts = [{ sha256: "not-a-hash" }];
+    const errors = validateOutcome(value);
+    expect(errors).toContain("status is unknown");
+    expect(errors).toContain("artifacts[0].sha256 must be lowercase sha256 hex");
+  });
+
+  it("fail-closes physical capability declarations", () => {
+    const value = capability();
+    value.actions[0].effect = "unknown";
+    value.actions[1].risk = "low";
+    value.limits.max_cartesian_velocity_ms = -0.1;
+    const errors = validateCapability(value);
+    expect(errors).toContain("actions[0].effect is unknown");
+    expect(errors).toContain("actions[1].physical actions require moderate or higher risk");
+    expect(errors).toContain("limits must be an object of non-negative numbers");
+  });
+
+  it("keeps real and simulated provenance explicit", () => {
+    const value = experiment();
+    value.provenance = "physical";
+    expect(validateExperiment(value)).toContain("provenance must be real or simulated");
+  });
+});
