@@ -14,13 +14,12 @@
  * message naming the first offending field.
  */
 
+import type { EvalUsage } from './types.js';
+
 export type TrajectoryStepType = 'message' | 'tool_call' | 'tool_result' | 'usage' | 'error';
 
-export interface TrajectoryUsage {
-  inputTokens: number;
-  outputTokens: number;
-  costUsd: number;
-}
+/** Trajectory usage is the shared {@link EvalUsage} shape; the old name is kept. */
+export type TrajectoryUsage = EvalUsage;
 
 export interface TrajectoryStep {
   index: number;

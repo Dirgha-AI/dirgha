@@ -9,6 +9,8 @@
  * it (`>=`), not only after crossing it.
  */
 
+import type { EvalUsage } from './types.js';
+
 export interface EvalBudget {
   maxUsd?: number;
   maxInputTokens?: number;
@@ -18,11 +20,25 @@ export interface EvalBudget {
 
 export type BudgetExhausted = 'usd' | 'input_tokens' | 'output_tokens' | 'wall_time';
 
-export interface BudgetUsage {
+/**
+ * Budget usage. The token fields are the shared {@link EvalUsage} fields;
+ * `usd` is the budget's historical name for `EvalUsage.costUsd` and `wallMs`
+ * is wall-clock time, which usage does not carry. Use {@link toBudgetUsage}
+ * to project an `EvalUsage` into this shape without re-mapping fields by hand.
+ */
+export interface BudgetUsage extends Pick<EvalUsage, 'inputTokens' | 'outputTokens'> {
   usd: number;
-  inputTokens: number;
-  outputTokens: number;
   wallMs: number;
+}
+
+/** Project shared eval usage into the budget shape (`costUsd` -> `usd`). */
+export function toBudgetUsage(usage: EvalUsage, wallMs = 0): BudgetUsage {
+  return {
+    usd: usage.costUsd,
+    inputTokens: usage.inputTokens,
+    outputTokens: usage.outputTokens,
+    wallMs,
+  };
 }
 
 export interface BudgetState extends BudgetUsage {
@@ -66,7 +82,7 @@ export class BudgetTracker {
     };
   }
 
-  addUsage(u: Partial<{ inputTokens: number; outputTokens: number; costUsd: number }>): void {
+  addUsage(u: Partial<EvalUsage>): void {
     this.inputTokens += amount(u.inputTokens);
     this.outputTokens += amount(u.outputTokens);
     this.usd += amount(u.costUsd);

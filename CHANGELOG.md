@@ -12,6 +12,26 @@
   documents the module map and formats, and `datasets/eval/` carries the
   offline regression smoke suite. SWE-Bench Lite and Terminal-Bench remain
   runner stubs, so no benchmark results are claimed.
+- `dirgha eval` CLI: `run` executes a suite through the agent-loop executor
+  with optional model, report, trajectory, budget and gate flags; `gate`
+  compares a baseline and candidate report against a preset; `report`
+  renders a saved report; and `replay` rebuilds a report from stored
+  trajectories. The agent-loop executor is imported lazily inside `run`, so
+  the other verbs stay off the provider and kernel import path.
+- Trajectory persistence (`trajectory-io`): JSON Lines is the only on-disk
+  trajectory form, every record is redacted before it is written, and every
+  line is revalidated with `parseTrajectory` on read instead of being trusted.
+
+### Security & Hardening
+- Eval spine: sandbox git-archive materialization accepts only a full hex
+  commit id and removes symlinks that escape the destination; the artifact
+  verifier rejects hardlinked and oversized files, and acceptance commands
+  run with a minimal environment and a process group that is killed on
+  timeout. Redaction covers more token shapes plus cookie headers, `Error`
+  and `Buffer` leaves, and bounded PEM scans. The gate and stats modules
+  share one exact McNemar implementation, the runner enforces an optional
+  per-task timeout, and `writeReport` can attach fingerprint and gate extras
+  without changing the old two-argument output.
 
 ## [2.1.10] - 2026-12-10
 

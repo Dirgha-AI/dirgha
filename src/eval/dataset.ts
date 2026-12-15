@@ -115,7 +115,12 @@ export function datasetCachePath(manifest: DatasetManifest, cacheRoot: string): 
 }
 
 export async function verifyDatasetChecksum(path: string, expectedSha256: string): Promise<boolean> {
-  const data = await readFile(path);
+  let data: Buffer;
+  try {
+    data = await readFile(path);
+  } catch (err) {
+    throw new DatasetManifestError(`failed to read dataset file ${path}: ${errorMessage(err)}`);
+  }
   const actual = createHash('sha256').update(data).digest('hex');
   return actual === expectedSha256.toLowerCase();
 }

@@ -83,9 +83,9 @@ Switch profiles per session (`--profile team`, `--lokahi`, `--arniko`), or deplo
 
 ## Eval harness
 
-`src/eval/` is the measurement layer for agent changes: strict JSON suite manifests ([`datasets/eval/`](datasets/eval)), a sequential runner with token, cost and wall-clock budgets, per-task trajectory records, and a reproducibility fingerprint over git state, runtime, model and suite hash. Reports diff task by task, and a baseline-vs-candidate gate applies an exact McNemar test with `smoke`, `release` and `rsi` presets. The harness also provides throwaway sandbox directories, artifact and acceptance-command verifiers, secret redaction for artifacts and reports, and Wilson-interval summary statistics.
+`src/eval/` is the measurement layer for agent changes: strict JSON suite manifests ([`datasets/eval/`](datasets/eval)), a sequential runner with token, cost and wall-clock budgets, per-task trajectory records persisted as redacted JSON Lines and validated on read, and a reproducibility fingerprint over git state, runtime, model and suite hash. Reports diff task by task, and a baseline-vs-candidate gate applies an exact McNemar test with `smoke`, `release` and `rsi` presets. The harness also provides throwaway sandbox directories, artifact and acceptance-command verifiers with isolation limits, secret redaction for eval output (enforced at the trajectory persistence boundary), and Wilson-interval summary statistics.
 
-**Status: foundation.** The modules and their offline tests are in this tree; the `dirgha eval` CLI is not wired yet. SWE-Bench Lite and Terminal-Bench expose runner interfaces only, so no benchmark numbers are claimed. See [`docs/eval-harness.md`](docs/eval-harness.md) for the module map, suite and trajectory formats, budget model, gate policy, fingerprinting, sandboxing and redaction, and how to add a dataset.
+**Status: foundation.** The modules and their offline tests are in this tree, and `dirgha eval` exposes `run`, `gate`, `report` and `replay` over them. SWE-Bench Lite and Terminal-Bench expose runner interfaces only, so no benchmark numbers are claimed. See [`docs/eval-harness.md`](docs/eval-harness.md) for the module map, suite and trajectory formats, budget model, gate policy, fingerprinting, sandboxing and redaction, and how to add a dataset.
 
 ## The Dirgha Suite
 

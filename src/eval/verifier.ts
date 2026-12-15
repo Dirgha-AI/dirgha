@@ -21,14 +21,10 @@ import { constants } from 'node:fs';
 import { lstat, open, realpath, type FileHandle } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
+import type { ArtifactCheck } from './types.js';
 
-export interface ArtifactCheck {
-  path: string;
-  containsAnyOf?: string[];
-  excludes?: string[];
-  /** Read cap in bytes for this check. Defaults to `MAX_ARTIFACT_BYTES`. */
-  maxBytes?: number;
-}
+/** The canonical artifact-check shape lives in `types.ts`; kept here for compatibility. */
+export type { ArtifactCheck };
 
 export interface VerifyResult {
   ok: boolean;

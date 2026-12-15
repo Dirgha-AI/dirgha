@@ -10,6 +10,7 @@ import {
   TrajectoryError,
   type TrajectoryRecord,
 } from '../trajectory.js';
+import type { EvalUsage } from '../types.js';
 
 const FIXED_NOW = '2026-12-15T00:00:00.000Z';
 
@@ -163,6 +164,15 @@ describe('addUsage', () => {
     const record = makeRecord();
     addUsage(record, {});
     expect(record.usage).toEqual({ inputTokens: 0, outputTokens: 0, costUsd: 0 });
+  });
+
+  it('uses the shared EvalUsage shape for record and step usage', () => {
+    const usage: EvalUsage = { inputTokens: 1, outputTokens: 2, costUsd: 0.25 };
+    const record = makeRecord();
+    addUsage(record, usage);
+    appendStep(record, { type: 'usage', usage });
+    expect(record.usage).toEqual(usage);
+    expect(record.steps[0].usage).toEqual(usage);
   });
 });
 

@@ -9,14 +9,14 @@
 
 import { readFile } from 'node:fs/promises';
 import { isAbsolute, normalize, sep } from 'node:path';
-import type { EvalTask } from './types.js';
+import type { ArtifactCheck, EvalTask } from './types.js';
 
 export interface EvalTaskSpec {
   id: string;
   prompt: string;
   system?: string;
   tags?: string[];
-  expectedArtifact?: { path: string; containsAnyOf?: string[]; excludes?: string[] };
+  expectedArtifact?: ArtifactCheck;
   acceptCommand?: string;
   maxTurns?: number;
   timeoutMs?: number;
@@ -79,15 +79,17 @@ function parseArtifactPath(value: unknown, path: string): string {
   return artifactPath;
 }
 
-function parseArtifact(value: unknown, path: string): NonNullable<EvalTaskSpec['expectedArtifact']> {
+function parseArtifact(value: unknown, path: string): ArtifactCheck {
   if (!isRecord(value)) throw new EvalSuiteError(`${path}: expected an object`);
-  const artifact: NonNullable<EvalTaskSpec['expectedArtifact']> = {
+  const artifact: ArtifactCheck = {
     path: parseArtifactPath(value.path, `${path}.path`),
   };
   const containsAnyOf = optionalStringArray(value.containsAnyOf, `${path}.containsAnyOf`);
   if (containsAnyOf !== undefined) artifact.containsAnyOf = containsAnyOf;
   const excludes = optionalStringArray(value.excludes, `${path}.excludes`);
   if (excludes !== undefined) artifact.excludes = excludes;
+  const maxBytes = optionalPositiveInteger(value.maxBytes, `${path}.maxBytes`);
+  if (maxBytes !== undefined) artifact.maxBytes = maxBytes;
   return artifact;
 }
 
@@ -153,11 +155,22 @@ export function toEvalTasks(suite: EvalSuite): EvalTask[] {
   return suite.tasks.map(task => {
     const evalTask: EvalTask = { id: task.id, prompt: task.prompt };
     if (task.system !== undefined) evalTask.system = task.system;
+    if (task.tags !== undefined) evalTask.tags = [...task.tags];
     if (task.expectedArtifact !== undefined) {
-      evalTask.expectedArtifact = { ...task.expectedArtifact };
+      evalTask.expectedArtifact = copyArtifact(task.expectedArtifact);
     }
+    if (task.acceptCommand !== undefined) evalTask.acceptCommand = task.acceptCommand;
     if (task.maxTurns !== undefined) evalTask.maxTurns = task.maxTurns;
     if (task.timeoutMs !== undefined) evalTask.timeoutMs = task.timeoutMs;
     return evalTask;
   });
+}
+
+/** Copy an artifact check (including its arrays) so callers cannot mutate the suite. */
+function copyArtifact(artifact: ArtifactCheck): ArtifactCheck {
+  const copy: ArtifactCheck = { path: artifact.path };
+  if (artifact.containsAnyOf !== undefined) copy.containsAnyOf = [...artifact.containsAnyOf];
+  if (artifact.excludes !== undefined) copy.excludes = [...artifact.excludes];
+  if (artifact.maxBytes !== undefined) copy.maxBytes = artifact.maxBytes;
+  return copy;
 }

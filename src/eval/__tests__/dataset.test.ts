@@ -176,11 +176,11 @@ describe('verifyDatasetChecksum', () => {
     await expect(verifyDatasetChecksum(path, HELLO_SHA256)).resolves.toBe(false);
   });
 
-  it('rejects a missing file with the raw ENOENT error, not DatasetManifestError', async () => {
+  it('wraps a missing file in DatasetManifestError', async () => {
     const missing = join(dir, 'missing.bin');
     const error = await verifyDatasetChecksum(missing, HELLO_SHA256).catch((err: unknown) => err);
-    expect(error).toBeInstanceOf(Error);
-    expect(error).not.toBeInstanceOf(DatasetManifestError);
-    expect((error as Error & { code?: string }).code).toBe('ENOENT');
+    expect(error).toBeInstanceOf(DatasetManifestError);
+    expect((error as Error).message).toMatch(/failed to read dataset file/);
+    expect((error as Error).message).toContain('ENOENT');
   });
 });

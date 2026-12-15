@@ -21,6 +21,7 @@ function validSuite(): Record<string, unknown> {
           path: 'out/hello.txt',
           containsAnyOf: ['hello'],
           excludes: ['secret'],
+          maxBytes: 1024,
         },
         acceptCommand: 'test -f out/hello.txt',
         maxTurns: 5,
@@ -177,6 +178,13 @@ describe('parseEvalSuite', () => {
       () => parseEvalSuite(withArtifact({ path: 'out.txt', excludes: ['ok', 3] })),
       /expectedArtifact\.excludes\[1\]: expected a string/,
     );
+    for (const maxBytes of [0, -1, 1.5, '100', null]) {
+      expectSuiteError(
+        () => parseEvalSuite(withArtifact({ path: 'out.txt', maxBytes })),
+        /expectedArtifact\.maxBytes: expected a positive integer/,
+      );
+    }
+    expect(() => parseEvalSuite(withArtifact({ path: 'out.txt', maxBytes: 10 }))).not.toThrow();
   });
 
   it('rejects absolute and escaping artifact paths but allows nested relative paths', () => {
@@ -231,7 +239,7 @@ describe('loadEvalSuite', () => {
 });
 
 describe('toEvalTasks', () => {
-  it('drops suite-only fields and keeps runtime fields', () => {
+  it('keeps runtime fields, including tags and acceptCommand', () => {
     const suite = parseEvalSuite(validSuite());
     const tasks = toEvalTasks(suite);
     expect(tasks).toEqual([
@@ -239,17 +247,18 @@ describe('toEvalTasks', () => {
         id: 'task-1',
         prompt: 'write hello.txt',
         system: 'be terse',
+        tags: ['fast', 'fs'],
         expectedArtifact: {
           path: 'out/hello.txt',
           containsAnyOf: ['hello'],
           excludes: ['secret'],
+          maxBytes: 1024,
         },
+        acceptCommand: 'test -f out/hello.txt',
         maxTurns: 5,
         timeoutMs: 1000,
       },
     ]);
-    expect(tasks[0]).not.toHaveProperty('tags');
-    expect(tasks[0]).not.toHaveProperty('acceptCommand');
   });
 
   it('omits optional fields that are absent', () => {
@@ -269,6 +278,8 @@ describe('toEvalTasks', () => {
     const before = JSON.parse(JSON.stringify(suite));
     const tasks = toEvalTasks(suite);
     (tasks[0].expectedArtifact as { path: string }).path = 'changed.txt';
+    (tasks[0].expectedArtifact?.containsAnyOf as string[]).push('extra');
+    (tasks[0].tags as string[]).push('extra');
     expect(suite).toEqual(before);
   });
 });

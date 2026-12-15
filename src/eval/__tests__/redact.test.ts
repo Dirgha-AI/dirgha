@@ -116,6 +116,41 @@ describe('redactText default patterns', () => {
     expect(redactText('{"apiKey": "fake-value"}')).toBe('{"apiKey": [REDACTED]}');
   });
 
+  it('redacts Cookie and Set-Cookie header values but keeps the header name', () => {
+    expect(redactText('Cookie: session=fake-session; theme=dark')).toBe('Cookie: [REDACTED]');
+    expect(redactText('Set-Cookie: id=fake-id; Path=/; HttpOnly')).toBe('Set-Cookie: [REDACTED]');
+    expect(redactText('COOKIE: a=fake')).toBe('COOKIE: [REDACTED]');
+    expect(redactText('set-cookie: a=fake')).toBe('set-cookie: [REDACTED]');
+  });
+
+  it('redacts every cookie header line', () => {
+    expect(redactText('Set-Cookie: a=fake\r\nCookie: b=fake')).toBe(
+      'Set-Cookie: [REDACTED]\r\nCookie: [REDACTED]',
+    );
+  });
+
+  it('redacts quoted JSON cookie fields', () => {
+    expect(redactText('{"Cookie": "session=fake"}')).toBe('{"Cookie": [REDACTED]}');
+    expect(redactText(`{"Set-Cookie": "id=fake"}`)).toBe('{"Set-Cookie": [REDACTED]}');
+  });
+
+  it('does not redact word-shaped false positives', () => {
+    expect(redactText('monkey: banana')).toBe('monkey: banana');
+    expect(redactText('donkey: kong')).toBe('donkey: kong');
+    expect(redactText('keyboard: qwerty')).toBe('keyboard: qwerty');
+    expect(redactText('tokenizer: gpt2')).toBe('tokenizer: gpt2');
+    expect(redactText('secretary: fake')).toBe('secretary: fake');
+  });
+
+  it('still redacts real KEY/TOKEN assignment names', () => {
+    expect(redactText('MY_KEY=fake')).toBe('MY_KEY=[REDACTED]');
+    expect(redactText('ACCESS_TOKEN=fake')).toBe('ACCESS_TOKEN=[REDACTED]');
+    expect(redactText('accessToken=fake')).toBe('accessToken=[REDACTED]');
+    expect(redactText('x-api-key: fake')).toBe('x-api-key: [REDACTED]');
+    expect(redactText('SECRET_KEY=fake')).toBe('SECRET_KEY=[REDACTED]');
+    expect(redactText('api_key: fake')).toBe('api_key: [REDACTED]');
+  });
+
   it('leaves clean text unchanged', () => {
     const clean = 'The quick brown fox jumps over the lazy dog.';
     expect(redactText(clean)).toBe(clean);
@@ -183,6 +218,12 @@ describe('redactValue', () => {
     expect(output.count).toBe(3);
     expect(output.enabled).toBe(true);
     expect(output.missing).toBeNull();
+  });
+
+  it('redacts cookie headers in nested string leaves', () => {
+    expect(redactValue({ headers: ['Cookie: session=fake', 'clean'] })).toEqual({
+      headers: ['Cookie: [REDACTED]', 'clean'],
+    });
   });
 
   it('preserves primitives and Dates', () => {

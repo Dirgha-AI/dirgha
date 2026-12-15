@@ -2,10 +2,12 @@
 
 `src/eval/` is the measurement layer for agent changes. It loads task suites
 from strict JSON manifests, runs them sequentially with token, cost and
-wall-clock budgets, records a trajectory per task, verifies the artifacts and
-acceptance commands a task produces, diffs two reports task by task, and gates
-a candidate run against a baseline with an exact McNemar test. A fingerprint
-pins a run to its git state, runtime, model and suite content.
+wall-clock budgets, records a trajectory per task, persists trajectories as
+redacted JSON Lines, verifies the artifacts and acceptance commands a task
+produces, diffs two reports task by task, gates a candidate run against a
+baseline with an exact McNemar test, and replays a stored trajectory file back
+into a report. A fingerprint pins a run to its git state, runtime, model and
+suite content.
 
 The harness modules do not fetch datasets or open sockets themselves. Model
 work happens behind an injected executor; `src/eval/regression.ts` is the
@@ -13,8 +15,8 @@ adapter that drives the kernel agent loop, and running a suite against a model
 is the only step that spends tokens. The unit tests are deterministic and make
 no network calls.
 
-**Status: foundation.** The modules and their offline unit tests are in this
-tree, but the `dirgha eval` CLI is not wired yet (see [CLI surface](#cli-surface)).
+**Status: foundation for the benchmark adapters.** The harness modules, the
+`dirgha eval` subcommand and their offline unit tests are in this tree.
 SWE-Bench Lite and Terminal-Bench expose runner interfaces only, so no
 benchmark numbers are claimed.
 
@@ -34,9 +36,10 @@ runEvalSuite(tasks, execute, budget?, signal?)
 EvalReport + TrajectoryRecord[]
         │
         ├──► renderSummary / renderMarkdown / writeReport
-        ├──► diffReports           (baseline vs candidate)
-        ├──► evaluateGate          (policy decision)
-        │       └── resolveGatePreset
+        ├──► writeTrajectoriesJsonl / readTrajectoriesJsonl   (redacted JSONL)
+        │       └──► replayTrajectories ──► replay report
+        ├──► diffReports ──► compareReports ──► evaluateGate
+        │                                      └── resolveGatePreset
         └──► collectFingerprint    (reproducibility key)
                 └── fingerprintKey
 ```
@@ -50,11 +53,15 @@ split keeps the runner testable with fake executors and lets
 
 | File | Key exports | Role |
 | --- | --- | --- |
-| `types.ts` | `EvalTask`, `EvalResult`, `EvalReport` | Shared shapes for a task, its outcome and the aggregate report. |
+| `types.ts` | `EvalUsage`, `ArtifactCheck`, `EvalTask`, `EvalResult`, `EvalReport` | Shared shapes for usage, artifact checks, a task, its outcome and the aggregate report. Documents the duplicate-task-id policy. |
 | `suite.ts` | `EvalTaskSpec`, `EvalSuite`, `EvalSuiteError`, `parseEvalSuite`, `loadEvalSuite`, `toEvalTasks` | Strict suite-manifest parsing and conversion to runtime tasks. |
 | `runner.ts` | `TaskExecution`, `TaskExecutor`, `RunEvalOptions`, `RunEvalOutcome`, `runEvalSuite` | Sequential execution, budget enforcement, report aggregation. |
-| `budget.ts` | `EvalBudget`, `BudgetExhausted`, `BudgetUsage`, `BudgetState`, `BudgetRemaining`, `BudgetTracker` | Cumulative token, cost and wall-clock caps. |
+| `budget.ts` | `EvalBudget`, `BudgetExhausted`, `BudgetUsage`, `BudgetState`, `BudgetRemaining`, `BudgetTracker`, `toBudgetUsage` | Cumulative token, cost and wall-clock caps. |
 | `trajectory.ts` | `TrajectoryStepType`, `TrajectoryUsage`, `TrajectoryStep`, `TrajectoryRecord`, `TrajectoryError`, `createTrajectory`, `appendStep`, `addUsage`, `finalizeTrajectory`, `parseTrajectory` | Per-task evidence log and its validator. |
+| `trajectory-io.ts` | `writeTrajectoriesJsonl`, `readTrajectoriesJsonl` | Redacted JSON Lines persistence for trajectory records. |
+| `schema.ts` | `JsonSchema`, `EVAL_SUITE_SCHEMA`, `EVAL_REPORT_SCHEMA`, `TRAJECTORY_SCHEMA`, `validateAgainstSchema` | Dependency-free JSON Schema subset and the eval suite/report/trajectory schemas. |
+| `replay.ts` | `UNFINALIZED_REASON`, `replayTrajectory`, `replayTrajectories` | Rebuild a report from stored trajectories without a model. |
+| `compare.ts` | `CompareInput`, `CompareOutcome`, `compareReports` | Diff, gate decision and Markdown comparison in one call. |
 | `verifier.ts` | `ArtifactCheck`, `VerifyResult`, `CommandVerifyResult`, `verifyArtifact`, `verifyCommand` | Non-throwing artifact and acceptance-command checks. |
 | `gate.ts` | `GatePolicy`, `GateInput`, `GateDecision`, `evaluateGate` | Baseline-vs-candidate ship decision. |
 | `policy-presets.ts` | `GATE_PRESETS`, `resolveGatePreset` | Named `smoke`, `release` and `rsi` gate policies. |
@@ -65,10 +72,11 @@ split keeps the runner testable with fake executors and lets
 | `sandbox.ts` | `Sandbox`, `createSandbox`, `assertInside`, `materializeGitArchive` | Throwaway directories, containment, git-tree materialization. |
 | `dataset.ts` | `DatasetManifest`, `DatasetManifestError`, `parseDatasetManifest`, `loadDatasetManifest`, `datasetCachePath`, `verifyDatasetChecksum` | Pinned dataset descriptors and checksum verification. |
 | `redact.ts` | `RedactionOptions`, `redactText`, `redactValue` | Secret redaction for text and JSON-ish values. |
-| `regression.ts` | `RegressionOptions`, `runRegressionSuite`, `loadTasksFromJson` | Existing adapter that runs the kernel agent loop per task. |
+| `regression.ts` | `RegressionOptions`, `runRegressionSuite`, `loadTasksFromJson` | Existing adapter that runs the kernel agent loop per task in a sandbox and verifies the artifact. |
+| `executors/agent-loop.ts` | `AgentLoopExecutorOptions`, `createAgentLoopExecutor` | `TaskExecutor` adapter that drives the kernel agent loop and records a trajectory. |
 | `swe-bench.ts` | `SweBenchConfig`, `runSweBench` | SWE-Bench Lite runner interface; currently a stub. |
 | `terminal-bench.ts` | `TerminalBenchConfig`, `runTerminalBench` | Terminal-Bench runner interface; currently a stub. |
-| `index.ts` | re-exports | Barrel. Today it re-exports `types`, `regression`, `reporter`, `swe-bench` and `terminal-bench` only. |
+| `index.ts` | re-exports | Barrel. It re-exports the modules above except `schema.ts`, `replay.ts` and `compare.ts`. |
 | `__tests__/fixtures.ts` | `FIXED_NOW`, `makeEvalTask`, `makeEvalResult`, `makeEvalReport` | Deterministic factories shared by the eval tests. |
 
 ## Suite format
@@ -86,13 +94,13 @@ which reads the file and wraps JSON errors in `EvalSuiteError`):
       "id": "docs-usage-section",      // non-empty, unique within the suite
       "prompt": "what the agent should do",
       "system": "optional system prompt",
-      "tags": ["docs", "artifact"],    // suite-only; dropped by toEvalTasks
+      "tags": ["docs", "artifact"],    // labels; passed through to EvalTask
       "expectedArtifact": {
         "path": "docs/usage.md",       // relative, must stay inside the task root
         "containsAnyOf": ["## Usage"], // passes if any marker is present
         "excludes": ["TODO"]          // fails if any marker is present
       },
-      "acceptCommand": "node scripts/check.mjs", // suite-only; runs in the task root
+      "acceptCommand": "node scripts/check.mjs", // runs in the task root
       "maxTurns": 8,                  // positive integer
       "timeoutMs": 120000             // positive integer, milliseconds
     }
@@ -115,9 +123,8 @@ Validation rules:
   path, for example `tasks[2].id`.
 
 `toEvalTasks` converts a suite to `EvalTask[]`. It keeps `system`,
-`expectedArtifact`, `maxTurns` and `timeoutMs` and drops the suite-only `tags`
-and `acceptCommand` fields, so an executor that needs an acceptance command
-must read it from the suite spec itself.
+`expectedArtifact`, `acceptCommand`, `tags`, `maxTurns` and `timeoutMs`, so an
+executor or a filter can act on every field the suite author wrote.
 
 The shipped suite is `datasets/eval/regression-smoke.json` (five offline
 tasks); `datasets/eval/README.md` covers the suite catalogue and how to add
@@ -126,11 +133,26 @@ another one.
 ## Task, result and report
 
 ```ts
+export interface EvalUsage {
+  inputTokens: number;
+  outputTokens: number;
+  costUsd: number;
+}
+
+export interface ArtifactCheck {
+  path: string;
+  containsAnyOf?: string[];
+  excludes?: string[];
+  maxBytes?: number;
+}
+
 export interface EvalTask {
   id: string;
   prompt: string;
   system?: string;
-  expectedArtifact?: { path: string; containsAnyOf?: string[]; excludes?: string[] };
+  expectedArtifact?: ArtifactCheck;
+  acceptCommand?: string;
+  tags?: string[];
   maxTurns?: number;
   timeoutMs?: number;
 }
@@ -140,7 +162,7 @@ export interface EvalResult {
   ok: boolean;
   reason: string;
   durationMs: number;
-  usage?: { inputTokens: number; outputTokens: number; costUsd: number };
+  usage?: EvalUsage;
 }
 
 export interface EvalReport {
@@ -155,10 +177,23 @@ export interface EvalReport {
 }
 ```
 
-`EvalReport` has no runtime validator: producers (`runEvalSuite`,
-`runRegressionSuite`) derive the totals from their results, and consumers
-assume that invariant. A report loaded from disk should be checked by its
-producer before it is used for a gate decision.
+`EvalUsage` is the one usage shape: `TrajectoryUsage` is an alias for it, and
+the budget reuses its token fields under the historical `usd` name (`toBudgetUsage`
+in `budget.ts`). `ArtifactCheck` is the one artifact-check shape: it is used by
+`EvalTask.expectedArtifact`, the suite parser and `verifyArtifact`, and
+`verifier.ts` re-exports it for compatibility.
+
+`EvalReport` has no runtime validator in the producers: `runEvalSuite` and
+`runRegressionSuite` derive the totals from their results, and consumers
+assume that invariant. A report loaded from disk should be checked at the
+boundary (`validateAgainstSchema(report, EVAL_REPORT_SCHEMA)` from `schema.ts`)
+before it is used for a gate decision.
+
+Duplicate task ids are malformed, never "last one wins". `parseEvalSuite`
+throws `EvalSuiteError` at the second occurrence, and `diffReports`,
+`evaluateGate` and `compareReports` throw
+`duplicate task id in <baseline|candidate> report: <id>`. New consumers should
+index results by id with the same throw-on-duplicate policy.
 
 ## Trajectory format
 
@@ -224,6 +259,52 @@ API:
   numbers and the optional fingerprint values. It does not check step index
   continuity or that timestamps parse as dates.
 
+## Trajectory persistence
+
+`trajectory-io.ts` is the sanctioned disk boundary for trajectory records:
+
+- `writeTrajectoriesJsonl(path, records, opts?)` redacts every record with
+  `redactValue` before serializing it, writes JSON Lines (one record per line,
+  trailing newline), overwrites the file and creates parent directories. An
+  empty record list writes an empty file. A secret that reached a tool output,
+  an error message or a nested tool input therefore never lands in the
+  artifact.
+- `readTrajectoriesJsonl(path)` treats the file as untrusted: it skips blank
+  lines and validates every line with `parseTrajectory`. Invalid JSON or an
+  invalid trajectory throws `TrajectoryError` naming the 1-based line.
+
+## Schema validation
+
+`schema.ts` gives the eval artifacts machine-readable schemas and a tiny
+validator:
+
+```ts
+export interface JsonSchema {
+  type: string;
+  properties?: Record<string, JsonSchema>;
+  required?: string[];
+  items?: JsonSchema;
+  enum?: unknown[];
+  description?: string;
+}
+
+export const EVAL_SUITE_SCHEMA: JsonSchema;
+export const EVAL_REPORT_SCHEMA: JsonSchema;
+export const TRAJECTORY_SCHEMA: JsonSchema;
+
+export function validateAgainstSchema(value: unknown, schema: JsonSchema): string[];
+```
+
+The validator supports only the subset these schemas use: `type` (`object`,
+`array`, `string`, `number`, `integer`, `boolean`, `null`), `properties`,
+`required`, `items`, `enum` and the annotation-only `description`. It is
+dependency-free, collects every violation instead of stopping at the first,
+and returns `<json path>: expected <thing>` messages rooted at `$` (for
+example `$.tasks[2].id`); `[]` means valid. The three schemas mirror the real
+`EvalSuite`, `EvalReport` and `TrajectoryRecord` types (and the committed
+`regression-smoke` dataset), so a dataset or stored artifact can be checked
+before it is parsed.
+
 ## Runner
 
 `runEvalSuite` executes an `EvalTask[]` through an injected `TaskExecutor`:
@@ -240,6 +321,7 @@ export interface RunEvalOptions {
   budget?: EvalBudget;
   onProgress?: (done: number, total: number, result: EvalResult) => void;
   signal?: AbortSignal;
+  taskTimeoutMs?: number;
 }
 
 export interface RunEvalOutcome {
@@ -257,6 +339,11 @@ Behaviour:
   usage is attributable.
 - An executor throw or rejection becomes a failed `EvalResult` with
   `reason: 'executor error: <message>'`; the run never rejects because of it.
+- `taskTimeoutMs`, when it is a finite positive number, bounds each task: a
+  task that runs longer becomes a failed result with
+  `reason: 'task timeout after <n>ms'` and the suite continues. The executor
+  promise is not cancelled, so its eventual result, usage and trajectory are
+  discarded.
 - The abort signal is checked before each task; when it fires the run stops
   with `stoppedReason: 'aborted'`.
 - The budget is checked before each task and after each result, using the
@@ -283,7 +370,8 @@ Behaviour:
 `BudgetTracker` accumulates usage and exposes `state` (`BudgetState` with the
 four totals plus the `exhausted` list), `isExhausted`, `remaining()` and the
 mutators `addUsage({ inputTokens?, outputTokens?, costUsd? })` and
-`addWallMs(ms)`.
+`addWallMs(ms)`. `toBudgetUsage(usage, wallMs?)` adapts the shared `EvalUsage`
+shape (`costUsd`) to `BudgetUsage` (`usd`, plus `wallMs`).
 
 Rules:
 
@@ -302,20 +390,22 @@ Rules:
 Two non-throwing checks turn a failed task into an `EvalResult` reason instead
 of an exception:
 
-- `verifyArtifact(root, { path, containsAnyOf?, excludes? })` resolves the path
-  inside `root`, rejects escapes, requires an existing regular file, compares
-  the real paths so a symlink cannot point outside the root, and then applies
-  the content checks: `containsAnyOf` passes if any marker is present,
-  `excludes` fails if any marker is present. It returns
-  `{ ok, reason }` for every outcome, including a missing or unreadable file.
+- `verifyArtifact(root, { path, containsAnyOf?, excludes?, maxBytes? })`
+  resolves the path inside `root`, rejects escapes, requires an existing
+  single-linked regular file, compares the real paths so a symlink cannot
+  point outside the root, and then applies the content checks: `containsAnyOf`
+  passes if any marker is present, `excludes` fails if any marker is present.
+  The read is capped (`maxBytes`, default 10 MiB). It returns `{ ok, reason }`
+  for every outcome, including a missing or unreadable file.
 - `verifyCommand(root, command, { timeoutMs?, env? })` runs a
   developer-supplied acceptance command through the platform shell with
-  `cwd: root`, captures stdout/stderr, and reports `{ ok, reason, exitCode,
+  `cwd: root` and a minimal environment (`PATH`, `HOME`, `TMPDIR` plus explicit
+  overrides), captures stdout/stderr, and reports `{ ok, reason, exitCode,
   stdout, stderr }`. A non-zero exit is a failed result, not a throw; a timeout
-  kills the process and reports exit code `124`. Output is capped at 10 MiB.
+  kills the process group and reports exit code `124`. Output is capped at
+  10 MiB.
 
-`regression.ts` has its own artifact check rather than calling
-`verifyArtifact`; see [Limits](#limits).
+`regression.ts` uses `verifyArtifact` for its artifact check.
 
 ## Gate policy
 
@@ -381,8 +471,8 @@ at runtime (the type system rejects it, but a cast can still reach it).
   over two boolean vectors of the same length (a mismatch throws). `pValue` is
   the exact two-sided McNemar binomial p-value, capped at 1.
 
-`gate.ts` computes its own McNemar p-value rather than importing
-`pairedComparison`; see [Limits](#limits).
+`gate.ts` imports `pairedComparison` for its McNemar p-value, so `stats.ts`
+is the single implementation.
 
 ## Fingerprinting
 
@@ -431,12 +521,15 @@ export interface EvalFingerprint {
 - `assertInside(root, target)` resolves both paths and returns the resolved
   target, throwing when the target escapes the root via `..` or an absolute
   path.
-- `materializeGitArchive(sourceRepo, commit, dest)` runs
-  `git -C <sourceRepo> archive --format=tar <commit>`, writes the archive to a
-  temporary file, extracts it into `dest` with `tar -xf`, and removes the
-  temporary archive in a `finally` block. It uses `execFile` (no shell), caps
-  the archive at 256 MiB and creates `dest` if needed. Git and tar errors
-  propagate.
+- `materializeGitArchive(sourceRepo, commit, dest)` requires `commit` to be
+  a full hex object id (an option-like revision is rejected), runs
+  `git -C <sourceRepo> archive --format=tar --end-of-options <commit>`
+  (falling back to `--` on git older than 2.24), writes the archive to a
+  temporary file, extracts it into `dest` (created `0700`) with `tar -xf`, and
+  removes the temporary archive in a `finally` block. It uses `execFile` (no
+  shell) and caps the archive at 256 MiB. After extraction it resolves every
+  symlink, removes those that point outside `dest` and throws naming them.
+  Git and tar errors propagate.
 
 ## Redaction
 
@@ -445,11 +538,15 @@ report is stored. Default patterns:
 
 | Pattern | Example |
 | --- | --- |
-| API keys | `sk-...` tokens (OpenAI/Anthropic style). |
-| Authorization headers | `Bearer <token>` (the `Bearer` prefix is kept). |
+| Provider API keys | `sk-...` (OpenAI/Anthropic style), `AIza...` (Google), `[rs]k_live_...` / `rk_test_...` (Stripe), `hf_...` (Hugging Face). |
+| VCS and chat tokens | GitHub (`ghp_...`, `github_pat_...`), GitLab (`glpat-...`), Slack (`xox[baprs]-...`). |
+| JWTs | `eyJ...` three-segment base64url tokens. |
+| Authorization headers | `Bearer <token>` and `Basic <base64>` (the scheme is kept). |
+| URL credentials | `scheme://user:password@host` (the scheme and `@` are kept). |
+| Cookie headers | `Cookie:` and `Set-Cookie:` values, including quoted JSON fields (the header name is kept). |
 | AWS access key ids | `AKIA` followed by 16 uppercase alphanumerics. |
-| PEM private keys | `-----BEGIN ... PRIVATE KEY-----` blocks. |
-| Assignments | Values assigned to `*KEY*`, `*TOKEN*`, `*SECRET*` or `*PASSWORD*` names, quoted or bare (the name, separator and surrounding quotes are kept). |
+| PEM private keys | `-----BEGIN ... PRIVATE KEY-----` blocks; an unterminated block redacts to the end of the text. |
+| Assignments | Values assigned to names whose `_`/`-`/camelCase segments include `KEY`, `TOKEN`, `SECRET` or `PASSWORD`, quoted or bare (the name, separator and surrounding quotes are kept). Whole segments only, so `monkey: banana` is left alone. |
 
 The default replacement is `[REDACTED]`. Passing `opts.patterns` replaces the
 defaults entirely; each pattern is applied globally (a `g` flag is added when
@@ -459,8 +556,12 @@ replacement text.
 `redactValue(value, opts?)` applies the same text redaction to every string
 leaf of arrays and plain objects. It walks up to `maxDepth` (default 8,
 non-finite values fall back to 8, negatives clamp to 0): containers at or
-beyond the limit become `[DEPTH_LIMIT]`, while numbers, booleans, `null` and
-non-plain objects are preserved unchanged. Object keys are not redacted.
+beyond the limit become `[DEPTH_LIMIT]`. Numbers, booleans, `null` and `Date`
+values are preserved unchanged; an `Error` becomes `{ name, message, stack?,
+cause?, errors?, ... }` with every string redacted; `Buffer`/`TypedArray`
+bytes are decoded and redacted; a `Map` becomes an array of `[key, value]`
+pairs and a `Set` an array. `__proto__`, `constructor` and `prototype` keys are
+dropped rather than copied. Object keys are not redacted.
 
 ## Dataset manifests
 
@@ -494,8 +595,8 @@ Validation (`parseDatasetManifest` / `loadDatasetManifest`):
 `datasetCachePath(manifest, cacheRoot)` joins the cache root and the manifest
 path under the same safety rule. `verifyDatasetChecksum(path,
 expectedSha256)` reads the file, hashes it with sha256 and compares
-case-insensitively; it returns a boolean and throws only when the file cannot
-be read.
+case-insensitively; it returns a boolean and throws `DatasetManifestError`
+when the file cannot be read.
 
 ## Adding a dataset
 
@@ -546,21 +647,78 @@ durations; the cost line appears only when at least one result reports usage
 appear only when supplied through `ReportExtras`.
 
 `renderMarkdown(report, extras?)` keeps the original header and per-task
-table and appends the summary. `writeReport(path, report)` creates parent
-directories and writes Markdown for `.md` paths, pretty JSON otherwise. It
-does not take `extras`, so a saved Markdown report cannot include the
-fingerprint or gate lines; call `renderMarkdown(report, extras)` and write the
-result yourself when you need them in the file.
+table and appends the summary. `writeReport(path, report, extras?)` creates
+parent directories and writes Markdown for `.md` paths, pretty JSON otherwise.
+Markdown paths get the full document with the extras; JSON paths keep the exact
+`EvalReport` shape for the two-argument call and wrap into `{ report, extras }`
+only when extras are supplied.
+
+## Replay
+
+`replay.ts` rebuilds a report from stored trajectories without a model or a
+tool:
+
+```ts
+export const UNFINALIZED_REASON = 'unfinalized trajectory: missing final outcome';
+export function replayTrajectory(record: TrajectoryRecord): EvalResult;
+export async function replayTrajectories(path: string): Promise<EvalReport>;
+```
+
+- `replayTrajectory(record)` keeps a finalized record's verdict (`ok` and
+  `reason`, falling back to `pass`/`fail` when the reason is empty). An
+  unfinalized record (no `ok`) counts as a failure with
+  `UNFINALIZED_REASON`, so a truncated run can never look like a pass.
+  `usage` is copied from the record and `durationMs` is `0`: steps carry
+  timestamps but no per-step durations, and wall-clock deltas would make a
+  replay nondeterministic.
+- `replayTrajectories(path)` reads the file through
+  `readTrajectoriesJsonl` (so every line is validated), keeps file order, and
+  builds an `EvalReport` with `suite: 'replay'` and derived totals. `model`
+  lists the distinct models in file order (`unknown` for an empty file), and
+  `runAt` is the latest recorded timestamp, or the Unix epoch for an empty
+  file, so replaying the same file twice yields the same report.
+
+## Compare
+
+`compareReports(input)` composes the diff, the gate and the summary into one
+call:
+
+```ts
+export interface CompareInput {
+  baseline: EvalReport;
+  candidate: EvalReport;
+  baselineCostUsd?: number;
+  candidateCostUsd?: number;
+  policy?: GatePolicy;
+}
+
+export interface CompareOutcome {
+  diff: ReportDiff;
+  gate: GateDecision;
+  markdown: string;
+}
+
+export function compareReports(input: CompareInput): CompareOutcome;
+```
+
+It runs `diffReports`, then `evaluateGate` (passing the optional costs and
+policy), then `renderSummary` over the candidate report with the gate decision.
+The Markdown block starts with
+`# Eval comparison: <baseline suite> -> <candidate suite>` and carries one
+table per non-unchanged bucket (Improved, Regressed, Added, Removed); unchanged
+tasks are omitted because the summary already carries the pass rate. Duplicate
+task ids within one report throw, matching `diffReports` and `evaluateGate`.
 
 ## Regression adapter
 
 `regression.ts` is the bridge to the kernel:
 
 - `runRegressionSuite(tasks, { model, suiteName?, providers? })` runs each
-  task in a fresh temp directory through `runAgentLoop`, with the built-in
-  tool registry and a `maxTurns` default of 12. Token usage is collected from
-  the event stream; `costUsd` is reported as `0`. A task passes when its
-  artifact check passes and the loop did not stop with `error`.
+  task in a fresh sandbox (see `sandbox.ts`) through the agent-loop executor,
+  with the built-in tool registry and a `maxTurns` default of 12. Token usage
+  is collected from the event stream; `costUsd` is reported as `0`. A task
+  passes when its artifact check (the shared `verifyArtifact`) passes and the
+  loop did not stop with `error`. The sandbox is removed in a `finally` block.
 - `loadTasksFromJson(path)` reads a raw `EvalTask[]` JSON file without
   validation. This is not the suite format; use `loadEvalSuite` for suites.
 
@@ -579,12 +737,42 @@ application and test execution, and ship in a later sprint.
 
 ## CLI surface
 
-**Status: foundation.** There is no `dirgha eval` subcommand in this build:
-`src/cli/subcommands/index.ts` has no eval entry. The 2.1.12 integration adds
-`src/cli/subcommands/eval.ts` and registers it with the subcommand manifest,
-plus package scripts and the remaining barrel exports. No verbs or flags are
-defined in this tree yet, so they are deliberately not documented here; until
-they land, load and run suites through the modules:
+`dirgha eval` is registered in the subcommand manifest and has four commands:
+
+```
+dirgha eval run <suite.json> [--model M] [--out report.json] [--trajectories dir] [--budget-usd N] [--gate smoke|release|rsi]
+dirgha eval gate <baseline-report.json> <candidate-report.json> [--preset smoke|release|rsi]
+dirgha eval report <report.json> [--json]
+dirgha eval replay <trajectories.jsonl> [--json]
+```
+
+- `run` loads the suite with `loadEvalSuite`, converts it with `toEvalTasks`
+  and executes it with `runEvalSuite` through the agent-loop executor, which
+  is imported lazily (the only heavy dependency in the module). `--model` (or
+  `--m`) sets the model; when omitted it comes from the CLI config.
+  `--budget-usd` sets `maxUsd`. Progress goes to stderr. Without `--out` the
+  Markdown report is printed to stdout; with `--out` it is written there
+  (`.json` or `.md`, via `writeReport`). `--trajectories <dir>` writes
+  `<dir>/trajectories.jsonl` with `writeTrajectoriesJsonl`. `--gate` evaluates
+  the preset against an empty baseline (a run has no baseline input), embeds
+  the decision in the report extras and exits non-zero when it fails.
+- `gate` loads both reports (accepting the bare `EvalReport` or the
+  `{ report, extras }` wrapper), sums each report's result costs, evaluates
+  the policy (`--preset`, or the default policy) and prints the decision; it
+  exits non-zero when the gate fails.
+- `report` renders a stored report as Markdown, or prints its JSON with
+  `--json`.
+- `replay` reads a trajectories JSONL file with `readTrajectoriesJsonl` and
+  prints a summary, or the report JSON with `--json`.
+
+`gate`, `report` and `replay` do not import the kernel, providers or tools. A
+usage error exits `2`; a runtime error or a failed gate exits `1`.
+
+The package scripts wrap the same surface: `npm run eval`, `npm run eval:smoke`
+(the smoke suite with `--gate smoke`), `npm run eval:gate` and
+`npm run bench:capability`.
+
+The same operations from code:
 
 ```ts
 import { loadEvalSuite, toEvalTasks } from './src/eval/suite.js';
@@ -617,8 +805,12 @@ The eval tests are offline, deterministic and live in `src/eval/__tests__/`:
 | Test file | Covers |
 | --- | --- |
 | `suite.test.ts` | Parsing, validation errors, unknown-field dropping, task conversion. |
-| `runner.test.ts` | Sequential order, executor errors, budget stop, abort, progress, trajectories, report totals. |
+| `runner.test.ts` | Sequential order, executor errors, budget stop, abort, progress, task timeout, trajectories, report totals. |
 | `trajectory.test.ts` | Creation, step indexing, usage clamping, finalize, validator errors. |
+| `trajectory-io.test.ts` | Redacted JSONL writing, blank lines, invalid line errors. |
+| `replay.test.ts` | Pass, fail, unfinalized, mixed files and an empty file. |
+| `compare.test.ts` | A regression, an improvement, identical reports and missing tasks. |
+| `schema.test.ts` | The smoke dataset, a good report and trajectory, one rejection per schema. |
 | `budget.test.ts` | Caps, `>=` exhaustion, ordering, remaining, invalid input. |
 | `fingerprint.test.ts` | Canonical hashing, injected git state, key stability. |
 | `stats.test.ts` | Wilson bounds, mean, percentile interpolation, McNemar. |
@@ -630,6 +822,10 @@ The eval tests are offline, deterministic and live in `src/eval/__tests__/`:
 | `policy-presets.test.ts` | Preset contents, copy semantics, unknown-name rejection. |
 | `redact.test.ts` | Every default pattern, clean strings, depth limits, value walking. |
 | `reporter.test.ts` | Summary lines, Markdown compatibility, `.md`/`.json` writing. |
+| `agent-loop-executor.test.ts` | Scripted provider, event recording, trajectory finalization. |
+| `regression.test.ts` | Sandbox per task, shared verifier, cleanup. |
+| `swe-bench.test.ts`, `terminal-bench.test.ts` | Stub configs and empty reports. |
+| `security-regressions.test.ts` | Option-like git commit, escaping archive symlink, hardlinked and oversized artifacts, secret env inheritance, grandchild timeout, redaction before a trajectory write. |
 | `fixtures.test.ts` | Fixture determinism and overrides. |
 
 Run the focused set with:
@@ -642,18 +838,21 @@ or `npm test` for the full offline suite.
 
 ## Limits
 
-- **Two McNemar implementations.** `stats.ts` (`pairedComparison`) and
-  `gate.ts` (local `mcnemarExactTwoSided`) compute the same exact test
-  separately. A future change must update both or unify them.
-- **`regression.ts` duplicates verification.** Its `checkArtifact` re-implements
-  the artifact checks instead of calling `verifyArtifact`, and its per-task
-  temp directories are not removed. New code should use `verifier.ts` and
-  `sandbox.ts`.
-- **No CLI and no barrel exports yet.** `index.ts` does not re-export the new
-  modules, and the subcommand is not registered.
+- **Partial barrel.** `index.ts` does not re-export `schema.ts`, `replay.ts`
+  or `compare.ts`; import them from their modules.
+- **Two replay implementations.** `dirgha eval replay` builds its report
+  inside `eval.ts` (suite, model and runAt from the first record), while
+  `replay.ts`'s `replayTrajectories` uses suite `replay`, lists the distinct
+  models and takes the latest timestamp. They agree on the verdict semantics
+  but not on the report metadata.
+- **Removed tasks read differently.** `diffReports` buckets a baseline-only
+  task as `removed`, while `evaluateGate` treats a task missing from either
+  side as a failure. Removing a passing task therefore blocks a gate but looks
+  neutral in the diff.
 - **Benchmark runners are stubs.** SWE-Bench Lite and Terminal-Bench return
   empty reports and claim no numbers.
-- **`EvalReport` is unvalidated.** Only the producers' derivation keeps totals
-  consistent.
+- **`EvalReport` is unvalidated at the boundary.** Producers derive the
+  totals, and `EVAL_REPORT_SCHEMA` exists, but nothing enforces it
+  automatically.
 - **Redaction is pattern-based.** It covers the listed secret shapes; object
   keys are left alone, and a custom pattern list replaces the defaults.

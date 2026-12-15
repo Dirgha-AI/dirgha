@@ -5,7 +5,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { BudgetTracker, type EvalBudget } from '../budget.js';
+import { BudgetTracker, toBudgetUsage, type EvalBudget } from '../budget.js';
 
 describe('BudgetTracker', () => {
   it('starts at zero and is never exhausted without a budget', () => {
@@ -104,5 +104,20 @@ describe('BudgetTracker', () => {
     first.exhausted.push('usd');
     expect(tracker.state.inputTokens).toBe(0);
     expect(tracker.state.exhausted).toEqual([]);
+  });
+
+  it('projects shared eval usage into the budget shape', () => {
+    expect(toBudgetUsage({ inputTokens: 3, outputTokens: 4, costUsd: 0.5 }, 120)).toEqual({
+      usd: 0.5,
+      inputTokens: 3,
+      outputTokens: 4,
+      wallMs: 120,
+    });
+    expect(toBudgetUsage({ inputTokens: 0, outputTokens: 0, costUsd: 0 })).toEqual({
+      usd: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      wallMs: 0,
+    });
   });
 });
