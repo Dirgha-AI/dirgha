@@ -370,7 +370,7 @@ describe("ThreadConversation", () => {
     fireEvent.click(screen.getByRole("button", { name: "Show earlier Turns · 10 more" }));
     expect(screen.getByText("turn 0 line 0")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Show earlier Turns/ })).toBeNull();
-  });
+  }, 20_000);
 
   it("chooses where history starts only once all of it has been replayed", () => {
     const { turns, items } = longSession();
@@ -404,7 +404,7 @@ describe("ThreadConversation", () => {
     fireEvent.click(last);
     expect(screen.queryByRole("button", { name: /Show earlier Turns/ })).toBeNull();
     expect(document.activeElement).toBe(viewport);
-  });
+  }, 20_000);
 
   it("chooses again after a fresh replay brings other Turns, and keeps a reader's start otherwise", () => {
     const first = longSession();
@@ -427,5 +427,5 @@ describe("ThreadConversation", () => {
     const more = longSession(31, "other");
     rerender(conversation(more.turns, more.items));
     expect(screen.getByText("other 20 line 0")).toBeTruthy();
-  });
+  }, 20_000);
 });

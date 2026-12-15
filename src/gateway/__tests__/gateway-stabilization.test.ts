@@ -11,6 +11,32 @@ import {
   verifyGatewayAuditLedger,
 } from "../interceptor.js";
 import { startGatewayServer, type GatewayServerOptions } from "../server.js";
+import {
+  restrictDirectoryPermissionsSync,
+  restrictFilePermissionsSync,
+  restrictPrivatePathsSync,
+  writePrivateFileSync,
+} from "../../utils/fs.js";
+import {
+  WINDOWS_DACL_WRITABLE,
+  windowsAuditHandleSourceForHost,
+} from "../../test-support/windows-capabilities.js";
+
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  return { ...actual, writeFileSync: vi.fn(actual.writeFileSync) };
+});
+
+vi.mock("../../utils/fs.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../utils/fs.js")>();
+  return {
+    ...actual,
+    restrictDirectoryPermissionsSync: vi.fn(actual.restrictDirectoryPermissionsSync),
+    restrictFilePermissionsSync: vi.fn(actual.restrictFilePermissionsSync),
+    restrictPrivatePathsSync: vi.fn(actual.restrictPrivatePathsSync),
+    writePrivateFileSync: vi.fn(actual.writePrivateFileSync),
+  };
+});
 
 const tempDirs: string[] = [];
 const servers: http.Server[] = [];
@@ -160,7 +186,35 @@ function openAIToolStream(argumentsJson: string, finish = true): string {
   return chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join("") + "data: [DONE]\n\n";
 }
 
-beforeEach(() => {
+beforeEach(async () => {
+  const actualFs = await vi.importActual<typeof import("node:fs")>("node:fs");
+  vi.mocked(fs.writeFileSync).mockImplementation(((file: fs.PathOrFileDescriptor, data: unknown, options?: unknown) => {
+    const portableData = !WINDOWS_DACL_WRITABLE &&
+      typeof file === "string" &&
+      path.basename(file).toLowerCase() === "dirghaaudithandle.cs" &&
+      typeof data === "string"
+      ? windowsAuditHandleSourceForHost(data)
+      : data;
+    return Reflect.apply(actualFs.writeFileSync, fs, [file, portableData, options]);
+  }) as typeof fs.writeFileSync);
+  const actualUtils = await vi.importActual<typeof import("../../utils/fs.js")>("../../utils/fs.js");
+  const noop = (): void => {};
+  vi.mocked(restrictDirectoryPermissionsSync).mockImplementation(
+    WINDOWS_DACL_WRITABLE ? actualUtils.restrictDirectoryPermissionsSync : noop,
+  );
+  vi.mocked(restrictFilePermissionsSync).mockImplementation(
+    WINDOWS_DACL_WRITABLE ? actualUtils.restrictFilePermissionsSync : noop,
+  );
+  vi.mocked(restrictPrivatePathsSync).mockImplementation(
+    WINDOWS_DACL_WRITABLE ? actualUtils.restrictPrivatePathsSync : noop,
+  );
+  vi.mocked(writePrivateFileSync).mockImplementation(
+    WINDOWS_DACL_WRITABLE
+      ? actualUtils.writePrivateFileSync
+      : ((file: fs.PathOrFileDescriptor, contents: string) => {
+          fs.writeFileSync(file, contents, { mode: 0o600 });
+        }) as typeof writePrivateFileSync,
+  );
   delete process.env.DIRGHA_GATEWAY_TOKEN;
   delete process.env.DIRGHA_GATEWAY_KEY;
 });

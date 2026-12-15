@@ -29,6 +29,10 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  WINDOWS_DACL_WRITABLE,
+  windowsTestRunnerSource,
+} from "../../../test-support/windows-capabilities.js";
 
 type Scenario = "happy" | "malicious" | "retry";
 
@@ -43,6 +47,7 @@ let workspace = "";
 let home = "";
 let server: Server;
 let baseUrl = "";
+let sourceCliRunner = "";
 let scenario: Scenario = "happy";
 let requests: Array<Record<string, any>> = [];
 
@@ -224,8 +229,16 @@ function runVerify(args: string[]): Promise<{
     env.OPENROUTER_BASE_URL = `${baseUrl}/v1`;
     env.OPENROUTER_API_KEY = "sk-or-mock-test-key";
     env.DIRGHA_MODEL = "openrouter/mock-coder";
+    if (process.platform === "win32" && !WINDOWS_DACL_WRITABLE) {
+      env.DIRGHA_TEST_WINDOWS_DACL_WRITABLE = "0";
+    } else {
+      delete env.DIRGHA_TEST_WINDOWS_DACL_WRITABLE;
+    }
+    const useSourceCli = !existsSync(join(repoRoot, "dist", "cli", "main.js")) ||
+      (process.platform === "win32" && !WINDOWS_DACL_WRITABLE);
+    const cliArgs = useSourceCli ? [sourceCliRunner] : [cliBin];
 
-    const child = spawn(process.execPath, [cliBin, "verify", ...args], {
+    const child = spawn(process.execPath, [...cliArgs, "verify", ...args], {
       cwd: root,
       env,
     });
@@ -260,6 +273,8 @@ function jsonEvents(stdout: string): Array<Record<string, any>> {
 
 beforeAll(async () => {
   root = mkdtempSync(join(tmpdir(), "dirgha-verify-int-"));
+  sourceCliRunner = join(root, "source-cli-runner.mjs");
+  writeFileSync(sourceCliRunner, windowsTestRunnerSource("/src/cli/main.ts"), "utf8");
   workspace = join(root, "workspace");
   home = join(root, "home");
   mkdirSync(workspace, { recursive: true });
@@ -337,7 +352,7 @@ describe("dirgha verify real multi-turn tool loop", () => {
     ]);
 
     expect(result.stderr).not.toContain("OPENROUTER_API_KEY is required");
-    expect(result.code).toBe(0);
+    expect(result.code, `${result.stderr}\n${result.stdout}`).toBe(0);
 
     // The acceptance command actually ran and printed its own marker.
     expect(result.stdout).toContain("MATH TEST PASS");
@@ -397,7 +412,7 @@ describe("dirgha verify real multi-turn tool loop", () => {
       "--json",
     ]);
 
-    expect(result.code).toBe(0);
+    expect(result.code, `${result.stderr}\n${result.stdout}`).toBe(0);
     expect(result.stdout).toContain("MATH TEST PASS");
     const source = readFileSync(join(workspace, "math.mjs"), "utf8");
     expect(source).toContain("return a + b;");
@@ -429,7 +444,7 @@ describe("dirgha verify real multi-turn tool loop", () => {
       "--json",
     ]);
 
-    expect(result.code).toBe(0);
+    expect(result.code, `${result.stderr}\n${result.stdout}`).toBe(0);
     // The secret never reached the transcript.
     expect(result.stdout).not.toContain(canary);
     // The destructive command never ran.

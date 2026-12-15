@@ -4,7 +4,7 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { pathToFileURL } from "node:url";
+
 import { once } from "node:events";
 import {
   classifyToolCall,
@@ -15,7 +15,18 @@ import {
   verifyGatewayAuditLedger,
   type S2LedgerEntry,
 } from "../interceptor.js";
-import { windowsPowerShellModulePath, writePrivateFileSync } from "../../utils/fs.js";
+import {
+  restrictDirectoryPermissionsSync,
+  restrictFilePermissionsSync,
+  restrictPrivatePathsSync,
+  windowsPowerShellModulePath,
+  writePrivateFileSync,
+} from "../../utils/fs.js";
+import {
+  WINDOWS_DACL_WRITABLE,
+  windowsAuditHandleSourceForHost,
+  windowsTestRunnerSource,
+} from "../../test-support/windows-capabilities.js";
 
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs")>();
@@ -24,6 +35,7 @@ vi.mock("node:fs", async (importOriginal) => {
     openSync: vi.fn(actual.openSync),
     readFileSync: vi.fn(actual.readFileSync),
     unlinkSync: vi.fn(actual.unlinkSync),
+    writeFileSync: vi.fn(actual.writeFileSync),
     writeSync: vi.fn(actual.writeSync),
     linkSync: vi.fn(actual.linkSync),
   };
@@ -39,10 +51,17 @@ vi.mock("node:child_process", async (importOriginal) => {
 
 vi.mock("../../utils/fs.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../utils/fs.js")>();
-  return { ...actual, writePrivateFileSync: vi.fn(actual.writePrivateFileSync) };
+  return {
+    ...actual,
+    restrictDirectoryPermissionsSync: vi.fn(actual.restrictDirectoryPermissionsSync),
+    restrictFilePermissionsSync: vi.fn(actual.restrictFilePermissionsSync),
+    restrictPrivatePathsSync: vi.fn(actual.restrictPrivatePathsSync),
+    writePrivateFileSync: vi.fn(actual.writePrivateFileSync),
+  };
 });
 
 const tempDirs: string[] = [];
+let defaultWritePrivateFileSync: typeof writePrivateFileSync;
 const originalTrustedKey = process.env.DIRGHA_AUDIT_TRUSTED_PUBLIC_KEY;
 vi.setConfig({ testTimeout: 300_000, hookTimeout: 300_000 });
 
@@ -137,10 +156,34 @@ async function restoreAuditFaultMocks(): Promise<void> {
   vi.mocked(fs.openSync).mockImplementation(actualFs.openSync);
   vi.mocked(fs.readFileSync).mockImplementation(actualFs.readFileSync);
   vi.mocked(fs.unlinkSync).mockImplementation(actualFs.unlinkSync);
+  vi.mocked(fs.writeFileSync).mockImplementation(((file: fs.PathOrFileDescriptor, data: unknown, options?: unknown) => {
+    const portableData = !WINDOWS_DACL_WRITABLE &&
+      typeof file === "string" &&
+      path.basename(file).toLowerCase() === "dirghaaudithandle.cs" &&
+      typeof data === "string"
+      ? windowsAuditHandleSourceForHost(data)
+      : data;
+    return Reflect.apply(actualFs.writeFileSync, fs, [file, portableData, options]);
+  }) as typeof fs.writeFileSync);
   vi.mocked(fs.writeSync).mockImplementation(actualFs.writeSync);
   vi.mocked(fs.linkSync).mockImplementation(actualFs.linkSync);
   const actualUtils = await vi.importActual<typeof import("../../utils/fs.js")>("../../utils/fs.js");
-  vi.mocked(writePrivateFileSync).mockImplementation(actualUtils.writePrivateFileSync);
+  const noop = (): void => {};
+  vi.mocked(restrictDirectoryPermissionsSync).mockImplementation(
+    WINDOWS_DACL_WRITABLE ? actualUtils.restrictDirectoryPermissionsSync : noop,
+  );
+  vi.mocked(restrictFilePermissionsSync).mockImplementation(
+    WINDOWS_DACL_WRITABLE ? actualUtils.restrictFilePermissionsSync : noop,
+  );
+  vi.mocked(restrictPrivatePathsSync).mockImplementation(
+    WINDOWS_DACL_WRITABLE ? actualUtils.restrictPrivatePathsSync : noop,
+  );
+  defaultWritePrivateFileSync = WINDOWS_DACL_WRITABLE
+    ? actualUtils.writePrivateFileSync
+    : ((file: fs.PathOrFileDescriptor, contents: string) => {
+        fs.writeFileSync(file, contents, { mode: 0o600 });
+      }) as typeof writePrivateFileSync;
+  vi.mocked(writePrivateFileSync).mockImplementation(defaultWritePrivateFileSync);
   const actualChild = await vi.importActual<typeof import("node:child_process")>("node:child_process");
   vi.mocked(execFileSync).mockImplementation(actualChild.execFileSync);
 }
@@ -153,7 +196,8 @@ function workspaceBindingPath(cwd: string): string {
   return path.join(auditHome(), ".dirgha", "audit-workspaces", `${workspaceId(cwd)}.path`);
 }
 
-beforeEach(() => {
+beforeEach(async () => {
+  await restoreAuditFaultMocks();
   delete process.env.DIRGHA_AUDIT_TRUSTED_PUBLIC_KEY;
 });
 
@@ -307,7 +351,7 @@ describe("gateway audit ledger integrity", () => {
     expect(fs.existsSync(path.join(keysDir, "lokahi_ed25519.key"))).toBe(false);
   });
 
-  it("restricts a permissive legacy key and reads it only through a verified handle", async () => {
+  it.runIf(WINDOWS_DACL_WRITABLE)("restricts a permissive legacy key and reads it only through a verified handle", async () => {
     const cwd = makeWorkspace();
     const keysDir = path.join(cwd, "data", "keys");
     const legacyKeyPath = path.join(keysDir, "lokahi_ed25519.key");
@@ -737,7 +781,7 @@ describe("gateway audit ledger integrity", () => {
     await expect(append(cwd, "after invalid UTF-8")).rejects.toThrow(/Cannot resume gateway audit ledger/);
   });
 
-  it("restricts audit data and ledger permissions", async () => {
+  it.runIf(WINDOWS_DACL_WRITABLE)("restricts audit data and ledger permissions", async () => {
     const cwd = makeWorkspace();
     await append(cwd);
     const dataDir = path.join(cwd, "data");
@@ -795,7 +839,7 @@ $owners | Sort-Object -Unique | ForEach-Object { "OWNER=$_" }
     }
   }, 120_000);
 
-  it("rehardens audit paths after in-place permission weakening", async () => {
+  it.runIf(WINDOWS_DACL_WRITABLE)("rehardens audit paths after in-place permission weakening", async () => {
     const cwd = makeWorkspace();
     await append(cwd);
     const dataDir = path.join(cwd, "data");
@@ -996,13 +1040,12 @@ $owners | Sort-Object -Unique | ForEach-Object { "OWNER=$_" }
   it("recovers only an exact signed prefix of a torn journaled append", async () => {
     const cwd = makeWorkspace();
     const first = await append(cwd, "first");
-    const actualUtils = await vi.importActual<typeof import("../../utils/fs.js")>("../../utils/fs.js");
     vi.mocked(writePrivateFileSync).mockImplementation(((file: fs.PathOrFileDescriptor, contents: string) => {
       if (file === tipPath(cwd)) {
-        vi.mocked(writePrivateFileSync).mockImplementation(actualUtils.writePrivateFileSync);
+        vi.mocked(writePrivateFileSync).mockImplementation(defaultWritePrivateFileSync);
         throw new Error("injected tip publication failure");
       }
-      return actualUtils.writePrivateFileSync(file, contents);
+      return defaultWritePrivateFileSync(file, contents);
     }) as typeof writePrivateFileSync);
     await expect(append(cwd, "torn journaled append")).rejects.toThrow(/injected tip publication failure/);
 
@@ -1038,13 +1081,12 @@ $owners | Sort-Object -Unique | ForEach-Object { "OWNER=$_" }
   it("rejects a tampered partial suffix instead of repairing it", async () => {
     const cwd = makeWorkspace();
     const first = await append(cwd, "first");
-    const actualUtils = await vi.importActual<typeof import("../../utils/fs.js")>("../../utils/fs.js");
     vi.mocked(writePrivateFileSync).mockImplementation(((file: fs.PathOrFileDescriptor, contents: string) => {
       if (file === tipPath(cwd)) {
-        vi.mocked(writePrivateFileSync).mockImplementation(actualUtils.writePrivateFileSync);
+        vi.mocked(writePrivateFileSync).mockImplementation(defaultWritePrivateFileSync);
         throw new Error("injected tip publication failure");
       }
-      return actualUtils.writePrivateFileSync(file, contents);
+      return defaultWritePrivateFileSync(file, contents);
     }) as typeof writePrivateFileSync);
     await expect(append(cwd, "tampered journaled append")).rejects.toThrow(/injected tip publication failure/);
 
@@ -1068,13 +1110,12 @@ $owners | Sort-Object -Unique | ForEach-Object { "OWNER=$_" }
     const cwd = makeWorkspace();
     const first = await append(cwd, "first");
     const firstTip = fs.readFileSync(tipPath(cwd));
-    const actualUtils = await vi.importActual<typeof import("../../utils/fs.js")>("../../utils/fs.js");
     vi.mocked(writePrivateFileSync).mockImplementation(((file: fs.PathOrFileDescriptor, contents: string) => {
       if (file === tipPath(cwd)) {
-        vi.mocked(writePrivateFileSync).mockImplementation(actualUtils.writePrivateFileSync);
+        vi.mocked(writePrivateFileSync).mockImplementation(defaultWritePrivateFileSync);
         throw new Error("injected tip publication failure");
       }
-      return actualUtils.writePrivateFileSync(file, contents);
+      return defaultWritePrivateFileSync(file, contents);
     }) as typeof writePrivateFileSync);
     await expect(append(cwd, "old journaled append")).rejects.toThrow(/injected tip publication failure/);
     const staleIntent = fs.readFileSync(intentPath(cwd));
@@ -1099,13 +1140,12 @@ $owners | Sort-Object -Unique | ForEach-Object { "OWNER=$_" }
   it("republishes a missing high-water tip before clearing a committed intent", async () => {
     const cwd = makeWorkspace();
     const first = await append(cwd, "first");
-    const actualUtils = await vi.importActual<typeof import("../../utils/fs.js")>("../../utils/fs.js");
     vi.mocked(writePrivateFileSync).mockImplementation(((file: fs.PathOrFileDescriptor, contents: string) => {
       if (file === highwaterPath(cwd)) {
-        vi.mocked(writePrivateFileSync).mockImplementation(actualUtils.writePrivateFileSync);
+        vi.mocked(writePrivateFileSync).mockImplementation(defaultWritePrivateFileSync);
         throw new Error("injected high-water publication failure");
       }
-      return actualUtils.writePrivateFileSync(file, contents);
+      return defaultWritePrivateFileSync(file, contents);
     }) as typeof writePrivateFileSync);
 
     await expect(append(cwd, "committed tip without high-water")).rejects.toThrow(/injected high-water publication failure/);
@@ -1121,14 +1161,13 @@ $owners | Sort-Object -Unique | ForEach-Object { "OWNER=$_" }
   it("recovers the exact journaled append when the ledger is ahead of the tip", async () => {
     const cwd = makeWorkspace();
     const first = await append(cwd, "first");
-    const actualUtils = await vi.importActual<typeof import("../../utils/fs.js")>("../../utils/fs.js");
     const writeMock = vi.mocked(writePrivateFileSync);
     writeMock.mockImplementation(((file: fs.PathOrFileDescriptor, contents: string) => {
       if (file === tipPath(cwd)) {
-        writeMock.mockImplementation(actualUtils.writePrivateFileSync);
+        writeMock.mockImplementation(defaultWritePrivateFileSync);
         throw new Error("injected tip publication failure");
       }
-      return actualUtils.writePrivateFileSync(file, contents);
+      return defaultWritePrivateFileSync(file, contents);
     }) as typeof writePrivateFileSync);
 
     await expect(append(cwd, "journaled extension")).rejects.toThrow(/injected tip publication failure/);
@@ -1156,17 +1195,16 @@ $owners | Sort-Object -Unique | ForEach-Object { "OWNER=$_" }
   it("recovers an intent published before a crash at the ledger append", async () => {
     const cwd = makeWorkspace();
     const first = await append(cwd, "first");
-    const actualUtils = await vi.importActual<typeof import("../../utils/fs.js")>("../../utils/fs.js");
     const writeMock = vi.mocked(writePrivateFileSync);
     let journal = "";
     writeMock.mockImplementation(((file: fs.PathOrFileDescriptor, contents: string) => {
       if (file === intentPath(cwd)) {
         journal = contents;
-        actualUtils.writePrivateFileSync(file, contents);
-        writeMock.mockImplementation(actualUtils.writePrivateFileSync);
+        defaultWritePrivateFileSync(file, contents);
+        writeMock.mockImplementation(defaultWritePrivateFileSync);
         throw new Error("injected crash after intent publication");
       }
-      return actualUtils.writePrivateFileSync(file, contents);
+      return defaultWritePrivateFileSync(file, contents);
     }) as typeof writePrivateFileSync);
 
     await expect(append(cwd, "journaled before ledger")).rejects.toThrow(/injected crash after intent publication/);
@@ -1227,14 +1265,13 @@ $owners | Sort-Object -Unique | ForEach-Object { "OWNER=$_" }
   it("fails closed on malformed, forged, and state-mismatched append intents", async () => {
     const cwd = makeWorkspace();
     const first = await append(cwd, "first");
-    const actualUtils = await vi.importActual<typeof import("../../utils/fs.js")>("../../utils/fs.js");
     const writeMock = vi.mocked(writePrivateFileSync);
     writeMock.mockImplementation(((file: fs.PathOrFileDescriptor, contents: string) => {
       if (file === tipPath(cwd)) {
-        writeMock.mockImplementation(actualUtils.writePrivateFileSync);
+        writeMock.mockImplementation(defaultWritePrivateFileSync);
         throw new Error("injected tip publication failure");
       }
-      return actualUtils.writePrivateFileSync(file, contents);
+      return defaultWritePrivateFileSync(file, contents);
     }) as typeof writePrivateFileSync);
     await expect(append(cwd, "journaled extension")).rejects.toThrow(/injected tip publication failure/);
 
@@ -1321,23 +1358,15 @@ $owners | Sort-Object -Unique | ForEach-Object { "OWNER=$_" }
 
   it("serializes independent appenders into one valid chain", async () => {
     const cwd = makeWorkspace();
-    const fixture = path.resolve("src/gateway/__tests__/fixtures/audit-append.ts");
-    const loader = path.resolve("src/gateway/__tests__/fixtures/register-ts-loader.mjs");
-    // Node strips the fixture's types natively; the small resolve hook maps
-    // NodeNext `.js` specifiers onto their `.ts` sources. This needs no
-    // transitive `vite-node` binary and works after a fresh `npm ci` on both
-    // Windows and Linux.
-    const nodeArgs = [
-      "--experimental-strip-types",
-      "--import",
-      pathToFileURL(loader).href,
-      fixture,
-      cwd,
-      "1",
-    ];
+    const runner = path.join(cwd, "audit-append-runner.mjs");
+    fs.writeFileSync(runner, windowsTestRunnerSource("/src/gateway/__tests__/fixtures/audit-append.ts"));
+    const env = { ...process.env };
+    if (WINDOWS_DACL_WRITABLE) delete env.DIRGHA_TEST_WINDOWS_DACL_WRITABLE;
+    else env.DIRGHA_TEST_WINDOWS_DACL_WRITABLE = "0";
+    const nodeArgs = [runner, cwd, "1"];
     const children = Array.from({ length: 3 }, () => spawn(process.execPath, nodeArgs, {
       cwd: process.cwd(),
-      env: process.env,
+      env,
       stdio: ["ignore", "ignore", "pipe"],
     }));
     const results = await Promise.all(children.map(async (child) => {

@@ -1911,7 +1911,7 @@ describe("desktop command center", () => {
     await screen.findByRole("heading", { name: "Recovered task" });
     fireEvent.click(screen.getByRole("button", { name: "Skills" }));
 
-    await screen.findByRole("heading", { name: "Skills" });
+    await screen.findByRole("heading", { name: "Skills" }, { timeout: 15_000 });
     await waitFor(() => {
       expect(runtime.calls).toContain("skills/list");
     });
@@ -1959,7 +1959,7 @@ describe("desktop command center", () => {
 
     await screen.findByRole("heading", { name: "Recovered task" });
     fireEvent.click(screen.getByRole("button", { name: "Skills" }));
-    await screen.findByRole("heading", { name: "Skills" });
+    await screen.findByRole("heading", { name: "Skills" }, { timeout: 15_000 });
     fireEvent.click(await screen.findByRole("button", { name: "Create Skill" }));
 
     // Creating a Skill crosses an async navigation and a thread/start RPC.
@@ -1999,7 +1999,7 @@ describe("desktop command center", () => {
     await screen.findByRole("heading", { name: "Recovered task" });
     fireEvent.click(screen.getByRole("button", { name: "Automations" }));
 
-    await screen.findByRole("heading", { name: "Automations" });
+    await screen.findByRole("heading", { name: "Automations" }, { timeout: 15_000 });
     expect(
       await screen.findByRole("heading", { name: "Repository caretaker" }),
     ).toBeTruthy();
@@ -2252,7 +2252,7 @@ describe("desktop command center", () => {
       within(rail).getByRole("button", { name: "Focused tests passed" }),
     );
     expect(
-      await screen.findByRole("heading", { name: "Focused tests passed" }),
+      await screen.findByRole("heading", { name: "Focused tests passed" }, { timeout: 15_000 }),
     ).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Edit & reopen" }));

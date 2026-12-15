@@ -229,7 +229,7 @@ describe("secret file permissions", () => {
     expectPrivateWindowsAcl(child, false, true);
   });
 
-  it("replaces a private file asynchronously without leaving temporary artifacts", async () => {
+  it.runIf(process.platform !== "win32" || WINDOWS_DACL_WRITABLE)("replaces a private file asynchronously without leaving temporary artifacts", async () => {
     const dir = makeTempDir("dirgha-private-async-");
     const filePath = join(dir, "async.key");
     writeFileSync(filePath, "old-secret");
@@ -240,7 +240,7 @@ describe("secret file permissions", () => {
     if (process.platform === "win32") expectPrivateWindowsAcl(filePath, false);
   });
 
-  it("replaces a private file synchronously without leaving temporary artifacts", () => {
+  it.runIf(process.platform !== "win32" || WINDOWS_DACL_WRITABLE)("replaces a private file synchronously without leaving temporary artifacts", () => {
     const dir = makeTempDir("dirgha-private-sync-");
     const filePath = join(dir, "sync.key");
     writeFileSync(filePath, "old-secret");
@@ -251,7 +251,7 @@ describe("secret file permissions", () => {
     if (process.platform === "win32") expectPrivateWindowsAcl(filePath, false);
   });
 
-  it("hardens a newly created private file before renaming it into place", async () => {
+  it.runIf(process.platform !== "win32" || WINDOWS_DACL_WRITABLE)("hardens a newly created private file before renaming it into place", async () => {
     const dir = makeTempDir("dirgha-private-new-");
     const filePath = join(dir, "new.key");
     await writePrivateFile(filePath, "new-secret-π");
