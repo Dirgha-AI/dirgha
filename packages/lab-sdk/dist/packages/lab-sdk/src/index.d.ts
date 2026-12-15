@@ -21,7 +21,8 @@ export { quadraticInstrument } from "./campaign.js";
 export type { SupervisedSample } from "./templates.js";
 export type { ShadowCampaignInput, ShadowCampaignReport } from "../../lab-shadow/src/index.js";
 export type { SupervisedAssayInput, SupervisedAssayReport } from "../../lab-supervised/src/index.js";
-export { DRIVER_CONFORMANCE_SCHEMA, runDriverConformance, runSimulatedDriverConformance, validateDriverConformanceReport, type DriverConformanceCheck, type DriverConformanceOptions, type DriverConformanceReport, type SimulatedConformanceDriver, } from "../../lab-conformance/src/index.js";
+export { DRIVER_CONFORMANCE_SCHEMA, runDriverConformance, runSimulatedDriverConformance, validateDriverConformanceReport, certifyDriverReport, createDriverRegistry, validateDriverCertificationRecord, validateDriverRegistry, verifyDriverRegistry, type DriverConformanceCheck, type DriverConformanceOptions, type DriverConformanceReport, type DriverCertificationRecord, type DriverRegistry, type DriverRegistryVerificationReport, type SimulatedConformanceDriver, } from "../../lab-conformance/src/index.js";
+export { createProtocolPackSubmission, loadProtocolPack, reviewProtocolPack, validateProtocolPackManifest, validateProtocolPackReview, validateProtocolPackSubmission, type ProtocolPackManifest, type ProtocolPackReview, type ProtocolPackSubmission, } from "../../lab-packs/src/index.js";
 export interface SupervisedRequest extends Omit<SupervisedAssayInput, "controls"> {
     readonly samples: readonly SupervisedSample[];
     readonly controls?: SupervisedAssayInput["controls"];

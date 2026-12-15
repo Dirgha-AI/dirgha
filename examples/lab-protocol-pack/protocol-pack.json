@@ -1,0 +1,124 @@
+{
+  "schema": "dirgha.lab.protocol-pack/1",
+  "pack_id": "reference-thermostability",
+  "version": "1.0.0",
+  "name": "Reference thermostability protocol pack",
+  "description": "Offline reference pack containing the two-sample simulated thermostability assay.",
+  "license": "Apache-2.0",
+  "authors": [
+    "Dirgha Lab"
+  ],
+  "protocols": [
+    {
+      "schema": "dirgha.lab.protocol/1",
+      "protocol_id": "thermostability-reference-v1",
+      "version": "1.0.0",
+      "name": "Two-sample thermostability reference assay",
+      "steps": [
+        {
+          "id": "dispense-sample-a",
+          "action": "dispense",
+          "instrument": "simulated-liquid-handler",
+          "parameters": {
+            "sample_id": "sample-a",
+            "volume_ul": 20
+          },
+          "preconditions": [
+            "sample-a is registered in inventory",
+            "liquid handler is healthy and calibrated",
+            "supervised approval has been recorded"
+          ],
+          "postconditions": [
+            "20 microliters is assigned to sample-a in the simulated workcell"
+          ],
+          "max_duration_s": 1,
+          "hazard": "moderate"
+        },
+        {
+          "id": "measure-sample-a",
+          "action": "measure",
+          "instrument": "simulated-plate-reader",
+          "parameters": {
+            "sample_id": "sample-a",
+            "replicate": 3,
+            "tm_c": 62.4
+          },
+          "preconditions": [
+            "dispense-sample-a succeeded",
+            "plate reader is healthy and calibrated"
+          ],
+          "postconditions": [
+            "three simulated Tm observations are recorded for sample-a"
+          ],
+          "max_duration_s": 1,
+          "hazard": "low"
+        },
+        {
+          "id": "dispense-sample-b",
+          "action": "dispense",
+          "instrument": "simulated-liquid-handler",
+          "parameters": {
+            "sample_id": "sample-b",
+            "volume_ul": 20
+          },
+          "preconditions": [
+            "sample-b is registered in inventory",
+            "liquid handler is healthy and calibrated",
+            "supervised approval has been recorded"
+          ],
+          "postconditions": [
+            "20 microliters is assigned to sample-b in the simulated workcell"
+          ],
+          "max_duration_s": 1,
+          "hazard": "moderate"
+        },
+        {
+          "id": "measure-sample-b",
+          "action": "measure",
+          "instrument": "simulated-plate-reader",
+          "parameters": {
+            "sample_id": "sample-b",
+            "replicate": 3,
+            "tm_c": 67.8
+          },
+          "preconditions": [
+            "dispense-sample-b succeeded",
+            "plate reader is healthy and calibrated"
+          ],
+          "postconditions": [
+            "three simulated Tm observations are recorded for sample-b"
+          ],
+          "max_duration_s": 1,
+          "hazard": "low"
+        }
+      ],
+      "parameters": {
+        "replicates_per_sample": 3,
+        "dispense_volume_ul": 20,
+        "measurement_unit": "C"
+      },
+      "hazards": [
+        "moderate"
+      ],
+      "stop_conditions": [
+        "operator_stop",
+        "instrument_fault",
+        "sample_identity_mismatch",
+        "approval_missing_or_expired"
+      ],
+      "metadata": {
+        "assay_kind": "thermostability",
+        "sample_ids": [
+          "sample-a",
+          "sample-b"
+        ],
+        "expected_observation_count": 6,
+        "scientific_status": "synthetic reference data; not a validated scientific protocol"
+      }
+    }
+  ],
+  "metadata": {
+    "safety_boundary": "simulation-only",
+    "reference_workcell": "../lab-workcell/workcell.json"
+  }
+}

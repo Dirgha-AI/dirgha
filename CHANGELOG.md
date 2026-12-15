@@ -21,6 +21,8 @@
   quickstart. Supervised SDK execution remains offline-only.
 - Wave 7 driver conformance kit, shared result validators, deterministic simulator
   vectors and approval-gated physical conformance.
+- Wave 8 protocol-pack review/bundling, driver certification records and local
+  registry verification for external contributors.
 
 ### Fixed
 

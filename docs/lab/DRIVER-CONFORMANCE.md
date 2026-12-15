@@ -97,3 +97,20 @@ Before proposing a driver for inclusion:
 5. Document calibration, health, stop and failure semantics.
 6. Keep shadow mode non-actuating.
 7. Never place credentials in reports, actions, metadata or artifacts.
+
+## Certification records and registries
+
+A passing conformance report can be wrapped in a deterministic certification
+record with `certifyDriverReport`. The record hashes the complete canonical
+report and snapshots its summary. Reports with skipped physical execution
+checks are refused rather than being presented as fully certified.
+
+`createDriverRegistry` validates record shape and uniqueness, and
+`verifyDriverRegistry` emits a deterministic verification report. These are
+local artifacts only; they do not confer external certification or permission
+to operate hardware.
+
+The API uses fixed epoch timestamps when dates are omitted so fixtures remain
+reproducible. Production certification records must supply explicit `issued_at`
+and `valid_until` values through the TypeScript API and must undergo the
+organization's independent review process.

@@ -14,6 +14,12 @@ import {
   runSimulatedDriverConformance,
   runSupervisedRequest,
   validateDriverConformanceReport,
+  certifyDriverReport,
+  createDriverRegistry,
+  createProtocolPackSubmission,
+  loadProtocolPack,
+  reviewProtocolPack,
+  verifyDriverRegistry,
   verifyEvidenceFile,
   type CliOutput,
   type OptimizationCampaignRequest,
@@ -354,6 +360,52 @@ describe("driver conformance API and CLI", () => {
     const result = await cli(["conformance", "real-hardware"]);
     expect(result.code).toBe(1);
     expect(result.stderr).toMatchObject({ ok: false, error: { code: "INVALID_INPUT" } });
+  });
+});
+
+describe("protocol pack and driver certification", () => {
+  const manifestPath = fileURLToPath(new URL("../../../examples/lab-protocol-pack/protocol-pack.json", import.meta.url));
+
+  it("loads and reviews the reference protocol pack", async () => {
+    const manifest = await loadProtocolPack(manifestPath);
+    const review = await reviewProtocolPack(manifest);
+    expect(review.passed).toBe(true);
+    const submission = await createProtocolPackSubmission(manifest);
+    expect(submission.status).toBe("ready-for-review");
+  });
+
+  it("reviews and bundles a protocol pack through the CLI", async () => {
+    const review = await cli(["pack", "review", manifestPath]);
+    expect(review.code).toBe(0);
+    expect(review.stdout).toMatchObject({ passed: true });
+    const bundle = await cli(["pack", "bundle", manifestPath]);
+    expect(bundle.code).toBe(0);
+    expect(bundle.stdout).toMatchObject({ status: "ready-for-review" });
+  });
+
+  it("certifies a conformance report and verifies its registry", async () => {
+    const report = await runSimulatedDriverConformance("simulated-liquid-handler");
+    const certification = await certifyDriverReport(report);
+    const registry = await createDriverRegistry([certification]);
+    const result = await verifyDriverRegistry(registry);
+    expect(result.passed).toBe(true);
+  });
+
+  it("runs certification and registry verification through the CLI", async () => {
+    const report = await runSimulatedDriverConformance("simulated-plate-reader");
+    const certified = await cli(["certify", await json("conformance.json", report)]);
+    expect(certified.code).toBe(0);
+    const certification = certified.stdout as unknown as Awaited<ReturnType<typeof certifyDriverReport>>;
+    const registry = await createDriverRegistry([certification]);
+    const verified = await cli(["registry", "verify", await json("registry.json", registry)]);
+    expect(verified.code).toBe(0);
+    expect(verified.stdout).toMatchObject({ passed: true });
+  });
+
+  it("rejects malformed pack CLI input", async () => {
+    const result = await cli(["pack", "review", await json("bad-pack.json", {})]);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toMatchObject({ ok: false });
   });
 });
 

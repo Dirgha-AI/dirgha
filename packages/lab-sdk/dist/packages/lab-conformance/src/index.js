@@ -5,7 +5,8 @@
  * `LabDriver`; physical actions are refused unless the capability is explicitly
  * simulated or the caller supplies both an approval reference and opt-in.
  */
-import { validateCalibrationRecord, validateCapability, validateDriverExecuteResult, validateDriverHealth, validateDriverIdentity, validateDriverReadResult, } from "../../lab-contracts/src/index.js";
+import { DRIVER_MODES, validateCalibrationRecord, validateCapability, validateDriverExecuteResult, validateDriverHealth, validateDriverIdentity, validateDriverReadResult, } from "../../lab-contracts/src/index.js";
+import { sha256CanonicalJson } from "../../lab-evidence/src/canonical.js";
 import { SimulatedLiquidHandler, SimulatedPlateReader, } from "../../lab-drivers/src/index.js";
 export const DRIVER_CONFORMANCE_SCHEMA = "dirgha.lab.driver-conformance/1";
 function isRecord(value) {
@@ -304,4 +305,241 @@ export function validateDriverConformanceReport(raw) {
             errors.push("summary.skipped must match check statuses");
     }
     return errors;
+}
+export const DRIVER_CERTIFICATION_SCHEMA = "dirgha.lab.driver-certification/1";
+export const DRIVER_REGISTRY_SCHEMA = "dirgha.lab.driver-registry/1";
+export const DRIVER_REGISTRY_VERIFICATION_SCHEMA = "dirgha.lab.driver-registry-verification/1";
+export const DRIVER_CERTIFICATION_LEVELS = ["contract", "simulated", "supervised"];
+/** Fixed defaults keep generated certification artifacts reproducible. */
+export const DEFAULT_DRIVER_CERTIFICATION_ISSUED_AT = "1970-01-01T00:00:00.000Z";
+export const DEFAULT_DRIVER_CERTIFICATION_VALID_UNTIL = "1970-01-02T00:00:00.000Z";
+export const DEFAULT_DRIVER_REGISTRY_UPDATED_AT = "1970-01-01T00:00:00.000Z";
+function isTimestamp(value) {
+    return isNonEmptyString(value) && !Number.isNaN(Date.parse(value));
+}
+function isSha256(value) {
+    return typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+}
+function validateReportSummary(raw, errors) {
+    if (!isRecord(raw)) {
+        errors.push("report_summary must be an object");
+        return;
+    }
+    for (const field of ["total", "passed", "failed", "skipped"]) {
+        if (typeof raw[field] !== "number" || !Number.isInteger(raw[field]) || raw[field] < 0) {
+            errors.push(`report_summary.${field} must be a non-negative integer`);
+        }
+    }
+    if (typeof raw.total === "number" && Number.isInteger(raw.total) &&
+        typeof raw.passed === "number" && Number.isInteger(raw.passed) &&
+        typeof raw.failed === "number" && Number.isInteger(raw.failed) &&
+        typeof raw.skipped === "number" && Number.isInteger(raw.skipped)) {
+        if (raw.total !== raw.passed + raw.failed + raw.skipped) {
+            errors.push("report_summary counts must add up to report_summary.total");
+        }
+        if (raw.failed !== 0)
+            errors.push("report_summary.failed must be 0 for a certification");
+    }
+}
+/** Validate a certified-driver record without trusting its claimed report hash. */
+export function validateDriverCertificationRecord(raw) {
+    if (!isRecord(raw))
+        return ["driver certification record must be an object"];
+    const errors = [];
+    if (raw.schema !== DRIVER_CERTIFICATION_SCHEMA)
+        errors.push(`schema must be ${DRIVER_CERTIFICATION_SCHEMA}`);
+    for (const field of ["certification_id", "driver_name", "instrument_id", "kind"]) {
+        if (!isNonEmptyString(raw[field]))
+            errors.push(`${field} must be a non-empty string`);
+    }
+    if (!DRIVER_MODES.includes(raw.mode))
+        errors.push("mode is unknown");
+    if (!DRIVER_CERTIFICATION_LEVELS.includes(raw.level))
+        errors.push("level is unknown");
+    if (!isSha256(raw.conformance_report_sha256))
+        errors.push("conformance_report_sha256 must be lowercase sha256 hex");
+    if (!isTimestamp(raw.issued_at))
+        errors.push("issued_at must be an ISO timestamp");
+    if (!isTimestamp(raw.valid_until))
+        errors.push("valid_until must be an ISO timestamp");
+    if (isTimestamp(raw.issued_at) && isTimestamp(raw.valid_until) && Date.parse(raw.valid_until) <= Date.parse(raw.issued_at)) {
+        errors.push("valid_until must be after issued_at");
+    }
+    if (raw.notes !== undefined && !isNonEmptyString(raw.notes))
+        errors.push("notes must be a non-empty string");
+    if (raw.passed !== true)
+        errors.push("passed must be true for a certification");
+    validateReportSummary(raw.report_summary, errors);
+    return errors;
+}
+/**
+ * Certify a valid, passing conformance report. The digest covers the complete
+ * report as strict canonical JSON, so object-key insertion order is irrelevant.
+ */
+export function certifyDriverReport(report, options = {}) {
+    const reportErrors = validateDriverConformanceReport(report);
+    if (reportErrors.length > 0)
+        throw new TypeError(`Invalid driver conformance report: ${reportErrors.join("; ")}`);
+    const validReport = report;
+    if (!validReport.passed)
+        throw new Error("Cannot certify a failing driver conformance report");
+    if (validReport.driver.instrument_id === null || validReport.driver.kind === null) {
+        throw new Error("Cannot certify a report without an instrument_id and kind");
+    }
+    const skippedPhysicalChecks = validReport.checks.filter((check) => check.status === "skipped" && (/^execute:/.test(check.id) ||
+        /physical/i.test(check.name) ||
+        check.details.some((detail) => /physical/i.test(detail))));
+    if (skippedPhysicalChecks.length > 0) {
+        throw new Error(`Cannot certify a report with skipped physical checks: ${skippedPhysicalChecks.map((check) => check.id).join(", ")}`);
+    }
+    const level = options.level ?? "contract";
+    if (!DRIVER_CERTIFICATION_LEVELS.includes(level)) {
+        throw new TypeError(`Unknown driver certification level: ${String(level)}`);
+    }
+    let reportSha256;
+    let defaultCertificationId;
+    try {
+        reportSha256 = sha256CanonicalJson(validReport, "driver conformance report");
+        defaultCertificationId = `driver-certification-${sha256CanonicalJson({
+            conformance_report_sha256: reportSha256,
+            level,
+        }, "driver certification identity")}`;
+    }
+    catch (error) {
+        throw new TypeError(`Driver conformance report must be canonical JSON: ${errorMessage(error)}`);
+    }
+    const record = {
+        schema: DRIVER_CERTIFICATION_SCHEMA,
+        certification_id: options.certification_id ?? defaultCertificationId,
+        driver_name: validReport.driver.name,
+        instrument_id: validReport.driver.instrument_id,
+        kind: validReport.driver.kind,
+        mode: validReport.driver.mode,
+        conformance_report_sha256: reportSha256,
+        level,
+        issued_at: options.issued_at ?? DEFAULT_DRIVER_CERTIFICATION_ISSUED_AT,
+        valid_until: options.valid_until ?? DEFAULT_DRIVER_CERTIFICATION_VALID_UNTIL,
+        ...(options.notes === undefined ? {} : { notes: options.notes }),
+        report_summary: {
+            total: validReport.summary.total,
+            passed: validReport.summary.passed,
+            failed: validReport.summary.failed,
+            skipped: validReport.summary.skipped,
+        },
+        passed: true,
+    };
+    const errors = validateDriverCertificationRecord(record);
+    if (errors.length > 0)
+        throw new TypeError(`Invalid driver certification record: ${errors.join("; ")}`);
+    return record;
+}
+/** Validate registry structure, every certification, and both uniqueness rules. */
+export function validateDriverRegistry(raw) {
+    if (!isRecord(raw))
+        return ["driver registry must be an object"];
+    const errors = [];
+    if (raw.schema !== DRIVER_REGISTRY_SCHEMA)
+        errors.push(`schema must be ${DRIVER_REGISTRY_SCHEMA}`);
+    if (!isNonEmptyString(raw.registry_id))
+        errors.push("registry_id must be a non-empty string");
+    if (!isTimestamp(raw.updated_at))
+        errors.push("updated_at must be an ISO timestamp");
+    if (!Array.isArray(raw.certifications)) {
+        errors.push("certifications must be an array");
+        return errors;
+    }
+    const certificationIds = new Set();
+    const driverInstrumentLevels = new Set();
+    raw.certifications.forEach((record, index) => {
+        const recordErrors = validateDriverCertificationRecord(record);
+        errors.push(...recordErrors.map((error) => `certifications[${index}]: ${error}`));
+        if (!isRecord(record))
+            return;
+        if (isNonEmptyString(record.certification_id)) {
+            if (certificationIds.has(record.certification_id))
+                errors.push("certification IDs must be unique");
+            else
+                certificationIds.add(record.certification_id);
+        }
+        if (isNonEmptyString(record.driver_name) &&
+            isNonEmptyString(record.instrument_id) &&
+            isNonEmptyString(record.level)) {
+            const key = JSON.stringify([record.driver_name, record.instrument_id, record.level]);
+            if (driverInstrumentLevels.has(key))
+                errors.push("driver/instrument/level combinations must be unique");
+            else
+                driverInstrumentLevels.add(key);
+        }
+    });
+    return errors;
+}
+/** Create a registry only after all records and uniqueness constraints pass. */
+export function createDriverRegistry(records, options = {}) {
+    if (!Array.isArray(records))
+        throw new TypeError("certifications must be an array");
+    const preliminary = {
+        schema: DRIVER_REGISTRY_SCHEMA,
+        registry_id: options.registry_id ?? "driver-registry",
+        updated_at: options.updated_at ?? DEFAULT_DRIVER_REGISTRY_UPDATED_AT,
+        certifications: records,
+    };
+    const errors = validateDriverRegistry(preliminary);
+    if (errors.length > 0)
+        throw new TypeError(`Invalid driver registry: ${errors.join("; ")}`);
+    let registryId = options.registry_id;
+    if (registryId === undefined) {
+        try {
+            registryId = `driver-registry-${sha256CanonicalJson(records, "driver certifications")}`;
+        }
+        catch (error) {
+            throw new TypeError(`Driver certifications must be canonical JSON: ${errorMessage(error)}`);
+        }
+    }
+    const registry = { ...preliminary, registry_id: registryId };
+    const finalErrors = validateDriverRegistry(registry);
+    if (finalErrors.length > 0)
+        throw new TypeError(`Invalid driver registry: ${finalErrors.join("; ")}`);
+    return registry;
+}
+function registryVerificationCheck(id, name, passed, details) {
+    return { id, name, status: passed ? "passed" : "failed", details };
+}
+/** Verify a registry without throwing; malformed input is a failed check set. */
+export function verifyDriverRegistry(raw) {
+    const errors = validateDriverRegistry(raw);
+    const registry = isRecord(raw) ? raw : null;
+    const records = registry !== null && Array.isArray(registry.certifications) ? registry.certifications : null;
+    const structureErrors = errors.filter((error) => !error.startsWith("certifications[") &&
+        error !== "certification IDs must be unique" &&
+        error !== "driver/instrument/level combinations must be unique");
+    const recordErrors = errors.filter((error) => error.startsWith("certifications["));
+    const duplicateIdError = errors.includes("certification IDs must be unique");
+    const duplicateTupleError = errors.includes("driver/instrument/level combinations must be unique");
+    const recordsValid = records !== null && records.every((record) => validateDriverCertificationRecord(record).length === 0);
+    const checks = [
+        registryVerificationCheck("structure", "registry structure is valid", structureErrors.length === 0, structureErrors.length === 0 ? ["schema, registry_id, updated_at and certifications are valid"] : structureErrors),
+        registryVerificationCheck("certification_records", "certification records are valid", recordsValid, records === null
+            ? ["certifications could not be checked because the registry is malformed"]
+            : recordErrors.length === 0
+                ? [`${records.length} certification record(s) valid`]
+                : recordErrors),
+        registryVerificationCheck("certification_ids_unique", "certification IDs are unique", recordsValid && !duplicateIdError, !recordsValid
+            ? ["uniqueness cannot be verified while certification records are invalid"]
+            : duplicateIdError
+                ? ["certification IDs must be unique"]
+                : ["certification IDs are unique"]),
+        registryVerificationCheck("driver_instrument_levels_unique", "driver/instrument/level combinations are unique", recordsValid && !duplicateTupleError, !recordsValid
+            ? ["uniqueness cannot be verified while certification records are invalid"]
+            : duplicateTupleError
+                ? ["driver/instrument/level combinations must be unique"]
+                : ["driver/instrument/level combinations are unique"]),
+    ];
+    const passed = checks.filter((check) => check.status === "passed").length;
+    const failed = checks.length - passed;
+    return {
+        schema: DRIVER_REGISTRY_VERIFICATION_SCHEMA,
+        passed: failed === 0,
+        counts: { total: checks.length, passed, failed },
+        checks,
+    };
 }

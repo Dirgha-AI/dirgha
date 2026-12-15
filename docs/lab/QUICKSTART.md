@@ -154,3 +154,25 @@ For third-party drivers, call `runDriverConformance(driver, options)` from
 `@dirgha/lab-sdk` and store the JSON report with the driver evidence. The full
 check list, report contract and physical-execution approval rules are in
 [`DRIVER-CONFORMANCE.md`](DRIVER-CONFORMANCE.md).
+
+## 12. Protocol packs and certification registry
+
+Review and bundle the reference protocol pack locally:
+
+```bash
+node bin/dirgha.mjs lab pack review examples/lab-protocol-pack/protocol-pack.json
+node bin/dirgha.mjs lab pack bundle examples/lab-protocol-pack/protocol-pack.json
+```
+
+Create a deterministic driver certification record from a passing conformance
+report, then verify a local registry:
+
+```bash
+node bin/dirgha.mjs lab conformance simulated-liquid-handler > conformance-report.json
+node bin/dirgha.mjs lab certify conformance-report.json > certification.json
+node bin/dirgha.mjs lab registry verify registry.json
+```
+
+These commands do not submit, publish or certify anything externally. See
+[`PROTOCOL-PACKS.md`](PROTOCOL-PACKS.md) and
+[`DRIVER-CONFORMANCE.md`](DRIVER-CONFORMANCE.md) for review and safety boundaries.

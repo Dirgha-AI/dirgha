@@ -2,10 +2,10 @@
 import { validateCapability, } from "../../lab-contracts/src/index.js";
 import { compileProtocol } from "../../lab-compiler/src/index.js";
 import { runThermostabilityAssay } from "../../lab-assay/src/index.js";
-import { checkAndCompile, initWorkcell, loadProtocol, loadWorkcell, runOptimizationCampaign, runShadowRequest, runSupervisedRequest, simulateProtocol, runSimulatedDriverConformance, verifyEvidenceFile, } from "./index.js";
+import { checkAndCompile, initWorkcell, loadProtocol, loadWorkcell, runOptimizationCampaign, runShadowRequest, runSupervisedRequest, simulateProtocol, runSimulatedDriverConformance, certifyDriverReport, createProtocolPackSubmission, loadProtocolPack, reviewProtocolPack, verifyDriverRegistry, verifyEvidenceFile, } from "./index.js";
 import { LabSdkError, readJsonFile } from "./io.js";
 const USAGE = {
-    commands: ["init <dir>", "check <workcell.json> [protocol.json]", "compile <workcell.json> <protocol.json>", "simulate <workcell.json> <protocol.json>", "shadow <request.json>", "supervise <request.json>", "assay <request.json>", "campaign <request.json>", "verify <evidence.json>", "conformance <simulated-liquid-handler|simulated-plate-reader>"],
+    commands: ["init <dir>", "check <workcell.json> [protocol.json]", "compile <workcell.json> <protocol.json>", "simulate <workcell.json> <protocol.json>", "shadow <request.json>", "supervise <request.json>", "assay <request.json>", "campaign <request.json>", "verify <evidence.json>", "conformance <simulated-liquid-handler|simulated-plate-reader>", "pack review <manifest.json>", "pack bundle <manifest.json>", "certify <conformance-report.json>", "registry verify <registry.json>"],
 };
 function emit(output, value) {
     output.log(JSON.stringify(value));
@@ -114,6 +114,36 @@ export async function runCli(argv, output = console) {
                     throw new LabSdkError("INVALID_INPUT", "conformance driver must be simulated-liquid-handler or simulated-plate-reader");
                 }
                 const result = await runSimulatedDriverConformance(args[0]);
+                emit(output, result);
+                return result.passed ? 0 : 1;
+            }
+            case "pack": {
+                const [operation, manifestPath] = args;
+                if (args.length !== 2 || (operation !== "review" && operation !== "bundle")) {
+                    throw new LabSdkError("USAGE", "pack expects review <manifest.json> or bundle <manifest.json>");
+                }
+                const manifest = await loadProtocolPack(manifestPath);
+                if (operation === "review") {
+                    const result = await reviewProtocolPack(manifest);
+                    emit(output, result);
+                    return result.passed ? 0 : 1;
+                }
+                const result = await createProtocolPackSubmission(manifest);
+                emit(output, result);
+                return result.status === "ready-for-review" ? 0 : 1;
+            }
+            case "certify": {
+                requireArity(command, args, 1);
+                const report = await readJsonFile(args[0]);
+                const result = await certifyDriverReport(report);
+                emit(output, result);
+                return 0;
+            }
+            case "registry": {
+                if (args.length !== 2 || args[0] !== "verify")
+                    throw new LabSdkError("USAGE", "registry expects verify <registry.json>");
+                const registry = await readJsonFile(args[1]);
+                const result = await verifyDriverRegistry(registry);
                 emit(output, result);
                 return result.passed ? 0 : 1;
             }

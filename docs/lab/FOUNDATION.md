@@ -85,6 +85,14 @@ The offline lab gate is `npm run test:lab`; the type gate is `npm run typecheck:
 - Physical execution on real instruments requires explicit opt-in and an approval reference.
 - `docs/lab/DRIVER-CONFORMANCE.md`: vendor integration contract, safety rules and contribution gate.
 
+## Wave 8 ecosystem contribution path
+
+- `packages/lab-packs`: protocol-pack manifests, deterministic review reports and local submission bundles.
+- Driver certification records and registry verification in `packages/lab-conformance`.
+- SDK/CLI commands for pack review/bundle, driver certification and registry verification.
+- Reference protocol pack and contribution documentation.
+- All submission and certification operations are local; external review and publication remain human-gated.
+
 ## Non-goals
 
 This foundation does not add hardware adapters, actuation, network calls, lab scheduling, or autonomous campaigns. Those belong to later waves and must pass the frozen contracts first.
