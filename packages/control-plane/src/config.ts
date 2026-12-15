@@ -5,6 +5,7 @@
 
 import { loadOidcConfig, type OidcConfig } from "./auth/oidc-config.ts";
 import { RETENTION_MAX_DAYS } from "./pilot/retention.ts";
+import type { BillingProviderId } from "./types.ts";
 
 export type OAuthProviderId = "github" | "google";
 
@@ -61,6 +62,15 @@ export interface LocalModelConfig {
   timeoutMs: number;
 }
 
+export interface MockBillingConfig {
+  /** Explicit opt-in. Missing or false keeps every mock route unavailable. */
+  enabled: boolean;
+  /** HMAC-SHA256 secret for `/api/v1/billing/webhooks/mock`; never defaults. */
+  webhookSecret: string | null;
+  /** Origin used to build synthetic checkout URLs; never defaults for mock. */
+  publicUrl: string | null;
+}
+
 export interface BillingConfig {
   /** Provider API credentials. `null` disables the corresponding checkout. */
   stripeSecretKey: string | null;
@@ -68,6 +78,11 @@ export interface BillingConfig {
   razorpayKeyId: string | null;
   razorpayKeySecret: string | null;
   razorpayWebhookSecret: string | null;
+  /**
+   * Network-free billing rail for local end-to-end proofs. Optional so existing
+   * hand-built configs stay valid; `undefined` means disabled.
+   */
+  mock?: MockBillingConfig;
   /**
    * The Razorpay plan that backs the paid workspace tier. Only the id lives
    * here: the amount and interval stay on the provider-side plan object so this
@@ -303,6 +318,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       razorpayKeySecret: strFromEnv(env.RAZORPAY_KEY_SECRET),
       razorpayWebhookSecret: strFromEnv(env.RAZORPAY_WEBHOOK_SECRET),
       razorpayPlanTeamMonthly: strFromEnv(env.RAZORPAY_PLAN_TEAM_MONTHLY),
+      mock: {
+        enabled: env.DIRGHA_BILLING_MOCK === "1",
+        webhookSecret: strFromEnv(env.DIRGHA_BILLING_MOCK_WEBHOOK_SECRET),
+        publicUrl: strFromEnv(env.DIRGHA_BILLING_MOCK_PUBLIC_URL)?.replace(/\/+$/, "") ?? null,
+      },
       reconciliationEnabled: env.DIRGHA_BILLING_RECONCILIATION_ENABLED === "1",
       reconciliationIntervalMs: intFromEnv(env.DIRGHA_BILLING_RECONCILIATION_INTERVAL_MS, 86_400_000),
       publicUrl: (strFromEnv(env.BILLING_PUBLIC_URL) ?? "https://dirgha.ai").replace(/\/+$/, ""),
@@ -332,17 +352,43 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   };
 }
 
-/** A provider is offered only when its API credentials are present. */
-export function billingCheckoutEnabled(config: AppConfig, provider: "stripe" | "razorpay"): boolean {
+/**
+ * Mock is a server-selected local rail, never a request-selected production
+ * override. It is usable only when fully configured and no real checkout rail
+ * is configured on the same deployment.
+ */
+export function billingMockEnabled(config: AppConfig): boolean {
   const billing = config.billing;
+  const mock = billing.mock;
+  if (
+    mock?.enabled !== true ||
+    typeof mock.webhookSecret !== "string" ||
+    mock.webhookSecret.trim().length === 0 ||
+    typeof mock.publicUrl !== "string" ||
+    mock.publicUrl.trim().length === 0
+  ) {
+    return false;
+  }
+  return (
+    billing.stripeSecretKey === null &&
+    billing.razorpayKeyId === null &&
+    billing.razorpayKeySecret === null
+  );
+}
+
+/** A provider is offered only when its API credentials (or explicit mock config) are present. */
+export function billingCheckoutEnabled(config: AppConfig, provider: BillingProviderId): boolean {
+  const billing = config.billing;
+  if (provider === "mock") return billingMockEnabled(config);
   return provider === "stripe"
     ? billing.stripeSecretKey !== null
     : billing.razorpayKeyId !== null && billing.razorpayKeySecret !== null;
 }
 
 /** A provider's webhook endpoint is usable only with its signing secret. */
-export function billingWebhookEnabled(config: AppConfig, provider: "stripe" | "razorpay"): boolean {
+export function billingWebhookEnabled(config: AppConfig, provider: BillingProviderId): boolean {
   const billing = config.billing;
+  if (provider === "mock") return billingMockEnabled(config);
   return provider === "stripe" ? billing.stripeWebhookSecret !== null : billing.razorpayWebhookSecret !== null;
 }
 
@@ -351,7 +397,11 @@ export function billingWebhookEnabled(config: AppConfig, provider: "stripe" | "r
  * there is nothing to subscribe to, and guessing an amount here is exactly the
  * hard-coded price this design forbids.
  */
-export function billingSubscriptionEnabled(config: AppConfig): boolean {
+export function billingSubscriptionEnabled(
+  config: AppConfig,
+  provider: "razorpay" | "mock" = "razorpay",
+): boolean {
+  if (provider === "mock") return billingMockEnabled(config);
   const planId = config.billing.razorpayPlanTeamMonthly;
   return (
     billingCheckoutEnabled(config, "razorpay") &&

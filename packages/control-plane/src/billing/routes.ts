@@ -17,10 +17,15 @@ import { isRecord } from "../http/context.ts";
 import type { Router } from "../http/router.ts";
 import { ApiError, badRequest } from "../http/errors.ts";
 import { requireCsrf, requireIdentity, requireWorkspaceRole } from "../http/guards.ts";
-import { billingCheckoutEnabled, billingSubscriptionEnabled, billingWebhookEnabled } from "../config.ts";
+import {
+  billingCheckoutEnabled,
+  billingMockEnabled,
+  billingSubscriptionEnabled,
+  billingWebhookEnabled,
+} from "../config.ts";
 import { newId } from "../lib/crypto.ts";
-import type { BillingOrderRow, WorkspacePlanRow } from "../types.ts";
-import { SignatureError, verifyRazorpaySignature, verifyStripeSignature } from "./verify.ts";
+import type { BillingOrderRow, BillingProviderId, WorkspacePlanRow } from "../types.ts";
+import { SignatureError } from "./verify.ts";
 import {
   DEFAULT_GRACE_DAYS,
   entitlementView,
@@ -29,19 +34,18 @@ import {
   nextSubscriptionState,
   recordEntitlement,
 } from "./entitlements.ts";
+import { MockBillingProvider } from "./mock-provider.ts";
 import {
-  RazorpayApiError,
-  cancelRazorpaySubscriptionAtCycleEnd,
-  createRazorpaySubscription,
-} from "./razorpay-api.ts";
+  RazorpayBillingProvider,
+  StripeBillingProvider,
+  billingProviderApiError,
+  type BillingProvider,
+} from "./provider.ts";
 
-type Provider = "stripe" | "razorpay";
+type Provider = BillingProviderId;
 type Item = "sovereign-pilot" | "team-monthly";
 type Currency = "USD" | "EUR" | "INR";
 
-const STRIPE_CHECKOUT_URL = "https://api.stripe.com/v1/checkout/sessions";
-const RAZORPAY_ORDER_URL = "https://api.razorpay.com/v1/orders";
-const PROVIDER_TIMEOUT_MS = 8_000;
 const DAY_MS = 86_400_000;
 /** The pilot is sold as a fixed two-week engagement. */
 const PILOT_TERM_DAYS = 14;
@@ -74,7 +78,11 @@ function sellsAsSubscription(item: Item): boolean {
  * a renewal.
  */
 function isRenewingSubscription(item: Item, provider: Provider, subscriptionId: string | undefined): boolean {
-  return sellsAsSubscription(item) && provider === "stripe" && subscriptionId !== undefined;
+  return (
+    sellsAsSubscription(item) &&
+    (provider === "stripe" || provider === "mock") &&
+    subscriptionId !== undefined
+  );
 }
 
 /** The instant a one-time purchase's entitlement lapses. */
@@ -103,7 +111,7 @@ const ITEMS: Record<Item, { name: string; plan: string; prices: Record<Currency,
 };
 
 function isProvider(value: unknown): value is Provider {
-  return value === "stripe" || value === "razorpay";
+  return value === "stripe" || value === "razorpay" || value === "mock";
 }
 
 function isItem(value: unknown): value is Item {
@@ -115,7 +123,7 @@ function isCurrency(value: unknown): value is Currency {
 }
 
 function providerUnconfigured(provider: Provider): ApiError {
-  const name = provider === "stripe" ? "Stripe" : "Razorpay";
+  const name = provider === "stripe" ? "Stripe" : provider === "razorpay" ? "Razorpay" : "Mock billing";
   return new ApiError(503, "provider_unconfigured", `${name} is not configured on this deployment`);
 }
 
@@ -229,6 +237,14 @@ function currentPeriodEndMs(object: Record<string, unknown>): number | null {
   return null;
 }
 
+/** Mock terms are explicitly capped; a synthetic event cannot mint permanent access. */
+function billingPeriodEndMs(provider: Provider, object: Record<string, unknown>, nowMs: number): number | null {
+  const reported = currentPeriodEndMs(object);
+  if (provider !== "mock") return reported;
+  const bounded = nowMs + SUBSCRIPTION_FALLBACK_DAYS * DAY_MS;
+  return reported === null ? bounded : Math.min(reported, bounded);
+}
+
 /** The subscription id on a session, invoice or subscription - old and new shapes. */
 function subscriptionIdOf(object: Record<string, unknown>): string | undefined {
   const parentDetails = record(record(object.parent).subscription_details);
@@ -268,6 +284,17 @@ function wouldResurrect(plan: WorkspacePlanRow | undefined, subscriptionId: stri
   );
 }
 
+/** A mock mirror that has ended must never be revived by a later signed event. */
+function terminalMockEntitlement(
+  request: RequestContext,
+  provider: Provider,
+  subscriptionId: string | undefined,
+): boolean {
+  if (provider !== "mock" || !subscriptionId) return false;
+  const entitlement = request.repo.workspaceEntitlementBySubscriptionId(provider, subscriptionId);
+  return entitlement !== undefined && TERMINAL_ENTITLEMENT_STATUSES.has(entitlement.providerStatus.toLowerCase());
+}
+
 function applyPaidPlan(
   request: RequestContext,
   input: {
@@ -305,8 +332,9 @@ function activateFromEvent(
       : undefined) ?? request.repo.workspacePlan(order.workspaceId);
   // R2: a signed activation event cannot undo a cancellation it arrives after.
   if (wouldResurrect(plan, subscriptionId)) return false;
+  if (terminalMockEntitlement(request, provider, subscriptionId)) return false;
 
-  const paidAmount = Number(provider === "stripe" ? object.amount_total : object.amount);
+  const paidAmount = Number(provider === "razorpay" ? object.amount : object.amount_total);
   const paidCurrency = text(object.currency)?.toUpperCase();
   if (!Number.isSafeInteger(paidAmount) || paidAmount !== order.amountMinor || paidCurrency !== order.currency) {
     throw new ApiError(409, "billing_amount_mismatch", "The provider payment does not match the order");
@@ -319,16 +347,34 @@ function activateFromEvent(
   });
 
   const nowMs = request.now().getTime();
+  const periodEndMs = billingPeriodEndMs(provider, object, nowMs);
+  const expiresAt = isRenewingSubscription(item, provider, subscriptionId)
+    ? subscriptionExpiresAt(periodEndMs, nowMs)
+    : oneTimeExpiresAt(item, nowMs);
   applyPaidPlan(request, {
     workspaceId: order.workspaceId,
     item,
     provider,
     customerId: customerIdOf(object),
     subscriptionId,
-    expiresAt: isRenewingSubscription(item, provider, subscriptionId)
-      ? subscriptionExpiresAt(currentPeriodEndMs(object), nowMs)
-      : oneTimeExpiresAt(item, nowMs),
+    expiresAt,
   });
+  if (provider === "mock" && subscriptionId) {
+    const nowIso = request.now().toISOString();
+    recordEntitlement(request, {
+      workspaceId: order.workspaceId,
+      provider,
+      plan: ITEMS[item].plan,
+      subscriptionId,
+      providerStatus: "active",
+      currentEnd: new Date(periodEndMs ?? nowMs + SUBSCRIPTION_FALLBACK_DAYS * DAY_MS).toISOString(),
+      paidCount: 1,
+      graceDays: SUBSCRIPTION_GRACE_DAYS,
+      lastEventId: null,
+      lastSyncedAt: nowIso,
+      updatedAt: nowIso,
+    });
+  }
   return true;
 }
 
@@ -343,6 +389,7 @@ function renewFromInvoice(request: RequestContext, provider: Provider, event: Re
   const object = record(record(event.data).object);
   const subscriptionId = subscriptionIdOf(object);
   if (!subscriptionId) return false;
+  if (terminalMockEntitlement(request, provider, subscriptionId)) return false;
 
   const order = findOrder(request, provider, object);
   const plan = request.repo.workspacePlanByExternalSubscriptionId(provider, subscriptionId);
@@ -362,7 +409,10 @@ function renewFromInvoice(request: RequestContext, provider: Provider, event: Re
     provider,
     customerId: text(object.customer) ?? plan?.externalCustomerId ?? undefined,
     subscriptionId,
-    expiresAt: subscriptionExpiresAt(currentPeriodEndMs(object), request.now().getTime()),
+    expiresAt: subscriptionExpiresAt(
+      billingPeriodEndMs(provider, object, request.now().getTime()),
+      request.now().getTime(),
+    ),
   });
   return true;
 }
@@ -382,16 +432,44 @@ function refreshSubscriptionFromEvent(
   const object = lifecycleEntity(provider, event);
   const subscriptionId = text(object.id);
   if (!subscriptionId) return false;
-  const plan = request.repo.workspacePlanByExternalSubscriptionId(provider, subscriptionId);
-  if (!plan || plan.plan === "community") return false;
-  const periodEnd = currentPeriodEndMs(object);
+  const mockEntitlement =
+    provider === "mock"
+      ? request.repo.workspaceEntitlementBySubscriptionId(provider, subscriptionId)
+      : undefined;
+  const plan =
+    request.repo.workspacePlanByExternalSubscriptionId(provider, subscriptionId) ??
+    (mockEntitlement ? request.repo.workspacePlan(mockEntitlement.workspaceId) : undefined);
+  if (!mockEntitlement && (!plan || plan.plan === "community")) return false;
+  if (terminalMockEntitlement(request, provider, subscriptionId)) return false;
+  const periodEnd = billingPeriodEndMs(provider, object, request.now().getTime());
   if (periodEnd === null) return false;
+  const workspaceId = plan?.workspaceId ?? mockEntitlement?.workspaceId;
+  const planName = mockEntitlement?.plan ?? plan?.plan;
+  if (!workspaceId || !planName) return false;
+
+  if (provider === "mock") {
+    const nowIso = request.now().toISOString();
+    const local = request.repo.workspaceEntitlementBySubscriptionId(provider, subscriptionId);
+    recordEntitlement(request, {
+      workspaceId,
+      provider,
+      plan: planName,
+      subscriptionId,
+      providerStatus: (text(object.status) ?? "active").toLowerCase(),
+      currentEnd: new Date(periodEnd).toISOString(),
+      paidCount: Math.max(local?.paidCount ?? 0, 1),
+      graceDays: local?.graceDays ?? SUBSCRIPTION_GRACE_DAYS,
+      lastEventId: text(event.id) ?? null,
+      lastSyncedAt: nowIso,
+      updatedAt: nowIso,
+    });
+  }
 
   request.repo.upgradeWorkspacePlan({
-    workspaceId: plan.workspaceId,
-    plan: plan.plan,
+    workspaceId,
+    plan: planName,
     provider,
-    externalCustomerId: text(object.customer) ?? plan.externalCustomerId,
+    externalCustomerId: text(object.customer) ?? plan?.externalCustomerId,
     externalSubscriptionId: subscriptionId,
     expiresAt: subscriptionExpiresAt(periodEnd, request.now().getTime()),
     updatedAt: request.now().toISOString(),
@@ -450,14 +528,6 @@ function isDisputeEvent(eventType: string): boolean {
   return eventType.includes("dispute");
 }
 
-function razorpayApiError(error: unknown): never {
-  if (error instanceof RazorpayApiError) {
-    const status = error.status === 503 ? 503 : 502;
-    throw new ApiError(status, error.code, error.message);
-  }
-  throw error;
-}
-
 /**
  * Stripe always sends `id`. Razorpay sends the event id in
  * `x-razorpay-event-id`; older deliveries carried it nowhere, so fall back to
@@ -491,7 +561,7 @@ const TERMINAL_SUBSCRIPTION_STATUSES = new Set([
 
 /** The entity a provider attaches to a lifecycle event. */
 function lifecycleEntity(provider: Provider, event: Record<string, unknown>): Record<string, unknown> {
-  if (provider === "stripe") return record(record(event.data).object);
+  if (provider === "stripe" || provider === "mock") return record(record(event.data).object);
   const payload = record(event.payload);
   return record(record(payload.subscription).entity ?? record(payload.payment).entity);
 }
@@ -512,12 +582,12 @@ function isStripeSubscriptionEnd(eventType: string, object: Record<string, unkno
  * Returning false means the event is not a lifecycle end (or names no plan),
  * so nothing changed.
  */
-function endStripeSubscriptionFromEvent(
+function endSubscriptionFromEvent(
   request: RequestContext,
+  provider: Provider,
   eventType: string,
   event: Record<string, unknown>,
 ): boolean {
-  const provider: Provider = "stripe";
   const object = lifecycleEntity(provider, event);
   if (!isStripeSubscriptionEnd(eventType, object)) return false;
 
@@ -741,7 +811,9 @@ function processEvent(
     return false;
   }
 
-  if (endStripeSubscriptionFromEvent(request, eventType, event)) return true;
+  if (provider === "stripe" || provider === "mock") {
+    if (endSubscriptionFromEvent(request, provider, eventType, event)) return true;
+  }
   if (eventType === "checkout.session.completed") {
     const object = record(record(event.data).object);
     const order = findOrder(request, provider, object);
@@ -756,18 +828,19 @@ function processEvent(
 
 async function handleWebhook(
   request: RequestContext,
-  provider: Provider,
-  verify: (rawBody: string, header: string) => boolean,
+  adapter: BillingProvider,
 ): Promise<{ body: Record<string, unknown> }> {
+  const provider = adapter.id;
   // A missing signing secret is a deployment problem, not a client error.
   if (!billingWebhookEnabled(request.config, provider)) throw providerUnconfigured(provider);
-  const headerName = provider === "stripe" ? "stripe-signature" : "x-razorpay-signature";
+  const headerName =
+    provider === "stripe" ? "stripe-signature" : provider === "razorpay" ? "x-razorpay-signature" : "x-mock-signature";
   const header = headerString(request, headerName);
   const rawBody = request.rawBody;
   if (!header || rawBody === undefined) throw badRequest(`Missing ${headerName} header or request body`);
 
   try {
-    verify(rawBody, header);
+    adapter.verifyWebhook(rawBody, header);
   } catch (error) {
     if (error instanceof SignatureError) {
       throw new ApiError(400, "invalid_signature", `Invalid ${provider} webhook signature`, {
@@ -777,11 +850,14 @@ async function handleWebhook(
     throw error;
   }
 
-  const event = record(request.body);
+  // Identity is read from the already-parsed request only to claim the
+  // idempotency marker. Provider parsing (and mock synthetic-state changes)
+  // happens after that claim, so a replay changes nothing anywhere.
+  const candidate = record(request.body);
   const headerEventId =
     provider === "razorpay" ? headerString(request, "x-razorpay-event-id") : undefined;
-  const eventId = eventIdentity(provider, event, headerEventId);
-  const eventType = text(provider === "stripe" ? event.type : event.event);
+  const eventId = eventIdentity(provider, candidate, headerEventId);
+  const eventType = text(provider === "razorpay" ? candidate.event : candidate.type);
   if (!eventId) throw badRequest("Webhook event is missing an id");
 
   const markerId = newId("whe");
@@ -797,7 +873,8 @@ async function handleWebhook(
   }
 
   try {
-    const processed = processEvent(request, provider, eventType ?? "", event, eventId);
+    const parsed = adapter.parseWebhook(rawBody);
+    const processed = processEvent(request, provider, parsed.eventType ?? eventType ?? "", parsed.event, eventId);
     return { body: { received: true, duplicate: false, processed } };
   } catch (error) {
     // Let the provider retry: drop the marker so the replay can be processed.
@@ -819,6 +896,15 @@ function earliestIso(a: string | null, b: string | null): string | null {
 }
 
 export function registerBillingRoutes(router: Router, ctx: AppContext): void {
+  const providers: Record<Provider, BillingProvider> = {
+    stripe: new StripeBillingProvider(ctx.config.billing, () => ctx.now()),
+    razorpay: new RazorpayBillingProvider(ctx.config.billing),
+    mock: new MockBillingProvider(ctx.config.billing.mock, () => ctx.now()),
+  };
+  /** Mock is selected by server config only; a request field cannot enable or override it. */
+  const checkoutProvider = (requested: Provider): Provider =>
+    billingMockEnabled(ctx.config) ? "mock" : requested;
+
   router.get("/api/v1/billing/status", async (request) => {
     const identity = requireIdentity(request);
     const workspaceId = text(request.query.workspaceId);
@@ -837,9 +923,13 @@ export function registerBillingRoutes(router: Router, ctx: AppContext): void {
         providers: {
           stripe: billingCheckoutEnabled(request.config, "stripe"),
           razorpay: billingCheckoutEnabled(request.config, "razorpay"),
+          ...(billingMockEnabled(request.config) ? { mock: true } : {}),
         },
-        /** Whether the hosted Razorpay subscription rail is configured. */
-        subscriptions: billingSubscriptionEnabled(request.config),
+        /** Whether the configured hosted subscription rail is available. */
+        subscriptions: billingSubscriptionEnabled(
+          request.config,
+          billingMockEnabled(request.config) ? "mock" : "razorpay",
+        ),
         // The hosted subscription mirror, read-only. `hasPaidAccess` is the
         // same predicate the webhook writes are judged by.
         entitlement: entitlementView(entitlement, request.now().getTime()),
@@ -858,8 +948,15 @@ export function registerBillingRoutes(router: Router, ctx: AppContext): void {
     if (!workspaceId) throw badRequest('Field "workspaceId" is required');
     requireWorkspaceRole(request, identity, workspaceId, "admin");
 
-    const provider = body.provider;
-    if (!isProvider(provider)) throw badRequest('Field "provider" must be "stripe" or "razorpay"');
+    let requestedProvider: Provider;
+    if (body.provider === undefined && billingMockEnabled(request.config)) {
+      requestedProvider = "mock";
+    } else if (!isProvider(body.provider)) {
+      throw badRequest('Field "provider" must be "stripe" or "razorpay"');
+    } else {
+      requestedProvider = body.provider;
+    }
+    const provider = checkoutProvider(requestedProvider);
     const item = body.item;
     if (!isItem(item)) throw badRequest('Field "item" must be "sovereign-pilot" or "team-monthly"');
 
@@ -888,110 +985,36 @@ export function registerBillingRoutes(router: Router, ctx: AppContext): void {
       createdAt: nowIso,
     });
 
-    if (provider === "stripe") {
-      const secret = request.config.billing.stripeSecretKey as string;
-      const publicUrl = request.config.billing.publicUrl;
-      const params = new URLSearchParams({
-        mode: sellsAsSubscription(item) ? "subscription" : "payment",
-        "line_items[0][quantity]": "1",
-        "line_items[0][price_data][currency]": currency.toLowerCase(),
-        "line_items[0][price_data][unit_amount]": String(amountMinor),
-        "line_items[0][price_data][product_data][name]": ITEMS[item].name,
-        success_url: `${publicUrl}/billing/success?session_id={CHECKOUT_SESSION_ID}`,
-        cancel_url: `${publicUrl}/billing/cancel`,
-        client_reference_id: order.id,
-        "metadata[orderId]": order.id,
-        "metadata[workspaceId]": workspaceId,
-        "metadata[item]": item,
-        customer_email: identity.email,
-      });
-
-      // Team is a real recurring subscription; the pilot stays a single payment.
-      if (sellsAsSubscription(item)) {
-        params.set("line_items[0][price_data][recurring][interval]", "month");
-        // A renewal invoice inherits the subscription's metadata, never the
-        // session's. Without this the order cannot be resolved on renewal, so
-        // `invoice.paid` would be a no-op forever.
-        params.set("subscription_data[metadata][orderId]", order.id);
-        params.set("subscription_data[metadata][workspaceId]", workspaceId);
-        params.set("subscription_data[metadata][item]", item);
-      }
-
-      let response: Response;
-      try {
-        response = await fetch(STRIPE_CHECKOUT_URL, {
-          method: "POST",
-          headers: {
-            authorization: `Bearer ${secret}`,
-            "content-type": "application/x-www-form-urlencoded",
-            "idempotency-key": order.id,
-          },
-          body: params.toString(),
-          signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
-        });
-      } catch {
-        failOrder(request, order.id);
-        throw new ApiError(502, "provider_unavailable", "Stripe could not be reached");
-      }
-      if (!response.ok) {
-        failOrder(request, order.id);
-        throw new ApiError(502, "provider_error", "Stripe rejected the checkout request");
-      }
-      const payload = record(await response.json());
-      const sessionId = text(payload.id);
-      const checkoutUrl = text(payload.url);
-      if (!sessionId || !checkoutUrl) {
-        failOrder(request, order.id);
-        throw new ApiError(502, "provider_error", "Stripe returned an incomplete checkout session");
-      }
-      const updated = request.repo.updateBillingOrder({
-        id: order.id,
-        externalId: sessionId,
-        checkoutUrl,
-        updatedAt: request.now().toISOString(),
-      }) as BillingOrderRow;
-      return { body: { order: orderView(updated), checkoutUrl } };
-    }
-
-    const keyId = request.config.billing.razorpayKeyId as string;
-    const keySecret = request.config.billing.razorpayKeySecret as string;
-    const basic = Buffer.from(`${keyId}:${keySecret}`, "utf8").toString("base64");
-    let response: Response;
+    let checkout: Awaited<ReturnType<BillingProvider["createCheckout"]>>;
     try {
-      response = await fetch(RAZORPAY_ORDER_URL, {
-        method: "POST",
-        headers: {
-          authorization: `Basic ${basic}`,
-          "content-type": "application/json",
-        },
-        body: JSON.stringify({
-          amount: amountMinor,
-          currency,
-          receipt: order.id,
-          notes: { orderId: order.id, workspaceId, item },
-        }),
-        signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
+      checkout = await providers[provider].createCheckout({
+        orderId: order.id,
+        workspaceId,
+        item,
+        amountMinor,
+        currency,
+        customerEmail: identity.email,
       });
-    } catch {
+    } catch (error) {
       failOrder(request, order.id);
-      throw new ApiError(502, "provider_unavailable", "Razorpay could not be reached");
-    }
-    if (!response.ok) {
-      failOrder(request, order.id);
-      throw new ApiError(502, "provider_error", "Razorpay rejected the order request");
-    }
-    const payload = record(await response.json());
-    const razorpayOrderId = text(payload.id);
-    if (!razorpayOrderId) {
-      failOrder(request, order.id);
-      throw new ApiError(502, "provider_error", "Razorpay returned an incomplete order");
+      billingProviderApiError(error);
     }
     const updated = request.repo.updateBillingOrder({
       id: order.id,
-      externalId: razorpayOrderId,
+      externalId: checkout.externalId,
+      checkoutUrl: checkout.checkoutUrl,
       updatedAt: request.now().toISOString(),
     }) as BillingOrderRow;
-    return { body: { order: orderView(updated), razorpayOrderId, razorpayKeyId: keyId } };
+    if (provider === "razorpay") {
+      return {
+        body: {
+          order: orderView(updated),
+          razorpayOrderId: checkout.externalId,
+          razorpayKeyId: request.config.billing.razorpayKeyId as string,
+        },
+      };
+    }
+    return { body: { order: orderView(updated), checkoutUrl: checkout.checkoutUrl } };
   });
 
   /**
@@ -1008,8 +1031,9 @@ export function registerBillingRoutes(router: Router, ctx: AppContext): void {
     if (!workspaceId) throw badRequest('Field "workspaceId" is required');
     requireWorkspaceRole(request, identity, workspaceId, "admin");
 
-    if (!billingSubscriptionEnabled(request.config)) throw providerUnconfigured("razorpay");
-    const planId = request.config.billing.razorpayPlanTeamMonthly as string;
+    const provider: Provider = billingMockEnabled(request.config) ? "mock" : "razorpay";
+    if (!billingSubscriptionEnabled(request.config, provider)) throw providerUnconfigured(provider);
+    const planId = provider === "razorpay" ? (request.config.billing.razorpayPlanTeamMonthly as string) : null;
 
     const existing = request.repo.workspaceEntitlement(workspaceId);
     if (
@@ -1021,21 +1045,25 @@ export function registerBillingRoutes(router: Router, ctx: AppContext): void {
 
     let payload: Record<string, unknown>;
     try {
-      payload = await createRazorpaySubscription(request.config.billing, { planId, workspaceId });
+      payload = await providers[provider].createSubscription({ planId, workspaceId });
     } catch (error) {
-      razorpayApiError(error);
+      billingProviderApiError(error);
     }
     const subscriptionId = text(payload.id);
     const checkoutUrl = text(payload.short_url);
     if (!subscriptionId || !checkoutUrl) {
-      throw new ApiError(502, "provider_error", "Razorpay returned an incomplete subscription");
+      throw new ApiError(
+        502,
+        "provider_error",
+        `${provider === "razorpay" ? "Razorpay" : "Mock billing"} returned an incomplete subscription`,
+      );
     }
 
     const endMs = timestampMs(payload.current_end);
     const nowIso = request.now().toISOString();
     const row = recordEntitlement(request, {
       workspaceId,
-      provider: "razorpay",
+      provider,
       plan: "team",
       subscriptionId,
       providerStatus: (text(payload.status) ?? "created").toLowerCase(),
@@ -1073,12 +1101,21 @@ export function registerBillingRoutes(router: Router, ctx: AppContext): void {
     if (!workspaceId) throw badRequest('Field "workspaceId" is required');
     requireWorkspaceRole(request, identity, workspaceId, "admin");
 
-    if (!billingCheckoutEnabled(request.config, "razorpay")) throw providerUnconfigured("razorpay");
+    const configuredProvider: Provider = billingMockEnabled(request.config) ? "mock" : "razorpay";
+    if (!billingCheckoutEnabled(request.config, configuredProvider)) {
+      throw providerUnconfigured(configuredProvider);
+    }
 
     const entitlement = request.repo.workspaceEntitlement(workspaceId);
     if (!entitlement?.subscriptionId) {
-      throw new ApiError(409, "no_subscription", "This workspace has no Razorpay subscription to cancel");
+      throw new ApiError(
+        409,
+        "no_subscription",
+        `This workspace has no ${configuredProvider === "mock" ? "mock" : "Razorpay"} subscription to cancel`,
+      );
     }
+    const provider: Provider = entitlement.provider === "mock" ? "mock" : "razorpay";
+    if (!billingCheckoutEnabled(request.config, provider)) throw providerUnconfigured(provider);
     if (TERMINAL_ENTITLEMENT_STATUSES.has(entitlement.providerStatus.toLowerCase())) {
       return {
         body: {
@@ -1093,9 +1130,9 @@ export function registerBillingRoutes(router: Router, ctx: AppContext): void {
 
     let payload: Record<string, unknown>;
     try {
-      payload = await cancelRazorpaySubscriptionAtCycleEnd(request.config.billing, entitlement.subscriptionId);
+      payload = await providers[provider].cancelSubscription(entitlement.subscriptionId);
     } catch (error) {
-      razorpayApiError(error);
+      billingProviderApiError(error);
     }
 
     const providerEndMs = timestampMs(payload.current_end);
@@ -1144,19 +1181,14 @@ export function registerBillingRoutes(router: Router, ctx: AppContext): void {
   // the term this module stores, and cancellation is missed entirely. A missing
   // `payment.dispute.*` means chargebacks stay invisible until reconciliation.
   router.post("/api/v1/billing/webhooks/stripe", async (request) =>
-    handleWebhook(request, "stripe", (rawBody, header) =>
-      verifyStripeSignature(
-        rawBody,
-        header,
-        request.config.billing.stripeWebhookSecret as string,
-        Math.floor(request.now().getTime() / 1000),
-      ),
-    ),
+    handleWebhook(request, providers.stripe),
   );
 
   router.post("/api/v1/billing/webhooks/razorpay", async (request) =>
-    handleWebhook(request, "razorpay", (rawBody, header) =>
-      verifyRazorpaySignature(rawBody, header, request.config.billing.razorpayWebhookSecret as string),
-    ),
+    handleWebhook(request, providers.razorpay),
+  );
+
+  router.post("/api/v1/billing/webhooks/mock", async (request) =>
+    handleWebhook(request, providers.mock),
   );
 }
