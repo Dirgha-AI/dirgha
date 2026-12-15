@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { __setLocaleForTests, initI18n } from "../../app/i18n";
@@ -25,7 +25,10 @@ describe("ApprovalCard", () => {
     initI18n();
     __setLocaleForTests("en");
   });
-  afterEach(cleanup);
+  afterEach(() => {
+    cleanup();
+    __setLocaleForTests("en");
+  });
 
   it("names what allowing for the Session covers", () => {
     render(
@@ -66,6 +69,72 @@ describe("ApprovalCard", () => {
       screen.getByRole("button", { name: "本次会话内始终允许 edits in this workspace" }),
     ).toBeTruthy();
     __setLocaleForTests("en");
+  });
+
+  it.each(["approved_once", "approved_session", "denied"] as const)(
+    "sends the existing RPC decision %s from pending",
+    (decision) => {
+      const onRespond = vi.fn();
+      render(
+        <ApprovalCard approval={approval({ toolName: "bash" })} busy={false} onRespond={onRespond} />,
+      );
+      const label =
+        decision === "approved_once"
+          ? "Allow once"
+          : decision === "approved_session"
+            ? "Allow for Session"
+            : "Deny";
+      fireEvent.click(screen.getByRole("button", { name: label }));
+      expect(onRespond).toHaveBeenCalledExactlyOnceWith("apr-1", decision);
+    },
+  );
+
+  it("disables pending actions while busy", () => {
+    const onRespond = vi.fn();
+    render(
+      <ApprovalCard approval={approval({ toolName: "bash" })} busy onRespond={onRespond} />,
+    );
+    for (const button of screen.getAllByRole("button")) {
+      expect(button.hasAttribute("disabled")).toBe(true);
+      fireEvent.click(button);
+    }
+    expect(onRespond).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["approved_once", "Allowed once"],
+    ["approved_session", "Allowed for this Session"],
+    ["denied", "Denied"],
+    ["cancelled", "Cancelled"],
+    ["expired", "Expired"],
+  ] as const)("announces %s without exposing actions", (status, label) => {
+    render(
+      <ApprovalCard
+        approval={{ ...approval({ toolName: "bash" }), status, resolvedAt: "2026-10-29T01:01:00Z" }}
+        busy={false}
+        onRespond={vi.fn()}
+      />,
+    );
+    const outcome = screen.getByRole("status");
+    expect(outcome.textContent).toBe(label);
+    expect(outcome.getAttribute("aria-live")).toBe("polite");
+    expect(screen.queryAllByRole("button")).toHaveLength(0);
+  });
+
+  it.each([undefined, null, "unexpected"])("fails closed for status %s", (status) => {
+    const onRespond = vi.fn();
+    render(
+      <ApprovalCard
+        approval={{ ...approval({ toolName: "bash" }), status } as Approval}
+        busy={false}
+        onRespond={onRespond}
+      />,
+    );
+    expect(screen.getByRole("status").textContent).toBe(
+      "Approval status unavailable; no action is allowed.",
+    );
+    expect(screen.queryAllByRole("button")).toHaveLength(0);
+    expect(onRespond).not.toHaveBeenCalled();
   });
 
   it("keeps the generic label for a request without a scope", () => {
