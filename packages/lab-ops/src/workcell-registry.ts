@@ -35,6 +35,10 @@ export class WorkcellRegistry {
     return snapshot(identity);
   }
 
+  getDriver(instrument_id: string): LabDriver {
+    return this.requireDriver(instrument_id);
+  }
+
   list(): DriverIdentity[] {
     // Registration validated identity; list returns the validated snapshot
     // rather than invoking hardware again.

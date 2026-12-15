@@ -13,6 +13,8 @@
   fail-closed physical lab module with stop/estop priority.
 - Wave 3 Opentrons shadow driver, calibration/scheduling/inventory operations and
   a no-actuation shadow workcell runner.
+- Wave 4 simulated liquid-handler/plate-reader drivers, thermostability assay QC
+  and approval-gated supervised assay execution.
 
 ### Fixed
 

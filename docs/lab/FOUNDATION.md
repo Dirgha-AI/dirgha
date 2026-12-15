@@ -58,6 +58,12 @@ The offline lab gate is `npm run test:lab`; the type gate is `npm run typecheck:
 - `packages/lab-ops`: calibration store, resource scheduler, inventory and workcell readiness registry.
 - `packages/lab-shadow`: compile → simulate → readiness → reserve → evidence → release, with no call to any driver execute path.
 
+## Wave 4 supervised assay
+
+- `packages/lab-assay`: thermostability aggregation, replicate CV, controls, sample identity and QC.
+- Simulated liquid-handler and plate-reader drivers with deterministic observations.
+- `packages/lab-supervised`: approval-gated execution, inventory/scheduler reservations, evidence sealing and assay output. Physical actions require supervised drivers.
+
 ## Non-goals
 
 This foundation does not add hardware adapters, actuation, network calls, lab scheduling, or autonomous campaigns. Those belong to later waves and must pass the frozen contracts first.

@@ -13,6 +13,7 @@ import {
   CAMPAIGN_RECEIPT_SCHEMA,
   CAMPAIGN_BUNDLE_SCHEMA,
   validateCampaignBundle,
+  validateAssayResult,
   validateCalibrationRecord,
   validateDriverHealth,
   validateDriverIdentity,
@@ -183,6 +184,22 @@ describe("Dirgha Lab contracts", () => {
     const value = experiment();
     value.provenance = "physical";
     expect(validateExperiment(value)).toContain("provenance must be real or simulated");
+  });
+
+  it("validates assay results and QC reports", () => {
+    const result = {
+      schema: "dirgha.lab.assay-result/1",
+      assay_id: "assay-1",
+      campaign_id: "campaign-1",
+      protocol_sha256: SHA,
+      kind: "thermostability",
+      samples: [{ sample_id: "sample-1", value: 62.4, unit: "C", replicates: [62.1, 62.4, 62.7], raw_artifact: { sha256: SHA }, qc: "pass" }],
+      controls: [{ control_id: "control-1", expected: "pass", observed: "pass", passed: true }],
+      qc: { passed: true, checks: [{ name: "identity", passed: true, details: "sample matched" }] },
+      provenance: "simulated",
+    };
+    expect(validateAssayResult(result)).toEqual([]);
+    expect(validateAssayResult({ ...result, samples: [] })).toContain("samples must be a non-empty array");
   });
 
   it("validates driver identity, health and calibration records", () => {
