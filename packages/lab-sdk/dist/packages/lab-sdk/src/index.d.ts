@@ -14,6 +14,7 @@ import { type CampaignRunResult } from "../../lab-campaign/src/index.js";
 import { type CampaignSealOptions, type CampaignVerificationOptions, type CampaignVerificationResult } from "../../lab-evidence/src/index.js";
 import { type SupervisedSample } from "./templates.js";
 export { runCli, type CliOutput } from "./cli.js";
+export { ASSAY_SCHEDULE_SCHEMA, scheduleAssays, validateAssaySchedulePlan, validateAssayScheduleRequest, type AssayScheduleConflict, type AssayScheduleEntry, type AssaySchedulePlan, type AssayScheduleRequest, type AssayScheduleReservation, } from "./schedule.js";
 export { LabSdkError } from "./io.js";
 export type { LabDriver } from "../../lab-contracts/src/index.js";
 export { OfflineDriver } from "./offline-driver.js";
@@ -23,6 +24,8 @@ export type { ShadowCampaignInput, ShadowCampaignReport } from "../../lab-shadow
 export type { SupervisedAssayInput, SupervisedAssayReport } from "../../lab-supervised/src/index.js";
 export { DRIVER_CONFORMANCE_SCHEMA, runDriverConformance, runSimulatedDriverConformance, validateDriverConformanceReport, certifyDriverReport, createDriverRegistry, validateDriverCertificationRecord, validateDriverRegistry, verifyDriverRegistry, type DriverConformanceCheck, type DriverConformanceOptions, type DriverConformanceReport, type DriverCertificationRecord, type DriverRegistry, type DriverRegistryVerificationReport, type SimulatedConformanceDriver, } from "../../lab-conformance/src/index.js";
 export { createProtocolPackSubmission, loadProtocolPack, reviewProtocolPack, validateProtocolPackManifest, validateProtocolPackReview, validateProtocolPackSubmission, type ProtocolPackManifest, type ProtocolPackReview, type ProtocolPackSubmission, } from "../../lab-packs/src/index.js";
+export { ASSAY_FAMILIES, REFERENCE_PROTOCOL_CATALOG, ProtocolCatalogError, compileProtocolEntry, createProtocolCatalog, getProtocol, listProtocols, type AssayFamily, type ProtocolCatalog, type ProtocolCatalogEntry, type ProtocolFilter, type ProtocolSummary, } from "../../lab-protocols/src/index.js";
+export { FLEET_REGISTRY_SCHEMA, FLEET_HEALTH_SCHEMA, FLEET_CALIBRATION_SCHEMA, FLEET_RELEASE_SCHEMA, FLEET_ROLLBACK_SCHEMA, addFleetMember, aggregateFleetHealth, calibrationExpirySweep, compareSemver, createFleetRegistry, isSemver, parseSemver, planRollback, removeFleetMember, sealFleetRelease, validateFleetMember, validateFleetRegistry, validateFleetReleaseManifest, verifyFleetRelease, type FleetCalibrationReport, type FleetHealthReport, type FleetMember, type FleetRegistry, type FleetReleaseManifest, type FleetReleaseVerification, type FleetRollbackPlan, type SealedFleetRelease, } from "../../lab-fleet/src/index.js";
 export interface SupervisedRequest extends Omit<SupervisedAssayInput, "controls"> {
     readonly samples: readonly SupervisedSample[];
     readonly controls?: SupervisedAssayInput["controls"];

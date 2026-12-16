@@ -1,0 +1,10 @@
+{
+  "starts_at": "2026-12-16T00:00:00.000Z",
+  "gap_s": 5,
+  "assays": [
+    { "assay_id": "dispense-a", "instrument_id": "prep-liquid-handler", "duration_s": 30 },
+    { "assay_id": "read-a", "instrument_id": "reader-a", "duration_s": 60 },
+    { "assay_id": "dispense-b", "instrument_id": "prep-liquid-handler", "duration_s": 20 },
+    { "assay_id": "read-b", "instrument_id": "reader-a", "duration_s": 60 }
+  ]
+}

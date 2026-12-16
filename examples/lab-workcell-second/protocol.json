@@ -1,0 +1,74 @@
+{
+  "schema": "dirgha.lab.protocol/1",
+  "protocol_id": "dual-dispense-read-v1",
+  "version": "1.0.0",
+  "name": "Two-instrument dispense and read assay",
+  "steps": [
+    {
+      "id": "prep-sample-a",
+      "action": "dispense",
+      "instrument": "prep-liquid-handler",
+      "parameters": { "sample_id": "sample-a", "volume_ul": 20 },
+      "preconditions": ["sample-a is registered in inventory", "prep liquid handler is healthy and calibrated"],
+      "max_duration_s": 1,
+      "hazard": "moderate"
+    },
+    {
+      "id": "reagent-sample-a",
+      "action": "dispense",
+      "instrument": "reagent-dispenser",
+      "parameters": { "sample_id": "sample-a", "volume_ul": 5 },
+      "preconditions": ["prep-sample-a succeeded", "reagent dispenser is healthy and calibrated"],
+      "max_duration_s": 1,
+      "hazard": "moderate"
+    },
+    {
+      "id": "measure-sample-a",
+      "action": "measure",
+      "instrument": "reader-a",
+      "parameters": { "sample_id": "sample-a", "replicate": 2, "tm_c": 58.2 },
+      "preconditions": ["reagent-sample-a succeeded", "reader-a is healthy and calibrated"],
+      "max_duration_s": 1,
+      "hazard": "low"
+    },
+    {
+      "id": "prep-sample-b",
+      "action": "dispense",
+      "instrument": "prep-liquid-handler",
+      "parameters": { "sample_id": "sample-b", "volume_ul": 15 },
+      "preconditions": ["sample-b is registered in inventory", "prep liquid handler is healthy and calibrated"],
+      "max_duration_s": 1,
+      "hazard": "moderate"
+    },
+    {
+      "id": "reagent-sample-b",
+      "action": "dispense",
+      "instrument": "reagent-dispenser",
+      "parameters": { "sample_id": "sample-b", "volume_ul": 5 },
+      "preconditions": ["prep-sample-b succeeded", "reagent dispenser is healthy and calibrated"],
+      "max_duration_s": 1,
+      "hazard": "moderate"
+    },
+    {
+      "id": "measure-sample-b",
+      "action": "measure",
+      "instrument": "reader-a",
+      "parameters": { "sample_id": "sample-b", "replicate": 2, "tm_c": 64.7 },
+      "preconditions": ["reagent-sample-b succeeded", "reader-a is healthy and calibrated"],
+      "max_duration_s": 1,
+      "hazard": "low"
+    }
+  ],
+  "parameters": {
+    "replicates_per_sample": 2,
+    "measurement_unit": "C"
+  },
+  "hazards": ["moderate"],
+  "stop_conditions": ["operator_stop", "instrument_fault", "sample_identity_mismatch", "approval_missing_or_expired"],
+  "metadata": {
+    "assay_kind": "thermostability",
+    "sample_ids": ["sample-a", "sample-b"],
+    "expected_observation_count": 4,
+    "scientific_status": "synthetic reference data; not a validated scientific protocol"
+  }
+}

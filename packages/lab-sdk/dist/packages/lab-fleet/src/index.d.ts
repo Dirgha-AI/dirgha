@@ -1,0 +1,14 @@
+/**
+ * Offline fleet operations for Dirgha Lab: registry, health aggregation,
+ * calibration sweeps, sealed releases and rollback planning.
+ *
+ * Licensed under the Apache License, Version 2.0.
+ */
+export { FleetError, type FleetErrorCode } from "./errors.js";
+export { compareSemver, isSemver, parseSemver, type Semver } from "./semver.js";
+export { validateFleetMember, type FleetMember, type FleetMemberDriver } from "./member.js";
+export { DEFAULT_FLEET_REGISTRY_UPDATED_AT, FLEET_REGISTRY_SCHEMA, addFleetMember, createFleetRegistry, removeFleetMember, validateFleetRegistry, type FleetRegistry, type FleetRegistryOptions, } from "./registry.js";
+export { FLEET_HEALTH_SCHEMA, aggregateFleetHealth, type FleetHealthReport, type FleetHealthState, type FleetHealthSummary, type FleetInstrumentHealth, type FleetMemberHealth, } from "./health.js";
+export { FLEET_CALIBRATION_SCHEMA, calibrationExpirySweep, type FleetCalibrationBucket, type FleetCalibrationEntry, type FleetCalibrationReport, } from "./calibration.js";
+export { FLEET_RELEASE_SCHEMA, FLEET_RELEASE_SIGNATURE_SCHEME, sealFleetRelease, validateFleetReleaseManifest, verifyFleetRelease, type FleetHmacKey, type FleetReleaseManifest, type FleetReleaseMember, type FleetReleaseSealOptions, type FleetReleaseVerification, type FleetReleaseVerifyOptions, type SealedFleetRelease, } from "./release.js";
+export { FLEET_ROLLBACK_SCHEMA, planRollback, type FleetRollbackMember, type FleetRollbackPlan, } from "./rollback.js";

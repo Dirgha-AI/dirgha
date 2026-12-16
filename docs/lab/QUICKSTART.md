@@ -176,3 +176,14 @@ node bin/dirgha.mjs lab registry verify registry.json
 These commands do not submit, publish or certify anything externally. See
 [`PROTOCOL-PACKS.md`](PROTOCOL-PACKS.md) and
 [`DRIVER-CONFORMANCE.md`](DRIVER-CONFORMANCE.md) for review and safety boundaries.
+
+## 13. Multi-assay scheduling
+
+The second workcell image shows a different instrument mix using the same compiler and runtime:
+
+```bash
+node bin/dirgha.mjs lab check examples/lab-workcell-second/workcell.json examples/lab-workcell-second/protocol.json
+node bin/dirgha.mjs lab schedule examples/lab-workcell-second/workcell.json examples/lab-workcell-second/plan.json
+```
+
+`lab schedule` allocates non-overlapping half-open reservations per instrument, applies the requested gap, and reports explicit-start conflicts instead of silently shifting them. See `examples/lab-workcell-second/README.md`.

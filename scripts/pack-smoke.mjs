@@ -74,8 +74,13 @@ try {
   check(shipped.has("docs/lab/DRIVER-CONFORMANCE.md"), "tarball ships the driver conformance guide");
   check(shipped.has("packages/lab-sdk/dist/packages/lab-packs/src/index.js"), "tarball ships the built protocol pack kit");
   check(shipped.has("docs/lab/PROTOCOL-PACKS.md"), "tarball ships the protocol pack guide");
+  check(shipped.has("packages/lab-sdk/dist/packages/lab-protocols/src/index.js"), "tarball ships the built protocol library");
+  check(shipped.has("docs/lab/PROTOCOL-LIBRARY.md"), "tarball ships the protocol library guide");
+  check(shipped.has("packages/lab-sdk/dist/packages/lab-fleet/src/index.js"), "tarball ships the built fleet operations kit");
+  check(shipped.has("docs/lab/FLEET-OPERATIONS.md"), "tarball ships the fleet operations guide");
   check(shipped.has("examples/lab-protocol-pack/protocol-pack.json"), "tarball ships the reference protocol pack");
   check(shipped.has("examples/lab-workcell/workcell.json"), "tarball ships the Lab reference workcell");
+  check(shipped.has("examples/lab-workcell-second/workcell.json"), "tarball ships the second workcell image");
   check(shipped.has("docs/lab/QUICKSTART.md"), "tarball ships the Lab quickstart");
   check(shipped.has("llms.txt"), "tarball ships the linked LLM documentation index");
   check(shipped.has("AGENTS.md"), "tarball ships the linked contributor agent guide");

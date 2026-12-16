@@ -20,11 +20,14 @@ import { LabSdkError, readJsonFile } from "./io.js";
 import { quadraticInstrument } from "./campaign.js";
 import { protocolTemplate, shadowRequestTemplate, supervisedRequestTemplate, workcellTemplate, } from "./templates.js";
 export { runCli } from "./cli.js";
+export { ASSAY_SCHEDULE_SCHEMA, scheduleAssays, validateAssaySchedulePlan, validateAssayScheduleRequest, } from "./schedule.js";
 export { LabSdkError } from "./io.js";
 export { OfflineDriver } from "./offline-driver.js";
 export { quadraticInstrument } from "./campaign.js";
 export { DRIVER_CONFORMANCE_SCHEMA, runDriverConformance, runSimulatedDriverConformance, validateDriverConformanceReport, certifyDriverReport, createDriverRegistry, validateDriverCertificationRecord, validateDriverRegistry, verifyDriverRegistry, } from "../../lab-conformance/src/index.js";
 export { createProtocolPackSubmission, loadProtocolPack, reviewProtocolPack, validateProtocolPackManifest, validateProtocolPackReview, validateProtocolPackSubmission, } from "../../lab-packs/src/index.js";
+export { ASSAY_FAMILIES, REFERENCE_PROTOCOL_CATALOG, ProtocolCatalogError, compileProtocolEntry, createProtocolCatalog, getProtocol, listProtocols, } from "../../lab-protocols/src/index.js";
+export { FLEET_REGISTRY_SCHEMA, FLEET_HEALTH_SCHEMA, FLEET_CALIBRATION_SCHEMA, FLEET_RELEASE_SCHEMA, FLEET_ROLLBACK_SCHEMA, addFleetMember, aggregateFleetHealth, calibrationExpirySweep, compareSemver, createFleetRegistry, isSemver, parseSemver, planRollback, removeFleetMember, sealFleetRelease, validateFleetMember, validateFleetRegistry, validateFleetReleaseManifest, verifyFleetRelease, } from "../../lab-fleet/src/index.js";
 function validationFailure(kind, errors) {
     throw new LabSdkError("INVALID_INPUT", `Invalid ${kind}: ${errors.join("; ")}`);
 }

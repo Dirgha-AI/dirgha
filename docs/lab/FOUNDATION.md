@@ -93,6 +93,15 @@ The offline lab gate is `npm run test:lab`; the type gate is `npm run typecheck:
 - Reference protocol pack and contribution documentation.
 - All submission and certification operations are local; external review and publication remain human-gated.
 
+## Wave 9 multi-assay workcell and fleet operations
+
+- `packages/lab-protocols`: versioned protocol catalog with 16 protocols across five assay families, capability requirements and compile checks.
+- `packages/lab-fleet`: fleet registry, health aggregation, calibration expiry sweep, sealed local releases and rollback planning.
+- Second workcell image with a different instrument mix, executing shadow, supervised and scheduling paths through the same compiler and offline drivers.
+- `lab schedule`: deterministic per-instrument reservations with explicit conflict reporting.
+- SDK/CLI protocol listing and fleet health, calibration, seal, verify and rollback commands.
+- Fleet release signing uses HMAC-SHA256 with the key supplied only through `DIRGHA_FLEET_HMAC_KEY`; no key is stored in the repository.
+
 ## Non-goals
 
 This foundation does not add hardware adapters, actuation, network calls, lab scheduling, or autonomous campaigns. Those belong to later waves and must pass the frozen contracts first.

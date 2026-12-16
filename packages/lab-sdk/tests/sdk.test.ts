@@ -16,9 +16,12 @@ import {
   validateDriverConformanceReport,
   certifyDriverReport,
   createDriverRegistry,
+  createFleetRegistry,
   createProtocolPackSubmission,
   loadProtocolPack,
   reviewProtocolPack,
+  scheduleAssays,
+  validateAssaySchedulePlan,
   verifyDriverRegistry,
   verifyEvidenceFile,
   type CliOutput,
@@ -360,6 +363,176 @@ describe("driver conformance API and CLI", () => {
     const result = await cli(["conformance", "real-hardware"]);
     expect(result.code).toBe(1);
     expect(result.stderr).toMatchObject({ ok: false, error: { code: "INVALID_INPUT" } });
+  });
+});
+
+describe("fleet operations and protocol library", () => {
+  const base = "2026-01-01T00:00:00.000Z";
+  const member = {
+    member_id: "member-1",
+    workcell_id: "cell-1",
+    site: "lab-a",
+    software_version: "1.0.0",
+    drivers: [{ instrument_id: "inst-1", kind: "simulated-plate-reader" }],
+    registered_at: base,
+  };
+  const release = (version: string) => ({
+    schema: "dirgha.lab.fleet-release/1",
+    release_id: `release-${version}`,
+    version,
+    created_at: base,
+    members: [{ member_id: "member-1", workcell_id: "cell-1", from_version: "1.0.0", to_version: version }],
+    artifact_sha256: "c".repeat(64),
+  });
+
+  it("aggregates fleet health through the CLI", async () => {
+    const registry = await createFleetRegistry([member], { updated_at: base });
+    const result = await cli([
+      "fleet", "health",
+      await json("fleet-registry.json", registry),
+      await json("fleet-health.json", { "inst-1": { state: "healthy", checked_at: base, message: "ready" } }),
+    ]);
+    expect(result.code).toBe(0);
+    expect(result.stdout).toMatchObject({ passed: true, summary: { members: 1, healthy: 1 } });
+  });
+
+  it("fails fleet health when an instrument is unavailable", async () => {
+    const registry = await createFleetRegistry([member], { updated_at: base });
+    const result = await cli([
+      "fleet", "health",
+      await json("fleet-registry.json", registry),
+      await json("fleet-health.json", { "inst-1": { state: "unavailable", checked_at: base, message: "offline" } }),
+    ]);
+    expect(result.code).toBe(1);
+    expect(result.stdout).toMatchObject({ passed: false });
+  });
+
+  it("sweeps calibration through the CLI", async () => {
+    const registry = await createFleetRegistry([member], { updated_at: base });
+    const result = await cli([
+      "fleet", "calibration",
+      await json("fleet-registry.json", registry),
+      await json("fleet-calibration.json", {
+        "inst-1": { instrument_id: "inst-1", status: "valid", calibrated_at: base, valid_until: "2099-01-01T00:00:00.000Z" },
+      }),
+      "30",
+    ]);
+    expect(result.code).toBe(0);
+    expect(result.stdout).toMatchObject({ valid: 1, expired: 0, expiring: 0, missing: 0 });
+  });
+
+  it("seals and verifies a fleet release through the CLI with an environment key", async () => {
+    const previous = process.env.DIRGHA_FLEET_HMAC_KEY;
+    process.env.DIRGHA_FLEET_HMAC_KEY = "test-only-fleet-key";
+    try {
+      const sealed = await cli(["fleet", "seal", await json("release.json", release("1.0.1"))]);
+      expect(sealed.code).toBe(0);
+      const verified = await cli(["fleet", "verify", await json("sealed.json", sealed.stdout)]);
+      expect(verified.code).toBe(0);
+      expect(verified.stdout).toMatchObject({ ok: true });
+      const tampered = { ...(sealed.stdout as any), signature: "0".repeat(64) };
+      const rejected = await cli(["fleet", "verify", await json("tampered.json", tampered)]);
+      expect(rejected.code).toBe(1);
+      expect(rejected.stdout).toMatchObject({ ok: false });
+    } finally {
+      if (previous === undefined) delete process.env.DIRGHA_FLEET_HMAC_KEY;
+      else process.env.DIRGHA_FLEET_HMAC_KEY = previous;
+    }
+  });
+
+  it("refuses to seal without a key", async () => {
+    const previous = process.env.DIRGHA_FLEET_HMAC_KEY;
+    delete process.env.DIRGHA_FLEET_HMAC_KEY;
+    try {
+      const result = await cli(["fleet", "seal", await json("release.json", release("1.0.1"))]);
+      expect(result.code).toBe(2);
+      expect(result.stderr).toMatchObject({ ok: false, error: { code: "USAGE" } });
+    } finally {
+      if (previous !== undefined) process.env.DIRGHA_FLEET_HMAC_KEY = previous;
+    }
+  });
+
+  it("plans a rollback through the CLI", async () => {
+    const result = await cli([
+      "fleet", "rollback",
+      await json("current.json", release("1.0.1")),
+      await json("previous.json", release("1.0.0")),
+    ]);
+    expect(result.code).toBe(0);
+    expect(result.stdout).toMatchObject({ schema: "dirgha.lab.fleet-rollback/1" });
+  });
+
+  it("lists and shows protocols through the CLI", async () => {
+    const all = await cli(["protocols", "list"]);
+    expect(all.code).toBe(0);
+    expect((all.stdout as any).protocols).toHaveLength(16);
+    const thermo = await cli(["protocols", "list", "thermostability"]);
+    expect((thermo.stdout as any).protocols).toHaveLength(4);
+    const first = (thermo.stdout as any).protocols[0];
+    const shown = await cli(["protocols", "show", first.protocol_id, first.version]);
+    expect(shown.code).toBe(0);
+    expect((shown.stdout as any).entry.protocol.protocol_id).toBe(first.protocol_id);
+  });
+
+  it("rejects unknown protocol families and IDs", async () => {
+    expect((await cli(["protocols", "list", "astrology"])).code).toBe(1);
+    expect((await cli(["protocols", "show", "missing-protocol"])).code).toBe(1);
+  });
+});
+
+describe("multi-assay scheduling", () => {
+  const workcell = () => workcellTemplate();
+  const base = "2026-01-01T00:00:00.000Z";
+
+  it("places assays on different instruments concurrently", () => {
+    const result = scheduleAssays(workcell(), {
+      starts_at: base,
+      assays: [
+        { assay_id: "dispense", instrument_id: "simulated-liquid-handler", duration_s: 30 },
+        { assay_id: "measure", instrument_id: "simulated-plate-reader", duration_s: 60 },
+      ],
+    });
+    expect(validateAssaySchedulePlan(result)).toEqual([]);
+    expect(result.ok).toBe(true);
+    expect(result.reservations.map((entry) => entry.starts_at)).toEqual([base, base]);
+  });
+
+  it("serializes assays on the same instrument with a gap", () => {
+    const result = scheduleAssays(workcell(), {
+      starts_at: base,
+      gap_s: 10,
+      assays: [
+        { assay_id: "first", instrument_id: "simulated-plate-reader", duration_s: 60 },
+        { assay_id: "second", instrument_id: "simulated-plate-reader", duration_s: 30 },
+      ],
+    });
+    expect(result.ok).toBe(true);
+    expect(Date.parse(result.reservations[1]!.starts_at)).toBe(Date.parse(base) + 70_000);
+  });
+
+  it("rejects unknown instruments as conflicts", () => {
+    const result = scheduleAssays(workcell(), {
+      starts_at: base,
+      assays: [{ assay_id: "ghost", instrument_id: "no-such-instrument", duration_s: 5 }],
+    });
+    expect(result.ok).toBe(false);
+    expect(result.conflicts[0]?.message).toContain("Unknown instrument");
+  });
+
+  it("rejects malformed requests", () => {
+    expect(() => scheduleAssays(workcell(), { starts_at: "bad", assays: [] })).toThrow(/Invalid schedule request/);
+    expect(() => scheduleAssays(workcell(), { starts_at: base, assays: [{ assay_id: "x", instrument_id: "simulated-plate-reader", duration_s: 0 }] })).toThrow(/duration_s/);
+  });
+
+  it("runs scheduling through the CLI", async () => {
+    const workcellPath = await json("workcell.json", workcellTemplate());
+    const planPath = await json("plan.json", {
+      starts_at: base,
+      assays: [{ assay_id: "read", instrument_id: "simulated-plate-reader", duration_s: 15 }],
+    });
+    const result = await cli(["schedule", workcellPath, planPath]);
+    expect(result.code).toBe(0);
+    expect(result.stdout).toMatchObject({ ok: true, workcell_id: "offline-workcell" });
   });
 });
 

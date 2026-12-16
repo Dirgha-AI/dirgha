@@ -36,6 +36,17 @@ import {
 } from "./templates.js";
 
 export { runCli, type CliOutput } from "./cli.js";
+export {
+  ASSAY_SCHEDULE_SCHEMA,
+  scheduleAssays,
+  validateAssaySchedulePlan,
+  validateAssayScheduleRequest,
+  type AssayScheduleConflict,
+  type AssayScheduleEntry,
+  type AssaySchedulePlan,
+  type AssayScheduleRequest,
+  type AssayScheduleReservation,
+} from "./schedule.js";
 export { LabSdkError } from "./io.js";
 export type { LabDriver } from "../../lab-contracts/src/index.js";
 export { OfflineDriver } from "./offline-driver.js";
@@ -72,6 +83,49 @@ export {
   type ProtocolPackReview,
   type ProtocolPackSubmission,
 } from "../../lab-packs/src/index.js";
+export {
+  ASSAY_FAMILIES,
+  REFERENCE_PROTOCOL_CATALOG,
+  ProtocolCatalogError,
+  compileProtocolEntry,
+  createProtocolCatalog,
+  getProtocol,
+  listProtocols,
+  type AssayFamily,
+  type ProtocolCatalog,
+  type ProtocolCatalogEntry,
+  type ProtocolFilter,
+  type ProtocolSummary,
+} from "../../lab-protocols/src/index.js";
+export {
+  FLEET_REGISTRY_SCHEMA,
+  FLEET_HEALTH_SCHEMA,
+  FLEET_CALIBRATION_SCHEMA,
+  FLEET_RELEASE_SCHEMA,
+  FLEET_ROLLBACK_SCHEMA,
+  addFleetMember,
+  aggregateFleetHealth,
+  calibrationExpirySweep,
+  compareSemver,
+  createFleetRegistry,
+  isSemver,
+  parseSemver,
+  planRollback,
+  removeFleetMember,
+  sealFleetRelease,
+  validateFleetMember,
+  validateFleetRegistry,
+  validateFleetReleaseManifest,
+  verifyFleetRelease,
+  type FleetCalibrationReport,
+  type FleetHealthReport,
+  type FleetMember,
+  type FleetRegistry,
+  type FleetReleaseManifest,
+  type FleetReleaseVerification,
+  type FleetRollbackPlan,
+  type SealedFleetRelease,
+} from "../../lab-fleet/src/index.js";
 
 export interface SupervisedRequest extends Omit<SupervisedAssayInput, "controls"> {
   readonly samples: readonly SupervisedSample[];
