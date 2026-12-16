@@ -161,6 +161,7 @@ describe("settings section registry (T-238 IA)", () => {
       ),
     ).toEqual([
       "General",
+      "Notifications",
       "Identity & access",
       "Policy",
       "Members",
@@ -248,6 +249,7 @@ describe("Settings dialog navigation", () => {
       "Repositories",
       "Agent config",
       "General",
+      "Notifications",
       "Identity & access",
       "Policy",
       "Members",
@@ -344,7 +346,7 @@ describe("Settings dialog navigation", () => {
     expect(within(table).getAllByText("catalog")).toHaveLength(2);
     // No fabricated live-usage numbers: the limitation is stated.
     expect(
-      within(dialog).getByText(/Live token usage reporting is not available yet/),
+      within(dialog).getByText(/plus live hosted-message quota/),
     ).toBeTruthy();
   });
 

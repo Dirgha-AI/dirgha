@@ -92,6 +92,7 @@ const ZH_CN: Record<string, string> = {
   "settings.section.usage": "用量",
   "settings.section.activity": "活动",
   "settings.section.auditLog": "审计日志",
+  "settings.section.notifications": "通知",
   "settings.unavailable.title": "尚未提供",
   "settings.contextMeter.title": "上下文用量表",
   "settings.usage.model": "模型",
