@@ -118,6 +118,7 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           REF_TYPE: ${{ github.ref_type }}
           ALLOW_UNSIGNED_DRAFT: ${{ inputs.allow_unsigned_draft }}
+          TAG_INPUT: ${{ inputs.tag }}
           BUILD_SIDECAR_INPUT: ${{ inputs.build_sidecar }}
           SIDECAR_VAR: ${{ vars.DIRGHA_BUILD_SIDECAR }}
         run: |
@@ -134,9 +135,9 @@ jobs:
               require_sidecar=false
             fi
           fi
-          # A tag must never fall back to unsigned, even when dispatched
-          # manually with the draft opt-in enabled.
-          if [ "$REF_TYPE" = "tag" ]; then
+          # A tag ref or an explicitly requested release tag must never fall
+          # back to unsigned, even when a branch dispatch opts into drafts.
+          if [ "$REF_TYPE" = "tag" ] || [ -n "$TAG_INPUT" ]; then
             mode=production-signed
             require_signing=true
             require_sidecar=true

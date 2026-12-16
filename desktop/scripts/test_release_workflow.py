@@ -89,6 +89,8 @@ class WorkflowContractTest(unittest.TestCase):
         self.assertIn('"$REF_TYPE" != "tag"', run)
         self.assertIn('"$EVENT_NAME" = "workflow_dispatch"', run)
         self.assertIn('"$ALLOW_UNSIGNED_DRAFT" = "true"', run)
+        self.assertEqual(mode["env"]["TAG_INPUT"], "${{ inputs.tag }}")
+        self.assertIn('[ -n "$TAG_INPUT" ]', run)
 
     def test_validate_step_runs_before_build_with_platform_arg(self) -> None:
         names = [str(step.get("name", "")) for step in _steps(self.workflow)]

@@ -61,6 +61,8 @@ describe("release-desktop.yml contract", () => {
     indexOf('"$REF_TYPE" = "tag"');
     indexOf("production-signed");
     indexOf("unsigned-draft");
+    indexOf('TAG_INPUT: ${{ inputs.tag }}');
+    indexOf('[ -n "$TAG_INPUT" ]');
   });
 
   it("keeps releases as drafts and documents manual promotion", () => {
