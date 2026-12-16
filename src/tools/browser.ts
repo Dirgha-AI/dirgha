@@ -21,7 +21,14 @@ import { mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Tool, ToolContext } from "./registry.js";
-import { recordBrowserProof } from "./browserProof.js";
+import {
+  appendRecordingAction,
+  contentLengthAndHash,
+  createBrowserRecording,
+  recordBrowserProof,
+  RECORDING_SCHEMA_VERSION,
+  type BrowserRecording,
+} from "./browserProof.js";
 import type { ToolResult } from "../kernel/types.js";
 
 type Action = "goto" | "click" | "screenshot" | "content" | "close";
@@ -82,6 +89,32 @@ let page: PwPage | undefined;
 let playwrightMod:
   | { launch(opts: { headless: boolean; args?: string[] }): Promise<PwBrowser> }
   | undefined;
+
+// Current browser recording (redacted action sequence). Starts lazily on the
+// first successful action, is reset on session change or after `close`, and
+// is snapshotted into proof manifests on screenshot/content/close. It never
+// holds page bodies, cookies, or credentials — see browserProof.ts.
+let currentRecording: BrowserRecording | undefined;
+let currentRecordingSession: string | undefined;
+
+/** Snapshot of the current recording (test/inspection helper, no side effects). */
+export function getBrowserRecording(): BrowserRecording | undefined {
+  return currentRecording;
+}
+
+/** Drop the current recording (test/shutdown helper). */
+export function resetBrowserRecording(): void {
+  currentRecording = undefined;
+  currentRecordingSession = undefined;
+}
+
+function ensureRecording(sessionId: string): BrowserRecording {
+  if (!currentRecording || currentRecordingSession !== sessionId) {
+    currentRecording = createBrowserRecording();
+    currentRecordingSession = sessionId;
+  }
+  return currentRecording;
+}
 
 async function loadPlaywright(): Promise<{
   launch(opts: { headless: boolean; args?: string[] }): Promise<PwBrowser>;
@@ -301,16 +334,59 @@ export const browserTool: Tool = {
             `unknown action: ${String((input as { action: unknown }).action)}`,
           );
       }
+      // Record the redacted action (goto/click/screenshot/content/close)
+      // in the current recording. Recording is best-effort and never
+      // changes the action's return shape. Click `text` is never stored;
+      // content is stored as length + hash only.
+      const sessionId = ctx.sessionId || "unknown";
+      if (!result.isError) {
+        const recording = ensureRecording(sessionId);
+        const output = result.data;
+        let recordUrl: string | undefined;
+        if (input.action === "goto") {
+          recordUrl = output?.url ?? input.url;
+        } else if (input.action === "content") {
+          recordUrl = output?.url;
+        }
+        let recordSelector: string | undefined;
+        if (input.action === "click" && typeof input.selector === "string") {
+          recordSelector = input.selector;
+        }
+        if (input.action === "content") {
+          const separatorIndex = result.content.indexOf("\n\n");
+          const body =
+            separatorIndex === -1
+              ? result.content
+              : result.content.slice(separatorIndex + 2);
+          const shape = contentLengthAndHash(body);
+          appendRecordingAction(recording, {
+            action: input.action,
+            url: recordUrl,
+            contentLength: shape.contentLength,
+            contentHash: shape.contentHash,
+          });
+        } else {
+          appendRecordingAction(recording, {
+            action: input.action,
+            url: recordUrl,
+            selector: recordSelector,
+          });
+        }
+      }
       // Proof manifests are best-effort: a failure to record one must
-      // never fail the browser action itself.
+      // never fail the browser action itself. Screenshot/content proofs
+      // keep their existing shape plus the recording snapshot; `close`
+      // also writes a final proof so the full sequence survives.
       if (
         !result.isError &&
-        (input.action === "screenshot" || input.action === "content")
+        (input.action === "screenshot" ||
+          input.action === "content" ||
+          input.action === "close")
       ) {
         const output = result.data;
         try {
           await recordBrowserProof({
-            sessionId: ctx.sessionId || "unknown",
+            sessionId,
             action: output?.action ?? input.action,
             url: output?.url ?? "",
             title: output?.title ?? "",
@@ -319,6 +395,11 @@ export const browserTool: Tool = {
               input.action === "content"
                 ? result.content.slice(0, 1_000)
                 : undefined,
+            recordingId: currentRecording?.recordingId,
+            recordingVersion: RECORDING_SCHEMA_VERSION,
+            actions: currentRecording
+              ? currentRecording.actions.map((a) => ({ ...a }))
+              : undefined,
           });
         } catch (err) {
           ctx.log?.(
@@ -326,6 +407,10 @@ export const browserTool: Tool = {
             `browser proof recording failed: ${(err as Error).message}`,
           );
         }
+      }
+      // `close` ends the recording; the next action starts a fresh one.
+      if (!result.isError && input.action === "close") {
+        resetBrowserRecording();
       }
       return result;
     } catch (err) {
