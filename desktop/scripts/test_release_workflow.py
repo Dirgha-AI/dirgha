@@ -61,6 +61,16 @@ def _step_by_fragment(workflow: dict, fragment: str) -> dict:
     raise AssertionError(f"no build step contains {fragment!r}")
 
 
+def _step_index_by_fragment(workflow: dict, fragment: str) -> int:
+    for index, step in enumerate(_steps(workflow)):
+        haystack = " ".join(
+            [str(step.get("name", "")), str(step.get("run", "")), str(step.get("uses", ""))]
+        )
+        if fragment in haystack:
+            return index
+    raise AssertionError(f"no build step contains {fragment!r}")
+
+
 class WorkflowContractTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -147,6 +157,35 @@ class WorkflowContractTest(unittest.TestCase):
         env = prepare.get("env", {})
         self.assertIn("DIRGHA_BUILD_SIDECAR", env)
         self.assertIn("steps.mode.outputs.require_sidecar", str(env["DIRGHA_BUILD_SIDECAR"]))
+
+    def test_production_updater_config_is_generated_and_validated(self) -> None:
+        generate = _step_by_fragment(self.workflow, "create-release-config.py")
+        self.assertIn("require_signing", str(generate.get("if", "")))
+        validate = _step_by_fragment(self.workflow, "check-tauri-config.mjs")
+        self.assertIn("--require-updater", validate["run"])
+        self.assertIn("steps.updater_config.outputs.config_path", str(validate.get("env", {})))
+        tauri = _step_by_fragment(self.workflow, "tauri-apps/tauri-action")
+        self.assertIn("steps.updater_config.outputs.config_args", tauri["with"]["args"])
+        self.assertLess(_step_index_by_fragment(self.workflow, "create-release-config.py"), _step_index_by_fragment(self.workflow, "tauri-apps/tauri-action"))
+
+    def test_windows_certificate_import_is_production_only_and_wired(self) -> None:
+        import_step = _step_by_fragment(self.workflow, "import-windows-certificate.ps1")
+        self.assertIn("runner.os == 'Windows'", str(import_step.get("if", "")))
+        self.assertIn("require_signing", str(import_step.get("if", "")))
+        self.assertIn("WINDOWS_CERTIFICATE", import_step["env"])
+        self.assertIn("WINDOWS_CERTIFICATE_PASSWORD", import_step["env"])
+        tauri = _step_by_fragment(self.workflow, "tauri-apps/tauri-action")
+        self.assertIn("steps.windows_certificate.outputs.config_args", tauri["with"]["args"])
+
+    def test_unsigned_drafts_receive_no_signing_material(self) -> None:
+        tauri = _step_by_fragment(self.workflow, "tauri-apps/tauri-action")
+        for name in (
+            "APPLE_CERTIFICATE",
+            "WINDOWS_CERTIFICATE",
+            "TAURI_SIGNING_PRIVATE_KEY",
+            "LINUX_GPG_PRIVATE_KEY",
+        ):
+            self.assertIn("require_signing == 'true'", str(tauri["env"][name]))
 
     def test_matrix_exposes_validator_platform_and_verify_bundles(self) -> None:
         matrix = self.workflow["jobs"]["build"]["strategy"]["matrix"]["include"]

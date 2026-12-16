@@ -190,8 +190,9 @@ production-signed and sidecar-required.
   notarized installers are **not yet proven**; do not claim desktop signing
   or notarization works until such a run succeeds and its bundles verify.
 - Windows certificate import, the release updater config overlay, Linux
-  AppImage signing and macOS notarization still need a credentialed run to
-  prove them (see `docs/KNOWN-LIMITS.md`).
+  AppImage signing and macOS notarization are now wired, but still need a
+  credentialed run to prove them (see `docs/KNOWN-LIMITS.md`). `.deb` remains
+  excluded until Debian signing and verification are implemented.
 
 ## Windows verification limitation
 
