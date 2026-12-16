@@ -9,7 +9,10 @@ export type FleetErrorCode =
   | "MEMBER_NOT_FOUND"
   | "INVALID_RELEASE"
   | "INVALID_SEMVER"
-  | "ROLLBACK_REFUSED";
+  | "ROLLBACK_REFUSED"
+  | "INVALID_ROLLBACK_PLAN"
+  | "INVALID_UPDATE_STATE"
+  | "UPDATE_STATE_IO";
 
 export class FleetError extends Error {
   readonly code: FleetErrorCode;

@@ -32,6 +32,7 @@ describe("compileProtocolEntry", () => {
   });
 
   it("compiles every reference entry against its own fixture", () => {
+    expect(REFERENCE_PROTOCOL_ENTRIES).toHaveLength(60);
     for (const entry of REFERENCE_PROTOCOL_ENTRIES) {
       const result = compileProtocolEntry(entry, buildWorkcellFixture(entry.required_capabilities));
       expect({ catalog_id: entry.catalog_id, ok: result.ok, errors: result.errors }).toEqual({

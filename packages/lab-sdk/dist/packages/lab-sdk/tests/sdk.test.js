@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { initWorkcell, loadProtocol, loadWorkcell, runCli, runOptimizationCampaign, runShadowRequest, runSimulatedDriverConformance, runSupervisedRequest, validateDriverConformanceReport, certifyDriverReport, createDriverRegistry, createFleetRegistry, createProtocolPackSubmission, loadProtocolPack, reviewProtocolPack, scheduleAssays, validateAssaySchedulePlan, verifyDriverRegistry, verifyEvidenceFile, } from "../src/index.js";
+import { initWorkcell, loadProtocol, loadWorkcell, runCli, runOptimizationCampaign, runShadowRequest, runSimulatedDriverConformance, runSupervisedRequest, validateDriverConformanceReport, certifyDriverReport, createDriverRegistry, createFleetRegistry, createFleetUpdateState, loadFleetUpdateState, saveFleetUpdateState, createProtocolPackSubmission, loadProtocolPack, reviewProtocolPack, scheduleAssays, validateAssaySchedulePlan, verifyDriverRegistry, verifyEvidenceFile, } from "../src/index.js";
 import { protocolTemplate, supervisedRequestTemplate, workcellTemplate } from "../src/templates.js";
 const testsDir = fileURLToPath(new URL(".", import.meta.url));
 let scratch;
@@ -383,6 +383,37 @@ describe("fleet operations and protocol library", () => {
                 process.env.DIRGHA_FLEET_HMAC_KEY = previous;
         }
     });
+    it("applies a sealed release to a local state file and restores a backup", async () => {
+        const previous = process.env.DIRGHA_FLEET_HMAC_KEY;
+        process.env.DIRGHA_FLEET_HMAC_KEY = "test-only-fleet-key";
+        try {
+            const statePath = join(scratch, "state.json");
+            const backupPath = join(scratch, "state.backup.json");
+            const initial = createFleetUpdateState([{
+                    member_id: "member-1",
+                    workcell_id: "cell-1",
+                    version: "1.0.0",
+                    release_id: "release-1.0.0",
+                    applied_at: base,
+                }], { updated_at: base });
+            saveFleetUpdateState(statePath, initial);
+            saveFleetUpdateState(backupPath, initial);
+            const sealed = await cli(["fleet", "seal", await json("release.json", release("1.0.1"))]);
+            const applied = await cli(["fleet", "apply", await json("sealed.json", sealed.stdout), statePath]);
+            expect(applied.code).toBe(0);
+            expect(applied.stdout).toMatchObject({ ok: true, action: "apply" });
+            expect(loadFleetUpdateState(statePath).members[0]?.version).toBe("1.0.1");
+            const restored = await cli(["fleet", "restore", backupPath, statePath]);
+            expect(restored.code).toBe(0);
+            expect(loadFleetUpdateState(statePath).members[0]?.version).toBe("1.0.0");
+        }
+        finally {
+            if (previous === undefined)
+                delete process.env.DIRGHA_FLEET_HMAC_KEY;
+            else
+                process.env.DIRGHA_FLEET_HMAC_KEY = previous;
+        }
+    });
     it("plans a rollback through the CLI", async () => {
         const result = await cli([
             "fleet", "rollback",
@@ -395,9 +426,9 @@ describe("fleet operations and protocol library", () => {
     it("lists and shows protocols through the CLI", async () => {
         const all = await cli(["protocols", "list"]);
         expect(all.code).toBe(0);
-        expect(all.stdout.protocols).toHaveLength(16);
+        expect(all.stdout.protocols).toHaveLength(60);
         const thermo = await cli(["protocols", "list", "thermostability"]);
-        expect(thermo.stdout.protocols).toHaveLength(4);
+        expect(thermo.stdout.protocols).toHaveLength(12);
         const first = thermo.stdout.protocols[0];
         const shown = await cli(["protocols", "show", first.protocol_id, first.version]);
         expect(shown.code).toBe(0);

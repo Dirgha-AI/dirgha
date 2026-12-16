@@ -2,14 +2,16 @@
 
 `packages/lab-fleet` (`@dirgha/lab-fleet`) provides deterministic, offline
 operations for a fleet of Lab workcells: a validated member registry, health
-aggregation, calibration expiry sweeps, HMAC-sealed release manifests and
-semver-gated rollback planning.
+aggregation, calibration expiry sweeps, HMAC-sealed release manifests,
+semver-gated rollback planning, and a durable update state with local
+apply/rollback/restore bookkeeping.
 
 Everything here is local. The package performs no network access, no OTA
-update, no artifact download and no hardware I/O. It consumes the frozen
-`DriverHealth` and `CalibrationRecord` contracts from `packages/lab-contracts`
-and canonical JSON from `packages/lab-evidence`. All timestamps are injected by
-the caller, so the same inputs always produce byte-identical reports.
+update to real hardware, no artifact download and no hardware I/O. It consumes
+the frozen `DriverHealth` and `CalibrationRecord` contracts from
+`packages/lab-contracts` and canonical JSON from `packages/lab-evidence`. All
+timestamps are injected by the caller, so the same inputs always produce
+byte-identical reports.
 
 ## Fleet registry
 
@@ -166,6 +168,79 @@ Refusals raise `FleetError` with code `ROLLBACK_REFUSED` (or `INVALID_RELEASE`
 for a malformed manifest). Planning is pure: it never contacts a member and
 never applies anything.
 
+## Fleet update state
+
+The update state is the durable record of what each member is believed to run:
+
+```ts
+interface FleetUpdateState {
+  schema: "dirgha.lab.fleet-update-state/1";
+  state_id: string;
+  updated_at: string;
+  members: readonly {
+    member_id: string;      // unique across the state
+    workcell_id: string;    // unique across the state
+    version: string;        // strict semver
+    release_id: string;
+    applied_at: string;     // ISO timestamp
+  }[];
+}
+```
+
+| Function | Behavior |
+|---|---|
+| `validateFleetUpdateState(raw)` | Returns every structural error: schema, IDs, timestamps, semver, unique member IDs, unique workcell IDs |
+| `createFleetUpdateState(members?, options?)` | Validates first; members are stored sorted by member ID. Defaults: hashed `state_id`, epoch `updated_at` |
+| `saveFleetUpdateState(path, state)` | Validates, writes a temp file beside the target, fsyncs it and renames it over the target |
+| `loadFleetUpdateState(path)` | Reads, parses and validates; corrupt JSON or an invalid state is refused |
+| `restoreFleetUpdateState(backupPath, targetPath)` | Validates the backup completely, then atomically replaces the target |
+
+Saves are atomic (temp file plus rename), so a crash or a failed write leaves
+the previous file bytes intact and a half-written state file is never visible.
+A corrupt backup is refused before the target is opened, so disaster recovery
+can never destroy the only good copy.
+
+## Local apply and rollback
+
+`applyFleetRelease(sealed, { hmacKey, state, appliedAt })`:
+
+1. validates the state and the injected `appliedAt` timestamp;
+2. verifies the HMAC signature first and validates the manifest - a bad seal
+   throws `FleetError` with code `INVALID_RELEASE`;
+3. refuses a member whose state entry has a different `workcell_id`, or whose
+   `to_version` is semver-lower than the version already recorded (downgrades
+   are refused with `compareSemver`);
+4. adds members the state does not track yet, refusing a workcell that is
+   already assigned to another member.
+
+`rollbackFleetRelease(plan, { state, appliedAt })` validates the plan shape
+(`validateFleetRollbackPlan`), requires each member's recorded version to equal
+the plan's expected `from_version`, and applies `to_version`. A member missing
+from the state, a workcell mismatch, a version mismatch, or a target that is
+not semver-lower than the expected version is refused.
+
+Both return `{ state, report }` with the same report schema:
+
+```json
+{
+  "schema": "dirgha.lab.fleet-update-report/1",
+  "ok": true,
+  "release_id": "release-2",
+  "action": "apply",
+  "applied": [{ "member_id": "member-a", "from_version": "1.1.0", "to_version": "1.2.0" }],
+  "refused": []
+}
+```
+
+Rollback reports use `action: "rollback"` and set `release_id` to the plan's
+`target_release_id`.
+
+**Fail closed:** if any member is refused, the whole operation is refused -
+`report.ok` is `false`, `report.applied` is empty, `report.refused` lists each
+member with a reason, and the returned state equals the input state. There is
+no partial write. Only a successful operation returns an updated state, which
+the caller persists with `saveFleetUpdateState`.
+
 ## Key custody warning
 
 The `hmac-sha256-dev` scheme is a **development-grade integrity check**, not a
@@ -178,28 +253,34 @@ publisher identity. Anyone holding the shared key can produce a valid seal.
   use an asymmetric scheme (Ed25519) as `packages/lab-evidence` does.
 - Rotate the key if a seal or key is ever exposed, and re-seal releases.
 
-## No OTA, no network
+## No OTA to real hardware, no network
 
-Fleet operations stop at local artifacts and plans:
+Fleet operations stop at local artifacts, local state and plans:
 
-- the registry, reports, manifests, sealed envelopes and rollback plans are
-  plain JSON values produced locally;
-- no function in this package downloads, uploads, pushes or applies a release;
-- artifact distribution, member updates, OTA and any public publication are
-  **human-gated** and deliberately outside this package;
-- members are never contacted, so a sealed release is evidence of intent, not
-  proof of deployment.
+- the registry, reports, manifests, sealed envelopes, update states and
+  rollback plans are plain JSON values produced locally;
+- `applyFleetRelease` and `rollbackFleetRelease` update only the local state
+  record: they download nothing, contact no member and flash no hardware;
+- no function in this package pushes, publishes or deploys a release;
+- real OTA to physical hardware - artifact transfer, installation, reboot and
+  post-update verification - is **out of scope and human-gated**, and must go
+  through an approved deployment channel with the sealed release, the verified
+  key, a confirmed rollback plan and a tested restore path;
+- members are never contacted, so a sealed release or an applied state is
+  evidence of intent, not proof of deployment.
 
 An operator (or a separate, governed deployment system) must review the sealed
-manifest, verify it with the key, confirm the rollback plan and apply the
-change through an approved channel.
+manifest, verify it with the key, apply it to the local state, confirm the
+rollback plan and only then deploy through an approved channel.
 
 ## Testing
 
 The offline suite covers registry validation and duplicates, health
 aggregation with missing/degraded/unavailable drivers, calibration buckets,
 seal/verify round trips, tamper rejection, rollback plans and refusals, semver
-precedence and malformed input:
+precedence and malformed input, plus update-state validation, atomic save/load,
+apply success and downgrade/workcell refusals, tampered signatures, rollback
+success and version mismatch, corrupt-backup restore refusal and crash safety:
 
 ```bash
 npx vitest run --config vitest.offline.config.ts packages/lab-fleet/tests

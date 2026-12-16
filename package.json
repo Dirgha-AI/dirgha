@@ -106,6 +106,8 @@
     "test:pack": "node scripts/pack-smoke.mjs",
     "doctor": "node ./bin/dirgha.mjs doctor",
     "sbom": "node scripts/sbom.mjs",
+    "lab:sbom": "node scripts/lab-sbom.mjs",
+    "lab:sbom:check": "node scripts/lab-sbom.mjs --check",
     "verify:exa": "node scripts/verify-exa-mcp.mjs",
     "data-room": "node scripts/data-room.mjs",
     "test:data-room": "node --test scripts/data-room.test.mjs",

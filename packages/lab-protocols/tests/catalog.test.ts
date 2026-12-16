@@ -39,12 +39,14 @@ describe("reference protocol catalog", () => {
     expect(REFERENCE_PROTOCOL_CATALOG.entries).toEqual(REFERENCE_PROTOCOL_ENTRIES);
   });
 
-  it("contains at least 12 protocols across all five assay families", () => {
-    expect(REFERENCE_PROTOCOL_ENTRIES.length).toBeGreaterThanOrEqual(12);
+  it("contains exactly 60 protocols, 12 in each of the five assay families", () => {
+    expect(REFERENCE_PROTOCOL_ENTRIES).toHaveLength(60);
+    expect(REFERENCE_PROTOCOL_CATALOG.entries).toHaveLength(60);
     for (const family of ASSAY_FAMILIES) {
       expect(
-        REFERENCE_PROTOCOL_ENTRIES.filter((entry) => entry.family === family).length,
-      ).toBeGreaterThanOrEqual(2);
+        REFERENCE_PROTOCOL_ENTRIES.filter((entry) => entry.family === family),
+        family,
+      ).toHaveLength(12);
     }
   });
 
@@ -52,11 +54,13 @@ describe("reference protocol catalog", () => {
     const identities = REFERENCE_PROTOCOL_ENTRIES.map(
       (entry) => `${entry.protocol.protocol_id}@${entry.protocol.version}`,
     );
+    expect(identities).toHaveLength(60);
     expect(new Set(identities).size).toBe(identities.length);
   });
 
   it("has a unique catalog_id for every entry", () => {
     const ids = REFERENCE_PROTOCOL_ENTRIES.map((entry) => entry.catalog_id);
+    expect(ids).toHaveLength(60);
     expect(new Set(ids).size).toBe(ids.length);
   });
 
@@ -216,9 +220,18 @@ describe("listProtocols", () => {
     expect(compareVersions("1.0", "1.0.0")).toBeLessThan(0);
   });
 
+  it("returns one summary per entry in a deterministic order", () => {
+    const summaries = listProtocols(REFERENCE_PROTOCOL_CATALOG);
+    expect(summaries).toHaveLength(60);
+    expect(new Set(summaries.map((summary) => summary.catalog_id)).size).toBe(60);
+    expect(listProtocols(REFERENCE_PROTOCOL_CATALOG)).toEqual(summaries);
+    const reversed = createProtocolCatalog([...REFERENCE_PROTOCOL_ENTRIES].reverse());
+    expect(listProtocols(reversed)).toEqual(summaries);
+  });
+
   it("filters by family", () => {
     const summaries = listProtocols(REFERENCE_PROTOCOL_CATALOG, { family: "crystallization" });
-    expect(summaries.length).toBeGreaterThanOrEqual(2);
+    expect(summaries).toHaveLength(12);
     expect(summaries.every((summary) => summary.family === "crystallization")).toBe(true);
   });
 

@@ -32,7 +32,11 @@ import {
   listProtocols,
   certifyDriverReport,
   createProtocolPackSubmission,
+  applyFleetRelease,
+  loadFleetUpdateState,
   planRollback,
+  restoreFleetUpdateState,
+  saveFleetUpdateState,
   sealFleetRelease,
   verifyFleetRelease,
   type FleetReleaseManifest,
@@ -55,7 +59,7 @@ export interface CliOutput {
 }
 
 const USAGE = {
-  commands: ["init <dir>", "demo <dir>", "check <workcell.json> [protocol.json]", "compile <workcell.json> <protocol.json>", "simulate <workcell.json> <protocol.json>", "shadow <request.json>", "supervise <request.json>", "assay <request.json>", "campaign <request.json>", "verify <evidence.json>", "conformance <simulated-liquid-handler|simulated-plate-reader>", "schedule <workcell.json> <plan.json>", "fleet health <registry.json> <health.json>", "fleet calibration <registry.json> <calibration.json> [horizonDays]", "fleet seal <release.json>", "fleet verify <sealed-release.json>", "fleet rollback <current-release.json> <previous-release.json>", "protocols list [family]", "protocols show <protocol_id> [version]", "pack review <manifest.json>", "pack bundle <manifest.json>", "certify <conformance-report.json>", "registry verify <registry.json>"],
+  commands: ["init <dir>", "demo <dir>", "check <workcell.json> [protocol.json]", "compile <workcell.json> <protocol.json>", "simulate <workcell.json> <protocol.json>", "shadow <request.json>", "supervise <request.json>", "assay <request.json>", "campaign <request.json>", "verify <evidence.json>", "conformance <simulated-liquid-handler|simulated-plate-reader>", "schedule <workcell.json> <plan.json>", "fleet health <registry.json> <health.json>", "fleet calibration <registry.json> <calibration.json> [horizonDays]", "fleet seal <release.json>", "fleet verify <sealed-release.json>", "fleet rollback <current-release.json> <previous-release.json>", "fleet apply <sealed-release.json> <state.json>", "fleet restore <backup.json> <state.json>", "protocols list [family]", "protocols show <protocol_id> [version]", "pack review <manifest.json>", "pack bundle <manifest.json>", "certify <conformance-report.json>", "registry verify <registry.json>"],
 };
 
 function emit(output: CliOutput, value: unknown): void {
@@ -247,7 +251,25 @@ export async function runCli(argv: readonly string[], output: CliOutput = consol
           emit(output, planRollback(current, previous));
           return 0;
         }
-        throw new LabSdkError("USAGE", "fleet expects health, calibration, seal, verify or rollback");
+        if (operation === "apply") {
+          requireArity("fleet apply", rest, 2);
+          const key = process.env.DIRGHA_FLEET_HMAC_KEY;
+          if (key === undefined || key.length === 0) throw new LabSdkError("USAGE", "fleet apply requires DIRGHA_FLEET_HMAC_KEY");
+          const sealed = await readJsonFile(rest[0]!) as SealedFleetRelease;
+          const statePath = rest[1]!;
+          const state = loadFleetUpdateState(statePath);
+          const result = applyFleetRelease(sealed, { hmacKey: key, state, appliedAt: new Date().toISOString() });
+          if (result.report.ok) saveFleetUpdateState(statePath, result.state);
+          emit(output, result.report);
+          return result.report.ok ? 0 : 1;
+        }
+        if (operation === "restore") {
+          requireArity("fleet restore", rest, 2);
+          const restored = restoreFleetUpdateState(rest[0]!, rest[1]!);
+          emit(output, { ok: true, state: restored });
+          return 0;
+        }
+        throw new LabSdkError("USAGE", "fleet expects health, calibration, seal, verify, rollback, apply or restore");
       }
       case "pack": {
         const [operation, manifestPath] = args;

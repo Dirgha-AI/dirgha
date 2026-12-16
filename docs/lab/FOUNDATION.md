@@ -108,6 +108,14 @@ The offline lab gate is `npm run test:lab`; the type gate is `npm run typecheck:
 - Emits a deterministic `dirgha.lab.demo/1` report with per-stage status and an overall result.
 - Refuses to overwrite an existing demo directory.
 
+## Wave 11 release hardening
+
+- Protocol library expanded to 60 protocols, exactly 12 per assay family.
+- Deterministic CycloneDX 1.5 Lab SBOM (`npm run lab:sbom`) with a package-set gate (`npm run lab:sbom:check`).
+- Fleet update state with atomic save/load, signed local apply, fail-closed rollback and backup restore.
+- Crash-safety and disaster-recovery tests prove a failed apply leaves prior state bytes unchanged.
+- `fleet apply` and `fleet restore` CLI commands. OTA to real hardware and network transport remain human-gated.
+
 ## Non-goals
 
 This foundation does not add hardware adapters, actuation, network calls, lab scheduling, or autonomous campaigns. Those belong to later waves and must pass the frozen contracts first.

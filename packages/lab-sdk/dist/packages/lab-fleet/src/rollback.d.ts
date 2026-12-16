@@ -21,6 +21,8 @@ export interface FleetRollbackPlan {
     readonly to_version: string;
     readonly members: readonly FleetRollbackMember[];
 }
+/** Validate the rollback plan structure, semver fields and member/workcell uniqueness. */
+export declare function validateFleetRollbackPlan(raw: unknown): string[];
 /**
  * Plan a per-member rollback from `currentRelease` to `previousRelease`.
  * Members are sorted by ID; each member's plan moves from the current

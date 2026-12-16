@@ -19,10 +19,11 @@ An entry is identified by its `catalog_id`. A protocol is identified by
 | `amplification` | qPCR-style amplification and readouts. | `simulated-thermocycler:amplify`, `simulated-plate-reader:measure_amplification`, `simulated-liquid-handler:dispense`, `simulated-liquid-handler:transfer` |
 | `crystallization` | Vapor-diffusion and sitting-drop screening, seeding. | `simulated-liquid-handler:dispense`, `simulated-incubator:incubate`, `simulated-imaging-station:image_drop`, `simulated-centrifuge:spin` |
 
-The reference catalog (`REFERENCE_PROTOCOL_CATALOG`) contains 16 entries with
-at least two protocols per family, including two versions of
-`thermo-dsf-reference` (`1.0.0` and `1.1.0`). All steps are simulated actions
-with synthetic sample identifiers.
+The reference catalog (`REFERENCE_PROTOCOL_CATALOG`) contains 60 entries,
+exactly 12 per assay family, including multiple versions of several protocols
+such as `thermo-dsf-reference` (`1.0.0` and `1.1.0`), `thermo-cd-melt`
+(`1.0.0` and `1.1.0`), and `xtal-seeding-optimization` (`0.1.0` and `1.0.0`).
+All steps are simulated actions with synthetic sample identifiers.
 
 ## Entry and catalog schema
 

@@ -6,10 +6,59 @@
  * same members and workcells.
  */
 import { FleetError } from "./errors.js";
-import { compareStrings } from "./internal.js";
+import { compareStrings, isNonEmptyString, isRecord } from "./internal.js";
 import { validateFleetReleaseManifest } from "./release.js";
-import { compareSemver } from "./semver.js";
+import { compareSemver, isSemver } from "./semver.js";
 export const FLEET_ROLLBACK_SCHEMA = "dirgha.lab.fleet-rollback/1";
+/** Validate the rollback plan structure, semver fields and member/workcell uniqueness. */
+export function validateFleetRollbackPlan(raw) {
+    if (!isRecord(raw))
+        return ["fleet rollback plan must be an object"];
+    const errors = [];
+    if (raw.schema !== FLEET_ROLLBACK_SCHEMA)
+        errors.push(`schema must be ${FLEET_ROLLBACK_SCHEMA}`);
+    for (const field of ["release_id", "target_release_id"]) {
+        if (!isNonEmptyString(raw[field]))
+            errors.push(`${field} must be a non-empty string`);
+    }
+    for (const field of ["from_version", "to_version"]) {
+        if (!isSemver(raw[field]))
+            errors.push(`${field} must be strict semver`);
+    }
+    if (!Array.isArray(raw.members) || raw.members.length === 0) {
+        errors.push("members must be a non-empty array");
+        return errors;
+    }
+    const memberIds = new Set();
+    const workcellIds = new Set();
+    raw.members.forEach((member, index) => {
+        if (!isRecord(member)) {
+            errors.push(`members[${index}] must be an object`);
+            return;
+        }
+        for (const field of ["member_id", "workcell_id"]) {
+            if (!isNonEmptyString(member[field]))
+                errors.push(`members[${index}].${field} must be a non-empty string`);
+        }
+        for (const field of ["from_version", "to_version"]) {
+            if (!isSemver(member[field]))
+                errors.push(`members[${index}].${field} must be strict semver`);
+        }
+        if (isNonEmptyString(member.member_id)) {
+            if (memberIds.has(member.member_id))
+                errors.push("member IDs must be unique");
+            else
+                memberIds.add(member.member_id);
+        }
+        if (isNonEmptyString(member.workcell_id)) {
+            if (workcellIds.has(member.workcell_id))
+                errors.push("workcell IDs must be unique");
+            else
+                workcellIds.add(member.workcell_id);
+        }
+    });
+    return errors;
+}
 function requireManifest(release, label) {
     const errors = validateFleetReleaseManifest(release);
     if (errors.length > 0) {

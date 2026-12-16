@@ -26,6 +26,8 @@
 - Wave 9 protocol library v2, second workcell image, multi-assay scheduling and
   offline fleet operations with sealed releases and rollback planning.
 - Wave 10 one-command offline demo covering the complete Lab loop.
+- Wave 11 release hardening: 60-protocol library, deterministic Lab SBOM gate,
+  and local signed OTA apply/rollback with disaster-recovery drills.
 
 ### Fixed
 

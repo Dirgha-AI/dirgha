@@ -51,6 +51,31 @@ export {
 export {
   FLEET_ROLLBACK_SCHEMA,
   planRollback,
+  validateFleetRollbackPlan,
   type FleetRollbackMember,
   type FleetRollbackPlan,
 } from "./rollback.js";
+export {
+  DEFAULT_FLEET_UPDATE_STATE_UPDATED_AT,
+  FLEET_UPDATE_STATE_SCHEMA,
+  createFleetUpdateState,
+  loadFleetUpdateState,
+  restoreFleetUpdateState,
+  saveFleetUpdateState,
+  validateFleetUpdateState,
+  type FleetUpdateState,
+  type FleetUpdateStateMember,
+  type FleetUpdateStateOptions,
+} from "./state.js";
+export {
+  FLEET_UPDATE_REPORT_SCHEMA,
+  applyFleetRelease,
+  rollbackFleetRelease,
+  type FleetApplyReleaseOptions,
+  type FleetRollbackReleaseOptions,
+  type FleetUpdateAction,
+  type FleetUpdateApplied,
+  type FleetUpdateRefused,
+  type FleetUpdateReport,
+  type FleetUpdateResult,
+} from "./update.js";
