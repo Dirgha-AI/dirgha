@@ -1,5 +1,53 @@
 # Dirgha CLI - Changelog
 
+## [2.1.15] - 2026-12-16
+
+Patch release. Desktop-to-cloud evidence sync, web evidence viewer, mobile
+approval reliability, CLI JSON envelope/completion, self-hosted fonts, and
+integrator docs.
+
+### Added
+
+- Control-plane desktop evidence API: ingest/list/read checkpoint and
+  browser-proof records with viewer read / approver write roles and a 2 MB
+  JSON payload cap.
+- Desktop explicit "Sync to control plane" actions for checkpoints and browser
+  proofs; no automatic/background upload, with workspace resolution and
+  honest disconnected/error states.
+- Web Console "Desktop Evidence" section with kind/thread filters, checkpoint
+  details, browser-proof details, and allowlisted screenshot rendering.
+- CLI stable JSON envelope for `status`, `doctor`, `models list|info`, and
+  `keys list`; `dirgha completion <bash|zsh|fish>` generates shell completion
+  from the verb manifest/help.
+- `docs/AGENT-INTEGRATION.md`: public agent and enterprise integrator quickstart.
+- Web performance smoke (`npm run perf:smoke`) with LCP/CLS/long-task budgets,
+  compressed loopback serving, JSON reports, and feature-gate skips.
+
+### Changed
+
+- Mobile approvals keep bottom navigation, respect safe-area insets, use 44px
+  touch targets, expose sign-out, and report Live/Reconnecting/Not live
+  honestly. No background delivery is claimed.
+- PWA metadata aligned with the manifest; native mobile distribution is
+  explicitly blocked on signing/push credentials and a physical-device run.
+- `doctor --json` uses the same `{ok,data}` envelope through both the launcher
+  fast path and the TypeScript subcommand.
+- Fonts are self-hosted subset latin woff2 files with OFL licences; the body
+  font is preloaded and `font-display: optional` prevents late swaps.
+
+### Fixed
+
+- Desktop evidence helper tests now run in the default web suite.
+- CLI completion no longer trips the child-process shell-budget guard.
+
+### Known performance gate
+
+Final compressed mobile/4× CPU smoke on the Windows authoring host: downloads
+1.82 s and app 1.56 s passed; home 5.90 s failed; pricing skipped as
+feature-gated. CLS and long-task counts passed. The home run includes a 1.7 s
+localhost DNS lookup in the harness. Budgets were not widened; an idle Linux
+reference-host rerun is required before performance claims.
+
 ## [2.1.14] - 2026-12-16
 
 Patch release. Desktop checkpoints, browser proof artifacts, startup-state
