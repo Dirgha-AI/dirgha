@@ -1,0 +1,308 @@
+# Security overview — Dirgha (enterprise review pack)
+
+> **Purpose.** This page lets a prospect's security reviewer assess Dirgha
+> from public repository artefacts without a call. It states what the code
+> and docs prove, and what they do not. Every control claim below names its
+> evidence path. Where a claim cannot be tied to evidence, it is marked
+> `partial` or `not-implemented`. Nothing in this pack is a certification,
+> audit opinion, or compliance claim of any kind.
+>
+> **Scope note.** This pack describes the repository at the current release
+> (`CHANGELOG.md`: `2.1.15`, 2026-12-16) and the documented surfaces in
+> `docs/ARCHITECTURE.md`. Deployment-specific facts (region, sub-processors
+> enabled, retention choices) are chosen by the operator and are covered in
+> `docs/privacy/DATA-RESIDENCY.md` and `docs/deploy/env.md`.
+
+## 1. Trust boundaries
+
+Dirgha is local-first: one governed action path (provider call, tool call,
+policy verdict, approval, receipt) reachable from five surfaces that share
+the same policy engine, evidence ledger and verification rules.
+(`docs/ARCHITECTURE.md`, "The five surfaces".)
+
+| Boundary | What it is | Where the boundary actually is | Evidence |
+|---|---|---|---|
+| CLI / TUI | Primary interface. `bin/dirgha.mjs` → `src/cli/main.ts`. No account, no server required. | The OS user account on the workstation. Files live under `~/.dirgha`. Loopback HTTP only for `dirgha web`. | `docs/ARCHITECTURE.md`; `docs/AGENT-INTEGRATION.md` §2. |
+| Desktop | Tauri app (`desktop/src`) + JSON-RPC 2.0 sidecar (`app_server/`) over stdio. | Local process boundary plus the workspace `TrustState`. No account. | `docs/ARCHITECTURE.md`; `docs/PROTOCOL.md`. |
+| Web console | Build bundle served by the control plane's `STATIC_DIR`; same JSON-RPC shapes over WebSocket `/api/rpc`. | The control plane process and its authenticated session (see §2). Marketing pages only call `POST /api/v1/leads`. | `docs/ARCHITECTURE.md`; `packages/control-plane/README.md`. |
+| Control plane | Self-hostable API (`packages/control-plane/src/server.ts`, default `127.0.0.1:4100`). HTTP JSON + SSE; one operator-configured agent over ACP/stdio. | The server process, the SQLite database (`DIRGHA_DB_PATH`) and the `dirgha-data` volume — one residency unit for all workspaces in that deployment. | `docs/ARCHITECTURE.md`; `packages/control-plane/README.md`; `docs/privacy/DATA-RESIDENCY.md` §1. |
+| Lab SDK | Deterministic, offline experiments. JSON files in, one JSON value out. | No network, no account; evidence verifies offline against an HMAC or public key. | `docs/ARCHITECTURE.md`. |
+
+Boundaries that are explicitly **not** provided (stated, not implied away):
+
+- **Same-OS-user boundary.** A process running as the same OS user is
+  inside the trust boundary. Local trust is trust-on-first-use by default:
+  an attacker who controls the OS account and deletes/rolls back both the
+  workspace and external identity metadata can establish a new identity.
+  Independently provisioned keys and separately controlled checkpoint
+  storage are required for stronger rollback guarantees.
+  (`docs/safety.md`, "The ledger" and "Limits".)
+- **No OS / container isolation claim.** Dirgha and the policy engine are
+  application-layer controls. They do not replace OS or container
+  isolation. (`README.md`, "Known limits".)
+- **Host execution is a loopback slice.** `hostd` binds `127.0.0.1`.
+  The transport off the machine is not deployed; the relay runs on loopback
+  for the demo. Hosts are identified by Ed25519 key fingerprint, never by
+  hostname. (`README.md` "Core capabilities"; `docs/KNOWN-LIMITS.md`.)
+- **Desktop contract gap (contained).** The desktop schema source is not
+  in-tree; the generated types are hand-maintained. At the measured
+  inventory, 15 of 115 declared methods are implemented in the app-server;
+  unimplemented panels must fail honestly, not fabricate data.
+  (`docs/ARCHITECTURE.md` "The caveat"; `docs/PROTOCOL.md`;
+  `docs/KNOWN-LIMITS.md`.)
+- **Cockpit and gateway listeners.** The cockpit serves `127.0.0.1` with a
+  bearer token and sends no cross-origin headers. These listeners process
+  connections sequentially and "are not hardened for untrusted public
+  exposure." (`docs/safety.md`.)
+
+## 2. Authentication and authorization (control plane)
+
+The local CLI path uses provider keys from the environment or
+`~/.dirgha/keys.json` (mode `0600`) and needs no Dirgha account.
+Authentication and authorization below describe the self-hostable control
+plane. (`docs/ARCHITECTURE.md`; `docs/AGENT-INTEGRATION.md` §2.1, §3.)
+
+### 2.1 Sign-in methods
+
+| Method | Mechanism | Evidence |
+|---|---|---|
+| Password | `scrypt` (N=16384, r=8, p=1, 64-byte key), per-user salt, stored as `scrypt$…`, compared with `timingSafeEqual`. Policy: 10–200 characters. | `packages/control-plane/README.md` "Design notes"; `packages/control-plane/src/auth/passwords.ts`; `docs/deploy/env.md`. |
+| Cookie session | `dirgha_session` HttpOnly cookie + `x-dirgha-csrf` header. Double-submit CSRF: readable `dirgha_csrf` cookie and header must match each other and the hash on the session row. Session TTL `DIRGHA_SESSION_TTL_HOURS` (default 168). `DIRGHA_SECURE_COOKIES=1` behind TLS. | `packages/control-plane/README.md`; `docs/deploy/env.md`; `docs/AGENT-INTEGRATION.md` §4.1. |
+| Bearer tokens | `Authorization: Bearer drg_live_…`. Only the SHA-256 hash is stored; the plaintext exists once in the mint response. Revocation, not deletion, so revocation stays auditable. | `packages/control-plane/README.md`. |
+| GitHub / Google OAuth | Authorization-code flow with PKCE (S256) only (never implicit). 32-byte single-use `state` (only its SHA-256 stored, consumed atomically), pinned to the browser in a short-lived HttpOnly `dirgha_oauth` cookie. Unverified provider email is refused with `403 oauth_email_unverified` and creates no row. | `packages/control-plane/README.md` "Design notes". |
+| Generic OIDC SSO | OpenID Connect relying party using the provider's discovery document (JWKS signature check; `iss`, `aud`/`azp`, `exp`, `iat`, `nbf`, `nonce`; 60 s clock skew). Requires a boolean-true `email_verified` claim (configurable; Entra ID note documented). Group claims map to roles (`OIDC_ROLE_MAP`); `owner` is refused from claims and the default role never escalates. Back-channel logout is served only when the provider advertises support — otherwise the endpoint returns 404 and the session ends by logout or expiry (stated gap). SAML is not implemented. | `packages/control-plane/README.md` "Enterprise SSO". |
+| SCIM (inbound) | `/scim/v2/…` for Users and Groups, scoped to one configured workspace (`DIRGHA_SCIM_WORKSPACE_ID` + `DIRGHA_SCIM_BEARER_TOKEN`; `503` until both are set). Can never grant `owner`. Deprovision (`active=false`) removes membership, drops the SSO grant and revokes every live session. No outbound SCIM client exists in this tree. | `docs/AGENT-INTEGRATION.md` §3.3; `docs/privacy/DATA-RESIDENCY.md` §2–§3; `packages/control-plane/src/auth/scim.ts`, `scim-routes.ts`. |
+
+**Not implemented (no evidence found in this tree):** SAML 2.0, SOC 2 /
+ISO 27001 certification, and multi-factor authentication (no MFA/TOTP
+mechanism is documented or implemented in the control plane). These are
+recorded as `not-implemented` in `QUESTIONNAIRE.md`, not assumed.
+
+### 2.2 Roles and endpoint authorization
+
+Roles: `owner` > `admin` > `approver` > `viewer`, enforced per endpoint
+(`packages/control-plane/README.md` "Endpoints", "Pilot OS"). Examples:
+
+- A `viewer` is read-only on the pilot queue: every mutation (gate
+  decision, stage move, proposal, onboarding, purge) refuses with `403`.
+- Anonymous callers get `401`; a member of another workspace gets `403`
+  with no hint that the row exists. (`packages/control-plane/README.md`.)
+- OIDC group mappings are rewritten into `workspace_members` at each
+  sign-in, but only for SSO-granted memberships (recorded in
+  `oidc_role_grants`); a hand-set role is never quietly undone.
+- Pilot retention purge requires the previewed cutoff plus
+  `{"confirm": true}`; a newer cutoff is refused, open requests are never
+  eligible, and at most 500 rows are deleted per call.
+- MCP server registration is an admin act; each tool call is an approver
+  act judged by the gate before it reaches the server (allowlist
+  `DIRGHA_MCP_ALLOWED_SERVERS` with exact name/command/args/envKeys
+  matching).
+
+## 3. Approvals and human oversight
+
+- **Profiles** (`README.md` "Progressive governance";
+  `docs/AGENT-INTEGRATION.md` §7): `developer` (gate off) → `safe-dev`
+  (advisory) → `team` (fail-closed enforcement) → `enterprise` (enforced +
+  signed manifests) → `robotics` (enforced + S2 approval). The
+  organization lock at `/etc/dirgha/policy.json` (or
+  `DIRGHA_ORG_POLICY`) fails closed on managed machines and cannot be
+  overridden by a bypass flag. Inspect with `dirgha policy status`.
+- **S2 approvals.** A critical/irreversible action is allowed only with a
+  signature over the exact action, single-use, default 45-second lifetime:
+  silence, invalid signatures and replayed nonces are refused.
+  Multi-steward and k-of-n approval are not shipped. The app-server and
+  the native runtime use separate approval wire formats that are not
+  interchangeable. (`docs/safety.md`; `SECURITY.md` §2;
+  `packages/control-plane/README.md` "Approvals".)
+- **Digest binding.** An approval is bound to the digest of the exact
+  `{tool, input}` payload, so a ticket minted for one action cannot be
+  replayed against another; a decision is sealed in the trace before the
+  next turn starts, so the transcript and the evidence cannot disagree.
+  (`docs/ARCHITECTURE.md` "Agent execution path".)
+- **Control-plane queue.** `ESCALATE` intakes into
+  `POST /api/v1/approvals`; silence is refusal at
+  `DIRGHA_APPROVAL_TTL_SECONDS` (default 45); a late decision returns
+  `410`. Each decision is itself signed so an auditor can verify who
+  approved exactly which action digest.
+  (`packages/control-plane/README.md`; `docs/AGENT-INTEGRATION.md` §5.)
+- **ACP agent host.** Every permission request is judged before the agent
+  is answered (`ALLOW` / `REFUSE` with reason / `ESCALATE` opening a real
+  45-second approval). The executable comes only from operator
+  configuration; request fields for a command are ignored. Sessions are
+  bounded and die with their agent.
+  (`packages/control-plane/README.md` "ACP agent host".)
+
+## 4. Policy enforcement
+
+- **Pre-execution gate.** Governed tool calls are evaluated by the
+  WebAssembly gate (`crates/lokahi-gate` → `lokahi_gate.wasm`) before
+  execution. It screens dangerous shell commands, out-of-scope file paths,
+  secrets in arguments, cloud-metadata/risky network targets, and robot
+  joint speeds above the configured limit. (`docs/safety.md`;
+  `SECURITY.md` §2.)
+- **Fail closed.** A missing, unloadable, throwing or invalid-result gate
+  refuses with `lokahi_gate_unavailable`. There is no environment-variable
+  bypass. (`docs/safety.md`.)
+- **Safety classes.** `S0ReadOnly`, `S1Simulation`, `S2HardwareOrCritical`
+  (refused without a valid approver signature). (`docs/safety.md`.)
+- **Stated limit.** The gate is a pattern-based first pass: it will miss
+  some harmful actions and may block harmless ones. It checks what an
+  agent asks to do, not what tools return; coverage is limited to
+  instrumented paths. (`docs/safety.md` "Limits".)
+- **Secret masking is limited.** `privacy_mask_text` replaces registered
+  secrets and a limited set of token prefixes with placeholders; it is not
+  a comprehensive PII detector and does not guarantee all sensitive data
+  is removed before a model request. (`SECURITY.md` §2;
+  `docs/safety.md`.)
+
+## 5. Evidence and auditability
+
+- **What is recorded.** Append-only hash-chained JSONL with entry kinds
+  `tool_call`, `approval`, `policy_decision`, `model_call`,
+  `session_start`, `session_end`, `error`; read back with
+  `dirgha audit list|tail|search` and `dirgha cost`.
+  (`docs/ARCHITECTURE.md`.)
+- **Receipts and bundles.** A `dirgha.decision-receipt/1` receipt binds
+  action id/digest, decision, reason code, policy, approvals, obligations,
+  evidence references, issuer fingerprint, per-field digests and an
+  Ed25519 signature over the RFC 8785 canonical payload. Evidence bundles
+  (`dirgha.evidence-bundle/1`) carry a signed checkpoint
+  (`count`, `headDigest`, `chainDigest`) so truncation fails verification;
+  a tampered bundle names the field that changed. One receipt exports as
+  a DSSE envelope that verifies offline — an envelope slice, not a
+  certified profile. (`docs/ARCHITECTURE.md`; `docs/KNOWN-LIMITS.md`.)
+- **Offline verification.** `dirgha evidence verify` exits 0 only when the
+  chain is unbroken and every signature matches the supplied public key
+  (exit 2 on a broken chain). Verification works with the service stopped.
+  (`docs/AGENT-INTEGRATION.md` §5.)
+- **What a signature means.** A valid signature proves integrity and
+  authorship, not that a decision was wise. Dirgha is not the auditor; it
+  produces evidence an auditor can check offline.
+  (`docs/ARCHITECTURE.md`; `docs/KNOWN-LIMITS.md`.)
+- **Control-plane audit export.** `GET /api/v1/traces/export` (admin
+  only) returns a `dirgha.audit-export.v1` bundle in JSON or NDJSON with
+  an `x-dirgha-bundle-digest` header; it is Ed25519-signed when a workspace
+  signing key is available and otherwise explicitly `unsigned-digest-only`.
+  Traces are append-only at the API layer: no trace delete route and no
+  trace TTL/deletion job. (`packages/control-plane/README.md` "Audit
+  export and retention".)
+- **Separate surfaces.** The gateway ledger, host receipt and policy
+  trace use different verdict vocabularies and key encodings; they are
+  documented side by side and are not interchangeable — no proof
+  transfers between them. (`docs/ARCHITECTURE.md`.)
+
+## 6. Secrets handling
+
+- **Environment only.** Every control-plane value is an environment
+  variable; nothing is read from a file at runtime and no credential has a
+  default. (`docs/deploy/env.md`.) Model keys on the CLI come from the
+  environment or a hidden prompt (no echo, file mode `0600`) — never argv,
+  where they would be visible in history/process lists.
+  (`docs/AGENT-INTEGRATION.md` §2.1, §7.)
+- **Master key.** `DIRGHA_MASTER_KEY` (32 bytes as 64 hex chars, base64, or
+  passphrase-hashed) encrypts workspace Ed25519 private keys at rest with
+  AES-256-GCM. It is never stored by the application. In the Compose
+  topology `.env` is a plain file on the host (gitignored); cloud and
+  Helm paths inject the same key from a secret manager.
+  (`docs/deploy/env.md`; `packages/control-plane/README.md`;
+  `deploy/compose/README.md` "Limits".)
+- **Rotation is a migration.** Changing the master key makes previously
+  encrypted signing keys unreadable, with no recovery path short of
+  restoring the volume; re-encrypt/re-issue while the old key is present,
+  verify signing, then remove it. (`deploy/compose/README.md`;
+  `docs/AGENT-INTEGRATION.md` §7.)
+- **Hashes, not plaintext.** Passwords (scrypt), session ids, API tokens and
+  OAuth `state` are stored as hashes; plaintext tokens exist once, in the
+  mint response. (`packages/control-plane/README.md` "Design notes".)
+- **Key types.** Ed25519 for policy manifests, approvals and trace
+  bundles (RFC 8785 canonical JSON + `ed25519:<base64>`). The pilot demo
+  uses a deterministic, publicly labelled demo key that proves demo-run
+  integrity only and is not an operator identity; production signs with
+  per-host or per-organization keys. (`packages/control-plane/README.md`;
+  `docs/KNOWN-LIMITS.md`.)
+- **Listing hygiene.** `dirgha keys list` masks values. MCP environment
+  values are sealed under the master key and never returned (only
+  `envKeys` are listed). (`docs/AGENT-INTEGRATION.md`;
+  `packages/control-plane/README.md` "MCP servers, gated".)
+
+## 7. Supply chain
+
+- **Release pipeline** (`.github/workflows/publish.yml`). On a `v2.*`
+  tag: tag must match `package.json` version; `npm ci` + lint + typecheck
+  + build + test + packaged-install smoke; npm trusted publishing (OIDC)
+  with provenance. Rust native-host binaries are built cross-platform
+  after `cargo test --workspace`, each with a SHA-256 checksum. The WASM
+  gate is built reproducibly (toolchain pinned) and must match the in-tree
+  pin hash or the release fails. CycloneDX and SPDX SBOMs are generated
+  from the lockfile (`npm sbom --package-lock-only`) and the manifest,
+  SBOMs and checksums are signed keyless with cosign (`sign-blob`) and
+  attached to the GitHub Release.
+- **Baseline** (`docs/SUPPLY-CHAIN.md`). npm lockfile-only installs;
+  Python sidecar lock hash-pinned (67 packages, 1,681 sha256 hashes);
+  Renovate/Dependabot release-age cooldown (7 days); Rust licence/ban
+  policy in `deny.toml` (cargo-deny not run on the baseline host),
+  advisory audit blocked on tooling. Relatedly, `npm ignore-scripts`
+  remains off by default because the native SQLite binding is built by an
+  install script — a documented residual gap.
+- **Open advisories** (`SECURITY.md` §4, verified 2026-12-03 against
+  lockfiles). Three items remain open and are knowingly not fixed:
+  `tar` 7.5.23 (install-time only, optional subtree; fix requires
+  `tar` 8 or dropping the dependency), `cookie` 0.18.1 (nil reachability
+  on the Windows target; accepted risk), `glib` 0.18.5 (Linux GUI builds
+  only; blocked on upstream stack). `cross-spawn` is closed by override.
+  Scanners will keep reporting the open items until follow-up work lands.
+- **Scanning integration.** The control plane ingests SARIF / CycloneDX /
+  OpenVEX / CSAF / scanner JSON as scan evidence (`POST
+  /api/v1/scans/ingest`), and the CLI orchestrates locally installed
+  scanners into SARIF v2.1.0, reporting a missing binary as missing
+  rather than clean. (`packages/control-plane/README.md`;
+  `README.md` "Core capabilities".)
+
+## 8. Tenancy limits
+
+- **One deployment, one residency unit.** One control-plane deployment
+  serves multiple workspaces from one database, one volume and one
+  region. All writes go to `DIRGHA_DB_PATH` and its directory
+  (`workspaces/`, `workspace-history/`); there is no per-workspace storage
+  backend or object store. There is no `DIRGHA_REGION` variable and no
+  geo-routing — the region is fixed by where the operator runs the process
+  and mounts the volume and backups. (`docs/privacy/DATA-RESIDENCY.md`
+  §1–§2.)
+- **No HA / failover claim.** Single host, no multi-tenant isolation proof
+  beyond local tests. The Helm enterprise overlay ships
+  `replicaCount: 3` and a Postgres DSN reference, but the server's store
+  is SQLite via `node:sqlite` with no Postgres driver, so reading that
+  overlay as a high-availability deployment would be wrong. Multiple
+  writers against one SQLite file is a corruption path, not scale-out.
+  (`docs/ARCHITECTURE.md`; `docs/KNOWN-LIMITS.md`.)
+- **Seat limits are data.** Entitlements come from `workspace_plans.seats`
+  (community 5, pilot 10, team 25, enterprise capped at 1,000,000) and
+  invitations past the limit are refused with `409
+  seat_limit_reached`. (`packages/control-plane/README.md` "Seats and
+  invitations".)
+
+## 9. Deployment topologies
+
+| Topology | Shape | Key facts | Evidence |
+|---|---|---|---|
+| Local single host | CLI/TUI/desktop on one machine, state in `~/.dirgha` + one SQLite file | The only supported shape for the pilot scope. | `docs/ARCHITECTURE.md`. |
+| Container image | `deploy/Dockerfile`: pinned distroless Node 22, uid `65532`, one writable volume at `/data`, read-only root. `DIRGHA_REQUIRE_DEPLOY_ENV=1` exits `78` naming a missing variable. | One container, one writer. TLS via reverse proxy; `DIRGHA_SECURE_COOKIES=1` behind TLS. | `docs/ARCHITECTURE.md`; `docs/deploy/env.md`; `deploy/compose/README.md`. |
+| Helm | `deploy/helm/dirgha`: non-root (uid `10001`), read-only root, capabilities dropped, probes on `/api/health`, NetworkPolicy; org policy lock mountable at `/etc/dirgha/policy.json`. Default `replicaCount: 1`. | Same single-writer constraint as above. | `docs/ARCHITECTURE.md`; `deploy/README.md`. |
+| Cloud templates | `deploy/aws`, `deploy/azure`, `deploy/gcp` — same image digest, secret store + durable volume per platform. | One task / one Cloud Run instance (`maxScale: 1`). | `deploy/README.md`; `docs/ARCHITECTURE.md`. |
+
+Private deployment templates (Compose, Kubernetes, Helm, Terraform
+variants) are maintained outside this public repository.
+(`README.md` "Known limits".)
+
+## 10. Reading guide
+
+- Findings: `QUESTIONNAIRE.md` (statuses), `SOC2-GAP.md` (control-family
+  gaps), `DISCLOSURE.md` (reporting), `DATA-FLOW.md` (what leaves the
+  host).
+- Ground truth: `docs/ARCHITECTURE.md`, `docs/safety.md`,
+  `docs/KNOWN-LIMITS.md`, `docs/deploy/env.md`,
+  `packages/control-plane/README.md`, `docs/privacy/DATA-RESIDENCY.md`,
+  `docs/privacy/CLI-TELEMETRY.md`, `SECURITY.md`.
+- This pack will go stale if the code moves. Re-verify against the paths
+  above at each release; `SECURITY.md` §4 is re-verified against the
+  lockfiles at each release.

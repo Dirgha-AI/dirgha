@@ -145,4 +145,4 @@ Licensed under the [Apache License 2.0](LICENSE).
 
 - **Website and docs:** [dirgha.ai](https://dirgha.ai) · [dirgha.ai/docs](https://dirgha.ai/docs)
 - **Contributing:** [`CONTRIBUTING.md`](CONTRIBUTING.md)
-- **Contact and security reports:** [`hello@dirgha.ai`](mailto:hello@dirgha.ai) — for a vulnerability disclosure, put `SECURITY` in the subject line and see [`SECURITY.md`](SECURITY.md). Please do not open a public issue for a security report.
+- **Contact and security reports:** [`hello@dirgha.ai`](mailto:hello@dirgha.ai) — for a vulnerability disclosure, put `SECURITY` in the subject line and see [`SECURITY.md`](SECURITY.md). Please do not open a public issue for a security report. Enterprise security review: [`docs/security/OVERVIEW.md`](docs/security/OVERVIEW.md).
