@@ -60,6 +60,7 @@ dirgha export-session <id> session.json
 
 ## 5. Go further
 
+- Go from zero to a governed task as a human or an agent: [AGENT-INTEGRATION.md](AGENT-INTEGRATION.md)
 - Run several agents in parallel: [tutorials/fleet.md](tutorials/fleet.md)
 - Delegate to sub-agents: [tutorials/subagents.md](tutorials/subagents.md)
 - Understand the safety gate: [safety.md](safety.md)
