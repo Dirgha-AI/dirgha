@@ -1,20 +1,40 @@
 # Protocol — desktop app-server contract
 
-Status: **known gap, contained** (ADR-0001). This page records exactly what
-exists today so nobody has to reverse-engineer it from session history.
+Status: **schema live; implementation gap contained** (ADR-0001). The JSON
+Schema is committed and `desktop/src/generated/app-server.ts` is generated from
+it (W95, 2026-12-16), guarded byte-for-byte by `npm run protocol:check` in CI.
+The remaining known gap is implementation: 70 of the 80 methods the desktop
+calls have no in-tree server implementation yet (see Inventory below). This page
+records exactly what exists today so nobody has to reverse-engineer it from
+session history.
 
 ## What exists
 
 | Artefact | Path | State |
 |---|---|---|
-| Desktop contract types | `desktop/src/generated/app-server.ts` | Committed, consumed by `desktop/src/rpc/contracts.ts` (`MethodParams`, `MethodResults`, `Notifications`). **Hand-maintained** since 2026-12-16 (banner corrected); the file name is historical |
-| Schema | `protocol/app-server.schema.json` | **Missing.** Never committed (verified against full git history and both Linux machines on 2026-12-16) |
-| Generator | `desktop/scripts/generate-protocol.mjs` | **Removed** 2026-12-16 — it referenced the missing schema and an undeclared dependency, so it could only mislead |
-| Generator dependency | `json-schema-to-typescript` | Not declared anywhere; declare it only when a schema exists to feed it |
-| Server implementation | `app_server/server.py` | **In-tree.** `AppServer._dispatch` directly implements 15 methods; `app_server/__init__.py` exports `AppServer`. Schema recovery is unblocked |
-| Drift guard | `desktop/src/rpc/contract-inventory.test.ts` | **Live.** Fails if the declared method set changes, or if the UI starts calling a previously uncalled method, until the inventory lists are updated deliberately |
+| Schema (canonical, editable) | `protocol/app-server.schema.json` | **In-tree.** JSON Schema (draft-07) with `definitions` for `MethodParams`, `MethodResults`, `Notifications` plus every shared DTO. Recovered and committed with W95 |
+| Generator | `desktop/scripts/generate-protocol.mjs` | **Live.** Compiles the schema to `desktop/src/generated/app-server.ts` with `json-schema-to-typescript`; `--check` fails on byte drift |
+| Generator dependency | `json-schema-to-typescript` (16.x) | Declared in `desktop/package.json` devDependencies |
+| Desktop contract types | `desktop/src/generated/app-server.ts` | **Auto-generated** from the schema (`AUTO-GENERATED` banner). Consumed by `desktop/src/rpc/contracts.ts` (`MethodParams`, `MethodResults`, `Notifications`). Never hand-edit; edit the schema and regenerate |
+| Server implementation | `app_server/server.py` | **In-tree.** `AppServer._dispatch` directly implements 15 methods; `app_server/__init__.py` exports `AppServer` |
+| Drift guards | `protocol:check` in the desktop CI job, plus `desktop/src/rpc/contract-inventory.test.ts` | **Live.** `protocol:check` fails if the generated file drifts from the schema; the inventory test fails if the declared/called method sets change, until the lists are deliberately updated |
 
-## Inventory (measured 2026-12-16 after W-70/W-71)
+## Commands
+
+```bash
+npm run protocol:generate   # regenerate desktop/src/generated/app-server.ts from protocol/app-server.schema.json
+npm run protocol:check      # fail if the generated file is stale (also run in the desktop CI job)
+npm --prefix desktop run typecheck
+```
+
+To change the contract: edit `protocol/app-server.schema.json`, run
+`npm run protocol:generate`, and commit schema and regenerated file together.
+There is no hand-maintenance path anymore; if `protocol:check` fails, regenerate.
+
+## Inventory (measured 2026-12-16 after W-70/W-71; re-verified with the W95 regeneration)
+
+Counts below are unchanged by schema recovery — regeneration did not add or
+remove declared methods.
 
 The executable source of truth is
 [`app_server/inventory_methods.py`](../app_server/inventory_methods.py). Run it
@@ -89,40 +109,42 @@ guard scope and therefore reports those two lifecycle methods in
 **implemented_not_declared (2):** `initialize`, `shutdown` (see scope note).
 
 The app-server source **exists** at `app_server/server.py` and implements 15
-methods through direct `_dispatch` comparisons. Schema recovery is unblocked.
-Full schema regeneration is **W95**, not this inventory lane.
+methods through direct `_dispatch` comparisons. Schema regeneration (**W95**)
+is **done**: the schema is committed at `protocol/app-server.schema.json` and
+byte-stable under `npm run protocol:check`. The **remaining gap is server
+implementation only**: 70 methods the desktop calls (listed under
+`called_not_implemented` below) have no in-tree implementation yet. Until they
+land, `inventory_methods.py --check` exits 1 by design; methods with no
+implementation must return explicit `unsupported` results — never fake data
+(ADR-0001).
 
 Rule for contributors: when the declared, called, or implemented sets move,
 rerun the script and update the inventory test lists in the same change. The
 script's JSON is the measured coverage report; the existing desktop test
 remains the drift guard until schema regeneration lands.
 
-## How the contract is maintained until recovery
+## How the contract is maintained
 
-1. **Hand-edit deliberately.** Small, reviewed changes to the generated
-   file, with the inventory test updated in the same commit when the
-   declared/called sets move.
+1. **Edit the schema, then regenerate.** Small, reviewed changes to
+   `protocol/app-server.schema.json`, followed by `npm run protocol:generate`,
+   committed together. The generated file is never hand-edited.
 2. **No invention.** Do not add declared methods speculatively; declare
    what a caller or the serving process actually uses.
 3. **Label the remainder.** Methods with no in-tree server implementation
    stay labelled via `docs/KNOWN-LIMITS.md` — never fake data (ADR-0001).
+4. **Keep both guards green.** `npm run protocol:check` (CI desktop job) and
+   the inventory test; rerun `app_server/inventory_methods.py` and update the
+   inventory lists when the declared/called/implemented sets move.
 
-## Recovery plan (in order, unchanged in substance)
+## Remaining work (in order)
 
-1. **Enumerate implemented methods (done).** The in-tree source at
-   `app_server/server.py` is parsed by `app_server/inventory_methods.py`; its
-   `_dispatch` currently implements 15 methods.
-2. **Declare the generator**: add `json-schema-to-typescript` to desktop
-   devDependencies; reconstruct JSON Schema starting from the 80 called
-   methods and their shared DTOs.
-3. **Regenerate and diff (W95)** against the hand-maintained types;
-   intentional differences land as one commit with the schema and restored
-   banner. Full regeneration is outside this inventory lane.
-4. **Replace the inventory guard** with `generate --check` in CI (desktop
-   job) once regeneration is byte-stable; keep the called/uncalled
-   inventory as the coverage report feeding `docs/KNOWN-LIMITS.md`.
-5. **Label the remainder**: methods with no implementation get an explicit
-   `unsupported` result — never fake data.
+1. **Implement the 70 called-but-unimplemented methods** in
+   `app_server/server.py` (the `called_not_implemented` list below), each with
+   an explicit `unsupported` result until real behaviour lands — never fake
+   data (ADR-0001).
+2. **Shrink the gap lists**: rerun `inventory_methods.py` as methods land and
+   update the counts above plus the inventory test lists in the same change,
+   feeding `docs/KNOWN-LIMITS.md`.
 
 ## Control-plane boundary (for contrast)
 
