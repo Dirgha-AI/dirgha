@@ -1,9 +1,20 @@
 # Cross-platform Dirgha Desktop installers (Tauri v2).
 #
-# A `desktop-v*` tag builds native bundles for macOS (arm64 .dmg), Linux
-# (.AppImage + .deb) and Windows (.msi + NSIS .exe), uploads them to a draft
-# GitHub Release, then attaches one combined SHA256SUMS.txt. No secret is
-# required for the build; signing keys are read from secrets only when present.
+# Production builds are triggered by a `desktop-v*` tag. They fail closed:
+# `desktop/scripts/validate-release-environment.py` requires the platform
+# signing credentials before anything is built, the Python app-server sidecar
+# is always built for production, and `desktop/scripts/verify-release-bundle.py`
+# verifies the finished installers (including the packaged sidecar) before
+# SHA256SUMS.txt is published.
+#
+# The ONLY way to build without signing credentials is an explicit
+# `workflow_dispatch` with `allow_unsigned_draft: true`. That run produces
+# clearly-labelled unsigned draft installers for smoke testing. A `desktop-v*`
+# tag always takes the production path: even a manual dispatch of a tag does
+# not fall back to unsigned.
+#
+# Releases are always drafts. Promotion to a published release is a manual
+# human step (see desktop/README.md); no job publishes a final desktop release.
 
 name: Release Dirgha Desktop (Tauri v2)
 
@@ -17,7 +28,12 @@ on:
         required: false
         type: string
       build_sidecar:
-        description: "Build the optional Python app-server sidecar (needs Python 3.12 + PyInstaller deps)"
+        description: "Build the Python app-server sidecar (always built for production runs; only affects unsigned drafts)"
+        required: false
+        default: false
+        type: boolean
+      allow_unsigned_draft:
+        description: "EXPLICIT OPT-IN: build unsigned draft installers without signing credentials (manual runs only; desktop-v* tags always require signing)"
         required: false
         default: false
         type: boolean
@@ -32,9 +48,6 @@ concurrency:
 env:
   NODE_VERSION: 24
   RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
-  # Sidecar is opt-in: a plain `desktop-v*` tag never depends on Python, so the
-  # release always produces complete installers and a checksum manifest.
-  BUILD_SIDECAR: ${{ inputs.build_sidecar == true || vars.DIRGHA_BUILD_SIDECAR == 'true' }}
 
 jobs:
   create-release:
@@ -66,12 +79,18 @@ jobs:
           - label: macos-aarch64
             os: macos-latest
             target: aarch64-apple-darwin
+            validator_platform: macos
+            verify_bundles: "dmg"
           - label: linux-x64
             os: ubuntu-22.04
             target: ""
+            validator_platform: linux
+            verify_bundles: "appimage deb"
           - label: windows-x64
             os: windows-latest
             target: ""
+            validator_platform: windows
+            verify_bundles: "nsis"
     runs-on: ${{ matrix.os }}
     permissions:
       contents: write
@@ -89,6 +108,78 @@ jobs:
         with:
           targets: ${{ matrix.target }}
 
+      # Production mode is the default and is forced for every tag run.
+      # An unsigned build exists only when a human dispatches the workflow
+      # with allow_unsigned_draft=true on a non-tag ref.
+      - name: Determine release mode
+        id: mode
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          ALLOW_UNSIGNED_DRAFT: ${{ inputs.allow_unsigned_draft }}
+          BUILD_SIDECAR_INPUT: ${{ inputs.build_sidecar }}
+          SIDECAR_VAR: ${{ vars.DIRGHA_BUILD_SIDECAR }}
+        run: |
+          set -euo pipefail
+          mode=production-signed
+          require_signing=true
+          require_sidecar=true
+          if [ "$REF_TYPE" != "tag" ] && [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$ALLOW_UNSIGNED_DRAFT" = "true" ]; then
+            mode=unsigned-draft
+            require_signing=false
+            if [ "$BUILD_SIDECAR_INPUT" = "true" ] || [ "$SIDECAR_VAR" = "true" ]; then
+              require_sidecar=true
+            else
+              require_sidecar=false
+            fi
+          fi
+          # A tag must never fall back to unsigned, even when dispatched
+          # manually with the draft opt-in enabled.
+          if [ "$REF_TYPE" = "tag" ]; then
+            mode=production-signed
+            require_signing=true
+            require_sidecar=true
+          fi
+          {
+            echo "mode=$mode"
+            echo "require_signing=$require_signing"
+            echo "require_sidecar=$require_sidecar"
+          } >> "$GITHUB_OUTPUT"
+          if [ "$mode" = "unsigned-draft" ]; then
+            echo "::warning::Unsigned draft build (explicit allow_unsigned_draft opt-in): no signing credentials required; installers will be unsigned and are not for distribution."
+          else
+            echo "Production-signed build: signing credentials are required and the Python sidecar will be built."
+          fi
+
+      # Fail closed before building: every secret validate-release-environment.py
+      # requires for this platform must be present. Production runs never
+      # proceed with missing credentials.
+      - name: Validate release environment (fail closed without credentials)
+        if: steps.mode.outputs.require_signing == 'true'
+        shell: bash
+        working-directory: desktop
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_UPDATER_PUBLIC_KEY: ${{ secrets.TAURI_UPDATER_PUBLIC_KEY || vars.TAURI_UPDATER_PUBLIC_KEY }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+          LINUX_GPG_PRIVATE_KEY: ${{ secrets.LINUX_GPG_PRIVATE_KEY }}
+          LINUX_GPG_KEY_ID: ${{ secrets.LINUX_GPG_KEY_ID }}
+          APPIMAGETOOL_SIGN_PASSPHRASE: ${{ secrets.APPIMAGETOOL_SIGN_PASSPHRASE }}
+        run: |
+          node scripts/run-python.mjs scripts/validate-release-environment.py --platform "${{ matrix.validator_platform }}"
+
+      - name: Unsigned draft notice (signing intentionally not checked)
+        if: steps.mode.outputs.require_signing != 'true'
+        run: |
+          echo "::warning::allow_unsigned_draft=true: building unsigned draft installers; signing credentials are intentionally not checked."
+
       - name: Install Tauri system dependencies (Linux)
         if: runner.os == 'Linux'
         run: |
@@ -105,10 +196,12 @@ jobs:
         working-directory: desktop
         run: node scripts/check-version.mjs
 
-      - name: Prepare optional Python sidecar
+      # Production builds always build the sidecar; a sidecar-free bundle is
+      # only possible in unsigned draft mode.
+      - name: Prepare Python sidecar (required for production builds)
         working-directory: desktop
         env:
-          DIRGHA_BUILD_SIDECAR: ${{ env.BUILD_SIDECAR }}
+          DIRGHA_BUILD_SIDECAR: ${{ steps.mode.outputs.require_sidecar }}
         run: node scripts/prepare-sidecar.mjs
 
       - name: Build and upload native installers
@@ -116,8 +209,9 @@ jobs:
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # All signing inputs are optional. Unset secrets expand to empty
-          # strings; the build still produces unsigned/ad-hoc signed bundles.
+          # Production runs have already validated that the platform
+          # credentials are present (see the validate step above).
+          # Unsigned draft runs simply build with whatever is available.
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
@@ -126,6 +220,11 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+          LINUX_GPG_PRIVATE_KEY: ${{ secrets.LINUX_GPG_PRIVATE_KEY }}
+          LINUX_GPG_KEY_ID: ${{ secrets.LINUX_GPG_KEY_ID }}
+          APPIMAGETOOL_SIGN_PASSPHRASE: ${{ secrets.APPIMAGETOOL_SIGN_PASSPHRASE }}
         with:
           projectPath: desktop
           tagName: ${{ env.RELEASE_TAG }}
@@ -134,6 +233,42 @@ jobs:
           prerelease: false
           generateReleaseNotes: true
           args: ${{ matrix.target != '' && format('--target {0}', matrix.target) || '' }}
+
+      # Verify the installers that were just built, before they are staged
+      # and before checksums are published. Production verification requires
+      # the packaged sidecar and checks signatures; sidecar-free verification
+      # exists only for unsigned drafts and is labelled as limited output.
+      - name: Verify release bundles
+        shell: bash
+        working-directory: desktop
+        env:
+          REQUIRE_SIDECAR: ${{ steps.mode.outputs.require_sidecar }}
+          REQUIRE_SIGNING: ${{ steps.mode.outputs.require_signing }}
+          VERIFY_BUNDLES: ${{ matrix.verify_bundles }}
+        run: |
+          set -euo pipefail
+          BUNDLE_ROOT="src-tauri/target/release/bundle"
+          if [ -n "${{ matrix.target }}" ] && [ ! -d "$BUNDLE_ROOT" ]; then
+            BUNDLE_ROOT="src-tauri/target/${{ matrix.target }}/release/bundle"
+          fi
+          SIDECAR_FLAG=""
+          if [ "$REQUIRE_SIDECAR" != "true" ]; then
+            SIDECAR_FLAG="--skip-sidecar"
+          fi
+          SIGNING_FLAGS=""
+          if [ "$REQUIRE_SIGNING" = "true" ]; then
+            case "${{ matrix.validator_platform }}" in
+              macos) SIGNING_FLAGS="--signed --notarized" ;;
+              *) SIGNING_FLAGS="--signed" ;;
+            esac
+          fi
+          for bundle in $VERIFY_BUNDLES; do
+            echo "Verifying bundle: $bundle (require_sidecar=$REQUIRE_SIDECAR, require_signing=$REQUIRE_SIGNING, bundle-root=$BUNDLE_ROOT)"
+            node scripts/run-python.mjs scripts/verify-release-bundle.py \
+              --bundle "$bundle" \
+              --bundle-root "$BUNDLE_ROOT" \
+              $SIDECAR_FLAG $SIGNING_FLAGS
+          done
 
       - name: Stage installers for the checksum job
         shell: bash
@@ -176,9 +311,34 @@ jobs:
             while IFS= read -r file; do sha256sum "$file"; done > ../SHA256SUMS.txt
           cat ../SHA256SUMS.txt
 
+      # This job only attaches checksums to the draft. If the release was
+      # already promoted by a human, refuse to mutate it.
+      - name: Refuse to finalize a non-draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          is_draft=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" --jq '.draft')
+          if [ "$is_draft" != "true" ]; then
+            echo "::error::Release $RELEASE_TAG is not a draft; refusing to attach production checksums to a published release."
+            exit 1
+          fi
+
       - name: Attach checksums to the draft release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release upload "$RELEASE_TAG" SHA256SUMS.txt \
             --repo "$GITHUB_REPOSITORY" --clobber
+
+      - name: Manual promotion note
+        run: |
+          {
+            echo "## Desktop release $RELEASE_TAG"
+            echo ""
+            echo "Installers were verified and checksums attached to a **draft** release."
+            echo "Promotion is manual only:"
+            echo '```bash'
+            echo "gh release edit $RELEASE_TAG --repo $GITHUB_REPOSITORY --draft=false"
+            echo '```'
+            echo "A human must inspect the artifacts (and, for unsigned drafts, treat them as non-distributable) before publishing."
+          } >> "$GITHUB_STEP_SUMMARY"

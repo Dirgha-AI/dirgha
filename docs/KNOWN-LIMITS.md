@@ -75,6 +75,29 @@ Budgets are measured on named hardware with published raw samples. The demo
 is timed on the host it runs on (see the pilot transcript); there is no
 universal SLA behind these numbers.
 
+## Desktop release signing
+
+The desktop installer pipeline (`.github/workflows/release-desktop.yml`)
+now fails closed for production tags: a `desktop-v*` tag build validates the
+platform signing credentials (`desktop/scripts/validate-release-environment.py`)
+before building, always builds the Python app-server sidecar, and verifies the
+finished installers — including the packaged sidecar, signatures and (on macOS)
+notarization — with `desktop/scripts/verify-release-bundle.py` before
+`SHA256SUMS.txt` is attached. Releases stay drafts; promotion is manual
+(`gh release edit <tag> --draft=false`). The only unsigned path is an explicit
+manual dispatch with `allow_unsigned_draft: true`, whose artifacts are unsigned
+and not for distribution. Full details: `desktop/README.md`.
+
+**Signed desktop installers are not yet proven.** No credentialed tag run has
+succeeded end-to-end, so no signed/notarized installer has been produced.
+Remaining blockers before that claim can be made: Windows certificate import
+(`desktop/scripts/import-windows-certificate.ps1`) and the release updater
+config overlay (`desktop/scripts/create-release-config.py` +
+`check-tauri-config.mjs`) are not wired into the release build; Linux AppImage
+signing has not been exercised on a credentialed runner; macOS notarization
+has not been exercised. Do not claim desktop signing or notarization works
+until a credentialed tag run succeeds and its bundles verify.
+
 ## Demo signing key
 
 Pilot-pack receipts are signed with a deterministic demo key derived from a
