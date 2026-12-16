@@ -19,6 +19,7 @@ import { TerminalPanel } from "../workbench/TerminalPanel";
 import { useCodeWorkbench } from "../workbench/useCodeWorkbench";
 import { ArtifactsPanel } from "./ArtifactsPanel";
 import { ChangesPanel } from "./ChangesPanel";
+import { CheckpointsPanel } from "./CheckpointsPanel";
 import { DetailsPanel } from "./DetailsPanel";
 import { FilesPanel } from "./FilesPanel";
 import { TestsPanel } from "./TestsPanel";
@@ -49,6 +50,7 @@ const tabs: DesktopInspectorTab[] = [
   "verify",
   "artifacts",
   "tests",
+  "checkpoints",
   "terminal",
   "details",
 ];
@@ -165,6 +167,7 @@ export function InspectorView({
     verify: t("inspector.tab.verify", "verify"),
     artifacts: t("inspector.tab.artifacts", "artifacts"),
     tests: t("inspector.tab.tests", "tests"),
+    checkpoints: t("inspector.tab.checkpoints", "checkpoints"),
     terminal: t("inspector.tab.terminal", "terminal"),
     details: t("inspector.tab.details", "details"),
   };
@@ -234,6 +237,9 @@ export function InspectorView({
             latestTurn={latestTurn}
             workbench={workbench}
           />
+        ) : null}
+        {tab === "checkpoints" ? (
+          <CheckpointsPanel runtime={runtime} threadId={thread?.id ?? null} />
         ) : null}
         {/* Sibling keys must differ: with one shared key React keeps the
             Artifacts panel mounted beside every other tab. */}

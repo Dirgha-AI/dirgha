@@ -423,8 +423,27 @@ const ZH_CN: Record<string, string> = {
   "inspector.tab.files": "文件",
   "inspector.tab.artifacts": "产物",
   "inspector.tab.tests": "测试",
+  "inspector.tab.checkpoints": "检查点",
   "inspector.tab.terminal": "终端",
   "inspector.tab.details": "详情",
+  "inspector.checkpoints.eyebrow": "会话快照",
+  "inspector.checkpoints.title": "检查点",
+  "inspector.checkpoints.refresh": "刷新",
+  "inspector.checkpoints.loading": "正在加载检查点…",
+  "inspector.checkpoints.loadingPreview": "正在加载预览…",
+  "inspector.checkpoints.empty": "此会话还没有保存的检查点。",
+  "inspector.checkpoints.noThread": "没有打开的会话。",
+  "inspector.checkpoints.messages": "共 {{count}} 条消息",
+  "inspector.checkpoints.restore": "恢复",
+  "inspector.checkpoints.delete": "删除",
+  "inspector.checkpoints.close": "关闭",
+  "inspector.checkpoints.restoreConfirm":
+    "将检查点{{label}}（共 {{count}} 条消息）恢复到当前会话吗？这些消息会追加到当前历史之后，已有历史会保留。",
+  "inspector.checkpoints.deleteConfirm":
+    "删除检查点{{label}}？这会移除快照文件，不会改变会话历史。",
+  "inspector.checkpoints.previewSummary": "共 {{count}} 条消息 · {{cwd}}",
+  "inspector.checkpoints.additiveNote":
+    "恢复会将这些消息追加到当前历史之后，已有历史会保留。",
   // Settings: visual credits
   "settings.credits.title": "视觉素材致谢",
   "settings.credits.body":

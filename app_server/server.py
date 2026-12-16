@@ -8,6 +8,12 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from .checkpoints import (
+    delete_checkpoint,
+    list_checkpoints,
+    read_checkpoint,
+    restore_checkpoint,
+)
 from .errors import RpcError
 from .kernel import KernelClient
 from .plugins import PluginCatalog
@@ -109,6 +115,26 @@ class AppServer:
             )
         if method == "plugins/remove":
             return self._plugins.remove(params["pluginId"])
+        if method == "checkpoint/list":
+            return {
+                "checkpoints": list_checkpoints(
+                    params.get("sessionId"), bool(params.get("all"))
+                )
+            }
+        if method == "checkpoint/read":
+            if not isinstance(params.get("id"), str):
+                raise RpcError(-32602, "checkpoint/read requires id")
+            return {"checkpoint": read_checkpoint(params["id"])}
+        if method == "checkpoint/restore":
+            if not isinstance(params.get("id"), str):
+                raise RpcError(-32602, "checkpoint/restore requires id")
+            if not isinstance(params.get("sessionId"), str):
+                raise RpcError(-32602, "checkpoint/restore requires sessionId")
+            return restore_checkpoint(params["id"], params["sessionId"])
+        if method == "checkpoint/delete":
+            if not isinstance(params.get("id"), str):
+                raise RpcError(-32602, "checkpoint/delete requires id")
+            return delete_checkpoint(params["id"])
         raise RpcError(-32601, f"method not found: {method}")
 
     # -- stdio loop -------------------------------------------------------
