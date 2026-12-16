@@ -80,6 +80,23 @@ export function targetOf(connection: ControlPlaneConnection): ControlPlaneTarget
   };
 }
 
+/**
+ * Hosted-message quota for the signed-in user/workspace, mirroring the
+ * server's QuotaView. Numeric fields the server did not send arrive as
+ * NaN so the UI renders an explicit "—" instead of a fabricated zero.
+ */
+export interface ChatQuota {
+  used: number;
+  limit: number;
+  remaining: number;
+  paid: boolean;
+  plan: string | null;
+}
+
+function finiteNumber(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : Number.NaN;
+}
+
 export function targetKey(target: ControlPlaneTarget): string {
   return `${target.baseUrl}|${target.authMode}|${target.token}`;
 }
@@ -206,6 +223,23 @@ export class ControlPlaneClient {
       throw new ControlPlaneError("invalid_response", "The session response has no workspaces.");
     }
     return body;
+  }
+
+  async chatQuota(workspaceId: string, signal?: AbortSignal): Promise<ChatQuota> {
+    const body = await this.request<unknown>(
+      `/api/v1/chat/quota?workspaceId=${encodeURIComponent(workspaceId)}`,
+      { signal },
+    );
+    if (!isRecord(body)) {
+      throw new ControlPlaneError("invalid_response", "The quota response has no data.");
+    }
+    return {
+      used: finiteNumber(body.used),
+      limit: finiteNumber(body.limit),
+      remaining: finiteNumber(body.remaining),
+      paid: body.paid === true,
+      plan: typeof body.plan === "string" && body.plan.length > 0 ? body.plan : null,
+    };
   }
 
   async traces(workspaceId: string, signal?: AbortSignal): Promise<TraceLedger> {
