@@ -1,0 +1,168 @@
+# Desktop native end-to-end smoke
+
+The native smoke drives the real Tauri debug binary through `tauri-driver` and
+`WebKitWebDriver`. It does not use Playwright's browser host as a substitute.
+
+## Status
+
+The harness is implemented and its local control-plane stub passes a protocol
+self-test. Native execution is **not yet proven** on the Windows authoring host:
+`tauri-driver`, `WebKitWebDriver`, and `xvfb-run` are unavailable there. No CI job
+is added until the Linux run passes.
+
+## Prerequisites (Linux)
+
+Use a Debian/Ubuntu-class host with:
+
+- Node.js 22.6+ and npm
+- Rust stable and Cargo
+- Tauri's Linux build dependencies
+- `tauri-driver`
+- `WebKitWebDriver`
+- `xvfb` when no display is available
+
+Example Ubuntu setup:
+
+```bash
+sudo apt-get update
+sudo apt-get install -y \
+  build-essential pkg-config libssl-dev libgtk-3-dev librsvg2-dev \
+  libayatana-appindicator3-dev libwebkit2gtk-4.1-dev \
+  webkit2gtk-driver xvfb
+cargo install tauri-driver --locked
+```
+
+`tauri-driver` is a Cargo binary; there is no npm package to add to the lockfile.
+The desktop dev dependency added for this harness is `@playwright/test` 1.59.1,
+matching the root lockfile's Playwright version.
+
+## Run
+
+From `desktop/`:
+
+```bash
+npm ci
+node scripts/run-native-e2e.mjs --rebuild
+```
+
+The single entry point:
+
+1. Checks the platform and prerequisites.
+2. Re-execs itself under `xvfb-run -a` when Linux has no display.
+3. Runs `npm run build:web` when the frontend or debug binary is missing, or when
+   `--rebuild` is supplied.
+4. Runs `cargo build --manifest-path src-tauri/Cargo.toml --bin dirgha-desktop
+   --locked`.
+5. Creates an isolated `HOME`, XDG directories, workspace, and evidence directory
+   under `desktop/test-results/native/run-*`.
+6. Starts `tauri-driver` on free loopback ports.
+7. Runs the Playwright `native` project.
+8. Stops the driver process group and writes a machine-readable result.
+
+Options:
+
+```bash
+# Reuse an existing debug binary.
+node scripts/run-native-e2e.mjs --skip-build
+
+# Validate only the stdio stub; this never starts a native window.
+node scripts/run-native-e2e.mjs --stub-self-test
+```
+
+To force Xvfb even when a display variable is present:
+
+```bash
+DIRGHA_NATIVE_E2E_FORCE_XVFB=1 node scripts/run-native-e2e.mjs --rebuild
+```
+
+## Flow under test
+
+`desktop/e2e/native.spec.ts` performs this sequence in the native window:
+
+1. Create a WebDriver session with `browserName: "wry"` and the debug application
+   path in `tauri:options.application`.
+2. Assert the page exposes `window.__TAURI_INTERNALS__`, is WebDriver-controlled,
+   and has the native window title.
+3. Assert the production `sidecar_status` IPC command reports `ready` and
+   `launchSource: "DEEPCODE_APP_SERVER_PATH"`.
+4. Wait for the seeded trusted workspace, create one Session through the UI, and
+   submit one prompt.
+5. Wait for the gated write request and click **Allow once**.
+6. Wait for the recorded receipt state and the `native-receipt.json` artifact in
+   the conversation.
+7. Read the artifact from disk, verify its action digest, and save native evidence.
+8. Quit the WebDriver session, which closes the app.
+
+The stub is launched through the existing production environment override
+`DEEPCODE_APP_SERVER_PATH`; no product test hook or product source change is used.
+It implements only the RPC methods needed for this flow and labels its state and
+receipt with `simulated: true` and `source: "native-e2e-stub"`.
+
+## Artifacts
+
+All native artifacts stay under `desktop/test-results/native/`:
+
+```text
+run-*/
+  result.json                 orchestrator status, commands, prerequisites, paths
+  playwright-results.json     Playwright JSON report
+  playwright.log              Playwright stdout/stderr
+  playwright-artifacts/
+    native-ready.png          native window before the turn
+    native-approval.png       native approval card
+    native-approved.png       receipt visible after approval
+    native-evidence.json      IPC, Session, approval, artifact, and receipt evidence
+  tauri-driver.log            driver stdout/stderr
+  stub-requests.jsonl         local stub RPC trace
+  stub-state.json             final stub state
+  native-receipt.json         simulated receipt artifact copied from the run
+```
+
+`latest.json` points at the most recent native run. A blocked prerequisite check
+writes `result.json` with `status: "blocked"` and exits with code 2.
+
+## What a pass proves
+
+- The debug Tauri binary builds and launches a native window on Linux.
+- Tauri IPC and the production sidecar launcher work in that binary.
+- The native WebKit WebDriver can locate and operate the real UI.
+- The UI can create a Session, submit a Turn, approve one gated action, render the
+  resulting receipt state, and show the evidence artifact.
+- The local stub's stdio RPC, event replay/live notification, approval, artifact,
+  and action-digest path is internally consistent.
+
+## What a pass does not prove
+
+- No production App Server, real model, network service, or product tool runs.
+- The receipt is simulated test evidence, not a production signature or a claim
+  that Lokahi policy evaluated a real action.
+- Installer, code-signing, notarization, updater, and packaged-resource behavior
+  are outside this smoke.
+- macOS and Windows native automation are outside this Linux harness.
+- A web-host Playwright pass is never reported as native success.
+
+## Linux acceptance command
+
+After the harness commit is available in the server checkout:
+
+```bash
+cd /root/dirgha-test/dirgha
+git checkout <harness-commit>
+cd desktop
+npm ci
+node scripts/run-native-e2e.mjs --rebuild
+```
+
+The expected result is `status: "passed"` in the newest
+`desktop/test-results/native/run-*/result.json`, with the three screenshots and
+`native-receipt.json` present. Only after that pass should a Linux-only CI job with
+a 20-minute timeout be added.
+
+## Windows verification limitation
+
+The authoring host is Windows. The normal entry point was run and returned
+`blocked` because the Linux native driver stack is unavailable. The stub-only
+self-test passed. The existing web-mode Playwright suite was also attempted as a
+sanity check; it fails before its browser flow because this checkout has no
+`deepcode` Python module/worker for `desktop/e2e/web.spec.ts` (`No module named
+deepcode`). That pre-existing web seam failure is not treated as a native result.

@@ -3,8 +3,12 @@ import { defineConfig } from "@playwright/test";
 export default defineConfig({
   testDir: "./e2e",
   workers: 1,
-  reporter: [["list"], ["json", { outputFile: "test-results/results.json" }]],
+  reporter: [
+    ["list"],
+    ["json", { outputFile: process.env.DEEPCODE_NATIVE_RESULTS_JSON ?? "test-results/results.json" }],
+  ],
   timeout: process.env.DEEPCODE_WEB_LIVE === "1" ? 360000 : 90000,
+  expect: { timeout: 15000 },
   use: {
     actionTimeout: 10000,
     headless: true,
@@ -15,4 +19,16 @@ export default defineConfig({
       ? { executablePath: process.env.DEEPCODE_CHROME_PATH }
       : {},
   },
+  projects: [
+    {
+      name: "web",
+      testMatch: "web.spec.ts",
+      use: { browserName: "chromium" },
+    },
+    {
+      name: "native",
+      testMatch: "native.spec.ts",
+      timeout: 120000,
+    },
+  ],
 });
