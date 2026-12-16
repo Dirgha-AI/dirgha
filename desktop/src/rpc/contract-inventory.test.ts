@@ -1,12 +1,12 @@
 /**
  * Desktop RPC contract inventory (see docs/PROTOCOL.md).
  *
- * The generated types in ../generated/app-server.ts are hand-maintained
- * until the server implementation and its JSON Schema land in-tree. This
- * test is the drift alarm that replaces the missing schema check: if the
- * declared method set changes, or the UI starts calling a previously
- * uncalled method, the test fails until a human updates the lists below
- * and records the change in docs/PROTOCOL.md.
+ * The generated types in ../generated/app-server.ts now come from the
+ * committed JSON Schema and are byte-checked by `npm run protocol:check`.
+ * This test is the independent coverage guard: if the declared method set
+ * changes, or the UI starts calling a previously uncalled method, it fails
+ * until a human updates the lists below and records the change in
+ * docs/PROTOCOL.md.
  */
 
 import { readFileSync, readdirSync, statSync } from "node:fs";
