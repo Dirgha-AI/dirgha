@@ -10,6 +10,14 @@ import type {
   RpcMethod,
   SidecarStatus,
 } from "./contracts";
+import {
+  isSafeRetryRequest,
+  notConnectedError,
+  requestTooLargeError,
+  resultUnknownError,
+  TransportError,
+  unsupportedCapabilityError,
+} from "./errors";
 
 // The service selects RPC_PROTOCOL; the session rides along as a second
 // subprotocol because browsers cannot set headers on a WebSocket handshake.
@@ -28,16 +36,7 @@ function storedSession(): string | null {
   }
 }
 
-export class BrowserRuntimeError extends Error implements BridgeError {
-  constructor(
-    readonly code: string,
-    message: string,
-    readonly retryable = false,
-    readonly data?: unknown,
-  ) {
-    super(message);
-  }
-}
+export class BrowserRuntimeError extends TransportError implements BridgeError {}
 
 interface Pending {
   socket: WebSocket;
@@ -45,7 +44,7 @@ interface Pending {
   reject(error: unknown): void;
   timer: ReturnType<typeof setTimeout>;
 }
-interface BrowserOptions {
+export interface BrowserOptions {
   chooseDirectory(): Promise<string | null>;
   buildId?: string;
   requestTimeout?: number;
@@ -232,7 +231,7 @@ export class BrowserRuntime implements ClientRuntime {
                   value.error.data?.code ?? "RPC_ERROR",
                   value.error.message,
                   value.error.data?.retryable === true,
-                  value.error.data?.details,
+                  value.error.data,
                 ),
               );
             else pending.resolve(value.result);
@@ -353,13 +352,7 @@ export class BrowserRuntime implements ClientRuntime {
   ): Promise<MethodResults[M]> {
     const socket = this.socket;
     if (!socket || socket.readyState !== WebSocket.OPEN)
-      return Promise.reject(
-        new BrowserRuntimeError(
-          "NOT_CONNECTED",
-          "Not connected; the request was not sent",
-          true,
-        ),
-      );
+      return Promise.reject(notConnectedError());
     if (this.pending.size >= 64)
       return Promise.reject(
         new BrowserRuntimeError(
@@ -374,12 +367,7 @@ export class BrowserRuntime implements ClientRuntime {
       new TextEncoder().encode(frame).length >
       (this.state.serverInfo?.capabilities.maxMessageBytes ?? 1024 * 1024)
     )
-      return Promise.reject(
-        new BrowserRuntimeError(
-          "REQUEST_TOO_LARGE",
-          "Request exceeds the service message limit",
-        ),
-      );
+      return Promise.reject(requestTooLargeError());
     return new Promise((resolve, reject) => {
       const timer = setTimeout(
         () => {
@@ -417,33 +405,22 @@ export class BrowserRuntime implements ClientRuntime {
   ): Promise<MethodResults[M]> {
     // Freeze the caller's intent once, before any response can be lost.
     const original = JSON.parse(JSON.stringify(params)) as MethodParams[M];
-    const policy = this.state.serverInfo?.capabilities.requestRetry;
-    const key = policy?.keyedMethods[method];
     const values = original as Record<string, unknown>;
     if (typeof values.projectId === "string" && this.projects.size < 500)
       this.projects.add(values.projectId);
-    const safe =
-      policy?.readMethods.includes(method) ||
-      (key &&
-        typeof values[key] === "string" &&
-        (values[key] as string).trim().length > 0);
+    const safe = isSafeRetryRequest(this.state.serverInfo, method, original);
     for (let attempt = 0; ; attempt++) {
       try {
         if (this.state.phase !== "ready") {
-          if (!safe)
-            throw new BrowserRuntimeError(
-              "NOT_CONNECTED",
-              "Not connected; the request was not sent",
-              true,
-            );
+          if (!safe) throw notConnectedError();
           await this.connect();
         }
         if (attempt > 0) {
-          const currentPolicy =
-            this.state.serverInfo?.capabilities.requestRetry;
-          const stillSafe =
-            currentPolicy?.readMethods.includes(method) ||
-            (key && currentPolicy?.keyedMethods[method] === key);
+          const stillSafe = isSafeRetryRequest(
+            this.state.serverInfo,
+            method,
+            original,
+          );
           if (!stillSafe)
             throw new BrowserRuntimeError(
               "RESULT_UNKNOWN",
@@ -460,13 +437,7 @@ export class BrowserRuntime implements ClientRuntime {
         const pending =
           error instanceof BrowserRuntimeError &&
           error.code === "INPUT_DELIVERY_PENDING";
-        if (lost && !safe)
-          throw new BrowserRuntimeError(
-            "RESULT_UNKNOWN",
-            `${method} may have been applied. Reconnect and inspect its state before trying again.`,
-            false,
-            { method },
-          );
+        if (lost && !safe) throw resultUnknownError(method);
         if (!safe || (!lost && !pending) || attempt >= 2) throw error;
         await new Promise((resolve) =>
           setTimeout(resolve, 250 * (attempt + 1)),
@@ -595,16 +566,10 @@ export class BrowserRuntime implements ClientRuntime {
     await navigator.clipboard.writeText(path);
   }
   async checkForUpdate(): Promise<null> {
-    throw new BrowserRuntimeError(
-      "HOST_ACTION",
-      "Update the service installation on its host machine",
-    );
+    throw unsupportedCapabilityError("checkForUpdate", "browser");
   }
   async installUpdate(): Promise<void> {
-    throw new BrowserRuntimeError(
-      "HOST_ACTION",
-      "Update the service installation on its host machine",
-    );
+    throw unsupportedCapabilityError("installUpdate", "browser");
   }
   async logout(): Promise<void> {
     try {

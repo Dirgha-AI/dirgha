@@ -26,6 +26,12 @@ const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
 
 type PendingResult = Result<Value, BridgeError>;
 
+struct PendingRequest {
+    sender: SyncSender<PendingResult>,
+    method: String,
+    safe: bool,
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BridgeError {
@@ -109,7 +115,7 @@ struct LaunchSpec {
 pub struct RpcBridge {
     app: AppHandle,
     process: Mutex<Option<SidecarProcess>>,
-    pending: Mutex<HashMap<u64, SyncSender<PendingResult>>>,
+    pending: Mutex<HashMap<u64, PendingRequest>>,
     next_id: AtomicU64,
     generation: AtomicU64,
     status: Mutex<SidecarStatus>,
@@ -269,11 +275,13 @@ impl RpcBridge {
             thread::sleep(Duration::from_millis(25));
         }
         self.force_kill();
-        self.fail_all(BridgeError::new(
-            "SIDECAR_STOPPED",
-            "the App Server has stopped",
-            true,
-        ));
+        self.fail_all(|request| {
+            if request.safe {
+                BridgeError::new("SIDECAR_STOPPED", "the App Server has stopped", true)
+            } else {
+                result_unknown(&request.method)
+            }
+        });
         self.update_status(SidecarStatus {
             phase: SidecarPhase::Stopped,
             message: None,
@@ -315,8 +323,16 @@ impl RpcBridge {
         timeout: Duration,
     ) -> PendingResult {
         let request_id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let safe = is_safe_retry(self.lock_status().server_info.as_ref(), method, &params);
         let (sender, receiver) = mpsc::sync_channel(1);
-        self.lock_pending().insert(request_id, sender);
+        self.lock_pending().insert(
+            request_id,
+            PendingRequest {
+                sender,
+                method: method.to_owned(),
+                safe,
+            },
+        );
 
         let message = json!({
             "jsonrpc": "2.0",
@@ -338,8 +354,8 @@ impl RpcBridge {
         if encoded.len() > MAX_MESSAGE_BYTES {
             self.lock_pending().remove(&request_id);
             return Err(BridgeError::new(
-                "RPC_MESSAGE_TOO_LARGE",
-                "request exceeds the App Server message limit",
+                "REQUEST_TOO_LARGE",
+                "Request exceeds the service message limit",
                 false,
             ));
         }
@@ -351,7 +367,7 @@ impl RpcBridge {
         let Some(stdin) = stdin else {
             self.lock_pending().remove(&request_id);
             return Err(BridgeError::new(
-                "SIDECAR_UNAVAILABLE",
+                "NOT_CONNECTED",
                 "the App Server is not running",
                 true,
             ));
@@ -378,14 +394,18 @@ impl RpcBridge {
             Ok(result) => result,
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 self.lock_pending().remove(&request_id);
-                Err(BridgeError::new(
-                    "RPC_TIMEOUT",
-                    format!("{method} did not respond before the timeout"),
-                    true,
-                ))
+                if safe {
+                    Err(BridgeError::new(
+                        "RESPONSE_TIMEOUT",
+                        format!("{method} did not respond before the timeout"),
+                        true,
+                    ))
+                } else {
+                    Err(result_unknown(method))
+                }
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => Err(BridgeError::new(
-                "SIDECAR_DISCONNECTED",
+                "CONNECTION_LOST",
                 "the App Server response channel closed",
                 true,
             )),
@@ -459,10 +479,10 @@ impl RpcBridge {
             }
         };
         if let Some(request_id) = message.get("id").and_then(Value::as_u64) {
-            let sender = self.lock_pending().remove(&request_id);
-            if let Some(sender) = sender {
+            let request = self.lock_pending().remove(&request_id);
+            if let Some(request) = request {
                 let result = response_result(&message);
-                let _ = sender.send(result);
+                let _ = request.sender.send(result);
             }
             return;
         }
@@ -476,11 +496,17 @@ impl RpcBridge {
             return;
         }
         let phase = self.status().phase;
-        self.fail_all(BridgeError::new(
-            "SIDECAR_DISCONNECTED",
-            "the App Server output stream closed",
-            true,
-        ));
+        self.fail_all(|request| {
+            if request.safe {
+                BridgeError::new(
+                    "CONNECTION_LOST",
+                    "the App Server output stream closed",
+                    true,
+                )
+            } else {
+                result_unknown(&request.method)
+            }
+        });
         match phase {
             SidecarPhase::Stopping | SidecarPhase::Stopped => {
                 self.update_phase(SidecarPhase::Stopped, None);
@@ -492,10 +518,10 @@ impl RpcBridge {
         }
     }
 
-    fn fail_all(&self, error: BridgeError) {
+    fn fail_all(&self, make_error: impl Fn(&PendingRequest) -> BridgeError) {
         let pending = std::mem::take(&mut *self.lock_pending());
-        for (_, sender) in pending {
-            let _ = sender.send(Err(error.clone()));
+        for (_, request) in pending {
+            let _ = request.sender.send(Err(make_error(&request)));
         }
     }
 
@@ -540,7 +566,7 @@ impl RpcBridge {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    fn lock_pending(&self) -> MutexGuard<'_, HashMap<u64, SyncSender<PendingResult>>> {
+    fn lock_pending(&self) -> MutexGuard<'_, HashMap<u64, PendingRequest>> {
         self.pending
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -555,6 +581,49 @@ impl RpcBridge {
     fn is_current_generation(&self, generation: u64) -> bool {
         self.generation.load(Ordering::Acquire) == generation
     }
+}
+
+/// A side-effecting request whose result is unknown: it may have been
+/// applied. Never reported as retryable; the caller must inspect state,
+/// exactly like the web adapter does (resultUnknownError in errors.ts).
+fn result_unknown(method: &str) -> BridgeError {
+    BridgeError::new(
+        "RESULT_UNKNOWN",
+        format!(
+            "{method} may have been applied. Reconnect and inspect its state before trying again."
+        ),
+        false,
+    )
+    .with_data(json!({"method": method}))
+}
+
+/// Whether the service's retry policy allows resending `method` after a
+/// lost response: a read method, or a keyed submission carrying a
+/// non-empty idempotency key. Mirrors the web adapter's rule
+/// (isSafeRetryRequest in desktop/src/rpc/errors.ts) so neither host
+/// auto-retries a side-effecting request.
+fn is_safe_retry(server_info: Option<&Value>, method: &str, params: &Value) -> bool {
+    let policy = server_info.and_then(|info| info.pointer("/capabilities/requestRetry"));
+    if let Some(read_methods) = policy
+        .and_then(|p| p.get("readMethods"))
+        .and_then(|r| r.as_array())
+    {
+        if read_methods.iter().any(|m| m.as_str() == Some(method)) {
+            return true;
+        }
+    }
+    if let Some(key) = policy
+        .and_then(|p| p.get("keyedMethods"))
+        .and_then(|k| k.get(method))
+        .and_then(|v| v.as_str())
+    {
+        return params
+            .get(key)
+            .and_then(|v| v.as_str())
+            .map(|s| !s.trim().is_empty())
+            .unwrap_or(false);
+    }
+    false
 }
 
 fn response_result(message: &Value) -> PendingResult {
@@ -572,7 +641,7 @@ fn response_result(message: &Value) -> PendingResult {
     let stable_code = data
         .get("code")
         .and_then(Value::as_str)
-        .unwrap_or("APP_SERVER_ERROR");
+        .unwrap_or("RPC_ERROR");
     let message = error
         .get("message")
         .and_then(Value::as_str)
@@ -753,5 +822,42 @@ mod tests {
     fn rejects_malformed_response() {
         let error = response_result(&json!({"jsonrpc": "2.0", "id": 1})).unwrap_err();
         assert_eq!(error.code, "INVALID_RPC_RESPONSE");
+    }
+
+    #[test]
+    fn falls_back_to_the_shared_rpc_error_code() {
+        let error = response_result(&json!({
+            "jsonrpc": "2.0",
+            "id": 9,
+            "error": {"code": -32603, "message": "internal error"}
+        }))
+        .unwrap_err();
+        assert_eq!(error.code, "RPC_ERROR");
+        assert_eq!(error.message, "internal error");
+        assert!(!error.retryable);
+    }
+
+    #[test]
+    fn safe_retry_follows_the_service_policy() {
+        let info = json!({"capabilities": {"requestRetry": {
+            "default": "never",
+            "readMethods": ["project/list"],
+            "keyedMethods": {"turn/start": "messageId"}
+        }}});
+        assert!(is_safe_retry(Some(&info), "project/list", &json!({})));
+        assert!(is_safe_retry(
+            Some(&info),
+            "turn/start",
+            &json!({"messageId": "x"})
+        ));
+        assert!(!is_safe_retry(
+            Some(&info),
+            "turn/start",
+            &json!({"messageId": "   "})
+        ));
+        assert!(!is_safe_retry(Some(&info), "settings/update", &json!({})));
+        assert!(!is_safe_retry(None, "project/list", &json!({})));
+        let no_policy = json!({"capabilities": {}});
+        assert!(!is_safe_retry(Some(&no_policy), "project/list", &json!({})));
     }
 }
