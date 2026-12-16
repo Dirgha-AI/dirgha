@@ -77,7 +77,11 @@ that a deterministic offline test cannot provide hermetically.
 
 1. **Branch on 0 vs non-zero first.** That split is stable everywhere.
 2. **For `--json` output, the envelope is the reason; the exit code is the
-   coarse class.** Check the payload (`status`, `valid`, …) and any named
+   coarse class.** `status`, `doctor`, `models list|info`, and `keys list`
+   emit `{ "ok": true, "data": … }` or
+   `{ "ok": false, "error": { "code", "message", "hint?" } }`. The launcher's
+   `doctor --json` fast path uses the same envelope around its diagnostic
+   report. Check the payload (`status`, `valid`, …) and any named
    failure code before deciding what to do — the mailbox failures are named
    in `docs/agent-bus.md` (`MAILBOX-TIMEOUT`, `MAILBOX-DUPLICATE`, …) and
    printed as `<CODE>: <message>` (`src/cli/subcommands/agent.ts:98-108`);

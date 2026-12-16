@@ -58,6 +58,7 @@ export const SUBCOMMAND_MANIFEST: readonly SubcommandManifestEntry[] = [
   entry("login", async () => (await import("./login.js")).loginSubcommand),
   entry("logout", async () => (await import("./logout.js")).logoutSubcommand),
   entry("setup", async () => (await import("./setup.js")).setupSubcommand),
+  entry("completion", async () => (await import("./completion.js")).completionSubcommand),
   entry("audit", async () => (await import("./audit.js")).auditSubcommand),
   entry("stats", async () => (await import("./stats.js")).statsSubcommand),
   entry("status", async () => (await import("./status.js")).statusSubcommand),

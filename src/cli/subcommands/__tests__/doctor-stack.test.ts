@@ -24,7 +24,11 @@ function parseNdjson(text: string): DoctorLine[] {
   return text
     .split("\n")
     .filter((line) => line.trim().startsWith("{"))
-    .map((line) => JSON.parse(line) as DoctorLine);
+    .flatMap((line) => {
+      const parsed = JSON.parse(line) as DoctorLine | { data?: { checks?: DoctorLine[] } };
+      if ("data" in parsed && Array.isArray(parsed.data?.checks)) return parsed.data.checks;
+      return [parsed as DoctorLine];
+    });
 }
 
 describe("dirgha doctor --strict with a stack present", () => {

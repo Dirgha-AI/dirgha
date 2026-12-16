@@ -251,7 +251,7 @@ export function formatGatewayListenError(error, { port, host }) {
  * Execute `dirgha doctor` combining v2.0 Sovereign Kernel + WASM + provider diagnostics
  * and TypeScript coding CLI status.
  */
-export async function runDoctor() {
+export async function runDoctor(options = {}) {
   const wasmCheck = await runWasmSelfCheck();
   const nativeBin = resolveNativeBinary();
   const nativeSizeBytes = nativeBin ? fs.statSync(nativeBin).size : null;
@@ -306,7 +306,8 @@ export async function runDoctor() {
     },
   };
 
-  console.log(JSON.stringify(report, null, 2));
+  const healthy = status !== "DEGRADED" && status !== "BROKEN";
+  console.log(JSON.stringify(options.envelope ? { ok: healthy, data: report } : report, null, 2));
   return report;
 }
 
@@ -395,13 +396,13 @@ async function main() {
       console.log(
         "usage: dirgha doctor [--json] [--strict] [--v1]\n" +
           "  Prints environment diagnostics (kernel, WASM gate, providers) as JSON.\n" +
-          "  --json     Accepted for symmetry; doctor output is always JSON.\n" +
+          "  --json     Emit {ok,data} around the diagnostic report.\n" +
           "  --strict   With a stack manifest present, gate on stack checks instead.\n" +
           "  --v1       Run the extended v1 diagnostic suite instead.",
       );
       return;
     }
-    const rep = await runDoctor();
+    const rep = await runDoctor({ envelope: args.includes("--json") });
     // READY (core healthy, optional native host absent) and HEALTHY exit 0;
     // only a failed core check (DEGRADED) exits 1.
     if (rep.status === "DEGRADED" || rep.status === "BROKEN") process.exit(1);
