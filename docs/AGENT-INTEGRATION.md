@@ -357,21 +357,21 @@ Branch on `0` versus non-zero first; then check the payload (`status`,
 normative exit-code table, including what each non-zero value means inside the
 verb that defines it, is in [EXIT-CODES.md](EXIT-CODES.md).
 
-The `--json` contract is still stabilising. Treat each verb's help and the
-exit-code table as the source of truth, and code against the stable guidance
-below rather than against any one verb's field order.
+`status`, `doctor`, `models list|info`, and `keys list` use the stable
+single-document envelope below. Other verbs are migrating; treat each verb's
+help and the exit-code table as the source of truth until they adopt the same
+shape.
 
-Intended stable shape for single-document `--json` output (example):
+Success (example):
 
 ```json
-{ "status": "ok", "exitCode": 0, "details": {} }
+{ "ok": true, "data": { "status": "READY" } }
 ```
 
-Failure payloads carry the same outcome field plus a named code, for
-example (example):
+Failure (example):
 
 ```json
-{ "status": "error", "code": "MAILBOX-TIMEOUT", "message": "no message delivered before the deadline" }
+{ "ok": false, "error": { "code": "NOT_FOUND", "message": "No model matched that id", "hint": "Run dirgha models list." } }
 ```
 
 Two rules hold for a caller:
