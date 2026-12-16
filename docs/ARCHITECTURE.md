@@ -1,154 +1,158 @@
-# Dirgha 2.0 — Architecture
+# Architecture
 
-A sovereign coding and physical-AI harness that adapts to your workflow without forcing governance overhead on solo developers. Headless one-shots, an Ink TUI, a readline REPL, parallel sub-agent fleets, DAG-chained sequential agents, remote MCP servers, Open GPU Cloud Market dispatch, and the Rust native kernel all run behind one launcher (`bin/dirgha.mjs`).
+Dirgha is a local-first execution harness for coding agents and physical-AI
+workflows: one governed action path — provider call, tool call, policy verdict,
+approval, receipt — reachable from five surfaces that share the same policy
+engine, the same evidence ledger and the same tell-the-truth rules. The CLI and
+TUI are the primary interface and work with no account and no server; the Tauri
+desktop app and the web console are visual clients over the same JSON-RPC shapes;
+a self-hostable control plane adds accounts, workspaces, signed policy manifests
+and a human approval queue; the lab SDK runs deterministic, offline experiments
+that can never actuate hardware. Nothing here is a hosted service you must adopt:
+the local path is complete on its own, and every remote surface is optional.
 
-## Purpose
+## The five surfaces
 
-Engineers ship working code and reliable autonomous systems. Dirgha pairs a fast TypeScript agent loop (`src/`) with a Rust micro-kernel (`crates/`, 24 MCP tools) and an optional WebAssembly safety gate (`lokahi_gate.wasm`). Solo developers default to `--profile developer` (zero governance friction), while teams and regulated enterprises enable Lokahi enforcement, Arniko SARIF scanning, Ahimsa impact manifests, and immutable Org Policy Locks (`/etc/dirgha/policy.json`).
+| Surface | Entry point | Transport | Auth | Primary users |
+|---|---|---|---|---|
+| **CLI / TUI** | `bin/dirgha.mjs` → `src/cli/main.ts`; verb list lives in `src/cli/help-text.ts` | Process stdio (text or NDJSON with `--json`); files under `~/.dirgha`; loopback HTTP only for `dirgha web` | Provider keys from the environment or `~/.dirgha/keys.json`; no Dirgha account | Solo developers, CI jobs, headless automation |
+| **Desktop** | `desktop/src` (React 19 + Tauri v2), sidecar in `app_server/` | JSON-RPC 2.0 over stdio between the Tauri command layer and the sidecar (`invoke("rpc_request", …)`) | Local process boundary plus the workspace `TrustState`; no account | Engineers reviewing diffs, terminals and approvals in one window |
+| **Web console + marketing** | `npm run build:web` bundle served by the control plane's `STATIC_DIR`; a Capacitor shell wraps the hosted PWA; the marketing site is not built from this repository | WebSocket `/api/rpc` for RPC, HTTP for the rest, SSE for live events | `dirgha_session` HttpOnly cookie + `x-dirgha-csrf`, or `Authorization: Bearer drg_live_…`; roles `owner` > `admin` > `approver` > `viewer` | Approvers, workspace admins, auditors; the marketing site only calls `POST /api/v1/leads` |
+| **Control plane** | `packages/control-plane/src/server.ts`, `127.0.0.1:4100` | HTTP JSON plus SSE (`/api/v1/events`); ACP (JSON-RPC 2.0 over stdio) to one operator-configured agent | Cookie + CSRF, bearer tokens, GitHub/Google OAuth, generic OIDC SSO | Platform operators, approvers, evidence recipients |
+| **Lab SDK** | `packages/lab-sdk` (`dirgha-lab-sdk` bin and TypeScript API) | None — JSON files in, exactly one JSON value out | None; evidence verifies with an HMAC or a public key, and unsigned development evidence must be opted into | Lab and robotics engineers, QC reviewers |
 
-It is **free-tier and local-first**: the same machinery runs on local Ollama / llama.cpp models, OpenRouter `:free` tiers, or enterprise BYOK endpoints, with a 4-tier failover cascade that swaps a failed model without losing the partial transcript.
+The CLI verb list is a single exported constant, quoted here rather than
+paraphrased: `ask "<prompt>"`, `chat "<prompt>"`, `demo [--keep] [--json]`,
+`web [--port=<n>] [--json]`, `policy <keygen|init|sign|verify|approve|evidence>`,
+`verify "<goal>" --accept "<cmd>"`, `desktop [--port=<n>] [--dev]`. The full set
+lives in `src/cli/help-text.ts`; that file is the source of truth and this page
+does not restate a count of it.
 
-## Core Design Principles
-
-1. **Progressive governance (zero forced friction).** `developer` profile defaults to `lokahi: off`, `arniko: false`, `gpuMarket: true`. Teams opt in via `--profile team|enterprise|robotics` or lock policy fail-closed via `/etc/dirgha/policy.json`.
-2. **Fail-closed when enforced.** When Lokahi is in `enforce` mode, `createToolExecutor` evaluates real tool payloads (shell command, file path, browser URL, git args, GPU jurisdiction/spend) through `lokahi_gate.wasm` and optional Lokahi/Ahimsa manifests; missing or failing gates refuse execution.
-3. **Adapt to workflows; don't fork dirgha.** Skills, themes, hooks, MCP servers, **TypeScript / ESM extensions**, and **third-party GPU cloud providers** (`specs/GPU_PROVIDER_SCHEMA.json`) are loadable artifacts, not patches.
-4. **Every model. Every wire. Every transport.** OpenAI chat-completions, Anthropic messages, Gemini generate, MCP stdio, MCP HTTP/SSE — one factory, providers as config blobs.
-5. **Failover is multi-tier and lossless.** A 4-tier cascade (user → same-family → registry → free fallback) keeps the agent alive with mid-session transcript resume and stall abort.
-6. **Multi-key BYOK with cooldown rotation.** Rate-limited keys cool out automatically while the next-priority key takes over.
-7. **Crash-safe persistence & hardened boundaries.** Append-only JSONL sessions, symlink-safe workspace containment, fail-closed IPv6/DNS SSRF guard, OS-CSPRNG cryptographic keys, and strict sandbox fail-closed mode.
-8. **Honest execution.** Tools never fabricate passing audits, SAT dossiers, or scanner findings; demo tools explicitly mark `"simulated": true`.
-
-## What Dirgha 2.0 Includes
-
-- **Terminal coding agent:** `dirgha "prompt"` (one-shot), `dirgha` (Ink TUI), `dirgha resume <id>`, `dirgha fleet launch <goal>`, `dirgha fleet dag ...`, `dirgha verify "<goal>" --accept "<cmd>"`.
-- **29 built-in tools:** `fs_read`, `fs_write`, `fs_edit`, `fs_ls`, `shell`, `search_grep`, `search_glob`, `git`, `github`, `browser`, `checkpoint`, `cron`, `task`, `gpu_compute`, LSP lookups, media/web tools, and MCP tools.
-- **37 CLI subcommands + 20 interactive slash commands** across `act`, `plan`, `verify`, and `ask` modes.
-- **Open GPU Cloud Market (`src/gpu/`):** Multi-cloud GPU orchestration (`dirgha gpu providers|certify|register|remove`) with SSRF-safe third-party provider certification, residency filtering, and hourly budget limits.
-- **Arniko & Ahimsa Bridges:** Opt-in `dirgha scan --sarif` security scanning (`gitleaks`, `semgrep`, `trivy`) and Ahimsa-to-Lokahi manifest compilation.
-- **Rust Native Kernel (`crates/`):** 24 MCP tools, bearer-authenticated local Cockpit (`data/cockpit.html`), CycloneDX SBOM/OpenVEX (`dtrack-rs`), hash-chained ledger (`arniko-audit`), and MuJoCo robotics evaluation sidecar.
-
-## Directory Layout
-
-```
-bin/
-└── dirgha.mjs        unified CLI launcher (TS agent + Rust kernel + doctor)
-crates/               Rust workspace (dirgha-core, lokahi-gate, arniko-audit, memory-mgp, llm-router, agent-loop, flywheel-engine, dtrack-rs, native-host, dirgha-cluster)
-specs/                JSON Schemas & Rust adapter traits (incl. GPU_PROVIDER_SCHEMA.json)
-src/
-├── kernel/           agent loop, message types, event stream, projection
-├── safety/           modules-config, lokahi-runtime, policy (WASM gate), ahimsa-bridge
-├── security/         builtin secret scanner, skill scanner (scan engine lives in modules/arniko/)
-├── modules/arniko/   scan profiles, local scan engine + SARIF v2.1.0, findings evidence adapter
-├── gpu/              Open GPU Cloud Market (RunPod/Modal/Lambda/Vast + third-party provider-spec)
-├── providers/        wire transports + provider classes; rate-limit middleware
-├── intelligence/     model catalogue, cost tracker, error classifier, models refresh
-├── auth/             keystore + keypool (multi-key, cooldown) + providers registry
-├── context/          soul, primer, git-state, mode, mode-enforcement, compaction, ledger, session
-├── audit/            append-only JSONL writer + reader subcommand
-├── extensions/       loadable plugin API (registerTool / registerSlash / registerSubcommand / on)
-├── tools/            registry + 29 built-in tools (incl. gpu_compute) + task subagent dispatcher
-├── mcp/              client + stdio + HTTP/SSE transports + bearerProvider rotation
-├── skills/           agentskills.io frontmatter loader + matcher + runtime
-├── subagents/        delegator + pool for the `task` tool
-├── fleet/            parallel git-worktree dispatch
-├── hooks/            registry + AgentHooks shape + config-bridge
-├── cli/              entry points (main, interactive, 37 subcommands, 20 slashes)
-└── tui/              Ink TUI with <Static> transcript + StatusBar
-```
-
-## How a one-shot turn flows
+## Agent execution path
 
 ```
-$ dirgha "implement log-histo per SPEC.md" -m hy3
-   │
-   ▼ cli/main.ts
-   ├─ parseFlags + resolveModelAlias        (kimi → moonshotai/kimi-k2-instruct, etc.)
-   ├─ hydrateEnvFromPool                     (multi-key BYOK, cooldown-aware)
-   ├─ hydrateEnvFromKeyStore                 (legacy single-slot)
-   ├─ loadExtensions(~/.dirgha/extensions)   (user plugins register tools / slashes / hooks)
-   ├─ loadSoul, loadProjectPrimer, resolveMode, loadSkills + matchSkills
-   ├─ providers.forModel  ◀────── construction-time failover
-   ├─ createCostTracker, createErrorClassifier
-   ├─ buildAgentHooksFromConfig ⊕ enforceMode
-   ├─ createCompactionTransform              (75% trigger; prints `[compacted]` banner)
-   ├─ SubagentDelegator + register `task` tool
-   ▼
-runAgentLoop (kernel/agent-loop.ts)
-   ├─ for each turn:
-   │    ├─ beforeTurn hook (continue / abort)
-   │    ├─ contextTransform (compaction + skills injection)
-   │    ├─ provider.stream(req) ──── chunks → events
-   │    ├─ for each tool_use:
-   │    │    ├─ beforeToolCall hook (mode-enforce + user) — can veto
-   │    │    ├─ toolExecutor.execute(call, signal)
-   │    │    └─ afterToolCall hook (rewrite)
-   │    └─ afterTurn hook (usage)
-   └─ stopReason: end_turn | tool_use | max_turns | error | aborted
-   ▼
-runtime failover (mid-session): if stopReason=error and a fallback is registered, swap and resume from result.messages with maxTurns − turnCount remaining
-   ▼
-persist: session.append(message) for every new message + appendAudit(turn-end)
-   ▼
-exit
+composer (desktop/web)  or  CLI prompt
+        │
+        ▼  RPC  (JSON-RPC over stdio, or WebSocket /api/rpc)
+  kernel/agent-loop.ts  ──►  context transform (soul, primer, skills, compaction)
+        │
+        ▼
+  providers/*  ──►  one wire transport (chat-completions, messages, generate, local llama.cpp)
+        │
+        ▼
+  tool_use block
+        │
+        ▼
+  safety/policy.ts  ──►  WASM capability gate + host rules + shipped rules
+        │                    ALLOW ─────────────► execute
+        │                    REFUSE ────────────► return reason to the model
+        │                    ESCALATE ──────────► approval (below)
+        ▼
+  approval-bus / control-plane approvals  ──►  decision, bound to the action digest
+        │
+        ▼
+  evidence ledger  ──►  hash chain ──►  signed receipt ──►  evidence bundle
 ```
 
-## Test floor
+Three properties are deliberate. The gate runs *before* the tool executes and a
+missing gate refuses rather than falls open. An approval is bound to the digest
+of the exact `{tool, input}` payload, so a ticket minted for one action cannot be
+replayed against another. Every decision lands in the chain before the next turn
+starts, so the transcript and the evidence cannot disagree.
 
-`npm test` runs the deterministic offline suite: TypeScript unit and gateway tests plus the launcher routing tests. Live API probes, npm registry access, and host-specific symlink tests are isolated under `npm run test:e2e`. No row in the parity matrix closes without a test that locks it in.
+## The protocol seam
 
-## Extending dirgha
+There are two contracts and one honest caveat.
 
-Drop an ESM module at `~/.dirgha/extensions/<name>/index.mjs`:
+**Desktop contract.** `desktop/src/generated/app-server.ts` defines the JSON-RPC
+2.0 method surface; `desktop/src/rpc/contracts.ts` derives `RpcMethod`,
+`MethodParams` and `MethodResults` from it, so a client cannot name a method that
+the generator did not emit. Requests, successes, failures (with `code`,
+`retryable`, `correlationId`) and notifications are all typed from that one file.
 
-```js
-export default async function (api) {
-  api.registerTool({
-    name: "deploy",
-    description: "Deploy to staging",
-    inputSchema: { type: "object", properties: { env: { type: "string" } } },
-    execute: async (input) => ({
-      content: "deployed",
-      isError: false,
-      durationMs: 0,
-    }),
-  });
-  api.registerSlash({
-    name: "stats",
-    description: "project stats",
-    handler: () => "OK",
-  });
-  api.on("turn_start", (ev) => {
-    /* observe every turn */
-  });
-}
-```
+**Control-plane contract.** HTTP JSON under `/api/v1/…`, documented endpoint by
+endpoint in `packages/control-plane/README.md`, with the web client's copy of the
+types in the `dirgha-web` console's `controlPlaneContract.ts`. Contract deltas are
+additive and pasted into that file; no existing request or response shape is
+changed in place.
 
-The loader awaits async default exports. Extension errors are isolated — a broken extension is named on stderr but doesn't break the rest of the CLI.
+**The caveat.** The desktop schema *source* is not in this tree. The generated
+`app-server.ts` is checked in, but there is no generator, no codegen script and
+no JSON Schema to regenerate it from, so a method can drift between the schema
+and the implementation with nothing failing. `docs/KNOWN-LIMITS.md` records the
+consequence: the contract defines 111 RPC methods, 4 of 16 sampled methods are
+implemented in the desktop server, and unimplemented states are labelled in the
+UI rather than filled with plausible data. Treat this as a gap, not a design.
 
-## Authoring a skill
+## Data and evidence
 
-Drop `~/.dirgha/skills/<name>/SKILL.md`:
+- **Sessions** are append-only JSONL under `~/.dirgha`, with SQLite state for
+  indexes, mailbox and agent tasks; `dirgha undo`, `compact` and
+  `export-session` operate on that store, never on a live process's memory.
+- **Audit log** is append-only, hash-chained JSONL whose entry kinds are
+  `tool_call`, `approval`, `policy_decision`, `model_call`, `session_start`,
+  `session_end` and `error`; it is read back by `dirgha audit list|tail|search` and
+  `dirgha cost`.
+- **The canonical record** is a `dirgha.decision-receipt/1` receipt: action id and
+  digest, decision (`ALLOW|DENY|INDETERMINATE|ESCALATE`), reason code, policy,
+  approvals, obligations, evidence references, issuer fingerprint, per-field
+  digests and an Ed25519 signature over the RFC 8785 canonical payload.
+- **Evidence bundles** are `dirgha.evidence-bundle/1` exports with a signed
+  checkpoint (`count`, `headDigest`, `chainDigest`), so truncation fails
+  verification instead of passing silently. A tampered bundle names the field
+  that changed. One receipt also exports as a DSSE envelope that verifies
+  offline; that is an evidence-envelope slice, not a certified SCITT profile.
+- **Parallel surfaces exist and are documented, not merged.** `src/evidence/SURFACES.md`
+  states exactly what the gateway ledger, the Rust host receipt and the policy
+  trace each emit, and that their verdict vocabularies and key encodings differ.
+  They are not interchangeable, and no proof transfers between them.
 
-```markdown
----
-name: my-skill
-description: Use when the user asks about X
-triggers:
-  keywords: [foo, bar]
----
+A valid signature proves integrity and authorship. It does not prove that a
+decision was wise, and Dirgha is not the auditor — it produces evidence an
+auditor can check offline.
 
-# My skill
+## Deployment shapes
 
-Step 1. Do this.
-Step 2. Then that.
-```
+| Shape | What it is | Bound |
+|---|---|---|
+| Local single host | The default. CLI, TUI, desktop and control plane on one machine, state in `~/.dirgha` and one SQLite file | The only supported shape for the pilot scope |
+| Container image | `deploy/Dockerfile`: pinned distroless Node 22, uid `65532`, one writable volume at `/data`, read-only root; `DIRGHA_REQUIRE_DEPLOY_ENV=1` exits `78` naming a missing variable instead of failing on the first request | One container, one writer |
+| Helm | `deploy/helm/dirgha`: non-root, read-only root, capabilities dropped, probes on `/api/health`, NetworkPolicy, org policy lock mountable at `/etc/dirgha/policy.json` | Default `replicaCount: 1` |
+| Cloud templates | `deploy/aws`, `deploy/azure`, `deploy/gcp` — the same image digest in all three, secret store and durable volume supplied per platform | One task or one Cloud Run instance (`maxScale: 1`) |
 
-Or install from a git repo:
+**There is no HA claim.** `docs/KNOWN-LIMITS.md` states it plainly: one host, no
+failover claim, no multi-tenant isolation proof beyond local tests. The Helm
+enterprise overlay ships `replicaCount: 3` and a Postgres DSN reference, but the
+server's store is SQLite through `node:sqlite` and the code has no Postgres
+driver, so reading that overlay as a high-availability deployment would be
+reading it wrong. Multiple writers against one SQLite file is a corruption
+path, not a scale-out plan; anything larger needs a design pass first.
 
-```bash
-dirgha skills install https://github.com/user/awesome-pack
-dirgha skills list
-```
+## Where to change what
 
-Compatible with the [agentskills.io](https://agentskills.io) frontmatter standard.
+| Feature slice | Directory |
+|---|---|
+| CLI verbs, flags, help text | `src/cli/` (`help-text.ts` is the top-level source of truth) |
+| TUI rendering and status bar | `src/tui/` |
+| Agent loop, message types, event stream | `src/kernel/` |
+| Wire transports and provider classes | `src/providers/` |
+| Model catalogue, cost tracking, failover | `src/intelligence/`, `src/auth/` |
+| Policy gate, approvals, traces, demo engine | `src/safety/` |
+| Tools registry and built-in tools | `src/tools/` |
+| MCP client and transports | `src/mcp/` |
+| Sessions, memory, compaction, projection | `src/context/`, `src/state/` |
+| Audit log writer and reader | `src/audit/` |
+| Receipts, bundles, checkpoints, DSSE | `src/evidence/` |
+| Skills, extensions, hooks | `src/skills/`, `src/extensions/`, `src/hooks/` |
+| Fleet, sub-agents, orchestrator | `src/fleet/`, `src/subagents/`, `src/orchestra/` |
+| Gateway, host transport, cluster | `src/gateway/`, `src/connect/`, `src/cluster/` |
+| Desktop UI, RPC client, protocol types | `desktop/src/` (`rpc/contracts.ts`, `generated/app-server.ts`) |
+| Desktop sidecar (JSON-RPC service) | `app_server/` |
+| Control-plane routes, policy signing, approvals | `packages/control-plane/src/` |
+| Lab workflows and evidence | `packages/lab-*` |
+| Rust kernel, policy gate, host daemon | `crates/` |
+| Container, Helm, cloud templates | `deploy/` |
+| This document's limits | `docs/KNOWN-LIMITS.md` |
+
+Decision records live in `docs/adr/`: the protocol contract, per-surface approval
+state machines, and billing mock isolation.
