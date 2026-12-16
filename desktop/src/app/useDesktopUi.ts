@@ -21,6 +21,7 @@ export type DesktopInspectorTab =
   | "verify"
   | "artifacts"
   | "tests"
+  | "checkpoints"
   | "terminal"
   | "details";
 /** The right side pane's own tabs (T-236); Overview hosts the inspector. */

@@ -173,6 +173,10 @@ export interface MethodParams {
   "workflow/respond": WorkflowRespondParams;
   "artifact/list": ThreadReadParams;
   "artifact/read": ArtifactReadParams;
+  "checkpoint/list": CheckpointListParams;
+  "checkpoint/read": CheckpointReadParams;
+  "checkpoint/restore": CheckpointRestoreParams;
+  "checkpoint/delete": CheckpointDeleteParams;
   "approval/respond": ApprovalRespondParams;
   "event/replay": EventReplayParams;
   "file/list": FileListParams;
@@ -741,6 +745,38 @@ export interface ArtifactReadParams {
   /** Resume position for progressive reads; omitted starts a fresh read. */
   offset?: number;
 }
+export interface CheckpointListParams {
+  sessionId?: string;
+  all?: boolean;
+}
+export interface CheckpointReadParams {
+  id: string;
+}
+export interface CheckpointRestoreParams {
+  id: string;
+  sessionId: string;
+}
+export interface CheckpointDeleteParams {
+  id: string;
+}
+export interface CheckpointSummary {
+  id: string;
+  sessionId: string;
+  createdAt: string;
+  label?: string | null;
+  cwd: string;
+  messageCount: number;
+  bytes: number;
+}
+export interface CheckpointFile {
+  id: string;
+  sessionId: string;
+  createdAt: string;
+  label?: string | null;
+  cwd: string;
+  messageCount: number;
+  messages: JsonValue[];
+}
 export interface ApprovalRespondParams {
   approvalId: string;
   decision: ApprovalDecision;
@@ -1036,6 +1072,19 @@ export interface MethodResults {
     truncated: boolean;
     directory: boolean;
     nextOffset?: number | null;
+  };
+  "checkpoint/list": {
+    checkpoints: CheckpointSummary[];
+  };
+  "checkpoint/read": {
+    checkpoint: CheckpointFile;
+  };
+  "checkpoint/restore": {
+    checkpoint: CheckpointSummary;
+    restoredCount: number;
+  };
+  "checkpoint/delete": {
+    deletedId: string;
   };
   "approval/respond": {
     approval: Approval;
