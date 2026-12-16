@@ -19,11 +19,14 @@ import { canonicalizeJcs, sha256Hex } from "../src/lib/crypto.ts";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const CLI_ROOT = process.env.DIRGHA_CLI_ROOT?.trim() || REPO_ROOT;
+const FIXTURE_SAMPLES = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "samples");
 const SAMPLES =
   process.env.DIRGHA_SAMPLES_DIR?.trim() ||
-  (existsSync("/opt/dirgha-web/public/samples")
-    ? "/opt/dirgha-web/public/samples"
-    : "D:/Projects/Public/release/suite-launch-2026-11-28/dirgha-web/public/samples");
+  (existsSync(join(FIXTURE_SAMPLES, "sample-arniko.sarif"))
+    ? FIXTURE_SAMPLES
+    : existsSync("/opt/dirgha-web/public/samples")
+      ? "/opt/dirgha-web/public/samples"
+      : "D:/Projects/Public/release/suite-launch-2026-11-28/dirgha-web/public/samples");
 
 // Build the real CLI during file load when dist/ is missing; if that is
 // impossible the chain test named-skips with needs_built_cli.
