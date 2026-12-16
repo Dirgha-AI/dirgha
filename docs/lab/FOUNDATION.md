@@ -116,6 +116,20 @@ The offline lab gate is `npm run test:lab`; the type gate is `npm run typecheck:
 - Crash-safety and disaster-recovery tests prove a failed apply leaves prior state bytes unchanged.
 - `fleet apply` and `fleet restore` CLI commands. OTA to real hardware and network transport remain human-gated.
 
+## Wave 14 extraction tooling
+
+- `scripts/lab-extract.mjs`: stages a standalone copy of a Lab package in a temp directory, rewrites relative imports, and typechecks it.
+- `--with-dependencies` links sibling packages; without it, internal dependencies are reported as externals.
+- Refuses unknown packages and output paths inside or containing the repository.
+- Creating or pushing standalone repositories remains human-gated.
+
+## Wave 20 release candidate
+
+- `docs/lab/RELEASE-CANDIDATE.md`: acceptance matrix, version policy, known limitations and checklist.
+- `docs/lab/MIGRATION.md`: additive-change and upgrade notes.
+- `docs/lab/OPERATIONS-RUNBOOK.md`: install, upgrade, keys, evidence, update/rollback, incident response and troubleshooting.
+- No version bump, tag, push or publish was performed.
+
 ## Non-goals
 
 This foundation does not add hardware adapters, actuation, network calls, lab scheduling, or autonomous campaigns. Those belong to later waves and must pass the frozen contracts first.

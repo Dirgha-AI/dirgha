@@ -28,6 +28,12 @@
 - Wave 10 one-command offline demo covering the complete Lab loop.
 - Wave 11 release hardening: 60-protocol library, deterministic Lab SBOM gate,
   and local signed OTA apply/rollback with disaster-recovery drills.
+- Waves 12-19: operations console, fleet update agent, fluorescence assay and
+  templates, schedule optimization, security self-audit and secrets scanner,
+  developer tutorials and driver template, benchmark suite, tenancy/RBAC/audit
+  export/entitlements.
+- Wave 14 extraction tooling and Wave 20 release-candidate documents
+  (acceptance matrix, migration notes, operations runbook). No version change.
 
 ### Fixed
 
