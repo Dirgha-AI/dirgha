@@ -73,6 +73,15 @@ export class Router {
   list(): Array<{ method: HttpMethod; pattern: string }> {
     return this.routes.map((route) => ({ method: route.method, pattern: route.pattern }));
   }
+
+  /**
+   * The registered route table without handlers, as a fresh copy. This is the
+   * only thing the OpenAPI builder is allowed to read, so the published schema
+   * can never drift from the routes the server actually answers.
+   */
+  describe(): Array<{ method: HttpMethod; pattern: string }> {
+    return this.routes.map((route) => ({ method: route.method, pattern: route.pattern }));
+  }
 }
 
 function matchSegments(pattern: string[], path: string[]): Record<string, string> | undefined {
