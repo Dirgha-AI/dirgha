@@ -17,23 +17,35 @@ from pathlib import Path
 
 DESKTOP_ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY_ROOT = DESKTOP_ROOT.parent
+UPSTREAM_ROOT = REPOSITORY_ROOT / "app_server" / "_upstream"
 BUILD_ROOT = DESKTOP_ROOT / "build" / "sidecar"
 DIST_ROOT = BUILD_ROOT / "dist"
 APP_SERVER_ROOT = DIST_ROOT / "deepcode-app-server"
 SIDECAR_ENV_ROOT = BUILD_ROOT / ".venv"
 BUNDLED_DATA = (
     (REPOSITORY_ROOT / "app_server" / "web_assets", "app_server/web_assets"),
+    # Keep the legacy top-level resources used by local compatibility code.
     (
         REPOSITORY_ROOT / "core" / "application" / "goal_prompts",
         "core/application/goal_prompts",
     ),
     (
-        REPOSITORY_ROOT / "core" / "skills" / "builtin",
-        "core/skills/builtin",
-    ),
-    (
         REPOSITORY_ROOT / "core" / "mcp" / "presets.json",
         "core/mcp",
+    ),
+    # The vendored runtime resolves these resources beside its namespaced
+    # modules, so PyInstaller must copy them explicitly as well.
+    (
+        UPSTREAM_ROOT / "core" / "application" / "goal_prompts",
+        "app_server/_upstream/core/application/goal_prompts",
+    ),
+    (
+        UPSTREAM_ROOT / "core" / "skills" / "builtin",
+        "app_server/_upstream/core/skills/builtin",
+    ),
+    (
+        UPSTREAM_ROOT / "core" / "mcp" / "presets.json",
+        "app_server/_upstream/core/mcp",
     ),
     # Helper scripts the frozen executable runs as files (--run-script): there
     # is no separate Python in the bundle to run them.
@@ -46,15 +58,30 @@ BUNDLED_DATA = (
         "core/harness/code_mode",
     ),
     (
+        UPSTREAM_ROOT / "core" / "harness" / "windows_sandbox.py",
+        "app_server/_upstream/core/harness",
+    ),
+    (
+        UPSTREAM_ROOT / "core" / "harness" / "code_mode" / "_runner.py",
+        "app_server/_upstream/core/harness/code_mode",
+    ),
+    (
         REPOSITORY_ROOT / "tools" / "document_conversion",
         "tools/document_conversion",
     ),
 )
 # Nothing imports the helper scripts, so name them for analysis: their own
-# imports (ctypes.wintypes, ...) must be in the bundle.
+# imports (ctypes.wintypes, ...) must be in the bundle. The vendored server and
+# dispatcher are named explicitly so the runtime probe cannot pass against a
+# facade-only freeze that omitted the upstream implementation.
 HIDDEN_IMPORTS = (
     "core.harness.windows_sandbox",
     "core.harness.code_mode._runner",
+    "app_server._upstream.app_server.server",
+    "app_server._upstream.app_server.dispatcher",
+    "app_server._upstream.core.harness.windows_sandbox",
+    "app_server._upstream.core.harness.code_mode._runner",
+    "app_server._upstream.core.mcp.presets",
 )
 REQUIRED_IMPORTS = (
     "PyInstaller",
@@ -225,6 +252,13 @@ def _verify_bundle(binary: Path) -> None:
         or not result.get("bundledMcpPresets")
         or result.get("helperScripts") is not True
         or result.get("webAssets") is not True
+        or result.get("vendoredAppServer") is not True
+        or result.get("vendoredDispatcher") is not True
+        or result.get("vendoredMcpPresetsModule") is not True
+        or result.get("bundledUpstreamMcpPresets") is not True
+        or result.get("upstreamGoalPrompts") is not True
+        or result.get("builtinSkills") is not True
+        or result.get("upstreamHelperScripts") is not True
     ):
         raise RuntimeError("packaged runtime import probe did not report success")
 
