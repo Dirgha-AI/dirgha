@@ -1,5 +1,47 @@
 # Dirgha CLI - Changelog
 
+## [2.1.16] - 2026-12-16
+
+Patch release. Enterprise integrator readiness: deployment discovery, generated
+SDK, air-gap bundle tooling, backup/restore, operator SLOs, and security review
+artefacts.
+
+### Added
+
+- Public deployment discovery at `/.well-known/dirgha.json` and
+  `/api/v1/discovery`; `dirgha login --server` uses it when available and falls
+  back cleanly for older deployments.
+- Generated TypeScript SDK (`@dirgha/sdk`) with deterministic OpenAPI drift
+  check, bearer/session auth, typed paths, and desktop-evidence/audit examples.
+- Air-gap source-bundle builder and verifier with allowlists, checksums,
+  manifest validation, and an offline install runbook. Docker image payload is
+  explicitly optional/not included when Docker is unavailable.
+- Consistent control-plane backup/restore scripts using SQLite `VACUUM INTO`,
+  checksum/manifest verification, master-key non-bundling, and a restore drill
+  that verifies old evidence.
+- Operator SLO/quota/spend snapshot at
+  `GET /api/v1/observability/slo?workspaceId=...`; missing measurements return
+  `null` with reasons rather than invented zeros.
+- Enterprise security review pack: overview, questionnaire, SOC 2 gap,
+  disclosure policy, and data-flow diagrams.
+- Cross-product compatibility matrix and upgrade order. Arniko/Lokahi version
+  drift is recorded as a blocker to external compatibility claims.
+
+### Changed
+
+- SDK generation is wired to the live control-plane route table; discovery and
+  SLO routes are included in the generated 142-path surface.
+
+### Known limits
+
+- Air-gap image inclusion and isolated-host install were not executed (no
+  Docker daemon); source bundle creation/verification passed.
+- SLO HTTP metrics are process-wide, not workspace-scoped; fixed-window
+  timestamps and spend aggregation remain instrumentation gaps.
+- SAML, MFA, SOC 2/ISO certification, HA, and tenant-isolation proof remain
+  not implemented and are stated plainly in the security pack.
+- Gitea mirror and dirgha.ai deploy remain externally blocked.
+
 ## [2.1.15] - 2026-12-16
 
 Patch release. Desktop-to-cloud evidence sync, web evidence viewer, mobile
