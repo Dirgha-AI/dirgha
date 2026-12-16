@@ -116,7 +116,11 @@
     "test:orch-schedule": "node --test scripts/orch-schedule.test.mjs",
     "prepublishOnly": "npm run lint && npm run typecheck && npm run build && npm test && npm run test:conformance && npm run test:pack",
     "test:control-plane": "node --test packages/control-plane/test/*.test.ts",
-    "control-plane:dev": "node packages/control-plane/src/server.ts"
+    "control-plane:dev": "node packages/control-plane/src/server.ts",
+    "sdk:generate": "node scripts/generate-sdk.mjs",
+    "sdk:check": "node scripts/generate-sdk.mjs --check",
+    "sdk:typecheck": "npm --prefix packages/sdk run typecheck",
+    "sdk:test": "npm --prefix packages/sdk run test"
   },
   "optionalDependencies": {
     "@xenova/transformers": "^2.17.2",
