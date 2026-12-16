@@ -22,6 +22,7 @@ import type { ComponentType } from "react";
 import type { LucideIcon } from "lucide-react";
 import {
   Activity,
+  Bell,
   Bot,
   CreditCard,
   Folder,
@@ -52,6 +53,7 @@ import { ModelsSection } from "./sections/ModelsSection";
 import { PluginsSection } from "./sections/PluginsSection";
 import { RepositoriesSection } from "./sections/RepositoriesSection";
 import { SessionsSection } from "./sections/SessionsSection";
+import { NotificationsSection } from "./sections/NotificationsSection";
 import { SkillsSection } from "./sections/SkillsSection";
 import { unavailableSettingsSection } from "./sections/UnavailableSection";
 import { UsageSection } from "./sections/UsageSection";
@@ -71,7 +73,8 @@ export type SettingsSectionId =
   | "billing"
   | "usage"
   | "activity"
-  | "audit-log";
+  | "audit-log"
+  | "notifications";
 
 export type SettingsGroupId = "agent" | "review" | "organization";
 
@@ -255,6 +258,16 @@ const SECTIONS: readonly SettingsSection[] = [
     label: "General",
     icon: SettingsIcon,
     component: GeneralSection,
+    availability: "available",
+  },
+  {
+    id: "notifications",
+    group: "organization",
+    order: 65,
+    labelKey: "settings.section.notifications",
+    label: "Notifications",
+    icon: Bell,
+    component: NotificationsSection,
     availability: "available",
   },
   {
