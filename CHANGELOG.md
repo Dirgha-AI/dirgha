@@ -1,5 +1,11 @@
 # Dirgha CLI - Changelog
 
+## [2.1.21] - 2026-12-17
+
+Patch release. Publishes the 2.1.20 transport, tenancy, availability, and
+package-hygiene changes after the previous release attempt was blocked by
+GitHub macOS runner capacity. No code changes relative to 2.1.20.
+
 ## [2.1.20] - 2026-12-16
 
 Patch release. Transport parity, tenant authorization hardening, and an
