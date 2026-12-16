@@ -684,7 +684,9 @@ export function extractMemories(userMessage: string, assistantRaw: string): Extr
 export function registerChatStreamRoutes(router: Router, ctx: AppContext): void {
   router.get("/api/v1/chat/quota", async (request) => {
     const identity = requireIdentity(request);
-    const workspaceId = request.query.workspaceId ?? "";
+    const workspaceId = request.query.workspaceId?.trim();
+    if (!workspaceId) throw badRequest('Query parameter "workspaceId" is required');
+    requireWorkspaceRole(request, identity, workspaceId, "viewer");
     return { body: quotaView(ctx, identity.userId, workspaceId) };
   });
 

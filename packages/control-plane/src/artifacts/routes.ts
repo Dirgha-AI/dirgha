@@ -130,7 +130,7 @@ export function registerArtifactRoutes(router: Router, _ctx: AppContext): void {
     const identity = requireIdentity(ctx);
     requireCsrf(ctx, identity);
     const workspaceId = requireString(ctx.body, "workspaceId", { maxLength: 120 });
-    requireWorkspaceRole(ctx, identity, workspaceId, "viewer");
+    requireWorkspaceRole(ctx, identity, workspaceId, "admin");
     const title = requireString(ctx.body, "title", { maxLength: 160 });
     const kind = optionalString(ctx.body, "kind") ?? "html";
     if (!(KINDS as readonly string[]).includes(kind)) {
@@ -152,6 +152,17 @@ export function registerArtifactRoutes(router: Router, _ctx: AppContext): void {
       createdAt: ctx.now().toISOString(),
     });
     return { status: 201, body: { artifact: artifactDto(row), publicUrl: `${PUBLIC_BASE}/${row.slug}` } };
+  });
+
+  router.delete("/api/v1/artifacts/:slug", async (ctx) => {
+    const identity = requireIdentity(ctx);
+    requireCsrf(ctx, identity);
+    const workspaceId = ctx.query.workspaceId?.trim();
+    if (!workspaceId) throw badRequest('Query parameter "workspaceId" is required');
+    requireWorkspaceRole(ctx, identity, workspaceId, "admin");
+    const deleted = ctx.repo.deletePublishedArtifact(workspaceId, ctx.params.slug as string);
+    if (!deleted) throw notFound("Published artifact not found");
+    return { status: 204 };
   });
 
   router.get("/api/v1/artifacts", async (ctx) => {

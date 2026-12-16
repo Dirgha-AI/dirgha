@@ -67,6 +67,7 @@ import type {
   WorkspaceSpecRow,
   SpecStatus,
 } from "../types.ts";
+import { ROLE_RANK } from "../types.ts";
 
 type Row = Record<string, unknown>;
 
@@ -1013,17 +1014,25 @@ export class Repository {
   }
 
   addMember(input: { workspaceId: string; userId: string; role: Role; createdAt: string }): MembershipRow {
+    const current = this.memberRole(input.workspaceId, input.userId);
     this.db
       .prepare(
         `INSERT INTO workspace_members (workspace_id, user_id, role, created_at) VALUES (?, ?, ?, ?)
          ON CONFLICT(workspace_id, user_id) DO UPDATE SET role = excluded.role`,
       )
       .run(input.workspaceId, input.userId, input.role, input.createdAt);
+    if (current && ROLE_RANK[input.role] < ROLE_RANK[current]) {
+      this.revokeApiTokensForMember(input.workspaceId, input.userId, input.createdAt);
+    }
     return { ...input } as MembershipRow;
   }
 
-  removeMember(workspaceId: string, userId: string): void {
-    this.db.prepare("DELETE FROM workspace_members WHERE workspace_id = ? AND user_id = ?").run(workspaceId, userId);
+  removeMember(workspaceId: string, userId: string, at = new Date().toISOString()): number {
+    const result = this.db
+      .prepare("DELETE FROM workspace_members WHERE workspace_id = ? AND user_id = ?")
+      .run(workspaceId, userId);
+    if (Number(result.changes) === 0) return 0;
+    return this.revokeApiTokensForMember(workspaceId, userId, at);
   }
 
   memberRole(workspaceId: string, userId: string): Role | undefined {
@@ -1330,6 +1339,16 @@ export class Repository {
       .prepare("UPDATE api_tokens SET revoked_at = ? WHERE id = ? AND workspace_id = ? AND revoked_at IS NULL")
       .run(at, id, workspaceId);
     return Number(result.changes) > 0;
+  }
+
+  /** Revoke every live token created by a member in one workspace. */
+  revokeApiTokensForMember(workspaceId: string, userId: string, at: string): number {
+    const result = this.db
+      .prepare(
+        "UPDATE api_tokens SET revoked_at = ? WHERE workspace_id = ? AND created_by = ? AND revoked_at IS NULL",
+      )
+      .run(at, workspaceId, userId);
+    return Number(result.changes);
   }
 
   touchApiToken(id: string, at: string): void {
@@ -1733,8 +1752,10 @@ export class Repository {
     return rows.map(toPublishedArtifact);
   }
 
-  deletePublishedArtifact(slug: string): boolean {
-    const result = this.db.prepare("DELETE FROM published_artifacts WHERE slug = ?").run(slug);
+  deletePublishedArtifact(workspaceId: string, slug: string): boolean {
+    const result = this.db
+      .prepare("DELETE FROM published_artifacts WHERE workspace_id = ? AND slug = ?")
+      .run(workspaceId, slug);
     return Number(result.changes) > 0;
   }
 
