@@ -36,6 +36,24 @@ import {
 } from "./templates.js";
 
 export { runCli, type CliOutput } from "./cli.js";
+export {
+  LAB_DEMO_SCHEMA,
+  runOfflineDemo,
+  runOfflineDemoIn,
+  type LabDemoReport,
+  type LabDemoStage,
+} from "./demo.js";
+export {
+  ASSAY_SCHEDULE_SCHEMA,
+  scheduleAssays,
+  validateAssaySchedulePlan,
+  validateAssayScheduleRequest,
+  type AssayScheduleConflict,
+  type AssayScheduleEntry,
+  type AssaySchedulePlan,
+  type AssayScheduleRequest,
+  type AssayScheduleReservation,
+} from "./schedule.js";
 export { LabSdkError } from "./io.js";
 export type { LabDriver } from "../../lab-contracts/src/index.js";
 export { OfflineDriver } from "./offline-driver.js";
@@ -72,6 +90,121 @@ export {
   type ProtocolPackReview,
   type ProtocolPackSubmission,
 } from "../../lab-packs/src/index.js";
+export {
+  buildFluorescenceTemplate,
+  buildThermostabilityTemplate,
+  getAssayTemplate,
+  listAssayTemplates,
+  runFluorescenceAssay,
+  type AssayTemplateBuild,
+  type AssayTemplateDefinition,
+  type AssayTemplateMetadata,
+  type AssayTemplateSummary,
+  type FluorescenceInput,
+  type FluorescenceSampleInput,
+} from "../../lab-assay/src/index.js";
+export {
+  SCHEDULE_OPTIMIZATION_SCHEMA,
+  optimizeSchedule,
+  validateScheduleOptimization,
+  type ScheduleAssignment,
+  type ScheduleHeuristic,
+  type ScheduleOptimization,
+  type ScheduleTask,
+} from "../../lab-optimize/src/index.js";
+export {
+  assertLabBenchmarkReport,
+  runLabBenchmarks,
+  validateLabBenchmarkReport,
+  type LabBenchmarkReport,
+} from "../../lab-bench/src/index.js";
+export {
+  CONSOLE_NAME,
+  CONSOLE_VERSION,
+  buildInventory,
+  createConsoleServer,
+  renderConsolePage,
+  scanArtifacts,
+  type ConsoleServer,
+  type ConsoleServerOptions,
+} from "../../lab-console/src/index.js";
+export {
+  LAB_PERMISSIONS,
+  LAB_ROLES,
+  LAB_ROLE_PERMISSIONS,
+  TenantRegistry,
+  authorize,
+  exportAuditLog,
+  permissionsFor,
+  StaticEntitlementProvider,
+  verifyAuditExport,
+  type AuditExportManifest,
+  type EntitlementProvider,
+  type LabPermission,
+  type LabRole,
+  type Principal,
+  type SiteRecord,
+  type TenantRecord,
+} from "../../lab-ops/src/index.js";
+export {
+  ASSAY_FAMILIES,
+  REFERENCE_PROTOCOL_CATALOG,
+  ProtocolCatalogError,
+  compileProtocolEntry,
+  createProtocolCatalog,
+  getProtocol,
+  listProtocols,
+  type AssayFamily,
+  type ProtocolCatalog,
+  type ProtocolCatalogEntry,
+  type ProtocolFilter,
+  type ProtocolSummary,
+} from "../../lab-protocols/src/index.js";
+export {
+  FLEET_REGISTRY_SCHEMA,
+  FLEET_HEALTH_SCHEMA,
+  FLEET_CALIBRATION_SCHEMA,
+  FLEET_RELEASE_SCHEMA,
+  FLEET_ROLLBACK_SCHEMA,
+  addFleetMember,
+  aggregateFleetHealth,
+  calibrationExpirySweep,
+  compareSemver,
+  createFleetRegistry,
+  isSemver,
+  parseSemver,
+  planRollback,
+  removeFleetMember,
+  sealFleetRelease,
+  validateFleetMember,
+  validateFleetRegistry,
+  validateFleetReleaseManifest,
+  verifyFleetRelease,
+  applyFleetRelease,
+  rollbackFleetRelease,
+  FileUpdateChannel,
+  FleetUpdateAgent,
+  createFleetUpdateState,
+  loadFleetUpdateState,
+  saveFleetUpdateState,
+  restoreFleetUpdateState,
+  validateFleetUpdateState,
+  validateFleetRollbackPlan,
+  type FleetCalibrationReport,
+  type FleetHealthReport,
+  type FleetMember,
+  type FleetRegistry,
+  type FleetReleaseManifest,
+  type FleetReleaseVerification,
+  type FleetRollbackPlan,
+  type FleetUpdateAgentReport,
+  type FleetUpdateReport,
+  type FleetUpdateResult,
+  type FleetUpdateState,
+  type ReleaseEntry,
+  type SealedFleetRelease,
+  type UpdateChannel,
+} from "../../lab-fleet/src/index.js";
 
 export interface SupervisedRequest extends Omit<SupervisedAssayInput, "controls"> {
   readonly samples: readonly SupervisedSample[];

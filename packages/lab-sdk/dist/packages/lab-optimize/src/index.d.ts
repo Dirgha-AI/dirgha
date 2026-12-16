@@ -1,6 +1,7 @@
 /** Deterministic, offline optimization policies for Dirgha Lab campaigns. */
 import { type CampaignObjective, type ExperimentProposal, type ExperimentResult, type OptimizationPolicy as PolicyName } from "../../lab-contracts/src/index.js";
 export type { CampaignObjective, ExperimentProposal, ExperimentResult, OptimizationPolicy, ParameterBound, } from "../../lab-contracts/src/index.js";
+export * from "./schedule.js";
 export interface OptimizationContext {
     /** Optional caller-supplied ID. It must be unique on this optimizer instance. */
     readonly proposal_id?: string;

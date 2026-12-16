@@ -2,10 +2,10 @@
 import { validateCapability, } from "../../lab-contracts/src/index.js";
 import { compileProtocol } from "../../lab-compiler/src/index.js";
 import { runThermostabilityAssay } from "../../lab-assay/src/index.js";
-import { checkAndCompile, initWorkcell, loadProtocol, loadWorkcell, runOptimizationCampaign, runShadowRequest, runSupervisedRequest, simulateProtocol, runSimulatedDriverConformance, certifyDriverReport, createProtocolPackSubmission, loadProtocolPack, reviewProtocolPack, verifyDriverRegistry, verifyEvidenceFile, } from "./index.js";
+import { checkAndCompile, initWorkcell, loadProtocol, loadWorkcell, runOptimizationCampaign, runShadowRequest, runSupervisedRequest, simulateProtocol, runOfflineDemo, runLabBenchmarks, scheduleAssays, runSimulatedDriverConformance, ASSAY_FAMILIES, REFERENCE_PROTOCOL_CATALOG, aggregateFleetHealth, calibrationExpirySweep, getProtocol, listProtocols, certifyDriverReport, createProtocolPackSubmission, applyFleetRelease, loadFleetUpdateState, planRollback, restoreFleetUpdateState, saveFleetUpdateState, sealFleetRelease, verifyFleetRelease, loadProtocolPack, reviewProtocolPack, verifyDriverRegistry, verifyEvidenceFile, } from "./index.js";
 import { LabSdkError, readJsonFile } from "./io.js";
 const USAGE = {
-    commands: ["init <dir>", "check <workcell.json> [protocol.json]", "compile <workcell.json> <protocol.json>", "simulate <workcell.json> <protocol.json>", "shadow <request.json>", "supervise <request.json>", "assay <request.json>", "campaign <request.json>", "verify <evidence.json>", "conformance <simulated-liquid-handler|simulated-plate-reader>", "pack review <manifest.json>", "pack bundle <manifest.json>", "certify <conformance-report.json>", "registry verify <registry.json>"],
+    commands: ["init <dir>", "demo <dir>", "check <workcell.json> [protocol.json]", "compile <workcell.json> <protocol.json>", "simulate <workcell.json> <protocol.json>", "shadow <request.json>", "supervise <request.json>", "assay <request.json>", "campaign <request.json>", "verify <evidence.json>", "conformance <simulated-liquid-handler|simulated-plate-reader>", "schedule <workcell.json> <plan.json>", "fleet health <registry.json> <health.json>", "fleet calibration <registry.json> <calibration.json> [horizonDays]", "fleet seal <release.json>", "fleet verify <sealed-release.json>", "fleet rollback <current-release.json> <previous-release.json>", "fleet apply <sealed-release.json> <state.json>", "fleet restore <backup.json> <state.json>", "bench [generated_for]", "protocols list [family]", "protocols show <protocol_id> [version]", "pack review <manifest.json>", "pack bundle <manifest.json>", "certify <conformance-report.json>", "registry verify <registry.json>"],
 };
 function emit(output, value) {
     output.log(JSON.stringify(value));
@@ -38,6 +38,10 @@ export async function runCli(argv, output = console) {
         }
         if (command === undefined)
             throw new LabSdkError("USAGE", "A command is required");
+        if (args.includes("--help") || args.includes("-h")) {
+            emit(output, { ok: true, command, ...USAGE });
+            return 0;
+        }
         switch (command) {
             case "init": {
                 requireArity(command, args, 1);
@@ -116,6 +120,112 @@ export async function runCli(argv, output = console) {
                 const result = await runSimulatedDriverConformance(args[0]);
                 emit(output, result);
                 return result.passed ? 0 : 1;
+            }
+            case "demo": {
+                requireArity(command, args, 1);
+                const result = await runOfflineDemo(args[0]);
+                emit(output, result);
+                return result.ok ? 0 : 1;
+            }
+            case "schedule": {
+                requireArity(command, args, 2);
+                const workcell = await loadWorkcell(args[0]);
+                const plan = await readJsonFile(args[1]);
+                const result = scheduleAssays(workcell, plan);
+                emit(output, result);
+                return result.ok ? 0 : 1;
+            }
+            case "bench": {
+                requireArity(command, args, 0, 1);
+                const result = await runLabBenchmarks(args[0] === undefined ? {} : { generated_for: args[0] });
+                emit(output, result);
+                return 0;
+            }
+            case "protocols": {
+                const [operation, ...rest] = args;
+                if (operation === "list") {
+                    requireArity("protocols list", rest, 0, 1);
+                    const family = rest[0];
+                    if (family !== undefined && !ASSAY_FAMILIES.includes(family)) {
+                        throw new LabSdkError("INVALID_INPUT", `Unknown assay family: ${family}`);
+                    }
+                    emit(output, { ok: true, protocols: listProtocols(REFERENCE_PROTOCOL_CATALOG, family === undefined ? {} : { family: family }) });
+                    return 0;
+                }
+                if (operation === "show") {
+                    requireArity("protocols show", rest, 1, 2);
+                    emit(output, { ok: true, entry: getProtocol(REFERENCE_PROTOCOL_CATALOG, rest[0], rest[1]) });
+                    return 0;
+                }
+                throw new LabSdkError("USAGE", "protocols expects list [family] or show <protocol_id> [version]");
+            }
+            case "fleet": {
+                const [operation, ...rest] = args;
+                if (operation === "health") {
+                    requireArity("fleet health", rest, 2);
+                    const registry = await readJsonFile(rest[0]);
+                    const health = await readJsonFile(rest[1]);
+                    const result = aggregateFleetHealth(registry, health, new Date());
+                    emit(output, result);
+                    return result.passed ? 0 : 1;
+                }
+                if (operation === "calibration") {
+                    requireArity("fleet calibration", rest, 2, 3);
+                    const registry = await readJsonFile(rest[0]);
+                    const calibration = await readJsonFile(rest[1]);
+                    const horizon = rest[2] === undefined ? 30 : Number(rest[2]);
+                    if (!Number.isFinite(horizon) || horizon < 0)
+                        throw new LabSdkError("USAGE", "horizonDays must be a non-negative number");
+                    emit(output, calibrationExpirySweep(registry, calibration, new Date(), horizon));
+                    return 0;
+                }
+                if (operation === "seal") {
+                    requireArity("fleet seal", rest, 1);
+                    const key = process.env.DIRGHA_FLEET_HMAC_KEY;
+                    if (key === undefined || key.length === 0)
+                        throw new LabSdkError("USAGE", "fleet seal requires DIRGHA_FLEET_HMAC_KEY");
+                    const manifest = await readJsonFile(rest[0]);
+                    emit(output, sealFleetRelease(manifest, { hmacKey: key }));
+                    return 0;
+                }
+                if (operation === "verify") {
+                    requireArity("fleet verify", rest, 1);
+                    const key = process.env.DIRGHA_FLEET_HMAC_KEY;
+                    if (key === undefined || key.length === 0)
+                        throw new LabSdkError("USAGE", "fleet verify requires DIRGHA_FLEET_HMAC_KEY");
+                    const sealed = await readJsonFile(rest[0]);
+                    const result = verifyFleetRelease(sealed, { hmacKey: key });
+                    emit(output, result);
+                    return result.ok ? 0 : 1;
+                }
+                if (operation === "rollback") {
+                    requireArity("fleet rollback", rest, 2);
+                    const current = await readJsonFile(rest[0]);
+                    const previous = await readJsonFile(rest[1]);
+                    emit(output, planRollback(current, previous));
+                    return 0;
+                }
+                if (operation === "apply") {
+                    requireArity("fleet apply", rest, 2);
+                    const key = process.env.DIRGHA_FLEET_HMAC_KEY;
+                    if (key === undefined || key.length === 0)
+                        throw new LabSdkError("USAGE", "fleet apply requires DIRGHA_FLEET_HMAC_KEY");
+                    const sealed = await readJsonFile(rest[0]);
+                    const statePath = rest[1];
+                    const state = loadFleetUpdateState(statePath);
+                    const result = applyFleetRelease(sealed, { hmacKey: key, state, appliedAt: new Date().toISOString() });
+                    if (result.report.ok)
+                        saveFleetUpdateState(statePath, result.state);
+                    emit(output, result.report);
+                    return result.report.ok ? 0 : 1;
+                }
+                if (operation === "restore") {
+                    requireArity("fleet restore", rest, 2);
+                    const restored = restoreFleetUpdateState(rest[0], rest[1]);
+                    emit(output, { ok: true, state: restored });
+                    return 0;
+                }
+                throw new LabSdkError("USAGE", "fleet expects health, calibration, seal, verify, rollback, apply or restore");
             }
             case "pack": {
                 const [operation, manifestPath] = args;

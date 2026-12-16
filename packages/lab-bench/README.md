@@ -89,6 +89,24 @@ Built-in `random` runs use `RandomPolicy` from `@dirgha/lab-optimize`, with a fr
 
 The local grid policy remains benchmark-specific: it supports configurable grid density and requests `policy_stop` at exhaustion instead of repeating grid points.
 
+## Composite benchmark suite
+
+`runLabBenchmarks()` runs three deterministic benchmarks and returns one sorted report:
+
+```ts
+import { runLabBenchmarks, validateLabBenchmarkReport } from "@dirgha/lab-bench";
+
+const report = await runLabBenchmarks({ generated_for: "offline" });
+// { schema: "dirgha.lab.benchmark-report/1", generated_for, scheduling, optimization, evidence }
+validateLabBenchmarkReport(report); // [] when the shape is valid
+```
+
+- **Scheduling** (`runSchedulingBenchmark`): evaluates FIFO, SPT and LPT list scheduling on a fixed two-instrument fixture and reports makespan, utilization and per-instrument busy/idle seconds. Tasks are non-preemptive; each is placed on the earliest-free instrument with ties going to the smallest instrument id. `evaluateSchedulingFixture` accepts any validated fixture and `validateSchedulingFixture` rejects malformed ones.
+- **Optimization** (`runOptimizationBenchmark`): runs the existing `random`, `grid` and `kernel-ucb` policies on the existing quadratic and Rosenbrock objectives over fixed seeds `[7, 11]`. Each policy/objective entry reports the best value, total evaluations and a SHA-256 digest of the per-seed trace summary, so a changed trace is visible immediately. `optimizationSectionSha256` digests the whole section.
+- **Evidence throughput** (`runEvidenceThroughputBenchmark`): canonicalizes and hashes a fixed synthetic evidence manifest repeatedly. `operations` and `canonical_sha256` are deterministic; `elapsed_ms` is measured data and must never be asserted on.
+
+Everything in the report is deterministic except `evidence.elapsed_ms`, which is why no test compares it.
+
 ## Offline verification
 
 ```powershell

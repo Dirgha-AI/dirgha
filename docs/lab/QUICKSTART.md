@@ -176,3 +176,24 @@ node bin/dirgha.mjs lab registry verify registry.json
 These commands do not submit, publish or certify anything externally. See
 [`PROTOCOL-PACKS.md`](PROTOCOL-PACKS.md) and
 [`DRIVER-CONFORMANCE.md`](DRIVER-CONFORMANCE.md) for review and safety boundaries.
+
+## 13. Multi-assay scheduling
+
+The second workcell image shows a different instrument mix using the same compiler and runtime:
+
+```bash
+node bin/dirgha.mjs lab check examples/lab-workcell-second/workcell.json examples/lab-workcell-second/protocol.json
+node bin/dirgha.mjs lab schedule examples/lab-workcell-second/workcell.json examples/lab-workcell-second/plan.json
+```
+
+`lab schedule` allocates non-overlapping half-open reservations per instrument, applies the requested gap, and reports explicit-start conflicts instead of silently shifting them. See `examples/lab-workcell-second/README.md`.
+
+## 14. One-command demo
+
+Run the complete offline loop in a fresh directory:
+
+```bash
+node bin/dirgha.mjs lab demo ./demo-workcell
+```
+
+It executes init, load, compile, simulate, shadow, evidence verification, supervised assay, optimization campaign, driver conformance and scheduling, then prints a JSON report with one stage per step and an overall `ok`. The command is deterministic and contacts no hardware, network, or payment system. It refuses to overwrite an existing demo directory.

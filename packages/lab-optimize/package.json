@@ -2,7 +2,7 @@
   "name": "@dirgha/lab-optimize",
   "version": "0.1.0",
   "private": true,
-  "description": "Deterministic offline optimization policies for Dirgha Lab campaigns.",
+  "description": "Deterministic offline optimization policies and instrument scheduling for Dirgha Lab campaigns.",
   "license": "Apache-2.0",
   "type": "module",
   "main": "./dist/index.js",

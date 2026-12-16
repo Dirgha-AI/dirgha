@@ -1,6 +1,6 @@
 # @dirgha/lab-assay
 
-Deterministic, offline thermostability assay construction and quality control for Dirgha Lab. This package performs no I/O, networking, or hardware access.
+Deterministic, offline assay construction, templating and quality control for Dirgha Lab. Thermostability and fluorescence families share the same fail-closed QC discipline. This package performs no I/O, networking, or hardware access.
 
 ## API
 
@@ -26,6 +26,52 @@ const result = runThermostabilityAssay({
 
 - `assay_id`: optional non-empty override. Otherwise a deterministic ID is derived from the campaign, protocol, and canonical sample data.
 - `max_cv`: optional non-negative finite coefficient-of-variation limit. Default: `0.05` (5%).
+
+### Fluorescence assay
+
+`runFluorescenceAssay(input, options?)` executes the second assay family through the same contract and QC path:
+
+```ts
+import { runFluorescenceAssay } from "@dirgha/lab-assay";
+
+const result = runFluorescenceAssay({
+  campaign_id: "campaign-1",
+  protocol_sha256: "a".repeat(64),
+  samples: [
+    { sample_id: "sample-1", intensity_au: 1000, replicates: [999, 1000, 1001] },
+  ],
+  controls: [
+    { control_id: "control-1", expected: "pass", observed: "pass", passed: true },
+  ],
+  provenance: "simulated",
+});
+```
+
+Samples carry background-corrected `intensity_au` in relative fluorescence units (`RFU`). Options and QC semantics match thermostability: unique non-empty sample IDs, finite intensity and replicates, at least two replicates, CV within `max_cv`, passing controls, and valid protocol/raw artifact hashes. Malformed input throws `FluorescenceAssayInputError`; representable QC failures are returned.
+
+### Assay templates
+
+Templates parameterize replicate count, sample IDs and control inclusion into a contract-valid `LabProtocol`:
+
+```ts
+import {
+  buildThermostabilityTemplate,
+  getAssayTemplate,
+  listAssayTemplates,
+} from "@dirgha/lab-assay";
+
+const { protocol, metadata } = buildThermostabilityTemplate({
+  replicates: 3,
+  sampleIds: ["sample-1", "sample-2"],
+  includeControl: true, // default
+});
+
+// Registry is listed in deterministic ID order.
+const templates = listAssayTemplates(); // [{ id: "fluorescence-standard", ... }, ...]
+const fluorescence = getAssayTemplate("fluorescence-standard");
+```
+
+Every generated protocol passes `validateProtocol`. `metadata` contains the template ID, family, version, replicate/sample/control counts, step count and the canonical `protocol_sha256` of the generated protocol. Invalid options throw `AssayTemplateInputError`. `listAssayTemplates(family?)` and `getAssayTemplate(id)` provide deterministic registry lookup; `buildFluorescenceTemplate` mirrors the thermostability builder.
 
 ## QC behavior
 

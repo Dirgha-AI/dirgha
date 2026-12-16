@@ -1,0 +1,85 @@
+{
+  "schema": "dirgha.lab.workcell/1",
+  "workcell_id": "second-assay-cell",
+  "provenance": "simulated",
+  "instruments": [
+    {
+      "schema": "dirgha.lab-capability/1",
+      "instrument_id": "prep-liquid-handler",
+      "kind": "simulated-liquid-handler",
+      "firmware": "simulated-2",
+      "actions": [
+        {
+          "name": "dispense",
+          "effect": "physical",
+          "risk": "moderate",
+          "reversible": false,
+          "parameters": {
+            "sample_id": { "type": "string" },
+            "volume_ul": { "min": 0.5, "max": 200 }
+          }
+        }
+      ],
+      "limits": {
+        "min_volume_ul": 0.5,
+        "max_volume_ul": 200
+      },
+      "health": "healthy",
+      "provenance": "simulated"
+    },
+    {
+      "schema": "dirgha.lab-capability/1",
+      "instrument_id": "reagent-dispenser",
+      "kind": "simulated-liquid-handler",
+      "firmware": "simulated-2",
+      "actions": [
+        {
+          "name": "dispense",
+          "effect": "physical",
+          "risk": "moderate",
+          "reversible": false,
+          "parameters": {
+            "sample_id": { "type": "string" },
+            "volume_ul": { "min": 0.1, "max": 50 }
+          }
+        }
+      ],
+      "limits": {
+        "min_volume_ul": 0.1,
+        "max_volume_ul": 50
+      },
+      "health": "healthy",
+      "provenance": "simulated"
+    },
+    {
+      "schema": "dirgha.lab-capability/1",
+      "instrument_id": "reader-a",
+      "kind": "simulated-plate-reader",
+      "firmware": "simulated-2",
+      "actions": [
+        {
+          "name": "measure",
+          "effect": "read",
+          "risk": "low",
+          "reversible": true,
+          "parameters": {
+            "sample_id": { "type": "string" },
+            "replicate": { "min": 1, "max": 100 },
+            "tm_c": { "type": "number" }
+          }
+        }
+      ],
+      "limits": {
+        "max_replicates": 100
+      },
+      "health": "healthy",
+      "provenance": "simulated"
+    }
+  ],
+  "metadata": {
+    "name": "Second offline assay workcell image",
+    "description": "Three deterministic simulated instruments with distinct IDs and limits; no hardware or network transport is configured.",
+    "safety_boundary": "simulation-only",
+    "configuration": "two liquid handlers plus one plate reader"
+  }
+}

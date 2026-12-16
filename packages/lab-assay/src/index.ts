@@ -4,7 +4,6 @@
  * Licensed under the Apache License, Version 2.0.
  */
 
-import { createHash } from "node:crypto";
 import {
   ASSAY_RESULT_SCHEMA,
   validateAssayResult,
@@ -14,6 +13,15 @@ import {
   type LabProvenance,
   type LabRawArtifact,
 } from "../../lab-contracts/src/index.js";
+import {
+  coefficientOfVariation,
+  isFiniteNumber,
+  isNonEmptyString,
+  isRecord,
+  isSha256,
+  sha256,
+  type AssayControlInput,
+} from "./internal.js";
 
 export interface ThermostabilitySampleInput {
   readonly sample_id: string;
@@ -22,12 +30,8 @@ export interface ThermostabilitySampleInput {
   readonly raw_sha256?: string;
 }
 
-export interface ThermostabilityControlInput {
-  readonly control_id: string;
-  readonly expected: string;
-  readonly observed: string;
-  readonly passed: boolean;
-}
+/** Controls are family-agnostic: an expected/observed pair plus a verdict. */
+export type ThermostabilityControlInput = AssayControlInput;
 
 export interface ThermostabilityInput {
   readonly campaign_id: string;
@@ -76,27 +80,6 @@ interface EvaluatedSample {
 const DEFAULT_MAX_CV = 0.05;
 const ASSAY_KIND = "thermostability";
 const ASSAY_ID_DOMAIN = "dirgha.lab.thermostability-assay/1";
-const SHA256_PATTERN = /^[a-f0-9]{64}$/;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function isNonEmptyString(value: unknown): value is string {
-  return typeof value === "string" && value.trim().length > 0;
-}
-
-function isFiniteNumber(value: unknown): value is number {
-  return typeof value === "number" && Number.isFinite(value);
-}
-
-function isSha256(value: unknown): value is string {
-  return typeof value === "string" && SHA256_PATTERN.test(value);
-}
-
-function sha256(value: string): string {
-  return createHash("sha256").update(value, "utf8").digest("hex");
-}
 
 function canonicalSampleData(sample: ThermostabilitySampleInput, replicates: readonly number[]): string {
   // Explicit sorted-key construction is the canonical sample representation.
@@ -200,23 +183,6 @@ function validateInput(raw: unknown): ThermostabilityInput {
 
   if (errors.length > 0) throw new ThermostabilityAssayInputError(errors);
   return raw as unknown as ThermostabilityInput;
-}
-
-function mean(values: readonly number[]): number {
-  if (values.length === 0) return 0;
-  const scale = values.reduce((maximum, value) => Math.max(maximum, Math.abs(value)), 0);
-  if (scale === 0) return 0;
-  const normalizedSum = values.reduce((sum, value) => sum + value / scale, 0);
-  return (normalizedSum / values.length) * scale;
-}
-
-function coefficientOfVariation(values: readonly number[]): number {
-  if (values.length === 0) return Number.POSITIVE_INFINITY;
-  const average = mean(values);
-  if (average === 0) return values.every((value) => value === 0) ? 0 : Number.POSITIVE_INFINITY;
-  const variance = values.reduce((sum, value) => sum + (value - average) ** 2, 0) / values.length;
-  const cv = Math.sqrt(variance) / Math.abs(average);
-  return Number.isFinite(cv) ? cv : Number.POSITIVE_INFINITY;
 }
 
 function evaluateSamples(input: ThermostabilityInput, maxCv: number): EvaluatedSample[] {
@@ -371,3 +337,6 @@ export function runThermostabilityAssay(
   }
   return result;
 }
+
+export * from "./fluorescence.js";
+export * from "./templates.js";

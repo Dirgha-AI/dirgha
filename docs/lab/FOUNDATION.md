@@ -93,6 +93,43 @@ The offline lab gate is `npm run test:lab`; the type gate is `npm run typecheck:
 - Reference protocol pack and contribution documentation.
 - All submission and certification operations are local; external review and publication remain human-gated.
 
+## Wave 9 multi-assay workcell and fleet operations
+
+- `packages/lab-protocols`: versioned protocol catalog with 16 protocols across five assay families, capability requirements and compile checks.
+- `packages/lab-fleet`: fleet registry, health aggregation, calibration expiry sweep, sealed local releases and rollback planning.
+- Second workcell image with a different instrument mix, executing shadow, supervised and scheduling paths through the same compiler and offline drivers.
+- `lab schedule`: deterministic per-instrument reservations with explicit conflict reporting.
+- SDK/CLI protocol listing and fleet health, calibration, seal, verify and rollback commands.
+- Fleet release signing uses HMAC-SHA256 with the key supplied only through `DIRGHA_FLEET_HMAC_KEY`; no key is stored in the repository.
+
+## Wave 10 one-command demo
+
+- `lab demo <dir>`: runs init, load, compile, simulate, shadow, evidence verification, supervised assay, optimization campaign, driver conformance and scheduling.
+- Emits a deterministic `dirgha.lab.demo/1` report with per-stage status and an overall result.
+- Refuses to overwrite an existing demo directory.
+
+## Wave 11 release hardening
+
+- Protocol library expanded to 60 protocols, exactly 12 per assay family.
+- Deterministic CycloneDX 1.5 Lab SBOM (`npm run lab:sbom`) with a package-set gate (`npm run lab:sbom:check`).
+- Fleet update state with atomic save/load, signed local apply, fail-closed rollback and backup restore.
+- Crash-safety and disaster-recovery tests prove a failed apply leaves prior state bytes unchanged.
+- `fleet apply` and `fleet restore` CLI commands. OTA to real hardware and network transport remain human-gated.
+
+## Wave 14 extraction tooling
+
+- `scripts/lab-extract.mjs`: stages a standalone copy of a Lab package in a temp directory, rewrites relative imports, and typechecks it.
+- `--with-dependencies` links sibling packages; without it, internal dependencies are reported as externals.
+- Refuses unknown packages and output paths inside or containing the repository.
+- Creating or pushing standalone repositories remains human-gated.
+
+## Wave 20 release candidate
+
+- `docs/lab/RELEASE-CANDIDATE.md`: acceptance matrix, version policy, known limitations and checklist.
+- `docs/lab/MIGRATION.md`: additive-change and upgrade notes.
+- `docs/lab/OPERATIONS-RUNBOOK.md`: install, upgrade, keys, evidence, update/rollback, incident response and troubleshooting.
+- No version bump, tag, push or publish was performed.
+
 ## Non-goals
 
 This foundation does not add hardware adapters, actuation, network calls, lab scheduling, or autonomous campaigns. Those belong to later waves and must pass the frozen contracts first.

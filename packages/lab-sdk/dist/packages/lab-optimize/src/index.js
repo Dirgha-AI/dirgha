@@ -1,5 +1,6 @@
 /** Deterministic, offline optimization policies for Dirgha Lab campaigns. */
 import { validateCampaignObjective, validateExperimentResult, } from "../../lab-contracts/src/index.js";
+export * from "./schedule.js";
 function isRecord(value) {
     return typeof value === "object" && value !== null && !Array.isArray(value);
 }

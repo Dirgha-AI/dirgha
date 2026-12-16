@@ -88,6 +88,72 @@ returns the validated registration identities without calling the driver.
 snapshots, identity mismatches, health other than `healthy`, and calibration
 that is missing, invalid, mismatched, or expired at `now`.
 
+## TenantRegistry
+
+```ts
+const tenancy = new TenantRegistry();
+tenancy.addTenant({ tenant_id: "tenant-1", name: "Acme Labs", created_at: now });
+tenancy.addSite({ site_id: "site-1", tenant_id: "tenant-1", name: "North" });
+tenancy.listSites("tenant-1"); // only tenant-1's sites
+tenancy.getSite("site-1", "tenant-1");
+tenancy.assignInstrument("spectrometer-1", "site-1");
+```
+
+Tenant and site IDs are globally unique, and a site needs an existing tenant.
+`listSites(tenant_id)` refuses an unknown tenant instead of returning an empty
+list, and `getSite(site_id, tenant_id)` denies a site owned by another tenant
+with `TENANT_ACCESS_DENIED`, so one tenant cannot read another's records. An
+instrument belongs to exactly one site: repeating the same assignment is
+idempotent, moving it raises `INSTRUMENT_ALREADY_ASSIGNED`. `validateTenantRecord`
+and `validateSiteRecord` return error strings for malformed input.
+
+## RBAC
+
+```ts
+authorize({ principal_id: "p-1", tenant_id: "tenant-1", roles: ["operator"] }, "execute_shadow", "tenant-1"); // true
+authorize({ principal_id: "p-1", tenant_id: "tenant-1", roles: ["operator"] }, "approve", "tenant-1"); // false
+```
+
+`LAB_ROLES` is `viewer`, `operator`, `approver`, `admin`; `LAB_PERMISSIONS` is
+`read`, `execute_shadow`, `execute_supervised`, `approve`, `administer`; and
+`LAB_ROLE_PERMISSIONS` is the cumulative matrix. `authorize` fails closed: it
+denies a missing or malformed principal, an unknown permission, any role name it
+does not know (even alongside a valid role), and any resource whose tenant does
+not equal the principal's tenant. `permissionsFor` lists a valid principal's
+granted permissions in `LAB_PERMISSIONS` order.
+
+## Audit export
+
+```ts
+const { jsonl, manifest } = exportAuditLog(entries); // optional { exported_at, tenant_id }
+verifyAuditExport(jsonl, manifest); // { valid: true, errors: [] }
+```
+
+`exportAuditLog` writes each entry as canonical JSON on its own JSONL line and
+returns a manifest with schema `dirgha.lab.audit-export/1`, the entry count,
+`head_sha256`, and a chain of `{ seq, sha256, prev_sha256 }` links. Each link
+hashes the sequence number and the entry, so reordering or editing a line breaks
+the chain; the first `prev_sha256` is `AUDIT_GENESIS_SHA256` (64 zeros).
+`verifyAuditExport` recomputes the chain and reports altered entries, reordered
+entries, mismatched manifest fields, non-canonical lines, and truncation as
+errors instead of throwing. The manifest is integrity evidence, not a signature:
+deliver it out-of-band, because an attacker who can rewrite both files can
+regenerate a consistent pair.
+
+## Entitlements
+
+```ts
+const provider = new StaticEntitlementProvider({ flags: { rbac: true }, tenant_flags: { "tenant-1": { audit_export: true } } });
+provider.isEnabled("rbac"); // true
+provider.isEnabled("scheduled_execution"); // false
+provider.requireFeature("rbac"); // throws ENTITLEMENT_DENIED when disabled
+```
+
+`EntitlementProvider` is the hook interface; `StaticEntitlementProvider`
+implements it with fixed flags and optional per-tenant overrides. Unknown
+features are always disabled. This package contains no billing, payment or
+subscription logic.
+
 ## Verification
 
 From the repository root:

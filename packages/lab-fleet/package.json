@@ -1,0 +1,14 @@
+{
+  "name": "@dirgha/lab-fleet",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Deterministic fleet registry, health aggregation, calibration sweeps, sealed releases and rollback planning for Dirgha Lab.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/packages/lab-fleet/src/index.js",
+  "types": "./dist/packages/lab-fleet/src/index.d.ts",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run --config ../../vitest.offline.config.ts tests"
+  }
+}

@@ -1,5 +1,28 @@
 # Dirgha CLI - Changelog
 
+## [2.1.18] - 2026-12-16
+
+Patch release. Dirgha Lab protocol library, fleet operations, multi-assay
+scheduling, offline demo, console security benchmarks, enterprise operations,
+and standalone package extraction.
+
+### Added
+
+- Lab protocol library with 60 reference protocols, fleet operations, and
+  multi-assay scheduling.
+- One-command offline Lab demo and console security benchmarks.
+- Enterprise Lab operations documentation, SBOM/OTA checks, and release
+  candidate acceptance/migration/runbook material.
+- Standalone Lab package extraction tooling with deterministic import rewrites
+  and typechecks for contracts, runtime, drivers, and conformance packages.
+- Lab security review and independent review pack with explicit limitations.
+
+### Changed
+
+- Lab release documentation now distinguishes simulated, shadow, and supervised
+  execution and states that no production instrument driver or wet-lab evidence
+  is shipped.
+
 ## [2.1.17] - 2026-12-16
 
 Patch release. Differentiator spikes and protocol regeneration. These are

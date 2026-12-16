@@ -1,0 +1,14 @@
+{
+  "name": "@dirgha/lab-console",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Dependency-free, loopback-only, read-only operations console for Dirgha Lab JSON artifacts.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/packages/lab-console/src/index.js",
+  "types": "./dist/packages/lab-console/src/index.d.ts",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run --config ../../vitest.offline.config.ts tests"
+  }
+}
