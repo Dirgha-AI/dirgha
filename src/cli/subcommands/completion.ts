@@ -98,10 +98,10 @@ function generateFishCompletion(verbs: readonly string[]): string {
 
 /** Shell completion script for `shell`, completing `verbs`. */
 export function completionScript(
-  shell: ShellName,
+  shellName: ShellName,
   verbs: readonly string[] = COMPLETION_VERBS,
 ): string {
-  switch (shell) {
+  switch (shellName) {
     case "bash":
       return generateBashCompletion(verbs);
     case "zsh":
@@ -129,17 +129,17 @@ export const completionSubcommand: Subcommand = {
       stdout.write(`${usage()}\n`);
       return 0;
     }
-    const shell = argv.find((a) => !a.startsWith("-"));
+    const shellName = argv.find((a) => !a.startsWith("-"));
     if (
-      !shell ||
-      !(SUPPORTED_SHELLS as readonly string[]).includes(shell)
+      !shellName ||
+      !(SUPPORTED_SHELLS as readonly string[]).includes(shellName)
     ) {
       stderr.write(
-        `dirgha completion: unknown shell "${shell ?? ""}" (expected: bash | zsh | fish)\n${usage()}\n`,
+        `dirgha completion: unknown shell "${shellName ?? ""}" (expected: bash | zsh | fish)\n${usage()}\n`,
       );
       return 2;
     }
-    stdout.write(completionScript(shell as ShellName));
+    stdout.write(completionScript(shellName as ShellName));
     return 0;
   },
 };
