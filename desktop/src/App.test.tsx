@@ -1805,10 +1805,10 @@ describe("desktop command center", () => {
     render(<App runtime={new TestRuntime()} />);
 
     expect(
-      screen.getByRole("heading", { name: "Start a local coding Session" }),
+      await screen.findByRole("heading", { name: "Start a local coding Session" }),
     ).toBeTruthy();
     expect(
-      screen.getAllByRole("button", { name: "Open project folder" }),
+      await screen.findAllByRole("button", { name: "Open project folder" }),
     ).toHaveLength(2);
     await waitFor(() =>
       expect(screen.getByText("Local agent ready")).toBeTruthy(),
