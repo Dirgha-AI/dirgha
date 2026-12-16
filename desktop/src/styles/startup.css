@@ -1,0 +1,115 @@
+/* Startup skeleton (W73): the non-blank first paint while the runtime
+   connects. Geometry mirrors the real workspace rows — chrome row, thread
+   header, conversation viewport, composer — so swapping in the real shell
+   does not shift layout. Decorative bars only; no fake data. Tokens only. */
+
+.dirgha-startup {
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--surface-raised);
+  color: var(--text-secondary);
+  font: var(--text-xs) var(--font-ui);
+}
+
+.dirgha-startup-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.dirgha-startup-chrome {
+  display: flex;
+  min-height: 37px;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: color-mix(in srgb, var(--surface-hover) 42%, transparent);
+}
+
+.dirgha-startup-header {
+  display: flex;
+  min-height: 56px;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.dirgha-startup-viewport {
+  display: grid;
+  min-height: 0;
+  align-content: start;
+  gap: 14px;
+  padding: 24px;
+  overflow: hidden;
+}
+
+.dirgha-startup-composer {
+  min-height: 76px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.dirgha-startup-bar {
+  display: block;
+  flex: 0 0 auto;
+  height: 12px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-inset);
+  animation: dirgha-startup-pulse 1.8s ease-in-out infinite;
+}
+
+.dirgha-startup-bar-tab {
+  width: 132px;
+}
+
+.dirgha-startup-bar-tab-short {
+  width: 88px;
+}
+
+.dirgha-startup-bar-pane {
+  width: 64px;
+  margin-left: auto;
+}
+
+.dirgha-startup-bar-title {
+  width: min(280px, 42%);
+}
+
+.dirgha-startup-bar-line {
+  width: min(620px, 86%);
+}
+
+.dirgha-startup-bar-line-short {
+  width: min(340px, 52%);
+}
+
+.dirgha-startup-bar-line-indent {
+  width: min(480px, 68%);
+  margin-left: 36px;
+}
+
+.dirgha-startup-bar-composer {
+  width: 100%;
+  height: 52px;
+  border-radius: var(--radius-md);
+}
+
+@keyframes dirgha-startup-pulse {
+  50% {
+    opacity: 0.52;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dirgha-startup-bar {
+    animation: none;
+  }
+}
