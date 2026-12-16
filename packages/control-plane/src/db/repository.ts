@@ -333,6 +333,36 @@ function toPublishedArtifact(row: Row): PublishedArtifactRow {
   };
 }
 
+const DESKTOP_EVIDENCE_KINDS = ["checkpoint", "browser-proof"] as const;
+export type DesktopEvidenceKind = (typeof DESKTOP_EVIDENCE_KINDS)[number];
+export const DESKTOP_EVIDENCE_MAX_BYTES = 2 * 1024 * 1024;
+
+export function isDesktopEvidenceKind(value: unknown): value is DesktopEvidenceKind {
+  return typeof value === "string" && (DESKTOP_EVIDENCE_KINDS as readonly string[]).includes(value);
+}
+
+export interface DesktopEvidenceRow {
+  id: string;
+  workspaceId: string;
+  threadId: string;
+  kind: DesktopEvidenceKind;
+  payloadJson: string;
+  createdBy: string;
+  createdAt: string;
+}
+
+function toDesktopEvidence(row: Row): DesktopEvidenceRow {
+  return {
+    id: str(row.id),
+    workspaceId: str(row.workspace_id),
+    threadId: str(row.thread_id),
+    kind: str(row.kind) as DesktopEvidenceKind,
+    payloadJson: str(row.payload_json),
+    createdBy: str(row.created_by),
+    createdAt: str(row.created_at),
+  };
+}
+
 function toWorkspacePlan(row: Row): WorkspacePlanRow {
   return {
     workspaceId: str(row.workspace_id),
@@ -765,6 +795,16 @@ export interface CreatePublishedArtifactInput {
   kind: string;
   language: string;
   code: string;
+  createdBy: string;
+  createdAt: string;
+}
+
+export interface CreateDesktopEvidenceInput {
+  id: string;
+  workspaceId: string;
+  threadId: string;
+  kind: DesktopEvidenceKind;
+  payloadJson: string;
   createdBy: string;
   createdAt: string;
 }
@@ -1696,6 +1736,60 @@ export class Repository {
   deletePublishedArtifact(slug: string): boolean {
     const result = this.db.prepare("DELETE FROM published_artifacts WHERE slug = ?").run(slug);
     return Number(result.changes) > 0;
+  }
+
+  // ── desktop checkpoint / browser-proof evidence ──────────────────────────
+  createDesktopEvidence(input: CreateDesktopEvidenceInput): DesktopEvidenceRow {
+    if (!isDesktopEvidenceKind(input.kind)) {
+      throw new Error(`Invalid desktop evidence kind: ${String(input.kind)}`);
+    }
+    if (Buffer.byteLength(input.payloadJson, "utf8") > DESKTOP_EVIDENCE_MAX_BYTES) {
+      throw new Error("Desktop evidence payload exceeds 2 MB");
+    }
+    this.db
+      .prepare(
+        `INSERT INTO desktop_evidence (id, workspace_id, thread_id, kind, payload_json, created_by, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        input.id,
+        input.workspaceId,
+        input.threadId,
+        input.kind,
+        input.payloadJson,
+        input.createdBy,
+        input.createdAt,
+      );
+    return this.desktopEvidenceById(input.id) as DesktopEvidenceRow;
+  }
+
+  desktopEvidenceById(id: string): DesktopEvidenceRow | undefined {
+    const row = this.db.prepare("SELECT * FROM desktop_evidence WHERE id = ?").get(id) as Row | undefined;
+    return row ? toDesktopEvidence(row) : undefined;
+  }
+
+  listDesktopEvidence(
+    workspaceId: string,
+    opts: { threadId?: string; kind?: DesktopEvidenceKind; limit?: number } = {},
+  ): DesktopEvidenceRow[] {
+    const clauses = ["workspace_id = ?"];
+    const params: Array<string | number> = [workspaceId];
+    if (opts.threadId) {
+      clauses.push("thread_id = ?");
+      params.push(opts.threadId);
+    }
+    if (opts.kind) {
+      clauses.push("kind = ?");
+      params.push(opts.kind);
+    }
+    params.push(Math.min(Math.max(opts.limit ?? 100, 1), 500));
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM desktop_evidence WHERE ${clauses.join(" AND ")}
+         ORDER BY created_at DESC, rowid DESC LIMIT ?`,
+      )
+      .all(...params) as Row[];
+    return rows.map(toDesktopEvidence);
   }
 
   // ── billing plans & orders ───────────────────────────────────────────────
