@@ -1,10 +1,13 @@
 import base64
 import io
 import json
+import sys
 
 import pytest
 
-from app_server import AppServer, ArtifactStore, RpcError
+from app_server import AppServer, ArtifactStore, PluginCatalog, RpcError
+from app_server.errors import UNSUPPORTED_METHOD_CODE
+from app_server.server import UNSUPPORTED_METHODS
 
 
 @pytest.fixture()
@@ -97,11 +100,96 @@ def test_server_errors_shape(store):
     )
     assert missing["error"]["code"] == -32602
     unknown = server.handle_request({"jsonrpc": "2.0", "id": 10, "method": "nope"})
-    assert unknown["error"]["code"] == -32601
+    assert unknown == {
+        "jsonrpc": "2.0",
+        "id": 10,
+        "error": {"code": -32601, "message": "method not found: nope"},
+    }
     bad_id = server.handle_request(
         {"jsonrpc": "2.0", "id": 11, "method": "artifact/list", "params": {"threadId": "../etc"}}
     )
     assert bad_id["error"]["code"] == -32602
+
+
+@pytest.mark.parametrize("method", sorted(UNSUPPORTED_METHODS))
+def test_unsupported_methods_return_typed_error_without_side_effects(
+    store, tmp_path, method
+):
+    sink = io.StringIO()
+    plugins = PluginCatalog(
+        tmp_path / "plugins", state_path=tmp_path / "plugins-state.json"
+    )
+    server = AppServer(store, sink, plugins=plugins)
+    private_path = str(tmp_path / "private")
+    response = server.handle_request(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": method,
+            "params": {
+                "path": private_path,
+                "sessionId": "private-session",
+                "threadId": "private-thread",
+            },
+        }
+    )
+
+    assert response == {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "error": {
+            "code": UNSUPPORTED_METHOD_CODE,
+            "message": (
+                f"UNSUPPORTED_METHOD: {method} — "
+                "not implemented by the desktop app-server"
+            ),
+        },
+    }
+    serialized = json.dumps(response)
+    assert private_path not in serialized
+    assert "private-session" not in serialized
+    assert "private-thread" not in serialized
+    assert not store.root.exists()
+    assert not (tmp_path / "plugins-state.json").exists()
+    assert list(tmp_path.rglob("*")) == []
+    assert sink.getvalue() == ""
+
+
+@pytest.mark.parametrize("method", ["thread/start", "nope"])
+def test_notifications_remain_silent(store, tmp_path, method):
+    sink = io.StringIO()
+    plugins = PluginCatalog(
+        tmp_path / "plugins", state_path=tmp_path / "plugins-state.json"
+    )
+    server = AppServer(store, sink, plugins=plugins)
+    response = server.handle_request(
+        {"jsonrpc": "2.0", "method": method, "params": {"path": str(tmp_path)}}
+    )
+    assert response is None
+    assert list(tmp_path.rglob("*")) == []
+    assert sink.getvalue() == ""
+
+
+def test_serve_loop_emits_valid_unsupported_error(store):
+    sink = io.StringIO()
+    server = AppServer(store, sink)
+    request = json.dumps(
+        {"jsonrpc": "2.0", "id": 7, "method": "thread/start", "params": {}}
+    )
+    server.serve(io.StringIO(request + "\n"))
+    lines = sink.getvalue().strip().splitlines()
+    assert len(lines) == 1
+    assert json.loads(lines[0]) == {
+        "jsonrpc": "2.0",
+        "id": 7,
+        "error": {
+            "code": UNSUPPORTED_METHOD_CODE,
+            "message": (
+                "UNSUPPORTED_METHOD: thread/start — "
+                "not implemented by the desktop app-server"
+            ),
+        },
+    }
 
 
 def test_serve_loop_line_framing(store, capsys):
@@ -118,6 +206,3 @@ def test_serve_loop_line_framing(store, capsys):
     assert json.loads(lines[0])["result"]["serverInfo"]["name"] == "dirgha-app-server"
     assert json.loads(lines[1])["error"]["code"] == -32700
     assert json.loads(lines[2])["result"]["artifacts"] == []
-
-
-import sys  # noqa: E402  (used by the serve-loop test above)

@@ -15,7 +15,7 @@ from .checkpoints import (
     restore_checkpoint,
 )
 from .browser_proof import list_proofs, read_proof
-from .errors import RpcError
+from .errors import UNSUPPORTED_METHOD_CODE, RpcError
 from .kernel import KernelClient
 from .plugins import PluginCatalog
 from .store import ArtifactStore
@@ -25,6 +25,83 @@ MAX_FRAME_BYTES = 4 * 1024 * 1024
 
 PROTOCOL_NAME = "dirgha.rpc"
 SERVER_INFO = {"name": "dirgha-app-server", "version": "2.0.4"}
+
+# Called by the desktop contract but not implemented by this server. Keep this
+# declarative: dispatch returns a typed error without invoking any subsystem.
+UNSUPPORTED_METHODS: frozenset[str] = frozenset(
+    {
+        "approval/respond",
+        "automation/create",
+        "automation/list",
+        "automation/remove",
+        "automation/run",
+        "automation/runs",
+        "automation/update",
+        "diagnostics/read",
+        "dictation/status",
+        "dictation/transcribe",
+        "directory/list",
+        "event/replay",
+        "file/list",
+        "file/read",
+        "file/write",
+        "git/diff",
+        "git/discard",
+        "git/status",
+        "hooks/list",
+        "mcp/list",
+        "mcp/presets",
+        "mcp/probe",
+        "mcp/remove",
+        "mcp/set-enabled",
+        "mcp/upsert",
+        "model/list",
+        "preset/current",
+        "preset/list",
+        "preset/select",
+        "project/add",
+        "project/list",
+        "project/update",
+        "provider/discover",
+        "provider/list",
+        "provider/logout",
+        "provider/remove",
+        "provider/test",
+        "provider/upsert",
+        "settings/read",
+        "settings/update",
+        "skill/read",
+        "skills/delete",
+        "skills/import",
+        "skills/list",
+        "skills/set-enabled",
+        "terminal/close",
+        "terminal/create",
+        "terminal/list",
+        "terminal/read",
+        "terminal/resize",
+        "terminal/write",
+        "test/discover",
+        "test/run",
+        "thread/archive",
+        "thread/delete",
+        "thread/fork",
+        "thread/list",
+        "thread/model",
+        "thread/rename",
+        "thread/resume",
+        "thread/start",
+        "turn/enqueue",
+        "turn/interrupt",
+        "turn/read",
+        "turn/retry",
+        "turn/start",
+        "turn/steer",
+        "workflow/interrupt",
+        "workflow/respond",
+        "workflow/retry",
+    }
+)
 
 
 class AppServer:
@@ -142,6 +219,11 @@ class AppServer:
             if not isinstance(params.get("id"), str):
                 raise RpcError(-32602, "checkpoint/delete requires id")
             return delete_checkpoint(params["id"])
+        if isinstance(method, str) and method in UNSUPPORTED_METHODS:
+            raise RpcError(
+                UNSUPPORTED_METHOD_CODE,
+                f"UNSUPPORTED_METHOD: {method} — not implemented by the desktop app-server",
+            )
         raise RpcError(-32601, f"method not found: {method}")
 
     # -- stdio loop -------------------------------------------------------
