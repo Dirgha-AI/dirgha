@@ -25,6 +25,7 @@
   registry verification for external contributors.
 - Wave 9 protocol library v2, second workcell image, multi-assay scheduling and
   offline fleet operations with sealed releases and rollback planning.
+- Wave 10 one-command offline demo covering the complete Lab loop.
 
 ### Fixed
 

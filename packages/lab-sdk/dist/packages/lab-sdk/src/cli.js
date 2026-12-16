@@ -2,10 +2,10 @@
 import { validateCapability, } from "../../lab-contracts/src/index.js";
 import { compileProtocol } from "../../lab-compiler/src/index.js";
 import { runThermostabilityAssay } from "../../lab-assay/src/index.js";
-import { checkAndCompile, initWorkcell, loadProtocol, loadWorkcell, runOptimizationCampaign, runShadowRequest, runSupervisedRequest, simulateProtocol, scheduleAssays, runSimulatedDriverConformance, ASSAY_FAMILIES, REFERENCE_PROTOCOL_CATALOG, aggregateFleetHealth, calibrationExpirySweep, getProtocol, listProtocols, certifyDriverReport, createProtocolPackSubmission, planRollback, sealFleetRelease, verifyFleetRelease, loadProtocolPack, reviewProtocolPack, verifyDriverRegistry, verifyEvidenceFile, } from "./index.js";
+import { checkAndCompile, initWorkcell, loadProtocol, loadWorkcell, runOptimizationCampaign, runShadowRequest, runSupervisedRequest, simulateProtocol, runOfflineDemo, scheduleAssays, runSimulatedDriverConformance, ASSAY_FAMILIES, REFERENCE_PROTOCOL_CATALOG, aggregateFleetHealth, calibrationExpirySweep, getProtocol, listProtocols, certifyDriverReport, createProtocolPackSubmission, planRollback, sealFleetRelease, verifyFleetRelease, loadProtocolPack, reviewProtocolPack, verifyDriverRegistry, verifyEvidenceFile, } from "./index.js";
 import { LabSdkError, readJsonFile } from "./io.js";
 const USAGE = {
-    commands: ["init <dir>", "check <workcell.json> [protocol.json]", "compile <workcell.json> <protocol.json>", "simulate <workcell.json> <protocol.json>", "shadow <request.json>", "supervise <request.json>", "assay <request.json>", "campaign <request.json>", "verify <evidence.json>", "conformance <simulated-liquid-handler|simulated-plate-reader>", "schedule <workcell.json> <plan.json>", "fleet health <registry.json> <health.json>", "fleet calibration <registry.json> <calibration.json> [horizonDays]", "fleet seal <release.json>", "fleet verify <sealed-release.json>", "fleet rollback <current-release.json> <previous-release.json>", "protocols list [family]", "protocols show <protocol_id> [version]", "pack review <manifest.json>", "pack bundle <manifest.json>", "certify <conformance-report.json>", "registry verify <registry.json>"],
+    commands: ["init <dir>", "demo <dir>", "check <workcell.json> [protocol.json]", "compile <workcell.json> <protocol.json>", "simulate <workcell.json> <protocol.json>", "shadow <request.json>", "supervise <request.json>", "assay <request.json>", "campaign <request.json>", "verify <evidence.json>", "conformance <simulated-liquid-handler|simulated-plate-reader>", "schedule <workcell.json> <plan.json>", "fleet health <registry.json> <health.json>", "fleet calibration <registry.json> <calibration.json> [horizonDays]", "fleet seal <release.json>", "fleet verify <sealed-release.json>", "fleet rollback <current-release.json> <previous-release.json>", "protocols list [family]", "protocols show <protocol_id> [version]", "pack review <manifest.json>", "pack bundle <manifest.json>", "certify <conformance-report.json>", "registry verify <registry.json>"],
 };
 function emit(output, value) {
     output.log(JSON.stringify(value));
@@ -116,6 +116,12 @@ export async function runCli(argv, output = console) {
                 const result = await runSimulatedDriverConformance(args[0]);
                 emit(output, result);
                 return result.passed ? 0 : 1;
+            }
+            case "demo": {
+                requireArity(command, args, 1);
+                const result = await runOfflineDemo(args[0]);
+                emit(output, result);
+                return result.ok ? 0 : 1;
             }
             case "schedule": {
                 requireArity(command, args, 2);

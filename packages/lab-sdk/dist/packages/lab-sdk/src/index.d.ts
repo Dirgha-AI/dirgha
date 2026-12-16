@@ -14,6 +14,7 @@ import { type CampaignRunResult } from "../../lab-campaign/src/index.js";
 import { type CampaignSealOptions, type CampaignVerificationOptions, type CampaignVerificationResult } from "../../lab-evidence/src/index.js";
 import { type SupervisedSample } from "./templates.js";
 export { runCli, type CliOutput } from "./cli.js";
+export { LAB_DEMO_SCHEMA, runOfflineDemo, runOfflineDemoIn, type LabDemoReport, type LabDemoStage, } from "./demo.js";
 export { ASSAY_SCHEDULE_SCHEMA, scheduleAssays, validateAssaySchedulePlan, validateAssayScheduleRequest, type AssayScheduleConflict, type AssayScheduleEntry, type AssaySchedulePlan, type AssayScheduleRequest, type AssayScheduleReservation, } from "./schedule.js";
 export { LabSdkError } from "./io.js";
 export type { LabDriver } from "../../lab-contracts/src/index.js";

@@ -20,6 +20,7 @@ import { LabSdkError, readJsonFile } from "./io.js";
 import { quadraticInstrument } from "./campaign.js";
 import { protocolTemplate, shadowRequestTemplate, supervisedRequestTemplate, workcellTemplate, } from "./templates.js";
 export { runCli } from "./cli.js";
+export { LAB_DEMO_SCHEMA, runOfflineDemo, runOfflineDemoIn, } from "./demo.js";
 export { ASSAY_SCHEDULE_SCHEMA, scheduleAssays, validateAssaySchedulePlan, validateAssayScheduleRequest, } from "./schedule.js";
 export { LabSdkError } from "./io.js";
 export { OfflineDriver } from "./offline-driver.js";

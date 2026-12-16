@@ -480,6 +480,25 @@ describe("fleet operations and protocol library", () => {
   });
 });
 
+describe("offline demo", () => {
+  it("runs the complete loop in one command", async () => {
+    const result = await cli(["demo", join(scratch, "demo")]);
+    expect(result.code).toBe(0);
+    const report = result.stdout as any;
+    expect(report.schema).toBe("dirgha.lab.demo/1");
+    expect(report.ok).toBe(true);
+    expect(report.stages.map((stage: any) => stage.stage)).toEqual([
+      "init", "load", "compile", "simulate", "shadow", "verify", "supervise", "campaign", "conformance", "schedule",
+    ]);
+    expect(report.stages.every((stage: any) => stage.ok)).toBe(true);
+  });
+
+  it("refuses to overwrite an existing demo directory", async () => {
+    expect((await cli(["demo", join(scratch, "demo")])).code).toBe(0);
+    expect((await cli(["demo", join(scratch, "demo")])).code).toBe(2);
+  });
+});
+
 describe("multi-assay scheduling", () => {
   const workcell = () => workcellTemplate();
   const base = "2026-01-01T00:00:00.000Z";

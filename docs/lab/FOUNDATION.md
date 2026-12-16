@@ -102,6 +102,12 @@ The offline lab gate is `npm run test:lab`; the type gate is `npm run typecheck:
 - SDK/CLI protocol listing and fleet health, calibration, seal, verify and rollback commands.
 - Fleet release signing uses HMAC-SHA256 with the key supplied only through `DIRGHA_FLEET_HMAC_KEY`; no key is stored in the repository.
 
+## Wave 10 one-command demo
+
+- `lab demo <dir>`: runs init, load, compile, simulate, shadow, evidence verification, supervised assay, optimization campaign, driver conformance and scheduling.
+- Emits a deterministic `dirgha.lab.demo/1` report with per-stage status and an overall result.
+- Refuses to overwrite an existing demo directory.
+
 ## Non-goals
 
 This foundation does not add hardware adapters, actuation, network calls, lab scheduling, or autonomous campaigns. Those belong to later waves and must pass the frozen contracts first.

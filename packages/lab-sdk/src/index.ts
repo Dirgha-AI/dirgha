@@ -37,6 +37,13 @@ import {
 
 export { runCli, type CliOutput } from "./cli.js";
 export {
+  LAB_DEMO_SCHEMA,
+  runOfflineDemo,
+  runOfflineDemoIn,
+  type LabDemoReport,
+  type LabDemoStage,
+} from "./demo.js";
+export {
   ASSAY_SCHEDULE_SCHEMA,
   scheduleAssays,
   validateAssaySchedulePlan,
