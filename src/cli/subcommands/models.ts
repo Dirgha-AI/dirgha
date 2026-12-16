@@ -19,6 +19,7 @@ import { PRICES, contextWindowFor } from '../../intelligence/prices.js';
 import { refreshAllModels, readCache, writeCache, isCacheFresh, type ModelsCache } from '../../intelligence/models-refresh.js';
 import { listProviders } from '../../auth/providers.js';
 import { style, defaultTheme } from '../../tui/theme.js';
+import { fail, isJsonFlag, emitJson, ok } from '../json.js';
 import type { Subcommand } from './index.js';
 
 const PROVIDER_ENV: Record<string, string> = {
@@ -58,7 +59,7 @@ function priceText(value: number): string {
 
 function runList(json: boolean): number {
   if (json) {
-    stdout.write(JSON.stringify(PRICES, null, 2) + "\n");
+    emitJson(ok(PRICES));
     return 0;
   }
   stdout.write(`\n${style(defaultTheme.accent, 'Model catalogue')}\n`);
@@ -100,11 +101,23 @@ async function runDefault(id: string | undefined): Promise<number> {
   return 0;
 }
 
-function runInfo(id: string): number {
+function runInfo(id: string, json: boolean): number {
   const all = PRICES.filter(p => p.model === id);
   if (all.length === 0) {
+    if (json) {
+      emitJson(fail('NOT_FOUND', `model "${id}" is not in the catalogue`, 'run "dirgha models list" to see the catalogue'));
+      return 1;
+    }
     stderr.write(`model "${id}" is not in the catalogue\n`);
     return 1;
+  }
+  if (json) {
+    emitJson(ok(all.map(row => ({
+      ...row,
+      contextWindow: contextWindowFor(row.model),
+      configured: configured(row.provider),
+    }))));
+    return 0;
   }
   for (const row of all) {
     stdout.write(`\n${style(defaultTheme.accent, row.model)}\n`);
@@ -193,7 +206,7 @@ export const modelsSubcommand: Subcommand = {
   name: 'models',
   description: 'List, inspect, and refresh the live model catalogue',
   async run(argv): Promise<number> {
-    const json = argv.includes('--json');
+    const json = isJsonFlag(argv);
     const args = argv.filter(a => a !== '--json');
     const [op, arg] = args;
     if (op === '--help' || op === '-h' || op === 'help') {
@@ -203,13 +216,20 @@ export const modelsSubcommand: Subcommand = {
     if (!op || op === 'list') return runList(json);
     if (op === 'default') return runDefault(arg);
     if (op === 'info') {
-      if (!arg) { stderr.write(`${usage()}\n`); return 1; }
-      return runInfo(arg);
+      if (!arg) {
+        if (json) {
+          emitJson(fail('INVALID_ARGUMENT', 'models info requires a model id', 'usage: dirgha models info <modelId>'));
+          return 1;
+        }
+        stderr.write(`${usage()}\n`);
+        return 1;
+      }
+      return runInfo(arg, json);
     }
     if (op === 'refresh') return runRefresh(json);
     if (op === 'cache')   return runCacheShow(json);
     // Single bare model id? treat it as a shorthand for `info <id>`.
-    if (!arg && PRICES.some(p => p.model === op)) return runInfo(op);
+    if (!arg && PRICES.some(p => p.model === op)) return runInfo(op, json);
     stderr.write(`unknown subcommand "${op}"\n${usage()}\n`);
     return 1;
   },

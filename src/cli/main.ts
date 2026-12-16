@@ -335,6 +335,21 @@ async function main(): Promise<void> {
     exit(code);
   }
 
+  if (positionals[0] === "completion") {
+    // Shell completion is pure string printing — no config, auth, or
+    // provider is touched — so, unlike the verbs above, it never runs
+    // Stage-1 hydration. Dispatched here (not via the barrel) because
+    // the completion script must stay dependency-free; the verb list it
+    // completes is generated from the barrel manifest + CLI_HELP.
+    const verbIdx = rawArgs.indexOf("completion");
+    const tail =
+      verbIdx >= 0 ? rawArgs.slice(verbIdx + 1) : positionals.slice(1);
+    const { completionSubcommand } = await import(
+      "./subcommands/completion.js"
+    );
+    exit(await completionSubcommand.run(tail, { cwd: cwd() }));
+  }
+
   // Generic subcommand dispatch. Covers: doctor, audit, stats, status,
   // init, keys, models, chat, ask, compact, export-session,
   // import-session (plus anything the auth agent adds to the barrel).

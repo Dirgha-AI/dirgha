@@ -20,6 +20,7 @@ import { loadToken } from '../../integrations/device-auth.js';
 import { createEntitlementsClient } from '../../integrations/entitlements.js';
 import type { Entitlements } from '../../integrations/entitlements.js';
 import { style, defaultTheme } from '../../tui/theme.js';
+import { fail, isJsonFlag, emitJson, ok } from '../json.js';
 import type { Subcommand } from './index.js';
 
 const PROVIDER_ENV: Record<string, string> = {
@@ -56,16 +57,28 @@ export const statusSubcommand: Subcommand = {
     }
     // Agent-safe default: piped/redirected stdout gets the JSON form —
     // human tables are for terminals (audit F12).
-    const json = argv.includes('--json') || !stdout.isTTY;
-    const config = await loadConfig(ctx.cwd);
-    const token = await loadToken();
-    const sessions = await sessionCount();
-    const providers: Record<string, boolean> = {};
-    for (const [name, env] of Object.entries(PROVIDER_ENV)) {
-      providers[name] = Boolean(process.env[env]);
+    const json = isJsonFlag(argv) || !stdout.isTTY;
+    let config: Awaited<ReturnType<typeof loadConfig>>;
+    let token: Awaited<ReturnType<typeof loadToken>>;
+    let sessions: number;
+    let providers: Record<string, boolean>;
+    let entitlements: Entitlements | undefined;
+    try {
+      config = await loadConfig(ctx.cwd);
+      token = await loadToken();
+      sessions = await sessionCount();
+      providers = {};
+      for (const [name, env] of Object.entries(PROVIDER_ENV)) {
+        providers[name] = Boolean(process.env[env]);
+      }
+      entitlements = token ? await entitlementsFor(token.token) : undefined;
+    } catch (err) {
+      // JSON mode reports failures through the envelope; the human path
+      // keeps the historical throw-to-main behaviour (exit 1).
+      if (!json) throw err;
+      emitJson(fail('INTERNAL', err instanceof Error ? err.message : String(err)));
+      return 1;
     }
-
-    const entitlements = token ? await entitlementsFor(token.token) : undefined;
 
     if (json) {
       const payload = {
@@ -77,7 +90,7 @@ export const statusSubcommand: Subcommand = {
         providers,
         entitlements,
       };
-      stdout.write(`${JSON.stringify(payload, null, 2)}\n`);
+      emitJson(ok(payload));
       return 0;
     }
 

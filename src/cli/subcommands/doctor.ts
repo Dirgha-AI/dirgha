@@ -4,8 +4,9 @@
  * Checks Node version (≥ 20), that cwd is a git repo, that `~/.dirgha/`
  * exists and is writable, which provider env vars are set, and whether
  * each configured provider's base endpoint is reachable (HEAD/GET with a
- * 3 s timeout). Prints a table by default; emits NDJSON when `--json`
- * is passed. Exit code 0 when every check passes, 1 if any fails.
+ * 3 s timeout). Prints a table by default; emits one JSON envelope line
+ * (`{"ok":true,"data":{"checks":[...]}}`) when `--json` is passed.
+ * Exit code 0 when every check passes, 1 if any fails.
  *
  * Pass `--strict` to fail on remote-auth/provider checks; by default
  * only local checks (node, git, disk-space, store writes, etc.)
@@ -21,6 +22,7 @@ import { stdout } from "node:process";
 import { constants } from "node:fs";
 import { createRequire } from "node:module";
 import { style, defaultTheme } from "../../tui/theme.js";
+import { fail, isJsonFlag, emitJson, ok } from "../json.js";
 import type { Subcommand } from "./index.js";
 import { getDbTelemetry } from "../../state/db-telemetry.js";
 import {
@@ -654,9 +656,7 @@ function printTable(results: CheckResult[]): void {
   stdout.write("\n");
 }
 
-function printNdjson(results: CheckResult[]): void {
-  for (const r of results) stdout.write(`${JSON.stringify(r)}\n`);
-}
+
 
 export const doctorSubcommand: Subcommand = {
   name: "doctor",
@@ -666,7 +666,7 @@ export const doctorSubcommand: Subcommand = {
     if (argv.includes("--help") || argv.includes("-h") || argv[0] === "help") {
       stdout.write(
         "usage: dirgha doctor [--json] [--strict] [--send-crash-report]\n" +
-          "  Environment diagnostics (node, git, providers, probes). --json emits NDJSON;\n" +
+          "  Environment diagnostics (node, git, providers, probes). --json emits one JSON envelope line;\n" +
           "  --strict also gates the exit code on remote-auth checks (the git-repo\n" +
           "  check is informational and never gates --strict). When a stack\n" +
           "  manifest (dirgha.stack.json|yaml) is present, stack checks are added:\n" +
@@ -684,9 +684,10 @@ export const doctorSubcommand: Subcommand = {
       return runCrashReport({ argv });
     }
 
-    const json = argv.includes("--json");
+    const json = isJsonFlag(argv);
     const cwd = resolve(ctx?.cwd ?? process.cwd());
     const results: CheckResult[] = [];
+    try {
 
     results.push(await checkNode());
     results.push(await checkGit(cwd));
@@ -728,7 +729,17 @@ export const doctorSubcommand: Subcommand = {
       ])),
     );
 
-    if (json) printNdjson(results);
+    } catch (err) {
+      // JSON mode reports failures through the envelope; the human path
+      // keeps the historical throw-to-main behaviour (exit 1).
+      if (!json) throw err;
+      emitJson(
+        fail("INTERNAL", err instanceof Error ? err.message : String(err)),
+      );
+      return 1;
+    }
+
+    if (json) emitJson(ok({ checks: results }));
     else printTable(results);
 
     const strict = argv.includes("--strict");

@@ -15,6 +15,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { stdout, stderr } from 'node:process';
 import { style, defaultTheme } from '../../tui/theme.js';
+import { fail, isJsonFlag, emitJson, ok } from '../json.js';
 import { listEnvVars, findProviderByEnv } from '../../auth/providers.js';
 import { readPool, addEntry, removeEntry, clearProvider } from '../../auth/keypool.js';
 import { writePrivateFile } from '../../utils/fs.js';
@@ -103,12 +104,59 @@ function usage(): string {
   ].join('\n');
 }
 
-async function runList(): Promise<number> {
-  const store = await read();
-  const pool = await readPool();
+async function runList(json: boolean): Promise<number> {
+  let store: KeyStore;
+  let pool: Awaited<ReturnType<typeof readPool>>;
+  try {
+    store = await read();
+    pool = await readPool();
+  } catch (err) {
+    if (!json) throw err;
+    emitJson(fail('INTERNAL', err instanceof Error ? err.message : String(err)));
+    return 1;
+  }
   const all = new Set<string>([...KNOWN_PROVIDERS, ...Object.keys(store), ...Object.keys(pool)]);
+  const secrets = [...all].sort();
+  if (json) {
+    // Machine-readable form of the table below: same envs, same masked
+    // values, plus the two store file paths the table footer prints.
+    const keys = secrets.map((env) => {
+      const stored = store[env];
+      const envInherit = process.env[env];
+      const poolCount = (pool[env] ?? []).length;
+      const provider = findProviderByEnv(env);
+      let source: 'pool' | 'stored' | 'env' | 'unset';
+      let masked: string | null;
+      if (poolCount > 0) {
+        source = 'pool';
+        masked = mask(pool[env][0].value);
+      } else if (stored) {
+        source = 'stored';
+        masked = mask(stored);
+      } else if (envInherit) {
+        source = 'env';
+        masked = mask(envInherit);
+      } else {
+        source = 'unset';
+        masked = null;
+      }
+      return {
+        env,
+        source,
+        masked,
+        poolCount,
+        provider: provider ? provider.displayName : undefined,
+      };
+    });
+    emitJson(ok({
+      keys,
+      legacy: keyPath(),
+      pool: join(homedir(), '.dirgha', 'keypool.json'),
+    }));
+    return 0;
+  }
   stdout.write(`${style(defaultTheme.accent, 'BYOK keys')}\n`);
-  for (const env of [...all].sort()) {
+  for (const env of secrets) {
     const stored = store[env];
     const envInherit = process.env[env];
     const poolCount = (pool[env] ?? []).length;
@@ -205,7 +253,7 @@ export const keysSubcommand: Subcommand = {
       stdout.write(`${usage()}\n`);
       return 0;
     }
-    if (!op || op === 'list') return runList();
+    if (!op || op === 'list') return runList(isJsonFlag(argv));
 
     if (op === 'pool') return runPool(argv.slice(1));
 

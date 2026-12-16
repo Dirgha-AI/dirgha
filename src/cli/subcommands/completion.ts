@@ -1,0 +1,145 @@
+/**
+ * `dirgha completion <bash|zsh|fish>` — print a shell completion script.
+ *
+ * Pure string printing: no config, auth, provider, or network access,
+ * so the dispatch in `main.ts` intentionally skips Stage-1 hydration
+ * for this verb.
+ *
+ * The verb list is generated, never hand-copied: it is the sorted union
+ * of the subcommand barrel manifest names + aliases (`./index.js`, the
+ * same source dispatch uses) and the verbs named in the top-level help
+ * text (`../help-text.js`). Two verbs live outside both: `completion`
+ * itself, and `auth` (dispatched directly in `main.ts`, absent from the
+ * manifest and help). If a future verb is added to the manifest or the
+ * help, it appears here with no edit to this file.
+ */
+import { stdout, stderr } from "node:process";
+import { CLI_HELP } from "../help-text.js";
+import { SUBCOMMAND_MANIFEST } from "./index.js";
+import type { Subcommand } from "./index.js";
+
+export const SUPPORTED_SHELLS = ["bash", "zsh", "fish"] as const;
+export type ShellName = (typeof SUPPORTED_SHELLS)[number];
+
+/** Verb tokens in the "Subcommands:" section of the top-level help. */
+function verbsFromHelpText(): string[] {
+  const verbs = new Set<string>();
+  let inSection = false;
+  for (const line of CLI_HELP.split("\n")) {
+    if (line.trim() === "Subcommands:") {
+      inSection = true;
+      continue;
+    }
+    if (!inSection) continue;
+    if (line.trim() === "") break;
+    // Verb lines use exactly two-space indentation; wrapped descriptions
+    // are indented further, so this skips continuation lines.
+    if (!line.startsWith("  ") || line.startsWith("   ")) continue;
+    const first = line.trim().split(/\s+/)[0] ?? "";
+    for (const token of first.split("/")) {
+      if (/^[a-z][a-z0-9-]*$/.test(token)) verbs.add(token);
+    }
+  }
+  return [...verbs];
+}
+
+/**
+ * Every completable verb: manifest names + aliases, help-text verbs,
+ * plus the manifest/help-invisible top-level verbs `auth` and
+ * `completion` (see module header).
+ */
+export const COMPLETION_VERBS: readonly string[] = [
+  ...new Set<string>([
+    ...SUBCOMMAND_MANIFEST.flatMap((entry) => [
+      entry.name,
+      ...(entry.aliases ?? []),
+    ]),
+    ...verbsFromHelpText(),
+    "auth",
+    "completion",
+  ]),
+].sort();
+
+function generateBashCompletion(verbs: readonly string[]): string {
+  return [
+    "# bash completion for dirgha",
+    "_dirgha() {",
+    '  local cur="${COMP_WORDS[COMP_CWORD]}"',
+    `  COMPREPLY=( $(compgen -W "${verbs.join(" ")}" -- "$cur") )`,
+    "}",
+    "complete -F _dirgha dirgha",
+    "",
+  ].join("\n");
+}
+
+function generateZshCompletion(verbs: readonly string[]): string {
+  return [
+    "#compdef dirgha",
+    "",
+    "_dirgha() {",
+    "  local -a verbs",
+    `  verbs=(${verbs.map((v) => `"${v}"`).join(" ")})`,
+    "  _describe 'command' verbs",
+    "}",
+    "",
+    "compdef _dirgha dirgha",
+    "",
+  ].join("\n");
+}
+
+function generateFishCompletion(verbs: readonly string[]): string {
+  return [
+    "# fish completion for dirgha",
+    `complete -c dirgha -n "__fish_use_subcommand" -a "${verbs.join(" ")}" -d "dirgha subcommand"`,
+    'complete -c dirgha -n "__fish_use_subcommand" -a "--help" -d "Show help"',
+    "",
+  ].join("\n");
+}
+
+/** Shell completion script for `shell`, completing `verbs`. */
+export function completionScript(
+  shell: ShellName,
+  verbs: readonly string[] = COMPLETION_VERBS,
+): string {
+  switch (shell) {
+    case "bash":
+      return generateBashCompletion(verbs);
+    case "zsh":
+      return generateZshCompletion(verbs);
+    case "fish":
+      return generateFishCompletion(verbs);
+  }
+}
+
+function usage(): string {
+  return [
+    "usage: dirgha completion <bash|zsh|fish>",
+    "  Print a shell completion script that completes dirgha subcommands.",
+    "  bash:  eval \"$(dirgha completion bash)\"",
+    "  zsh:   dirgha completion zsh > /usr/local/share/zsh/site-functions/_dirgha",
+    "  fish:  dirgha completion fish > ~/.config/fish/completions/dirgha.fish",
+  ].join("\n");
+}
+
+export const completionSubcommand: Subcommand = {
+  name: "completion",
+  description: "Print a shell completion script (bash, zsh, fish)",
+  async run(argv): Promise<number> {
+    if (argv.includes("--help") || argv.includes("-h") || argv[0] === "help") {
+      stdout.write(`${usage()}\n`);
+      return 0;
+    }
+    const shell = argv.find((a) => !a.startsWith("-"));
+    if (
+      !shell ||
+      !(SUPPORTED_SHELLS as readonly string[]).includes(shell)
+    ) {
+      stderr.write(
+        `dirgha completion: unknown shell "${shell ?? ""}" (expected: bash | zsh | fish)\n${usage()}\n`,
+      );
+      return 2;
+    }
+    stdout.write(completionScript(shell as ShellName));
+    return 0;
+  },
+};
