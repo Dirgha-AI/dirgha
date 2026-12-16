@@ -7,6 +7,10 @@ import type {
 } from "../../generated/app-server";
 import type { ClientRuntime } from "../../rpc/contracts";
 import { InspectorEmpty } from "./InspectorEmpty";
+import {
+  resolveScreenshotDataUrl,
+  useDesktopEvidenceSync,
+} from "./useDesktopEvidenceSync";
 import styles from "./Inspector.module.css";
 
 /**
@@ -42,6 +46,8 @@ export function BrowserProofPanel({ runtime }: { runtime: ClientRuntime }) {
   const [detail, setDetail] = useState<BrowserProofDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
+  const evidenceSync = useDesktopEvidenceSync();
+  const [screenshotOmitted, setScreenshotOmitted] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -89,6 +95,30 @@ export function BrowserProofPanel({ runtime }: { runtime: ClientRuntime }) {
       cancelled = true;
     };
   }, [runtime, selectedId]);
+
+  const resetEvidenceSync = evidenceSync.reset;
+  useEffect(() => {
+    resetEvidenceSync();
+    setScreenshotOmitted(false);
+  }, [selectedId, resetEvidenceSync]);
+
+  const syncSelected = () => {
+    if (!detail) return;
+    const { screenshotDataUrl, screenshotOmitted: omitted } =
+      resolveScreenshotDataUrl(detail.screenshot, imageMime(detail.proof.path));
+    setScreenshotOmitted(omitted);
+    const payload: Record<string, unknown> = {
+      proof: detail.proof,
+      reason: detail.reason ?? null,
+    };
+    if (screenshotDataUrl) {
+      payload.screenshotDataUrl = screenshotDataUrl;
+    }
+    if (omitted) {
+      payload.screenshotOmitted = true;
+    }
+    void evidenceSync.sync("browser-proof", detail.proof.sessionId, payload);
+  };
 
   const reasonText = (reason: string | null): string => {
     switch (reason) {
@@ -170,6 +200,48 @@ export function BrowserProofPanel({ runtime }: { runtime: ClientRuntime }) {
           ) : null}
           {!detailLoading && !detailError && detail ? (
             <div className={styles.artifactPreview}>
+              <div className={styles.artifactPreviewActions}>
+                <button
+                  type="button"
+                  disabled={
+                    !evidenceSync.usable || evidenceSync.phase === "syncing"
+                  }
+                  title={
+                    evidenceSync.usable
+                      ? undefined
+                      : t(
+                          "inspector.browserProof.syncUnavailable",
+                          "Connect a control plane in Settings to sync evidence.",
+                        )
+                  }
+                  onClick={syncSelected}
+                >
+                  {evidenceSync.phase === "syncing"
+                    ? t("inspector.browserProof.syncing", "Syncing…")
+                    : t("inspector.browserProof.sync", "Sync to control plane")}
+                </button>
+              </div>
+              {evidenceSync.phase === "syncing" ? (
+                <p className={styles.artifactNotice} role="status">
+                  {t("inspector.browserProof.syncing", "Syncing…")}
+                </p>
+              ) : null}
+              {evidenceSync.phase === "done" ? (
+                <p className={styles.artifactNotice} role="status">
+                  {t("inspector.browserProof.synced", "Synced to control plane.")}{" "}
+                  {screenshotOmitted
+                    ? t(
+                        "inspector.browserProof.screenshotOmitted",
+                        "Screenshot was too large and was omitted; metadata only was synced.",
+                      )
+                    : null}
+                </p>
+              ) : null}
+              {evidenceSync.phase === "error" && evidenceSync.error ? (
+                <p className={styles.panelError} role="alert">
+                  {evidenceSync.error}
+                </p>
+              ) : null}
               {detail.screenshot ? (
                 <img
                   className={styles.artifactRender}

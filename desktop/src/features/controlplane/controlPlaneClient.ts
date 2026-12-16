@@ -111,6 +111,28 @@ export interface GitHubIssuesResult {
   issues: GitHubIssueSummary[];
 }
 
+/** The two opaque evidence kinds the desktop can ingest (allowlisted server-side). */
+export type DesktopEvidenceKind = "checkpoint" | "browser-proof";
+
+/** One stored desktop-evidence row as the ingest endpoint returns it. */
+export interface DesktopEvidenceItem {
+  id: string;
+  workspaceId: string;
+  threadId: string;
+  kind: DesktopEvidenceKind;
+  payload: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface IngestDesktopEvidenceInput {
+  workspaceId: string;
+  threadId: string;
+  kind: DesktopEvidenceKind;
+  payload: Record<string, unknown>;
+}
+
+export type IngestDesktopEvidenceResult = DesktopEvidenceItem;
+
 function finiteNumber(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) ? value : Number.NaN;
 }
@@ -458,6 +480,42 @@ export class ControlPlaneClient {
     const health = asStackHealth(body);
     if (!health) throw new ControlPlaneError("invalid_response", "The stack health response is unreadable.");
     return health;
+  }
+
+  /**
+   * Explicit desktop-evidence ingest: a local checkpoint or browser proof the
+   * user chose to share. It posts the payload verbatim (POST, approver role
+   * server-side) and returns the stored row.
+   */
+  async ingestDesktopEvidence(
+    input: IngestDesktopEvidenceInput,
+    signal?: AbortSignal,
+  ): Promise<DesktopEvidenceItem> {
+    const body = await this.request<unknown>("/api/v1/desktop/evidence/ingest", {
+      method: "POST",
+      body: {
+        workspaceId: input.workspaceId,
+        threadId: input.threadId,
+        kind: input.kind,
+        payload: input.payload,
+      },
+      signal,
+    });
+    if (!isRecord(body) || !isRecord(body.item)) {
+      throw new ControlPlaneError("invalid_response", "The desktop evidence ingest response has no item.");
+    }
+    const item = body.item;
+    if (typeof item.id !== "string" || (item.kind !== "checkpoint" && item.kind !== "browser-proof")) {
+      throw new ControlPlaneError("invalid_response", "The desktop evidence ingest response is unreadable.");
+    }
+    return {
+      id: item.id,
+      workspaceId: typeof item.workspaceId === "string" ? item.workspaceId : input.workspaceId,
+      threadId: typeof item.threadId === "string" ? item.threadId : input.threadId,
+      kind: item.kind,
+      payload: isRecord(item.payload) ? item.payload : {},
+      createdAt: typeof item.createdAt === "string" ? item.createdAt : "",
+    };
   }
 
   /** Subscribe to `/api/v1/events`; the returned function stops it. */

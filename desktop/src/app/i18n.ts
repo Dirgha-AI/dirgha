@@ -444,6 +444,15 @@ const ZH_CN: Record<string, string> = {
   "inspector.checkpoints.previewSummary": "共 {{count}} 条消息 · {{cwd}}",
   "inspector.checkpoints.additiveNote":
     "恢复会将这些消息追加到当前历史之后，已有历史会保留。",
+  "inspector.checkpoints.sync": "同步到控制平面",
+  "inspector.checkpoints.syncing": "正在同步…",
+  "inspector.checkpoints.synced": "已同步到控制平面。",
+  "inspector.checkpoints.syncUnavailable": "请先在设置中连接控制平面再同步证据。",
+  "inspector.browserProof.sync": "同步到控制平面",
+  "inspector.browserProof.syncing": "正在同步…",
+  "inspector.browserProof.synced": "已同步到控制平面。",
+  "inspector.browserProof.syncUnavailable": "请先在设置中连接控制平面再同步证据。",
+  "inspector.browserProof.screenshotOmitted": "截图过大已省略，仅同步了元数据。",
   // Settings: visual credits
   "settings.credits.title": "视觉素材致谢",
   "settings.credits.body":
