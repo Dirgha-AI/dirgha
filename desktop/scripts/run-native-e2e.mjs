@@ -45,7 +45,7 @@ frontend and release binary when missing, starts tauri-driver, runs the Playwrig
 native project, and writes JSON/screenshots under desktop/test-results/native/.
 
 Options:
-  --rebuild       Force npm run build:web and cargo build --release.
+  --rebuild       Force npm run build:web and npm run tauri -- build --no-bundle.
   --skip-build    Reuse desktop/src-tauri/target/release/dirgha-desktop.
   --stub-self-test  Validate only the local stdio stub (never a native pass).
 
@@ -258,21 +258,11 @@ async function runNative() {
       if (sidecarStatus !== 0) {
         throw new Error(`prepare-sidecar.mjs failed with exit code ${sidecarStatus}`);
       }
-      commands.push(
-        "cargo build --release --manifest-path src-tauri/Cargo.toml --bin dirgha-desktop --locked",
-      );
+      commands.push("npm run tauri -- build --no-bundle");
       const tauriBuildStatus = await runLogged(
         "build-tauri",
-        "cargo",
-        [
-          "build",
-          "--release",
-          "--manifest-path",
-          "src-tauri/Cargo.toml",
-          "--bin",
-          "dirgha-desktop",
-          "--locked",
-        ],
+        "npm",
+        ["run", "tauri", "--", "build", "--no-bundle"],
         desktopRoot,
         process.env,
         15 * 60_000,

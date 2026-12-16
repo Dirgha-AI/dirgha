@@ -166,10 +166,7 @@ export class WebDriverClient {
 
   async clearAndType(elementId: string, text: string): Promise<void> {
     await this.command("POST", `/element/${elementId}/clear`, {});
-    await this.command("POST", `/element/${elementId}/value`, {
-      text: "",
-      value: Array.from(text),
-    });
+    await this.command("POST", `/element/${elementId}/value`, { text });
   }
 
   async clickButton(text: string, timeoutMs = 20_000): Promise<void> {

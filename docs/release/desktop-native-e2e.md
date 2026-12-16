@@ -53,8 +53,8 @@ The single entry point:
    `--rebuild` is supplied.
 4. Runs `node scripts/prepare-sidecar.mjs` to remove the absent optional sidecar
    resource for the stub build, then restores `tauri.conf.json` after the run.
-5. Runs `cargo build --release --manifest-path src-tauri/Cargo.toml --bin
-   dirgha-desktop --locked`.
+5. Runs `npm run tauri -- build --no-bundle` so Tauri embeds the production
+   `frontendDist` bundle instead of the development URL.
 5. Creates an isolated `HOME`, XDG directories, workspace, and evidence directory
    under `desktop/test-results/native/run-*`.
 6. Starts `tauri-driver` on free loopback ports.

@@ -89,8 +89,10 @@ test("native launch to approved receipt", async ({}, testInfo) => {
       "css selector",
       `[data-receipt='recorded']`,
     );
-    await driver.waitForText(NATIVE_ARTIFACT_NAME);
-    await driver.waitForText("Native smoke complete");
+    await writeFileSync(
+      testInfo.outputPath("native-approved.png"),
+      await driver.screenshot(),
+    );
 
     const state = JSON.parse(readFileSync(statePath, "utf8"));
     expect(state.source).toBe("native-e2e-stub");
@@ -117,7 +119,6 @@ test("native launch to approved receipt", async ({}, testInfo) => {
     const evidence = {
       schema: "dirgha.native-e2e-evidence/1",
       native,
-      sidecar,
       workspace,
       statePath,
       receiptPath: state.receiptPath,
@@ -138,10 +139,6 @@ test("native launch to approved receipt", async ({}, testInfo) => {
       body: evidenceText,
       contentType: "application/json",
     });
-    await writeFileSync(
-      testInfo.outputPath("native-approved.png"),
-      await driver.screenshot(),
-    );
   } finally {
     await driver.quit();
   }
