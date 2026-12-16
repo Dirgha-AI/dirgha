@@ -1,0 +1,42 @@
+name: Offline eval regression
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: eval-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  eval:
+    name: Offline eval regression
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Use npm 11 (the lock file is written by npm 11)
+        run: npm install -g npm@11
+      - name: Install dependencies
+        run: npm ci
+      - name: Build
+        run: npm run build
+      - name: Eval gate self-tests
+        run: node --test scripts/__tests__/run-eval-ci.test.mjs
+      - name: Run offline eval gate
+        run: node scripts/run-eval-ci.mjs
+      - name: Upload eval report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: eval-ci-report
+          path: eval-ci-report/
+          if-no-files-found: warn
+          retention-days: 14
