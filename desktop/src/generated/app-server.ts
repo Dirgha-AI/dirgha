@@ -1,93 +1,94 @@
-/* HAND-MAINTAINED CONTRACT — the JSON Schema it was generated from was
- * never committed (docs/PROTOCOL.md). Edit deliberately in small reviewed
- * changes; desktop/src/rpc/contract-inventory.test.ts fails on drift. */
+/* AUTO-GENERATED from protocol/app-server.schema.json. DO NOT EDIT. */
 
-export type ClientSurface = "cli" | "desktop" | "web" | "headless" | "automation" | "app_server" | "internal";
-export type TrustState = "untrusted" | "trusted";
+export type ClientSurface = "app_server" | "automation" | "cli" | "desktop" | "headless" | "internal" | "web";
+export type TrustState = "trusted" | "untrusted";
 export type JsonValue =
-  | null
-  | boolean
-  | number
-  | string
   | JsonValue[]
   | {
       [k: string]: JsonValue;
-    };
-export type ConfigScope = "user" | "project";
-export type Tokenlimitfield = ("max_tokens" | "max_completion_tokens") | null;
-export type Temperature = boolean | null;
-export type Systemrole = ("system" | "developer" | "user") | null;
-export type Reasoningfield = ("reasoning_effort" | "reasoning" | "omit") | null;
-export type Reasoningcontent = ("preserve" | "empty" | "omit") | null;
-export type Toolmessagename = boolean | null;
-export type Paralleltoolcalls = boolean | null;
-export type ProviderProtocol = "auto" | "openai_chat" | "openai_responses" | "anthropic_messages";
-export type SkillReadParams = SkillReadParams1 & {
-  projectId: string;
-  skillId?: string;
-  /**
-   * Deprecated compatibility selector; use skillId.
-   */
-  name?: string;
-};
-export type SkillReadParams1 =
-  | {
+    }
+  | (null | string | number | boolean);
+export type ConfigScope = "project" | "user";
+export type Tokenlimitfield = ("max_completion_tokens" | "max_tokens") | null;
+export type Temperature = null | boolean;
+export type Systemrole = ("developer" | "system" | "user") | null;
+export type Reasoningfield = ("omit" | "reasoning" | "reasoning_effort") | null;
+export type Reasoningcontent = ("empty" | "omit" | "preserve") | null;
+export type Toolmessagename = null | boolean;
+export type Paralleltoolcalls = null | boolean;
+export type ProviderProtocol = "anthropic_messages" | "auto" | "openai_chat" | "openai_responses";
+export type SkillReadParams =
+  | ({
       skillId: string;
       [k: string]: unknown;
-    }
-  | {
+    } & {
+      projectId: string;
+      skillId?: string;
+      /**
+       * Deprecated compatibility selector; use skillId.
+       */
+      name?: string;
+    })
+  | ({
       name: string;
       [k: string]: unknown;
-    };
-export type AutomationScheduleKind = "manual" | "interval";
+    } & {
+      projectId: string;
+      skillId?: string;
+      /**
+       * Deprecated compatibility selector; use skillId.
+       */
+      name?: string;
+    });
+export type AutomationScheduleKind = "interval" | "manual";
 /**
  * Controls interval scheduling. Manual Automations are always enabled.
  */
 export type AutomationActivationStatus = "enabled" | "paused";
-export type ThreadMode = "code" | "paper" | "brief" | "review" | "goal";
+export type ThreadMode = "brief" | "code" | "goal" | "paper" | "review";
 /**
  * User-facing tool access preset shared by Desktop and CLI.
  */
-export type ExecutionAccessPreset = "ask" | "read_only" | "full_access";
+export type ExecutionAccessPreset = "ask" | "full_access" | "read_only";
 export type ApprovalDecision = "approved_once" | "approved_session" | "denied";
-export type ExecutionPermissionMode = "default" | "plan" | "full_auto";
+export type ExecutionPermissionMode = "default" | "full_auto" | "plan";
 export type AutomationStatus = "enabled" | "paused" | "retired";
 export type AutomationTrigger = "manual" | "scheduled";
 export type AutomationRunStatus =
-  "queued" | "running" | "waiting" | "blocked" | "completed" | "failed" | "interrupted" | "skipped";
-export type ThreadStatus = "idle" | "running" | "waiting" | "failed" | "archived";
-export type TurnStatus = "queued" | "running" | "waiting_approval" | "completed" | "failed" | "interrupted";
-export type GoalStatus = "active" | "paused" | "blocked" | "budget_limited" | "complete";
+  "blocked" | "completed" | "failed" | "interrupted" | "queued" | "running" | "skipped" | "waiting";
+export type ThreadStatus = "archived" | "failed" | "idle" | "running" | "waiting";
+export type TurnStatus = "completed" | "failed" | "interrupted" | "queued" | "running" | "waiting_approval";
+export type GoalStatus = "active" | "blocked" | "budget_limited" | "complete" | "paused";
 export type ItemKind =
-  | "user_message"
-  | "assistant_message"
-  | "reasoning_summary"
-  | "plan"
-  | "tool_call"
-  | "command_execution"
-  | "file_change"
-  | "diff"
-  | "test_result"
   | "approval_request"
-  | "workflow_stage"
   | "artifact"
+  | "assistant_message"
+  | "command_execution"
+  | "completion"
+  | "diff"
   | "error"
-  | "completion";
-export type ItemStatus = "pending" | "in_progress" | "completed" | "failed" | "declined";
-export type ApprovalStatus = "pending" | "approved_once" | "approved_session" | "denied" | "cancelled" | "expired";
-export type WorkflowStatus = "queued" | "running" | "waiting" | "completed" | "failed" | "cancelled";
+  | "file_change"
+  | "plan"
+  | "reasoning_summary"
+  | "test_result"
+  | "tool_call"
+  | "user_message"
+  | "workflow_stage";
+export type ItemStatus = "completed" | "declined" | "failed" | "in_progress" | "pending";
+export type ApprovalStatus = "approved_once" | "approved_session" | "cancelled" | "denied" | "expired" | "pending";
+export type WorkflowStatus = "cancelled" | "completed" | "failed" | "queued" | "running" | "waiting";
 export type TurnPlanUpdatedEvent = Event & {
   payload: {
     plan: TurnPlan;
   };
   [k: string]: unknown;
 };
-export type PlanStepStatus = "pending" | "in_progress" | "completed";
+export type PlanStepStatus = "completed" | "in_progress" | "pending";
 
 /**
  * Canonical JSON-RPC data contracts for the DeepCode desktop client.
  */
-export interface DeepCodeAppServerProtocol {
+export interface AppServer {
   methodParams: MethodParams;
   methodResults: MethodResults;
   notifications: Notifications;
@@ -263,14 +264,14 @@ export interface ConnectionMutation {
   id: string;
   label?: string;
   template?: string;
-  adapter?: "openai_compat" | "anthropic" | null;
-  apiBase?: string | null;
-  apiKeyEnv?: string | null;
+  adapter?: ("anthropic" | "openai_compat") | null;
+  apiBase?: null | string;
+  apiKeyEnv?: null | string;
   apiKey?: string;
   clearApiKey?: boolean;
   extraHeaders?: JsonObject;
-  modelCatalog?: "auto" | "openrouter" | "openai" | "anthropic" | "manual";
-  manualModels?: (string | ManualModelEntry)[];
+  modelCatalog?: "anthropic" | "auto" | "manual" | "openai" | "openrouter";
+  manualModels?: (ManualModelEntry | string)[];
   enabled?: boolean;
   protocol?: ProviderProtocol;
   auth?: "api_key" | "none" | "oauth";
@@ -278,16 +279,13 @@ export interface ConnectionMutation {
 }
 export interface ManualModelEntry {
   id: string;
-  label?: string | null;
-  contextWindow?: number | null;
-  maxOutputTokens?: number | null;
+  label?: null | string;
+  contextWindow?: null | number;
+  maxOutputTokens?: null | number;
   reasoningEfforts?: string[] | false | null;
   compat?: ProviderCompat;
-  /**
-   * @minItems 1
-   */
-  inputModalities?: ["text" | "image", ...("text" | "image")[]] | null;
-  toolCalling?: boolean | null;
+  inputModalities?: ["image" | "text", ...("image" | "text")[]] | null;
+  toolCalling?: null | boolean;
 }
 export interface ProviderCompat {
   tokenLimitField?: Tokenlimitfield;
@@ -307,7 +305,7 @@ export interface ProviderTestParams {
   projectId?: string;
   model?: string;
   connection?: ConnectionMutation;
-  mode?: "quick" | "agent";
+  mode?: "agent" | "quick";
 }
 export interface ProviderDiscoverParams {
   connectionId?: string;
@@ -330,7 +328,7 @@ export interface PresetCurrentParams {
 }
 export interface PresetSelectParams {
   threadId: string;
-  agentPreset: string | null;
+  agentPreset: null | string;
 }
 export interface SkillListParams {
   projectId: string;
@@ -442,7 +440,7 @@ export interface ThreadStartParams {
   /**
    * Optional Session cap for future Turns. Omit or pass null to follow the model's published window.
    */
-  contextWindow?: number | null;
+  contextWindow?: null | number;
   workspacePath?: string;
   parentThreadId?: string;
   agentPreset?: string;
@@ -463,18 +461,18 @@ export interface ThreadRenameParams {
 }
 export interface ThreadModelParams {
   threadId: string;
-  model: string | null;
-  connectionId?: string | null;
+  model: null | string;
+  connectionId?: null | string;
 }
 export interface ThreadExecutionParams {
   threadId: string;
-  connectionId: string | null;
-  model: string | null;
-  reasoningEffort: string | null;
+  connectionId: null | string;
+  model: null | string;
+  reasoningEffort: null | string;
   /**
    * Null clears the Session cap and follows the model's published context window.
    */
-  contextWindow?: number | null;
+  contextWindow?: null | number;
 }
 export interface ThreadPermissionUpdateParams {
   threadId: string;
@@ -494,14 +492,11 @@ export interface ThreadForkParams {
 export interface GoalSetParams {
   threadId: string;
   objective?: string;
-  tokenBudget?: number | null;
+  tokenBudget?: null | number;
   /**
    * Active time the Goal may use, in seconds; null for no limit. Left out when editing, the current limit stays.
    */
-  timeBudgetSeconds?: number | null;
-  /**
-   * @maxItems 8
-   */
+  timeBudgetSeconds?: null | number;
   skills?:
     | []
     | [string]
@@ -512,12 +507,10 @@ export interface GoalSetParams {
     | [string, string, string, string, string, string]
     | [string, string, string, string, string, string, string]
     | [string, string, string, string, string, string, string, string];
-  expectedGoalId?: string | null;
+  expectedGoalId?: null | string;
   start?: boolean;
   /**
    * Confirmed checks for a new Goal; only when creating one.
-   *
-   * @maxItems 12
    */
   checks?:
     | []
@@ -612,9 +605,6 @@ export interface GoalContinuationParams {
 export interface GoalChecksConfirmParams {
   threadId: string;
   expectedGoalId: string;
-  /**
-   * @maxItems 12
-   */
   checks:
     | []
     | [GoalCheckInput]
@@ -689,9 +679,6 @@ export interface TurnStartParams {
   threadId: string;
   prompt: string;
   messageId: string;
-  /**
-   * @maxItems 8
-   */
   skills?:
     | []
     | [string]
@@ -726,7 +713,7 @@ export interface TurnRetryParams {
 export interface WorkflowStartParams {
   threadId: string;
   kind: "paper2code";
-  sourceType: "local" | "url" | "repository" | "requirement";
+  sourceType: "local" | "repository" | "requirement" | "url";
   source: string;
   options?: {
     enableIndexing?: boolean;
@@ -744,7 +731,9 @@ export interface WorkflowRespondParams {
 export interface ArtifactReadParams {
   artifactId: string;
   maxBytes?: number;
-  /** Resume position for progressive reads; omitted starts a fresh read. */
+  /**
+   * Resume position for progressive reads; omitted starts a fresh read.
+   */
   offset?: number;
 }
 export interface CheckpointListParams {
@@ -760,24 +749,6 @@ export interface CheckpointRestoreParams {
 }
 export interface CheckpointDeleteParams {
   id: string;
-}
-export interface CheckpointSummary {
-  id: string;
-  sessionId: string;
-  createdAt: string;
-  label?: string | null;
-  cwd: string;
-  messageCount: number;
-  bytes: number;
-}
-export interface CheckpointFile {
-  id: string;
-  sessionId: string;
-  createdAt: string;
-  label?: string | null;
-  cwd: string;
-  messageCount: number;
-  messages: JsonValue[];
 }
 export interface BrowserProofListParams {
   limit?: number;
@@ -811,7 +782,7 @@ export interface FileWriteParams {
   threadId: string;
   path: string;
   content: string;
-  expectedSha256: string | null;
+  expectedSha256: null | string;
 }
 export interface GitDiffParams {
   threadId: string;
@@ -825,7 +796,7 @@ export interface GitDiscardParams {
 }
 export interface WorktreeRemoveParams {
   threadId: string;
-  disposition: "keep" | "clean";
+  disposition: "clean" | "keep";
   force?: boolean;
   deleteBranch?: boolean;
 }
@@ -877,7 +848,7 @@ export interface TurnListParams {
   threadId: string;
   limit?: number;
   offset?: number;
-  state?: "all" | "active" | "executing";
+  state?: "active" | "all" | "executing";
 }
 export interface ModelReasoningParams {
   projectId?: string;
@@ -897,7 +868,7 @@ export interface ProviderLogoutParams {
 export interface DictationTranscribeParams {
   audio: string;
   mimeType: string;
-  language?: string | null;
+  language?: null | string;
   projectId?: string;
 }
 export interface MethodResults {
@@ -928,7 +899,7 @@ export interface MethodResults {
   };
   "directory/list": {
     path: string;
-    parent: string | null;
+    parent: null | string;
     home: string;
     folders: {
       name: string;
@@ -989,7 +960,7 @@ export interface MethodResults {
     schedulerActive: boolean;
     executionMode: "requires_live_runtime";
     hasMore: boolean;
-    nextOffset: number | null;
+    nextOffset: null | number;
   };
   "automation/create": {
     automation: Automation;
@@ -1008,7 +979,7 @@ export interface MethodResults {
   "automation/runs": {
     runs: AutomationRun[];
     hasMore: boolean;
-    nextOffset: number | null;
+    nextOffset: null | number;
   };
   "thread/start": {
     thread: Thread;
@@ -1076,10 +1047,10 @@ export interface MethodResults {
   };
   "artifact/read": {
     artifact: Artifact;
-    content: string | null;
+    content: null | string;
     truncated: boolean;
     directory: boolean;
-    nextOffset?: number | null;
+    nextOffset?: null | number;
   };
   "checkpoint/list": {
     checkpoints: CheckpointSummary[];
@@ -1104,7 +1075,7 @@ export interface MethodResults {
   "event/replay": {
     headSequence?: number;
     events: Event[];
-    nextAfter: number | null;
+    nextAfter: null | number;
     hasMore: boolean;
   };
   "file/list": {
@@ -1149,7 +1120,7 @@ export interface MethodResults {
   "test/run": {
     item: Item;
     command: TestCommand;
-    exitCode: number | null;
+    exitCode: null | number;
     timedOut: boolean;
     durationMs: number;
     stdout: string;
@@ -1196,7 +1167,7 @@ export interface InitializeResult {
     };
   };
   serviceInfo?: {
-    frontendBuildId?: string | null;
+    frontendBuildId?: null | string;
     instanceId: string;
     schemaVersion: number;
     transport: "websocket";
@@ -1213,28 +1184,28 @@ export interface ConnectionInfo {
   id: string;
   label: string;
   providerName: string;
-  adapter: "openai_compat" | "anthropic";
-  apiBase: string | null;
-  apiKeyEnv: string | null;
-  modelCatalog: "auto" | "openrouter" | "openai" | "anthropic" | "manual";
+  adapter: "anthropic" | "openai_compat";
+  apiBase: null | string;
+  apiKeyEnv: null | string;
+  modelCatalog: "anthropic" | "auto" | "manual" | "openai" | "openrouter";
   manualModels: string[];
   manualModelEntries: ManualModelEntry[];
   configured: boolean;
-  credentialSource: "environment" | "credential_store" | "legacy_config" | "not_required" | "missing" | "oauth";
+  credentialSource: "credential_store" | "environment" | "legacy_config" | "missing" | "not_required" | "oauth";
   local: boolean;
   enabled: boolean;
   explicit: boolean;
   protocol?: ProviderProtocol;
   auth?: "api_key" | "none" | "oauth";
   compat?: ProviderCompat;
-  accountId?: string | null;
+  accountId?: null | string;
 }
 export interface ConnectionTemplate {
   name: string;
   label: string;
   adapter: string;
-  defaultApiBase: string | null;
-  apiKeyEnv: string | null;
+  defaultApiBase: null | string;
+  apiKeyEnv: null | string;
   requiresApiBase: boolean;
   local: boolean;
 }
@@ -1247,15 +1218,11 @@ export interface ConnectionRemoveResult {
 }
 export interface ProviderTestResult {
   connectionId: string;
-  status: "connected" | "ready" | "limited" | "error";
+  status: "connected" | "error" | "limited" | "ready";
   ok: boolean;
   latencyMs: number;
   modelCount: number;
-  error: string | null;
-  /**
-   * @minItems 3
-   * @maxItems 7
-   */
+  error: null | string;
   stages:
     | [ProviderVerificationStage, ProviderVerificationStage, ProviderVerificationStage]
     | [ProviderVerificationStage, ProviderVerificationStage, ProviderVerificationStage, ProviderVerificationStage]
@@ -1285,16 +1252,16 @@ export interface ProviderTestResult {
       ];
 }
 export interface ProviderVerificationStage {
-  id: "credential" | "catalog" | "model" | "stream" | "tool" | "continuation" | "reasoning" | "image";
-  status: "passed" | "failed" | "skipped" | "not_run";
+  id: "catalog" | "continuation" | "credential" | "image" | "model" | "reasoning" | "stream" | "tool";
+  status: "failed" | "not_run" | "passed" | "skipped";
   detail: string;
-  latencyMs: number | null;
-  modelCount: number | null;
-  modelId: string | null;
+  latencyMs: null | number;
+  modelCount: null | number;
+  modelId: null | string;
 }
 export interface ProviderDiscoverResult {
   models: CatalogModel[];
-  error: string | null;
+  error: null | string;
 }
 export interface CatalogModel {
   id: string;
@@ -1303,16 +1270,12 @@ export interface CatalogModel {
   maxOutputTokens: number;
   supportedParameters: string[];
   reasoning: ReasoningCapabilities | null;
-  /**
-   * @minItems 1
-   * @maxItems 2
-   */
-  inputModalities?: ["text" | "image"] | ["text" | "image", "text" | "image"] | null;
-  toolCalling?: boolean | null;
+  inputModalities?: ["image" | "text"] | ["image" | "text", "image" | "text"] | null;
+  toolCalling?: null | boolean;
 }
 export interface ReasoningCapabilities {
   supportedEfforts: string[];
-  defaultEffort: string | null;
+  defaultEffort: null | string;
   defaultEnabled: boolean;
   mandatory: boolean;
   supportsSummary: boolean;
@@ -1322,8 +1285,8 @@ export interface ModelCatalogResult {
   models: CatalogModel[];
   source: string;
   stale: boolean;
-  error: string | null;
-  refreshedAt: number | null;
+  error: null | string;
+  refreshedAt: null | number;
 }
 export interface Project {
   id: string;
@@ -1344,14 +1307,14 @@ export interface SettingsSnapshot {
    * Goal completion checking: goal.completionVerifier and goal.maxRejections.
    */
   goal?: {
-    completionVerifier: "off" | "rule" | "reviewer";
+    completionVerifier: "off" | "reviewer" | "rule";
     maxRejections: number;
   };
   permissionModeExplicit: boolean;
   userAccessPreset: ExecutionAccessPreset | null;
   projectAccessPreset: ExecutionAccessPreset | null;
   resolvedDefaultSecurityProfile: ExecutionSecurityProfile;
-  resolvedDefaultSecuritySource: "user" | "project" | "environment" | "user_legacy" | "project_legacy" | "built_in";
+  resolvedDefaultSecuritySource: "built_in" | "environment" | "project" | "project_legacy" | "user" | "user_legacy";
   /**
    * Security settings the project's config file asks for but cannot set: Full access, or the sandbox off.
    */
@@ -1366,8 +1329,8 @@ export interface ExecutionSecurityProfile {
   accessPreset: ExecutionAccessPreset | null;
   permissionMode: ExecutionPermissionMode;
   commandSandbox: boolean;
-  filesystemScope: "workspace" | "unrestricted";
-  approvalPolicy: "on_request" | "never";
+  filesystemScope: "unrestricted" | "workspace";
+  approvalPolicy: "never" | "on_request";
   /**
    * Ordered, immutable rules evaluated within the preset safety boundary.
    */
@@ -1386,8 +1349,8 @@ export interface SettingsProvider {
   name: string;
   label: string;
   configured: boolean;
-  credentialSource: "environment" | "config" | "not_required" | "missing";
-  apiBase: string | null;
+  credentialSource: "config" | "environment" | "missing" | "not_required";
+  apiBase: null | string;
   local: boolean;
 }
 export interface SettingsModel {
@@ -1401,52 +1364,52 @@ export interface PresetListResult {
 }
 export interface AgentPresetEntry {
   id: string;
-  trust: "system" | "user" | "project";
+  trust: "project" | "system" | "user";
   name: string;
   description: string;
   tools: string[] | null;
   disallowedTools: string[] | null;
-  broken: string | null;
+  broken: null | string;
 }
 export interface PresetCurrentResult {
-  agentPreset: string | null;
+  agentPreset: null | string;
 }
 export interface PresetSelectResult {
-  agentPreset: string | null;
+  agentPreset: null | string;
 }
 export interface SkillCatalogResult {
   skills: SkillInfo[];
   warnings: string[];
   catalogRevision: string;
-  authoringSkillId: string | null;
+  authoringSkillId: null | string;
 }
 export interface SkillInfo {
   id: string;
   name: string;
   description: string;
   allowedTools: string[];
-  scope: "user" | "project" | "system";
-  sourceRoot: "agents" | "deepcode" | "claude" | "system";
+  scope: "project" | "system" | "user";
+  sourceRoot: "agents" | "claude" | "deepcode" | "system";
   source: string;
   location: string;
-  originKind: "local" | "bundled" | "provider";
+  originKind: "bundled" | "local" | "provider";
   originLabel: string;
-  providerKind: "local" | "executor" | "orchestrator" | "custom";
+  providerKind: "custom" | "executor" | "local" | "orchestrator";
   providerId: string;
   packageId: string;
-  status: "active" | "shadowed" | "disabled" | "invalid";
+  status: "active" | "disabled" | "invalid" | "shadowed";
   enabled: boolean;
   selectable: boolean;
   revision: string;
   byteSize: number;
-  shadowedBy: string | null;
-  error: string | null;
-  displayName: string | null;
-  shortDescription: string | null;
-  iconSmall: string | null;
-  iconLarge: string | null;
-  brandColor: string | null;
-  defaultPrompt: string | null;
+  shadowedBy: null | string;
+  error: null | string;
+  displayName: null | string;
+  shortDescription: null | string;
+  iconSmall: null | string;
+  iconLarge: null | string;
+  brandColor: null | string;
+  defaultPrompt: null | string;
   allowImplicitInvocation: boolean;
   configurableScopes: ConfigScope[];
   deletable: boolean;
@@ -1456,28 +1419,28 @@ export interface SkillDetail {
   name: string;
   description: string;
   allowedTools: string[];
-  scope: "user" | "project" | "system";
-  sourceRoot: "agents" | "deepcode" | "claude" | "system";
+  scope: "project" | "system" | "user";
+  sourceRoot: "agents" | "claude" | "deepcode" | "system";
   source: string;
   location: string;
-  originKind: "local" | "bundled" | "provider";
+  originKind: "bundled" | "local" | "provider";
   originLabel: string;
-  providerKind: "local" | "executor" | "orchestrator" | "custom";
+  providerKind: "custom" | "executor" | "local" | "orchestrator";
   providerId: string;
   packageId: string;
-  status: "active" | "shadowed" | "disabled" | "invalid";
+  status: "active" | "disabled" | "invalid" | "shadowed";
   enabled: boolean;
   selectable: boolean;
   revision: string;
   byteSize: number;
-  shadowedBy: string | null;
-  error: string | null;
-  displayName: string | null;
-  shortDescription: string | null;
-  iconSmall: string | null;
-  iconLarge: string | null;
-  brandColor: string | null;
-  defaultPrompt: string | null;
+  shadowedBy: null | string;
+  error: null | string;
+  displayName: null | string;
+  shortDescription: null | string;
+  iconSmall: null | string;
+  iconLarge: null | string;
+  brandColor: null | string;
+  defaultPrompt: null | string;
   allowImplicitInvocation: boolean;
   configurableScopes: ConfigScope[];
   deletable: boolean;
@@ -1492,7 +1455,7 @@ export interface PluginCatalogResult {
 export interface PluginInfo {
   id: string;
   name: string;
-  version: string | null;
+  version: null | string;
   description: string;
   status: "active" | "disabled" | "invalid";
   enabled: boolean;
@@ -1500,24 +1463,24 @@ export interface PluginInfo {
   path: string;
   schema: "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json" | null;
   manifestPath: string;
-  manifestRevision: string | null;
+  manifestRevision: null | string;
   components: PluginComponent[];
   diagnostics: PluginDiagnostic[];
-  error: string | null;
+  error: null | string;
 }
 export interface PluginComponent {
-  kind: "skills" | "mcp";
-  status: "ready" | "unsupported" | "invalid";
-  resource: string | null;
-  itemCount: number | null;
+  kind: "mcp" | "skills";
+  status: "invalid" | "ready" | "unsupported";
+  resource: null | string;
+  itemCount: null | number;
   diagnostics: PluginDiagnostic[];
 }
 export interface PluginDiagnostic {
   code: string;
-  severity: "warning" | "error";
+  severity: "error" | "warning";
   message: string;
-  component: "skills" | "mcp" | null;
-  resource: string | null;
+  component: ("mcp" | "skills") | null;
+  resource: null | string;
 }
 export interface HookCatalogResult {
   hooks: HookInfo[];
@@ -1527,37 +1490,37 @@ export interface HookCatalogResult {
 }
 export interface HookInfo {
   eventName: string;
-  matcher: string | null;
+  matcher: null | string;
   command: string;
   timeoutSeconds: number;
-  source: "user" | "project";
+  source: "project" | "user";
   sourcePath: string;
   displayOrder: number;
-  statusMessage: string | null;
+  statusMessage: null | string;
 }
 /**
  * Whether the project's own hooks run on the next Turn. status is none when the project declares no runnable hooks, approved when digest is the approved one, else unapproved (new or changed since approval).
  */
 export interface ProjectHooksApproval {
   digest: string;
-  approvedDigest: string | null;
-  status: "none" | "approved" | "unapproved";
+  approvedDigest: null | string;
+  status: "approved" | "none" | "unapproved";
 }
 export interface McpInventory {
   servers: McpServerInfo[];
   userConfigPath: string;
-  projectConfigPath: string | null;
+  projectConfigPath: null | string;
 }
 export interface McpServerInfo {
   id: string;
   name: string;
-  pluginId: string | null;
-  policyKey: string | null;
-  transport: "stdio" | "sse" | "streamableHttp";
-  command: string | null;
+  pluginId: null | string;
+  policyKey: null | string;
+  transport: "sse" | "stdio" | "streamableHttp";
+  command: null | string;
   args: string[];
-  cwd: string | null;
-  url: string | null;
+  cwd: null | string;
+  url: null | string;
   auth: "oauth" | null;
   enabled: boolean;
   required: boolean;
@@ -1565,8 +1528,8 @@ export interface McpServerInfo {
   disabledTools: string[];
   startupTimeoutSeconds: number;
   toolTimeoutSeconds: number;
-  approvalMode: "auto" | "prompt" | "writes" | "approve";
-  description: string | null;
+  approvalMode: "approve" | "auto" | "prompt" | "writes";
+  description: null | string;
   envKeys: string[];
   forwardedEnvKeys: string[];
   requiredEnvKeys: string[];
@@ -1582,11 +1545,11 @@ export interface McpServerInfo {
   envUrlParams: {
     [k: string]: string;
   };
-  source: "user" | "project" | "plugin";
-  configurationState: "configured" | "invalid" | "disabled" | "blocked" | "missing_credentials";
+  source: "plugin" | "project" | "user";
+  configurationState: "blocked" | "configured" | "disabled" | "invalid" | "missing_credentials";
   configurationMessage: string;
-  authState: "not_required" | "login_required" | "authorizing" | "authenticated";
-  runtimeState: "stopped" | "connecting" | "deferred" | "tested" | "connected" | "failed";
+  authState: "authenticated" | "authorizing" | "login_required" | "not_required";
+  runtimeState: "connected" | "connecting" | "deferred" | "failed" | "stopped" | "tested";
   runtimeMessage: string;
   toolCount: number;
   resourceCount: number;
@@ -1603,7 +1566,7 @@ export interface McpPresetInfo {
   category: string;
   description: string;
   docsUrl: string;
-  transport: "stdio" | "sse" | "streamableHttp";
+  transport: "sse" | "stdio" | "streamableHttp";
   auth: "oauth" | null;
   requires: string;
   note: string;
@@ -1615,22 +1578,22 @@ export interface McpProbeResult {
   serverId: string;
   name: string;
   ok: boolean;
-  transport: "stdio" | "sse" | "streamableHttp";
+  transport: "sse" | "stdio" | "streamableHttp";
   toolCount: number;
   resourceCount: number;
   promptCount: number;
   elapsedSeconds: number;
-  error: string | null;
+  error: null | string;
 }
 export interface McpOAuthFlow {
   flowId: string;
   serverId: string;
   name: string;
   status:
-    "starting" | "authorization_required" | "connecting" | "authenticated" | "failed" | "cancelled" | "logged_out";
-  authorizationUrl: string | null;
+    "authenticated" | "authorization_required" | "cancelled" | "connecting" | "failed" | "logged_out" | "starting";
+  authorizationUrl: null | string;
   expiresInSeconds: number;
-  error: string | null;
+  error: null | string;
 }
 export interface DiagnosticsSnapshot {
   appVersion: string;
@@ -1649,16 +1612,16 @@ export interface DiagnosticsSnapshot {
   workflowCount: number;
   automationCount: number;
   userConfigPath: string;
-  projectConfigPath: string | null;
-  projectPath: string | null;
-  projectTrust: TrustState | null;
-  configError: string | null;
+  projectConfigPath: null | string;
+  projectPath: null | string;
+  projectTrust: ("trusted" | "untrusted") | null;
+  configError: null | string;
   checks: DiagnosticsCheck[];
 }
 export interface DiagnosticsCheck {
   id: string;
   label: string;
-  status: "ok" | "warning" | "error";
+  status: "error" | "ok" | "warning";
   detail: string;
 }
 export interface Automation {
@@ -1670,9 +1633,9 @@ export interface Automation {
   prompt: string;
   status: AutomationStatus;
   scheduleKind: AutomationScheduleKind;
-  intervalSeconds: number | null;
-  nextRunAt: string | null;
-  lastRunAt: string | null;
+  intervalSeconds: null | number;
+  nextRunAt: null | string;
+  lastRunAt: null | string;
   createdAt: string;
   updatedAt: string;
 }
@@ -1682,49 +1645,46 @@ export interface AutomationRun {
   revisionId: string;
   occurrenceId: string;
   threadId: string;
-  goalId: string | null;
-  turnId: string | null;
+  goalId: null | string;
+  turnId: null | string;
   trigger: AutomationTrigger;
   status: AutomationRunStatus;
   scheduledFor: string;
   detail: string;
   createdAt: string;
   updatedAt: string;
-  startedAt: string | null;
-  completedAt: string | null;
+  startedAt: null | string;
+  completedAt: null | string;
 }
 export interface Thread {
   id: string;
   projectId: string;
-  parentThreadId: string | null;
+  parentThreadId: null | string;
   title: string;
   mode: ThreadMode;
   status: ThreadStatus;
-  model: string | null;
-  connectionId: string | null;
-  reasoningEffort: string | null;
+  model: null | string;
+  connectionId: null | string;
+  reasoningEffort: null | string;
   /**
    * Optional Session cap for future Turns. Null uses the model's published window.
    */
-  contextWindow: number | null;
+  contextWindow: null | number;
   /**
    * Session override. Null inherits the effective Settings default.
    */
   accessPresetOverride: ExecutionAccessPreset | null;
   workspacePath: string;
-  worktreePath: string | null;
+  worktreePath: null | string;
   createdAt: string;
   updatedAt: string;
-  archivedAt: string | null;
+  archivedAt: null | string;
 }
 export interface Turn {
   id: string;
   threadId: string;
   ordinal: number;
   prompt: string;
-  /**
-   * @maxItems 8
-   */
   skillIds?:
     | []
     | [string]
@@ -1736,34 +1696,30 @@ export interface Turn {
     | [string, string, string, string, string, string, string]
     | [string, string, string, string, string, string, string, string];
   executionProfile?: ExecutionProfile | null;
-  executionPermissionMode?: ExecutionPermissionMode | null;
+  executionPermissionMode?: ("default" | "full_auto" | "plan") | null;
   executionSecurityProfile?: ExecutionSecurityProfile | null;
-  goalId?: string | null;
+  goalId?: null | string;
   status: TurnStatus;
-  stopReason: string | null;
-  errorCode: string | null;
-  errorMessage: string | null;
-  startedAt: string | null;
-  completedAt: string | null;
+  stopReason: null | string;
+  errorCode: null | string;
+  errorMessage: null | string;
+  startedAt: null | string;
+  completedAt: null | string;
 }
 export interface ExecutionProfile {
   connectionId: string;
   providerName: string;
-  adapter: "openai_compat" | "anthropic";
+  adapter: "anthropic" | "openai_compat";
   modelId: string;
   contextWindow: number;
   maxOutputTokens: number;
   maxTokens: number;
   temperature: number;
-  reasoningEffort: string | null;
+  reasoningEffort: null | string;
   configRevision: string;
   protocol?: ProviderProtocol;
   providerRevision?: string;
-  /**
-   * @minItems 1
-   * @maxItems 2
-   */
-  inputModalities?: ["text" | "image"] | ["text" | "image", "text" | "image"];
+  inputModalities?: ["image" | "text"] | ["image" | "text", "image" | "text"];
   toolCalling?: boolean;
   reasoningSupported?: boolean;
 }
@@ -1776,8 +1732,6 @@ export interface GoalResult {
   executionSettled?: boolean;
   /**
    * The Goal's latest completion reviews, oldest first.
-   *
-   * @maxItems 20
    */
   reviews?:
     | []
@@ -1983,16 +1937,13 @@ export interface Goal {
   threadId: string;
   objective: string;
   status: GoalStatus;
-  tokenBudget: number | null;
+  tokenBudget: null | number;
   /**
    * Active time the Goal may use; null for no limit.
    */
-  timeBudgetSeconds?: number | null;
+  timeBudgetSeconds?: null | number;
   tokensUsed: number;
   timeUsedSeconds: number;
-  /**
-   * @maxItems 8
-   */
   skillIds:
     | []
     | [string]
@@ -2005,8 +1956,6 @@ export interface Goal {
     | [string, string, string, string, string, string, string, string];
   /**
    * The checklist the user confirmed.
-   *
-   * @maxItems 12
    */
   checks:
     | []
@@ -2049,8 +1998,6 @@ export interface Goal {
       ];
   /**
    * A checklist the agent proposed; never run until the user confirms it.
-   *
-   * @maxItems 12
    */
   proposedChecks:
     | []
@@ -2104,14 +2051,11 @@ export interface GoalCheck {
   command: string[];
 }
 export interface GoalOutcome {
-  status: "complete" | "blocked";
+  status: "blocked" | "complete";
   reason: string;
-  source: "user" | "agent" | "runtime" | "migration";
-  decidedByTurnId: string | null;
+  source: "agent" | "migration" | "runtime" | "user";
+  decidedByTurnId: null | string;
   decidedAt: string;
-  /**
-   * @maxItems 12
-   */
   evidenceRefs:
     | []
     | [GoalEvidenceRef]
@@ -2207,8 +2151,8 @@ export interface GoalReview {
   /**
    * The step that reached the result.
    */
-  stage: "rule" | "checks" | "reviewer" | "error" | "other";
-  result: "passed" | "rejected" | "impossible" | "unavailable";
+  stage: "checks" | "error" | "other" | "reviewer" | "rule";
+  result: "impossible" | "passed" | "rejected" | "unavailable";
   justification: string;
   summary: string;
   requirements: GoalReviewRequirement[];
@@ -2218,26 +2162,24 @@ export interface GoalReview {
 }
 export interface GoalReviewRequirement {
   requirement: string;
-  finding: "proved" | "contradicted" | "incomplete" | "weak" | "missing";
+  finding: "contradicted" | "incomplete" | "missing" | "proved" | "weak";
   evidence: string;
 }
 export interface GoalReviewCheck {
   requirement: string;
   command: string[];
-  exitCode: number | null;
+  exitCode: null | number;
   problem: string;
   seconds: number;
   output: string;
 }
 export interface GoalContinueResult {
   goal: Goal;
-  disposition: "started" | "alreadyRunning";
+  disposition: "alreadyRunning" | "started";
   turnId: string;
   outcome: GoalOutcome | null;
   /**
    * The Goal's latest completion reviews, oldest first.
-   *
-   * @maxItems 20
    */
   reviews?:
     | []
@@ -2460,12 +2402,12 @@ export interface Approval {
   threadId: string;
   turnId: string;
   itemId: string;
-  category: "command" | "file_write" | "network" | "external_tool" | "destructive";
+  category: "command" | "destructive" | "external_tool" | "file_write" | "network";
   status: ApprovalStatus;
   request: JsonObject;
   decision: JsonObject | null;
   requestedAt: string;
-  resolvedAt: string | null;
+  resolvedAt: null | string;
 }
 export interface TurnSteerResult {
   deliveryState?: "accepted";
@@ -2489,30 +2431,48 @@ export interface WorkflowRun {
   input: JsonObject;
   result: JsonObject;
   attempt: number;
-  retryOf: string | null;
-  currentStage: string | null;
+  retryOf: null | string;
+  currentStage: null | string;
   progressCurrent: number;
-  progressTotal: number | null;
+  progressTotal: null | number;
   checkpoint: JsonObject;
   createdAt: string;
   updatedAt: string;
-  startedAt: string | null;
-  completedAt: string | null;
-  errorCode: string | null;
-  errorMessage: string | null;
+  startedAt: null | string;
+  completedAt: null | string;
+  errorCode: null | string;
+  errorMessage: null | string;
 }
 export interface Artifact {
   id: string;
   threadId: string;
-  turnId: string | null;
-  workflowRunId: string | null;
+  turnId: null | string;
+  workflowRunId: null | string;
   kind: string;
   name: string;
   mediaType: string;
   storagePath: string;
-  byteSize: number | null;
+  byteSize: null | number;
   metadata: JsonObject;
   createdAt: string;
+}
+export interface CheckpointSummary {
+  id: string;
+  sessionId: string;
+  createdAt: string;
+  label?: null | string;
+  cwd: string;
+  messageCount: number;
+  bytes: number;
+}
+export interface CheckpointFile {
+  id: string;
+  sessionId: string;
+  createdAt: string;
+  label?: null | string;
+  cwd: string;
+  messageCount: number;
+  messages: JsonValue[];
 }
 export interface BrowserProofSummary {
   id: string;
@@ -2520,47 +2480,51 @@ export interface BrowserProofSummary {
   action: string;
   url: string;
   title: string;
-  /** Basename of the screenshot file, or "" when none was recorded. */
+  /**
+   * Basename of the screenshot file, or "" when none was recorded.
+   */
   path: string;
   createdAt: string;
   contentPreview?: string;
 }
 export interface BrowserProofDetail {
   proof: BrowserProofSummary;
-  /** Base64 screenshot data, or null when unavailable (see reason). */
-  screenshot: string | null;
-  reason: string | null;
+  /**
+   * Base64 screenshot data, or null when unavailable (see reason).
+   */
+  screenshot: null | string;
+  reason: null | string;
 }
 export interface Event {
   eventId: string;
   sequence: number;
   type: string;
   threadId: string;
-  turnId: string | null;
-  itemId: string | null;
+  turnId: null | string;
+  itemId: null | string;
   timestamp: string;
   payload: JsonObject;
 }
 export interface FileEntry {
   path: string;
   name: string;
-  kind: "file" | "directory" | "symlink";
-  size: number | null;
-  modifiedAt: string | null;
+  kind: "directory" | "file" | "symlink";
+  size: null | number;
+  modifiedAt: null | string;
   hidden: boolean;
 }
 export interface FileContent {
   path: string;
   content: string;
   byteSize: number;
-  sha256: string | null;
+  sha256: null | string;
   lineCount: number;
   truncated: boolean;
 }
 export interface GitStatus {
   repositoryRoot: string;
-  branch: string | null;
-  upstream: string | null;
+  branch: null | string;
+  upstream: null | string;
   ahead: number;
   behind: number;
   detached: boolean;
@@ -2568,14 +2532,14 @@ export interface GitStatus {
 }
 export interface GitStatusEntry {
   path: string;
-  originalPath: string | null;
+  originalPath: null | string;
   indexStatus: string;
   worktreeStatus: string;
   kind: string;
 }
 export interface FileDiff {
   path: string;
-  originalPath: string | null;
+  originalPath: null | string;
   status: string;
   binary: boolean;
   additions: number;
@@ -2592,23 +2556,23 @@ export interface DiffHunk {
   lines: DiffLine[];
 }
 export interface DiffLine {
-  kind: "context" | "addition" | "deletion" | "meta";
+  kind: "addition" | "context" | "deletion" | "meta";
   text: string;
-  oldLine: number | null;
-  newLine: number | null;
+  oldLine: null | number;
+  newLine: null | number;
 }
 export interface WorktreeResult {
   thread: Thread;
   path: string;
   branch: string;
-  disposition: "created" | "reclaimed" | "kept" | "cleaned";
+  disposition: "cleaned" | "created" | "kept" | "reclaimed";
   dirty: boolean;
 }
 export interface TerminalListResult {
   terminals: {
     terminal: TerminalInfo;
     exited: boolean;
-    exitCode: number | null;
+    exitCode: null | number;
   }[];
 }
 export interface TerminalInfo {
@@ -2630,7 +2594,7 @@ export interface TerminalReadResult {
   hasMore: boolean;
   truncated: boolean;
   exited: boolean;
-  exitCode: number | null;
+  exitCode: null | number;
 }
 export interface TestCommand {
   id: string;
@@ -2655,11 +2619,11 @@ export interface ProviderLoginFlow {
   flowId: string;
   connectionId: string;
   provider: "openrouter";
-  status: "starting" | "pending" | "exchanging" | "authenticated" | "cancelled" | "expired" | "failed";
-  authorizationUrl: string | null;
+  status: "authenticated" | "cancelled" | "exchanging" | "expired" | "failed" | "pending" | "starting";
+  authorizationUrl: null | string;
   expiresInSeconds: number;
-  error: string | null;
-  accountId: string | null;
+  error: null | string;
+  accountId: null | string;
   refreshSupported: false;
 }
 export interface ProviderLogoutResult {
@@ -2669,8 +2633,8 @@ export interface ProviderLogoutResult {
 }
 export interface DictationStatusResult {
   available: boolean;
-  model: string | null;
-  maxAudioSeconds: number | null;
+  model: null | string;
+  maxAudioSeconds: null | number;
 }
 export interface DictationTranscribeResult {
   text: string;
@@ -2706,7 +2670,7 @@ export interface Notifications {
     nextOffset?: number;
     terminalId: string;
     threadId: string;
-    exitCode: number | null;
+    exitCode: null | number;
   };
   "skills.changed": {
     projectId: string;
@@ -2729,13 +2693,13 @@ export interface ItemDelta {
   threadId: string;
   turnId: string;
   itemId: string;
-  channel: "text" | "summary" | "provider_trace";
+  channel: "provider_trace" | "summary" | "text";
   offset: number;
   nextOffset: number;
   delta: string;
 }
 export interface TurnPlan {
-  explanation: string | null;
+  explanation: null | string;
   steps: TurnPlanStep[];
 }
 export interface TurnPlanStep {

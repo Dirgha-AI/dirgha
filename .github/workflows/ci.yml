@@ -106,6 +106,8 @@ jobs:
         run: npm install -g npm@11
       - name: Install dependencies
         run: npm ci
+      - name: Protocol drift check
+        run: npm --prefix "${{ github.workspace }}" run protocol:check
       - name: Typecheck
         run: npm run typecheck
       - name: Test
