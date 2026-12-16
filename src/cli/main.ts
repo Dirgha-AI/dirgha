@@ -67,7 +67,7 @@ async function main(): Promise<void> {
     }
   }
 
-  const { flags, positionals } = parseFlags(argv.slice(2));
+  const { flags, positionals, unknownFlags } = parseFlags(argv.slice(2));
 
   // Top-level help only fires when there's no verb. With a verb present
   // (e.g. `dirgha fleet --help`), let the subcommand handle its own help
@@ -104,6 +104,16 @@ async function main(): Promise<void> {
   if (flags.version || flags.V) {
     stdout.write(`dirgha ${PKG_VERSION}\n`);
     exit(0);
+  }
+
+  // Unknown flags are ignored (passthrough verbs such as science/lab forward
+  // their tail argv untouched), but never silently: before the strict parser,
+  // `--bogus prompt` ate the prompt as the flag's value with no trace.
+  if (unknownFlags.length > 0 && !flags.help && !flags.h) {
+    const shown = unknownFlags.map((f) => (f.length === 1 ? `-${f}` : `--${f}`)).join(", ");
+    process.stderr.write(
+      `dirgha: warning: unknown flag(s) ${shown} (ignored; they do not take a value)\n`,
+    );
   }
 
   // Sandbox policy flags: `--sandbox=<off|auto|strict>` plus the network
