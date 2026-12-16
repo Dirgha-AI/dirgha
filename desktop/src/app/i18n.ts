@@ -1394,6 +1394,55 @@ const ZH_CN: Record<string, string> = {
   "browser.picker.truncated": "只显示前 {{count}} 个文件夹",
   "browser.picker.cancel": "取消",
   "browser.picker.open": "打开项目",
+  // Multi-agent board (W92)
+  "agents.view.label": "智能体视图",
+  "agents.view.panel": "收件箱",
+  "agents.view.board": "看板",
+  "board.unknown": "未知",
+  "board.note":
+    "只读看板，展示现有智能体与工作树。审查只会跳转到“变更”，这里不会合并、发送或修改任务。",
+  "board.loading": "正在加载智能体…",
+  "board.error.title": "无法读取智能体",
+  "board.error.body":
+    "读取失败，没有用空列表代替错误。这里只显示准确的失败信息。",
+  "board.retry": "重试",
+  "board.empty.title": "没有找到智能体",
+  "board.empty.body":
+    "这个会话的邮箱还没有任务或消息。智能体一旦收到任务或消息，就会显示在这里。",
+  "board.group.projectUnknown": "未知项目",
+  "board.group.worktreeUnknown": "未知工作树",
+  "board.column.queued": "排队",
+  "board.column.running": "运行中",
+  "board.column.waiting": "等待中",
+  "board.column.complete": "已完成",
+  "board.column.failed": "失败",
+  "board.column.unknown": "未知",
+  "board.column.empty": "这里没有智能体。",
+  "board.conflict.badge": "工作树冲突",
+  "board.conflict.body":
+    "工作树冲突：多个智能体使用同一工作树 {{path}}。合并已阻止——请在“变更”中审查解决。",
+  "board.agent.task": "当前任务：{{task}}",
+  "board.agent.status": "状态：{{status}}",
+  "board.agent.worktree": "工作树：{{path}}",
+  "board.agent.changedFiles": "{{count}} 个变更文件",
+  "board.agent.select": "选择",
+  "board.agent.selected": "已选择",
+  "board.agent.selectLabel": "选择智能体 {{session}} 查看摘要",
+  "board.agent.openDetail": "打开智能体详情",
+  "board.agent.openDetailLabel": "打开智能体 {{session}} 的详情",
+  "board.review": "在变更中审查",
+  "board.reviewLabel": "在变更中审查智能体 {{session}}",
+  "board.summary.title": "智能体摘要 — {{session}}",
+  "board.summary.readOnly":
+    "通过现有邮箱传输读取的只读摘要。这里不会修改任何任务。",
+  "board.summary.loading": "正在加载摘要…",
+  "board.summary.errorTitle": "无法读取摘要",
+  "board.summary.events": "最近事件",
+  "board.summary.tasks": "最近任务",
+  "board.summary.emptyEvents": "这个智能体还没有最近事件。",
+  "board.summary.emptyTasks": "这个智能体还没有最近任务。",
+  "board.summary.artifactsNote":
+    "现有邮箱传输只携带消息与任务——这里没有单独的产物列表可以展示。",
 };
 
 function readLocale(): Locale {

@@ -58,6 +58,10 @@ import {
   type RefreshIntervalMs,
 } from "./agentAutoRefresh";
 import { createDesktopAgentTransport } from "./desktopAgentTransport";
+import {
+  MultiAgentBoard,
+  type BoardAgent,
+} from "./MultiAgentBoard";
 import page from "../management/ManagementWorkspace.module.css";
 import styles from "./AgentPanel.module.css";
 
@@ -97,11 +101,17 @@ interface AgentPanelPageProps {
   transport?: AgentPanelTransport;
   /** Session whose inbox/tasks are shown first. Defaults to the CLI's `cli`. */
   initialSession?: string;
+  /**
+   * Forwarded to the multi-agent board's "Review in Changes" navigation
+   * (W92). Never performs a merge; hosts wire it to the Changes surface.
+   */
+  onOpenReview?: (agent: BoardAgent) => void;
 }
 
 export function AgentPanelPage({
   transport,
   initialSession = "cli",
+  onOpenReview,
 }: AgentPanelPageProps) {
   const { t } = useTranslation();
   const resolvedTransport = useMemo(
@@ -111,6 +121,8 @@ export function AgentPanelPage({
 
   const [sessionInput, setSessionInput] = useState(initialSession);
   const [session, setSession] = useState(initialSession);
+  // W92: the read-only board mounts behind this flag only; inbox stays default.
+  const [view, setView] = useState<"panel" | "board">("panel");
   const [messages, setMessages] = useState<InboxMessage[] | null>(null);
   const [tasks, setTasks] = useState<AgentTaskSummary[] | null>(null);
   const [loadError, setLoadError] = useState<unknown>(null);
@@ -369,6 +381,25 @@ export function AgentPanelPage({
         </div>
       </header>
 
+      <div className={styles.transitionRow} role="tablist" aria-label={t("agents.view.label", "Agent views")}>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={view === "panel"}
+          onClick={() => setView("panel")}
+        >
+          {t("agents.view.panel", "Inbox")}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={view === "board"}
+          onClick={() => setView("board")}
+        >
+          {t("agents.view.board", "Board")}
+        </button>
+      </div>
+
       {/* Only the delta of one batch is announced here; the lists below are
           never re-announced wholesale. */}
       <p className={styles.visuallyHidden} aria-live="polite">
@@ -453,7 +484,19 @@ export function AgentPanelPage({
         </p>
       ) : null}
 
-      {loading && messages === null && loadError === null ? (
+      {view === "board" ? (
+        <MultiAgentBoard
+          transport={resolvedTransport}
+          session={session}
+          onOpenAgent={(sessionId) => {
+            // Existing agent detail: this panel for that session.
+            setSessionInput(sessionId);
+            setSession(sessionId);
+            setView("panel");
+          }}
+          onOpenReview={onOpenReview}
+        />
+      ) : loading && messages === null && loadError === null ? (
         <p role="status">
           {t("agents.loading", "Loading agent inbox…")}
         </p>
