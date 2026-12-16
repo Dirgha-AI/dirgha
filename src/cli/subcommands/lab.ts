@@ -17,6 +17,21 @@ export const labSubcommand: Subcommand = {
   aliases: ["wetlab"],
   description: "Dirgha Lab: compile, simulate, run and verify autonomous wet-lab workflows",
   async run(argv: string[], _ctx: SubcommandCtx): Promise<number> {
+    // Launcher guard: only a LEADING help flag is ours, so a verb's own args
+    // still reach the SDK untouched.
+    if (argv[0] === "--help" || argv[0] === "-h" || argv[0] === "help") {
+      stdout.write(
+        "usage: dirgha lab <command> [...args]\n" +
+          "  Launcher for the Dirgha Lab SDK (packages/lab-sdk). Everything after the\n" +
+          "  verb is passed straight through to the SDK's runCli, which answers in JSON,\n" +
+          "  e.g. `dirgha lab compile workcell.json protocol.json`.\n" +
+          "  Commands: init, check, compile, simulate, shadow, supervise, assay, campaign,\n" +
+          "  verify, conformance, pack review|bundle, certify, registry verify.\n" +
+          "  Requires a built SDK (`npm run build:lab-sdk`); this usage prints without it.\n" +
+          "  Per-command argument contracts: packages/lab-sdk/src/cli.ts (USAGE).\n",
+      );
+      return 0;
+    }
     if (!existsSync(SDK_ENTRY)) {
       stderr.write(
         "Dirgha Lab SDK is not built. Run `npm run build:lab-sdk` before using `dirgha lab`.\n",

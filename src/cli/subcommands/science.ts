@@ -45,6 +45,23 @@ export const scienceSubcommand: Subcommand = {
   aliases: ["sci"],
   description: "Dirgha Science: verifiable autonomous research (sealed eval, signed envelopes)",
   async run(argv: string[], ctx: SubcommandCtx): Promise<number> {
+    // Launcher guard: only a LEADING help flag is ours. Scanning the whole
+    // argv the way `doctor` does would swallow the underlying CLI's own
+    // help (`dirgha science problems list --help` must reach argparse).
+    if (argv[0] === "--help" || argv[0] === "-h" || argv[0] === "help") {
+      stdout.write(
+        "usage: dirgha science <verb> [...args]\n" +
+          "  Launcher for the Dirgha Science Kit (packages/science-kit). Everything after\n" +
+          "  the verb is passed straight through to `python -m science_kit.cli`, so\n" +
+          "  `dirgha science run my-task --out runs` is the same as calling it directly.\n" +
+          "  Verbs: init, conformance, run, verify, pack, paper, import-robin, problems.\n" +
+          "  For a verb's own help use `dirgha science <verb> --help` (e.g.\n" +
+          "  `dirgha science problems list --help`); `python -m science_kit.cli --help`\n" +
+          "  in a checkout lists every verb. SCIENCE_KIT_PYTHON overrides the interpreter\n" +
+          "  (default `python` on Windows, `python3` elsewhere).\n",
+      );
+      return 0;
+    }
     const pkgDir = resolvePackageDir(ctx.cwd);
     if (!pkgDir) {
       stderr.write("science-kit package not found (expected packages/science-kit)\n");
