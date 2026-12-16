@@ -63,10 +63,11 @@ is deliberately excluded until Debian signing and verification are wired.
 
 > **Not yet proven:** signed and notarized desktop installers have **not**
 > been produced by a credentialed tag run yet. Until a `desktop-v*` tag run
-> succeeds end-to-end (validate → build → verify → checksums), treat signed
-> desktop distribution as unproven. See `docs/KNOWN-LIMITS.md` for the
-> remaining blockers (Windows certificate import, release updater config
-> overlay, Linux AppImage signing, macOS notarization).
+> succeeds end-to-end (validate → configure → build → verify → checksums),
+> treat signed desktop distribution as unproven. The workflow now generates
+> and validates the updater overlay and imports the Windows PFX into a
+> certificate-thumbprint overlay; those paths still require a credentialed
+> runner to prove them. See `docs/KNOWN-LIMITS.md` for remaining limits.
 
 ### Unsigned drafts (manual runs only)
 

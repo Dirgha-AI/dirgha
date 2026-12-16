@@ -72,6 +72,19 @@ describe("release-desktop.yml contract", () => {
     indexOf("--draft=false");
   });
 
+  it("generates and validates production updater configuration", () => {
+    indexOf("create-release-config.py");
+    indexOf("check-tauri-config.mjs");
+    indexOf("--require-updater");
+    indexOf("steps.updater_config.outputs.config_args");
+  });
+
+  it("imports the Windows certificate only for production", () => {
+    indexOf("import-windows-certificate.ps1");
+    indexOf("steps.windows_certificate.outputs.config_args");
+    indexOf("require_signing == 'true' && secrets.WINDOWS_CERTIFICATE");
+  });
+
   it("requires the sidecar for production builds", () => {
     indexOf("steps.mode.outputs.require_sidecar");
   });

@@ -2,10 +2,12 @@
 #
 # Production builds are triggered by a `desktop-v*` tag. They fail closed:
 # `desktop/scripts/validate-release-environment.py` requires the platform
-# signing credentials before anything is built, the Python app-server sidecar
-# is always built for production, and `desktop/scripts/verify-release-bundle.py`
-# verifies the finished installers (including the packaged sidecar) before
-# SHA256SUMS.txt is published.
+# signing credentials before anything is built, the release updater overlay
+# is generated and validated (Windows also imports its PFX and validates a
+# certificate-thumbprint overlay), the Python app-server sidecar is always
+# built for production, and `desktop/scripts/verify-release-bundle.py` verifies
+# the finished installers (including the packaged sidecar) before SHA256SUMS.txt
+# is published.
 #
 # The ONLY way to build without signing credentials is an explicit
 # `workflow_dispatch` with `allow_unsigned_draft: true`. That run produces
@@ -184,6 +186,59 @@ jobs:
         run: |
           echo "::warning::allow_unsigned_draft=true: building unsigned draft installers; signing credentials are intentionally not checked."
 
+      # Production config is generated only after credential validation. The
+      # emitted argument is empty for unsigned drafts, so they never require
+      # or generate production signing/updater configuration.
+      - name: Generate production updater configuration
+        id: updater_config
+        if: steps.mode.outputs.require_signing == 'true'
+        shell: bash
+        working-directory: desktop
+        env:
+          TAURI_UPDATER_PUBLIC_KEY: ${{ secrets.TAURI_UPDATER_PUBLIC_KEY || vars.TAURI_UPDATER_PUBLIC_KEY }}
+        run: |
+          set -euo pipefail
+          UPDATER_CONFIG="$RUNNER_TEMP/dirgha-release-config/updater.json"
+          node scripts/run-python.mjs scripts/create-release-config.py --output "$UPDATER_CONFIG"
+          {
+            echo "config_path=$UPDATER_CONFIG"
+            echo "config_args=--config \"$UPDATER_CONFIG\""
+          } >> "$GITHUB_OUTPUT"
+
+      # Import the validated PFX into the runner user's certificate store and
+      # emit only the non-secret thumbprint overlay. Never echo the PFX,
+      # password, or certificate contents.
+      - name: Import Windows signing certificate (production only)
+        id: windows_certificate
+        if: runner.os == 'Windows' && steps.mode.outputs.require_signing == 'true'
+        shell: pwsh
+        working-directory: desktop
+        env:
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          $configPath = Join-Path $env:RUNNER_TEMP "dirgha-release-config/windows-certificate.json"
+          & .\scripts\import-windows-certificate.ps1 -Output $configPath
+          @(
+            "config_path=$configPath"
+            "config_args=--config `"$configPath`""
+          ) | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Validate production Tauri configuration (fail closed)
+        if: steps.mode.outputs.require_signing == 'true'
+        shell: bash
+        working-directory: desktop
+        env:
+          UPDATER_CONFIG: ${{ steps.updater_config.outputs.config_path }}
+          WINDOWS_CERTIFICATE_CONFIG: ${{ steps.windows_certificate.outputs.config_path }}
+        run: |
+          set -euo pipefail
+          config_args=(--config "$UPDATER_CONFIG")
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            config_args+=(--config "$WINDOWS_CERTIFICATE_CONFIG")
+          fi
+          node scripts/check-tauri-config.mjs "${config_args[@]}" --require-updater
+
       - name: Install Tauri system dependencies (Linux)
         if: runner.os == 'Linux'
         run: |
@@ -213,22 +268,22 @@ jobs:
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # Production runs have already validated that the platform
-          # credentials are present (see the validate step above).
-          # Unsigned draft runs simply build with whatever is available.
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
-          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
-          LINUX_GPG_PRIVATE_KEY: ${{ secrets.LINUX_GPG_PRIVATE_KEY }}
-          LINUX_GPG_KEY_ID: ${{ secrets.LINUX_GPG_KEY_ID }}
-          APPIMAGETOOL_SIGN_PASSPHRASE: ${{ secrets.APPIMAGETOOL_SIGN_PASSPHRASE }}
+          # Production runs have already validated the platform credentials.
+          # Draft runs receive no signing material, so an explicit unsigned
+          # draft cannot silently become a signed build when secrets exist.
+          APPLE_SIGNING_IDENTITY: ${{ steps.mode.outputs.require_signing == 'true' && secrets.APPLE_SIGNING_IDENTITY || '' }}
+          APPLE_CERTIFICATE: ${{ steps.mode.outputs.require_signing == 'true' && secrets.APPLE_CERTIFICATE || '' }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ steps.mode.outputs.require_signing == 'true' && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
+          APPLE_ID: ${{ steps.mode.outputs.require_signing == 'true' && secrets.APPLE_ID || '' }}
+          APPLE_PASSWORD: ${{ steps.mode.outputs.require_signing == 'true' && secrets.APPLE_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ steps.mode.outputs.require_signing == 'true' && secrets.APPLE_TEAM_ID || '' }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ steps.mode.outputs.require_signing == 'true' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ steps.mode.outputs.require_signing == 'true' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+          WINDOWS_CERTIFICATE: ${{ steps.mode.outputs.require_signing == 'true' && secrets.WINDOWS_CERTIFICATE || '' }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ steps.mode.outputs.require_signing == 'true' && secrets.WINDOWS_CERTIFICATE_PASSWORD || '' }}
+          LINUX_GPG_PRIVATE_KEY: ${{ steps.mode.outputs.require_signing == 'true' && secrets.LINUX_GPG_PRIVATE_KEY || '' }}
+          LINUX_GPG_KEY_ID: ${{ steps.mode.outputs.require_signing == 'true' && secrets.LINUX_GPG_KEY_ID || '' }}
+          APPIMAGETOOL_SIGN_PASSPHRASE: ${{ steps.mode.outputs.require_signing == 'true' && secrets.APPIMAGETOOL_SIGN_PASSPHRASE || '' }}
         with:
           projectPath: desktop
           tagName: ${{ env.RELEASE_TAG }}
@@ -236,7 +291,7 @@ jobs:
           releaseDraft: true
           prerelease: false
           generateReleaseNotes: true
-          args: ${{ matrix.tauri_args }}
+          args: ${{ matrix.tauri_args }} ${{ steps.updater_config.outputs.config_args }} ${{ steps.windows_certificate.outputs.config_args }}
 
       # Verify the installers that were just built, before they are staged
       # and before checksums are published. Production verification requires
