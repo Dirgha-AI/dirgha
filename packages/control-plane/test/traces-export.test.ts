@@ -485,7 +485,7 @@ test("export and chargeback enforce 401 unauthenticated, 404 unknown workspace, 
 
 // ── HTTP: JSON export ────────────────────────────────────────────────────────
 
-test("JSON export is viewer-readable, digest-headed, filterable and verifiable offline", async () => {
+test("JSON export is admin-readable, digest-headed, filterable and verifiable offline", async () => {
   const server = await startTestServer();
   try {
     const owner = await seed(server);
@@ -509,7 +509,8 @@ test("JSON export is viewer-readable, digest-headed, filterable and verifiable o
     assert.deepEqual(response.body.counts, { traces: 2, valid: 1, invalid: 1, entries: 4 });
     assert.equal(verifyAuditExportBundle(response.body).valid, true);
 
-    // A viewer of the workspace may export; the role floor is viewer.
+    // Export exfiltrates the whole signed ledger, so its floor is admin:
+    // a viewer is refused, an admin member may export with filters.
     const viewer = await seed(server, "viewer");
     server.repo.addMember({
       workspaceId: owner.workspaceId,
@@ -523,8 +524,23 @@ test("JSON export is viewer-readable, digest-headed, filterable and verifiable o
       `/api/v1/traces/export?workspaceId=${owner.workspaceId}&source=cli`,
       { cookie: viewer.cookie },
     );
-    assert.equal(asViewer.status, 200);
-    assert.deepEqual(asViewer.body.traces.map((trace) => trace.source), ["cli"]);
+    assert.equal(asViewer.status, 403);
+
+    const adminMember = await seed(server, "viewer");
+    server.repo.addMember({
+      workspaceId: owner.workspaceId,
+      userId: adminMember.userId,
+      role: "admin",
+      createdAt: new Date().toISOString(),
+    });
+    const asAdmin = await api<AuditExportBundle>(
+      server.baseUrl,
+      "GET",
+      `/api/v1/traces/export?workspaceId=${owner.workspaceId}&source=cli`,
+      { cookie: adminMember.cookie },
+    );
+    assert.equal(asAdmin.status, 200);
+    assert.deepEqual(asAdmin.body.traces.map((trace) => trace.source), ["cli"]);
 
     const future = await api<AuditExportBundle>(
       server.baseUrl,
