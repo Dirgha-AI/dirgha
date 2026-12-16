@@ -1,0 +1,49 @@
+{
+  "schema": "dirgha.compatibility.v1",
+  "releasedAt": "2026-12-16",
+  "dirgha": {
+    "version": "2.1.15",
+    "tag": "v2.1.15",
+    "lokahiGateWasmSha256": "f2f33592f55c9b84556d8817433ddde23c08579264c9789bd756121a34ed86c6",
+    "nativeDesktopE2E": "linux-pass",
+    "web": "0.1.8"
+  },
+  "products": {
+    "arniko": {
+      "packageVersion": "0.2.3",
+      "cargoWorkspaceVersion": "0.2.0",
+      "latestTag": "v0.3.0-pilot.1",
+      "status": "version-drift",
+      "note": "Package, Cargo workspace and tag do not agree. Do not claim cross-product compatibility until a patch release reconciles them."
+    },
+    "lokahi": {
+      "packageVersion": "1.3.3",
+      "latestTag": "v1.3.2",
+      "status": "untagged-package",
+      "note": "The package is ahead of the latest tag. Dirgha embeds its own pinned gate WASM; external Lokahi compatibility requires a tagged 1.3.3 release."
+    },
+    "abundance": {
+      "packageVersion": "0.1.1",
+      "latestTag": "v0.1.1",
+      "status": "tagged",
+      "note": "Optional payment rail. Dirgha mock billing is test-only and does not imply live settlement."
+    }
+  },
+  "upgradeOrder": [
+    "backup-control-plane",
+    "upgrade-dirgha",
+    "upgrade-arniko",
+    "upgrade-lokahi",
+    "upgrade-abundance",
+    "run-dirgha-demo",
+    "verify-old-receipts",
+    "run-native-desktop-e2e"
+  ],
+  "claims": {
+    "dirghaStandalone": true,
+    "embeddedLokahiGate": true,
+    "arnikoExternalCompatibility": false,
+    "lokahiExternalCompatibility": false,
+    "abundanceLiveSettlement": false
+  }
+}
