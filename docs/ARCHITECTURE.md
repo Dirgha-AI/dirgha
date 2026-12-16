@@ -155,4 +155,5 @@ path, not a scale-out plan; anything larger needs a design pass first.
 | This document's limits | `docs/KNOWN-LIMITS.md` |
 
 Decision records live in `docs/adr/`: the protocol contract, per-surface approval
-state machines, and billing mock isolation.
+state machines, and billing mock isolation. The end-to-end agent and enterprise integrator quickstart is at
+[AGENT-INTEGRATION.md](AGENT-INTEGRATION.md).
