@@ -1,5 +1,36 @@
 # Dirgha CLI - Changelog
 
+## [2.1.13] - 2026-12-16
+
+Patch release. Desktop Issues destination, executable RBAC/audit-export
+verification, the canonical CLI exit-code contract, and the desktop RPC
+contract inventory guard.
+
+### Added
+
+- Desktop: GitHub Issues destination backed by the control plane (repo +
+  state picker, labels/author/updated, honest disconnected/empty/error
+  states). This closes the last reference-only taxonomy surface.
+- `docs/EXIT-CODES.md`: the canonical CLI exit-code contract, with the
+  deterministic paths pinned by executed subprocess tests.
+- Desktop CI now runs on GitHub (typecheck, unit tests, web build) with the
+  test-runner dependencies declared.
+
+### Changed
+
+- Audit export (`GET /api/v1/traces/export`, incl. chargeback) now requires
+  the admin role instead of viewer; the control-plane README documents
+  export formats and the append-only retention posture.
+- Desktop RPC types are declared hand-maintained (the generating schema was
+  never committed); a contract inventory test guards the declared/called
+  method sets (109 declared, 76 called) until schema recovery lands
+  (see `docs/PROTOCOL.md`).
+
+### Fixed
+
+- Control-plane OpenAPI route handler now satisfies the async route-handler
+  type (control-plane typecheck clean).
+
 ## [2.1.12] - 2026-12-16
 
 Patch release. Fixes the release-blocking Lokahi gate WASM pin and lands the
