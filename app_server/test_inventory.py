@@ -12,6 +12,7 @@ from app_server.inventory_methods import (
     called_methods_from_sources,
     has_gaps,
     parse_declared_methods,
+    parse_explicitly_unsupported_methods,
     parse_implemented_methods,
     parse_interface_methods,
     scan_called_methods,
@@ -43,6 +44,8 @@ def _dispatch(self, method, params):
         return None
     if method != "ignored/not-equal":
         return None
+    if isinstance(method, str) and method in UNSUPPORTED_METHODS:
+        return None
     return None
 
 
@@ -53,6 +56,34 @@ def other(method):
             parse_implemented_methods(source),
             ["plugins/list", "workflow/start"],
         )
+
+    def test_explicitly_unsupported_methods_are_a_module_level_frozen_set(self):
+        source = '''
+UNSUPPORTED_METHODS: frozenset[str] = frozenset({
+    "thread/start",
+    "terminal/create",
+    "thread/start",
+})
+
+
+def other():
+    UNSUPPORTED_METHODS = frozenset({"ignored/method"})
+'''
+        self.assertEqual(
+            parse_explicitly_unsupported_methods(source),
+            ["terminal/create", "thread/start"],
+        )
+
+    def test_explicitly_unsupported_methods_reject_ambiguous_or_mutable_sets(self):
+        for source in (
+            "",
+            "UNSUPPORTED_METHODS = {'thread/start'}",
+            "UNSUPPORTED_METHODS = frozenset({1})",
+            "UNSUPPORTED_METHODS = frozenset({'thread/start'})\n"
+            "UNSUPPORTED_METHODS = frozenset({'terminal/create'})",
+        ):
+            with self.subTest(source=source), self.assertRaises(ValueError):
+                parse_explicitly_unsupported_methods(source)
 
     def test_generated_keys_use_the_inventory_tests_quoted_key_regex(self):
         source = '''
@@ -114,17 +145,28 @@ class RealRepositoryInventoryTests(unittest.TestCase):
         generated = (REPO_ROOT / "desktop/src/generated/app-server.ts").read_text(
             encoding="utf-8"
         )
+        server_source = (REPO_ROOT / "app_server/server.py").read_text(encoding="utf-8")
         declared = parse_declared_methods(generated)
         called = scan_called_methods(REPO_ROOT / "desktop/src", declared)
-        implemented = parse_implemented_methods(
-            (REPO_ROOT / "app_server/server.py").read_text(encoding="utf-8")
-        )
+        implemented = parse_implemented_methods(server_source)
+        explicitly_unsupported = parse_explicitly_unsupported_methods(server_source)
 
         self.assertEqual(inventory["declared"], declared)
         self.assertEqual(inventory["called"], called)
         self.assertEqual(inventory["implemented"], implemented)
         self.assertEqual(
+            inventory["explicitly_unsupported"], explicitly_unsupported
+        )
+        self.assertEqual(
             inventory["declared_not_called"], sorted(set(declared) - set(called))
+        )
+        self.assertEqual(
+            inventory["called_not_implemented"],
+            sorted(set(called) - set(implemented) - set(explicitly_unsupported)),
+        )
+        self.assertEqual(
+            inventory["unsupported_not_declared"],
+            sorted(set(explicitly_unsupported) - set(declared)),
         )
         self.assertTrue(
             {
@@ -146,6 +188,11 @@ class RealRepositoryInventoryTests(unittest.TestCase):
         self.assertEqual(
             inventory["implemented_not_declared"], ["initialize", "shutdown"]
         )
+        self.assertEqual(
+            set(explicitly_unsupported), set(called) - set(implemented)
+        )
+        self.assertFalse(set(implemented) & set(explicitly_unsupported))
+        self.assertFalse(has_gaps(inventory))
 
     def test_every_implemented_method_exists_in_both_generated_interfaces(self):
         source = (REPO_ROOT / "desktop/src/generated/app-server.ts").read_text(
@@ -160,24 +207,41 @@ class RealRepositoryInventoryTests(unittest.TestCase):
                 key = rf'(?:{re.escape(method)}|"{re.escape(method)}")'
                 self.assertRegex(body, rf"(?m)^\s+{key}:")
 
+    def test_every_explicitly_unsupported_method_exists_in_both_interfaces(self):
+        source = (REPO_ROOT / "desktop/src/generated/app-server.ts").read_text(
+            encoding="utf-8"
+        )
+        explicitly_unsupported = parse_explicitly_unsupported_methods(
+            (REPO_ROOT / "app_server/server.py").read_text(encoding="utf-8")
+        )
+        for interface in ("MethodParams", "MethodResults"):
+            body = _interface_body(source, interface)
+            for method in explicitly_unsupported:
+                key = rf'(?:{re.escape(method)}|"{re.escape(method)}")'
+                self.assertRegex(body, rf"(?m)^\s+{key}:")
+
     def test_reported_gap_lists_match_a_fresh_parse(self):
         inventory = build_inventory(REPO_ROOT)
         generated = (REPO_ROOT / "desktop/src/generated/app-server.ts").read_text(
             encoding="utf-8"
         )
+        server_source = (REPO_ROOT / "app_server/server.py").read_text(encoding="utf-8")
         declared = parse_declared_methods(generated)
         called = scan_called_methods(REPO_ROOT / "desktop/src", declared)
-        implemented = parse_implemented_methods(
-            (REPO_ROOT / "app_server/server.py").read_text(encoding="utf-8")
-        )
+        implemented = parse_implemented_methods(server_source)
+        explicitly_unsupported = parse_explicitly_unsupported_methods(server_source)
 
         self.assertEqual(
             inventory["called_not_implemented"],
-            sorted(set(called) - set(implemented)),
+            sorted(set(called) - set(implemented) - set(explicitly_unsupported)),
         )
         self.assertEqual(
             inventory["implemented_not_declared"],
             sorted(set(implemented) - set(declared)),
+        )
+        self.assertEqual(
+            inventory["unsupported_not_declared"],
+            sorted(set(explicitly_unsupported) - set(declared)),
         )
         self.assertEqual(
             inventory["declared_not_called"], sorted(set(declared) - set(called))
@@ -189,22 +253,43 @@ class RealRepositoryInventoryTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(values, sorted(set(values)))
 
-    def test_check_fails_only_for_the_two_gap_lists(self):
+    def test_check_fails_for_coverage_and_declaration_gaps(self):
         clean = {
             "declared": ["artifact/read"],
             "called": ["artifact/read"],
             "implemented": ["artifact/read"],
+            "explicitly_unsupported": [],
             "declared_not_called": [],
             "called_not_implemented": [],
             "implemented_not_declared": [],
+            "unsupported_not_declared": [],
         }
         self.assertFalse(has_gaps(clean))
 
         called_gap = dict(clean, called_not_implemented=["thread/start"])
         self.assertTrue(has_gaps(called_gap))
 
-        undeclared_gap = dict(clean, implemented_not_declared=["initialize"])
-        self.assertTrue(has_gaps(undeclared_gap))
+        undeclared_implemented_gap = dict(
+            clean, implemented_not_declared=["thread/start"]
+        )
+        self.assertTrue(has_gaps(undeclared_implemented_gap))
+
+        undeclared_unsupported_gap = dict(
+            clean,
+            explicitly_unsupported=["thread/start"],
+            unsupported_not_declared=["thread/start"],
+        )
+        self.assertTrue(has_gaps(undeclared_unsupported_gap))
+
+        lifecycle_scope = dict(
+            clean, implemented_not_declared=["initialize", "shutdown"]
+        )
+        self.assertFalse(has_gaps(lifecycle_scope))
+
+        contradictory_state = dict(
+            clean, explicitly_unsupported=["artifact/read"]
+        )
+        self.assertTrue(has_gaps(contradictory_state))
 
 
 if __name__ == "__main__":

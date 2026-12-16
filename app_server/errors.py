@@ -1,6 +1,9 @@
-"""Shared RPC error for the app server."""
+"""Shared RPC errors for the app server."""
 
 from __future__ import annotations
+
+
+UNSUPPORTED_METHOD_CODE = -32004
 
 
 class RpcError(Exception):
