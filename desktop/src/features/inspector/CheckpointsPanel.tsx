@@ -10,6 +10,7 @@ import type { ClientRuntime } from "../../rpc/contracts";
 import { confirmAction } from "../../platform/confirmAction";
 import { InspectorEmpty } from "./InspectorEmpty";
 import { formatBytes } from "./inspectorFormat";
+import { useDesktopEvidenceSync } from "./useDesktopEvidenceSync";
 import styles from "./Inspector.module.css";
 
 interface CheckpointsPanelProps {
@@ -43,6 +44,7 @@ export function CheckpointsPanel({ runtime, threadId }: CheckpointsPanelProps) {
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const evidenceSync = useDesktopEvidenceSync();
 
   const load = useCallback(async () => {
     if (!threadId) {
@@ -157,6 +159,21 @@ export function CheckpointsPanel({ runtime, threadId }: CheckpointsPanelProps) {
 
   const selected = items.find((item) => item.id === selectedId) ?? null;
 
+  // A done/error verdict belongs to one checkpoint: switching clears it.
+  const resetEvidenceSync = evidenceSync.reset;
+  useEffect(() => {
+    resetEvidenceSync();
+  }, [selectedId, resetEvidenceSync]);
+
+  const syncSelected = () => {
+    if (!selected || !threadId) return;
+    void evidenceSync.sync("checkpoint", threadId, {
+      summary: selected,
+      ...(preview ? { messages: preview.messages } : {}),
+      messagesIncluded: preview !== null,
+    });
+  };
+
   return (
     <div className={styles.content}>
       <div className={styles.heading}>
@@ -232,6 +249,25 @@ export function CheckpointsPanel({ runtime, threadId }: CheckpointsPanelProps) {
             <div className={styles.artifactPreviewActions}>
               <button
                 type="button"
+                disabled={
+                  busy || !evidenceSync.usable || evidenceSync.phase === "syncing"
+                }
+                title={
+                  evidenceSync.usable
+                    ? undefined
+                    : t(
+                        "inspector.checkpoints.syncUnavailable",
+                        "Connect a control plane in Settings to sync evidence.",
+                      )
+                }
+                onClick={syncSelected}
+              >
+                {evidenceSync.phase === "syncing"
+                  ? t("inspector.checkpoints.syncing", "Syncing…")
+                  : t("inspector.checkpoints.sync", "Sync to control plane")}
+              </button>
+              <button
+                type="button"
                 disabled={busy}
                 onClick={() => void restore(selected)}
               >
@@ -249,6 +285,22 @@ export function CheckpointsPanel({ runtime, threadId }: CheckpointsPanelProps) {
               </button>
             </div>
           </div>
+
+          {evidenceSync.phase === "syncing" ? (
+            <p className={styles.artifactNotice} role="status">
+              {t("inspector.checkpoints.syncing", "Syncing…")}
+            </p>
+          ) : null}
+          {evidenceSync.phase === "done" ? (
+            <p className={styles.artifactNotice} role="status">
+              {t("inspector.checkpoints.synced", "Synced to control plane.")}
+            </p>
+          ) : null}
+          {evidenceSync.phase === "error" && evidenceSync.error ? (
+            <p className={styles.panelError} role="alert">
+              {evidenceSync.error}
+            </p>
+          ) : null}
 
           {previewLoading ? (
             <p className={styles.artifactNotice} role="status">
