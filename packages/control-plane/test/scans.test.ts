@@ -7,15 +7,19 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import test from "node:test";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { newId, randomToken, sha256Hex } from "../src/lib/crypto.ts";
 import { api, startTestServer, type TestServer } from "./support.ts";
 
+const FIXTURE_SAMPLES = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "samples");
 const SAMPLE_DIR =
   process.env.DIRGHA_SAMPLES_DIR?.trim() ||
-  (existsSync("/opt/dirgha-web/public/samples")
-    ? "/opt/dirgha-web/public/samples"
-    : "D:/Projects/Public/release/suite-launch-2026-11-28/dirgha-web/public/samples");
+  (existsSync(join(FIXTURE_SAMPLES, "sample-arniko.sarif"))
+    ? FIXTURE_SAMPLES
+    : existsSync("/opt/dirgha-web/public/samples")
+      ? "/opt/dirgha-web/public/samples"
+      : "D:/Projects/Public/release/suite-launch-2026-11-28/dirgha-web/public/samples");
 
 interface Seeded {
   workspaceId: string;

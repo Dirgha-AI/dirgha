@@ -1,0 +1,125 @@
+{
+  "version": "2.1.0",
+  "$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/master/Schemata/sarif-schema-2.1.0.json",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "arniko",
+          "version": "0.2.1",
+          "informationUri": "https://github.com/Dirgha-AI/arniko",
+          "rules": [
+            {
+              "id": "agentic-security-fnd_da385997352985fa",
+              "name": "InsufficientAgentTelemetryData",
+              "shortDescription": {
+                "text": "Insufficient Agent Telemetry Data"
+              },
+              "fullDescription": {
+                "text": "Insufficient Agent Telemetry Data: No agent trace or tool call data provided."
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "Agentic-General",
+                  "arniko",
+                  "agentic-security"
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "results": [
+        {
+          "ruleId": "agentic-security-fnd_da385997352985fa",
+          "level": "note",
+          "message": {
+            "text": "Insufficient Agent Telemetry Data: No agent trace or tool call data provided."
+          },
+          "fingerprints": {
+            "arniko/v1": "SW5zdWZmaWNpZW50IEFnZW50IFRlbGVtZXRyeSBEYXRhTm8gYWdlbnQgdHJhY2Ugb3IgdG9vbCBjYWxsIGRhdGEgcHJvdmlkZWQu",
+            "arniko/finding/2": "fnd_da385997352985fa"
+          },
+          "properties": {
+            "arniko/state": "present",
+            "arniko/severity": "info",
+            "arniko/confidence": "low",
+            "arniko/rule": "scanner_reported",
+            "arniko/provenance": {
+              "verdict": "present",
+              "judges": [
+                {
+                  "id": "J0",
+                  "kind": "deterministic",
+                  "version": "3",
+                  "promptHash": "sha256:c0944626a1a459e8710392de6b6329bd486a59481c2b0ce98421c9577dbfe997",
+                  "responseHash": "sha256:c49248378fb2904385fe0442c82691bd7fd07f0fa77c4df4936b988d3f7d2659",
+                  "verdict": "present",
+                  "discarded": false
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "invocations": [
+        {
+          "executionSuccessful": true,
+          "toolExecutionNotifications": [
+            {
+              "level": "warning",
+              "message": {
+                "text": "arniko-iac skipped (unsupported target): the infrastructure files under the target hold no resource a check can be run against"
+              }
+            },
+            {
+              "level": "warning",
+              "message": {
+                "text": "opengrep skipped (binary missing): opengrep CLI not found (checked `opengrep --version`); install from https://github.com/opengrep/opengrep#installation"
+              }
+            },
+            {
+              "level": "warning",
+              "message": {
+                "text": "trivy skipped (binary missing): trivy CLI not found (checked `trivy version`); install from https://aquasecurity.github.io/trivy/"
+              }
+            },
+            {
+              "level": "warning",
+              "message": {
+                "text": "trufflehog skipped (binary missing): trufflehog CLI not found (checked `trufflehog --version`); install from https://github.com/trufflesecurity/trufflehog"
+              }
+            }
+          ]
+        }
+      ],
+      "properties": {
+        "scanId": "67c00936-b73d-401d-bebe-97f8db7eb9f1",
+        "durationMs": 1692,
+        "contract": "arniko.findings/2",
+        "coverage": {
+          "requested": 7,
+          "completed": 3,
+          "skipped": [
+            "arniko-iac",
+            "opengrep",
+            "trivy",
+            "trufflehog"
+          ],
+          "failed": []
+        },
+        "judges": [
+          {
+            "id": "J0",
+            "kind": "deterministic",
+            "version": "3",
+            "promptHash": "sha256:c0944626a1a459e8710392de6b6329bd486a59481c2b0ce98421c9577dbfe997"
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,149 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "serialNumber": "urn:uuid:6881fb31-f3f7-5e6a-93e5-365d01f43863",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-11-28T16:41:38.487Z",
+    "tools": {
+      "components": [
+        {
+          "type": "application",
+          "name": "arniko",
+          "version": "0.2.1"
+        }
+      ]
+    },
+    "component": {
+      "type": "application",
+      "bom-ref": "pkg:generic/checkout-service@1.4.2",
+      "name": "checkout-service",
+      "version": "1.4.2",
+      "properties": [
+        {
+          "name": "arniko:ecosystem",
+          "value": "npm"
+        }
+      ]
+    },
+    "properties": [
+      {
+        "name": "arniko:source",
+        "value": "package-lock.json (npm) read: 3 packages"
+      },
+      {
+        "name": "arniko:root-edges",
+        "value": "declared: these are the purls the project manifests name as its own dependencies"
+      }
+    ]
+  },
+  "components": [
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/body-parser@1.20.2",
+      "name": "body-parser",
+      "version": "1.20.2",
+      "purl": "pkg:npm/body-parser@1.20.2",
+      "scope": "required",
+      "properties": [
+        {
+          "name": "arniko:ecosystem",
+          "value": "npm"
+        },
+        {
+          "name": "arniko:source",
+          "value": "package-lock.json"
+        },
+        {
+          "name": "arniko:foundBy",
+          "value": "npm:package-lock"
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-512",
+          "content": "5b5f7a2a6a13a185fca48f6f29eb00c769e1fcdceb253450682036cb051677d6"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/express@4.21.2",
+      "name": "express",
+      "version": "4.21.2",
+      "purl": "pkg:npm/express@4.21.2",
+      "scope": "required",
+      "properties": [
+        {
+          "name": "arniko:ecosystem",
+          "value": "npm"
+        },
+        {
+          "name": "arniko:source",
+          "value": "package-lock.json"
+        },
+        {
+          "name": "arniko:foundBy",
+          "value": "npm:package-lock"
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-512",
+          "content": "008231aaf99956982ffbb132c5fe9d79272f6f109abdefb723afe455a4213765"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/vitest@2.1.1",
+      "name": "vitest",
+      "version": "2.1.1",
+      "purl": "pkg:npm/vitest@2.1.1",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "arniko:ecosystem",
+          "value": "npm"
+        },
+        {
+          "name": "arniko:source",
+          "value": "package-lock.json"
+        },
+        {
+          "name": "arniko:foundBy",
+          "value": "npm:package-lock"
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-512",
+          "content": "a9127f3d34365221cd20a3b712012600645aed15172d49c939fe39ebbb0474e5"
+        }
+      ]
+    }
+  ],
+  "dependencies": [
+    {
+      "ref": "pkg:generic/checkout-service@1.4.2",
+      "dependsOn": [
+        "pkg:npm/express@4.21.2",
+        "pkg:npm/vitest@2.1.1"
+      ]
+    },
+    {
+      "ref": "pkg:npm/body-parser@1.20.2",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/express@4.21.2",
+      "dependsOn": [
+        "pkg:npm/body-parser@1.20.2"
+      ]
+    },
+    {
+      "ref": "pkg:npm/vitest@2.1.1",
+      "dependsOn": []
+    }
+  ]
+}
