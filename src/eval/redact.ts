@@ -188,11 +188,6 @@ function resolveMaxDepth(value: number | undefined): number {
   return Math.max(0, Math.floor(value));
 }
 
-function isPlainObject(value: object): value is Record<string, unknown> {
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
-}
-
 /**
  * True when `value` defines its own callable `toJSON` (enumerable or not):
  * `JSON.stringify` invokes it regardless of enumerability, so the raw object
