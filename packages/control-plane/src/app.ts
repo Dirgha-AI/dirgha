@@ -95,7 +95,7 @@ export function createApp(options: CreateAppOptions): ControlPlaneApp {
   // registered, so it describes the server that is answering. It is public on
   // purpose: it is a description of the API, not data from it, and an
   // integrator who cannot read it cannot generate a client.
-  router.get("/api/v1/openapi.json", () => ({
+  router.get("/api/v1/openapi.json", async () => ({
     status: 200,
     body: buildOpenApiDocument(router.describe()),
     headers: { "cache-control": "public, max-age=300" },
