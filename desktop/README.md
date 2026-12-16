@@ -1,10 +1,12 @@
-# Dirgha Desktop (v2.0.2)
+# Dirgha Desktop (v2.1.2)
 
-Dirgha Desktop is the native **Tauri v2 workbench** for Dirgha 2.0. It provides an interactive visual client for Dirgha agents, sessions, models, skills, git review, terminal execution, and Lokahi capability gate approvals.
+Dirgha Desktop is the native **Tauri v2 workbench** for Dirgha. It provides an interactive visual client for Dirgha agents, sessions, models, skills, git review, terminal execution, and Lokahi capability gate approvals.
 
 Desktop is a visual client that connects directly to the Dirgha daemon and native Rust kernel (`crates/native-host`).
 
-> **Experimental:** desktop packaging is outside the Dirgha 2.0.2 CLI RC supported scope.
+> **Support scope:** the Linux native launch-to-receipt smoke is proven
+> (`docs/release/desktop-native-e2e.md`). Full desktop RPC parity is still in
+> progress; see `docs/KNOWN-LIMITS.md` for the measured coverage.
 
 ---
 
