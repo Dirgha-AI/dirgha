@@ -32,3 +32,57 @@ npm run tauri         # Launch native Tauri v2 desktop window
 npm run build:web     # Build static frontend bundle
 npm run tauri:build   # Build standalone native installer (.msi / .exe)
 ```
+
+---
+
+## Release builds (Tauri)
+
+Releases are cut from a `desktop-v*` tag by `.github/workflows/release-desktop.yml`.
+The pipeline **fails closed**: a tag build never produces an unsigned installer.
+
+### Production prerequisites (exact secrets)
+
+`desktop/scripts/validate-release-environment.py` runs before anything is
+built and aborts the job when any required credential is absent. Every
+platform build needs:
+
+| Secret | macOS | Windows | Linux |
+| --- | :---: | :---: | :---: |
+| `TAURI_SIGNING_PRIVATE_KEY` | required | required | required |
+| `TAURI_UPDATER_PUBLIC_KEY` (public; may also be a repo variable) | required | required | required |
+| `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID` | required | — | — |
+| `WINDOWS_CERTIFICATE`, `WINDOWS_CERTIFICATE_PASSWORD` | — | required | — |
+| `LINUX_GPG_PRIVATE_KEY`, `LINUX_GPG_KEY_ID`, `APPIMAGETOOL_SIGN_PASSPHRASE` | — | — | required |
+
+Production builds also always build the Python app-server sidecar (requires
+Python 3.12 on the runner) and then verify the finished installers with
+`desktop/scripts/verify-release-bundle.py` (signature and, on macOS,
+notarization checks included) before `SHA256SUMS.txt` is attached. Production
+bundle formats are DMG (macOS), AppImage (Linux), and NSIS (Windows). `.deb`
+is deliberately excluded until Debian signing and verification are wired.
+
+> **Not yet proven:** signed and notarized desktop installers have **not**
+> been produced by a credentialed tag run yet. Until a `desktop-v*` tag run
+> succeeds end-to-end (validate → build → verify → checksums), treat signed
+> desktop distribution as unproven. See `docs/KNOWN-LIMITS.md` for the
+> remaining blockers (Windows certificate import, release updater config
+> overlay, Linux AppImage signing, macOS notarization).
+
+### Unsigned drafts (manual runs only)
+
+Runs started manually (`workflow_dispatch`) default to the same production
+path. To build **unsigned draft installers for smoke testing only**, a
+human must explicitly set `allow_unsigned_draft: true` on a non-tag ref.
+Tags always (and silently bypass no path) take the production route. Draft
+artifacts are unsigned, may be sidecar-free, and must not be distributed.
+
+### Manual promotion
+
+Releases are always created as **drafts**. After inspecting the verified
+installers and `SHA256SUMS.txt`, a human promotes the release:
+
+```bash
+gh release edit "$RELEASE_TAG" --draft=false
+```
+
+No workflow publishes a final desktop release automatically.

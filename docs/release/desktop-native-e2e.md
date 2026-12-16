@@ -162,6 +162,37 @@ The expected result is `status: "passed"` in the newest
 `native-receipt.json` present. Only after that pass should a Linux-only CI job with
 a 20-minute timeout be added.
 
+## Signed installer verification (release pipeline)
+
+`desktop/scripts/verify-release-bundle.py` runs in the desktop release
+workflow **after** the installers are built and **before** checksums are
+published. It checks, per bundle (`--bundle app|dmg|deb|appimage|nsis`):
+
+- the packaged App Server sidecar is present exactly once under `app-server/`
+  and passes its `--verify-runtime` probe (strict default; production runs
+  never pass `--skip-sidecar`),
+- `THIRD_PARTY_NOTICES.md` and `PRIVACY_AND_DIAGNOSTICS.md` are bundled,
+- signatures: macOS app/Dmg (`codesign`, plus `spctl`/`stapler` when
+  `--notarized`), AppImage (`--appimage-signature` when `--signed`), NSIS
+  (Authenticode via PowerShell when `--signed`). Unsigned runs skip the
+  signature assertions and must be labelled as such.
+
+Production prerequisites (exact secrets per platform) and the manual
+promotion step are documented in `desktop/README.md`. Production formats are
+DMG, AppImage, and NSIS; `.deb` is excluded until Debian signing and
+verification are wired. The only sidecar-free/unsigned path is an explicit `workflow_dispatch` with
+`allow_unsigned_draft: true` on a non-tag ref; tags are always
+production-signed and sidecar-required.
+
+### What this does not prove
+
+- No credentialed `desktop-v*` tag run has succeeded yet, so signed and
+  notarized installers are **not yet proven**; do not claim desktop signing
+  or notarization works until such a run succeeds and its bundles verify.
+- Windows certificate import, the release updater config overlay, Linux
+  AppImage signing and macOS notarization still need a credentialed run to
+  prove them (see `docs/KNOWN-LIMITS.md`).
+
 ## Windows verification limitation
 
 The authoring host is Windows. The normal entry point was run and returned
