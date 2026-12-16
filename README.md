@@ -12,7 +12,7 @@ The same binary is also the control layer around it. Enforcement is a set of hum
 
 For a solo developer none of that is in the way — the default profile leaves policy off and you get a fast local agent. For a team it is the same binary with a profile that fails closed.
 
-**Contents** · [Why this exists](#why-this-exists) · [Install](#install) · [Quick start](#quick-start) · [Progressive governance](#progressive-governance) · [Core capabilities](#core-capabilities) · [Eval harness](#eval-harness) · [The Dirgha Suite](#the-dirgha-suite) · [Documentation and scope](#documentation-and-scope)
+**Contents** · [Why this exists](#why-this-exists) · [Install](#install) · [Quick start](#quick-start) · [Progressive governance](#progressive-governance) · [Core capabilities](#core-capabilities) · [Browser, voice, and computer](#browser-voice-and-computer) · [Dirgha Lab](#dirgha-lab) · [Eval harness](#eval-harness) · [The Dirgha Suite](#the-dirgha-suite) · [Documentation and scope](#documentation-and-scope)
 
 ## Why this exists
 
@@ -81,6 +81,23 @@ Switch profiles per session (`--profile team`, `--lokahi`, `--arniko`), or deplo
 - **Desktop client and sidecar.** The bundled Tauri desktop app (`desktop/`) is backed by the JSON-RPC sidecar (`app_server/`), with sandboxed artifact previews and progressive streaming.
 - **MuJoCo robotics evaluation.** Run seeded simulation rollouts (`dirgha eval-robot`) with confidence intervals, CSP-escaped HTML replays, and 45-second fail-closed S2 human approvals.
 
+## Browser, voice, and computer
+
+- **Browser use (headless).** Agents have a built-in Chromium browser tool powered by Playwright (`goto`, `click`, `screenshot`, `content`, `close`). One browser and page stay alive across calls within a session, so multi-step web tasks keep their DOM state; screenshots land in `~/.dirgha/screenshots`. Playwright loads lazily: if its browsers are not installed, the tool returns a structured error instead of crashing. Use it for web research, page inspection and screenshot evidence. It is not a visible desktop browser, and it keeps a single page — parallel browsing needs separate sessions.
+- **Voice (one-shot transcription).** `dirgha voice` records from the microphone (Linux `arecord`, macOS `sox`, or `ffmpeg` on any platform) and transcribes with Groq Whisper or OpenAI Whisper; `dirgha voice "prompt"` sends the transcript as an agent prompt. The desktop client exposes the same capability over the app-server RPC (`dictation/status`, `dictation/transcribe`). There is no realtime conversational voice session in this release.
+- **Computer use: not included.** `dirgha computer` reports readiness of the optional isolated workstation recipe (the `workstation/Dockerfile` with CAD/PCB/robotics tools under Xvfb/VNC); it does not control your desktop. No mouse, keyboard or screen-control agent tool ships in this release. Anything that needs a human decision goes through policy approvals and signed receipts instead of silent desktop control.
+
+## Dirgha Lab
+
+Dirgha Lab is the offline automation layer for laboratory protocols, in this repository under `packages/lab-*` with the public `@dirgha/lab-sdk`. Use it when the job is to compile a protocol, simulate it against a digital twin, verify the result, run a shadow (no-actuation) workcell, execute an approval-gated supervised assay in simulation, optimize a campaign under a budget, or review and bundle a protocol pack with signed evidence.
+
+```bash
+npm run build:lab-sdk   # build the Lab SDK (required once per checkout)
+dirgha lab              # compile, simulate, run and verify wet-lab workflows (alias: wetlab)
+```
+
+Start with [`docs/lab/QUICKSTART.md`](docs/lab/QUICKSTART.md) and the runnable [`examples/lab-workcell/`](examples/lab-workcell/). Physical execution is opt-in, approval-gated and fail-closed (stop/estop priority); supervised SDK execution is offline-only in this release, and driver certification records are local and review-gated — no hardware is required for the test suites.
+
 ## Eval harness
 
 `src/eval/` is the measurement layer for agent changes: strict JSON suite manifests ([`datasets/eval/`](datasets/eval)), a sequential runner with token, cost and wall-clock budgets, per-task trajectory records persisted as redacted JSON Lines and validated on read, and a reproducibility fingerprint over git state, runtime, model and suite hash. Reports diff task by task, and a baseline-vs-candidate gate applies an exact McNemar test with `smoke`, `release` and `rsi` presets. The harness also provides throwaway sandbox directories, artifact and acceptance-command verifiers with isolation limits, secret redaction for eval output (enforced at the trajectory persistence boundary), and Wilson-interval summary statistics.
@@ -89,7 +106,17 @@ Switch profiles per session (`--profile team`, `--lokahi`, `--arniko`), or deplo
 
 ## The Dirgha Suite
 
-Dirgha is part of the [Dirgha AI](https://github.com/Dirgha-AI) open-source stack:
+Dirgha is part of the [Dirgha AI](https://github.com/Dirgha-AI) open-source stack. Use the product whose job matches yours:
+
+| Need | Use |
+|---|---|
+| Coding agent, loopback gateway, desktop client, hosted control plane | **Dirgha** (this repository) |
+| Offline lab protocol compile/simulate/verify, protocol packs, driver certification | **Dirgha Lab** (`@dirgha/lab-sdk`, `dirgha lab`) |
+| Pre-release security scanning of code, IaC, containers and supply chain | **[Arniko](https://github.com/Dirgha-AI/arniko)** |
+| Deterministic allow/clamp/forbid decisions for MCP tools and robot actions | **[Lokahi](https://github.com/Dirgha-AI/lokahi)** |
+| Agent spend authority: caps, dual-signed approvals, escrow settlement | **[Abundance](https://github.com/Dirgha-AI/abundance)** |
+
+Repositories:
 
 - **[`Dirgha-AI/dirgha`](https://github.com/Dirgha-AI/dirgha)** ([releases](https://github.com/Dirgha-AI/dirgha/releases), Apache-2.0) — Runtime, loopback gateway, host execution, and this desktop client. Subpackages: [`packages/control-plane`](packages/control-plane) (self-hosted control plane) and [`packages/integrations`](packages/integrations) (governed third-party app gateway: vaulted credentials, policy-gated execution, signed audit). The deterministic Lokahi tool gate ships inside `@dirgha/code` at [`src/sdk`](src/sdk) (`DirghaGate`, `DirghaStreamGuard`, Vercel AI and MCP adapters); it is not a separately published npm package.
 - **[`Dirgha-AI/arniko`](https://github.com/Dirgha-AI/arniko)** ([releases](https://github.com/Dirgha-AI/arniko/releases), Apache-2.0 OR MPL-2.0) — Pre-release code, IaC, container and supply-chain scanning that states what it proved.
@@ -98,11 +125,14 @@ Dirgha is part of the [Dirgha AI](https://github.com/Dirgha-AI) open-source stac
 
 ## Documentation and scope
 
-In-depth guides live under [`docs/`](docs/): [getting started](docs/getting-started.md) · [architecture](docs/ARCHITECTURE.md) · [safety](docs/safety.md) · [local models](docs/local-models.md) · [host execution](docs/host-exec.md) · [host transport](docs/host-transport.md) · [MCP tools](docs/mcp-tools.md) · [robotics](docs/robotics.md) · [extensions](docs/extensions.md) · [enterprise stack](docs/ENTERPRISE_STACK.md) · [changelog](CHANGELOG.md).
+**For agents and contributors:** start with this README, then use the smallest entry point that matches the task — `dirgha --help` and `dirgha <verb> --help` for the CLI surface, [`docs/mcp-tools.md`](docs/mcp-tools.md) (generated from the native binary's own tool list) for MCP tools, `desktop/src/generated/app-server.ts` for the typed desktop protocol, and [`https://dirgha.ai/llms.txt`](https://dirgha.ai/llms.txt) for the website's agent-readable index. Prefer documented commands and types over guessing flags.
+
+In-depth guides live under [`docs/`](docs/): [getting started](docs/getting-started.md) · [architecture](docs/ARCHITECTURE.md) · [safety](docs/safety.md) · [local models](docs/local-models.md) · [host execution](docs/host-exec.md) · [host transport](docs/host-transport.md) · [MCP tools](docs/mcp-tools.md) · [robotics](docs/robotics.md) · [lab quickstart](docs/lab/QUICKSTART.md) · [extensions](docs/extensions.md) · [enterprise stack](docs/ENTERPRISE_STACK.md) · [changelog](CHANGELOG.md).
 
 **Known limits:**
 
 - The full TypeScript and Rust test suite is verified on Linux in CI; the current result is in the CI run history for [the CI workflow](.github/workflows/ci.yml), not a count kept in this file.
+- **Browser and voice limits.** The browser tool is headless and single-page per process and needs Playwright browsers installed; voice is one-shot transcription, not a realtime conversation. There is no native computer-use (desktop control) tool in this release — see [Browser, voice, and computer](#browser-voice-and-computer).
 - **Remote execution is a loopback slice.** `hostd` binds `127.0.0.1`. There is no relay deployment, no reconnect or queueing, no key rotation or revocation, and one action runs at a time; a dropped connection exits the daemon and the operator restarts it.
 - Dirgha and Lokahi are application-layer controls. They do not replace OS or container isolation. An independent penetration test is scheduled work, not yet obtained.
 - **Compliance:** SOC 2 Type I and II, ISO 27001 and an independent penetration test are roadmap items, not yet obtained. The same status is published in the [DPA](https://dirgha.ai/dpa).

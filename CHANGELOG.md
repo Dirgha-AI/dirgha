@@ -1,64 +1,67 @@
 # Dirgha CLI - Changelog
 
-## [Unreleased]
+## [2.1.11] - 2026-12-16
+
+Patch release.
 
 ### Added
-- Eval harness foundation (`src/eval/`): strict JSON suite manifests,
-  sequential runner with token/cost/wall-clock budgets, trajectory records,
-  reproducibility fingerprints, report diffing, Wilson/McNemar statistics,
-  baseline-vs-candidate gate with `smoke`/`release`/`rsi` presets, throwaway
-  sandbox directories, secret redaction, artifact and acceptance-command
-  verifiers, and Markdown/JSON report output. `docs/eval-harness.md`
-  documents the module map and formats, and `datasets/eval/` carries the
-  offline regression smoke suite. SWE-Bench Lite and Terminal-Bench
-  loaders/runners are in this tree behind an injected executor; no benchmark
-  results are claimed.
-- `dirgha eval` CLI: `run` executes a suite through the agent-loop executor
-  with optional model, report, trajectory, budget and gate flags; `gate`
-  compares a baseline and candidate report against a preset; `report`
-  renders a saved report; and `replay` rebuilds a report from stored
-  trajectories. The agent-loop executor is imported lazily inside `run`, so
-  the other verbs stay off the provider and kernel import path.
-- Trajectory persistence (`trajectory-io`): JSON Lines is the only on-disk
-  trajectory form, every record is redacted before it is written, and every
-  line is revalidated with `parseTrajectory` on read instead of being trusted.
 
-- Dirgha Lab foundation contracts for protocols, experiments, observations,
-  outcomes and instrument capabilities, with offline conformance tests.
-- Science Kit and governed module host converged onto one integration branch.
-- Wave 1 lab compiler, digital twin and mock runtime with deterministic traces,
-  fault injection, approval gating and 56 offline lab tests.
-- Wave 2 signed campaign evidence with HMAC/Ed25519 receipts and an opt-in
-  fail-closed physical lab module with stop/estop priority.
-- Wave 3 Opentrons shadow driver, calibration/scheduling/inventory operations and
-  a no-actuation shadow workcell runner.
-- Wave 4 simulated liquid-handler/plate-reader drivers, thermostability assay QC
-  and approval-gated supervised assay execution.
-- Wave 5 random/grid/kernel-UCB optimization, deterministic benchmarks, budgeted
-  campaign orchestration and reproducibility manifests.
-- Wave 6 public Lab SDK and `dirgha lab` CLI, offline reference workcell pack and
-  quickstart. Supervised SDK execution remains offline-only.
-- Wave 7 driver conformance kit, shared result validators, deterministic simulator
-  vectors and approval-gated physical conformance.
-- Wave 8 protocol-pack review/bundling, driver certification records and local
-  registry verification for external contributors.
-
-
-### Security & Hardening
-- Eval spine: sandbox git-archive materialization accepts only a full hex
-  commit id and removes symlinks that escape the destination; the artifact
-  verifier rejects hardlinked and oversized files, and acceptance commands
-  run with a minimal environment and a process group that is killed on
-  timeout. Redaction covers more token shapes plus cookie headers, `Error`
-  and `Buffer` leaves, and bounded PEM scans. The gate and stats modules
-  share one exact McNemar implementation, the runner enforces an optional
-  per-task timeout, and `writeReport` can attach fingerprint and gate extras
-  without changing the old two-argument output.
+- Eval harness (`src/eval/`): strict JSON suite manifests, a sequential
+  runner with token/cost/wall-clock budgets, trajectory records persisted as
+  redacted JSON Lines and revalidated on read, reproducibility fingerprints,
+  report diffing, and a baseline-vs-candidate gate (`smoke`/`release`/`rsi`
+  presets) with exact McNemar statistics. `dirgha eval` exposes `run`,
+  `gate`, `report` and `replay`. Offline SWE-Bench Lite and Terminal-Bench
+  loaders/runners sit behind an injected executor; no benchmark results are
+  claimed. See `docs/eval-harness.md`.
+- Dirgha Lab: foundation contracts for protocols, experiments, observations,
+  outcomes and instrument capabilities; a lab compiler, digital twin and mock
+  runtime with deterministic traces and fault injection; signed campaign
+  evidence (HMAC/Ed25519 receipts) with an opt-in fail-closed physical-lab
+  module (stop/estop priority); an Opentrons shadow driver and a no-actuation
+  shadow workcell runner; simulated liquid-handler/plate-reader drivers,
+  thermostability assay QC and approval-gated supervised assay execution;
+  random/grid/kernel-UCB optimization with deterministic benchmarks and
+  budgeted campaign orchestration; the public `@dirgha/lab-sdk` and
+  `dirgha lab` CLI with an offline reference workcell; a driver conformance
+  kit with shared result validators; protocol-pack review/bundling with
+  SHA-256 reviews and driver certification records verifiable through a
+  local registry.
+- Mock billing provider for local development and CI
+  (`DIRGHA_BILLING_MOCK=1` plus a mock webhook secret): network-free checkout,
+  subscription and webhook flow with HMAC verification and bounded terms.
+  The real Stripe/Razorpay rails are unchanged; mock mode is disabled
+  whenever real provider credentials are configured and is not a payment path.
+- DeepSeek Harness (`dsh` 0.3) plugin refresh
+  (`plugins/dsh-plugin-dirgha`): current bundle manifest and hook contracts,
+  a package-local WASM gate, fail-closed tool decisions, and secret masking
+  in workflow steps without mutating host-owned messages.
+- `DEEPSEEK_BASE_URL` override for self-hosted DeepSeek-compatible gateways;
+  explicit provider configuration still wins.
 
 ### Fixed
 
-- Governed CLI action contexts now bind the SHA-256 digest of canonical tool
+- `dirgha login --provider=<id>` now resolves every registered provider
+  (including DeepSeek) through the canonical provider registry instead of a
+  stale subset map; provider key aliases store under the canonical name.
+- First-run setup handles closed/EOF input and invalid selections or keys
+  with actionable guidance instead of hanging; one-shot missing-key failures
+  point to `dirgha setup` and the zero-key `dirgha demo`.
+- Linux release blockers: the eval verifier is accounted for in the shell
+  budget with a documented trust boundary, timeout tests treat zombie
+  processes as exited, and supervisor startup verifies service identity
+  after a short stability window.
+- Governed CLI action contexts bind the SHA-256 digest of canonical tool
   arguments instead of an all-zero placeholder.
+
+### Security & Hardening
+
+- Eval sandbox: git-archive materialization accepts only a full hex commit
+  id and removes symlinks that escape the destination; artifact verification
+  rejects hardlinked and oversized files; acceptance commands run with a
+  minimal environment and a process group that is killed on timeout.
+  Redaction covers additional token shapes, cookie headers, and bounded PEM
+  scans. The gate and statistics share one exact McNemar implementation.
 
 ## [2.1.10] - 2026-12-10
 
