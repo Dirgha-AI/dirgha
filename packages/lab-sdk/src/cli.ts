@@ -91,6 +91,10 @@ export async function runCli(argv: readonly string[], output: CliOutput = consol
       return 0;
     }
     if (command === undefined) throw new LabSdkError("USAGE", "A command is required");
+    if (args.includes("--help") || args.includes("-h")) {
+      emit(output, { ok: true, command, ...USAGE });
+      return 0;
+    }
     switch (command) {
       case "init": {
         requireArity(command, args, 1);

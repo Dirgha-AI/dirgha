@@ -497,6 +497,19 @@ describe("offline demo", () => {
     expect((await cli(["demo", join(scratch, "demo")])).code).toBe(0);
     expect((await cli(["demo", join(scratch, "demo")])).code).toBe(2);
   });
+
+  it("prints subcommand help without creating a directory", async () => {
+    const cwd = process.cwd();
+    process.chdir(scratch);
+    try {
+      const result = await cli(["demo", "--help"]);
+      expect(result.code).toBe(0);
+      expect(result.stdout).toMatchObject({ ok: true, command: "demo" });
+      expect(await readdir(scratch)).toEqual([]);
+    } finally {
+      process.chdir(cwd);
+    }
+  });
 });
 
 describe("multi-assay scheduling", () => {
