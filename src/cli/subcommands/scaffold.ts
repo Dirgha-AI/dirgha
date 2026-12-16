@@ -170,21 +170,24 @@ export const scaffoldSubcommand: Subcommand = {
   name: 'scaffold',
   description: 'Scaffold + run a starter project from a prompt (web app, API, static site)',
   async run(argv): Promise<number> {
-    const args = parseArgs(argv);
-    if (args.help) {
-      stdout.write(`dirgha scaffold "<prompt>" [options]\n\n`);
-      stdout.write(`Templates:\n`);
-      for (const t of TEMPLATES) stdout.write(`  ${t.id.padEnd(14)} ${t.description}\n`);
-      stdout.write(`\nOptions:\n`);
-      stdout.write(`  --template=<id>   Force a template (skip prompt-matching)\n`);
-      stdout.write(`  --name=<name>     Project dir name (default: derived from prompt)\n`);
-      stdout.write(`  --target=<dir>    Parent dir to create the project in (default: cwd)\n`);
-      stdout.write(`  --serve           Auto-run \`npm run dev\` after install\n`);
-      stdout.write(`  --no-install      Skip npm install (skeleton only)\n`);
-      stdout.write(`  --no-ai           Skip the personalisation pass with the agent\n`);
-      stdout.write(`  --json            Emit a JSON event stream (for tooling)\n`);
+    if (argv.includes('--help') || argv.includes('-h') || argv[0] === 'help') {
+      stdout.write(
+        'usage: dirgha scaffold "<prompt>" [--template=<id>] [--name=<name>]\n' +
+          '                        [--target=<dir>] [--serve] [--no-install] [--no-ai] [--json]\n' +
+          '  Scaffold a starter project from a prompt; the template is picked by keyword\n' +
+          '  match unless --template forces one.\n' +
+          '  --template=<id>   Force a template (skip prompt-matching)\n' +
+          '  --name=<name>     Project dir name (default: derived from prompt)\n' +
+          '  --target=<dir>    Parent dir to create the project in (default: cwd)\n' +
+          '  --serve           Auto-run the template dev command after install\n' +
+          '  --no-install      Skip dependency install (skeleton only)\n' +
+          '  --no-ai           Skip the personalisation pass with the agent\n' +
+          '  --json            Emit a JSON event stream (for tooling)\n' +
+          `  templates: ${TEMPLATES.map((t) => `${t.id} (${t.description})`).join('; ')}\n`,
+      );
       return 0;
     }
+    const args = parseArgs(argv);
     if (!args.prompt && !args.template) {
       stderr.write(style(defaultTheme.danger, 'usage: dirgha scaffold "<prompt>" [options]\n'));
       return 1;
