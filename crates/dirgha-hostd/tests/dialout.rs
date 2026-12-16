@@ -536,7 +536,7 @@ fn an_action_without_a_session_is_refused_before_it_is_parsed() {
 
     let relay = start_relay();
     let slot = slot();
-    let child = spawn_connect(&dir, relay.addr(), &slot, &[]);
+    let mut child = spawn_connect(&dir, relay.addr(), &slot, &[]);
     relay.wait_for("role=host");
 
     let mut channel = connect_orchestrator(relay.addr(), &slot, &orchestrator_key);
@@ -551,7 +551,14 @@ fn an_action_without_a_session_is_refused_before_it_is_parsed() {
     assert_eq!(recv_error(&mut channel, 10), "SESSION_REQUIRED");
     assert!(!marker.exists(), "an action outside a session must never run");
 
-    let (_stdout, stderr) = stop(child);
+    // The socket refusal can arrive before the child has written its stderr line.
+    // Wait for the refusal path to exit instead of killing it at that boundary.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while child.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < deadline, "host did not exit after refusing an action");
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    let (_stdout, stderr) = finish(child);
     assert!(stderr.contains("must open a session before sending an action"), "{stderr}");
     assert!(!Path::new(&state.manifest.ledger_path).exists());
 }
