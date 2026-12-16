@@ -80,16 +80,19 @@ jobs:
             os: macos-latest
             target: aarch64-apple-darwin
             validator_platform: macos
+            tauri_args: "--target aarch64-apple-darwin --bundles dmg"
             verify_bundles: "dmg"
           - label: linux-x64
             os: ubuntu-22.04
             target: ""
             validator_platform: linux
-            verify_bundles: "appimage deb"
+            tauri_args: "--bundles appimage"
+            verify_bundles: "appimage"
           - label: windows-x64
             os: windows-latest
             target: ""
             validator_platform: windows
+            tauri_args: "--bundles nsis"
             verify_bundles: "nsis"
     runs-on: ${{ matrix.os }}
     permissions:
@@ -233,7 +236,7 @@ jobs:
           releaseDraft: true
           prerelease: false
           generateReleaseNotes: true
-          args: ${{ matrix.target != '' && format('--target {0}', matrix.target) || '' }}
+          args: ${{ matrix.tauri_args }}
 
       # Verify the installers that were just built, before they are staged
       # and before checksums are published. Production verification requires

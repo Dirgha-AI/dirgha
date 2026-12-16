@@ -178,8 +178,9 @@ published. It checks, per bundle (`--bundle app|dmg|deb|appimage|nsis`):
   signature assertions and must be labelled as such.
 
 Production prerequisites (exact secrets per platform) and the manual
-promotion step are documented in `desktop/README.md`. The only
-sidecar-free/unsigned path is an explicit `workflow_dispatch` with
+promotion step are documented in `desktop/README.md`. Production formats are
+DMG, AppImage, and NSIS; `.deb` is excluded until Debian signing and
+verification are wired. The only sidecar-free/unsigned path is an explicit `workflow_dispatch` with
 `allow_unsigned_draft: true` on a non-tag ref; tags are always
 production-signed and sidecar-required.
 

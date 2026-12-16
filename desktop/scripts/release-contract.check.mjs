@@ -55,6 +55,7 @@ describe("release-desktop.yml contract", () => {
     indexOf('"$REQUIRE_SIDECAR" != "true"');
     indexOf("--signed");
     indexOf("--notarized");
+    assert.ok(!workflow.includes('verify_bundles: "appimage deb"'));
   });
 
   it("forces production mode for tags", () => {

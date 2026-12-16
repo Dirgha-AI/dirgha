@@ -57,7 +57,9 @@ platform build needs:
 Production builds also always build the Python app-server sidecar (requires
 Python 3.12 on the runner) and then verify the finished installers with
 `desktop/scripts/verify-release-bundle.py` (signature and, on macOS,
-notarization checks included) before `SHA256SUMS.txt` is attached.
+notarization checks included) before `SHA256SUMS.txt` is attached. Production
+bundle formats are DMG (macOS), AppImage (Linux), and NSIS (Windows). `.deb`
+is deliberately excluded until Debian signing and verification are wired.
 
 > **Not yet proven:** signed and notarized desktop installers have **not**
 > been produced by a credentialed tag run yet. Until a `desktop-v*` tag run

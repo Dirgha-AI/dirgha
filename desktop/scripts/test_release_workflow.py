@@ -155,6 +155,8 @@ class WorkflowContractTest(unittest.TestCase):
         for entry in matrix:
             self.assertIn("verify_bundles", entry, entry)
             self.assertTrue(entry["verify_bundles"])
+            self.assertNotIn("deb", entry["verify_bundles"].split())
+            self.assertIn("--bundles", entry["tauri_args"])
 
     def test_every_release_is_a_draft(self) -> None:
         tauri = _step_by_fragment(self.workflow, "tauri-apps/tauri-action")

@@ -93,7 +93,8 @@ succeeded end-to-end, so no signed/notarized installer has been produced.
 Remaining blockers before that claim can be made: Windows certificate import
 (`desktop/scripts/import-windows-certificate.ps1`) and the release updater
 config overlay (`desktop/scripts/create-release-config.py` +
-`check-tauri-config.mjs`) are not wired into the release build; Linux AppImage
+`check-tauri-config.mjs`) are not wired into the release build; `.deb` is
+excluded until Debian signing and verification are wired; Linux AppImage
 signing has not been exercised on a credentialed runner; macOS notarization
 has not been exercised. Do not claim desktop signing or notarization works
 until a credentialed tag run succeeds and its bundles verify.
