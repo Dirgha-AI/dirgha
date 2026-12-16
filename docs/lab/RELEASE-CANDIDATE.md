@@ -1,6 +1,6 @@
 # Dirgha Lab release candidate
 
-**Scope:** the Lab foundation through Wave 19, plus extraction tooling.
+**Scope:** the current Lab foundation, plus extraction tooling.
 **Status:** release candidate prepared locally. No tag, push or publish has occurred.
 
 ## Version policy

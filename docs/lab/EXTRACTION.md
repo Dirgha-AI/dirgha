@@ -106,7 +106,7 @@ Guard rails:
 | Command | Result |
 |---|---|
 | `--package lab-sdk` | refused, exit 2: `unknown package` |
-| `--out D:\Programs\Capy\workspace\worktrees\dirgha-lab-foundation\staged` | refused, exit 2: `refusing --out inside the repository` |
+| `--out <repo>/staged` | refused, exit 2: `refusing --out inside the repository` |
 | `--out` pointing at a non-empty directory without the marker | refused, exit 2; existing user file was left untouched |
 | Re-running the conformance acceptance command into the same `--out` | `ok: true`; the marker allows a deterministic restage |
 | Two `--with-dependencies` extractions into different directories | byte-identical trees (`33` files compared by SHA-256) |

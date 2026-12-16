@@ -372,7 +372,7 @@ seal/verify round trips, tamper rejection, rollback plans and refusals, semver
 precedence and malformed input, plus update-state validation, atomic save/load,
 apply success and downgrade/workcell refusals, tampered signatures, rollback
 success and version mismatch, corrupt-backup restore refusal and crash safety.
-Wave 13 adds update-channel tests (semver-descending listing, published
+The update channel includes tests for semver-descending listing, published
 timestamps, fetch and unknown IDs, malformed index/files, duplicate release
 IDs, path escapes, invalid versions, empty channels) and fleet-update-agent
 tests (highest-release apply, initial state creation, idempotent re-poll,

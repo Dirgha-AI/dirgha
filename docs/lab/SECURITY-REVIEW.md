@@ -2,7 +2,7 @@
 
 Status: **internal self-audit**. This is not an independent review and must not
 be presented as one. It was prepared during the Lab security and compliance
-work item (Wave 16) by an AI-assisted source review under maintainer
+work item by an AI-assisted source review under maintainer
 direction; every finding still needs human maintainer sign-off.
 
 | Field | Value |

@@ -1,6 +1,6 @@
 # Dirgha Lab quickstart
 
-This guide runs the offline reference pack in `examples/lab-workcell` through the Wave 6 `dirgha lab` CLI and Lab SDK. It requires Node.js 22 or newer and npm. The runs require no laboratory hardware, model provider, service, or credentials.
+This guide runs the offline reference pack in `examples/lab-workcell` through the `dirgha lab` CLI and Lab SDK. It requires Node.js 22 or newer and npm. The runs require no laboratory hardware, model provider, service, or credentials.
 
 The CLI is backed by `packages/lab-sdk`. Build that package before using `node bin/dirgha.mjs lab ...`; the launcher fails with a clear error if the SDK is not built.
 
