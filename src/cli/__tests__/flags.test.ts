@@ -54,6 +54,24 @@ describe("parseFlags", () => {
     expect(parsed.unknownFlags).toEqual(["bogus"]);
   });
 
+  it("subcommand value flags found by the 2026-12-16 audit consume values", () => {
+    // agent inbox --wait <seconds>, verify --cwd <dir>, eval --preset/--gate/
+    // --budget-usd/--trajectories, verify -a <accept>.
+    const parsed = parseFlags([
+      "--wait", "2", "--cwd", "/tmp/x", "--preset", "smoke", "--gate", "release",
+      "--budget-usd", "1.5", "--trajectories", "/tmp/t", "-a", "npm test", "prompt",
+    ]);
+    expect(parsed.flags.wait).toBe("2");
+    expect(parsed.flags.cwd).toBe("/tmp/x");
+    expect(parsed.flags.preset).toBe("smoke");
+    expect(parsed.flags.gate).toBe("release");
+    expect(parsed.flags["budget-usd"]).toBe("1.5");
+    expect(parsed.flags.trajectories).toBe("/tmp/t");
+    expect(parsed.flags.a).toBe("npm test");
+    expect(parsed.positionals).toEqual(["prompt"]);
+    expect(parsed.unknownFlags).toEqual([]);
+  });
+
   it("enumerated switch flags are boolean, not value carriers", () => {
     for (const flag of ["--dry-run", "--open-pr", "--keep-pack", "--require-revocation-list"]) {
       const parsed = parseFlags([flag, "prompt"]);

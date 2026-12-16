@@ -66,8 +66,10 @@ const VALUE_FLAGS = new Set<string>([
   "api-base",
   "approver",
   "ask-timeout",
+  "budget-usd",
   "bundle-id",
   "color",
+  "cwd",
   "compliance",
   "concurrency",
   "days",
@@ -75,6 +77,7 @@ const VALUE_FLAGS = new Set<string>([
   "endpoint",
   "file",
   "from",
+  "gate",
   "from-ahimsa",
   "gateway",
   "host",
@@ -100,6 +103,7 @@ const VALUE_FLAGS = new Set<string>([
   "policy",
   "policy-version",
   "port",
+  "preset",
   "profile",
   "provider",
   "pubkey",
@@ -117,12 +121,17 @@ const VALUE_FLAGS = new Set<string>([
   "temperature",
   "token",
   "tool",
+  "trajectories",
   "ttl",
   "vram",
+  "wait",
 ]);
 
-/** Single-letter flags callers read as strings (-m model, -t temperature, -s system). */
-const VALUE_SHORT_FLAGS = new Set<string>(["m", "t", "s"]);
+/**
+ * Single-letter flags callers read as strings (-m model, -t temperature,
+ * -s system, -a accept alias in verify).
+ */
+const VALUE_SHORT_FLAGS = new Set<string>(["a", "m", "t", "s"]);
 
 export function parseFlags(argv: string[]): ParsedFlags {
   const flags: Record<string, string | boolean> = {};
