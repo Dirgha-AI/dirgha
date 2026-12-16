@@ -7,12 +7,26 @@ otherwise. [proof:G16.C7]
 
 ## Desktop RPC surface
 
-The desktop contract defines 111 RPC methods. In the current build, 4 of 16
-sampled methods are implemented in the desktop server; the wider method set
-is a separate, scoped epic. Unimplemented desktop states are labelled as
-such in the UI — they are not filled with fake data. The pilot pack
-(`dirgha demo --offline`) exercises the CLI governed path and the canonical
-receipt layer, not the full desktop surface.
+The desktop contract is larger than the in-tree Python app-server. The
+executable inventory (`python app_server/inventory_methods.py`, see
+[`docs/PROTOCOL.md`](PROTOCOL.md)) measured at 2.1.14:
+
+- 115 quoted declared methods (plus the unquoted `initialize` / `shutdown`
+  lifecycle methods),
+- 80 detected call sites in non-test desktop sources,
+- 15 implemented app-server methods,
+- 70 detected called methods still unimplemented.
+
+The scan is deliberately conservative: it counts double-quoted two-segment
+`ns/method` literals only, so three-segment calls such as `browser/proof/list`
+and dynamic calls are a coverage floor, not a complete count. The desktop is
+therefore **not yet fully supported** against the Python app-server; panels
+must fail honestly rather than fabricate data. Native end-to-end status and
+its exact scope are documented in
+[`docs/release/desktop-native-e2e.md`](release/desktop-native-e2e.md).
+
+The pilot pack (`dirgha demo --offline`) exercises the CLI governed path and
+the canonical receipt layer, not the full desktop surface.
 
 ## SCITT / DSSE profile scope
 
