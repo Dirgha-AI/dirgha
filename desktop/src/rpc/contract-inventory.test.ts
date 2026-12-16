@@ -31,6 +31,8 @@ const EXPECTED_DECLARED: readonly string[] = [
   "checkpoint/list",
   "checkpoint/read",
   "checkpoint/restore",
+  "browser/proof/list",
+  "browser/proof/read",
   "diagnostics/read",
   "dictation/status",
   "dictation/transcribe",
@@ -136,6 +138,8 @@ const EXPECTED_DECLARED: readonly string[] = [
 /** Declared methods the desktop UI does not call yet (sorted). */
 const EXPECTED_UNCALLED: readonly string[] = [
   "artifact/list",
+  "browser/proof/list",
+  "browser/proof/read",
   "git/worktree/create",
   "git/worktree/remove",
   "hooks/approve",
@@ -208,13 +212,13 @@ function calledMethods(declared: readonly string[]): string[] {
 describe("desktop RPC contract inventory", () => {
   it("MethodParams and MethodResults declare exactly the inventoried set", () => {
     const { params, results } = declaredMethods();
-    expect(params).toEqual([...EXPECTED_DECLARED]);
-    expect(results).toEqual([...EXPECTED_DECLARED]);
+    expect(params).toEqual([...EXPECTED_DECLARED].sort());
+    expect(results).toEqual([...EXPECTED_DECLARED].sort());
   });
 
   it("every method the UI calls is declared, and the uncalled set matches the inventory", () => {
     const called = calledMethods(EXPECTED_DECLARED);
     const uncalled = EXPECTED_DECLARED.filter((m) => !called.includes(m));
-    expect(uncalled).toEqual([...EXPECTED_UNCALLED]);
+    expect(uncalled).toEqual([...EXPECTED_UNCALLED].sort());
   });
 });

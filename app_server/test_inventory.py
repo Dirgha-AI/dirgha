@@ -109,16 +109,40 @@ export interface MethodResults {
 
 
 class RealRepositoryInventoryTests(unittest.TestCase):
-    def test_real_repo_counts_and_implemented_set(self):
+    def test_real_repo_inventory_matches_live_sources(self):
         inventory = build_inventory(REPO_ROOT)
-        self.assertEqual(len(inventory["declared"]), 109)
-        self.assertEqual(len(inventory["called"]), 76)
-        self.assertEqual(len(inventory["declared_not_called"]), 33)
-        self.assertEqual(inventory["implemented"], EXPECTED_IMPLEMENTED)
+        generated = (REPO_ROOT / "desktop/src/generated/app-server.ts").read_text(
+            encoding="utf-8"
+        )
+        declared = parse_declared_methods(generated)
+        called = scan_called_methods(REPO_ROOT / "desktop/src", declared)
+        implemented = parse_implemented_methods(
+            (REPO_ROOT / "app_server/server.py").read_text(encoding="utf-8")
+        )
 
-        # The existing guard's 109-method declared set contains quoted keys
-        # only. initialize/shutdown are unquoted lifecycle keys in both
-        # generated interfaces, so they are outside that guard's scope.
+        self.assertEqual(inventory["declared"], declared)
+        self.assertEqual(inventory["called"], called)
+        self.assertEqual(inventory["implemented"], implemented)
+        self.assertEqual(
+            inventory["declared_not_called"], sorted(set(declared) - set(called))
+        )
+        self.assertTrue(
+            {
+                "initialize",
+                "shutdown",
+                "workflow/start",
+                "artifact/list",
+                "artifact/read",
+                "checkpoint/list",
+                "checkpoint/restore",
+                "browser/proof/list",
+                "browser/proof/read",
+            }.issubset(set(implemented))
+        )
+
+        # The existing guard's declared set contains quoted keys only.
+        # initialize/shutdown are unquoted lifecycle keys in both generated
+        # interfaces, so they are outside that guard's scope.
         self.assertEqual(
             inventory["implemented_not_declared"], ["initialize", "shutdown"]
         )

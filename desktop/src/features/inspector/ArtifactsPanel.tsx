@@ -8,6 +8,7 @@ import type {
 import type { ClientRuntime } from "../../rpc/contracts";
 import { InspectorEmpty } from "./InspectorEmpty";
 import { ArtifactPreview } from "./ArtifactPreview";
+import { BrowserProofPanel } from "./BrowserProofPanel";
 import { formatBytes } from "./inspectorFormat";
 import styles from "./Inspector.module.css";
 
@@ -86,6 +87,7 @@ export function ArtifactsPanel({
           onClose={() => setSelectedId(null)}
         />
       ) : null}
+      <BrowserProofPanel runtime={runtime} />
     </div>
   );
 }
