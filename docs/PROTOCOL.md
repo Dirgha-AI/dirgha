@@ -11,10 +11,10 @@ exists today so nobody has to reverse-engineer it from session history.
 | Schema | `protocol/app-server.schema.json` | **Missing.** Never committed (verified against full git history and both Linux machines on 2026-12-16) |
 | Generator | `desktop/scripts/generate-protocol.mjs` | **Removed** 2026-12-16 — it referenced the missing schema and an undeclared dependency, so it could only mislead |
 | Generator dependency | `json-schema-to-typescript` | Not declared anywhere; declare it only when a schema exists to feed it |
-| Server implementation | `app_server/server.py` | **In-tree.** `AppServer._dispatch` directly implements 9 methods; `app_server/__init__.py` exports `AppServer`. Schema recovery is unblocked |
+| Server implementation | `app_server/server.py` | **In-tree.** `AppServer._dispatch` directly implements 15 methods; `app_server/__init__.py` exports `AppServer`. Schema recovery is unblocked |
 | Drift guard | `desktop/src/rpc/contract-inventory.test.ts` | **Live.** Fails if the declared method set changes, or if the UI starts calling a previously uncalled method, until the inventory lists are updated deliberately |
 
-## Inventory (measured 2026-12-16 at `2b73adf`)
+## Inventory (measured 2026-12-16 after W-70/W-71)
 
 The executable source of truth is
 [`app_server/inventory_methods.py`](../app_server/inventory_methods.py). Run it
@@ -31,10 +31,10 @@ is unimplemented or any implemented method is outside the declared inventory.
 
 | Set | Count |
 |---|---:|
-| `declared` | 109 |
-| `called` | 76 |
-| `implemented` | 9 |
-| `declared_not_called` | 33 |
+| `declared` | 115 |
+| `called` | 80 |
+| `implemented` | 15 |
+| `declared_not_called` | 35 |
 | `called_not_implemented` | 70 |
 | `implemented_not_declared` | 2 |
 
@@ -44,18 +44,20 @@ exactly `declared` minus `declared_not_called`.
 **Scope note:** the existing drift guard counts quoted top-level keys only.
 `initialize` and `shutdown` are unquoted top-level keys in both generated
 interfaces, so they are declared by the TypeScript contract but fall outside
-the guard's 109-method quoted-key inventory. The script preserves that exact
+the guard's 115-method quoted-key inventory. The script preserves that exact
 guard scope and therefore reports those two lifecycle methods in
 `implemented_not_declared`.
 
-**implemented (9):** `artifact/list`, `artifact/read`, `initialize`,
+**implemented (15):** `artifact/list`, `artifact/read`,
+`browser/proof/list`, `browser/proof/read`, `checkpoint/delete`,
+`checkpoint/list`, `checkpoint/read`, `checkpoint/restore`, `initialize`,
 `plugins/add`, `plugins/list`, `plugins/remove`, `plugins/set-enabled`,
 `shutdown`, `workflow/start`.
 
-**declared_not_called (33):** `artifact/list`, `git/worktree/create`,
-`git/worktree/remove`, `hooks/approve`, `mcp/oauth/cancel`,
-`mcp/oauth/logout`, `mcp/oauth/start`, `mcp/preset/add`,
-`model/reasoning`, `project/read`, `project/remove`,
+**declared_not_called (35):** `artifact/list`, `browser/proof/list`,
+`browser/proof/read`, `git/worktree/create`, `git/worktree/remove`,
+`hooks/approve`, `mcp/oauth/cancel`, `mcp/oauth/logout`, `mcp/oauth/start`,
+`mcp/preset/add`, `model/reasoning`, `project/read`, `project/remove`,
 `provider/login/cancel`, `provider/login/poll`, `provider/login/start`,
 `skills/reload`, `thread/context/clear`, `thread/context/compact`,
 `thread/execution/read`, `thread/execution/update`,
@@ -86,7 +88,7 @@ guard scope and therefore reports those two lifecycle methods in
 
 **implemented_not_declared (2):** `initialize`, `shutdown` (see scope note).
 
-The app-server source **exists** at `app_server/server.py` and implements 9
+The app-server source **exists** at `app_server/server.py` and implements 15
 methods through direct `_dispatch` comparisons. Schema recovery is unblocked.
 Full schema regeneration is **W95**, not this inventory lane.
 
@@ -109,9 +111,9 @@ remains the drift guard until schema regeneration lands.
 
 1. **Enumerate implemented methods (done).** The in-tree source at
    `app_server/server.py` is parsed by `app_server/inventory_methods.py`; its
-   `_dispatch` currently implements 9 methods.
+   `_dispatch` currently implements 15 methods.
 2. **Declare the generator**: add `json-schema-to-typescript` to desktop
-   devDependencies; reconstruct JSON Schema starting from the 76 called
+   devDependencies; reconstruct JSON Schema starting from the 80 called
    methods and their shared DTOs.
 3. **Regenerate and diff (W95)** against the hand-maintained types;
    intentional differences land as one commit with the schema and restored
