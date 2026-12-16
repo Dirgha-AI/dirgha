@@ -1,5 +1,15 @@
 # Dirgha CLI - Changelog
 
+## [2.1.19] - 2026-12-16
+
+Patch release. Includes the Lab foundation described below, plus a fix for
+an intermittent native-kernel release test.
+
+### Fixed
+
+- Wait for the host refusal path to exit before asserting its stderr message,
+  removing a socket-versus-stderr race in the native dial-out tests.
+
 ## [2.1.18] - 2026-12-16
 
 Patch release. Dirgha Lab protocol library, fleet operations, multi-assay

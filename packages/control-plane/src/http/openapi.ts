@@ -25,7 +25,7 @@ export const OPENAPI_VERSION = "3.1.0";
  * on-prem image does not copy (see `Dockerfile.console`), so importing it here
  * would break the container build. Bump this together with that file.
  */
-export const API_INFO_VERSION = "2.1.18";
+export const API_INFO_VERSION = "2.1.19";
 
 /** The service name, matching the health endpoint. */
 export const API_INFO_TITLE = "Dirgha Control Plane";
