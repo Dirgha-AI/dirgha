@@ -78,6 +78,9 @@ try {
   check(shipped.has("docs/lab/PROTOCOL-LIBRARY.md"), "tarball ships the protocol library guide");
   check(shipped.has("packages/lab-sdk/dist/packages/lab-fleet/src/index.js"), "tarball ships the built fleet operations kit");
   check(shipped.has("docs/lab/FLEET-OPERATIONS.md"), "tarball ships the fleet operations guide");
+  check(shipped.has("packages/lab-sdk/dist/packages/lab-console/src/index.js"), "tarball ships the built operations console");
+  check(shipped.has("docs/lab/OPERATIONS-CONSOLE.md"), "tarball ships the operations console guide");
+  check(shipped.has("examples/lab-driver-template/src/index.ts"), "tarball ships the driver author template");
   check(shipped.has("examples/lab-protocol-pack/protocol-pack.json"), "tarball ships the reference protocol pack");
   check(shipped.has("examples/lab-workcell/workcell.json"), "tarball ships the Lab reference workcell");
   check(shipped.has("examples/lab-workcell-second/workcell.json"), "tarball ships the second workcell image");

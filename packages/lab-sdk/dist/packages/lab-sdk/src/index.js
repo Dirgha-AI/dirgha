@@ -27,8 +27,13 @@ export { OfflineDriver } from "./offline-driver.js";
 export { quadraticInstrument } from "./campaign.js";
 export { DRIVER_CONFORMANCE_SCHEMA, runDriverConformance, runSimulatedDriverConformance, validateDriverConformanceReport, certifyDriverReport, createDriverRegistry, validateDriverCertificationRecord, validateDriverRegistry, verifyDriverRegistry, } from "../../lab-conformance/src/index.js";
 export { createProtocolPackSubmission, loadProtocolPack, reviewProtocolPack, validateProtocolPackManifest, validateProtocolPackReview, validateProtocolPackSubmission, } from "../../lab-packs/src/index.js";
+export { buildFluorescenceTemplate, buildThermostabilityTemplate, getAssayTemplate, listAssayTemplates, runFluorescenceAssay, } from "../../lab-assay/src/index.js";
+export { SCHEDULE_OPTIMIZATION_SCHEMA, optimizeSchedule, validateScheduleOptimization, } from "../../lab-optimize/src/index.js";
+export { assertLabBenchmarkReport, runLabBenchmarks, validateLabBenchmarkReport, } from "../../lab-bench/src/index.js";
+export { CONSOLE_NAME, CONSOLE_VERSION, buildInventory, createConsoleServer, renderConsolePage, scanArtifacts, } from "../../lab-console/src/index.js";
+export { LAB_PERMISSIONS, LAB_ROLES, LAB_ROLE_PERMISSIONS, TenantRegistry, authorize, exportAuditLog, permissionsFor, StaticEntitlementProvider, verifyAuditExport, } from "../../lab-ops/src/index.js";
 export { ASSAY_FAMILIES, REFERENCE_PROTOCOL_CATALOG, ProtocolCatalogError, compileProtocolEntry, createProtocolCatalog, getProtocol, listProtocols, } from "../../lab-protocols/src/index.js";
-export { FLEET_REGISTRY_SCHEMA, FLEET_HEALTH_SCHEMA, FLEET_CALIBRATION_SCHEMA, FLEET_RELEASE_SCHEMA, FLEET_ROLLBACK_SCHEMA, addFleetMember, aggregateFleetHealth, calibrationExpirySweep, compareSemver, createFleetRegistry, isSemver, parseSemver, planRollback, removeFleetMember, sealFleetRelease, validateFleetMember, validateFleetRegistry, validateFleetReleaseManifest, verifyFleetRelease, applyFleetRelease, rollbackFleetRelease, createFleetUpdateState, loadFleetUpdateState, saveFleetUpdateState, restoreFleetUpdateState, validateFleetUpdateState, validateFleetRollbackPlan, } from "../../lab-fleet/src/index.js";
+export { FLEET_REGISTRY_SCHEMA, FLEET_HEALTH_SCHEMA, FLEET_CALIBRATION_SCHEMA, FLEET_RELEASE_SCHEMA, FLEET_ROLLBACK_SCHEMA, addFleetMember, aggregateFleetHealth, calibrationExpirySweep, compareSemver, createFleetRegistry, isSemver, parseSemver, planRollback, removeFleetMember, sealFleetRelease, validateFleetMember, validateFleetRegistry, validateFleetReleaseManifest, verifyFleetRelease, applyFleetRelease, rollbackFleetRelease, FileUpdateChannel, FleetUpdateAgent, createFleetUpdateState, loadFleetUpdateState, saveFleetUpdateState, restoreFleetUpdateState, validateFleetUpdateState, validateFleetRollbackPlan, } from "../../lab-fleet/src/index.js";
 function validationFailure(kind, errors) {
     throw new LabSdkError("INVALID_INPUT", `Invalid ${kind}: ${errors.join("; ")}`);
 }

@@ -1,0 +1,261 @@
+/**
+ * Loopback-only, read-only HTTP console for Dirgha Lab JSON artifacts.
+ *
+ * Every route is a GET. Nothing is written, executed, or fetched from the
+ * network: the server reads the configured directory tree and verifies
+ * campaign evidence bundles in memory with the frozen contracts.
+ *
+ * Licensed under the Apache License, Version 2.0.
+ */
+import { readFileSync, statSync } from "node:fs";
+import { createServer } from "node:http";
+import { isAbsolute, relative, resolve } from "node:path";
+import { verifyCampaignBundle } from "../../lab-evidence/src/index.js";
+import { renderConsolePage } from "./page.js";
+import { resolveArtifactPath } from "./paths.js";
+import { buildInventory, resolveScanLimits, scanArtifacts } from "./scan.js";
+import { CONSOLE_NAME, CONSOLE_VERSION } from "./version.js";
+const LOOPBACK_HOSTS = ["127.0.0.1", "::1"];
+function errorPayload(error, message) {
+    return { ok: false, error, message };
+}
+function normalizeHost(host) {
+    const value = host ?? "127.0.0.1";
+    if (value !== "127.0.0.1" && value !== "::1") {
+        throw new Error(`Refusing to bind ${JSON.stringify(value)}: the Lab console is loopback-only (127.0.0.1 or ::1).`);
+    }
+    return value;
+}
+function normalizePort(port) {
+    const value = port ?? 0;
+    if (!Number.isInteger(value) || value < 0 || value > 65535) {
+        throw new RangeError("port must be an integer between 0 and 65535");
+    }
+    return value;
+}
+/** Reject DNS-rebinding style requests that arrive with a foreign Host. */
+function isLoopbackHostHeader(host) {
+    if (host === undefined || host === "")
+        return true;
+    let name = host.trim().toLowerCase();
+    if (name.startsWith("[")) {
+        const end = name.indexOf("]");
+        if (end === -1)
+            return false;
+        name = name.slice(1, end);
+    }
+    else {
+        const colon = name.indexOf(":");
+        if (colon !== -1)
+            name = name.slice(0, colon);
+    }
+    return name === "127.0.0.1" || name === "::1";
+}
+function isInsideRoot(root, candidate) {
+    const relativePath = relative(root, candidate);
+    return relativePath === "" || (!relativePath.startsWith("..") && !isAbsolute(relativePath));
+}
+function findArtifact(root, limits, path) {
+    return scanArtifacts(root, limits).find((artifact) => artifact.path === path) ?? null;
+}
+function readArtifact(root, artifact) {
+    const absolute = resolve(root, artifact.path);
+    if (!isInsideRoot(root, absolute))
+        return { ok: false };
+    try {
+        return { ok: true, value: JSON.parse(readFileSync(absolute, "utf8")) };
+    }
+    catch {
+        return { ok: false };
+    }
+}
+function sendJson(response, status, body, extraHeaders = {}) {
+    const payload = JSON.stringify(body);
+    response.writeHead(status, {
+        "content-type": "application/json; charset=utf-8",
+        "content-length": Buffer.byteLength(payload),
+        "cache-control": "no-store",
+        "x-content-type-options": "nosniff",
+        "referrer-policy": "no-referrer",
+        ...extraHeaders,
+    });
+    response.end(payload);
+}
+function sendHtml(response, html) {
+    response.writeHead(200, {
+        "content-type": "text/html; charset=utf-8",
+        "content-length": Buffer.byteLength(html),
+        "cache-control": "no-store",
+        "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+        "referrer-policy": "no-referrer",
+        "x-content-type-options": "nosniff",
+    });
+    response.end(html);
+}
+function sendPathError(response, resolution) {
+    sendJson(response, resolution.reason === "missing" ? 400 : 403, errorPayload(resolution.error, resolution.message));
+}
+function respondArtifacts(response, context) {
+    const inventory = buildInventory(context.root, context.limits);
+    sendJson(response, 200, {
+        ok: true,
+        root: inventory.root,
+        counts: inventory.counts,
+        artifacts: inventory.artifacts,
+    });
+}
+function respondArtifact(response, url, context) {
+    const resolution = resolveArtifactPath(url.searchParams.get("path"));
+    if (!resolution.ok) {
+        sendPathError(response, resolution);
+        return;
+    }
+    const artifact = findArtifact(context.root, context.limits, resolution.path);
+    if (artifact === null) {
+        sendJson(response, 404, errorPayload("not_found", "No recognized Lab artifact at that path."));
+        return;
+    }
+    const read = readArtifact(context.root, artifact);
+    if (!read.ok) {
+        sendJson(response, 404, errorPayload("not_found", "The artifact could not be read as JSON."));
+        return;
+    }
+    sendJson(response, 200, read.value);
+}
+function respondEvidence(response, url, context) {
+    const resolution = resolveArtifactPath(url.searchParams.get("path"));
+    if (!resolution.ok) {
+        sendPathError(response, resolution);
+        return;
+    }
+    const artifact = findArtifact(context.root, context.limits, resolution.path);
+    if (artifact === null || artifact.category !== "campaign-bundle") {
+        sendJson(response, 404, errorPayload("not_found", "No campaign evidence bundle at that path."));
+        return;
+    }
+    const read = readArtifact(context.root, artifact);
+    if (!read.ok) {
+        sendJson(response, 404, errorPayload("not_found", "The campaign evidence bundle could not be read as JSON."));
+        return;
+    }
+    const verification = verifyCampaignBundle(read.value, { allowUnsigned: true });
+    sendJson(response, 200, {
+        ok: true,
+        path: resolution.path,
+        verified: verification.ok,
+        trust: verification.trust,
+        errors: verification.errors,
+    });
+}
+function route(request, response, context) {
+    if (!isLoopbackHostHeader(request.headers.host)) {
+        sendJson(response, 403, errorPayload("forbidden_host", "The Lab console only answers requests addressed to loopback."));
+        return;
+    }
+    if (request.method !== "GET") {
+        sendJson(response, 405, errorPayload("method_not_allowed", "Only GET is supported."), { allow: "GET" });
+        return;
+    }
+    let url;
+    try {
+        url = new URL(request.url ?? "/", "http://127.0.0.1");
+    }
+    catch {
+        sendJson(response, 400, errorPayload("bad_request", "Malformed request URL."));
+        return;
+    }
+    switch (url.pathname) {
+        case "/":
+            sendHtml(response, renderConsolePage());
+            return;
+        case "/api/health":
+            sendJson(response, 200, { ok: true, name: CONSOLE_NAME, version: CONSOLE_VERSION });
+            return;
+        case "/api/artifacts":
+            respondArtifacts(response, context);
+            return;
+        case "/api/artifact":
+            respondArtifact(response, url, context);
+            return;
+        case "/api/evidence":
+            respondEvidence(response, url, context);
+            return;
+        default:
+            sendJson(response, 404, errorPayload("not_found", `Unknown route: ${url.pathname}`));
+    }
+}
+function listen(server, host, port) {
+    return new Promise((resolvePromise, rejectPromise) => {
+        const onError = (error) => {
+            server.removeListener("listening", onListening);
+            rejectPromise(error);
+        };
+        const onListening = () => {
+            server.removeListener("error", onError);
+            resolvePromise();
+        };
+        server.once("error", onError);
+        server.once("listening", onListening);
+        server.listen(port, host);
+    });
+}
+function closeServer(server) {
+    return new Promise((resolvePromise, rejectPromise) => {
+        if (!server.listening) {
+            resolvePromise();
+            return;
+        }
+        server.close((error) => {
+            if (error)
+                rejectPromise(error);
+            else
+                resolvePromise();
+        });
+        server.closeAllConnections();
+    });
+}
+/**
+ * Create and start the console server. Resolves once the socket is listening,
+ * so `url` always carries the real port (including when port 0 was requested).
+ */
+export async function createConsoleServer(options) {
+    if (options === null || typeof options !== "object") {
+        throw new TypeError("options must be an object");
+    }
+    if (typeof options.root !== "string" || options.root.trim() === "") {
+        throw new TypeError("root must be a non-empty string");
+    }
+    const root = resolve(options.root);
+    if (!statSync(root).isDirectory()) {
+        throw new Error(`root is not a directory: ${root}`);
+    }
+    const host = normalizeHost(options.host);
+    const port = normalizePort(options.port);
+    // Validate limits eagerly so a bad value fails at startup, not on first request.
+    resolveScanLimits({ maxDepth: options.maxDepth, maxFileBytes: options.maxFileBytes });
+    const context = {
+        root,
+        limits: { maxDepth: options.maxDepth, maxFileBytes: options.maxFileBytes },
+    };
+    const server = createServer((request, response) => {
+        try {
+            route(request, response, context);
+        }
+        catch (error) {
+            if (!response.headersSent) {
+                sendJson(response, 500, errorPayload("internal_error", error instanceof Error ? error.message : "Unexpected error"));
+            }
+            else {
+                response.destroy();
+            }
+        }
+    });
+    await listen(server, host, port);
+    const address = server.address();
+    if (address === null || typeof address === "string") {
+        await closeServer(server);
+        throw new Error("The console server did not report a TCP address.");
+    }
+    const url = host.includes(":") ? `http://[${host}]:${address.port}` : `http://${host}:${address.port}`;
+    return { server, url, close: () => closeServer(server) };
+}

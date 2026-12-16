@@ -1,0 +1,104 @@
+/**
+ * Minimal command-line entry point for the Lab console.
+ *
+ * Licensed under the Apache License, Version 2.0.
+ */
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { createConsoleServer } from "./server.js";
+export const CLI_USAGE = [
+    "Usage: lab-console <artifact-root> [--port <number>] [--host <loopback>]",
+    "",
+    "Serves a read-only inventory of Dirgha Lab JSON artifacts over loopback.",
+    "",
+    "Arguments:",
+    "  <artifact-root>   Directory to scan (required unless --help is given)",
+    "  --port <number>   TCP port, 0 for an ephemeral port (default: 0)",
+    "  --host <address>  Bind address: 127.0.0.1 (default) or ::1",
+    "  --help, -h        Print this message",
+].join("\n");
+/** Parse console CLI arguments. Throws on unknown flags or missing values. */
+export function parseCliArgs(argv) {
+    let root;
+    let port = 0;
+    let host;
+    let help = false;
+    for (let index = 0; index < argv.length; index += 1) {
+        const argument = argv[index];
+        if (argument === "--help" || argument === "-h") {
+            help = true;
+            continue;
+        }
+        if (argument === "--port") {
+            const value = argv[index + 1];
+            if (value === undefined)
+                throw new Error("--port requires a value");
+            const parsed = Number(value);
+            if (!Number.isInteger(parsed) || parsed < 0 || parsed > 65535) {
+                throw new Error("--port must be an integer between 0 and 65535");
+            }
+            port = parsed;
+            index += 1;
+            continue;
+        }
+        if (argument === "--host") {
+            const value = argv[index + 1];
+            if (value === undefined)
+                throw new Error("--host requires a value");
+            host = value;
+            index += 1;
+            continue;
+        }
+        if (argument !== undefined && argument.startsWith("-"))
+            throw new Error(`Unknown option: ${argument}`);
+        if (root !== undefined)
+            throw new Error("Only one artifact root may be given");
+        root = argument;
+    }
+    if (help)
+        return { root: root ?? ".", port, host, help };
+    if (root === undefined)
+        throw new Error("An artifact root is required");
+    return { root, port, host, help };
+}
+/** Run the console until the process is interrupted. */
+export async function main(argv) {
+    let options;
+    try {
+        options = parseCliArgs(argv);
+    }
+    catch (error) {
+        console.error(`lab-console: ${error instanceof Error ? error.message : String(error)}`);
+        console.error(CLI_USAGE);
+        return 2;
+    }
+    if (options.help) {
+        console.log(CLI_USAGE);
+        return 0;
+    }
+    const consoleServer = await createConsoleServer({
+        root: options.root,
+        port: options.port,
+        host: options.host,
+    });
+    console.log(`Dirgha Lab console listening at ${consoleServer.url}`);
+    console.log(`Serving artifacts under ${resolve(options.root)}`);
+    const shutdown = () => {
+        void consoleServer.close().then(() => process.exit(0));
+    };
+    process.once("SIGINT", shutdown);
+    process.once("SIGTERM", shutdown);
+    return 0;
+}
+const entry = process.argv[1];
+if (entry !== undefined && import.meta.url === pathToFileURL(resolve(entry)).href) {
+    main(process.argv.slice(2))
+        .then((code) => {
+        if (code !== 0)
+            process.exitCode = code;
+    })
+        .catch((error) => {
+        console.error(`lab-console: ${error instanceof Error ? error.message : String(error)}`);
+        process.exitCode = 1;
+    });
+}

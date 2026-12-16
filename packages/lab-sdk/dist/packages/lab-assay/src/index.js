@@ -3,8 +3,8 @@
  *
  * Licensed under the Apache License, Version 2.0.
  */
-import { createHash } from "node:crypto";
 import { ASSAY_RESULT_SCHEMA, validateAssayResult, } from "../../lab-contracts/src/index.js";
+import { coefficientOfVariation, isFiniteNumber, isNonEmptyString, isRecord, isSha256, sha256, } from "./internal.js";
 /** Raised when input cannot produce a contract-valid assay result. */
 export class ThermostabilityAssayInputError extends Error {
     errors;
@@ -17,22 +17,6 @@ export class ThermostabilityAssayInputError extends Error {
 const DEFAULT_MAX_CV = 0.05;
 const ASSAY_KIND = "thermostability";
 const ASSAY_ID_DOMAIN = "dirgha.lab.thermostability-assay/1";
-const SHA256_PATTERN = /^[a-f0-9]{64}$/;
-function isRecord(value) {
-    return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-function isNonEmptyString(value) {
-    return typeof value === "string" && value.trim().length > 0;
-}
-function isFiniteNumber(value) {
-    return typeof value === "number" && Number.isFinite(value);
-}
-function isSha256(value) {
-    return typeof value === "string" && SHA256_PATTERN.test(value);
-}
-function sha256(value) {
-    return createHash("sha256").update(value, "utf8").digest("hex");
-}
 function canonicalSampleData(sample, replicates) {
     // Explicit sorted-key construction is the canonical sample representation.
     return JSON.stringify({
@@ -143,25 +127,6 @@ function validateInput(raw) {
         throw new ThermostabilityAssayInputError(errors);
     return raw;
 }
-function mean(values) {
-    if (values.length === 0)
-        return 0;
-    const scale = values.reduce((maximum, value) => Math.max(maximum, Math.abs(value)), 0);
-    if (scale === 0)
-        return 0;
-    const normalizedSum = values.reduce((sum, value) => sum + value / scale, 0);
-    return (normalizedSum / values.length) * scale;
-}
-function coefficientOfVariation(values) {
-    if (values.length === 0)
-        return Number.POSITIVE_INFINITY;
-    const average = mean(values);
-    if (average === 0)
-        return values.every((value) => value === 0) ? 0 : Number.POSITIVE_INFINITY;
-    const variance = values.reduce((sum, value) => sum + (value - average) ** 2, 0) / values.length;
-    const cv = Math.sqrt(variance) / Math.abs(average);
-    return Number.isFinite(cv) ? cv : Number.POSITIVE_INFINITY;
-}
 function evaluateSamples(input, maxCv) {
     const idCounts = new Map();
     for (const sample of input.samples) {
@@ -265,3 +230,5 @@ export function runThermostabilityAssay(input, options) {
     }
     return result;
 }
+export * from "./fluorescence.js";
+export * from "./templates.js";

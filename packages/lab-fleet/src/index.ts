@@ -79,3 +79,21 @@ export {
   type FleetUpdateReport,
   type FleetUpdateResult,
 } from "./update.js";
+export {
+  FLEET_UPDATE_CHANNEL_SCHEMA,
+  FileUpdateChannel,
+  validateFleetUpdateChannelIndex,
+  type FileUpdateChannelIndex,
+  type FileUpdateChannelIndexRelease,
+  type FileUpdateChannelOptions,
+  type ReleaseEntry,
+  type UpdateChannel,
+} from "./channel.js";
+export {
+  FLEET_UPDATE_AGENT_SCHEMA,
+  FleetUpdateAgent,
+  type FleetUpdateAgentAction,
+  type FleetUpdateAgentHealthCheck,
+  type FleetUpdateAgentOptions,
+  type FleetUpdateAgentReport,
+} from "./agent.js";

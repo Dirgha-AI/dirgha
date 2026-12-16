@@ -469,6 +469,13 @@ describe("offline demo", () => {
         }
     });
 });
+describe("benchmarks", () => {
+    it("runs the deterministic benchmark suite through the CLI", async () => {
+        const result = await cli(["bench", "sdk-test"]);
+        expect(result.code).toBe(0);
+        expect(result.stdout).toMatchObject({ schema: "dirgha.lab.benchmark-report/1", generated_for: "sdk-test" });
+    });
+});
 describe("multi-assay scheduling", () => {
     const workcell = () => workcellTemplate();
     const base = "2026-01-01T00:00:00.000Z";

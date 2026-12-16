@@ -2,7 +2,8 @@
 
 Deterministic, offline fleet operations for Dirgha Lab: an immutable registry
 of workcell members, member-level health aggregation, calibration expiry
-sweeps, HMAC-sealed release manifests and semver-gated rollback planning.
+sweeps, HMAC-sealed release manifests, semver-gated rollback planning, and a
+file-backed update channel with a health-checked update agent.
 
 The package imports the frozen types and validators in `../lab-contracts` and
 the canonical JSON helper in `../lab-evidence`. It has no runtime dependencies
@@ -57,3 +58,20 @@ fail-closed and never throws. A rollback plan is refused unless the previous
 release version is strictly semver-lower and both releases describe exactly the
 same members and workcells. See `docs/lab/FLEET-OPERATIONS.md` for the full
 policy and key-custody guidance.
+
+## Update channel and agent
+
+```ts
+const channel = new FileUpdateChannel({ directory: "/srv/fleet-channel" });
+const agent = new FleetUpdateAgent({ channel, hmacKey, statePath, healthCheck });
+const report = await agent.poll();
+// { action: "noop" | "applied" | "rolled_back" | "refused", ... }
+```
+
+`FileUpdateChannel` reads sealed release files plus `index.json` from a local
+directory: the index is validated (schema, unique release IDs, relative paths
+that stay inside the directory) and releases are listed semver-descending.
+`FleetUpdateAgent` selects the highest release, no-ops when it is already
+applied, verifies the HMAC and manifest before touching state, and rolls back
+to a saved backup when the optional health check fails or throws. The channel
+is file-backed transport only - there is no network access and no OTA.

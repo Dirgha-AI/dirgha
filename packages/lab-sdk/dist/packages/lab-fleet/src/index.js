@@ -14,3 +14,5 @@ export { FLEET_RELEASE_SCHEMA, FLEET_RELEASE_SIGNATURE_SCHEME, sealFleetRelease,
 export { FLEET_ROLLBACK_SCHEMA, planRollback, validateFleetRollbackPlan, } from "./rollback.js";
 export { DEFAULT_FLEET_UPDATE_STATE_UPDATED_AT, FLEET_UPDATE_STATE_SCHEMA, createFleetUpdateState, loadFleetUpdateState, restoreFleetUpdateState, saveFleetUpdateState, validateFleetUpdateState, } from "./state.js";
 export { FLEET_UPDATE_REPORT_SCHEMA, applyFleetRelease, rollbackFleetRelease, } from "./update.js";
+export { FLEET_UPDATE_CHANNEL_SCHEMA, FileUpdateChannel, validateFleetUpdateChannelIndex, } from "./channel.js";
+export { FLEET_UPDATE_AGENT_SCHEMA, FleetUpdateAgent, } from "./agent.js";

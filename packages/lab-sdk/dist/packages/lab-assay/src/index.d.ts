@@ -4,18 +4,15 @@
  * Licensed under the Apache License, Version 2.0.
  */
 import { type AssayResult, type LabProvenance } from "../../lab-contracts/src/index.js";
+import { type AssayControlInput } from "./internal.js";
 export interface ThermostabilitySampleInput {
     readonly sample_id: string;
     readonly tm_c: number;
     readonly replicates?: readonly number[];
     readonly raw_sha256?: string;
 }
-export interface ThermostabilityControlInput {
-    readonly control_id: string;
-    readonly expected: string;
-    readonly observed: string;
-    readonly passed: boolean;
-}
+/** Controls are family-agnostic: an expected/observed pair plus a verdict. */
+export type ThermostabilityControlInput = AssayControlInput;
 export interface ThermostabilityInput {
     readonly campaign_id: string;
     readonly protocol_sha256: string;
@@ -39,3 +36,5 @@ export declare class ThermostabilityAssayInputError extends Error {
  * closed with ThermostabilityAssayInputError.
  */
 export declare function runThermostabilityAssay(input: ThermostabilityInput, options?: ThermostabilityAssayOptions): AssayResult;
+export * from "./fluorescence.js";
+export * from "./templates.js";

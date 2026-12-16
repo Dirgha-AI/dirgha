@@ -12,7 +12,9 @@ export type FleetErrorCode =
   | "ROLLBACK_REFUSED"
   | "INVALID_ROLLBACK_PLAN"
   | "INVALID_UPDATE_STATE"
-  | "UPDATE_STATE_IO";
+  | "UPDATE_STATE_IO"
+  | "INVALID_UPDATE_CHANNEL"
+  | "UPDATE_CHANNEL_IO";
 
 export class FleetError extends Error {
   readonly code: FleetErrorCode;

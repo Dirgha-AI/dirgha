@@ -2,7 +2,7 @@
   "name": "@dirgha/lab-assay",
   "version": "0.1.0",
   "private": true,
-  "description": "Deterministic, fail-closed thermostability assay QC for Dirgha Lab.",
+  "description": "Deterministic, fail-closed assay QC, templates and thermostability/fluorescence families for Dirgha Lab.",
   "license": "Apache-2.0",
   "type": "module",
   "main": "./dist/index.js",
