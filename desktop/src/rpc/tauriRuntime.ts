@@ -17,41 +17,20 @@ import type {
   RpcMethod,
   SidecarStatus,
 } from "./contracts";
+import { normalizeTransportError, TransportError } from "./errors";
 import type { Update } from "@tauri-apps/plugin-updater";
 
-export class DesktopRuntimeError extends Error implements BridgeError {
-  readonly code: string;
-  readonly retryable: boolean;
-  readonly data?: unknown;
-
+export class DesktopRuntimeError extends TransportError {
   constructor(error: BridgeError) {
-    super(error.message);
+    super(error.code, error.message, error.retryable, error.data);
     this.name = "DesktopRuntimeError";
-    this.code = error.code;
-    this.retryable = error.retryable;
-    this.data = error.data;
   }
 }
 
+/** Normalize any Tauri invoke rejection into the shared error vocabulary. */
 export function normalizeBridgeError(error: unknown): DesktopRuntimeError {
   if (error instanceof DesktopRuntimeError) return error;
-  if (typeof error === "object" && error !== null) {
-    const candidate = error as Partial<BridgeError>;
-    if (typeof candidate.message === "string") {
-      return new DesktopRuntimeError({
-        code:
-          typeof candidate.code === "string" ? candidate.code : "DESKTOP_ERROR",
-        message: candidate.message,
-        retryable: candidate.retryable === true,
-        data: candidate.data,
-      });
-    }
-  }
-  return new DesktopRuntimeError({
-    code: "DESKTOP_ERROR",
-    message: error instanceof Error ? error.message : String(error),
-    retryable: true,
-  });
+  return new DesktopRuntimeError(normalizeTransportError(error));
 }
 
 export function normalizeUpdaterError(error: unknown): DesktopRuntimeError {
@@ -122,9 +101,14 @@ class TauriDesktopRuntime implements ClientRuntime {
   }
 
   async status(): Promise<SidecarStatus> {
-    return invoke<SidecarStatus>("sidecar_status");
+    try {
+      return await invoke<SidecarStatus>("sidecar_status");
+    } catch (error) {
+      throw normalizeBridgeError(error);
+    }
   }
 
+  // Native-only optional service management (see HOST_CAPABILITY_MATRIX).
   async serviceStatus() {
     return invoke<{ phase: string; activeTurns: number; queuedTurns: number; terminals: number }>(
       "rpc_request", { method: "service/status", params: {} },

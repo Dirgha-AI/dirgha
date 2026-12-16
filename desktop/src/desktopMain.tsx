@@ -3,7 +3,8 @@ import { createRoot } from "react-dom/client";
 
 import { initI18n } from "./app/i18n";
 import { App } from "./App";
-import { tauriRuntime, configureNativeDialogs } from "./rpc/tauriRuntime";
+import { createClientRuntime } from "./rpc/adapter";
+import { configureNativeDialogs } from "./rpc/tauriRuntime";
 import "./styles/tokens.css";
 
 initI18n();
@@ -17,6 +18,6 @@ if (!root) {
 
 createRoot(root).render(
   <StrictMode>
-    <App runtime={tauriRuntime} />
+    <App runtime={createClientRuntime("desktop")} />
   </StrictMode>,
 );
