@@ -1,7 +1,7 @@
 /**
  * GENERATED — do not edit by hand.
- * Source: GET /api/v1/openapi.json from the control-plane route table (API 2.1.19).
- * Source document sha256 (first 16): 02bec3d12a9c6a08
+ * Source: GET /api/v1/openapi.json from the control-plane route table (API 2.1.20).
+ * Source document sha256 (first 16): 09806076330569de
  * Regenerate: npm run sdk:generate
  */
 
@@ -337,6 +337,22 @@ export interface paths {
         put?: never;
         post: operations["post_api_v1_artifacts_publish_github"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/artifacts/{slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["delete_api_v1_artifacts_slug"];
         options?: never;
         head?: never;
         patch?: never;
@@ -3545,6 +3561,63 @@ export interface operations {
         };
     };
     post_api_v1_artifacts_publish_github: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success. The body is JSON; its shape is documented by the endpoint that returns it. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Authentication is required or the supplied credential is invalid or expired. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The caller is authenticated but the workspace, role or policy forbids this action. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such resource, or it is not visible to this caller's workspace. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Rate limited. Retry after the interval named in the error body. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Internal error. The response carries a code and message, never internal detail. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    delete_api_v1_artifacts_slug: {
         parameters: {
             query?: never;
             header?: never;

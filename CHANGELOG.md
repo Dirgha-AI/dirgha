@@ -1,5 +1,37 @@
 # Dirgha CLI - Changelog
 
+## [2.1.20] - 2026-12-16
+
+Patch release. Transport parity, tenant authorization hardening, and an
+explicit single-writer availability decision.
+
+### Added
+
+- One desktop transport selector and shared error vocabulary for native and
+  browser hosts. Lost side-effecting requests now report `RESULT_UNKNOWN` and
+  are never marked safely retryable.
+- Workspace-scoped published-artifact deletion for admins and owners.
+- Public package hygiene gate that rejects internal instructions, local
+  workspace paths, provider-routing notes, session IDs, and wave labels.
+- Architecture decision record for the supported single-writer SQLite topology.
+
+### Fixed
+
+- Workspace API tokens now recheck creator membership and role on every use.
+  Member removal, demotion, and SCIM deprovisioning revoke affected tokens.
+- Chat quota requests require workspace access before reading or creating a plan.
+- Artifact publication now requires admin/owner rather than viewer access.
+- Internal release notes and agent instructions are excluded from the npm package.
+
+### Known limits
+
+- Multi-instance high availability remains unsupported. The accepted topology
+  is one active SQLite writer with off-host backup and tested restore.
+- These authorization fixes are not a claim of complete tenant isolation or
+  data-residency certification.
+- Desktop support graduation remains blocked by the documented app-server RPC
+  implementation gap and the lack of a signed desktop-installer pipeline.
+
 ## [2.1.19] - 2026-12-16
 
 Patch release. Includes the Lab foundation described below, plus a fix for
