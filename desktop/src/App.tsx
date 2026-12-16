@@ -664,6 +664,13 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
                   })();
                 }}
                 onCreateSkill={createSkillThread}
+                onOpenReview={() => {
+                  void (async () => {
+                    if (await ui.navigateTo("threads")) {
+                      ui.openInspector("changes");
+                    }
+                  })();
+                }}
               />
             )}
           </Suspense>

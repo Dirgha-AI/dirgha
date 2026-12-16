@@ -16,6 +16,7 @@ interface ManagementWorkspaceProps {
   project: Project | null;
   onThreadCreated(thread: Thread): void;
   onOpenThread(threadId: string): void;
+  onOpenReview?(): void;
   onCreateSkill(skill: SkillInfo): Promise<void>;
 }
 
@@ -25,6 +26,7 @@ export function ManagementWorkspace({
   project,
   onThreadCreated,
   onOpenThread,
+  onOpenReview,
   onCreateSkill,
 }: ManagementWorkspaceProps) {
   if (destination === "automations") {
@@ -51,7 +53,7 @@ export function ManagementWorkspace({
     return <PluginsPage runtime={runtime} />;
   }
   if (destination === "agents") {
-    return <AgentPanelPage />;
+    return <AgentPanelPage onOpenReview={onOpenReview} />;
   }
   if (destination === "science") {
     return <SciencePanelPage />;
