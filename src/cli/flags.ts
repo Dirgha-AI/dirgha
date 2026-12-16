@@ -1,17 +1,28 @@
 /**
  * Flag parser. Minimal but strict: supports --long, -s short flags,
- * --key=value and --key value. Unknown flags are returned as positionals
- * so callers can detect and reject them.
+ * --key=value and --key value.
  *
- * Boolean flags (listed in BOOLEAN_FLAGS) never consume the next argv
- * token. This matters for `dirgha --json "prompt"` — without the
- * allowlist, "prompt" would be treated as the value of --json and
- * the actual prompt would be lost.
+ * Boolean flags (BOOLEAN_FLAGS) never consume the next argv token. This
+ * matters for `dirgha --json "prompt"` — without the allowlist, "prompt"
+ * would be treated as the value of --json and the actual prompt would
+ * be lost.
+ *
+ * Value flags (VALUE_FLAGS / VALUE_SHORT_FLAGS) consume the next
+ * non-dash token, as they always have. Every other flag is UNKNOWN: it
+ * is recorded in `unknownFlags`, set to `true`, and — critically — does
+ * NOT consume the following token, so a typo'd `--modle prompt` leaves
+ * the prompt intact for the caller to reject or warn about instead of
+ * silently swallowing it as a flag value. `--name=value` always works,
+ * known or not. The lists below were enumerated from actual
+ * `flags.<name>` / `flags["<name>"]` reads across src/cli (2026-12-16);
+ * add a flag here when a subcommand starts reading it as a string.
  */
 
 export interface ParsedFlags {
   flags: Record<string, string | boolean>;
   positionals: string[];
+  /** Flags not in BOOLEAN_FLAGS or VALUE_FLAGS, in argv order, without dashes. */
+  unknownFlags: string[];
 }
 
 const BOOLEAN_FLAGS = new Set<string>([
@@ -36,11 +47,87 @@ const BOOLEAN_FLAGS = new Set<string>([
   // prompt as the flag's value. (--sandbox itself takes a value.)
   "sandbox-allow-network",
   "sandbox-deny-network",
+  // Enumerated 2026-12-16: read with `=== true` checks, never as strings.
+  "dry-run",
+  "require-revocation-list",
+  "open-pr",
+  "keep-pack",
 ]);
+
+/**
+ * Long flags callers read as strings (`flags.model`, `flags["max-turns"]`,
+ * ...). Only these consume the following token when written without `=`.
+ */
+const VALUE_FLAGS = new Set<string>([
+  "accept",
+  "accept-timeout",
+  "actor",
+  "amount",
+  "api-base",
+  "approver",
+  "ask-timeout",
+  "bundle-id",
+  "color",
+  "compliance",
+  "concurrency",
+  "days",
+  "email",
+  "endpoint",
+  "file",
+  "from",
+  "from-ahimsa",
+  "gateway",
+  "host",
+  "id",
+  "input",
+  "issuer",
+  "jurisdiction",
+  "jurisdictions",
+  "key",
+  "lokahi-mode",
+  "manifest-path",
+  "max-attempts",
+  "max-bytes",
+  "max-price",
+  "max-turns",
+  "message",
+  "mode",
+  "model",
+  "name",
+  "org",
+  "out",
+  "path",
+  "policy",
+  "policy-version",
+  "port",
+  "profile",
+  "provider",
+  "pubkey",
+  "reason",
+  "report-key",
+  "residency",
+  "resume",
+  "retries",
+  "revoke",
+  "sandbox",
+  "scanners",
+  "session",
+  "skill",
+  "system",
+  "temperature",
+  "token",
+  "tool",
+  "ttl",
+  "vram",
+]);
+
+/** Single-letter flags callers read as strings (-m model, -t temperature, -s system). */
+const VALUE_SHORT_FLAGS = new Set<string>(["m", "t", "s"]);
 
 export function parseFlags(argv: string[]): ParsedFlags {
   const flags: Record<string, string | boolean> = {};
   const positionals: string[] = [];
+  const unknownFlags: string[] = [];
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -58,13 +145,20 @@ export function parseFlags(argv: string[]): ParsedFlags {
           flags[key] = true;
           continue;
         }
-        const next = argv[i + 1];
-        if (next !== undefined && !next.startsWith("-")) {
-          flags[key] = next;
-          i++;
-        } else {
-          flags[key] = true;
+        if (VALUE_FLAGS.has(key)) {
+          const next = argv[i + 1];
+          if (next !== undefined && !next.startsWith("-")) {
+            flags[key] = next;
+            i++;
+          } else {
+            flags[key] = true;
+          }
+          continue;
         }
+        // Unknown flag: record it, never eat the next token. The token
+        // after a typo'd flag is usually the prompt the user meant to send.
+        flags[key] = true;
+        unknownFlags.push(key);
       }
     } else if (arg.startsWith("-") && arg.length > 1) {
       const key = arg.slice(1);
@@ -72,17 +166,22 @@ export function parseFlags(argv: string[]): ParsedFlags {
         flags[key] = true;
         continue;
       }
-      const next = argv[i + 1];
-      if (next !== undefined && !next.startsWith("-")) {
-        flags[key] = next;
-        i++;
-      } else {
-        flags[key] = true;
+      if (VALUE_SHORT_FLAGS.has(key)) {
+        const next = argv[i + 1];
+        if (next !== undefined && !next.startsWith("-")) {
+          flags[key] = next;
+          i++;
+        } else {
+          flags[key] = true;
+        }
+        continue;
       }
+      flags[key] = true;
+      unknownFlags.push(key);
     } else {
       positionals.push(arg);
     }
   }
 
-  return { flags, positionals };
+  return { flags, positionals, unknownFlags };
 }
