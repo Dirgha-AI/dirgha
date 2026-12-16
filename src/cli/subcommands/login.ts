@@ -58,14 +58,15 @@ interface ControlPlaneMe {
 }
 
 /**
- * Control-plane sign-in: `dirgha login --url <base> --token drg_...`.
+ * Control-plane sign-in: `dirgha login --server <base> --token drg_...`
+ * (`--url` is accepted as the original alias of `--server`).
  * Verifies the token against `GET /api/v1/auth/me` before storing anything, so
  * a bad token never lands on disk.
  */
 async function runControlPlaneLogin(url: string, token: string): Promise<number> {
   const base = url.trim().replace(/\/+$/, "");
   if (!/^https?:\/\//i.test(base)) {
-    print(style(defaultTheme.danger, `\n✗ --url must be an http(s) URL, got "${url}".`));
+    print(style(defaultTheme.danger, `\n✗ Server URL must be an http(s) URL, got "${url}".`));
     return 1;
   }
 
@@ -132,6 +133,10 @@ async function runControlPlaneLogin(url: string, token: string): Promise<number>
     ) + "\n",
   );
   print(`Signed in to ${base} as ${email}`);
+  print("");
+  print("Next: dirgha doctor   (verify the connection)");
+  print("      dirgha status   (confirm account and models)");
+  print(`      dirgha ask "hello"   (first governed task)`);
   return 0;
 }
 
@@ -238,18 +243,34 @@ async function runProviderLogin(
 export async function runLogin(argv: string[]): Promise<number> {
   if (argv.includes("--help") || argv.includes("-h") || argv[0] === "help") {
     print("usage: dirgha login [--provider=<name> --key=<value>] [--api-base <url>]");
-    print("       dirgha login --url <base> --token <drg_...>");
+    print("       dirgha login --server <base> --token <drg_...>   (enterprise/self-hosted control plane)");
+    print("       dirgha login --url <base> --token <drg_...>      (--url is the original alias of --server)");
     print("  Device-code sign-in by default; --provider stores a BYOK key.");
     return 0;
   }
-  const controlPlaneUrl = parseFlag(argv, "url");
+  const urlFlag = parseFlag(argv, "url");
+  const serverFlag = parseFlag(argv, "server");
+  if (
+    urlFlag &&
+    serverFlag &&
+    urlFlag.trim().replace(/\/+$/, "") !== serverFlag.trim().replace(/\/+$/, "")
+  ) {
+    print(
+      style(
+        defaultTheme.danger,
+        `\n✗ --url "${urlFlag}" and --server "${serverFlag}" disagree - pass only one.`,
+      ),
+    );
+    return 1;
+  }
+  const controlPlaneUrl = urlFlag ?? serverFlag;
   const controlPlaneToken = parseFlag(argv, "token");
   if (controlPlaneUrl || controlPlaneToken) {
     if (!controlPlaneUrl || !controlPlaneToken) {
       print(
         style(
           defaultTheme.danger,
-          "\n✗ Control-plane sign-in needs both --url <http://host:port> and --token drg_...",
+          "\n✗ Control-plane sign-in needs both --server <http://host:port> (or --url) and --token drg_...",
         ),
       );
       return 1;
@@ -316,7 +337,7 @@ export async function runLogin(argv: string[]): Promise<number> {
 
 export const loginSubcommand: Subcommand = {
   name: "login",
-  description: "Sign in via device-code flow or a control-plane token (--url --token)",
+  description: "Sign in via device-code flow or a control-plane token (--server --token)",
   async run(argv) {
     return runLogin(argv);
   },
