@@ -17,6 +17,7 @@ import { AlertEvaluator } from "./observability/alerts.ts";
 import { MetricsRegistry } from "./observability/metrics.ts";
 import { registerRoutes } from "./routes.ts";
 import { registerDesktopEvidenceRoutes } from "./desktop-evidence/routes.ts";
+import { registerDiscoveryRoutes } from "./discovery/routes.ts";
 import { createStaticHandler } from "./static.ts";
 
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
@@ -93,6 +94,9 @@ export function createApp(options: CreateAppOptions): ControlPlaneApp {
   const staticFiles = options.config.staticDir ? createStaticHandler(options.config.staticDir) : null;
   registerRoutes(router, ctx);
   registerDesktopEvidenceRoutes(router, ctx);
+  // Public deployment discovery, alongside the OpenAPI schema: a description
+  // of the API on purpose, never data from it, no session required.
+  registerDiscoveryRoutes(router, ctx);
   // The published schema is built from the live table, after every slice has
   // registered, so it describes the server that is answering. It is public on
   // purpose: it is a description of the API, not data from it, and an
