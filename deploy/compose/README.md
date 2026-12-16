@@ -41,6 +41,16 @@ failure — `docker compose logs control-plane` shows it.
 The healthcheck runs every 30 s and `restart: unless-stopped` brings the
 container back after a crash or a host reboot.
 
+## Availability and scaling
+
+This topology has **one active writer and no failover**. Process restart is not
+high availability, and multiple active control-plane instances must not share
+this SQLite database. The architectural decision and the requirements for a
+future HA implementation are recorded in
+[`docs/adr/0001-single-writer-sqlite.md`](../../docs/adr/0001-single-writer-sqlite.md).
+Keep the backup schedule off-host; host or volume loss is not automatically
+recoverable by this deployment.
+
 ## Verify
 
 ```bash

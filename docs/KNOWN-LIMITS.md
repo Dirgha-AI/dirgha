@@ -39,9 +39,14 @@ registry participation.
 ## High availability and multi-tenancy
 
 The pilot scope is a single host (laptop, VPC instance or edge box run from
-one stack lock). There is no HA claim, no failover claim, and no
-multi-tenant isolation proof beyond local tests. Running the pilot on one
-host is the supported shape; anything larger needs a design pass first.
+one stack lock). There is no HA claim and no failover claim. The supported
+control-plane topology is one active SQLite writer; the decision and future HA
+requirements are recorded in
+[`docs/adr/0001-single-writer-sqlite.md`](adr/0001-single-writer-sqlite.md).
+Multi-tenant authorization is covered by focused control-plane tests, not a
+claim of complete tenant or data-residency certification. Running the pilot on
+one host is the supported shape; anything larger needs the HA implementation
+described in the ADR.
 
 ## Robotics
 
