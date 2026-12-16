@@ -1,0 +1,55 @@
+name: Desktop native e2e
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "desktop/**"
+      - "app_server/**"
+      - ".github/workflows/desktop-native.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-native-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    name: Linux Tauri launch-to-receipt
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - name: Use npm 11
+        run: npm install -g npm@11
+      - name: Install Linux native prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential pkg-config libssl-dev libgtk-3-dev librsvg2-dev \
+            libayatana-appindicator3-dev libwebkit2gtk-4.1-dev \
+            webkit2gtk-driver xvfb
+          cargo install tauri-driver --locked
+      - name: Install desktop dependencies
+        working-directory: desktop
+        run: npm ci
+      - name: Run native launch-to-receipt smoke
+        working-directory: desktop
+        env:
+          DIRGHA_NATIVE_E2E_FORCE_XVFB: "1"
+        run: node scripts/run-native-e2e.mjs --rebuild
+      - name: Upload native evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: desktop-native-e2e
+          path: desktop/test-results/native/**
+          if-no-files-found: warn
+          retention-days: 14

@@ -5,10 +5,13 @@ The native smoke drives the real Tauri release binary through `tauri-driver` and
 
 ## Status
 
-The harness is implemented and its local control-plane stub passes a protocol
-self-test. Native execution is **not yet proven** on the Windows authoring host:
-`tauri-driver`, `WebKitWebDriver`, and `xvfb-run` are unavailable there. No CI job
-is added until the Linux run passes.
+The harness passes on Linux (`dirgha-server`, Ubuntu 24.04, WebKitGTK 2.52.6):
+the release Tauri binary built through `npm run tauri -- build --no-bundle`,
+launched under `tauri-driver` + `WebKitWebDriver` + Xvfb, created a Session,
+submitted a Turn, approved one gated write, rendered the recorded receipt
+marker, and wrote a simulated receipt artifact whose action digest verified.
+The run used the deterministic local stdio stub; no production model, network,
+or product tool executed. Windows remains unsupported for this native harness.
 
 ## Prerequisites (Linux)
 
@@ -89,8 +92,7 @@ DIRGHA_NATIVE_E2E_FORCE_XVFB=1 node scripts/run-native-e2e.mjs --rebuild
 4. Wait for the seeded trusted workspace, create one Session through the UI, and
    submit one prompt.
 5. Wait for the gated write request and click **Allow once**.
-6. Wait for the recorded receipt state and the `native-receipt.json` artifact in
-   the conversation.
+6. Wait for the recorded receipt marker in the conversation.
 7. Read the artifact from disk, verify its action digest, and save native evidence.
 8. Quit the WebDriver session, which closes the app.
 
