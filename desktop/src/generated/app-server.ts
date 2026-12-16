@@ -1,4 +1,6 @@
-/* AUTO-GENERATED from protocol/app-server.schema.json. DO NOT EDIT. */
+/* HAND-MAINTAINED CONTRACT — the JSON Schema it was generated from was
+ * never committed (docs/PROTOCOL.md). Edit deliberately in small reviewed
+ * changes; desktop/src/rpc/contract-inventory.test.ts fails on drift. */
 
 export type ClientSurface = "cli" | "desktop" | "web" | "headless" | "automation" | "app_server" | "internal";
 export type TrustState = "untrusted" | "trusted";
