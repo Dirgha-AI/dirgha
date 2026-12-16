@@ -1,5 +1,37 @@
 # Dirgha CLI - Changelog
 
+## [2.1.22] - 2026-12-17
+
+Patch release. Honest desktop RPC coverage and fail-closed desktop release
+automation.
+
+### Added
+
+- Typed `UNSUPPORTED_METHOD` (`-32004`) responses for the 70 desktop RPC methods
+  that have no real app-server implementation yet. Unknown methods remain
+  `-32601`; unsupported requests have no subsystem side effects.
+- Inventory reporting for implemented, explicitly unsupported, and missing
+  methods. Every detected desktop call now has an explicit disposition.
+- Desktop release workflow gates for signing credentials, updater configuration,
+  Windows certificate import, sidecar packaging, and installer verification.
+- Production desktop releases stay drafts and ship only signature-verifiable
+  DMG, AppImage, and NSIS formats.
+
+### Changed
+
+- Desktop production tags cannot fall back to unsigned builds, including manual
+  dispatches that specify an existing release tag.
+- Unsigned draft builds receive no signing material and are explicitly marked
+  non-distributable.
+
+### Known limits
+
+- The 70 unsupported RPC methods still require real implementations; this
+  release does not claim full desktop support.
+- Signed/notarized desktop installers remain unproven until a credentialed
+  `desktop-v*` run succeeds end-to-end.
+- `.deb` remains excluded until Debian signing and verification are wired.
+
 ## [2.1.21] - 2026-12-17
 
 Patch release. Publishes the 2.1.20 transport, tenancy, availability, and
