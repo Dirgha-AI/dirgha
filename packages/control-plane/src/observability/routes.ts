@@ -6,12 +6,16 @@
  *   GET /api/v1/observability/slo           definitions + evaluations + alerts
  *   GET /api/v1/observability/alerts        current alert records
  *
- * Unauthenticated, like `/api/health`: the server binds to loopback by
- * default, a Prometheus scraper has no session to present, and the bodies
- * carry no configuration value, no credential and no per-tenant data —
- * route patterns, status codes and counts only. The audit gauge exposes
- * the trace ledger's chain head, which is integrity evidence an auditor is
- * meant to see, not a secret.
+ * The aggregate definitions/evaluations/alerts are unauthenticated, like
+ * `/api/health`: the server binds to loopback by default, a Prometheus scraper
+ * has no session to present, and the bodies carry no configuration value, no
+ * credential and no per-tenant data — route patterns, status codes and counts
+ * only. The audit gauge exposes the trace ledger's chain head, which is
+ * integrity evidence an auditor is meant to see, not a secret.
+ *
+ * Supplying `workspaceId` selects the authenticated operator snapshot instead:
+ * identity plus at least the viewer role are required before quota or billing
+ * data is read. Omitting the parameter preserves the public aggregate contract.
  *
  * On each scrape the audit continuity gauge is refreshed from the trace
  * ledger (newest `created_at` + its `chain_head`, plus the entry count), so
@@ -21,9 +25,12 @@
 
 import type { AppContext, RequestContext } from "../http/context.ts";
 import type { Router } from "../http/router.ts";
+import { badRequest } from "../http/errors.ts";
+import { requireIdentity, requireWorkspaceRole } from "../http/guards.ts";
+import { quotaView } from "../chat/quota.ts";
 import { AlertEvaluator } from "./alerts.ts";
 import { MetricsRegistry } from "./metrics.ts";
-import { BILLING_SLO_DEFINITIONS, SLO_DEFINITIONS, evaluateSlos } from "./slo.ts";
+import { BILLING_SLO_DEFINITIONS, SLO_DEFINITIONS, buildOperatorSloSnapshot, evaluateSlos } from "./slo.ts";
 
 export const OBSERVABILITY_SCHEMA_VERSION = 1;
 export const PROMETHEUS_CONTENT_TYPE = "text/plain; version=0.0.4; charset=utf-8";
@@ -108,6 +115,22 @@ export function registerObservabilityRoutes(router: Router, ctx: AppContext): vo
   };
 
   router.get("/api/v1/observability/slo", async (request) => {
+    const workspaceId = request.query.workspaceId;
+    if (workspaceId !== undefined) {
+      const identity = requireIdentity(request);
+      if (workspaceId.trim().length === 0) throw badRequest('Query parameter "workspaceId" is required');
+      requireWorkspaceRole(request, identity, workspaceId, "viewer");
+      const now = request.now();
+      return {
+        body: buildOperatorSloSnapshot({
+          metrics: metrics.snapshot(now),
+          quota: quotaView(request, identity.userId, workspaceId),
+          orders: request.repo.listBillingOrders(workspaceId, 500),
+          now,
+        }),
+      };
+    }
+
     const { snapshot, evaluations, alertRecords, billingEvaluations, billingAlertRecords } = evaluate(request);
     return {
       body: {
