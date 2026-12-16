@@ -218,6 +218,10 @@ async function runNative() {
   currentRunDir = runDir;
   const paths = preparePaths(runDir);
   const commands = [];
+  const tauriConfigPath = join(desktopRoot, "src-tauri", "tauri.conf.json");
+  const tauriConfigBackup = existsSync(tauriConfigPath)
+    ? readFileSync(tauriConfigPath)
+    : null;
   let driver = null;
   let status = "failed";
   let summary = "Native Tauri smoke failed before completion.";
@@ -237,6 +241,22 @@ async function runNative() {
       );
       if (webBuildStatus !== 0) {
         throw new Error(`npm run build:web failed with exit code ${webBuildStatus}`);
+      }
+      // The checked-in Tauri config declares the optional Python sidecar.
+      // Native e2e uses the deterministic stdio stub, so prepare-sidecar
+      // removes that absent resource for this build. Restore the config in
+      // finally so the harness never leaves a developer worktree modified.
+      commands.push("node scripts/prepare-sidecar.mjs");
+      const sidecarStatus = await runLogged(
+        "prepare-sidecar",
+        process.execPath,
+        ["scripts/prepare-sidecar.mjs"],
+        desktopRoot,
+        process.env,
+        5 * 60_000,
+      );
+      if (sidecarStatus !== 0) {
+        throw new Error(`prepare-sidecar.mjs failed with exit code ${sidecarStatus}`);
       }
       commands.push(
         "cargo build --manifest-path src-tauri/Cargo.toml --bin dirgha-desktop --locked",
@@ -332,6 +352,7 @@ async function runNative() {
     failure = error;
     summary = error instanceof Error ? error.message : String(error);
   } finally {
+    if (tauriConfigBackup) writeFileSync(tauriConfigPath, tauriConfigBackup);
     if (driver) await stopProcess(driver.child, driver.logPath);
   }
 
