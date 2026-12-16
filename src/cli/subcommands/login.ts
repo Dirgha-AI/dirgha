@@ -57,6 +57,48 @@ interface ControlPlaneMe {
   workspaces?: Array<{ id?: string }>;
 }
 
+interface DeploymentDiscovery {
+  apiBase: string;
+  openapi: string;
+}
+
+/** Short timeout for the public discovery probe; sign-in never waits on it. */
+const DISCOVERY_TIMEOUT_MS = 5000;
+
+/**
+ * Fetch the deployment's public capability document. `null` covers every
+ * "not there" outcome — 404 on an older deployment, a network failure, a
+ * timeout or a body that is not discovery JSON — and the caller treats it as
+ * "keep the direct token check", never as a sign-in failure.
+ */
+async function fetchDeploymentDiscovery(base: string): Promise<DeploymentDiscovery | null> {
+  let response: Response;
+  try {
+    response = await fetch(`${base}/.well-known/dirgha.json`, {
+      headers: { accept: "application/json" },
+      signal: AbortSignal.timeout(DISCOVERY_TIMEOUT_MS),
+    });
+  } catch {
+    return null;
+  }
+  if (!response.ok) return null;
+  let body: unknown;
+  try {
+    body = await response.json();
+  } catch {
+    return null;
+  }
+  const api =
+    typeof body === "object" && body !== null && !Array.isArray(body)
+      ? (body as { api?: { base?: unknown; openapi?: unknown } }).api
+      : undefined;
+  if (typeof api !== "object" || api === null || Array.isArray(api)) return null;
+  const apiBase = typeof api.base === "string" && api.base ? api.base : "/api/v1";
+  const openapi =
+    typeof api.openapi === "string" && api.openapi ? api.openapi : "/api/v1/openapi.json";
+  return { apiBase, openapi };
+}
+
 /**
  * Control-plane sign-in: `dirgha login --server <base> --token drg_...`
  * (`--url` is accepted as the original alias of `--server`).
@@ -68,6 +110,18 @@ async function runControlPlaneLogin(url: string, token: string): Promise<number>
   if (!/^https?:\/\//i.test(base)) {
     print(style(defaultTheme.danger, `\n✗ Server URL must be an http(s) URL, got "${url}".`));
     return 1;
+  }
+
+  // Non-fatal probe: an older deployment may 404 here. Whatever comes back,
+  // the token check against /api/v1/auth/me below stays the source of truth.
+  const discovery = await fetchDeploymentDiscovery(base);
+  if (!discovery) {
+    print(
+      style(
+        defaultTheme.muted,
+        `Note: deployment discovery unavailable from ${base}/.well-known/dirgha.json — continuing with the direct token check.`,
+      ),
+    );
   }
 
   let response: Response;
@@ -137,6 +191,10 @@ async function runControlPlaneLogin(url: string, token: string): Promise<number>
   print("Next: dirgha doctor   (verify the connection)");
   print("      dirgha status   (confirm account and models)");
   print(`      dirgha ask "hello"   (first governed task)`);
+  if (discovery) {
+    print(`      API base: ${base}${discovery.apiBase}`);
+    print(`      OpenAPI: ${base}${discovery.openapi}`);
+  }
   return 0;
 }
 
