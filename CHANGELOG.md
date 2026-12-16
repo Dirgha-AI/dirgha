@@ -1,5 +1,43 @@
 # Dirgha CLI - Changelog
 
+## [2.1.17] - 2026-12-16
+
+Patch release. Differentiator spikes and protocol regeneration. These are
+flagged/standalone foundations, not supported realtime/computer-use claims.
+
+### Added
+
+- Recovered desktop protocol JSON Schema (`protocol/app-server.schema.json`),
+  deterministic TypeScript generation, and `protocol:check` CI drift gate.
+- Computer-use planner spike: typed actions, deterministic target resolution,
+  digest-bound plans, default-deny policy, kill switch, and dry-run adapter.
+  No OS input injection or live tool registration ships.
+- Provider-agnostic realtime voice state machine with a labelled simulated
+  local fallback. No provider integration, audio capture, or latency claim.
+- Desktop read-only multi-agent worktree board with status grouping, conflict
+  warnings, and Review navigation to Changes. No auto-merge.
+- Browser proof recordings: redacted action sequences, content hash/length,
+  and deterministic replay validation. No replay executor ships.
+- Offline eval regression CI workflow with case-level reports and a seeded
+  regression that fails the gate.
+
+### Changed
+
+- Desktop protocol types are generated from the committed schema; the
+  inventory guard remains as an independent coverage check.
+- Multi-agent board Review action opens the existing Changes inspector.
+
+### Known limits
+
+- 70 detected desktop RPC methods remain unimplemented by the in-tree Python
+  app-server; schema recovery does not implement them.
+- Computer-use approval tokens are contract-only; live approval/evidence
+  integration and real adapters remain future work.
+- Voice provider wiring and measured latency remain future work.
+- Multi-agent board live fleet/worktree read-model wiring remains follow-up.
+- Browser recordings are not yet surfaced through the app-server/UI.
+- Eval CI proves harness wiring, not product/model capability.
+
 ## [2.1.16] - 2026-12-16
 
 Patch release. Enterprise integrator readiness: deployment discovery, generated

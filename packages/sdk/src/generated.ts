@@ -1,7 +1,7 @@
 /**
  * GENERATED — do not edit by hand.
- * Source: GET /api/v1/openapi.json from the control-plane route table (API 2.1.16).
- * Source document sha256 (first 16): b9a0b673cbd4da73
+ * Source: GET /api/v1/openapi.json from the control-plane route table (API 2.1.17).
+ * Source document sha256 (first 16): d7c3678a0f790de0
  * Regenerate: npm run sdk:generate
  */
 
