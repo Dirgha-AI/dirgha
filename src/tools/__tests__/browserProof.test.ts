@@ -172,7 +172,6 @@ describe("browserProof path safety", () => {
   });
 
   it("write rejects an invalid manifest", async () => {
-    const d = dirs();
     await expect(
       writeBrowserProof({
         id: "../bad",
