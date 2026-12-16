@@ -45,6 +45,13 @@ export function resolveIdentity(ctx: RequestContext): Identity | undefined {
     if (!token || token.revokedAt) return undefined;
     const user = ctx.repo.userById(token.createdBy);
     if (!user) return undefined;
+    const memberRole = ctx.repo.memberRole(token.workspaceId, user.id);
+    if (!memberRole || ROLE_RANK[memberRole] < ROLE_RANK[token.role]) {
+      // Membership is authoritative even for credentials minted before this
+      // check existed. Retire the stale token while refusing the request.
+      ctx.repo.revokeApiToken(token.workspaceId, token.id, nowIso);
+      return undefined;
+    }
     ctx.repo.touchApiToken(token.id, nowIso);
     ctx.identity = {
       kind: "token",

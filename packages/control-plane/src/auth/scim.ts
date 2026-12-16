@@ -413,23 +413,23 @@ export function provisionMember(
 }
 
 /**
- * Deprovision: drop the membership, the SSO grant and every live session for
- * the account, so an IdP deactivation takes effect immediately. The owner is
- * never removable through this surface.
+ * Deprovision: drop the membership, the SSO grant, every live session and every
+ * workspace API token created by the account, so an IdP deactivation takes
+ * effect immediately. The owner is never removable through this surface.
  */
 export function deprovisionMember(
   ctx: RequestContext,
   workspaceId: string,
   userId: string,
   nowIso: string,
-): { sessionsRevoked: number } {
+): { sessionsRevoked: number; tokensRevoked: number } {
   const current = ctx.repo.memberRole(workspaceId, userId);
   if (current === undefined) throw notFound("User is not provisioned in this workspace");
   if (current === "owner") throw forbidden("SCIM may not deprovision the workspace owner");
-  ctx.repo.removeMember(workspaceId, userId);
+  const tokensRevoked = ctx.repo.removeMember(workspaceId, userId, nowIso);
   ctx.repo.deleteOidcRoleGrant(workspaceId, userId);
   const sessionsRevoked = ctx.repo.revokeAllSessions(userId, nowIso);
-  return { sessionsRevoked };
+  return { sessionsRevoked, tokensRevoked };
 }
 
 export function emitScimEvent(
