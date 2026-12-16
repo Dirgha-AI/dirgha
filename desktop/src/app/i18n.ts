@@ -188,6 +188,7 @@ const ZH_CN: Record<string, string> = {
   "sidebar.skills": "技能",
   "sidebar.plugins": "插件",
   "sidebar.mcp": "MCP",
+  "sidebar.issues": "问题",
   "sidebar.settings": "设置",
   "sidebar.projects": "项目",
   "sidebar.newThread": "新建会话",
