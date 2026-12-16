@@ -1069,6 +1069,22 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX IF NOT EXISTS evidence_bundles_workspace_idx
     ON evidence_bundles(workspace_id, created_at DESC);
   `,
+  `
+  -- Desktop-originated checkpoint and browser-proof evidence sync. The desktop
+  -- app posts opaque JSON payloads produced off this host; the control plane
+  -- stores them verbatim so a later read can replay what the desktop proved.
+  CREATE TABLE IF NOT EXISTS desktop_evidence (
+    id           TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    thread_id    TEXT NOT NULL,
+    kind         TEXT NOT NULL CHECK (kind IN ('checkpoint','browser-proof')),
+    payload_json TEXT NOT NULL,
+    created_by   TEXT NOT NULL,
+    created_at   TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS desktop_evidence_workspace_thread_idx
+    ON desktop_evidence(workspace_id, thread_id, created_at);
+  `,
 ];
 
 export function migrate(db: DatabaseSync): void {
