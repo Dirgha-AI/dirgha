@@ -93,6 +93,24 @@ export interface ChatQuota {
   plan: string | null;
 }
 
+export interface GitHubIssueSummary {
+  number: number;
+  title: string;
+  state: string;
+  htmlUrl: string;
+  author: string;
+  createdAt: string;
+  updatedAt: string;
+  labels: string[];
+}
+
+export interface GitHubIssuesResult {
+  connected: boolean;
+  repo: string;
+  state: string;
+  issues: GitHubIssueSummary[];
+}
+
 function finiteNumber(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) ? value : Number.NaN;
 }
@@ -239,6 +257,51 @@ export class ControlPlaneClient {
       remaining: finiteNumber(body.remaining),
       paid: body.paid === true,
       plan: typeof body.plan === "string" && body.plan.length > 0 ? body.plan : null,
+    };
+  }
+
+  async getGitHubIssues(
+    repo: string,
+    state: "open" | "closed" | "all",
+    signal?: AbortSignal,
+  ): Promise<GitHubIssuesResult> {
+    const body = await this.request<unknown>(
+      `/api/v1/github/issues?repo=${encodeURIComponent(repo)}&state=${encodeURIComponent(state)}`,
+      { signal },
+    );
+    if (!isRecord(body)) {
+      throw new ControlPlaneError("invalid_response", "The GitHub issues response has no data.");
+    }
+    const rawIssues = Array.isArray(body.issues) ? body.issues : [];
+    const issues: GitHubIssueSummary[] = [];
+    for (const raw of rawIssues) {
+      if (!isRecord(raw)) continue;
+      if (typeof raw.number !== "number" || !Number.isFinite(raw.number)) continue;
+      if (typeof raw.title !== "string") continue;
+      const author =
+        typeof raw.author === "string"
+          ? raw.author
+          : isRecord(raw.author) && typeof raw.author.login === "string"
+            ? raw.author.login
+            : "";
+      issues.push({
+        number: raw.number,
+        title: raw.title,
+        state: typeof raw.state === "string" ? raw.state : "",
+        htmlUrl: typeof raw.htmlUrl === "string" ? raw.htmlUrl : "",
+        author,
+        createdAt: typeof raw.createdAt === "string" ? raw.createdAt : "",
+        updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : "",
+        labels: Array.isArray(raw.labels)
+          ? raw.labels.filter((label): label is string => typeof label === "string")
+          : [],
+      });
+    }
+    return {
+      connected: body.connected === true,
+      repo: typeof body.repo === "string" && body.repo.length > 0 ? body.repo : repo,
+      state: typeof body.state === "string" && body.state.length > 0 ? body.state : state,
+      issues,
     };
   }
 

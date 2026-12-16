@@ -13,7 +13,8 @@ export type DesktopDestination =
   | "agents"
   | "science"
   | "control-plane"
-  | "evidence";
+  | "evidence"
+  | "issues";
 export type DesktopInspectorTab =
   | "changes"
   | "files"

@@ -7,6 +7,7 @@ import {
   FolderOpen,
   FileJson,
   Inbox,
+  ListChecks,
   MessageSquare,
   Plus,
   Puzzle,
@@ -356,6 +357,14 @@ export function DesktopSidebar({
         >
           <FileJson size={16} />
           {t("sidebar.evidence", "Evidence")}
+        </button>
+        <button
+          type="button"
+          data-active={destination === "issues"}
+          onClick={() => onDestination("issues")}
+        >
+          <ListChecks size={16} />
+          {t("sidebar.issues", "Issues")}
         </button>
         <button
           type="button"

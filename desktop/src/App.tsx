@@ -48,6 +48,11 @@ const ManagementWorkspace = lazy(() =>
     default: module.ManagementWorkspace,
   })),
 );
+const IssuesPage = lazy(() =>
+  import("./features/issues/IssuesPage").then((module) => ({
+    default: module.IssuesPage,
+  })),
+);
 const SettingsDialog = lazy(() =>
   import("./features/settings/SettingsDialog").then((module) => ({
     default: module.SettingsDialog,
@@ -605,20 +610,24 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
               </LoadingSurface>
             }
           >
-            <ManagementWorkspace
-              destination={ui.destination}
-              runtime={runtime}
-              project={selectedProject}
-              onThreadCreated={controller.registerThread}
-              onOpenThread={(threadId) => {
-                void (async () => {
-                  if (await ui.navigateTo("threads")) {
-                    await controller.selectThread(threadId);
-                  }
-                })();
-              }}
-              onCreateSkill={createSkillThread}
-            />
+            {ui.destination === "issues" ? (
+              <IssuesPage />
+            ) : (
+              <ManagementWorkspace
+                destination={ui.destination}
+                runtime={runtime}
+                project={selectedProject}
+                onThreadCreated={controller.registerThread}
+                onOpenThread={(threadId) => {
+                  void (async () => {
+                    if (await ui.navigateTo("threads")) {
+                      await controller.selectThread(threadId);
+                    }
+                  })();
+                }}
+                onCreateSkill={createSkillThread}
+              />
+            )}
           </Suspense>
         )}
         {showingThreads && selectedThread ? <ConversationSplitter /> : null}
