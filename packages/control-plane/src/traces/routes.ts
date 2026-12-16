@@ -96,9 +96,9 @@ function parseExportFilter(ctx: RequestContext): AuditExportFilter {
 
 /**
  * Resolve an export's workspace: authenticated (401) first, then the named
- * workspace must exist (404), then the caller must hold at least the viewer
+ * workspace must exist (404), then the caller must hold at least the admin
  * role in it (403). An unknown workspace is therefore answered as not found,
- * while a known workspace the caller cannot see is a role failure.
+ * while a known workspace the caller cannot administer is a role failure.
  */
 function exportWorkspace(ctx: RequestContext): { workspaceId: string; workspace: WorkspaceRow } {
   const identity = requireIdentity(ctx);
@@ -106,7 +106,7 @@ function exportWorkspace(ctx: RequestContext): { workspaceId: string; workspace:
   if (!workspaceId) throw badRequest('Query parameter "workspaceId" is required');
   const workspace = ctx.repo.workspaceById(workspaceId);
   if (!workspace) throw notFound("Workspace not found");
-  requireWorkspaceRole(ctx, identity, workspaceId, "viewer");
+  requireWorkspaceRole(ctx, identity, workspaceId, "admin");
   return { workspaceId, workspace };
 }
 
