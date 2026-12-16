@@ -1,0 +1,61 @@
+{
+  "schema": "dirgha.lab.workcell/1",
+  "workcell_id": "reference-thermostability-cell",
+  "provenance": "simulated",
+  "instruments": [
+    {
+      "schema": "dirgha.lab-capability/1",
+      "instrument_id": "simulated-liquid-handler",
+      "kind": "simulated-liquid-handler",
+      "firmware": "simulated-1",
+      "actions": [
+        {
+          "name": "dispense",
+          "effect": "physical",
+          "risk": "moderate",
+          "reversible": false,
+          "parameters": {
+            "sample_id": { "type": "string" },
+            "volume_ul": { "min": 0.1, "max": 1000 }
+          }
+        }
+      ],
+      "limits": {
+        "min_volume_ul": 0.1,
+        "max_volume_ul": 1000
+      },
+      "health": "healthy",
+      "provenance": "simulated"
+    },
+    {
+      "schema": "dirgha.lab-capability/1",
+      "instrument_id": "simulated-plate-reader",
+      "kind": "simulated-plate-reader",
+      "firmware": "simulated-1",
+      "actions": [
+        {
+          "name": "measure",
+          "effect": "read",
+          "risk": "low",
+          "reversible": true,
+          "parameters": {
+            "sample_id": { "type": "string" },
+            "replicate": { "min": 1, "max": 1000 },
+            "tm_c": { "type": "number" }
+          }
+        }
+      ],
+      "limits": {
+        "max_replicates": 1000
+      },
+      "health": "healthy",
+      "provenance": "simulated"
+    }
+  ],
+  "metadata": {
+    "name": "Offline thermostability reference workcell",
+    "description": "Two deterministic simulated instruments; no hardware or network transport is configured.",
+    "safety_boundary": "simulation-only",
+    "sample_capacity": 2
+  }
+}

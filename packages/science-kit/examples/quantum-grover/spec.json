@@ -1,0 +1,9 @@
+{
+  "task_id": "quantum-grover",
+  "version": "0.1.0",
+  "metric": "success_probability",
+  "direction": "maximize",
+  "budgets": {"tokens": 0, "usd": 0.0, "wallclock_s": 60},
+  "seeds": [1],
+  "policy_ref": null
+}

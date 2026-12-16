@@ -1,0 +1,98 @@
+# Dirgha Lab foundation
+
+This branch converges three existing Dirgha lines before new lab execution code is added:
+
+- current integrations gateway at `9f28f03`;
+- M42 Science Kit and desktop inspector;
+- unified-stack module host with `effect: "physical"`.
+
+No version bump is made on this branch.
+
+## Frozen contracts
+
+`packages/lab-contracts` defines:
+
+- `dirgha.lab.protocol/1`;
+- `dirgha.lab.experiment/1`;
+- `dirgha.lab.observation/1`;
+- `dirgha.lab.outcome/1`;
+- `dirgha.lab-capability/1`.
+
+The JSON Schemas are canonical. TypeScript validators provide fail-closed structural checks for producers and consumers.
+
+## Robotics-to-lab mapping
+
+| Existing Dirgha concept | Lab concept |
+|---|---|
+| `dirgha_sim_reset/step/observe` | `LabEnv.reset/step/observe` |
+| Robot action | Instrument capability action |
+| Episode trace | Protocol run trace |
+| Site acceptance dossier | Workcell acceptance dossier |
+| `S0ReadOnly` | Lab read |
+| `S1Simulation` | Lab simulate |
+| `S2HardwareOrCritical` | Lab physical action |
+| Science run envelope | Signed campaign evidence |
+
+## Safety changes
+
+The governed CLI module runtime now computes `argumentsDigest` as SHA-256 over RFC-8785 canonical JSON of the exact tool input. The previous all-zero placeholder is removed. Policy and approval therefore bind the real command rather than a constant.
+
+## Wave 1 packages
+
+- `packages/lab-compiler`: deterministic protocol-to-capability compilation with parameter and safety validation.
+- `packages/lab-sim`: sequential workcell simulation, fault injection and hash-chained event traces.
+- `packages/lab-runtime`: vendor-neutral runtime contract and deterministic mock runtime with approval gating and audit.
+- Shared compiled-protocol and workcell contracts live in `packages/lab-contracts`.
+
+The offline lab gate is `npm run test:lab`; the type gate is `npm run typecheck:lab`.
+
+## Wave 2 evidence and physical policy
+
+- `packages/lab-evidence`: append-only campaign manifests, hash-chained events, artifact sealing, HMAC/Ed25519/unsigned receipts and offline verification.
+- `src/modules/lab`: fail-closed physical-action policy, stop/estop priority, outcome evidence and campaign-bundle verification.
+- The lab module is opt-in through `DIRGHA_LAB_MODULE=1`; it is never registered by default.
+
+## Wave 3 drivers and shadow workcell
+
+- `packages/lab-drivers`: guarded HTTP transport and Opentrons Flex/OT-2 adapter. Shadow mode is the default and never sends actuation requests; supervised mode supports only safety stop.
+- `packages/lab-ops`: calibration store, resource scheduler, inventory and workcell readiness registry.
+- `packages/lab-shadow`: compile → simulate → readiness → reserve → evidence → release, with no call to any driver execute path.
+
+## Wave 4 supervised assay
+
+- `packages/lab-assay`: thermostability aggregation, replicate CV, controls, sample identity and QC.
+- Simulated liquid-handler and plate-reader drivers with deterministic observations.
+- `packages/lab-supervised`: approval-gated execution, inventory/scheduler reservations, evidence sealing and assay output. Physical actions require supervised drivers.
+
+## Wave 5 closed-loop campaigns
+
+- `packages/lab-optimize`: seeded random, deterministic grid and kernel-UCB policies.
+- `packages/lab-bench`: deterministic objectives, policy comparison, cost/experiment-to-target metrics and reproducibility checks.
+- `packages/lab-campaign`: budgeted propose → execute → record → optimize orchestration with signed evidence and reproducibility manifests.
+
+## Wave 6 public surface
+
+- `packages/lab-sdk`: high-level TypeScript API and JSON-only CLI for init, check, compile, simulate, shadow, supervise, assay, campaign and verify.
+- `dirgha lab` / `dirgha wetlab`: root CLI entry point backed by the SDK.
+- `examples/lab-workcell`: complete offline reference pack with workcell, protocol, requests, samples, campaign and integration tests.
+- `docs/lab/QUICKSTART.md`: install, build, run, verify and deployment guidance.
+
+## Wave 7 driver conformance
+
+- `packages/lab-conformance`: reusable fail-closed driver suite with deterministic JSON reports.
+- Shared driver read/execute result validators in `lab-contracts`.
+- `dirgha lab conformance` for built-in simulated liquid-handler and plate-reader vectors.
+- Physical execution on real instruments requires explicit opt-in and an approval reference.
+- `docs/lab/DRIVER-CONFORMANCE.md`: vendor integration contract, safety rules and contribution gate.
+
+## Wave 8 ecosystem contribution path
+
+- `packages/lab-packs`: protocol-pack manifests, deterministic review reports and local submission bundles.
+- Driver certification records and registry verification in `packages/lab-conformance`.
+- SDK/CLI commands for pack review/bundle, driver certification and registry verification.
+- Reference protocol pack and contribution documentation.
+- All submission and certification operations are local; external review and publication remain human-gated.
+
+## Non-goals
+
+This foundation does not add hardware adapters, actuation, network calls, lab scheduling, or autonomous campaigns. Those belong to later waves and must pass the frozen contracts first.

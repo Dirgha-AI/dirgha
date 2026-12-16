@@ -23,6 +23,27 @@
   trajectory form, every record is redacted before it is written, and every
   line is revalidated with `parseTrajectory` on read instead of being trusted.
 
+- Dirgha Lab foundation contracts for protocols, experiments, observations,
+  outcomes and instrument capabilities, with offline conformance tests.
+- Science Kit and governed module host converged onto one integration branch.
+- Wave 1 lab compiler, digital twin and mock runtime with deterministic traces,
+  fault injection, approval gating and 56 offline lab tests.
+- Wave 2 signed campaign evidence with HMAC/Ed25519 receipts and an opt-in
+  fail-closed physical lab module with stop/estop priority.
+- Wave 3 Opentrons shadow driver, calibration/scheduling/inventory operations and
+  a no-actuation shadow workcell runner.
+- Wave 4 simulated liquid-handler/plate-reader drivers, thermostability assay QC
+  and approval-gated supervised assay execution.
+- Wave 5 random/grid/kernel-UCB optimization, deterministic benchmarks, budgeted
+  campaign orchestration and reproducibility manifests.
+- Wave 6 public Lab SDK and `dirgha lab` CLI, offline reference workcell pack and
+  quickstart. Supervised SDK execution remains offline-only.
+- Wave 7 driver conformance kit, shared result validators, deterministic simulator
+  vectors and approval-gated physical conformance.
+- Wave 8 protocol-pack review/bundling, driver certification records and local
+  registry verification for external contributors.
+
+
 ### Security & Hardening
 - Eval spine: sandbox git-archive materialization accepts only a full hex
   commit id and removes symlinks that escape the destination; the artifact
@@ -33,6 +54,11 @@
   share one exact McNemar implementation, the runner enforces an optional
   per-task timeout, and `writeReport` can attach fingerprint and gate extras
   without changing the old two-argument output.
+
+### Fixed
+
+- Governed CLI action contexts now bind the SHA-256 digest of canonical tool
+  arguments instead of an all-zero placeholder.
 
 ## [2.1.10] - 2026-12-10
 

@@ -71,11 +71,19 @@ fn validate_argv(argv: &[String]) -> Result<(), BridgeError> {
     Ok(())
 }
 
-fn cli_program() -> String {
+pub(crate) fn cli_program() -> String {
     match env::var_os("DIRGHA_CLI_PATH") {
         Some(value) if !value.is_empty() => value.to_string_lossy().into_owned(),
         _ => "dirgha".to_owned(),
     }
+}
+
+/// Spawn `dirgha <argv...>` and hand back its raw output. Blocking by design:
+/// the caller runs this on a blocking thread, exactly like `rpc_request`.
+/// Shared with `science_runs.rs`, which validates its own argv first and maps
+/// the same spawn failures to its own named codes.
+pub(crate) fn spawn_cli(argv: &[String]) -> std::io::Result<std::process::Output> {
+    Command::new(cli_program()).args(argv).output()
 }
 
 /// Run `dirgha <argv...>` and hand back its streams. Blocking by design:
@@ -83,7 +91,7 @@ fn cli_program() -> String {
 pub fn run_agent_cli(argv: Vec<String>) -> Result<AgentCliOutput, BridgeError> {
     validate_argv(&argv)?;
     let program = cli_program();
-    let output = Command::new(&program).args(&argv).output();
+    let output = spawn_cli(&argv);
     match output {
         Ok(output) => Ok(AgentCliOutput {
             exit_code: output.status.code().unwrap_or(-1),
@@ -102,5 +110,32 @@ pub fn run_agent_cli(argv: Vec<String>) -> Result<AgentCliOutput, BridgeError> {
             format!("could not run `{program}`: {error}"),
             true,
         )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn argv(values: &[&str]) -> Vec<String> {
+        values.iter().map(|value| (*value).to_owned()).collect()
+    }
+
+    /// dirgha-M37: the science runner reuses `spawn_cli`, so pin that the
+    /// agent command's validation still accepts only `agent ...`.
+    #[test]
+    fn agent_argv_validation_is_unchanged() {
+        assert!(validate_argv(&argv(&["agent", "inbox", "cli", "--all", "--json"])).is_ok());
+
+        let refusal = validate_argv(&argv(&["science", "verify", "/tmp/run"])).unwrap_err();
+        assert_eq!(refusal.code, "AGENT_CLI_BAD_ARGV");
+        assert!(refusal.message.contains("got argv[0]=\"science\""));
+
+        assert_eq!(
+            validate_argv(&argv(&[])).unwrap_err().code,
+            "AGENT_CLI_BAD_ARGV"
+        );
+        assert!(validate_argv(&argv(&["agent"])).is_ok());
+        assert!(validate_argv(&argv(&["agent", "send", "ses_b"])).is_ok());
     }
 }

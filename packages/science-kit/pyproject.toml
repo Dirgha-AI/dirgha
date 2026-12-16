@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=61", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "science-kit"
+version = "0.2.0.dev0"
+description = "Dirgha Science Kit — verifiable autonomous research: sealed evaluators, signed run envelopes, evidence packs"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "Apache-2.0" }
+authors = [{ name = "Dirgha" }]
+
+[project.optional-dependencies]
+signing = ["cryptography>=42"]
+quantum = ["pyscf", "openfermion", "openfermionpyscf"]
+
+[project.scripts]
+science-kit = "science_kit.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["science_kit*"]

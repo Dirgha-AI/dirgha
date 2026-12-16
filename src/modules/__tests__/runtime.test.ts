@@ -9,6 +9,7 @@ import type { ToolCall } from "../../kernel/types.js";
 import { ModuleHost } from "../index.js";
 import type { LokahiBackend } from "../lokahi/index.js";
 import { createCliModuleHost } from "../runtime.js";
+import { canonicalizeJcs, sha256Hex } from "../../safety/lokahi-crypto.js";
 
 const DIGEST = `sha256:${"a".repeat(64)}`;
 const REQUIRED_ENV: Record<string, string> = {
@@ -239,7 +240,7 @@ describe("CLI action context construction", () => {
     const context = runtime!.actionContextBuilder(call);
     expect(context).toMatchObject({
       actionId: call.id,
-      argumentsDigest: `sha256:${"0".repeat(64)}`,
+      argumentsDigest: `sha256:${sha256Hex(canonicalizeJcs(input))}`,
       arguments: input,
       principal: { id: "principal_cli", type: "service" },
       agent: { id: "dirgha-cli", version: "9.8.7-test" },
@@ -295,6 +296,41 @@ describe("CLI action context construction", () => {
       policy: { pack: "dirgha-cli-default/1", digest: DIGEST },
     });
     expect(context).not.toHaveProperty("estimatedSpend");
+    await runtime!.shutdown();
+  });
+
+  it("registers the lab module only when explicitly enabled", async () => {
+    const runtime = await createCliModuleHost(runtimeOptions({
+      ...REQUIRED_ENV,
+      DIRGHA_LAB_MODULE: "1",
+    }, () => ({
+      health: async () => ({ healthy: true }),
+      evaluate: async () => ({
+        decision: false,
+        context: { approval_status: "required", reasons: ["approval required"] },
+      }),
+    })));
+    const context = {
+      schema: "dirgha.action-context/1" as const,
+      timestamp: "2026-12-15T00:00:00Z",
+      ...runtime!.actionContextBuilder({
+        id: "call_lab",
+        name: "lab.execute",
+        input: {
+          workcell_id: "cell-1",
+          protocol_sha256: "b".repeat(64),
+          instrument_id: "reader-1",
+          sample_ids: ["sample-1"],
+          approval_ref: "approval-1",
+        },
+      }),
+      tool: { id: "lab.execute", version: "0.1.0" },
+      effect: "physical" as const,
+      reversibility: "irreversible" as const,
+      approvals: [],
+    };
+    const result = await runtime!.host.beforeAction(context);
+    expect(result.decision, JSON.stringify(result)).toBe("ESCALATE");
     await runtime!.shutdown();
   });
 });

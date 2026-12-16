@@ -33,11 +33,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
         with:
+          toolchain: 1.100.1
           targets: wasm32-unknown-unknown
-      - name: Build lokahi_gate.wasm
-        run: cargo build --release --target wasm32-unknown-unknown -p lokahi-gate
+      - name: Build lokahi_gate.wasm (reproducible)
+        run: bash scripts/build-wasm-reproducible.sh
 
   typescript:
     name: TypeScript CLI (${{ matrix.os }})

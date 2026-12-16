@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dirgha.dev/schemas/lab/outcome/v1.json",
+  "title": "Dirgha Lab Outcome",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "outcome_id", "experiment_id", "status", "reason", "artifacts"],
+  "properties": {
+    "schema": { "const": "dirgha.lab.outcome/1" },
+    "outcome_id": { "type": "string", "minLength": 1 },
+    "experiment_id": { "type": "string", "minLength": 1 },
+    "status": { "enum": ["succeeded", "failed", "unknown"] },
+    "reason": { "type": "string", "minLength": 1 },
+    "artifacts": { "type": "array", "items": { "$ref": "#/$defs/artifact" } },
+    "stopped_reason": { "type": "string", "minLength": 1 },
+    "metadata": { "type": "object" }
+  },
+  "$defs": {
+    "artifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sha256"],
+      "properties": {
+        "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "uri": { "type": "string", "minLength": 1 },
+        "media_type": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}

@@ -1,0 +1,220 @@
+/**
+ * High-level, offline Dirgha Lab SDK.
+ *
+ * The SDK composes the frozen contracts and existing lab packages. It never
+ * opens a network connection or contacts hardware.
+ * Licensed under the Apache License, Version 2.0.
+ */
+
+import { mkdir, writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import {
+  validateProtocol,
+  validateWorkcell,
+  type CampaignObjective,
+  type CampaignEvidenceBundle,
+  type LabProtocol,
+  type LabWorkcell,
+  type OptimizationPolicy,
+} from "../../lab-contracts/src/index.js";
+import { compileProtocol } from "../../lab-compiler/src/index.js";
+import { WorkcellSimulator } from "../../lab-sim/src/index.js";
+import { ShadowWorkcell, type ShadowCampaignInput, type ShadowCampaignReport } from "../../lab-shadow/src/index.js";
+import { SupervisedWorkcell, type SupervisedAssayInput, type SupervisedAssayReport } from "../../lab-supervised/src/index.js";
+import { runCampaign, type CampaignRunResult } from "../../lab-campaign/src/index.js";
+import { verifyCampaignBundle, type CampaignSealOptions, type CampaignVerificationOptions, type CampaignVerificationResult } from "../../lab-evidence/src/index.js";
+import { InventoryStore, ResourceScheduler, WorkcellRegistry } from "../../lab-ops/src/index.js";
+import { OfflineDriver } from "./offline-driver.js";
+import { LabSdkError, readJsonFile } from "./io.js";
+import { quadraticInstrument } from "./campaign.js";
+import {
+  protocolTemplate,
+  shadowRequestTemplate,
+  supervisedRequestTemplate,
+  workcellTemplate,
+  type SupervisedSample,
+} from "./templates.js";
+
+export { runCli, type CliOutput } from "./cli.js";
+export { LabSdkError } from "./io.js";
+export type { LabDriver } from "../../lab-contracts/src/index.js";
+export { OfflineDriver } from "./offline-driver.js";
+export { quadraticInstrument } from "./campaign.js";
+export type { SupervisedSample } from "./templates.js";
+export type { ShadowCampaignInput, ShadowCampaignReport } from "../../lab-shadow/src/index.js";
+export type { SupervisedAssayInput, SupervisedAssayReport } from "../../lab-supervised/src/index.js";
+export {
+  DRIVER_CONFORMANCE_SCHEMA,
+  runDriverConformance,
+  runSimulatedDriverConformance,
+  validateDriverConformanceReport,
+  certifyDriverReport,
+  createDriverRegistry,
+  validateDriverCertificationRecord,
+  validateDriverRegistry,
+  verifyDriverRegistry,
+  type DriverConformanceCheck,
+  type DriverConformanceOptions,
+  type DriverConformanceReport,
+  type DriverCertificationRecord,
+  type DriverRegistry,
+  type DriverRegistryVerificationReport,
+  type SimulatedConformanceDriver,
+} from "../../lab-conformance/src/index.js";
+export {
+  createProtocolPackSubmission,
+  loadProtocolPack,
+  reviewProtocolPack,
+  validateProtocolPackManifest,
+  validateProtocolPackReview,
+  validateProtocolPackSubmission,
+  type ProtocolPackManifest,
+  type ProtocolPackReview,
+  type ProtocolPackSubmission,
+} from "../../lab-packs/src/index.js";
+
+export interface SupervisedRequest extends Omit<SupervisedAssayInput, "controls"> {
+  readonly samples: readonly SupervisedSample[];
+  readonly controls?: SupervisedAssayInput["controls"];
+}
+
+export interface OptimizationCampaignRequest {
+  readonly campaign_id: string;
+  readonly objective: CampaignObjective;
+  readonly policy: OptimizationPolicy;
+  readonly seed?: number;
+  readonly seal?: CampaignSealOptions;
+}
+
+function validationFailure(kind: "workcell" | "protocol", errors: readonly string[]): never {
+  throw new LabSdkError("INVALID_INPUT", `Invalid ${kind}: ${errors.join("; ")}`);
+}
+
+export async function loadWorkcell(path: string): Promise<LabWorkcell> {
+  const value = await readJsonFile(path);
+  const errors = validateWorkcell(value);
+  if (errors.length > 0) validationFailure("workcell", errors);
+  return value as LabWorkcell;
+}
+
+export async function loadProtocol(path: string): Promise<LabProtocol> {
+  const value = await readJsonFile(path);
+  const errors = validateProtocol(value);
+  if (errors.length > 0) validationFailure("protocol", errors);
+  return value as LabProtocol;
+}
+
+export async function verifyEvidenceFile(
+  path: string,
+  options: CampaignVerificationOptions = { allowUnsigned: true },
+): Promise<CampaignVerificationResult> {
+  const bundle = await readJsonFile(path);
+  return verifyCampaignBundle(bundle as CampaignEvidenceBundle, options);
+}
+
+/** Write the four self-contained starter JSON files, refusing to overwrite. */
+export async function initWorkcell(dir: string): Promise<{ readonly ok: true; readonly directory: string; readonly files: readonly string[] }> {
+  if (typeof dir !== "string" || dir.trim().length === 0) throw new LabSdkError("INVALID_INPUT", "dir must be a non-empty string");
+  const directory = resolve(dir);
+  const files = ["workcell.json", "protocol.json", "shadow-request.json", "supervised-request.json"] as const;
+  const templates = [workcellTemplate(), protocolTemplate(), shadowRequestTemplate(), supervisedRequestTemplate()];
+  await mkdir(directory, { recursive: true });
+  const written: string[] = [];
+  try {
+    for (const [index, file] of files.entries()) {
+      const path = join(directory, file);
+      await writeFile(path, `${JSON.stringify(templates[index], null, 2)}\n`, { encoding: "utf8", flag: "wx" });
+      written.push(path);
+    }
+  } catch (error) {
+    throw new LabSdkError("INIT_FAILED", `Cannot initialize ${directory}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  return { ok: true, directory, files: written };
+}
+
+async function registryFor(workcell: LabWorkcell, sampleTm: Readonly<Record<string, number>> = {}): Promise<WorkcellRegistry> {
+  const registry = new WorkcellRegistry();
+  for (const instrument of workcell.instruments) {
+    await registry.register(new OfflineDriver(instrument, { sample_tm: sampleTm }));
+  }
+  return registry;
+}
+
+export async function runShadowRequest(request: ShadowCampaignInput): Promise<ShadowCampaignReport> {
+  const workcellErrors = validateWorkcell(request?.workcell);
+  if (workcellErrors.length > 0) validationFailure("workcell", workcellErrors);
+  const registry = await registryFor(request.workcell);
+  return new ShadowWorkcell(registry, new ResourceScheduler()).run(request);
+}
+
+export async function runSupervisedRequest(request: SupervisedRequest): Promise<SupervisedAssayReport> {
+  const workcellErrors = validateWorkcell(request?.workcell);
+  if (workcellErrors.length > 0) validationFailure("workcell", workcellErrors);
+  if (request.workcell.provenance !== "simulated") {
+    throw new LabSdkError("OFFLINE_ONLY", "The SDK supervised runner accepts only simulated workcells; it cannot actuate real hardware.");
+  }
+  if (!Array.isArray(request.samples)) throw new LabSdkError("INVALID_INPUT", "samples must be an array");
+  const sampleTm: Record<string, number> = {};
+  for (const sample of request.samples) {
+    if (typeof sample?.sample_id !== "string" || sample.sample_id.trim().length === 0) {
+      throw new LabSdkError("INVALID_INPUT", "Each sample must have a non-empty sample_id");
+    }
+    if (!Number.isFinite(sample.quantity) || sample.quantity < 0) {
+      throw new LabSdkError("INVALID_INPUT", `Sample ${sample.sample_id} quantity must be a non-negative finite number`);
+    }
+    if (typeof sample.unit !== "string" || sample.unit.trim().length === 0) {
+      throw new LabSdkError("INVALID_INPUT", `Sample ${sample.sample_id} unit must be a non-empty string`);
+    }
+    const tm = request.protocol?.steps?.flatMap((step) => step.parameters?.sample_id === sample.sample_id && typeof step.parameters.tm_c === "number" ? [step.parameters.tm_c] : []).at(-1);
+    if (tm !== undefined) sampleTm[sample.sample_id] = tm;
+  }
+  const registry = await registryFor(request.workcell, sampleTm);
+  const inventory = new InventoryStore();
+  for (const sample of request.samples) {
+    inventory.registerSample({
+      sample_id: sample.sample_id,
+      kind: sample.kind,
+      quantity: sample.quantity,
+      unit: sample.unit,
+      ...(sample.metadata === undefined ? {} : { metadata: sample.metadata }),
+    });
+  }
+  return new SupervisedWorkcell(registry, new ResourceScheduler(), inventory).run({
+    campaign_id: request.campaign_id,
+    approval_ref: request.approval_ref,
+    protocol: request.protocol,
+    workcell: request.workcell,
+    ...(request.controls === undefined ? {} : { controls: request.controls }),
+    ...(request.agent === undefined ? {} : { agent: request.agent }),
+    ...(request.seal === undefined ? {} : { seal: request.seal }),
+  });
+}
+
+/** Compile and simulate in memory; useful to callers that need incremental state. */
+export function checkAndCompile(protocol: LabProtocol, workcell: LabWorkcell): ReturnType<typeof compileProtocol> {
+  return compileProtocol(protocol, workcell);
+}
+
+export function simulateProtocol(protocol: LabProtocol, workcell: LabWorkcell): ReturnType<WorkcellSimulator["run"]> {
+  const compiled = compileProtocol(protocol, workcell);
+  if (!compiled.ok || compiled.protocol === null) {
+    throw new LabSdkError("COMPILATION_FAILED", compiled.errors.join("; "));
+  }
+  return new WorkcellSimulator(compiled.protocol, workcell).run();
+}
+
+export async function runOptimizationCampaign(request: OptimizationCampaignRequest): Promise<CampaignRunResult> {
+  if (typeof request?.campaign_id !== "string" || request.campaign_id.trim().length === 0) {
+    throw new LabSdkError("INVALID_INPUT", "campaign_id must be a non-empty string");
+  }
+  return runCampaign({
+    campaign_id: request.campaign_id,
+    objective: request.objective,
+    policy: request.policy,
+    ...(request.seed === undefined ? {} : { seed: request.seed }),
+    ...(request.seal === undefined ? {} : { seal: request.seal }),
+    instrument: quadraticInstrument(request.objective),
+    agent: "dirgha-lab-sdk",
+  });
+}
+

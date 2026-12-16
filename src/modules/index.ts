@@ -120,6 +120,16 @@ export {
   type ArnikoStagedArtifact,
 } from "./arniko/artifact.js";
 export {
+  LAB_CAMPAIGN_BUNDLE_SCHEMA,
+  LAB_CAMPAIGN_MANIFEST_SCHEMA,
+  LAB_CAMPAIGN_RECEIPT_SCHEMA,
+  LAB_MODULE_VERSION,
+  LAB_OUTCOME_EVIDENCE_TYPE,
+  createLabModule,
+  type LabBundleVerifier,
+  type LabModuleOptions,
+} from "./lab/index.js";
+export {
   ABUNDANCE_AUTHORIZATION_SCHEMA,
   ABUNDANCE_EVIDENCE_SCHEMAS,
   ABUNDANCE_SETTLEMENT_SCHEMA,

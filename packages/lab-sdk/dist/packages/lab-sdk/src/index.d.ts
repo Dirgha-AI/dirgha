@@ -1,0 +1,51 @@
+/**
+ * High-level, offline Dirgha Lab SDK.
+ *
+ * The SDK composes the frozen contracts and existing lab packages. It never
+ * opens a network connection or contacts hardware.
+ * Licensed under the Apache License, Version 2.0.
+ */
+import { type CampaignObjective, type LabProtocol, type LabWorkcell, type OptimizationPolicy } from "../../lab-contracts/src/index.js";
+import { compileProtocol } from "../../lab-compiler/src/index.js";
+import { WorkcellSimulator } from "../../lab-sim/src/index.js";
+import { type ShadowCampaignInput, type ShadowCampaignReport } from "../../lab-shadow/src/index.js";
+import { type SupervisedAssayInput, type SupervisedAssayReport } from "../../lab-supervised/src/index.js";
+import { type CampaignRunResult } from "../../lab-campaign/src/index.js";
+import { type CampaignSealOptions, type CampaignVerificationOptions, type CampaignVerificationResult } from "../../lab-evidence/src/index.js";
+import { type SupervisedSample } from "./templates.js";
+export { runCli, type CliOutput } from "./cli.js";
+export { LabSdkError } from "./io.js";
+export type { LabDriver } from "../../lab-contracts/src/index.js";
+export { OfflineDriver } from "./offline-driver.js";
+export { quadraticInstrument } from "./campaign.js";
+export type { SupervisedSample } from "./templates.js";
+export type { ShadowCampaignInput, ShadowCampaignReport } from "../../lab-shadow/src/index.js";
+export type { SupervisedAssayInput, SupervisedAssayReport } from "../../lab-supervised/src/index.js";
+export { DRIVER_CONFORMANCE_SCHEMA, runDriverConformance, runSimulatedDriverConformance, validateDriverConformanceReport, certifyDriverReport, createDriverRegistry, validateDriverCertificationRecord, validateDriverRegistry, verifyDriverRegistry, type DriverConformanceCheck, type DriverConformanceOptions, type DriverConformanceReport, type DriverCertificationRecord, type DriverRegistry, type DriverRegistryVerificationReport, type SimulatedConformanceDriver, } from "../../lab-conformance/src/index.js";
+export { createProtocolPackSubmission, loadProtocolPack, reviewProtocolPack, validateProtocolPackManifest, validateProtocolPackReview, validateProtocolPackSubmission, type ProtocolPackManifest, type ProtocolPackReview, type ProtocolPackSubmission, } from "../../lab-packs/src/index.js";
+export interface SupervisedRequest extends Omit<SupervisedAssayInput, "controls"> {
+    readonly samples: readonly SupervisedSample[];
+    readonly controls?: SupervisedAssayInput["controls"];
+}
+export interface OptimizationCampaignRequest {
+    readonly campaign_id: string;
+    readonly objective: CampaignObjective;
+    readonly policy: OptimizationPolicy;
+    readonly seed?: number;
+    readonly seal?: CampaignSealOptions;
+}
+export declare function loadWorkcell(path: string): Promise<LabWorkcell>;
+export declare function loadProtocol(path: string): Promise<LabProtocol>;
+export declare function verifyEvidenceFile(path: string, options?: CampaignVerificationOptions): Promise<CampaignVerificationResult>;
+/** Write the four self-contained starter JSON files, refusing to overwrite. */
+export declare function initWorkcell(dir: string): Promise<{
+    readonly ok: true;
+    readonly directory: string;
+    readonly files: readonly string[];
+}>;
+export declare function runShadowRequest(request: ShadowCampaignInput): Promise<ShadowCampaignReport>;
+export declare function runSupervisedRequest(request: SupervisedRequest): Promise<SupervisedAssayReport>;
+/** Compile and simulate in memory; useful to callers that need incremental state. */
+export declare function checkAndCompile(protocol: LabProtocol, workcell: LabWorkcell): ReturnType<typeof compileProtocol>;
+export declare function simulateProtocol(protocol: LabProtocol, workcell: LabWorkcell): ReturnType<WorkcellSimulator["run"]>;
+export declare function runOptimizationCampaign(request: OptimizationCampaignRequest): Promise<CampaignRunResult>;

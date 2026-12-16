@@ -1,0 +1,14 @@
+{
+  "name": "@dirgha/lab-contracts",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Versioned contracts for Dirgha Lab protocols, experiments, observations, outcomes and instrument capabilities.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run --config ../../vitest.offline.config.ts tests"
+  }
+}

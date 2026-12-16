@@ -5,6 +5,7 @@
  */
 
 import { randomUUID } from "node:crypto";
+import { canonicalizeJcs, sha256Hex } from "../safety/lokahi-crypto.js";
 import type { ToolCall } from "../kernel/types.js";
 import type { ActionContextInput } from "../kernel/action-pipeline.js";
 import {
@@ -24,8 +25,8 @@ import {
   createLokahiModule,
   type LokahiBackend,
 } from "./lokahi/index.js";
+import { createLabModule } from "./lab/index.js";
 
-const PLACEHOLDER_ARGUMENTS_DIGEST = `sha256:${"0".repeat(64)}`;
 const DEFAULT_POLICY_PACK = "dirgha-cli-default/1";
 const DEFAULT_JURISDICTION = "IN";
 const DEFAULT_DATA_CLASS = "internal";
@@ -201,9 +202,13 @@ export async function createCliModuleHost(
     );
   }
 
+  const labEnabled = env["DIRGHA_LAB_MODULE"] === "1";
   const host = createModuleHost({
-    modules: [createLokahiModule({ backend, ...config.moduleOptions })],
-    requiredModules: ["lokahi"],
+    modules: [
+      createLokahiModule({ backend, ...config.moduleOptions }),
+      ...(labEnabled ? [createLabModule()] : []),
+    ],
+    requiredModules: labEnabled ? ["lokahi", "lab"] : ["lokahi"],
   });
   let shutdownPromise: Promise<void> | undefined;
   const shutdown = (): Promise<void> => {
@@ -233,7 +238,7 @@ export async function createCliModuleHost(
     shutdown,
     actionContextBuilder: (call: ToolCall): ActionContextInput => ({
       actionId: call.id,
-      argumentsDigest: PLACEHOLDER_ARGUMENTS_DIGEST,
+      argumentsDigest: `sha256:${sha256Hex(canonicalizeJcs(call.input))}`,
       arguments: call.input,
       nonce: randomUUID(),
       principal: { id: context.principalId, type: "service" },

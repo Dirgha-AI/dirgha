@@ -1,0 +1,24 @@
+[
+  {
+    "sample_id": "sample-a",
+    "kind": "protein",
+    "quantity": 1,
+    "unit": "vial",
+    "metadata": {
+      "label": "Synthetic thermostability sample A",
+      "expected_tm_c": 62.4,
+      "data_class": "synthetic"
+    }
+  },
+  {
+    "sample_id": "sample-b",
+    "kind": "protein",
+    "quantity": 1,
+    "unit": "vial",
+    "metadata": {
+      "label": "Synthetic thermostability sample B",
+      "expected_tm_c": 67.8,
+      "data_class": "synthetic"
+    }
+  }
+]

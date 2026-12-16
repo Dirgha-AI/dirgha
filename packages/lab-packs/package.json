@@ -1,0 +1,14 @@
+{
+  "name": "@dirgha/lab-packs",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Offline protocol-pack manifests, deterministic review, and local submission bundles for Dirgha Lab.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/packages/lab-packs/src/index.js",
+  "types": "./dist/packages/lab-packs/src/index.d.ts",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run --config ../../vitest.offline.config.ts tests"
+  }
+}

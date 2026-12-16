@@ -108,12 +108,29 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      # The toolchain is pinned in the script as well; the input here only keeps
+      # the runner from having to switch toolchains mid-job.
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
         with:
+          toolchain: 1.100.1
           targets: wasm32-unknown-unknown
 
-      - name: Build lokahi_gate.wasm
-        run: cargo build --release --target wasm32-unknown-unknown -p lokahi-gate
+      - name: Build lokahi_gate.wasm (reproducible)
+        run: bash scripts/build-wasm-reproducible.sh
+
+      # Standing rule (docs/release/wasm-reproducibility.md §9): one binary,
+      # one hash, one command. The release is only shippable if the reproducible
+      # build reproduces the pin that the demo and the policy already use.
+      - name: Fail if the built wasm differs from the in-tree pin
+        run: |
+          built="$(sha256sum target/wasm32-unknown-unknown/release/lokahi_gate.wasm | awk '{print $1}')"
+          pin="$(sha256sum extensions/firefox-mv3/lokahi_gate.wasm | awk '{print $1}')"
+          if [ "$built" != "$pin" ]; then
+            echo "error: built lokahi_gate.wasm sha256 $built != in-tree pin sha256 $pin" >&2
+            echo "error: the pin must be the reproducible build; update the pin, demo/policy.json and the demo digest in the same commit" >&2
+            exit 1
+          fi
+          echo "lokahi_gate.wasm sha256 $built matches the in-tree pin"
 
       - name: Stage lokahi_gate.wasm and checksum
         run: |
