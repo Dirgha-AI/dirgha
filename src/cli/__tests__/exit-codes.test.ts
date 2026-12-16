@@ -1,0 +1,159 @@
+/**
+ * Canonical CLI exit-code contract, proven by execution (docs/EXIT-CODES.md).
+ *
+ * Every case spawns the real launcher (`bin/dirgha.mjs`, the same pattern as
+ * `bin/dirgha.test.mjs`) so the observed code is the one a shell or an agent
+ * actually receives — including the launcher's own fast paths for `--help`,
+ * `--version` and `demo`, which never reach `dist/cli/main.js`.
+ *
+ * Hermetic by construction: an isolated HOME, NO_COLOR, the startup update
+ * check disabled, and provider API keys stripped from the child env. Every
+ * path exercised here exits before any model or network call, so the suite
+ * stays deterministic offline.
+ *
+ * Prerequisite: a built `dist/`. Like `bin/dirgha.test.mjs`, this suite
+ * tests the shipped launcher, and an unbuilt checkout makes the launcher
+ * refuse most verbs with exit 1 ("TypeScript CLI is not built") — a
+ * different contract. Run `npm run build` first.
+ *
+ * Location note: this lives in `src/cli/__tests__/` (vitest, hermetic-home
+ * setup, serial files) rather than `bin/exit-codes.test.mjs` (node --test)
+ * because the contract under test is `src/cli/main.ts` behaviour observed
+ * through the launcher, and the vitest offline config is the suite the
+ * repo runs by default (`npm test`).
+ */
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const repoRoot = resolve(here, "..", "..", "..");
+const cliPath = join(repoRoot, "bin", "dirgha.mjs");
+
+const sandboxHome = mkdtempSync(join(tmpdir(), "dirgha-exit-home-"));
+
+const STRIPPED_ENV = [
+  "OPENROUTER_API_KEY",
+  "ANTHROPIC_API_KEY",
+  "OPENAI_API_KEY",
+  "GEMINI_API_KEY",
+  "DEEPSEEK_API_KEY",
+  "GROQ_API_KEY",
+  "NVIDIA_API_KEY",
+  "XAI_API_KEY",
+  "MISTRAL_API_KEY",
+  "FIREWORKS_API_KEY",
+  "TOGETHER_API_KEY",
+  "DIRGHA_SESSION_ID",
+  "DIRGHA_SANDBOX_MODE",
+  "DIRGHA_SANDBOX_NETWORK",
+  "DIRGHA_MODE",
+  "DIRGHA_DEMO_GATE_PATH",
+] as const;
+
+function childEnv(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    HOME: sandboxHome,
+    USERPROFILE: sandboxHome,
+    NO_COLOR: "1",
+    DIRGHA_NO_UPDATE_CHECK: "1",
+  };
+  for (const name of STRIPPED_ENV) delete env[name];
+  return env;
+}
+
+function run(args: string[], input = "") {
+  const result = spawnSync(process.execPath, [cliPath, ...args], {
+    encoding: "utf8",
+    cwd: repoRoot,
+    timeout: 15_000,
+    env: childEnv(),
+    input,
+  });
+  return {
+    status: result.status,
+    stdout: result.stdout ?? "",
+    stderr: result.stderr ?? "",
+  };
+}
+
+describe("CLI exit-code contract (executed through bin/dirgha.mjs)", () => {
+  beforeAll(() => {
+    expect(
+      existsSync(join(repoRoot, "dist", "cli", "main.js")),
+      "dist/cli/main.js is missing — run `npm run build` before this suite (see docs/EXIT-CODES.md)",
+    ).toBe(true);
+  });
+
+  afterAll(() => {
+    rmSync(sandboxHome, { recursive: true, force: true });
+  });
+
+  it("--help exits 0 and prints usage", () => {
+    const { status, stdout, stderr } = run(["--help"]);
+    expect(status).toBe(0);
+    expect(stdout).toContain("Usage:");
+    expect(stderr).toBe("");
+  });
+
+  it("--version exits 0 and prints the package version", () => {
+    const { status, stdout, stderr } = run(["--version"]);
+    expect(status).toBe(0);
+    expect(stdout.trim()).toMatch(/^@dirgha\/code \d+\.\d+\.\d+/);
+    expect(stderr).toBe("");
+  });
+
+  it("an unknown verb near a real command exits 1 with a suggestion on stderr", () => {
+    const { status, stdout, stderr } = run(["logi"]);
+    expect(status).toBe(1);
+    expect(stdout).toBe("");
+    expect(stderr).toContain('unknown command "logi"');
+    expect(stderr).toContain('Did you mean "login"?');
+  });
+
+  it("demo --bogus exits 2 (usage)", () => {
+    const { status, stdout, stderr } = run(["demo", "--bogus"]);
+    expect(status).toBe(2);
+    expect(stdout).toBe("");
+    expect(stderr).toContain("unknown option: --bogus");
+  });
+
+  it("demo exits 0 when every proof step passes", () => {
+    // Cheap (~0.5s, offline, source-only path in the launcher). The full
+    // digest/tamper contract stays in src/demo/__tests__/offline-demo.test.mjs;
+    // this pins only the exit code through the shipped launcher.
+    const { status, stdout } = run(["demo"]);
+    expect(status).toBe(0);
+    expect(stdout).toContain("RESULT PASS");
+  });
+
+  it("submit-paper with no doi exits 1 and prints usage", () => {
+    const { status, stdout } = run(["submit-paper"]);
+    expect(status).toBe(1);
+    expect(stdout).toContain("usage: dirgha submit-paper <doi>");
+  });
+
+  it("an invalid --sandbox value is a hard error: exit 1, nothing runs", () => {
+    const { status, stdout, stderr } = run(["--sandbox=bogus", "hello prompt"]);
+    expect(status).toBe(1);
+    expect(stderr).toContain('invalid --sandbox value "bogus"');
+    // No agent run and no help dump: the prompt was refused, not executed.
+    expect(stdout).toBe("");
+  });
+
+  it("a generic subcommand's code passes through dispatch unchanged (agent --help → 0)", () => {
+    const { status, stdout } = run(["agent", "--help"]);
+    expect(status).toBe(0);
+    expect(stdout).toContain("dirgha agent");
+  });
+
+  it("--print with no prompt and empty stdin exits 1 after printing help", () => {
+    const { status, stdout } = run(["--print"], "");
+    expect(status).toBe(1);
+    expect(stdout).toContain("coding agent CLI");
+  });
+});
