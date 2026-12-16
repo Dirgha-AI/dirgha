@@ -63,6 +63,53 @@ export class WebDriverClient {
     })) as T;
   }
 
+  async invoke<T = unknown>(command: string, params: unknown = {}, timeoutMs = 20_000): Promise<T> {
+    const key = `__dirghaWebDriverInvoke_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+    await this.execute(
+      `window[${JSON.stringify(key)}] = null; ` +
+        `window.__TAURI_INTERNALS__.invoke(${JSON.stringify(command)}, ${JSON.stringify(params)})` +
+        `.then((value) => { window[${JSON.stringify(key)}] = value; }, ` +
+        `(error) => { window[${JSON.stringify(key)}] = { error: String(error) }; }); ` +
+        "return true;",
+    );
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const value = await this.execute<unknown>(
+        `return window[${JSON.stringify(key)}] ?? null;`,
+      );
+      if (value !== null) return value as T;
+      await delay(50);
+    }
+    throw new Error(`Tauri command did not complete: ${command}`);
+  }
+
+  async title(): Promise<string> {
+    const value = await this.command("GET", "/title");
+    if (typeof value !== "string") {
+      throw new Error("WebKitWebDriver returned no window title");
+    }
+    return value;
+  }
+
+  async waitForReady(timeoutMs = 20_000): Promise<void> {
+    const deadline = Date.now() + timeoutMs;
+    let lastError: unknown;
+    while (Date.now() < deadline) {
+      try {
+        await this.execute("return document.readyState;");
+        return;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (!/no such (frame|window)/i.test(message)) throw error;
+        lastError = error;
+        await delay(100);
+      }
+    }
+    throw new Error(
+      `Native WebKit frame did not become ready${lastError ? ` (${String(lastError)})` : ""}`,
+    );
+  }
+
   async findElement(using: string, value: string): Promise<string | null> {
     const result = await this.command("POST", "/elements", { using, value });
     const element = result?.[0];
