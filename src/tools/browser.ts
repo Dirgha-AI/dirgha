@@ -21,6 +21,7 @@ import { mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Tool, ToolContext } from "./registry.js";
+import { recordBrowserProof } from "./browserProof.js";
 import type { ToolResult } from "../kernel/types.js";
 
 type Action = "goto" | "click" | "screenshot" | "content" | "close";
@@ -261,7 +262,7 @@ export const browserTool: Tool = {
   },
   async execute(
     rawInput: unknown,
-    _ctx: ToolContext,
+    ctx: ToolContext,
   ): Promise<ToolResult<BrowserOutput>> {
     const input = rawInput as Input;
     if (!input || typeof input.action !== "string") {
@@ -278,22 +279,55 @@ export const browserTool: Tool = {
     }
 
     try {
+      let result: ToolResult<BrowserOutput>;
       switch (input.action) {
         case "goto":
-          return await doGoto(input);
+          result = await doGoto(input);
+          break;
         case "click":
-          return await doClick(input);
+          result = await doClick(input);
+          break;
         case "screenshot":
-          return await doScreenshot(input);
+          result = await doScreenshot(input);
+          break;
         case "content":
-          return await doContent(input);
+          result = await doContent(input);
+          break;
         case "close":
-          return await doClose();
+          result = await doClose();
+          break;
         default:
           return fail(
             `unknown action: ${String((input as { action: unknown }).action)}`,
           );
       }
+      // Proof manifests are best-effort: a failure to record one must
+      // never fail the browser action itself.
+      if (
+        !result.isError &&
+        (input.action === "screenshot" || input.action === "content")
+      ) {
+        const output = result.data;
+        try {
+          await recordBrowserProof({
+            sessionId: ctx.sessionId || "unknown",
+            action: output?.action ?? input.action,
+            url: output?.url ?? "",
+            title: output?.title ?? "",
+            path: output?.path ?? "",
+            contentPreview:
+              input.action === "content"
+                ? result.content.slice(0, 1_000)
+                : undefined,
+          });
+        } catch (err) {
+          ctx.log?.(
+            "warn",
+            `browser proof recording failed: ${(err as Error).message}`,
+          );
+        }
+      }
+      return result;
     } catch (err) {
       return fail(`browser ${input.action} failed: ${(err as Error).message}`);
     }

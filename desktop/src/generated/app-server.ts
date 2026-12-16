@@ -173,6 +173,8 @@ export interface MethodParams {
   "workflow/respond": WorkflowRespondParams;
   "artifact/list": ThreadReadParams;
   "artifact/read": ArtifactReadParams;
+  "browser/proof/list": BrowserProofListParams;
+  "browser/proof/read": BrowserProofReadParams;
   "approval/respond": ApprovalRespondParams;
   "event/replay": EventReplayParams;
   "file/list": FileListParams;
@@ -741,6 +743,12 @@ export interface ArtifactReadParams {
   /** Resume position for progressive reads; omitted starts a fresh read. */
   offset?: number;
 }
+export interface BrowserProofListParams {
+  limit?: number;
+}
+export interface BrowserProofReadParams {
+  id: string;
+}
 export interface ApprovalRespondParams {
   approvalId: string;
   decision: ApprovalDecision;
@@ -1037,6 +1045,10 @@ export interface MethodResults {
     directory: boolean;
     nextOffset?: number | null;
   };
+  "browser/proof/list": {
+    proofs: BrowserProofSummary[];
+  };
+  "browser/proof/read": BrowserProofDetail;
   "approval/respond": {
     approval: Approval;
   };
@@ -2452,6 +2464,23 @@ export interface Artifact {
   byteSize: number | null;
   metadata: JsonObject;
   createdAt: string;
+}
+export interface BrowserProofSummary {
+  id: string;
+  sessionId: string;
+  action: string;
+  url: string;
+  title: string;
+  /** Basename of the screenshot file, or "" when none was recorded. */
+  path: string;
+  createdAt: string;
+  contentPreview?: string;
+}
+export interface BrowserProofDetail {
+  proof: BrowserProofSummary;
+  /** Base64 screenshot data, or null when unavailable (see reason). */
+  screenshot: string | null;
+  reason: string | null;
 }
 export interface Event {
   eventId: string;

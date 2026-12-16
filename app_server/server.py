@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from .browser_proof import list_proofs, read_proof
 from .errors import RpcError
 from .kernel import KernelClient
 from .plugins import PluginCatalog
@@ -99,6 +100,12 @@ class AppServer:
                 version=params.get("version"),
                 offset=params.get("offset"),
             )
+        if method == "browser/proof/list":
+            return {"proofs": list_proofs(params.get("limit"))}
+        if method == "browser/proof/read":
+            if "id" not in params:
+                raise RpcError(-32602, "browser/proof/read requires id")
+            return read_proof(params["id"])
         if method == "plugins/list":
             return self._plugins.list()
         if method == "plugins/add":
