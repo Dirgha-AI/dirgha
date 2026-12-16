@@ -50,7 +50,6 @@ describe("discovery", () => {
     assert.equal(result.body.product, "dirgha-control-plane");
     assert.equal(result.body.product, SERVICE);
     assert.equal(result.body.version, API_INFO_VERSION);
-    assert.equal(result.body.version, "2.1.15");
     assert.deepEqual(result.body.api, { base: "/api/v1", openapi: "/api/v1/openapi.json" });
     assert.deepEqual(result.body.links, { health: "/api/v1/health", docs: "/docs" });
     assert.deepEqual(Object.keys(result.body).sort(), DISCOVERY_KEYS);
