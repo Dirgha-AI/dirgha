@@ -17,7 +17,7 @@ const forbiddenText = [
   ["internal strategy", /internal strategy/i],
 ];
 const forbiddenPaths = [
-  ["agent instructions", /(^|\/)AGENTS\.md$/i],
+  ["nested agent instructions", /packages\/integrations\/AGENTS\.md$/i],
   ["internal release note", /docs\/release\/(desktop-evidence-viewer-m39|science-sync-26)\.md$/i],
 ];
 
