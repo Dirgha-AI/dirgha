@@ -1,0 +1,8 @@
+{
+  "source": "https://github.com/HKUDS/DeepCode",
+  "commit": "54f8a5d97aac1a9bd59ec8e3560adca80788cb9e",
+  "version": "2.5.0",
+  "license": "MIT",
+  "importRewrite": "Absolute app_server/core/workflows/cli imports are namespaced under app_server._upstream.",
+  "filesRewritten": 286
+}
