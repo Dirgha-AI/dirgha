@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { App } from "./App";
 import { ConfirmHost } from "./components/ConfirmHost";
-import { BrowserRuntime } from "./rpc/browserRuntime";
+import { createClientRuntime } from "./rpc/adapter";
 import { ServerFolderPicker } from "./ServerFolderPicker";
 import styles from "./webShell.module.css";
 
@@ -16,7 +16,7 @@ export function BrowserShell() {
   const [notice, setNotice] = useState<string | null>(null);
   const [runtime] = useState(
     () =>
-      new BrowserRuntime({
+      createClientRuntime("browser", {
         // The build id is a web-mode define; the dev server runs without it.
         buildId:
           typeof __WEB_BUILD_ID__ === "undefined" ? "dev" : __WEB_BUILD_ID__,

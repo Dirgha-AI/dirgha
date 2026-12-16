@@ -1,6 +1,6 @@
 # Transport — one typed client, two hosts
 
-Status: **unified contract (W96, 2026-12-16)**. The desktop UI talks to the
+Status: **unified contract (2026-12-16)**. The desktop UI talks to the
 app server through one typed interface, `ClientRuntime`
 (`desktop/src/rpc/contracts.ts`), regardless of which host it runs on.
 Two adapters implement it:

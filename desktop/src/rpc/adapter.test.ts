@@ -1,5 +1,5 @@
 /**
- * Transport parity contract tests (W96).
+ * Transport parity contract tests.
  *
  * Scope: fake transports only — a mocked Tauri invoke channel for the
  * native adapter and a mocked WebSocket for the browser adapter. No live
@@ -205,6 +205,7 @@ describe("transport parity (fake transports)", () => {
     expect(createClientRuntime("browser", {
       chooseDirectory: async () => null,
     })).toBeInstanceOf(BrowserRuntime);
+    // @ts-expect-error browser construction requires its host options.
     expect(() => createClientRuntime("browser")).toThrow(
       "requires browser options",
     );
@@ -288,6 +289,14 @@ describe("transport parity (fake transports)", () => {
     });
     expect(webError.code).toBe(nativeError.code);
     expect(webError.retryable).toBe(nativeError.retryable);
+  });
+
+  it("does not mark an unknown native rejection retryable", async () => {
+    invokeMock.mockRejectedValueOnce(new Error("IPC channel closed"));
+    const error = await errorShape(
+      createClientRuntime("desktop").request("settings/update", { patch: {} }),
+    );
+    expect(error).toMatchObject({ code: "RPC_ERROR", retryable: false });
   });
 
   it("keeps genuinely unavailable capabilities typed, never faked", async () => {

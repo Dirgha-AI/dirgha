@@ -85,7 +85,7 @@ export function normalizeTransportError(error: unknown): TransportError {
   return new TransportError(
     TRANSPORT_ERROR_CODES.RPC_ERROR,
     error instanceof Error ? error.message : String(error),
-    true,
+    false,
   );
 }
 

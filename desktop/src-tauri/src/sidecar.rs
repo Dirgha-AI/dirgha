@@ -404,11 +404,17 @@ impl RpcBridge {
                     Err(result_unknown(method))
                 }
             }
-            Err(mpsc::RecvTimeoutError::Disconnected) => Err(BridgeError::new(
-                "CONNECTION_LOST",
-                "the App Server response channel closed",
-                true,
-            )),
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                if safe {
+                    Err(BridgeError::new(
+                        "CONNECTION_LOST",
+                        "the App Server response channel closed",
+                        true,
+                    ))
+                } else {
+                    Err(result_unknown(method))
+                }
+            }
         }
     }
 

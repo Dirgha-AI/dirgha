@@ -111,6 +111,14 @@ export function detectHostKind(): HostKind {
 
 /** Build the typed client for the given host transport. */
 export function createClientRuntime(
+  kind: "desktop",
+  browserOptions?: undefined,
+): ClientRuntime;
+export function createClientRuntime(
+  kind: "browser",
+  browserOptions: BrowserOptions,
+): BrowserRuntime;
+export function createClientRuntime(
   kind: HostKind,
   browserOptions?: BrowserOptions,
 ): ClientRuntime {
