@@ -289,6 +289,7 @@ Roles: `owner` > `admin` > `approver` > `viewer`.
 | POST | `/api/v1/traces/ingest` | approver | Store a trace bundle, with a real verification result. |
 | POST | `/api/v1/traces/verify` | any | Verify an uploaded bundle offline. |
 | GET | `/api/v1/traces?workspaceId=` | viewer | Ledger with valid/invalid counts. |
+| GET | `/api/v1/traces/export?workspaceId=` | admin | Audit bundle in JSON or NDJSON, with `x-dirgha-bundle-digest`. |
 | GET | `/api/v1/traces/:id` | viewer | One bundle with entries and public key. |
 | POST | `/api/v1/scans/ingest` | approver | SARIF / CycloneDX / arniko JSON / OpenVEX / CSAF. |
 | GET | `/api/v1/scans?workspaceId=` | viewer | Findings grouped by the six evidence states. |
@@ -301,6 +302,25 @@ Roles: `owner` > `admin` > `approver` > `viewer`.
 | GET | `/api/auth/callback/google` | — | Google callback, same contract. |
 | POST | `/api/v1/leads` | — | Lead capture, idempotent per `(email, source)`. |
 | GET | `/api/v1/local/models` | — | Discover Ollama / llama-server / vLLM on loopback. |
+
+## Audit export and retention
+
+`GET /api/v1/traces/export?workspaceId=…` exports one workspace's trace ledger
+as a `dirgha.audit-export.v1` bundle. It requires the `admin` role (or `owner`).
+`format=json` is the default; `format=ndjson` returns
+`application/x-ndjson` with one header line, one line per trace and one footer
+line. Both formats return the `x-dirgha-bundle-digest` header: in JSON it equals
+the body's `bundleDigest`, and in NDJSON the same digest appears in the header
+and footer lines. When a workspace signing key is available the bundle is
+Ed25519-signed; otherwise it is explicitly marked `unsigned-digest-only`.
+
+Traces are append-only at the API layer: there is no trace delete route and no
+trace TTL or deletion job. In the on-prem container the SQLite file lives on the
+`dirgha-data` volume at `/data/dirgha.db` through `DIRGHA_DB_PATH`. Back it up by
+taking a volume snapshot. The retention period is the deployment's backup
+policy, not an in-product trace-retention setting; the pilot retention purge
+does not delete trace rows. For legal hold, export and preserve the bundle and
+its digest before decommissioning the workspace or its storage.
 
 ## Pilot OS
 
