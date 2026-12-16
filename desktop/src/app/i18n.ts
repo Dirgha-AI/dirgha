@@ -1154,6 +1154,7 @@ const ZH_CN: Record<string, string> = {
   "app.loading.workflow": "正在加载工作流控件…",
   "app.loading.workspace": "正在加载工作区…",
   "app.loading.review": "正在加载审查…",
+  "app.startup.connecting": "正在连接本地应用服务器…",
   "app.reviewPanel": "审查面板",
   // Confirm dialogs
   "confirm.fullAccess.title": "启用完全访问？",

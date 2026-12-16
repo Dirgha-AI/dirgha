@@ -1,5 +1,5 @@
 import { Menu, MessageSquarePlus, RotateCw } from "lucide-react";
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { modKey } from "./platform/modKey";
@@ -33,10 +33,21 @@ import { SessionFolderContext } from "./features/thread/sessionFolder";
 import type { SkillInfo } from "./generated/app-server";
 import type { ClientRuntime } from "./rpc/contracts";
 import { initI18n } from "./app/i18n";
+import {
+  getStartupTimingFile,
+  markStartupPhase,
+  serializeStartupTiming,
+} from "./app/startupTiming";
+import { StartupSkeleton } from "./features/shell/StartupSkeleton";
 import styles from "./App.module.css";
 
 // Idempotent: tests render <App> directly without main.tsx.
 initI18n();
+
+// Startup timing (W73): boot mark at module start — the earliest point this
+// bundle runs. Connect/ready marks live in App below; budgets and the
+// measurement run are in docs/release/desktop-startup-budget.md.
+markStartupPhase("boot");
 
 const SidePane = lazy(() =>
   import("./features/shell/SidePane").then((module) => ({
@@ -126,6 +137,25 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
   // The project whose "Trust folder" confirmation is open, if any.
   const [trustPromptFor, setTrustPromptFor] = useState<string | null>(null);
   const { state, selectedProject, selectedThread } = controller;
+  // Startup timing (W73): connect when runtime status work begins (App's
+  // mount is that point — the controller effect subscribes and calls
+  // runtime.status() from here), ready on the first ready phase. Marks are
+  // idempotent, so StrictMode/reconnect cannot move the boot → ready window.
+  useEffect(() => {
+    markStartupPhase("connect");
+  }, []);
+  const startupReadyMarked = useRef(false);
+  useEffect(() => {
+    if (state.runtime.phase !== "ready" || startupReadyMarked.current) return;
+    startupReadyMarked.current = true;
+    markStartupPhase("ready");
+    const timingFile = getStartupTimingFile();
+    if (timingFile) {
+      console.info(
+        `[dirgha] startup timing → ${timingFile}: ${serializeStartupTiming()}`,
+      );
+    }
+  }, [state.runtime.phase]);
   const activeTurn = latestExecutingTurn(state.turns, selectedThread?.id);
   const queuedTurns = state.turns
     .filter(
@@ -180,6 +210,12 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
                 )
               : null;
   const showingThreads = ui.destination === "threads";
+  // While the runtime connects, the workspace shows the startup skeleton
+  // instead of flashing the empty/onboarding shell. An error keeps the real
+  // shell so RuntimeNotice stays visible; stopped/crashed are offline states,
+  // never the skeleton.
+  const startupConnecting =
+    state.runtime.phase === "starting" && state.error === null;
   // Pane chrome (T-235): expanding the thread pane takes the whole shell row,
   // and a collapsed sidebar unmounts the same way. On a narrow window the
   // sidebar is a drawer, never collapsed, so its menu button keeps working.
@@ -348,7 +384,9 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
           onRestart={() => void controller.restartRuntime()}
           onDismissError={controller.dismissError}
         />
-        {showingThreads ? (
+        {startupConnecting ? (
+          <StartupSkeleton />
+        ) : showingThreads ? (
           <>
             <div className={styles.chromeRow}>
               <TabStrip
