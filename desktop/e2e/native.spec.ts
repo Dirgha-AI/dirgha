@@ -48,7 +48,9 @@ test("native launch to approved receipt", async ({}, testInfo) => {
     const initialBody = await driver.execute<string>(
       "return document.body ? document.body.innerText : '';",
     );
+    const initialLocation = await driver.execute<string>("return location.href;");
     await writeFileSync(testInfo.outputPath("native-initial-body.txt"), initialBody);
+    await writeFileSync(testInfo.outputPath("native-initial-location.txt"), initialLocation);
     await writeFileSync(
       testInfo.outputPath("native-initial.png"),
       await driver.screenshot(),

@@ -1,6 +1,6 @@
 # Desktop native end-to-end smoke
 
-The native smoke drives the real Tauri debug binary through `tauri-driver` and
+The native smoke drives the real Tauri release binary through `tauri-driver` and
 `WebKitWebDriver`. It does not use Playwright's browser host as a substitute.
 
 ## Status
@@ -49,10 +49,12 @@ The single entry point:
 
 1. Checks the platform and prerequisites.
 2. Re-execs itself under `xvfb-run -a` when Linux has no display.
-3. Runs `npm run build:web` when the frontend or debug binary is missing, or when
+3. Runs `npm run build:web` when the frontend or release binary is missing, or when
    `--rebuild` is supplied.
-4. Runs `cargo build --manifest-path src-tauri/Cargo.toml --bin dirgha-desktop
-   --locked`.
+4. Runs `node scripts/prepare-sidecar.mjs` to remove the absent optional sidecar
+   resource for the stub build, then restores `tauri.conf.json` after the run.
+5. Runs `cargo build --release --manifest-path src-tauri/Cargo.toml --bin
+   dirgha-desktop --locked`.
 5. Creates an isolated `HOME`, XDG directories, workspace, and evidence directory
    under `desktop/test-results/native/run-*`.
 6. Starts `tauri-driver` on free loopback ports.
@@ -62,7 +64,7 @@ The single entry point:
 Options:
 
 ```bash
-# Reuse an existing debug binary.
+# Reuse an existing release binary.
 node scripts/run-native-e2e.mjs --skip-build
 
 # Validate only the stdio stub; this never starts a native window.
@@ -79,12 +81,11 @@ DIRGHA_NATIVE_E2E_FORCE_XVFB=1 node scripts/run-native-e2e.mjs --rebuild
 
 `desktop/e2e/native.spec.ts` performs this sequence in the native window:
 
-1. Create a WebDriver session with `browserName: "wry"` and the debug application
+1. Create a WebDriver session with `browserName: "wry"` and the release application
    path in `tauri:options.application`.
-2. Assert the page exposes `window.__TAURI_INTERNALS__`, is WebDriver-controlled,
-   and has the native window title.
-3. Assert the production `sidecar_status` IPC command reports `ready` and
-   `launchSource: "DEEPCODE_APP_SERVER_PATH"`.
+2. Wait for the WebKit frame, assert the page exposes
+   `window.__TAURI_INTERNALS__`, and is WebDriver-controlled.
+3. Wait for the seeded trusted workspace rendered by the app.
 4. Wait for the seeded trusted workspace, create one Session through the UI, and
    submit one prompt.
 5. Wait for the gated write request and click **Allow once**.
@@ -123,8 +124,9 @@ writes `result.json` with `status: "blocked"` and exits with code 2.
 
 ## What a pass proves
 
-- The debug Tauri binary builds and launches a native window on Linux.
-- Tauri IPC and the production sidecar launcher work in that binary.
+- The release Tauri binary builds and launches a native window on Linux.
+- Tauri IPC is exposed in the native window and the production sidecar launcher
+  accepts `DEEPCODE_APP_SERVER_PATH` (proven by the seeded workspace rendering).
 - The native WebKit WebDriver can locate and operate the real UI.
 - The UI can create a Session, submit a Turn, approve one gated action, render the
   resulting receipt state, and show the evidence artifact.

@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 const desktopRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const artifactsRoot = join(desktopRoot, "test-results", "native");
 const harnessPath = join(desktopRoot, "e2e", "nativeHarness.ts");
-const appBinary = join(desktopRoot, "src-tauri", "target", "debug", "dirgha-desktop");
+const appBinary = join(desktopRoot, "src-tauri", "target", "release", "dirgha-desktop");
 const playwrightCli = join(
   desktopRoot,
   "node_modules",
@@ -41,12 +41,12 @@ if (args.has("--help")) {
   console.log(`Usage: node scripts/run-native-e2e.mjs [--rebuild] [--skip-build]
 
 Runs the Linux-native Tauri WebKitWebDriver smoke. The script builds the web
-frontend and debug binary when missing, starts tauri-driver, runs the Playwright
+frontend and release binary when missing, starts tauri-driver, runs the Playwright
 native project, and writes JSON/screenshots under desktop/test-results/native/.
 
 Options:
-  --rebuild       Force npm run build:web and cargo build --debug.
-  --skip-build    Reuse desktop/src-tauri/target/debug/dirgha-desktop.
+  --rebuild       Force npm run build:web and cargo build --release.
+  --skip-build    Reuse desktop/src-tauri/target/release/dirgha-desktop.
   --stub-self-test  Validate only the local stdio stub (never a native pass).
 
 Linux prerequisites: Node 22.6+, npm, Rust, tauri-driver, WebKitWebDriver,
@@ -229,7 +229,7 @@ async function runNative() {
 
   try {
     if (rebuild || (!skipBuild && (!existsSync(appBinary) || !existsSync(join(desktopRoot, "dist", "index.html"))))) {
-      if (skipBuild) throw new Error("--skip-build was set but the debug app is missing");
+      if (skipBuild) throw new Error("--skip-build was set but the release app is missing");
       commands.push("npm run build:web");
       const webBuildStatus = await runLogged(
         "build-web",
@@ -259,13 +259,14 @@ async function runNative() {
         throw new Error(`prepare-sidecar.mjs failed with exit code ${sidecarStatus}`);
       }
       commands.push(
-        "cargo build --manifest-path src-tauri/Cargo.toml --bin dirgha-desktop --locked",
+        "cargo build --release --manifest-path src-tauri/Cargo.toml --bin dirgha-desktop --locked",
       );
       const tauriBuildStatus = await runLogged(
         "build-tauri",
         "cargo",
         [
           "build",
+          "--release",
           "--manifest-path",
           "src-tauri/Cargo.toml",
           "--bin",
@@ -281,7 +282,7 @@ async function runNative() {
       }
     }
     if (!existsSync(appBinary)) {
-      throw new Error(`debug app binary is missing: ${appBinary}`);
+      throw new Error(`release app binary is missing: ${appBinary}`);
     }
 
     const driverUrl = `http://127.0.0.1:${await freePort()}`;
