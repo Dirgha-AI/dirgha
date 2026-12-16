@@ -65,6 +65,8 @@ jobs:
         run: npm test
       - name: Coverage gate (safety, auth, providers)
         run: npm run test:coverage
+      - name: Public package hygiene
+        run: npm run test:pack-hygiene
       - name: Packaged-install smoke test
         run: npm run test:pack
 

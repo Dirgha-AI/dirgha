@@ -111,7 +111,7 @@ The existing Opentrons adapter defaults to shadow mode and supports only safety 
 
 ## Schema alignment
 
-The request documents match the Wave 6 SDK's actual TypeScript input shapes:
+The request documents match the Lab SDK's actual TypeScript input shapes:
 
 - `ShadowCampaignInput`: `campaign_id`, complete `workcell`, complete `protocol`, optional simulation options, agent, and seal;
 - `SupervisedRequest`: `campaign_id`, `approval_ref`, complete simulated `workcell`, complete `protocol`, sample registrations, optional controls, agent, and seal;

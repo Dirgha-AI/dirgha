@@ -1,4 +1,4 @@
-# Desktop startup budget (W73)
+# Desktop startup budget
 
 Goal: make desktop startup measurable and eliminate the blank/janky first
 paint while the runtime connects.

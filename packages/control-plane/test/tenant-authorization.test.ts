@@ -1,5 +1,5 @@
 /**
- * Cross-tenant authorization regressions for W99.
+ * Cross-tenant authorization regressions.
  *
  * Every probe uses two real users and two real workspaces. Positive controls
  * prove the authorized path still works before a negative probe closes the
