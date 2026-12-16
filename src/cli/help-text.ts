@@ -55,6 +55,7 @@ Subcommands:
                                       real policy verdicts, verified trace
   web [--port=<n>] [--json]           Read-only localhost dashboard (audit /
                                       cost / ledger), never binds 0.0.0.0
+  completion <bash|zsh|fish>          Print a shell completion script
 
 Options:
   -m, --model <id>                    Model id (default from config)
