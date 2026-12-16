@@ -241,6 +241,91 @@ member with a reason, and the returned state equals the input state. There is
 no partial write. Only a successful operation returns an updated state, which
 the caller persists with `saveFleetUpdateState`.
 
+## Update channel and fleet update agent
+
+A file-backed transport and a polling agent sit on top of the local
+apply/rollback primitives. There is still no network and no OTA.
+
+`UpdateChannel` is the transport interface:
+
+```ts
+interface ReleaseEntry { release_id: string; version: string; published_at: string }
+
+interface UpdateChannel {
+  channel_id: string;
+  list(): Promise<ReleaseEntry[]>;
+  fetch(release_id: string): Promise<SealedFleetRelease>;
+}
+```
+
+`FileUpdateChannel` is the only implementation. It reads a local directory of
+sealed release JSON files plus an `index.json`:
+
+```json
+{
+  "schema": "dirgha.lab.fleet-update-channel/1",
+  "channel_id": "channel-1",
+  "releases": [
+    { "release_id": "release-1.2.0", "version": "1.2.0", "file": "release-1.2.0.json" }
+  ]
+}
+```
+
+The index is read and validated when the channel is constructed: schema,
+channel ID, strict semver versions, unique release IDs, and release file paths
+that are relative and stay inside the directory. `list()` returns entries
+sorted by semver descending (release ID breaks ties), with `published_at`
+taken from each sealed manifest's `created_at`. `fetch()` refuses unknown IDs,
+unreadable files, malformed envelopes, and a sealed manifest whose release ID
+or version disagrees with the index. It does not verify the HMAC - that is the
+agent's job.
+
+`FleetUpdateAgent` ties a channel to the durable update state:
+
+```ts
+const agent = new FleetUpdateAgent({
+  channel: new FileUpdateChannel({ directory: "/srv/fleet-channel" }),
+  hmacKey,
+  statePath: "/srv/fleet-state/fleet-state.json",
+  healthCheck: async (state) => probeFleet(state), // optional
+  now: () => new Date(),                           // optional
+});
+const report = await agent.poll();
+```
+
+`poll()` returns:
+
+```ts
+{
+  schema: "dirgha.lab.fleet-update-agent/1",
+  ok: boolean,
+  action: "noop" | "applied" | "rolled_back" | "refused",
+  release_id?: string,
+  from_versions?: Record<string, string>,
+  to_versions?: Record<string, string>,
+  reason?: string
+}
+```
+
+One poll:
+
+1. lists the channel and selects the highest semver release;
+2. is a `noop` when every member of that release already records its target
+   version (idempotent re-poll);
+3. fetches the release and verifies the HMAC and manifest; a tampered
+   envelope, a mismatched index entry or a release that would downgrade a
+   member is `refused` before the state is touched;
+4. backs the previous state up to `<statePath>.backup`, applies the release,
+   and runs `healthCheck` on the new state;
+5. restores the backup and reports `rolled_back` when the health check returns
+   false or throws. The backup is removed after a successful apply and after a
+   rollback.
+
+`ok` is true only for `noop` and `applied`. A refusal never writes state, and
+a rollback leaves the state file exactly as it was before the poll. If no
+state file exists yet, the agent starts from an empty state, and a rollback
+removes the file it created.
+
 ## Key custody warning
 
 The `hmac-sha256-dev` scheme is a **development-grade integrity check**, not a
@@ -257,10 +342,16 @@ publisher identity. Anyone holding the shared key can produce a valid seal.
 
 Fleet operations stop at local artifacts, local state and plans:
 
-- the registry, reports, manifests, sealed envelopes, update states and
-  rollback plans are plain JSON values produced locally;
+- the registry, reports, manifests, sealed envelopes, update states,
+  rollback plans and update-channel indexes are plain JSON values produced
+  locally;
 - `applyFleetRelease` and `rollbackFleetRelease` update only the local state
   record: they download nothing, contact no member and flash no hardware;
+- the update channel is **file-backed transport only**: it reads sealed
+  release files from a local directory. It performs no network access and has
+  no registry, mirror or remote endpoint. The fleet update agent applies a
+  verified release to the local state and health-checks the result; it
+  contacts no member;
 - no function in this package pushes, publishes or deploys a release;
 - real OTA to physical hardware - artifact transfer, installation, reboot and
   post-update verification - is **out of scope and human-gated**, and must go
@@ -280,7 +371,14 @@ aggregation with missing/degraded/unavailable drivers, calibration buckets,
 seal/verify round trips, tamper rejection, rollback plans and refusals, semver
 precedence and malformed input, plus update-state validation, atomic save/load,
 apply success and downgrade/workcell refusals, tampered signatures, rollback
-success and version mismatch, corrupt-backup restore refusal and crash safety:
+success and version mismatch, corrupt-backup restore refusal and crash safety.
+Wave 13 adds update-channel tests (semver-descending listing, published
+timestamps, fetch and unknown IDs, malformed index/files, duplicate release
+IDs, path escapes, invalid versions, empty channels) and fleet-update-agent
+tests (highest-release apply, initial state creation, idempotent re-poll,
+downgrade and tamper refusals with unchanged state, wrong key, rollback on a
+failed or thrown health check, rollback with no previous state, backup
+cleanup, empty channel, channel failure, corrupt state and option validation):
 
 ```bash
 npx vitest run --config vitest.offline.config.ts packages/lab-fleet/tests
