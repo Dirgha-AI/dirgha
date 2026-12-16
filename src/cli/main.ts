@@ -106,15 +106,6 @@ async function main(): Promise<void> {
     exit(0);
   }
 
-  // Unknown flags are ignored (passthrough verbs such as science/lab forward
-  // their tail argv untouched), but never silently: before the strict parser,
-  // `--bogus prompt` ate the prompt as the flag's value with no trace.
-  if (unknownFlags.length > 0 && !flags.help && !flags.h) {
-    const shown = unknownFlags.map((f) => (f.length === 1 ? `-${f}` : `--${f}`)).join(", ");
-    process.stderr.write(
-      `dirgha: warning: unknown flag(s) ${shown} (ignored; they do not take a value)\n`,
-    );
-  }
 
   // Sandbox policy flags: `--sandbox=<off|auto|strict>` plus the network
   // opt-in/out switches `--sandbox-allow-network` /
@@ -427,6 +418,20 @@ async function main(): Promise<void> {
   // Stage 2: agent-loop modules. Loaded only after every subcommand
   // dispatch above has had its chance to exit, so subcommand-only
   // invocations never pay for the tools/providers/TUI graph.
+  //
+  // Unknown flags warn HERE, on the fall-through prompt path only: every
+  // dispatched verb above receives its raw argv tail and parses its own
+  // flags (demo --offline, keys --raw, ...), so warning at top level would
+  // false-alarm on legitimate verb flags. On this path the top-level parse
+  // is the parse that counts, and `--bogus "prompt"` must say so instead
+  // of silently treating the flag as a value carrier.
+  if (unknownFlags.length > 0 && !flags.help && !flags.h) {
+    const shown = unknownFlags.map((f) => (f.length === 1 ? `-${f}` : `--${f}`)).join(", ");
+    process.stderr.write(
+      `dirgha: warning: unknown flag(s) ${shown} (ignored; they do not take a value)\n`,
+    );
+  }
+
   // Stage-1 startup services run first (T-395): BYOK hydration must precede
   // config/provider resolution on the prompt path, as it did when Stage 1
   // was unconditional.
