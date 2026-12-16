@@ -3,6 +3,13 @@
 One image, three templates. The image is identical everywhere; only the way the
 platform supplies a secret and a volume differs.
 
+## Single VM (Docker Compose)
+
+For a first deployment on one host — a pilot, a trial, or a single-tenant
+install — use [`compose/`](compose/README.md): one container, the database on a
+named volume, and one required secret. It is a reference topology, not HA:
+one replica, one writer, and the volume must be backed up on a schedule.
+
 | | AWS | Azure | Google Cloud |
 |---|---|---|---|
 | Template | `aws/ecs-task-definition.json` | `azure/container-app.yaml` | `gcp/cloud-run.yaml` |

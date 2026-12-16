@@ -1,0 +1,87 @@
+# Single-host reference deployment for the Dirgha Control Plane.
+#
+# One container on one VM, with the SQLite database on a named volume. This is
+# a reference topology, not a cluster: one replica, one writer, no failover.
+# Nothing here survives the loss of the host or the volume, so /data must be
+# backed up on a schedule (deploy/compose/README.md, "Backup and restore").
+#
+#   cp .env.example .env       # then set DIRGHA_MASTER_KEY
+#   docker compose up -d --build
+#
+# The image is built from deploy/Dockerfile with this repository's root as the
+# context, because that is where the Dockerfile expects packages/control-plane.
+# `.dockerignore` narrows the context to that one package, so neither this file
+# nor the .env beside it is ever sent to the builder or baked into a layer.
+
+name: dirgha
+
+services:
+  control-plane:
+    build:
+      context: ../..
+      dockerfile: deploy/Dockerfile
+    # A local tag: there is no published image to pull for this topology, so
+    # `docker compose up -d --build` is the only way to get this container.
+    image: dirgha/control-plane:local
+    restart: unless-stopped
+
+    # A minimal init reaps orphaned children and forwards SIGTERM, so
+    # `docker compose stop` gives SQLite a clean shutdown instead of a kill.
+    init: true
+
+    # Credentials come from .env, which is gitignored (.gitignore: `.env`).
+    # Never move a real key into this file.
+    env_file:
+      - .env
+
+    # Plain configuration, not secrets. These restate the image's documented
+    # defaults so the deployment is readable without opening the Dockerfile,
+    # and DIRGHA_REQUIRE_DEPLOY_ENV=1 makes a missing master key a named
+    # startup refusal (exit 78) instead of a failure on the first request.
+    environment:
+      DIRGHA_REQUIRE_DEPLOY_ENV: "1"
+      HOST: "0.0.0.0"
+      PORT: "4100"
+      DIRGHA_DB_PATH: /data/dirgha.db
+
+    ports:
+      - "4100:4100"
+
+    volumes:
+      - dirgha-data:/data
+
+    # The image writes only to /data; the rest of the filesystem can stay
+    # read-only. Node still resolves a temporary directory, so /tmp is a small
+    # noexec tmpfs. This is the same shape scripts/cloud-smoke.sh runs.
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+
+    # Docker's own probe against the app's real liveness route. The distroless
+    # runtime has no shell and no curl, so the node binary itself makes the
+    # request and exits non-zero on any refusal.
+    healthcheck:
+      test:
+        - CMD
+        - /nodejs/bin/node
+        - -e
+        - "fetch('http://127.0.0.1:4100/api/v1/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      # Generous: the first start creates the SQLite schema and WAL files.
+      start_period: 20s
+
+    # A single VM has one disk. Without a cap, json-file logs can fill it and
+    # take the database down with them.
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  # The image stages /data as 65532:65532, and a new named volume inherits that
+  # ownership from the image, which is what lets the non-root container write
+  # dirgha.db plus SQLite's -wal and -shm files.
+  dirgha-data:
