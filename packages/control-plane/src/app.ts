@@ -7,6 +7,7 @@
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { ApiError, notFound } from "./http/errors.ts";import { MethodNotAllowed, Router, type RouteResult } from "./http/router.ts";
+import { buildOpenApiDocument } from "./http/openapi.ts";
 import { parseCookies } from "./http/cookies.ts";
 import type { AppContext, RequestContext } from "./http/context.ts";
 import type { AppConfig } from "./config.ts";
@@ -90,6 +91,15 @@ export function createApp(options: CreateAppOptions): ControlPlaneApp {
   const ctx: AppContext = { config: options.config, repo: options.repo, events, router, now, metrics, alerts };
   const staticFiles = options.config.staticDir ? createStaticHandler(options.config.staticDir) : null;
   registerRoutes(router, ctx);
+  // The published schema is built from the live table, after every slice has
+  // registered, so it describes the server that is answering. It is public on
+  // purpose: it is a description of the API, not data from it, and an
+  // integrator who cannot read it cannot generate a client.
+  router.get("/api/v1/openapi.json", () => ({
+    status: 200,
+    body: buildOpenApiDocument(router.describe()),
+    headers: { "cache-control": "public, max-age=300" },
+  }));
 
   const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const startedAt = Date.now();
