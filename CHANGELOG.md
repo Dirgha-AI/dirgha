@@ -1,5 +1,44 @@
 # Dirgha CLI - Changelog
 
+## [2.1.14] - 2026-12-16
+
+Patch release. Desktop checkpoints, browser proof artifacts, startup-state
+quality, native e2e, and the app-server contract inventory.
+
+### Added
+
+- Desktop checkpoint timeline: list, preview, delete, and additive restore of
+  session checkpoints. Restore appends a marker and snapshot messages to the
+  session log; it never truncates or rewrites history.
+- Browser proof artifacts: successful browser screenshot/content actions write
+  proof manifests, and Desktop's Artifacts panel can list and view them.
+- Desktop startup timing marks and a non-blank connecting skeleton. Latency
+  budgets are documented as targets until a reference-host run records values.
+- Native Tauri/WebKitWebDriver smoke harness
+  (`desktop/scripts/run-native-e2e.mjs`) with an isolated local stub,
+  JSON/screenshot artifacts, and explicit prerequisite reporting. The Linux
+  release binary now passes launch → Session → Turn → approval → receipt.
+- Executable app-server method inventory (`app_server/inventory_methods.py`)
+  and tests: 115 quoted declared methods, 80 detected call sites, 15 implemented
+  methods, 70 detected called methods still unimplemented at release time.
+- Dedicated Linux native-desktop CI workflow.
+
+### Changed
+
+- `useWorkspaceController.ts` split from 1,168 lines into a 299-line composition
+  root plus project/thread/settings/goal/turn/workflow/approval domain modules.
+  Public behaviour and `WorkspaceController` shape are unchanged.
+- `docs/PROTOCOL.md`, `docs/KNOWN-LIMITS.md`, and the Desktop README now state
+  the measured RPC coverage and native support scope.
+
+### Fixed
+
+- Desktop empty-state test now awaits the ready runtime instead of asserting
+  the pre-ready onboarding flash that the startup skeleton intentionally removes.
+- Tauri `Cargo.lock` refreshed; native e2e builds through the Tauri CLI so the
+  release binary embeds the production web bundle instead of the development
+  URL, and prepares/restores the optional sidecar resource correctly.
+
 ## [2.1.13] - 2026-12-16
 
 Patch release. Desktop Issues destination, executable RBAC/audit-export
