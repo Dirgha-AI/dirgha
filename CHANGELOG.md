@@ -1,5 +1,49 @@
 # Dirgha CLI - Changelog
 
+## [2.1.12] - 2026-12-16
+
+Patch release. Fixes the release-blocking Lokahi gate WASM pin and lands the
+quality pass across CLI, desktop and control plane.
+
+### Added
+
+- `dirgha login --server <url> --token <token>` as the primary enterprise /
+  self-hosted control-plane sign-in (`--url` remains as an alias, conflicting
+  values are rejected), with next-step guidance after sign-in.
+- `GET /api/v1/openapi.json` on the control plane: a deterministic OpenAPI
+  3.1 description generated from the live route table, so integrators can
+  generate clients without reading server source.
+- `GET /api/v1/github/issues?repo=owner/name&state=open|closed|all` on the
+  control plane, reusing its existing GitHub token handling (pull requests
+  are filtered out; disconnected state is reported, never an error).
+- Desktop: a Notifications settings section (machine-local toggles for
+  approvals, task completion, errors and sound) and live hosted-message
+  quota in Usage settings when a control plane is connected.
+- Single-VM deployment kit under `deploy/compose/` (one container, named
+  volume, healthcheck) for integrators who do not need a cloud template.
+- Rewritten `docs/ARCHITECTURE.md`, decision records under `docs/adr/`, and
+  `docs/PROTOCOL.md` recording the desktop contract state honestly.
+
+### Changed
+
+- CLI flag parsing is strict about unknown flags: an unrecognised `--flag`
+  no longer consumes the following token (usually the prompt). Known value
+  flags are enumerated from the commands that read them; unknown flags on
+  the prompt path warn on stderr and are ignored.
+- `scaffold`, `science` and `lab` now answer `--help` (every top-level verb
+  does).
+
+### Fixed
+
+- Release WASM pin: `extensions/firefox-mv3/lokahi_gate.wasm` (and its plugin
+  copy) re-pinned to the reproducible build of current source
+  (`scripts/build-wasm-reproducible.sh`, sha256 `f2f33592…`). The demo policy
+  digest and receipt digest/chain head were re-baselined to match; every
+  demo verdict is unchanged. This blocked the 2.1.11 publish workflow, which
+  is why this patch release exists.
+- Desktop test runner dependencies (`vitest`, `jsdom`) are now declared, and
+  a desktop CI job runs typecheck, tests and the web build.
+
 ## [2.1.11] - 2026-12-16
 
 Patch release.
