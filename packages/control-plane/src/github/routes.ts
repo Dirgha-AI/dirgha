@@ -172,6 +172,58 @@ function repoDto(row: Record<string, unknown>): RepoDto {
   };
 }
 
+export interface GitHubIssueSummary {
+  number: number;
+  title: string;
+  state: string;
+  htmlUrl: string;
+  author: string | null;
+  createdAt: string | null;
+  updatedAt: string | null;
+  labels: string[];
+}
+
+/**
+ * GitHub's issues endpoint also returns pull requests (any item with a
+ * `pull_request` key). The control plane keeps the two surfaces separate:
+ * this route lists issues only, and PR creation stays on POST /github/pr.
+ */
+export function isPullRequestIssue(raw: unknown): boolean {
+  return (
+    typeof raw === "object" &&
+    raw !== null &&
+    "pull_request" in (raw as Record<string, unknown>)
+  );
+}
+
+export function mapGitHubIssue(raw: unknown): GitHubIssueSummary {
+  const row: Record<string, unknown> =
+    typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : {};
+  const user =
+    typeof row.user === "object" && row.user !== null
+      ? (row.user as Record<string, unknown>)
+      : null;
+  const labels = (Array.isArray(row.labels) ? row.labels : [])
+    .map((label) => {
+      if (typeof label === "string") return label;
+      if (typeof label === "object" && label !== null) {
+        return str((label as Record<string, unknown>).name);
+      }
+      return "";
+    })
+    .filter((label) => label.length > 0);
+  return {
+    number: typeof row.number === "number" ? row.number : 0,
+    title: str(row.title),
+    state: str(row.state) || "open",
+    htmlUrl: str(row.html_url),
+    author: user && typeof user.login === "string" ? user.login : null,
+    createdAt: typeof row.created_at === "string" ? row.created_at : null,
+    updatedAt: typeof row.updated_at === "string" ? row.updated_at : null,
+    labels,
+  };
+}
+
 export function registerGithubRoutes(router: Router, ctx: AppContext): void {
   router.get("/api/v1/github/repos", async (request) => {
     const identity = requireIdentity(request);
@@ -190,6 +242,34 @@ export function registerGithubRoutes(router: Router, ctx: AppContext): void {
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) {
         return { body: { connected: false, repos: [] } };
+      }
+      throw error;
+    }
+  });
+
+  router.get("/api/v1/github/issues", async (request) => {
+    const identity = requireIdentity(request);
+    const repo = requireRepo((request.query.repo ?? "").trim());
+    const stateParam = (request.query.state ?? "open").trim();
+    if (stateParam !== "open" && stateParam !== "closed" && stateParam !== "all") {
+      throw badRequest('Query parameter "state" must be one of open, closed, all');
+    }
+    const token = resolveToken(request, identity);
+    if (!token) return { body: { connected: false, repo, state: stateParam, issues: [] } };
+    try {
+      const rows = await githubRequest<unknown[]>(
+        request,
+        token,
+        `/repos/${encodeRepo(repo)}/issues?state=${stateParam}&per_page=50&sort=updated&direction=desc`,
+      );
+      const issues = (Array.isArray(rows) ? rows : [])
+        .filter((row) => !isPullRequestIssue(row))
+        .filter((row): row is Record<string, unknown> => typeof row === "object" && row !== null)
+        .map(mapGitHubIssue);
+      return { body: { connected: true, repo, state: stateParam, issues } };
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) {
+        return { body: { connected: false, repo, state: stateParam, issues: [] } };
       }
       throw error;
     }
