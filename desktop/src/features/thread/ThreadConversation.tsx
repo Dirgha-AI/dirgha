@@ -1,4 +1,4 @@
-import { ArrowDown } from "lucide-react";
+import { ArrowDown, Sparkles } from "lucide-react";
 import {
   type MouseEvent,
   useCallback,
@@ -240,6 +240,9 @@ export function ThreadConversation({
       <div className={styles.conversationFrame}>
         <div className={styles.conversationScroller}>
           <div className={styles.empty}>
+            <span className={styles.emptyMark} aria-hidden="true">
+              <Sparkles size={20} />
+            </span>
             <h2>{t("thread.empty.title", "Start with a task.")}</h2>
             <p>
               {t(

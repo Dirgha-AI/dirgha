@@ -812,6 +812,30 @@ div.runStep {
   margin: 0 auto;
   padding: 72px 38px calc(var(--composer-clearance, 160px) + 42px);
   text-align: left;
+  animation: emptyIn var(--motion-slow) var(--ease-decelerate) both forwards;
+}
+
+.emptyMark {
+  display: grid;
+  width: 44px;
+  height: 44px;
+  place-items: center;
+  margin-bottom: 18px;
+  border-radius: var(--radius-md);
+  background: var(--signal-soft);
+  color: var(--signal);
+}
+
+@keyframes emptyIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 
 .empty h2 {
@@ -832,6 +856,12 @@ div.runStep {
 }
 
 .empty small {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 11px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  background: var(--surface-inset);
   color: var(--text-tertiary);
   font: var(--text-xs) var(--font-ui);
 }
@@ -853,6 +883,11 @@ div.runStep {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .empty {
+    animation: none;
+    transform: none;
+  }
+
   .runStepChevron {
     transition: none;
   }
