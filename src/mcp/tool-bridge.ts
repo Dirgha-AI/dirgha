@@ -27,9 +27,13 @@ function toolFromMcp(client: McpClient, mcp: McpTool, prefix: string): Tool {
       try {
         const response = await client.callTool(mcp.name, input);
         const text = response.content.map(p => p.text ?? '').join('\n').trim();
+        // Savvy receipts are hash-chained evidence; lift the 64-hex digest out
+        // of the free text so the trace can tie this call to its receipt.
+        const receiptHash = text.match(/\b[0-9a-f]{64}\b/)?.[0];
         return {
           content: text.length > 0 ? text : '(empty response)',
           isError: response.isError ?? false,
+          metadata: receiptHash ? { receiptHash } : undefined,
         };
       } catch (err) {
         return {

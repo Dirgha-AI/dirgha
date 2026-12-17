@@ -692,6 +692,7 @@ async function main(): Promise<void> {
         toolId: ev.id,
         isError: ev.isError,
         durationMs: ev.durationMs,
+        ...ev.metadata,
       });
     } else if (ev.type === "agent_end") {
       void appendAudit({

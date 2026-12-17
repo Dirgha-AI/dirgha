@@ -100,6 +100,7 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
         toolId: ev.id,
         isError: ev.isError,
         durationMs: ev.durationMs,
+        ...ev.metadata,
       });
     } else if (ev.type === "agent_end") {
       void appendAudit({
