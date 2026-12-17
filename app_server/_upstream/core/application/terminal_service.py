@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import codecs
+import ctypes
 import os
 import select
+import shutil
 import signal
 import struct
 import subprocess
@@ -38,6 +40,226 @@ if os.name != "nt":
 TerminalListener = Callable[[str, dict[str, Any]], None]
 
 
+class _WindowsTerminal:
+    """ConPTY process handle with deterministic process-tree cleanup."""
+
+    def __init__(self, process: Any, job: int) -> None:
+        self.process = process
+        self.pid = process.pid
+        self.master_fd = process.fileno()
+        self._job = job
+        self._lock = threading.Lock()
+        self._closed = False
+
+    @classmethod
+    def spawn(
+        cls, shell: str, cwd: Path, environment: dict[str, str], columns: int, rows: int
+    ) -> _WindowsTerminal:
+        try:
+            from winpty import PtyProcess, WinptyError
+        except ImportError as exc:
+            raise NotSupportedApplicationError(
+                "Windows ConPTY terminals require the pywinpty dependency"
+            ) from exc
+
+        job = _create_kill_on_close_job()
+        process = None
+        try:
+            process = PtyProcess.spawn(
+                [shell],
+                cwd=str(cwd),
+                env=environment,
+                dimensions=(rows, columns),
+            )
+            if process.pid is None:
+                raise OSError("ConPTY did not report a shell process id")
+            _assign_process_to_job(job, process.pid)
+            return cls(process, job)
+        except (OSError, WinptyError) as exc:
+            if process is not None:
+                try:
+                    process.close(force=True)
+                except Exception:
+                    pass
+            _close_handle(job)
+            if isinstance(exc, OSError):
+                raise
+            raise ConflictError(f"terminal could not start: {exc}") from exc
+        except BaseException:
+            if process is not None:
+                try:
+                    process.close(force=True)
+                except Exception:
+                    pass
+            _close_handle(job)
+            raise
+
+    def read_output(self) -> str:
+        return self.process.read(16 * 1024)
+
+    def write(self, data: str) -> int:
+        return self.process.write(data)
+
+    def resize(self, columns: int, rows: int) -> None:
+        self.process.setwinsize(rows, columns)
+
+    def get_size(self) -> tuple[int, int]:
+        return self.process.getwinsize()
+
+    def poll(self) -> int | None:
+        if self.process.isalive():
+            return None
+        exit_code = self.process.exitstatus
+        return 0 if exit_code is None else exit_code
+
+    def wait(self, timeout: float) -> int:
+        deadline = time.monotonic() + timeout
+        while self.process.isalive():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(self.process.argv, timeout)
+            time.sleep(min(0.05, remaining))
+        return self.poll() or 0
+
+    def terminate(self) -> None:
+        with self._lock:
+            self._terminate_locked()
+
+    def _terminate_locked(self) -> None:
+        if self._closed:
+            return
+        if self._job:
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel32.TerminateJobObject.argtypes = (ctypes.c_void_p, ctypes.c_uint32)
+            kernel32.TerminateJobObject.restype = ctypes.c_int
+            kernel32.TerminateJobObject(self._job, 1)
+        deadline = time.monotonic() + 1
+        while self.process.isalive() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        if self.process.isalive():
+            try:
+                self.process.kill(signal.SIGTERM)
+            except OSError:
+                pass
+            deadline = time.monotonic() + 0.25
+            while self.process.isalive() and time.monotonic() < deadline:
+                time.sleep(0.02)
+
+    def close(self) -> None:
+        with self._lock:
+            if self._closed:
+                return
+            try:
+                self._terminate_locked()
+            finally:
+                self._closed = True
+                try:
+                    self.process.close(force=True)
+                except Exception:
+                    pass
+                finally:
+                    # PtyProcess.isalive() sets its closed flag on natural
+                    # exit, which makes close() skip the relay sockets.
+                    for stream in (self.process.fileobj, self.process._server):
+                        try:
+                            stream.close()
+                        except Exception:
+                            pass
+                    self.process.fd = -1
+                    if self._job:
+                        _close_handle(self._job)
+                        self._job = 0
+
+
+def _create_kill_on_close_job() -> int:
+    import ctypes
+    from ctypes import wintypes
+
+    class IoCounters(ctypes.Structure):
+        _fields_ = [
+            ("ReadOperationCount", ctypes.c_uint64),
+            ("WriteOperationCount", ctypes.c_uint64),
+            ("OtherOperationCount", ctypes.c_uint64),
+            ("ReadTransferCount", ctypes.c_uint64),
+            ("WriteTransferCount", ctypes.c_uint64),
+            ("OtherTransferCount", ctypes.c_uint64),
+        ]
+
+    class BasicLimitInformation(ctypes.Structure):
+        _fields_ = [
+            ("PerProcessUserTimeLimit", ctypes.c_int64),
+            ("PerJobUserTimeLimit", ctypes.c_int64),
+            ("LimitFlags", wintypes.DWORD),
+            ("MinimumWorkingSetSize", ctypes.c_size_t),
+            ("MaximumWorkingSetSize", ctypes.c_size_t),
+            ("ActiveProcessLimit", wintypes.DWORD),
+            ("Affinity", ctypes.c_size_t),
+            ("PriorityClass", wintypes.DWORD),
+            ("SchedulingClass", wintypes.DWORD),
+        ]
+
+    class ExtendedLimitInformation(ctypes.Structure):
+        _fields_ = [
+            ("BasicLimitInformation", BasicLimitInformation),
+            ("IoInfo", IoCounters),
+            ("ProcessMemoryLimit", ctypes.c_size_t),
+            ("JobMemoryLimit", ctypes.c_size_t),
+            ("PeakProcessMemoryUsed", ctypes.c_size_t),
+            ("PeakJobMemoryUsed", ctypes.c_size_t),
+        ]
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateJobObjectW.argtypes = (ctypes.c_void_p, wintypes.LPCWSTR)
+    kernel32.CreateJobObjectW.restype = ctypes.c_void_p
+    kernel32.SetInformationJobObject.argtypes = (
+        ctypes.c_void_p,
+        ctypes.c_int,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+    )
+    kernel32.SetInformationJobObject.restype = ctypes.c_int
+    job = kernel32.CreateJobObjectW(None, None)
+    if not job:
+        raise ctypes.WinError(ctypes.get_last_error())
+    information = ExtendedLimitInformation()
+    information.BasicLimitInformation.LimitFlags = 0x2000  # KILL_ON_JOB_CLOSE
+    if not kernel32.SetInformationJobObject(
+        job, 9, ctypes.byref(information), ctypes.sizeof(information)
+    ):
+        error = ctypes.get_last_error()
+        _close_handle(job)
+        raise ctypes.WinError(error)
+    return job
+
+
+def _assign_process_to_job(job: int, pid: int) -> None:
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    kernel32.OpenProcess.restype = ctypes.c_void_p
+    kernel32.AssignProcessToJobObject.argtypes = (ctypes.c_void_p, ctypes.c_void_p)
+    kernel32.AssignProcessToJobObject.restype = ctypes.c_int
+    process = kernel32.OpenProcess(0x0101, False, pid)  # SET_QUOTA | TERMINATE
+    if not process:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        if not kernel32.AssignProcessToJobObject(job, process):
+            raise ctypes.WinError(ctypes.get_last_error())
+    finally:
+        _close_handle(process)
+
+
+def _close_handle(handle: int) -> None:
+    import ctypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CloseHandle.argtypes = (ctypes.c_void_p,)
+    kernel32.CloseHandle.restype = ctypes.c_int
+    kernel32.CloseHandle(handle)
+
+
 @dataclass(frozen=True, slots=True)
 class TerminalInfo:
     id: str
@@ -51,7 +273,7 @@ class TerminalInfo:
 @dataclass(slots=True)
 class _TerminalSession:
     info: TerminalInfo
-    process: subprocess.Popen[bytes]
+    process: subprocess.Popen[bytes] | _WindowsTerminal
     master_fd: int | None
     activity_lease: FileLease
     closing: bool = False
@@ -103,16 +325,13 @@ class TerminalService:
     def create(
         self, thread_id: str, *, columns: int = 100, rows: int = 30
     ) -> TerminalInfo:
-        if os.name == "nt":
-            raise NotSupportedApplicationError(
-                "PTY terminals require the Windows ConPTY adapter"
-            )
         self._validate_size(columns, rows)
         activity_lease = self.sessions.acquire_activity_lease(thread_id)
         if activity_lease is None:
             raise ThreadNotFoundError(f"thread not found: {thread_id}")
         master_fd: int | None = None
         slave_fd: int | None = None
+        process: subprocess.Popen[bytes] | _WindowsTerminal | None = None
         registered = False
         counted = False
         try:
@@ -122,28 +341,34 @@ class TerminalService:
                     raise ConflictError("maximum terminal session count reached")
                 self._creating += 1
                 counted = True
-            master_fd, slave_fd = pty.openpty()
-            self._set_size(master_fd, columns, rows)
             shell = _shell_path()
             environment = {
                 **os.environ,
                 "TERM": os.environ.get("TERM", "xterm-256color"),
                 "DEEPCODE_THREAD_ID": thread_id,
             }
-            try:
-                process = subprocess.Popen(
-                    [shell],
-                    cwd=context.root,
-                    stdin=slave_fd,
-                    stdout=slave_fd,
-                    stderr=slave_fd,
-                    close_fds=True,
-                    start_new_session=True,
-                    env=environment,
+            if os.name == "nt":
+                process = _WindowsTerminal.spawn(
+                    shell, context.root, environment, columns, rows
                 )
-            finally:
-                os.close(slave_fd)
-                slave_fd = None
+                master_fd = process.master_fd
+            else:
+                master_fd, slave_fd = pty.openpty()
+                self._set_size(master_fd, columns, rows)
+                try:
+                    process = subprocess.Popen(
+                        [shell],
+                        cwd=context.root,
+                        stdin=slave_fd,
+                        stdout=slave_fd,
+                        stderr=slave_fd,
+                        close_fds=True,
+                        start_new_session=True,
+                        env=environment,
+                    )
+                finally:
+                    os.close(slave_fd)
+                    slave_fd = None
             terminal_id = f"term_{uuid.uuid4().hex}"
             info = TerminalInfo(
                 id=terminal_id,
@@ -175,7 +400,10 @@ class TerminalService:
                 with self._lock:
                     self._sessions.pop(terminal_id, None)
                 self._terminate(process)
-                os.close(master_fd)
+                if os.name == "nt":
+                    process.close()
+                else:
+                    os.close(master_fd)
                 session.master_fd = None
                 activity_lease.close()
                 raise
@@ -188,12 +416,16 @@ class TerminalService:
                 if counted:
                     with self._lock:
                         self._creating -= 1
-                for descriptor in (slave_fd, master_fd):
-                    if descriptor is not None:
-                        try:
-                            os.close(descriptor)
-                        except OSError:
-                            pass
+                if os.name == "nt":
+                    if process is not None:
+                        process.close()
+                else:
+                    for descriptor in (slave_fd, master_fd):
+                        if descriptor is not None:
+                            try:
+                                os.close(descriptor)
+                            except OSError:
+                                pass
 
     def write(self, thread_id: str, terminal_id: str, data: str) -> int:
         encoded = data.encode("utf-8")
@@ -204,8 +436,10 @@ class TerminalService:
             if session.master_fd is None or session.closing:
                 raise ConflictError("terminal is no longer writable")
             try:
+                if os.name == "nt":
+                    return session.process.write(data)
                 return os.write(session.master_fd, encoded)
-            except OSError as exc:
+            except (OSError, EOFError) as exc:
                 raise ConflictError("terminal is no longer writable") from exc
 
     def resize(
@@ -216,7 +450,10 @@ class TerminalService:
         with session.io_lock:
             if session.master_fd is None or session.closing:
                 raise ConflictError("terminal has closed")
-            self._set_size(session.master_fd, columns, rows)
+            if os.name == "nt":
+                session.process.resize(columns, rows)
+            else:
+                self._set_size(session.master_fd, columns, rows)
         with self._lock:
             session.info = TerminalInfo(
                 id=session.info.id,
@@ -342,7 +579,8 @@ class TerminalService:
         return session
 
     def _read_output(self, session: _TerminalSession) -> None:
-        decoder = codecs.getincrementaldecoder("utf-8")("replace")
+        windows = os.name == "nt"
+        decoder = None if windows else codecs.getincrementaldecoder("utf-8")("replace")
         close_deadline = None
         try:
             while True:
@@ -357,29 +595,40 @@ class TerminalService:
                         if session.closing:
                             break
                         continue
-                    raw = os.read(session.master_fd, 16 * 1024)
-                except OSError:
+                    if windows:
+                        text = session.process.read_output()
+                    else:
+                        raw = os.read(session.master_fd, 16 * 1024)
+                        if not raw:
+                            break
+                        text = decoder.decode(raw)
+                except (OSError, EOFError):
                     break
-                if not raw:
-                    break
-                text = decoder.decode(raw)
                 if text:
                     self._record_output(session, text)
-            trailing = decoder.decode(b"", final=True)
-            if trailing:
-                self._record_output(session, trailing)
+            if decoder is not None:
+                trailing = decoder.decode(b"", final=True)
+                if trailing:
+                    self._record_output(session, trailing)
         finally:
             # The reader exclusively closes the descriptor, including natural
             # exit. Producer operations use io_lock to avoid descriptor reuse.
             with session.io_lock:
                 if session.master_fd is not None:
-                    os.close(session.master_fd)
+                    if windows:
+                        session.process.close()
+                    else:
+                        os.close(session.master_fd)
                     session.master_fd = None
             try:
                 exit_code = session.process.wait(timeout=1)
             except subprocess.TimeoutExpired:
                 self._terminate(session.process)
-                exit_code = session.process.returncode
+                exit_code = (
+                    session.process.poll()
+                    if windows
+                    else session.process.returncode
+                )
             with self._lock:
                 session.exited = True
                 session.exit_code = exit_code
@@ -432,7 +681,10 @@ class TerminalService:
                 continue
 
     @staticmethod
-    def _terminate(process: subprocess.Popen[bytes]) -> None:
+    def _terminate(process: subprocess.Popen[bytes] | _WindowsTerminal) -> None:
+        if os.name == "nt":
+            process.terminate()
+            return
         if process.poll() is not None:
             return
         try:
@@ -471,6 +723,19 @@ class TerminalService:
 
 def _shell_path() -> str:
     configured = os.environ.get("SHELL")
+    if os.name == "nt":
+        candidates = (
+            configured,
+            os.environ.get("COMSPEC"),
+            "cmd.exe",
+            "powershell.exe",
+        )
+        for candidate in candidates:
+            if candidate:
+                resolved = shutil.which(candidate)
+                if resolved:
+                    return resolved
+        raise FileNotFoundError("no Windows shell is available for ConPTY")
     if configured and Path(configured).is_file():
         return configured
     return "/bin/sh"

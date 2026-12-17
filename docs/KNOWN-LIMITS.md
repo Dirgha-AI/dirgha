@@ -35,14 +35,24 @@ app-server` with no result and no subsystem side effects. Unknown methods return
 The scan is deliberately conservative: it counts double-quoted two-segment
 `ns/method` literals only, so three-segment calls such as `browser/proof/list`
 and dynamic calls are a coverage floor, not a complete count. A zero gap count
-proves disposition coverage, not full platform support. The upstream
-`terminal/create` implementation has no Windows PTY adapter, so terminal
-creation is not supported on Windows even though the method is delegated.
-Native end-to-end status and its exact scope are documented in
+proves disposition coverage, not full platform support. Native end-to-end status
+and its exact scope are documented in
 [`docs/release/desktop-native-e2e.md`](release/desktop-native-e2e.md).
 
 The pilot pack (`dirgha demo --offline`) exercises the CLI governed path and
 the canonical receipt layer, not the full desktop surface.
+
+## Desktop terminal scope
+
+The vendored upstream app-server terminal service supports Windows through a
+real ConPTY backend (`pywinpty`). It preserves the upstream `terminal/*`
+dispatcher contract, bounded UTF-8 output, activity leases, exit notifications,
+and process-tree cleanup. POSIX continues to use the existing `pty` backend.
+If `pywinpty` or ConPTY is unavailable, terminal creation fails closed.
+
+The top-level `app_server/server.py` facade delegates `terminal/*` to this
+implementation. Windows ConPTY and POSIX PTY lifecycles are covered by focused
+integration tests; a packaged-installer ConPTY smoke remains a release gate.
 
 ## SCITT / DSSE profile scope
 

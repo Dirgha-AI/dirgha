@@ -4,6 +4,7 @@
   "version": "2.5.0",
   "license": "MIT",
   "importRewrite": "Absolute app_server/core/workflows/cli imports are namespaced under app_server._upstream.",
+  "filesRewritten": 286,
   "postRewritePatches": [
     {
       "path": "core/mcp/presets.py",
@@ -12,7 +13,11 @@
     {
       "path": "core/application/goal_extension.py",
       "reason": "Namespace the dynamic importlib.resources lookup as app_server._upstream.core.application.goal_prompts."
+    },
+    {
+      "path": "core/application/terminal_service.py",
+      "reason": "Add a Windows ConPTY backend using pywinpty while preserving the POSIX PTY implementation and upstream RPC semantics.",
+      "runtimeDependency": "pywinpty==3.1.2 (Windows only)"
     }
-  ],
-  "filesRewritten": 286
+  ]
 }
