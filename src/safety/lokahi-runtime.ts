@@ -56,6 +56,17 @@ const READ_TOOLS = new Set([
   "qmd",
 ]);
 
+/**
+ * Savvy sidecar reads. `savvy_stop` is read-class on purpose: it cancels work
+ * and mutates no host state, and a stop must never sit behind an approval.
+ */
+const SAVVY_READ_TOOLS = new Set([
+  "savvy_observe",
+  "savvy_plan",
+  "savvy_decide",
+  "savvy_stop",
+]);
+
 const WRITE_TOOLS = new Set([
   "fs_write",
   "fs_edit",
@@ -182,6 +193,41 @@ export function extractToolIntent(
     return {
       check: { tool: name, action: "network", target },
       isS2Critical: false,
+    };
+  }
+
+  if (SAVVY_READ_TOOLS.has(name)) {
+    // `target: cwd` is deliberate: DefaultPermissionEngine treats a read whose
+    // target is outside cwd as "read outside cwd" and demands approval. The
+    // scope/intent/question args stay available to the manifest arg-constraint
+    // check through `toolInput`, not through `target`.
+    return {
+      check: { tool: name, action: "read", target: cwd },
+      isS2Critical: false,
+    };
+  }
+
+  if (name === "savvy_act" || name === "savvy_replay") {
+    const action = asRecord(input.action);
+    const payload =
+      name === "savvy_replay"
+        ? firstString(input, ["workflow_id"]) ?? JSON.stringify(input)
+        : JSON.stringify(action).slice(0, 2000);
+    const text = [
+      firstString(action, ["kind"]),
+      firstString(action, ["text"]),
+      firstString(action, ["target"]),
+    ]
+      .filter(Boolean)
+      .join(" ");
+    const isS2Critical =
+      /\b(delete|remove permanently|uninstall|format|erase|force quit|quit app)\b/i.test(text) ||
+      /\b(pay|purchase|buy|transfer|wire|checkout|charge)\b/i.test(text) ||
+      /\b(send (message|email)|submit)\b/i.test(text) ||
+      /\b(password|passcode|otp|2fa|cvv|card number|verification code)\b/i.test(text);
+    return {
+      check: { tool: name, action: "exec", target: payload || cwd },
+      isS2Critical,
     };
   }
 
