@@ -1,5 +1,32 @@
 # Dirgha CLI - Changelog
 
+## [2.1.24] - 2026-12-18
+
+Patch release. Material 3 desktop surfaces, bundled Google Sans fonts, a
+contrast gate over every palette, and a packaged-sidecar stress harness.
+
+### Added
+
+- Desktop and web-console surfaces use the Material 3 palette (Google Blue
+  accent, graphite ink ramp, M3 surfaces, motion and elevation tokens) with
+  WCAG AA contrast tests over light, dark, paper, midnight, sand, sand-dark and
+  contrast palettes.
+- Self-hosted SIL OFL 1.1 Latin subsets of Google Sans Flex and Google Sans
+  Code in the desktop app and web console; licence texts ship with both builds
+  and in the desktop bundle under `licenses/`.
+- Launchpad brand mark, Google Blue primary actions and chip-style readiness
+  steps; active sidebar destinations use the blue-tinted selected state.
+- `bench/desktop-sidecar-stress.py`: concurrency, terminal-churn and
+  process-tree RSS probe against the frozen app-server sidecar.
+
+### Fixed
+
+- Browser-mode desktop client now offers the legacy RPC subprotocols and no
+  longer treats a service that does not advertise a frontend build id as a
+  mismatch; both blocked the real app-server from connecting in a browser.
+- Legacy warm-palette contrast gaps (dark tertiary on selected, attention on
+  selected and legacy paper/midnight/sand themes) and midnight accent text.
+
 ## [2.1.23] - 2026-12-17
 
 Patch release. Real desktop RPC implementations from a pinned MIT upstream,
