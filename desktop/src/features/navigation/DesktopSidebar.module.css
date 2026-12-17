@@ -87,8 +87,8 @@
 }
 
 .destinations button[data-active="true"] {
-  background: var(--surface-selected);
-  color: var(--text-primary);
+  background: var(--signal-soft);
+  color: var(--signal-strong);
 }
 
 .newThread {
