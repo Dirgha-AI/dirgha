@@ -37,6 +37,18 @@ fabricate data. Native end-to-end status and its exact scope are documented in
 The pilot pack (`dirgha demo --offline`) exercises the CLI governed path and
 the canonical receipt layer, not the full desktop surface.
 
+## Desktop terminal scope
+
+The vendored upstream app-server terminal service supports Windows through a
+real ConPTY backend (`pywinpty`). It preserves the upstream `terminal/*`
+dispatcher contract, bounded UTF-8 output, activity leases, exit notifications,
+and process-tree cleanup. POSIX continues to use the existing `pty` backend.
+If `pywinpty` or ConPTY is unavailable, terminal creation fails closed.
+
+The top-level `app_server/server.py` compatibility facade still explicitly
+returns `UNSUPPORTED_METHOD` for `terminal/*`; wiring that facade to the
+vendored dispatcher is separate work and is not claimed here.
+
 ## SCITT / DSSE profile scope
 
 The pilot exports one receipt as a DSSE envelope

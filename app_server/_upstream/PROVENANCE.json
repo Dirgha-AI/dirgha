@@ -4,5 +4,12 @@
   "version": "2.5.0",
   "license": "MIT",
   "importRewrite": "Absolute app_server/core/workflows/cli imports are namespaced under app_server._upstream.",
-  "filesRewritten": 286
+  "filesRewritten": 286,
+  "patches": [
+    {
+      "path": "core/application/terminal_service.py",
+      "purpose": "Add a Windows ConPTY backend using pywinpty while preserving the POSIX PTY implementation and upstream RPC semantics.",
+      "runtimeDependency": "pywinpty==3.1.2 (Windows only)"
+    }
+  ]
 }
