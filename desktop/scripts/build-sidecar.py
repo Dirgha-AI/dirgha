@@ -132,7 +132,12 @@ def target_triple() -> str:
 def builder_python() -> Path:
     configured = os.environ.get("DEEPCODE_SIDECAR_PYTHON")
     if configured:
-        candidate = Path(configured).expanduser().resolve()
+        candidate = Path(configured).expanduser()
+        # Do not resolve symlinks here: on POSIX a venv's bin/python is a
+        # symlink to the system interpreter, and resolving it loses the venv's
+        # site-packages (including PyInstaller and the sidecar dependencies).
+        candidate = candidate if candidate.is_absolute() else Path.cwd() / candidate
+        candidate = candidate.absolute()
         reason = _invalid_builder_reason(candidate)
         if reason is not None:
             raise RuntimeError(f"invalid DEEPCODE_SIDECAR_PYTHON: {reason}")
@@ -265,10 +270,11 @@ def _verify_bundle(binary: Path) -> None:
     smoke_root = BUILD_ROOT / "smoke"
     shutil.rmtree(smoke_root, ignore_errors=True)
     home = smoke_root / "home"
-    database = smoke_root / "state.sqlite3"
+    artifacts = smoke_root / "artifacts"
     environment = dict(os.environ)
     environment["DEEPCODE_HOME"] = str(home)
     environment["DEEPCODE_SESSIONS_DIR"] = str(home / "sessions")
+    environment["DIRGHA_ARTIFACT_DIR"] = str(artifacts)
     initialize = {
         "jsonrpc": "2.0",
         "id": 1,
@@ -281,25 +287,8 @@ def _verify_bundle(binary: Path) -> None:
     shutdown = {"jsonrpc": "2.0", "id": 2, "method": "shutdown", "params": {}}
     process = None
     try:
-        subprocess.run(
-            [
-                str(binary),
-                "--service",
-                "start",
-                "--database",
-                str(database),
-                "--port",
-                "0",
-                "--json",
-            ],
-            env=environment,
-            check=True,
-            capture_output=True,
-            text=True,
-            timeout=45,
-        )
         process = subprocess.Popen(
-            [str(binary), "--database", str(database)],
+            [str(binary)],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -319,59 +308,25 @@ def _verify_bundle(binary: Path) -> None:
         if (
             len(responses) != 2
             or responses[0].get("result", {}).get("protocolVersion") != "1.0"
+            or responses[1].get("result") != {"accepted": True}
         ):
             raise RuntimeError(
                 "packaged App Server smoke returned invalid RPC responses"
             )
-    except subprocess.CalledProcessError as exc:
-        service_log = database.with_name(database.name + ".service") / "service.log"
-        detail = (
-            service_log.read_text(encoding="utf-8", errors="replace")
-            if service_log.exists()
-            else "No service log was created."
-        )
-        raise RuntimeError(
-            f"packaged service startup failed ({exc.returncode}):\n"
-            f"{exc.stdout[-2_000:]}\n{exc.stderr[-2_000:]}\n{detail[-4_000:]}"
-        ) from exc
     except subprocess.TimeoutExpired:
         if process is not None:
             process.kill()
             stdout, stderr = process.communicate()
         else:
-            stderr = "Timed out starting the packaged service"
+            stderr = "Timed out starting the packaged App Server"
         raise RuntimeError(
             f"packaged App Server smoke timed out: {stderr[-2_000:]}"
         ) from None
     finally:
-        failure = sys.exception()
-        try:
-            subprocess.run(
-                [
-                    str(binary),
-                    "--service",
-                    "stop",
-                    "--database",
-                    str(database),
-                    "--cancel-running",
-                    "--timeout",
-                    "3",
-                    "--json",
-                ],
-                env=environment,
-                check=True,
-                capture_output=True,
-                text=True,
-                timeout=35,
-            )
-        except (OSError, subprocess.SubprocessError) as exc:
-            detail = f"packaged service cleanup failed: {exc}"
-            if failure is None:
-                raise RuntimeError(detail) from exc
-            # Keep the original startup/protocol failure as the primary error.
-            failure.add_note(detail)
-        finally:
-            shutil.rmtree(smoke_root, ignore_errors=True)
+        if process is not None and process.poll() is None:
+            process.kill()
+            process.communicate()
+        shutil.rmtree(smoke_root, ignore_errors=True)
 
 
 if __name__ == "__main__":

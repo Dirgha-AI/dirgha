@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -216,6 +217,56 @@ class EntryProbeTest(unittest.TestCase):
 
 
 class BuildVerifierTest(unittest.TestCase):
+    def test_verify_bundle_uses_stdio_smoke_without_service_cli(self) -> None:
+        probe = {
+            "ok": True,
+            "skillCreator": True,
+            "bundledMcpPresets": True,
+            "helperScripts": True,
+            "webAssets": True,
+            "modules": ["tools.document_conversion"],
+            "vendoredAppServer": True,
+            "vendoredDispatcher": True,
+            "vendoredMcpPresetsModule": True,
+            "bundledUpstreamMcpPresets": True,
+            "upstreamGoalPrompts": True,
+            "builtinSkills": True,
+            "upstreamHelperScripts": True,
+        }
+        process = mock.Mock()
+        process.returncode = 0
+        process.poll.return_value = 0
+        process.communicate.return_value = (
+            '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"1.0"}}\n'
+            '{"jsonrpc":"2.0","id":2,"result":{"accepted":true}}\n',
+            "",
+        )
+        completed = subprocess.CompletedProcess(
+            args=["deepcode-app-server", "--verify-runtime"],
+            returncode=0,
+            stdout=json.dumps(probe),
+            stderr="",
+        )
+        with mock.patch.object(build.subprocess, "run", return_value=completed), mock.patch.object(
+            build.subprocess, "Popen", return_value=process
+        ) as popen:
+            build._verify_bundle(Path("deepcode-app-server"))
+        self.assertEqual(popen.call_args.args[0], ["deepcode-app-server"])
+        self.assertIn("DIRGHA_ARTIFACT_DIR", popen.call_args.kwargs["env"])
+
+    def test_builder_python_preserves_venv_symlink_path(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            candidate = Path(temporary) / "venv" / "bin" / "python"
+            candidate.parent.mkdir(parents=True)
+            if os.name != "nt":
+                candidate.symlink_to(sys.executable)
+            else:
+                candidate.write_text("", encoding="utf-8")
+            with mock.patch.dict(
+                build.os.environ, {"DEEPCODE_SIDECAR_PYTHON": str(candidate)}
+            ), mock.patch.object(build, "_invalid_builder_reason", return_value=None):
+                self.assertEqual(build.builder_python(), candidate.absolute())
+
     def test_build_rejects_a_probe_without_vendored_checks(self) -> None:
         result = {
             "ok": True,
