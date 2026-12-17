@@ -10,7 +10,7 @@ See [`manifest-2026-12-16.json`](manifest-2026-12-16.json).
 
 | Product | Package | Latest tag | Compatibility status |
 |---|---|---|---|
-| Dirgha | 2.1.22 | v2.1.22 | Standalone, embedded Lokahi gate, native desktop smoke and web 0.1.15 tested |
+| Dirgha | 2.1.23 | v2.1.23 | Standalone, embedded Lokahi gate, native desktop smoke and web 0.1.16 tested |
 | Arniko | 0.2.3 (Cargo workspace 0.2.0) | v0.3.0-pilot.1 | **Version drift** — no external compatibility claim |
 | Lokahi | 1.3.3 | v1.3.2 | **Package ahead of tag** — no external compatibility claim |
 | Abundance | 0.1.1 | v0.1.1 | Tagged; optional payment rail, no live-settlement claim |

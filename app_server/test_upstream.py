@@ -328,7 +328,7 @@ def test_execution_workflow_and_approval_domains_use_upstream_errors(server):
         rpc_error(server, method, params)
 
 
-@pytest.mark.skipif(os.name == "nt", reason="upstream terminal/create has no Windows PTY adapter")
+@pytest.mark.skipif(os.name == "nt", reason="POSIX terminal lifecycle is covered on non-Windows")
 def test_terminal_lifecycle_on_non_windows(server, tmp_path):
     rpc(server, "initialize", INITIALIZE_PARAMS)
     workspace = tmp_path / "workspace"

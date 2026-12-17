@@ -8,9 +8,8 @@ model.
 State lives under the artifact store's parent directory (for example
 ``.dirgha/deepcode.sqlite3`` and ``.dirgha/deepcode-home``), and
 ``DEEPCODE_HOME`` is set before the upstream imports and restored on close.
-The upstream terminal service has no Windows PTY adapter: ``terminal/create``
-on ``os.name == "nt"`` is rejected by upstream and must not be claimed as
-supported on Windows.
+The vendored terminal service includes a Windows ConPTY adapter; terminal
+creation fails closed if that adapter or its dependency is unavailable.
 """
 
 from __future__ import annotations

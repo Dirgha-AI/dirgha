@@ -1,5 +1,35 @@
 # Dirgha CLI - Changelog
 
+## [2.1.23] - 2026-12-17
+
+Patch release. Real desktop RPC implementations from a pinned MIT upstream,
+Windows ConPTY terminals, and verified frozen-sidecar packaging.
+
+### Added
+
+- Delegation for all 70 previously unsupported desktop RPC methods to a pinned,
+  vendored upstream runtime, while preserving Dirgha's local artifact,
+  browser-proof, plugin, checkpoint, and workflow handlers.
+- Windows ConPTY terminal backend with bounded UTF-8 output, resize, exit
+  notifications, activity leases, and process-tree cleanup.
+- Namespaced upstream resources in the frozen sidecar and runtime probes for the
+  vendored dispatcher, MCP presets, goal prompts, skills, and helper scripts.
+
+### Fixed
+
+- Sidecar builds preserve venv Python symlinks instead of resolving to the system
+  interpreter.
+- Packaged sidecar smoke now exercises the actual stdio transport used by Tauri.
+- Dynamic MCP preset and goal-prompt resource lookups use the vendored namespace.
+- Upstream session stores are explicitly isolated per app-server state directory.
+
+### Known limits
+
+- Full native desktop end-to-end behavior and a packaged Windows ConPTY smoke
+  remain release gates.
+- Signed/notarized desktop installers still require a credentialed release run.
+- Multi-instance high availability remains unsupported.
+
 ## [2.1.22] - 2026-12-17
 
 Patch release. Honest desktop RPC coverage and fail-closed desktop release

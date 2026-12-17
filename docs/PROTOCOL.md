@@ -17,7 +17,7 @@ response.
 | Generator dependency | `json-schema-to-typescript` (16.x) | Declared in `desktop/package.json` devDependencies |
 | Desktop contract types | `desktop/src/generated/app-server.ts` | **Auto-generated** from the schema (`AUTO-GENERATED` banner). Consumed by `desktop/src/rpc/contracts.ts` (`MethodParams`, `MethodResults`, `Notifications`). Never hand-edit; edit the schema and regenerate |
 | Local server | `app_server/server.py` | **In-tree.** `AppServer._dispatch` implements the 15 Dirgha-local methods and delegates the 70 `UPSTREAM_METHODS` plus lifecycle calls when upstream is enabled |
-| Pinned upstream runtime | `app_server/_upstream/` | **Vendored.** DeepCode 2.5.0 at commit `54f8a5d97aac1a9bd59ec8e3560adca80788cb9e`, MIT; provenance and the two namespace patches are recorded in `app_server/_upstream/PROVENANCE.json` |
+| Pinned upstream runtime | `app_server/_upstream/` | **Vendored.** Pinned MIT runtime at commit `54f8a5d97aac1a9bd59ec8e3560adca80788cb9e`; provenance and local patches are recorded in `app_server/_upstream/PROVENANCE.json` |
 | Runtime bridge | `app_server/upstream.py` | **In-tree.** Owns one upstream application, an explicit per-instance `SessionStore`, the service host, and peer integration |
 | Drift guards | `protocol:check` in the desktop CI job, `desktop/src/rpc/contract-inventory.test.ts`, and `app_server/inventory_methods.py --check` | **Live.** The first two guard schema/declared/called drift; the Python guard fails on missing, undeclared, or overlapping method dispositions |
 
@@ -169,8 +169,8 @@ retryability, and correlation ID.
 
 `inventory_methods.py --check` passing means every detected called method has a
 disposition. It does not by itself prove platform support or native end-to-end
-behavior. In particular, upstream `terminal/create` has no Windows PTY adapter
-and is not claimed as supported on Windows.
+behavior. Windows terminals use the local ConPTY adapter; POSIX terminals use the
+upstream PTY path. A packaged-installer ConPTY smoke remains a release gate.
 
 Rule for contributors: when the declared, called, implemented, upstream, or
 explicitly unsupported sets move, rerun the script and update the inventory
@@ -194,10 +194,9 @@ the existing desktop test remains the declared/called drift guard.
 
 1. Exercise the complete desktop UI against the delegated runtime on each
    supported platform and record native end-to-end evidence.
-2. Keep Windows terminal behavior explicitly limited until upstream supplies a
-   Windows PTY adapter.
-3. Re-run the upstream integration suite whenever the pinned commit or the two
-   recorded namespace patches change.
+2. Run the packaged-installer ConPTY smoke and native end-to-end flow on Windows.
+3. Re-run the upstream integration suite whenever the pinned commit or the three
+   recorded local patches change.
 
 ## Control-plane boundary (for contrast)
 
