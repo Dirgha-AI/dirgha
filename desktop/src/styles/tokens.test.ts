@@ -156,9 +156,19 @@ describe("bundled fonts", () => {
   // request. A missing or mis-encoded file silently falls back to a system
   // face, which is exactly the kind of drift a screenshot review misses.
   const FONTS_CSS = readFileSync(projectFile("src/styles/fonts.css"), "utf8");
+  // Licence file names are case-sensitive on Linux checkouts: name them
+  // explicitly rather than deriving one from the font slug.
   const FACES = [
-    ["Google Sans Flex", "src/assets/fonts/google-sans-flex-latin.woff2"],
-    ["Google Sans Code", "src/assets/fonts/google-sans-code-latin.woff2"],
+    [
+      "Google Sans Flex",
+      "src/assets/fonts/google-sans-flex-latin.woff2",
+      "src/assets/fonts/OFL-Google-Sans-Flex.txt",
+    ],
+    [
+      "Google Sans Code",
+      "src/assets/fonts/google-sans-code-latin.woff2",
+      "src/assets/fonts/OFL-Google-Sans-Code.txt",
+    ],
   ] as const;
 
   it.each(FACES)("declares and ships %s", (family, file) => {
@@ -174,11 +184,8 @@ describe("bundled fonts", () => {
     expect(rootDeclarations.get("--font-mono")).toContain('"Google Sans Code"');
   });
 
-  it.each(FACES)("ships the OFL licence for %s", (_, file) => {
-    const licence = readFileSync(
-      projectFile(file.replace(/google-sans-(\w+)-latin\.woff2/, "OFL-Google-Sans-$1.txt")),
-      "utf8",
-    );
+  it.each(FACES)("ships the OFL licence for %s", (_, _file, licencePath) => {
+    const licence = readFileSync(projectFile(licencePath), "utf8");
     expect(licence).toContain("SIL OPEN FONT LICENSE");
   });
 });
