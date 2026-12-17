@@ -7,6 +7,22 @@
   padding: 72px clamp(34px, 6vw, 78px) 128px;
 }
 
+.mark {
+  display: grid;
+  width: 46px;
+  height: 46px;
+  margin-bottom: 22px;
+  place-items: center;
+  border-radius: 14px;
+  background: var(--signal);
+  color: var(--text-on-accent);
+  font-family: var(--font-display);
+  font-size: 25px;
+  font-weight: var(--weight-display);
+  letter-spacing: -0.04em;
+  box-shadow: var(--shadow-soft);
+}
+
 .eyebrow {
   width: max-content;
   margin: 0 0 14px;
@@ -77,11 +93,9 @@
 .readiness {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px 20px;
+  gap: 8px;
   margin: 30px 0 0;
-  padding: 15px 0;
-  border-top: 1px solid var(--border-subtle);
-  border-bottom: 1px solid var(--border-subtle);
+  padding: 0;
   color: var(--text-secondary);
   font-size: var(--text-xs);
   list-style: none;
@@ -91,6 +105,10 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  padding: 6px 12px 6px 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  background: var(--surface-inset);
 }
 
 .readiness li span {
