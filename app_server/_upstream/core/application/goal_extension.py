@@ -202,7 +202,7 @@ class GoalExtension(GoalRuntimeHandler):
         # that Turn runs, then the Goal pauses instead of continuing alone.
         self._pause_after_queued: set[str] = set()
         self._continuation_template = (
-            files("core.application.goal_prompts")
+            files("app_server._upstream.core.application.goal_prompts")
             .joinpath("continuation.md")
             .read_text(encoding="utf-8")
             .strip()

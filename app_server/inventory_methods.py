@@ -6,12 +6,12 @@ Run from the repository root::
     python app_server/inventory_methods.py --check
 
 The default command writes deterministic JSON to stdout. ``--check`` also
-writes counts and gap lists to stderr, and exits 1 when a called method is
-neither implemented nor explicitly unsupported, when an implemented/unsupported
-method is outside the declared inventory, or when a method is marked both
-implemented and explicitly unsupported. The unquoted ``initialize`` and
-``shutdown`` lifecycle keys remain visible in ``implemented_not_declared`` but
-are not gate failures because both generated interfaces declare them.
+writes counts and gap lists to stderr, and exits 1 when a called method has no
+implemented, upstream-delegated, or explicitly unsupported disposition; when a
+disposition is outside the declared inventory; or when dispositions overlap.
+The unquoted ``initialize`` and ``shutdown`` lifecycle keys remain visible in
+``implemented_not_declared`` but are not gate failures because both generated
+interfaces declare them.
 
 The generated-type and desktop-call scans intentionally mirror
 ``desktop/src/rpc/contract-inventory.test.ts`` so both guards measure the same
@@ -26,6 +26,7 @@ import json
 import os
 import re
 import sys
+from collections import Counter
 from collections.abc import Iterable, Sequence
 from pathlib import Path
 
@@ -90,12 +91,16 @@ def parse_implemented_methods(source: str) -> list[str]:
     return sorted(methods)
 
 
-def parse_explicitly_unsupported_methods(source: str) -> list[str]:
-    """Return the module-level ``UNSUPPORTED_METHODS`` frozen string set."""
+def parse_method_set(source: str, name: str) -> list[str]:
+    """Return one module-level frozen string set literal."""
+
+    def invalid(reason: str) -> ValueError:
+        return ValueError(f"{name} {reason}")
+
     try:
         tree = ast.parse(source)
     except SyntaxError as error:
-        raise ValueError(f"cannot parse server source: {error}") from error
+        raise invalid(f"cannot be parsed: {error}") from error
 
     assignments: list[ast.expr | None] = []
     for node in tree.body:
@@ -105,34 +110,44 @@ def parse_explicitly_unsupported_methods(source: str) -> list[str]:
             target, value = node.targets[0], node.value
         else:
             continue
-        if isinstance(target, ast.Name) and target.id == "UNSUPPORTED_METHODS":
+        if isinstance(target, ast.Name) and target.id == name:
             assignments.append(value)
 
     if len(assignments) != 1:
-        raise ValueError(
-            "server source must contain exactly one module-level "
-            "UNSUPPORTED_METHODS assignment"
-        )
+        raise invalid("must have exactly one module-level assignment")
 
     value = assignments[0]
     if (
         not isinstance(value, ast.Call)
         or not isinstance(value.func, ast.Name)
         or value.func.id != "frozenset"
-        or len(value.args) != 1
         or value.keywords
+        or len(value.args) > 1
     ):
-        raise ValueError("UNSUPPORTED_METHODS must be assigned with frozenset(...)")
+        raise invalid("must be assigned with frozenset(...)")
+
+    if not value.args:
+        return []
 
     values = value.args[0]
     if not isinstance(values, (ast.Set, ast.List, ast.Tuple)):
-        raise ValueError("UNSUPPORTED_METHODS must contain a string set literal")
+        raise invalid("must contain a string set literal")
     methods: set[str] = set()
     for item in values.elts:
         if not isinstance(item, ast.Constant) or not isinstance(item.value, str):
-            raise ValueError("UNSUPPORTED_METHODS must contain only string literals")
+            raise invalid("must contain only string literals")
         methods.add(item.value)
     return sorted(methods)
+
+
+def parse_upstream_methods(source: str) -> list[str]:
+    """Return the module-level ``UPSTREAM_METHODS`` frozen string set."""
+    return parse_method_set(source, "UPSTREAM_METHODS")
+
+
+def parse_explicitly_unsupported_methods(source: str) -> list[str]:
+    """Return the module-level ``UNSUPPORTED_METHODS`` frozen string set."""
+    return parse_method_set(source, "UNSUPPORTED_METHODS")
 
 
 def _interface_body(source: str, interface: str) -> str:
@@ -209,37 +224,73 @@ def build_inventory(repo_root: Path) -> dict[str, list[str]]:
     declared = parse_declared_methods(generated)
     called = scan_called_methods(repo_root / "desktop" / "src", declared)
     implemented = parse_implemented_methods(server_source)
+    upstream_delegated = parse_upstream_methods(server_source)
     explicitly_unsupported = parse_explicitly_unsupported_methods(server_source)
 
     declared_set = set(declared)
     called_set = set(called)
-    implemented_set = set(implemented)
-    unsupported_set = set(explicitly_unsupported)
+    disposition_sets = {
+        "implemented": set(implemented),
+        "upstream_delegated": set(upstream_delegated),
+        "explicitly_unsupported": set(explicitly_unsupported),
+    }
+    disposed = set().union(*disposition_sets.values())
+    counts = Counter(method for methods in disposition_sets.values() for method in methods)
+    overlaps = sorted(method for method, count in counts.items() if count > 1)
+    undeclared = sorted(disposed - declared_set - LIFECYCLE_METHODS)
     return {
         "declared": declared,
         "called": called,
         "implemented": implemented,
+        "upstream_delegated": upstream_delegated,
         "explicitly_unsupported": explicitly_unsupported,
-        "called_not_implemented": sorted(
-            called_set - implemented_set - unsupported_set
-        ),
+        "called_not_implemented": sorted(called_set - disposed),
         "declared_not_called": sorted(declared_set - called_set),
-        "implemented_not_declared": sorted(implemented_set - declared_set),
-        "unsupported_not_declared": sorted(unsupported_set - declared_set),
+        "implemented_not_declared": sorted(disposition_sets["implemented"] - declared_set),
+        "upstream_not_declared": sorted(
+            disposition_sets["upstream_delegated"] - declared_set
+        ),
+        "unsupported_not_declared": sorted(
+            disposition_sets["explicitly_unsupported"] - declared_set
+        ),
+        "undeclared": undeclared,
+        "overlaps": overlaps,
     }
 
 
 def has_gaps(inventory: dict[str, list[str]]) -> bool:
     """Whether --check should fail for this inventory."""
-    undeclared_implemented = set(inventory["implemented_not_declared"]) - LIFECYCLE_METHODS
-    implemented_and_unsupported = set(inventory["implemented"]) & set(
-        inventory["explicitly_unsupported"]
+    implemented = set(inventory["implemented"])
+    upstream = set(
+        inventory.get("upstream_delegated", inventory.get("upstream", []))
+    )
+    unsupported = set(inventory["explicitly_unsupported"])
+    calculated_overlaps = {
+        method
+        for method in implemented | upstream | unsupported
+        if sum(method in methods for methods in (implemented, upstream, unsupported)) > 1
+    }
+    overlaps = set(inventory.get("overlaps", [])) | calculated_overlaps
+
+    disposition_sets = (implemented, upstream, unsupported)
+    if "declared" in inventory:
+        calculated_undeclared = (
+            set().union(*disposition_sets)
+            - set(inventory["declared"])
+            - LIFECYCLE_METHODS
+        )
+    else:
+        calculated_undeclared = set()
+    legacy_undeclared = (
+        set(inventory.get("implemented_not_declared", []))
+        | set(inventory.get("upstream_not_declared", []))
+        | set(inventory.get("unsupported_not_declared", []))
+    ) - LIFECYCLE_METHODS
+    undeclared = (
+        set(inventory.get("undeclared", [])) | calculated_undeclared | legacy_undeclared
     )
     return bool(
-        inventory["called_not_implemented"]
-        or inventory["unsupported_not_declared"]
-        or undeclared_implemented
-        or implemented_and_unsupported
+        inventory["called_not_implemented"] or undeclared or overlaps
     )
 
 
@@ -249,8 +300,11 @@ def format_summary(inventory: dict[str, list[str]]) -> str:
     lines = [f"Counts: {counts}"]
     for name in (
         "called_not_implemented",
-        "unsupported_not_declared",
+        "undeclared",
+        "overlaps",
         "implemented_not_declared",
+        "upstream_not_declared",
+        "unsupported_not_declared",
     ):
         values = inventory[name]
         lines.append(f"{name} ({len(values)}):")
@@ -258,13 +312,6 @@ def format_summary(inventory: dict[str, list[str]]) -> str:
             lines.extend(f"  - {value}" for value in values)
         else:
             lines.append("  (none)")
-
-    overlap = sorted(
-        set(inventory["implemented"]) & set(inventory["explicitly_unsupported"])
-    )
-    if overlap:
-        lines.append(f"implemented_and_explicitly_unsupported ({len(overlap)}):")
-        lines.extend(f"  - {value}" for value in overlap)
     lines.append(
         "Lifecycle scope: initialize/shutdown are unquoted keys in the generated "
         "interfaces; they remain in implemented_not_declared and are not gate failures."
@@ -284,8 +331,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--check",
         action="store_true",
         help=(
-            "exit 1 when called methods lack an implementation or explicit "
-            "unsupported response, or implemented/unsupported methods are undeclared"
+            "exit 1 when called methods lack a disposition, a disposition is "
+            "undeclared, or dispositions overlap"
         ),
     )
     args = parser.parse_args(argv)

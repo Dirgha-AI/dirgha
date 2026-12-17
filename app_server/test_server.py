@@ -7,7 +7,7 @@ import pytest
 
 from app_server import AppServer, ArtifactStore, PluginCatalog, RpcError
 from app_server.errors import UNSUPPORTED_METHOD_CODE
-from app_server.server import UNSUPPORTED_METHODS
+from app_server.server import UNSUPPORTED_METHODS, UPSTREAM_METHODS
 
 
 @pytest.fixture()
@@ -76,7 +76,7 @@ def test_read_binary_is_base64(store):
 
 def test_server_initialize_and_roundtrip(store):
     sink = io.StringIO()
-    server = AppServer(store, sink)
+    server = AppServer(store, sink, enable_upstream=False)
     response = server.handle_request(
         {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}
     )
@@ -94,7 +94,7 @@ def test_server_initialize_and_roundtrip(store):
 
 
 def test_server_errors_shape(store):
-    server = AppServer(store, io.StringIO())
+    server = AppServer(store, io.StringIO(), enable_upstream=False)
     missing = server.handle_request(
         {"jsonrpc": "2.0", "id": 9, "method": "artifact/read", "params": {"artifactId": "ghost"}}
     )
@@ -111,7 +111,11 @@ def test_server_errors_shape(store):
     assert bad_id["error"]["code"] == -32602
 
 
-@pytest.mark.parametrize("method", sorted(UNSUPPORTED_METHODS))
+def test_no_explicitly_unsupported_methods():
+    assert UNSUPPORTED_METHODS == frozenset()
+
+
+@pytest.mark.parametrize("method", sorted(UPSTREAM_METHODS))
 def test_unsupported_methods_return_typed_error_without_side_effects(
     store, tmp_path, method
 ):
@@ -119,7 +123,7 @@ def test_unsupported_methods_return_typed_error_without_side_effects(
     plugins = PluginCatalog(
         tmp_path / "plugins", state_path=tmp_path / "plugins-state.json"
     )
-    server = AppServer(store, sink, plugins=plugins)
+    server = AppServer(store, sink, plugins=plugins, enable_upstream=False)
     private_path = str(tmp_path / "private")
     response = server.handle_request(
         {
@@ -161,7 +165,7 @@ def test_notifications_remain_silent(store, tmp_path, method):
     plugins = PluginCatalog(
         tmp_path / "plugins", state_path=tmp_path / "plugins-state.json"
     )
-    server = AppServer(store, sink, plugins=plugins)
+    server = AppServer(store, sink, plugins=plugins, enable_upstream=False)
     response = server.handle_request(
         {"jsonrpc": "2.0", "method": method, "params": {"path": str(tmp_path)}}
     )
@@ -172,7 +176,7 @@ def test_notifications_remain_silent(store, tmp_path, method):
 
 def test_serve_loop_emits_valid_unsupported_error(store):
     sink = io.StringIO()
-    server = AppServer(store, sink)
+    server = AppServer(store, sink, enable_upstream=False)
     request = json.dumps(
         {"jsonrpc": "2.0", "id": 7, "method": "thread/start", "params": {}}
     )
@@ -193,7 +197,7 @@ def test_serve_loop_emits_valid_unsupported_error(store):
 
 
 def test_serve_loop_line_framing(store, capsys):
-    server = AppServer(store, sys.stdout)
+    server = AppServer(store, sys.stdout, enable_upstream=False)
     requests = "\n".join(
         [
             json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize"}),

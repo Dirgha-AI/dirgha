@@ -7,31 +7,38 @@ otherwise. [proof:G16.C7]
 
 ## Desktop RPC surface
 
-The desktop contract is larger than the in-tree Python app-server. The
+The desktop contract is larger than the local Python app-server. Production
+now delegates the missing desktop domains to a pinned upstream runtime. The
 executable inventory (`python app_server/inventory_methods.py`, see
 [`docs/PROTOCOL.md`](PROTOCOL.md)) measured on 2026-12-17:
 
 - 115 quoted declared methods (plus the unquoted `initialize` / `shutdown`
   lifecycle methods),
 - 80 detected call sites in non-test desktop sources,
-- 15 implemented app-server methods,
-- 70 detected called methods explicitly unsupported with JSON-RPC error
-  `-32004`,
-- 0 detected called methods missing both an implementation and an explicit
-  unsupported response.
+- 15 local app-server methods,
+- 70 detected called methods delegated to the pinned upstream runtime,
+- 0 detected called methods explicitly unsupported,
+- 0 detected called methods missing a disposition,
+- 0 undeclared dispositions and 0 overlapping dispositions.
 
-Unsupported requests return `UNSUPPORTED_METHOD: <method> — not implemented by
-the desktop app-server`, with no result and no subsystem side effects.
-Notifications remain silent. Unknown methods that are not explicitly declared
-unsupported still return `-32601`.
+The local methods are artifact storage, browser proofs, plugins, checkpoints,
+and `workflow/start`. Production `serve()` uses upstream `ServiceHost` and
+`RpcPeer`, so notifications, retry policy, timeouts, and stable error data come
+from the same runtime that implements the delegated methods. Each AppServer
+owns a distinct upstream database and explicit session store.
+
+`enable_upstream=False` preserves the legacy local fallback: delegated methods
+return `UNSUPPORTED_METHOD: <method> — not implemented by the desktop
+app-server` with no result and no subsystem side effects. Unknown methods return
+`-32601`.
 
 The scan is deliberately conservative: it counts double-quoted two-segment
 `ns/method` literals only, so three-segment calls such as `browser/proof/list`
-and dynamic calls are a coverage floor, not a complete count. Explicit
-unsupported responses contain the implementation gap honestly; they are not
-implemented features. The desktop is therefore **not yet fully supported**
-against the Python app-server, and panels must fail honestly rather than
-fabricate data. Native end-to-end status and its exact scope are documented in
+and dynamic calls are a coverage floor, not a complete count. A zero gap count
+proves disposition coverage, not full platform support. The upstream
+`terminal/create` implementation has no Windows PTY adapter, so terminal
+creation is not supported on Windows even though the method is delegated.
+Native end-to-end status and its exact scope are documented in
 [`docs/release/desktop-native-e2e.md`](release/desktop-native-e2e.md).
 
 The pilot pack (`dirgha demo --offline`) exercises the CLI governed path and

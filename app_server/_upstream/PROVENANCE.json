@@ -4,5 +4,15 @@
   "version": "2.5.0",
   "license": "MIT",
   "importRewrite": "Absolute app_server/core/workflows/cli imports are namespaced under app_server._upstream.",
+  "postRewritePatches": [
+    {
+      "path": "core/mcp/presets.py",
+      "reason": "Namespace the dynamic importlib.resources lookup as app_server._upstream.core.mcp."
+    },
+    {
+      "path": "core/application/goal_extension.py",
+      "reason": "Namespace the dynamic importlib.resources lookup as app_server._upstream.core.application.goal_prompts."
+    }
+  ],
   "filesRewritten": 286
 }

@@ -15,21 +15,12 @@ from app_server.inventory_methods import (
     parse_explicitly_unsupported_methods,
     parse_implemented_methods,
     parse_interface_methods,
+    parse_method_set,
+    parse_upstream_methods,
     scan_called_methods,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-EXPECTED_IMPLEMENTED = [
-    "artifact/list",
-    "artifact/read",
-    "initialize",
-    "plugins/add",
-    "plugins/list",
-    "plugins/remove",
-    "plugins/set-enabled",
-    "shutdown",
-    "workflow/start",
-]
 
 
 class ParserFixtureTests(unittest.TestCase):
@@ -57,6 +48,23 @@ def other(method):
             ["plugins/list", "workflow/start"],
         )
 
+    def test_upstream_methods_are_a_module_level_frozen_set(self):
+        source = '''
+UPSTREAM_METHODS: frozenset[str] = frozenset({
+    "thread/start",
+    "terminal/create",
+    "thread/start",
+})
+
+
+def other():
+    UPSTREAM_METHODS = frozenset({"ignored/method"})
+'''
+        self.assertEqual(
+            parse_upstream_methods(source),
+            ["terminal/create", "thread/start"],
+        )
+
     def test_explicitly_unsupported_methods_are_a_module_level_frozen_set(self):
         source = '''
 UNSUPPORTED_METHODS: frozenset[str] = frozenset({
@@ -74,16 +82,24 @@ def other():
             ["terminal/create", "thread/start"],
         )
 
-    def test_explicitly_unsupported_methods_reject_ambiguous_or_mutable_sets(self):
-        for source in (
-            "",
-            "UNSUPPORTED_METHODS = {'thread/start'}",
-            "UNSUPPORTED_METHODS = frozenset({1})",
-            "UNSUPPORTED_METHODS = frozenset({'thread/start'})\n"
-            "UNSUPPORTED_METHODS = frozenset({'terminal/create'})",
-        ):
-            with self.subTest(source=source), self.assertRaises(ValueError):
-                parse_explicitly_unsupported_methods(source)
+    def test_empty_frozen_sets_are_valid(self):
+        self.assertEqual(parse_upstream_methods("UPSTREAM_METHODS = frozenset()"), [])
+        self.assertEqual(
+            parse_explicitly_unsupported_methods("UNSUPPORTED_METHODS = frozenset()"),
+            [],
+        )
+
+    def test_method_sets_reject_ambiguous_or_mutable_sets(self):
+        for name in ("UPSTREAM_METHODS", "UNSUPPORTED_METHODS"):
+            for source in (
+                "",
+                f"{name} = {{'thread/start'}}",
+                f"{name} = frozenset({{1}})",
+                f"{name} = frozenset({{'thread/start'}})\n"
+                f"{name} = frozenset({{'terminal/create'}})",
+            ):
+                with self.subTest(name=name, source=source), self.assertRaises(ValueError):
+                    parse_method_set(source, name)
 
     def test_generated_keys_use_the_inventory_tests_quoted_key_regex(self):
         source = '''
@@ -149,25 +165,32 @@ class RealRepositoryInventoryTests(unittest.TestCase):
         declared = parse_declared_methods(generated)
         called = scan_called_methods(REPO_ROOT / "desktop/src", declared)
         implemented = parse_implemented_methods(server_source)
+        upstream_delegated = parse_upstream_methods(server_source)
         explicitly_unsupported = parse_explicitly_unsupported_methods(server_source)
 
         self.assertEqual(inventory["declared"], declared)
         self.assertEqual(inventory["called"], called)
         self.assertEqual(inventory["implemented"], implemented)
+        self.assertEqual(inventory["upstream_delegated"], upstream_delegated)
         self.assertEqual(
             inventory["explicitly_unsupported"], explicitly_unsupported
         )
+        self.assertEqual(len(declared), 115)
+        self.assertEqual(len(called), 80)
+        self.assertEqual(len(implemented), 15)
+        self.assertEqual(len(upstream_delegated), 70)
+        self.assertEqual(explicitly_unsupported, [])
         self.assertEqual(
             inventory["declared_not_called"], sorted(set(declared) - set(called))
         )
+        self.assertEqual(inventory["called_not_implemented"], [])
         self.assertEqual(
-            inventory["called_not_implemented"],
-            sorted(set(called) - set(implemented) - set(explicitly_unsupported)),
+            inventory["implemented_not_declared"], ["initialize", "shutdown"]
         )
-        self.assertEqual(
-            inventory["unsupported_not_declared"],
-            sorted(set(explicitly_unsupported) - set(declared)),
-        )
+        self.assertEqual(inventory["upstream_not_declared"], [])
+        self.assertEqual(inventory["unsupported_not_declared"], [])
+        self.assertEqual(inventory["undeclared"], [])
+        self.assertEqual(inventory["overlaps"], [])
         self.assertTrue(
             {
                 "initialize",
@@ -181,42 +204,24 @@ class RealRepositoryInventoryTests(unittest.TestCase):
                 "browser/proof/read",
             }.issubset(set(implemented))
         )
-
-        # The existing guard's declared set contains quoted keys only.
-        # initialize/shutdown are unquoted lifecycle keys in both generated
-        # interfaces, so they are outside that guard's scope.
         self.assertEqual(
-            inventory["implemented_not_declared"], ["initialize", "shutdown"]
+            set(upstream_delegated), set(called) - set(implemented)
         )
-        self.assertEqual(
-            set(explicitly_unsupported), set(called) - set(implemented)
-        )
-        self.assertFalse(set(implemented) & set(explicitly_unsupported))
         self.assertFalse(has_gaps(inventory))
 
-    def test_every_implemented_method_exists_in_both_generated_interfaces(self):
+    def test_every_disposition_exists_in_both_generated_interfaces(self):
         source = (REPO_ROOT / "desktop/src/generated/app-server.ts").read_text(
             encoding="utf-8"
         )
-        implemented = parse_implemented_methods(
-            (REPO_ROOT / "app_server/server.py").read_text(encoding="utf-8")
+        server_source = (REPO_ROOT / "app_server/server.py").read_text(encoding="utf-8")
+        dispositions = (
+            parse_implemented_methods(server_source)
+            + parse_upstream_methods(server_source)
+            + parse_explicitly_unsupported_methods(server_source)
         )
         for interface in ("MethodParams", "MethodResults"):
             body = _interface_body(source, interface)
-            for method in implemented:
-                key = rf'(?:{re.escape(method)}|"{re.escape(method)}")'
-                self.assertRegex(body, rf"(?m)^\s+{key}:")
-
-    def test_every_explicitly_unsupported_method_exists_in_both_interfaces(self):
-        source = (REPO_ROOT / "desktop/src/generated/app-server.ts").read_text(
-            encoding="utf-8"
-        )
-        explicitly_unsupported = parse_explicitly_unsupported_methods(
-            (REPO_ROOT / "app_server/server.py").read_text(encoding="utf-8")
-        )
-        for interface in ("MethodParams", "MethodResults"):
-            body = _interface_body(source, interface)
-            for method in explicitly_unsupported:
+            for method in dispositions:
                 key = rf'(?:{re.escape(method)}|"{re.escape(method)}")'
                 self.assertRegex(body, rf"(?m)^\s+{key}:")
 
@@ -229,19 +234,28 @@ class RealRepositoryInventoryTests(unittest.TestCase):
         declared = parse_declared_methods(generated)
         called = scan_called_methods(REPO_ROOT / "desktop/src", declared)
         implemented = parse_implemented_methods(server_source)
+        upstream_delegated = parse_upstream_methods(server_source)
         explicitly_unsupported = parse_explicitly_unsupported_methods(server_source)
+        disposed = set(implemented) | set(upstream_delegated) | set(explicitly_unsupported)
 
         self.assertEqual(
-            inventory["called_not_implemented"],
-            sorted(set(called) - set(implemented) - set(explicitly_unsupported)),
+            inventory["called_not_implemented"], sorted(set(called) - disposed)
         )
         self.assertEqual(
             inventory["implemented_not_declared"],
             sorted(set(implemented) - set(declared)),
         )
         self.assertEqual(
+            inventory["upstream_not_declared"],
+            sorted(set(upstream_delegated) - set(declared)),
+        )
+        self.assertEqual(
             inventory["unsupported_not_declared"],
             sorted(set(explicitly_unsupported) - set(declared)),
+        )
+        self.assertEqual(
+            inventory["undeclared"],
+            sorted(disposed - set(declared) - {"initialize", "shutdown"}),
         )
         self.assertEqual(
             inventory["declared_not_called"], sorted(set(declared) - set(called))
@@ -253,26 +267,35 @@ class RealRepositoryInventoryTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(values, sorted(set(values)))
 
-    def test_check_fails_for_coverage_and_declaration_gaps(self):
+    def test_check_fails_for_missing_undeclared_or_overlapping_dispositions(self):
         clean = {
-            "declared": ["artifact/read"],
-            "called": ["artifact/read"],
+            "declared": ["artifact/read", "thread/start"],
+            "called": ["artifact/read", "thread/start"],
             "implemented": ["artifact/read"],
+            "upstream_delegated": ["thread/start"],
             "explicitly_unsupported": [],
             "declared_not_called": [],
             "called_not_implemented": [],
             "implemented_not_declared": [],
+            "upstream_not_declared": [],
             "unsupported_not_declared": [],
+            "undeclared": [],
+            "overlaps": [],
         }
         self.assertFalse(has_gaps(clean))
 
-        called_gap = dict(clean, called_not_implemented=["thread/start"])
-        self.assertTrue(has_gaps(called_gap))
+        missing = dict(clean, called_not_implemented=["thread/start"])
+        self.assertTrue(has_gaps(missing))
 
         undeclared_implemented_gap = dict(
             clean, implemented_not_declared=["thread/start"]
         )
         self.assertTrue(has_gaps(undeclared_implemented_gap))
+
+        undeclared_upstream_gap = dict(
+            clean, upstream_not_declared=["thread/start"]
+        )
+        self.assertTrue(has_gaps(undeclared_upstream_gap))
 
         undeclared_unsupported_gap = dict(
             clean,
@@ -281,10 +304,25 @@ class RealRepositoryInventoryTests(unittest.TestCase):
         )
         self.assertTrue(has_gaps(undeclared_unsupported_gap))
 
+        calculated_undeclared_gap = {
+            "declared": ["artifact/read"],
+            "called": ["artifact/read"],
+            "implemented": ["artifact/read"],
+            "upstream_delegated": ["thread/start"],
+            "explicitly_unsupported": [],
+            "called_not_implemented": [],
+        }
+        self.assertTrue(has_gaps(calculated_undeclared_gap))
+
         lifecycle_scope = dict(
             clean, implemented_not_declared=["initialize", "shutdown"]
         )
         self.assertFalse(has_gaps(lifecycle_scope))
+
+        implemented_upstream_overlap = dict(
+            clean, upstream_delegated=["artifact/read", "thread/start"]
+        )
+        self.assertTrue(has_gaps(implemented_upstream_overlap))
 
         contradictory_state = dict(
             clean, explicitly_unsupported=["artifact/read"]
