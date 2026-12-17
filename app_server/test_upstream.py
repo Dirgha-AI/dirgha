@@ -337,7 +337,7 @@ def test_terminal_lifecycle_on_non_windows(server, tmp_path):
     thread_id = start_thread(server, project_id, workspace)["id"]
 
     terminal = rpc(server, "terminal/create", {"threadId": thread_id})["terminal"]
-    terminal_id = terminal["id"]
+    terminal_id = terminal["terminalId"]
     assert rpc(server, "terminal/write", {"threadId": thread_id, "terminalId": terminal_id, "data": "printf hello\n"})[
         "written"
     ] > 0
