@@ -131,7 +131,9 @@ describe("BrowserRuntime connection and retry contract", () => {
     );
     expect(sockets.at(-1)?.protocols).toEqual([
       "dirgha.rpc",
+      "deepcode.rpc",
       "dirgha.session.session-1",
+      "deepcode.session.session-1",
     ]);
     await runtime.logout();
     expect(localStorage.getItem(SESSION_KEY)).toBeNull();
@@ -293,6 +295,17 @@ describe("BrowserRuntime connection and retry contract", () => {
     expect(requests.filter((frame) => frame.method !== "initialize")).toEqual(
       [],
     );
+  });
+
+  it("accepts a service that does not advertise a frontend build", async () => {
+    // The vendored service reports its build through `status`, not the
+    // initialize handshake. A missing value is not a mismatch.
+    handle = (socket, frame) =>
+      socket.result(frame, {
+        ...handshake,
+        serviceInfo: { instanceId: "instance-1" },
+      });
+    expect(await runtime.status()).toMatchObject({ phase: "ready" });
   });
 
   it("waits as long as the service allows each method", async () => {

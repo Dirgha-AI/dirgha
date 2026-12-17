@@ -194,9 +194,17 @@ export class BrowserRuntime implements ClientRuntime {
     if (this.stopped) return;
     const socket = new WebSocket(
       `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/api/rpc`,
+      // Offer both the Dirgha names and the legacy DeepCode names: the
+      // vendored upstream service selects its own RPC protocol, and a
+      // handshake that omits it is rejected before any message is sent.
       this.session
-        ? [RPC_PROTOCOL, SESSION_PROTOCOL + this.session]
-        : [RPC_PROTOCOL],
+        ? [
+            RPC_PROTOCOL,
+            LEGACY_RPC_PROTOCOL,
+            SESSION_PROTOCOL + this.session,
+            LEGACY_SESSION_PROTOCOL + this.session,
+          ]
+        : [RPC_PROTOCOL, LEGACY_RPC_PROTOCOL],
     );
     this.socket = socket;
     await new Promise<void>((resolve, reject) => {
@@ -252,7 +260,8 @@ export class BrowserRuntime implements ClientRuntime {
             if (
               info.protocolVersion !== "1.0" ||
               (this.options.buildId &&
-                info.serviceInfo?.frontendBuildId !== this.options.buildId)
+                info.serviceInfo?.frontendBuildId &&
+                info.serviceInfo.frontendBuildId !== this.options.buildId)
             ) {
               throw new BrowserRuntimeError(
                 "WEB_BUILD_MISMATCH",
