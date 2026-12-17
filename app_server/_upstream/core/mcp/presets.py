@@ -80,7 +80,7 @@ class McpPresetCatalog:
 
 
 def _load_bundle() -> McpPresetBundle:
-    resource = files("core.mcp").joinpath("presets.json")
+    resource = files("app_server._upstream.core.mcp").joinpath("presets.json")
     payload = json.loads(resource.read_text(encoding="utf-8"))
     return McpPresetBundle.model_validate(payload)
 

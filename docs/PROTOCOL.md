@@ -1,12 +1,12 @@
 # Protocol — desktop app-server contract
 
-Status: **schema live; implementation gap contained**. The JSON Schema is
-committed and `desktop/src/generated/app-server.ts` is generated from it
-(2026-12-16), guarded byte-for-byte by `npm run protocol:check` in CI. Of the
-80 methods the desktop calls, 15 have in-tree server implementations and 70
-return an explicit typed unsupported error (see Inventory below). This page
-records exactly what exists today so nobody has to reverse-engineer it from
-session history.
+Status: **schema live; desktop RPC delegated to a pinned runtime**. The JSON
+Schema is committed and `desktop/src/generated/app-server.ts` is generated from
+it (2026-12-16), guarded byte-for-byte by `npm run protocol:check` in CI. Of the
+80 methods the desktop calls, 15 remain in the local Python server and 70
+delegate to the pinned upstream app-server. `initialize` and `shutdown` also
+delegate in production. No called method relies on an explicit unsupported
+response.
 
 ## What exists
 
@@ -16,8 +16,38 @@ session history.
 | Generator | `desktop/scripts/generate-protocol.mjs` | **Live.** Compiles the schema to `desktop/src/generated/app-server.ts` with `json-schema-to-typescript`; `--check` fails on byte drift |
 | Generator dependency | `json-schema-to-typescript` (16.x) | Declared in `desktop/package.json` devDependencies |
 | Desktop contract types | `desktop/src/generated/app-server.ts` | **Auto-generated** from the schema (`AUTO-GENERATED` banner). Consumed by `desktop/src/rpc/contracts.ts` (`MethodParams`, `MethodResults`, `Notifications`). Never hand-edit; edit the schema and regenerate |
-| Server implementation | `app_server/server.py` | **In-tree.** `AppServer._dispatch` directly implements 15 methods and explicitly rejects 70 called-but-unimplemented methods with `-32004`; `app_server/__init__.py` exports `AppServer` |
-| Drift guards | `protocol:check` in the desktop CI job, plus `desktop/src/rpc/contract-inventory.test.ts` | **Live.** `protocol:check` fails if the generated file drifts from the schema; the inventory test fails if the declared/called method sets change, until the lists are deliberately updated |
+| Local server | `app_server/server.py` | **In-tree.** `AppServer._dispatch` implements the 15 Dirgha-local methods and delegates the 70 `UPSTREAM_METHODS` plus lifecycle calls when upstream is enabled |
+| Pinned upstream runtime | `app_server/_upstream/` | **Vendored.** DeepCode 2.5.0 at commit `54f8a5d97aac1a9bd59ec8e3560adca80788cb9e`, MIT; provenance and the two namespace patches are recorded in `app_server/_upstream/PROVENANCE.json` |
+| Runtime bridge | `app_server/upstream.py` | **In-tree.** Owns one upstream application, an explicit per-instance `SessionStore`, the service host, and peer integration |
+| Drift guards | `protocol:check` in the desktop CI job, `desktop/src/rpc/contract-inventory.test.ts`, and `app_server/inventory_methods.py --check` | **Live.** The first two guard schema/declared/called drift; the Python guard fails on missing, undeclared, or overlapping method dispositions |
+
+## Runtime behavior
+
+Production `AppServer.serve()` uses upstream `ServiceHost` and `RpcPeer`. The
+peer owns newline framing, request admission, notification delivery, request
+retry capabilities, timeouts, and stable JSON-RPC error data. The facade keeps
+Dirgha's 4 MiB frame guard around that transport.
+
+The upstream application database lives at `<state>/deepcode.sqlite3`. Sessions
+live at `<state>/deepcode-home/sessions`; the bridge constructs that
+`SessionStore` explicitly instead of using upstream's process-global default
+cache. `DEEPCODE_HOME` is set before upstream imports and restored when the
+runtime closes. Local methods retain their legacy pre-`initialize`
+availability; upstream methods remain handshake-gated.
+
+These methods stay local so existing Dirgha proofs, artifact versioning,
+plugin policy, checkpoints, and workflow behavior do not change:
+
+- `artifact/list`, `artifact/read`
+- `browser/proof/list`, `browser/proof/read`
+- `plugins/list`, `plugins/add`, `plugins/set-enabled`, `plugins/remove`
+- `checkpoint/list`, `checkpoint/read`, `checkpoint/restore`, `checkpoint/delete`
+- `workflow/start`
+
+With `enable_upstream=False`, the same server keeps its legacy local fallback:
+the 70 `UPSTREAM_METHODS` return the typed `-32004` unsupported error without
+invoking upstream. This mode is for isolated local tests and tools. Unknown
+methods return `-32601` in both modes.
 
 ## Commands
 
@@ -40,26 +70,30 @@ The executable source of truth is
 from the repository root with Python 3.12.
 
 The default command writes deterministic JSON to stdout. `--check` also writes
-counts and gap lists to stderr. It exits 1 when a called method is neither
-implemented nor explicitly unsupported, when an unsupported method is outside
-the declared inventory, when an implemented method is undeclared apart from
-the documented lifecycle scope exception, or when a method is marked both
-implemented and explicitly unsupported.
+counts and gap lists to stderr. It exits 1 when a called method has no local,
+upstream, or explicit-unsupported disposition; when any disposition is outside
+the declared inventory; or when dispositions overlap.
 
 | Set | Count |
 |---|---:|
 | `declared` | 115 |
 | `called` | 80 |
 | `implemented` | 15 |
-| `explicitly_unsupported` | 70 |
+| `upstream_delegated` | 70 |
+| `explicitly_unsupported` | 0 |
 | `called_not_implemented` | 0 |
 | `declared_not_called` | 35 |
 | `implemented_not_declared` | 2 |
+| `upstream_not_declared` | 0 |
 | `unsupported_not_declared` | 0 |
+| `undeclared` | 0 |
+| `overlaps` | 0 |
 
 The full arrays are emitted by the script. `called` is exactly `declared`
-minus `declared_not_called`. `called_not_implemented` means missing both an
-implementation and an explicit unsupported declaration.
+minus `declared_not_called`. `called_not_implemented` means missing all three
+dispositions. `undeclared` is the union of disposition methods outside the
+quoted-key inventory, excluding the two lifecycle keys. `overlaps` contains any
+method assigned to more than one disposition.
 
 **Scope note:** the existing drift guard counts quoted top-level keys only.
 `initialize` and `shutdown` are unquoted top-level keys in both generated
@@ -68,7 +102,7 @@ the guard's 115-method quoted-key inventory. The script preserves that exact
 guard scope and therefore reports those two lifecycle methods in
 `implemented_not_declared`. Tests verify that both keys exist in both generated
 interfaces; `--check` exempts exactly those two lifecycle keys from the
-undeclared-implementation gate.
+undeclared-disposition gate.
 
 **implemented (15):** `artifact/list`, `artifact/read`,
 `browser/proof/list`, `browser/proof/read`, `checkpoint/delete`,
@@ -76,7 +110,7 @@ undeclared-implementation gate.
 `plugins/add`, `plugins/list`, `plugins/remove`, `plugins/set-enabled`,
 `shutdown`, `workflow/start`.
 
-**explicitly_unsupported (70):** `approval/respond`, `automation/create`,
+**upstream_delegated (70):** `approval/respond`, `automation/create`,
 `automation/list`, `automation/remove`, `automation/run`, `automation/runs`,
 `automation/update`, `diagnostics/read`, `dictation/status`,
 `dictation/transcribe`, `directory/list`, `event/replay`, `file/list`,
@@ -95,6 +129,8 @@ undeclared-implementation gate.
 `turn/read`, `turn/retry`, `turn/start`, `turn/steer`,
 `workflow/interrupt`, `workflow/respond`, `workflow/retry`.
 
+**explicitly_unsupported (0):** none.
+
 **called_not_implemented (0):** none.
 
 **declared_not_called (35):** `artifact/list`, `browser/proof/list`,
@@ -112,9 +148,10 @@ undeclared-implementation gate.
 
 **implemented_not_declared (2):** `initialize`, `shutdown` (see scope note).
 
-**unsupported_not_declared (0):** none.
+**upstream_not_declared / unsupported_not_declared / undeclared / overlaps
+(0 each):** none.
 
-## Unsupported method responses
+## Unsupported and error responses
 
 A request for a method in `UNSUPPORTED_METHODS` returns a JSON-RPC error with
 code `-32004` and this message shape:
@@ -123,24 +160,22 @@ code `-32004` and this message shape:
 UNSUPPORTED_METHOD: <method> — not implemented by the desktop app-server
 ```
 
-The response contains no result and exposes no request parameters, local paths,
-or session details. Dispatch does not call the artifact store, plugin catalog,
-workflow runner, or kernel for these methods. Notifications remain silent.
-Unknown methods that are not explicitly declared unsupported continue to
-return `-32601`.
+That set is empty in the production facade. The same response remains the
+fallback for each `UPSTREAM_METHODS` entry when `enable_upstream=False`; it
+contains no result and exposes no request parameters, local paths, or session
+details. Notifications remain silent. Unknown methods that are not declared in
+any disposition return `-32601`; upstream errors carry their stable `data.code`,
+retryability, and correlation ID.
 
-The app-server source **exists** at `app_server/server.py`. Schema regeneration
-is **done**: the schema is committed at `protocol/app-server.schema.json` and
-byte-stable under `npm run protocol:check`. The **remaining gap is real server
-implementation**: 70 methods the desktop calls return `-32004` until their
-behaviour lands. `inventory_methods.py --check` passes because every called
-method has an explicit disposition; that is gap containment, not desktop
-support graduation.
+`inventory_methods.py --check` passing means every detected called method has a
+disposition. It does not by itself prove platform support or native end-to-end
+behavior. In particular, upstream `terminal/create` has no Windows PTY adapter
+and is not claimed as supported on Windows.
 
-Rule for contributors: when the declared, called, implemented, or explicitly
-unsupported sets move, rerun the script and update the inventory tests in the
-same change. The script's JSON is the measured coverage report; the existing
-desktop test remains the declared/called drift guard.
+Rule for contributors: when the declared, called, implemented, upstream, or
+explicitly unsupported sets move, rerun the script and update the inventory
+tests in the same change. The script's JSON is the measured coverage report;
+the existing desktop test remains the declared/called drift guard.
 
 ## How the contract is maintained
 
@@ -149,20 +184,20 @@ desktop test remains the declared/called drift guard.
    committed together. The generated file is never hand-edited.
 2. **No invention.** Do not add declared methods speculatively; declare what a
    caller or the serving process actually uses.
-3. **Label the remainder.** Called methods with no in-tree server implementation
-   stay in `UNSUPPORTED_METHODS` and `docs/KNOWN-LIMITS.md` — never fake data.
-4. **Keep both guards green.** `npm run protocol:check` (CI desktop job) and the
-   inventory test; rerun `app_server/inventory_methods.py` and update the
-   inventory lists when the declared/called/implemented/unsupported sets move.
+3. **Choose one disposition.** A called method is local, upstream-delegated, or
+   explicitly unsupported. Never mark it in two sets.
+4. **Keep both guards green.** `npm run protocol:check` (CI desktop job) and
+   `app_server/inventory_methods.py --check`; update the inventory tests when
+   any disposition set moves.
 
-## Remaining work (in order)
+## Remaining work
 
-1. **Implement the 70 explicitly unsupported methods** in
-   `app_server/server.py`, removing each method from `UNSUPPORTED_METHODS` only
-   when real behaviour lands — never fake data.
-2. **Shrink the gap lists:** rerun `inventory_methods.py` as methods land and
-   update the counts above plus the inventory tests in the same change, feeding
-   `docs/KNOWN-LIMITS.md`.
+1. Exercise the complete desktop UI against the delegated runtime on each
+   supported platform and record native end-to-end evidence.
+2. Keep Windows terminal behavior explicitly limited until upstream supplies a
+   Windows PTY adapter.
+3. Re-run the upstream integration suite whenever the pinned commit or the two
+   recorded namespace patches change.
 
 ## Control-plane boundary (for contrast)
 

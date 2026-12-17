@@ -37,3 +37,8 @@ Dirgha v2 builds upon and interoperates with the following open-source software 
    - **License:** Apache-2.0 (`https://github.com/GoogleContainerTools/distroless`)
    - **Usage in Dirgha v2:** `deploy/Dockerfile` uses `gcr.io/distroless/nodejs22-debian12:nonroot` as the final layer for the Dirgha Control Plane image. It supplies a maintained Node 22 runtime with no package manager, no shell and a non-root `uid 65532`; Dirgha adds only the pinned `marked` dependency and `src/`. The base is pinned by manifest digest in the Dockerfile. We do not fork or patch it.
 
+8. **`HKUDS/DeepCode` (`2.5.0`, commit `54f8a5d97aac1a9bd59ec8e3560adca80788cb9e`)**
+   - **Author:** HKUDS Data Intelligence Lab, The University of Hong Kong
+   - **License:** MIT License (`https://github.com/HKUDS/DeepCode`)
+   - **Usage in Dirgha v2:** The pinned app-server runtime is vendored under `app_server/_upstream/` and serves the delegated desktop JSON-RPC methods. `app_server/upstream.py` supplies per-instance state and integrates upstream `ServiceHost`/`RpcPeer` with Dirgha's local artifact, browser-proof, plugin, checkpoint, and workflow methods. Provenance is recorded in `app_server/_upstream/PROVENANCE.json`, including the two minimal dynamic resource-namespace patches required by the vendored import rewrite. The upstream licence is retained at `app_server/_upstream/LICENSE`.
+

@@ -26,9 +26,11 @@ MAX_FRAME_BYTES = 4 * 1024 * 1024
 PROTOCOL_NAME = "dirgha.rpc"
 SERVER_INFO = {"name": "dirgha-app-server", "version": "2.0.4"}
 
-# Called by the desktop contract but not implemented by this server. Keep this
-# declarative: dispatch returns a typed error without invoking any subsystem.
-UNSUPPORTED_METHODS: frozenset[str] = frozenset(
+# Methods dispatched to the pinned upstream runtime (see provenance in
+# app_server/_upstream/PROVENANCE.json). With enable_upstream=False they
+# return the legacy typed unsupported error instead; with upstream enabled
+# they run the real pinned implementation.
+UPSTREAM_METHODS: frozenset[str] = frozenset(
     {
         "approval/respond",
         "automation/create",
@@ -103,9 +105,22 @@ UNSUPPORTED_METHODS: frozenset[str] = frozenset(
     }
 )
 
+# Explicit fallback for genuinely unsupported methods (currently none: the
+# 70 called-but-locally-unimplemented methods are all delegated upstream).
+# Unknown methods not in either set return -32601.
+UNSUPPORTED_METHODS: frozenset[str] = frozenset()
+
 
 class AppServer:
-    """JSON-RPC method dispatch over the artifact store."""
+    """JSON-RPC method dispatch over the artifact store.
+
+    With ``enable_upstream=True`` (production default) the 70 upstream
+    methods plus ``initialize``/``shutdown`` delegate to the pinned
+    upstream runtime; artifact/list, artifact/read, browser proof,
+    plugins, checkpoints, and workflow/start stay local. With
+    ``enable_upstream=False`` the server is fully local (isolated tests
+    and tools that must not import the upstream runtime).
+    """
 
     def __init__(
         self,
@@ -113,11 +128,39 @@ class AppServer:
         sink: Any = None,
         plugins: PluginCatalog | None = None,
         kernel: KernelClient | None = None,
+        *,
+        enable_upstream: bool = True,
+        state_dir: Path | None = None,
     ) -> None:
         self._store = store
         self._sink = sink or sys.stdout
         self._plugins = plugins or PluginCatalog(Path("plugins"))
         self._runner = WorkflowRunner(store, plugins=self._plugins, kernel=kernel)
+        self._enable_upstream = bool(enable_upstream)
+        self._state_dir = (
+            Path(state_dir)
+            if state_dir is not None
+            else Path(store.root).parent
+            if store is not None
+            else Path(".dirgha")
+        )
+        self._upstream: Any = None
+
+    def _runtime(self) -> Any:
+        if self._upstream is None:
+            from .upstream import UpstreamRuntime
+
+            self._upstream = UpstreamRuntime(
+                self._state_dir, max_message_bytes=MAX_FRAME_BYTES
+            )
+        return self._upstream
+
+    def close(self) -> None:
+        if self._upstream is not None:
+            try:
+                self._upstream.close()
+            finally:
+                self._upstream = None
 
     def _notify(self) -> Notifier:
         def send(method: str, payload: dict[str, Any]) -> None:
@@ -144,10 +187,13 @@ class AppServer:
         except RpcError as error:
             if request_id is None:
                 return None  # notification: errors are dropped
+            error_obj: dict[str, Any] = {"code": error.code, "message": str(error)}
+            if error.data is not None:
+                error_obj["data"] = error.data
             return {
                 "jsonrpc": "2.0",
                 "id": request_id,
-                "error": {"code": error.code, "message": str(error)},
+                "error": error_obj,
             }
         except Exception as error:  # unexpected: still answer the caller
             if request_id is None:
@@ -162,6 +208,18 @@ class AppServer:
         return {"jsonrpc": "2.0", "id": request_id, "result": result}
 
     def _dispatch(self, method: str | None, params: dict[str, Any]) -> Any:
+        # Upstream lifecycle + delegated surface. Local handlers below win
+        # for the overlapping desktop methods (artifact, plugins,
+        # checkpoints, browser proof, workflow/start), which are not in
+        # UPSTREAM_METHODS; initialize/shutdown delegate when enabled.
+        if self._enable_upstream and method in ("initialize", "shutdown"):
+            return self._runtime().dispatch(method, params or {})
+        if (
+            self._enable_upstream
+            and isinstance(method, str)
+            and method in UPSTREAM_METHODS
+        ):
+            return self._runtime().dispatch(method, params or {})
         if method == "initialize":
             return {
                 "serverInfo": SERVER_INFO,
@@ -219,7 +277,9 @@ class AppServer:
             if not isinstance(params.get("id"), str):
                 raise RpcError(-32602, "checkpoint/delete requires id")
             return delete_checkpoint(params["id"])
-        if isinstance(method, str) and method in UNSUPPORTED_METHODS:
+        if isinstance(method, str) and (
+            method in UPSTREAM_METHODS or method in UNSUPPORTED_METHODS
+        ):
             raise RpcError(
                 UNSUPPORTED_METHOD_CODE,
                 f"UNSUPPORTED_METHOD: {method} — not implemented by the desktop app-server",
@@ -229,6 +289,9 @@ class AppServer:
     # -- stdio loop -------------------------------------------------------
 
     def serve(self, input: Any = None) -> None:
+        if self._enable_upstream:
+            self._serve_upstream(input)
+            return
         stream = input or sys.stdin
         for line in stream:
             line = line.strip()
@@ -248,6 +311,42 @@ class AppServer:
             if response is not None:
                 self._emit(response)
 
+    def _serve_upstream(self, input: Any = None) -> None:
+        """Serve stdio through the upstream peer.
+
+        The peer owns framing, notifications, the request retry policy,
+        timeouts, and stable error data; Dirgha text framing and the
+        4 MiB oversized-frame check are kept around it.
+        """
+        stream = input or sys.stdin
+        runtime = self._runtime()
+
+        def send(encoded: bytes) -> None:
+            self._sink.write(encoded.decode("utf-8"))
+            self._sink.flush()
+
+        peer = None
+        try:
+            peer = runtime.connect(send, self._dispatch)
+            for line in stream:
+                if peer.closed:
+                    break
+                line = line.strip()
+                if not line:
+                    continue
+                encoded = line.encode("utf-8")
+                if len(encoded) + 1 > MAX_FRAME_BYTES:
+                    self._emit({"jsonrpc": "2.0", "id": None,
+                                "error": {"code": -32700, "message": "frame too large"}})
+                    continue
+                peer.receive(encoded + b"\n")
+        finally:
+            try:
+                if peer is not None:
+                    peer.close()
+            finally:
+                self.close()
+
     def _emit(self, payload: dict[str, Any]) -> None:
         self._sink.write(json.dumps(payload) + "\n")
         self._sink.flush()
@@ -255,5 +354,9 @@ class AppServer:
 
 def main() -> int:
     root = Path(os.environ.get("DIRGHA_ARTIFACT_DIR", ".dirgha/artifacts"))
-    AppServer(ArtifactStore(root)).serve()
+    server = AppServer(ArtifactStore(root))
+    try:
+        server.serve()
+    finally:
+        server.close()
     return 0
