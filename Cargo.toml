@@ -13,6 +13,7 @@ members = [
     "crates/dirgha-hostd",
     "crates/dirgha-channel",
     "crates/dirgha-relay",
+    "crates/savvy-core",
 ]
 resolver = "2"
 

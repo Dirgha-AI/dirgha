@@ -11,6 +11,8 @@ pub mod host;
 pub mod segment;
 
 pub use segment::{verify_anchored_run, Anchor, AnchorReport, Segment, SegmentHead};
+#[cfg(feature = "savvy")]
+pub use savvy;
 pub use host::{
     verify_receipt_chain, ActionEnvelope, Host, HostError, HostManifest, Observation as HostObservation, Receipt,
     ReceiptBody,
