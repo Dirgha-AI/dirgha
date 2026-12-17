@@ -15,6 +15,20 @@ import {
 
 const HEX = /^#[0-9a-fA-F]{6}$/;
 
+function relativeLuminance(hex: string): number {
+  const channels = [1, 3, 5].map((i) => {
+    const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+}
+
+function contrastRatio(a: string, b: string): number {
+  const la = relativeLuminance(a);
+  const lb = relativeLuminance(b);
+  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+}
+
 describe("tui theme", () => {
   it("lists every named theme", () => {
     const names = listThemes();
@@ -163,5 +177,39 @@ describe("tui theme", () => {
       Object.defineProperty(process.stdout, "isTTY", { value: wasTTY, configurable: true });
     }
     expect(defaultTheme).toBe(darkTheme);
+  });
+
+  it("includes the Material 3 themes in the catalogue", () => {
+    const names = listThemes();
+    expect(names).toContain("google-light");
+    expect(names).toContain("google-dark");
+    expect(Object.hasOwn(PALETTES, "google-light")).toBe(true);
+    expect(Object.hasOwn(PALETTES, "google-dark")).toBe(true);
+  });
+
+  it("uses the Material 3 key accent hex values", () => {
+    expect(PALETTES["google-light"].text.accent).toBe("#0b57d0");
+    expect(PALETTES["google-light"].text.link).toBe("#0b57d0");
+    expect(PALETTES["google-light"].ui.active).toBe("#0b57d0");
+    expect(PALETTES["google-dark"].text.accent).toBe("#a8c7fa");
+    expect(PALETTES["google-dark"].text.link).toBe("#a8c7fa");
+    expect(PALETTES["google-dark"].ui.active).toBe("#a8c7fa");
+  });
+
+  it("meets WCAG AA contrast for Material 3 text tokens", () => {
+    for (const name of ["google-light", "google-dark"] as const) {
+      const palette = PALETTES[name];
+      const bg = palette.background.primary;
+      for (const [label, colour] of [
+        ["text.primary", palette.text.primary],
+        ["text.secondary", palette.text.secondary],
+        ["text.accent", palette.text.accent],
+        ["status.success", palette.status.success],
+        ["status.warning", palette.status.warning],
+        ["status.error", palette.status.error],
+      ] as const) {
+        expect(contrastRatio(colour, bg), `${name} ${label}`).toBeGreaterThanOrEqual(4.5);
+      }
+    }
   });
 });

@@ -59,7 +59,9 @@ export type ThemeName =
   | 'sakura' | 'obsidian-gold' | 'crimson'
   // Ports from gemini-cli (Apache-2.0). Original colour palettes preserved;
   // only the token shape was adapted to dirgha's Palette / SemanticColors.
-  | 'dracula' | 'github-dark' | 'tokyonight' | 'atom-one-dark' | 'ayu-dark';
+  | 'dracula' | 'github-dark' | 'tokyonight' | 'atom-one-dark' | 'ayu-dark'
+  // Google Material 3 surfaces.
+  | 'google-light' | 'google-dark';
 
 /**
  * Hex-colour palette for Ink components and downstream renderers that
@@ -352,6 +354,27 @@ export const PALETTES: Record<ThemeName, Palette> = {
     ['#D2A6FF', '#39BAE6'],
     '#39BAE6',
   ),
+  // ─────────────────────────────────────────────────────────────────
+  // Google Material 3 palettes.
+  // ─────────────────────────────────────────────────────────────────
+  'google-light': buildPalette(
+    ['#1f1f1f', '#444746', '#0b57d0'],          // text: primary, secondary, accent
+    ['#137333', '#8f4c00', '#b3261e'],          // status: success, warning, error
+    ['#0b57d0', '#5f6368', '#444746', '#0b57d0', '#e9eef6'], // ui: active, comment, symbol, focus, dark
+    '#c4c7c5',                                  // border
+    ['#ffffff', '#e6f4ea', '#fce8e6'],          // background: primary, diffAdded, diffRemoved
+    ['#0b57d0', '#137333'],                     // logo gradient
+    '#0b57d0',                                  // link
+  ),
+  'google-dark': buildPalette(
+    ['#e3e3e3', '#c4c7c5', '#a8c7fa'],
+    ['#6dd58c', '#fdd663', '#f2b8b5'],
+    ['#a8c7fa', '#9ea4aa', '#c4c7c5', '#a8c7fa', '#282a2c'],
+    '#444746',
+    ['#131314', '#0f2a1a', '#3a1a18'],
+    ['#a8c7fa', '#6dd58c'],
+    '#a8c7fa',
+  ),
 };
 
 export function paletteFor(name: string | undefined): Palette {
@@ -388,6 +411,8 @@ export const themes: Record<ThemeName, Theme> = {
   tokyonight: darkTheme,
   'atom-one-dark': darkTheme,
   'ayu-dark': darkTheme,
+  'google-light': lightTheme,
+  'google-dark': darkTheme,
 };
 
 /** Look up a theme by name; unknown names fall back to dark. */
