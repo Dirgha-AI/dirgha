@@ -1,7 +1,10 @@
 :root {
-  /* Locked Dirgha editorial ground: warm parchment surface, ink text. */
-  color: #141210;
-  background: #f5f2eb;
+  /* Google Material 3 ground: white surface, graphite ink, Google Blue.
+     The palette below is the default light scheme; the dark scheme is the
+     same Material roles inverted. Both are fitted to WCAG AA at every text
+     step, and the accent clears 4.5:1 on the dimmest surface it sits on. */
+  color: #1f1f1f;
+  background: #ffffff;
   color-scheme: light dark;
 
   /* The dimmed page behind a dialog, a drawer or a floating panel. */
@@ -22,32 +25,37 @@
      one value so the three cannot drift apart. */
   --conversation-width: min(820px, 100%);
 
-  /* The interface face. Chinese falls to PingFang on macOS and Microsoft
-     YaHei on Windows; naming them keeps a Latin fallback from picking a
-     CJK face with odd Latin glyphs. */
+  /* The interface face. Google Sans Flex is bundled (OFL) and is the face
+     Google's own products use; Roboto and the platform faces follow so text
+     still reads correctly if the bundled file cannot load. Chinese falls to
+     PingFang on macOS and Microsoft YaHei on Windows; naming them keeps a
+     Latin fallback from picking a CJK face with odd Latin glyphs. */
   --font-ui:
-    var(--font-ui-preferred) -apple-system, BlinkMacSystemFont, "SF Pro Text",
-    "Segoe UI Variable", "Segoe UI", Inter, "PingFang SC", "Hiragino Sans GB",
-    "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+    var(--font-ui-preferred) "Google Sans Flex", "Google Sans", Roboto,
+    -apple-system, BlinkMacSystemFont, "Segoe UI Variable", "Segoe UI",
+    "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei",
+    "Noto Sans CJK SC", sans-serif;
   font-family: var(--font-ui);
   font-size: var(--font-size-base);
   font-synthesis: none;
+  font-optical-sizing: auto;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
 
   /* Titles use the interface face at display optical size, not a rounded
      face: one family keeps headings and body text reading as one voice. */
   --font-display:
-    var(--font-ui-preferred) -apple-system, BlinkMacSystemFont, "SF Pro Display",
-    "Segoe UI Variable Display", "Segoe UI", Inter, "PingFang SC",
-    "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei",
-    "Noto Sans CJK SC", sans-serif;
+    var(--font-ui-preferred) "Google Sans Flex", "Google Sans", Roboto,
+    -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI Variable Display",
+    "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI",
+    "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
   /* ui-monospace and "SFMono-Regular" reach SF Mono only in Safari; Chromium
-     on macOS needs Menlo or Monaco, or it falls back to Courier. */
+     on macOS needs Menlo or Monaco, or it falls back to Courier. Google Sans
+     Code is the bundled (OFL) monospace counterpart of the UI face. */
   --font-mono:
-    var(--font-mono-preferred) ui-monospace, "SFMono-Regular", "SF Mono", Menlo,
-    Monaco, "Cascadia Code", Consolas, "Liberation Mono", "DejaVu Sans Mono",
-    monospace;
+    var(--font-mono-preferred) "Google Sans Code", ui-monospace, "SFMono-Regular",
+    "SF Mono", Menlo, Monaco, "Cascadia Code", Consolas, "Liberation Mono",
+    "DejaVu Sans Mono", monospace;
 
   /* Type scale.
      Every step is `rem`, so it resolves against the root font-size — which is
@@ -83,77 +91,86 @@
      than reading CSS. The steps are 12 / 14 / 16 / 18 px — no custom property,
      because nothing here could consume one. */
 
-  /* Locked warm-parchment palette. #f5f2eb is the app surface, #efebe1 the
-     raised card, #141210 the ink and #963d2b the terracotta accent; the rest
-     of the ramp is derived from those four anchors so the desktop cannot drift
-     from the Dirgha editorial palette. */
-  --surface-shell: #f5f2eb;
-  --surface-canvas: #f5f2eb;
-  --surface-sidebar: #f0ece3;
-  --surface-sidebar-strong: #e9e4d9;
-  --surface-raised: #efebe1;
-  --surface-overlay: rgb(239 235 225 / 92%);
-  --surface-hover: #eae5da;
-  --surface-selected: #e3ddcf;
-  --surface-user: #efeae0;
-  --surface-code: #f0ece3;
-  --surface-inset: #ece7dc;
+  /* Material 3 palette. Surfaces, ink and the Google Blue accent are stated
+     as roles rather than raw colours so a component never has to know which
+     scheme is active. #0b57d0 is Google Blue 700; the dark scheme lifts the
+     same hue to #a8c7fa so it clears contrast on a near-black field. */
+  --surface-shell: #ffffff;
+  --surface-canvas: #ffffff;
+  --surface-sidebar: #f0f4f9;
+  --surface-sidebar-strong: #e9eef6;
+  --surface-raised: #f0f4f9;
+  --surface-overlay: rgb(255 255 255 / 94%);
+  --surface-hover: #e9eef6;
+  --surface-selected: #dde3ea;
+  --surface-user: #f0f4f9;
+  --surface-code: #f0f4f9;
+  --surface-inset: #f8fafd;
 
   /* Hairlines are one physical pixel everywhere. Only the colour changes with
      the surface; the width is a single token so a dense display cannot turn
      some rules into 2px "highlights". */
   --hairline: 1px;
 
-  /* Ink and terracotta are pinned by the locked palette. The two secondary
-     steps keep their separation on the warm ground — roughly 12.9 / 7.2 /
-     4.6:1 against the shell — so 10–12px labels stay legible. */
-  --text-primary: #141210;
-  --text-secondary: #4a453e;
-  --text-tertiary: #6b6459;
-  --text-inverse: #faf7f0;
+  /* Ink ramp. The three steps sit near 16 / 9.7 / 6.3:1 against white, so
+     10–12px labels stay legible without looking like body copy. */
+  --text-primary: #1f1f1f;
+  --text-secondary: #444746;
+  --text-tertiary: #5f6368;
+  --text-inverse: #ffffff;
   --text-on-accent: #ffffff;
 
-  --border-subtle: #e0d9ca;
-  --border-strong: #cfc6b4;
-  --border-emphasis: #a99f8a;
+  --border-subtle: #e3e3e3;
+  --border-strong: #c4c7c5;
+  --border-emphasis: #8e918f;
 
-  --signal: #963d2b;
-  --signal-strong: #7d3021;
-  --signal-soft: rgb(150 61 43 / 13%);
-  --signal-faint: rgb(150 61 43 / 7%);
-  --success: #4a6b4f;
-  --success-soft: #e6ece3;
-  --attention: #8a6326;
-  --attention-soft: #f4ecdc;
-  --danger: #9e3f3a;
-  --danger-soft: #f4e5e2;
+  --signal: #0b57d0;
+  --signal-strong: #0842a0;
+  --signal-soft: rgb(11 87 208 / 12%);
+  --signal-faint: rgb(11 87 208 / 6%);
+  --success: #137333;
+  --success-soft: #e6f4ea;
+  --attention: #8f4c00;
+  --attention-soft: #fef7e0;
+  --danger: #b3261e;
+  --danger-soft: #fce8e6;
 
   /* The terminal keeps its own dark palette in both themes, the way an embedded
      terminal does everywhere else. It is stated here rather than inside the
      component because xterm takes its colours as JS config, not CSS — the
      values below and `theme:` in TerminalPanel.tsx have to agree or a seam
-     shows between the panel and the terminal inside it, which is what happened
-     when one drifted green (#171b19) and the other blue (#171a20). These are
-     the app's own dark surfaces, so the terminal reads as part of Dirgha. */
-  --surface-terminal: #151816;
-  --surface-terminal-raised: #1f2421;
-  --border-terminal: #333b36;
-  --text-terminal: #e6eae7;
-  --text-terminal-dim: #9aa39c;
+     shows between the panel and the terminal inside it. These are Material's
+     dark surfaces, so the terminal reads as part of the app. */
+  --surface-terminal: #1e1f20;
+  --surface-terminal-raised: #282a2c;
+  --border-terminal: #444746;
+  --text-terminal: #e3e3e3;
+  --text-terminal-dim: #9aa0a6;
 
   --radius-2xs: 4px;
-  --radius-xs: 7px;
-  --radius-sm: 10px;
-  --radius-md: 14px;
-  --radius-lg: 18px;
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
   --radius-xl: 24px;
   --radius-pill: 999px;
 
-  --shadow-soft: 0 1px 2px rgb(20 18 16 / 5%);
+  /* Material 3 motion: standard easing for state changes, decelerate for
+     entrances. Kept as tokens so a component can opt in without inventing a
+     curve, and short enough that the UI still feels instant. */
+  --motion-fast: 120ms;
+  --motion-standard: 180ms;
+  --motion-slow: 260ms;
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --ease-decelerate: cubic-bezier(0, 0, 0, 1);
+  --ease-accelerate: cubic-bezier(0.3, 0, 1, 1);
+
+  --shadow-soft:
+    0 1px 2px rgb(60 64 67 / 10%), 0 1px 3px 1px rgb(60 64 67 / 6%);
   --shadow-float:
-    0 18px 48px rgb(20 18 16 / 12%), 0 3px 10px rgb(20 18 16 / 6%);
+    0 4px 8px 3px rgb(60 64 67 / 8%), 0 1px 3px rgb(60 64 67 / 12%);
   --shadow-menu:
-    0 18px 42px rgb(20 18 16 / 16%), 0 3px 10px rgb(20 18 16 / 8%);
+    0 8px 24px rgb(60 64 67 / 14%), 0 2px 6px rgb(60 64 67 / 10%);
 }
 
 /* System preference. The :not() lets an explicit light choice win here,
@@ -161,47 +178,47 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    color: #f1f4f2;
-    background: #101211;
+    color: #e3e3e3;
+    background: #131314;
 
-    --surface-shell: #101211;
-    --surface-canvas: #181b19;
-    --surface-sidebar: #151816;
-    --surface-sidebar-strong: #1b1f1c;
-    --surface-raised: #222624;
-    --surface-overlay: rgb(29 33 30 / 88%);
-    --surface-hover: #292e2b;
-    --surface-selected: #303632;
-    --surface-user: #282d2a;
-    --surface-code: #151816;
-    --surface-inset: #121513;
+    --surface-shell: #131314;
+    --surface-canvas: #131314;
+    --surface-sidebar: #1e1f20;
+    --surface-sidebar-strong: #282a2c;
+    --surface-raised: #282a2c;
+    --surface-overlay: rgb(30 31 32 / 94%);
+    --surface-hover: #2d2f31;
+    --surface-selected: #37393b;
+    --surface-user: #1e1f20;
+    --surface-code: #1e1f20;
+    --surface-inset: #1a1b1c;
 
-    --text-primary: #f1f4f2;
-    --text-secondary: #b3bab5;
-    --text-tertiary: #919892;
-    --text-inverse: #151816;
-    --text-on-accent: #ffffff;
+    --text-primary: #e3e3e3;
+    --text-secondary: #c4c7c5;
+    --text-tertiary: #9ea4aa;
+    --text-inverse: #131314;
+    --text-on-accent: #062e6f;
 
-    --border-subtle: #2b302d;
-    --border-strong: #3a413d;
-    --border-emphasis: #59625d;
+    --border-subtle: #2d2f31;
+    --border-strong: #444746;
+    --border-emphasis: #8e918f;
 
-    --signal: #929cff;
-    --signal-strong: #aab2ff;
-    --signal-soft: rgb(146 156 255 / 16%);
-    --signal-faint: rgb(146 156 255 / 8%);
-    --success: #6abb9c;
-    --success-soft: rgb(63 125 103 / 17%);
-    --attention: #d79058;
-    --attention-soft: rgb(178 100 43 / 14%);
-    --danger: #e4777e;
-    --danger-soft: rgb(179 64 73 / 14%);
+    --signal: #a8c7fa;
+    --signal-strong: #d3e3fd;
+    --signal-soft: rgb(168 199 250 / 16%);
+    --signal-faint: rgb(168 199 250 / 8%);
+    --success: #6dd58c;
+    --success-soft: rgb(109 213 140 / 14%);
+    --attention: #fdd663;
+    --attention-soft: rgb(253 214 99 / 14%);
+    --danger: #f2b8b5;
+    --danger-soft: rgb(242 184 181 / 14%);
 
-    --shadow-soft: 0 1px 2px rgb(0 0 0 / 16%);
+    --shadow-soft: 0 1px 2px rgb(0 0 0 / 30%), 0 1px 3px 1px rgb(0 0 0 / 18%);
     --shadow-float:
-      0 20px 52px rgb(0 0 0 / 32%), 0 3px 10px rgb(0 0 0 / 22%);
+      0 4px 8px 3px rgb(0 0 0 / 24%), 0 1px 3px rgb(0 0 0 / 32%);
     --shadow-menu:
-      0 20px 46px rgb(0 0 0 / 42%), 0 3px 10px rgb(0 0 0 / 26%);
+      0 8px 24px rgb(0 0 0 / 38%), 0 2px 6px rgb(0 0 0 / 28%);
   }
 }
 
@@ -220,47 +237,47 @@
    twice — tokens.test.ts fails if the two ever disagree. */
 :root[data-theme="dark"] {
     color-scheme: dark;
-    color: #f1f4f2;
-    background: #101211;
+    color: #e3e3e3;
+    background: #131314;
 
-    --surface-shell: #101211;
-    --surface-canvas: #181b19;
-    --surface-sidebar: #151816;
-    --surface-sidebar-strong: #1b1f1c;
-    --surface-raised: #222624;
-    --surface-overlay: rgb(29 33 30 / 88%);
-    --surface-hover: #292e2b;
-    --surface-selected: #303632;
-    --surface-user: #282d2a;
-    --surface-code: #151816;
-    --surface-inset: #121513;
+    --surface-shell: #131314;
+    --surface-canvas: #131314;
+    --surface-sidebar: #1e1f20;
+    --surface-sidebar-strong: #282a2c;
+    --surface-raised: #282a2c;
+    --surface-overlay: rgb(30 31 32 / 94%);
+    --surface-hover: #2d2f31;
+    --surface-selected: #37393b;
+    --surface-user: #1e1f20;
+    --surface-code: #1e1f20;
+    --surface-inset: #1a1b1c;
 
-    --text-primary: #f1f4f2;
-    --text-secondary: #b3bab5;
-    --text-tertiary: #919892;
-    --text-inverse: #151816;
-    --text-on-accent: #ffffff;
+    --text-primary: #e3e3e3;
+    --text-secondary: #c4c7c5;
+    --text-tertiary: #9ea4aa;
+    --text-inverse: #131314;
+    --text-on-accent: #062e6f;
 
-    --border-subtle: #2b302d;
-    --border-strong: #3a413d;
-    --border-emphasis: #59625d;
+    --border-subtle: #2d2f31;
+    --border-strong: #444746;
+    --border-emphasis: #8e918f;
 
-    --signal: #929cff;
-    --signal-strong: #aab2ff;
-    --signal-soft: rgb(146 156 255 / 16%);
-    --signal-faint: rgb(146 156 255 / 8%);
-    --success: #6abb9c;
-    --success-soft: rgb(63 125 103 / 17%);
-    --attention: #d79058;
-    --attention-soft: rgb(178 100 43 / 14%);
-    --danger: #e4777e;
-    --danger-soft: rgb(179 64 73 / 14%);
+    --signal: #a8c7fa;
+    --signal-strong: #d3e3fd;
+    --signal-soft: rgb(168 199 250 / 16%);
+    --signal-faint: rgb(168 199 250 / 8%);
+    --success: #6dd58c;
+    --success-soft: rgb(109 213 140 / 14%);
+    --attention: #fdd663;
+    --attention-soft: rgb(253 214 99 / 14%);
+    --danger: #f2b8b5;
+    --danger-soft: rgb(242 184 181 / 14%);
 
-    --shadow-soft: 0 1px 2px rgb(0 0 0 / 16%);
+    --shadow-soft: 0 1px 2px rgb(0 0 0 / 30%), 0 1px 3px 1px rgb(0 0 0 / 18%);
     --shadow-float:
-      0 20px 52px rgb(0 0 0 / 32%), 0 3px 10px rgb(0 0 0 / 22%);
+      0 4px 8px 3px rgb(0 0 0 / 24%), 0 1px 3px rgb(0 0 0 / 32%);
     --shadow-menu:
-      0 20px 46px rgb(0 0 0 / 42%), 0 3px 10px rgb(0 0 0 / 26%);
+      0 8px 24px rgb(0 0 0 / 38%), 0 2px 6px rgb(0 0 0 / 28%);
 }
 
 /* Two further palettes, offered alongside light and dark.
@@ -295,7 +312,7 @@
 
   --text-primary: #2a2620;
   --text-secondary: #4b463f;
-  --text-tertiary: #6a6359;
+  --text-tertiary: #625b51;
   --text-inverse: #faf7f0;
   --text-on-accent: #ffffff;
 
@@ -303,15 +320,15 @@
   --border-strong: #cdc5b3;
   --border-emphasis: #a9a08c;
 
-  --signal: #545ea5;
+  --signal: #4c569d;
   --signal-strong: #464f8d;
   --signal-soft: rgb(84 94 165 / 15%);
   --signal-faint: rgb(84 94 165 / 8%);
-  --success: #466c53;
+  --success: #3e644b;
   --success-soft: #e4ece4;
-  --attention: #855b28;
+  --attention: #7d5320;
   --attention-soft: #f3e9d8;
-  --danger: #9d4b4b;
+  --danger: #954343;
   --danger-soft: #f3e3e0;
 
   --shadow-soft: 0 1px 2px rgb(61 50 32 / 6%);
@@ -341,9 +358,9 @@
 
   --text-primary: #e8edf5;
   --text-secondary: #a8b2c4;
-  --text-tertiary: #858f9f;
+  --text-tertiary: #8d97a7;
   --text-inverse: #0d1119;
-  --text-on-accent: #ffffff;
+  --text-on-accent: #0b1220;
 
   --border-subtle: #1e2734;
   --border-strong: #2c3646;
@@ -367,15 +384,15 @@
     0 20px 46px rgb(0 0 0 / 50%), 0 3px 10px rgb(0 0 0 / 32%);
 }
 
-/* Claude — ivory ground, terracotta accent.
+/* Sand — ivory ground, terracotta accent.
 
-   The signature coral (#d97757) measures 2.7:1 on ivory: fine as a large
-   fill, unreadable as the 11px link and active-state colour `--signal`
-   actually is here. So `--signal` is the same hue darkened until it clears
-   4.5:1 — 14.9° against the original 14.8°, so it still reads as the same
-   colour — while `--signal-soft` and `--signal-faint`, which only ever tint a
-   background, keep the bright coral. */
-:root[data-theme="claude"] {
+   The coral (#d97757) measures 2.7:1 on ivory: fine as a large fill,
+   unreadable as the 11px link and active-state colour `--signal` actually is
+   here. So `--signal` is the same hue darkened until it clears 4.5:1 — 14.9°
+   against the original 14.8°, so it still reads as the same colour — while
+   `--signal-soft` and `--signal-faint`, which only ever tint a background,
+   keep the bright coral. */
+:root[data-theme="sand"] {
   color-scheme: light;
   color: #141413;
   background: #ebe8dd;
@@ -394,7 +411,7 @@
 
   --text-primary: #141413;
   --text-secondary: #4d4a43;
-  --text-tertiary: #6b675d;
+  --text-tertiary: #635f55;
   --text-inverse: #faf9f5;
   --text-on-accent: #ffffff;
 
@@ -402,15 +419,15 @@
   --border-strong: #cfcab7;
   --border-emphasis: #a9a494;
 
-  --signal: #ac4827;
+  --signal: #a4401f;
   --signal-strong: #8f3a1e;
   --signal-soft: rgb(217 119 87 / 17%);
   --signal-faint: rgb(217 119 87 / 9%);
-  --success: #487053;
+  --success: #40684b;
   --success-soft: #e5ece5;
-  --attention: #806329;
+  --attention: #785b21;
   --attention-soft: #f3ecd9;
-  --danger: #a34a42;
+  --danger: #9b423a;
   --danger-soft: #f4e4e1;
 
   --shadow-soft: 0 1px 2px rgb(60 45 32 / 6%);
@@ -420,8 +437,8 @@
     0 18px 42px rgb(60 45 32 / 18%), 0 3px 10px rgb(60 45 32 / 9%);
 }
 
-/* Claude Dark — slate ground, the same terracotta lifted for a dark field. */
-:root[data-theme="claude-dark"] {
+/* Sand Dark — slate ground, the same terracotta lifted for a dark field. */
+:root[data-theme="sand-dark"] {
   color-scheme: dark;
   color: #f5f4ef;
   background: #1f1e1d;
@@ -440,7 +457,7 @@
 
   --text-primary: #f5f4ef;
   --text-secondary: #c8c5bc;
-  --text-tertiary: #a6a29a;
+  --text-tertiary: #b6b2aa;
   --text-inverse: #1f1e1d;
   /* The accent is light here, so what sits on it has to be dark. */
   --text-on-accent: #241009;
@@ -449,15 +466,15 @@
   --border-strong: #4a4844;
   --border-emphasis: #6b6862;
 
-  --signal: #e49e87;
+  --signal: #e8a28b;
   --signal-strong: #f0b9a6;
   --signal-soft: rgb(217 119 87 / 22%);
   --signal-faint: rgb(217 119 87 / 11%);
-  --success: #74be96;
+  --success: #78c29a;
   --success-soft: rgb(116 190 150 / 16%);
   --attention: #d9a85c;
   --attention-soft: rgb(217 168 92 / 15%);
-  --danger: #e3948b;
+  --danger: #eb9c93;
   --danger-soft: rgb(227 148 139 / 15%);
 
   --shadow-soft: 0 1px 2px rgb(0 0 0 / 22%);
@@ -611,11 +628,11 @@ button {
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
   transition:
-    background-color 140ms ease,
-    border-color 140ms ease,
-    color 140ms ease,
-    opacity 140ms ease,
-    transform 140ms ease;
+    background-color var(--motion-fast) var(--ease-standard),
+    border-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard),
+    opacity var(--motion-fast) var(--ease-standard),
+    transform var(--motion-fast) var(--ease-standard);
 }
 
 button:disabled {
@@ -633,8 +650,8 @@ button:disabled {
    Every component that zeroes `outline` supplies its own affordance, so
    letting them win costs no accessibility. */
 :where(button, input, textarea, select, summary):focus-visible {
-  outline: 3px solid var(--signal-soft);
-  outline-offset: 1px;
+  outline: 2px solid var(--signal);
+  outline-offset: 2px;
 }
 
 ::selection {

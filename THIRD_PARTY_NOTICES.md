@@ -42,3 +42,8 @@ Dirgha v2 builds upon and interoperates with the following open-source software 
    - **License:** MIT License (`https://github.com/HKUDS/DeepCode`)
    - **Usage in Dirgha v2:** The pinned app-server runtime is vendored under `app_server/_upstream/` and serves the delegated desktop JSON-RPC methods. `app_server/upstream.py` supplies per-instance state and integrates upstream `ServiceHost`/`RpcPeer` with Dirgha's local artifact, browser-proof, plugin, checkpoint, and workflow methods. Provenance is recorded in `app_server/_upstream/PROVENANCE.json`, including the two minimal dynamic resource-namespace patches required by the vendored import rewrite. The upstream licence is retained at `app_server/_upstream/LICENSE`.
 
+9. **Google Sans Flex & Google Sans Code (latin subsets, `woff2`)**
+   - **Author:** The Google Sans Flex Project Authors; The Google Sans Code Project Authors (Google LLC)
+   - **License:** SIL Open Font License, Version 1.1 (`https://openfontlicense.org`; upstream `github.com/googlefonts/googlesans-flex`, `github.com/googlefonts/googlesans-code`)
+   - **Usage in Dirgha v2:** Self-hosted UI and code typefaces in the desktop app (`desktop/src/assets/fonts/`) and the web console (`public/fonts/`). The fonts are redistributed unmodified as bundled assets under their original names; the full OFL 1.1 licence texts ship alongside them (`OFL-Google-Sans-Flex.txt`, `OFL-Google-Sans-Code.txt`) and are installed with the desktop app under `licenses/`.
+

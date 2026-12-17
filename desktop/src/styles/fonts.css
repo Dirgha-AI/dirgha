@@ -1,0 +1,22 @@
+/* Bundled Google Sans faces.
+   Both files are the latin subsets served by Google Fonts, redistributed under
+   the SIL Open Font License 1.1. The licence texts sit beside the woff2 files
+   in src/assets/fonts/ and are shipped with the application.
+   Google Sans Flex is the interface face; Google Sans Code is its monospace
+   counterpart. `font-display: swap` keeps first paint immediate and the local
+   files mean no network request is ever made for a font. */
+@font-face {
+  font-family: "Google Sans Flex";
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("../assets/fonts/google-sans-flex-latin.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Google Sans Code";
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("../assets/fonts/google-sans-code-latin.woff2") format("woff2");
+}

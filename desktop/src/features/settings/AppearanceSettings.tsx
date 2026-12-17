@@ -20,7 +20,7 @@ import styles from "../management/ManagementWorkspace.module.css";
 import modeStyles from "./AppearanceSettings.module.css";
 
 // The dsh tri-state: the three modes everyone reaches for, as cards. The
-// full palette list (Paper, Midnight, Claude, …) stays in the advanced
+// full palette list (Paper, Midnight, Sand, …) stays in the advanced
 // select below; picking a palette there simply means none of the three
 // cards is pressed.
 const MODE_CARDS = [
@@ -41,14 +41,14 @@ const THEME_LABELS: Record<ThemePreference, string> = {
   dark: "Dark",
   paper: "Paper — warm, low blue",
   midnight: "Midnight — deep, cool",
-  claude: "Claude — ivory & terracotta",
-  "claude-dark": "Claude Dark — slate & terracotta",
+  sand: "Sand — ivory & terracotta",
+  "sand-dark": "Sand Dark — slate & terracotta",
   contrast: "High contrast — AAA",
   imported: "Imported theme",
 };
 
 function themeTranslationKey(preference: ThemePreference): string {
-  const suffix = preference === "claude-dark" ? "claudeDark" : preference;
+  const suffix = preference === "sand-dark" ? "sandDark" : preference;
   return `settings.appearance.${suffix}`;
 }
 

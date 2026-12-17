@@ -60,3 +60,23 @@ This harness must be safe to run on a laptop with no credentials and no policy p
 - Node's own startup (~40-60 ms) is inside every number and cannot be separated without a
   `node --cpu-prof` run, which this harness does not do.
 - No comparison across machines is valid without both machines' full sample sets.
+
+## Packaged sidecar stress harness
+
+`desktop-sidecar-stress.py` measures the frozen `deepcode-app-server` executable over its real
+JSON-RPC stdio transport. It runs three workloads against one subprocess: a bounded concurrent pool
+of read RPCs, POSIX terminal create/write/output/resize/close cycles, and process-tree RSS sampling
+(main process plus spawned shells). Run it on Linux/macOS, where terminal churn uses a real PTY:
+
+```bash
+python3 bench/desktop-sidecar-stress.py \
+  --binary desktop/build/sidecar/dist/deepcode-app-server/deepcode-app-server \
+  --tree . --requests 400 --concurrency 16 \
+  --terminal-workers 4 --terminal-cycles 10 --out stress.json
+```
+
+The JSON report records the binary SHA-256, build commit and dirty-file count, host metadata,
+nearest-rank p50/p95/p99 latency (raw samples retained), throughput, terminal counts, peak RSS for
+the process tree, and any JSON-RPC error or missing terminal marker. It exits non-zero on any
+failure. It is a stress probe, not a performance budget: numbers from a 2-vCPU host are not
+comparable with a developer laptop.

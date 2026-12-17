@@ -5,6 +5,7 @@ import { initI18n } from "./app/i18n";
 import { App } from "./App";
 import { createClientRuntime } from "./rpc/adapter";
 import { configureNativeDialogs } from "./rpc/tauriRuntime";
+import "./styles/fonts.css";
 import "./styles/tokens.css";
 
 initI18n();

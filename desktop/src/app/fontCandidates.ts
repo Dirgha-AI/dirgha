@@ -36,6 +36,8 @@ export interface FontCandidate {
  * — an entry that is missing costs nothing because it is filtered out.
  */
 export const FONT_CANDIDATES: readonly FontCandidate[] = [
+  // Bundled interface face (OFL) — listed first because it is always present.
+  { family: "Google Sans Flex", group: "Interface" },
   { family: "Inter", group: "Interface" },
   // Windows 11 ships its UI face as one variable font, and the system exposes
   // its optical sizes as separate families; the bare "Segoe UI Variable" is not
@@ -46,6 +48,7 @@ export const FONT_CANDIDATES: readonly FontCandidate[] = [
   { family: "SF Pro Text", group: "Interface" },
   { family: "Helvetica Neue", group: "Interface" },
   { family: "Roboto", group: "Interface" },
+  { family: "Google Sans Code", group: "Monospace" },
   { family: "JetBrains Mono", group: "Monospace" },
   { family: "Cascadia Code", group: "Monospace" },
   { family: "Fira Code", group: "Monospace" },

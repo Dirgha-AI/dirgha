@@ -151,6 +151,117 @@ describe("imported palette contract", () => {
   });
 });
 
+describe("bundled fonts", () => {
+  // The interface and code faces are self-hosted OFL files, not a network
+  // request. A missing or mis-encoded file silently falls back to a system
+  // face, which is exactly the kind of drift a screenshot review misses.
+  const FONTS_CSS = readFileSync(projectFile("src/styles/fonts.css"), "utf8");
+  const FACES = [
+    ["Google Sans Flex", "src/assets/fonts/google-sans-flex-latin.woff2"],
+    ["Google Sans Code", "src/assets/fonts/google-sans-code-latin.woff2"],
+  ] as const;
+
+  it.each(FACES)("declares and ships %s", (family, file) => {
+    expect(FONTS_CSS).toContain(`font-family: "${family}"`);
+    expect(FONTS_CSS).toContain(file.split("/").pop());
+    const bytes = readFileSync(projectFile(file));
+    expect(bytes.subarray(0, 4).toString("latin1")).toBe("wOF2");
+  });
+
+  it("puts both faces at the front of their stacks", () => {
+    const rootDeclarations = declarationsAfter(":root {");
+    expect(rootDeclarations.get("--font-ui")).toContain('"Google Sans Flex"');
+    expect(rootDeclarations.get("--font-mono")).toContain('"Google Sans Code"');
+  });
+
+  it.each(FACES)("ships the OFL licence for %s", (_, file) => {
+    const licence = readFileSync(
+      projectFile(file.replace(/google-sans-(\w+)-latin\.woff2/, "OFL-Google-Sans-$1.txt")),
+      "utf8",
+    );
+    expect(licence).toContain("SIL OPEN FONT LICENSE");
+  });
+});
+
+describe("palette contrast", () => {
+  // Every text token can land on any surface, and a palette that is pleasant
+  // as a whole can still hide one pair at 4.39:1. WCAG AA needs 4.5:1 for
+  // normal text, so each pair is checked rather than eyeballed per screen.
+  const headings: Array<[string, string]> = [
+    ["light", ":root {"],
+    ["dark", ':root[data-theme="dark"]'],
+    ...THEME_PREFERENCES.filter(
+      (theme) => theme !== "system" && theme !== "light" && theme !== "imported",
+    ).map((theme): [string, string] => [theme, `:root[data-theme="${theme}"]`]),
+  ];
+  const TEXT = [
+    "--text-primary",
+    "--text-secondary",
+    "--text-tertiary",
+    "--signal",
+    "--success",
+    "--attention",
+    "--danger",
+  ];
+  const SURFACES = [
+    "--surface-shell",
+    "--surface-canvas",
+    "--surface-sidebar",
+    "--surface-sidebar-strong",
+    "--surface-raised",
+    "--surface-hover",
+    "--surface-selected",
+    "--surface-inset",
+  ];
+
+  function channel(value: number): number {
+    const scaled = value / 255;
+    return scaled <= 0.03928 ? scaled / 12.92 : ((scaled + 0.055) / 1.055) ** 2.4;
+  }
+
+  function luminance([red, green, blue]: number[]): number {
+    return 0.2126 * channel(red) + 0.7152 * channel(green) + 0.0722 * channel(blue);
+  }
+
+  function rgb(value: string | undefined): number[] | null {
+    const match = value?.match(/^#([0-9a-f]{6})$/i);
+    if (!match) return null;
+    return [0, 2, 4].map((offset) => parseInt(match[1].slice(offset, offset + 2), 16));
+  }
+
+  function contrast(foreground: number[], background: number[]): number {
+    const first = luminance(foreground);
+    const second = luminance(background);
+    return (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05);
+  }
+
+  it.each(headings)("%s keeps every text token readable on every surface", (theme, selector) => {
+    const palette = declarationsAfter(selector);
+    const surfaces = SURFACES.map((token) => [token, rgb(palette.get(token))] as const);
+    const failures: string[] = [];
+    for (const textToken of TEXT) {
+      const foreground = rgb(palette.get(textToken));
+      if (!foreground) continue;
+      for (const [surfaceToken, background] of surfaces) {
+        if (!background) continue;
+        const ratio = contrast(foreground, background);
+        if (ratio < 4.5) {
+          failures.push(`${theme}: ${textToken} on ${surfaceToken} = ${ratio.toFixed(2)}:1`);
+        }
+      }
+    }
+    expect(failures).toEqual([]);
+  });
+
+  it.each(headings)("%s keeps accent text readable on the accent fill", (theme, selector) => {
+    const palette = declarationsAfter(selector);
+    const accent = rgb(palette.get("--signal"));
+    const onAccent = rgb(palette.get("--text-on-accent"));
+    if (!accent || !onAccent) return;
+    expect(contrast(onAccent, accent)).toBeGreaterThanOrEqual(4.5);
+  });
+});
+
 describe("terminal palette", () => {
   // xterm paints a canvas, so it takes colours as JS config and cannot read a
   // custom property. That makes TerminalPanel.tsx a second copy of these four

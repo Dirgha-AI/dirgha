@@ -34,8 +34,8 @@ export type ThemePreference =
   | "dark"
   | "paper"
   | "midnight"
-  | "claude"
-  | "claude-dark"
+  | "sand"
+  | "sand-dark"
   | "contrast"
   | "imported";
 
@@ -45,11 +45,21 @@ export const THEME_PREFERENCES: readonly ThemePreference[] = [
   "dark",
   "paper",
   "midnight",
-  "claude",
-  "claude-dark",
+  "sand",
+  "sand-dark",
   "contrast",
   "imported",
 ];
+
+/**
+ * Theme names that shipped in earlier builds. A stored preference is read on
+ * every launch, so a rename without this map would silently reset a user's
+ * choice to the system default. Old names are translated, never re-listed.
+ */
+const LEGACY_THEME_NAMES: Record<string, ThemePreference> = {
+  claude: "sand",
+  "claude-dark": "sand-dark",
+};
 
 export interface AppearanceState {
   /** Percentage of the available width the conversation column occupies. */
@@ -174,13 +184,15 @@ const THEME: AppearanceSetting<"theme"> = {
   label: "Theme",
   description:
     "'System' follows the OS setting; every other choice overrides it. Paper " +
-    "is warmer and lower in blue, Midnight deeper and cooler, Claude an ivory " +
+    "is warmer and lower in blue, Midnight deeper and cooler, Sand an ivory " +
     "and terracotta pair. High contrast clears WCAG AAA throughout.",
   cssVariable: null,
-  sanitize: (value) =>
-    THEME_PREFERENCES.includes(value as ThemePreference)
-      ? (value as ThemePreference)
-      : APPEARANCE_DEFAULTS.theme,
+  sanitize: (value) => {
+    const mapped = LEGACY_THEME_NAMES[String(value)] ?? value;
+    return THEME_PREFERENCES.includes(mapped as ThemePreference)
+      ? (mapped as ThemePreference)
+      : APPEARANCE_DEFAULTS.theme;
+  },
 };
 
 const FONT_SIZE: AppearanceSetting<"fontSize"> = {

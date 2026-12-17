@@ -1,6 +1,6 @@
 [package]
 name = "dirgha-desktop"
-version = "2.1.2"
+version = "2.1.3"
 description = "Dirgha 2.0 desktop execution workbench"
 authors = ["Dirgha AI <hello@dirgha.ai>"]
 edition = "2021"
