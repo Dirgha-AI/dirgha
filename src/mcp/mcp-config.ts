@@ -42,6 +42,8 @@ export interface McpServerEntry {
   url?: string;
   /** http only: static bearer token */
   bearerToken?: string;
+  /** stdio/http: per-request JSON-RPC timeout in ms (default 30000). */
+  timeoutMs?: number;
 }
 
 export async function loadMcpConfig(): Promise<Record<string, McpServerEntry>> {

@@ -432,11 +432,13 @@ async function main(): Promise<void> {
             command: entry.command,
             ...(entry.args !== undefined ? { args: entry.args } : {}),
             ...(entry.env !== undefined ? { env: entry.env } : {}),
+            ...(entry.timeoutMs !== undefined ? { timeoutMs: entry.timeoutMs } : {}),
           };
         } else if (entry.type === "http" && entry.url) {
           persistedSpecs[n] = {
             url: entry.url,
             ...(entry.bearerToken !== undefined ? { bearerToken: entry.bearerToken } : {}),
+            ...(entry.timeoutMs !== undefined ? { timeoutMs: entry.timeoutMs } : {}),
           };
         }
       }

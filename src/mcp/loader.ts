@@ -20,7 +20,13 @@ import type { Tool } from '../tools/registry.js';
  *   "remote": { "url": "https://mcp.example.com/v1" }   // HTTP/SSE
  */
 export type McpServerSpec =
-  | { command: string; args?: string[]; env?: Record<string, string>; cwd?: string }
+  | {
+      command: string;
+      args?: string[];
+      env?: Record<string, string>;
+      cwd?: string;
+      timeoutMs?: number;
+    }
   | {
       url: string;
       bearerToken?: string;
@@ -58,7 +64,10 @@ export async function loadMcpServers(servers: Record<string, McpServerSpec>, opt
           ...(spec.cwd !== undefined ? { cwd: spec.cwd } : {}),
         });
       }
-      const client = new DefaultMcpClient(transport);
+      const client = new DefaultMcpClient(
+        transport,
+        { ...(spec.timeoutMs !== undefined ? { requestTimeoutMs: spec.timeoutMs } : {}) },
+      );
       await client.initialize();
       const bridged = await bridgeMcpTools(client, { serverName: name });
       allTools.push(...bridged);
