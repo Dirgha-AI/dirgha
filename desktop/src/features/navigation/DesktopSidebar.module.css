@@ -60,20 +60,20 @@
 
 .destinations {
   display: grid;
-  gap: 1px;
-  margin: 10px 0 12px;
-  padding-bottom: 12px;
+  gap: 2px;
+  margin: 8px 0 10px;
+  padding-bottom: 10px;
   border-bottom: 1px solid color-mix(in srgb, var(--border-subtle) 76%, transparent);
 }
 
 .destinations button {
   position: relative;
   display: grid;
-  min-height: 32px;
+  min-height: 30px;
   grid-template-columns: 18px minmax(0, 1fr);
   align-items: center;
-  gap: 9px;
-  padding: 0 10px;
+  gap: 8px;
+  padding: 0 9px;
   border-radius: var(--radius-sm);
   color: var(--text-secondary);
   font-size: var(--text-sm);
@@ -93,12 +93,12 @@
 
 .newThread {
   display: grid;
-  min-height: 36px;
+  min-height: 34px;
   grid-template-columns: 18px 1fr auto;
   align-items: center;
-  gap: 9px;
-  margin: 10px 0 6px;
-  padding: 0 10px;
+  gap: 8px;
+  margin: 8px 0 5px;
+  padding: 0 9px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
   background: var(--surface-raised);
@@ -121,12 +121,12 @@
 
 .search {
   display: grid;
-  min-height: 34px;
+  min-height: 32px;
   grid-template-columns: 18px 1fr auto;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
   margin: 0;
-  padding: 0 10px;
+  padding: 0 9px;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--surface-inset) 78%, transparent);
@@ -157,7 +157,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 5px 6px 10px;
+  padding: 0 5px 4px 10px;
   color: var(--text-tertiary);
   font: var(--weight-medium) var(--text-2xs) var(--font-ui);
 }
@@ -179,14 +179,14 @@
 .projectList {
   min-height: 0;
   flex: 1;
-  padding: 0 0 14px;
+  padding: 0 0 12px;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
 }
 
 .projectGroup {
-  margin-bottom: 4px;
+  margin-bottom: 2px;
 }
 
 .projectButton {
@@ -243,8 +243,8 @@
 
 .threadList {
   position: relative;
-  margin: 2px 0 7px 21px;
-  padding: 2px 0 3px 7px;
+  margin: 0 0 5px 21px;
+  padding: 1px 0 2px 7px;
   border-left: 1px solid color-mix(in srgb, var(--border-strong) 62%, transparent);
 }
 
