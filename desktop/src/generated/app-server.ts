@@ -211,6 +211,12 @@ export interface MethodParams {
   "provider/logout": ProviderLogoutParams;
   "dictation/status": OptionalProjectParams;
   "dictation/transcribe": DictationTranscribeParams;
+  "savvy/voice/start": SavvyVoiceStartParams;
+  "savvy/voice/stop": SavvyVoiceStopParams;
+  "savvy/dictation/write": SavvyDictationWriteParams;
+  "savvy/computeruse/plan": SavvyComputerUsePlanParams;
+  "savvy/computeruse/act": SavvyComputerUseActParams;
+  "savvy/kill": EmptyParams;
 }
 export interface InitializeParams {
   protocolVersion: "1.0";
@@ -871,6 +877,37 @@ export interface DictationTranscribeParams {
   language?: null | string;
   projectId?: string;
 }
+export interface SavvyVoiceStartParams {
+  mode: "hold" | "toggle";
+  provider?: string;
+  language?: string;
+  maxSeconds?: number;
+}
+export interface SavvyVoiceStopParams {
+  sessionId: string;
+}
+export interface SavvyDictationWriteParams {
+  text: string;
+  target?: SavvyDictationTarget;
+}
+export interface SavvyDictationTarget {
+  ref?: number;
+  app?: string;
+}
+export interface SavvyComputerUsePlanParams {
+  instruction: string;
+  screen: SavvyScreen;
+  provider?: string;
+}
+export interface SavvyScreen {
+  width: number;
+  height: number;
+}
+export interface SavvyComputerUseActParams {
+  planId: string;
+  stepIndex: number;
+  approvalId?: string;
+}
 export interface MethodResults {
   initialize: InitializeResult;
   shutdown: {
@@ -1142,6 +1179,12 @@ export interface MethodResults {
   "provider/logout": ProviderLogoutResult;
   "dictation/status": DictationStatusResult;
   "dictation/transcribe": DictationTranscribeResult;
+  "savvy/voice/start": SavvyVoiceStartResult;
+  "savvy/voice/stop": SavvyVoiceStopResult;
+  "savvy/dictation/write": SavvyDictationWriteResult;
+  "savvy/computeruse/plan": SavvyComputerUsePlanResult;
+  "savvy/computeruse/act": SavvyComputerUseActResult;
+  "savvy/kill": SavvyKillResult;
 }
 export interface InitializeResult {
   protocolVersion: "1.0";
@@ -2640,6 +2683,46 @@ export interface DictationTranscribeResult {
   text: string;
   model: string;
 }
+export interface SavvyVoiceStartResult {
+  sessionId: string;
+  transport: string;
+  sampleRate: number;
+}
+export interface SavvyVoiceStopResult {
+  text: string;
+  seconds: number;
+  refusedReason?: string;
+}
+export interface SavvyDictationWriteResult {
+  ok: boolean;
+  sink: string;
+  reason?: string;
+}
+export interface SavvyComputerUsePlanResult {
+  planId: string;
+  steps: SavvyPlanStep[];
+}
+export interface SavvyPlanStep {
+  kind: string;
+  target: SavvyPlanTarget;
+  risk: string;
+}
+export interface SavvyPlanTarget {
+  ref?: number;
+  /**
+   * @minItems 2
+   * @maxItems 2
+   */
+  point?: [number, number];
+}
+export interface SavvyComputerUseActResult {
+  status: "executed" | "blocked" | "needs-approval";
+  receiptHash?: string;
+  reason?: string;
+}
+export interface SavvyKillResult {
+  stopped: boolean;
+}
 export interface Notifications {
   "thread.updated": Event;
   "turn.started": Event;
@@ -2676,6 +2759,8 @@ export interface Notifications {
     projectId: string;
   };
   "plugins.changed": {};
+  "savvy.voice.partial": SavvyVoicePartialNotification;
+  "savvy.computeruse.evidence": SavvyComputerUseEvidenceNotification;
   "settings.changed": {
     configRevision: string;
   };
@@ -2705,4 +2790,15 @@ export interface TurnPlan {
 export interface TurnPlanStep {
   step: string;
   status: PlanStepStatus;
+}
+export interface SavvyVoicePartialNotification {
+  sessionId: string;
+  text: string;
+  final: boolean;
+}
+export interface SavvyComputerUseEvidenceNotification {
+  kind: string;
+  receiptHash: string;
+  at: string;
+  data: JsonObject;
 }

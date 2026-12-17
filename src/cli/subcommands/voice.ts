@@ -15,7 +15,9 @@ import { readFileSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import type { Subcommand } from "./index.js";
+import type { Subcommand, SubcommandCtx } from "./index.js";
+import { parseFlags } from "../flags.js";
+import type { AppServerClient } from "../app-server-client.js";
 
 function detectRecorder(): string | null {
   for (const cmd of ["arecord", "sox", "ffmpeg"]) {
@@ -117,16 +119,112 @@ async function transcribe(path: string): Promise<string> {
   return "";
 }
 
-export const voiceSubcommand: Subcommand = {
-  name: "voice",
-  description: "Record speech from microphone and transcribe it",
-  async run(argv: string[], _ctx: any): Promise<number> {
+export interface VoiceDeps {
+  /** Injectable app-server client; tests pass a fake, the CLI spawns the Python server. */
+  createClient?: () => AppServerClient;
+}
+
+function savvyVoiceRequested(flags: Record<string, string | boolean>): boolean {
+  return (
+    flags.mode !== undefined ||
+    flags.provider !== undefined ||
+    flags.language !== undefined ||
+    flags.local === true ||
+    flags.json === true
+  );
+}
+
+/** Savvy path: start a voice session on the app-server, stop it, print the result. */
+async function runSavvyVoice(
+  flags: Record<string, string | boolean>,
+  deps: VoiceDeps,
+): Promise<number> {
+  // The app-server child inherits this; the savvy runtime reads it.
+  if (flags.local === true) process.env["SAVVY_VOICE_LOCAL"] = "1";
+  const mode = typeof flags.mode === "string" ? flags.mode : "hold";
+  if (mode !== "hold" && mode !== "toggle") {
+    process.stderr.write("dirgha voice: --mode must be hold or toggle\n");
+    return 2;
+  }
+  const provider = typeof flags.provider === "string" ? flags.provider : "local";
+  const json = flags.json === true;
+  const factory =
+    deps.createClient ??
+    (await import("../app-server-client.js")).createStdioAppServerClient;
+  const client = factory();
+  let unsubscribe: (() => void) | undefined;
+  try {
+    unsubscribe = client.onNotification((method, params) => {
+      if (method === "savvy.voice.partial" && !json) {
+        process.stderr.write(`\r${String(params["text"] ?? "")}`);
+      }
+    });
+    const started = await client.request("savvy/voice/start", {
+      mode,
+      ...(typeof flags.provider === "string" ? { provider: flags.provider } : {}),
+      ...(typeof flags.language === "string" ? { language: flags.language } : {}),
+    });
+    const stopped = await client.request("savvy/voice/stop", {
+      sessionId: String(started["sessionId"]),
+    });
+    const text = String(stopped["text"] ?? "");
+    const refusedReason = stopped["refusedReason"];
+    if (json) {
+      process.stdout.write(
+        `${JSON.stringify({
+          ok: true,
+          provider,
+          transport: String(started["transport"]),
+          text,
+          ...(refusedReason ? { refusedReason: String(refusedReason) } : {}),
+          evidence: {},
+        })}\n`,
+      );
+    } else {
+      process.stdout.write(`${text}\n`);
+    }
+    return 0;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (json) {
+      process.stdout.write(
+        `${JSON.stringify({
+          ok: false,
+          provider,
+          transport: "unavailable",
+          reason: message,
+          evidence: {},
+        })}\n`,
+      );
+    } else {
+      process.stderr.write(`dirgha voice: ${message}\n`);
+    }
+    return 1;
+  } finally {
+    unsubscribe?.();
+    client.close();
+  }
+}
+
+export async function runVoice(
+  argv: string[],
+  ctx: SubcommandCtx,
+  deps: VoiceDeps = {},
+): Promise<number> {
+  const { flags } = parseFlags(argv);
+  if (savvyVoiceRequested(flags)) return runSavvyVoice(flags, deps);
+  return runLegacyVoice(argv, ctx);
+}
+
+async function runLegacyVoice(argv: string[], _ctx: SubcommandCtx): Promise<number> {
     if (argv.includes("--help") || argv.includes("-h") || argv[0] === "help") {
       process.stdout.write(
         "usage:\n" +
         "  dirgha voice              Record → transcribe → print text\n" +
         "  dirgha voice \"prompt\"     Record → transcribe → send as ask prompt\n" +
-        "  dirgha voice --list       List audio input devices\n",
+        "  dirgha voice --list       List audio input devices\n" +
+        "  dirgha voice --mode <hold|toggle> [--provider=] [--language=] [--local] [--json]\n" +
+        "                            Run a Savvy voice session through the app-server\n",
       );
       return 0;
     }
@@ -186,5 +284,12 @@ export const voiceSubcommand: Subcommand = {
     }
 
     return 0;
+}
+
+export const voiceSubcommand: Subcommand = {
+  name: "voice",
+  description: "Record speech from microphone and transcribe it (or run a Savvy voice session)",
+  async run(argv: string[], ctx: SubcommandCtx): Promise<number> {
+    return runVoice(argv, ctx);
   },
 };

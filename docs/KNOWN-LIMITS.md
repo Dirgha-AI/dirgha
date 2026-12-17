@@ -10,12 +10,12 @@ otherwise. [proof:G16.C7]
 The desktop contract is larger than the local Python app-server. Production
 now delegates the missing desktop domains to a pinned upstream runtime. The
 executable inventory (`python app_server/inventory_methods.py`, see
-[`docs/PROTOCOL.md`](PROTOCOL.md)) measured on 2026-12-17:
+[`docs/PROTOCOL.md`](PROTOCOL.md)) measured on 2026-12-18:
 
-- 115 quoted declared methods (plus the unquoted `initialize` / `shutdown`
+- 121 quoted declared methods (plus the unquoted `initialize` / `shutdown`
   lifecycle methods),
 - 80 detected call sites in non-test desktop sources,
-- 15 local app-server methods,
+- 21 local app-server methods,
 - 70 detected called methods delegated to the pinned upstream runtime,
 - 0 detected called methods explicitly unsupported,
 - 0 detected called methods missing a disposition,

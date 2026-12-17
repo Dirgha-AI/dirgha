@@ -18,6 +18,7 @@ from .browser_proof import list_proofs, read_proof
 from .errors import UNSUPPORTED_METHOD_CODE, RpcError
 from .kernel import KernelClient
 from .plugins import PluginCatalog
+from .savvy_bridge import SavvyBridge
 from .store import ArtifactStore
 from .workflow import Notifier, WorkflowRunner
 
@@ -131,9 +132,15 @@ class AppServer:
         *,
         enable_upstream: bool = True,
         state_dir: Path | None = None,
+        savvy: SavvyBridge | None = None,
     ) -> None:
         self._store = store
         self._sink = sink or sys.stdout
+        self._savvy = savvy or SavvyBridge(
+            notify=lambda method, payload: self._emit(
+                {"jsonrpc": "2.0", "method": method, "params": payload}
+            )
+        )
         self._plugins = plugins or PluginCatalog(Path("plugins"))
         self._runner = WorkflowRunner(store, plugins=self._plugins, kernel=kernel)
         self._enable_upstream = bool(enable_upstream)
@@ -277,6 +284,18 @@ class AppServer:
             if not isinstance(params.get("id"), str):
                 raise RpcError(-32602, "checkpoint/delete requires id")
             return delete_checkpoint(params["id"])
+        if method == "savvy/voice/start":
+            return self._savvy.voice_start(params)
+        if method == "savvy/voice/stop":
+            return self._savvy.voice_stop(params)
+        if method == "savvy/dictation/write":
+            return self._savvy.dictation_write(params)
+        if method == "savvy/computeruse/plan":
+            return self._savvy.computeruse_plan(params)
+        if method == "savvy/computeruse/act":
+            return self._savvy.computeruse_act(params)
+        if method == "savvy/kill":
+            return self._savvy.kill(params)
         if isinstance(method, str) and (
             method in UPSTREAM_METHODS or method in UNSUPPORTED_METHODS
         ):

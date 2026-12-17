@@ -806,6 +806,24 @@
         },
         "dictation/transcribe": {
           "$ref": "#/definitions/DictationTranscribeParams"
+        },
+        "savvy/voice/start": {
+          "$ref": "#/definitions/SavvyVoiceStartParams"
+        },
+        "savvy/voice/stop": {
+          "$ref": "#/definitions/SavvyVoiceStopParams"
+        },
+        "savvy/dictation/write": {
+          "$ref": "#/definitions/SavvyDictationWriteParams"
+        },
+        "savvy/computeruse/plan": {
+          "$ref": "#/definitions/SavvyComputerUsePlanParams"
+        },
+        "savvy/computeruse/act": {
+          "$ref": "#/definitions/SavvyComputerUseActParams"
+        },
+        "savvy/kill": {
+          "$ref": "#/definitions/EmptyParams"
         }
       },
       "required": [
@@ -873,6 +891,12 @@
         "provider/remove",
         "provider/test",
         "provider/upsert",
+        "savvy/computeruse/act",
+        "savvy/computeruse/plan",
+        "savvy/dictation/write",
+        "savvy/kill",
+        "savvy/voice/start",
+        "savvy/voice/stop",
         "settings/read",
         "settings/update",
         "shutdown",
@@ -4846,6 +4870,24 @@
         },
         "dictation/transcribe": {
           "$ref": "#/definitions/DictationTranscribeResult"
+        },
+        "savvy/voice/start": {
+          "$ref": "#/definitions/SavvyVoiceStartResult"
+        },
+        "savvy/voice/stop": {
+          "$ref": "#/definitions/SavvyVoiceStopResult"
+        },
+        "savvy/dictation/write": {
+          "$ref": "#/definitions/SavvyDictationWriteResult"
+        },
+        "savvy/computeruse/plan": {
+          "$ref": "#/definitions/SavvyComputerUsePlanResult"
+        },
+        "savvy/computeruse/act": {
+          "$ref": "#/definitions/SavvyComputerUseActResult"
+        },
+        "savvy/kill": {
+          "$ref": "#/definitions/SavvyKillResult"
         }
       },
       "required": [
@@ -4913,6 +4955,12 @@
         "provider/remove",
         "provider/test",
         "provider/upsert",
+        "savvy/computeruse/act",
+        "savvy/computeruse/plan",
+        "savvy/dictation/write",
+        "savvy/kill",
+        "savvy/voice/start",
+        "savvy/voice/stop",
         "settings/read",
         "settings/update",
         "shutdown",
@@ -12362,6 +12410,12 @@
           "type": "object",
           "properties": {}
         },
+        "savvy.voice.partial": {
+          "$ref": "#/definitions/SavvyVoicePartialNotification"
+        },
+        "savvy.computeruse.evidence": {
+          "$ref": "#/definitions/SavvyComputerUseEvidenceNotification"
+        },
         "settings.changed": {
           "type": "object",
           "properties": {
@@ -12409,6 +12463,8 @@
         "item.updated",
         "mcp.changed",
         "plugins.changed",
+        "savvy.computeruse.evidence",
+        "savvy.voice.partial",
         "server.warning",
         "settings.changed",
         "skills.changed",
@@ -12501,6 +12557,300 @@
       "required": [
         "status",
         "step"
+      ]
+    },
+    "SavvyVoiceStartParams": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "enum": [
+            "hold",
+            "toggle"
+          ],
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "language": {
+          "type": "string"
+        },
+        "maxSeconds": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "mode"
+      ]
+    },
+    "SavvyVoiceStartResult": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        },
+        "transport": {
+          "type": "string"
+        },
+        "sampleRate": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "sampleRate",
+        "sessionId",
+        "transport"
+      ]
+    },
+    "SavvyVoiceStopParams": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId"
+      ]
+    },
+    "SavvyVoiceStopResult": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "seconds": {
+          "type": "number"
+        },
+        "refusedReason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "seconds",
+        "text"
+      ]
+    },
+    "SavvyDictationTarget": {
+      "type": "object",
+      "properties": {
+        "ref": {
+          "type": "number"
+        },
+        "app": {
+          "type": "string"
+        }
+      }
+    },
+    "SavvyDictationWriteParams": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "target": {
+          "$ref": "#/definitions/SavvyDictationTarget"
+        }
+      },
+      "required": [
+        "text"
+      ]
+    },
+    "SavvyDictationWriteResult": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "sink": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "ok",
+        "sink"
+      ]
+    },
+    "SavvyScreen": {
+      "type": "object",
+      "properties": {
+        "width": {
+          "type": "number"
+        },
+        "height": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "height",
+        "width"
+      ]
+    },
+    "SavvyComputerUsePlanParams": {
+      "type": "object",
+      "properties": {
+        "instruction": {
+          "type": "string"
+        },
+        "screen": {
+          "$ref": "#/definitions/SavvyScreen"
+        },
+        "provider": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "instruction",
+        "screen"
+      ]
+    },
+    "SavvyPlanTarget": {
+      "type": "object",
+      "properties": {
+        "ref": {
+          "type": "number"
+        },
+        "point": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        }
+      }
+    },
+    "SavvyPlanStep": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "target": {
+          "$ref": "#/definitions/SavvyPlanTarget"
+        },
+        "risk": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "risk",
+        "target"
+      ]
+    },
+    "SavvyComputerUsePlanResult": {
+      "type": "object",
+      "properties": {
+        "planId": {
+          "type": "string"
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/SavvyPlanStep"
+          }
+        }
+      },
+      "required": [
+        "planId",
+        "steps"
+      ]
+    },
+    "SavvyComputerUseActParams": {
+      "type": "object",
+      "properties": {
+        "planId": {
+          "type": "string"
+        },
+        "stepIndex": {
+          "type": "number"
+        },
+        "approvalId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "planId",
+        "stepIndex"
+      ]
+    },
+    "SavvyComputerUseActResult": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "enum": [
+            "executed",
+            "blocked",
+            "needs-approval"
+          ],
+          "type": "string"
+        },
+        "receiptHash": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "status"
+      ]
+    },
+    "SavvyKillResult": {
+      "type": "object",
+      "properties": {
+        "stopped": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "stopped"
+      ]
+    },
+    "SavvyVoicePartialNotification": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "final": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "final",
+        "sessionId",
+        "text"
+      ]
+    },
+    "SavvyComputerUseEvidenceNotification": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "receiptHash": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string"
+        },
+        "data": {
+          "$ref": "#/definitions/JsonObject"
+        }
+      },
+      "required": [
+        "at",
+        "data",
+        "kind",
+        "receiptHash"
       ]
     }
   }
