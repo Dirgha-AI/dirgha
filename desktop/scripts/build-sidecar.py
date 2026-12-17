@@ -199,6 +199,10 @@ def _invalid_builder_reason(python: Path) -> str | None:
     return None
 
 
+def sidecar_binary_name(target: str, name: str = "deepcode-app-server") -> str:
+    return f"{name}.exe" if "windows" in target else name
+
+
 def main() -> int:
     target = target_triple()
     name = "deepcode-app-server"
@@ -232,9 +236,7 @@ def main() -> int:
     command.append(str(BUILD_ROOT / "entry_stub.py"))
     DIST_ROOT.mkdir(parents=True, exist_ok=True)
     subprocess.run(command, cwd=REPOSITORY_ROOT, check=True)
-    binary = APP_SERVER_ROOT / (
-        f"{name}.exe" if target.endswith("windows-msvc") else name
-    )
+    binary = APP_SERVER_ROOT / sidecar_binary_name(target, name)
     if not binary.is_file():
         raise RuntimeError(f"PyInstaller did not produce {binary}")
     _verify_bundle(binary)

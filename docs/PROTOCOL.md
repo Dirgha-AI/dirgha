@@ -194,7 +194,8 @@ the existing desktop test remains the declared/called drift guard.
 
 1. Exercise the complete desktop UI against the delegated runtime on each
    supported platform and record native end-to-end evidence.
-2. Run the packaged-installer ConPTY smoke and native end-to-end flow on Windows.
+2. Retain the packaged Windows ConPTY smoke and native end-to-end flow in release
+   CI.
 3. Re-run the upstream integration suite whenever the pinned commit or the three
    recorded local patches change.
 

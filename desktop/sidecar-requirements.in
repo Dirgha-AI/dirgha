@@ -13,7 +13,7 @@ prompt-toolkit==3.0.52
 pydantic==2.12.5
 pydantic-settings==2.14.2
 pypdf==6.21.4
-pywinpty==3.1.2; sys_platform == 'win32'
+pywinpty==2.0.15; sys_platform == 'win32'
 PyYAML==6.0.3
 tiktoken==0.12.0
 

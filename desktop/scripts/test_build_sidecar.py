@@ -217,6 +217,20 @@ class EntryProbeTest(unittest.TestCase):
 
 
 class BuildVerifierTest(unittest.TestCase):
+    def test_sidecar_binary_name_covers_all_windows_targets(self) -> None:
+        self.assertEqual(
+            build.sidecar_binary_name("x86_64-pc-windows-gnu"),
+            "deepcode-app-server.exe",
+        )
+        self.assertEqual(
+            build.sidecar_binary_name("x86_64-pc-windows-msvc"),
+            "deepcode-app-server.exe",
+        )
+        self.assertEqual(
+            build.sidecar_binary_name("x86_64-unknown-linux-gnu"),
+            "deepcode-app-server",
+        )
+
     def test_verify_bundle_uses_stdio_smoke_without_service_cli(self) -> None:
         probe = {
             "ok": True,

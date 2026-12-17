@@ -52,7 +52,8 @@ If `pywinpty` or ConPTY is unavailable, terminal creation fails closed.
 
 The top-level `app_server/server.py` facade delegates `terminal/*` to this
 implementation. Windows ConPTY and POSIX PTY lifecycles are covered by focused
-integration tests; a packaged-installer ConPTY smoke remains a release gate.
+integration tests, and the frozen Windows executable passed a packaged ConPTY
+smoke. Release CI must retain that smoke.
 
 ## SCITT / DSSE profile scope
 
