@@ -31,6 +31,7 @@ import { registerSpecRoutes } from "./specs/routes.ts";
 import { registerGithubRoutes } from "./github/routes.ts";
 import { registerAgentRoutes } from "./agents/routes.ts";
 import { registerStateRoutes } from "./state/routes.ts";
+import { registerAutomationRoutes } from "./automations/routes.ts";
 import { registerRunRoutes } from "./runs/routes.ts";
 import { registerRunCommentRoutes } from "./runs/comments.ts";
 import { registerInviteRoutes } from "./workspaces/invites.ts";
@@ -68,6 +69,7 @@ export function registerRoutes(router: Router, ctx: AppContext): void {
   registerGithubRoutes(router, ctx);
   registerAgentRoutes(router, ctx);
   registerStateRoutes(router, ctx);
+  registerAutomationRoutes(router, ctx);
   registerRunRoutes(router, ctx);
   registerRunCommentRoutes(router, ctx);
   registerInviteRoutes(router, ctx);

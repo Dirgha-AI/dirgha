@@ -1085,6 +1085,45 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX IF NOT EXISTS desktop_evidence_workspace_thread_idx
     ON desktop_evidence(workspace_id, thread_id, created_at);
   `,
+  `
+  -- Workspace automations: a saved prompt plus a schedule, and the queued
+  -- runs it produces. Forward-only; earlier migrations are never edited.
+  CREATE TABLE IF NOT EXISTS automations (
+    id              TEXT PRIMARY KEY,
+    workspace_id    TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    name            TEXT NOT NULL,
+    prompt          TEXT NOT NULL,
+    trigger_type    TEXT NOT NULL CHECK (trigger_type IN ('interval','cron','webhook')),
+    schedule        TEXT,
+    timezone        TEXT,
+    enabled         INTEGER NOT NULL DEFAULT 1,
+    hook_token_hash TEXT,
+    created_by      TEXT NOT NULL,
+    created_at      TEXT NOT NULL,
+    updated_at      TEXT NOT NULL,
+    last_run_at     TEXT,
+    next_run_at     TEXT
+  );
+  CREATE INDEX IF NOT EXISTS automations_workspace_created_idx
+    ON automations(workspace_id, created_at);
+
+  CREATE TABLE IF NOT EXISTS automation_runs (
+    id            TEXT PRIMARY KEY,
+    automation_id TEXT NOT NULL REFERENCES automations(id) ON DELETE CASCADE,
+    workspace_id  TEXT NOT NULL,
+    status        TEXT NOT NULL CHECK (status IN ('queued','running','succeeded','failed','skipped')),
+    "trigger"     TEXT NOT NULL CHECK ("trigger" IN ('schedule','manual','webhook')),
+    run_id        TEXT,
+    error         TEXT,
+    created_at    TEXT NOT NULL,
+    started_at    TEXT,
+    finished_at   TEXT
+  );
+  CREATE INDEX IF NOT EXISTS automation_runs_workspace_created_idx
+    ON automation_runs(workspace_id, created_at);
+  CREATE INDEX IF NOT EXISTS automation_runs_automation_created_idx
+    ON automation_runs(automation_id, created_at);
+  `,
 ];
 
 export function migrate(db: DatabaseSync): void {
