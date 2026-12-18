@@ -31,6 +31,7 @@ export interface AutomationRow {
   timezone: string | null;
   enabled: number;
   hookTokenHash: string | null;
+  avatarId: string | null;
   createdBy: string;
   createdAt: string;
   updatedAt: string;
@@ -103,6 +104,7 @@ function toAutomation(row: Row): AutomationRow {
     timezone: nullableStr(row.timezone),
     enabled: num(row.enabled),
     hookTokenHash: nullableStr(row.hook_token_hash),
+    avatarId: nullableStr(row.avatar_id),
     createdBy: str(row.created_by),
     createdAt: str(row.created_at),
     updatedAt: str(row.updated_at),
@@ -158,6 +160,7 @@ export function automationDto(row: AutomationRow): Record<string, unknown> {
     schedule: row.schedule,
     timezone: row.timezone,
     enabled: row.enabled === 1,
+    avatarId: row.avatarId,
     createdBy: row.createdBy,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
@@ -229,6 +232,8 @@ export interface CreateAutomationInput {
   schedule: string | null;
   timezone: string | null;
   hookTokenHash: string | null;
+  /** Avatar this routine runs as; null or omitted leaves it unbound. */
+  avatarId?: string | null;
   createdBy: string;
   createdAt: string;
   nextRunAt: string | null;
@@ -239,8 +244,8 @@ export function createAutomation(repo: Repository, input: CreateAutomationInput)
     .prepare(
       `INSERT INTO automations
          (id, workspace_id, name, prompt, trigger_type, schedule, timezone, enabled,
-          hook_token_hash, created_by, created_at, updated_at, last_run_at, next_run_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, NULL, ?)`,
+          hook_token_hash, avatar_id, created_by, created_at, updated_at, last_run_at, next_run_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, NULL, ?)`,
     )
     .run(
       input.id,
@@ -251,6 +256,7 @@ export function createAutomation(repo: Repository, input: CreateAutomationInput)
       input.schedule,
       input.timezone,
       input.hookTokenHash,
+      input.avatarId ?? null,
       input.createdBy,
       input.createdAt,
       input.createdAt,
@@ -265,6 +271,8 @@ export interface AutomationPatch {
   enabled?: number;
   schedule?: string | null;
   nextRunAt?: string | null;
+  /** undefined keeps the current binding; null clears it. */
+  avatarId?: string | null;
   updatedAt: string;
 }
 
@@ -279,7 +287,8 @@ export function updateAutomation(
   repo.db
     .prepare(
       `UPDATE automations
-          SET name = ?, prompt = ?, enabled = ?, schedule = ?, next_run_at = ?, updated_at = ?
+          SET name = ?, prompt = ?, enabled = ?, schedule = ?, next_run_at = ?,
+              avatar_id = ?, updated_at = ?
         WHERE id = ? AND workspace_id = ?`,
     )
     .run(
@@ -288,6 +297,7 @@ export function updateAutomation(
       patch.enabled ?? existing.enabled,
       patch.schedule === undefined ? existing.schedule : patch.schedule,
       patch.nextRunAt === undefined ? existing.nextRunAt : patch.nextRunAt,
+      patch.avatarId === undefined ? existing.avatarId : patch.avatarId,
       patch.updatedAt,
       id,
       workspaceId,

@@ -10,11 +10,13 @@
  */
 
 import type { AppContext } from "../http/context.ts";
+import type { Repository } from "../db/repository.ts";
 import { isRecord, optionalString, requireString } from "../http/context.ts";
 import { ApiError, badRequest, notFound, unauthorized } from "../http/errors.ts";
 import { requireCsrf, requireIdentity, requireWorkspaceRole, safeEqualHex } from "../http/guards.ts";
 import type { Router } from "../http/router.ts";
 import { newId, randomToken, sha256Hex } from "../lib/crypto.ts";
+import { avatarById } from "../avatars/store.ts";
 import { nextRunAt, validateSchedule, type AutomationTriggerType } from "./schedule.ts";
 import {
   AutomationRunNotFoundError,
@@ -74,6 +76,21 @@ function scheduleOf(body: unknown, triggerType: AutomationTriggerType, required:
     throw badRequest(error instanceof Error ? error.message : String(error));
   }
   return schedule;
+}
+
+/**
+ * Resolve an optional `avatarId` field: undefined keeps the binding as it is,
+ * null clears it, and a string must name an Avatar in this workspace.
+ */
+function avatarIdOf(body: unknown, repo: Repository, workspaceId: string): string | null | undefined {
+  if (!isRecord(body) || body.avatarId === undefined) return undefined;
+  const value = body.avatarId;
+  if (value === null) return null;
+  const avatarId = typeof value === "string" ? value.trim() : "";
+  if (!avatarId || !avatarById(repo, workspaceId, avatarId)) {
+    throw badRequest('Field "avatarId" must reference an Avatar in this workspace');
+  }
+  return avatarId;
 }
 
 function leaseDurationOf(body: unknown, field: string): number {
@@ -142,6 +159,7 @@ export function registerAutomationRoutes(router: Router, _ctx: AppContext): void
     const triggerType = triggerTypeOf(request.body);
     const schedule = scheduleOf(request.body, triggerType, true);
     const timezone = optionalString(request.body, "timezone")?.slice(0, MAX_TIMEZONE_LENGTH) ?? null;
+    const avatarId = avatarIdOf(request.body, request.repo, workspaceId);
 
     if (countAutomations(request.repo, workspaceId) >= MAX_AUTOMATIONS_PER_WORKSPACE) {
       throw badRequest(`A workspace can have at most ${MAX_AUTOMATIONS_PER_WORKSPACE} automations`);
@@ -160,6 +178,7 @@ export function registerAutomationRoutes(router: Router, _ctx: AppContext): void
       schedule,
       timezone,
       hookTokenHash: hookToken ? sha256Hex(hookToken) : null,
+      avatarId: avatarId ?? null,
       createdBy: identity.userId,
       createdAt: nowIso,
       nextRunAt: nextRunAt(triggerType, schedule, now)?.toISOString() ?? null,
@@ -189,6 +208,7 @@ export function registerAutomationRoutes(router: Router, _ctx: AppContext): void
     if (!existing) throw notFound("Automation not found");
 
     const body = isRecord(request.body) ? request.body : {};
+    const avatarId = avatarIdOf(body, request.repo, workspaceId);
     const now = request.now();
     const patch: {
       name?: string;
@@ -196,6 +216,7 @@ export function registerAutomationRoutes(router: Router, _ctx: AppContext): void
       enabled?: number;
       schedule?: string | null;
       nextRunAt?: string | null;
+      avatarId?: string | null;
       updatedAt: string;
     } = { updatedAt: now.toISOString() };
 
@@ -225,6 +246,8 @@ export function registerAutomationRoutes(router: Router, _ctx: AppContext): void
       const schedule = patch.schedule === undefined ? existing.schedule : patch.schedule;
       patch.nextRunAt = enabled === 1 ? nextRunAt(existing.triggerType, schedule, now)?.toISOString() ?? null : null;
     }
+
+    if (avatarId !== undefined) patch.avatarId = avatarId;
 
     const row = updateAutomation(request.repo, workspaceId, existing.id, patch);
     if (!row) throw notFound("Automation not found");
