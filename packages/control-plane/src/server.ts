@@ -7,6 +7,7 @@ import { createApp } from "./app.ts";
 import { EventBus } from "./events/bus.ts";
 import { deployEnvIssues, formatDeployEnvIssues, EXIT_CONFIG } from "./deploy/env.ts";
 import { startBillingReconciliationScheduler } from "./billing/scheduler.ts";
+import { startAutomationScheduler } from "./automations/store.ts";
 
 export interface RunningServer {
   url: string;
@@ -30,15 +31,21 @@ export async function startServer(config: AppConfig = loadConfig()): Promise<Run
   // Periodic Razorpay subscription reconciliation (T-309): started only when
   // explicitly enabled in config, stopped on close. Off by default.
   const reconciliation = startBillingReconciliationScheduler(app.ctx);
+  // Due-run sweep for workspace automations; env-gated (DIRGHA_AUTOMATIONS_ENABLED=1),
+  // unref'd, and stopped on close.
+  const automations = startAutomationScheduler(app.ctx);
   process.stdout.write(
     `dirgha control plane listening on ${url} (db: ${config.dbPath}, master key: ${
-      config.masterKey ? "configured" : "NOT configured — policy signing will refuse"
-    }, billing reconciliation: ${reconciliation ? `every ${reconciliation.intervalMs}ms` : "off"})\n`,
+      config.masterKey ? "configured" : "NOT configured - policy signing will refuse"
+    }, billing reconciliation: ${reconciliation ? `every ${reconciliation.intervalMs}ms` : "off"}, automations: ${
+      automations ? `every ${automations.intervalMs}ms` : "off"
+    })\n`,
   );
 
   return {
     url,
     async close() {
+      automations?.stop();
       reconciliation?.stop();
       await new Promise<void>((resolve) => server.close(() => resolve()));
       repo.close();
