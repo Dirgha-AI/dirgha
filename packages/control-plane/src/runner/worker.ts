@@ -19,6 +19,7 @@ import type {
   RunnerExecutor,
 } from "./types.ts";
 
+const HTTP_CONFLICT_STATUS = 409;
 const DEFAULT_LEASE_MS = 60_000;
 const DEFAULT_HEARTBEAT_INTERVAL_MS = 15_000;
 const DEFAULT_POLL_INTERVAL_MS = 2_000;
@@ -26,7 +27,7 @@ const MAX_ERROR_LENGTH = 500;
 const MAX_ERROR_CLASS_LENGTH = 80;
 
 export class LeaseConflictError extends Error {
-  status = 409;
+  status = HTTP_CONFLICT_STATUS;
 
   constructor(message = "lease_conflict") {
     super(message);
@@ -114,7 +115,7 @@ export class HttpRunnerApi implements RunnerApi {
         this.token,
         leaseToken,
       ]);
-      if (response.status === 409) {
+      if (response.status === HTTP_CONFLICT_STATUS) {
         throw new LeaseConflictError(message || "lease_conflict");
       }
       const detail = [code, message].filter((part): part is string => Boolean(part)).join(": ");
