@@ -319,7 +319,6 @@ export class HttpExecutor implements RunnerExecutor {
       timedOut = true;
       controller.abort();
     }, timeoutMs);
-    timer.unref?.();
 
     const signal = input.signal
       ? AbortSignal.any([controller.signal, input.signal])

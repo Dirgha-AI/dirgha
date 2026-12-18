@@ -61,7 +61,7 @@ describe("runners", () => {
     assert.equal(empty.body.count, 0);
     assert.deepEqual(empty.body.runners, []);
 
-    const first = await api<RegisterBody>(fx.server.baseUrl, "POST", `${base}/register`, {
+    const first = await api<RegisterBody>(fx.server.baseUrl, "POST", `/api/v1/workspaces/${fx.workspaceId}/runners/register`, {
       body: { name: "alpha-runner", capabilities: ["code", "browser"] },
       cookie: fx.owner.cookie,
       csrf: fx.owner.csrfToken,
@@ -100,7 +100,7 @@ describe("runners", () => {
     );
     assert.deepEqual(listed.body.runners[0], runner);
 
-    const got = await api<{ runner: RunnerDto }>(fx.server.baseUrl, "GET", `${base}/${runner.id}`, {
+    const got = await api<{ runner: RunnerDto }>(fx.server.baseUrl, "GET", `/api/v1/workspaces/${fx.workspaceId}/runners/${runner.id}`, {
       cookie: fx.owner.cookie,
     });
     assert.equal(got.status, 200);
@@ -221,7 +221,7 @@ describe("runners", () => {
     const stale = "2000-01-01T00:00:00.000Z";
     fx.server.repo.db.prepare("UPDATE runners SET last_heartbeat_at = ? WHERE id = ?").run(stale, runner.id);
 
-    const busy = await api<{ runner: RunnerDto }>(fx.server.baseUrl, "POST", `${base}/${runner.id}/heartbeat`, {
+    const busy = await api<{ runner: RunnerDto }>(fx.server.baseUrl, "POST", `/api/v1/workspaces/${fx.workspaceId}/runners/${runner.id}/heartbeat`, {
       body: { status: "busy" },
       cookie: fx.owner.cookie,
       csrf: fx.owner.csrfToken,
@@ -273,7 +273,7 @@ describe("runners", () => {
     });
     assert.equal(unknownDelete.status, 404);
 
-    const deleted = await api<{ ok: boolean }>(fx.server.baseUrl, "DELETE", `${base}/${runner.id}`, {
+    const deleted = await api<{ ok: boolean }>(fx.server.baseUrl, "DELETE", `/api/v1/workspaces/${fx.workspaceId}/runners/${runner.id}`, {
       cookie: fx.owner.cookie,
       csrf: fx.owner.csrfToken,
     });
