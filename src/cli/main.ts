@@ -591,7 +591,7 @@ async function main(): Promise<void> {
     if (mcpLazyLoaded) return;
     mcpLazyLoaded = true;
     try {
-      const { loadMcpConfig } = await import("../mcp/mcp-config.js");
+      const { loadMcpConfig, loadProjectMcpServers } = await import("../mcp/mcp-config.js");
       const persistedEntries = await loadMcpConfig();
       const persistedSpecs: Record<string, import("../mcp/loader.js").McpServerSpec> = {};
       for (const [n, entry] of Object.entries(persistedEntries)) {
@@ -608,7 +608,23 @@ async function main(): Promise<void> {
           };
         }
       }
-      const merged = { ...persistedSpecs, ...(config.mcpServers ?? {}) };
+      const projectEntries = await loadProjectMcpServers(cwd());
+      const projectSpecs: Record<string, import("../mcp/loader.js").McpServerSpec> = {};
+      for (const [n, entry] of Object.entries(projectEntries)) {
+        if (entry.type === "stdio" && entry.command) {
+          projectSpecs[n] = {
+            command: entry.command,
+            ...(entry.args !== undefined ? { args: entry.args } : {}),
+            ...(entry.env !== undefined ? { env: entry.env } : {}),
+          };
+        } else if (entry.type === "http" && entry.url) {
+          projectSpecs[n] = {
+            url: entry.url,
+            ...(entry.bearerToken !== undefined ? { bearerToken: entry.bearerToken } : {}),
+          };
+        }
+      }
+      const merged = { ...persistedSpecs, ...projectSpecs, ...(config.mcpServers ?? {}) };
       if (Object.keys(merged).length > 0) {
         const { loadMcpServers } = await import("../mcp/loader.js");
         const mcp = await loadMcpServers(merged, {

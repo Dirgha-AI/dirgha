@@ -44,6 +44,84 @@ export interface McpServerEntry {
   bearerToken?: string;
 }
 
+export interface ProjectMcpConfig {
+  mcpServers?: Record<string, unknown>;
+}
+
+function normalizeServerEntry(raw: unknown): McpServerEntry | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const entry = raw as Record<string, unknown>;
+  if (typeof entry.command === 'string' && entry.command.length > 0) {
+    const normalized: McpServerEntry = {
+      type: 'stdio',
+      command: entry.command,
+      args: Array.isArray(entry.args)
+        ? entry.args.filter((a): a is string => typeof a === 'string')
+        : [],
+    };
+    if (entry.env && typeof entry.env === 'object' && !Array.isArray(entry.env)) {
+      const env: Record<string, string> = {};
+      for (const [k, v] of Object.entries(entry.env as Record<string, unknown>)) {
+        if (typeof v === 'string') env[k] = v;
+      }
+      if (Object.keys(env).length > 0) normalized.env = env;
+    }
+    return normalized;
+  }
+  if (typeof entry.url === 'string' && entry.url.length > 0) {
+    const normalized: McpServerEntry = { type: 'http', url: entry.url };
+    if (typeof entry.bearerToken === 'string' && entry.bearerToken.length > 0) {
+      normalized.bearerToken = entry.bearerToken;
+    } else if (entry.headers && typeof entry.headers === 'object' && !Array.isArray(entry.headers)) {
+      const auth = (entry.headers as Record<string, unknown>).Authorization;
+      if (typeof auth === 'string') {
+        const match = /^Bearer\s+(.+)$/i.exec(auth.trim());
+        if (match?.[1]) normalized.bearerToken = match[1].trim();
+      }
+    }
+    return normalized;
+  }
+  return null;
+}
+
+async function readProjectConfigFile(
+  path: string,
+): Promise<Record<string, McpServerEntry>> {
+  const out: Record<string, McpServerEntry> = {};
+  try {
+    const raw = await readFile(path, 'utf8');
+    const parsed = JSON.parse(raw) as ProjectMcpConfig;
+    const servers = parsed?.mcpServers;
+    if (!servers || typeof servers !== 'object' || Array.isArray(servers)) return out;
+    for (const [name, rawEntry] of Object.entries(servers)) {
+      const entry = normalizeServerEntry(rawEntry);
+      if (entry) out[name] = entry;
+    }
+  } catch {
+    /* missing, unreadable or malformed — ignore */
+  }
+  return out;
+}
+
+export async function loadProjectMcpServers(
+  startDir: string,
+): Promise<Record<string, McpServerEntry>> {
+  const result: Record<string, McpServerEntry> = {};
+  let dir = resolve(startDir);
+  for (let i = 0; i < 6; i++) {
+    for (const rel of ['.mcp.json', join('.cursor', 'mcp.json')]) {
+      const entries = await readProjectConfigFile(join(dir, rel));
+      for (const [name, entry] of Object.entries(entries)) {
+        if (!(name in result)) result[name] = entry;
+      }
+    }
+    const parent = dirname(dir);
+    if (!parent || parent === dir) break;
+    dir = parent;
+  }
+  return result;
+}
+
 export async function loadMcpConfig(): Promise<Record<string, McpServerEntry>> {
   let entries: Record<string, McpServerEntry> = {};
   try {

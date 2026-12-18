@@ -15,7 +15,7 @@
  *   └─ caller-supplied --system text (rare)
  */
 
-import { readFileSync, statSync } from "node:fs";
+import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, parse, resolve } from "node:path";
 import { maybeInitKb } from "./kb-init.js";
 
@@ -27,6 +27,74 @@ export interface PrimerResult {
   primer: string;
   source: string | null;
   truncated: boolean;
+}
+
+function capPrimer(content: string): { content: string; truncated: boolean } {
+  let truncated = false;
+  const buf = Buffer.from(content, "utf8");
+  if (buf.length > PRIMER_CAP_BYTES) {
+    let end = PRIMER_CAP_BYTES;
+    while (end > 0 && (buf[end] & 0xc0) === 0x80) end--;
+    content =
+      buf.slice(0, end).toString("utf8") +
+      "\n\n[...primer truncated to 8 KB...]";
+    truncated = true;
+  }
+  return { content, truncated };
+}
+
+function stripFrontmatter(raw: string): string {
+  const text = raw.replace(/^\uFEFF/, "");
+  const lines = text.split(/\r?\n/);
+  if (lines[0]?.trim() !== "---") return text;
+  for (let i = 1; i < lines.length; i++) {
+    if (lines[i].trim() === "---") {
+      return lines.slice(i + 1).join("\n");
+    }
+  }
+  return text;
+}
+
+function readCursorRules(
+  dir: string,
+): { primer: string; source: string } | null {
+  const rulesDir = join(dir, ".cursor", "rules");
+  try {
+    if (statSync(rulesDir).isDirectory()) {
+      const files = readdirSync(rulesDir)
+        .filter((name) => name.endsWith(".mdc"))
+        .sort();
+      const sections: string[] = [];
+      for (const name of files) {
+        try {
+          const path = join(rulesDir, name);
+          if (!statSync(path).isFile()) continue;
+          const body = stripFrontmatter(readFileSync(path, "utf8")).trim();
+          if (!body) continue;
+          sections.push(`## ${name}\n${body}`);
+        } catch {
+          /* skip unreadable rule */
+        }
+      }
+      if (sections.length > 0) {
+        return { primer: sections.join("\n\n"), source: rulesDir };
+      }
+    }
+  } catch {
+    /* no .cursor/rules directory */
+  }
+  const legacyPath = join(dir, ".cursorrules");
+  try {
+    if (statSync(legacyPath).isFile()) {
+      const content = readFileSync(legacyPath, "utf8");
+      if (content.trim()) {
+        return { primer: content, source: legacyPath };
+      }
+    }
+  } catch {
+    /* no .cursorrules file */
+  }
+  return null;
 }
 
 /**
@@ -45,25 +113,24 @@ export function loadProjectPrimer(startDir: string): PrimerResult {
       try {
         const info = statSync(path);
         if (info.isFile()) {
-          let content = readFileSync(path, "utf8");
-          let truncated = false;
-          const buf = Buffer.from(content, "utf8");
-          if (buf.length > PRIMER_CAP_BYTES) {
-            let end = PRIMER_CAP_BYTES;
-            while (end > 0 && (buf[end] & 0xc0) === 0x80) end--;
-            content =
-              buf.slice(0, end).toString("utf8") +
-              "\n\n[...primer truncated to 8 KB...]";
-            truncated = true;
-          }
+          const content = readFileSync(path, "utf8");
+          const capped = capPrimer(content);
           void maybeInitKb(dir).catch((err) => {
             console.error("[dirgha] KB init failed:", err);
           });
-          return { primer: content, source: path, truncated };
+          return { primer: capped.content, source: path, truncated: capped.truncated };
         }
       } catch {
         /* not present, keep walking */
       }
+    }
+    const cursor = readCursorRules(dir);
+    if (cursor) {
+      const capped = capPrimer(cursor.primer);
+      void maybeInitKb(dir).catch((err) => {
+        console.error("[dirgha] KB init failed:", err);
+      });
+      return { primer: capped.content, source: cursor.source, truncated: capped.truncated };
     }
     const next = parse(dir).dir;
     if (!next || next === dir) break;
