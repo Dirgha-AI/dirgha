@@ -8,7 +8,7 @@
 > Firefox native messaging, cluster execution, GPU market, and physical robot
 > hardware remain experimental or outside the production claim.
 
-> Dirgha is the open-source (Apache-2.0) security harness and runtime in the Dirgha Suite for AI, autonomous agents, and robots. It runs on a developer's machine with BYOK model providers or local Ollama/llama.cpp models, or fronts Claude Code, Codex, OpenCode, and Gemini CLI over loopback.
+> Dirgha is the open-source (Apache-2.0) security harness and runtime in the Dirgha Suite for AI, autonomous agents, and robots. It runs on a developer's machine with BYOK model providers or local Ollama/llama.cpp models, or fronts any Anthropic- or OpenAI-wire coding agent over loopback.
 
 ## Core capabilities
 - **Coding agent & TUI:** Interactive terminal UI, one-shot CLI, git-worktree parallel fleet (`dirgha fleet`), local SQLite memory, LSP code navigation, checkpoints, and ESM extensions.

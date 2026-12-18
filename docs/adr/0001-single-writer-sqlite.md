@@ -13,7 +13,7 @@ semantics directly. Workspace files live beside the database, and several
 operational stores access `repo.db` directly.
 
 Multi-instance correctness is not provided by adding replicas around this
-storage. Login throttles, rate limits, SSE replay, metrics, OpenCode/ACP session
+storage. Login throttles, rate limits, SSE replay, metrics, ACP session
 maps, OIDC caches, and billing scheduling are process-local. Background billing
 and notification work is not coordinated through a durable queue. Concurrent
 quota checks and first-use signing-key creation are not atomic.

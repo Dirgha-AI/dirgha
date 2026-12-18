@@ -81,11 +81,9 @@ $ dirgha doctor
   ...
 ```
 
-## Pro tip: Use `CLAUDE.md` for dual-agent support
+## Pro tip: `CLAUDE.md` compatibility
 
-If you use both Dirgha and Claude Code (or another agent that reads Claude.md),
-name your file `DIRGHA.md` — Dirgha reads it. If you **only** use Claude Code,
-create `.claude/CLAUDE.md` and Dirgha will read that too.
+Dirgha reads `DIRGHA.md` for project conventions. If you use another agent that reads `CLAUDE.md`, name your file `DIRGHA.md` - Dirgha reads it. If you only use that other agent, create `.claude/CLAUDE.md` and Dirgha will read that too.
 
 ## Next steps
 

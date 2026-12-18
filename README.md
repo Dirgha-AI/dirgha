@@ -53,7 +53,7 @@ dirgha verify "fix the parser edge case" --accept "npm test"
 Or put a loopback gateway in front of an agent you already run, so its tool calls are subject to the same policy:
 
 ```bash
-dirgha gateway        # then point Claude Code, Codex, OpenCode or Gemini CLI at the local address it prints
+dirgha gateway        # then point an Anthropic- or OpenAI-wire coding agent at the local address it prints
 ```
 
 ## Progressive governance
@@ -73,7 +73,7 @@ Switch profiles per session (`--profile team`, `--lokahi`, `--arniko`), or deplo
 ## Core capabilities
 
 - **Any model, cloud or offline.** Bring your own keys for the providers above, or run fully offline against Ollama and llama.cpp.
-- **Loopback SSE gateway.** Put deterministic Lokahi enforcement in front of Claude Code, Codex, OpenCode or Gemini CLI over `127.0.0.1`, with no proxy fees and no inbound ports.
+- **Loopback SSE gateway.** Put deterministic Lokahi enforcement in front of any Anthropic- or OpenAI-wire coding agent over `127.0.0.1`, with no proxy fees and no inbound ports.
 - **Host-scoped execution with offline-verifiable receipts.** A host is identified by its Ed25519 key fingerprint, never a hostname. `dirgha-hostd` runs one verb and every action seals a per-host ledger segment that verifies offline with `dirgha evidence verify`, with the daemon stopped. **The transport off the machine is not deployed yet**: the Noise XX channel (`crates/dirgha-channel`) and the relay (`crates/dirgha-relay`) exist, but the relay runs on loopback for the demo, so today the whole path is local. See [`docs/host-exec.md`](docs/host-exec.md) and [`docs/host-transport.md`](docs/host-transport.md).
 - **A Rust MCP kernel, plus Exa search.** Connect any local stdio or remote Streamable HTTP MCP server, expose the native Rust kernel over MCP (`dirgha-native-host --mcp`) — the served [tool registry](docs/mcp-tools.md) is generated from the binary's own `tools/list` reply — or use the built-in keyless Exa MCP search.
 - **Built-in Arniko security scanning.** Run `dirgha scan --builtin --sarif` offline, or orchestrate locally installed `gitleaks`, `semgrep` and `trivy` into an OASIS SARIF v2.1.0 report. A binary that is missing is reported as missing, never as a clean result.
