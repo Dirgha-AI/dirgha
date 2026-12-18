@@ -72,6 +72,7 @@ Switch profiles per session (`--profile team`, `--lokahi`, `--arniko`), or deplo
 
 ## Core capabilities
 
+- **Governed AI teammates (Avatars).** Create persistent Avatars with versioned instructions, scoped durable memory, teams with `@mention` delegation and approval-gated Captain tools, and routines bound to an Avatar and executed by the lease-fenced runner. Every Avatar can register a computer, and the CLI provisions a local working directory with `dirgha avatar computer`; see [`docs/architecture/AVATARS.md`](docs/architecture/AVATARS.md).
 - **Any model, cloud or offline.** Bring your own keys for the providers above, or run fully offline against Ollama and llama.cpp.
 - **Loopback SSE gateway.** Put deterministic Lokahi enforcement in front of any Anthropic- or OpenAI-wire coding agent over `127.0.0.1`, with no proxy fees and no inbound ports.
 - **Host-scoped execution with offline-verifiable receipts.** A host is identified by its Ed25519 key fingerprint, never a hostname. `dirgha-hostd` runs one verb and every action seals a per-host ledger segment that verifies offline with `dirgha evidence verify`, with the daemon stopped. **The transport off the machine is not deployed yet**: the Noise XX channel (`crates/dirgha-channel`) and the relay (`crates/dirgha-relay`) exist, but the relay runs on loopback for the demo, so today the whole path is local. See [`docs/host-exec.md`](docs/host-exec.md) and [`docs/host-transport.md`](docs/host-transport.md).

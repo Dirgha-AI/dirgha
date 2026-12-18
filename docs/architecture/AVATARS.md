@@ -1,0 +1,125 @@
+# Avatars: governed AI teammates
+
+An **Avatar** is a persistent AI teammate in a Dirgha workspace: a role, versioned
+instructions, a model, a policy profile, durable memory, routines (automations),
+team membership and registered computers. Avatars execute through the durable
+runner, and every consequential action is gated by approvals and recorded in the
+workspace audit trail.
+
+Avatars build on the existing control-plane primitives: workspace memory,
+automations and the durable automation-run lease/journal (`DURABLE-RUNS.md`),
+the approvals inbox, and the web/desktop/CLI client surfaces.
+
+## Data model
+
+The control-plane SQLite schema (forward-only migrations) adds:
+
+| Table | Purpose |
+|---|---|
+| `avatars` | Identity, role, instructions + version, model, thinking level, status (`idle`, `working`, `paused`, `archived`), colour, policy profile, memory scope, budget/spend, capabilities, template id |
+| `avatar_instruction_versions` | Append-only history of instruction revisions with author and change note |
+| `avatar_teams` | Team name/description and the lead Captain Avatar |
+| `avatar_team_members` | Team membership and role (`captain` / `specialist`) |
+| `avatar_team_messages` | Shared group chat with parsed `@Name` mentions and task links |
+| `avatar_tasks` | Delegated work items assigned to an Avatar (optionally from a chat message or team) |
+| `avatar_computers` | Registered work locations for an Avatar (`worktree`, `local`, `docker`, `remote`) with liveness heartbeat and human takeover/release |
+| `automations.avatar_id` | Optional binding of a routine to an Avatar |
+| `runners` | Execution runners registered per workspace with capabilities and last heartbeat |
+
+## Control-plane API
+
+All routes are workspace-scoped under `/api/v1/workspaces/:wid`. Reads require the
+`viewer` role; mutations require `approver` and CSRF protection for cookie
+sessions. Bearer workspace tokens work the same way for automation and runners.
+
+### Avatars
+
+| Method | Path | Notes |
+|---|---|---|
+| `GET` | `/avatars` | List Avatars; seeds the three default teammates on first read of an empty workspace |
+| `POST` | `/avatars` | Create from explicit fields or from `templateId` plus overrides (model required) |
+| `GET` | `/avatars/:aid` | Avatar detail plus instruction history |
+| `PATCH` | `/avatars/:aid` | Update fields/status; changing `instructions` increments the version and appends a history row |
+| `DELETE` | `/avatars/:aid` | Delete an Avatar |
+| `GET` | `/avatars/:aid/versions` | Instruction version history |
+| `GET` | `/avatar-templates` | Built-in templates (`engineer`, `security-reviewer`, `release-captain`, `health-tech-engineer`, `research-ops`) |
+| `POST` | `/avatars/:aid/usage` | Record spend against the Avatar; refuses amounts that exceed a configured non-zero budget |
+| `GET/POST/PATCH/DELETE` | `/avatars/:aid/memories[/:mid]` | Avatar-scoped durable memory; writes append the signed `memory.write` trace |
+| `GET/POST` | `/avatars/:aid/computers` | List/register computers for an Avatar |
+| `POST` | `/avatars/:aid/computers/:cid/heartbeat` | Refresh liveness and status (`ready`, `busy`, `offline`) |
+| `POST` | `/avatars/:aid/computers/:cid/takeover` | Record a human taking control of the computer |
+| `POST` | `/avatars/:aid/computers/:cid/release` | Release takeover and mark the computer ready |
+| `DELETE` | `/avatars/:aid/computers/:cid` | Remove a computer registration |
+
+### Teams, group chat and Captain tools
+
+| Method | Path | Notes |
+|---|---|---|
+| `GET/POST` | `/avatar-teams` | List/create teams; a supplied lead is added as a captain member |
+| `GET/PATCH/DELETE` | `/avatar-teams/:tid` | Detail (members, messages, tasks), update, delete |
+| `POST/DELETE` | `/avatar-teams/:tid/members[/:aid]` | Add or remove members |
+| `GET/POST` | `/avatar-teams/:tid/messages` | Group chat; `@Name` mentions create delegated tasks for the mentioned members |
+| `POST` | `/avatar-teams/:tid/captain/list-fleet` | Captain-scoped read of the workspace fleet |
+| `POST` | `/avatar-teams/:tid/captain/act` | Request `set_child_instructions`, `set_child_model` or `archive_child`; creates a pending approval and never mutates directly |
+| `GET/POST` | `/avatar-tasks` | List/filter or create tasks |
+| `PATCH` | `/avatar-tasks/:tid` | Update status/title/description/assignee |
+
+Approving an `avatar.captain` approval applies the requested mutation to the
+target Avatar (instructions bump, model change or archive). Refusal, expiry or a
+second decision never applies it.
+
+### Routines (automations)
+
+Automations accept and return `avatarId` (or `null`). Binding a routine to an
+Avatar lets the runner load that Avatar's instructions and model for the run,
+update its working/idle status, and write a short memory note when a run
+succeeds with output. Approval-required outcomes are checkpointed as waiting
+work and retried with backoff by the durable lease engine.
+
+## Durable runner
+
+The runner (`packages/control-plane/src/runner/`) is a lease-fenced worker:
+
+1. Registers itself in the workspace runner registry and heartbeats `busy` /
+   `online`.
+2. Claims the oldest eligible queued `automation_runs` row with a fenced lease
+   token and loads the automation and, when bound, the Avatar.
+3. Marks a bound Avatar `working`, executes through the configured executor,
+   checkpoints progress and beats the lease while running.
+4. Completes `succeeded`, retryable `failed` (including `approval_required`
+   waits), or terminal `failed`; best-effort memory write-back on success.
+5. Marks the Avatar `idle` and heartbeats the runner `online`.
+
+Executors in `runner/executors.ts` are pluggable: `CommandExecutor` runs a
+headless command with the prompt on stdin/arg, `HttpExecutor` calls an
+OpenAI-compatible chat-completions endpoint and uses the Avatar's model and
+instructions, and `MockExecutor` is for tests. The CLI entrypoint
+(`packages/control-plane/src/runner/cli.ts`) selects the executor with
+`--executor command|http` or `DIRGHA_RUNNER_EXECUTOR`.
+
+## Client surfaces
+
+- **CLI:** `dirgha avatar list|create|show|set-instructions|remove|export|import`
+  manages a local roster in `~/.dirgha/avatars.json`;
+  `dirgha avatar computer <id|name> [--dir <path>] [--json]` provisions a
+  dedicated local working directory with `.dirgha-computer.json` metadata.
+- **Web console:** the Avatars section lists and manages Avatars (create with
+  template picker, edit instructions, pause/resume, delete); the Automations
+  section binds a routine to an Avatar and shows run timelines from the durable
+  event journal.
+- **Desktop:** the Agents destination includes an Avatars view. With a control
+  plane connection it manages workspace Avatars through the API; without one it
+  shows honest disconnected guidance and the local mailbox sessions.
+
+## Governance and limits
+
+- Every lookup is workspace-scoped; cross-workspace identifiers read as not
+  found. No route trusts client-supplied workspace ids over the authenticated
+  identity.
+- Captain mutations require human approval and are signed into the existing
+  approval record before application.
+- Memory writes use the existing signed trace path.
+- Computer registration records where work happens and who has taken over; a
+  fully interactive remote desktop/browser view is a separate capability and is
+  not implied by the registry.
+- Voice conversation and native mobile push are not part of the Avatars module.
