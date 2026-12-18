@@ -1,0 +1,434 @@
+/**
+ * Concrete execution backends for the durable runner.
+ *
+ * This module is intentionally self-contained: the runner's shared types live
+ * beside it in the integrator's tree, so the structurally compatible shapes are
+ * declared here and reconciled when the slices are merged.
+ */
+
+import { spawn } from "node:child_process";
+
+export interface ExecutorInput {
+  run: unknown;
+  automation: { id: string; name: string; prompt: string } | null;
+  checkpoint: unknown;
+  onCheckpoint: (seq: number, state: unknown) => Promise<void>;
+  signal?: AbortSignal;
+}
+
+export interface ExecutorResult {
+  status: "succeeded" | "failed";
+  output?: string;
+  error?: string;
+  errorClass?: string;
+  retryable?: boolean;
+  retryAfterMs?: number;
+}
+
+export interface RunnerExecutor {
+  execute(input: ExecutorInput): Promise<ExecutorResult>;
+}
+
+const ERROR_MAX_CHARS = 500;
+const DEFAULT_COMMAND_TIMEOUT_MS = 15 * 60 * 1000;
+const DEFAULT_HTTP_TIMEOUT_MS = 120_000;
+const DEFAULT_MAX_OUTPUT_CHARS = 200_000;
+
+function noAutomationResult(): ExecutorResult {
+  return {
+    status: "failed",
+    error: "no_automation",
+    errorClass: "no_automation",
+    retryable: false,
+  };
+}
+
+function promptFrom(input: ExecutorInput): string | null {
+  const automation = input.automation;
+  if (!automation) return null;
+  return typeof automation.prompt === "string" ? automation.prompt : "";
+}
+
+function redact(text: string, secret: string | undefined): string {
+  if (!secret) return text;
+  return text.split(secret).join("[redacted]");
+}
+
+function truncateOutput(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text;
+  return text.slice(0, maxChars);
+}
+
+export type MockExecutorHandler = (input: ExecutorInput) => ExecutorResult | Promise<ExecutorResult>;
+
+/** Scriptable executor for tests; records every input it receives. */
+export class MockExecutor implements RunnerExecutor {
+  calls: ExecutorInput[];
+  private handler: MockExecutorHandler;
+
+  constructor(handler: MockExecutorHandler, record?: ExecutorInput[]) {
+    this.handler = handler;
+    this.calls = record ?? [];
+  }
+
+  async execute(input: ExecutorInput): Promise<ExecutorResult> {
+    this.calls.push(input);
+    return await this.handler(input);
+  }
+}
+
+export interface CommandExecutorOptions {
+  command: string;
+  args?: string[];
+  cwd?: string;
+  env?: Record<string, string>;
+  timeoutMs?: number;
+  promptVia?: "stdin" | "arg";
+  maxOutputChars?: number;
+}
+
+/** Runs a headless CLI (for example `dirgha --print`) as a child process. */
+export class CommandExecutor implements RunnerExecutor {
+  private options: CommandExecutorOptions;
+
+  constructor(options: CommandExecutorOptions) {
+    this.options = options;
+  }
+
+  execute(input: ExecutorInput): Promise<ExecutorResult> {
+    const prompt = promptFrom(input);
+    if (prompt === null) return Promise.resolve(noAutomationResult());
+
+    if (input.signal?.aborted) {
+      return Promise.resolve({
+        status: "failed",
+        error: "aborted",
+        errorClass: "aborted",
+        retryable: false,
+      });
+    }
+
+    const timeoutMs = this.options.timeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS;
+    const maxOutputChars = this.options.maxOutputChars ?? DEFAULT_MAX_OUTPUT_CHARS;
+    const promptVia = this.options.promptVia ?? "stdin";
+    const args = [...(this.options.args ?? [])];
+    if (promptVia === "arg") args.push(prompt);
+
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      ...(this.options.env ?? {}),
+    };
+
+    return new Promise<ExecutorResult>((resolve) => {
+      let settled = false;
+      let stdout = "";
+      let stderr = "";
+      let timeoutTimer: NodeJS.Timeout | null = null;
+      let killTimer: NodeJS.Timeout | null = null;
+
+      const cleanup = () => {
+        if (timeoutTimer !== null) {
+          clearTimeout(timeoutTimer);
+          timeoutTimer = null;
+        }
+        if (input.signal) input.signal.removeEventListener("abort", onAbort);
+      };
+
+      const sanitizeError = (text: string): string =>
+        truncateOutput(redact(text, prompt), ERROR_MAX_CHARS);
+
+      const killChild = (child: ReturnType<typeof spawn>) => {
+        try {
+          child.kill("SIGTERM");
+        } catch {
+          // The child may already have exited.
+        }
+        if (killTimer === null) {
+          killTimer = setTimeout(() => {
+            killTimer = null;
+            try {
+              child.kill("SIGKILL");
+            } catch {
+              // The child may already have exited.
+            }
+          }, 1000);
+          killTimer.unref?.();
+        }
+      };
+
+      const finish = (result: ExecutorResult) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(result);
+      };
+
+      let child: ReturnType<typeof spawn>;
+      try {
+        child = spawn(this.options.command, args, {
+          cwd: this.options.cwd,
+          env,
+          stdio: ["pipe", "pipe", "pipe"],
+          windowsHide: true,
+          shell: false,
+        });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        finish({
+          status: "failed",
+          error: sanitizeError(message) || "spawn_error",
+          errorClass: "spawn_error",
+          retryable: false,
+        });
+        return;
+      }
+
+      function onAbort() {
+        killChild(child);
+        finish({
+          status: "failed",
+          error: "aborted",
+          errorClass: "aborted",
+          retryable: false,
+        });
+      }
+
+      if (input.signal) input.signal.addEventListener("abort", onAbort, { once: true });
+
+      child.on("error", (error) => {
+        const message = error instanceof Error ? error.message : String(error);
+        finish({
+          status: "failed",
+          error: sanitizeError(message) || "spawn_error",
+          errorClass: "spawn_error",
+          retryable: false,
+        });
+      });
+
+      child.on("close", (code) => {
+        if (killTimer !== null) {
+          clearTimeout(killTimer);
+          killTimer = null;
+        }
+        const output = truncateOutput(stdout, maxOutputChars);
+        if (code === 0) {
+          finish({ status: "succeeded", output });
+          return;
+        }
+        const detail = stderr.trim() || stdout.trim() || "command_exit";
+        finish({
+          status: "failed",
+          error: sanitizeError(detail),
+          errorClass: "command_exit",
+          retryable: false,
+          output,
+        });
+      });
+
+      if (child.stdout) {
+        child.stdout.setEncoding("utf8");
+        child.stdout.on("data", (chunk: string) => {
+          if (stdout.length >= maxOutputChars) return;
+          stdout += chunk.slice(0, maxOutputChars - stdout.length);
+        });
+      }
+      if (child.stderr) {
+        child.stderr.setEncoding("utf8");
+        child.stderr.on("data", (chunk: string) => {
+          if (stderr.length >= maxOutputChars) return;
+          stderr += chunk.slice(0, maxOutputChars - stderr.length);
+        });
+      }
+      if (child.stdin) {
+        child.stdin.on("error", () => {
+          // Ignore EPIPE when the child exits before reading stdin.
+        });
+        if (promptVia === "stdin") {
+          child.stdin.end(prompt);
+        } else {
+          child.stdin.end();
+        }
+      }
+
+      timeoutTimer = setTimeout(() => {
+        timeoutTimer = null;
+        if (settled) return;
+        killChild(child);
+        finish({
+          status: "failed",
+          error: "timeout",
+          errorClass: "timeout",
+          retryable: true,
+          output: truncateOutput(stdout, maxOutputChars),
+        });
+      }, timeoutMs);
+      timeoutTimer.unref?.();
+    });
+  }
+}
+
+export interface HttpExecutorOptions {
+  baseUrl: string;
+  apiKey?: string;
+  model: string;
+  timeoutMs?: number;
+  maxOutputChars?: number;
+  systemPrompt?: string;
+  headers?: Record<string, string>;
+  fetchImpl?: typeof fetch;
+}
+
+/** Calls an OpenAI-compatible chat-completions endpoint. */
+export class HttpExecutor implements RunnerExecutor {
+  private options: HttpExecutorOptions;
+
+  constructor(options: HttpExecutorOptions) {
+    this.options = options;
+  }
+
+  async execute(input: ExecutorInput): Promise<ExecutorResult> {
+    const prompt = promptFrom(input);
+    if (prompt === null) return noAutomationResult();
+
+    const timeoutMs = this.options.timeoutMs ?? DEFAULT_HTTP_TIMEOUT_MS;
+    const maxOutputChars = this.options.maxOutputChars ?? DEFAULT_MAX_OUTPUT_CHARS;
+    const apiKey = this.options.apiKey;
+    const fetchImpl = this.options.fetchImpl ?? globalThis.fetch;
+
+    const url = `${this.options.baseUrl.replace(/\/+$/, "")}/chat/completions`;
+    const headers: Record<string, string> = {
+      "content-type": "application/json",
+      ...(this.options.headers ?? {}),
+      ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}),
+    };
+    const messages: Array<{ role: string; content: string }> = [];
+    if (this.options.systemPrompt) {
+      messages.push({ role: "system", content: this.options.systemPrompt });
+    }
+    messages.push({ role: "user", content: prompt });
+
+    const body = JSON.stringify({
+      model: this.options.model,
+      messages,
+      stream: false,
+    });
+
+    const controller = new AbortController();
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs);
+    timer.unref?.();
+
+    const signal = input.signal
+      ? AbortSignal.any([controller.signal, input.signal])
+      : controller.signal;
+
+    const safeError = (text: string): string =>
+      truncateOutput(redact(text, apiKey), ERROR_MAX_CHARS);
+
+    const classifyThrow = (error: unknown): ExecutorResult => {
+      const message = error instanceof Error ? error.message : String(error);
+      if (timedOut) {
+        return {
+          status: "failed",
+          error: "timeout",
+          errorClass: "timeout",
+          retryable: true,
+        };
+      }
+      if (input.signal?.aborted) {
+        return {
+          status: "failed",
+          error: "aborted",
+          errorClass: "aborted",
+          retryable: false,
+        };
+      }
+      return {
+        status: "failed",
+        error: safeError(message) || "network",
+        errorClass: "network",
+        retryable: true,
+      };
+    };
+
+    try {
+      let response: Response;
+      try {
+        response = await fetchImpl(url, {
+          method: "POST",
+          headers,
+          body,
+          signal,
+        });
+      } catch (error) {
+        return classifyThrow(error);
+      }
+
+      if (response.status < 200 || response.status >= 300) {
+        let raw = "";
+        try {
+          raw = await response.text();
+        } catch {
+          raw = "";
+        }
+        const redacted = redact(raw, apiKey).slice(0, 4000).trim();
+        return {
+          status: "failed",
+          error: truncateOutput(redacted || `http_${response.status}`, 300),
+          errorClass: `http_${response.status}`,
+          retryable: response.status === 429 || response.status >= 500,
+        };
+      }
+
+      let bodyText: string;
+      try {
+        bodyText = await response.text();
+      } catch (error) {
+        return classifyThrow(error);
+      }
+
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(bodyText);
+      } catch {
+        return {
+          status: "failed",
+          error: "bad_response",
+          errorClass: "bad_response",
+          retryable: true,
+        };
+      }
+
+      const content = extractContent(parsed);
+      if (typeof content !== "string" || content.length === 0) {
+        return {
+          status: "failed",
+          error: "bad_response",
+          errorClass: "bad_response",
+          retryable: true,
+        };
+      }
+
+      return {
+        status: "succeeded",
+        output: content.slice(0, maxOutputChars),
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+}
+
+function extractContent(parsed: unknown): unknown {
+  if (!parsed || typeof parsed !== "object") return undefined;
+  const choices = (parsed as { choices?: unknown }).choices;
+  if (!Array.isArray(choices) || choices.length === 0) return undefined;
+  const first = choices[0];
+  if (!first || typeof first !== "object") return undefined;
+  const message = (first as { message?: unknown }).message;
+  if (!message || typeof message !== "object") return undefined;
+  return (message as { content?: unknown }).content;
+}
