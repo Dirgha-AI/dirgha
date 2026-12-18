@@ -11,20 +11,35 @@
 
 import type { AppContext } from "../http/context.ts";
 import { isRecord, optionalString, requireString } from "../http/context.ts";
-import { badRequest, notFound, unauthorized } from "../http/errors.ts";
+import { ApiError, badRequest, notFound, unauthorized } from "../http/errors.ts";
 import { requireCsrf, requireIdentity, requireWorkspaceRole, safeEqualHex } from "../http/guards.ts";
 import type { Router } from "../http/router.ts";
 import { newId, randomToken, sha256Hex } from "../lib/crypto.ts";
 import { nextRunAt, validateSchedule, type AutomationTriggerType } from "./schedule.ts";
 import {
+  AutomationRunNotFoundError,
+  CheckpointConflictError,
+  CheckpointTooLargeError,
+  LeaseConflictError,
+  RUN_CHECKPOINT_MAX_BYTES,
+  RUN_LEASE_DEFAULT_MS,
+  RUN_LEASE_MAX_MS,
+  RUN_LEASE_MIN_MS,
+  RunValidationError,
   automationById,
   automationByIdUnscoped,
   automationDto,
+  automationRunByIdInWorkspace,
   automationRunDto,
+  checkpointAutomationRun,
+  claimAutomationRun,
+  completeAutomationRun,
   countAutomations,
   createAutomation,
   createAutomationRun,
   deleteAutomation,
+  heartbeatAutomationRun,
+  listAutomationRunEvents,
   listAutomationRuns,
   listAutomations,
   updateAutomation,
@@ -59,6 +74,53 @@ function scheduleOf(body: unknown, triggerType: AutomationTriggerType, required:
     throw badRequest(error instanceof Error ? error.message : String(error));
   }
   return schedule;
+}
+
+function leaseDurationOf(body: unknown, field: string): number {
+  if (!isRecord(body) || body[field] === undefined) return RUN_LEASE_DEFAULT_MS;
+  const value = body[field];
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < RUN_LEASE_MIN_MS ||
+    value > RUN_LEASE_MAX_MS
+  ) {
+    throw badRequest(`Field "${field}" must be an integer between ${RUN_LEASE_MIN_MS} and ${RUN_LEASE_MAX_MS}`);
+  }
+  return value;
+}
+
+function checkpointStateOf(body: unknown): unknown {
+  if (!isRecord(body) || !("state" in body)) throw badRequest('Field "state" is required');
+  const state = body.state;
+  let serialized: string | undefined;
+  try {
+    serialized = JSON.stringify(state);
+  } catch {
+    throw badRequest('Field "state" must be JSON-serializable');
+  }
+  if (serialized === undefined) throw badRequest('Field "state" must be JSON-serializable');
+  if (Buffer.byteLength(serialized, "utf8") > RUN_CHECKPOINT_MAX_BYTES) {
+    throw new ApiError(400, "checkpoint_too_large", `Checkpoint state exceeds ${RUN_CHECKPOINT_MAX_BYTES} bytes`);
+  }
+  return state;
+}
+
+function mapDurableError(error: unknown): never {
+  if (error instanceof AutomationRunNotFoundError) throw notFound("Automation run not found");
+  if (error instanceof LeaseConflictError) throw new ApiError(409, "lease_conflict", error.message);
+  if (error instanceof CheckpointConflictError) throw new ApiError(409, "checkpoint_conflict", error.message);
+  if (error instanceof CheckpointTooLargeError) throw new ApiError(400, "checkpoint_too_large", error.message);
+  if (error instanceof RunValidationError) throw badRequest(error.message);
+  throw error;
+}
+
+function durable<T>(work: () => T): T {
+  try {
+    return work();
+  } catch (error) {
+    mapDurableError(error);
+  }
 }
 
 export function registerAutomationRoutes(router: Router, _ctx: AppContext): void {
@@ -246,5 +308,117 @@ export function registerAutomationRoutes(router: Router, _ctx: AppContext): void
       createdAt: request.now().toISOString(),
     });
     return { status: 202, body: { run: automationRunDto(run) } };
+  });
+
+  // ── durable runs: claim, heartbeat, checkpoint, complete, events ─────────
+
+  router.post("/api/v1/workspaces/:wid/automation-runs/claim", async (request) => {
+    const identity = requireIdentity(request);
+    requireCsrf(request, identity);
+    const workspaceId = request.params.wid as string;
+    requireWorkspaceRole(request, identity, workspaceId, "approver");
+    const owner = requireString(request.body, "owner", { maxLength: 120 });
+    const leaseMs = leaseDurationOf(request.body, "leaseMs");
+    const result = durable(() =>
+      claimAutomationRun(request.repo, workspaceId, {
+        owner,
+        leaseMs,
+        nowIso: request.now().toISOString(),
+      }),
+    );
+    if (!result) return { body: { run: null } };
+    return { body: { run: automationRunDto(result.run), leaseToken: result.leaseToken } };
+  });
+
+  router.post("/api/v1/workspaces/:wid/automation-runs/:rid/heartbeat", async (request) => {
+    const identity = requireIdentity(request);
+    requireCsrf(request, identity);
+    const workspaceId = request.params.wid as string;
+    requireWorkspaceRole(request, identity, workspaceId, "approver");
+    const leaseToken = requireString(request.body, "leaseToken", { maxLength: 512 });
+    const extendMs = leaseDurationOf(request.body, "extendMs");
+    const { run } = durable(() =>
+      heartbeatAutomationRun(request.repo, workspaceId, request.params.rid as string, {
+        leaseToken,
+        extendMs,
+        nowIso: request.now().toISOString(),
+      }),
+    );
+    return { body: { run: automationRunDto(run) } };
+  });
+
+  router.post("/api/v1/workspaces/:wid/automation-runs/:rid/checkpoint", async (request) => {
+    const identity = requireIdentity(request);
+    requireCsrf(request, identity);
+    const workspaceId = request.params.wid as string;
+    requireWorkspaceRole(request, identity, workspaceId, "approver");
+    const leaseToken = requireString(request.body, "leaseToken", { maxLength: 512 });
+    const record = isRecord(request.body) ? request.body : {};
+    const seq = record.seq;
+    if (typeof seq !== "number" || !Number.isInteger(seq) || seq < 1 || seq > 1_000_000) {
+      throw badRequest('Field "seq" must be an integer between 1 and 1000000');
+    }
+    const state = checkpointStateOf(request.body);
+    const { run } = durable(() =>
+      checkpointAutomationRun(request.repo, workspaceId, request.params.rid as string, {
+        leaseToken,
+        seq,
+        state,
+        nowIso: request.now().toISOString(),
+      }),
+    );
+    return { body: { run: automationRunDto(run) } };
+  });
+
+  router.post("/api/v1/workspaces/:wid/automation-runs/:rid/complete", async (request) => {
+    const identity = requireIdentity(request);
+    requireCsrf(request, identity);
+    const workspaceId = request.params.wid as string;
+    requireWorkspaceRole(request, identity, workspaceId, "approver");
+    const leaseToken = requireString(request.body, "leaseToken", { maxLength: 512 });
+    const record = isRecord(request.body) ? request.body : {};
+    const status = record.status;
+    if (status !== "succeeded" && status !== "failed") {
+      throw badRequest('Field "status" must be "succeeded" or "failed"');
+    }
+    if (record.error !== undefined && typeof record.error !== "string") {
+      throw badRequest('Field "error" must be a string');
+    }
+    if (record.errorClass !== undefined && typeof record.errorClass !== "string") {
+      throw badRequest('Field "errorClass" must be a string');
+    }
+    if (record.retryable !== undefined && typeof record.retryable !== "boolean") {
+      throw badRequest('Field "retryable" must be a boolean');
+    }
+    let retryAfterMs: number | undefined;
+    if (record.retryAfterMs !== undefined) {
+      const value = record.retryAfterMs;
+      if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+        throw badRequest('Field "retryAfterMs" must be a non-negative number');
+      }
+      retryAfterMs = value;
+    }
+    const { run } = durable(() =>
+      completeAutomationRun(request.repo, workspaceId, request.params.rid as string, {
+        leaseToken,
+        status,
+        error: record.error as string | undefined,
+        errorClass: record.errorClass as string | undefined,
+        retryable: record.retryable as boolean | undefined,
+        retryAfterMs,
+        nowIso: request.now().toISOString(),
+      }),
+    );
+    return { body: { run: automationRunDto(run) } };
+  });
+
+  router.get("/api/v1/workspaces/:wid/automation-runs/:rid/events", async (request) => {
+    const identity = requireIdentity(request);
+    const workspaceId = request.params.wid as string;
+    requireWorkspaceRole(request, identity, workspaceId, "viewer");
+    const run = automationRunByIdInWorkspace(request.repo, workspaceId, request.params.rid as string);
+    if (!run) throw notFound("Automation run not found");
+    const events = listAutomationRunEvents(request.repo, workspaceId, run.id);
+    return { body: { run: automationRunDto(run), events } };
   });
 }

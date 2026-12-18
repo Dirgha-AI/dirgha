@@ -1146,6 +1146,35 @@ export const MIGRATIONS: string[] = [
     created_at TEXT NOT NULL
   );
   `,
+  `
+  -- Durable automation runs: fenced leases, heartbeats, checkpoints, retry
+  -- backoff and an append-only event journal. Additive and forward-only.
+  ALTER TABLE automation_runs ADD COLUMN attempt INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE automation_runs ADD COLUMN max_attempts INTEGER NOT NULL DEFAULT 3;
+  ALTER TABLE automation_runs ADD COLUMN lease_owner TEXT;
+  ALTER TABLE automation_runs ADD COLUMN lease_token_hash TEXT;
+  ALTER TABLE automation_runs ADD COLUMN lease_expires_at TEXT;
+  ALTER TABLE automation_runs ADD COLUMN heartbeat_at TEXT;
+  ALTER TABLE automation_runs ADD COLUMN next_attempt_at TEXT;
+  ALTER TABLE automation_runs ADD COLUMN checkpoint_json TEXT;
+  ALTER TABLE automation_runs ADD COLUMN checkpoint_seq INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE automation_runs ADD COLUMN updated_at TEXT;
+
+  CREATE TABLE IF NOT EXISTS automation_run_events (
+    id         TEXT PRIMARY KEY,
+    run_id     TEXT NOT NULL REFERENCES automation_runs(id) ON DELETE CASCADE,
+    workspace_id TEXT NOT NULL,
+    seq        INTEGER NOT NULL,
+    kind       TEXT NOT NULL,
+    data_json  TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    UNIQUE (run_id, seq)
+  );
+  CREATE INDEX IF NOT EXISTS automation_run_events_run_idx ON automation_run_events(run_id, seq);
+  CREATE INDEX IF NOT EXISTS automation_runs_claim_idx ON automation_runs(workspace_id, status, next_attempt_at);
+
+  UPDATE automation_runs SET updated_at = created_at WHERE updated_at IS NULL;
+  `,
 ];
 
 export function migrate(db: DatabaseSync): void {

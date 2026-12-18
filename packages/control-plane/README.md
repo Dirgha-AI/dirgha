@@ -562,6 +562,15 @@ manifest, runs real allow/refuse/escalate decisions through the policy engine
 and the WASM gate, writes a hash-chained trace, verifies it, and proves a
 tampered copy fails.
 
+## Durable automation runs
+
+Queued automation runs can be claimed under a fenced lease, heartbeated,
+checkpointed, completed or retried, with expired leases reclaimed and retried
+up to `max_attempts` and every transition recorded in an append-only journal.
+See [docs/architecture/DURABLE-RUNS.md](../../docs/architecture/DURABLE-RUNS.md)
+for the state machine, lease fencing, checkpoint limits, backoff defaults and
+the claim/heartbeat/checkpoint/complete/events API contract.
+
 ## Design notes
 
 - **Passwords**: `scrypt` (N=16384, r=8, p=1, 64-byte key) with a per-user salt,
