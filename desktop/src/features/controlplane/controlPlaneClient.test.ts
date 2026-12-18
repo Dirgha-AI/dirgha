@@ -301,4 +301,197 @@ describe("ControlPlaneClient", () => {
     expect(health.stack?.policy.digest).toBeNull();
     expect(health.stack?.services[0]?.readiness).toBe("unknown");
   });
+
+  describe("avatars", () => {
+    const avatarPayload = {
+      id: "avt_1",
+      workspaceId: "wsp_1",
+      name: "Dirgha Engineer",
+      role: "Full-stack software engineer",
+      instructions: "Verify every change with tests.",
+      instructionsVersion: 2,
+      model: "test/model",
+      thinkingLevel: "medium",
+      status: "idle",
+      avatarColor: "terracotta",
+      policyProfile: "standard",
+      memoryScope: "workspace",
+      budgetCents: 2500,
+      spentCents: 125,
+      capabilities: ["read_code"],
+      templateId: "engineer",
+      createdBy: "usr_1",
+      createdAt: "2026-12-01T00:00:00.000Z",
+      updatedAt: "2026-12-02T00:00:00.000Z",
+      lastActiveAt: null,
+    };
+
+    const versionPayload = {
+      id: "avv_1",
+      avatarId: "avt_1",
+      version: 2,
+      instructions: "Verify every change with tests.",
+      changedBy: "usr_1",
+      changeNote: "tightened",
+      createdAt: "2026-12-02T00:00:00.000Z",
+    };
+
+    it("lists workspace avatars with bearer auth and drops unreadable rows", async () => {
+      const { client, fetchImpl } = clientWith(
+        jsonResponse(200, {
+          avatars: [avatarPayload, { id: "avt_bad", name: "Broken", status: "nonsense" }],
+          count: 2,
+        }),
+      );
+      const list = await client.listAvatars("wsp_1");
+      const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
+      expect(url).toBe("http://127.0.0.1:4100/api/v1/workspaces/wsp_1/avatars");
+      expect(init.method).toBe("GET");
+      expect((init.headers as Record<string, string>).authorization).toBe("Bearer drg_live_t");
+      expect(init.credentials).toBe("omit");
+      expect(list.avatars).toHaveLength(1);
+      expect(list.count).toBe(2);
+      expect(list.avatars[0]).toMatchObject({
+        id: "avt_1",
+        status: "idle",
+        instructionsVersion: 2,
+        budgetCents: 2500,
+        templateId: "engineer",
+      });
+    });
+
+    it("refuses an avatar list response without an avatars array", async () => {
+      const { client } = clientWith(jsonResponse(200, { rows: [] }));
+      await expect(client.listAvatars("wsp_1")).rejects.toMatchObject({
+        kind: "invalid_response",
+      });
+    });
+
+    it("reads one avatar with its instruction versions", async () => {
+      const { client, fetchImpl } = clientWith(
+        jsonResponse(200, { avatar: avatarPayload, versions: [versionPayload] }),
+      );
+      const detail = await client.getAvatar("wsp_1", "avt_1");
+      const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
+      expect(url).toBe("http://127.0.0.1:4100/api/v1/workspaces/wsp_1/avatars/avt_1");
+      expect(init.method).toBe("GET");
+      expect(detail.avatar.name).toBe("Dirgha Engineer");
+      expect(detail.versions).toHaveLength(1);
+      expect(detail.versions[0]).toMatchObject({ version: 2, changeNote: "tightened" });
+    });
+
+    it("refuses an avatar detail response missing its versions", async () => {
+      const { client } = clientWith(jsonResponse(200, { avatar: avatarPayload }));
+      await expect(client.getAvatar("wsp_1", "avt_1")).rejects.toMatchObject({
+        kind: "invalid_response",
+      });
+    });
+
+    it("creates an avatar from a template with POST and the template body", async () => {
+      const { client, fetchImpl } = clientWith(
+        jsonResponse(201, { avatar: { ...avatarPayload, name: "Builder" } }),
+      );
+      const created = await client.createAvatar("wsp_1", {
+        name: "Builder",
+        model: "test/model",
+        templateId: "engineer",
+      });
+      const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
+      expect(url).toBe("http://127.0.0.1:4100/api/v1/workspaces/wsp_1/avatars");
+      expect(init.method).toBe("POST");
+      expect((init.headers as Record<string, string>).authorization).toBe("Bearer drg_live_t");
+      expect(JSON.parse(String(init.body))).toEqual({
+        name: "Builder",
+        model: "test/model",
+        templateId: "engineer",
+      });
+      expect(created.name).toBe("Builder");
+    });
+
+    it("refuses a create response with no readable avatar", async () => {
+      const { client } = clientWith(jsonResponse(201, { ok: true }));
+      await expect(
+        client.createAvatar("wsp_1", { name: "Builder", model: "m", templateId: "engineer" }),
+      ).rejects.toMatchObject({ kind: "invalid_response" });
+    });
+
+    it("patches instructions and status with PATCH", async () => {
+      const { client, fetchImpl } = clientWith(
+        jsonResponse(200, { avatar: { ...avatarPayload, status: "paused" } }),
+      );
+      const updated = await client.updateAvatar("wsp_1", "avt_1", { status: "paused" });
+      const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
+      expect(url).toBe("http://127.0.0.1:4100/api/v1/workspaces/wsp_1/avatars/avt_1");
+      expect(init.method).toBe("PATCH");
+      expect(JSON.parse(String(init.body))).toEqual({ status: "paused" });
+      expect(updated.status).toBe("paused");
+    });
+
+    it("refuses an update response with an unknown status", async () => {
+      const { client } = clientWith(
+        jsonResponse(200, { avatar: { ...avatarPayload, status: "retired" } }),
+      );
+      await expect(
+        client.updateAvatar("wsp_1", "avt_1", { status: "paused" }),
+      ).rejects.toMatchObject({ kind: "invalid_response" });
+    });
+
+    it("deletes an avatar with DELETE and requires an ok acknowledgement", async () => {
+      const { client, fetchImpl } = clientWith(jsonResponse(200, { ok: true }));
+      await client.deleteAvatar("wsp_1", "avt_1");
+      const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
+      expect(url).toBe("http://127.0.0.1:4100/api/v1/workspaces/wsp_1/avatars/avt_1");
+      expect(init.method).toBe("DELETE");
+
+      const malformed = clientWith(jsonResponse(200, { deleted: true }));
+      await expect(
+        malformed.client.deleteAvatar("wsp_1", "avt_1"),
+      ).rejects.toMatchObject({ kind: "invalid_response" });
+    });
+
+    it("lists avatar versions from the versions sub-route", async () => {
+      const { client, fetchImpl } = clientWith(
+        jsonResponse(200, { versions: [versionPayload, { id: "avv_bad" }] }),
+      );
+      const result = await client.listAvatarVersions("wsp_1", "avt_1");
+      const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
+      expect(url).toBe("http://127.0.0.1:4100/api/v1/workspaces/wsp_1/avatars/avt_1/versions");
+      expect(init.method).toBe("GET");
+      expect(result.versions).toHaveLength(1);
+      expect(result.versions[0]?.version).toBe(2);
+    });
+
+    it("lists avatar templates and refuses a response without templates", async () => {
+      const { client, fetchImpl } = clientWith(
+        jsonResponse(200, {
+          templates: [
+            {
+              id: "engineer",
+              name: "Dirgha Engineer",
+              role: "Full-stack software engineer",
+              description: "Writes and verifies changes.",
+              instructions: "Verify every change.",
+              thinkingLevel: "medium",
+              avatarColor: "terracotta",
+              policyProfile: "standard",
+              memoryScope: "workspace",
+              capabilities: ["read_code"],
+            },
+            { id: "broken", name: "Broken", thinkingLevel: "maximum" },
+          ],
+        }),
+      );
+      const result = await client.listAvatarTemplates("wsp_1");
+      const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
+      expect(url).toBe("http://127.0.0.1:4100/api/v1/workspaces/wsp_1/avatar-templates");
+      expect(init.method).toBe("GET");
+      expect(result.templates).toHaveLength(1);
+      expect(result.templates[0]).toMatchObject({ id: "engineer", thinkingLevel: "medium" });
+
+      const malformed = clientWith(jsonResponse(200, { avatarTemplates: [] }));
+      await expect(
+        malformed.client.listAvatarTemplates("wsp_1"),
+      ).rejects.toMatchObject({ kind: "invalid_response" });
+    });
+  });
 });

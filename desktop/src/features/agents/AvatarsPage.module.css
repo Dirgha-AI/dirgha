@@ -183,3 +183,224 @@
   outline: 2px solid var(--signal);
   outline-offset: 2px;
 }
+
+/* ── Wave 2: workspace Avatars over the control-plane API ─────────────── */
+
+.viewTabs {
+  margin: 0 0 18px;
+}
+
+.viewTab[aria-selected="true"] {
+  border-color: var(--signal);
+  background: var(--surface-selected);
+  color: var(--text-primary);
+}
+
+/* Honest connection state: guidance when no connection is configured, or the
+   named failure with a retry when the control plane cannot be reached. */
+.connectionNotice {
+  margin: 0 0 22px;
+  padding: 14px 16px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--signal-faint);
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  line-height: 1.6;
+}
+
+.connectionNotice h2 {
+  margin: 0 0 6px;
+  color: var(--text-primary);
+  font-family: var(--font-display);
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+}
+
+.connectionNotice p {
+  max-width: 720px;
+  margin: 0 0 8px;
+}
+
+.connectionNotice button {
+  margin-top: 4px;
+}
+
+.connectionError {
+  border-color: var(--danger);
+}
+
+.localSection {
+  margin-top: 6px;
+}
+
+.localSection > header {
+  margin-bottom: 14px;
+}
+
+.workspaceView {
+  display: grid;
+  gap: 18px;
+}
+
+.workspaceView > .layout {
+  margin: 0;
+}
+
+.createForm {
+  margin-top: 0;
+}
+
+.avatarStatusChip[data-state="working"] {
+  border-color: var(--signal);
+  color: var(--signal);
+}
+
+.avatarStatusChip[data-state="paused"] {
+  border-color: var(--attention);
+  color: var(--attention);
+}
+
+.avatarStatusChip[data-state="archived"] {
+  border-color: var(--border-strong);
+  color: var(--text-tertiary);
+}
+
+.instructionsSection {
+  margin-top: 22px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.instructionsSection h3,
+.historySection h3 {
+  margin: 0 0 4px;
+  color: var(--text-primary);
+  font-family: var(--font-display);
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+}
+
+.instructionsText {
+  margin: 12px 0 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-code);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.editField {
+  display: grid;
+  gap: 6px;
+  margin-top: 14px;
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+}
+
+.editField textarea {
+  width: 100%;
+  min-height: 96px;
+  padding: 9px 11px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background-color: var(--surface-raised);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 1.55;
+  resize: vertical;
+}
+
+.editField textarea:focus {
+  border-color: var(--signal);
+  box-shadow: 0 0 0 2px var(--signal-soft);
+  outline: 0;
+}
+
+.detailActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 9px;
+  margin-top: 14px;
+}
+
+.dangerButton {
+  display: inline-flex;
+  min-height: 32px;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 11px;
+  border: 1px solid var(--danger);
+  border-radius: var(--radius-xs);
+  background: var(--surface-raised);
+  color: var(--danger);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+}
+
+.dangerButton:hover:not(:disabled) {
+  background: var(--danger-soft);
+}
+
+.dangerButton:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.historySection {
+  margin-top: 22px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.versionList {
+  display: grid;
+  gap: 10px;
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.versionItem {
+  padding: 12px 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+}
+
+.versionHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.versionHead strong {
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+}
+
+.versionHead time {
+  color: var(--text-tertiary);
+  font-size: var(--text-2xs);
+}
+
+.versionText {
+  margin: 8px 0;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}

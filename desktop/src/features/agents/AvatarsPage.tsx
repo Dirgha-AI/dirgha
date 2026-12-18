@@ -1,30 +1,32 @@
 /**
- * Avatars surface (desktop, Wave 1) — a roster, selected-Avatar detail and the
- * read-only team board, built from real desktop data only.
+ * Avatars surface (desktop, Wave 2) — workspace Avatars from the real
+ * control-plane Avatar API when a connection is usable, with the Wave 1 local
+ * mailbox roster kept as an honest fallback and secondary "Local sessions" view.
  *
- * Desktop has no live RPC for the control-plane `/avatars` API yet, so this
- * page never invents Avatar rows and never pretends to be connected to it. It
- * derives the roster from the existing mailbox transport the rest of the
- * agents area already uses (the anchor session's tasks and inbox) and states
- * plainly in a banner that full Avatar management connects through the
- * workspace control-plane API in a later wave.
+ * Connected mode (control plane ready + a workspace in identity):
+ *  - roster and detail come from `listAvatars` / `getAvatar` (real DTOs only:
+ *    name, role, status, model, instructions + version, budget/spent);
+ *  - template-based or custom creation via `createAvatar` + `listAvatarTemplates`
+ *    (templates are non-fatal: a failure leaves custom creation working);
+ *  - edit instructions (`updateAvatar` + refresh), pause/resume, and a two-step
+ *    delete, with version history from the real instruction versions.
+ *
+ * Disconnected / unusable connection: the page states plainly that workspace
+ * Avatars connect through the control plane, and renders the local mailbox
+ * sessions view below, derived from the anchor session's real tasks and inbox.
  *
  * Honesty rules:
- *  - The mailbox transport carries no role, instructions or worktree fields;
- *    those render as Unknown / omitted and are never filled with guesses.
- *  - A session with no task has status `unknown`; an unrecognised state is
- *    never guessed into another bucket, on this page or on the board.
+ *  - No fake Avatar rows, no invented numbers, no merge control anywhere.
  *  - A failed read is quoted in `role="alert"` with a retry button, never
- *    rendered as an empty roster. A genuinely empty mailbox shows a designed
- *    `role="status"` empty state.
- *  - Message bodies render as React text children only; nothing here uses
- *    `dangerouslySetInnerHTML`.
- *  - The team board is the existing read-only MultiAgentBoard: there is no
- *    merge control anywhere on this page.
+ *    rendered as an empty roster. A genuinely empty list shows `role="status"`.
+ *  - The local mailbox transport carries no role, instructions or worktree
+ *    fields; those render as Unknown / omitted and are never filled with guesses.
+ *  - Message bodies and instructions render as React text children only;
+ *    nothing here uses `dangerouslySetInnerHTML`.
  */
 
-import { RefreshCw, Users } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { Pause, Play, RefreshCw, Save, Trash2, Users } from "lucide-react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 
 import {
@@ -37,6 +39,20 @@ import {
 } from "./agentPanelTransport";
 import { createDesktopAgentTransport } from "./desktopAgentTransport";
 import { MultiAgentBoard, type BoardAgent } from "./MultiAgentBoard";
+import { ControlPlaneClient, targetOf } from "../controlplane/controlPlaneClient";
+import type {
+  AvatarDetail,
+  AvatarDto,
+  AvatarStatus as WorkspaceAvatarStatus,
+  AvatarTemplateDto,
+  CreateAvatarRequest,
+} from "../controlplane/controlPlaneContract";
+import {
+  connectionUsable,
+  loadConnection,
+} from "../controlplane/controlPlaneConnection";
+import { useControlPlaneSession } from "../controlplane/useControlPlane";
+import type { ConnectionPhase } from "../controlplane/useControlPlane";
 import page from "../management/ManagementWorkspace.module.css";
 import panelStyles from "./AgentPanel.module.css";
 import styles from "./AvatarsPage.module.css";
@@ -216,12 +232,1168 @@ export interface AvatarsPageProps {
   embedded?: boolean;
 }
 
+function formatCents(cents: number): string {
+  return `$${(cents / 100).toFixed(2)}`;
+}
+
+function formatIsoTime(value: string): string {
+  if (!value) return "—";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+}
+
+const WORKSPACE_STATUS_LABEL: Record<WorkspaceAvatarStatus, string> = {
+  idle: "Idle",
+  working: "Working",
+  paused: "Paused",
+  archived: "Archived",
+};
+
+function initialsOfName(name: string): string {
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  if (words.length >= 2) {
+    return `${words[0]?.[0] ?? ""}${words[1]?.[0] ?? ""}`.toUpperCase();
+  }
+  return (words[0] ?? "").slice(0, 2).toUpperCase();
+}
+
 export function AvatarsPage({
   transport,
   session = "cli",
   onOpenReview,
   embedded = false,
 }: AvatarsPageProps) {
+  const { t } = useTranslation();
+  const [connection] = useState(loadConnection);
+  const usable = connectionUsable(connection);
+  const cpSession = useControlPlaneSession(connection);
+  const workspaces = cpSession.identity?.workspaces ?? [];
+  const workspaceId = useMemo(() => {
+    if (workspaces.length === 0) return null;
+    const wanted = workspaces.find((workspace) => workspace.id === connection.workspaceId);
+    return (wanted ?? workspaces[0]).id;
+  }, [workspaces, connection.workspaceId]);
+  const workspaceName =
+    workspaces.find((workspace) => workspace.id === workspaceId)?.name ?? workspaceId ?? "";
+  const client = useMemo(() => {
+    if (!usable || cpSession.phase !== "ready" || !workspaceId) return null;
+    return new ControlPlaneClient(targetOf(connection));
+    // The connection fields cover base address, auth mode and token.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    connection.baseUrl,
+    connection.authMode,
+    connection.token,
+    usable,
+    cpSession.phase,
+    workspaceId,
+  ]);
+
+  const connected =
+    usable && cpSession.phase === "ready" && workspaceId !== null && client !== null;
+  const [mode, setMode] = useState<"workspace" | "local">("workspace");
+  const [refreshToken, setRefreshToken] = useState(0);
+
+  const titleText = t("avatars.title", "Avatars");
+  const rootClassName = embedded
+    ? `${styles.avatars} ${styles.embedded}`
+    : `${page.page} ${styles.avatars}`;
+
+  return (
+    <section className={rootClassName} aria-labelledby="avatars-title">
+      <header className={styles.pageHeader}>
+        <div>
+          {embedded ? (
+            <h2 id="avatars-title" className={styles.title}>
+              {titleText}
+            </h2>
+          ) : (
+            <h1 id="avatars-title" className={styles.title}>
+              {titleText}
+            </h1>
+          )}
+          <p className={styles.description}>
+            {connected
+              ? t(
+                  "avatars.description.connected",
+                  "Workspace Avatars from your control plane: roster, instructions and version history, template-based creation, and pause or resume. Only values the API returned are shown.",
+                )
+              : t(
+                  "avatars.description",
+                  "Workspace Avatars connect through the control plane; the local mailbox sessions below come from this desktop's real mailbox tasks and messages.",
+                )}
+          </p>
+        </div>
+        <div className={page.headerActions}>
+          <span className={page.note}>
+            {connected
+              ? t("avatars.workspace", "Workspace: {{workspace}}", {
+                  workspace: workspaceName,
+                })
+              : t("avatars.session", "Mailbox session: {{session}}", {
+                  session,
+                })}
+          </span>
+          <button
+            className={page.secondaryButton}
+            type="button"
+            onClick={() => setRefreshToken((value) => value + 1)}
+          >
+            <RefreshCw size={14} aria-hidden="true" />
+            {t("avatars.refresh", "Refresh")}
+          </button>
+        </div>
+      </header>
+
+      {connected ? (
+        <>
+          <div
+            className={`${panelStyles.transitionRow} ${styles.viewTabs}`}
+            role="tablist"
+            aria-label={t("avatars.view.label", "Avatar views")}
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === "workspace"}
+              className={styles.viewTab}
+              onClick={() => setMode("workspace")}
+            >
+              {t("avatars.view.workspace", "Workspace Avatars")}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === "local"}
+              className={styles.viewTab}
+              onClick={() => setMode("local")}
+            >
+              {t("avatars.view.local", "Local sessions")}
+            </button>
+          </div>
+          {mode === "workspace" ? (
+            <WorkspaceAvatarsView
+              client={client}
+              workspaceId={workspaceId}
+              refreshToken={refreshToken}
+            />
+          ) : (
+            <section className={styles.localSection} aria-labelledby="avatars-local-title">
+              <header className={page.sectionHeader}>
+                <div>
+                  <h2 id="avatars-local-title">
+                    {t("avatars.local.title", "Local sessions")}
+                  </h2>
+                  <p>
+                    {t(
+                      "avatars.local.hint",
+                      "Mailbox sessions read from this desktop's local agent transport. They are separate from workspace Avatars and stay available offline.",
+                    )}
+                  </p>
+                </div>
+              </header>
+              <LocalSessionsView
+                transport={transport}
+                session={session}
+                onOpenReview={onOpenReview}
+                refreshToken={refreshToken}
+              />
+            </section>
+          )}
+        </>
+      ) : (
+        <>
+          <ConnectionStateNotice
+            usable={usable}
+            phase={cpSession.phase}
+            error={cpSession.error}
+            hasWorkspaces={workspaces.length > 0}
+            onRetry={cpSession.refresh}
+          />
+          <section className={styles.localSection} aria-labelledby="avatars-local-title">
+            <header className={page.sectionHeader}>
+              <div>
+                <h2 id="avatars-local-title">
+                  {t("avatars.local.title", "Local sessions")}
+                </h2>
+                <p>
+                  {t(
+                    "avatars.local.hintOffline",
+                    "Workspace Avatars are not connected, so this view shows the local mailbox sessions it can read today. Full workspace Avatar management connects through the control-plane connection above.",
+                  )}
+                </p>
+              </div>
+            </header>
+            <LocalSessionsView
+              transport={transport}
+              session={session}
+              onOpenReview={onOpenReview}
+              refreshToken={refreshToken}
+            />
+          </section>
+        </>
+      )}
+    </section>
+  );
+}
+
+function ConnectionStateNotice({
+  usable,
+  phase,
+  error,
+  hasWorkspaces,
+  onRetry,
+}: {
+  usable: boolean;
+  phase: ConnectionPhase;
+  error: unknown;
+  hasWorkspaces: boolean;
+  onRetry(): void;
+}) {
+  const { t } = useTranslation();
+  const disconnectedBody = t(
+    "avatars.disconnected.body",
+    "Workspace Avatars connect through the control plane. Add the control plane address and token in Connection settings to list, create, edit, pause or resume Avatars. Until then, the local mailbox sessions below are shown from real desktop data — no workspace Avatars are invented here.",
+  );
+
+  if (!usable) {
+    return (
+      <div className={styles.connectionNotice} data-testid="avatars-disconnected">
+        <h2>
+          {t(
+            "avatars.disconnected.title",
+            "Workspace Avatars need the control-plane connection",
+          )}
+        </h2>
+        <p>{disconnectedBody}</p>
+      </div>
+    );
+  }
+
+  if (phase === "connecting") {
+    return (
+      <p
+        className={styles.connectionNotice}
+        role="status"
+        data-testid="avatars-connecting"
+      >
+        {t("avatars.connecting", "Connecting to the control plane…")}
+      </p>
+    );
+  }
+
+  if (phase === "ready" && !hasWorkspaces) {
+    return (
+      <div className={styles.connectionNotice} data-testid="avatars-no-workspace">
+        <h2>
+          {t("avatars.noWorkspace.title", "No workspace on this connection")}
+        </h2>
+        <p>
+          {t(
+            "avatars.noWorkspace.body",
+            "The control plane answered, but this account belongs to no workspace. Join or create a workspace, or switch accounts in Connection settings, then try again. The local mailbox sessions below remain available.",
+          )}
+        </p>
+      </div>
+    );
+  }
+
+  if (phase === "unreachable" || phase === "unauthorized" || phase === "error") {
+    return (
+      <div
+        className={`${styles.connectionNotice} ${styles.connectionError}`}
+        role="alert"
+        data-testid="avatars-connection-error"
+      >
+        <h2>
+          {phase === "unauthorized"
+            ? t(
+                "avatars.connectionUnauthorized.title",
+                "The control plane refused this session",
+              )
+            : t("avatars.connectionError.title", "The control plane is not reachable")}
+        </h2>
+        <p>
+          {t(
+            "avatars.connectionError.body",
+            "Workspace Avatars are not shown while the connection is unavailable. Check the control plane address and token in Connection settings, then try again. The local mailbox sessions below remain available.",
+          )}
+        </p>
+        {error ? (
+          <p className={panelStyles.errorDetail}>{errorMessage(error)}</p>
+        ) : null}
+        <button className={page.secondaryButton} type="button" onClick={onRetry}>
+          <RefreshCw size={14} aria-hidden="true" />
+          {t("avatars.retry", "Try again")}
+        </button>
+      </div>
+    );
+  }
+
+  // Any other non-ready phase (for example "unconfigured" while usable):
+  // state the guidance honestly instead of rendering workspace rows.
+  return (
+    <div className={styles.connectionNotice} data-testid="avatars-disconnected">
+      <h2>
+        {t(
+          "avatars.disconnected.title",
+          "Workspace Avatars need the control-plane connection",
+        )}
+      </h2>
+      <p>{disconnectedBody}</p>
+    </div>
+  );
+}
+
+function WorkspaceAvatarsView({
+  client,
+  workspaceId,
+  refreshToken,
+}: {
+  client: ControlPlaneClient;
+  workspaceId: string;
+  refreshToken: number;
+}) {
+  const { t } = useTranslation();
+  const [avatars, setAvatars] = useState<AvatarDto[] | null>(null);
+  const [rosterLoading, setRosterLoading] = useState(true);
+  const [rosterError, setRosterError] = useState<string | null>(null);
+  const [templates, setTemplates] = useState<AvatarTemplateDto[]>([]);
+  const [templatesError, setTemplatesError] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [rosterReload, setRosterReload] = useState(0);
+  const [detailReload, setDetailReload] = useState(0);
+
+  // Roster + templates. Templates are a convenience for the create form: a
+  // failed template read is stated in the form and never hides the roster.
+  useEffect(() => {
+    let cancelled = false;
+    const controller = new AbortController();
+    setRosterLoading(true);
+    setRosterError(null);
+    void client
+      .listAvatars(workspaceId, controller.signal)
+      .then((result) => {
+        if (cancelled) return;
+        setAvatars(result.avatars);
+        setRosterError(null);
+      })
+      .catch((failure: unknown) => {
+        if (cancelled) return;
+        setAvatars(null);
+        setRosterError(errorMessage(failure));
+      })
+      .finally(() => {
+        if (!cancelled) setRosterLoading(false);
+      });
+    void client
+      .listAvatarTemplates(workspaceId, controller.signal)
+      .then((result) => {
+        if (cancelled) return;
+        setTemplates(result.templates);
+        setTemplatesError(null);
+      })
+      .catch((failure: unknown) => {
+        if (cancelled) return;
+        setTemplates([]);
+        setTemplatesError(errorMessage(failure));
+      });
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [client, workspaceId, rosterReload, refreshToken]);
+
+  const selected = useMemo(() => {
+    if (!avatars || avatars.length === 0) return null;
+    return avatars.find((avatar) => avatar.id === selectedId) ?? avatars[0] ?? null;
+  }, [avatars, selectedId]);
+  const selectedAvatarId = selected?.id ?? null;
+
+  const [detail, setDetail] = useState<AvatarDetail | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState<string | null>(null);
+  const [busyAction, setBusyAction] = useState<
+    "pause" | "resume" | "instructions" | "delete" | "history" | null
+  >(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [draftInstructions, setDraftInstructions] = useState("");
+
+  // Detail + instruction version history for the selected Avatar.
+  useEffect(() => {
+    if (!selectedAvatarId) {
+      setDetail(null);
+      setDetailError(null);
+      setDetailLoading(false);
+      return;
+    }
+    let cancelled = false;
+    const controller = new AbortController();
+    setDetailLoading(true);
+    setDetailError(null);
+    void client
+      .getAvatar(workspaceId, selectedAvatarId, controller.signal)
+      .then((result) => {
+        if (cancelled) return;
+        setDetail(result);
+      })
+      .catch((failure: unknown) => {
+        if (cancelled) return;
+        setDetail(null);
+        setDetailError(errorMessage(failure));
+      })
+      .finally(() => {
+        if (!cancelled) setDetailLoading(false);
+      });
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [client, workspaceId, selectedAvatarId, detailReload, rosterReload, refreshToken]);
+
+  const currentDetail =
+    detail && detail.avatar.id === selectedAvatarId ? detail : null;
+  const avatar: AvatarDto | null = currentDetail?.avatar ?? selected;
+
+  useEffect(() => {
+    setDraftInstructions(avatar?.instructions ?? "");
+    setConfirmingDelete(false);
+  }, [avatar?.id, avatar?.instructions]);
+
+  // Create form state.
+  const [templateId, setTemplateId] = useState("");
+  const [name, setName] = useState("");
+  const [model, setModel] = useState("");
+  const [role, setRole] = useState("");
+  const [instructions, setInstructions] = useState("");
+  const [creating, setCreating] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
+  const selectedTemplate =
+    templates.find((template) => template.id === templateId) ?? null;
+
+  const onTemplateChange = (value: string) => {
+    setTemplateId(value);
+    setCreateError(null);
+    const next = templates.find((template) => template.id === value);
+    if (next) {
+      setRole(next.role);
+      setInstructions(next.instructions);
+      setName((current) => (current.trim().length === 0 ? next.name : current));
+    } else {
+      setRole("");
+      setInstructions("");
+    }
+  };
+
+  const canCreate =
+    !creating &&
+    name.trim().length > 0 &&
+    model.trim().length > 0 &&
+    (selectedTemplate
+      ? instructions.trim().length > 0
+      : role.trim().length > 0 && instructions.trim().length > 0);
+
+  const onCreate = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!canCreate) return;
+    setCreating(true);
+    setCreateError(null);
+    setNotice(null);
+    setActionError(null);
+    try {
+      const body: CreateAvatarRequest = selectedTemplate
+        ? {
+            templateId: selectedTemplate.id,
+            name: name.trim(),
+            model: model.trim(),
+            ...(instructions.trim() !== selectedTemplate.instructions.trim()
+              ? { instructions: instructions.trim() }
+              : {}),
+          }
+        : {
+            name: name.trim(),
+            model: model.trim(),
+            role: role.trim(),
+            instructions: instructions.trim(),
+          };
+      const created = await client.createAvatar(workspaceId, body);
+      setSelectedId(created.id);
+      setName("");
+      setModel("");
+      setRole("");
+      setInstructions("");
+      setTemplateId("");
+      setNotice(t("avatars.create.success", "Created {{name}}.", { name: created.name }));
+      setRosterReload((value) => value + 1);
+    } catch (failure) {
+      setCreateError(errorMessage(failure));
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const onSaveInstructions = async () => {
+    if (!avatar) return;
+    const next = draftInstructions.trim();
+    if (!next) {
+      setActionError(t("avatars.edit.empty", "Instructions cannot be empty."));
+      return;
+    }
+    setBusyAction("instructions");
+    setNotice(null);
+    setActionError(null);
+    try {
+      const updated = await client.updateAvatar(workspaceId, avatar.id, {
+        instructions: next,
+      });
+      setDraftInstructions(updated.instructions);
+      setNotice(
+        t("avatars.edit.saved", "Instructions saved as version {{version}}.", {
+          version: updated.instructionsVersion,
+        }),
+      );
+      setRosterReload((value) => value + 1);
+      setDetailReload((value) => value + 1);
+    } catch (failure) {
+      setActionError(errorMessage(failure));
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const onTogglePause = async () => {
+    if (!avatar) return;
+    const nextStatus: WorkspaceAvatarStatus = avatar.status === "paused" ? "idle" : "paused";
+    setBusyAction(nextStatus === "paused" ? "pause" : "resume");
+    setNotice(null);
+    setActionError(null);
+    try {
+      const updated = await client.updateAvatar(workspaceId, avatar.id, {
+        status: nextStatus,
+      });
+      setNotice(
+        nextStatus === "paused"
+          ? t("avatars.pause.success", "{{name}} is paused.", { name: updated.name })
+          : t("avatars.resume.success", "{{name}} resumed and is idle.", {
+              name: updated.name,
+            }),
+      );
+      setRosterReload((value) => value + 1);
+      setDetailReload((value) => value + 1);
+    } catch (failure) {
+      setActionError(errorMessage(failure));
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const onDelete = async () => {
+    if (!avatar) return;
+    const deletedName = avatar.name;
+    setBusyAction("delete");
+    setNotice(null);
+    setActionError(null);
+    try {
+      await client.deleteAvatar(workspaceId, avatar.id);
+      setConfirmingDelete(false);
+      setSelectedId(null);
+      setDetail(null);
+      setNotice(t("avatars.delete.success", "Deleted {{name}}.", { name: deletedName }));
+      setRosterReload((value) => value + 1);
+    } catch (failure) {
+      setActionError(errorMessage(failure));
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const onRefreshHistory = async () => {
+    if (!avatar) return;
+    const avatarId = avatar.id;
+    setBusyAction("history");
+    setActionError(null);
+    try {
+      const result = await client.listAvatarVersions(workspaceId, avatarId);
+      setDetail((current) =>
+        current && current.avatar.id === avatarId
+          ? { ...current, versions: result.versions }
+          : current,
+      );
+    } catch (failure) {
+      setActionError(errorMessage(failure));
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  return (
+    <div className={styles.workspaceView} data-testid="workspace-avatars">
+      {notice ? (
+        <p
+          className={page.successBanner}
+          role="status"
+          data-testid="workspace-avatar-notice"
+        >
+          {notice}
+        </p>
+      ) : null}
+      {actionError ? (
+        <p
+          className={page.errorBanner}
+          role="alert"
+          data-testid="workspace-avatar-action-error"
+        >
+          {actionError}
+        </p>
+      ) : null}
+
+      {rosterLoading && avatars === null ? (
+        <p
+          className={styles.loadingState}
+          role="status"
+          data-testid="workspace-avatars-loading"
+        >
+          {t("avatars.workspaceLoading", "Loading workspace Avatars…")}
+        </p>
+      ) : rosterError ? (
+        <div
+          className={panelStyles.emptyState}
+          role="alert"
+          data-testid="workspace-avatars-error"
+        >
+          <Users size={22} strokeWidth={1.6} aria-hidden="true" />
+          <h2>
+            {t("avatars.workspaceError.title", "Workspace Avatars could not be read")}
+          </h2>
+          <p>
+            {t(
+              "avatars.workspaceError.body",
+              "The last control-plane read failed and no Avatars are shown instead of an empty roster. The exact error is quoted here.",
+            )}
+          </p>
+          <p className={panelStyles.errorDetail}>{rosterError}</p>
+          <button
+            className={page.secondaryButton}
+            type="button"
+            onClick={() => setRosterReload((value) => value + 1)}
+          >
+            <RefreshCw size={14} aria-hidden="true" />
+            {t("avatars.retry", "Try again")}
+          </button>
+        </div>
+      ) : avatars && avatars.length === 0 ? (
+        <div
+          className={panelStyles.emptyState}
+          role="status"
+          data-testid="workspace-avatars-empty"
+        >
+          <Users size={22} strokeWidth={1.6} aria-hidden="true" />
+          <h2>{t("avatars.workspaceEmpty.title", "No Avatars in this workspace yet")}</h2>
+          <p>
+            {t(
+              "avatars.workspaceEmpty.body",
+              "The control plane returned an empty roster. Use the create form below to add the first Avatar from a template or as a custom Avatar.",
+            )}
+          </p>
+        </div>
+      ) : avatars ? (
+        <div className={styles.layout}>
+          <section className={styles.rosterPane} aria-labelledby="workspace-roster-title">
+            <header className={page.sectionHeader}>
+              <div>
+                <h2 id="workspace-roster-title">{t("avatars.roster.title", "Roster")}</h2>
+                <p>
+                  {t(
+                    "avatars.workspaceRoster.hint",
+                    "Workspace Avatars from the control plane. Select one to inspect its instructions, budget and version history.",
+                  )}
+                </p>
+              </div>
+              <span>{avatars.length}</span>
+            </header>
+            <ul
+              className={styles.rosterList}
+              aria-label={t("avatars.roster.label", "Avatar roster")}
+              data-testid="workspace-avatar-roster"
+            >
+              {avatars.map((entry) => {
+                const isSelected = entry.id === avatar?.id;
+                const statusText = t(
+                  `avatars.workspaceState.${entry.status}`,
+                  WORKSPACE_STATUS_LABEL[entry.status],
+                );
+                return (
+                  <li key={entry.id}>
+                    <button
+                      type="button"
+                      className={styles.rosterItem}
+                      aria-pressed={isSelected}
+                      onClick={() => {
+                        setSelectedId(entry.id);
+                        setNotice(null);
+                        setActionError(null);
+                      }}
+                    >
+                      <span className={styles.avatarBadge} aria-hidden="true">
+                        {initialsOfName(entry.name)}
+                      </span>
+                      <span className={styles.rosterMain}>
+                        <strong>{entry.name}</strong>
+                        <span className={styles.rosterMeta}>
+                          {t("avatars.roster.role", "Role: {{role}}", {
+                            role: entry.role || "—",
+                          })}
+                        </span>
+                        <span className={styles.rosterMeta}>
+                          {t("avatars.workspaceRoster.model", "Model: {{model}}", {
+                            model: entry.model || "—",
+                          })}
+                        </span>
+                        <span className={styles.rosterMeta}>
+                          {t("avatars.workspaceRoster.version", "Instructions: v{{version}}", {
+                            version: entry.instructionsVersion,
+                          })}
+                        </span>
+                      </span>
+                      <span
+                        className={`${panelStyles.chip} ${styles.avatarStatusChip}`}
+                        data-state={entry.status}
+                      >
+                        {statusText}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+
+          <section
+            className={styles.detailPane}
+            aria-labelledby="workspace-avatar-title"
+            data-testid="workspace-avatar-detail"
+          >
+            {avatar ? (
+              <>
+                <header className={page.sectionHeader}>
+                  <div>
+                    <p className={page.eyebrow}>
+                      {t("avatars.detail.eyebrow", "Selected Avatar")}
+                    </p>
+                    <h2 id="workspace-avatar-title">{avatar.name}</h2>
+                  </div>
+                  <span
+                    className={`${panelStyles.chip} ${styles.avatarStatusChip}`}
+                    data-state={avatar.status}
+                  >
+                    {t(
+                      `avatars.workspaceState.${avatar.status}`,
+                      WORKSPACE_STATUS_LABEL[avatar.status],
+                    )}
+                  </span>
+                </header>
+
+                <dl className={`${page.metadata} ${styles.detailMeta}`}>
+                  <div>
+                    <dt>{t("avatars.detail.role", "Role")}</dt>
+                    <dd data-field="role">{avatar.role || "—"}</dd>
+                  </div>
+                  <div>
+                    <dt>{t("avatars.detail.status", "Status")}</dt>
+                    <dd data-field="status">
+                      {t(
+                        `avatars.workspaceState.${avatar.status}`,
+                        WORKSPACE_STATUS_LABEL[avatar.status],
+                      )}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>{t("avatars.workspaceDetail.model", "Model")}</dt>
+                    <dd data-field="model">
+                      <code>{avatar.model || "—"}</code>
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>{t("avatars.workspaceDetail.template", "Template")}</dt>
+                    <dd data-field="template">{avatar.templateId ?? "Custom"}</dd>
+                  </div>
+                  <div>
+                    <dt>
+                      {t("avatars.workspaceDetail.instructionsVersion", "Instructions version")}
+                    </dt>
+                    <dd data-field="instructions-version">v{avatar.instructionsVersion}</dd>
+                  </div>
+                  <div>
+                    <dt>{t("avatars.workspaceDetail.budget", "Budget")}</dt>
+                    <dd data-field="budget">
+                      {avatar.budgetCents > 0
+                        ? formatCents(avatar.budgetCents)
+                        : t("avatars.workspaceDetail.noCap", "No cap set")}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>{t("avatars.workspaceDetail.spent", "Spent")}</dt>
+                    <dd data-field="spent">{formatCents(avatar.spentCents)}</dd>
+                  </div>
+                  <div>
+                    <dt>{t("avatars.workspaceDetail.lastActive", "Last active")}</dt>
+                    <dd data-field="last-active">
+                      {avatar.lastActiveAt
+                        ? formatIsoTime(avatar.lastActiveAt)
+                        : t("avatars.workspaceDetail.never", "Never")}
+                    </dd>
+                  </div>
+                </dl>
+
+                <div className={styles.instructionsSection}>
+                  <header className={page.sectionHeader}>
+                    <div>
+                      <h3>{t("avatars.detail.instructions", "Instructions")}</h3>
+                      <p>
+                        {t(
+                          "avatars.edit.hint",
+                          "Version {{version}}. Every saved change adds a version to the history below.",
+                          { version: avatar.instructionsVersion },
+                        )}
+                      </p>
+                    </div>
+                  </header>
+                  <p className={styles.instructionsText} data-field="instructions">
+                    {avatar.instructions || "—"}
+                  </p>
+                  <label className={styles.editField} htmlFor="avatar-edit-instructions">
+                    {t("avatars.edit.label", "Edit instructions")}
+                    <textarea
+                      id="avatar-edit-instructions"
+                      value={draftInstructions}
+                      onChange={(event) => setDraftInstructions(event.target.value)}
+                      rows={5}
+                      spellCheck={false}
+                    />
+                  </label>
+                  <div className={styles.detailActions}>
+                    <button
+                      className={page.primaryButton}
+                      type="button"
+                      onClick={() => void onSaveInstructions()}
+                      disabled={
+                        busyAction !== null ||
+                        draftInstructions.trim().length === 0 ||
+                        draftInstructions.trim() === avatar.instructions.trim()
+                      }
+                    >
+                      <Save size={14} aria-hidden="true" />
+                      {busyAction === "instructions"
+                        ? t("avatars.edit.saving", "Saving…")
+                        : t("avatars.edit.save", "Save instructions")}
+                    </button>
+                    {avatar.status === "paused" ? (
+                      <button
+                        className={page.secondaryButton}
+                        type="button"
+                        onClick={() => void onTogglePause()}
+                        disabled={busyAction !== null}
+                      >
+                        <Play size={14} aria-hidden="true" />
+                        {busyAction === "resume"
+                          ? t("avatars.resuming", "Resuming…")
+                          : t("avatars.resume", "Resume")}
+                      </button>
+                    ) : (
+                      <button
+                        className={page.secondaryButton}
+                        type="button"
+                        onClick={() => void onTogglePause()}
+                        disabled={busyAction !== null || avatar.status === "archived"}
+                      >
+                        <Pause size={14} aria-hidden="true" />
+                        {busyAction === "pause"
+                          ? t("avatars.pausing", "Pausing…")
+                          : t("avatars.pause", "Pause")}
+                      </button>
+                    )}
+                    {confirmingDelete ? (
+                      <>
+                        <button
+                          className={styles.dangerButton}
+                          type="button"
+                          onClick={() => void onDelete()}
+                          disabled={busyAction !== null}
+                        >
+                          <Trash2 size={14} aria-hidden="true" />
+                          {busyAction === "delete"
+                            ? t("avatars.deleting", "Deleting…")
+                            : t("avatars.delete.confirm", "Confirm delete")}
+                        </button>
+                        <button
+                          className={page.secondaryButton}
+                          type="button"
+                          onClick={() => setConfirmingDelete(false)}
+                          disabled={busyAction === "delete"}
+                        >
+                          {t("avatars.cancel", "Cancel")}
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        className={styles.dangerButton}
+                        type="button"
+                        onClick={() => setConfirmingDelete(true)}
+                        disabled={busyAction !== null}
+                      >
+                        <Trash2 size={14} aria-hidden="true" />
+                        {t("avatars.delete.button", "Delete Avatar")}
+                      </button>
+                    )}
+                  </div>
+                  {confirmingDelete ? (
+                    <p className={page.note}>
+                      {t(
+                        "avatars.delete.warning",
+                        "Delete {{name}} and its instruction history? This cannot be undone.",
+                        { name: avatar.name },
+                      )}
+                    </p>
+                  ) : null}
+                </div>
+
+                <section
+                  className={styles.historySection}
+                  aria-labelledby="workspace-avatar-history-title"
+                >
+                  <header className={page.sectionHeader}>
+                    <div>
+                      <h3 id="workspace-avatar-history-title">
+                        {t("avatars.history.title", "Instruction history")}
+                      </h3>
+                      <p>
+                        {t(
+                          "avatars.history.hint",
+                          "Every saved instruction change, newest first, as the control plane records it.",
+                        )}
+                      </p>
+                    </div>
+                    <button
+                      className={page.secondaryButton}
+                      type="button"
+                      onClick={() => void onRefreshHistory()}
+                      disabled={busyAction !== null}
+                    >
+                      <RefreshCw size={14} aria-hidden="true" />
+                      {t("avatars.history.refresh", "Refresh history")}
+                    </button>
+                  </header>
+                  {detailError ? (
+                    <div
+                      className={panelStyles.emptyState}
+                      role="alert"
+                      data-testid="workspace-avatar-detail-error"
+                    >
+                      <h3 className={styles.detailErrorHeading}>
+                        {t(
+                          "avatars.history.errorTitle",
+                          "Avatar detail could not be read",
+                        )}
+                      </h3>
+                      <p className={panelStyles.errorDetail}>{detailError}</p>
+                      <button
+                        className={page.secondaryButton}
+                        type="button"
+                        onClick={() => setDetailReload((value) => value + 1)}
+                      >
+                        {t("avatars.retry", "Try again")}
+                      </button>
+                    </div>
+                  ) : detailLoading && !currentDetail ? (
+                    <p role="status" data-testid="workspace-avatar-detail-loading">
+                      {t("avatars.history.loading", "Loading version history…")}
+                    </p>
+                  ) : currentDetail && currentDetail.versions.length === 0 ? (
+                    <p className={page.note}>
+                      {t(
+                        "avatars.history.empty",
+                        "No instruction versions are recorded for this Avatar.",
+                      )}
+                    </p>
+                  ) : currentDetail ? (
+                    <ol className={styles.versionList} data-testid="avatar-versions">
+                      {currentDetail.versions.map((version) => (
+                        <li
+                          key={version.id}
+                          className={styles.versionItem}
+                          data-version={version.version}
+                        >
+                          <div className={styles.versionHead}>
+                            <strong>
+                              {t("avatars.history.version", "Version {{version}}", {
+                                version: version.version,
+                              })}
+                            </strong>
+                            <time dateTime={version.createdAt}>
+                              {formatIsoTime(version.createdAt)}
+                            </time>
+                          </div>
+                          <p className={styles.versionText}>{version.instructions}</p>
+                          <p className={panelStyles.meta}>
+                            <span>
+                              {version.changedBy
+                                ? t("avatars.history.changedBy", "Changed by {{who}}", {
+                                    who: version.changedBy,
+                                  })
+                                : t(
+                                    "avatars.history.changedByUnknown",
+                                    "Changed by not recorded",
+                                  )}
+                            </span>
+                            {version.changeNote ? (
+                              <span>
+                                {t("avatars.history.note", "Note: {{note}}", {
+                                  note: version.changeNote,
+                                })}
+                              </span>
+                            ) : null}
+                          </p>
+                        </li>
+                      ))}
+                    </ol>
+                  ) : null}
+                </section>
+              </>
+            ) : null}
+          </section>
+        </div>
+      ) : null}
+
+      <form
+        className={`${page.formCard} ${styles.createForm}`}
+        onSubmit={(event) => void onCreate(event)}
+        data-testid="avatar-create-form"
+      >
+        <header>
+          <div>
+            <h2>{t("avatars.create.title", "Create Avatar")}</h2>
+            <p className={page.cardDescription}>
+              {t(
+                "avatars.create.hint",
+                "Start from a built-in template or define a custom Avatar. Name and model are required; a template supplies role and policy, and its instructions can be edited before creating.",
+              )}
+            </p>
+          </div>
+        </header>
+        {templatesError ? (
+          <p className={page.note} data-testid="avatar-templates-error">
+            {t(
+              "avatars.create.templatesError",
+              "Templates could not be loaded ({{detail}}). Custom Avatar creation still works.",
+              { detail: templatesError },
+            )}
+          </p>
+        ) : null}
+        <div className={page.formGrid}>
+          <label htmlFor="avatar-create-template">
+            {t("avatars.create.template", "Template")}
+            <select
+              id="avatar-create-template"
+              value={selectedTemplate ? templateId : ""}
+              onChange={(event) => onTemplateChange(event.target.value)}
+            >
+              <option value="">{t("avatars.create.custom", "Custom Avatar")}</option>
+              {templates.map((template) => (
+                <option key={template.id} value={template.id}>
+                  {template.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label htmlFor="avatar-create-name">
+            {t("avatars.create.name", "Name")}
+            <input
+              id="avatar-create-name"
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              placeholder={
+                selectedTemplate ? selectedTemplate.name : t("avatars.create.namePlaceholder", "Release Captain")
+              }
+              spellCheck={false}
+            />
+          </label>
+          <label htmlFor="avatar-create-model">
+            {t("avatars.create.model", "Model")}
+            <input
+              id="avatar-create-model"
+              value={model}
+              onChange={(event) => setModel(event.target.value)}
+              placeholder="provider/model"
+              spellCheck={false}
+            />
+          </label>
+          <label htmlFor="avatar-create-role">
+            {t("avatars.create.role", "Role")}
+            <input
+              id="avatar-create-role"
+              value={role}
+              onChange={(event) => setRole(event.target.value)}
+              disabled={selectedTemplate !== null}
+              spellCheck={false}
+            />
+          </label>
+          {selectedTemplate ? (
+            <p
+              className={`${page.note} ${page.wideField}`}
+              data-testid="avatar-template-description"
+            >
+              {selectedTemplate.description}{" "}
+              {t(
+                "avatars.create.templateRoleNote",
+                "Role and policy come from this template; instructions below start from it and can be edited before creating.",
+              )}
+            </p>
+          ) : null}
+          <label className={page.wideField} htmlFor="avatar-create-instructions">
+            {t("avatars.create.instructions", "Instructions")}
+            <textarea
+              id="avatar-create-instructions"
+              value={instructions}
+              onChange={(event) => setInstructions(event.target.value)}
+              rows={5}
+              spellCheck={false}
+            />
+          </label>
+        </div>
+        {createError ? (
+          <p
+            className={page.errorBanner}
+            role="alert"
+            data-testid="avatar-create-error"
+          >
+            {createError}
+          </p>
+        ) : null}
+        <div className={page.formActions}>
+          <button className={page.primaryButton} type="submit" disabled={!canCreate}>
+            {creating
+              ? t("avatars.create.submitting", "Creating…")
+              : t("avatars.create.submit", "Create Avatar")}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+function LocalSessionsView({
+  transport,
+  session,
+  onOpenReview,
+  refreshToken,
+}: {
+  transport?: AgentPanelTransport;
+  session: string;
+  onOpenReview?: (agent: BoardAgent) => void;
+  refreshToken: number;
+}) {
   const { t } = useTranslation();
   const resolvedTransport = useMemo(
     () => transport ?? createDesktopAgentTransport(),
@@ -261,7 +1433,7 @@ export function AvatarsPage({
     return () => {
       cancelled = true;
     };
-  }, [attempt, resolvedTransport, session]);
+  }, [attempt, refreshToken, resolvedTransport, session]);
 
   const selected = useMemo(() => {
     if (rosterState.kind !== "ready" || rosterState.avatars.length === 0) {
@@ -343,53 +1515,13 @@ export function AvatarsPage({
     rosterState.kind === "error" &&
     rosterState.error instanceof AgentCliMissingError;
   const unknownLabel = t("avatars.unknown", "Unknown");
-  const titleText = t("avatars.title", "Avatars");
-  const rootClassName = embedded
-    ? `${styles.avatars} ${styles.embedded}`
-    : `${page.page} ${styles.avatars}`;
 
   return (
-    <section className={rootClassName} aria-labelledby="avatars-title">
-      <header className={styles.pageHeader}>
-        <div>
-          {embedded ? (
-            <h2 id="avatars-title" className={styles.title}>
-              {titleText}
-            </h2>
-          ) : (
-            <h1 id="avatars-title" className={styles.title}>
-              {titleText}
-            </h1>
-          )}
-          <p className={styles.description}>
-            {t(
-              "avatars.description",
-              "Your workspace's AI teammates, derived from this session's real mailbox tasks and messages. Select an Avatar to see its status, current task and inbox activity.",
-            )}
-          </p>
-        </div>
-        <div className={page.headerActions}>
-          <span className={page.note}>
-            {t("avatars.session", "Mailbox session: {{session}}", {
-              session,
-            })}
-          </span>
-          <button
-            className={page.secondaryButton}
-            type="button"
-            onClick={onRefresh}
-            disabled={rosterState.kind === "loading"}
-          >
-            <RefreshCw size={14} aria-hidden="true" />
-            {t("avatars.refresh", "Refresh")}
-          </button>
-        </div>
-      </header>
-
+    <>
       <p className={styles.roadmapBanner} data-testid="avatars-roadmap-banner">
         {t(
           "avatars.roadmap",
-          "This desktop view reads the local mailbox transport — the teammate data available in Desktop today. Full Avatar management (instructions, teams, memory and budgets) connects through the workspace control-plane API in a later wave; nothing here creates, edits, merges or deletes.",
+          "This local view reads the desktop mailbox transport — the teammate data available without a control plane. Workspace Avatar management (instructions, teams, memory and budgets) connects through the workspace control-plane API when a connection is configured; nothing here creates, edits, merges or deletes.",
         )}
       </p>
 
@@ -581,7 +1713,7 @@ export function AvatarsPage({
           </section>
         </>
       )}
-    </section>
+    </>
   );
 }
 

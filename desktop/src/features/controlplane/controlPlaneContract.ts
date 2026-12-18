@@ -494,3 +494,196 @@ export function asControlPlaneEvent(value: unknown): ControlPlaneEvent | null {
     createdAt: asString(value.createdAt),
   };
 }
+
+// ── Avatars ────────────────────────────────────────────────────────────────
+//
+// Wire types mirrored from `packages/control-plane/src/avatars/{routes,store,
+// templates}.ts`. Avatars are workspace-scoped; every instruction edit records
+// an immutable version row. A response row that does not name an id/name or
+// carries an unknown status/thinking/memory enum is refused rather than shown
+// half-known.
+
+export const AVATAR_STATUSES = ["idle", "working", "paused", "archived"] as const;
+export type AvatarStatus = (typeof AVATAR_STATUSES)[number];
+
+export const AVATAR_THINKING_LEVELS = ["low", "medium", "high"] as const;
+export type AvatarThinkingLevel = (typeof AVATAR_THINKING_LEVELS)[number];
+
+export const AVATAR_MEMORY_SCOPES = ["workspace", "agent"] as const;
+export type AvatarMemoryScope = (typeof AVATAR_MEMORY_SCOPES)[number];
+
+export interface AvatarDto {
+  id: string;
+  workspaceId: string;
+  name: string;
+  role: string;
+  instructions: string;
+  instructionsVersion: number;
+  model: string;
+  thinkingLevel: AvatarThinkingLevel;
+  status: AvatarStatus;
+  avatarColor: string;
+  policyProfile: string;
+  memoryScope: AvatarMemoryScope;
+  budgetCents: number;
+  spentCents: number;
+  capabilities: string[];
+  templateId: string | null;
+  createdBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+  lastActiveAt: string | null;
+}
+
+export interface AvatarVersionDto {
+  id: string;
+  avatarId: string;
+  version: number;
+  instructions: string;
+  changedBy: string | null;
+  changeNote: string | null;
+  createdAt: string;
+}
+
+export interface AvatarTemplateDto {
+  id: string;
+  name: string;
+  role: string;
+  description: string;
+  instructions: string;
+  thinkingLevel: AvatarThinkingLevel;
+  avatarColor: string;
+  policyProfile: string;
+  memoryScope: AvatarMemoryScope;
+  capabilities: string[];
+}
+
+/**
+ * Body for `POST /api/v1/workspaces/:wid/avatars`. With `templateId` the server
+ * builds role/instructions/policy from the template and `role` is ignored;
+ * without it, `role` and `instructions` are required alongside `name`/`model`.
+ */
+export interface CreateAvatarRequest {
+  name: string;
+  model: string;
+  role?: string;
+  instructions?: string;
+  thinkingLevel?: AvatarThinkingLevel;
+  avatarColor?: string;
+  policyProfile?: string;
+  memoryScope?: AvatarMemoryScope;
+  budgetCents?: number;
+  capabilities?: string[];
+  templateId?: string;
+}
+
+export interface UpdateAvatarPatch {
+  name?: string;
+  role?: string;
+  instructions?: string;
+  model?: string;
+  thinkingLevel?: AvatarThinkingLevel;
+  status?: AvatarStatus;
+  avatarColor?: string;
+  policyProfile?: string;
+  memoryScope?: AvatarMemoryScope;
+  budgetCents?: number;
+  capabilities?: string[];
+  changeNote?: string | null;
+}
+
+export interface AvatarList {
+  avatars: AvatarDto[];
+  count: number;
+}
+
+export interface AvatarDetail {
+  avatar: AvatarDto;
+  versions: AvatarVersionDto[];
+}
+
+export interface AvatarVersionList {
+  versions: AvatarVersionDto[];
+}
+
+export interface AvatarTemplateList {
+  templates: AvatarTemplateDto[];
+}
+
+function oneOf<T extends string>(value: unknown, allowed: readonly T[]): value is T {
+  return typeof value === "string" && (allowed as readonly string[]).includes(value);
+}
+
+function finiteOr(value: unknown, fallback: number): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+}
+
+export function asAvatarDto(value: unknown): AvatarDto | null {
+  if (!isRecord(value)) return null;
+  if (typeof value.id !== "string" || value.id.length === 0) return null;
+  if (typeof value.name !== "string" || value.name.length === 0) return null;
+  if (!oneOf(value.status, AVATAR_STATUSES)) return null;
+  if (!oneOf(value.thinkingLevel, AVATAR_THINKING_LEVELS)) return null;
+  if (!oneOf(value.memoryScope, AVATAR_MEMORY_SCOPES)) return null;
+  return {
+    id: value.id,
+    workspaceId: asString(value.workspaceId),
+    name: value.name,
+    role: asString(value.role),
+    instructions: asString(value.instructions),
+    instructionsVersion: finiteOr(value.instructionsVersion, 0),
+    model: asString(value.model),
+    thinkingLevel: value.thinkingLevel,
+    status: value.status,
+    avatarColor: asString(value.avatarColor),
+    policyProfile: asString(value.policyProfile),
+    memoryScope: value.memoryScope,
+    budgetCents: finiteOr(value.budgetCents, 0),
+    spentCents: finiteOr(value.spentCents, 0),
+    capabilities: Array.isArray(value.capabilities)
+      ? value.capabilities.filter((entry): entry is string => typeof entry === "string")
+      : [],
+    templateId: typeof value.templateId === "string" ? value.templateId : null,
+    createdBy: typeof value.createdBy === "string" ? value.createdBy : null,
+    createdAt: asString(value.createdAt),
+    updatedAt: asString(value.updatedAt),
+    lastActiveAt: typeof value.lastActiveAt === "string" ? value.lastActiveAt : null,
+  };
+}
+
+export function asAvatarVersionDto(value: unknown): AvatarVersionDto | null {
+  if (!isRecord(value)) return null;
+  if (typeof value.id !== "string" || value.id.length === 0) return null;
+  if (typeof value.version !== "number" || !Number.isFinite(value.version)) return null;
+  return {
+    id: value.id,
+    avatarId: asString(value.avatarId),
+    version: value.version,
+    instructions: asString(value.instructions),
+    changedBy: typeof value.changedBy === "string" ? value.changedBy : null,
+    changeNote: typeof value.changeNote === "string" ? value.changeNote : null,
+    createdAt: asString(value.createdAt),
+  };
+}
+
+export function asAvatarTemplateDto(value: unknown): AvatarTemplateDto | null {
+  if (!isRecord(value)) return null;
+  if (typeof value.id !== "string" || value.id.length === 0) return null;
+  if (typeof value.name !== "string" || value.name.length === 0) return null;
+  if (!oneOf(value.thinkingLevel, AVATAR_THINKING_LEVELS)) return null;
+  if (!oneOf(value.memoryScope, AVATAR_MEMORY_SCOPES)) return null;
+  return {
+    id: value.id,
+    name: value.name,
+    role: asString(value.role),
+    description: asString(value.description),
+    instructions: asString(value.instructions),
+    thinkingLevel: value.thinkingLevel,
+    avatarColor: asString(value.avatarColor),
+    policyProfile: asString(value.policyProfile),
+    memoryScope: value.memoryScope,
+    capabilities: Array.isArray(value.capabilities)
+      ? value.capabilities.filter((entry): entry is string => typeof entry === "string")
+      : [],
+  };
+}

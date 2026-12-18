@@ -12,8 +12,16 @@ import type {
   ApprovalDecision,
   ApprovalQueue,
   ApprovalRecord,
+  AvatarDetail,
+  AvatarDto,
+  AvatarList,
+  AvatarTemplateDto,
+  AvatarTemplateList,
+  AvatarVersionDto,
+  AvatarVersionList,
   ControlPlaneEvent,
   ControlPlaneIdentity,
+  CreateAvatarRequest,
   EvidenceBundleDetail,
   EvidenceBundleList,
   HealthResponse,
@@ -22,9 +30,13 @@ import type {
   TraceLedger,
   TraceRecord,
   TraceVerification,
+  UpdateAvatarPatch,
 } from "./controlPlaneContract";
 import {
   asApproval,
+  asAvatarDto,
+  asAvatarTemplateDto,
+  asAvatarVersionDto,
   asEvidenceBundleDetail,
   asEvidenceBundleSummary,
   asPolicyRecord,
@@ -515,6 +527,144 @@ export class ControlPlaneClient {
       kind: item.kind,
       payload: isRecord(item.payload) ? item.payload : {},
       createdAt: typeof item.createdAt === "string" ? item.createdAt : "",
+    };
+  }
+
+  // ── Avatars ──────────────────────────────────────────────────────────────
+
+  private avatarPath(workspaceId: string, avatarId?: string): string {
+    const base = `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/avatars`;
+    return avatarId === undefined ? base : `${base}/${encodeURIComponent(avatarId)}`;
+  }
+
+  /** Workspace Avatars; the server seeds defaults on first read. */
+  async listAvatars(workspaceId: string, signal?: AbortSignal): Promise<AvatarList> {
+    const body = await this.request<unknown>(this.avatarPath(workspaceId), { signal });
+    if (!isRecord(body) || !Array.isArray(body.avatars)) {
+      throw new ControlPlaneError("invalid_response", "The Avatar list response has no avatars.");
+    }
+    const avatars = body.avatars
+      .map(asAvatarDto)
+      .filter((avatar): avatar is AvatarDto => avatar !== null);
+    return {
+      avatars,
+      count:
+        typeof body.count === "number" && Number.isFinite(body.count)
+          ? body.count
+          : avatars.length,
+    };
+  }
+
+  /**
+   * Create an Avatar. Either pass `templateId` with `name`/`model` (and any
+   * overrides) or the explicit `name`/`role`/`instructions`/`model` fields.
+   */
+  async createAvatar(
+    workspaceId: string,
+    input: CreateAvatarRequest,
+    signal?: AbortSignal,
+  ): Promise<AvatarDto> {
+    const body = await this.request<unknown>(this.avatarPath(workspaceId), {
+      method: "POST",
+      body: input,
+      signal,
+    });
+    const avatar = isRecord(body) ? asAvatarDto(body.avatar) : null;
+    if (!avatar) {
+      throw new ControlPlaneError("invalid_response", "The Avatar create response is unreadable.");
+    }
+    return avatar;
+  }
+
+  /** One Avatar with its instruction version history, newest version first. */
+  async getAvatar(
+    workspaceId: string,
+    avatarId: string,
+    signal?: AbortSignal,
+  ): Promise<AvatarDetail> {
+    const body = await this.request<unknown>(this.avatarPath(workspaceId, avatarId), { signal });
+    if (!isRecord(body)) {
+      throw new ControlPlaneError("invalid_response", "That Avatar response is unreadable.");
+    }
+    const avatar = asAvatarDto(body.avatar);
+    if (!avatar || !Array.isArray(body.versions)) {
+      throw new ControlPlaneError("invalid_response", "That Avatar response is unreadable.");
+    }
+    return {
+      avatar,
+      versions: body.versions
+        .map(asAvatarVersionDto)
+        .filter((version): version is AvatarVersionDto => version !== null),
+    };
+  }
+
+  /** Patch fields on one Avatar; an instruction change appends a version row. */
+  async updateAvatar(
+    workspaceId: string,
+    avatarId: string,
+    patch: UpdateAvatarPatch,
+    signal?: AbortSignal,
+  ): Promise<AvatarDto> {
+    const body = await this.request<unknown>(this.avatarPath(workspaceId, avatarId), {
+      method: "PATCH",
+      body: patch,
+      signal,
+    });
+    const avatar = isRecord(body) ? asAvatarDto(body.avatar) : null;
+    if (!avatar) {
+      throw new ControlPlaneError("invalid_response", "The Avatar update response is unreadable.");
+    }
+    return avatar;
+  }
+
+  async deleteAvatar(
+    workspaceId: string,
+    avatarId: string,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const body = await this.request<unknown>(this.avatarPath(workspaceId, avatarId), {
+      method: "DELETE",
+      signal,
+    });
+    if (!isRecord(body) || body.ok !== true) {
+      throw new ControlPlaneError("invalid_response", "The Avatar delete response is unreadable.");
+    }
+  }
+
+  async listAvatarVersions(
+    workspaceId: string,
+    avatarId: string,
+    signal?: AbortSignal,
+  ): Promise<AvatarVersionList> {
+    const body = await this.request<unknown>(`${this.avatarPath(workspaceId, avatarId)}/versions`, {
+      signal,
+    });
+    if (!isRecord(body) || !Array.isArray(body.versions)) {
+      throw new ControlPlaneError("invalid_response", "The Avatar version response has no versions.");
+    }
+    return {
+      versions: body.versions
+        .map(asAvatarVersionDto)
+        .filter((version): version is AvatarVersionDto => version !== null),
+    };
+  }
+
+  /** Built-in Avatar templates a create form can start from. */
+  async listAvatarTemplates(
+    workspaceId: string,
+    signal?: AbortSignal,
+  ): Promise<AvatarTemplateList> {
+    const body = await this.request<unknown>(
+      `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/avatar-templates`,
+      { signal },
+    );
+    if (!isRecord(body) || !Array.isArray(body.templates)) {
+      throw new ControlPlaneError("invalid_response", "The Avatar template response has no templates.");
+    }
+    return {
+      templates: body.templates
+        .map(asAvatarTemplateDto)
+        .filter((template): template is AvatarTemplateDto => template !== null),
     };
   }
 
