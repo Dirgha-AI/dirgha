@@ -15,6 +15,7 @@ import type { Repository } from "./db/repository.ts";
 import { EventBus } from "./events/bus.ts";
 import { AlertEvaluator } from "./observability/alerts.ts";
 import { MetricsRegistry } from "./observability/metrics.ts";
+import { emitOtelSpan } from "./observability/otel.ts";
 import { registerRoutes } from "./routes.ts";
 import { registerDesktopEvidenceRoutes } from "./desktop-evidence/routes.ts";
 import { registerDiscoveryRoutes } from "./discovery/routes.ts";
@@ -125,6 +126,14 @@ export function createApp(options: CreateAppOptions): ControlPlaneApp {
           route: routePattern,
           status: res.statusCode,
           durationMs: Date.now() - startedAt,
+        });
+        emitOtelSpan({
+          method: req.method ?? "GET",
+          route: routePattern,
+          status: res.statusCode,
+          durationMs: Date.now() - startedAt,
+          requestId,
+          traceparent: typeof req.headers.traceparent === "string" ? req.headers.traceparent : null,
         });
       } catch {
         // Observability is a passenger, never the driver.

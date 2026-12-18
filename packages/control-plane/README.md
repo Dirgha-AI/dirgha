@@ -80,6 +80,9 @@ summary — skips are counted separately, never silently absorbed into passes.
 | `LLAMA_SERVER_BASE_URLS` | `http://127.0.0.1:8080,http://127.0.0.1:8081` | comma-separated llama-server roots. |
 | `VLLM_BASE_URL` | `http://127.0.0.1:8000` | vLLM root. |
 | `LOCAL_MODEL_PROBE_TIMEOUT_MS` | `250` | Hard per-provider deadline for that probe. |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | *(none)* | Optional OTLP/HTTP JSON base URL (for example `http://127.0.0.1:4318`). When set to a valid `http:` or `https:` URL, each completed HTTP request exports one server span to `<endpoint>/v1/traces`; unset means tracing is a no-op. |
+| `OTEL_EXPORTER_OTLP_HEADERS` | *(none)* | Optional comma-separated `k=v` headers for trace export; `authorization` is forwarded, e.g. `authorization=Bearer …`. |
+| `OTEL_SDK_DISABLED` | *(none)* | Set to `true` to disable trace export even when an endpoint is configured. |
 
 `DIRGHA_CP_DEBUG=1` logs a request line per call to stderr.
 
