@@ -779,14 +779,19 @@ export async function runWizard(argv: string[]): Promise<number> {
   }
 }
 
-async function askTelemetryConsent(
+export async function askTelemetryConsent(
   rl:
     | { question: (q: string) => Promise<string> }
     | { question: (q: string, cb: (a: string) => void) => void },
 ): Promise<void> {
+  // Hard env kill switch: DIRGHA_TELEMETRY=0/false/off bypasses the
+  // prompt entirely and writes nothing (not even consentSeen).
+  const { writeTelemetryConfig, telemetryHardDisabled } =
+    await import("../subcommands/telemetry.js");
+  if (telemetryHardDisabled()) return;
+
   // If the user has already explicitly enabled or disabled telemetry,
   // don't re-prompt. We track this via a `telemetry.consentSeen` flag.
-  const { writeTelemetryConfig } = await import("../subcommands/telemetry.js");
   const { existsSync, readFileSync } = await import("node:fs");
   const homeMod = await import("node:os");
   const pathMod = await import("node:path");

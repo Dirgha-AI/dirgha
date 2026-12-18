@@ -1,5 +1,5 @@
 /**
- * Posthog event sender for `dirgha telemetry` opt-in users.
+ * Event sender for `dirgha telemetry` opt-in users.
  *
  * Privacy: see docs/privacy/CLI-TELEMETRY.md. We only send what is
  * declared there: version, OS family, Node version, command name,
@@ -7,34 +7,41 @@
  * contents, keys, or PII.
  *
  * Implementation notes:
- *   - Uses Posthog's public capture endpoint (https://us.i.posthog.com/i/v0/e/)
- *     with a `phc_…` project public key. These keys are designed to be
- *     embedded in client code; they only allow event capture, not data
- *     read or admin operations.
- *   - Fire-and-forget: a 1.5s timeout, drops silently on any error.
+ *   - Uses the documented first-party proxy endpoint
+ *     (https://t.dirgha.ai/v1/cli) by default; `dirgha telemetry endpoint`
+ *     can override it for self-hosted collectors.
+ *   - The `api_key` is a public write-only project capture key. It is
+ *     designed to be embedded in client code and is not a secret.
+ *   - Fire-and-forget: an 8s timeout, drops silently on any error.
  *     Telemetry failure must NEVER affect the user's command.
- *   - Sender is a no-op when `readTelemetryConfig().enabled === false`.
- *   - The endpoint is configurable via `dirgha telemetry endpoint <url>`
- *     for self-hosted Posthog or alternative collectors.
+ *   - Sender is a no-op when telemetry is disabled, when
+ *     `DIRGHA_TELEMETRY` is a hard-off value, or when no session id exists.
+ *   - The body is always the exact five-field envelope:
+ *     `api_key`, `event`, `distinct_id`, `properties`, `timestamp`.
  */
 
 import { platform } from 'node:os';
 import { createHash } from 'node:crypto';
-import { readTelemetryConfig } from '../cli/subcommands/telemetry.js';
+import {
+  DEFAULT_ENDPOINT,
+  readTelemetryConfig,
+  telemetryHardDisabled,
+} from '../cli/subcommands/telemetry.js';
 import { assertSafeFetchUrlAsync } from '../utils/url-guard.js';
 
-// Public Posthog project key — provided by the project owner. This is
-// not a secret: the `phc_` prefix denotes a "client-side" key that only
-// permits writes to Posthog's `/i/v0/e/` capture endpoint. Read access,
-// admin operations, and other projects all require a separate
-// `phs_…` (server) or personal API key which we never embed.
+// Public project capture key — provided by the project owner. This is
+// not a secret: it is a write-only client key that only permits event
+// capture. Read access and admin operations require a separate server
+// key which we never embed.
 const POSTHOG_PUBLIC_KEY = 'phc_nmVd4XhA4PX8U7sk6Nwpr5xYzNAhxYQ2vZXSksfi89uD';
-const DEFAULT_HOST = 'https://us.i.posthog.com';
 // 8s upper bound: long enough for cold DNS + TLS handshake on slow
-// runners (observed 3.2s on the dev VPS for a first-time send to
-// us.i.posthog.com). Caller does NOT wait this long — main.ts uses
-// Promise.race(50ms) so the user-perceived delay is capped low.
+// runners. Caller does NOT wait this long — main.ts caps the wait at 1s
+// so the user-perceived delay is capped low.
 const SEND_TIMEOUT_MS = 8000;
+
+const COMMAND_RE = /^[a-z0-9][a-z0-9_-]{0,39}$/;
+const ERROR_CLASS_RE = /^[A-Za-z][A-Za-z0-9_.-]{0,59}$/;
+const VERSION_RE = /^[0-9]+\.[0-9]+\.[0-9]+([-+][A-Za-z0-9.-]+)?$/;
 
 /**
  * Minimal telemetry payload. We deliberately avoid os_release, arch,
@@ -42,13 +49,12 @@ const SEND_TIMEOUT_MS = 8000;
  * actionable signal at our scale. If a real bug needs that detail we
  * ask the user to file an issue with `dirgha doctor` output instead.
  *
- * Five fields total (six on error events with error_class):
- *   - event:        'cli_command' | 'cli_error' | other
- *   - version:      semver of @dirgha/code
- *   - os:           'linux' | 'macos' | 'win'  (no kernel version)
- *   - node:         'v22' | 'v20'              (major only)
- *   - command:      the verb the user invoked (e.g. 'doctor', 'ask')
- *   - error_class:  optional, only on cli_error events
+ * Properties total:
+ *   - version:      semver of @dirgha/code (or "unknown")
+ *   - os:           'linux' | 'macos' | 'win' | 'other'  (no kernel version)
+ *   - node:         'v22' | 'v20' | 'v18'                 (major only)
+ *   - command:      sanitised verb on cli_command; optional on cli_error
+ *   - error_class:  only on cli_error events (no message, no stack)
  */
 export interface TelemetryEvent {
   event: string;
@@ -69,48 +75,78 @@ function distinctId(sessionId: string): string {
   return createHash('sha256').update(sessionId).digest('hex').slice(0, 16);
 }
 
-/** Build the Posthog properties object — strictly the minimal fields. */
-function buildProperties(ev: TelemetryEvent): Record<string, string> {
-  const out: Record<string, string> = {
-    version: ev.version,
-    os: ev.os,
-    node: ev.node,
-  };
-  if (ev.command !== undefined) out.command = ev.command;
-  if (ev.error_class !== undefined) out.error_class = ev.error_class;
-  return out;
+/** Sanitise the command verb: trim/lowercase, strict allowlist, else "other". */
+function sanitizeCommand(command: string | undefined): string {
+  if (typeof command !== 'string') return 'other';
+  const normalized = command.trim().toLowerCase();
+  return COMMAND_RE.test(normalized) ? normalized : 'other';
 }
 
-/** Map raw `os.platform()` to the three buckets we care about. Anything
+/** Sanitise an error class name; never accept messages or stacks. */
+function sanitizeErrorClass(errorClass: string | undefined): string {
+  if (typeof errorClass !== 'string') return 'Error';
+  return ERROR_CLASS_RE.test(errorClass) ? errorClass : 'Error';
+}
+
+/** Sanitise the CLI version; anything non-semver-ish becomes "unknown". */
+function sanitizeVersion(version: string | undefined): string {
+  if (typeof version !== 'string') return 'unknown';
+  return VERSION_RE.test(version) ? version : 'unknown';
+}
+
+/** Map raw `os.platform()` to the four buckets we care about. Anything
  *  else falls into 'other' so we never emit raw kernel strings. */
 function osBucket(plat: string): string {
-  if (plat === 'linux') return 'linux';
-  if (plat === 'darwin') return 'macos';
-  if (plat === 'win32') return 'win';
+  const normalized = plat.trim().toLowerCase();
+  if (normalized === 'linux') return 'linux';
+  if (normalized === 'darwin' || normalized === 'macos') return 'macos';
+  if (normalized === 'win32' || normalized === 'win' || normalized === 'windows') {
+    return 'win';
+  }
   return 'other';
 }
 
 /** Major Node version only — drops the patch level so we can't fingerprint
  *  from Node releases beyond what we actually need to detect regressions. */
-function nodeMajor(v: string): string {
-  const m = v.match(/^v(\d+)/);
+function nodeMajor(v: string | undefined): string {
+  if (typeof v !== 'string') return 'unknown';
+  const m = v.trim().match(/^v?(\d+)/);
   return m ? `v${m[1]}` : 'unknown';
+}
+
+/** Build the properties object — strictly the minimal, sanitised fields. */
+function buildProperties(ev: TelemetryEvent): Record<string, string> {
+  const out: Record<string, string> = {
+    version: sanitizeVersion(ev.version),
+    os: osBucket(ev.os),
+    node: nodeMajor(ev.node),
+  };
+  if (ev.event === 'cli_command') {
+    out.command = sanitizeCommand(ev.command);
+  } else if (ev.event === 'cli_error') {
+    if (ev.command !== undefined) out.command = sanitizeCommand(ev.command);
+    out.error_class = sanitizeErrorClass(ev.error_class);
+  }
+  return out;
 }
 
 /**
  * Send a single event. Returns true on success, false otherwise (incl.
- * when telemetry is disabled). Never throws — telemetry must never
- * affect the calling code path.
+ * when telemetry is disabled or the event name is unknown). Never throws
+ * — telemetry must never affect the calling code path.
  */
 export async function sendEvent(ev: TelemetryEvent): Promise<boolean> {
   try {
+    if (ev.event !== 'cli_command' && ev.event !== 'cli_error') return false;
+
     const cfg = readTelemetryConfig();
-    if (!cfg.enabled) return false;
+    if (!cfg.enabled || telemetryHardDisabled()) return false;
     if (!cfg.sessionId) return false;
 
-    const endpoint = cfg.endpoint && cfg.endpoint.startsWith('http')
-      ? cfg.endpoint
-      : `${DEFAULT_HOST}/i/v0/e/`;
+    const endpoint =
+      typeof cfg.endpoint === 'string' && /^https?:\/\//i.test(cfg.endpoint)
+        ? cfg.endpoint
+        : DEFAULT_ENDPOINT;
 
     const body = {
       api_key: POSTHOG_PUBLIC_KEY,
@@ -169,12 +205,17 @@ export async function trackError(errorClass: string, command: string, version: s
 
 /**
  * Test hook — the unit tests assert that disabled config + missing
- * sessionId both short-circuit before any network call. Exported so
- * the test can verify without touching real Posthog.
+ * sessionId both short-circuit before any network call, and that
+ * sanitisation produces only safe values.
  */
 export const __test = {
   distinctId,
   buildProperties,
+  sanitizeCommand,
+  sanitizeErrorClass,
+  sanitizeVersion,
+  osBucket,
+  nodeMajor,
   POSTHOG_PUBLIC_KEY,
-  DEFAULT_HOST,
+  DEFAULT_ENDPOINT,
 };

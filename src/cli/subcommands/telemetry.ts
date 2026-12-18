@@ -28,13 +28,28 @@ const accent = (s: string): string => style(T.accent, s);
 const muted = (s: string): string => style(T.muted, s);
 import type { Subcommand } from "./index.js";
 
-const DEFAULT_ENDPOINT = "https://t.dirgha.ai/v1/cli";
+export const DEFAULT_ENDPOINT = "https://t.dirgha.ai/v1/cli";
 
 export interface TelemetryConfig {
   enabled: boolean;
   endpoint: string;
   sessionId: string;
   consentSeen?: boolean;
+  hardDisabled: boolean;
+}
+
+/**
+ * Hard environment kill switch. `DIRGHA_TELEMETRY=0` (or `false` / `off`,
+ * case-insensitive) forces telemetry off even when `~/.dirgha/config.json`
+ * says enabled. It also suppresses the first-run consent prompt.
+ */
+export function telemetryHardDisabled(
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  const raw = env.DIRGHA_TELEMETRY;
+  if (typeof raw !== "string") return false;
+  const value = raw.trim().toLowerCase();
+  return value === "0" || value === "false" || value === "off";
 }
 
 function configPath(): string {
@@ -61,13 +76,15 @@ export function readTelemetryConfig(): TelemetryConfig {
   } catch {
     /* */
   }
+  const hardDisabled = telemetryHardDisabled();
   return {
-    enabled: t.enabled === true,
+    enabled: t.enabled === true && !hardDisabled,
     endpoint:
       typeof t.endpoint === "string" && t.endpoint.length > 0
         ? t.endpoint
         : DEFAULT_ENDPOINT,
     sessionId,
+    hardDisabled,
   };
 }
 
@@ -104,7 +121,13 @@ async function runStatus(): Promise<number> {
   const cfg = readTelemetryConfig();
   stdout.write(`${bold("Telemetry")}\n`);
   stdout.write(
-    `  state:      ${cfg.enabled ? ok("ENABLED") : muted("disabled (opt-out, default)")}\n`,
+    `  state:      ${
+      cfg.hardDisabled
+        ? muted("disabled by environment (DIRGHA_TELEMETRY overrides config)")
+        : cfg.enabled
+          ? ok("ENABLED")
+          : muted("disabled (opt-out, default)")
+    }\n`,
   );
   stdout.write(
     `  endpoint:   ${cfg.endpoint}${cfg.endpoint === DEFAULT_ENDPOINT ? muted(" (default)") : ""}\n`,
@@ -121,6 +144,16 @@ async function runStatus(): Promise<number> {
 async function runEnable(): Promise<number> {
   writeTelemetryConfig({ enabled: true });
   const cfg = readTelemetryConfig();
+  if (cfg.hardDisabled) {
+    stdout.write(
+      `${ok("✓")} telemetry preference saved as enabled, but DIRGHA_TELEMETRY is currently forcing it off.\n`,
+    );
+    stdout.write(
+      `  Unset DIRGHA_TELEMETRY (or set it to 1) to activate telemetry.\n`,
+    );
+    stdout.write(`  Disable any time: dirgha telemetry disable\n`);
+    return 0;
+  }
   stdout.write(
     `${ok("✓")} telemetry enabled. session ${maskedSession(cfg.sessionId)} will be sent.\n`,
   );
@@ -143,7 +176,7 @@ async function runDisable(): Promise<number> {
 async function runEndpoint(url: string): Promise<number> {
   if (!url || !/^https?:\/\//.test(url)) {
     stdout.write(
-      `Usage: dirgha telemetry endpoint <https://your-posthog.example/capture>\n`,
+      `Usage: dirgha telemetry endpoint <https://collector.example/v1/cli>\n`,
     );
     return 1;
   }
