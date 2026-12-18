@@ -1,3 +1,5 @@
+First contribution? Thank you - a maintainer will review within 2 working days.
+
 ## What this changes
 
 <!-- One paragraph: the user-visible effect, not the file list. -->
@@ -24,3 +26,5 @@ npm test
 - [ ] The Lokahi gate still fails closed where touched
 - [ ] Docs/README updated if behaviour or flags changed
 - [ ] `CHANGELOG.md` / `changelog/` updated for user-facing changes
+- [ ] Commits are signed off with `git commit -s` (DCO; see `CONTRIBUTING.md`)
+- [ ] No competitor product names in public copy, docs, commits or release notes

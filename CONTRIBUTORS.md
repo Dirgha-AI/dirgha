@@ -9,4 +9,16 @@ Thank you to the people who have contributed:
 ## How to contribute
 
 Contributions are welcome under the Apache License 2.0. Sign off every commit
-(`git commit -s`) to certify the [Developer Certificate of Origin](https://developercertificate.org/).
+(`git commit -s`) to certify the [Developer Certificate of Origin](https://developercertificate.org/). There is no CLA.
+
+## Recognition
+
+- Contributors are credited in release notes when their change ships.
+- A `CONTRIBUTORS.md` entry is added on request or when a pull request adding
+  it is merged. There is no CLA; every commit carries the DCO sign-off above.
+
+## How to be added
+
+Open a pull request adding your name or handle (with a link to your profile if
+you like) after your first merged contribution, or ask a maintainer to add you.
+Keep existing entries intact.

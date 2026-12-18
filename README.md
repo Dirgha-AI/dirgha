@@ -12,7 +12,7 @@ The same binary is also the control layer around it. Enforcement is a set of hum
 
 For a solo developer none of that is in the way — the default profile leaves policy off and you get a fast local agent. For a team it is the same binary with a profile that fails closed.
 
-**Contents** · [Why this exists](#why-this-exists) · [Install](#install) · [Quick start](#quick-start) · [Progressive governance](#progressive-governance) · [Core capabilities](#core-capabilities) · [Browser, voice, and computer](#browser-voice-and-computer) · [Dirgha Lab](#dirgha-lab) · [Eval harness](#eval-harness) · [The Dirgha Suite](#the-dirgha-suite) · [Documentation and scope](#documentation-and-scope)
+**Contents** · [Why this exists](#why-this-exists) · [Install](#install) · [Quick start](#quick-start) · [Progressive governance](#progressive-governance) · [Core capabilities](#core-capabilities) · [Browser, voice, and computer](#browser-voice-and-computer) · [Dirgha Lab](#dirgha-lab) · [Eval harness](#eval-harness) · [The Dirgha Suite](#the-dirgha-suite) · [Community and contributing](#community-and-contributing) · [Documentation and scope](#documentation-and-scope)
 
 ## Why this exists
 
@@ -122,6 +122,22 @@ Repositories:
 - **[`Dirgha-AI/arniko`](https://github.com/Dirgha-AI/arniko)** ([releases](https://github.com/Dirgha-AI/arniko/releases), Apache-2.0 OR MPL-2.0) — Pre-release code, IaC, container and supply-chain scanning that states what it proved.
 - **[`Dirgha-AI/lokahi`](https://github.com/Dirgha-AI/lokahi)** ([releases](https://github.com/Dirgha-AI/lokahi/releases), Apache-2.0) — The deterministic, fail-closed policy engine for MCP and VLA robots.
 - **[`Dirgha-AI/abundance`](https://github.com/Dirgha-AI/abundance)** ([releases](https://github.com/Dirgha-AI/abundance/releases), Apache-2.0) — Non-custodial spend authority and payment rail for agents.
+
+## Community and contributing
+
+[![GitHub stars](https://img.shields.io/github/stars/Dirgha-AI/dirgha?style=social)](https://github.com/Dirgha-AI/dirgha)
+
+If Dirgha is useful, star the [repo](https://github.com/Dirgha-AI/dirgha) and
+[watch releases](https://github.com/Dirgha-AI/dirgha/releases) so other
+developers find it. New contributors can start with the
+[good first issues](https://github.com/Dirgha-AI/dirgha/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22)
+query, [`CONTRIBUTING.md`](CONTRIBUTING.md), [`GOVERNANCE.md`](GOVERNANCE.md),
+[`SUPPORT.md`](SUPPORT.md) and the
+[contributor loop](docs/community/CONTRIBUTOR-LOOP.md).
+
+No CLA; sign off commits; contributors are credited in release notes.
+
+[CLI telemetry](docs/privacy/CLI-TELEMETRY.md) is opt-in and off by default.
 
 ## Documentation and scope
 

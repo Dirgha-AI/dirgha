@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerability
+    url: mailto:hello@dirgha.ai?subject=SECURITY
+    about: Report vulnerabilities privately with SECURITY in the subject. Do not open a public issue.
+  - name: Contributing guide
+    url: https://github.com/Dirgha-AI/dirgha/blob/main/CONTRIBUTING.md
+    about: Setup, required gates, commit sign-off and pull request conventions.
+  - name: Support guide
+    url: https://github.com/Dirgha-AI/dirgha/blob/main/SUPPORT.md
+    about: Where to ask, what to include, and response targets.
