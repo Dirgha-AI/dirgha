@@ -40,6 +40,11 @@ export interface ResendConfig {
   notifyTo: string | null;
 }
 
+export interface LeadsConfig {
+  /** Public web origin used to build confirm/manage/unsubscribe links. */
+  webBaseUrl: string;
+}
+
 export interface ContactConfig {
   /**
    * Webhook that receives contact submissions. `null` disables delivery; the
@@ -152,6 +157,7 @@ export interface AppConfig {
   /** Enterprise SSO by generic OIDC. Disabled unless issuer, client id and secret all exist. */
   oidc: OidcConfig;
   resend: ResendConfig;
+  leads: LeadsConfig;
   contact: ContactConfig;
   localModels: LocalModelConfig;
   billing: BillingConfig;
@@ -301,6 +307,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       apiBase: (strFromEnv(env.RESEND_API_BASE) ?? "https://api.resend.com").replace(/\/+$/, ""),
       from: strFromEnv(env.RESEND_FROM) ?? "Dirgha <hello@dirgha.ai>",
       notifyTo: strFromEnv(env.LEADS_NOTIFY_TO),
+    },
+    leads: {
+      webBaseUrl: (strFromEnv(env.DIRGHA_WEB_BASE_URL) ?? "https://dirgha.ai").replace(/\/+$/, ""),
     },
     contact: {
       webhookUrl: strFromEnv(env.CONTACT_WEBHOOK_URL),

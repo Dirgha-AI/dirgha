@@ -86,6 +86,7 @@ and a client secret all exist.
 | `RESEND_API_BASE` | no | `https://api.resend.com` | no | Resend root. |
 | `RESEND_FROM` | no | `Dirgha <hello@dirgha.ai>` | no | Sender address. The domain must be verified with the provider. |
 | `LEADS_NOTIFY_TO` | no | none | no | Comma-separated owner recipients for new-lead notifications. At most five valid addresses; best effort. |
+| `DIRGHA_WEB_BASE_URL` | no | `https://dirgha.ai` | no | Public web origin used to build the lead confirmation, manage and unsubscribe links in emails. Trailing slashes are stripped. |
 | `CONTACT_WEBHOOK_URL` | no | none | **treat as secret** | Webhook that receives contact submissions. Unset still stores the submission. |
 | `CONTACT_WEBHOOK_SECRET` | no | none | **yes** | HMAC-SHA256 key that signs the exact webhook body. |
 | `CONTACT_WEBHOOK_TIMEOUT_MS` | no | `8000` | no | Webhook deadline. |

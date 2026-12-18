@@ -1146,6 +1146,19 @@ export const MIGRATIONS: string[] = [
     created_at TEXT NOT NULL
   );
   `,
+  `
+  -- Email signup consent loop: double opt-in status, stored interest list,
+  -- SHA-256 of the confirmation/manage token and its expiry. Existing rows
+  -- become pending with the default interests: they never clicked a
+  -- confirmation link, so they are not mailed until they confirm.
+  ALTER TABLE leads ADD COLUMN interests_json TEXT NOT NULL DEFAULT '["security","releases"]';
+  ALTER TABLE leads ADD COLUMN status TEXT NOT NULL DEFAULT 'pending';
+  ALTER TABLE leads ADD COLUMN confirm_token_hash TEXT;
+  ALTER TABLE leads ADD COLUMN token_expires_at TEXT;
+  ALTER TABLE leads ADD COLUMN confirmed_at TEXT;
+  ALTER TABLE leads ADD COLUMN unsubscribed_at TEXT;
+  CREATE UNIQUE INDEX IF NOT EXISTS leads_confirm_token_idx ON leads(confirm_token_hash) WHERE confirm_token_hash IS NOT NULL;
+  `,
 ];
 
 export function migrate(db: DatabaseSync): void {
