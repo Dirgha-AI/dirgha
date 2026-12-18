@@ -33,6 +33,7 @@ import { registerAgentRoutes } from "./agents/routes.ts";
 import { registerAvatarRoutes } from "./avatars/routes.ts";
 import { registerAvatarTeamRoutes } from "./avatars/team-routes.ts";
 import { registerAvatarMemoryRoutes } from "./avatars/memory-routes.ts";
+import { registerAvatarComputerRoutes } from "./avatars/computer-routes.ts";
 import { registerRunnerRoutes } from "./runners/routes.ts";
 import { registerStateRoutes } from "./state/routes.ts";
 import { registerAutomationRoutes } from "./automations/routes.ts";
@@ -75,6 +76,7 @@ export function registerRoutes(router: Router, ctx: AppContext): void {
   registerAvatarRoutes(router, ctx);
   registerAvatarTeamRoutes(router, ctx);
   registerAvatarMemoryRoutes(router, ctx);
+  registerAvatarComputerRoutes(router, ctx);
   registerRunnerRoutes(router, ctx);
   registerStateRoutes(router, ctx);
   registerAutomationRoutes(router, ctx);

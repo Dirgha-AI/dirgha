@@ -1296,6 +1296,31 @@ export const MIGRATIONS: string[] = [
   );
   CREATE INDEX IF NOT EXISTS runners_workspace_idx ON runners(workspace_id, created_at);
   `,
+  `
+  -- Avatars Wave 2: routines bind to an Avatar, and each Avatar can own one or
+  -- more registered computers (local worktree, container or remote host).
+  -- Additive and forward-only.
+  ALTER TABLE automations ADD COLUMN avatar_id TEXT;
+  CREATE INDEX IF NOT EXISTS automations_avatar_idx ON automations(workspace_id, avatar_id);
+
+  CREATE TABLE IF NOT EXISTS avatar_computers (
+    id                 TEXT PRIMARY KEY,
+    workspace_id       TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    avatar_id          TEXT NOT NULL REFERENCES avatars(id) ON DELETE CASCADE,
+    label              TEXT NOT NULL,
+    kind               TEXT NOT NULL DEFAULT 'worktree' CHECK (kind IN ('worktree','local','docker','remote')),
+    status             TEXT NOT NULL DEFAULT 'offline' CHECK (status IN ('offline','ready','busy','takeover')),
+    root_path          TEXT,
+    capabilities_json  TEXT NOT NULL DEFAULT '[]',
+    last_seen_at       TEXT,
+    takeover_by        TEXT,
+    takeover_at        TEXT,
+    created_at         TEXT NOT NULL,
+    updated_at         TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS avatar_computers_avatar_idx
+    ON avatar_computers(workspace_id, avatar_id, created_at);
+  `,
 ];
 
 export function migrate(db: DatabaseSync): void {
