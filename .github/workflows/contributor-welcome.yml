@@ -1,0 +1,84 @@
+# Contributor welcome.
+#
+# Safety properties:
+# - Triggers only on `issues: [opened]` and `pull_request_target: [opened]`.
+# - Never checks out repository or pull-request code, never runs scripts from
+#   the pull request, and never uses secrets beyond the scoped GITHUB_TOKEN.
+# - Uses only the GitHub-owned `actions/github-script` action pinned to a full
+#   commit SHA (resolved from the v7 tag via the GitHub API).
+# - Least-privilege permissions: contents read, issues write, pull-requests write.
+# - Posts one short comment to first-time contributors and fails quietly (logs)
+#   on API errors.
+name: Contributor welcome
+
+on:
+  issues:
+    types: [opened]
+  pull_request_target:
+    types: [opened]
+
+permissions:
+  contents: read
+
+jobs:
+  welcome:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      - name: Welcome first-time contributors
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        with:
+          script: |
+            try {
+              const payload = context.payload;
+              const item = payload.pull_request ?? payload.issue;
+              if (!item) return;
+
+              const association = item.author_association;
+              if (association !== "FIRST_TIME_CONTRIBUTOR" && association !== "NONE") {
+                core.info(`Skipping ${item.user?.login}: author_association=${association}`);
+                return;
+              }
+              if (!item.user || item.user.type === "Bot") {
+                core.info("Skipping bot author");
+                return;
+              }
+
+              const isPull = Boolean(payload.pull_request);
+              const number = item.number;
+              const comments = await github.rest.issues.listComments({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: number,
+                per_page: 100,
+              });
+              if (comments.data.some((comment) => comment.user?.type === "Bot")) {
+                core.info("A bot has already commented; skipping");
+                return;
+              }
+
+              const base = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/blob/${payload.repository.default_branch}`;
+              const greeting = isPull
+                ? "Thank you for your first pull request to Dirgha!"
+                : "Thank you for your first issue in Dirgha!";
+              const body = [
+                `${greeting} A maintainer aims to respond within 2 working days.`,
+                "",
+                `- Contributing guide: ${base}/CONTRIBUTING.md`,
+                `- Good first issues: ${base}/docs/community/GOOD-FIRST-ISSUES.md`,
+                `- Code of Conduct: ${base}/CODE_OF_CONDUCT.md`,
+              ].join("\n");
+
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: number,
+                body,
+              });
+              core.info(`Welcomed ${item.user.login} on #${number}`);
+            } catch (error) {
+              core.info(`Contributor welcome skipped after API error: ${error && error.message ? error.message : error}`);
+            }

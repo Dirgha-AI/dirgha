@@ -3,6 +3,14 @@
 Thanks for helping. This repository is a TypeScript CLI (`src/`, `bin/`) with a
 Rust kernel (`crates/`); the offline test suite must stay green on every change.
 
+## Good first contribution
+
+New here? Start with the seed list in
+[`docs/community/GOOD-FIRST-ISSUES.md`](docs/community/GOOD-FIRST-ISSUES.md)
+or an open issue labelled `good first issue`. Comment on the issue to claim it,
+and say hello if you want help with setup. The full contribution loop is in
+[`docs/community/CONTRIBUTOR-LOOP.md`](docs/community/CONTRIBUTOR-LOOP.md).
+
 ## Setup
 
 ```bash
@@ -48,6 +56,21 @@ Rust changes need `cargo test --workspace`.
 - Conventional-commit subjects (`fix:`, `feat:`, `docs:`, `test:`, `chore:`).
 - One logical change per pull request; include the test that proves it.
 - Describe the user-visible effect and the commands you ran.
+- Sign off every commit (`git commit -s`) to certify the
+  [Developer Certificate of Origin](https://developercertificate.org/). There is
+  no CLA.
+- Keep public copy free of competitor product names.
+
+## Response expectations and where to ask
+
+- A maintainer targets a first response within **2 working days** on issues and
+  pull requests. This is a best-effort target, not a guarantee.
+- Questions, bugs and commercial enquiries: see [`SUPPORT.md`](SUPPORT.md).
+- Security reports: follow [`SECURITY.md`](SECURITY.md) and email
+  `hello@dirgha.ai` with `SECURITY` in the subject - never open a public issue.
+- Decisions and maintainer roles: see [`GOVERNANCE.md`](GOVERNANCE.md).
+- Community standards: see [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md).
+- Recognition: see [`CONTRIBUTORS.md`](CONTRIBUTORS.md).
 
 ## Release process (maintainers)
 
