@@ -1,7 +1,7 @@
 /**
- * `dirgha avatar <list|create|show|set-instructions|remove|export|import>` —
- * local Avatar roster with versioned instructions, built-in role templates
- * and portable export/import.
+ * `dirgha avatar <list|create|show|set-instructions|remove|export|import|computer>` —
+ * local Avatar roster with versioned instructions, built-in role templates,
+ * portable export/import and per-Avatar local computer directories.
  *
  * Store: `~/.dirgha/avatars.json` (schema version 1). Writes are atomic
  * (temp file + rename) and corrupt stores are reported, never wiped.
@@ -10,6 +10,7 @@
  */
 
 import { randomBytes } from "node:crypto";
+import { mkdirSync } from "node:fs";
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -17,6 +18,8 @@ import { stdout, stderr } from "node:process";
 import type { Subcommand } from "./index.js";
 
 export const AVATAR_EXPORT_KIND = "dirgha.avatar.v1";
+export const AVATAR_COMPUTER_KIND = "dirgha.avatar-computer.v1";
+export const AVATAR_COMPUTER_METADATA_FILE = ".dirgha-computer.json";
 export const DEFAULT_AVATAR_MODEL =
   "tokenrouter/deepseek/deepseek-v4.1-flash-1214-free";
 export const DEFAULT_AVATAR_ROLE = "general";
@@ -60,6 +63,15 @@ export interface AvatarStore {
 export interface AvatarExportDocument {
   kind: typeof AVATAR_EXPORT_KIND;
   avatar: Avatar;
+}
+
+export interface AvatarComputerMetadata {
+  kind: typeof AVATAR_COMPUTER_KIND;
+  avatarId: string;
+  avatarName: string;
+  rootPath: string;
+  createdAt: string;
+  lastOpenedAt: string;
 }
 
 export interface AvatarTemplateDefinition {
@@ -108,9 +120,13 @@ export const AVATAR_TEMPLATES: Record<AvatarTemplateId, AvatarTemplateDefinition
   },
 };
 
-export function avatarStorePath(): string {
+function avatarHome(): string {
   const envHome = process.env.HOME?.trim() || process.env.USERPROFILE?.trim();
-  return join(envHome || homedir(), ".dirgha", "avatars.json");
+  return envHome || homedir();
+}
+
+export function avatarStorePath(): string {
+  return join(avatarHome(), ".dirgha", "avatars.json");
 }
 
 class AvatarCliError extends Error {}
@@ -327,6 +343,7 @@ const VALUE_OPTIONS = new Set([
   "template",
   "note",
   "out",
+  "dir",
 ]);
 
 function parseAvatarArgs(argv: string[]): ParsedAvatarArgs {
@@ -420,6 +437,7 @@ const HELP = [
   "  dirgha avatar remove <id|name> [--json]",
   "  dirgha avatar export <id|name> [--out <file>] [--json]",
   "  dirgha avatar import <file> [--json]",
+  "  dirgha avatar computer <id|name> [--dir <path>] [--json]",
   "",
   "Store: ~/.dirgha/avatars.json",
 ].join("\n");
@@ -945,10 +963,124 @@ async function handleImport(
   );
 }
 
+function isSafeComputerDirId(id: string): boolean {
+  return (
+    /^[A-Za-z0-9._-]+$/.test(id) && id !== "." && id !== ".."
+  );
+}
+
+async function readExistingComputerCreatedAt(
+  metadataPath: string,
+  avatarId: string,
+): Promise<string | undefined> {
+  let raw: string;
+  try {
+    raw = await readFile(metadataPath, "utf8");
+  } catch {
+    return undefined;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+  if (!isRecord(parsed)) return undefined;
+  if (parsed.kind !== AVATAR_COMPUTER_KIND) return undefined;
+  if (parsed.avatarId !== avatarId) return undefined;
+  if (
+    typeof parsed.createdAt !== "string" ||
+    parsed.createdAt.trim().length === 0 ||
+    Number.isNaN(Date.parse(parsed.createdAt))
+  ) {
+    return undefined;
+  }
+  return parsed.createdAt;
+}
+
+async function handleComputer(
+  flags: Record<string, string | boolean>,
+  positionals: string[],
+  ctx: { cwd: string },
+): Promise<void> {
+  const query = positionals[1];
+  if (query === undefined || query.trim().length === 0) {
+    throw usageError("Missing avatar id or name.");
+  }
+  assertNoExtras(positionals, 2);
+  const store = await loadAvatarStore();
+  const avatar = findAvatar(store, query);
+  if (!avatar) {
+    throw new AvatarCliError(`Avatar "${query}" not found (404).`);
+  }
+  if (avatar.status === "archived") {
+    throw new AvatarCliError(
+      `Avatar "${avatar.name}" (${avatar.id}) is archived; archived avatars cannot open a computer.`,
+    );
+  }
+
+  const dirFlag = stringFlag(flags, "dir");
+  let rootPath: string;
+  if (dirFlag !== undefined) {
+    if (dirFlag.trim().length === 0) {
+      throw new AvatarCliError("--dir requires a directory path.");
+    }
+    rootPath = resolve(ctx.cwd, dirFlag);
+  } else {
+    if (!isSafeComputerDirId(avatar.id)) {
+      throw new AvatarCliError(
+        `Avatar id "${avatar.id}" cannot be used for the default computer directory; pass --dir <path>.`,
+      );
+    }
+    rootPath = resolve(
+      join(avatarHome(), ".dirgha", "avatars", "computers", avatar.id, "workspace"),
+    );
+  }
+  const metadataPath = join(rootPath, AVATAR_COMPUTER_METADATA_FILE);
+
+  const now = new Date().toISOString();
+  const existingCreatedAt = await readExistingComputerCreatedAt(
+    metadataPath,
+    avatar.id,
+  );
+  const created = existingCreatedAt === undefined;
+  const metadata: AvatarComputerMetadata = {
+    kind: AVATAR_COMPUTER_KIND,
+    avatarId: avatar.id,
+    avatarName: avatar.name,
+    rootPath,
+    createdAt: existingCreatedAt ?? now,
+    lastOpenedAt: now,
+  };
+
+  try {
+    mkdirSync(rootPath, { recursive: true });
+    await writeFileAtomic(metadataPath, `${JSON.stringify(metadata, null, 2)}\n`);
+  } catch (err) {
+    throw new AvatarCliError(
+      `Could not prepare avatar computer at ${rootPath}: ${errorMessage(err)}`,
+    );
+  }
+
+  if (flags.json === true) {
+    emitJson({
+      kind: AVATAR_COMPUTER_KIND,
+      avatarId: avatar.id,
+      avatarName: avatar.name,
+      rootPath,
+      metadataPath,
+      created,
+    });
+    return;
+  }
+  stdout.write(`Avatar computer ${avatar.name}: ${rootPath}\n`);
+  stdout.write(`Metadata: ${metadataPath}\n`);
+}
+
 export const avatarSubcommand: Subcommand = {
   name: "avatar",
   description:
-    "Manage local Avatars: create, list, show, versioned instructions, templates, export/import",
+    "Manage local Avatars: create, list, show, versioned instructions, templates, export/import, computers",
   async run(argv, ctx): Promise<number> {
     try {
       const { flags, positionals } = parseAvatarArgs(argv);
@@ -984,6 +1116,9 @@ export const avatarSubcommand: Subcommand = {
           return 0;
         case "import":
           await handleImport(flags, positionals, ctx);
+          return 0;
+        case "computer":
+          await handleComputer(flags, positionals, ctx);
           return 0;
         default:
           throw usageError(`Unknown avatar subcommand "${op}".`);

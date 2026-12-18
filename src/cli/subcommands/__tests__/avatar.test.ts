@@ -5,12 +5,14 @@
  */
 
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { findSubcommand } from "../index.js";
 import {
+  AVATAR_COMPUTER_KIND,
+  AVATAR_COMPUTER_METADATA_FILE,
   AVATAR_EXPORT_KIND,
   AVATAR_TEMPLATE_IDS,
   DEFAULT_AVATAR_MODEL,
@@ -18,6 +20,7 @@ import {
   avatarStorePath,
   avatarSubcommand,
   type Avatar,
+  type AvatarComputerMetadata,
 } from "../avatar.js";
 
 async function runAvatar(
@@ -45,6 +48,42 @@ async function runAvatar(
     outSpy.mockRestore();
     errSpy.mockRestore();
   }
+}
+
+interface ComputerProvisionResult {
+  kind: string;
+  avatarId: string;
+  avatarName: string;
+  rootPath: string;
+  metadataPath: string;
+  created: boolean;
+}
+
+async function importAvatarWithStatus(
+  name: string,
+  status: Avatar["status"],
+  cwd: string,
+): Promise<Avatar> {
+  const path = join(
+    cwd,
+    `${name.replace(/\W+/g, "-").toLowerCase()}-${status}.avatar.json`,
+  );
+  await writeFile(
+    path,
+    JSON.stringify({
+      kind: AVATAR_EXPORT_KIND,
+      avatar: {
+        name,
+        instructions: "Follow policy.",
+        model: DEFAULT_AVATAR_MODEL,
+        status,
+      },
+    }),
+    "utf8",
+  );
+  const res = await runAvatar(["import", path, "--json"], cwd);
+  expect(res.code).toBe(0);
+  return JSON.parse(res.out) as Avatar;
 }
 
 describe("dirgha avatar CLI", () => {
@@ -493,6 +532,313 @@ describe("dirgha avatar CLI", () => {
       cwd,
     );
     expect(missingFile.code).toBe(1);
+  });
+
+  it("provisions a per-avatar computer under HOME with durable metadata", async () => {
+    const avatar = JSON.parse(
+      (await runAvatar(["create", "Workspace One", "--json"], cwd)).out,
+    ) as Avatar;
+    const expectedRoot = join(
+      home,
+      ".dirgha",
+      "avatars",
+      "computers",
+      avatar.id,
+      "workspace",
+    );
+    const expectedMetadataPath = join(
+      expectedRoot,
+      AVATAR_COMPUTER_METADATA_FILE,
+    );
+
+    const res = await runAvatar(["computer", "workspace one"], cwd);
+    expect(res.code).toBe(0);
+    expect(res.err).toBe("");
+    expect(res.out).toContain("Avatar computer Workspace One:");
+    expect(res.out).toContain(expectedRoot);
+    expect(res.out).toContain(expectedMetadataPath);
+    expect(existsSync(expectedRoot)).toBe(true);
+    expect(existsSync(expectedMetadataPath)).toBe(true);
+    expect(await readdir(expectedRoot)).toEqual([
+      AVATAR_COMPUTER_METADATA_FILE,
+    ]);
+
+    const metadata = JSON.parse(
+      await readFile(expectedMetadataPath, "utf8"),
+    ) as AvatarComputerMetadata;
+    expect(Object.keys(metadata).sort()).toEqual(
+      [
+        "avatarId",
+        "avatarName",
+        "createdAt",
+        "kind",
+        "lastOpenedAt",
+        "rootPath",
+      ].sort(),
+    );
+    expect(metadata.kind).toBe(AVATAR_COMPUTER_KIND);
+    expect(metadata.kind).toBe("dirgha.avatar-computer.v1");
+    expect(metadata.avatarId).toBe(avatar.id);
+    expect(metadata.avatarName).toBe("Workspace One");
+    expect(metadata.rootPath).toBe(expectedRoot);
+    expect(Number.isNaN(Date.parse(metadata.createdAt))).toBe(false);
+    expect(metadata.lastOpenedAt).toBe(metadata.createdAt);
+
+    const help = await runAvatar(["--help"], cwd);
+    expect(help.out).toContain(
+      "dirgha avatar computer <id|name> [--dir <path>] [--json]",
+    );
+  });
+
+  it("prints the machine-readable computer shape with --json", async () => {
+    const avatar = JSON.parse(
+      (await runAvatar(["create", "JSON Desk", "--json"], cwd)).out,
+    ) as Avatar;
+    const res = await runAvatar(["computer", avatar.id, "--json"], cwd);
+    expect(res.code).toBe(0);
+    expect(res.err).toBe("");
+    const parsed = JSON.parse(res.out) as ComputerProvisionResult;
+    expect(Object.keys(parsed).sort()).toEqual(
+      [
+        "avatarId",
+        "avatarName",
+        "created",
+        "kind",
+        "metadataPath",
+        "rootPath",
+      ].sort(),
+    );
+    const expectedRoot = join(
+      home,
+      ".dirgha",
+      "avatars",
+      "computers",
+      avatar.id,
+      "workspace",
+    );
+    expect(parsed).toEqual({
+      kind: AVATAR_COMPUTER_KIND,
+      avatarId: avatar.id,
+      avatarName: avatar.name,
+      rootPath: expectedRoot,
+      metadataPath: join(expectedRoot, AVATAR_COMPUTER_METADATA_FILE),
+      created: true,
+    });
+  });
+
+  it("reuses an existing computer on re-run, preserving createdAt and refreshing lastOpenedAt", async () => {
+    const avatar = JSON.parse(
+      (await runAvatar(["create", "Repeat Visitor", "--json"], cwd)).out,
+    ) as Avatar;
+    const firstRes = await runAvatar(["computer", avatar.id, "--json"], cwd);
+    expect(firstRes.code).toBe(0);
+    const first = JSON.parse(firstRes.out) as ComputerProvisionResult;
+    expect(first.created).toBe(true);
+
+    const existing = JSON.parse(
+      await readFile(first.metadataPath, "utf8"),
+    ) as AvatarComputerMetadata;
+    const seeded: AvatarComputerMetadata = {
+      ...existing,
+      createdAt: "2020-01-01T00:00:00.000Z",
+      lastOpenedAt: "2020-01-02T00:00:00.000Z",
+    };
+    await writeFile(
+      first.metadataPath,
+      `${JSON.stringify(seeded, null, 2)}\n`,
+      "utf8",
+    );
+
+    const secondRes = await runAvatar(
+      ["computer", avatar.name, "--json"],
+      cwd,
+    );
+    expect(secondRes.code).toBe(0);
+    const second = JSON.parse(secondRes.out) as ComputerProvisionResult;
+    expect(second.created).toBe(false);
+    expect(second.kind).toBe(AVATAR_COMPUTER_KIND);
+    expect(second.avatarId).toBe(avatar.id);
+    expect(second.avatarName).toBe(avatar.name);
+    expect(second.rootPath).toBe(first.rootPath);
+    expect(second.metadataPath).toBe(first.metadataPath);
+
+    const metadata = JSON.parse(
+      await readFile(first.metadataPath, "utf8"),
+    ) as AvatarComputerMetadata;
+    expect(metadata.createdAt).toBe("2020-01-01T00:00:00.000Z");
+    expect(Date.parse(metadata.lastOpenedAt)).toBeGreaterThan(
+      Date.parse("2020-01-02T00:00:00.000Z"),
+    );
+    expect(metadata.lastOpenedAt).not.toBe(metadata.createdAt);
+    expect(metadata.avatarId).toBe(avatar.id);
+    expect(metadata.avatarName).toBe(avatar.name);
+    expect(metadata.rootPath).toBe(first.rootPath);
+    expect(await readdir(first.rootPath)).toEqual([
+      AVATAR_COMPUTER_METADATA_FILE,
+    ]);
+  });
+
+  it("uses --dir resolved against cwd for the computer directory", async () => {
+    const avatar = JSON.parse(
+      (await runAvatar(["create", "Custom Desk", "--json"], cwd)).out,
+    ) as Avatar;
+    const relativeDir = join("machines", "desk-one");
+    const relativeRes = await runAvatar(
+      ["computer", avatar.name, "--dir", relativeDir, "--json"],
+      cwd,
+    );
+    expect(relativeRes.code).toBe(0);
+    const relative = JSON.parse(
+      relativeRes.out,
+    ) as ComputerProvisionResult;
+    const relativeRoot = resolve(cwd, relativeDir);
+    expect(relative.rootPath).toBe(relativeRoot);
+    expect(relative.metadataPath).toBe(
+      join(relativeRoot, AVATAR_COMPUTER_METADATA_FILE),
+    );
+    expect(relative.created).toBe(true);
+    expect(existsSync(relativeRoot)).toBe(true);
+    const relativeMetadata = JSON.parse(
+      await readFile(relative.metadataPath, "utf8"),
+    ) as AvatarComputerMetadata;
+    expect(relativeMetadata.rootPath).toBe(relativeRoot);
+    expect(
+      existsSync(join(home, ".dirgha", "avatars", "computers", avatar.id)),
+    ).toBe(false);
+
+    const absoluteDir = join(cwd, "absolute-desk");
+    const absoluteRes = await runAvatar(
+      ["computer", avatar.id, "--dir", absoluteDir, "--json"],
+      cwd,
+    );
+    expect(absoluteRes.code).toBe(0);
+    const absolute = JSON.parse(
+      absoluteRes.out,
+    ) as ComputerProvisionResult;
+    expect(absolute.rootPath).toBe(resolve(absoluteDir));
+    expect(absolute.metadataPath).toBe(
+      join(resolve(absoluteDir), AVATAR_COMPUTER_METADATA_FILE),
+    );
+    expect(absolute.created).toBe(true);
+    expect(
+      existsSync(join(absoluteDir, AVATAR_COMPUTER_METADATA_FILE)),
+    ).toBe(true);
+  });
+
+  it("refuses a missing avatar without creating directories", async () => {
+    const missing = await runAvatar(["computer", "ghost"], cwd);
+    expect(missing.code).toBe(1);
+    expect(missing.err).toContain("not found");
+    expect(missing.err).toContain("404");
+    expect(existsSync(join(home, ".dirgha", "avatars", "computers"))).toBe(
+      false,
+    );
+
+    const customDir = join(cwd, "should-not-exist");
+    const missingCustom = await runAvatar(
+      ["computer", "ghost", "--dir", customDir],
+      cwd,
+    );
+    expect(missingCustom.code).toBe(1);
+    expect(existsSync(customDir)).toBe(false);
+
+    const noArg = await runAvatar(["computer"], cwd);
+    expect(noArg.code).toBe(1);
+    expect(noArg.err).toContain("Missing avatar");
+  });
+
+  it("refuses archived avatars without creating a directory and allows paused avatars", async () => {
+    const archived = await importAvatarWithStatus(
+      "Retired One",
+      "archived",
+      cwd,
+    );
+    expect(archived.status).toBe("archived");
+    const archivedRoot = join(
+      home,
+      ".dirgha",
+      "avatars",
+      "computers",
+      archived.id,
+      "workspace",
+    );
+    const refused = await runAvatar(["computer", "RETIRED ONE"], cwd);
+    expect(refused.code).toBe(1);
+    expect(refused.err).toContain("archived avatars cannot open a computer");
+    expect(existsSync(archivedRoot)).toBe(false);
+    expect(
+      existsSync(join(home, ".dirgha", "avatars", "computers", archived.id)),
+    ).toBe(false);
+
+    const customDir = join(cwd, "archived-desk");
+    const refusedCustom = await runAvatar(
+      ["computer", archived.id, "--dir", customDir, "--json"],
+      cwd,
+    );
+    expect(refusedCustom.code).toBe(1);
+    expect(refusedCustom.err).toContain(
+      "archived avatars cannot open a computer",
+    );
+    expect(existsSync(customDir)).toBe(false);
+
+    const paused = await importAvatarWithStatus("On Hold", "paused", cwd);
+    expect(paused.status).toBe("paused");
+    const allowed = await runAvatar(["computer", paused.name, "--json"], cwd);
+    expect(allowed.code).toBe(0);
+    const parsed = JSON.parse(allowed.out) as ComputerProvisionResult;
+    expect(parsed.created).toBe(true);
+    expect(parsed.avatarId).toBe(paused.id);
+    expect(
+      existsSync(
+        join(
+          home,
+          ".dirgha",
+          "avatars",
+          "computers",
+          paused.id,
+          "workspace",
+        ),
+      ),
+    ).toBe(true);
+  });
+
+  it("rewrites corrupt computer metadata cleanly with fresh timestamps", async () => {
+    const avatar = JSON.parse(
+      (await runAvatar(["create", "Metadata Keeper", "--json"], cwd)).out,
+    ) as Avatar;
+    const first = JSON.parse(
+      (await runAvatar(["computer", avatar.id, "--json"], cwd)).out,
+    ) as ComputerProvisionResult;
+    await writeFile(first.metadataPath, "{ not valid json", "utf8");
+
+    const rerun = await runAvatar(["computer", avatar.id, "--json"], cwd);
+    expect(rerun.code).toBe(0);
+    const parsed = JSON.parse(rerun.out) as ComputerProvisionResult;
+    expect(parsed.created).toBe(true);
+    const metadata = JSON.parse(
+      await readFile(first.metadataPath, "utf8"),
+    ) as AvatarComputerMetadata;
+    expect(metadata.kind).toBe(AVATAR_COMPUTER_KIND);
+    expect(metadata.avatarId).toBe(avatar.id);
+    expect(metadata.avatarName).toBe(avatar.name);
+    expect(metadata.rootPath).toBe(first.rootPath);
+    expect(Number.isNaN(Date.parse(metadata.createdAt))).toBe(false);
+    expect(metadata.createdAt).toBe(metadata.lastOpenedAt);
+
+    // Metadata belonging to a different avatar is invalid and replaced.
+    await writeFile(
+      first.metadataPath,
+      JSON.stringify({ ...metadata, avatarId: "av_other" }),
+      "utf8",
+    );
+    const third = await runAvatar(["computer", avatar.id, "--json"], cwd);
+    expect(third.code).toBe(0);
+    expect((JSON.parse(third.out) as ComputerProvisionResult).created).toBe(true);
+    const replaced = JSON.parse(
+      await readFile(first.metadataPath, "utf8"),
+    ) as AvatarComputerMetadata;
+    expect(replaced.avatarId).toBe(avatar.id);
+    expect(replaced.kind).toBe(AVATAR_COMPUTER_KIND);
   });
 
   it("reports a corrupt store clearly and never overwrites it", async () => {
