@@ -1,14 +1,14 @@
 :root {
-  /* Google Material 3 ground: white surface, graphite ink, Google Blue.
+  /* Dirgha warm ground: parchment surface, espresso ink, terracotta accent.
      The palette below is the default light scheme; the dark scheme is the
-     same Material roles inverted. Both are fitted to WCAG AA at every text
+     same warm roles inverted. Both are fitted to WCAG AA at every text
      step, and the accent clears 4.5:1 on the dimmest surface it sits on. */
-  color: #1f1f1f;
-  background: #ffffff;
+  color: #191612;
+  background: #fbf8f1;
   color-scheme: light dark;
 
   /* The dimmed page behind a dialog, a drawer or a floating panel. */
-  --scrim: rgb(18 22 20 / 32%);
+  --scrim: rgb(25 18 14 / 32%);
 
   /* Appearance preferences (src/app/appearance.ts) override the four
      variables below on the root element. They are declared here so the app
@@ -91,61 +91,61 @@
      than reading CSS. The steps are 12 / 14 / 16 / 18 px — no custom property,
      because nothing here could consume one. */
 
-  /* Material 3 palette. Surfaces, ink and the Google Blue accent are stated
+  /* Dirgha warm palette. Surfaces, ink and the terracotta accent are stated
      as roles rather than raw colours so a component never has to know which
-     scheme is active. #0b57d0 is Google Blue 700; the dark scheme lifts the
-     same hue to #a8c7fa so it clears contrast on a near-black field. */
-  --surface-shell: #ffffff;
-  --surface-canvas: #ffffff;
-  --surface-sidebar: #f0f4f9;
-  --surface-sidebar-strong: #e9eef6;
-  --surface-raised: #f0f4f9;
-  --surface-overlay: rgb(255 255 255 / 94%);
-  --surface-hover: #e9eef6;
-  --surface-selected: #dde3ea;
-  --surface-user: #f0f4f9;
-  --surface-code: #f0f4f9;
-  --surface-inset: #f8fafd;
+     scheme is active. #963d2b is the terracotta accent; the dark scheme lifts
+     the same hue to #efb39c so it clears contrast on a near-black field. */
+  --surface-shell: #fbf8f1;
+  --surface-canvas: #fbf8f1;
+  --surface-sidebar: #f4efe4;
+  --surface-sidebar-strong: #ebe3d4;
+  --surface-raised: #fffdf8;
+  --surface-overlay: rgb(251 248 241 / 94%);
+  --surface-hover: #ebe3d4;
+  --surface-selected: #e2d8c6;
+  --surface-user: #f4efe4;
+  --surface-code: #f4efe4;
+  --surface-inset: #fffdf8;
 
   /* Hairlines are one physical pixel everywhere. Only the colour changes with
      the surface; the width is a single token so a dense display cannot turn
      some rules into 2px "highlights". */
   --hairline: 1px;
 
-  /* Ink ramp. The three steps sit near 16 / 9.7 / 6.3:1 against white, so
+  /* Ink ramp. The three steps sit near 16 / 9.7 / 6.3:1 against the paper, so
      10–12px labels stay legible without looking like body copy. */
-  --text-primary: #1f1f1f;
-  --text-secondary: #444746;
-  --text-tertiary: #5f6368;
+  --text-primary: #191612;
+  --text-secondary: #433c34;
+  --text-tertiary: #5a5147;
   --text-inverse: #ffffff;
   --text-on-accent: #ffffff;
 
-  --border-subtle: #e3e3e3;
-  --border-strong: #c4c7c5;
-  --border-emphasis: #8e918f;
+  --border-subtle: #e8dfd0;
+  --border-strong: #d8cdbc;
+  --border-emphasis: #a99e8c;
 
-  --signal: #0b57d0;
-  --signal-strong: #0842a0;
-  --signal-soft: rgb(11 87 208 / 12%);
-  --signal-faint: rgb(11 87 208 / 6%);
-  --success: #137333;
-  --success-soft: #e6f4ea;
-  --attention: #8f4c00;
-  --attention-soft: #fef7e0;
-  --danger: #b3261e;
-  --danger-soft: #fce8e6;
+  --signal: #963d2b;
+  --signal-strong: #7c3021;
+  --signal-soft: rgb(150 61 43 / 12%);
+  --signal-faint: rgb(150 61 43 / 6%);
+  --success: #1f6b43;
+  --success-soft: #e4efe6;
+  --attention: #7f4e0c;
+  --attention-soft: #f7ecd6;
+  --danger: #9a3b2b;
+  --danger-soft: #f6e3dd;
 
   /* The terminal keeps its own dark palette in both themes, the way an embedded
      terminal does everywhere else. It is stated here rather than inside the
      component because xterm takes its colours as JS config, not CSS — the
      values below and `theme:` in TerminalPanel.tsx have to agree or a seam
-     shows between the panel and the terminal inside it. These are Material's
-     dark surfaces, so the terminal reads as part of the app. */
-  --surface-terminal: #1e1f20;
-  --surface-terminal-raised: #282a2c;
-  --border-terminal: #444746;
-  --text-terminal: #e3e3e3;
-  --text-terminal-dim: #9aa0a6;
+     shows between the panel and the terminal inside it. These are the warm
+     espresso terminal surfaces, so the terminal reads as part of the app. */
+  --surface-terminal: #1b1712;
+  --surface-terminal-raised: #231f1a;
+  --border-terminal: #3b3329;
+  --text-terminal: #f4efe4;
+  --text-terminal-dim: #b9ae9d;
 
   --radius-2xs: 4px;
   --radius-xs: 6px;
@@ -166,11 +166,11 @@
   --ease-accelerate: cubic-bezier(0.3, 0, 1, 1);
 
   --shadow-soft:
-    0 1px 2px rgb(60 64 67 / 10%), 0 1px 3px 1px rgb(60 64 67 / 6%);
+    0 1px 2px rgb(60 46 33 / 10%), 0 1px 3px 1px rgb(60 46 33 / 6%);
   --shadow-float:
-    0 4px 8px 3px rgb(60 64 67 / 8%), 0 1px 3px rgb(60 64 67 / 12%);
+    0 4px 8px 3px rgb(60 46 33 / 8%), 0 1px 3px rgb(60 46 33 / 12%);
   --shadow-menu:
-    0 8px 24px rgb(60 64 67 / 14%), 0 2px 6px rgb(60 64 67 / 10%);
+    0 8px 24px rgb(60 46 33 / 14%), 0 2px 6px rgb(60 46 33 / 10%);
 }
 
 /* System preference. The :not() lets an explicit light choice win here,
@@ -178,41 +178,41 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    color: #e3e3e3;
-    background: #131314;
+    color: #f4efe4;
+    background: #191612;
 
-    --surface-shell: #131314;
-    --surface-canvas: #131314;
-    --surface-sidebar: #1e1f20;
-    --surface-sidebar-strong: #282a2c;
-    --surface-raised: #282a2c;
-    --surface-overlay: rgb(30 31 32 / 94%);
-    --surface-hover: #2d2f31;
-    --surface-selected: #37393b;
-    --surface-user: #1e1f20;
-    --surface-code: #1e1f20;
-    --surface-inset: #1a1b1c;
+    --surface-shell: #191612;
+    --surface-canvas: #191612;
+    --surface-sidebar: #231f1a;
+    --surface-sidebar-strong: #2c2721;
+    --surface-raised: #2c2721;
+    --surface-overlay: rgb(25 22 18 / 94%);
+    --surface-hover: #322c25;
+    --surface-selected: #3b342b;
+    --surface-user: #231f1a;
+    --surface-code: #1b1712;
+    --surface-inset: #231f1a;
 
-    --text-primary: #e3e3e3;
-    --text-secondary: #c4c7c5;
-    --text-tertiary: #9ea4aa;
-    --text-inverse: #131314;
-    --text-on-accent: #062e6f;
+    --text-primary: #f4efe4;
+    --text-secondary: #d6cdbf;
+    --text-tertiary: #b9ae9d;
+    --text-inverse: #191612;
+    --text-on-accent: #2a140d;
 
-    --border-subtle: #2d2f31;
-    --border-strong: #444746;
-    --border-emphasis: #8e918f;
+    --border-subtle: #332d26;
+    --border-strong: #4a4136;
+    --border-emphasis: #8c7f6c;
 
-    --signal: #a8c7fa;
-    --signal-strong: #d3e3fd;
-    --signal-soft: rgb(168 199 250 / 16%);
-    --signal-faint: rgb(168 199 250 / 8%);
-    --success: #6dd58c;
-    --success-soft: rgb(109 213 140 / 14%);
-    --attention: #fdd663;
-    --attention-soft: rgb(253 214 99 / 14%);
-    --danger: #f2b8b5;
-    --danger-soft: rgb(242 184 181 / 14%);
+    --signal: #efb39c;
+    --signal-strong: #f7cbb9;
+    --signal-soft: rgb(239 179 156 / 16%);
+    --signal-faint: rgb(239 179 156 / 8%);
+    --success: #8fcf9f;
+    --success-soft: rgb(143 207 159 / 14%);
+    --attention: #e8c07a;
+    --attention-soft: rgb(232 192 122 / 14%);
+    --danger: #f0a79c;
+    --danger-soft: rgb(240 167 156 / 14%);
 
     --shadow-soft: 0 1px 2px rgb(0 0 0 / 30%), 0 1px 3px 1px rgb(0 0 0 / 18%);
     --shadow-float:
@@ -237,41 +237,41 @@
    twice — tokens.test.ts fails if the two ever disagree. */
 :root[data-theme="dark"] {
     color-scheme: dark;
-    color: #e3e3e3;
-    background: #131314;
+    color: #f4efe4;
+    background: #191612;
 
-    --surface-shell: #131314;
-    --surface-canvas: #131314;
-    --surface-sidebar: #1e1f20;
-    --surface-sidebar-strong: #282a2c;
-    --surface-raised: #282a2c;
-    --surface-overlay: rgb(30 31 32 / 94%);
-    --surface-hover: #2d2f31;
-    --surface-selected: #37393b;
-    --surface-user: #1e1f20;
-    --surface-code: #1e1f20;
-    --surface-inset: #1a1b1c;
+    --surface-shell: #191612;
+    --surface-canvas: #191612;
+    --surface-sidebar: #231f1a;
+    --surface-sidebar-strong: #2c2721;
+    --surface-raised: #2c2721;
+    --surface-overlay: rgb(25 22 18 / 94%);
+    --surface-hover: #322c25;
+    --surface-selected: #3b342b;
+    --surface-user: #231f1a;
+    --surface-code: #1b1712;
+    --surface-inset: #231f1a;
 
-    --text-primary: #e3e3e3;
-    --text-secondary: #c4c7c5;
-    --text-tertiary: #9ea4aa;
-    --text-inverse: #131314;
-    --text-on-accent: #062e6f;
+    --text-primary: #f4efe4;
+    --text-secondary: #d6cdbf;
+    --text-tertiary: #b9ae9d;
+    --text-inverse: #191612;
+    --text-on-accent: #2a140d;
 
-    --border-subtle: #2d2f31;
-    --border-strong: #444746;
-    --border-emphasis: #8e918f;
+    --border-subtle: #332d26;
+    --border-strong: #4a4136;
+    --border-emphasis: #8c7f6c;
 
-    --signal: #a8c7fa;
-    --signal-strong: #d3e3fd;
-    --signal-soft: rgb(168 199 250 / 16%);
-    --signal-faint: rgb(168 199 250 / 8%);
-    --success: #6dd58c;
-    --success-soft: rgb(109 213 140 / 14%);
-    --attention: #fdd663;
-    --attention-soft: rgb(253 214 99 / 14%);
-    --danger: #f2b8b5;
-    --danger-soft: rgb(242 184 181 / 14%);
+    --signal: #efb39c;
+    --signal-strong: #f7cbb9;
+    --signal-soft: rgb(239 179 156 / 16%);
+    --signal-faint: rgb(239 179 156 / 8%);
+    --success: #8fcf9f;
+    --success-soft: rgb(143 207 159 / 14%);
+    --attention: #e8c07a;
+    --attention-soft: rgb(232 192 122 / 14%);
+    --danger: #f0a79c;
+    --danger-soft: rgb(240 167 156 / 14%);
 
     --shadow-soft: 0 1px 2px rgb(0 0 0 / 30%), 0 1px 3px 1px rgb(0 0 0 / 18%);
     --shadow-float:
@@ -320,10 +320,10 @@
   --border-strong: #cdc5b3;
   --border-emphasis: #a9a08c;
 
-  --signal: #4c569d;
-  --signal-strong: #464f8d;
-  --signal-soft: rgb(84 94 165 / 15%);
-  --signal-faint: rgb(84 94 165 / 8%);
+  --signal: #8a4227;
+  --signal-strong: #6f3420;
+  --signal-soft: rgb(138 66 39 / 15%);
+  --signal-faint: rgb(138 66 39 / 8%);
   --success: #3e644b;
   --success-soft: #e4ece4;
   --attention: #7d5320;
@@ -338,44 +338,44 @@
     0 18px 42px rgb(61 50 32 / 18%), 0 3px 10px rgb(61 50 32 / 9%);
 }
 
-/* Midnight — cooler and deeper than the default dark. */
+/* Midnight — deeper warm espresso and charcoal than the default dark. */
 :root[data-theme="midnight"] {
   color-scheme: dark;
-  color: #e8edf5;
-  background: #0a0d12;
+  color: #f4efe4;
+  background: #14110e;
 
-  --surface-shell: #0a0d12;
-  --surface-canvas: #101520;
-  --surface-sidebar: #0d1119;
-  --surface-sidebar-strong: #131926;
-  --surface-raised: #161c28;
-  --surface-overlay: rgb(16 21 32 / 90%);
-  --surface-hover: #1c2432;
-  --surface-selected: #232c3d;
-  --surface-user: #1a2130;
-  --surface-code: #0d1119;
-  --surface-inset: #0b0f16;
+  --surface-shell: #14110e;
+  --surface-canvas: #1b1613;
+  --surface-sidebar: #171310;
+  --surface-sidebar-strong: #1f1a15;
+  --surface-raised: #241e19;
+  --surface-overlay: rgb(27 22 19 / 90%);
+  --surface-hover: #2a241e;
+  --surface-selected: #332c25;
+  --surface-user: #201b16;
+  --surface-code: #171310;
+  --surface-inset: #1a1512;
 
-  --text-primary: #e8edf5;
-  --text-secondary: #a8b2c4;
-  --text-tertiary: #8d97a7;
-  --text-inverse: #0d1119;
-  --text-on-accent: #0b1220;
+  --text-primary: #f4efe4;
+  --text-secondary: #d6cdbf;
+  --text-tertiary: #b9ae9d;
+  --text-inverse: #14110e;
+  --text-on-accent: #2a140d;
 
-  --border-subtle: #1e2734;
-  --border-strong: #2c3646;
-  --border-emphasis: #48566b;
+  --border-subtle: #2e2821;
+  --border-strong: #443c33;
+  --border-emphasis: #7d7262;
 
-  --signal: #7c9cff;
-  --signal-strong: #9db3ff;
-  --signal-soft: rgb(124 156 255 / 17%);
-  --signal-faint: rgb(124 156 255 / 9%);
-  --success: #5fbf9a;
-  --success-soft: rgb(95 191 154 / 16%);
-  --attention: #d99a5c;
-  --attention-soft: rgb(217 154 92 / 15%);
-  --danger: #e8808a;
-  --danger-soft: rgb(232 128 138 / 15%);
+  --signal: #f0b98a;
+  --signal-strong: #f7cbb9;
+  --signal-soft: rgb(240 185 138 / 17%);
+  --signal-faint: rgb(240 185 138 / 9%);
+  --success: #8fcf9f;
+  --success-soft: rgb(143 207 159 / 16%);
+  --attention: #e8c07a;
+  --attention-soft: rgb(232 192 122 / 15%);
+  --danger: #f0a79c;
+  --danger-soft: rgb(240 167 156 / 15%);
 
   --shadow-soft: 0 1px 2px rgb(0 0 0 / 22%);
   --shadow-float:
@@ -437,7 +437,7 @@
     0 18px 42px rgb(60 45 32 / 18%), 0 3px 10px rgb(60 45 32 / 9%);
 }
 
-/* Sand Dark — slate ground, the same terracotta lifted for a dark field. */
+/* Sand Dark — charcoal ground, the same terracotta lifted for a dark field. */
 :root[data-theme="sand-dark"] {
   color-scheme: dark;
   color: #f5f4ef;
@@ -516,10 +516,10 @@
   --border-strong: #4a4a4a;
   --border-emphasis: #000000;
 
-  --signal: #0033cc;
-  --signal-strong: #002499;
-  --signal-soft: rgb(0 51 204 / 18%);
-  --signal-faint: rgb(0 51 204 / 9%);
+  --signal: #752c1c;
+  --signal-strong: #5c2215;
+  --signal-soft: rgb(117 44 28 / 18%);
+  --signal-faint: rgb(117 44 28 / 9%);
   --success: #005c33;
   --success-soft: #d6ebe0;
   --attention: #7a4000;
