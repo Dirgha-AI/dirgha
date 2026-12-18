@@ -9,6 +9,7 @@ import { badRequest, gone, notFound } from "../http/errors.ts";
 import { requireCsrf, requireIdentity, requireWorkspaceRole } from "../http/guards.ts";
 import type { Router } from "../http/router.ts";
 import { ROLE_RANK, type ApprovalNotify, type ApprovalStatus, type Role } from "../types.ts";
+import { applyApprovedCaptainAction, type CaptainApplyResult } from "../avatars/captain-apply.ts";
 import { sendApprovalEmail } from "./notify.ts";
 import {
   assertMayDecide,
@@ -167,7 +168,22 @@ export function registerApprovalRoutes(router: Router, ctx: AppContext): void {
 
     const approval = toApprovalDto(outcome.approval, now);
     publishApprovalEvent(request, "approval.decided", approval.workspaceId, approval);
-    return { body: { approval } };
+
+    // Only an approved decision may touch an Avatar. Refusals never call the
+    // applier; non-captain approvals report that they are not captain actions.
+    let applied: CaptainApplyResult;
+    if (outcome.approval.status !== "approved") {
+      applied = { applied: false, error: "not_approved" };
+    } else if (outcome.approval.tool !== "avatar.captain") {
+      applied = { applied: false, error: "not_captain_action" };
+    } else {
+      applied = applyApprovedCaptainAction(request.repo, outcome.approval, now.toISOString());
+      publishApprovalEvent(request, "approval.applied", approval.workspaceId, {
+        approvalId: approval.id,
+        ...applied,
+      });
+    }
+    return { body: { approval, applied } };
   });
 
   router.get("/api/v1/events", async (request) => {
