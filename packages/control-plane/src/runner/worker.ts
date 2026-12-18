@@ -15,6 +15,7 @@ import type {
   ExecutorResult,
   RunOutcome,
   RunnerApi,
+  RunnerAvatar,
   RunnerConfig,
   RunnerExecutor,
 } from "./types.ts";
@@ -53,6 +54,21 @@ function redactSecrets(message: string, secrets: (string | undefined)[]): string
   return redacted;
 }
 
+function narrowAvatar(value: unknown): RunnerAvatar | null {
+  if (typeof value !== "object" || value === null) return null;
+  const record = value as Record<string, unknown>;
+  if (typeof record.id !== "string" || record.id.length === 0) return null;
+  const str = (key: string): string => (typeof record[key] === "string" ? (record[key] as string) : "");
+  return {
+    id: record.id,
+    name: str("name"),
+    role: str("role"),
+    instructions: str("instructions"),
+    model: str("model"),
+    status: str("status"),
+  };
+}
+
 export interface HttpRunnerApiOptions {
   baseUrl: string;
   workspaceId: string;
@@ -78,7 +94,7 @@ export class HttpRunnerApi implements RunnerApi {
   }
 
   private async request<T>(
-    method: "GET" | "POST",
+    method: "GET" | "POST" | "PATCH",
     url: string,
     body?: unknown,
     leaseToken?: string,
@@ -184,6 +200,53 @@ export class HttpRunnerApi implements RunnerApi {
       leaseToken,
     );
   }
+
+  async getAvatar(avatarId: string): Promise<RunnerAvatar | null> {
+    try {
+      const data = await this.request<{ avatar?: unknown }>(
+        "GET",
+        this.workspacePath(`/avatars/${encodeURIComponent(avatarId)}`),
+      );
+      return narrowAvatar(data?.avatar);
+    } catch (error) {
+      if (error instanceof Error && error.message.startsWith("HTTP 404")) return null;
+      throw error;
+    }
+  }
+
+  async updateAvatarStatus(avatarId: string, status: "working" | "idle"): Promise<void> {
+    await this.request(
+      "PATCH",
+      this.workspacePath(`/avatars/${encodeURIComponent(avatarId)}`),
+      { status },
+    );
+  }
+
+  async writeMemory(avatarId: string, content: string, category: "fact" | "decision" = "fact"): Promise<void> {
+    await this.request(
+      "POST",
+      this.workspacePath(`/avatars/${encodeURIComponent(avatarId)}/memories`),
+      { content, category: category ?? "fact" },
+    );
+  }
+
+  async registerRunner(name: string, capabilities: string[]): Promise<string | null> {
+    const data = await this.request<{ runner?: { id?: unknown } | null }>(
+      "POST",
+      this.workspacePath("/runners/register"),
+      { name, capabilities },
+    );
+    const id = data?.runner?.id;
+    return typeof id === "string" && id.length > 0 ? id : null;
+  }
+
+  async heartbeatRunner(runnerId: string, status: "online" | "busy" | "offline"): Promise<void> {
+    await this.request(
+      "POST",
+      this.workspacePath(`/runners/${encodeURIComponent(runnerId)}/heartbeat`),
+      { status },
+    );
+  }
 }
 
 type ExecutionSettled =
@@ -195,6 +258,8 @@ export class DurableRunner {
   private readonly executor: RunnerExecutor;
   private readonly config: RunnerConfig;
   private readonly nowIso: () => string;
+  private runnerId: string | null = null;
+  private registrationAttempted = false;
 
   constructor(
     api: RunnerApi,
@@ -220,11 +285,27 @@ export class DurableRunner {
     return nonNegativeInt(this.config.pollIntervalMs, DEFAULT_POLL_INTERVAL_MS);
   }
 
+  /** Best-effort, once per instance: register this worker with the runner registry. */
+  private async ensureRegistered(): Promise<string | null> {
+    if (this.config.autoRegister === false) return null;
+    if (!this.registrationAttempted) {
+      this.registrationAttempted = true;
+      try {
+        const id = await this.api.registerRunner(this.config.owner, ["automations"]);
+        this.runnerId = typeof id === "string" && id.length > 0 ? id : null;
+      } catch {
+        this.runnerId = null;
+      }
+    }
+    return this.runnerId;
+  }
+
   async runOnce(): Promise<RunOutcome> {
     const externalSignal = this.config.signal;
     if (externalSignal?.aborted) return { outcome: "idle" };
 
     const leaseMs = this.leaseMs();
+    await this.ensureRegistered();
     const claimed = await this.api.claim({ owner: this.config.owner, leaseMs });
     const run = claimed.run;
     const leaseToken = claimed.leaseToken;
@@ -237,6 +318,8 @@ export class DurableRunner {
     let externalListener: (() => void) | null = null;
     let abortListener: (() => void) | null = null;
     let resolveAbort: ((value: { aborted: true }) => void) | null = null;
+    let workingAvatarId: string | null = null;
+    let runnerMarkedBusy = false;
 
     const stopHeartbeat = () => {
       if (timer !== null) {
@@ -276,6 +359,27 @@ export class DurableRunner {
     try {
       const automation = await this.api.getAutomation(run.automationId);
 
+      // Best-effort avatar loading: a bound Avatar supplies instructions and
+      // model to the executor and is marked working for the duration of the run.
+      let avatar: RunnerAvatar | null = null;
+      const avatarId =
+        typeof automation?.avatarId === "string" && automation.avatarId.length > 0 ? automation.avatarId : null;
+      if (avatarId) {
+        try {
+          avatar = await this.api.getAvatar(avatarId);
+        } catch {
+          avatar = null;
+        }
+        if (avatar) {
+          try {
+            await this.api.updateAvatarStatus(avatar.id, "working");
+            workingAvatarId = avatar.id;
+          } catch {
+            // Status is advisory; never abort the run for it.
+          }
+        }
+      }
+
       await heartbeat();
       if (leaseLost) return { outcome: "lease_conflict", runId: run.id };
       if (controller.signal.aborted) return this.abortedOutcome(run, leaseLost);
@@ -299,6 +403,15 @@ export class DurableRunner {
       }
       if (leaseLost) return { outcome: "lease_conflict", runId: run.id };
       if (controller.signal.aborted) return this.abortedOutcome(run, leaseLost);
+
+      if (this.runnerId) {
+        runnerMarkedBusy = true;
+        try {
+          await this.api.heartbeatRunner(this.runnerId, "busy");
+        } catch {
+          // Runner presence is advisory; never fail the run for it.
+        }
+      }
 
       const onCheckpoint = async (...args: unknown[]): Promise<void> => {
         const explicitSeq = args.length >= 2 && typeof args[0] === "number" ? args[0] : null;
@@ -326,6 +439,7 @@ export class DurableRunner {
         .execute({
           run,
           automation,
+          avatar,
           checkpoint: run.checkpoint,
           onCheckpoint,
           signal: controller.signal,
@@ -352,11 +466,21 @@ export class DurableRunner {
           if (error instanceof LeaseConflictError) return { outcome: "lease_conflict", runId: run.id };
           throw error;
         }
+        const output = raced.result.output;
+        if (avatar && typeof output === "string" && output.trim().length > 0) {
+          const label = automation?.name ?? run.automationId;
+          const content = `Automation "${label}": ${output.trim().slice(0, 480)}`;
+          try {
+            await this.api.writeMemory(avatar.id, content, "fact");
+          } catch {
+            // Memory write-back is best-effort; completion already succeeded.
+          }
+        }
         return {
           outcome: "succeeded",
           runId: run.id,
           attempt: run.attempt,
-          ...(raced.result.output !== undefined ? { output: raced.result.output } : {}),
+          ...(output !== undefined ? { output } : {}),
         };
       }
 
@@ -373,9 +497,26 @@ export class DurableRunner {
         retryable = true;
       } else {
         const result = raced.result;
-        error = result.error ?? "executor_failed";
-        errorClass = result.errorClass ?? "executor";
-        retryable = result.retryable === true;
+        if (result.status === "failed" && result.errorClass === "approval_required") {
+          // Durable wait: record the waiting checkpoint and requeue as a
+          // retryable approval_required failure so the run awaits approval.
+          seq += 1;
+          try {
+            await this.api.checkpoint(run.id, leaseToken, seq, {
+              phase: "waiting",
+              errorClass: "approval_required",
+            });
+          } catch (checkpointError) {
+            if (!(checkpointError instanceof LeaseConflictError)) throw checkpointError;
+          }
+          error = result.error ?? "approval_required";
+          errorClass = "approval_required";
+          retryable = true;
+        } else {
+          error = result.error ?? "executor_failed";
+          errorClass = result.errorClass ?? "executor";
+          retryable = result.retryable === true;
+        }
         if (
           typeof result.retryAfterMs === "number" &&
           Number.isFinite(result.retryAfterMs) &&
@@ -412,6 +553,20 @@ export class DurableRunner {
       throw error;
     } finally {
       stopHeartbeat();
+      if (workingAvatarId !== null) {
+        try {
+          await this.api.updateAvatarStatus(workingAvatarId, "idle");
+        } catch {
+          // Best-effort status reset, even on failure, abort or lease conflict.
+        }
+      }
+      if (runnerMarkedBusy && this.runnerId) {
+        try {
+          await this.api.heartbeatRunner(this.runnerId, "online");
+        } catch {
+          // Best-effort runner heartbeat; never mask the run outcome.
+        }
+      }
       if (externalSignal && externalListener) externalSignal.removeEventListener("abort", externalListener);
       if (abortListener) controller.signal.removeEventListener("abort", abortListener);
     }

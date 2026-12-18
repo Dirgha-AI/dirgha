@@ -1,7 +1,20 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { CommandExecutor, HttpExecutor, MockExecutor } from "../src/runner/executors.ts";
-import type { ExecutorInput, ExecutorResult } from "../src/runner/executors.ts";
+import type { ExecutorInput, ExecutorResult, RunnerAvatar } from "../src/runner/executors.ts";
+import { createExecutorFromConfig } from "../src/runner/cli.ts";
+
+function makeAvatar(overrides: Partial<RunnerAvatar> = {}): RunnerAvatar {
+  return {
+    id: "avt_test",
+    name: "Ada",
+    role: "Release Captain",
+    instructions: "Always verify every gate before reporting.",
+    model: "avatar-model",
+    status: "idle",
+    ...overrides,
+  };
+}
 
 function makeInput(prompt: string | null, extra: Partial<ExecutorInput> = {}): ExecutorInput {
   return {
@@ -243,4 +256,125 @@ test("HttpExecutor maps timeout aborts to retryable timeout", async () => {
   assert.equal(result.errorClass, "timeout");
   assert.equal(result.retryable, true);
   assert.ok(elapsed < 1000, `timeout took ${elapsed}ms`);
+});
+
+test("CommandExecutor prefixes avatar context to the stdin prompt", async () => {
+  const script = "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>{console.log('GOT:'+d)})";
+  const executor = new CommandExecutor({
+    command: process.execPath,
+    args: ["-e", script],
+    promptVia: "stdin",
+  });
+  const avatar = makeAvatar();
+  const result = await executor.execute(makeInput("check release", { avatar }));
+  assert.equal(result.status, "succeeded");
+  assert.equal(
+    result.output?.trim(),
+    "GOT:You are Ada (Release Captain).\nAlways verify every gate before reporting.\n\nRoutine:\ncheck release",
+  );
+
+  const missing = await executor.execute(makeInput(null, { avatar }));
+  assert.deepEqual(missing, {
+    status: "failed",
+    error: "no_automation",
+    errorClass: "no_automation",
+    retryable: false,
+  });
+});
+
+test("HttpExecutor uses the avatar model and instructions with fallbacks", async () => {
+  const bodies: Array<{ model: string; messages: Array<{ role: string; content: string }> }> = [];
+  const fetchImpl = (async (_url: string | URL | Request, init?: RequestInit) => {
+    bodies.push(JSON.parse(String(init?.body)));
+    return new Response(JSON.stringify({ choices: [{ message: { content: "ok" } }] }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  }) as typeof fetch;
+
+  const executor = new HttpExecutor({
+    baseUrl: "https://router.example/v1",
+    model: "fallback-model",
+    systemPrompt: "fallback prompt",
+    fetchImpl,
+  });
+  const avatar = makeAvatar();
+  const result = await executor.execute(makeInput("routine prompt", { avatar }));
+  assert.deepEqual(result, { status: "succeeded", output: "ok" });
+  assert.equal(bodies[0].model, "avatar-model");
+  assert.deepEqual(bodies[0].messages, [
+    { role: "system", content: "Always verify every gate before reporting." },
+    { role: "user", content: "routine prompt" },
+  ]);
+
+  const blankAvatar = makeAvatar({ model: "", instructions: "" });
+  await executor.execute(makeInput("routine prompt", { avatar: blankAvatar }));
+  assert.equal(bodies[1].model, "fallback-model");
+  assert.deepEqual(bodies[1].messages, [
+    { role: "system", content: "fallback prompt" },
+    { role: "user", content: "routine prompt" },
+  ]);
+
+  await executor.execute(makeInput("routine prompt", { avatar: null }));
+  assert.equal(bodies[2].model, "fallback-model");
+  assert.deepEqual(bodies[2].messages, [
+    { role: "system", content: "fallback prompt" },
+    { role: "user", content: "routine prompt" },
+  ]);
+});
+
+test("createExecutorFromConfig builds command and http executors without running them", async () => {
+  const commandDefault = await createExecutorFromConfig({}, {});
+  assert.ok(commandDefault instanceof CommandExecutor);
+  assert.equal(typeof commandDefault.execute, "function");
+
+  const commandWithFlags = await createExecutorFromConfig(
+    {
+      "--executor": "command",
+      "--command": process.execPath,
+      "--args": JSON.stringify(["-e", "process.exit(0)"]),
+      "--cwd": process.cwd(),
+      "--timeout-ms": "5000",
+    },
+    {},
+  );
+  assert.ok(commandWithFlags instanceof CommandExecutor);
+
+  const httpFromFlags = await createExecutorFromConfig(
+    {
+      "--executor": "http",
+      "--model": "test-model",
+      "--model-base-url": "https://router.example/v1",
+      "--model-api-key": "sk-test",
+      "--system-prompt": "be brief",
+      "--timeout-ms": "2500",
+    },
+    {},
+  );
+  assert.ok(httpFromFlags instanceof HttpExecutor);
+
+  const httpFromEnv = await createExecutorFromConfig(
+    {},
+    {
+      DIRGHA_RUNNER_EXECUTOR: "http",
+      DIRGHA_RUNNER_MODEL: "test-model",
+      DIRGHA_MODEL_BASE_URL: "https://router.example/v1",
+      DIRGHA_MODEL_API_KEY: "sk-test",
+      DIRGHA_RUNNER_SYSTEM_PROMPT: "be brief",
+    },
+  );
+  assert.ok(httpFromEnv instanceof HttpExecutor);
+
+  const httpFromBareFlags = await createExecutorFromConfig(
+    { executor: "http", model: "test-model", "model-base-url": "https://router.example/v1" },
+    {},
+  );
+  assert.ok(httpFromBareFlags instanceof HttpExecutor);
+
+  await assert.rejects(() => createExecutorFromConfig({ "--executor": "http" }, {}), /Missing model base URL/);
+  await assert.rejects(() => createExecutorFromConfig({ "--executor": "other" }, {}), /command or http/);
+  await assert.rejects(
+    () => createExecutorFromConfig({ "--executor": "command", "--timeout-ms": "0" }, {}),
+    /positive integer/,
+  );
 });

@@ -29,7 +29,17 @@ export interface AutomationDto {
   id: string;
   name: string;
   prompt: string;
+  avatarId?: string | null;
   [k: string]: unknown;
+}
+
+export interface RunnerAvatar {
+  id: string;
+  name: string;
+  role: string;
+  instructions: string;
+  model: string;
+  status: string;
 }
 
 export interface CheckpointCallback {
@@ -40,6 +50,7 @@ export interface CheckpointCallback {
 export interface ExecutorInput {
   run: AutomationRunDto;
   automation: AutomationDto | null;
+  avatar?: RunnerAvatar | null;
   checkpoint: unknown;
   onCheckpoint: CheckpointCallback;
   signal?: AbortSignal;
@@ -74,6 +85,11 @@ export interface RunnerApi {
       retryAfterMs?: number;
     },
   ): Promise<void>;
+  getAvatar(avatarId: string): Promise<RunnerAvatar | null>;
+  updateAvatarStatus(avatarId: string, status: "working" | "idle"): Promise<void>;
+  writeMemory(avatarId: string, content: string, category?: "fact" | "decision"): Promise<void>;
+  registerRunner(name: string, capabilities: string[]): Promise<string | null>;
+  heartbeatRunner(runnerId: string, status: "online" | "busy" | "offline"): Promise<void>;
 }
 
 export interface RunnerConfig {
@@ -84,6 +100,7 @@ export interface RunnerConfig {
   leaseMs?: number;
   heartbeatIntervalMs?: number;
   pollIntervalMs?: number;
+  autoRegister?: boolean;
   signal?: AbortSignal;
 }
 

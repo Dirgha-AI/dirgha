@@ -13,9 +13,19 @@ export interface CheckpointCallback {
   (seq: number, state: unknown): Promise<void>;
 }
 
+export interface RunnerAvatar {
+  id: string;
+  name: string;
+  role: string;
+  instructions: string;
+  model: string;
+  status: string;
+}
+
 export interface ExecutorInput {
   run: unknown;
   automation: { id: string; name: string; prompt: string } | null;
+  avatar?: RunnerAvatar | null;
   checkpoint: unknown;
   onCheckpoint: CheckpointCallback;
   signal?: AbortSignal;
@@ -52,6 +62,17 @@ function promptFrom(input: ExecutorInput): string | null {
   const automation = input.automation;
   if (!automation) return null;
   return typeof automation.prompt === "string" ? automation.prompt : "";
+}
+
+function commandPromptFrom(input: ExecutorInput): string | null {
+  const routine = promptFrom(input);
+  if (routine === null) return null;
+  const avatar = input.avatar;
+  if (!avatar) return routine;
+  const name = typeof avatar.name === "string" ? avatar.name : "";
+  const role = typeof avatar.role === "string" ? avatar.role : "";
+  const instructions = typeof avatar.instructions === "string" ? avatar.instructions : "";
+  return `You are ${name} (${role}).\n${instructions}\n\nRoutine:\n${routine}`;
 }
 
 function redact(text: string, secret: string | undefined): string {
@@ -101,7 +122,7 @@ export class CommandExecutor implements RunnerExecutor {
   }
 
   execute(input: ExecutorInput): Promise<ExecutorResult> {
-    const prompt = promptFrom(input);
+    const prompt = commandPromptFrom(input);
     if (prompt === null) return Promise.resolve(noAutomationResult());
 
     if (input.signal?.aborted) {
@@ -307,13 +328,20 @@ export class HttpExecutor implements RunnerExecutor {
       ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}),
     };
     const messages: Array<{ role: string; content: string }> = [];
-    if (this.options.systemPrompt) {
-      messages.push({ role: "system", content: this.options.systemPrompt });
+    const avatar = input.avatar ?? null;
+    const model =
+      avatar && typeof avatar.model === "string" && avatar.model.length > 0 ? avatar.model : this.options.model;
+    const systemPrompt =
+      avatar && typeof avatar.instructions === "string" && avatar.instructions.length > 0
+        ? avatar.instructions
+        : this.options.systemPrompt;
+    if (systemPrompt) {
+      messages.push({ role: "system", content: systemPrompt });
     }
     messages.push({ role: "user", content: prompt });
 
     const body = JSON.stringify({
-      model: this.options.model,
+      model,
       messages,
       stream: false,
     });

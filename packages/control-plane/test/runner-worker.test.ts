@@ -12,6 +12,7 @@ import type {
   ExecutorInput,
   ExecutorResult,
   RunnerApi,
+  RunnerAvatar,
   RunnerExecutor,
 } from "../src/runner/types.ts";
 import { DurableRunner, HttpRunnerApi, LeaseConflictError } from "../src/runner/worker.ts";
@@ -56,6 +57,18 @@ class FakeApi implements RunnerApi {
   heartbeats: { runId: string; leaseToken: string; extendMs: number }[] = [];
   checkpoints: { runId: string; leaseToken: string; seq: number; state: unknown }[] = [];
   completes: { runId: string; leaseToken: string; body: CompleteBody }[] = [];
+  avatar: RunnerAvatar | null = null;
+  avatarStatuses: { avatarId: string; status: "working" | "idle" }[] = [];
+  memories: { avatarId: string; content: string; category: "fact" | "decision" }[] = [];
+  registered: { name: string; capabilities: string[] }[] = [];
+  runnerHeartbeats: { runnerId: string; status: "online" | "busy" | "offline" }[] = [];
+  registerResultId: string | null = "rtr_test_1";
+  registerError = false;
+  getAvatarError = false;
+  updateAvatarStatusError = false;
+  writeMemoryError = false;
+  heartbeatRunnerError = false;
+  getAvatarCalls = 0;
   completeConflict = false;
   heartbeatConflict = false;
   conflictOnHeartbeatCall: number | null = null;
@@ -106,6 +119,44 @@ class FakeApi implements RunnerApi {
     this.events.push(`complete:${body.status}`);
     if (this.completeConflict) throw new LeaseConflictError("lease_conflict");
   }
+
+  async getAvatar(avatarId: string): Promise<RunnerAvatar | null> {
+    this.calls.push({ method: "getAvatar", args: [avatarId] });
+    this.events.push("getAvatar");
+    this.getAvatarCalls += 1;
+    if (this.getAvatarError) throw new Error("getAvatar failed");
+    if (!this.avatar || this.avatar.id !== avatarId) return null;
+    return { ...this.avatar };
+  }
+
+  async updateAvatarStatus(avatarId: string, status: "working" | "idle"): Promise<void> {
+    this.calls.push({ method: "updateAvatarStatus", args: [avatarId, status] });
+    this.events.push(`avatarStatus:${status}`);
+    if (this.updateAvatarStatusError) throw new Error("updateAvatarStatus failed");
+    this.avatarStatuses.push({ avatarId, status });
+  }
+
+  async writeMemory(avatarId: string, content: string, category: "fact" | "decision" = "fact"): Promise<void> {
+    this.calls.push({ method: "writeMemory", args: [avatarId, content, category] });
+    this.events.push("writeMemory");
+    if (this.writeMemoryError) throw new Error("writeMemory failed");
+    this.memories.push({ avatarId, content, category });
+  }
+
+  async registerRunner(name: string, capabilities: string[]): Promise<string | null> {
+    this.calls.push({ method: "registerRunner", args: [name, capabilities] });
+    this.registered.push({ name, capabilities });
+    this.events.push("registerRunner");
+    if (this.registerError) throw new Error("registerRunner failed");
+    return this.registerResultId;
+  }
+
+  async heartbeatRunner(runnerId: string, status: "online" | "busy" | "offline"): Promise<void> {
+    this.calls.push({ method: "heartbeatRunner", args: [runnerId, status] });
+    this.runnerHeartbeats.push({ runnerId, status });
+    this.events.push(`runnerHeartbeat:${status}`);
+    if (this.heartbeatRunnerError) throw new Error("heartbeatRunner failed");
+  }
 }
 
 class FakeExecutor implements RunnerExecutor {
@@ -141,6 +192,18 @@ function makeRunner(api: FakeApi, executor: RunnerExecutor, overrides: Record<st
     },
     () => "2026-12-18T00:00:02.000Z",
   );
+}
+
+function makeAvatar(overrides: Partial<RunnerAvatar> = {}): RunnerAvatar {
+  return {
+    id: "avt_1",
+    name: "Ada",
+    role: "Release Captain",
+    instructions: "Verify every gate before reporting.",
+    model: "avatar-model",
+    status: "idle",
+    ...overrides,
+  };
 }
 
 describe("DurableRunner.runOnce", () => {
@@ -382,6 +445,254 @@ describe("DurableRunner.runOnce", () => {
   });
 });
 
+describe("DurableRunner avatar, runner registry, memory and durable waits", () => {
+  it("loads the bound avatar, marks working then idle, passes it to the executor and writes memory on success", async () => {
+    const api = new FakeApi();
+    api.run = makeRun();
+    api.automation = { id: "auto_1", name: "Release sweep", prompt: "check gates", avatarId: "avt_1" };
+    api.avatar = makeAvatar();
+    const executor = new FakeExecutor(async (input) => {
+      assert.equal(input.avatar?.id, "avt_1");
+      assert.equal(input.avatar?.instructions, "Verify every gate before reporting.");
+      return { status: "succeeded", output: "  all gates green  " };
+    });
+    const runner = makeRunner(api, executor, { autoRegister: false });
+
+    const outcome = await runner.runOnce();
+    assert.deepEqual(outcome, { outcome: "succeeded", runId: "arun_1", attempt: 1, output: "  all gates green  " });
+
+    assert.deepEqual(
+      api.avatarStatuses.map((entry) => `${entry.avatarId}:${entry.status}`),
+      ["avt_1:working", "avt_1:idle"],
+    );
+    assert.equal(api.memories.length, 1);
+    assert.deepEqual(api.memories[0], {
+      avatarId: "avt_1",
+      content: 'Automation "Release sweep": all gates green',
+      category: "fact",
+    });
+
+    const workingIdx = api.events.indexOf("avatarStatus:working");
+    const completeIdx = api.events.indexOf("complete:succeeded");
+    const writeIdx = api.events.indexOf("writeMemory");
+    const idleIdx = api.events.indexOf("avatarStatus:idle");
+    assert.ok(workingIdx >= 0 && workingIdx < completeIdx, "working before completion");
+    assert.ok(completeIdx < writeIdx && writeIdx < idleIdx, "memory after completion, idle last");
+  });
+
+  it("auto-registers once per instance and heartbeats busy then online across runs", async () => {
+    const api = new FakeApi();
+    api.claimQueue = [makeRun(), makeRun({ id: "arun_2" })];
+    const executor = new FakeExecutor(async () => ({ status: "succeeded" }));
+    const runner = makeRunner(api, executor);
+
+    assert.equal((await runner.runOnce()).outcome, "succeeded");
+    assert.equal((await runner.runOnce()).outcome, "succeeded");
+
+    assert.deepEqual(api.registered, [{ name: "runner-test", capabilities: ["automations"] }]);
+    assert.deepEqual(api.runnerHeartbeats, [
+      { runnerId: "rtr_test_1", status: "busy" },
+      { runnerId: "rtr_test_1", status: "online" },
+      { runnerId: "rtr_test_1", status: "busy" },
+      { runnerId: "rtr_test_1", status: "online" },
+    ]);
+    const busyIdx = api.events.indexOf("runnerHeartbeat:busy");
+    const completeIdx = api.events.indexOf("complete:succeeded");
+    const onlineIdx = api.events.indexOf("runnerHeartbeat:online");
+    assert.ok(busyIdx >= 0 && busyIdx < completeIdx);
+    assert.ok(completeIdx < onlineIdx);
+  });
+
+  it("skips registration when autoRegister is false and tolerates register failures or null ids", async () => {
+    const executor = new FakeExecutor(async () => ({ status: "succeeded" }));
+
+    const disabled = new FakeApi();
+    disabled.run = makeRun();
+    assert.equal((await makeRunner(disabled, executor, { autoRegister: false }).runOnce()).outcome, "succeeded");
+    assert.equal(disabled.registered.length, 0);
+    assert.equal(disabled.runnerHeartbeats.length, 0);
+
+    const failing = new FakeApi();
+    failing.run = makeRun();
+    failing.registerError = true;
+    assert.equal((await makeRunner(failing, executor).runOnce()).outcome, "succeeded");
+    assert.equal(failing.registered.length, 1);
+    assert.equal(failing.runnerHeartbeats.length, 0);
+
+    const nullId = new FakeApi();
+    nullId.run = makeRun();
+    nullId.registerResultId = null;
+    assert.equal((await makeRunner(nullId, executor).runOnce()).outcome, "succeeded");
+    assert.equal(nullId.registered.length, 1);
+    assert.equal(nullId.runnerHeartbeats.length, 0);
+  });
+
+  it("writes memory only for non-empty successful output on a bound avatar and caps at 480 chars", async () => {
+    const emptyOutput = new FakeApi();
+    emptyOutput.run = makeRun();
+    emptyOutput.automation = { id: "auto_1", name: "A", prompt: "p", avatarId: "avt_1" };
+    emptyOutput.avatar = makeAvatar();
+    const blank = new FakeExecutor(async () => ({ status: "succeeded", output: "   \n " }));
+    assert.equal((await makeRunner(emptyOutput, blank, { autoRegister: false }).runOnce()).outcome, "succeeded");
+    assert.equal(emptyOutput.memories.length, 0);
+    assert.deepEqual(emptyOutput.avatarStatuses.map((entry) => entry.status), ["working", "idle"]);
+
+    const unbound = new FakeApi();
+    unbound.run = makeRun();
+    const output = new FakeExecutor(async () => ({ status: "succeeded", output: "hello" }));
+    assert.equal((await makeRunner(unbound, output, { autoRegister: false }).runOnce()).outcome, "succeeded");
+    assert.equal(unbound.memories.length, 0);
+    assert.equal(unbound.getAvatarCalls, 0);
+
+    const longOutput = new FakeApi();
+    longOutput.run = makeRun();
+    longOutput.automation = { id: "auto_1", name: "Long routine", prompt: "p", avatarId: "avt_1" };
+    longOutput.avatar = makeAvatar();
+    const huge = new FakeExecutor(async () => ({ status: "succeeded", output: "x".repeat(600) }));
+    assert.equal((await makeRunner(longOutput, huge, { autoRegister: false }).runOnce()).outcome, "succeeded");
+    assert.equal(longOutput.memories[0].content, `Automation "Long routine": ${"x".repeat(480)}`);
+    assert.equal(longOutput.memories[0].category, "fact");
+  });
+
+  it("treats approval_required as a durable waiting retry with a waiting checkpoint", async () => {
+    const api = new FakeApi();
+    api.run = makeRun({ attempt: 1, maxAttempts: 3 });
+    const executor = new FakeExecutor(async () => ({
+      status: "failed",
+      error: "approval needed",
+      errorClass: "approval_required",
+      retryAfterMs: 45_000,
+    }));
+
+    const retried = await makeRunner(api, executor, { autoRegister: false }).runOnce();
+    assert.deepEqual(retried, {
+      outcome: "retried",
+      runId: "arun_1",
+      attempt: 1,
+      error: "approval needed",
+      errorClass: "approval_required",
+    });
+    assert.deepEqual(api.checkpoints.map((cp) => cp.seq), [1, 2]);
+    assert.deepEqual(api.checkpoints[1].state, { phase: "waiting", errorClass: "approval_required" });
+    assert.deepEqual(api.completes[0].body, {
+      status: "failed",
+      error: "approval needed",
+      errorClass: "approval_required",
+      retryable: true,
+      retryAfterMs: 45_000,
+    });
+
+    const atMax = new FakeApi();
+    atMax.run = makeRun({ attempt: 3, maxAttempts: 3 });
+    const terminal = await makeRunner(atMax, executor, { autoRegister: false }).runOnce();
+    assert.deepEqual(terminal, {
+      outcome: "failed",
+      runId: "arun_1",
+      attempt: 3,
+      error: "approval needed",
+      errorClass: "approval_required",
+    });
+    assert.equal(atMax.completes[0].body.retryable, true);
+    assert.equal(atMax.completes[0].body.errorClass, "approval_required");
+
+    const minimal = new FakeApi();
+    minimal.run = makeRun({ attempt: 2, maxAttempts: 3 });
+    const bareExecutor = new FakeExecutor(async () => ({ status: "failed", errorClass: "approval_required" }));
+    const minimalOutcome = await makeRunner(minimal, bareExecutor, { autoRegister: false }).runOnce();
+    assert.deepEqual(minimalOutcome, {
+      outcome: "retried",
+      runId: "arun_1",
+      attempt: 2,
+      error: "approval_required",
+      errorClass: "approval_required",
+    });
+    assert.deepEqual(minimal.completes[0].body, {
+      status: "failed",
+      error: "approval_required",
+      errorClass: "approval_required",
+      retryable: true,
+    });
+    assert.equal(minimal.completes[0].body.retryAfterMs, undefined);
+
+    const conflicted = new FakeApi();
+    conflicted.run = makeRun({ attempt: 1, maxAttempts: 3 });
+    conflicted.conflictOnCheckpointSeq = 2;
+    const conflictOutcome = await makeRunner(conflicted, executor, { autoRegister: false }).runOnce();
+    assert.equal(conflictOutcome.outcome, "retried");
+    assert.equal(conflicted.completes.length, 1);
+  });
+
+  it("swallows avatar, memory and runner-heartbeat failures without failing the run", async () => {
+    const avatarFail = new FakeApi();
+    avatarFail.run = makeRun();
+    avatarFail.automation = { id: "auto_1", name: "A", prompt: "p", avatarId: "avt_1" };
+    avatarFail.avatar = makeAvatar();
+    avatarFail.getAvatarError = true;
+    const executor = new FakeExecutor(async (input) => {
+      assert.equal(input.avatar, null);
+      return { status: "succeeded", output: "still works" };
+    });
+    assert.equal((await makeRunner(avatarFail, executor, { autoRegister: false }).runOnce()).outcome, "succeeded");
+    assert.equal(avatarFail.avatarStatuses.length, 0);
+    assert.equal(avatarFail.memories.length, 0);
+
+    const statusFail = new FakeApi();
+    statusFail.run = makeRun();
+    statusFail.automation = { id: "auto_1", name: "A", prompt: "p", avatarId: "avt_1" };
+    statusFail.avatar = makeAvatar();
+    statusFail.updateAvatarStatusError = true;
+    const seesAvatar = new FakeExecutor(async (input) => {
+      assert.equal(input.avatar?.id, "avt_1");
+      return { status: "succeeded", output: "done" };
+    });
+    assert.equal((await makeRunner(statusFail, seesAvatar, { autoRegister: false }).runOnce()).outcome, "succeeded");
+    assert.equal(statusFail.avatarStatuses.length, 0);
+    assert.equal(statusFail.memories.length, 1);
+
+    const memoryFail = new FakeApi();
+    memoryFail.run = makeRun();
+    memoryFail.automation = { id: "auto_1", name: "A", prompt: "p", avatarId: "avt_1" };
+    memoryFail.avatar = makeAvatar();
+    memoryFail.writeMemoryError = true;
+    const succeeds = new FakeExecutor(async () => ({ status: "succeeded", output: "done" }));
+    assert.equal((await makeRunner(memoryFail, succeeds, { autoRegister: false }).runOnce()).outcome, "succeeded");
+    assert.deepEqual(memoryFail.avatarStatuses.map((entry) => entry.status), ["working", "idle"]);
+
+    const runnerHeartbeatFail = new FakeApi();
+    runnerHeartbeatFail.run = makeRun();
+    runnerHeartbeatFail.heartbeatRunnerError = true;
+    assert.equal((await makeRunner(runnerHeartbeatFail, succeeds).runOnce()).outcome, "succeeded");
+    assert.equal(runnerHeartbeatFail.runnerHeartbeats.length, 2);
+  });
+
+  it("resets avatar status to idle on terminal failure and lease conflict without writing memory", async () => {
+    const failing = new FakeApi();
+    failing.run = makeRun({ attempt: 3, maxAttempts: 3 });
+    failing.automation = { id: "auto_1", name: "A", prompt: "p", avatarId: "avt_1" };
+    failing.avatar = makeAvatar();
+    const failExecutor = new FakeExecutor(async () => ({
+      status: "failed",
+      error: "boom",
+      errorClass: "terminal",
+      retryable: false,
+    }));
+    assert.equal((await makeRunner(failing, failExecutor, { autoRegister: false }).runOnce()).outcome, "failed");
+    assert.deepEqual(failing.avatarStatuses.map((entry) => entry.status), ["working", "idle"]);
+    assert.equal(failing.memories.length, 0);
+
+    const conflicted = new FakeApi();
+    conflicted.run = makeRun();
+    conflicted.automation = { id: "auto_1", name: "A", prompt: "p", avatarId: "avt_1" };
+    conflicted.avatar = makeAvatar();
+    conflicted.completeConflict = true;
+    const okExecutor = new FakeExecutor(async () => ({ status: "succeeded", output: "leak" }));
+    const outcome = await makeRunner(conflicted, okExecutor, { autoRegister: false }).runOnce();
+    assert.deepEqual(outcome, { outcome: "lease_conflict", runId: "arun_1" });
+    assert.deepEqual(conflicted.avatarStatuses.map((entry) => entry.status), ["working", "idle"]);
+    assert.equal(conflicted.memories.length, 0);
+  });
+});
+
 describe("DurableRunner.runLoop", () => {
   it("stops cleanly when aborted during an idle poll wait", async () => {
     const api = new FakeApi();
@@ -542,5 +853,99 @@ describe("HttpRunnerApi", () => {
         return true;
       },
     );
+  });
+
+  it("implements avatar, memory and runner registry routes with the shared auth conventions", async () => {
+    const requests: { url: string; init: RequestInit }[] = [];
+    const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+      requests.push({ url: String(input), init: init ?? {} });
+      const url = String(input);
+      if (url.endsWith("/avatars/avt_1")) {
+        if ((init?.method ?? "GET") === "GET") {
+          return jsonResponse(200, {
+            avatar: {
+              id: "avt_1",
+              name: "Ada",
+              role: "Captain",
+              instructions: "check gates",
+              model: "m1",
+              status: "idle",
+              workspaceId: "ws_1",
+            },
+          });
+        }
+        return jsonResponse(200, { avatar: { id: "avt_1" } });
+      }
+      if (url.endsWith("/avatars/avt_1/memories")) return jsonResponse(201, { memory: { id: "mem_1" } });
+      if (url.endsWith("/runners/register")) return jsonResponse(201, { runner: { id: "rtr_1" } });
+      if (url.endsWith("/runners/rtr_1/heartbeat")) return jsonResponse(200, { runner: { id: "rtr_1" } });
+      return jsonResponse(404, { error: { code: "not_found", message: "missing" } });
+    }) as typeof fetch;
+
+    const authValue = "auth-value-123";
+    const api = new HttpRunnerApi({
+      baseUrl: "http://cp.local",
+      workspaceId: "ws_1",
+      token: authValue,
+      fetchImpl,
+    });
+
+    const avatar = await api.getAvatar("avt_1");
+    assert.deepEqual(avatar, {
+      id: "avt_1",
+      name: "Ada",
+      role: "Captain",
+      instructions: "check gates",
+      model: "m1",
+      status: "idle",
+    });
+    assert.equal(await api.getAvatar("avt_missing"), null);
+
+    await api.updateAvatarStatus("avt_1", "working");
+    await api.writeMemory("avt_1", "remember this");
+    await api.writeMemory("avt_1", "decided", "decision");
+    const runnerId = await api.registerRunner("runner-test", ["automations"]);
+    assert.equal(runnerId, "rtr_1");
+    await api.heartbeatRunner("rtr_1", "busy");
+
+    assert.deepEqual(
+      requests.map((request) => `${request.init.method} ${request.url}`),
+      [
+        "GET http://cp.local/api/v1/workspaces/ws_1/avatars/avt_1",
+        "GET http://cp.local/api/v1/workspaces/ws_1/avatars/avt_missing",
+        "PATCH http://cp.local/api/v1/workspaces/ws_1/avatars/avt_1",
+        "POST http://cp.local/api/v1/workspaces/ws_1/avatars/avt_1/memories",
+        "POST http://cp.local/api/v1/workspaces/ws_1/avatars/avt_1/memories",
+        "POST http://cp.local/api/v1/workspaces/ws_1/runners/register",
+        "POST http://cp.local/api/v1/workspaces/ws_1/runners/rtr_1/heartbeat",
+      ],
+    );
+    for (const request of requests) {
+      const headers = request.init.headers as Record<string, string>;
+      assert.equal(headers.Authorization, `Bearer ${authValue}`);
+      if (request.init.method !== "GET") assert.equal(headers["content-type"], "application/json");
+    }
+    assert.deepEqual(JSON.parse(String(requests[2].init.body)), { status: "working" });
+    assert.deepEqual(JSON.parse(String(requests[3].init.body)), { content: "remember this", category: "fact" });
+    assert.deepEqual(JSON.parse(String(requests[4].init.body)), { content: "decided", category: "decision" });
+    assert.deepEqual(JSON.parse(String(requests[5].init.body)), { name: "runner-test", capabilities: ["automations"] });
+    assert.deepEqual(JSON.parse(String(requests[6].init.body)), { status: "busy" });
+  });
+
+  it("returns null for a registration response without a runner id and propagates other failures", async () => {
+    const nullApi = new HttpRunnerApi({
+      baseUrl: "http://cp.local",
+      workspaceId: "ws_1",
+      fetchImpl: (async () => jsonResponse(201, { runner: null })) as typeof fetch,
+    });
+    assert.equal(await nullApi.registerRunner("r", []), null);
+
+    const failing = new HttpRunnerApi({
+      baseUrl: "http://cp.local",
+      workspaceId: "ws_1",
+      fetchImpl: (async () => jsonResponse(500, { error: { code: "internal", message: "boom" } })) as typeof fetch,
+    });
+    await assert.rejects(() => failing.registerRunner("r", []), /HTTP 500/);
+    await assert.rejects(() => failing.writeMemory("avt_1", "x"), /HTTP 500/);
   });
 });
