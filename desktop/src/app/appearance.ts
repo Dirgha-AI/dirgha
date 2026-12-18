@@ -184,8 +184,8 @@ const THEME: AppearanceSetting<"theme"> = {
   label: "Theme",
   description:
     "'System' follows the OS setting; every other choice overrides it. Paper " +
-    "is warmer and lower in blue, Midnight deeper and cooler, Sand an ivory " +
-    "and terracotta pair. High contrast clears WCAG AAA throughout.",
+    "is a warm low-glare reading surface, Midnight a deeper espresso, Sand an " +
+    "ivory and terracotta pair. High contrast clears WCAG AAA throughout.",
   cssVariable: null,
   sanitize: (value) => {
     const mapped = LEGACY_THEME_NAMES[String(value)] ?? value;
