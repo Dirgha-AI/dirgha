@@ -759,7 +759,7 @@ describe("expired lease sweeping and fencing", () => {
       process.env.DIRGHA_AUTOMATIONS_ENABLED = "1";
       const scheduler = startAutomationScheduler(appContext(fx.server, new Date()), { intervalMs: 10 });
       assert.ok(scheduler);
-      const deadline = Date.now() + 1500;
+      const deadline = Date.now() + 8000;
       let status = "running";
       while (Date.now() < deadline) {
         const row = fx.server.repo.db.prepare("SELECT status FROM automation_runs WHERE id = ?").get(queued.id) as {

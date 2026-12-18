@@ -35,9 +35,11 @@
 
 **Gaps (missing work before an audit could succeed).**
 
-1. No MFA / step-up in the control plane; password policy is length-only
-   (10–200). No documented account-lockout, session-anomaly or
-   privileged-action re-authentication control.
+1. TOTP MFA exists (optional per user, sealed with `DIRGHA_MASTER_KEY`,
+   5-minute challenge, 5 attempts) but WebAuthn/passkeys and SAML are absent;
+   step-up re-authentication and SSO-enforced MFA are not shipped. Password
+   policy is length-only (10-200). No documented account-lockout,
+   session-anomaly or privileged-action re-authentication control.
 2. Rate limiting is in-process per route; no WAF, bot-management or
    edge abuse control in-tree.
 3. The WASM gate is a pattern-based first pass with an explicit
