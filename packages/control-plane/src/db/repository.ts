@@ -44,7 +44,9 @@ import type {
   EventRow,
   EvidenceBundleRow,
   LeadConfirmation,
+  LeadInterest,
   LeadRow,
+  LeadStatus,
   MembershipRow,
   OAuthIdentityRow,
   OAuthStateRow,
@@ -463,6 +465,18 @@ function toOAuthState(row: Row): OAuthStateRow {
 }
 
 function toLead(row: Row): LeadRow {
+  let interests: LeadInterest[] = ["security", "releases"];
+  const rawInterests = row.interests_json;
+  if (typeof rawInterests === "string") {
+    try {
+      const parsed: unknown = JSON.parse(rawInterests);
+      if (Array.isArray(parsed) && parsed.every((value) => typeof value === "string")) {
+        interests = parsed as LeadInterest[];
+      }
+    } catch {
+      // Keep the default for a malformed legacy value rather than failing reads.
+    }
+  }
   return {
     id: str(row.id),
     email: str(row.email),
@@ -470,6 +484,12 @@ function toLead(row: Row): LeadRow {
     createdAt: str(row.created_at),
     confirmation: str(row.confirmation) as LeadConfirmation,
     confirmationReason: nullableStr(row.confirmation_reason),
+    interests,
+    status: (nullableStr(row.status) ?? "pending") as LeadStatus,
+    confirmTokenHash: nullableStr(row.confirm_token_hash),
+    tokenExpiresAt: nullableStr(row.token_expires_at),
+    confirmedAt: nullableStr(row.confirmed_at),
+    unsubscribedAt: nullableStr(row.unsubscribed_at),
   };
 }
 
@@ -2508,17 +2528,34 @@ export class Repository {
 
   // ── leads ────────────────────────────────────────────────────────────────
   /** Idempotent per (email, source): a repeat submit returns the original row. */
-  insertLead(input: { id: string; email: string; source: string; createdAt: string }): {
+  insertLead(input: {
+    id: string;
+    email: string;
+    source: string;
+    createdAt: string;
+    interests?: LeadInterest[];
+    confirmTokenHash?: string | null;
+    tokenExpiresAt?: string | null;
+  }): {
     lead: LeadRow;
     created: boolean;
   } {
     const result = this.db
       .prepare(
-        `INSERT INTO leads (id, email, source, created_at, confirmation, confirmation_reason)
-         VALUES (?, ?, ?, ?, 'skipped', 'pending')
+        `INSERT INTO leads (id, email, source, created_at, confirmation, confirmation_reason,
+           interests_json, status, confirm_token_hash, token_expires_at)
+         VALUES (?, ?, ?, ?, 'skipped', 'pending', ?, 'pending', ?, ?)
          ON CONFLICT(email, source) DO NOTHING`,
       )
-      .run(input.id, input.email, input.source, input.createdAt);
+      .run(
+        input.id,
+        input.email,
+        input.source,
+        input.createdAt,
+        JSON.stringify(input.interests ?? ["security", "releases"]),
+        input.confirmTokenHash ?? null,
+        input.tokenExpiresAt ?? null,
+      );
     const lead = this.leadByEmailAndSource(input.email, input.source) as LeadRow;
     return { lead, created: Number(result.changes) > 0 };
   }
@@ -2530,12 +2567,78 @@ export class Repository {
     return row ? toLead(row) : undefined;
   }
 
+  leadByTokenHash(tokenHash: string): LeadRow | undefined {
+    const row = this.db
+      .prepare("SELECT * FROM leads WHERE confirm_token_hash = ?")
+      .get(tokenHash) as Row | undefined;
+    return row ? toLead(row) : undefined;
+  }
+
   recordLeadConfirmation(id: string, confirmation: LeadConfirmation, reason: string | null): LeadRow | undefined {
     this.db
       .prepare("UPDATE leads SET confirmation = ?, confirmation_reason = ? WHERE id = ?")
       .run(confirmation, reason, id);
     const row = this.db.prepare("SELECT * FROM leads WHERE id = ?").get(id) as Row | undefined;
     return row ? toLead(row) : undefined;
+  }
+
+  /** Apply a consent-state transition; undefined fields stay untouched, null clears. */
+  updateLeadConsent(
+    id: string,
+    input: {
+      status?: LeadStatus;
+      interests?: LeadInterest[];
+      confirmTokenHash?: string | null;
+      tokenExpiresAt?: string | null;
+      confirmedAt?: string | null;
+      unsubscribedAt?: string | null;
+      confirmation?: LeadConfirmation;
+      confirmationReason?: string | null;
+    },
+  ): LeadRow | undefined {
+    const assignments: string[] = [];
+    const values: Array<string | null> = [];
+    if (input.status !== undefined) {
+      assignments.push("status = ?");
+      values.push(input.status);
+    }
+    if (input.interests !== undefined) {
+      assignments.push("interests_json = ?");
+      values.push(JSON.stringify(input.interests));
+    }
+    if (input.confirmTokenHash !== undefined) {
+      assignments.push("confirm_token_hash = ?");
+      values.push(input.confirmTokenHash);
+    }
+    if (input.tokenExpiresAt !== undefined) {
+      assignments.push("token_expires_at = ?");
+      values.push(input.tokenExpiresAt);
+    }
+    if (input.confirmedAt !== undefined) {
+      assignments.push("confirmed_at = ?");
+      values.push(input.confirmedAt);
+    }
+    if (input.unsubscribedAt !== undefined) {
+      assignments.push("unsubscribed_at = ?");
+      values.push(input.unsubscribedAt);
+    }
+    if (input.confirmation !== undefined) {
+      assignments.push("confirmation = ?");
+      values.push(input.confirmation);
+    }
+    if (input.confirmationReason !== undefined) {
+      assignments.push("confirmation_reason = ?");
+      values.push(input.confirmationReason);
+    }
+    if (assignments.length > 0) {
+      this.db.prepare(`UPDATE leads SET ${assignments.join(", ")} WHERE id = ?`).run(...values, id);
+    }
+    const row = this.db.prepare("SELECT * FROM leads WHERE id = ?").get(id) as Row | undefined;
+    return row ? toLead(row) : undefined;
+  }
+
+  updateLeadInterests(id: string, interests: LeadInterest[]): LeadRow | undefined {
+    return this.updateLeadConsent(id, { interests });
   }
 
   countLeads(): number {

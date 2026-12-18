@@ -324,6 +324,10 @@ export interface WorkspaceEntitlementRow {
 
 export type LeadConfirmation = "sent" | "skipped" | "failed";
 
+export type LeadStatus = "pending" | "confirmed" | "unsubscribed";
+
+export type LeadInterest = "security" | "releases" | "contributing" | "roadmap" | "partnerships";
+
 export interface LeadRow {
   id: string;
   email: string;
@@ -331,6 +335,12 @@ export interface LeadRow {
   createdAt: string;
   confirmation: LeadConfirmation;
   confirmationReason: string | null;
+  interests: LeadInterest[];
+  status: LeadStatus;
+  confirmTokenHash: string | null;
+  tokenExpiresAt: string | null;
+  confirmedAt: string | null;
+  unsubscribedAt: string | null;
 }
 
 export type ContactDeliveryStatus = "pending" | "sent" | "failed" | "skipped" | "spam";

@@ -69,7 +69,11 @@ interface LeadDto {
   id: string;
   email: string;
   source: string;
+  interests: string[];
+  status: "pending" | "confirmed" | "unsubscribed";
   createdAt: string;
+  confirmedAt: string | null;
+  unsubscribedAt: string | null;
   confirmation: "sent" | "skipped" | "failed";
   confirmationReason: string | null;
 }
@@ -89,6 +93,10 @@ describe("leads", () => {
     assert.equal(result.body.duplicate, false);
     assert.equal(result.body.lead.confirmation, "skipped");
     assert.equal(result.body.lead.confirmationReason, "resend_not_configured");
+    assert.equal(result.body.lead.status, "pending");
+    assert.deepEqual(result.body.lead.interests, ["security", "releases"]);
+    assert.equal(result.body.lead.confirmedAt, null);
+    assert.equal(result.body.lead.unsubscribedAt, null);
     assert.ok(Date.parse(result.body.lead.createdAt) > 0);
     assert.equal(server.repo.countLeads(), 1);
 
@@ -179,7 +187,21 @@ describe("leads", () => {
     assert.equal(request.authorization, "Bearer re_test_key");
     assert.deepEqual(request.body.to, ["ada@example.com"]);
     assert.equal(request.body.from, "Dirgha <hello@dirgha.ai>");
-    assert.equal(typeof request.body.subject, "string");
+    assert.equal(request.body.subject, "Confirm your Dirgha updates");
+    const text = String(request.body.text);
+    const confirmMatch = /https:\/\/dirgha\.ai\/subscribe\/confirm\?token=([0-9a-f]{64})/.exec(text);
+    const manageMatch = /https:\/\/dirgha\.ai\/subscribe\/manage\?token=([0-9a-f]{64})/.exec(text);
+    assert.ok(confirmMatch, "the confirmation link carries the token");
+    assert.ok(manageMatch, "the manage link carries the token");
+    assert.equal(confirmMatch[1], manageMatch[1], "both links carry the same token");
+    assert.match(text, /Security advisories/);
+    assert.match(text, /Major releases/);
+    assert.match(text, /Nothing else is sent unless you confirm/);
+    assert.match(text, /If you did not request this, ignore this email\./);
+    assert.deepEqual(request.body.headers, {
+      "List-Unsubscribe": `<https://dirgha.ai/subscribe/manage?token=${confirmMatch[1]}>`,
+    });
+    assert.ok(!JSON.stringify(result.body).includes(confirmMatch[1] as string), "the token is not in the response");
 
     await server.close();
     await sink.close();
@@ -267,6 +289,9 @@ describe("leads", () => {
     assert.equal(toOwner.body.subject, "New lead: console");
     assert.match(String(toOwner.body.text), /ada@example\.com/);
     assert.match(String(toOwner.body.text), new RegExp(result.body.lead.id));
+    assert.match(String(toOwner.body.text), /Status:\s+pending/);
+    assert.match(String(toOwner.body.text), /Interests:\s+security, releases/);
+    assert.ok(!/subscribe\/(confirm|manage)\?token=/.test(toOwner.raw), "no token in the owner mail");
 
     // The key stays in the authorization header: not in the payload, the URL,
     // the stored view or the response the visitor receives.
@@ -276,17 +301,34 @@ describe("leads", () => {
 
     assert.deepEqual(
       Object.keys(result.body.lead).sort(),
-      ["confirmation", "confirmationReason", "createdAt", "email", "id", "source"],
-      "the public lead view is unchanged by the notification",
+      [
+        "confirmation",
+        "confirmationReason",
+        "confirmedAt",
+        "createdAt",
+        "email",
+        "id",
+        "interests",
+        "source",
+        "status",
+        "unsubscribedAt",
+      ],
+      "the public lead view gains consent fields but never a token",
     );
 
-    // A double submit returns the original row and sends no second notification.
+    // A double submit of a pending lead rotates the token and re-sends the
+    // confirmation, but never notifies the owner a second time.
     const duplicate = await api<{ duplicate: boolean }>(server.baseUrl, "POST", "/api/v1/leads", {
       body: { email: "ada@example.com", source: "console" },
     });
     assert.equal(duplicate.status, 200);
     assert.equal(duplicate.body.duplicate, true);
-    assert.equal(sink.requests.length, 2, "a duplicate submission notifies nobody");
+    assert.equal(sink.requests.length, 3, "the duplicate re-sends the requester confirmation only");
+    assert.equal(
+      sink.requests.filter((request) => (request.body.to as string[]).includes(OWNER_ADDRESS)).length,
+      1,
+      "the owner is notified once per new lead",
+    );
 
     await server.close();
     await sink.close();
