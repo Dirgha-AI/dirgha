@@ -12,7 +12,7 @@
 
 import type { AppContext } from "../http/context.ts";
 import { isRecord } from "../http/context.ts";
-import { badRequest, notFound } from "../http/errors.ts";
+import { badRequest, conflict, notFound } from "../http/errors.ts";
 import { requireCsrf, requireIdentity, requireWorkspaceRole } from "../http/guards.ts";
 import type { Router } from "../http/router.ts";
 import { newId } from "../lib/crypto.ts";
@@ -27,6 +27,7 @@ import {
   ensureDefaultAvatars,
   listAvatarVersions,
   listAvatars,
+  recordAvatarUsage,
   updateAvatar,
   versionDto,
   type AvatarPatch,
@@ -34,6 +35,11 @@ import {
   type MemoryScope,
   type ThinkingLevel,
 } from "./store.ts";
+import {
+  buildAvatarFromTemplate,
+  listAvatarTemplates,
+  type AvatarTemplateOverrides,
+} from "./templates.ts";
 
 const MAX_NAME_LENGTH = 120;
 const MAX_ROLE_LENGTH = 80;
@@ -163,16 +169,39 @@ function readCapabilities(value: unknown, fallback: string[]): string[] {
 }
 
 function readTemplateId(value: unknown): string | null {
-  if (value === undefined || value === null) return null;
-  if (typeof value !== "string") {
-    throw badRequest('Field "templateId" must be a string or null');
+  // Absent `templateId` (undefined) takes the explicit-create path. Any other
+  // value must be a non-empty string: null, numbers, and empty/blank strings
+  // are rejected with 400 rather than silently falling back, so a typo cannot
+  // skip template validation.
+  if (value === undefined) return null;
+  if (typeof value !== "string" || value.trim().length === 0) {
+    throw badRequest('Field "templateId" must be a non-empty string');
   }
   const trimmed = value.trim();
-  if (!trimmed) return null;
   if (trimmed.length > MAX_TEMPLATE_ID_LENGTH) {
     throw badRequest(`Field "templateId" exceeds ${MAX_TEMPLATE_ID_LENGTH} characters`);
   }
   return trimmed;
+}
+
+function readUsageCents(value: unknown): number {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > MAX_BUDGET_CENTS) {
+    throw badRequest(`Field "cents" must be an integer between 1 and ${MAX_BUDGET_CENTS}`);
+  }
+  return value;
+}
+
+function readUsageNote(value: unknown): void {
+  // `note` is accepted for contract stability but not persisted: usage
+  // accounting lives on the avatar row (spent_cents, last_active_at) with no
+  // schema change, so there is nowhere to store the note.
+  if (value === undefined) return;
+  if (typeof value !== "string") {
+    throw badRequest('Field "note" must be a string');
+  }
+  if (value.length > MAX_CHANGE_NOTE_LENGTH) {
+    throw badRequest(`Field "note" exceeds ${MAX_CHANGE_NOTE_LENGTH} characters`);
+  }
 }
 
 function readChangeNote(value: unknown): string | null {
@@ -189,6 +218,14 @@ function readChangeNote(value: unknown): string | null {
 }
 
 export function registerAvatarRoutes(router: Router, _ctx: AppContext): void {
+  // ── built-in templates (read-only catalogue) ──────────────────────────────
+  router.get("/api/v1/workspaces/:wid/avatar-templates", async (ctx) => {
+    const identity = requireIdentity(ctx);
+    const workspaceId = ctx.params.wid as string;
+    requireWorkspaceRole(ctx, identity, workspaceId, "viewer");
+    return { body: { templates: listAvatarTemplates() } };
+  });
+
   // ── list (seeds defaults on first read) ───────────────────────────────────
   router.get("/api/v1/workspaces/:wid/avatars", async (ctx) => {
     const identity = requireIdentity(ctx);
@@ -205,6 +242,50 @@ export function registerAvatarRoutes(router: Router, _ctx: AppContext): void {
     const workspaceId = ctx.params.wid as string;
     requireWorkspaceRole(ctx, identity, workspaceId, "approver");
     const body = bodyRecord(ctx.body);
+    const templateId = readTemplateId(body.templateId);
+    const nowIso = ctx.now().toISOString();
+
+    if (templateId !== null) {
+      // Template creation: validate + fill defaults through the pure builder,
+      // then persist with the same transaction as explicit creation.
+      const overrides: AvatarTemplateOverrides = {
+        name: body.name as string | undefined,
+        model: body.model as string,
+        thinkingLevel: body.thinkingLevel as AvatarTemplateOverrides["thinkingLevel"],
+        avatarColor: body.avatarColor as AvatarTemplateOverrides["avatarColor"],
+        budgetCents: body.budgetCents as number | undefined,
+        capabilities: body.capabilities as string[] | undefined,
+        instructions: body.instructions as string | undefined,
+        policyProfile: body.policyProfile as string | undefined,
+        memoryScope: body.memoryScope as AvatarTemplateOverrides["memoryScope"],
+      };
+      const built = buildAvatarFromTemplate(templateId, overrides);
+      if (!built.ok) {
+        throw badRequest(built.errors.join("; "));
+      }
+      const fields = built.avatar;
+      const row = createAvatar(ctx.repo, {
+        id: newId("avt"),
+        workspaceId,
+        name: fields.name,
+        role: fields.role,
+        instructions: fields.instructions,
+        model: fields.model,
+        thinkingLevel: fields.thinkingLevel,
+        status: "idle",
+        avatarColor: fields.avatarColor,
+        policyProfile: fields.policyProfile,
+        memoryScope: fields.memoryScope,
+        budgetCents: fields.budgetCents,
+        spentCents: 0,
+        capabilities: fields.capabilities,
+        templateId: fields.templateId,
+        createdBy: identity.userId,
+        createdAt: nowIso,
+      });
+      return { status: 201, body: { avatar: avatarDto(row) } };
+    }
+
     const name = readName(body.name);
     const role = readRole(body.role);
     // `instructions` is the canonical field; `systemPrompt` is accepted as an
@@ -218,8 +299,6 @@ export function registerAvatarRoutes(router: Router, _ctx: AppContext): void {
     const memoryScope = readMemoryScope(body.memoryScope, "workspace");
     const budgetCents = readBudgetCents(body.budgetCents, 0);
     const capabilities = readCapabilities(body.capabilities, []);
-    const templateId = readTemplateId(body.templateId);
-    const nowIso = ctx.now().toISOString();
     const row = createAvatar(ctx.repo, {
       id: newId("avt"),
       workspaceId,
@@ -235,7 +314,7 @@ export function registerAvatarRoutes(router: Router, _ctx: AppContext): void {
       budgetCents,
       spentCents: 0,
       capabilities,
-      templateId,
+      templateId: null,
       createdBy: identity.userId,
       createdAt: nowIso,
     });
@@ -306,6 +385,27 @@ export function registerAvatarRoutes(router: Router, _ctx: AppContext): void {
     const row = updateAvatar(ctx.repo, workspaceId, avatarId, patch);
     if (!row) throw notFound("Avatar not found");
     return { body: { avatar: avatarDto(row) } };
+  });
+
+  // ── usage / budget accounting ─────────────────────────────────────────────
+  router.post("/api/v1/workspaces/:wid/avatars/:aid/usage", async (ctx) => {
+    const identity = requireIdentity(ctx);
+    requireCsrf(ctx, identity);
+    const workspaceId = ctx.params.wid as string;
+    requireWorkspaceRole(ctx, identity, workspaceId, "approver");
+    const avatarId = ctx.params.aid as string;
+    const existing = avatarById(ctx.repo, workspaceId, avatarId);
+    if (!existing) throw notFound("Avatar not found");
+    const body = bodyRecord(ctx.body);
+    const cents = readUsageCents(body.cents);
+    readUsageNote(body.note);
+    const nowIso = ctx.now().toISOString();
+    const result = recordAvatarUsage(ctx.repo, workspaceId, avatarId, cents, nowIso);
+    if (!result.ok) {
+      if (result.reason === "not_found") throw notFound("Avatar not found");
+      throw conflict("Avatar budget exceeded");
+    }
+    return { body: { avatar: avatarDto(result.avatar) } };
   });
 
   // ── delete ────────────────────────────────────────────────────────────────

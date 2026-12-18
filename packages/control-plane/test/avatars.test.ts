@@ -10,6 +10,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { api, startTestServer, type TestServer } from "./support.ts";
 import { addMemberOrFail, createWorkspace, registerUser, type AuthSession } from "./auth-helpers.ts";
+import { listAvatarTemplates } from "../src/avatars/templates.ts";
 
 interface AvatarDto {
   id: string;
@@ -88,6 +89,19 @@ const VERSION_DTO_KEYS = [
   "changedBy",
   "changeNote",
   "createdAt",
+].sort();
+
+const TEMPLATE_KEYS = [
+  "id",
+  "name",
+  "role",
+  "description",
+  "instructions",
+  "thinkingLevel",
+  "policyProfile",
+  "memoryScope",
+  "capabilities",
+  "avatarColor",
 ].sort();
 
 describe("avatars core API", () => {
@@ -190,7 +204,6 @@ describe("avatars core API", () => {
             memoryScope: "agent",
             budgetCents: 250000,
             capabilities: ["release-review", "changelog"],
-            templateId: "tpl_release_reviewer",
           },
           cookie: fx.owner.cookie,
           csrf: fx.owner.csrfToken,
@@ -213,7 +226,7 @@ describe("avatars core API", () => {
       assert.equal(avatar.budgetCents, 250000);
       assert.equal(avatar.spentCents, 0);
       assert.deepEqual(avatar.capabilities, ["release-review", "changelog"]);
-      assert.equal(avatar.templateId, "tpl_release_reviewer");
+      assert.equal(avatar.templateId, null);
       assert.equal(avatar.createdBy, fx.owner.user.id);
       assert.equal(avatar.lastActiveAt, null);
       assert.equal(typeof avatar.createdAt, "string");
@@ -789,6 +802,506 @@ describe("avatars core API", () => {
       assert.equal(after.body.avatar.instructions, "Valid instructions.");
       assert.equal(after.body.avatar.instructionsVersion, 1);
       assert.equal(after.body.versions.length, 1);
+    } finally {
+      await fx.server.close();
+    }
+  });
+
+  it("lists the five built-in avatar templates for viewers and rejects non-members", async () => {
+    const fx = await fixture();
+    try {
+      const listed = await api<{
+        templates: Array<{
+          id: string;
+          name: string;
+          role: string;
+          description: string;
+          instructions: string;
+          thinkingLevel: string;
+          policyProfile: string;
+          memoryScope: string;
+          capabilities: string[];
+          avatarColor: string;
+        }>;
+      }>(
+        fx.server.baseUrl,
+        "GET",
+        `/api/v1/workspaces/${fx.workspaceId}/avatar-templates`,
+        { cookie: fx.owner.cookie },
+      );
+      assert.equal(listed.status, 200, JSON.stringify(listed.body));
+      assert.equal(listed.body.templates.length, 5);
+      assert.deepEqual(
+        listed.body.templates.map((template) => template.id),
+        ["engineer", "security-reviewer", "release-captain", "health-tech-engineer", "research-ops"],
+      );
+      for (const template of listed.body.templates) {
+        assert.deepEqual(Object.keys(template).sort(), TEMPLATE_KEYS);
+        assert.ok(template.name.length > 0);
+        assert.ok(template.role.length > 0);
+        assert.ok(template.description.length > 0);
+        assert.ok(template.instructions.length > 0);
+        assert.ok(template.capabilities.length > 0);
+        assert.ok(template.capabilities.every((item) => typeof item === "string"));
+        assert.ok(["low", "medium", "high"].includes(template.thinkingLevel));
+        assert.ok(["workspace", "agent"].includes(template.memoryScope));
+        assert.equal(typeof template.avatarColor, "string");
+        assert.equal(typeof template.policyProfile, "string");
+      }
+      const engineer = listed.body.templates.find((template) => template.id === "engineer");
+      assert.ok(engineer);
+      assert.equal(engineer.name, "Dirgha Engineer");
+      assert.equal(engineer.policyProfile, "standard");
+      assert.equal(engineer.avatarColor, "terracotta");
+
+      // A workspace viewer may read the catalogue.
+      const viewer = await registerUser(fx.server, "templates-viewer@example.com");
+      await addMemberOrFail(fx.server, fx.owner, fx.workspaceId, "templates-viewer@example.com", "viewer");
+      const viewerRead = await api<{ templates: unknown[] }>(
+        fx.server.baseUrl,
+        "GET",
+        `/api/v1/workspaces/${fx.workspaceId}/avatar-templates`,
+        { cookie: viewer.cookie },
+      );
+      assert.equal(viewerRead.status, 200, JSON.stringify(viewerRead.body));
+      assert.equal(viewerRead.body.templates.length, 5);
+
+      // A non-member has no access to the workspace.
+      const outsider = await registerUser(fx.server, "templates-outsider@example.com");
+      const outsiderRead = await api<{ error: { code: string; message: string } }>(
+        fx.server.baseUrl,
+        "GET",
+        `/api/v1/workspaces/${fx.workspaceId}/avatar-templates`,
+        { cookie: outsider.cookie },
+      );
+      assert.equal(outsiderRead.status, 403);
+    } finally {
+      await fx.server.close();
+    }
+  });
+
+  it("creates an avatar from a template, applies overrides, and rejects unknown or invalid templates", async () => {
+    const fx = await fixture();
+    try {
+      const created = await api<{ avatar: AvatarDto }>(
+        fx.server.baseUrl,
+        "POST",
+        `/api/v1/workspaces/${fx.workspaceId}/avatars`,
+        {
+          body: { templateId: "engineer", name: "Builder", model: "test/model" },
+          cookie: fx.owner.cookie,
+          csrf: fx.owner.csrfToken,
+        },
+      );
+      assert.equal(created.status, 201, JSON.stringify(created.body));
+      const avatar = created.body.avatar;
+      const engineer = listAvatarTemplates().find((template) => template.id === "engineer");
+      assert.ok(engineer);
+      assert.deepEqual(Object.keys(avatar).sort(), AVATAR_DTO_KEYS);
+      assert.equal(avatar.workspaceId, fx.workspaceId);
+      assert.equal(avatar.templateId, "engineer");
+      assert.equal(avatar.name, "Builder");
+      assert.equal(avatar.model, "test/model");
+      assert.equal(avatar.role, engineer.role);
+      assert.equal(avatar.instructions, engineer.instructions);
+      assert.equal(avatar.thinkingLevel, engineer.thinkingLevel);
+      assert.equal(avatar.avatarColor, engineer.avatarColor);
+      assert.equal(avatar.policyProfile, engineer.policyProfile);
+      assert.equal(avatar.memoryScope, engineer.memoryScope);
+      assert.deepEqual(avatar.capabilities, engineer.capabilities);
+      assert.equal(avatar.budgetCents, 0);
+      assert.equal(avatar.spentCents, 0);
+      assert.equal(avatar.status, "idle");
+      assert.equal(avatar.instructionsVersion, 1);
+      assert.equal(avatar.createdBy, fx.owner.user.id);
+      assert.equal(avatar.lastActiveAt, null);
+      assert.equal(avatar.updatedAt, avatar.createdAt);
+
+      // Creation also writes the version-1 instruction row.
+      const detail = await api<{ avatar: AvatarDto; versions: VersionDto[] }>(
+        fx.server.baseUrl,
+        "GET",
+        `/api/v1/workspaces/${fx.workspaceId}/avatars/${avatar.id}`,
+        { cookie: fx.owner.cookie },
+      );
+      assert.equal(detail.status, 200);
+      assert.equal(detail.body.versions.length, 1);
+      assert.equal(detail.body.versions[0]?.version, 1);
+      assert.equal(detail.body.versions[0]?.instructions, engineer.instructions);
+
+      // Explicit overrides win over template defaults.
+      const overridden = await api<{ avatar: AvatarDto }>(
+        fx.server.baseUrl,
+        "POST",
+        `/api/v1/workspaces/${fx.workspaceId}/avatars`,
+        {
+          body: {
+            templateId: "research-ops",
+            name: "  Scout  ",
+            model: "stub-model-mini",
+            thinkingLevel: "low",
+            avatarColor: "amber",
+            budgetCents: 5000,
+            capabilities: ["web_research"],
+            instructions: "Gather primary sources only.",
+            policyProfile: "strict",
+            memoryScope: "workspace",
+          },
+          cookie: fx.owner.cookie,
+          csrf: fx.owner.csrfToken,
+        },
+      );
+      assert.equal(overridden.status, 201, JSON.stringify(overridden.body));
+      const scout = overridden.body.avatar;
+      assert.equal(scout.templateId, "research-ops");
+      assert.equal(scout.name, "Scout");
+      assert.equal(scout.model, "stub-model-mini");
+      assert.equal(scout.role, "Research operations analyst");
+      assert.equal(scout.instructions, "Gather primary sources only.");
+      assert.equal(scout.thinkingLevel, "low");
+      assert.equal(scout.avatarColor, "amber");
+      assert.equal(scout.policyProfile, "strict");
+      assert.equal(scout.memoryScope, "workspace");
+      assert.equal(scout.budgetCents, 5000);
+      assert.deepEqual(scout.capabilities, ["web_research"]);
+
+      // Unknown template id → 400 with the builder's message.
+      const unknown = await api<{ error: { code: string; message: string } }>(
+        fx.server.baseUrl,
+        "POST",
+        `/api/v1/workspaces/${fx.workspaceId}/avatars`,
+        {
+          body: { templateId: "nope", model: "m" },
+          cookie: fx.owner.cookie,
+          csrf: fx.owner.csrfToken,
+        },
+      );
+      assert.equal(unknown.status, 400, JSON.stringify(unknown.body));
+      assert.equal(unknown.body.error.code, "invalid_request");
+      assert.match(unknown.body.error.message, /unknown avatar template id: nope/);
+
+      // Template flow requires a model and joins builder errors.
+      const noModel = await api<{ error: { code: string; message: string } }>(
+        fx.server.baseUrl,
+        "POST",
+        `/api/v1/workspaces/${fx.workspaceId}/avatars`,
+        {
+          body: { templateId: "engineer" },
+          cookie: fx.owner.cookie,
+          csrf: fx.owner.csrfToken,
+        },
+      );
+      assert.equal(noModel.status, 400);
+      assert.equal(noModel.body.error.code, "invalid_request");
+      assert.match(noModel.body.error.message, /model must be a non-empty string/);
+
+      // Non-string / blank templateId values are rejected outright.
+      const invalidTemplateIds = [null, "   ", 42];
+      for (const templateId of invalidTemplateIds) {
+        const response = await api<{ error: { code: string; message: string } }>(
+          fx.server.baseUrl,
+          "POST",
+          `/api/v1/workspaces/${fx.workspaceId}/avatars`,
+          {
+            body: { templateId, name: "X", role: "general", instructions: "x", model: "m" },
+            cookie: fx.owner.cookie,
+            csrf: fx.owner.csrfToken,
+          },
+        );
+        assert.equal(response.status, 400, `templateId ${JSON.stringify(templateId)} should be 400`);
+        assert.equal(response.body.error.code, "invalid_request");
+      }
+
+      // Failed creates added no rows: only the two successful template avatars exist.
+      const listed = await api<{ avatars: AvatarDto[]; count: number }>(
+        fx.server.baseUrl,
+        "GET",
+        `/api/v1/workspaces/${fx.workspaceId}/avatars`,
+        { cookie: fx.owner.cookie },
+      );
+      assert.equal(listed.status, 200);
+      assert.equal(listed.body.count, 2);
+      const ids = listed.body.avatars.map((entry) => entry.id);
+      assert.ok(ids.includes(avatar.id));
+      assert.ok(ids.includes(scout.id));
+    } finally {
+      await fx.server.close();
+    }
+  });
+
+  it("records usage against an avatar, updates lastActiveAt, and treats zero budget as unlimited", async () => {
+    const fx = await fixture();
+    try {
+      const created = await api<{ avatar: AvatarDto }>(
+        fx.server.baseUrl,
+        "POST",
+        `/api/v1/workspaces/${fx.workspaceId}/avatars`,
+        {
+          body: {
+            name: "Metered Avatar",
+            role: "general",
+            instructions: "Track spend carefully.",
+            model: "stub-model",
+            budgetCents: 1000,
+          },
+          cookie: fx.owner.cookie,
+          csrf: fx.owner.csrfToken,
+        },
+      );
+      assert.equal(created.status, 201, JSON.stringify(created.body));
+      const avatar = created.body.avatar;
+      assert.equal(avatar.spentCents, 0);
+      assert.equal(avatar.lastActiveAt, null);
+
+      const first = await api<{ avatar: AvatarDto }>(
+        fx.server.baseUrl,
+        "POST",
+        `/api/v1/workspaces/${fx.workspaceId}/avatars/${avatar.id}/usage`,
+        {
+          body: { cents: 125, note: "first model call" },
+          cookie: fx.owner.cookie,
+          csrf: fx.owner.csrfToken,
+        },
+      );
+      assert.equal(first.status, 200, JSON.stringify(first.body));
+      assert.deepEqual(Object.keys(first.body.avatar).sort(), AVATAR_DTO_KEYS);
+      assert.equal(first.body.avatar.id, avatar.id);
+      assert.equal(first.body.avatar.spentCents, 125);
+      assert.equal(typeof first.body.avatar.lastActiveAt, "string");
+      assert.equal(first.body.avatar.instructionsVersion, 1);
+      assert.equal(first.body.avatar.budgetCents, 1000);
+      const firstActive = first.body.avatar.lastActiveAt;
+
+      const second = await api<{ avatar: AvatarDto }>(
+        fx.server.baseUrl,
+        "POST",
+        `/api/v1/workspaces/${fx.workspaceId}/avatars/${avatar.id}/usage`,
+        {
+          body: { cents: 50 },
+          cookie: fx.owner.cookie,
+          csrf: fx.owner.csrfToken,
+        },
+      );
+      assert.equal(second.status, 200, JSON.stringify(second.body));
+      assert.equal(second.body.avatar.spentCents, 175);
+      assert.equal(typeof second.body.avatar.lastActiveAt, "string");
+
+      // Persisted values are visible on the next read and instructions stay version 1.
+      const detail = await api<{ avatar: AvatarDto; versions: VersionDto[] }>(
+        fx.server.baseUrl,
+        "GET",
+        `/api/v1/workspaces/${fx.workspaceId}/avatars/${avatar.id}`,
+        { cookie: fx.owner.cookie },
+      );
+      assert.equal(detail.status, 200);
+      assert.equal(detail.body.avatar.spentCents, 175);
+      assert.equal(detail.body.avatar.lastActiveAt, second.body.avatar.lastActiveAt);
+      assert.equal(detail.body.avatar.instructionsVersion, 1);
+      assert.equal(detail.body.versions.length, 1);
+
+      // Zero budget means unlimited spend; the maximum single charge is accepted.
+      const unlimited = await api<{ avatar: AvatarDto }>(
+        fx.server.baseUrl,
+        "POST",
+        `/api/v1/workspaces/${fx.workspaceId}/avatars`,
+        {
+          body: { name: "Unlimited", role: "general", instructions: "No cap.", model: "stub-model" },
+          cookie: fx.owner.cookie,
+          csrf: fx.owner.csrfToken,
+        },
+      );
+      assert.equal(unlimited.status, 201, JSON.stringify(unlimited.body));
+      assert.equal(unlimited.body.avatar.budgetCents, 0);
+      const big = await api<{ avatar: AvatarDto }>(
+        fx.server.baseUrl,
+        "POST",
+        `/api/v1/workspaces/${fx.workspaceId}/avatars/${unlimited.body.avatar.id}/usage`,
+        {
+          body: { cents: 100_000_000, note: "" },
+          cookie: fx.owner.cookie,
+          csrf: fx.owner.csrfToken,
+        },
+      );
+      assert.equal(big.status, 200, JSON.stringify(big.body));
+      assert.equal(big.body.avatar.spentCents, 100_000_000);
+      assert.equal(typeof big.body.avatar.lastActiveAt, "string");
+
+      // Reject malformed usage payloads without changing the avatar.
+      const invalidBodies: unknown[] = [
+        {},
+        { cents: 0 },
+        { cents: -5 },
+        { cents: 1.5 },
+        { cents: "10" },
+        { cents: 100_000_001 },
+        { cents: 10, note: "n".repeat(501) },
+        { cents: 10, note: 7 },
+      ];
+      for (const body of invalidBodies) {
+        const response = await api<{ error: { code: string; message: string } }>(
+          fx.server.baseUrl,
+          "POST",
+          `/api/v1/workspaces/${fx.workspaceId}/avatars/${avatar.id}/usage`,
+          { body, cookie: fx.owner.cookie, csrf: fx.owner.csrfToken },
+        );
+        assert.equal(response.status, 400, `usage body ${JSON.stringify(body)} should be 400`);
+        assert.equal(response.body.error.code, "invalid_request");
+      }
+      const afterInvalid = await api<{ avatar: AvatarDto }>(
+        fx.server.baseUrl,
+        "GET",
+        `/api/v1/workspaces/${fx.workspaceId}/avatars/${avatar.id}`,
+        { cookie: fx.owner.cookie },
+      );
+      assert.equal(afterInvalid.status, 200);
+      assert.equal(afterInvalid.body.avatar.spentCents, 175);
+      assert.equal(afterInvalid.body.avatar.lastActiveAt, second.body.avatar.lastActiveAt);
+      assert.equal(typeof firstActive, "string");
+    } finally {
+      await fx.server.close();
+    }
+  });
+
+  it("enforces the avatar budget on usage, refuses viewers and bad CSRF, and 404s across workspaces", async () => {
+    const fx = await fixture();
+    try {
+      const created = await api<{ avatar: AvatarDto }>(
+        fx.server.baseUrl,
+        "POST",
+        `/api/v1/workspaces/${fx.workspaceId}/avatars`,
+        {
+          body: {
+            name: "Capped Avatar",
+            role: "general",
+            instructions: "Stay under budget.",
+            model: "stub-model",
+            budgetCents: 100,
+          },
+          cookie: fx.owner.cookie,
+          csrf: fx.owner.csrfToken,
+        },
+      );
+      assert.equal(created.status, 201, JSON.stringify(created.body));
+      const avatarId = created.body.avatar.id;
+
+      const partial = await api<{ avatar: AvatarDto }>(
+        fx.server.baseUrl,
+        "POST",
+        `/api/v1/workspaces/${fx.workspaceId}/avatars/${avatarId}/usage`,
+        { body: { cents: 60 }, cookie: fx.owner.cookie, csrf: fx.owner.csrfToken },
+      );
+      assert.equal(partial.status, 200, JSON.stringify(partial.body));
+      assert.equal(partial.body.avatar.spentCents, 60);
+      const activeAfterPartial = partial.body.avatar.lastActiveAt;
+      assert.equal(typeof activeAfterPartial, "string");
+
+      // Overshooting the budget is a 409 conflict and leaves the row unchanged.
+      const exceeded = await api<{ error: { code: string; message: string } }>(
+        fx.server.baseUrl,
+        "POST",
+        `/api/v1/workspaces/${fx.workspaceId}/avatars/${avatarId}/usage`,
+        { body: { cents: 41 }, cookie: fx.owner.cookie, csrf: fx.owner.csrfToken },
+      );
+      assert.equal(exceeded.status, 409, JSON.stringify(exceeded.body));
+      assert.equal(exceeded.body.error.code, "conflict");
+      assert.equal(exceeded.body.error.message, "Avatar budget exceeded");
+
+      const unchanged = await api<{ avatar: AvatarDto }>(
+        fx.server.baseUrl,
+        "GET",
+        `/api/v1/workspaces/${fx.workspaceId}/avatars/${avatarId}`,
+        { cookie: fx.owner.cookie },
+      );
+      assert.equal(unchanged.status, 200);
+      assert.equal(unchanged.body.avatar.spentCents, 60);
+      assert.equal(unchanged.body.avatar.lastActiveAt, activeAfterPartial);
+
+      // Spending exactly to the limit is allowed; one more cent is refused.
+      const exact = await api<{ avatar: AvatarDto }>(
+        fx.server.baseUrl,
+        "POST",
+        `/api/v1/workspaces/${fx.workspaceId}/avatars/${avatarId}/usage`,
+        { body: { cents: 40 }, cookie: fx.owner.cookie, csrf: fx.owner.csrfToken },
+      );
+      assert.equal(exact.status, 200, JSON.stringify(exact.body));
+      assert.equal(exact.body.avatar.spentCents, 100);
+      const atLimit = await api<{ error: { code: string; message: string } }>(
+        fx.server.baseUrl,
+        "POST",
+        `/api/v1/workspaces/${fx.workspaceId}/avatars/${avatarId}/usage`,
+        { body: { cents: 1 }, cookie: fx.owner.cookie, csrf: fx.owner.csrfToken },
+      );
+      assert.equal(atLimit.status, 409);
+      assert.equal(atLimit.body.error.code, "conflict");
+
+      // Viewer is a member but not an approver → 403.
+      const viewer = await registerUser(fx.server, "usage-viewer@example.com");
+      await addMemberOrFail(fx.server, fx.owner, fx.workspaceId, "usage-viewer@example.com", "viewer");
+      const viewerUsage = await api<{ error: { code: string; message: string } }>(
+        fx.server.baseUrl,
+        "POST",
+        `/api/v1/workspaces/${fx.workspaceId}/avatars/${avatarId}/usage`,
+        { body: { cents: 1 }, cookie: viewer.cookie, csrf: viewer.csrfToken },
+      );
+      assert.equal(viewerUsage.status, 403);
+
+      // CSRF is required on the cookie session.
+      const noCsrf = await api<{ error: { code: string; message: string } }>(
+        fx.server.baseUrl,
+        "POST",
+        `/api/v1/workspaces/${fx.workspaceId}/avatars/${avatarId}/usage`,
+        { body: { cents: 1 }, cookie: fx.owner.cookie },
+      );
+      assert.equal(noCsrf.status, 403);
+      const badCsrf = await api<{ error: { code: string; message: string } }>(
+        fx.server.baseUrl,
+        "POST",
+        `/api/v1/workspaces/${fx.workspaceId}/avatars/${avatarId}/usage`,
+        { body: { cents: 1 }, cookie: fx.owner.cookie, csrf: "not-the-csrf-token" },
+      );
+      assert.equal(badCsrf.status, 403);
+
+      // Non-member → 403.
+      const outsider = await registerUser(fx.server, "usage-outsider@example.com");
+      const outsiderUsage = await api<{ error: { code: string; message: string } }>(
+        fx.server.baseUrl,
+        "POST",
+        `/api/v1/workspaces/${fx.workspaceId}/avatars/${avatarId}/usage`,
+        { body: { cents: 1 }, cookie: outsider.cookie, csrf: outsider.csrfToken },
+      );
+      assert.equal(outsiderUsage.status, 403);
+
+      // Unknown avatar id → 404.
+      const missing = await api<{ error: { code: string; message: string } }>(
+        fx.server.baseUrl,
+        "POST",
+        `/api/v1/workspaces/${fx.workspaceId}/avatars/avt_does_not_exist/usage`,
+        { body: { cents: 1 }, cookie: fx.owner.cookie, csrf: fx.owner.csrfToken },
+      );
+      assert.equal(missing.status, 404);
+
+      // Another workspace addressing this avatar id under its own workspace → 404
+      // and the original row is untouched.
+      const otherOwner = await registerUser(fx.server, "usage-other-owner@example.com");
+      const otherWorkspace = await createWorkspace(fx.server, otherOwner, "Other Usage Workspace");
+      const crossUsage = await api<{ error: { code: string; message: string } }>(
+        fx.server.baseUrl,
+        "POST",
+        `/api/v1/workspaces/${otherWorkspace.id}/avatars/${avatarId}/usage`,
+        { body: { cents: 1 }, cookie: otherOwner.cookie, csrf: otherOwner.csrfToken },
+      );
+      assert.equal(crossUsage.status, 404);
+
+      const still = await api<{ avatar: AvatarDto }>(
+        fx.server.baseUrl,
+        "GET",
+        `/api/v1/workspaces/${fx.workspaceId}/avatars/${avatarId}`,
+        { cookie: fx.owner.cookie },
+      );
+      assert.equal(still.status, 200);
+      assert.equal(still.body.avatar.spentCents, 100);
+      assert.equal(still.body.avatar.budgetCents, 100);
+      assert.equal(still.body.avatar.instructionsVersion, 1);
     } finally {
       await fx.server.close();
     }

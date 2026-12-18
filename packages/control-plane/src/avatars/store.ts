@@ -375,6 +375,41 @@ export function deleteAvatar(repo: Repository, workspaceId: string, id: string):
   return Number(result.changes) > 0;
 }
 
+export type AvatarUsageResult =
+  | { ok: true; avatar: AvatarRow }
+  | { ok: false; reason: "not_found" | "budget_exceeded" };
+
+/**
+ * Add metered spend to an avatar atomically. The lookup, budget check and
+ * update run in one `BEGIN IMMEDIATE` transaction so concurrent usage reports
+ * can never overshoot `budget_cents`. A budget of 0 means unlimited; a
+ * positive budget rejects any charge that would push spend past the limit
+ * without touching the row.
+ */
+export function recordAvatarUsage(
+  repo: Repository,
+  workspaceId: string,
+  avatarId: string,
+  cents: number,
+  nowIso: string,
+): AvatarUsageResult {
+  return repo.transaction(() => {
+    const existing = avatarById(repo, workspaceId, avatarId);
+    if (!existing) return { ok: false, reason: "not_found" };
+    if (existing.budgetCents > 0 && existing.spentCents + cents > existing.budgetCents) {
+      return { ok: false, reason: "budget_exceeded" };
+    }
+    repo.db
+      .prepare(
+        `UPDATE avatars
+            SET spent_cents = spent_cents + ?, last_active_at = ?, updated_at = ?
+          WHERE id = ? AND workspace_id = ?`,
+      )
+      .run(cents, nowIso, nowIso, avatarId, workspaceId);
+    return { ok: true, avatar: avatarById(repo, workspaceId, avatarId) as AvatarRow };
+  });
+}
+
 /**
  * Seed the three Dirgha-native agents as Avatars the first time a workspace is
  * read with zero avatar rows. The count is re-checked under the write lock so
