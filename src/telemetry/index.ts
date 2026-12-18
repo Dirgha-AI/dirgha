@@ -1,7 +1,7 @@
 /**
  * Public API for the telemetry package.
  *
- * Re-exports the Posthog event sender and the gateway audit-push helper
+ * Re-exports the single event sender and the gateway audit-push helper
  * from a single import point.
  */
 

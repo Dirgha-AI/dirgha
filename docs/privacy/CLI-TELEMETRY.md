@@ -8,9 +8,9 @@
 
 - **Telemetry is OFF by default.** Nothing is sent until you explicitly opt in.
 - **We never send**: prompts, model responses, file contents, API keys, OS usernames, file paths inside your home dir.
-- **We may send (only if enabled)**: CLI version, OS family (linux/macos/windows), Node version, error class names (no stacktraces).
+- **We may send (only if enabled)**: CLI version, OS family (linux/macos/win), Node major version, command name, error class names (no stacktraces).
 - **Crash reports are a separate prompt** that fires only when `dirgha doctor --send-crash-report` is run by you.
-- You can disable telemetry at any time with `dirgha telemetry disable`.
+- You can disable telemetry at any time with `dirgha telemetry disable`, or force it off for a process with `DIRGHA_TELEMETRY=0` (also accepts `false` or `off`, case-insensitive).
 
 ## What we send (when enabled) — the *minimum* possible
 
@@ -18,7 +18,7 @@ Each ping is a single HTTP POST to `https://t.dirgha.ai/v1/cli` (the default end
 
 | Field | Example | Why we need it |
 |---|---|---|
-| `api_key` | `"phc_…"` (public project key) | Capture-only Posthog project key; it allows event capture, not data read. It is not a secret and not user data. |
+| `api_key` | public project capture key (write-only) | Public capture key for the project (`phc_...` prefix, write-only). It allows event capture only, not data read, and is not a secret or user data. |
 | `event` | `"cli_command"` or `"cli_error"` | Tells us what kind of ping this is |
 | `distinct_id` | hash of session id (16 hex) | Counts unique users. |
 | `properties.version` | `"1.7.12"` | To detect when a release regresses |
@@ -28,7 +28,7 @@ Each ping is a single HTTP POST to `https://t.dirgha.ai/v1/cli` (the default end
 | `properties.error_class` | `"TypeError"`, `"AbortError"` | **Only on error events.** No message, no stack. |
 | `timestamp` | `"2026-12-06T00:00:00.000Z"` (ISO 8601) | When the event occurred. |
 
-That is **five top-level fields** (`api_key`, `event`, `distinct_id`, `properties`, `timestamp`); inside `properties` there are three base fields (`version`, `os`, `node`), plus `command` on command events and `error_class` on error events. That's it. We deliberately do NOT send:
+That is **five top-level fields** (`api_key`, `event`, `distinct_id`, `properties`, `timestamp`); inside `properties` there are three base fields (`version`, `os`, `node`), plus `command` on `cli_command` events (also optional on `cli_error` events) and `error_class` only on `cli_error` events. That's it. Inputs are sanitised before sending: `command` must match `^[a-z0-9][a-z0-9_-]{0,39}$` (otherwise `"other"`), `error_class` must match `^[A-Za-z][A-Za-z0-9_.-]{0,59}$` (otherwise `"Error"`), `version` must be semver-ish (otherwise `"unknown"`), `os` is bucketed to `linux`/`macos`/`win`/`other`, and `node` is major only (`v22`). Events other than `cli_command` and `cli_error` are dropped before any request. We deliberately do NOT send:
 
 - `os_release` (kernel version) — too granular, fingerprintable
 - `arch` (x64 / arm64) — useful for arm64 bugs but rare; ask via `doctor` if needed
@@ -68,16 +68,27 @@ When you first run `dirgha` after upgrading to a version that ships telemetry, y
   ╰──────────────────────────────────────────────────────────╯
 ```
 
-Default answer (Enter): **no**. The choice is persisted to `~/.dirgha/config.json` under `telemetry.enabled`.
+Default answer (Enter): **no**. The choice is persisted to `~/.dirgha/config.json` under `telemetry.enabled` (plus `telemetry.consentSeen` so it is not asked again). If `DIRGHA_TELEMETRY` is set to `0`, `false`, or `off`, the prompt is skipped and nothing is written.
 
 ## Commands
 
 ```bash
-dirgha telemetry status     # Show: enabled? endpoint? session_id (last 8 chars)
-dirgha telemetry enable     # Opt in
+dirgha telemetry status     # Show: enabled? disabled by env? endpoint? session_id (masked)
+dirgha telemetry enable     # Opt in (persists the preference; env override still wins)
 dirgha telemetry disable    # Opt out (default)
-dirgha telemetry endpoint <url>   # Override endpoint (e.g. for self-hosted Posthog)
+dirgha telemetry endpoint <url>   # Override endpoint (self-hosted collector)
 ```
+
+## Environment kill switch
+
+`DIRGHA_TELEMETRY=0` (also `false` or `off`, case-insensitive) forces telemetry off even when `~/.dirgha/config.json` has `telemetry.enabled: true`. When set:
+
+- `sendEvent` / `trackCommand` return `false` before any URL guard or network request.
+- `dirgha telemetry status` reports that telemetry is disabled by environment.
+- `dirgha telemetry enable` still saves the preference, and explains that the environment variable is currently forcing telemetry off.
+- The first-run consent prompt is not shown and `consentSeen` is not written.
+
+`DIRGHA_TELEMETRY=1` alone does **not** enable telemetry; explicit opt-in is still required.
 
 ## Crash reports
 
@@ -94,14 +105,14 @@ Separately from telemetry, the CLI checks the npm registry (`registry.npmjs.org`
 
 ## Self-hosted
 
-If you run a corporate Posthog (or any OpenTelemetry-compatible endpoint), point the CLI at it:
+If you run your own collector (accepting the same five-field JSON envelope), point the CLI at it:
 
 ```bash
-dirgha telemetry endpoint https://posthog.your-corp.example/capture
+dirgha telemetry endpoint https://collector.your-corp.example/v1/cli
 dirgha telemetry enable
 ```
 
-The default endpoint is `https://t.dirgha.ai/v1/cli` (operated by Salik Shah, the maintainer).
+The override is stored in `~/.dirgha/config.json` under `telemetry.endpoint`. If no endpoint is configured (or it is not an `http(s)` URL), the sender falls back to the documented default endpoint `https://t.dirgha.ai/v1/cli` (operated by Salik Shah, the maintainer). It never falls back to a third-party host unless you explicitly configure one.
 
 ## Retention
 

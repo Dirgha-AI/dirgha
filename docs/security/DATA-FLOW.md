@@ -86,8 +86,9 @@ and can be disabled with `DIRGHA_NO_UPDATE_CHECK=1`.
     leaves no host. (`docs/AGENT-INTEGRATION.md` §2;
     `packages/control-plane/README.md` "Local model discovery" — probe
     returns identifiers only, nothing proxied.)
-  - **Telemetry** (only if `dirgha telemetry enable`): one POST per
-    event to `https://t.dirgha.ai/v1/cli` with exactly `api_key`,
+  - **Telemetry** (only if `dirgha telemetry enable`, and never when
+    `DIRGHA_TELEMETRY=0/false/off`): one POST per event to
+    `https://t.dirgha.ai/v1/cli` with exactly `api_key`,
     `event`, `distinct_id` (hash of session id), `properties`
     (version, OS family, Node major, command name / error class) and
     `timestamp`. Never sent: prompts, responses, file contents, keys,
