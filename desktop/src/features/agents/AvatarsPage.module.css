@@ -1,0 +1,185 @@
+/* Avatars surface (desktop, Wave 1) — layout only. Page frame, buttons,
+   section headers and metadata rows come from ManagementWorkspace.module.css;
+   status chips and message/task cards come from AgentPanel.module.css so the
+   Avatars surface reads as one piece with the agent inbox. Warm Dirgha tokens
+   only: no literal colours, no emoji. This surface introduces no motion, so
+   there is nothing for `prefers-reduced-motion` to suppress. */
+
+.avatars {
+  min-width: 0;
+}
+
+.embedded {
+  margin-top: 18px;
+}
+
+.pageHeader {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 18px;
+  margin-bottom: 16px;
+}
+
+.title {
+  margin: 0 0 6px;
+  color: var(--text-primary);
+  font-family: var(--font-display);
+  font-size: var(--text-xl);
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-display);
+}
+
+.description {
+  max-width: 660px;
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  line-height: 1.6;
+}
+
+/* Honest scope banner: the local mailbox transport is what Desktop has today;
+   full Avatar management arrives with the control-plane API. */
+.roadmapBanner {
+  margin: 0 0 22px;
+  padding: 10px 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--signal-faint);
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  line-height: 1.6;
+}
+
+.loadingState {
+  margin: 0;
+  padding: 28px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+}
+
+.layout {
+  display: grid;
+  grid-template-columns: minmax(240px, 0.42fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 18px;
+}
+
+@media (max-width: 860px) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.rosterPane,
+.detailPane {
+  min-width: 0;
+  padding: 18px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+}
+
+.rosterPane {
+  background: var(--surface-sidebar);
+}
+
+.rosterList {
+  display: grid;
+  gap: 8px;
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rosterItem {
+  display: flex;
+  width: 100%;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  text-align: left;
+}
+
+.rosterItem:hover {
+  background: var(--surface-hover);
+}
+
+.rosterItem[aria-pressed="true"] {
+  border-color: var(--signal);
+  background: var(--surface-selected);
+}
+
+.avatarBadge {
+  display: inline-flex;
+  width: 28px;
+  height: 28px;
+  flex: 0 0 28px;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-pill);
+  background: var(--signal-soft);
+  color: var(--signal-strong);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-wide);
+}
+
+.rosterMain {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: 2px;
+}
+
+.rosterMain strong {
+  overflow-wrap: anywhere;
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+}
+
+.rosterMeta {
+  overflow-wrap: anywhere;
+  color: var(--text-tertiary);
+  font-size: var(--text-2xs);
+  line-height: 1.5;
+}
+
+.detailPane {
+  overflow: visible;
+}
+
+.detailMeta > div {
+  grid-template-columns: 118px minmax(0, 1fr);
+}
+
+.activitySection {
+  margin-top: 24px;
+}
+
+.boardSection {
+  margin-top: 32px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.detailErrorHeading {
+  margin: 6px 0 0;
+  color: var(--text-primary);
+  font-family: var(--font-display);
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+}
+
+.avatars :focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 2px;
+}

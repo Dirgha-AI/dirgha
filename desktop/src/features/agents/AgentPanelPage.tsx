@@ -62,6 +62,7 @@ import {
   MultiAgentBoard,
   type BoardAgent,
 } from "./MultiAgentBoard";
+import { AvatarsPage } from "./AvatarsPage";
 import page from "../management/ManagementWorkspace.module.css";
 import styles from "./AgentPanel.module.css";
 
@@ -122,7 +123,8 @@ export function AgentPanelPage({
   const [sessionInput, setSessionInput] = useState(initialSession);
   const [session, setSession] = useState(initialSession);
   // W92: the read-only board mounts behind this flag only; inbox stays default.
-  const [view, setView] = useState<"panel" | "board">("panel");
+  // Wave 1: the Avatars surface is a third tab over the same transport.
+  const [view, setView] = useState<"panel" | "board" | "avatars">("panel");
   const [messages, setMessages] = useState<InboxMessage[] | null>(null);
   const [tasks, setTasks] = useState<AgentTaskSummary[] | null>(null);
   const [loadError, setLoadError] = useState<unknown>(null);
@@ -356,8 +358,9 @@ export function AgentPanelPage({
   return (
     <section
       className={`${page.page} ${styles.panel}`}
-      aria-labelledby="agents-title"
+      aria-labelledby={view === "avatars" ? "avatars-title" : "agents-title"}
     >
+      {view === "avatars" ? null : (
       <header className={page.pageHeader}>
         <div>
           <h1 id="agents-title">{t("agents.title", "Agent inbox")}</h1>
@@ -380,6 +383,7 @@ export function AgentPanelPage({
           </button>
         </div>
       </header>
+      )}
 
       <div className={styles.transitionRow} role="tablist" aria-label={t("agents.view.label", "Agent views")}>
         <button
@@ -398,8 +402,25 @@ export function AgentPanelPage({
         >
           {t("agents.view.board", "Board")}
         </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={view === "avatars"}
+          onClick={() => setView("avatars")}
+        >
+          {t("agents.view.avatars", "Avatars")}
+        </button>
       </div>
 
+      {view === "avatars" ? (
+        <AvatarsPage
+          transport={resolvedTransport}
+          session={session}
+          onOpenReview={onOpenReview}
+          embedded
+        />
+      ) : (
+        <>
       {/* Only the delta of one batch is announced here; the lists below are
           never re-announced wholesale. */}
       <p className={styles.visuallyHidden} aria-live="polite">
@@ -565,6 +586,8 @@ export function AgentPanelPage({
             transitioningId={transitioningId}
             onTransition={(task, verb) => void onTransition(task, verb)}
           />
+        </>
+      )}
         </>
       )}
     </section>
