@@ -8,11 +8,16 @@
 
 import { spawn } from "node:child_process";
 
+export interface CheckpointCallback {
+  (state: unknown): Promise<void>;
+  (seq: number, state: unknown): Promise<void>;
+}
+
 export interface ExecutorInput {
   run: unknown;
   automation: { id: string; name: string; prompt: string } | null;
   checkpoint: unknown;
-  onCheckpoint: (seq: number, state: unknown) => Promise<void>;
+  onCheckpoint: CheckpointCallback;
   signal?: AbortSignal;
 }
 
