@@ -1124,6 +1124,28 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX IF NOT EXISTS automation_runs_automation_created_idx
     ON automation_runs(automation_id, created_at);
   `,
+  `
+  -- TOTP multi-factor authentication. One row per user keeps the AES-256-GCM
+  -- sealed TOTP secret and the SHA-256 of each unused recovery code; a pending
+  -- login is a single-use challenge row keyed by the SHA-256 of its token.
+  CREATE TABLE IF NOT EXISTS user_mfa (
+    user_id             TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    secret_encrypted    TEXT NOT NULL,
+    enabled             INTEGER NOT NULL DEFAULT 0,
+    recovery_codes_hash TEXT NOT NULL DEFAULT '[]',
+    last_used_step      INTEGER,
+    created_at          TEXT NOT NULL,
+    updated_at          TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS mfa_challenges (
+    token_hash TEXT PRIMARY KEY,
+    user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    expires_at TEXT NOT NULL,
+    attempts   INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+  );
+  `,
 ];
 
 export function migrate(db: DatabaseSync): void {

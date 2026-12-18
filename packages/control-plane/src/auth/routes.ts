@@ -12,6 +12,7 @@ import { ApiError, badRequest, conflict, tooManyRequests, unauthorized } from ".
 import { requireCsrf, requireIdentity } from "../http/guards.ts";
 import { newId } from "../lib/crypto.ts";
 import type { Identity, PublicUser, UserRow, WorkspaceMembershipView } from "../types.ts";
+import { beginMfaChallenge, registerMfaRoutes, userMfa } from "./mfa.ts";
 import { assertPasswordPolicy, hashPassword, verifyPassword } from "./passwords.ts";
 import {
   clearSessionCookies,
@@ -145,6 +146,13 @@ export function registerAuthRoutes(router: Router, ctx: AppContext): void {
     }
     loginFailures.delete(limitKey);
 
+    // A second factor is required before any session exists. The challenge is
+    // single use and short lived; the password step itself sets no cookie.
+    if (userMfa(request.repo, found.id)?.enabled) {
+      const challenge = beginMfaChallenge(request.repo, found.id, now);
+      return { body: { mfaRequired: true, mfaToken: challenge.mfaToken } };
+    }
+
     const nowIso = now.toISOString();
     request.repo.markUserLogin(found.id, nowIso);
     const issued = issueSession({
@@ -189,4 +197,8 @@ export function registerAuthRoutes(router: Router, ctx: AppContext): void {
       },
     };
   });
+
+  // Enroll/activate/status/disable and the second login step live beside the
+  // TOTP helpers they use; this module owns the password step that gates them.
+  registerMfaRoutes(router, ctx);
 }
