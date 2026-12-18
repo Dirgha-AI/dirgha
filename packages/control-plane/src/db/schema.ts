@@ -1188,6 +1188,114 @@ export const MIGRATIONS: string[] = [
 
   UPDATE automation_runs SET updated_at = created_at WHERE updated_at IS NULL;
   `,
+  `
+  -- Avatars (Wave 1): persistent AI employees with versioned instructions,
+  -- teams, group-chat delegation tasks, persistent memory scoping and runners.
+  -- Additive and forward-only; the legacy agents tables stay untouched.
+  CREATE TABLE IF NOT EXISTS avatars (
+    id                   TEXT PRIMARY KEY,
+    workspace_id         TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    name                 TEXT NOT NULL,
+    role                 TEXT NOT NULL,
+    instructions         TEXT NOT NULL,
+    instructions_version INTEGER NOT NULL DEFAULT 1,
+    model                TEXT NOT NULL,
+    thinking_level       TEXT NOT NULL DEFAULT 'medium' CHECK (thinking_level IN ('low','medium','high')),
+    status               TEXT NOT NULL DEFAULT 'idle' CHECK (status IN ('idle','working','paused','archived')),
+    avatar_color         TEXT NOT NULL DEFAULT 'terracotta',
+    policy_profile       TEXT NOT NULL DEFAULT 'standard',
+    memory_scope         TEXT NOT NULL DEFAULT 'workspace',
+    budget_cents         INTEGER NOT NULL DEFAULT 0,
+    spent_cents          INTEGER NOT NULL DEFAULT 0,
+    capabilities_json    TEXT NOT NULL DEFAULT '[]',
+    template_id          TEXT,
+    created_by           TEXT,
+    created_at           TEXT NOT NULL,
+    updated_at           TEXT NOT NULL,
+    last_active_at       TEXT
+  );
+  CREATE INDEX IF NOT EXISTS avatars_workspace_idx ON avatars(workspace_id, created_at);
+
+  CREATE TABLE IF NOT EXISTS avatar_instruction_versions (
+    id            TEXT PRIMARY KEY,
+    avatar_id     TEXT NOT NULL REFERENCES avatars(id) ON DELETE CASCADE,
+    workspace_id  TEXT NOT NULL,
+    version       INTEGER NOT NULL,
+    instructions  TEXT NOT NULL,
+    changed_by    TEXT,
+    change_note   TEXT,
+    created_at    TEXT NOT NULL,
+    UNIQUE (avatar_id, version)
+  );
+  CREATE INDEX IF NOT EXISTS avatar_instruction_versions_avatar_idx
+    ON avatar_instruction_versions(avatar_id, version DESC);
+
+  CREATE TABLE IF NOT EXISTS avatar_teams (
+    id              TEXT PRIMARY KEY,
+    workspace_id    TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    name            TEXT NOT NULL,
+    description     TEXT NOT NULL DEFAULT '',
+    lead_avatar_id  TEXT,
+    created_by      TEXT,
+    created_at      TEXT NOT NULL,
+    updated_at      TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS avatar_teams_workspace_idx ON avatar_teams(workspace_id, created_at);
+
+  CREATE TABLE IF NOT EXISTS avatar_team_members (
+    team_id       TEXT NOT NULL REFERENCES avatar_teams(id) ON DELETE CASCADE,
+    avatar_id     TEXT NOT NULL REFERENCES avatars(id) ON DELETE CASCADE,
+    workspace_id  TEXT NOT NULL,
+    member_role   TEXT NOT NULL DEFAULT 'specialist' CHECK (member_role IN ('captain','specialist')),
+    joined_at     TEXT NOT NULL,
+    PRIMARY KEY (team_id, avatar_id)
+  );
+  CREATE INDEX IF NOT EXISTS avatar_team_members_avatar_idx ON avatar_team_members(avatar_id);
+
+  CREATE TABLE IF NOT EXISTS avatar_team_messages (
+    id                TEXT PRIMARY KEY,
+    team_id           TEXT NOT NULL REFERENCES avatar_teams(id) ON DELETE CASCADE,
+    workspace_id      TEXT NOT NULL,
+    sender_avatar_id  TEXT,
+    sender_user_id    TEXT,
+    content           TEXT NOT NULL,
+    mentions_json     TEXT NOT NULL DEFAULT '[]',
+    task_id           TEXT,
+    created_at        TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS avatar_team_messages_team_idx ON avatar_team_messages(team_id, created_at);
+
+  CREATE TABLE IF NOT EXISTS avatar_tasks (
+    id                TEXT PRIMARY KEY,
+    workspace_id      TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    team_id           TEXT,
+    avatar_id         TEXT,
+    title             TEXT NOT NULL,
+    description       TEXT NOT NULL DEFAULT '',
+    status            TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued','working','waiting','complete','failed','cancelled')),
+    created_by        TEXT,
+    creator_type      TEXT NOT NULL DEFAULT 'user' CHECK (creator_type IN ('user','avatar')),
+    source_message_id TEXT,
+    created_at        TEXT NOT NULL,
+    updated_at        TEXT NOT NULL,
+    completed_at      TEXT
+  );
+  CREATE INDEX IF NOT EXISTS avatar_tasks_workspace_idx ON avatar_tasks(workspace_id, created_at DESC);
+  CREATE INDEX IF NOT EXISTS avatar_tasks_assignee_idx ON avatar_tasks(workspace_id, avatar_id, status);
+
+  CREATE TABLE IF NOT EXISTS runners (
+    id                 TEXT PRIMARY KEY,
+    workspace_id       TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    name               TEXT NOT NULL,
+    status             TEXT NOT NULL DEFAULT 'online' CHECK (status IN ('online','busy','offline','disabled')),
+    capabilities_json  TEXT NOT NULL DEFAULT '[]',
+    last_heartbeat_at  TEXT,
+    created_by         TEXT,
+    created_at         TEXT NOT NULL,
+    updated_at         TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS runners_workspace_idx ON runners(workspace_id, created_at);
+  `,
 ];
 
 export function migrate(db: DatabaseSync): void {
