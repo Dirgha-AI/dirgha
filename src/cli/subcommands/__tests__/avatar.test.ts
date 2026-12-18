@@ -1,0 +1,522 @@
+/**
+ * Offline tests for `dirgha avatar` — local store in a temp HOME,
+ * templates, versioned instructions, export/import and corrupt-store
+ * handling. No network, no writes outside per-test temp directories.
+ */
+
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { findSubcommand } from "../index.js";
+import {
+  AVATAR_EXPORT_KIND,
+  AVATAR_TEMPLATE_IDS,
+  DEFAULT_AVATAR_MODEL,
+  DEFAULT_AVATAR_ROLE,
+  avatarStorePath,
+  avatarSubcommand,
+  type Avatar,
+} from "../avatar.js";
+
+async function runAvatar(
+  args: string[],
+  cwd: string,
+): Promise<{ code: number; out: string; err: string }> {
+  const out: string[] = [];
+  const err: string[] = [];
+  const outSpy = vi
+    .spyOn(process.stdout, "write")
+    .mockImplementation((chunk: unknown) => {
+      out.push(String(chunk));
+      return true;
+    });
+  const errSpy = vi
+    .spyOn(process.stderr, "write")
+    .mockImplementation((chunk: unknown) => {
+      err.push(String(chunk));
+      return true;
+    });
+  try {
+    const code = await avatarSubcommand.run(args, { cwd });
+    return { code, out: out.join(""), err: err.join("") };
+  } finally {
+    outSpy.mockRestore();
+    errSpy.mockRestore();
+  }
+}
+
+describe("dirgha avatar CLI", () => {
+  let home: string;
+  let cwd: string;
+  let oldHome: string | undefined;
+  let oldUserProfile: string | undefined;
+
+  const storePath = (): string => join(home, ".dirgha", "avatars.json");
+
+  beforeEach(async () => {
+    home = await mkdtemp(join(tmpdir(), "dirgha-avatar-cli-home-"));
+    cwd = await mkdtemp(join(tmpdir(), "dirgha-avatar-cli-cwd-"));
+    oldHome = process.env.HOME;
+    oldUserProfile = process.env.USERPROFILE;
+    process.env.HOME = home;
+    process.env.USERPROFILE = home;
+  });
+
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    if (oldHome === undefined) delete process.env.HOME;
+    else process.env.HOME = oldHome;
+    if (oldUserProfile === undefined) delete process.env.USERPROFILE;
+    else process.env.USERPROFILE = oldUserProfile;
+    await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    await rm(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  });
+
+  it("registers the avatar verb and prints help", async () => {
+    expect(await findSubcommand("avatar")).toBe(avatarSubcommand);
+    expect(avatarSubcommand.name).toBe("avatar");
+    expect(avatarStorePath()).toBe(storePath());
+    const help = await runAvatar(["--help"], cwd);
+    expect(help.code).toBe(0);
+    expect(help.out).toContain("dirgha avatar list");
+    expect(help.out).toContain("dirgha avatar import <file>");
+  });
+
+  it("lists an empty store honestly without creating the store file", async () => {
+    const json = await runAvatar(["list", "--json"], cwd);
+    expect(json.code).toBe(0);
+    expect(JSON.parse(json.out)).toEqual({ avatars: [], count: 0 });
+
+    const human = await runAvatar(["list"], cwd);
+    expect(human.code).toBe(0);
+    expect(human.out).toContain("No avatars yet");
+    expect(existsSync(storePath())).toBe(false);
+  });
+
+  it("creates from a built-in template with an explicit model and persists the store", async () => {
+    const res = await runAvatar(
+      [
+        "create",
+        "Release Bot",
+        "--template",
+        "release-captain",
+        "--model",
+        "tokenrouter/demo/model",
+        "--json",
+      ],
+      cwd,
+    );
+    expect(res.code).toBe(0);
+    const avatar = JSON.parse(res.out) as Avatar;
+    expect(avatar.id).toMatch(/^av_[a-f0-9]+$/);
+    expect(avatar.name).toBe("Release Bot");
+    expect(avatar.role).toBe("Release captain");
+    expect(avatar.instructions.toLowerCase()).toContain("release");
+    expect(avatar.instructionsVersion).toBe(1);
+    expect(avatar.model).toBe("tokenrouter/demo/model");
+    expect(avatar.status).toBe("idle");
+    expect(avatar.versions).toHaveLength(1);
+    expect(avatar.versions[0]).toMatchObject({
+      version: 1,
+      instructions: avatar.instructions,
+      note: "created",
+      createdAt: avatar.createdAt,
+    });
+    expect(avatar.createdAt).toBe(avatar.updatedAt);
+    expect(Number.isNaN(Date.parse(avatar.createdAt))).toBe(false);
+
+    const stored = JSON.parse(await readFile(storePath(), "utf8")) as {
+      version: number;
+      avatars: Avatar[];
+    };
+    expect(stored.version).toBe(1);
+    expect(stored.avatars).toEqual([avatar]);
+
+    const human = await runAvatar(["create", "Human Shown"], cwd);
+    expect(human.code).toBe(0);
+    expect(human.out).toContain("Human Shown");
+    expect(human.out).toMatch(/av_[a-f0-9]+/);
+  });
+
+  it("applies defaults, accepts --role/--instructions-file, and validates create flags", async () => {
+    const plain = await runAvatar(["create", "Helper", "--json"], cwd);
+    expect(plain.code).toBe(0);
+    const helper = JSON.parse(plain.out) as Avatar;
+    expect(helper.role).toBe(DEFAULT_AVATAR_ROLE);
+    expect(helper.model).toBe(DEFAULT_AVATAR_MODEL);
+    expect(helper.instructions.length).toBeGreaterThan(0);
+
+    const instructionsPath = join(cwd, "instructions.md");
+    await writeFile(instructionsPath, "Review every diff.\n", "utf8");
+    const custom = await runAvatar(
+      [
+        "create",
+        "Reviewer",
+        "--role",
+        "reviewer",
+        "--instructions-file",
+        instructionsPath,
+        "--json",
+      ],
+      cwd,
+    );
+    expect(custom.code).toBe(0);
+    const reviewer = JSON.parse(custom.out) as Avatar;
+    expect(reviewer.role).toBe("reviewer");
+    expect(reviewer.instructions).toBe("Review every diff.\n");
+    expect(reviewer.model).toBe(DEFAULT_AVATAR_MODEL);
+
+    const inline = await runAvatar(
+      ["create", "Inline", "--instructions", "Stay brief.", "--json"],
+      cwd,
+    );
+    expect(inline.code).toBe(0);
+    expect((JSON.parse(inline.out) as Avatar).instructions).toBe("Stay brief.");
+
+    for (const template of AVATAR_TEMPLATE_IDS) {
+      const created = await runAvatar(
+        ["create", `T ${template}`, "--template", template, "--json"],
+        cwd,
+      );
+      expect(created.code, template).toBe(0);
+      const avatar = JSON.parse(created.out) as Avatar;
+      expect(avatar.instructions.length).toBeGreaterThan(0);
+      expect(avatar.role).not.toBe(DEFAULT_AVATAR_ROLE);
+    }
+
+    const unknownTemplate = await runAvatar(
+      ["create", "Bad", "--template", "wizard"],
+      cwd,
+    );
+    expect(unknownTemplate.code).toBe(1);
+    expect(unknownTemplate.err).toContain("Unknown template");
+
+    const both = await runAvatar(
+      [
+        "create",
+        "Both",
+        "--instructions",
+        "Do it",
+        "--instructions-file",
+        instructionsPath,
+      ],
+      cwd,
+    );
+    expect(both.code).toBe(1);
+    expect(both.err).toContain("not both");
+
+    const emptyInline = await runAvatar(
+      ["create", "Empty", "--instructions", "   "],
+      cwd,
+    );
+    expect(emptyInline.code).toBe(1);
+    expect(emptyInline.err.toLowerCase()).toContain("instructions");
+  });
+
+  it("rejects duplicate names case-insensitively and missing names", async () => {
+    expect((await runAvatar(["create", "Careful"], cwd)).code).toBe(0);
+    const duplicate = await runAvatar(["create", "  careful  ", "--json"], cwd);
+    expect(duplicate.code).toBe(1);
+    expect(duplicate.err.toLowerCase()).toContain("already exists");
+    const stored = JSON.parse(await readFile(storePath(), "utf8")) as {
+      avatars: Avatar[];
+    };
+    expect(stored.avatars).toHaveLength(1);
+
+    const missing = await runAvatar(["create"], cwd);
+    expect(missing.code).toBe(1);
+    expect(missing.err.toLowerCase()).toContain("name");
+    const blank = await runAvatar(["create", "   "], cwd);
+    expect(blank.code).toBe(1);
+  });
+
+  it("shows by id or case-insensitive name and errors 404 when missing", async () => {
+    const createdRes = await runAvatar(
+      ["create", "Engineer One", "--template", "engineer", "--json"],
+      cwd,
+    );
+    const created = JSON.parse(createdRes.out) as Avatar;
+
+    const byId = await runAvatar(["show", created.id, "--json"], cwd);
+    expect(byId.code).toBe(0);
+    expect(JSON.parse(byId.out)).toEqual(created);
+
+    const byName = await runAvatar(["show", "engineer one", "--json"], cwd);
+    expect(byName.code).toBe(0);
+    expect((JSON.parse(byName.out) as Avatar).id).toBe(created.id);
+
+    const human = await runAvatar(["show", created.id], cwd);
+    expect(human.code).toBe(0);
+    expect(human.out).toContain(created.id);
+    expect(human.out).toContain("Engineer One");
+    expect(human.out).toContain("Instructions:");
+
+    const missing = await runAvatar(["show", "nope", "--json"], cwd);
+    expect(missing.code).toBe(1);
+    expect(missing.err).toContain("not found");
+    expect(missing.err).toContain("404");
+  });
+
+  it("set-instructions bumps version, appends history, and refuses empty text", async () => {
+    const createdRes = await runAvatar(["create", "Ops", "--json"], cwd);
+    const created = JSON.parse(createdRes.out) as Avatar;
+
+    const updatedRes = await runAvatar(
+      [
+        "set-instructions",
+        "ops",
+        "Always cite sources.",
+        "--note",
+        "tighten",
+        "--json",
+      ],
+      cwd,
+    );
+    expect(updatedRes.code).toBe(0);
+    const updated = JSON.parse(updatedRes.out) as Avatar;
+    expect(updated.instructions).toBe("Always cite sources.");
+    expect(updated.instructionsVersion).toBe(2);
+    expect(updated.versions).toHaveLength(2);
+    expect(updated.versions[0]).toMatchObject({
+      version: 1,
+      instructions: created.instructions,
+      note: "created",
+    });
+    expect(updated.versions[1]).toMatchObject({
+      version: 2,
+      instructions: "Always cite sources.",
+      note: "tighten",
+    });
+    expect(updated.createdAt).toBe(created.createdAt);
+    expect(Date.parse(updated.updatedAt)).toBeGreaterThanOrEqual(
+      Date.parse(created.updatedAt),
+    );
+
+    const shown = JSON.parse(
+      (await runAvatar(["show", created.id, "--json"], cwd)).out,
+    ) as Avatar;
+    expect(shown.instructionsVersion).toBe(2);
+    expect(shown.instructions).toBe("Always cite sources.");
+
+    const empty = await runAvatar(
+      ["set-instructions", created.id, "   "],
+      cwd,
+    );
+    expect(empty.code).toBe(1);
+    expect(empty.err.toLowerCase()).toContain("empty");
+    const afterEmpty = JSON.parse(
+      (await runAvatar(["show", created.id, "--json"], cwd)).out,
+    ) as Avatar;
+    expect(afterEmpty.instructionsVersion).toBe(2);
+    expect(afterEmpty.instructions).toBe("Always cite sources.");
+
+    const missing = await runAvatar(
+      ["set-instructions", "ghost", "text"],
+      cwd,
+    );
+    expect(missing.code).toBe(1);
+    expect(missing.err).toContain("not found");
+  });
+
+  it("removes by id or name and reports missing removals", async () => {
+    const created = JSON.parse(
+      (await runAvatar(["create", "Temp", "--json"], cwd)).out,
+    ) as Avatar;
+    const removed = await runAvatar(["remove", "temp", "--json"], cwd);
+    expect(removed.code).toBe(0);
+    expect(JSON.parse(removed.out)).toEqual({
+      removed: true,
+      id: created.id,
+      name: "Temp",
+    });
+    expect(
+      JSON.parse((await runAvatar(["list", "--json"], cwd)).out),
+    ).toEqual({ avatars: [], count: 0 });
+
+    const missing = await runAvatar(["remove", created.id], cwd);
+    expect(missing.code).toBe(1);
+    expect(missing.err).toContain("not found");
+  });
+
+  it("exports portable JSON, imports into a fresh home, and rejects collisions", async () => {
+    const created = JSON.parse(
+      (
+        await runAvatar(
+          ["create", "Security", "--template", "security-reviewer", "--json"],
+          cwd,
+        )
+      ).out,
+    ) as Avatar;
+
+    const exported = await runAvatar(["export", created.name], cwd);
+    expect(exported.code).toBe(0);
+    const doc = JSON.parse(exported.out) as {
+      kind: string;
+      avatar: Avatar;
+    };
+    expect(doc.kind).toBe(AVATAR_EXPORT_KIND);
+    expect(doc.kind).toBe("dirgha.avatar.v1");
+    expect(doc.avatar).toEqual(created);
+
+    const outPath = join(cwd, "security.avatar.json");
+    const toFile = await runAvatar(
+      ["export", created.id, "--out", outPath, "--json"],
+      cwd,
+    );
+    expect(toFile.code).toBe(0);
+    expect(JSON.parse(toFile.out)).toEqual({
+      ok: true,
+      out: resolve(outPath),
+      id: created.id,
+      name: created.name,
+    });
+    expect(JSON.parse(await readFile(outPath, "utf8"))).toEqual(doc);
+
+    // Same store: name collision rejected and store untouched.
+    const collision = await runAvatar(["import", outPath], cwd);
+    expect(collision.code).toBe(1);
+    expect(collision.err.toLowerCase()).toContain("already exists");
+    expect(
+      JSON.parse(await readFile(storePath(), "utf8")).avatars,
+    ).toHaveLength(1);
+
+    // Same store, different name but same id: id is regenerated.
+    const renamedPath = join(cwd, "renamed.avatar.json");
+    await writeFile(
+      renamedPath,
+      JSON.stringify({
+        ...doc,
+        avatar: { ...doc.avatar, name: "Security Two" },
+      }),
+      "utf8",
+    );
+    const renamedRes = await runAvatar(
+      ["import", renamedPath, "--json"],
+      cwd,
+    );
+    expect(renamedRes.code).toBe(0);
+    const renamed = JSON.parse(renamedRes.out) as Avatar;
+    expect(renamed.id).not.toBe(created.id);
+    expect(renamed.id).toMatch(/^av_[a-f0-9]+$/);
+    expect(renamed.name).toBe("Security Two");
+
+    // Fresh home: import succeeds, preserves fields, then collision is rejected.
+    const freshHome = await mkdtemp(join(tmpdir(), "dirgha-avatar-cli-home2-"));
+    try {
+      process.env.HOME = freshHome;
+      process.env.USERPROFILE = freshHome;
+      const importedRes = await runAvatar(
+        ["import", outPath, "--json"],
+        cwd,
+      );
+      expect(importedRes.code).toBe(0);
+      const imported = JSON.parse(importedRes.out) as Avatar;
+      expect(imported).toEqual(created);
+
+      const listed = JSON.parse(
+        (await runAvatar(["list", "--json"], cwd)).out,
+      ) as { avatars: Avatar[]; count: number };
+      expect(listed.count).toBe(1);
+      expect(listed.avatars).toEqual([created]);
+
+      const again = await runAvatar(["import", outPath], cwd);
+      expect(again.code).toBe(1);
+      expect(again.err.toLowerCase()).toContain("already exists");
+    } finally {
+      await rm(freshHome, {
+        recursive: true,
+        force: true,
+        maxRetries: 5,
+        retryDelay: 50,
+      });
+    }
+  });
+
+  it("rejects invalid import documents without changing the store", async () => {
+    const cases: Array<[string, unknown]> = [
+      [
+        "bad-kind.json",
+        {
+          kind: "other.v1",
+          avatar: { name: "X", instructions: "Do things", model: "m" },
+        },
+      ],
+      [
+        "missing-name.json",
+        {
+          kind: AVATAR_EXPORT_KIND,
+          avatar: { name: "  ", instructions: "Do things", model: "m" },
+        },
+      ],
+      [
+        "missing-instructions.json",
+        {
+          kind: AVATAR_EXPORT_KIND,
+          avatar: { name: "X", instructions: "  ", model: "m" },
+        },
+      ],
+      [
+        "missing-model.json",
+        {
+          kind: AVATAR_EXPORT_KIND,
+          avatar: { name: "X", instructions: "Do things", model: "" },
+        },
+      ],
+      [
+        "bad-version.json",
+        {
+          kind: AVATAR_EXPORT_KIND,
+          version: 2,
+          avatar: { name: "X", instructions: "Do things", model: "m" },
+        },
+      ],
+    ];
+    for (const [filename, doc] of cases) {
+      const path = join(cwd, filename);
+      await writeFile(path, JSON.stringify(doc), "utf8");
+      const res = await runAvatar(["import", path], cwd);
+      expect(res.code, filename).toBe(1);
+      expect(res.err.length, filename).toBeGreaterThan(0);
+      expect(existsSync(storePath()), filename).toBe(false);
+    }
+
+    const malformedPath = join(cwd, "malformed.json");
+    await writeFile(malformedPath, "{not json", "utf8");
+    const malformed = await runAvatar(["import", malformedPath], cwd);
+    expect(malformed.code).toBe(1);
+    expect(existsSync(storePath())).toBe(false);
+
+    const missingFile = await runAvatar(
+      ["import", join(cwd, "does-not-exist.json")],
+      cwd,
+    );
+    expect(missingFile.code).toBe(1);
+  });
+
+  it("reports a corrupt store clearly and never overwrites it", async () => {
+    await mkdir(join(home, ".dirgha"), { recursive: true });
+    const corrupt = "{ not valid json";
+    await writeFile(storePath(), corrupt, "utf8");
+
+    for (const args of [
+      ["list", "--json"],
+      ["create", "Fresh"],
+      ["show", "anything"],
+    ]) {
+      const res = await runAvatar(args, cwd);
+      expect(res.code, args.join(" ")).toBe(1);
+      expect(res.err.toLowerCase()).toMatch(/corrupt|invalid/);
+      expect(res.err).toContain("avatars.json");
+      expect(await readFile(storePath(), "utf8")).toBe(corrupt);
+    }
+
+    const wrongShape = JSON.stringify({ version: 1, avatars: "nope" });
+    await writeFile(storePath(), wrongShape, "utf8");
+    const badShape = await runAvatar(["list", "--json"], cwd);
+    expect(badShape.code).toBe(1);
+    expect(badShape.err.toLowerCase()).toMatch(/corrupt|invalid/);
+    expect(await readFile(storePath(), "utf8")).toBe(wrongShape);
+  });
+});
