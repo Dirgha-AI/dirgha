@@ -24,6 +24,7 @@ import {
   CommandPalette,
   isCommandPaletteShortcut,
 } from "./features/navigation/CommandPalette";
+import { isSettingsShortcut } from "./features/settings/settingsKeyboard";
 import { PaneControls } from "./features/shell/PaneControls";
 import { deriveSidePaneIssues } from "./features/shell/sidePaneIssues";
 import { StatusBar } from "./features/shell/StatusBar";
@@ -134,6 +135,17 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
+  // Ctrl+, / Cmd+, opens Settings; the dialog owns focusing search once it
+  // is open, so this only needs to handle the closed state.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!isSettingsShortcut(event)) return;
+      event.preventDefault();
+      if (!ui.settingsOpen) ui.openSettings();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [ui.settingsOpen, ui.openSettings]);
   // Shared by the Skills destination and Settings > Agent > Skills: both
   // start a Session that authors the Skill through the composer intent.
   const createSkillThread = async (skill: SkillInfo) => {

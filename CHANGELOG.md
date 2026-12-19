@@ -1,5 +1,29 @@
 # Dirgha CLI - Changelog
 
+## [Unreleased] - 2026-12-19
+
+### Added
+
+- Desktop Settings search and navigation: cross-section index over section
+  labels, card descriptions, keywords, and setting keys with grouped
+  combobox/listbox results, arrow/Enter navigation, explicit empty state,
+  breadcrumbs, and `#settings/<section>[/<anchor>]` deep links. `Ctrl/Cmd+,`
+  opens Settings from anywhere and `/` focuses search unless typing in a
+  control. Searching `savvy` lands on and highlights the Savvy card in
+  General; searching `policy` lands on the Policy section's honest
+  "Not available yet" placeholder.
+- Desktop settings search unit and component tests covering the index,
+  deep-link parsing, keyboard shortcuts, ARIA roles, empty state, and
+  Savvy/Policy navigation.
+
+### Verified
+
+- Targeted desktop vitest suites for Settings search, keyboard helpers,
+  Settings dialog, Savvy settings, and the App-level Settings shortcut
+  pass; `cd desktop && npx tsc --noEmit` passes.
+- Settings search responsive screenshots at 320 / 768 / 1440 widths remain
+  for the evidence pass.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.

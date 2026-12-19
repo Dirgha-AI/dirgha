@@ -10,6 +10,7 @@ import { useTranslation } from "react-i18next";
 
 import type { AgentPresetEntry } from "../../../generated/app-server";
 import type { SettingsSectionProps } from "../settingsSections";
+import { SETTINGS_ANCHORS } from "../settingsAnchors";
 import styles from "../../management/ManagementWorkspace.module.css";
 import { presetTrustLabel } from "../../presets/presetPresentation";
 
@@ -44,7 +45,7 @@ export function PresetsSection({ runtime, project }: SettingsSectionProps) {
   const entries = roster?.projectId === projectId ? roster.entries : [];
 
   return (
-    <section className={styles.section}>
+    <section id={SETTINGS_ANCHORS.presets} className={styles.section}>
       <header className={styles.sectionHeader}>
         <div>
           <h2>{t("settings.presets.title", "Agent presets")}</h2>

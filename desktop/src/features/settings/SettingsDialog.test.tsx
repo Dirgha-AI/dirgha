@@ -112,7 +112,10 @@ function fakeRuntime(): ClientRuntime {
   } as unknown as ClientRuntime;
 }
 
-async function renderDialog(initialSection?: SettingsSectionId) {
+async function renderDialog(
+  initialSection?: SettingsSectionId,
+  onClose: () => void = vi.fn(),
+) {
   render(
     <SettingsDialog
       runtime={fakeRuntime()}
@@ -121,7 +124,7 @@ async function renderDialog(initialSection?: SettingsSectionId) {
       busy={false}
       onRefresh={vi.fn(async () => {})}
       onUpdate={vi.fn(async () => true)}
-      onClose={vi.fn()}
+      onClose={onClose}
       initialSection={initialSection}
     />,
   );
@@ -134,10 +137,18 @@ function nav(dialog: HTMLElement) {
 
 beforeAll(() => {
   initI18n();
+  if (!Element.prototype.scrollIntoView) {
+    Element.prototype.scrollIntoView = () => {};
+  }
 });
 
 beforeEach(() => {
   __setLocaleForTests("en");
+  window.history.replaceState(
+    null,
+    "",
+    `${window.location.pathname}${window.location.search}`,
+  );
 });
 
 afterEach(cleanup);
@@ -378,5 +389,242 @@ describe("Settings dialog navigation", () => {
         within(container as HTMLElement).queryAllByRole("button"),
       ).toHaveLength(0);
     }
+  });
+});
+
+describe("Settings search and navigation (D2)", () => {
+  it("exposes an accessible search combobox with grouped listbox results and empty state", async () => {
+    const dialog = await renderDialog();
+    const search = within(dialog).getByRole("combobox", {
+      name: "Search settings",
+    });
+    expect(search.getAttribute("aria-expanded")).toBe("false");
+    expect(search.getAttribute("aria-autocomplete")).toBe("list");
+    expect(within(dialog).queryByRole("listbox")).toBeNull();
+
+    fireEvent.change(search, { target: { value: "zzzz-no-such-setting" } });
+    expect(search.getAttribute("aria-expanded")).toBe("true");
+    expect(within(dialog).queryByRole("listbox")).toBeNull();
+    const empty = within(dialog).getByText(
+      /No settings match "zzzz-no-such-setting"\./,
+    );
+    expect(empty.getAttribute("role")).toBe("status");
+
+    fireEvent.change(search, { target: { value: "savvy" } });
+    const listbox = within(dialog).getByRole("listbox", {
+      name: "Settings search results",
+    });
+    expect(search.getAttribute("aria-controls")).toBe(listbox.id);
+    const group = within(listbox).getByRole("group", { name: "General" });
+    const option = within(group).getAllByRole("option")[0];
+    expect(option.getAttribute("aria-selected")).toBe("true");
+    expect(search.getAttribute("aria-activedescendant")).toBe(option.id);
+    expect(within(option).getByText("Savvy")).toBeTruthy();
+    expect(within(option).getByText(/computer-use safety layer/i)).toBeTruthy();
+  });
+
+  it("lands search 'savvy' on the Savvy card with highlight, focus, and breadcrumb", async () => {
+    const dialog = await renderDialog();
+    const search = within(dialog).getByRole("combobox", {
+      name: "Search settings",
+    });
+    fireEvent.change(search, { target: { value: "savvy" } });
+    fireEvent.keyDown(search, { key: "Enter" });
+
+    expect(
+      within(nav(dialog))
+        .getByRole("button", { name: "General" })
+        .getAttribute("data-active"),
+    ).toBe("true");
+    expect(within(dialog).queryByRole("listbox")).toBeNull();
+    const savvyCard = dialog.querySelector<HTMLElement>("#settings-savvy");
+    expect(savvyCard).toBeTruthy();
+    expect(savvyCard?.getAttribute("data-settings-highlight")).toBe("true");
+    expect(document.activeElement).toBe(savvyCard);
+    expect(
+      within(dialog).getByRole("heading", { name: "Savvy" }),
+    ).toBeTruthy();
+    const breadcrumbs = within(dialog).getByRole("navigation", {
+      name: "Breadcrumbs",
+    });
+    expect(within(breadcrumbs).getByText("Organization")).toBeTruthy();
+    expect(within(breadcrumbs).getByText("Savvy").getAttribute("aria-current")).toBe(
+      "page",
+    );
+  });
+
+  it("lands search 'policy' on the Policy section and shows its honest placeholder", async () => {
+    const dialog = await renderDialog();
+    const search = within(dialog).getByRole("combobox", {
+      name: "Search settings",
+    });
+    fireEvent.change(search, { target: { value: "policy" } });
+    const listbox = within(dialog).getByRole("listbox", {
+      name: "Settings search results",
+    });
+    const policyGroup = within(listbox).getByRole("group", { name: "Policy" });
+    expect(within(policyGroup).getByText("Not available yet")).toBeTruthy();
+    const option = within(policyGroup).getByRole("option", { name: /Policy/ });
+    fireEvent.click(option);
+
+    expect(
+      within(nav(dialog))
+        .getByRole("button", { name: "Policy" })
+        .getAttribute("data-active"),
+    ).toBe("true");
+    expect(
+      await within(dialog).findByRole("heading", { name: "Policy" }),
+    ).toBeTruthy();
+    expect(within(dialog).getByText("Not available yet")).toBeTruthy();
+    expect(within(dialog).queryByRole("listbox")).toBeNull();
+    const breadcrumbs = within(dialog).getByRole("navigation", {
+      name: "Breadcrumbs",
+    });
+    expect(
+      within(breadcrumbs)
+        .getByRole("button", { name: "Policy" })
+        .getAttribute("aria-current"),
+    ).toBe("page");
+  });
+
+  it("moves through results with arrow keys and keeps aria-activedescendant in sync", async () => {
+    const dialog = await renderDialog();
+    const search = within(dialog).getByRole("combobox", {
+      name: "Search settings",
+    });
+    fireEvent.change(search, { target: { value: "model" } });
+    const listbox = within(dialog).getByRole("listbox", {
+      name: "Settings search results",
+    });
+    const options = within(listbox).getAllByRole("option");
+    expect(options.length).toBeGreaterThan(1);
+    expect(options[0].getAttribute("aria-selected")).toBe("true");
+    expect(search.getAttribute("aria-activedescendant")).toBe(options[0].id);
+
+    fireEvent.keyDown(search, { key: "ArrowDown" });
+    expect(options[1].getAttribute("aria-selected")).toBe("true");
+    expect(search.getAttribute("aria-activedescendant")).toBe(options[1].id);
+
+    fireEvent.keyDown(search, { key: "ArrowUp" });
+    expect(options[0].getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("closes the results on Escape before the dialog itself", async () => {
+    const onClose = vi.fn();
+    const dialog = await renderDialog(undefined, onClose);
+    const search = within(dialog).getByRole("combobox", {
+      name: "Search settings",
+    });
+    fireEvent.change(search, { target: { value: "savvy" } });
+    expect(within(dialog).getByRole("listbox")).toBeTruthy();
+
+    fireEvent.keyDown(search, { key: "Escape" });
+    expect(within(dialog).queryByRole("listbox")).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("focuses search on / unless the user is typing in a control", async () => {
+    const dialog = await renderDialog();
+    const search = within(dialog).getByRole("combobox", {
+      name: "Search settings",
+    });
+    const select = within(dialog).getByRole("combobox", {
+      name: "Default Session access",
+    });
+    select.focus();
+    fireEvent.keyDown(select, { key: "/" });
+    expect(document.activeElement).toBe(select);
+
+    fireEvent.keyDown(document.body, { key: "/" });
+    expect(document.activeElement).toBe(search);
+  });
+
+  it("focuses search on Ctrl+, and Cmd+, while open", async () => {
+    const dialog = await renderDialog();
+    const search = within(dialog).getByRole("combobox", {
+      name: "Search settings",
+    });
+    const close = within(dialog).getByRole("button", {
+      name: "Close settings",
+    });
+
+    close.focus();
+    fireEvent.keyDown(window, { key: ",", ctrlKey: true });
+    expect(document.activeElement).toBe(search);
+
+    close.focus();
+    fireEvent.keyDown(window, { key: ",", metaKey: true });
+    expect(document.activeElement).toBe(search);
+  });
+
+  it("opens from a hash deep link on the targeted section and card", async () => {
+    window.history.replaceState(null, "", "#settings/policy");
+    const policyDialog = await renderDialog();
+    expect(
+      within(nav(policyDialog))
+        .getByRole("button", { name: "Policy" })
+        .getAttribute("data-active"),
+    ).toBe("true");
+    expect(
+      await within(policyDialog).findByRole("heading", { name: "Policy" }),
+    ).toBeTruthy();
+    expect(within(policyDialog).getByText("Not available yet")).toBeTruthy();
+
+    cleanup();
+    window.history.replaceState(
+      null,
+      "",
+      "#settings/general/settings-savvy",
+    );
+    const savvyDialog = await renderDialog();
+    expect(
+      within(nav(savvyDialog))
+        .getByRole("button", { name: "General" })
+        .getAttribute("data-active"),
+    ).toBe("true");
+    const savvyCard =
+      savvyDialog.querySelector<HTMLElement>("#settings-savvy");
+    expect(savvyCard?.getAttribute("data-settings-highlight")).toBe("true");
+  });
+
+  it("breadcrumb links navigate back to sections and clear the highlight", async () => {
+    const dialog = await renderDialog();
+    const search = within(dialog).getByRole("combobox", {
+      name: "Search settings",
+    });
+    fireEvent.change(search, { target: { value: "savvy" } });
+    fireEvent.keyDown(search, { key: "Enter" });
+    const breadcrumbs = within(dialog).getByRole("navigation", {
+      name: "Breadcrumbs",
+    });
+    expect(
+      dialog
+        .querySelector("#settings-savvy")
+        ?.getAttribute("data-settings-highlight"),
+    ).toBe("true");
+
+    fireEvent.click(within(breadcrumbs).getByRole("button", { name: "General" }));
+    expect(
+      dialog
+        .querySelector("#settings-savvy")
+        ?.getAttribute("data-settings-highlight"),
+    ).toBeNull();
+    expect(
+      within(breadcrumbs)
+        .getByRole("button", { name: "General" })
+        .getAttribute("aria-current"),
+    ).toBe("page");
+
+    fireEvent.click(
+      within(breadcrumbs).getByRole("button", { name: "Settings" }),
+    );
+    expect(
+      within(nav(dialog))
+        .getByRole("button", { name: "General" })
+        .getAttribute("data-active"),
+    ).toBe("true");
   });
 });

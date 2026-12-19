@@ -12,6 +12,7 @@ import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import styles from "../management/ManagementWorkspace.module.css";
+import { SETTINGS_ANCHORS } from "./settingsAnchors";
 import savvyStyles from "./SavvySettings.module.css";
 
 export const SAVVY_ENABLED_KEY = "dirgha.savvy.enabled";
@@ -92,7 +93,12 @@ export function SavvySettings() {
   };
 
   return (
-    <section className={styles.formCard} aria-labelledby={headingId}>
+    <section
+      id={SETTINGS_ANCHORS.savvy}
+      className={styles.formCard}
+      aria-labelledby={headingId}
+      tabIndex={-1}
+    >
       <header>
         <div>
           <h2 id={headingId}>{t("settings.savvy.title", "Savvy")}</h2>

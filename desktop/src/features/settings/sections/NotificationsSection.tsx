@@ -10,6 +10,7 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { SETTINGS_ANCHORS } from "../settingsAnchors";
 import styles from "../../management/ManagementWorkspace.module.css";
 
 export const NOTIFICATION_PREFS_KEY = "dirgha.notificationPrefs.v1";
@@ -86,7 +87,7 @@ export function NotificationsSection() {
   };
 
   return (
-    <section className={styles.formCard}>
+    <section id={SETTINGS_ANCHORS.notifications} className={styles.formCard}>
       <header>
         <div>
           <h2>{t("settings.notifications.title", "Notifications")}</h2>

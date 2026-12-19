@@ -9,6 +9,7 @@ import type {
   DesktopUpdateInfo,
   DesktopUpdateProgress,
 } from "../../../rpc/contracts";
+import { SETTINGS_ANCHORS } from "../settingsAnchors";
 import styles from "../../management/ManagementWorkspace.module.css";
 
 type UpdateState = "idle" | "checking" | "current" | "available" | "installing";
@@ -21,7 +22,7 @@ export function UpdatesCard({ runtime }: { runtime: ClientRuntime }) {
     useState<DesktopUpdateProgress | null>(null);
   const [updateError, setUpdateError] = useState<string | null>(null);
 
-  if (runtime.host?.updates === false) return <section className={styles.section}>
+  if (runtime.host?.updates === false) return <section id={SETTINGS_ANCHORS.updates} className={styles.section}>
     <h2>{t("settings.updates.serviceTitle", "Service updates")}</h2><p>{t("settings.updates.serviceBefore", "Update Dirgha on the service machine, then open a fresh link with")} <code>dirgha web</code>{t("settings.updates.serviceAfter", ". Reload this page after updating.")}</p>
   </section>;
 
@@ -53,7 +54,7 @@ export function UpdatesCard({ runtime }: { runtime: ClientRuntime }) {
   };
 
   return (
-    <section className={styles.section}>
+    <section id={SETTINGS_ANCHORS.updates} className={styles.section}>
       <header className={styles.sectionHeader}>
         <div>
           <h2>{t("settings.updates.title", "Application updates")}</h2>

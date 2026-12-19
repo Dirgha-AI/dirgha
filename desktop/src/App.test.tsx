@@ -2620,6 +2620,26 @@ describe("desktop command center", () => {
     expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull();
   });
 
+  it(
+    "opens Settings with Ctrl+,",
+    async () => {
+      const runtime = new TestRuntime([project], [thread], []);
+      render(<App runtime={runtime} />);
+
+      await screen.findByRole("heading", { name: "Recovered task" });
+      fireEvent.keyDown(window, { key: ",", ctrlKey: true });
+      const dialog = await screen.findByRole(
+        "dialog",
+        { name: "Settings" },
+        { timeout: 30_000 },
+      );
+      expect(
+        within(dialog).getByRole("combobox", { name: "Search settings" }),
+      ).toBeTruthy();
+    },
+    60_000,
+  );
+
   it("says provider connections ignore the project write scope", async () => {
     const runtime = new TestRuntime([project], [thread], []);
     render(<App runtime={runtime} />);

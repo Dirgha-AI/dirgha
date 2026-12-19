@@ -17,6 +17,23 @@ Desktop is a visual client that connects directly to the Dirgha daemon and nativ
 * **Streaming Terminal:** Embedded xterm emulator (`@xterm/xterm`) for command execution and live agent output.
 * **Lokahi Gate & Human Approvals:** Visual popups for human-in-the-loop `S2` approval tickets and irreversible action confirmations from one configured trusted approver.
 * **Provider Switcher:** Switch between supported LLM providers, BYOK endpoints, or local Ollama / GGUF models.
+* **Settings Search & Navigation:** Cross-section search across section labels, card descriptions, keywords, and setting keys, with results grouped by section, arrow/Enter keyboard navigation, an explicit empty state, breadcrumbs, and hash deep links. `Ctrl+,` / `Cmd+,` opens Settings from anywhere; `/` focuses the search field unless you are already typing in a control. Unavailable sections remain indexed and land on their honest placeholder.
+
+### Settings search and deep links
+
+* Search matches labels, descriptions, human keywords, and setting keys
+  (for example `savvy`, `policy`, `theme`, `language`, `models`, or
+  `security.accessPreset`). Selecting a card result navigates to its
+  section, focuses the card, and highlights it until the next navigation.
+* Deep links use `#settings/<section>` or `#settings/<section>/<anchor>`
+  (for example `#settings/general/settings-savvy`); legacy `models` and
+  `agent-presets` ids normalize to their current sections. The hash is kept
+  in sync while the dialog is open and cleared on close.
+* Unavailable sections (Policy, Identity & access, Members, Billing,
+  Activity, Audit log, Git & PRs) are still searchable and resolve to the
+  "Not available yet" placeholder rather than a dead end.
+* Responsive screenshots of Settings search at 320 / 768 / 1440 widths
+  remain to be captured in the evidence pass.
 
 ---
 
