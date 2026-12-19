@@ -32,6 +32,7 @@
     "packages/integrations/package.json",
     "packages/integrations/README.md",
     "dist/",
+    "src/receipts/schema/",
     "!dist/**/*.map",
     "skills/",
     "scaffold-templates/",

@@ -1,5 +1,29 @@
 # Dirgha CLI - Changelog
 
+## [Unreleased]
+
+### Added
+
+- Dirgha Receipts (`src/receipts/`): one canonical `dirgha.receipt/v1`
+  receipt format (RFC 8785 JCS, SHA-256 payload binding, Ed25519 signature,
+  key-id trust resolution) with offline emit/verify, strict `ingest` profile,
+  replay guard and a resolver callback seam for Dirgha ID.
+- Hash-chained ledger entries (`dirgha.receipt-chain-entry/v1`), RFC 6962
+  Merkle inclusion/consistency proofs, signed epoch checkpoints
+  (`dirgha.receipt-checkpoint/v1`) with previous-checkpoint linking and an
+  optional anchor hook, plus tamper/truncation/reorder detection.
+- Adapter layer for existing Dirgha decision receipts, evidence bundles and
+  audit-log chains, legacy receipt dialects, cross-format conformance vectors
+  (`src/receipts/vectors/receipts-v1.json`), and `dirgha receipt verify` with
+  JSON output and an honest `legacy-unchecked` state.
+- `docs/receipts.md` documenting the format, trust hook, ledger/checkpoint
+  verification, adapters, CLI and limitations.
+
+### Verified
+
+- Targeted receipt/ledger/adapter/vector/CLI suites green; root
+  `tsc --noEmit` clean.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.
