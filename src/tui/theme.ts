@@ -3,6 +3,13 @@
  * overreach into a full style system. Callers wrap strings via style().
  */
 
+import {
+  MONO_DARK_ANSI,
+  MONO_DARK_ARGS,
+  MONO_LIGHT_ANSI,
+  MONO_LIGHT_ARGS,
+} from "./mono-theme.generated.js";
+
 const RESET = '\x1b[0m';
 
 export interface Theme {
@@ -61,7 +68,9 @@ export type ThemeName =
   // only the token shape was adapted to dirgha's Palette / SemanticColors.
   | 'dracula' | 'github-dark' | 'tokyonight' | 'atom-one-dark' | 'ayu-dark'
   // Google Material 3 surfaces.
-  | 'google-light' | 'google-dark';
+  | 'google-light' | 'google-dark'
+  // Dirgha Warm Mono (generated from design/tokens.json).
+  | 'mono-dark' | 'mono-light';
 
 /**
  * Hex-colour palette for Ink components and downstream renderers that
@@ -375,6 +384,25 @@ export const PALETTES: Record<ThemeName, Palette> = {
     ['#a8c7fa', '#6dd58c'],
     '#a8c7fa',
   ),
+  // Dirgha Warm Mono - generated from design/tokens.json.
+  'mono-dark': buildPalette(
+    MONO_DARK_ARGS.text,
+    MONO_DARK_ARGS.status,
+    MONO_DARK_ARGS.ui,
+    MONO_DARK_ARGS.border,
+    MONO_DARK_ARGS.background,
+    MONO_DARK_ARGS.logo,
+    MONO_DARK_ARGS.link,
+  ),
+  'mono-light': buildPalette(
+    MONO_LIGHT_ARGS.text,
+    MONO_LIGHT_ARGS.status,
+    MONO_LIGHT_ARGS.ui,
+    MONO_LIGHT_ARGS.border,
+    MONO_LIGHT_ARGS.background,
+    MONO_LIGHT_ARGS.logo,
+    MONO_LIGHT_ARGS.link,
+  ),
 };
 
 export function paletteFor(name: string | undefined): Palette {
@@ -413,6 +441,8 @@ export const themes: Record<ThemeName, Theme> = {
   'ayu-dark': darkTheme,
   'google-light': lightTheme,
   'google-dark': darkTheme,
+  'mono-dark': MONO_DARK_ANSI,
+  'mono-light': MONO_LIGHT_ANSI,
 };
 
 /** Look up a theme by name; unknown names fall back to dark. */
