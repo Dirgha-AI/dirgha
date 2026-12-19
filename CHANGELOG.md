@@ -1,5 +1,23 @@
 # Dirgha CLI - Changelog
 
+## [Unreleased]
+
+### Added
+
+- Twelve engineering Avatar templates across four pillars, bringing the
+  built-in catalogue to 17 alongside the original five: Ship & Verify
+  (`code-review-lead`, `verification-engineer`, `ci-triage-engineer`),
+  Optimize & Research (`performance-engineer`, `data-infra-engineer`,
+  `platform-optimizer`), Secure & Test (`supply-chain-reviewer`,
+  `appsec-tester`, `browser-qa-engineer`) and Operate & Coordinate
+  (`oncall-monitor`, `migration-captain`, `chief-of-staff`).
+- CLI `dirgha avatar create --template` now accepts all 17 template ids and
+  lists them in help; the desktop picker continues to load the catalogue from
+  the API and is covered by a multi-template picker test.
+- Registry consistency tests cover unique ids, field bounds, capability
+  vocabulary, approval/verification discipline, and absence of placeholder or
+  competitor wording.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.
