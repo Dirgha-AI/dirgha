@@ -1,5 +1,17 @@
 # Dirgha CLI - Changelog
 
+## [Unreleased]
+
+### Added
+
+- AppSec exploit/auth tester loop slice (`src/appsec/`): a `127.0.0.1` fixture
+  API with seeded auth, tenant-boundary, forwarded-header, and weak-token
+  weaknesses; deterministic probes; Lokahi policy/WASM gate enforcement with an
+  explicit allowlist plus plan-bound approval record for non-local targets; and
+  per-finding reproducible `node:test` files, hashed evidence without raw
+  secrets, receipts, and hash-chained audit entries. See
+  `docs/APPSEC-TESTER.md`.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.
