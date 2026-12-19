@@ -188,6 +188,7 @@ export interface MethodParams {
   "git/status": ThreadReadParams;
   "git/diff": GitDiffParams;
   "git/discard": GitDiscardParams;
+  "git/apply-hunk": GitApplyHunkParams;
   "git/worktree/create": ThreadReadParams;
   "git/worktree/remove": WorktreeRemoveParams;
   "terminal/list": TerminalListParams;
@@ -794,6 +795,13 @@ export interface GitDiscardParams {
   path: string;
   expectedRevision: string;
 }
+export interface GitApplyHunkParams {
+  threadId: string;
+  path: string;
+  expectedRevision: string;
+  hunkIndex: number;
+  action: "accept" | "reject";
+}
 export interface WorktreeRemoveParams {
   threadId: string;
   disposition: "clean" | "keep";
@@ -1098,6 +1106,7 @@ export interface MethodResults {
     discarded: boolean;
     path: string;
   };
+  "git/apply-hunk": GitApplyHunkResult;
   "git/worktree/create": WorktreeResult;
   "git/worktree/remove": WorktreeResult;
   "terminal/list": TerminalListResult;
@@ -2560,6 +2569,12 @@ export interface DiffLine {
   text: string;
   oldLine: null | number;
   newLine: null | number;
+}
+export interface GitApplyHunkResult {
+  applied: boolean;
+  changed: boolean;
+  path: string;
+  file: FileContent;
 }
 export interface WorktreeResult {
   thread: Thread;

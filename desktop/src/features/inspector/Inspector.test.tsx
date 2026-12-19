@@ -166,7 +166,7 @@ describe("Inspector", () => {
     // The open file itself: back to its draft, nothing to confirm.
     fireEvent.click(screen.getByRole("tab", { name: /changes/ }));
     fireEvent.click(
-      (await screen.findAllByRole("button", { name: "Open in editor" }))[0],
+      await screen.findByRole("button", { name: "Open in editor" }),
     );
     expect(
       ((await screen.findByLabelText("File editor")) as HTMLTextAreaElement)
@@ -176,8 +176,9 @@ describe("Inspector", () => {
 
     // Another file asks first, and declining keeps the draft.
     fireEvent.click(screen.getByRole("tab", { name: /changes/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /other\.ts/ }));
     fireEvent.click(
-      (await screen.findAllByRole("button", { name: "Open in editor" }))[1],
+      await screen.findByRole("button", { name: "Open in editor" }),
     );
     await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
     expect(
