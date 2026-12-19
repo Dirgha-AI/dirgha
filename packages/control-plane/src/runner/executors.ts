@@ -10,6 +10,7 @@ import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
 import type { RelayLegContext } from "./types.ts";
+import { SshTransport, type RemoteCommandPolicy, type RemoteTarget } from "./transport.ts";
 import {
   buildCommandBrief,
   buildRelayHttpSystemPrompt,
@@ -617,4 +618,127 @@ function extractContent(parsed: unknown): unknown {
   const message = (first as { message?: unknown }).message;
   if (!message || typeof message !== "object") return undefined;
   return (message as { content?: unknown }).content;
+}
+
+export interface RemoteCommandExecutorOptions extends RemoteTarget {
+  /** Remote command line (default `dirgha --print`); the prompt is sent on stdin. */
+  command?: string;
+  timeoutMs?: number;
+  maxOutputChars?: number;
+  sshBinary?: string;
+  /** First-token allowlist; defaults to the first token of `command`. */
+  allowedCommands?: string[];
+  policy?: RemoteCommandPolicy;
+  connectTimeoutSeconds?: number;
+  platform?: NodeJS.Platform;
+  spawnImpl?: typeof spawn;
+}
+
+/**
+ * Runs the headless agent on a registered remote device over a transport
+ * adapter (`SshTransport` by default). Missing ssh is reported as
+ * `transport_unavailable`, never as a successful run.
+ */
+export class RemoteCommandExecutor implements RunnerExecutor {
+  private readonly options: RemoteCommandExecutorOptions;
+  private readonly transport: SshTransport;
+  private readonly target: RemoteTarget;
+  private readonly remoteCommand: string;
+
+  constructor(options: RemoteCommandExecutorOptions) {
+    this.options = options;
+    this.remoteCommand = options.command ?? "dirgha --print";
+    this.target = {
+      host: options.host,
+      ...(options.port !== undefined ? { port: options.port } : {}),
+      ...(options.user !== undefined ? { user: options.user } : {}),
+      ...(options.identityFile !== undefined ? { identityFile: options.identityFile } : {}),
+      ...(options.proxyJump !== undefined ? { proxyJump: options.proxyJump } : {}),
+      ...(options.knownHostsFile !== undefined ? { knownHostsFile: options.knownHostsFile } : {}),
+      ...(options.hostKeyChecking !== undefined ? { hostKeyChecking: options.hostKeyChecking } : {}),
+    };
+    const firstToken = this.remoteCommand.trim().split(/\s+/)[0] ?? "";
+    const allowedCommands =
+      options.policy?.allowedCommands ?? options.allowedCommands ?? (firstToken ? [firstToken] : []);
+    this.transport = new SshTransport({
+      ...(options.sshBinary !== undefined ? { sshBinary: options.sshBinary } : {}),
+      ...(options.timeoutMs !== undefined ? { defaultTimeoutMs: options.timeoutMs } : {}),
+      ...(options.maxOutputChars !== undefined ? { defaultMaxOutputChars: options.maxOutputChars } : {}),
+      ...(options.connectTimeoutSeconds !== undefined
+        ? { connectTimeoutSeconds: options.connectTimeoutSeconds }
+        : {}),
+      ...(options.platform !== undefined ? { platform: options.platform } : {}),
+      ...(options.spawnImpl !== undefined ? { spawnImpl: options.spawnImpl } : {}),
+      policy: { ...(options.policy ?? {}), allowedCommands },
+    });
+  }
+
+  async execute(input: ExecutorInput): Promise<ExecutorResult> {
+    const relay = input.relay ?? null;
+    const relayInstructions = relay
+      ? relay.instructions ?? input.avatar?.instructions ?? null
+      : null;
+    const prompt = relay
+      ? buildCommandBrief(relayBriefFrom(relay), relayInstructions)
+      : commandPromptFrom(input);
+    if (prompt === null) return noAutomationResult();
+    if (input.signal?.aborted) {
+      return { status: "failed", error: "aborted", errorClass: "aborted", retryable: false };
+    }
+
+    const timeoutMs = this.options.timeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS;
+    const maxOutputChars = this.options.maxOutputChars ?? DEFAULT_MAX_OUTPUT_CHARS;
+    const result = await this.transport.run({
+      target: this.target,
+      command: this.remoteCommand,
+      stdin: prompt,
+      timeoutMs,
+      maxOutputChars,
+      ...(input.signal ? { signal: input.signal } : {}),
+    });
+
+    const output = truncateOutput(result.stdout, maxOutputChars);
+    const sanitizeError = (text: string): string => truncateOutput(redact(text, prompt), ERROR_MAX_CHARS);
+
+    if (result.errorClass === "ssh_unavailable") {
+      return {
+        status: "failed",
+        error: sanitizeError(result.error ?? "ssh_unavailable"),
+        errorClass: "transport_unavailable",
+        retryable: false,
+      };
+    }
+    if (result.errorClass === "aborted") {
+      return { status: "failed", error: "aborted", errorClass: "aborted", retryable: false };
+    }
+    if (result.timedOut || result.errorClass === "timeout") {
+      return {
+        status: "failed",
+        error: "timeout",
+        errorClass: "timeout",
+        retryable: true,
+        output,
+      };
+    }
+    if (result.errorClass !== undefined) {
+      return {
+        status: "failed",
+        error: sanitizeError(result.error ?? result.errorClass),
+        errorClass: result.errorClass,
+        retryable: false,
+        output,
+      };
+    }
+    if (result.status === 0) {
+      return { status: "succeeded", output };
+    }
+    const detail = result.stderr.trim() || result.stdout.trim() || "command_exit";
+    return {
+      status: "failed",
+      error: sanitizeError(detail),
+      errorClass: "command_exit",
+      retryable: false,
+      output,
+    };
+  }
 }

@@ -2,14 +2,20 @@
  * Command-line entry for the durable runner worker.
  *
  * Flags: --url, --workspace, --owner, --token, --interval (ms), --once,
- * --executor (command|http), --command, --args, --cwd, --timeout-ms, --model,
- * --model-base-url, --model-api-key, --system-prompt, --relay-workspace-root,
- * --help.
+ * --executor (command|http|remote), --command, --args, --cwd, --timeout-ms,
+ * --model, --model-base-url, --model-api-key, --system-prompt,
+ * --relay-workspace-root, --remote-host, --remote-port, --remote-user,
+ * --remote-identity-file, --remote-proxy-jump, --remote-command,
+ * --remote-allow, --ssh-binary, --help.
  * Fallbacks: DIRGHA_CONTROL_PLANE_URL, DIRGHA_WORKSPACE_ID, DIRGHA_RUNNER_NAME,
  * DIRGHA_RUNNER_TOKEN, DIRGHA_RUNNER_EXECUTOR, DIRGHA_RUNNER_COMMAND,
  * DIRGHA_RUNNER_ARGS, DIRGHA_RUNNER_CWD, DIRGHA_RUNNER_MODEL,
- * DIRGHA_MODEL_BASE_URL, DIRGHA_MODEL_API_KEY, DIRGHA_RUNNER_SYSTEM_PROMPT and
- * DIRGHA_RUNNER_RELAY_ROOT.
+ * DIRGHA_MODEL_BASE_URL, DIRGHA_MODEL_API_KEY, DIRGHA_RUNNER_SYSTEM_PROMPT,
+ * DIRGHA_RUNNER_RELAY_ROOT, DIRGHA_RUNNER_REMOTE_HOST,
+ * DIRGHA_RUNNER_REMOTE_PORT, DIRGHA_RUNNER_REMOTE_USER,
+ * DIRGHA_RUNNER_REMOTE_IDENTITY_FILE, DIRGHA_RUNNER_REMOTE_PROXY_JUMP,
+ * DIRGHA_RUNNER_REMOTE_COMMAND, DIRGHA_RUNNER_REMOTE_ALLOW and
+ * DIRGHA_SSH_BINARY.
  *
  * The executor module is loaded dynamically so the CLI stays decoupled from the
  * concrete executor implementation. API keys are never printed or logged.
@@ -28,7 +34,7 @@ Options:
   --owner <name>         Lease owner name (env DIRGHA_RUNNER_NAME, default runner-<hostname>)
   --token <token>        Bearer token (env DIRGHA_RUNNER_TOKEN)
   --interval <ms>        Idle poll interval in ms (default 2000)
-  --executor <mode>      Executor backend: command (default) or http (env DIRGHA_RUNNER_EXECUTOR)
+  --executor <mode>      Executor backend: command (default), http or remote (env DIRGHA_RUNNER_EXECUTOR)
   --command <cmd>        Command for the command executor (env DIRGHA_RUNNER_COMMAND, default dirgha)
   --args <json>          JSON array of command arguments (env DIRGHA_RUNNER_ARGS)
   --cwd <dir>            Working directory for the command executor (env DIRGHA_RUNNER_CWD)
@@ -38,6 +44,14 @@ Options:
   --model-api-key <key>  Bearer key for the model endpoint (env DIRGHA_MODEL_API_KEY)
   --system-prompt <text> Fallback system prompt for the http executor (env DIRGHA_RUNNER_SYSTEM_PROMPT)
   --relay-workspace-root <dir> Root directory for throwaway relay leg workspaces (env DIRGHA_RUNNER_RELAY_ROOT, default OS temp dir)
+  --remote-host <host>   Remote device host for --executor remote (env DIRGHA_RUNNER_REMOTE_HOST)
+  --remote-port <port>   Remote SSH port (env DIRGHA_RUNNER_REMOTE_PORT, default 22)
+  --remote-user <user>   Remote SSH user (env DIRGHA_RUNNER_REMOTE_USER)
+  --remote-identity-file <path> Identity file path reference, never key material (env DIRGHA_RUNNER_REMOTE_IDENTITY_FILE)
+  --remote-proxy-jump <spec> SSH ProxyJump hop (env DIRGHA_RUNNER_REMOTE_PROXY_JUMP)
+  --remote-command <cmd> Remote command line (env DIRGHA_RUNNER_REMOTE_COMMAND, default dirgha --print)
+  --remote-allow <list>  Comma-separated first-token command allowlist (env DIRGHA_RUNNER_REMOTE_ALLOW)
+  --ssh-binary <path>    ssh client binary (env DIRGHA_SSH_BINARY, default ssh)
   --once                 Claim and execute at most one run, then exit
   -h, --help             Show this help
 `;
@@ -72,6 +86,14 @@ const VALUE_FLAGS = new Set([
   "--model-api-key",
   "--system-prompt",
   "--relay-workspace-root",
+  "--remote-host",
+  "--remote-port",
+  "--remote-user",
+  "--remote-identity-file",
+  "--remote-proxy-jump",
+  "--remote-command",
+  "--remote-allow",
+  "--ssh-binary",
 ]);
 
 export function parseArgs(argv: string[], env: NodeJS.ProcessEnv = process.env): CliOptions {
@@ -212,8 +234,8 @@ export async function createExecutorFromConfig(
   const mode = (readSetting(flags, env, "executor", "DIRGHA_RUNNER_EXECUTOR", "command") ?? "command")
     .trim()
     .toLowerCase();
-  if (mode !== "command" && mode !== "http") {
-    throw new Error("--executor must be command or http");
+  if (mode !== "command" && mode !== "http" && mode !== "remote") {
+    throw new Error("--executor must be command or http or remote");
   }
 
   const timeoutRaw = readSetting(flags, env, "timeout-ms", "DIRGHA_RUNNER_TIMEOUT_MS");
@@ -227,6 +249,43 @@ export async function createExecutorFromConfig(
   }
 
   const mod = await loadExecutorsModule();
+
+  if (mode === "remote") {
+    const host = readSetting(flags, env, "remote-host", "DIRGHA_RUNNER_REMOTE_HOST");
+    if (!host) {
+      throw new Error("Missing remote host: pass --remote-host <host> or set DIRGHA_RUNNER_REMOTE_HOST");
+    }
+    const options: Record<string, unknown> = { host };
+    const portRaw = readSetting(flags, env, "remote-port", "DIRGHA_RUNNER_REMOTE_PORT");
+    if (portRaw !== undefined) {
+      const parsed = Number(portRaw);
+      if (!Number.isInteger(parsed) || parsed < 1 || parsed > 65535) {
+        throw new Error("--remote-port must be an integer between 1 and 65535");
+      }
+      options.port = parsed;
+    }
+    const user = readSetting(flags, env, "remote-user", "DIRGHA_RUNNER_REMOTE_USER");
+    if (user !== undefined) options.user = user;
+    const identityFile = readSetting(flags, env, "remote-identity-file", "DIRGHA_RUNNER_REMOTE_IDENTITY_FILE");
+    if (identityFile !== undefined) options.identityFile = identityFile;
+    const proxyJump = readSetting(flags, env, "remote-proxy-jump", "DIRGHA_RUNNER_REMOTE_PROXY_JUMP");
+    if (proxyJump !== undefined) options.proxyJump = proxyJump;
+    const remoteCommand = readSetting(flags, env, "remote-command", "DIRGHA_RUNNER_REMOTE_COMMAND");
+    if (remoteCommand !== undefined) options.command = remoteCommand;
+    const allowRaw = readSetting(flags, env, "remote-allow", "DIRGHA_RUNNER_REMOTE_ALLOW");
+    if (allowRaw !== undefined) {
+      const allowed = allowRaw
+        .split(",")
+        .map((entry) => entry.trim())
+        .filter((entry) => entry.length > 0);
+      if (allowed.length === 0) throw new Error("--remote-allow must list at least one command");
+      options.allowedCommands = allowed;
+    }
+    const sshBinary = readSetting(flags, env, "ssh-binary", "DIRGHA_SSH_BINARY");
+    if (sshBinary !== undefined) options.sshBinary = sshBinary;
+    if (timeoutMs !== undefined) options.timeoutMs = timeoutMs;
+    return instantiate(mod, "RemoteCommandExecutor", options);
+  }
 
   if (mode === "http") {
     const baseUrl = readSetting(flags, env, "model-base-url", "DIRGHA_MODEL_BASE_URL");
