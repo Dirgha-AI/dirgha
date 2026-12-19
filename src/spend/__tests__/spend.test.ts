@@ -966,6 +966,87 @@ describe("spend ledger offline verification", () => {
       });
     }, /creation audit mismatch|lifetimeCap/);
   });
+
+  it("applies approved envelope cap raises once, preserves historical receipts, and verifies offline", () => {
+    const clock = makeClock();
+    const directory = tempDirSync();
+    const path = join(directory, "ledger.db");
+    const ledger = openLive(path, clock.now);
+    try {
+      const envelope = createEnvelope(ledger, {
+        perTxCap: 500,
+        dayCap: 1000,
+        lifetimeCap: 2500,
+        cumulativeCap: 4000,
+      });
+      const first = ledger.authorize({
+        envelopeId: envelope.id,
+        idempotencyKey: "before-raise",
+        actionId: "act-before",
+        actionDigest: digestFor("before-raise"),
+        amount: 120,
+      });
+      expect(first.status).toBe("allowed");
+      if (first.status === "allowed") {
+        expect(ledger.commit({ reservationId: first.reservationId, settlementRef: "tx-before" }).status).toBe("committed");
+      }
+
+      const raised = ledger.updateEnvelopeCaps({
+        envelopeId: envelope.id,
+        perTxCap: 600,
+        dayCap: 1500,
+        lifetimeCap: 3000,
+        cumulativeCap: 5000,
+        reason: "approval.raise_budget",
+        approvalId: "apr_raise_1",
+      });
+      expect(raised.status).toBe("updated");
+      if (raised.status === "updated") {
+        expect(raised.envelope.lifetimeCap).toBe(3000);
+        expect(raised.envelope.policyVersionHash).not.toBe(envelope.policyVersionHash);
+        expect(raised.auditEvent.kind).toBe("envelope.caps_updated");
+      }
+      const replay = ledger.updateEnvelopeCaps({
+        envelopeId: envelope.id,
+        lifetimeCap: 3500,
+        reason: "approval.raise_budget",
+        approvalId: "apr_raise_1",
+      });
+      expect(replay.status).toBe("conflict");
+      if (replay.status !== "updated") expect(replay.reasonCode).toBe("APPROVAL_ALREADY_APPLIED");
+
+      const second = ledger.authorize({
+        envelopeId: envelope.id,
+        idempotencyKey: "after-raise",
+        actionId: "act-after",
+        actionDigest: digestFor("after-raise"),
+        amount: 220,
+      });
+      expect(second.status).toBe("allowed");
+      if (second.status === "allowed") {
+        const committed = ledger.commit({ reservationId: second.reservationId, settlementRef: "tx-after" });
+        expect(committed.status).toBe("committed");
+        if (committed.status === "committed") {
+          expect(committed.receipt.policyVersionHash).toBe(raised.status === "updated" ? raised.envelope.policyVersionHash : "");
+        }
+      }
+
+      const lowered = ledger.updateEnvelopeCaps({
+        envelopeId: envelope.id,
+        lifetimeCap: 100,
+        reason: "too-low",
+      });
+      expect(lowered.status).toBe("denied");
+      if (lowered.status !== "updated") expect(lowered.reasonCode).toBe("CAP_BELOW_USED");
+
+      const exported = ledger.exportState();
+      const verified = verifySpendExport(exported, signer.publicKeyPem);
+      expect(verified.ok, verified.errors.join("; ")).toBe(true);
+      expect(exported.audit.filter((event) => event.kind === "envelope.caps_updated")).toHaveLength(1);
+    } finally {
+      ledger.close();
+    }
+  });
 });
 
 function tempDirSync(): string {

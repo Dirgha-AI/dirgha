@@ -136,12 +136,61 @@ violation fails verification with named errors. Truncating the tail of an
 export is only detectable with an external anchor/checkpoint; this slice does
 not claim truncation detection.
 
+## Control-plane integration (Avatars, teams, relays)
+
+The control plane wires its module budgets to the same shared ledger:
+
+- **Ledger and signer.** Each workspace has one local ledger beside the
+  control-plane SQLite file (`<db-dir>/spend/<workspace-hash>.sqlite`), signed
+  with the existing workspace Ed25519 key (encrypted at rest under the master
+  key; no new secrets or plaintext key files). Receipts and audit events verify
+  offline with the workspace public key.
+- **Avatar usage.** `POST /api/v1/workspaces/:wid/avatars/:aid/usage` accepts
+  `cents`, optional `note`, optional `idempotencyKey` (or the
+  `Idempotency-Key` header) and optional `dryRun: true`. For a positive avatar
+  budget it reserves and commits a ledger entry; the response includes a
+  `spend` summary with `envelopeId`, `reservationId`, `receiptId`, `entrySeq`,
+  `entryHash`, `auditId`, `auditHash`, `policyVersionHash`, and per-scope links.
+  Replaying the same key and amount returns the original receipt with
+  `idempotent: true`; reusing it for a different amount is a 409
+  `IDEMPOTENCY_CONFLICT`. Over-budget is a 409 `conflict` with
+  `details.reasonCode` (`CAP_LIFETIME`, `CAP_PER_TX`, etc.) and zero mutations.
+  A legacy budget of `0` keeps its documented unlimited behavior. Dry-run uses
+  an in-memory snapshot, creates no ledger file or workspace key, and leaves
+  rows untouched.
+- **Team hierarchy.** Team budgets live on `avatar_teams` (`budgetCents`,
+  `spentCents`, exposed on team DTOs) and map to a `team` envelope. Member
+  avatar usage reserves the parent team envelope before the avatar envelope;
+  any denial releases partial reservations, and successful commits update both
+  avatar and team `spentCents` once.
+- **Relay legs.** A relay with a positive `budgetCents` and `legBudgetCents`
+  reserves one `relay` envelope reservation per leg at enqueue. At cap the leg
+  is denied and the relay parks with `relay_budget_parked` carrying
+  `reasonCode`. A successful run commits the reservation; a terminal failed
+  run or cancelled queued leg releases it and returns the budget to the relay
+  row.
+- **Approval-gated raises.** Raising an avatar or team budget via `PATCH`
+  (`budgetCents` above a positive current budget) and the existing relay
+  `POST /avatar-relays/:id/raise-budget` only open a pending approval
+  (`avatar.budget` / `avatar.team` / `avatar.relay`, action `raise_budget`).
+  On approval the target row is updated and the ledger envelope caps are raised
+  through `updateEnvelopeCaps`, which appends a signed `envelope.caps_updated`
+  audit event bound to the approval id and applies once (replays return
+  `already_applied`). The control plane also records a durable
+  `spend.budget_raised` event (and a `spend_caps_raised` relay event) carrying
+  the envelope id, audit id/hash, policy hash, and new budget; no secrets are
+  recorded.
+- **Historical receipts.** Raising caps keeps earlier reservations on the
+  policy version they were authorized under. The offline verifier replays the
+  signed `envelope.caps_updated` events to check the envelope timeline and
+  accepts receipts bound to any historical policy version for that envelope.
+
 ## Limits / what is not in this slice
 
 - No live payment rails, wallets, escrow, or custody; internal usage credits
   only. External settlement adapters arrive in a later slice.
-- No approval/quorum workflow or control-plane route wiring yet; the ledger
-  and CLI are the core seam.
+- Approval raises are single-approver decisions using the existing S2
+  approval flow, not multi-party quorum or dual-signature escrow.
 - SQLite is local single-node storage; multi-node deployment needs a shared
   database backend.
 - A valid signature proves integrity and authorship, not that metered work

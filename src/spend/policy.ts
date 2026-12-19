@@ -8,7 +8,7 @@
  * Licensed under the Apache License, Version 2.0.
  */
 
-import { canonicalizeJcs, sha256Hex } from "../evidence/canonical.js";
+import { canonicalizeJcs, sha256Hex } from "../evidence/canonical.ts";
 import {
   SPEND_CURRENCIES,
   SPEND_SCOPE_KINDS,
@@ -16,7 +16,7 @@ import {
   type SpendCurrency,
   type SpendEnvelope,
   type SpendScopeKind,
-} from "./types.js";
+} from "./types.ts";
 
 export const MAX_SAFE_AMOUNT = Number.MAX_SAFE_INTEGER;
 export const SHA256_DIGEST_RE = /^sha256:[a-f0-9]{64}$/;

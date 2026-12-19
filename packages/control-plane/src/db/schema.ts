@@ -1397,6 +1397,15 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX IF NOT EXISTS avatar_relay_events_relay_idx
     ON avatar_relay_events(relay_id, seq);
   `,
+  `
+  -- Dirgha Spend wiring: hierarchical team budgets and the relay leg spend
+  -- reservation binding. Additive and forward-only.
+  ALTER TABLE avatar_teams ADD COLUMN budget_cents INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE avatar_teams ADD COLUMN spent_cents INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE avatar_relay_legs ADD COLUMN spend_reservation_id TEXT;
+  CREATE INDEX IF NOT EXISTS avatar_relay_legs_spend_idx
+    ON avatar_relay_legs(workspace_id, spend_reservation_id);
+  `,
 ];
 
 export function migrate(db: DatabaseSync): void {

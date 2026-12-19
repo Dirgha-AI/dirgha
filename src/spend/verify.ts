@@ -17,7 +17,7 @@ import {
   computeEntryHash,
   expectedIssuerFor,
   verifySpendSignature,
-} from "./crypto.js";
+} from "./crypto.ts";
 import {
   DAY_BUCKET_RE,
   computePolicyVersionHash,
@@ -29,7 +29,7 @@ import {
   isSpendCurrency,
   safeAdd,
   validateActionDigest,
-} from "./policy.js";
+} from "./policy.ts";
 import {
   SPEND_EXPORT_SCHEMA,
   SPEND_RECEIPT_SCHEMA,
@@ -42,7 +42,7 @@ import {
   type SpendReceipt,
   type SpendReservation,
   type SpendVerificationResult,
-} from "./types.js";
+} from "./types.ts";
 
 function nullableStr(value: unknown): string | null | undefined {
   if (value === null) return null;
@@ -508,9 +508,9 @@ export function verifySpendExport(
     if (receipt.payee !== reservation.payee) errors.push(`${label}: payee mismatch`);
     if (receipt.purpose !== reservation.purpose) errors.push(`${label}: purpose mismatch`);
     if (receipt.dayBucket !== reservation.dayBucket) errors.push(`${label}: dayBucket mismatch`);
-    if (envelope && receipt.policyVersionHash !== envelope.policyVersionHash) {
-      errors.push(`${label}: policyVersionHash mismatch`);
-    }
+    // Policy-version binding is checked after the audit chain is verified so
+    // receipts issued before an approved cap raise still verify against the
+    // envelope's historical policy version.
     if (receipt.kind === "reserve" && receipt.status !== "in_flight") {
       errors.push(`${label}: reserve receipt status invalid`);
     }
@@ -551,6 +551,48 @@ export function verifySpendExport(
   // ── Audit chain (signed) ───────────────────────────────────────────────
   const auditIds = new Set<string>();
   const auditByKey = new Map<string, Record<string, unknown>>();
+  const envelopeStates = new Map<
+    string,
+    { perTxCap: number; dayCap: number; lifetimeCap: number; cumulativeCap: number; policyVersionHash: string }
+  >();
+  const envelopePolicyHistory = new Map<string, Set<string>>();
+  const creationAudit = new Map<string, Record<string, unknown>>();
+  const policyHashFor = (envelope: SpendEnvelope, caps: {
+    perTxCap: number;
+    dayCap: number;
+    lifetimeCap: number;
+    cumulativeCap: number;
+  }): string =>
+    computePolicyVersionHash({
+      workspaceId: envelope.workspaceId,
+      scope: envelope.scope,
+      currency: envelope.currency,
+      perTxCap: caps.perTxCap,
+      dayCap: caps.dayCap,
+      lifetimeCap: caps.lifetimeCap,
+      cumulativeCap: caps.cumulativeCap,
+      payeeAllowlist: envelope.payeeAllowlist,
+      expiresAt: envelope.expiresAt,
+    });
+  const readCaps = (
+    raw: unknown,
+  ): { perTxCap: number; dayCap: number; lifetimeCap: number; cumulativeCap: number } | null => {
+    if (!isRecord(raw)) return null;
+    if (
+      !isPositiveSafeInt(raw.perTxCap) ||
+      !isPositiveSafeInt(raw.dayCap) ||
+      !isPositiveSafeInt(raw.lifetimeCap) ||
+      !isPositiveSafeInt(raw.cumulativeCap)
+    ) {
+      return null;
+    }
+    return {
+      perTxCap: raw.perTxCap,
+      dayCap: raw.dayCap,
+      lifetimeCap: raw.lifetimeCap,
+      cumulativeCap: raw.cumulativeCap,
+    };
+  };
   let prevAuditHash = "GENESIS";
   for (let index = 0; index < rawAudit.length; index += 1) {
     const raw = rawAudit[index];
@@ -619,43 +661,153 @@ export function verifySpendExport(
     );
     errors.push(...cryptoErrors);
     prevAuditHash = event.hash;
-    const key = `${event.kind}:${event.envelopeId ?? ""}:${event.reservationId ?? ""}`;
-    if (auditByKey.has(key)) errors.push(`${label}: duplicate ${event.kind} event`);
-    auditByKey.set(key, event.data);
+    if (event.kind !== "envelope.caps_updated") {
+      const key = `${event.kind}:${event.envelopeId ?? ""}:${event.reservationId ?? ""}`;
+      if (auditByKey.has(key)) errors.push(`${label}: duplicate ${event.kind} event`);
+      auditByKey.set(key, event.data);
+    }
     if (event.envelopeId !== null && !envelopes.has(event.envelopeId)) {
       errors.push(`${label}: unknown envelope ${event.envelopeId}`);
     }
     if (event.reservationId !== null && !reservations.has(event.reservationId)) {
       errors.push(`${label}: unknown reservation ${event.reservationId}`);
     }
-    if (!["envelope.created", "reservation.reserved", "reservation.committed", "reservation.released"].includes(event.kind)) {
+    const allowedKinds = [
+      "envelope.created",
+      "envelope.caps_updated",
+      "reservation.reserved",
+      "reservation.committed",
+      "reservation.released",
+    ];
+    if (!allowedKinds.includes(event.kind)) {
       errors.push(`${label}: unknown audit kind ${event.kind}`);
+      continue;
+    }
+    if (event.kind === "envelope.created" && event.envelopeId !== null) {
+      const envelope = envelopes.get(event.envelopeId);
+      if (!envelope) continue;
+      creationAudit.set(event.envelopeId, event.data);
+      const caps = readCaps(event.data);
+      if (!caps) {
+        errors.push(`${label}: invalid envelope caps in creation event`);
+        continue;
+      }
+      let expectedHash: string;
+      try {
+        expectedHash = policyHashFor(envelope, caps);
+      } catch {
+        errors.push(`${label}: creation policy cannot be canonicalized`);
+        continue;
+      }
+      if (event.data.policyVersionHash !== expectedHash) {
+        errors.push(`${label}: creation audit policyVersionHash mismatch`);
+      }
+      envelopeStates.set(event.envelopeId, { ...caps, policyVersionHash: expectedHash });
+      const history = envelopePolicyHistory.get(event.envelopeId) ?? new Set<string>();
+      history.add(expectedHash);
+      envelopePolicyHistory.set(event.envelopeId, history);
+    }
+    if (event.kind === "envelope.caps_updated" && event.envelopeId !== null) {
+      const envelope = envelopes.get(event.envelopeId);
+      if (!envelope) continue;
+      const current = envelopeStates.get(event.envelopeId);
+      if (!current) {
+        errors.push(`${label}: caps update before envelope creation event`);
+        continue;
+      }
+      if (!isNonEmptyString(event.data.reason)) errors.push(`${label}: caps update missing reason`);
+      if (event.data.approvalId !== null && event.data.approvalId !== undefined && !isNonEmptyString(event.data.approvalId)) {
+        errors.push(`${label}: caps update invalid approvalId`);
+      }
+      const previous = readCaps(event.data.previous);
+      const next = readCaps(event.data.next);
+      if (!previous || !next) {
+        errors.push(`${label}: caps update invalid previous/next caps`);
+        continue;
+      }
+      if (
+        previous.perTxCap !== current.perTxCap ||
+        previous.dayCap !== current.dayCap ||
+        previous.lifetimeCap !== current.lifetimeCap ||
+        previous.cumulativeCap !== current.cumulativeCap
+      ) {
+        errors.push(`${label}: caps update previous caps do not match current state`);
+      }
+      let previousHash: string;
+      let nextHash: string;
+      try {
+        previousHash = policyHashFor(envelope, previous);
+        nextHash = policyHashFor(envelope, next);
+      } catch {
+        errors.push(`${label}: caps update policy cannot be canonicalized`);
+        continue;
+      }
+      if (previousHash !== current.policyVersionHash) {
+        errors.push(`${label}: caps update previous policyVersionHash mismatch`);
+      }
+      const prevData = isRecord(event.data.previous) ? event.data.previous.policyVersionHash : undefined;
+      const nextData = isRecord(event.data.next) ? event.data.next.policyVersionHash : undefined;
+      if (prevData !== previousHash) errors.push(`${label}: caps update previous.policyVersionHash mismatch`);
+      if (nextData !== nextHash) errors.push(`${label}: caps update next.policyVersionHash mismatch`);
+      envelopeStates.set(event.envelopeId, { ...next, policyVersionHash: nextHash });
+      const history = envelopePolicyHistory.get(event.envelopeId) ?? new Set<string>();
+      history.add(nextHash);
+      envelopePolicyHistory.set(event.envelopeId, history);
     }
   }
   for (const envelope of envelopes.values()) {
-    const created = auditByKey.get(`envelope.created:${envelope.id}:`);
+    const created = creationAudit.get(envelope.id);
     if (!created) {
       errors.push(`envelope ${envelope.id}: missing creation audit event`);
       continue;
     }
-    const expected: Record<string, unknown> = {
+    const metadata: Record<string, unknown> = {
       envelopeId: envelope.id,
       workspaceId: envelope.workspaceId,
       scopeKind: envelope.scope.kind,
       scopeId: envelope.scope.id,
       currency: envelope.currency,
+      payeeAllowlist: envelope.payeeAllowlist,
+      expiresAt: envelope.expiresAt,
+    };
+    for (const [key, value] of Object.entries(metadata)) {
+      if (JSON.stringify(created[key]) !== JSON.stringify(value)) {
+        errors.push(`envelope ${envelope.id}: creation audit mismatch on ${key}`);
+      }
+    }
+    const state = envelopeStates.get(envelope.id);
+    if (!state) {
+      errors.push(`envelope ${envelope.id}: missing valid creation audit event`);
+      continue;
+    }
+    const expected: Record<string, unknown> = {
       perTxCap: envelope.perTxCap,
       dayCap: envelope.dayCap,
       lifetimeCap: envelope.lifetimeCap,
       cumulativeCap: envelope.cumulativeCap,
-      payeeAllowlist: envelope.payeeAllowlist,
-      expiresAt: envelope.expiresAt,
       policyVersionHash: envelope.policyVersionHash,
     };
     for (const [key, value] of Object.entries(expected)) {
-      if (JSON.stringify(created[key]) !== JSON.stringify(value)) {
+      if (JSON.stringify(state[key as keyof typeof state]) !== JSON.stringify(value)) {
         errors.push(`envelope ${envelope.id}: creation audit mismatch on ${key}`);
       }
+    }
+    const history = envelopePolicyHistory.get(envelope.id) ?? new Set<string>();
+    history.add(envelope.policyVersionHash);
+    envelopePolicyHistory.set(envelope.id, history);
+  }
+  // Receipts must be bound to a policy version the envelope actually had, and
+  // all receipts for one reservation share the version it was authorized under.
+  for (const receipt of receiptsByKey.values()) {
+    const envelope = envelopes.get(receipt.envelopeId);
+    if (!envelope) continue;
+    const history = envelopePolicyHistory.get(envelope.id);
+    if (!history || !history.has(receipt.policyVersionHash)) {
+      errors.push(`receipt ${receipt.receiptId}: policyVersionHash mismatch`);
+    }
+    const reserveReceipt = receiptsByKey.get(`${receipt.reservationId}:reserve`);
+    if (reserveReceipt && reserveReceipt.policyVersionHash !== receipt.policyVersionHash) {
+      errors.push(`receipt ${receipt.receiptId}: policyVersionHash differs from reserve receipt`);
     }
   }
   for (const reservation of reservations.values()) {

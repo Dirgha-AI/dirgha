@@ -43,7 +43,9 @@ import {
   type SpendReservation,
   type SpendScopeKind,
   type SpendSigner,
-} from "./types.js";
+  type UpdateEnvelopeCapsInput,
+  type EnvelopeCapsUpdateResult,
+} from "./types.ts";
 import {
   auditCore,
   computeAuditHash,
@@ -51,7 +53,7 @@ import {
   expectedIssuerFor,
   publicKeyPemFromPrivate,
   signSpendPayload,
-} from "./crypto.js";
+} from "./crypto.ts";
 import {
   computePolicyVersionHash,
   computeReserveKey,
@@ -68,7 +70,7 @@ import {
   utcDayBucket,
   validateActionDigest,
   validateCap,
-} from "./policy.js";
+} from "./policy.ts";
 
 type SqliteDatabase = import("node:sqlite").DatabaseSync;
 interface SqliteModule {
@@ -996,6 +998,163 @@ export class SpendLedger {
     });
   }
 
+  // ── Envelope cap updates (approval-gated raises / syncs) ────────────────
+
+  /**
+   * Update one envelope's caps and policy version hash atomically, appending a
+   * signed `envelope.caps_updated` audit event to the hash chain. Caps may
+   * never be lowered below amounts already reserved/committed/authorized, so
+   * conservation and historical receipts remain verifiable. When `approvalId`
+   * is supplied the update is apply-once: replaying the same approval returns
+   * `conflict` / `APPROVAL_ALREADY_APPLIED` without mutating anything.
+   */
+  updateEnvelopeCaps(input: UpdateEnvelopeCapsInput): EnvelopeCapsUpdateResult {
+    const dryRun = this.mode === "dry-run";
+    const denied = (
+      status: "denied" | "conflict",
+      reasonCode: string,
+      envelopeId: string,
+      detail?: string,
+    ): EnvelopeCapsUpdateResult => ({
+      status,
+      reasonCode: reasonCode as never,
+      envelopeId,
+      ...(detail === undefined ? {} : { detail }),
+      dryRun,
+    });
+    if (!isRecord(input) || !isNonEmptyString(input.envelopeId)) {
+      return denied("denied", "INVALID_REQUEST", input?.envelopeId ?? "", "envelopeId is required");
+    }
+    if (!isNonEmptyString(input.reason)) {
+      return denied("denied", "INVALID_REQUEST", input.envelopeId, "reason is required");
+    }
+    if (input.approvalId !== undefined && input.approvalId !== null && !isNonEmptyString(input.approvalId)) {
+      return denied("denied", "INVALID_REQUEST", input.envelopeId, "approvalId must be a non-empty string");
+    }
+    const envelopeId = input.envelopeId.trim();
+    const reason = input.reason.trim();
+    const approvalId =
+      input.approvalId === undefined || input.approvalId === null ? null : input.approvalId.trim();
+    if (
+      input.perTxCap === undefined &&
+      input.dayCap === undefined &&
+      input.lifetimeCap === undefined &&
+      input.cumulativeCap === undefined
+    ) {
+      return denied("denied", "INVALID_CAP_UPDATE", envelopeId, "at least one cap is required");
+    }
+    const atIso = this.now().toISOString();
+    return this.tx(() => {
+      const envelope = this.getEnvelope(envelopeId);
+      if (!envelope) return denied("denied", "ENVELOPE_NOT_FOUND", envelopeId);
+      if (approvalId !== null) {
+        const rows = this.db
+          .prepare("SELECT data_json FROM spend_audit WHERE kind = 'envelope.caps_updated' AND envelope_id = ?")
+          .all(envelopeId) as unknown[];
+        for (const raw of rows) {
+          const data = parseJson<Record<string, unknown> | null>(
+            rowNullableString(asRecord(raw), "data_json"),
+            null,
+          );
+          if (data && data.approvalId === approvalId) {
+            return denied(
+              "conflict",
+              "APPROVAL_ALREADY_APPLIED",
+              envelopeId,
+              `approval ${approvalId} already updated this envelope`,
+            );
+          }
+        }
+      }
+      let perTxCap: number;
+      let dayCap: number;
+      let lifetimeCap: number;
+      let cumulativeCap: number;
+      try {
+        perTxCap = input.perTxCap === undefined ? envelope.perTxCap : validateCap("perTxCap", input.perTxCap);
+        dayCap = input.dayCap === undefined ? envelope.dayCap : validateCap("dayCap", input.dayCap);
+        lifetimeCap =
+          input.lifetimeCap === undefined ? envelope.lifetimeCap : validateCap("lifetimeCap", input.lifetimeCap);
+        cumulativeCap =
+          input.cumulativeCap === undefined
+            ? envelope.cumulativeCap
+            : validateCap("cumulativeCap", input.cumulativeCap);
+      } catch (error) {
+        return denied(
+          "denied",
+          "INVALID_CAP_UPDATE",
+          envelopeId,
+          error instanceof Error ? error.message : String(error),
+        );
+      }
+      const dayBucket = utcDayBucket(this.now());
+      const usage = this.usageSums(envelopeId, dayBucket);
+      if (usage === null) return denied("denied", "CAP_OVERFLOW", envelopeId);
+      const maxRow = asRecord(
+        this.db
+          .prepare("SELECT COALESCE(MAX(amount), 0) AS max_amount FROM spend_reservations WHERE envelope_id = ?")
+          .get(envelopeId),
+      );
+      const maxAmount = rowNumber(maxRow, "max_amount");
+      if (perTxCap < maxAmount) {
+        return denied("denied", "CAP_BELOW_USED", envelopeId, "perTxCap is below an existing reservation amount");
+      }
+      if (dayCap < usage.dayUsed) {
+        return denied("denied", "CAP_BELOW_USED", envelopeId, "dayCap is below today's usage");
+      }
+      if (lifetimeCap < usage.lifetimeUsed) {
+        return denied("denied", "CAP_BELOW_USED", envelopeId, "lifetimeCap is below reserved + spent");
+      }
+      if (cumulativeCap < usage.cumulativeUsed) {
+        return denied("denied", "CAP_BELOW_USED", envelopeId, "cumulativeCap is below total authorized");
+      }
+      const policyVersionHash = computePolicyVersionHash({
+        workspaceId: envelope.workspaceId,
+        scope: envelope.scope,
+        currency: envelope.currency,
+        perTxCap,
+        dayCap,
+        lifetimeCap,
+        cumulativeCap,
+        payeeAllowlist: envelope.payeeAllowlist,
+        expiresAt: envelope.expiresAt,
+      });
+      const previous = {
+        perTxCap: envelope.perTxCap,
+        dayCap: envelope.dayCap,
+        lifetimeCap: envelope.lifetimeCap,
+        cumulativeCap: envelope.cumulativeCap,
+        policyVersionHash: envelope.policyVersionHash,
+      };
+      const next = { perTxCap, dayCap, lifetimeCap, cumulativeCap, policyVersionHash };
+      const updated = this.db
+        .prepare(
+          `UPDATE spend_envelopes
+              SET per_tx_cap = ?, day_cap = ?, lifetime_cap = ?, cumulative_cap = ?, policy_version_hash = ?
+            WHERE id = ?`,
+        )
+        .run(perTxCap, dayCap, lifetimeCap, cumulativeCap, policyVersionHash, envelopeId);
+      if (Number(updated.changes) !== 1) {
+        return denied("denied", "INVARIANT_VIOLATION", envelopeId, "envelope update failed");
+      }
+      const auditEvent = this.appendAudit(
+        "envelope.caps_updated",
+        envelopeId,
+        null,
+        { envelopeId, reason, approvalId, previous, next },
+        atIso,
+      );
+      return {
+        status: "updated",
+        envelope: this.getEnvelope(envelopeId) as SpendEnvelope,
+        previousPolicyVersionHash: envelope.policyVersionHash,
+        auditEvent,
+        idempotent: false,
+        dryRun,
+      };
+    });
+  }
+
   // ── Status / export ────────────────────────────────────────────────────
 
   getEnvelopeBalance(envelopeId: string): SpendEnvelopeBalance | null {
@@ -1367,7 +1526,13 @@ export class SpendLedger {
       settlementRef: state.settlementRef,
       txHash: state.txHash,
       releaseReason: state.releaseReason,
-      policyVersionHash: this.requirePolicyHash(reservation.envelopeId),
+      // A reservation keeps the policy version it was authorized under, even
+      // if caps were raised before commit/release.
+      policyVersionHash:
+        kind === "reserve"
+          ? this.requirePolicyHash(reservation.envelopeId)
+          : this.getReceipt(reservation.id, "reserve")?.policyVersionHash ??
+            this.requirePolicyHash(reservation.envelopeId),
       ledger: { entrySeq: entry.seq, entryHash: entry.hash },
       issuedAt,
     };

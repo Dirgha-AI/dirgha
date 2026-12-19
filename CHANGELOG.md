@@ -18,6 +18,13 @@
 - Tests for conservation properties, UTC day rollover, idempotency conflicts,
   concurrent reservations, crash/in-flight fail-closed behavior, dry-run zero
   mutations, and tamper detection. Docs in `docs/SPEND.md`.
+- Control-plane Spend wiring: avatar usage and team/relay budgets now use the
+  shared ledger with idempotent reserve/commit/release, hierarchical team
+  envelopes, relay leg release on failure and parking at cap, approval-gated
+  avatar/team/relay budget raises applied once, and signed ledger audit/receipt
+  links on usage, raise events and relay events. `updateEnvelopeCaps` appends
+  approval-bound `envelope.caps_updated` events; the offline verifier checks
+  the cap timeline and historical receipts.
 
 ## [2.2.3] - 2026-12-19
 
