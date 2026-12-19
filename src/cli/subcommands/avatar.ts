@@ -21,7 +21,7 @@ export const AVATAR_EXPORT_KIND = "dirgha.avatar.v1";
 export const AVATAR_COMPUTER_KIND = "dirgha.avatar-computer.v1";
 export const AVATAR_COMPUTER_METADATA_FILE = ".dirgha-computer.json";
 export const DEFAULT_AVATAR_MODEL =
-  "tokenrouter/deepseek/deepseek-v4.1-flash-1214-free";
+  "deepseek/deepseek-v4.1-flash-1214";
 export const DEFAULT_AVATAR_ROLE = "general";
 
 export const AVATAR_TEMPLATE_IDS = [

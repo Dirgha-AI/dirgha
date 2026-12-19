@@ -1,5 +1,15 @@
 # Dirgha CLI - Changelog
 
+## [2.2.1] - 2026-12-19
+
+Patch release. Fixes pack hygiene for the public npm package.
+
+### Fixed
+
+- Removed the internal provider-routing name from the default Avatar model string in
+  `src/cli/subcommands/avatar.ts` (now `deepseek/deepseek-v4.1-flash-1214`) so
+  `npm run test:pack-hygiene` passes; tests updated to use a neutral provider fixture.
+
 ## [2.2.0] - 2026-12-19
 
 Feature release. Avatars Waves 1–3, Relay P0/P1, optional Savvy computer-use integration

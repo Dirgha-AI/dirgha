@@ -142,7 +142,7 @@ describe("dirgha avatar CLI", () => {
         "--template",
         "release-captain",
         "--model",
-        "tokenrouter/demo/model",
+        "openrouter/demo/model",
         "--json",
       ],
       cwd,
@@ -154,7 +154,7 @@ describe("dirgha avatar CLI", () => {
     expect(avatar.role).toBe("Release captain");
     expect(avatar.instructions.toLowerCase()).toContain("release");
     expect(avatar.instructionsVersion).toBe(1);
-    expect(avatar.model).toBe("tokenrouter/demo/model");
+    expect(avatar.model).toBe("openrouter/demo/model");
     expect(avatar.status).toBe("idle");
     expect(avatar.versions).toHaveLength(1);
     expect(avatar.versions[0]).toMatchObject({
