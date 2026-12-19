@@ -46,6 +46,9 @@ Subcommands:
   update [--check] [--yes]            Check for + install latest @dirgha/code
   telemetry <status|enable|...>      Anonymous usage opt-in (default: OFF)
   savvy <status|enable|disable>      Opt-in Savvy computer-use MCP (default: OFF)
+  browser-qa <run|approve|apply|push>
+                                      Real-browser journey QA, evidence,
+                                      regression tests, approval-gated fixes
   submit-paper <doi>                  Fetch Crossref metadata, emit JSON
   scaffold "<prompt>" [--serve]      Spin up a new project from a prompt
   gpu <list|providers|submit|certify|budget|jobs>

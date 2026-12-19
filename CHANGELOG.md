@@ -1,5 +1,27 @@
 # Dirgha CLI - Changelog
 
+## [Unreleased]
+
+### Added
+
+- **Browser QA journey loop (`dirgha browser-qa`):** in-repo loopback fixture
+  web app (login -> add item -> checkout) with one seeded defect; headless
+  Chromium runner driven over CDP with Node 22 built-ins (no new runtime
+  dependency) capturing per-step results, console/page errors, hashed
+  screenshot/console/DOM evidence, and a standalone failing `node:test`
+  regression test; draft fix staged in an isolated git worktree with
+  worktree verification; approval record bound to the proposal id and patch
+  SHA-256 required before apply; explicit refusal to auto-push with a git
+  command allowlist; honest `unavailable` state when Chromium is missing;
+  process-group cleanup with no orphan browser. Docs: `docs/BROWSER-QA.md`.
+  Fixtures: `fixtures/browser-qa/`.
+
+### Verified
+
+- Targeted browser-qa module tests (4), CLI tests (2), subcommand
+  manifest/completion drift tests, and root `tsc --noEmit -p tsconfig.json`
+  pass.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.

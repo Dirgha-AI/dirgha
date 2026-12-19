@@ -52,6 +52,7 @@ const BOOLEAN_FLAGS = new Set<string>([
   "require-revocation-list",
   "open-pr",
   "keep-pack",
+  "fixture",
 ]);
 
 /**
@@ -60,6 +61,14 @@ const BOOLEAN_FLAGS = new Set<string>([
  */
 const VALUE_FLAGS = new Set<string>([
   "accept",
+  "approval",
+  "audit-file",
+  "chromium",
+  "decision",
+  "note",
+  "repo",
+  "url",
+  "worktree-root",
   "accept-timeout",
   "actor",
   "amount",
