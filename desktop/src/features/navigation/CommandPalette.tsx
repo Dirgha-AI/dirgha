@@ -35,6 +35,7 @@ const DESTINATIONS: readonly DestinationEntry[] = [
   { id: "agents", labelKey: "sidebar.agents", label: "Agents", hint: "Avatars & teams" },
   { id: "science", labelKey: "sidebar.science", label: "Science", hint: "Workbench" },
   { id: "control-plane", labelKey: "sidebar.controlPlane", label: "Control Plane", hint: "Workspace API" },
+  { id: "enterprise", labelKey: "sidebar.enterprise", label: "Enterprise", hint: "Identity, policy, members, billing, audit" },
   { id: "evidence", labelKey: "sidebar.evidence", label: "Evidence", hint: "Receipts & bundles" },
   { id: "issues", labelKey: "sidebar.issues", label: "Issues", hint: "Workspace findings" },
 ];

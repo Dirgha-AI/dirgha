@@ -1,5 +1,16 @@
 # Dirgha CLI - Changelog
 
+## [Unreleased]
+
+### Added
+
+- Desktop enterprise surfaces (D14): Identity (SSO/MFA), Policy, Members
+  (roles, invite state, seats), Billing (plan, usage, invoices), Activity and
+  a searchable/exportable Audit log, all driven by an injectable
+  `EnterpriseClient` over the control plane. Offline reads are explicit with
+  Retry; last data stays visible marked stale; JSON/CSV exports sanitize the
+  filename. Accessible tabs and tables, responsive at 320/768/1440.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.
