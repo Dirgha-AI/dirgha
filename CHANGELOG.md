@@ -1,5 +1,30 @@
 # Dirgha CLI - Changelog
 
+## [Unreleased]
+
+Mobile pairing and device management (M8): a QR/deep-link pairing flow with a
+single-use, TTL-bound server-side code, trusted-device naming, and revoke that
+ends the device session and its push registration.
+
+### Added
+
+- Control plane `src/pairing`: `POST /api/v1/pairing/codes` (authenticated,
+  CSRF-protected) mints a 120-second single-use code and returns the deep link
+  once; `POST /api/v1/pairing/redeem` spends it into a session and a paired
+  device; `GET/PATCH/DELETE /api/v1/mobile/devices` list, rename and revoke.
+  Only the SHA-256 of the code's secret half is stored, the secret is compared
+  in constant time, replays and races are rejected, and redeem is rate-limited
+  per client with a per-code attempt lock.
+- `PairingStore` and `PushRegistrationPort` interfaces (`RepositoryPairingStore`
+  is the shipped store, push defaults to an honest no-op until the push slice
+  lands `unregister`), with a SQLite migration for `pairing_codes` and
+  `paired_devices`.
+- Mobile `src/pairing`: deep-link protocol, QR-display port, injectable
+  barcode-scanner flow with instrumentation that never carries the code,
+  redeem/list/rename/revoke client with failure mapping, secure-session vault
+  port, and trusted-device naming.
+- Docs: `docs/architecture/MOBILE-PAIRING.md`.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.

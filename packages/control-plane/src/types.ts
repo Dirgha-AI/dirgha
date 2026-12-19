@@ -639,3 +639,32 @@ export interface OidcLogoutEventRow {
   revokedSessions: number;
   receivedAt: string;
 }
+
+// ── mobile pairing & device management ────────────────────────────────────
+
+/** One short-lived, single-use pairing code. `codeHash` is the SHA-256 of the code's secret half. */
+export interface PairingCodeRow {
+  id: string;
+  codeHash: string;
+  userId: string;
+  deviceName: string;
+  platform: string | null;
+  createdAt: string;
+  expiresAt: string;
+  redeemedAt: string | null;
+  redeemedSessionId: string | null;
+  failedAttempts: number;
+}
+
+/** A phone or tablet paired through a pairing code, bound to one session. */
+export interface PairedDeviceRow {
+  id: string;
+  userId: string;
+  name: string;
+  platform: string | null;
+  sessionId: string | null;
+  pushToken: string | null;
+  createdAt: string;
+  lastSeenAt: string;
+  revokedAt: string | null;
+}

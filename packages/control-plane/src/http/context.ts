@@ -8,6 +8,7 @@ import type { Identity } from "../types.ts";
 import type { AlertEvaluator } from "../observability/alerts.ts";
 import type { MetricsRegistry } from "../observability/metrics.ts";
 import type { Router } from "./router.ts";
+import type { PairingDeps } from "../pairing/service.ts";
 
 export interface AppContext {
   config: AppConfig;
@@ -15,6 +16,8 @@ export interface AppContext {
   events: EventBus;
   router: Router;
   now(): Date;
+  /** Mobile-pairing overrides (store, session port, push adapter, logger). */
+  pairing?: PairingDeps;
   /**
    * Per-process observability state, created by `createApp`. Optional so a
    * hand-built context (tests, probes) stays valid; `ensureObservability`

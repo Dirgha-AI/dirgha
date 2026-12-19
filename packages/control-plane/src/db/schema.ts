@@ -1397,6 +1397,38 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX IF NOT EXISTS avatar_relay_events_relay_idx
     ON avatar_relay_events(relay_id, seq);
   `,
+  `
+  -- Mobile pairing (M8): short-lived, single-use pairing codes and the paired
+  -- devices they create. Only the SHA-256 of a code's secret half is stored;
+  -- the raw code is returned once to the caller that created it.
+  CREATE TABLE IF NOT EXISTS pairing_codes (
+    id                  TEXT PRIMARY KEY,
+    code_hash           TEXT NOT NULL,
+    user_id             TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    device_name         TEXT NOT NULL,
+    platform            TEXT,
+    created_at          TEXT NOT NULL,
+    expires_at          TEXT NOT NULL,
+    redeemed_at         TEXT,
+    redeemed_session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
+    failed_attempts     INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE INDEX IF NOT EXISTS pairing_codes_user_idx ON pairing_codes(user_id, created_at DESC);
+
+  CREATE TABLE IF NOT EXISTS paired_devices (
+    id           TEXT PRIMARY KEY,
+    user_id      TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name         TEXT NOT NULL,
+    platform     TEXT,
+    session_id   TEXT REFERENCES sessions(id) ON DELETE SET NULL,
+    push_token   TEXT,
+    created_at   TEXT NOT NULL,
+    last_seen_at TEXT NOT NULL,
+    revoked_at   TEXT
+  );
+  CREATE INDEX IF NOT EXISTS paired_devices_user_idx ON paired_devices(user_id, created_at DESC);
+  CREATE UNIQUE INDEX IF NOT EXISTS paired_devices_session_idx ON paired_devices(session_id);
+  `,
 ];
 
 export function migrate(db: DatabaseSync): void {
