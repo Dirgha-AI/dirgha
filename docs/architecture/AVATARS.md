@@ -43,7 +43,7 @@ sessions. Bearer workspace tokens work the same way for automation and runners.
 | `DELETE` | `/avatars/:aid` | Delete an Avatar |
 | `GET` | `/avatars/:aid/versions` | Instruction version history |
 | `GET` | `/avatar-templates` | Built-in templates (`engineer`, `security-reviewer`, `release-captain`, `health-tech-engineer`, `research-ops`) |
-| `POST` | `/avatars/:aid/usage` | Record spend against the Avatar; refuses amounts that exceed a configured non-zero budget |
+| `POST` | `/avatars/:aid/usage` | Record spend against the Avatar; returns `409` when the amount would exceed a configured non-zero budget |
 | `GET/POST/PATCH/DELETE` | `/avatars/:aid/memories[/:mid]` | Avatar-scoped durable memory; writes append the signed `memory.write` trace |
 | `GET/POST` | `/avatars/:aid/computers` | List/register computers for an Avatar |
 | `POST` | `/avatars/:aid/computers/:cid/heartbeat` | Refresh liveness and status (`ready`, `busy`, `offline`) |
@@ -96,6 +96,25 @@ OpenAI-compatible chat-completions endpoint and uses the Avatar's model and
 instructions, and `MockExecutor` is for tests. The CLI entrypoint
 (`packages/control-plane/src/runner/cli.ts`) selects the executor with
 `--executor command|http` or `DIRGHA_RUNNER_EXECUTOR`.
+
+## Relay and swarm mode
+
+Relay mode is a separate improvement loop built on the same durable runner.
+Instead of one long-lived run, a relay enqueues bounded **legs**: each leg is a
+fresh executor invocation in a clean workspace that sees only the goal, one
+numeric direction and target, the current best artifact, and the bound Avatar's
+instructions. A host-side evaluator scores the candidate, the loop keeps the
+best result, and budgets or targets decide when it stops. Relay runs skip the
+generic memory write-back, and the evaluator command never reaches the leg.
+
+The P0 single-slot relay contract (tables `avatar_relays`,
+`avatar_relay_legs`, `avatar_relay_events`, `automations.kind` and
+`automation_runs.relay_leg_id`; routes under `/avatar-relays` plus the
+runner's `relay-leg` and `relay-artifact` endpoints) is landing on a separate
+branch and is not part of the surface described above. P1 adds multi-slot
+swarms with tiered targets, approval-gated start, budget raise and apply, and
+an optional stateless reviewer. See [AVATARS-RELAYS.md](AVATARS-RELAYS.md) for
+the state model, contracts, security boundaries and benchmark plan.
 
 ## Client surfaces
 
