@@ -1,5 +1,23 @@
 # Dirgha CLI - Changelog
 
+## [Unreleased]
+
+### Added
+
+- **Dirgha ID identity module (`src/identity/`, `dirgha identity`):** one
+  Ed25519 identity implementation: W3C `did:key` encode/decode and DID
+  Document expansion, key generation/import/export (raw/hex/base64/PEM), key
+  fingerprint and deterministic `ed25519-…` key id helpers, `dirgha.trust-store/v1`
+  trust store with `active`/`retired`/`revoked` status, validity windows,
+  rotation chains and revocation records (compatible with the shared receipt
+  trust-store shape), provider-agnostic hardware attestation hook with honest
+  unavailable state, RFC 8785 JCS + Ed25519 signed identity documents with
+  offline verification, and module adapters (`hostKeyAdapter`,
+  `scienceTrustStoreAdapter`). CLI verbs: `show`, `list`, `create`, `import`,
+  `export`, `verify`, `rotate`, `revoke`, `attest` with `--json` envelopes.
+  Conformance vectors in `src/identity/vectors/identity-v1.json`; docs in
+  `docs/identity.md`.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.
