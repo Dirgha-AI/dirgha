@@ -1,5 +1,31 @@
 # Dirgha CLI - Changelog
 
+## [Unreleased] - 2026-12-19
+
+### Added
+
+- Mobile push foundation (M6) in `mobile/src/push/`: injectable push adapter
+  that dynamically imports the Capacitor push plugin only when present and
+  otherwise reports an honest unavailable state; device token registry client
+  (register / refresh / deregister, token rotation with 404 re-register);
+  Android channels for approvals, runs and alerts; strict payload redaction
+  (opaque ids + fixed generic copy only, no prompt/diff/PHI); foreground,
+  background and killed delivery routing through an allowlisted deep link;
+  permission-denied and plugin-missing fallback to the in-app inbox.
+- Control-plane push registry: `PushTokenStore` interface with an in-memory
+  default, authenticated `POST/GET/DELETE /api/v1/push/devices` routes
+  (register, list, token refresh, deregister) with CSRF and workspace-role
+  guards, public device projection that omits tokens, and a server-side
+  payload builder/parser shared conceptually with the mobile client.
+- Privacy review: `docs/privacy/PUSH-NOTIFICATIONS.md`.
+
+### Verified
+
+- `cd mobile && npm test` -> 27/27 pass; `npm run typecheck` -> 0 errors.
+- `node --test packages/control-plane/test/push-payload.test.ts
+  packages/control-plane/test/push-tokens.test.ts` -> 5/5 pass;
+  `npm run typecheck:control-plane` -> 0 errors.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.
