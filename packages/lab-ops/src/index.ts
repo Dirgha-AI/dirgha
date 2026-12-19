@@ -7,6 +7,12 @@
 export { CalibrationStore, type CalibrationInput } from "./calibration-store.js";
 export { ResourceScheduler, type ReserveResourceInput } from "./resource-scheduler.js";
 export {
+  JobScheduler,
+  type EnqueueJobInput,
+  type JobRecord,
+  type JobState,
+} from "./job-scheduler.js";
+export {
   InventoryStore,
   type InventoryKind,
   type InventoryRecord,

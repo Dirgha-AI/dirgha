@@ -326,6 +326,18 @@ a rollback leaves the state file exactly as it was before the poll. If no
 state file exists yet, the agent starts from an empty state, and a rollback
 removes the file it created.
 
+## Rollback drill
+
+`runFleetRollbackDrill({ registry, healthByInstrument, currentRelease,
+previousRelease, state, now, appliedAt })` composes the health aggregator,
+rollback planner and fail-closed rollback applier into a deterministic offline
+drill. Members whose aggregated status is not `healthy` are listed in
+`drained_members` (sorted by member ID), the plan is applied to the fixture
+update state, and `checks` reports whether the rollback applied, unhealthy
+members were drained and all members were restored to the previous release.
+Repeated calls produce byte-identical JSON; a refused rollback returns
+`ok: false` and leaves the input state unchanged. See `docs/lab/OPS-DEPTH.md`.
+
 ## Key custody warning
 
 The `hmac-sha256-dev` scheme is a **development-grade integrity check**, not a
