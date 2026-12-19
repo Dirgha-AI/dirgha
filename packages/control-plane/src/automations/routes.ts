@@ -17,6 +17,7 @@ import { requireCsrf, requireIdentity, requireWorkspaceRole, safeEqualHex } from
 import type { Router } from "../http/router.ts";
 import { newId, randomToken, sha256Hex } from "../lib/crypto.ts";
 import { avatarById } from "../avatars/store.ts";
+import { notificationServiceFor } from "../notifications/service.ts";
 import { nextRunAt, validateSchedule, type AutomationTriggerType } from "./schedule.ts";
 import {
   AutomationRunNotFoundError,
@@ -432,6 +433,23 @@ export function registerAutomationRoutes(router: Router, _ctx: AppContext): void
         nowIso: request.now().toISOString(),
       }),
     );
+    if (run.status === "succeeded" || run.status === "failed") {
+      notificationServiceFor(request).emit({
+        workspaceId,
+        userId: null,
+        kind: "run.completed",
+        title: run.status === "succeeded" ? "Automation run completed" : "Automation run failed",
+        body: `Run ${run.id} ${run.status} for automation ${run.automationId}`,
+        deepLink: `/automations/${encodeURIComponent(run.automationId)}?run=${encodeURIComponent(run.id)}`,
+        data: {
+          runId: run.id,
+          automationId: run.automationId,
+          status: run.status,
+          attempt: run.attempt,
+          errorClass: typeof record.errorClass === "string" ? record.errorClass : null,
+        },
+      });
+    }
     return { body: { run: automationRunDto(run) } };
   });
 

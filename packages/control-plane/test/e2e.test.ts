@@ -217,7 +217,8 @@ test("full control-plane chain", async (t) => {
       csrf,
       body: { decision: "approve" },
     });
-    assert.equal(again.status, 409);
+    assert.equal(again.status, 200);
+    assert.equal(again.headers.get("idempotency-replayed"), "true");
 
     // 8. an approval past its window is fail-closed with 410
     const stale = server.repo.createApproval({

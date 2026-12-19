@@ -117,14 +117,52 @@ export function requireWorkspaceRole(
   return memberRole;
 }
 
+function originOfValue(value: string | null | undefined): string | null {
+  if (!value) return null;
+  try {
+    return new URL(value).origin;
+  } catch {
+    return null;
+  }
+}
+
+function requestOrigin(ctx: RequestContext): string {
+  const forwarded = String(ctx.req.headers["x-forwarded-proto"] ?? "").split(",")[0]?.trim();
+  const scheme = forwarded && forwarded.length > 0 ? forwarded : ctx.config.secureCookies ? "https" : "http";
+  return `${scheme}://${String(ctx.req.headers.host ?? "127.0.0.1")}`;
+}
+
+/**
+ * Same-origin check for browser mutations. Only an explicit `Origin` header is
+ * checked (native clients and curl omit it); when present it must match this
+ * request's origin or a configured first-party web origin. `Origin: null` is
+ * refused because sandboxed frames and file URLs send it.
+ */
+export function requireSameOrigin(ctx: RequestContext): void {
+  const header = ctx.req.headers.origin;
+  if (header === undefined) return;
+  const origin = typeof header === "string" ? header.trim() : "";
+  if (!origin || origin === "null") throw forbidden("Origin not allowed");
+  const allowed = new Set<string>();
+  const own = requestOrigin(ctx);
+  allowed.add(own);
+  for (const candidate of [ctx.config.corsOrigin, ctx.config.leads?.webBaseUrl, ctx.config.billing?.publicUrl]) {
+    const normalized = originOfValue(candidate);
+    if (normalized) allowed.add(normalized);
+  }
+  if (!allowed.has(origin)) throw forbidden("Origin not allowed");
+}
+
 /**
  * CSRF double-submit for cookie-authenticated mutations: the `x-dirgha-csrf`
- * header must hash to the value stored on the session, and the readable
- * `dirgha_csrf` cookie must carry the same token. Bearer-token callers are
- * exempt (no ambient credential).
+ * header must hash to the value stored on the session, the readable
+ * `dirgha_csrf` cookie must carry the same token, and any explicit `Origin`
+ * header must be same-origin. Bearer-token callers are exempt (no ambient
+ * credential).
  */
 export function requireCsrf(ctx: RequestContext, identity: Identity): void {
   if (identity.kind !== "session" || !identity.sessionId) return;
+  requireSameOrigin(ctx);
   const session = ctx.repo.sessionById(identity.sessionId);
   if (!session) throw unauthorized();
   const header = ctx.req.headers["x-dirgha-csrf"];

@@ -7,6 +7,7 @@ import type { EventBus } from "../events/bus.ts";
 import type { Identity } from "../types.ts";
 import type { AlertEvaluator } from "../observability/alerts.ts";
 import type { MetricsRegistry } from "../observability/metrics.ts";
+import type { NotificationService } from "../notifications/service.ts";
 import type { Router } from "./router.ts";
 
 export interface AppContext {
@@ -15,6 +16,8 @@ export interface AppContext {
   events: EventBus;
   router: Router;
   now(): Date;
+  /** Notification outbox + pluggable delivery adapter; optional for hand-built test contexts. */
+  notifications?: NotificationService;
   /**
    * Per-process observability state, created by `createApp`. Optional so a
    * hand-built context (tests, probes) stays valid; `ensureObservability`

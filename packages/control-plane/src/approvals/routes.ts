@@ -5,13 +5,21 @@
 
 import { isRecord, optionalString, requireString } from "../http/context.ts";
 import type { AppContext, RequestContext } from "../http/context.ts";
-import { badRequest, gone, notFound } from "../http/errors.ts";
+import { badRequest, conflict, gone, notFound } from "../http/errors.ts";
 import { requireCsrf, requireIdentity, requireWorkspaceRole } from "../http/guards.ts";
 import type { Router } from "../http/router.ts";
+import { sha256Hex } from "../lib/crypto.ts";
 import { ROLE_RANK, type ApprovalNotify, type ApprovalStatus, type Role } from "../types.ts";
 import { applyApprovedCaptainAction, type CaptainApplyResult } from "../avatars/captain-apply.ts";
 import { applyApprovedRelayAction, RELAY_APPROVAL_TOOL, type RelayApplyResult } from "../avatars/relay-apply.ts";
 import { sendApprovalEmail } from "./notify.ts";
+import {
+  decisionResultByApproval,
+  idempotencyByKey,
+  saveDecisionIdempotency,
+  saveDecisionResult,
+  toPendingApprovalView,
+} from "./follow-up.ts";
 import {
   assertMayDecide,
   createApproval,
@@ -53,6 +61,25 @@ function workspaceIdFromQuery(ctx: RequestContext): string {
 
 function frame(event: { id: string; type: string; payload: unknown; createdAt: string; workspaceId: string }): string {
   return `event: dirgha\ndata: ${JSON.stringify(event)}\nid: ${event.id}\n\n`;
+}
+
+function idempotencyKeyOf(request: RequestContext): string | undefined {
+  const header = request.req.headers["idempotency-key"];
+  const raw =
+    typeof header === "string" && header.trim().length > 0
+      ? header.trim()
+      : optionalString(request.body, "idempotencyKey");
+  if (!raw) return undefined;
+  if (raw.length > 200) throw badRequest('Idempotency key must be at most 200 characters');
+  return raw;
+}
+
+function storedBody(json: string): unknown {
+  try {
+    return JSON.parse(json) as unknown;
+  } catch {
+    return null;
+  }
 }
 
 export function registerApprovalRoutes(router: Router, ctx: AppContext): void {
@@ -133,6 +160,22 @@ export function registerApprovalRoutes(router: Router, ctx: AppContext): void {
     };
   });
 
+  /**
+   * Mobile-friendly pending queue: minimal fields, deep links, no tool input,
+   * digest, signature or decision ticket. Same workspace auth as the full list.
+   */
+  router.get("/api/v1/approvals/pending", async (request) => {
+    const identity = requireIdentity(request);
+    const workspaceId = workspaceIdFromQuery(request);
+    requireWorkspaceRole(request, identity, workspaceId, "viewer");
+    const now = request.now();
+    const rows = listApprovals(request.repo, workspaceId, { status: "pending" }, now);
+    const approvals = rows.map((row) => toPendingApprovalView(row, now, request.config));
+    return {
+      body: { approvals, count: approvals.length, serverTime: now.toISOString() },
+    };
+  });
+
   router.post("/api/v1/approvals/:id/decide", async (request) => {
     const identity = requireIdentity(request);
     requireCsrf(request, identity);
@@ -149,6 +192,55 @@ export function registerApprovalRoutes(router: Router, ctx: AppContext): void {
     assertMayDecide(existing, identity, callerRole);
 
     const now = request.now();
+    const idempotencyKey = idempotencyKeyOf(request);
+    const keyHash = idempotencyKey ? sha256Hex(idempotencyKey) : null;
+
+    // A replayed Idempotency-Key returns the exact prior response without
+    // re-emitting events or re-applying an approved Avatar/relay action.
+    if (keyHash) {
+      const prior = idempotencyByKey(request.repo, existing.workspaceId, keyHash);
+      if (prior) {
+        if (prior.approvalId !== approvalId || prior.decision !== decision) {
+          throw conflict("Idempotency-Key was already used for a different decision");
+        }
+        return {
+          status: prior.statusCode,
+          body: storedBody(prior.responseJson),
+          headers: { "idempotency-replayed": "true" },
+        };
+      }
+    }
+
+    // A double decision with the same decision and caller returns the stored
+    // prior result; a different decision or caller stays a 409 conflict.
+    // Expired rows fall through so `decideApproval` can return the truthful 410.
+    if (existing.status === "approved" || existing.status === "refused") {
+      const requestedStatus = decision === "approve" ? "approved" : "refused";
+      if (existing.status === requestedStatus && existing.decidedBy === identity.userId) {
+        const prior = decisionResultByApproval(request.repo, existing.id);
+        const responseBody = prior
+          ? storedBody(prior.responseJson)
+          : { approval: toApprovalDto(existing, now), applied: { applied: false, error: "not_replayed" } };
+        if (keyHash) {
+          saveDecisionIdempotency(request.repo, {
+            workspaceId: existing.workspaceId,
+            keyHash,
+            approvalId,
+            decision,
+            statusCode: 200,
+            responseJson: JSON.stringify(responseBody),
+            createdAt: now.toISOString(),
+          });
+        }
+        return {
+          status: 200,
+          body: responseBody,
+          headers: { "idempotency-replayed": "true" },
+        };
+      }
+      throw conflict(`Approval is already ${existing.status}`);
+    }
+
     const outcome = decideApproval(
       request.repo,
       request.config,
@@ -191,7 +283,30 @@ export function registerApprovalRoutes(router: Router, ctx: AppContext): void {
     } else {
       applied = { applied: false, error: "not_captain_action" };
     }
-    return { body: { approval, applied } };
+    const responseBody = { approval, applied };
+    const responseJson = JSON.stringify(responseBody);
+    const nowIso = now.toISOString();
+    saveDecisionResult(request.repo, {
+      approvalId,
+      workspaceId: approval.workspaceId,
+      decision,
+      decidedBy: identity.userId,
+      statusCode: 200,
+      responseJson,
+      createdAt: nowIso,
+    });
+    if (keyHash) {
+      saveDecisionIdempotency(request.repo, {
+        workspaceId: approval.workspaceId,
+        keyHash,
+        approvalId,
+        decision,
+        statusCode: 200,
+        responseJson,
+        createdAt: nowIso,
+      });
+    }
+    return { body: responseBody };
   });
 
   router.get("/api/v1/events", async (request) => {

@@ -219,7 +219,7 @@ describe("approved Captain tool mutations", () => {
     assert.equal(afterRefusal.model, "dirgha-fast");
   });
 
-  it("rejects a second decision with 409 without re-applying, and non-captain approvals never touch Avatars", async () => {
+  it("replays a second identical decision without re-applying, and non-captain approvals never touch Avatars", async () => {
     const target = await createAvatar("Double Decide Target", "dirgha-fast", "Stable instructions.");
     await addToTeam(target.id);
     const approvalId = await act("set_child_model", target.id, { model: "dirgha-large" });
@@ -231,7 +231,9 @@ describe("approved Captain tool mutations", () => {
     assert.equal(afterFirst.model, "dirgha-large");
 
     const second = await decide(approvalId, "approve");
-    assert.equal(second.status, 409);
+    assert.equal(second.status, 200);
+    assert.equal(second.headers.get("idempotency-replayed"), "true");
+    assert.deepEqual(second.body.applied, first.body.applied);
     const afterSecond = await getAvatar(target.id);
     assert.deepEqual(afterSecond, afterFirst);
     assert.equal((await getVersions(target.id)).length, 1);

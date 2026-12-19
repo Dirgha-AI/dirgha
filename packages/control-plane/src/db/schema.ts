@@ -1397,6 +1397,53 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX IF NOT EXISTS avatar_relay_events_relay_idx
     ON avatar_relay_events(relay_id, seq);
   `,
+  `
+  -- AV15: cloud follow-up notifications and idempotent approval decisions.
+  -- The outbox is workspace-scoped; payloads are stored redacted. Idempotency
+  -- keys are hashed, never stored in plaintext. Additive and forward-only.
+  CREATE TABLE IF NOT EXISTS notification_outbox (
+    id             TEXT PRIMARY KEY,
+    workspace_id   TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    user_id        TEXT,
+    kind           TEXT NOT NULL,
+    event_id       TEXT,
+    payload_json   TEXT NOT NULL,
+    created_at     TEXT NOT NULL,
+    adapter        TEXT,
+    status         TEXT NOT NULL DEFAULT 'pending'
+      CHECK (status IN ('pending','sent','failed','skipped')),
+    attempts       INTEGER NOT NULL DEFAULT 0,
+    last_error     TEXT,
+    delivered_at   TEXT
+  );
+  CREATE INDEX IF NOT EXISTS notification_outbox_workspace_idx
+    ON notification_outbox(workspace_id, created_at DESC);
+  CREATE INDEX IF NOT EXISTS notification_outbox_user_idx
+    ON notification_outbox(workspace_id, user_id, created_at DESC);
+
+  CREATE TABLE IF NOT EXISTS approval_decision_results (
+    approval_id   TEXT PRIMARY KEY REFERENCES approvals(id) ON DELETE CASCADE,
+    workspace_id  TEXT NOT NULL,
+    decision      TEXT NOT NULL CHECK (decision IN ('approve','refuse')),
+    decided_by    TEXT NOT NULL,
+    status_code   INTEGER NOT NULL,
+    response_json TEXT NOT NULL,
+    created_at    TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS approval_decision_idempotency (
+    workspace_id  TEXT NOT NULL,
+    key_hash      TEXT NOT NULL,
+    approval_id   TEXT NOT NULL REFERENCES approvals(id) ON DELETE CASCADE,
+    decision      TEXT NOT NULL CHECK (decision IN ('approve','refuse')),
+    status_code   INTEGER NOT NULL,
+    response_json TEXT NOT NULL,
+    created_at    TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, key_hash)
+  );
+  CREATE INDEX IF NOT EXISTS approval_decision_idempotency_approval_idx
+    ON approval_decision_idempotency(approval_id);
+  `,
 ];
 
 export function migrate(db: DatabaseSync): void {

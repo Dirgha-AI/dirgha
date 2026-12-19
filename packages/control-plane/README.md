@@ -287,7 +287,9 @@ Roles: `owner` > `admin` > `approver` > `viewer`.
 | GET | `/api/v1/policies/:id/export` | viewer | Signed manifest + `/etc/dirgha/policy.json` lock. |
 | POST | `/api/v1/approvals` | approver | Intake an ESCALATE from the CLI or gateway. |
 | GET | `/api/v1/approvals?workspaceId=&status=` | viewer | Queue with `secondsRemaining`. |
-| POST | `/api/v1/approvals/:id/decide` | approver | Approve or refuse inside the window; `410` after it. |
+| GET | `/api/v1/approvals/pending?workspaceId=` | viewer | Minimal deep-linkable pending queue (no input/digest/signature). |
+| POST | `/api/v1/approvals/:id/decide` | approver | Approve or refuse inside the window; idempotent with `Idempotency-Key` / same-decision replay; `410` after expiry. |
+| GET | `/api/v1/follow-up?workspaceId=` | viewer | Pending decisions the caller can act on plus redacted notifications. |
 | GET | `/api/v1/events?workspaceId=` | any | Server-Sent Events for the console. |
 | POST | `/api/v1/traces/ingest` | approver | Store a trace bundle, with a real verification result. |
 | POST | `/api/v1/traces/verify` | any | Verify an uploaded bundle offline. |

@@ -13,6 +13,7 @@ import { registerWorkspaceFileRoutes } from "./workspaces/files.ts";
 import { registerTokenRoutes } from "./tokens/routes.ts";
 import { registerPolicyRoutes } from "./policies/routes.ts";
 import { registerApprovalRoutes } from "./approvals/routes.ts";
+import { registerNotificationRoutes } from "./notifications/routes.ts";
 import { registerTraceRoutes } from "./traces/routes.ts";
 import { registerEvidenceRoutes } from "./evidence/routes.ts";
 import { registerStackHealthRoutes } from "./stack/routes.ts";
@@ -58,6 +59,7 @@ export function registerRoutes(router: Router, ctx: AppContext): void {
   registerTokenRoutes(router, ctx);
   registerPolicyRoutes(router, ctx);
   registerApprovalRoutes(router, ctx);
+  registerNotificationRoutes(router, ctx);
   registerTraceRoutes(router, ctx);
   registerEvidenceRoutes(router, ctx);
   registerStackHealthRoutes(router, ctx);

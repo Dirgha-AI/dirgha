@@ -13,6 +13,7 @@ import type { AppContext, RequestContext } from "./http/context.ts";
 import type { AppConfig } from "./config.ts";
 import type { Repository } from "./db/repository.ts";
 import { EventBus } from "./events/bus.ts";
+import { NotificationService } from "./notifications/service.ts";
 import { AlertEvaluator } from "./observability/alerts.ts";
 import { MetricsRegistry } from "./observability/metrics.ts";
 import { emitOtelSpan } from "./observability/otel.ts";
@@ -31,6 +32,8 @@ export interface CreateAppOptions {
   /** Observability state; a fresh pair is created when not supplied. */
   metrics?: MetricsRegistry;
   alerts?: AlertEvaluator;
+  /** Notification outbox service; a fresh outbox-only service is created when not supplied. */
+  notifications?: NotificationService;
 }
 
 export interface ControlPlaneApp {
@@ -91,7 +94,18 @@ export function createApp(options: CreateAppOptions): ControlPlaneApp {
   const router = new Router();
   const metrics = options.metrics ?? new MetricsRegistry();
   const alerts = options.alerts ?? new AlertEvaluator();
-  const ctx: AppContext = { config: options.config, repo: options.repo, events, router, now, metrics, alerts };
+  const notifications =
+    options.notifications ?? new NotificationService({ repo: options.repo, events, now });
+  const ctx: AppContext = {
+    config: options.config,
+    repo: options.repo,
+    events,
+    router,
+    now,
+    metrics,
+    alerts,
+    notifications,
+  };
   const staticFiles = options.config.staticDir ? createStaticHandler(options.config.staticDir) : null;
   registerRoutes(router, ctx);
   registerDesktopEvidenceRoutes(router, ctx);

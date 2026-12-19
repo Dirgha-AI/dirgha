@@ -31,6 +31,7 @@ import { isRecord, optionalString, requireString } from "../http/context.ts";
 import { ApiError, badRequest } from "../http/errors.ts";
 import { requireCsrf, requireIdentity, requireWorkspaceRole } from "../http/guards.ts";
 import { createApproval, publishApprovalEvent, toApprovalDto } from "../approvals/service.ts";
+import { notificationServiceFor } from "../notifications/service.ts";
 import { getOrCreateKey, loadPrivateKey } from "../policies/keys.ts";
 import { traceEntryHash, verifyTraceBundle, type TraceEntry } from "../traces/verify.ts";
 import type { AppContext, RequestContext } from "../http/context.ts";
@@ -989,6 +990,21 @@ export function registerChatRoutes(router: Router, _ctx: AppContext): void {
     };
     ctx.repo.appendEvent({ ...event, payloadJson: JSON.stringify(event.payload) });
     ctx.events.publish(event);
+    notificationServiceFor(ctx).emit({
+      workspaceId,
+      userId: identity.userId,
+      kind: "turn.completed",
+      title: "Turn completed",
+      body: `Chat turn completed (${mode})`,
+      deepLink: `/runs/${encodeURIComponent(trace.id)}`,
+      data: {
+        traceId: trace.id,
+        mode,
+        provider,
+        model: usedModel,
+        approvalId: approvalId ?? null,
+      },
+    });
 
     return {
       status: 201,

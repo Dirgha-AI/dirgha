@@ -2243,7 +2243,7 @@ export class Repository {
 
   listEvents(workspaceId: string, limit = 100): EventRow[] {
     const rows = this.db
-      .prepare("SELECT * FROM events WHERE workspace_id = ? ORDER BY created_at DESC LIMIT ?")
+      .prepare("SELECT * FROM events WHERE workspace_id = ? ORDER BY created_at DESC, rowid ASC LIMIT ?")
       .all(workspaceId, Math.min(Math.max(limit, 1), 500)) as Row[];
     return rows.map((row) => ({
       id: str(row.id),

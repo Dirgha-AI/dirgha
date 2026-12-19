@@ -1,5 +1,29 @@
 # Dirgha CLI - Changelog
 
+## [Unreleased] - 2026-12-19
+
+### Added
+
+- Control-plane notification events + durable outbox for `run.completed`,
+  `turn.completed`, `approval.requested` and `approval.decided`, with
+  workspace/user scoping, recursive redaction before persistence, and a
+  pluggable `NotificationSender` adapter (default outbox-only sender records
+  `skipped`; `MockNotificationSender` for tests; no live push service).
+- Mobile-friendly approval follow-up API: minimal deep-linkable
+  `GET /api/v1/approvals/pending`, `GET /api/v1/follow-up` status (pending
+  decisions the caller can act on + recent redacted notifications), and
+  idempotent `POST /api/v1/approvals/:id/decide` with `Idempotency-Key`
+  replay, same-decision double-submit replay, and CSRF + same-origin
+  enforcement for cookie sessions.
+- `docs/NOTIFICATIONS-MOBILE.md` documenting the event kinds, outbox,
+  redaction rules, endpoints, deep links and remaining push/UI work.
+
+### Verified
+
+- `node --test packages/control-plane/test/notifications-mobile.test.ts` (6/6).
+- Targeted approval/automation/route tests and control-plane + root `tsc`
+  typechecks green.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.

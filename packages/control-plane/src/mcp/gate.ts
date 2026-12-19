@@ -15,7 +15,7 @@ import type { AppContext } from "../http/context.ts";
 import { conflict, forbidden, gone, notFound } from "../http/errors.ts";
 import { canonicalizeJcs, sha256Hex } from "../lib/crypto.ts";
 import { appendSignedTrace } from "../workspaces/files.ts";
-import { createApproval } from "../approvals/service.ts";
+import { createApproval, publishApprovalEvent, toApprovalDto } from "../approvals/service.ts";
 import type { ApprovalRow } from "../types.ts";
 import type { McpStdioClient, McpToolDefinition } from "./client.ts";
 import { McpError, errorMessage } from "./errors.ts";
@@ -247,6 +247,7 @@ export async function callToolGated(
         },
         now,
       );
+      publishApprovalEvent(ctx, "approval.requested", input.workspaceId, toApprovalDto(approval, now));
       const traceId = appendSignedTrace(
         ctx,
         input.workspaceId,

@@ -16,6 +16,9 @@ import { canonicalizeJcs, newId, randomToken, safeEqual, sha256Hex, signCanonica
 import type { ApprovalNotify, ApprovalRow, ApprovalStatus, NotifyStatus, Role } from "../types.ts";
 import { ROLE_RANK } from "../types.ts";
 import { getOrCreateKey, loadPrivateKey } from "../policies/keys.ts";
+import { redactText, redactValue } from "../notifications/redact.ts";
+import { notificationServiceFor } from "../notifications/service.ts";
+import { approvalDeepLink } from "./follow-up.ts";
 
 export interface ApprovalDto {
   id: string;
@@ -297,18 +300,30 @@ export function decideApproval(
   return { kind: "decided", approval: updated };
 }
 
-/** Record an approval event durably and fan it out to connected SSE clients. */
+function payloadRecord(value: unknown): Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+/**
+ * Record an approval event durably and fan it out to connected SSE clients.
+ * The journal/SSE payload is redacted before persistence. Approval-requested
+ * and approval-decided events also produce a redacted notification outbox row
+ * so mobile and desktop clients can follow up after the originating request.
+ */
 export function publishApprovalEvent(
   ctx: AppContext,
   type: string,
   workspaceId: string,
   payload: unknown,
 ): void {
+  const safePayload = redactValue(payload);
   const event = {
     id: newId("evt"),
     workspaceId,
     type,
-    payload,
+    payload: safePayload,
     createdAt: ctx.now().toISOString(),
   };
   ctx.repo.appendEvent({
@@ -319,4 +334,43 @@ export function publishApprovalEvent(
     createdAt: event.createdAt,
   });
   ctx.events.publish(event);
+
+  if (type !== "approval.requested" && type !== "approval.decided") return;
+  const record = payloadRecord(safePayload);
+  const approvalId = typeof record.id === "string" ? record.id : "";
+  if (!approvalId) return;
+  const row = ctx.repo.approvalById(approvalId);
+  const tool = redactText(typeof record.tool === "string" ? record.tool : row?.tool ?? "");
+  const action = redactText(typeof record.action === "string" ? record.action : row?.action ?? "");
+  const target = redactText(typeof record.target === "string" ? record.target : row?.target ?? "");
+  const status = typeof record.status === "string" ? record.status : row?.status ?? "";
+  const requestedAt = typeof record.requestedAt === "string" ? record.requestedAt : row?.requestedAt ?? event.createdAt;
+  const expiresAt = typeof record.expiresAt === "string" ? record.expiresAt : row?.expiresAt ?? event.createdAt;
+  const decidedAt = typeof record.decidedAt === "string" ? record.decidedAt : null;
+  const decidedBy = typeof record.decidedBy === "string" ? record.decidedBy : null;
+  const isRequested = type === "approval.requested";
+  const userId = isRequested ? row?.assigneeUserId ?? null : row?.requestedBy ?? null;
+  const deepLink = approvalDeepLink(ctx.config, approvalId);
+  notificationServiceFor(ctx).emit({
+    workspaceId,
+    userId,
+    kind: type,
+    title: isRequested ? "Approval needed" : `Approval ${status || "decided"}`,
+    body: isRequested
+      ? `${tool} ${action} on ${target} needs a decision`
+      : `${tool} ${action} on ${target} was ${status || "decided"}`,
+    deepLink,
+    data: {
+      approvalId,
+      tool,
+      action,
+      target,
+      status,
+      requestedAt,
+      expiresAt,
+      decidedAt,
+      decidedBy,
+    },
+    createdAt: event.createdAt,
+  });
 }
