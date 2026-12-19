@@ -1,5 +1,29 @@
 # Dirgha CLI - Changelog
 
+## [2.2.0] - 2026-12-19
+
+Feature release. Avatars Waves 1–3, Relay P0/P1, optional Savvy computer-use integration
+(default off), and the web Relays board.
+
+### Added
+
+- **Avatars:** Avatar CRUD with versioned instructions and templates; Teams with `@mention`
+  delegation, group chat and approval-gated Captain tools; Avatar-scoped memory; per-Avatar
+  computer registry; usage budgets; Avatar-bound automations; runner v2 with Avatar-aware
+  execution, memory write-back, approval waits and CLI/HTTP command selection.
+- **Relay loops:** single-slot relay on the durable runner with clean per-leg workspaces,
+  host-side evaluator, artifact-only handoff, no memory write-back, target/max-legs/budget
+  stop conditions, and deterministic benchmark harness; P1 adds runner-up promotion
+  (`POST /avatar-relays/:id/promote`) and approval-gated budget raise
+  (`POST /avatar-relays/:id/raise-budget` via `avatar.relay` approvals).
+- **Savvy integration (opt-in, default off):** `dirgha savvy status|enable|disable`; when
+  enabled and `savvy` is installed, lazy-loads `savvy mcp` with a 120s per-server timeout;
+  Savvy read/exec tool intent classes in the Lokahi runtime; desktop Settings Savvy card
+  (default off, local preference only, no auto-install); no background service.
+- **Desktop and web Avatars surfaces:** Teams/Captain and Avatar hub (memory, computers,
+  routines, usage) on desktop and web; web Relays console board (list/create/inspect/cancel,
+  legs, events, best artifact); warm Dirgha palette across desktop/web surfaces.
+
 ## [2.1.24] - 2026-12-18
 
 Patch release. Material 3 desktop surfaces, bundled Google Sans fonts, a
