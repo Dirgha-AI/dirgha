@@ -1397,6 +1397,84 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX IF NOT EXISTS avatar_relay_events_relay_idx
     ON avatar_relay_events(relay_id, seq);
   `,
+  `
+  -- Shared projects / multiplayer (AV14): presence with expiry, threaded
+  -- comments on Avatar/relay runs and steps, queued steer messages and an
+  -- append-only audit log. Every row is workspace-scoped. Additive and
+  -- forward-only.
+  CREATE TABLE IF NOT EXISTS shared_project_comments (
+    id             TEXT PRIMARY KEY,
+    workspace_id   TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    run_id         TEXT NOT NULL REFERENCES automation_runs(id) ON DELETE CASCADE,
+    target_kind    TEXT NOT NULL CHECK (target_kind IN ('run','step')),
+    step_id        TEXT,
+    reply_to       TEXT,
+    body           TEXT NOT NULL,
+    author_user_id TEXT NOT NULL,
+    created_at     TEXT NOT NULL,
+    updated_at     TEXT,
+    edited_at      TEXT,
+    deleted_at     TEXT,
+    deleted_by     TEXT
+  );
+  CREATE INDEX IF NOT EXISTS shared_project_comments_workspace_idx
+    ON shared_project_comments(workspace_id, created_at DESC);
+  CREATE INDEX IF NOT EXISTS shared_project_comments_run_idx
+    ON shared_project_comments(run_id, created_at ASC);
+
+  CREATE TABLE IF NOT EXISTS shared_project_steers (
+    id             TEXT PRIMARY KEY,
+    workspace_id   TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    run_id         TEXT NOT NULL REFERENCES automation_runs(id) ON DELETE CASCADE,
+    body           TEXT NOT NULL,
+    author_user_id TEXT NOT NULL,
+    status         TEXT NOT NULL DEFAULT 'queued'
+      CHECK (status IN ('queued','delivered','cancelled')),
+    created_at     TEXT NOT NULL,
+    delivered_at   TEXT,
+    delivered_by   TEXT,
+    cancelled_at   TEXT
+  );
+  CREATE INDEX IF NOT EXISTS shared_project_steers_run_idx
+    ON shared_project_steers(workspace_id, run_id, created_at ASC);
+
+  CREATE TABLE IF NOT EXISTS shared_project_presence (
+    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    user_id      TEXT NOT NULL,
+    surface      TEXT NOT NULL CHECK (surface IN ('desktop','web','cli','mobile')),
+    target_kind  TEXT NOT NULL CHECK (target_kind IN ('project','run')),
+    target_id    TEXT NOT NULL DEFAULT '',
+    last_seen_at TEXT NOT NULL,
+    expires_at   TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, user_id, surface, target_kind, target_id)
+  );
+  CREATE INDEX IF NOT EXISTS shared_project_presence_workspace_idx
+    ON shared_project_presence(workspace_id, expires_at);
+
+  CREATE TABLE IF NOT EXISTS shared_project_audit (
+    id             TEXT PRIMARY KEY,
+    workspace_id   TEXT NOT NULL,
+    actor_user_id  TEXT,
+    actor_email    TEXT,
+    action         TEXT NOT NULL,
+    target_kind    TEXT NOT NULL,
+    target_id      TEXT,
+    data_json      TEXT NOT NULL DEFAULT '{}',
+    created_at     TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS shared_project_audit_workspace_idx
+    ON shared_project_audit(workspace_id, created_at DESC);
+  CREATE TRIGGER IF NOT EXISTS shared_project_audit_append_only_update
+  BEFORE UPDATE ON shared_project_audit
+  BEGIN
+    SELECT RAISE(ABORT, 'shared project audit is append-only');
+  END;
+  CREATE TRIGGER IF NOT EXISTS shared_project_audit_append_only_delete
+  BEFORE DELETE ON shared_project_audit
+  BEGIN
+    SELECT RAISE(ABORT, 'shared project audit is append-only');
+  END;
+  `,
 ];
 
 export function migrate(db: DatabaseSync): void {

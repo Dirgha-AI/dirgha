@@ -17,6 +17,7 @@ import { requireCsrf, requireIdentity, requireWorkspaceRole, safeEqualHex } from
 import type { Router } from "../http/router.ts";
 import { newId, randomToken, sha256Hex } from "../lib/crypto.ts";
 import { avatarById } from "../avatars/store.ts";
+import { publishWorkspaceEvent } from "../shared-projects/events.ts";
 import { nextRunAt, validateSchedule, type AutomationTriggerType } from "./schedule.ts";
 import {
   AutomationRunNotFoundError,
@@ -297,7 +298,9 @@ export function registerAutomationRoutes(router: Router, _ctx: AppContext): void
         createdAt: nowIso,
       });
     });
-    return { status: 202, body: { run: automationRunDto(run) } };
+    const dto = automationRunDto(run);
+    publishWorkspaceEvent(request, "run.updated", workspaceId, dto);
+    return { status: 202, body: { run: dto } };
   });
 
   router.get("/api/v1/workspaces/:wid/automations/:aid/runs", async (request) => {
@@ -330,7 +333,9 @@ export function registerAutomationRoutes(router: Router, _ctx: AppContext): void
       runId: null,
       createdAt: request.now().toISOString(),
     });
-    return { status: 202, body: { run: automationRunDto(run) } };
+    const dto = automationRunDto(run);
+    publishWorkspaceEvent(request, "run.updated", automation.workspaceId, dto);
+    return { status: 202, body: { run: dto } };
   });
 
   // ── durable runs: claim, heartbeat, checkpoint, complete, events ─────────
@@ -350,7 +355,9 @@ export function registerAutomationRoutes(router: Router, _ctx: AppContext): void
       }),
     );
     if (!result) return { body: { run: null } };
-    return { body: { run: automationRunDto(result.run), leaseToken: result.leaseToken } };
+    const dto = automationRunDto(result.run);
+    publishWorkspaceEvent(request, "run.updated", workspaceId, dto);
+    return { body: { run: dto, leaseToken: result.leaseToken } };
   });
 
   router.post("/api/v1/workspaces/:wid/automation-runs/:rid/heartbeat", async (request) => {
@@ -432,7 +439,9 @@ export function registerAutomationRoutes(router: Router, _ctx: AppContext): void
         nowIso: request.now().toISOString(),
       }),
     );
-    return { body: { run: automationRunDto(run) } };
+    const dto = automationRunDto(run);
+    publishWorkspaceEvent(request, "run.updated", workspaceId, dto);
+    return { body: { run: dto } };
   });
 
   router.get("/api/v1/workspaces/:wid/automation-runs/:rid/events", async (request) => {
