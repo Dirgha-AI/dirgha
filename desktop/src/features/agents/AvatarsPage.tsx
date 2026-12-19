@@ -39,6 +39,8 @@ import {
 } from "./agentPanelTransport";
 import { createDesktopAgentTransport } from "./desktopAgentTransport";
 import { MultiAgentBoard, type BoardAgent } from "./MultiAgentBoard";
+import { AvatarHub } from "./AvatarHub";
+import { AvatarTeamsSection } from "./AvatarTeamsSection";
 import { ControlPlaneClient, targetOf } from "../controlplane/controlPlaneClient";
 import type {
   AvatarDetail,
@@ -291,7 +293,6 @@ export function AvatarsPage({
 
   const connected =
     usable && cpSession.phase === "ready" && workspaceId !== null && client !== null;
-  const [mode, setMode] = useState<"workspace" | "local">("workspace");
   const [refreshToken, setRefreshToken] = useState(0);
 
   const titleText = t("avatars.title", "Avatars");
@@ -316,7 +317,7 @@ export function AvatarsPage({
             {connected
               ? t(
                   "avatars.description.connected",
-                  "Workspace Avatars from your control plane: roster, instructions and version history, template-based creation, and pause or resume. Only values the API returned are shown.",
+                  "Workspace Avatars from your control plane: roster, instructions and version history, template-based creation, pause or resume, plus Teams and an Avatar hub for memory, computers, routines and usage. Only values the API returned are shown.",
                 )
               : t(
                   "avatars.description",
@@ -346,61 +347,14 @@ export function AvatarsPage({
       </header>
 
       {connected ? (
-        <>
-          <div
-            className={`${panelStyles.transitionRow} ${styles.viewTabs}`}
-            role="tablist"
-            aria-label={t("avatars.view.label", "Avatar views")}
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === "workspace"}
-              className={styles.viewTab}
-              onClick={() => setMode("workspace")}
-            >
-              {t("avatars.view.workspace", "Workspace Avatars")}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === "local"}
-              className={styles.viewTab}
-              onClick={() => setMode("local")}
-            >
-              {t("avatars.view.local", "Local sessions")}
-            </button>
-          </div>
-          {mode === "workspace" ? (
-            <WorkspaceAvatarsView
-              client={client}
-              workspaceId={workspaceId}
-              refreshToken={refreshToken}
-            />
-          ) : (
-            <section className={styles.localSection} aria-labelledby="avatars-local-title">
-              <header className={page.sectionHeader}>
-                <div>
-                  <h2 id="avatars-local-title">
-                    {t("avatars.local.title", "Local sessions")}
-                  </h2>
-                  <p>
-                    {t(
-                      "avatars.local.hint",
-                      "Mailbox sessions read from this desktop's local agent transport. They are separate from workspace Avatars and stay available offline.",
-                    )}
-                  </p>
-                </div>
-              </header>
-              <LocalSessionsView
-                transport={transport}
-                session={session}
-                onOpenReview={onOpenReview}
-                refreshToken={refreshToken}
-              />
-            </section>
-          )}
-        </>
+        <ConnectedAvatarsView
+          client={client}
+          workspaceId={workspaceId}
+          transport={transport}
+          session={session}
+          onOpenReview={onOpenReview}
+          refreshToken={refreshToken}
+        />
       ) : (
         <>
           <ConnectionStateNotice
@@ -545,16 +499,25 @@ function ConnectionStateNotice({
   );
 }
 
-function WorkspaceAvatarsView({
+type ConnectedTab = "roster" | "teams" | "hub" | "local";
+
+function ConnectedAvatarsView({
   client,
   workspaceId,
+  transport,
+  session,
+  onOpenReview,
   refreshToken,
 }: {
   client: ControlPlaneClient;
   workspaceId: string;
+  transport?: AgentPanelTransport;
+  session: string;
+  onOpenReview?: (agent: BoardAgent) => void;
   refreshToken: number;
 }) {
   const { t } = useTranslation();
+  const [tab, setTab] = useState<ConnectedTab>("roster");
   const [avatars, setAvatars] = useState<AvatarDto[] | null>(null);
   const [rosterLoading, setRosterLoading] = useState(true);
   const [rosterError, setRosterError] = useState<string | null>(null);
@@ -562,10 +525,10 @@ function WorkspaceAvatarsView({
   const [templatesError, setTemplatesError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [rosterReload, setRosterReload] = useState(0);
-  const [detailReload, setDetailReload] = useState(0);
 
-  // Roster + templates. Templates are a convenience for the create form: a
-  // failed template read is stated in the form and never hides the roster.
+  // Roster + templates shared by Roster, Teams and Hub. Templates are a
+  // convenience for the create form: a failed template read is stated in the
+  // form and never hides the roster.
   useEffect(() => {
     let cancelled = false;
     const controller = new AbortController();
@@ -608,6 +571,144 @@ function WorkspaceAvatarsView({
     if (!avatars || avatars.length === 0) return null;
     return avatars.find((avatar) => avatar.id === selectedId) ?? avatars[0] ?? null;
   }, [avatars, selectedId]);
+
+  const reloadRoster = (): void => setRosterReload((value) => value + 1);
+
+  const tabs: Array<{ key: ConnectedTab; label: string }> = [
+    { key: "roster", label: t("avatars.view.roster", "Roster") },
+    { key: "teams", label: t("avatars.view.teams", "Teams") },
+    { key: "hub", label: t("avatars.view.hub", "Hub") },
+    { key: "local", label: t("avatars.view.local", "Local sessions") },
+  ];
+
+  return (
+    <>
+      <div
+        className={`${panelStyles.transitionRow} ${styles.viewTabs}`}
+        role="tablist"
+        aria-label={t("avatars.view.label", "Avatar views")}
+      >
+        {tabs.map((entry) => (
+          <button
+            key={entry.key}
+            id={`avatars-tab-${entry.key}`}
+            type="button"
+            role="tab"
+            aria-selected={tab === entry.key}
+            aria-controls={`avatars-panel-${entry.key}`}
+            className={styles.viewTab}
+            onClick={() => setTab(entry.key)}
+          >
+            {entry.label}
+          </button>
+        ))}
+      </div>
+      {tabs.map((entry) => (
+        <div
+          key={entry.key}
+          id={`avatars-panel-${entry.key}`}
+          role="tabpanel"
+          aria-labelledby={`avatars-tab-${entry.key}`}
+          hidden={tab !== entry.key}
+        >
+          {tab !== entry.key ? null : entry.key === "roster" ? (
+            <WorkspaceAvatarsView
+              client={client}
+              workspaceId={workspaceId}
+              avatars={avatars}
+              rosterLoading={rosterLoading}
+              rosterError={rosterError}
+              templates={templates}
+              templatesError={templatesError}
+              selected={selected}
+              onSelect={setSelectedId}
+              reloadRoster={reloadRoster}
+              reloadVersion={rosterReload}
+              refreshToken={refreshToken}
+            />
+          ) : entry.key === "teams" ? (
+            <AvatarTeamsSection
+              client={client}
+              workspaceId={workspaceId}
+              avatars={avatars}
+              avatarsLoading={rosterLoading}
+              avatarsError={rosterError}
+              onRetryAvatars={reloadRoster}
+              refreshToken={refreshToken}
+            />
+          ) : entry.key === "hub" ? (
+            <AvatarHub
+              client={client}
+              workspaceId={workspaceId}
+              avatars={avatars}
+              selected={selected}
+              loading={rosterLoading}
+              error={rosterError}
+              onRetry={reloadRoster}
+              onSelect={setSelectedId}
+              refreshToken={refreshToken}
+            />
+          ) : (
+            <section
+              className={styles.localSection}
+              aria-labelledby="avatars-local-title"
+            >
+              <header className={page.sectionHeader}>
+                <div>
+                  <h2 id="avatars-local-title">
+                    {t("avatars.local.title", "Local sessions")}
+                  </h2>
+                  <p>
+                    {t(
+                      "avatars.local.hint",
+                      "Mailbox sessions read from this desktop's local agent transport. They are separate from workspace Avatars and stay available offline.",
+                    )}
+                  </p>
+                </div>
+              </header>
+              <LocalSessionsView
+                transport={transport}
+                session={session}
+                onOpenReview={onOpenReview}
+                refreshToken={refreshToken}
+              />
+            </section>
+          )}
+        </div>
+      ))}
+    </>
+  );
+}
+
+function WorkspaceAvatarsView({
+  client,
+  workspaceId,
+  avatars,
+  rosterLoading,
+  rosterError,
+  templates,
+  templatesError,
+  selected,
+  onSelect,
+  reloadRoster,
+  reloadVersion,
+  refreshToken,
+}: {
+  client: ControlPlaneClient;
+  workspaceId: string;
+  avatars: AvatarDto[] | null;
+  rosterLoading: boolean;
+  rosterError: string | null;
+  templates: AvatarTemplateDto[];
+  templatesError: string | null;
+  selected: AvatarDto | null;
+  onSelect(avatarId: string | null): void;
+  reloadRoster(): void;
+  reloadVersion: number;
+  refreshToken: number;
+}) {
+  const { t } = useTranslation();
+  const [detailReload, setDetailReload] = useState(0);
   const selectedAvatarId = selected?.id ?? null;
 
   const [detail, setDetail] = useState<AvatarDetail | null>(null);
@@ -651,7 +752,7 @@ function WorkspaceAvatarsView({
       cancelled = true;
       controller.abort();
     };
-  }, [client, workspaceId, selectedAvatarId, detailReload, rosterReload, refreshToken]);
+  }, [client, workspaceId, selectedAvatarId, detailReload, reloadVersion, refreshToken]);
 
   const currentDetail =
     detail && detail.avatar.id === selectedAvatarId ? detail : null;
@@ -719,14 +820,14 @@ function WorkspaceAvatarsView({
             instructions: instructions.trim(),
           };
       const created = await client.createAvatar(workspaceId, body);
-      setSelectedId(created.id);
+      onSelect(created.id);
       setName("");
       setModel("");
       setRole("");
       setInstructions("");
       setTemplateId("");
       setNotice(t("avatars.create.success", "Created {{name}}.", { name: created.name }));
-      setRosterReload((value) => value + 1);
+      reloadRoster();
     } catch (failure) {
       setCreateError(errorMessage(failure));
     } finally {
@@ -754,7 +855,7 @@ function WorkspaceAvatarsView({
           version: updated.instructionsVersion,
         }),
       );
-      setRosterReload((value) => value + 1);
+      reloadRoster();
       setDetailReload((value) => value + 1);
     } catch (failure) {
       setActionError(errorMessage(failure));
@@ -780,7 +881,7 @@ function WorkspaceAvatarsView({
               name: updated.name,
             }),
       );
-      setRosterReload((value) => value + 1);
+      reloadRoster();
       setDetailReload((value) => value + 1);
     } catch (failure) {
       setActionError(errorMessage(failure));
@@ -798,10 +899,10 @@ function WorkspaceAvatarsView({
     try {
       await client.deleteAvatar(workspaceId, avatar.id);
       setConfirmingDelete(false);
-      setSelectedId(null);
+      onSelect(null);
       setDetail(null);
       setNotice(t("avatars.delete.success", "Deleted {{name}}.", { name: deletedName }));
-      setRosterReload((value) => value + 1);
+      reloadRoster();
     } catch (failure) {
       setActionError(errorMessage(failure));
     } finally {
@@ -877,7 +978,7 @@ function WorkspaceAvatarsView({
           <button
             className={page.secondaryButton}
             type="button"
-            onClick={() => setRosterReload((value) => value + 1)}
+            onClick={() => reloadRoster()}
           >
             <RefreshCw size={14} aria-hidden="true" />
             {t("avatars.retry", "Try again")}
@@ -931,7 +1032,7 @@ function WorkspaceAvatarsView({
                       className={styles.rosterItem}
                       aria-pressed={isSelected}
                       onClick={() => {
-                        setSelectedId(entry.id);
+                        onSelect(entry.id);
                         setNotice(null);
                         setActionError(null);
                       }}

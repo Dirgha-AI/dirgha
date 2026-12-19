@@ -19,11 +19,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { __setLocaleForTests, initI18n } from "../../app/i18n";
 import type {
+  ApprovalRecord,
+  AutomationDto,
+  AvatarComputerDto,
   AvatarDetail,
   AvatarDto,
+  AvatarMemoryDto,
   AvatarTemplateDto,
   AvatarVersionDto,
   AvatarStatus as WorkspaceAvatarStatus,
+  TeamDetail,
+  TeamDto,
+  TeamMemberDto,
+  TeamMessageDto,
+  TeamTaskDto,
 } from "../controlplane/controlPlaneContract";
 import type {
   AgentPanelTransport,
@@ -67,6 +76,32 @@ const cp = vi.hoisted(() => ({
   deleteAvatar: vi.fn(),
   listAvatarVersions: vi.fn(),
   listAvatarTemplates: vi.fn(),
+  listAvatarTeams: vi.fn(),
+  createAvatarTeam: vi.fn(),
+  getAvatarTeam: vi.fn(),
+  updateAvatarTeam: vi.fn(),
+  deleteAvatarTeam: vi.fn(),
+  addAvatarTeamMember: vi.fn(),
+  removeAvatarTeamMember: vi.fn(),
+  listAvatarTeamMessages: vi.fn(),
+  postAvatarTeamMessage: vi.fn(),
+  captainListFleet: vi.fn(),
+  captainAct: vi.fn(),
+  listAvatarTasks: vi.fn(),
+  createAvatarTask: vi.fn(),
+  updateAvatarTask: vi.fn(),
+  listAvatarMemories: vi.fn(),
+  createAvatarMemory: vi.fn(),
+  updateAvatarMemory: vi.fn(),
+  deleteAvatarMemory: vi.fn(),
+  listAvatarComputers: vi.fn(),
+  createAvatarComputer: vi.fn(),
+  heartbeatAvatarComputer: vi.fn(),
+  takeoverAvatarComputer: vi.fn(),
+  releaseAvatarComputer: vi.fn(),
+  deleteAvatarComputer: vi.fn(),
+  recordAvatarUsage: vi.fn(),
+  listAutomations: vi.fn(),
   targetOf: vi.fn((connection: unknown) => connection),
 }));
 
@@ -79,6 +114,32 @@ vi.mock("../controlplane/controlPlaneClient", () => ({
     deleteAvatar = cp.deleteAvatar;
     listAvatarVersions = cp.listAvatarVersions;
     listAvatarTemplates = cp.listAvatarTemplates;
+    listAvatarTeams = cp.listAvatarTeams;
+    createAvatarTeam = cp.createAvatarTeam;
+    getAvatarTeam = cp.getAvatarTeam;
+    updateAvatarTeam = cp.updateAvatarTeam;
+    deleteAvatarTeam = cp.deleteAvatarTeam;
+    addAvatarTeamMember = cp.addAvatarTeamMember;
+    removeAvatarTeamMember = cp.removeAvatarTeamMember;
+    listAvatarTeamMessages = cp.listAvatarTeamMessages;
+    postAvatarTeamMessage = cp.postAvatarTeamMessage;
+    captainListFleet = cp.captainListFleet;
+    captainAct = cp.captainAct;
+    listAvatarTasks = cp.listAvatarTasks;
+    createAvatarTask = cp.createAvatarTask;
+    updateAvatarTask = cp.updateAvatarTask;
+    listAvatarMemories = cp.listAvatarMemories;
+    createAvatarMemory = cp.createAvatarMemory;
+    updateAvatarMemory = cp.updateAvatarMemory;
+    deleteAvatarMemory = cp.deleteAvatarMemory;
+    listAvatarComputers = cp.listAvatarComputers;
+    createAvatarComputer = cp.createAvatarComputer;
+    heartbeatAvatarComputer = cp.heartbeatAvatarComputer;
+    takeoverAvatarComputer = cp.takeoverAvatarComputer;
+    releaseAvatarComputer = cp.releaseAvatarComputer;
+    deleteAvatarComputer = cp.deleteAvatarComputer;
+    recordAvatarUsage = cp.recordAvatarUsage;
+    listAutomations = cp.listAutomations;
   },
   targetOf: (connection: unknown) => cp.targetOf(connection),
 }));
@@ -275,6 +336,32 @@ beforeEach(() => {
   cp.deleteAvatar.mockReset();
   cp.listAvatarVersions.mockReset();
   cp.listAvatarTemplates.mockReset();
+  cp.listAvatarTeams.mockReset();
+  cp.createAvatarTeam.mockReset();
+  cp.getAvatarTeam.mockReset();
+  cp.updateAvatarTeam.mockReset();
+  cp.deleteAvatarTeam.mockReset();
+  cp.addAvatarTeamMember.mockReset();
+  cp.removeAvatarTeamMember.mockReset();
+  cp.listAvatarTeamMessages.mockReset();
+  cp.postAvatarTeamMessage.mockReset();
+  cp.captainListFleet.mockReset();
+  cp.captainAct.mockReset();
+  cp.listAvatarTasks.mockReset();
+  cp.createAvatarTask.mockReset();
+  cp.updateAvatarTask.mockReset();
+  cp.listAvatarMemories.mockReset();
+  cp.createAvatarMemory.mockReset();
+  cp.updateAvatarMemory.mockReset();
+  cp.deleteAvatarMemory.mockReset();
+  cp.listAvatarComputers.mockReset();
+  cp.createAvatarComputer.mockReset();
+  cp.heartbeatAvatarComputer.mockReset();
+  cp.takeoverAvatarComputer.mockReset();
+  cp.releaseAvatarComputer.mockReset();
+  cp.deleteAvatarComputer.mockReset();
+  cp.recordAvatarUsage.mockReset();
+  cp.listAutomations.mockReset();
   cp.targetOf.mockReset();
 });
 
@@ -1124,7 +1211,7 @@ describe("avatars surface — control-plane connected mode", () => {
     expect(screen.getByTestId("avatars-roadmap-banner").textContent).toContain(
       "control-plane API",
     );
-    fireEvent.click(screen.getByRole("tab", { name: "Workspace Avatars" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Roster" }));
     expect(await screen.findByTestId("workspace-avatar-roster")).toBeTruthy();
   });
 });
@@ -1190,5 +1277,912 @@ describe("avatars surface — disconnected and local fallback", () => {
     const roster = await screen.findByTestId("avatar-roster");
     expect(within(roster).getByText("ses_a")).toBeTruthy();
     expect(cp.listAvatars).not.toHaveBeenCalled();
+  });
+});
+
+function approvalRecord(overrides: Partial<ApprovalRecord> = {}): ApprovalRecord {
+  return {
+    id: "apr_cap_1",
+    workspaceId: "ws-1",
+    tool: "avatar.captain",
+    action: "set_child_model",
+    target: "avt_2",
+    input: {},
+    hostDigest: "a".repeat(64),
+    ruleId: null,
+    ttlSeconds: 45,
+    requestedAt: "2026-12-19T00:00:00.000Z",
+    expiresAt: "2026-12-19T00:00:45.000Z",
+    status: "pending",
+    decidedAt: null,
+    decidedBy: null,
+    decisionNote: null,
+    decisionSignature: null,
+    secondsRemaining: 44,
+    ...overrides,
+  };
+}
+
+function teamDto(overrides: Partial<TeamDto> = {}): TeamDto {
+  return {
+    id: "team_1",
+    workspaceId: "ws-1",
+    name: "Release Team",
+    description: "Ships releases.",
+    leadAvatarId: "avt_1",
+    memberCount: 1,
+    createdAt: "2026-12-19T00:00:00.000Z",
+    updatedAt: "2026-12-19T00:00:00.000Z",
+    ...overrides,
+  };
+}
+
+function memberDto(
+  avatar: AvatarDto,
+  memberRole: "captain" | "specialist",
+  joinedAt = "2026-12-19T00:00:00.000Z",
+): TeamMemberDto {
+  return {
+    avatarId: avatar.id,
+    memberRole,
+    joinedAt,
+    avatar: {
+      id: avatar.id,
+      name: avatar.name,
+      role: avatar.role,
+      status: avatar.status,
+      model: avatar.model,
+    },
+  };
+}
+
+function teamMessageDto(overrides: Partial<TeamMessageDto> = {}): TeamMessageDto {
+  return {
+    id: "tmsg_1",
+    teamId: "team_1",
+    workspaceId: "ws-1",
+    senderAvatarId: null,
+    senderUserId: "usr_1",
+    content: "@Arniko Verifier please review the release",
+    mentions: [{ avatarId: "avt_2", name: "Arniko Verifier" }],
+    taskId: "task_9",
+    createdAt: "2026-12-19T10:00:00.000Z",
+    ...overrides,
+  };
+}
+
+function teamTaskDto(overrides: Partial<TeamTaskDto> = {}): TeamTaskDto {
+  return {
+    id: "task_9",
+    workspaceId: "ws-1",
+    teamId: "team_1",
+    avatarId: "avt_2",
+    title: "please review the release",
+    description: "@Arniko Verifier please review the release",
+    status: "queued",
+    createdBy: "usr_1",
+    creatorType: "user",
+    sourceMessageId: "tmsg_1",
+    createdAt: "2026-12-19T10:00:00.000Z",
+    updatedAt: "2026-12-19T10:00:00.000Z",
+    completedAt: null,
+    ...overrides,
+  };
+}
+
+function memoryDto(overrides: Partial<AvatarMemoryDto> = {}): AvatarMemoryDto {
+  return {
+    id: "mem_1",
+    workspaceId: "ws-1",
+    agentId: "avt_1",
+    scope: "workspace",
+    category: "fact",
+    content: "Uses terracotta theme",
+    sourceThreadId: null,
+    pinned: false,
+    createdAt: "2026-12-19T00:00:00.000Z",
+    updatedAt: "2026-12-19T00:00:00.000Z",
+    ...overrides,
+  };
+}
+
+function computerDto(overrides: Partial<AvatarComputerDto> = {}): AvatarComputerDto {
+  return {
+    id: "cmp_1",
+    workspaceId: "ws-1",
+    avatarId: "avt_1",
+    label: "dev-box",
+    kind: "docker",
+    status: "offline",
+    rootPath: "/workspace/project",
+    capabilities: ["node"],
+    lastSeenAt: null,
+    takeoverBy: null,
+    takeoverAt: null,
+    createdAt: "2026-12-19T00:00:00.000Z",
+    updatedAt: "2026-12-19T00:00:00.000Z",
+    ...overrides,
+  };
+}
+
+function automationDto(overrides: Partial<AutomationDto> = {}): AutomationDto {
+  return {
+    id: "aut_1",
+    workspaceId: "ws-1",
+    name: "Daily triage",
+    prompt: "Triage new issues",
+    triggerType: "cron",
+    schedule: "0 9 * * *",
+    timezone: "UTC",
+    enabled: true,
+    avatarId: "avt_1",
+    createdBy: "usr_1",
+    createdAt: "2026-12-01T00:00:00.000Z",
+    updatedAt: "2026-12-01T00:00:00.000Z",
+    lastRunAt: "2026-12-10T09:00:00.000Z",
+    nextRunAt: "2026-12-11T09:00:00.000Z",
+    ...overrides,
+  };
+}
+
+describe("avatars surface — Teams section (connected mode)", () => {
+  it("creates a team, adds and removes members, and sends a chat message that delegates a task", async () => {
+    connect();
+    const engineer = avatarDto({ id: "avt_1", name: "Dirgha Engineer" });
+    const verifier = avatarDto({
+      id: "avt_2",
+      name: "Arniko Verifier",
+      role: "Security reviewer",
+    });
+    cp.listAvatars.mockResolvedValue({ avatars: [engineer, verifier], count: 2 });
+    cp.listAvatarTemplates.mockResolvedValue({ templates: [] });
+    cp.getAvatar.mockResolvedValue(detailOf(engineer));
+
+    let teamList: TeamDto[] = [];
+    let detailState: TeamDetail | null = null;
+    const team = teamDto({
+      id: "team_1",
+      name: "Release Team",
+      description: "Ships releases.",
+      leadAvatarId: "avt_1",
+      memberCount: 1,
+    });
+    const message = teamMessageDto();
+    const delegated = teamTaskDto();
+
+    cp.listAvatarTeams.mockImplementation(async () => ({
+      teams: teamList,
+      count: teamList.length,
+    }));
+    cp.createAvatarTeam.mockImplementation(
+      async (
+        _workspaceId: string,
+        input: { name: string; description?: string; leadAvatarId?: string },
+      ) => {
+        teamList = [{ ...team, name: input.name, description: input.description ?? "" }];
+        detailState = {
+          team,
+          members: [memberDto(engineer, "captain")],
+          messages: [],
+          tasks: [],
+        };
+        return team;
+      },
+    );
+    cp.getAvatarTeam.mockImplementation(async () => {
+      if (!detailState) throw new Error("team detail missing");
+      return {
+        ...detailState,
+        team: { ...detailState.team, memberCount: detailState.members.length },
+      };
+    });
+    cp.addAvatarTeamMember.mockImplementation(
+      async (_workspaceId: string, _teamId: string, input: { avatarId: string }) => {
+        if (!detailState) throw new Error("team detail missing");
+        const avatar = input.avatarId === "avt_2" ? verifier : engineer;
+        const member = memberDto(avatar, "specialist");
+        detailState = {
+          ...detailState,
+          members: [...detailState.members, member],
+        };
+        return member;
+      },
+    );
+    cp.removeAvatarTeamMember.mockImplementation(
+      async (_workspaceId: string, _teamId: string, avatarId: string) => {
+        if (!detailState) throw new Error("team detail missing");
+        detailState = {
+          ...detailState,
+          members: detailState.members.filter((member) => member.avatarId !== avatarId),
+        };
+      },
+    );
+    cp.postAvatarTeamMessage.mockImplementation(async () => {
+      if (!detailState) throw new Error("team detail missing");
+      detailState = {
+        ...detailState,
+        messages: [...detailState.messages, message],
+        tasks: [delegated, ...detailState.tasks],
+      };
+      return { message, delegatedTasks: [delegated] };
+    });
+
+    render(<AvatarsPage transport={new FakeTransport()} session="cli" />);
+    await screen.findByTestId("workspace-avatar-roster");
+    fireEvent.click(screen.getByRole("tab", { name: "Teams" }));
+
+    expect(
+      (await screen.findByTestId("avatar-teams-empty")).getAttribute("role"),
+    ).toBe("status");
+    expect(cp.listAvatarTeams).toHaveBeenCalledWith("ws-1", expect.anything());
+
+    fireEvent.change(screen.getByLabelText("Team name"), {
+      target: { value: "Release Team" },
+    });
+    fireEvent.change(screen.getByLabelText("Description"), {
+      target: { value: "Ships releases." },
+    });
+    fireEvent.change(screen.getByLabelText("Lead Avatar"), {
+      target: { value: "avt_1" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create team" }));
+
+    await waitFor(() =>
+      expect(cp.createAvatarTeam).toHaveBeenCalledWith("ws-1", {
+        name: "Release Team",
+        description: "Ships releases.",
+        leadAvatarId: "avt_1",
+      }),
+    );
+    const detail = await screen.findByTestId("team-detail");
+    expect(
+      await within(detail).findByRole("heading", { name: "Release Team" }),
+    ).toBeTruthy();
+    const members = await within(detail).findByTestId("team-members");
+    expect(within(members).getByText("Dirgha Engineer")).toBeTruthy();
+    expect(within(members).getByText("Captain")).toBeTruthy();
+
+    // Add a member from the loaded Avatars (the lead is already on the team).
+    const addSelect = screen.getByLabelText("Avatar to add") as HTMLSelectElement;
+    expect(
+      within(addSelect)
+        .queryByRole("option", { name: "Dirgha Engineer" }),
+    ).toBeNull();
+    fireEvent.change(addSelect, { target: { value: "avt_2" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add member" }));
+    await waitFor(() =>
+      expect(cp.addAvatarTeamMember).toHaveBeenCalledWith("ws-1", "team_1", {
+        avatarId: "avt_2",
+      }),
+    );
+    await waitFor(() =>
+      expect(within(members).getByText("Arniko Verifier")).toBeTruthy(),
+    );
+    expect(within(members).getByText("Specialist")).toBeTruthy();
+
+    // Chat with an @mention delegates a task and reports the delegated count.
+    fireEvent.change(screen.getByLabelText("Message"), {
+      target: { value: "@Arniko Verifier please review the release" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() =>
+      expect(cp.postAvatarTeamMessage).toHaveBeenCalledWith("ws-1", "team_1", {
+        content: "@Arniko Verifier please review the release",
+      }),
+    );
+    const messages = await within(detail).findByTestId("team-messages");
+    expect(
+      await within(messages).findByText("@Arniko Verifier please review the release"),
+    ).toBeTruthy();
+    expect(within(messages).getByText("Mentions: @Arniko Verifier")).toBeTruthy();
+    const tasks = await within(detail).findByTestId("team-tasks");
+    expect(within(tasks).getByText("please review the release")).toBeTruthy();
+    expect(within(tasks).getByText("Queued")).toBeTruthy();
+    expect(within(tasks).getByText("Assigned to Arniko Verifier")).toBeTruthy();
+    expect(screen.getByTestId("team-chat-notice").textContent).toContain("1");
+
+    // Remove the member again.
+    fireEvent.click(
+      within(members).getByRole("button", { name: "Remove Arniko Verifier" }),
+    );
+    await waitFor(() =>
+      expect(cp.removeAvatarTeamMember).toHaveBeenCalledWith(
+        "ws-1",
+        "team_1",
+        "avt_2",
+      ),
+    );
+    await waitFor(() =>
+      expect(within(members).queryByText("Arniko Verifier")).toBeNull(),
+    );
+    expect(within(members).getByText("Dirgha Engineer")).toBeTruthy();
+    expect(cp.updateAvatar).not.toHaveBeenCalled();
+  });
+
+  it("lists the Captain fleet and submits an approval-gated action without claiming it applied", async () => {
+    connect();
+    const engineer = avatarDto({ id: "avt_1", name: "Dirgha Engineer" });
+    const verifier = avatarDto({ id: "avt_2", name: "Arniko Verifier" });
+    cp.listAvatars.mockResolvedValue({ avatars: [engineer, verifier], count: 2 });
+    cp.listAvatarTemplates.mockResolvedValue({ templates: [] });
+    cp.getAvatar.mockResolvedValue(detailOf(engineer));
+    const team = teamDto({ memberCount: 2, leadAvatarId: "avt_1" });
+    cp.listAvatarTeams.mockResolvedValue({ teams: [team], count: 1 });
+    cp.getAvatarTeam.mockResolvedValue({
+      team,
+      members: [memberDto(engineer, "captain"), memberDto(verifier, "specialist")],
+      messages: [],
+      tasks: [],
+    });
+    cp.captainListFleet.mockResolvedValue({
+      fleet: [
+        {
+          id: "avt_1",
+          name: "Dirgha Engineer",
+          role: "Full-stack software engineer",
+          status: "idle",
+          model: "test/model",
+          instructionsVersion: 1,
+        },
+      ],
+    });
+    cp.captainAct.mockResolvedValue({
+      status: "pending_approval",
+      approvalId: "apr_cap_7",
+      approval: approvalRecord({ id: "apr_cap_7" }),
+    });
+
+    render(<AvatarsPage transport={new FakeTransport()} session="cli" />);
+    await screen.findByTestId("workspace-avatar-roster");
+    fireEvent.click(screen.getByRole("tab", { name: "Teams" }));
+    const detail = await screen.findByTestId("team-detail");
+    await within(detail).findByTestId("team-members");
+
+    // Captain actor comes from captains / the team lead; the target excludes
+    // the actor so a Captain cannot target its own Avatar.
+    const actor = screen.getByLabelText("Captain actor") as HTMLSelectElement;
+    expect(actor.value).toBe("avt_1");
+    const target = screen.getByLabelText("Target Avatar") as HTMLSelectElement;
+    expect(
+      within(target).queryByRole("option", { name: "Dirgha Engineer" }),
+    ).toBeNull();
+    expect(target.value).toBe("avt_2");
+
+    fireEvent.click(screen.getByRole("button", { name: "List fleet" }));
+    await waitFor(() =>
+      expect(cp.captainListFleet).toHaveBeenCalledWith("ws-1", "team_1", {
+        actorAvatarId: "avt_1",
+      }),
+    );
+    const fleet = await screen.findByTestId("captain-fleet");
+    expect(within(fleet).getByText("Dirgha Engineer")).toBeTruthy();
+    expect(within(fleet).getByText(/test\/model/)).toBeTruthy();
+
+    const getAvatarCallsBefore = cp.getAvatar.mock.calls.length;
+    fireEvent.change(screen.getByLabelText("Captain tool"), {
+      target: { value: "set_child_instructions" },
+    });
+    fireEvent.change(screen.getByLabelText("Payload"), {
+      target: { value: "Never merge without review." },
+    });
+    const payload = screen.getByLabelText("Payload") as HTMLInputElement;
+    expect(payload.disabled).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Submit Captain action" }));
+
+    await waitFor(() =>
+      expect(cp.captainAct).toHaveBeenCalledWith("ws-1", "team_1", {
+        actorAvatarId: "avt_1",
+        tool: "set_child_instructions",
+        targetAvatarId: "avt_2",
+        payload: { instructions: "Never merge without review." },
+      }),
+    );
+    const notice = await screen.findByTestId("captain-approval-notice");
+    expect(notice.getAttribute("role")).toBe("status");
+    expect(notice.textContent).toContain("Pending approval");
+    expect(notice.textContent).toContain("apr_cap_7");
+    expect(notice.textContent).toContain("has not changed the Avatar");
+    // The target Avatar is never patched or re-read as a mutation side effect.
+    expect(cp.updateAvatar).not.toHaveBeenCalled();
+    expect(cp.getAvatar).toHaveBeenCalledTimes(getAvatarCallsBefore);
+
+    // archive_child takes no payload and sends payload: null.
+    fireEvent.change(screen.getByLabelText("Captain tool"), {
+      target: { value: "archive_child" },
+    });
+    expect((screen.getByLabelText("Payload") as HTMLInputElement).disabled).toBe(
+      true,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Submit Captain action" }));
+    await waitFor(() =>
+      expect(cp.captainAct).toHaveBeenLastCalledWith("ws-1", "team_1", {
+        actorAvatarId: "avt_1",
+        tool: "archive_child",
+        targetAvatarId: "avt_2",
+        payload: null,
+      }),
+    );
+  });
+
+  it("shows an honest hint when the team has no captain or lead", async () => {
+    connect();
+    const verifier = avatarDto({ id: "avt_2", name: "Arniko Verifier" });
+    cp.listAvatars.mockResolvedValue({ avatars: [verifier], count: 1 });
+    cp.listAvatarTemplates.mockResolvedValue({ templates: [] });
+    cp.getAvatar.mockResolvedValue(detailOf(verifier));
+    const team = teamDto({ leadAvatarId: null, memberCount: 1 });
+    cp.listAvatarTeams.mockResolvedValue({ teams: [team], count: 1 });
+    cp.getAvatarTeam.mockResolvedValue({
+      team,
+      members: [memberDto(verifier, "specialist")],
+      messages: [],
+      tasks: [],
+    });
+
+    render(<AvatarsPage transport={new FakeTransport()} session="cli" />);
+    await screen.findByTestId("workspace-avatar-roster");
+    fireEvent.click(screen.getByRole("tab", { name: "Teams" }));
+    const hint = await screen.findByTestId("captain-none");
+    expect(hint.textContent).toContain(
+      "No team member has the captain role or is the team lead",
+    );
+    expect(screen.queryByLabelText("Captain actor")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Submit Captain action" })).toBeNull();
+  });
+
+  it("quotes team list and detail failures in role=alert and recovers on retry", async () => {
+    connect();
+    const engineer = avatarDto();
+    cp.listAvatars.mockResolvedValue({ avatars: [engineer], count: 1 });
+    cp.listAvatarTemplates.mockResolvedValue({ templates: [] });
+    cp.getAvatar.mockResolvedValue(detailOf(engineer));
+    const team = teamDto();
+    cp.listAvatarTeams
+      .mockRejectedValueOnce(new Error("teams offline"))
+      .mockResolvedValue({ teams: [team], count: 1 });
+    cp.getAvatarTeam
+      .mockRejectedValueOnce(new Error("team detail unreachable"))
+      .mockResolvedValue({
+        team,
+        members: [memberDto(engineer, "captain")],
+        messages: [],
+        tasks: [],
+      });
+
+    render(<AvatarsPage transport={new FakeTransport()} session="cli" />);
+    await screen.findByTestId("workspace-avatar-roster");
+    fireEvent.click(screen.getByRole("tab", { name: "Teams" }));
+
+    const listAlert = await screen.findByTestId("avatar-teams-error");
+    expect(listAlert.getAttribute("role")).toBe("alert");
+    expect(listAlert.textContent).toContain("teams offline");
+    fireEvent.click(within(listAlert).getByRole("button", { name: "Try again" }));
+
+    const detailAlert = await screen.findByTestId("team-detail-error");
+    expect(detailAlert.getAttribute("role")).toBe("alert");
+    expect(detailAlert.textContent).toContain("team detail unreachable");
+    fireEvent.click(within(detailAlert).getByRole("button", { name: "Try again" }));
+
+    const detail = await screen.findByTestId("team-detail");
+    const members = await within(detail).findByTestId("team-members");
+    expect(within(members).getByText("Dirgha Engineer")).toBeTruthy();
+  });
+});
+
+describe("avatars surface — Avatar hub (connected mode)", () => {
+  it("shows memory with pinned indicator, adds a memory and deletes one", async () => {
+    connect();
+    const engineer = avatarDto({ id: "avt_1", name: "Dirgha Engineer" });
+    cp.listAvatars.mockResolvedValue({ avatars: [engineer], count: 1 });
+    cp.listAvatarTemplates.mockResolvedValue({ templates: [] });
+    cp.getAvatar.mockResolvedValue(detailOf(engineer));
+    const pinnedMemory = memoryDto({
+      id: "mem_p",
+      content: "Release gate: verify tests before tagging",
+      category: "decision",
+      pinned: true,
+    });
+    const plainMemory = memoryDto({
+      id: "mem_1",
+      content: "Uses terracotta theme",
+      category: "fact",
+      pinned: false,
+    });
+    const addedMemory = memoryDto({
+      id: "mem_2",
+      content: "Always run tests before tagging.",
+      category: "decision",
+      pinned: false,
+    });
+    cp.listAvatarMemories.mockResolvedValue({
+      memories: [pinnedMemory, plainMemory],
+      count: 2,
+    });
+    cp.listAvatarComputers.mockResolvedValue({ computers: [], count: 0 });
+    cp.listAutomations.mockResolvedValue({ automations: [] });
+    cp.createAvatarMemory.mockResolvedValue({
+      memory: addedMemory,
+      created: true,
+      traceId: "trc_9",
+    });
+    cp.deleteAvatarMemory.mockResolvedValue(undefined);
+
+    render(<AvatarsPage transport={new FakeTransport()} session="cli" />);
+    await screen.findByTestId("workspace-avatar-roster");
+    fireEvent.click(screen.getByRole("tab", { name: "Hub" }));
+
+    const memoryList = await screen.findByTestId("avatar-memory-list");
+    expect(cp.listAvatarMemories).toHaveBeenCalledWith(
+      "ws-1",
+      "avt_1",
+      expect.anything(),
+    );
+    expect(
+      within(memoryList).getByText("Release gate: verify tests before tagging"),
+    ).toBeTruthy();
+    expect(within(memoryList).getByText("Pinned")).toBeTruthy();
+    expect(within(memoryList).getByText("Not pinned")).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText("Memory content"), {
+      target: { value: "Always run tests before tagging." },
+    });
+    fireEvent.change(screen.getByLabelText("Category"), {
+      target: { value: "decision" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Add memory" }));
+    await waitFor(() =>
+      expect(cp.createAvatarMemory).toHaveBeenCalledWith("ws-1", "avt_1", {
+        content: "Always run tests before tagging.",
+        category: "decision",
+      }),
+    );
+    expect(
+      await within(memoryList).findByText("Always run tests before tagging."),
+    ).toBeTruthy();
+    const notice = await screen.findByTestId("avatar-memory-notice");
+    expect(notice.getAttribute("role")).toBe("status");
+    expect(notice.textContent).toContain("Memory added.");
+
+    fireEvent.click(
+      within(memoryList).getByRole("button", { name: "Delete memory mem_1" }),
+    );
+    await waitFor(() =>
+      expect(cp.deleteAvatarMemory).toHaveBeenCalledWith("ws-1", "avt_1", "mem_1"),
+    );
+    await waitFor(() =>
+      expect(within(memoryList).queryByText("Uses terracotta theme")).toBeNull(),
+    );
+    expect(screen.getByTestId("avatar-memory-notice").textContent).toContain(
+      "Memory deleted.",
+    );
+  });
+
+  it("registers a computer and walks heartbeat, takeover, release and delete", async () => {
+    connect();
+    const engineer = avatarDto({ id: "avt_1", name: "Dirgha Engineer" });
+    cp.listAvatars.mockResolvedValue({ avatars: [engineer], count: 1 });
+    cp.listAvatarTemplates.mockResolvedValue({ templates: [] });
+    cp.getAvatar.mockResolvedValue(detailOf(engineer));
+    cp.listAvatarMemories.mockResolvedValue({ memories: [], count: 0 });
+    cp.listAvatarComputers.mockResolvedValue({ computers: [], count: 0 });
+    cp.listAutomations.mockResolvedValue({ automations: [] });
+    const registered = computerDto({
+      id: "cmp_1",
+      label: "dev-box",
+      kind: "docker",
+      rootPath: "/workspace/project",
+      status: "offline",
+      lastSeenAt: null,
+      takeoverBy: null,
+    });
+    cp.createAvatarComputer.mockResolvedValue(registered);
+    cp.heartbeatAvatarComputer.mockResolvedValue({
+      ...registered,
+      status: "ready",
+      lastSeenAt: "2026-12-19T10:05:00.000Z",
+    });
+    cp.takeoverAvatarComputer.mockResolvedValue({
+      ...registered,
+      status: "takeover",
+      lastSeenAt: "2026-12-19T10:05:00.000Z",
+      takeoverBy: "usr_1",
+      takeoverAt: "2026-12-19T10:06:00.000Z",
+    });
+    cp.releaseAvatarComputer.mockResolvedValue({
+      ...registered,
+      status: "ready",
+      lastSeenAt: "2026-12-19T10:05:00.000Z",
+      takeoverBy: null,
+      takeoverAt: null,
+    });
+    cp.deleteAvatarComputer.mockResolvedValue(undefined);
+
+    render(<AvatarsPage transport={new FakeTransport()} session="cli" />);
+    await screen.findByTestId("workspace-avatar-roster");
+    fireEvent.click(screen.getByRole("tab", { name: "Hub" }));
+
+    expect(
+      (await screen.findByTestId("avatar-computer-empty")).textContent,
+    ).toContain("No computers registered for this Avatar yet.");
+    expect(cp.listAvatarComputers).toHaveBeenCalledWith(
+      "ws-1",
+      "avt_1",
+      expect.anything(),
+    );
+
+    fireEvent.change(screen.getByLabelText("Computer label"), {
+      target: { value: "dev-box" },
+    });
+    fireEvent.change(screen.getByLabelText("Computer kind"), {
+      target: { value: "docker" },
+    });
+    fireEvent.change(screen.getByLabelText("Root path"), {
+      target: { value: "/workspace/project" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Register computer" }));
+    await waitFor(() =>
+      expect(cp.createAvatarComputer).toHaveBeenCalledWith("ws-1", "avt_1", {
+        label: "dev-box",
+        kind: "docker",
+        rootPath: "/workspace/project",
+      }),
+    );
+    const item = await screen.findByTestId("avatar-computer-item-cmp_1");
+    expect(within(item).getByText("dev-box")).toBeTruthy();
+    expect(within(item).getByText("Docker")).toBeTruthy();
+    expect(within(item).getByText("Offline")).toBeTruthy();
+    expect(within(item).getByText("Never seen")).toBeTruthy();
+    expect(
+      within(item).getByText("Root path: /workspace/project"),
+    ).toBeTruthy();
+
+    fireEvent.click(within(item).getByRole("button", { name: "Heartbeat ready" }));
+    await waitFor(() =>
+      expect(cp.heartbeatAvatarComputer).toHaveBeenCalledWith(
+        "ws-1",
+        "avt_1",
+        "cmp_1",
+        { status: "ready" },
+      ),
+    );
+    await waitFor(() => expect(within(item).getByText("Ready")).toBeTruthy());
+    expect(within(item).queryByText("Never seen")).toBeNull();
+    expect(within(item).getByText(/Last seen:/)).toBeTruthy();
+
+    fireEvent.click(within(item).getByRole("button", { name: "Takeover" }));
+    await waitFor(() =>
+      expect(cp.takeoverAvatarComputer).toHaveBeenCalledWith(
+        "ws-1",
+        "avt_1",
+        "cmp_1",
+      ),
+    );
+    await waitFor(() =>
+      expect(within(item).getByText("Taken over by usr_1")).toBeTruthy(),
+    );
+    expect(within(item).queryByRole("button", { name: "Takeover" })).toBeNull();
+    expect(within(item).getByText("Takeover")).toBeTruthy();
+
+    fireEvent.click(within(item).getByRole("button", { name: "Release" }));
+    await waitFor(() =>
+      expect(cp.releaseAvatarComputer).toHaveBeenCalledWith(
+        "ws-1",
+        "avt_1",
+        "cmp_1",
+      ),
+    );
+    await waitFor(() =>
+      expect(within(item).queryByText("Taken over by usr_1")).toBeNull(),
+    );
+    expect(within(item).getByRole("button", { name: "Takeover" })).toBeTruthy();
+
+    fireEvent.click(
+      within(item).getByRole("button", { name: "Delete computer dev-box" }),
+    );
+    await waitFor(() =>
+      expect(cp.deleteAvatarComputer).toHaveBeenCalledWith(
+        "ws-1",
+        "avt_1",
+        "cmp_1",
+      ),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("avatar-computer-item-cmp_1")).toBeNull(),
+    );
+    expect(screen.getByTestId("avatar-computer-empty")).toBeTruthy();
+  });
+
+  it("shows only automations bound to the selected Avatar and an honest empty state", async () => {
+    connect();
+    const engineer = avatarDto({ id: "avt_1", name: "Dirgha Engineer" });
+    const verifier = avatarDto({ id: "avt_2", name: "Arniko Verifier" });
+    cp.listAvatars.mockResolvedValue({ avatars: [engineer, verifier], count: 2 });
+    cp.listAvatarTemplates.mockResolvedValue({ templates: [] });
+    cp.getAvatar.mockResolvedValue(detailOf(engineer));
+    cp.listAvatarMemories.mockResolvedValue({ memories: [], count: 0 });
+    cp.listAvatarComputers.mockResolvedValue({ computers: [], count: 0 });
+    cp.listAutomations.mockResolvedValue({
+      automations: [
+        automationDto({ id: "aut_1", name: "Daily triage", avatarId: "avt_1" }),
+        automationDto({
+          id: "aut_2",
+          name: "Other routine",
+          avatarId: "avt_9",
+          enabled: false,
+        }),
+        automationDto({
+          id: "aut_3",
+          name: "Unbound routine",
+          avatarId: null,
+          triggerType: "webhook",
+          schedule: null,
+        }),
+      ],
+    });
+
+    render(<AvatarsPage transport={new FakeTransport()} session="cli" />);
+    await screen.findByTestId("workspace-avatar-roster");
+    fireEvent.click(screen.getByRole("tab", { name: "Hub" }));
+
+    const routines = await screen.findByTestId("avatar-routine-list");
+    expect(cp.listAutomations).toHaveBeenCalledWith("ws-1", expect.anything());
+    expect(within(routines).getByText("Daily triage")).toBeTruthy();
+    expect(within(routines).getByText("Enabled")).toBeTruthy();
+    expect(within(routines).getByText(/Trigger: cron/)).toBeTruthy();
+    expect(within(routines).getByText(/Last run:/)).toBeTruthy();
+    expect(within(routines).queryByText("Other routine")).toBeNull();
+    expect(within(routines).queryByText("Unbound routine")).toBeNull();
+
+    // Switching the hub's Avatar re-reads that Avatar's sections; the second
+    // Avatar has no bound automations and gets an honest empty state.
+    fireEvent.change(screen.getByLabelText("Avatar"), {
+      target: { value: "avt_2" },
+    });
+    const empty = await screen.findByTestId("avatar-routine-empty");
+    expect(empty.textContent).toContain(
+      "No automations are bound to this Avatar.",
+    );
+    expect(screen.queryByTestId("avatar-routine-list")).toBeNull();
+    expect(cp.listAutomations).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows section read failures in role=alert and recovers on retry", async () => {
+    connect();
+    const engineer = avatarDto({ id: "avt_1", name: "Dirgha Engineer" });
+    cp.listAvatars.mockResolvedValue({ avatars: [engineer], count: 1 });
+    cp.listAvatarTemplates.mockResolvedValue({ templates: [] });
+    cp.getAvatar.mockResolvedValue(detailOf(engineer));
+    cp.listAvatarMemories
+      .mockRejectedValueOnce(new Error("memory unavailable"))
+      .mockResolvedValue({ memories: [], count: 0 });
+    cp.listAvatarComputers.mockRejectedValue(new Error("computers unavailable"));
+    cp.listAutomations
+      .mockRejectedValueOnce(new Error("routines unavailable"))
+      .mockResolvedValue({ automations: [] });
+
+    render(<AvatarsPage transport={new FakeTransport()} session="cli" />);
+    await screen.findByTestId("workspace-avatar-roster");
+    fireEvent.click(screen.getByRole("tab", { name: "Hub" }));
+
+    const memoryAlert = await screen.findByTestId("avatar-memory-error");
+    expect(memoryAlert.getAttribute("role")).toBe("alert");
+    expect(memoryAlert.textContent).toContain("memory unavailable");
+    const computerAlert = await screen.findByTestId("avatar-computer-error");
+    expect(computerAlert.getAttribute("role")).toBe("alert");
+    expect(computerAlert.textContent).toContain("computers unavailable");
+    const routineAlert = await screen.findByTestId("avatar-routine-error");
+    expect(routineAlert.getAttribute("role")).toBe("alert");
+    expect(routineAlert.textContent).toContain("routines unavailable");
+
+    fireEvent.click(within(memoryAlert).getByRole("button", { name: "Try again" }));
+    await screen.findByTestId("avatar-memory-empty");
+    expect(screen.queryByTestId("avatar-memory-error")).toBeNull();
+
+    fireEvent.click(within(routineAlert).getByRole("button", { name: "Try again" }));
+    await screen.findByTestId("avatar-routine-empty");
+    expect(screen.queryByTestId("avatar-routine-error")).toBeNull();
+    // Computers still fail honestly instead of showing an empty list.
+    expect(screen.getByTestId("avatar-computer-error")).toBeTruthy();
+    expect(screen.queryByTestId("avatar-computer-empty")).toBeNull();
+  });
+
+  it("records usage, updates budget/spent, and states a 409 budget refusal in role=alert", async () => {
+    connect();
+    const engineer = avatarDto({
+      id: "avt_1",
+      name: "Dirgha Engineer",
+      budgetCents: 2500,
+      spentCents: 125,
+    });
+    cp.listAvatars.mockResolvedValue({ avatars: [engineer], count: 1 });
+    cp.listAvatarTemplates.mockResolvedValue({ templates: [] });
+    cp.getAvatar.mockResolvedValue(detailOf(engineer));
+    cp.listAvatarMemories.mockResolvedValue({ memories: [], count: 0 });
+    cp.listAvatarComputers.mockResolvedValue({ computers: [], count: 0 });
+    cp.listAutomations.mockResolvedValue({ automations: [] });
+    cp.recordAvatarUsage
+      .mockResolvedValueOnce({
+        avatar: { ...engineer, spentCents: 375 },
+      })
+      .mockRejectedValueOnce(
+        Object.assign(new Error("Avatar budget exceeded"), {
+          kind: "conflict",
+          status: 409,
+        }),
+      );
+
+    render(<AvatarsPage transport={new FakeTransport()} session="cli" />);
+    await screen.findByTestId("workspace-avatar-roster");
+    fireEvent.click(screen.getByRole("tab", { name: "Hub" }));
+
+    const usage = await screen.findByTestId("avatar-usage-section");
+    expect(usage.querySelector('[data-field="budget"]')?.textContent).toBe("$25.00");
+    expect(usage.querySelector('[data-field="spent"]')?.textContent).toBe("$1.25");
+
+    fireEvent.change(screen.getByLabelText("Amount (cents)"), {
+      target: { value: "250" },
+    });
+    fireEvent.change(screen.getByLabelText("Note"), {
+      target: { value: "one run" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Record usage" }));
+    await waitFor(() =>
+      expect(cp.recordAvatarUsage).toHaveBeenCalledWith("ws-1", "avt_1", {
+        cents: 250,
+        note: "one run",
+      }),
+    );
+    const notice = await screen.findByTestId("avatar-usage-notice");
+    expect(notice.getAttribute("role")).toBe("status");
+    expect(notice.textContent).toContain("Recorded $2.50");
+    expect(usage.querySelector('[data-field="spent"]')?.textContent).toBe("$3.75");
+    expect(usage.querySelector('[data-field="budget"]')?.textContent).toBe("$25.00");
+
+    fireEvent.change(screen.getByLabelText("Amount (cents)"), {
+      target: { value: "99999" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Record usage" }));
+    const alert = await screen.findByTestId("avatar-usage-error");
+    expect(alert.getAttribute("role")).toBe("alert");
+    expect(alert.textContent).toContain("Budget limit reached");
+    expect(alert.textContent).toContain("Avatar budget exceeded");
+    // The shown spend does not move on a refused charge.
+    expect(usage.querySelector('[data-field="spent"]')?.textContent).toBe("$3.75");
+  });
+
+  it("shows an honest empty hub when the workspace has no Avatars", async () => {
+    connect();
+    cp.listAvatars.mockResolvedValue({ avatars: [], count: 0 });
+    cp.listAvatarTemplates.mockResolvedValue({ templates: [] });
+
+    render(<AvatarsPage transport={new FakeTransport()} session="cli" />);
+    await screen.findByTestId("workspace-avatars-empty");
+    fireEvent.click(screen.getByRole("tab", { name: "Hub" }));
+    const empty = await screen.findByTestId("avatar-hub-empty");
+    expect(empty.getAttribute("role")).toBe("status");
+    expect(empty.textContent).toContain("No Avatars in this workspace yet");
+    expect(cp.listAvatarMemories).not.toHaveBeenCalled();
+    expect(cp.listAvatarComputers).not.toHaveBeenCalled();
+    expect(cp.listAutomations).not.toHaveBeenCalled();
+  });
+});
+
+describe("avatars surface — disconnected view stays workspace-free", () => {
+  it("does not render Teams or Hub tabs when the control plane is not connected", async () => {
+    const transport = new FakeTransport();
+    transport.tasksBySession.set("cli", [
+      task({ id: "task-1", fromSession: "cli", toSession: "ses_a", state: "working" }),
+    ]);
+    transport.tasksBySession.set("ses_a", [
+      task({ id: "task-1", fromSession: "cli", toSession: "ses_a", state: "working" }),
+    ]);
+    render(<AvatarsPage transport={transport} session="cli" />);
+
+    expect(await screen.findByTestId("avatars-disconnected")).toBeTruthy();
+    expect(screen.queryByRole("tab", { name: "Teams" })).toBeNull();
+    expect(screen.queryByRole("tab", { name: "Hub" })).toBeNull();
+    expect(await screen.findByTestId("avatar-roster")).toBeTruthy();
+    expect(cp.listAvatarTeams).not.toHaveBeenCalled();
+    expect(cp.listAvatarMemories).not.toHaveBeenCalled();
   });
 });

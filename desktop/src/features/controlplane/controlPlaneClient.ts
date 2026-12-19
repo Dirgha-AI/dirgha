@@ -9,38 +9,81 @@
  */
 
 import type {
+  AddAvatarTeamMemberRequest,
   ApprovalDecision,
   ApprovalQueue,
   ApprovalRecord,
+  AutomationDto,
+  AutomationList,
+  AvatarComputerDto,
+  AvatarComputerList,
   AvatarDetail,
   AvatarDto,
   AvatarList,
+  AvatarMemoryDto,
+  AvatarMemoryList,
+  AvatarMemoryWriteResult,
+  AvatarTaskList,
+  AvatarTaskStatus,
   AvatarTemplateDto,
   AvatarTemplateList,
   AvatarVersionDto,
   AvatarVersionList,
+  CaptainActInput,
+  CaptainActResult,
+  CaptainFleetList,
+  CaptainListFleetRequest,
   ControlPlaneEvent,
   ControlPlaneIdentity,
+  CreateAvatarComputerRequest,
+  CreateAvatarMemoryRequest,
   CreateAvatarRequest,
+  CreateAvatarTaskRequest,
+  CreateAvatarTeamRequest,
   EvidenceBundleDetail,
   EvidenceBundleList,
+  FleetAvatarDto,
   HealthResponse,
+  HeartbeatAvatarComputerRequest,
   PolicyList,
+  PostAvatarTeamMessageRequest,
+  RecordAvatarUsageRequest,
+  RecordAvatarUsageResult,
   StackHealth,
+  TeamDetail,
+  TeamDto,
+  TeamList,
+  TeamMemberDto,
+  TeamMessageDto,
+  TeamMessageList,
+  TeamMessagePostResult,
+  TeamTaskDto,
   TraceLedger,
   TraceRecord,
   TraceVerification,
+  UpdateAvatarMemoryPatch,
   UpdateAvatarPatch,
+  UpdateAvatarTaskPatch,
+  UpdateAvatarTeamPatch,
 } from "./controlPlaneContract";
 import {
   asApproval,
+  asAutomationDto,
+  asAvatarComputerDto,
   asAvatarDto,
+  asAvatarMemoryDto,
   asAvatarTemplateDto,
   asAvatarVersionDto,
+  asCaptainActResult,
   asEvidenceBundleDetail,
   asEvidenceBundleSummary,
+  asFleetAvatarDto,
   asPolicyRecord,
   asStackHealth,
+  asTeamDto,
+  asTeamMemberDto,
+  asTeamMessageDto,
+  asTeamTaskDto,
   asTraceRecord,
   asVerification,
   isRecord,
@@ -665,6 +708,571 @@ export class ControlPlaneClient {
       templates: body.templates
         .map(asAvatarTemplateDto)
         .filter((template): template is AvatarTemplateDto => template !== null),
+    };
+  }
+
+  // ── Avatar teams, tasks and hub ──────────────────────────────────────────
+
+  private workspacePath(workspaceId: string, suffix: string): string {
+    return `/api/v1/workspaces/${encodeURIComponent(workspaceId)}${suffix}`;
+  }
+
+  private teamPath(workspaceId: string, teamId?: string): string {
+    const base = this.workspacePath(workspaceId, "/avatar-teams");
+    return teamId === undefined ? base : `${base}/${encodeURIComponent(teamId)}`;
+  }
+
+  private computerPath(workspaceId: string, avatarId: string, computerId?: string): string {
+    const base = `${this.avatarPath(workspaceId, avatarId)}/computers`;
+    return computerId === undefined ? base : `${base}/${encodeURIComponent(computerId)}`;
+  }
+
+  async listAvatarTeams(workspaceId: string, signal?: AbortSignal): Promise<TeamList> {
+    const body = await this.request<unknown>(this.teamPath(workspaceId), { signal });
+    if (!isRecord(body) || !Array.isArray(body.teams)) {
+      throw new ControlPlaneError("invalid_response", "The team list response has no teams.");
+    }
+    const teams = body.teams
+      .map(asTeamDto)
+      .filter((team): team is TeamDto => team !== null);
+    return {
+      teams,
+      count:
+        typeof body.count === "number" && Number.isFinite(body.count)
+          ? body.count
+          : teams.length,
+    };
+  }
+
+  async createAvatarTeam(
+    workspaceId: string,
+    input: CreateAvatarTeamRequest,
+    signal?: AbortSignal,
+  ): Promise<TeamDto> {
+    const body = await this.request<unknown>(this.teamPath(workspaceId), {
+      method: "POST",
+      body: input,
+      signal,
+    });
+    const team = isRecord(body) ? asTeamDto(body.team) : null;
+    if (!team) {
+      throw new ControlPlaneError("invalid_response", "The team create response is unreadable.");
+    }
+    return team;
+  }
+
+  async getAvatarTeam(
+    workspaceId: string,
+    teamId: string,
+    signal?: AbortSignal,
+  ): Promise<TeamDetail> {
+    const body = await this.request<unknown>(this.teamPath(workspaceId, teamId), { signal });
+    if (!isRecord(body)) {
+      throw new ControlPlaneError("invalid_response", "That team response is unreadable.");
+    }
+    const team = asTeamDto(body.team);
+    if (
+      !team ||
+      !Array.isArray(body.members) ||
+      !Array.isArray(body.messages) ||
+      !Array.isArray(body.tasks)
+    ) {
+      throw new ControlPlaneError("invalid_response", "That team response is unreadable.");
+    }
+    return {
+      team,
+      members: body.members
+        .map(asTeamMemberDto)
+        .filter((member): member is TeamMemberDto => member !== null),
+      messages: body.messages
+        .map(asTeamMessageDto)
+        .filter((message): message is TeamMessageDto => message !== null),
+      tasks: body.tasks
+        .map(asTeamTaskDto)
+        .filter((task): task is TeamTaskDto => task !== null),
+    };
+  }
+
+  async updateAvatarTeam(
+    workspaceId: string,
+    teamId: string,
+    patch: UpdateAvatarTeamPatch,
+    signal?: AbortSignal,
+  ): Promise<TeamDto> {
+    const body = await this.request<unknown>(this.teamPath(workspaceId, teamId), {
+      method: "PATCH",
+      body: patch,
+      signal,
+    });
+    const team = isRecord(body) ? asTeamDto(body.team) : null;
+    if (!team) {
+      throw new ControlPlaneError("invalid_response", "The team update response is unreadable.");
+    }
+    return team;
+  }
+
+  async deleteAvatarTeam(
+    workspaceId: string,
+    teamId: string,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const body = await this.request<unknown>(this.teamPath(workspaceId, teamId), {
+      method: "DELETE",
+      signal,
+    });
+    if (!isRecord(body) || body.ok !== true) {
+      throw new ControlPlaneError("invalid_response", "The team delete response is unreadable.");
+    }
+  }
+
+  async addAvatarTeamMember(
+    workspaceId: string,
+    teamId: string,
+    input: AddAvatarTeamMemberRequest,
+    signal?: AbortSignal,
+  ): Promise<TeamMemberDto> {
+    const body = await this.request<unknown>(`${this.teamPath(workspaceId, teamId)}/members`, {
+      method: "POST",
+      body: input,
+      signal,
+    });
+    const member = isRecord(body) ? asTeamMemberDto(body.member) : null;
+    if (!member) {
+      throw new ControlPlaneError("invalid_response", "The team member response is unreadable.");
+    }
+    return member;
+  }
+
+  async removeAvatarTeamMember(
+    workspaceId: string,
+    teamId: string,
+    avatarId: string,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const body = await this.request<unknown>(
+      `${this.teamPath(workspaceId, teamId)}/members/${encodeURIComponent(avatarId)}`,
+      { method: "DELETE", signal },
+    );
+    if (!isRecord(body) || body.ok !== true) {
+      throw new ControlPlaneError(
+        "invalid_response",
+        "The team member remove response is unreadable.",
+      );
+    }
+  }
+
+  async listAvatarTeamMessages(
+    workspaceId: string,
+    teamId: string,
+    signal?: AbortSignal,
+  ): Promise<TeamMessageList> {
+    const body = await this.request<unknown>(`${this.teamPath(workspaceId, teamId)}/messages`, {
+      signal,
+    });
+    if (!isRecord(body) || !Array.isArray(body.messages)) {
+      throw new ControlPlaneError("invalid_response", "The team message response has no messages.");
+    }
+    return {
+      messages: body.messages
+        .map(asTeamMessageDto)
+        .filter((message): message is TeamMessageDto => message !== null),
+    };
+  }
+
+  async postAvatarTeamMessage(
+    workspaceId: string,
+    teamId: string,
+    input: PostAvatarTeamMessageRequest,
+    signal?: AbortSignal,
+  ): Promise<TeamMessagePostResult> {
+    const body = await this.request<unknown>(`${this.teamPath(workspaceId, teamId)}/messages`, {
+      method: "POST",
+      body: input,
+      signal,
+    });
+    if (!isRecord(body)) {
+      throw new ControlPlaneError(
+        "invalid_response",
+        "The team message send response is unreadable.",
+      );
+    }
+    const message = asTeamMessageDto(body.message);
+    if (!message || !Array.isArray(body.delegatedTasks)) {
+      throw new ControlPlaneError(
+        "invalid_response",
+        "The team message send response is unreadable.",
+      );
+    }
+    return {
+      message,
+      delegatedTasks: body.delegatedTasks
+        .map(asTeamTaskDto)
+        .filter((task): task is TeamTaskDto => task !== null),
+    };
+  }
+
+  async captainListFleet(
+    workspaceId: string,
+    teamId: string,
+    input: CaptainListFleetRequest,
+    signal?: AbortSignal,
+  ): Promise<CaptainFleetList> {
+    const body = await this.request<unknown>(
+      `${this.teamPath(workspaceId, teamId)}/captain/list-fleet`,
+      { method: "POST", body: input, signal },
+    );
+    if (!isRecord(body) || !Array.isArray(body.fleet)) {
+      throw new ControlPlaneError("invalid_response", "The Captain fleet response has no fleet.");
+    }
+    return {
+      fleet: body.fleet
+        .map(asFleetAvatarDto)
+        .filter((avatar): avatar is FleetAvatarDto => avatar !== null),
+    };
+  }
+
+  async captainAct(
+    workspaceId: string,
+    teamId: string,
+    input: CaptainActInput,
+    signal?: AbortSignal,
+  ): Promise<CaptainActResult> {
+    const body = await this.request<unknown>(
+      `${this.teamPath(workspaceId, teamId)}/captain/act`,
+      {
+        method: "POST",
+        body: {
+          actorAvatarId: input.actorAvatarId,
+          tool: input.tool,
+          targetAvatarId: input.targetAvatarId,
+          payload: input.payload ?? null,
+        },
+        signal,
+      },
+    );
+    const result = asCaptainActResult(body);
+    if (!result) {
+      throw new ControlPlaneError("invalid_response", "The Captain action response is unreadable.");
+    }
+    return result;
+  }
+
+  async listAvatarTasks(
+    workspaceId: string,
+    params: { avatarId?: string; status?: AvatarTaskStatus } = {},
+    signal?: AbortSignal,
+  ): Promise<AvatarTaskList> {
+    const query: string[] = [];
+    if (params.avatarId) query.push(`avatarId=${encodeURIComponent(params.avatarId)}`);
+    if (params.status) query.push(`status=${encodeURIComponent(params.status)}`);
+    const suffix = query.length > 0 ? `?${query.join("&")}` : "";
+    const body = await this.request<unknown>(
+      `${this.workspacePath(workspaceId, "/avatar-tasks")}${suffix}`,
+      { signal },
+    );
+    if (!isRecord(body) || !Array.isArray(body.tasks)) {
+      throw new ControlPlaneError("invalid_response", "The Avatar task list response has no tasks.");
+    }
+    const tasks = body.tasks
+      .map(asTeamTaskDto)
+      .filter((task): task is TeamTaskDto => task !== null);
+    return {
+      tasks,
+      count:
+        typeof body.count === "number" && Number.isFinite(body.count)
+          ? body.count
+          : tasks.length,
+    };
+  }
+
+  async createAvatarTask(
+    workspaceId: string,
+    input: CreateAvatarTaskRequest,
+    signal?: AbortSignal,
+  ): Promise<TeamTaskDto> {
+    const body = await this.request<unknown>(this.workspacePath(workspaceId, "/avatar-tasks"), {
+      method: "POST",
+      body: input,
+      signal,
+    });
+    const task = isRecord(body) ? asTeamTaskDto(body.task) : null;
+    if (!task) {
+      throw new ControlPlaneError("invalid_response", "The Avatar task create response is unreadable.");
+    }
+    return task;
+  }
+
+  async updateAvatarTask(
+    workspaceId: string,
+    taskId: string,
+    patch: UpdateAvatarTaskPatch,
+    signal?: AbortSignal,
+  ): Promise<TeamTaskDto> {
+    const body = await this.request<unknown>(
+      `${this.workspacePath(workspaceId, "/avatar-tasks")}/${encodeURIComponent(taskId)}`,
+      { method: "PATCH", body: patch, signal },
+    );
+    const task = isRecord(body) ? asTeamTaskDto(body.task) : null;
+    if (!task) {
+      throw new ControlPlaneError("invalid_response", "The Avatar task update response is unreadable.");
+    }
+    return task;
+  }
+
+  async listAvatarMemories(
+    workspaceId: string,
+    avatarId: string,
+    signal?: AbortSignal,
+  ): Promise<AvatarMemoryList> {
+    const body = await this.request<unknown>(`${this.avatarPath(workspaceId, avatarId)}/memories`, {
+      signal,
+    });
+    if (!isRecord(body) || !Array.isArray(body.memories)) {
+      throw new ControlPlaneError(
+        "invalid_response",
+        "The Avatar memory response has no memories.",
+      );
+    }
+    const memories = body.memories
+      .map(asAvatarMemoryDto)
+      .filter((memory): memory is AvatarMemoryDto => memory !== null);
+    return {
+      memories,
+      count:
+        typeof body.count === "number" && Number.isFinite(body.count)
+          ? body.count
+          : memories.length,
+    };
+  }
+
+  async createAvatarMemory(
+    workspaceId: string,
+    avatarId: string,
+    input: CreateAvatarMemoryRequest,
+    signal?: AbortSignal,
+  ): Promise<AvatarMemoryWriteResult> {
+    const body = await this.request<unknown>(`${this.avatarPath(workspaceId, avatarId)}/memories`, {
+      method: "POST",
+      body: input,
+      signal,
+    });
+    if (!isRecord(body) || typeof body.created !== "boolean") {
+      throw new ControlPlaneError(
+        "invalid_response",
+        "The Avatar memory write response is unreadable.",
+      );
+    }
+    const memory = asAvatarMemoryDto(body.memory);
+    if (!memory) {
+      throw new ControlPlaneError(
+        "invalid_response",
+        "The Avatar memory write response is unreadable.",
+      );
+    }
+    return {
+      memory,
+      created: body.created,
+      traceId: typeof body.traceId === "string" ? body.traceId : null,
+    };
+  }
+
+  async updateAvatarMemory(
+    workspaceId: string,
+    avatarId: string,
+    memoryId: string,
+    patch: UpdateAvatarMemoryPatch,
+    signal?: AbortSignal,
+  ): Promise<AvatarMemoryDto> {
+    const body = await this.request<unknown>(
+      `${this.avatarPath(workspaceId, avatarId)}/memories/${encodeURIComponent(memoryId)}`,
+      { method: "PATCH", body: patch, signal },
+    );
+    const memory = isRecord(body) ? asAvatarMemoryDto(body.memory) : null;
+    if (!memory) {
+      throw new ControlPlaneError(
+        "invalid_response",
+        "The Avatar memory update response is unreadable.",
+      );
+    }
+    return memory;
+  }
+
+  async deleteAvatarMemory(
+    workspaceId: string,
+    avatarId: string,
+    memoryId: string,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const body = await this.request<unknown>(
+      `${this.avatarPath(workspaceId, avatarId)}/memories/${encodeURIComponent(memoryId)}`,
+      { method: "DELETE", signal },
+    );
+    if (!isRecord(body) || body.ok !== true) {
+      throw new ControlPlaneError(
+        "invalid_response",
+        "The Avatar memory delete response is unreadable.",
+      );
+    }
+  }
+
+  async listAvatarComputers(
+    workspaceId: string,
+    avatarId: string,
+    signal?: AbortSignal,
+  ): Promise<AvatarComputerList> {
+    const body = await this.request<unknown>(this.computerPath(workspaceId, avatarId), {
+      signal,
+    });
+    if (!isRecord(body) || !Array.isArray(body.computers)) {
+      throw new ControlPlaneError(
+        "invalid_response",
+        "The Avatar computer response has no computers.",
+      );
+    }
+    const computers = body.computers
+      .map(asAvatarComputerDto)
+      .filter((computer): computer is AvatarComputerDto => computer !== null);
+    return {
+      computers,
+      count:
+        typeof body.count === "number" && Number.isFinite(body.count)
+          ? body.count
+          : computers.length,
+    };
+  }
+
+  async createAvatarComputer(
+    workspaceId: string,
+    avatarId: string,
+    input: CreateAvatarComputerRequest,
+    signal?: AbortSignal,
+  ): Promise<AvatarComputerDto> {
+    const body = await this.request<unknown>(this.computerPath(workspaceId, avatarId), {
+      method: "POST",
+      body: input,
+      signal,
+    });
+    const computer = isRecord(body) ? asAvatarComputerDto(body.computer) : null;
+    if (!computer) {
+      throw new ControlPlaneError(
+        "invalid_response",
+        "The Avatar computer create response is unreadable.",
+      );
+    }
+    return computer;
+  }
+
+  async heartbeatAvatarComputer(
+    workspaceId: string,
+    avatarId: string,
+    computerId: string,
+    input: HeartbeatAvatarComputerRequest = {},
+    signal?: AbortSignal,
+  ): Promise<AvatarComputerDto> {
+    const body = await this.request<unknown>(
+      `${this.computerPath(workspaceId, avatarId, computerId)}/heartbeat`,
+      { method: "POST", body: input, signal },
+    );
+    const computer = isRecord(body) ? asAvatarComputerDto(body.computer) : null;
+    if (!computer) {
+      throw new ControlPlaneError(
+        "invalid_response",
+        "The Avatar computer heartbeat response is unreadable.",
+      );
+    }
+    return computer;
+  }
+
+  async takeoverAvatarComputer(
+    workspaceId: string,
+    avatarId: string,
+    computerId: string,
+    signal?: AbortSignal,
+  ): Promise<AvatarComputerDto> {
+    const body = await this.request<unknown>(
+      `${this.computerPath(workspaceId, avatarId, computerId)}/takeover`,
+      { method: "POST", signal },
+    );
+    const computer = isRecord(body) ? asAvatarComputerDto(body.computer) : null;
+    if (!computer) {
+      throw new ControlPlaneError(
+        "invalid_response",
+        "The Avatar computer takeover response is unreadable.",
+      );
+    }
+    return computer;
+  }
+
+  async releaseAvatarComputer(
+    workspaceId: string,
+    avatarId: string,
+    computerId: string,
+    signal?: AbortSignal,
+  ): Promise<AvatarComputerDto> {
+    const body = await this.request<unknown>(
+      `${this.computerPath(workspaceId, avatarId, computerId)}/release`,
+      { method: "POST", signal },
+    );
+    const computer = isRecord(body) ? asAvatarComputerDto(body.computer) : null;
+    if (!computer) {
+      throw new ControlPlaneError(
+        "invalid_response",
+        "The Avatar computer release response is unreadable.",
+      );
+    }
+    return computer;
+  }
+
+  async deleteAvatarComputer(
+    workspaceId: string,
+    avatarId: string,
+    computerId: string,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const body = await this.request<unknown>(
+      this.computerPath(workspaceId, avatarId, computerId),
+      { method: "DELETE", signal },
+    );
+    if (!isRecord(body) || body.ok !== true) {
+      throw new ControlPlaneError(
+        "invalid_response",
+        "The Avatar computer delete response is unreadable.",
+      );
+    }
+  }
+
+  async recordAvatarUsage(
+    workspaceId: string,
+    avatarId: string,
+    input: RecordAvatarUsageRequest,
+    signal?: AbortSignal,
+  ): Promise<RecordAvatarUsageResult> {
+    const body = await this.request<unknown>(`${this.avatarPath(workspaceId, avatarId)}/usage`, {
+      method: "POST",
+      body: input,
+      signal,
+    });
+    const avatar = isRecord(body) ? asAvatarDto(body.avatar) : null;
+    if (!avatar) {
+      throw new ControlPlaneError("invalid_response", "The Avatar usage response is unreadable.");
+    }
+    return { avatar };
+  }
+
+  async listAutomations(workspaceId: string, signal?: AbortSignal): Promise<AutomationList> {
+    const body = await this.request<unknown>(this.workspacePath(workspaceId, "/automations"), {
+      signal,
+    });
+    if (!isRecord(body) || !Array.isArray(body.automations)) {
+      throw new ControlPlaneError(
+        "invalid_response",
+        "The automation list response has no automations.",
+      );
+    }
+    return {
+      automations: body.automations
+        .map(asAutomationDto)
+        .filter((automation): automation is AutomationDto => automation !== null),
     };
   }
 

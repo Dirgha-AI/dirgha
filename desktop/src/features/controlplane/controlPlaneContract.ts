@@ -687,3 +687,492 @@ export function asAvatarTemplateDto(value: unknown): AvatarTemplateDto | null {
       : [],
   };
 }
+
+// ── Avatar teams, tasks, memory, computers, automations ────────────────────
+//
+// Wire types mirrored from `packages/control-plane/src/avatars/{team-routes,
+// team-store,memory-routes,computer-routes,computer-store}.ts`,
+// `automations/{routes,store}.ts`, `agents/routes.ts` (`memoryDto`) and the
+// usage route in `avatars/routes.ts`. Rows without their required ids/enums
+// are refused at the boundary; list reads drop unreadable rows rather than
+// rendering them half-known.
+
+export const TEAM_MEMBER_ROLES = ["captain", "specialist"] as const;
+export type TeamMemberRole = (typeof TEAM_MEMBER_ROLES)[number];
+
+export const AVATAR_TASK_STATUSES = [
+  "queued",
+  "working",
+  "waiting",
+  "complete",
+  "failed",
+  "cancelled",
+] as const;
+export type AvatarTaskStatus = (typeof AVATAR_TASK_STATUSES)[number];
+
+export const AVATAR_MEMORY_CATEGORIES = ["fact", "decision", "preference", "constraint"] as const;
+export type AvatarMemoryCategory = (typeof AVATAR_MEMORY_CATEGORIES)[number];
+
+export const AVATAR_COMPUTER_KINDS = ["worktree", "local", "docker", "remote"] as const;
+export type AvatarComputerKind = (typeof AVATAR_COMPUTER_KINDS)[number];
+
+export const AVATAR_COMPUTER_STATUSES = ["offline", "ready", "busy", "takeover"] as const;
+export type AvatarComputerStatus = (typeof AVATAR_COMPUTER_STATUSES)[number];
+
+export const AVATAR_COMPUTER_HEARTBEAT_STATUSES = ["ready", "busy", "offline"] as const;
+export type AvatarComputerHeartbeatStatus =
+  (typeof AVATAR_COMPUTER_HEARTBEAT_STATUSES)[number];
+
+export const AUTOMATION_TRIGGER_TYPES = ["interval", "cron", "webhook"] as const;
+export type AutomationTriggerType = (typeof AUTOMATION_TRIGGER_TYPES)[number];
+
+export const CAPTAIN_TOOLS = ["set_child_instructions", "set_child_model", "archive_child"] as const;
+export type CaptainTool = (typeof CAPTAIN_TOOLS)[number];
+
+export interface TeamDto {
+  id: string;
+  workspaceId: string;
+  name: string;
+  description: string;
+  leadAvatarId: string | null;
+  memberCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TeamMemberAvatarDto {
+  id: string;
+  name: string;
+  role: string;
+  status: string;
+  model: string;
+}
+
+export interface TeamMemberDto {
+  avatarId: string;
+  memberRole: TeamMemberRole;
+  joinedAt: string;
+  avatar: TeamMemberAvatarDto;
+}
+
+export interface TeamMentionDto {
+  avatarId: string;
+  name: string;
+}
+
+export interface TeamMessageDto {
+  id: string;
+  teamId: string;
+  workspaceId: string;
+  senderAvatarId: string | null;
+  senderUserId: string | null;
+  content: string;
+  mentions: TeamMentionDto[];
+  taskId: string | null;
+  createdAt: string;
+}
+
+export interface TeamTaskDto {
+  id: string;
+  workspaceId: string;
+  teamId: string | null;
+  avatarId: string | null;
+  title: string;
+  description: string;
+  status: AvatarTaskStatus;
+  createdBy: string | null;
+  creatorType: "user" | "avatar";
+  sourceMessageId: string | null;
+  createdAt: string;
+  updatedAt: string;
+  completedAt: string | null;
+}
+
+export interface TeamList {
+  teams: TeamDto[];
+  count: number;
+}
+
+export interface TeamDetail {
+  team: TeamDto;
+  members: TeamMemberDto[];
+  messages: TeamMessageDto[];
+  tasks: TeamTaskDto[];
+}
+
+export interface TeamMessageList {
+  messages: TeamMessageDto[];
+}
+
+export interface TeamMessagePostResult {
+  message: TeamMessageDto;
+  delegatedTasks: TeamTaskDto[];
+}
+
+export interface CreateAvatarTeamRequest {
+  name: string;
+  description?: string;
+  leadAvatarId?: string | null;
+}
+
+export interface UpdateAvatarTeamPatch {
+  name?: string;
+  description?: string;
+  leadAvatarId?: string | null;
+}
+
+export interface AddAvatarTeamMemberRequest {
+  avatarId: string;
+  memberRole?: TeamMemberRole;
+}
+
+export interface PostAvatarTeamMessageRequest {
+  content: string;
+  senderAvatarId?: string | null;
+}
+
+export interface FleetAvatarDto {
+  id: string;
+  name: string;
+  role: string;
+  status: string;
+  model: string;
+  instructionsVersion: number;
+}
+
+export interface CaptainListFleetRequest {
+  actorAvatarId: string;
+}
+
+export interface CaptainFleetList {
+  fleet: FleetAvatarDto[];
+}
+
+export interface CaptainActInput {
+  actorAvatarId: string;
+  tool: CaptainTool;
+  targetAvatarId: string;
+  payload?: Record<string, unknown> | null;
+}
+
+export interface CaptainActResult {
+  status: string;
+  approvalId: string;
+  approval: ApprovalRecord;
+}
+
+export interface AvatarTaskList {
+  tasks: TeamTaskDto[];
+  count: number;
+}
+
+export interface CreateAvatarTaskRequest {
+  title: string;
+  description?: string;
+  avatarId?: string | null;
+  teamId?: string | null;
+  status?: AvatarTaskStatus;
+}
+
+export interface UpdateAvatarTaskPatch {
+  status?: AvatarTaskStatus;
+  title?: string;
+  description?: string;
+  avatarId?: string | null;
+}
+
+export interface AvatarMemoryDto {
+  id: string;
+  workspaceId: string;
+  agentId: string;
+  scope: AvatarMemoryScope;
+  category: string;
+  content: string;
+  sourceThreadId: string | null;
+  pinned: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AvatarMemoryList {
+  memories: AvatarMemoryDto[];
+  count: number;
+}
+
+export interface CreateAvatarMemoryRequest {
+  content: string;
+  category?: AvatarMemoryCategory;
+  pinned?: boolean;
+}
+
+export interface UpdateAvatarMemoryPatch {
+  content?: string;
+  category?: AvatarMemoryCategory;
+  pinned?: boolean;
+}
+
+export interface AvatarMemoryWriteResult {
+  memory: AvatarMemoryDto;
+  created: boolean;
+  traceId: string | null;
+}
+
+export interface AvatarComputerDto {
+  id: string;
+  workspaceId: string;
+  avatarId: string;
+  label: string;
+  kind: AvatarComputerKind;
+  status: AvatarComputerStatus;
+  rootPath: string | null;
+  capabilities: string[];
+  lastSeenAt: string | null;
+  takeoverBy: string | null;
+  takeoverAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AvatarComputerList {
+  computers: AvatarComputerDto[];
+  count: number;
+}
+
+export interface CreateAvatarComputerRequest {
+  label: string;
+  kind?: AvatarComputerKind;
+  rootPath?: string | null;
+  capabilities?: string[];
+}
+
+export interface HeartbeatAvatarComputerRequest {
+  status?: AvatarComputerHeartbeatStatus;
+}
+
+export interface RecordAvatarUsageRequest {
+  cents: number;
+  note?: string;
+}
+
+export interface RecordAvatarUsageResult {
+  avatar: AvatarDto;
+}
+
+export interface AutomationDto {
+  id: string;
+  workspaceId: string;
+  name: string;
+  prompt: string;
+  triggerType: AutomationTriggerType;
+  schedule: string | null;
+  timezone: string;
+  enabled: boolean;
+  avatarId: string | null;
+  createdBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+  lastRunAt: string | null;
+  nextRunAt: string | null;
+}
+
+export interface AutomationList {
+  automations: AutomationDto[];
+}
+
+export function asTeamDto(value: unknown): TeamDto | null {
+  if (!isRecord(value)) return null;
+  if (typeof value.id !== "string" || value.id.length === 0) return null;
+  if (typeof value.name !== "string" || value.name.length === 0) return null;
+  return {
+    id: value.id,
+    workspaceId: asString(value.workspaceId),
+    name: value.name,
+    description: asString(value.description),
+    leadAvatarId:
+      typeof value.leadAvatarId === "string" && value.leadAvatarId.length > 0
+        ? value.leadAvatarId
+        : null,
+    memberCount: finiteOr(value.memberCount, 0),
+    createdAt: asString(value.createdAt),
+    updatedAt: asString(value.updatedAt),
+  };
+}
+
+export function asTeamMemberDto(value: unknown): TeamMemberDto | null {
+  if (!isRecord(value)) return null;
+  if (typeof value.avatarId !== "string" || value.avatarId.length === 0) return null;
+  if (!oneOf(value.memberRole, TEAM_MEMBER_ROLES)) return null;
+  if (!isRecord(value.avatar)) return null;
+  if (typeof value.avatar.id !== "string" || value.avatar.id.length === 0) return null;
+  if (typeof value.avatar.name !== "string" || value.avatar.name.length === 0) return null;
+  return {
+    avatarId: value.avatarId,
+    memberRole: value.memberRole,
+    joinedAt: asString(value.joinedAt),
+    avatar: {
+      id: value.avatar.id,
+      name: value.avatar.name,
+      role: asString(value.avatar.role),
+      status: asString(value.avatar.status),
+      model: asString(value.avatar.model),
+    },
+  };
+}
+
+function asTeamMention(value: unknown): TeamMentionDto | null {
+  if (!isRecord(value)) return null;
+  if (typeof value.avatarId !== "string" || typeof value.name !== "string") return null;
+  return { avatarId: value.avatarId, name: value.name };
+}
+
+export function asTeamMessageDto(value: unknown): TeamMessageDto | null {
+  if (!isRecord(value)) return null;
+  if (typeof value.id !== "string" || value.id.length === 0) return null;
+  if (typeof value.content !== "string") return null;
+  return {
+    id: value.id,
+    teamId: asString(value.teamId),
+    workspaceId: asString(value.workspaceId),
+    senderAvatarId:
+      typeof value.senderAvatarId === "string" && value.senderAvatarId.length > 0
+        ? value.senderAvatarId
+        : null,
+    senderUserId:
+      typeof value.senderUserId === "string" && value.senderUserId.length > 0
+        ? value.senderUserId
+        : null,
+    content: value.content,
+    mentions: Array.isArray(value.mentions)
+      ? value.mentions
+          .map(asTeamMention)
+          .filter((mention): mention is TeamMentionDto => mention !== null)
+      : [],
+    taskId:
+      typeof value.taskId === "string" && value.taskId.length > 0 ? value.taskId : null,
+    createdAt: asString(value.createdAt),
+  };
+}
+
+export function asTeamTaskDto(value: unknown): TeamTaskDto | null {
+  if (!isRecord(value)) return null;
+  if (typeof value.id !== "string" || value.id.length === 0) return null;
+  if (typeof value.title !== "string" || value.title.length === 0) return null;
+  if (!oneOf(value.status, AVATAR_TASK_STATUSES)) return null;
+  return {
+    id: value.id,
+    workspaceId: asString(value.workspaceId),
+    teamId: typeof value.teamId === "string" && value.teamId.length > 0 ? value.teamId : null,
+    avatarId:
+      typeof value.avatarId === "string" && value.avatarId.length > 0 ? value.avatarId : null,
+    title: value.title,
+    description: asString(value.description),
+    status: value.status,
+    createdBy: typeof value.createdBy === "string" ? value.createdBy : null,
+    creatorType: value.creatorType === "avatar" ? "avatar" : "user",
+    sourceMessageId:
+      typeof value.sourceMessageId === "string" ? value.sourceMessageId : null,
+    createdAt: asString(value.createdAt),
+    updatedAt: asString(value.updatedAt),
+    completedAt: typeof value.completedAt === "string" ? value.completedAt : null,
+  };
+}
+
+export function asFleetAvatarDto(value: unknown): FleetAvatarDto | null {
+  if (!isRecord(value)) return null;
+  if (typeof value.id !== "string" || value.id.length === 0) return null;
+  if (typeof value.name !== "string" || value.name.length === 0) return null;
+  return {
+    id: value.id,
+    name: value.name,
+    role: asString(value.role),
+    status: asString(value.status),
+    model: asString(value.model),
+    instructionsVersion: finiteOr(value.instructionsVersion, 0),
+  };
+}
+
+export function asCaptainActResult(value: unknown): CaptainActResult | null {
+  if (!isRecord(value)) return null;
+  if (typeof value.status !== "string" || value.status.length === 0) return null;
+  if (typeof value.approvalId !== "string" || value.approvalId.length === 0) return null;
+  const approval = asApproval(value.approval);
+  if (!approval) return null;
+  return { status: value.status, approvalId: value.approvalId, approval };
+}
+
+export function asAvatarMemoryDto(value: unknown): AvatarMemoryDto | null {
+  if (!isRecord(value)) return null;
+  if (typeof value.id !== "string" || value.id.length === 0) return null;
+  if (typeof value.content !== "string" || value.content.length === 0) return null;
+  if (typeof value.category !== "string" || value.category.length === 0) return null;
+  if (!oneOf(value.scope, AVATAR_MEMORY_SCOPES)) return null;
+  if (typeof value.pinned !== "boolean") return null;
+  return {
+    id: value.id,
+    workspaceId: asString(value.workspaceId),
+    agentId: asString(value.agentId),
+    scope: value.scope,
+    category: value.category,
+    content: value.content,
+    sourceThreadId: typeof value.sourceThreadId === "string" ? value.sourceThreadId : null,
+    pinned: value.pinned,
+    createdAt: asString(value.createdAt),
+    updatedAt: asString(value.updatedAt),
+  };
+}
+
+export function asAvatarComputerDto(value: unknown): AvatarComputerDto | null {
+  if (!isRecord(value)) return null;
+  if (typeof value.id !== "string" || value.id.length === 0) return null;
+  if (typeof value.label !== "string" || value.label.length === 0) return null;
+  if (!oneOf(value.kind, AVATAR_COMPUTER_KINDS)) return null;
+  if (!oneOf(value.status, AVATAR_COMPUTER_STATUSES)) return null;
+  return {
+    id: value.id,
+    workspaceId: asString(value.workspaceId),
+    avatarId: asString(value.avatarId),
+    label: value.label,
+    kind: value.kind,
+    status: value.status,
+    rootPath:
+      typeof value.rootPath === "string" && value.rootPath.length > 0 ? value.rootPath : null,
+    capabilities: Array.isArray(value.capabilities)
+      ? value.capabilities.filter((entry): entry is string => typeof entry === "string")
+      : [],
+    lastSeenAt: typeof value.lastSeenAt === "string" ? value.lastSeenAt : null,
+    takeoverBy:
+      typeof value.takeoverBy === "string" && value.takeoverBy.length > 0
+        ? value.takeoverBy
+        : null,
+    takeoverAt: typeof value.takeoverAt === "string" ? value.takeoverAt : null,
+    createdAt: asString(value.createdAt),
+    updatedAt: asString(value.updatedAt),
+  };
+}
+
+export function asAutomationDto(value: unknown): AutomationDto | null {
+  if (!isRecord(value)) return null;
+  if (typeof value.id !== "string" || value.id.length === 0) return null;
+  if (typeof value.name !== "string" || value.name.length === 0) return null;
+  if (!oneOf(value.triggerType, AUTOMATION_TRIGGER_TYPES)) return null;
+  if (typeof value.enabled !== "boolean") return null;
+  return {
+    id: value.id,
+    workspaceId: asString(value.workspaceId),
+    name: value.name,
+    prompt: asString(value.prompt),
+    triggerType: value.triggerType,
+    schedule: typeof value.schedule === "string" && value.schedule.length > 0 ? value.schedule : null,
+    timezone: asString(value.timezone),
+    enabled: value.enabled,
+    avatarId:
+      typeof value.avatarId === "string" && value.avatarId.length > 0 ? value.avatarId : null,
+    createdBy: typeof value.createdBy === "string" ? value.createdBy : null,
+    createdAt: asString(value.createdAt),
+    updatedAt: asString(value.updatedAt),
+    lastRunAt:
+      typeof value.lastRunAt === "string" && value.lastRunAt.length > 0 ? value.lastRunAt : null,
+    nextRunAt:
+      typeof value.nextRunAt === "string" && value.nextRunAt.length > 0 ? value.nextRunAt : null,
+  };
+}
