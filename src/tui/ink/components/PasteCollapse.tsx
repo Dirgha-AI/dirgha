@@ -23,6 +23,10 @@ export interface PasteSegment {
   end: number;
   lines: number;
   chars: number;
+  /** UTF-8 byte length when known (used for size labels). */
+  bytes?: number;
+  /** Whether the block should be hidden behind the compact placeholder. */
+  collapsed?: boolean;
 }
 
 /**
@@ -101,11 +105,15 @@ export function PasteCollapseView(
   const before = value.slice(0, segment.start);
   const after = value.slice(segment.end);
   const lineLabel = segment.lines === 1 ? "1 line" : `${segment.lines} lines`;
+  const sizeLabel =
+    segment.bytes !== undefined && segment.bytes >= 1024
+      ? ` · ${(segment.bytes / 1024).toFixed(1)} KB`
+      : "";
   return (
     <Box flexDirection="row" flexWrap="wrap">
       <Text>{before}</Text>
       <Text color={palette.status.warning}>
-        [Pasted {lineLabel}]
+        [Pasted {lineLabel}{sizeLabel}]
       </Text>
       <Text>{after}</Text>
       <Text color={palette.text.secondary} dimColor>

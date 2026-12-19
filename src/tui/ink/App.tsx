@@ -66,6 +66,14 @@ import { ToolBox } from "./components/ToolBox.js";
 import { ToolGroup, type ToolItem } from "./components/ToolGroup.js";
 import { InputBox } from "./components/InputBox.js";
 import { PromptQueueIndicator } from "./components/PromptQueueIndicator.js";
+import {
+  drainPromptQueue,
+  enqueuePrompt,
+  recallLastPrompt,
+  removeLastPrompt,
+  type PromptQueueKind,
+  type QueuedPrompt,
+} from "./input/prompt-queue.js";
 // TaskIndicator removed from persistent UI — stale cross-session tasks cluttered bootup
 import { SubagentPanel } from "./components/SubagentPanel.js";
 import { SubagentDashboard } from "./components/SubagentDashboard.js";
@@ -219,10 +227,10 @@ export function App(props: AppProps): React.JSX.Element {
   // Prompt queue: while a turn is streaming the user can still type and
   // press Enter. Submissions land here instead of being dropped, then
   // drain FIFO when the turn finishes (see useEffect below).
-  const [promptQueue, setPromptQueue] = React.useState<string[]>([]);
+  const [promptQueue, setPromptQueue] = React.useState<QueuedPrompt[]>([]);
   // Mirror promptQueue in a ref so callbacks can read the latest value
   // without capturing stale closures and without causing dependency cycles.
-  const promptQueueRef = React.useRef<string[]>([]);
+  const promptQueueRef = React.useRef<QueuedPrompt[]>([]);
   promptQueueRef.current = promptQueue;
   const activeTools = useToolProgress(props.events);
   const [currentModel, setCurrentModel] = React.useState(props.config.model);
@@ -684,15 +692,15 @@ export function App(props: AppProps): React.JSX.Element {
   }, [overlays.active]);
 
   const handleSubmit = React.useCallback(
-    (raw: string): void => {
+    (raw: string, kind: PromptQueueKind = "follow-up"): void => {
       const value = raw.trim();
       if (value.length === 0) return;
       // Non-disruptive queue: if a turn is still streaming, push the new
-      // prompt onto the queue and clear the input so the user can keep
-      // typing. The drain-effect below submits queued prompts FIFO once
-      // `busy` flips false.
+      // prompt onto the queue (steer or follow-up) and clear the input so
+      // the user can keep typing. The drain-effect below applies steers
+      // first, then follow-ups, once `busy` flips false.
       if (busy) {
-        setPromptQueue((q) => [...q, value]);
+        setPromptQueue((q) => enqueuePrompt(q, value, kind).queue);
         setInput("");
         return;
       }
@@ -1121,11 +1129,12 @@ export function App(props: AppProps): React.JSX.Element {
   React.useEffect(() => {
     if (busy) return;
     if (promptQueue.length === 0) return;
-    const queue = promptQueue;
+    const drained = drainPromptQueue(promptQueue);
     setPromptQueue([]);
-    // Batch all queued prompts as separate user messages, then run
-    // the agent loop once for the whole batch.
-    for (const q of queue) {
+    // Batch all queued prompts as separate user messages (steers first,
+    // then follow-ups), then run the agent loop once for the whole batch.
+    for (const item of drained.ordered) {
+      const q = item.text;
       lastUserPromptRef.current = q;
       setPromptHistory((prev) => {
         const deduped = prev.filter((p) => p !== q);
@@ -1626,15 +1635,32 @@ export function App(props: AppProps): React.JSX.Element {
             onRequestUpgrade={handleUpgrade}
             inputFocus={inputFocus}
             queueLength={promptQueue.length}
+            keymap={props.config.keymap}
+            pasteThresholdBytes={props.config.input?.pasteThresholdBytes}
+            externalEditor={props.config.input?.externalEditor}
             onDequeueForEdit={(): void => {
               // Read from ref so we get the latest queue without capturing a
               // stale closure. Calling setInput inside a setState updater would
               // violate React's purity requirement for updater functions.
-              const q = promptQueueRef.current;
-              if (q.length === 0) return;
-              const last = q[q.length - 1];
-              setInput(last);
-              setPromptQueue((prev) => prev.slice(0, -1));
+              const res = recallLastPrompt(promptQueueRef.current);
+              if (!res.item) return;
+              setInput(res.item.text);
+              setPromptQueue(res.queue);
+            }}
+            onRemoveLastQueued={(): void => {
+              const res = removeLastPrompt(promptQueueRef.current);
+              if (!res.item) return;
+              setPromptQueue(res.queue);
+            }}
+            onEditorError={(message): void => {
+              setTranscript((prev) => [
+                ...prev,
+                {
+                  kind: "notice",
+                  id: randomUUID(),
+                  text: `External editor: ${message}`,
+                },
+              ]);
             }}
           />
           {healthResult !== null && !healthResult.allOk && (

@@ -36,6 +36,17 @@ import {
   PASTE_LINE_THRESHOLD,
   type PasteSegment,
 } from "./PasteCollapse.js";
+import {
+  KeymapMatcher,
+  inkKeyToEventName,
+  resolveKeymap,
+  type KeymapConfig,
+} from "../input/keymap.js";
+import {
+  PasteBurstDetector,
+  stripBracketedPasteMarkers,
+} from "../input/paste.js";
+import { editTextInExternalEditor } from "../input/external-editor.js";
 
 export interface InputBoxProps {
   value: string;
@@ -63,6 +74,16 @@ export interface InputBoxProps {
   queueLength?: number;
   /** Pop the last queued message back into the input for editing. */
   onDequeueForEdit?: () => void;
+  /** Remove the last queued message without editing it. */
+  onRemoveLastQueued?: () => void;
+  /** Configurable keymap (leader + binding overrides). */
+  keymap?: KeymapConfig;
+  /** UTF-8 byte threshold above which pastes collapse to a placeholder. */
+  pasteThresholdBytes?: number;
+  /** Optional external-editor command override (defaults to $VISUAL/$EDITOR). */
+  externalEditor?: string;
+  /** Called when the external editor fails to launch or exits non-zero. */
+  onEditorError?: (message: string) => void;
 }
 
 const CTRL_C_TIMEOUT_MS = 1500;
@@ -106,6 +127,21 @@ export function InputBox(props: InputBoxProps): React.JSX.Element {
   const pasteSegmentRef = React.useRef<PasteSegment | null>(null);
   const [pasteExpanded, setPasteExpanded] = React.useState(false);
   const prevValueRef = React.useRef<string>(props.value);
+  const resolvedKeymap = React.useMemo(
+    () => resolveKeymap(props.keymap),
+    [props.keymap],
+  );
+  const keymapMatcher = React.useMemo(
+    () => new KeymapMatcher(resolvedKeymap),
+    [resolvedKeymap],
+  );
+  const burstDetector = React.useMemo(
+    () =>
+      new PasteBurstDetector({
+        placeholderThresholdBytes: props.pasteThresholdBytes,
+      }),
+    [props.pasteThresholdBytes],
+  );
   // Prompt history recall: up arrow cycles backward through submitted
   // prompts (most recent first). Down arrow cycles forward, eventually
   // restoring the original unsubmitted input. Uses a cache map keyed by
@@ -220,18 +256,17 @@ export function InputBox(props: InputBoxProps): React.JSX.Element {
   }, [props.value, pasteSegment]);
 
   // Wrap onChange so we can detect paste bursts, strip raw DEL/BS chars,
-  // and strip pending `@` updates.
+  // and strip bracketed-paste markers that reach the buffer.
   const handleChange = React.useCallback(
-    (next: string): void => {
+    (rawNext: string): void => {
+      const next = stripBracketedPasteMarkers(rawNext);
       const prev = prevValueRef.current;
       const deltaChars = next.length - prev.length;
 
       // Detect paste BEFORE running the DEL/BS sanitizer. When the delta
-      // looks like a paste (>=200 added chars or >=4 lines), skip the
+      // looks like a paste (>=50 added chars or >=2 lines), skip the
       // DEL/BS stripper — those bytes are likely part of the pasted
-      // content, not terminal backspace artifacts. The thresholds here
-      // match PasteCollapse.tsx's detectPaste thresholds so the guard
-      // only arms for actual multi-tick pastes, not ordinary typing.
+      // content, not terminal backspace artifacts.
       const isPasteDelta =
         deltaChars >= PASTE_CHAR_THRESHOLD ||
         (deltaChars > 0 &&
@@ -263,45 +298,122 @@ export function InputBox(props: InputBoxProps): React.JSX.Element {
         sanitized = result;
       }
       prevValueRef.current = sanitized;
-      const seg = detectPaste(prev, sanitized);
-      if (seg !== null) {
-        // Multi-tick paste: when a follow-up chunk arrives during the
-        // paste guard window, merge it into the existing segment so the
-        // collapse covers the *entire* pasted block — not just the last
-        // chunk (which would leak earlier chunks as visible text).
-        const prevSeg = pasteSegmentRef.current;
-        if (prevSeg !== null && isGuardActive) {
-          const merged: PasteSegment = {
-            start: prevSeg.start,
-            end: Math.max(prevSeg.end, seg.end),
-            lines: prevSeg.lines + seg.lines,
-            chars: prevSeg.chars + seg.chars,
-          };
-          pasteSegmentRef.current = merged;
-          setPasteSegment(merged);
-        } else {
-          pasteSegmentRef.current = seg;
-          setPasteSegment(seg);
-        }
+      const burst = burstDetector.observe(prev, sanitized);
+      if (burst !== null) {
+        const segment: PasteSegment = {
+          start: burst.start,
+          end: burst.end,
+          lines: burst.lines,
+          chars: burst.chars,
+          bytes: burst.bytes,
+          collapsed: burst.collapsed || burst.lines >= 3,
+        };
+        pasteSegmentRef.current = segment;
+        setPasteSegment(segment);
         setPasteExpanded(false);
+      } else {
+        const seg = detectPaste(prev, sanitized);
+        if (seg !== null) {
+          const segment: PasteSegment = { ...seg, collapsed: true };
+          pasteSegmentRef.current = segment;
+          setPasteSegment(segment);
+          setPasteExpanded(false);
+        }
       }
       props.onChange(sanitized);
     },
-    [props.onChange],
+    [props.onChange, burstDetector],
+  );
+
+  const openExternalEditor = React.useCallback((): void => {
+    void editTextInExternalEditor(props.value, {
+      ...(props.externalEditor !== undefined
+        ? { editor: props.externalEditor }
+        : {}),
+    })
+      .then((res) => {
+        if (!res.changed) return;
+        prevValueRef.current = res.text;
+        props.onChange(res.text);
+        setPasteSegment(null);
+        setPasteExpanded(false);
+        setTextInputKey((k) => k + 1);
+      })
+      .catch((err: unknown) => {
+        const message = err instanceof Error ? err.message : String(err);
+        props.onEditorError?.(message);
+      });
+  }, [props.value, props.externalEditor, props.onChange, props.onEditorError]);
+
+  const dispatchKeymapCommand = React.useCallback(
+    (command: string): boolean => {
+      switch (command) {
+        case "prompt.editor":
+          openExternalEditor();
+          return true;
+        case "prompt.paste.toggle":
+          if (pasteSegment === null || pasteSegment.collapsed === false) {
+            return false;
+          }
+          setPasteExpanded((v) => !v);
+          setTextInputKey((k) => k + 1);
+          return true;
+        case "overlay.models":
+          if (!props.onRequestOverlay) return false;
+          props.onRequestOverlay("models");
+          return true;
+        case "overlay.help":
+          if (!props.onRequestOverlay) return false;
+          props.onRequestOverlay("help");
+          return true;
+        case "prompt.queue.recall":
+          if (
+            props.busy &&
+            props.value === "" &&
+            (props.queueLength ?? 0) > 0 &&
+            props.onDequeueForEdit
+          ) {
+            props.onDequeueForEdit();
+            setTextInputKey((k) => k + 1);
+            return true;
+          }
+          return false;
+        case "prompt.queue.remove":
+          if (props.busy && (props.queueLength ?? 0) > 0) {
+            props.onRemoveLastQueued?.();
+            return true;
+          }
+          return false;
+        case "app.quit":
+          exit();
+          return true;
+        default:
+          // Core prompt keys (submit/newline/history/clear/queue kinds)
+          // stay on the existing handlers below; the keymap still models
+          // them so users can rebind or disable them via config.
+          return false;
+      }
+    },
+    [
+      openExternalEditor,
+      pasteSegment,
+      props,
+      exit,
+    ],
   );
 
   // Always-active: Ctrl+Y must work even while agent is busy.
   // Also handles up-arrow dequeue-for-edit while busy — that key event can
   // never arrive in the focus-gated useInput below because focus=!busy.
   useInput(
-    (_ch, key) => {
-      if (key.ctrl && _ch === "y") {
+    (inputCh, key) => {
+      if (key.ctrl && inputCh === "y") {
         if (props.onRequestYoloToggle) props.onRequestYoloToggle();
         return;
       }
-      // Up arrow on empty input while busy: pull last queued message back for
-      // editing. Must live here (isActive: true) because the focus-gated handler
-      // below is inactive whenever busy=true.
+      // Up arrow / Alt+Up on empty input while busy: pull last queued
+      // message back for editing. Must live here (isActive: true) because
+      // the focus-gated handler below is inactive whenever busy=true.
       if (
         key.upArrow &&
         props.busy &&
@@ -312,6 +424,17 @@ export function InputBox(props: InputBoxProps): React.JSX.Element {
           props.onDequeueForEdit();
           setTextInputKey((k) => k + 1);
         }
+        return;
+      }
+      // Alt+Backspace removes the last queued message without editing.
+      if (
+        key.meta &&
+        key.backspace &&
+        props.busy &&
+        (props.queueLength ?? 0) > 0
+      ) {
+        props.onRemoveLastQueued?.();
+        return;
       }
     },
     { isActive: true },
@@ -319,6 +442,23 @@ export function InputBox(props: InputBoxProps): React.JSX.Element {
 
   useInput(
     (inputCh, key) => {
+      // Configurable keymap (leader chords, rebinds, preventDefault /
+      // fallthrough). Unhandled keys fall through to the built-in
+      // handlers below so stock behaviour is unchanged.
+      const eventName = inkKeyToEventName(inputCh, key);
+      if (eventName) {
+        const match = keymapMatcher.feed({
+          key: eventName,
+          mode: props.busy ? "busy" : "insert",
+        });
+        if (match.pending) return;
+        if (match.binding && match.command) {
+          const consumed = dispatchKeymapCommand(match.command);
+          if (consumed && match.preventDefault && !match.binding.fallthrough) {
+            return;
+          }
+        }
+      }
       // Up/down arrow cycle through prompt history (matching bash/zsh
       // muscle memory). Cache preserves every visited level including the
       // original unsubmitted input at index -1. While busy the always-active
@@ -363,7 +503,11 @@ export function InputBox(props: InputBoxProps): React.JSX.Element {
       }
 
       // Paste-collapsed mode special keys.
-      if (pasteSegment !== null && !pasteExpanded) {
+      if (
+        pasteSegment !== null &&
+        pasteSegment.collapsed !== false &&
+        !pasteExpanded
+      ) {
         if (key.return) {
           // Enter submits the full value (paste included).
           props.onSubmit(props.value);
@@ -443,7 +587,12 @@ export function InputBox(props: InputBoxProps): React.JSX.Element {
 
       // Paste-collapse toggle — bump key so ink-text-input remounts with
       // cursor at value.length (internal cursorOffset can drift otherwise).
-      if (key.ctrl && inputCh === "e" && pasteSegment !== null) {
+      if (
+        key.ctrl &&
+        inputCh === "e" &&
+        pasteSegment !== null &&
+        pasteSegment.collapsed !== false
+      ) {
         setPasteExpanded((v) => !v);
         setTextInputKey((k) => k + 1);
         return;
@@ -496,7 +645,10 @@ export function InputBox(props: InputBoxProps): React.JSX.Element {
   );
 
   const promptColour = props.busy ? palette.brand : palette.accent;
-  const collapsed = pasteSegment !== null && !pasteExpanded;
+  const collapsed =
+    pasteSegment !== null &&
+    pasteSegment.collapsed !== false &&
+    !pasteExpanded;
 
   return (
     <Box flexDirection="column">
@@ -530,7 +682,9 @@ export function InputBox(props: InputBoxProps): React.JSX.Element {
               [{vimModeLabel(vimState.mode)}]
             </Text>
           )}
-          {pasteSegment !== null && pasteExpanded && (
+          {pasteSegment !== null &&
+            pasteSegment.collapsed !== false &&
+            pasteExpanded && (
             <Text color={palette.textMuted} dimColor>
               [Pasted {pasteSegment.lines === 1 ? "1 line" : `${pasteSegment.lines} lines`} expanded · Ctrl+E collapse]
             </Text>

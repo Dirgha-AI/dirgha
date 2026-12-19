@@ -3,13 +3,20 @@
  * environment, and CLI flags. Results are cached on first read.
  */
 
-import { readFile, readlink } from "node:fs/promises";
+import { mkdir, readFile, readlink, writeFile } from "node:fs/promises";
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { createInterface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
 import { migrateDeprecatedModel } from "../intelligence/prices.js";
+import type { KeymapConfig } from "../tui/ink/input/keymap.js";
+import {
+  DEFAULT_INPUT_CONFIG,
+  resolveInputConfig,
+  type DirghaInputConfig,
+  type DirghaInputConfigInput,
+} from "../tui/ink/input/input-config.js";
 import {
   DEFAULT_MODULES_CONFIG,
   isValidLokahiMode,
@@ -204,6 +211,17 @@ export interface DirghaConfig {
    * `src/mcp/savvy-mcp.ts` rather than the merged project config.
    */
   savvy?: { enabled?: boolean };
+  /**
+   * Configurable TUI keymap: leader key plus binding overrides. See
+   * docs/CLI-INPUT.md for the binding model.
+   */
+  keymap?: KeymapConfig;
+  /**
+   * Input-layer settings: opt-in mouse mode (off by default), scroll
+   * tuning, paste placeholder threshold, bracketed paste and an optional
+   * external-editor command override.
+   */
+  input?: DirghaInputConfig;
 }
 
 const CURRENT_SCHEMA = 1;
@@ -226,6 +244,10 @@ export const DEFAULT_CONFIG: DirghaConfig = {
   sandboxNetworkAllowed: false,
   profile: "developer",
   modules: structuredClone(DEFAULT_MODULES_CONFIG),
+  input: {
+    ...DEFAULT_INPUT_CONFIG,
+    mouse: { ...DEFAULT_INPUT_CONFIG.mouse },
+  },
 };
 
 // ── Trust store for project-level config ──────────────────────────────
@@ -383,6 +405,64 @@ export async function loadConfig(
     }
   }
   return merged;
+}
+
+/** Path to the per-user config file (~/.dirgha/config.json). */
+export function userConfigPath(): string {
+  return join(homedir(), ".dirgha", "config.json");
+}
+
+/**
+ * Merge a partial patch into the user-level config.json, preserving
+ * unknown fields and existing settings. Used for keymap/input round-trip
+ * persistence and CLI config updates.
+ */
+export async function saveUserConfig(
+  partial: Partial<DirghaConfig>,
+): Promise<void> {
+  const path = userConfigPath();
+  await mkdir(join(homedir(), ".dirgha"), { recursive: true });
+  let existing: Record<string, unknown> = {};
+  try {
+    const text = await readFile(path, "utf8");
+    const parsed = JSON.parse(text) as unknown;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      existing = parsed as Record<string, unknown>;
+    }
+  } catch {
+    existing = {};
+  }
+  const merged: Record<string, unknown> = { ...existing };
+  for (const [key, value] of Object.entries(partial)) {
+    if (value !== undefined) merged[key] = value;
+  }
+  await writeFile(path, JSON.stringify(merged, null, 2) + "\n", {
+    encoding: "utf8",
+    mode: 0o600,
+  });
+}
+
+/**
+ * Read-modify-write the user config. The updater receives the raw user
+ * JSON (not defaults) and returns the fields to persist.
+ */
+export async function updateUserConfig(
+  updater: (current: Partial<DirghaConfig>) => Partial<DirghaConfig>,
+): Promise<Partial<DirghaConfig>> {
+  const path = userConfigPath();
+  let current: Partial<DirghaConfig> = {};
+  try {
+    const text = await readFile(path, "utf8");
+    const parsed = JSON.parse(text) as unknown;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      current = parsed as Partial<DirghaConfig>;
+    }
+  } catch {
+    current = {};
+  }
+  const next = updater(current);
+  await saveUserConfig(next);
+  return next;
 }
 
 async function readJson(path: string): Promise<Partial<DirghaConfig>> {
@@ -554,6 +634,9 @@ function validate(cfg: DirghaConfig): void {
   if (typeof cfg.sandboxNetworkAllowed !== "boolean") {
     cfg.sandboxNetworkAllowed = false;
   }
+  cfg.input = resolveInputConfig(
+    cfg.input as DirghaInputConfigInput | undefined,
+  );
 }
 
 function migrateConfigSchema(cfg: DirghaConfig): void {

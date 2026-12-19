@@ -17,6 +17,15 @@ import type { DirghaConfig } from "../../cli/config.js";
 import { App, VERSION } from "./App.js";
 import { renderLogoString } from "./components/Logo.js";
 import { minFlushMs } from "./is-small-terminal.js";
+import { resolveInputConfig } from "./input/input-config.js";
+import {
+  mouseDisableSequence,
+  mouseEnableSequence,
+} from "./input/mouse.js";
+import {
+  BRACKETED_PASTE_DISABLE,
+  BRACKETED_PASTE_ENABLE,
+} from "./input/paste.js";
 import {
   createDefaultSlashRegistry,
   registerBuiltinSlashCommands,
@@ -36,6 +45,81 @@ export {
 } from "./components/HelpOverlay.js";
 export { AtFileComplete } from "./components/AtFileComplete.js";
 export { PasteCollapseView, detectPaste } from "./components/PasteCollapse.js";
+export {
+  DEFAULT_KEY_BINDINGS,
+  DEFAULT_LEADER_KEY,
+  KeymapMatcher,
+  detectKeymapConflicts,
+  exportKeymapConfig,
+  inkKeyToEventName,
+  normalizeKey,
+  parseKeyChord,
+  resolveKeymap,
+  validateKeymap,
+  type InputMode,
+  type KeyBinding,
+  type KeyEvent,
+  type KeyEventKind,
+  type KeymapConfig,
+  type KeymapConflict,
+  type KeymapMatch,
+  type ResolvedKeyBinding,
+  type ResolvedKeymap,
+} from "./input/keymap.js";
+export {
+  BracketedPasteExtractor,
+  PasteBurstDetector,
+  PastePlaceholderStore,
+  createPastePlaceholder,
+  expandPlaceholders,
+  formatByteSize,
+  parseBracketedPasteStream,
+  shouldCollapsePaste,
+  stripBracketedPasteMarkers,
+  type PasteBurst,
+  type PasteBurstOptions,
+  type PastePlaceholder,
+  type PasteStreamEvent,
+} from "./input/paste.js";
+export {
+  PromptQueue,
+  drainPromptQueue,
+  editPromptAt,
+  enqueuePrompt,
+  recallLastPrompt,
+  recallPromptAt,
+  removeLastPrompt,
+  removePromptAt,
+  type DrainResult,
+  type PromptQueueKind,
+  type QueuedPrompt,
+} from "./input/prompt-queue.js";
+export {
+  EditorUnavailableError,
+  editTextInExternalEditor,
+  parseEditorCommand,
+  resolveEditorCommand,
+  type EditorCommand,
+  type ExternalEditorOptions,
+  type ExternalEditorResult,
+} from "./input/external-editor.js";
+export {
+  DEFAULT_MOUSE_CONFIG,
+  MOUSE_DISABLE_SEQUENCE,
+  MOUSE_ENABLE_SEQUENCE,
+  mouseDisableSequence,
+  mouseEnableSequence,
+  resolveMouseConfig,
+  scrollLinesForWheel,
+  type MouseConfig,
+} from "./input/mouse.js";
+export {
+  DEFAULT_INPUT_CONFIG,
+  DEFAULT_PASTE_THRESHOLD_BYTES,
+  resolveInputConfig,
+  type DirghaInputConfig,
+  type DirghaInputConfigInput,
+} from "./input/input-config.js";
 export {
   applyVimKey,
   createVimState,
@@ -78,9 +162,20 @@ export async function runInkTUI(opts: RunInkTUIOptions): Promise<void> {
   await registerBuiltinSlashCommands(slashRegistry);
 
   const useAltBuffer = opts.config.alternateBuffer !== false;
+  const inputConfig = resolveInputConfig(opts.config.input);
+  const mouseEnabled = inputConfig.mouse.enabled;
+  const bracketedPasteEnabled = inputConfig.bracketedPaste;
 
   if (useAltBuffer) {
     process.stdout.write("\x1b[?1049h");
+  }
+  if (process.stdout.isTTY) {
+    if (bracketedPasteEnabled) {
+      process.stdout.write(BRACKETED_PASTE_ENABLE);
+    }
+    if (mouseEnabled) {
+      process.stdout.write(mouseEnableSequence(inputConfig.mouse));
+    }
   }
 
   // Emit the brand logo to stdout BEFORE Ink mounts. Keeping the logo
@@ -100,6 +195,14 @@ export async function runInkTUI(opts: RunInkTUIOptions): Promise<void> {
   }
 
   const restore = (): void => {
+    if (process.stdout.isTTY) {
+      if (mouseEnabled) {
+        process.stdout.write(mouseDisableSequence(inputConfig.mouse));
+      }
+      if (bracketedPasteEnabled) {
+        process.stdout.write(BRACKETED_PASTE_DISABLE);
+      }
+    }
     if (useAltBuffer) {
       process.stdout.write("\x1b[?1049l");
     }

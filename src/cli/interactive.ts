@@ -48,6 +48,7 @@ import { isAutoApprove } from "../context/mode.js";
 import { createErrorClassifier } from "../intelligence/error-classifier.js";
 import { SubagentDelegator } from "../subagents/delegator.js";
 import { LoopDetector } from "../subagents/loop-detector.js";
+import { PromptQueue } from "../tui/ink/input/prompt-queue.js";
 
 export interface InteractiveOptions {
   registry: ToolRegistry;
@@ -88,6 +89,7 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
 
   let currentModel = opts.config.model;
   let isProcessing = false;
+  const promptQueue = new PromptQueue();
 
   // Audit writer: produces entries the `dirgha audit` reader can show.
   // Same shape as the one-shot path in cli/main.ts — kept inline so the
@@ -203,7 +205,18 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
   });
 
   rl.on("line", (line) => {
-    if (isProcessing) return;
+    if (isProcessing) {
+      const item = promptQueue.enqueueFollowUp(line);
+      if (item) {
+        process.stdout.write(
+          style(
+            currentTheme.muted,
+            `\n[queued ${promptQueue.size}] ${item.text.slice(0, 80)}\n`,
+          ),
+        );
+      }
+      return;
+    }
     void handleLine(line);
   });
   rl.on("close", () => {
@@ -474,6 +487,13 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
       rl.prompt();
     } finally {
       isProcessing = false;
+      const next = promptQueue.dequeue();
+      if (next) {
+        process.stdout.write(
+          style(currentTheme.muted, `\n[queued] ${next.text}\n`),
+        );
+        void handleLine(next.text);
+      }
     }
   };
 }

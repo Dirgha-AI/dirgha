@@ -1,5 +1,30 @@
 # Dirgha CLI - Changelog
 
+## [Unreleased]
+
+### Added
+
+- **CLI input layer & keybinds** (`src/tui/ink/input/`, `docs/CLI-INPUT.md`)
+  - Configurable keymap with leader-key chords, modes (`global`/`insert`/
+    `normal`/`busy`/`overlay`), `preventDefault`/`fallthrough`, press/release
+    events, disabled commands, default bindings, conflict detection, and
+    canonical config export/import round-trip (`keymap` in config.json).
+  - Opt-in mouse reporting (off by default) plus scroll tuning
+    (`input.mouse.enabled`, `scrollSpeed`, `scrollAcceleration`) and
+    bracketed-paste mode toggling.
+  - Paste pipeline: incremental bracketed-paste extractor (handles split
+    escape sequences, 1 KB and 100 KB pastes), multi-tick paste-burst
+    detector, and compact placeholders with expand above a configurable byte
+    threshold (`input.pasteThresholdBytes`, default 8 KB).
+  - Prompt queue for steer/follow-up submissions during active turns with
+    recall, edit, remove, deterministic steer-first drain, and readline-path
+    queueing.
+  - External editor (`Ctrl+G` / `$VISUAL` / `$EDITOR`) using a private temp
+    file and `shell: false` argv parsing (no shell injection).
+- Tests: `src/tui/__tests__/input-paste.test.ts`,
+  `input-keymap.test.ts`, `input-config-mouse.test.ts`,
+  `input-queue-editor.test.ts`.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.

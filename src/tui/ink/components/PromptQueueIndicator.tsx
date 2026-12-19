@@ -15,7 +15,7 @@ import { Box, Text } from 'ink';
 import { useTheme } from '../theme-context.js';
 
 interface Props {
-  queued: string[];
+  queued: ReadonlyArray<string | { text: string; kind?: string }>;
 }
 
 const MAX_VISIBLE = 3;
@@ -35,7 +35,7 @@ export function PromptQueueIndicator(props: Props): React.JSX.Element | null {
       </Text>
       {visible.map((p, i) => (
         <Text key={i} color={palette.textMuted}>
-          {'  '}• {truncate(p)}
+          {'  '}• {queueLabel(p)}
         </Text>
       ))}
       {overflow > 0 && (
@@ -45,6 +45,12 @@ export function PromptQueueIndicator(props: Props): React.JSX.Element | null {
       )}
     </Box>
   );
+}
+
+function queueLabel(item: string | { text: string; kind?: string }): string {
+  if (typeof item === "string") return truncate(item);
+  const prefix = item.kind === "steer" ? "steer: " : "";
+  return `${prefix}${truncate(item.text)}`;
 }
 
 function truncate(s: string): string {
