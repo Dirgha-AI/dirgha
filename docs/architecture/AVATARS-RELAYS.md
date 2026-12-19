@@ -9,10 +9,12 @@ candidate, the loop keeps the best artifact, and the next leg starts fresh. A
 targets and shares only the best artifact and score.
 
 **Status:** this page is the reference contract for relay mode. P0 (single-slot
-relay on the durable runner) is landing on a separate branch and is not present
-on the branch carrying this document. P1 (swarm slots, reviewer, approval gates,
-surfaces) and P2 (hardening, receipts, Captain integration) are roadmap designs,
-not implemented behavior.
+relay on the durable runner) is implemented: the schema, `/avatar-relays`
+routes, host evaluator, clean-workspace leg brief, runner `relay-leg` and
+`relay-artifact` endpoints, and the deterministic benchmark harness live under
+`packages/control-plane` and `bench/relay-swarm`. P1 (swarm slots, reviewer,
+approval gates, surfaces) and P2 (hardening, receipts, Captain integration) are
+roadmap designs, not implemented behavior.
 
 ## Motivation
 
