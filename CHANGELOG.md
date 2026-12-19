@@ -1,5 +1,32 @@
 # Dirgha CLI - Changelog
 
+## [Unreleased]
+
+### Added
+
+- Context compaction v2 (`src/context/compaction.ts`): threshold, overflow,
+  and manual `/compact` share one contract that preserves the system prompt,
+  a SHA-256 tool-schema digest, and an anchored structured progress ledger;
+  results report `tokensBefore`, `tokensAfter`, `tokensSaved`, and trigger.
+  Summariser failure falls back to the anchored ledger rather than a
+  prose-only summary. `buildResumeContext` builds a fresh-agent resume
+  context from summary + ledger alone.
+- Anchored progress ledger (`src/context/progress-ledger.ts`): schema-versioned
+  `progress.json` (`~/.dirgha/progress/<sessionId>/progress.json`) holding
+  goal, constraints, decisions, artifacts, next step, and open questions.
+  Deterministically updated by `runAgentLoop`, written atomically, survives
+  restart, and rejects malformed or unknown-version documents.
+- REPL `/compact` now performs a real forced compaction using the same
+  contract and rewrites the live history; `dirgha compact` validates the
+  session ledger and records trigger, token accounting, and ledger snapshot
+  in the session log.
+- Architecture note: `docs/architecture/CONTEXT-COMPACTION.md`.
+
+### Verified
+
+- Targeted vitest suites for compaction v1/v2, progress ledger schema and
+  restart, and agent-loop ledger updates; root `tsc --noEmit` clean.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.
