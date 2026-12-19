@@ -10,6 +10,7 @@ import { join, basename } from 'node:path';
 import type { SlashCommand } from './types.js';
 import { branchSession } from '../../context/branch.js';
 import { renameSession } from '../../state/index.js';
+import { renameSessionTitle } from '../../context/session-fork.js';
 
 function _sessionPath(id: string): string {
   if (!id || basename(id) !== id || id.includes('\0')) {
@@ -40,8 +41,14 @@ export const sessionCommand: SlashCommand = {
       const id = args[1];
       const title = args.slice(2).join(" ");
       if (!id || !title) return `Missing argument.\n${usage()}`;
-      const ok = await renameSession(id, title);
-      if (!ok) return `Session "${id}" not found.`;
+      const store = ctx.getSessionStore();
+      const target = id === ctx.sessionId ? ctx.getSession() : await store?.open(id);
+      if (target) {
+        await renameSessionTitle(target, title);
+      } else {
+        const ok = await renameSession(id, title);
+        if (!ok) return `Session "${id}" not found.`;
+      }
       return `Session "${id.slice(0, 12)}…" renamed to "${title}".`;
     }
 

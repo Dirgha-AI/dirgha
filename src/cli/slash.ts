@@ -9,7 +9,7 @@ import type { Token } from "../integrations/device-auth.js";
 import type { Mode } from "../context/mode.js";
 import type { ThemeName } from "../tui/theme.js";
 import type { Session, SessionStore } from "../context/session.js";
-import type { Provider } from "../kernel/types.js";
+import type { Message, Provider } from "../kernel/types.js";
 import { PRICES } from "../intelligence/prices.js";
 
 export interface SlashContext {
@@ -64,6 +64,12 @@ export interface SlashContext {
   getProvider(): Provider | null;
   /** Model used for background summaries (e.g. branch summarisation). */
   getSummaryModel(): string;
+  /** Workspace directory used for turn checkpoints / rewind. */
+  cwd?: string;
+  /** Replace the live REPL history after /rewind or session switch. */
+  reloadHistory?(messages: Message[]): void;
+  /** Switch the active session in the REPL (used by /fork, /clone, /resume). */
+  switchSession?(id: string): Promise<string>;
 }
 
 export type SlashHandler = (

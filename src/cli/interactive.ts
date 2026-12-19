@@ -20,7 +20,8 @@ import { resolveSandboxPolicy } from "../safety/sandbox/policy.js";
 import { renderStreamingEvents } from "../tui/renderer.js";
 import { getTheme, style, type Theme, type ThemeName } from "../tui/theme.js";
 import { createTuiApprovalBus } from "../tui/approval.js";
-import type { SessionStore, Session } from "../context/session.js";
+import { formatSessionPicker, type SessionStore, type Session } from "../context/session.js";
+import { recordTurnCheckpoint } from "../context/workspace-checkpoints.js";
 import { maybeCompact } from "../context/compaction.js";
 import { contextWindowFor, findPrice } from "../intelligence/prices.js";
 import { routeModel } from "../providers/dispatch.js";
@@ -62,7 +63,8 @@ export interface InteractiveOptions {
 
 export async function runInteractive(opts: InteractiveOptions): Promise<void> {
   const sessionId = randomUUID();
-  const session = await opts.sessions.create(sessionId);
+  let activeSessionId: string = sessionId;
+  let activeSession: Session = await opts.sessions.create(sessionId);
   // Register in unified state index (fire-and-forget, never blocks).
   void registerSession(sessionId, opts.config.model);
   if (opts.taskDelegatorRef) {
@@ -152,7 +154,7 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
       totals.cachedTokens += cached;
       totals.costUsd += turnCost;
       try {
-        await session.append({
+        await activeSession.append({
           type: "usage",
           ts: new Date().toISOString(),
           usage: {
@@ -207,8 +209,8 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
     void handleLine(line);
   });
   rl.on("close", () => {
-    session.close();
-    void closeSession(sessionId);
+    activeSession.close();
+    void closeSession(activeSessionId);
     process.exit(0);
   });
 
@@ -224,8 +226,8 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
   const gracefulShutdown = (): void => {
     restoreTerminal();
     try {
-      session.close();
-      void closeSession(sessionId);
+      activeSession.close();
+      void closeSession(activeSessionId);
     } catch {
       /* best-effort */
     }
@@ -282,7 +284,7 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
 
       if (line.startsWith("/")) {
         const ctx = buildSlashCtx({
-          session,
+          session: activeSession,
           opts,
           modelRef: {
             get model() {
@@ -335,6 +337,23 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
           },
           providerForCurrent: () => opts.providers.forModel(currentModel),
           summaryModel: opts.config.summaryModel,
+          switchSession: async (id: string): Promise<string> => {
+            const next = await opts.sessions.open(id);
+            if (!next) return `Session ${id} not found.`;
+            try { activeSession.close(); } catch { /* best-effort */ }
+            void closeSession(activeSessionId);
+            activeSession = next;
+            activeSessionId = id;
+            void registerSession(id, currentModel);
+            const msgs = await next.messages();
+            history.length = 0;
+            history.push(...msgs.filter((m) => m.role !== "system"));
+            return `Switched to session ${id} (${msgs.length} message${msgs.length === 1 ? "" : "s"}).`;
+          },
+          reloadHistory: (messages: Message[]): void => {
+            history.length = 0;
+            history.push(...messages.filter((m) => m.role !== "system"));
+          },
         });
         try {
           const result = await slash.dispatch(line, ctx);
@@ -356,7 +375,17 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
         : [...history];
       turnHistory.push({ role: "user", content: line });
       history.push({ role: "user", content: line });
-      await session.append({
+      try {
+        await recordTurnCheckpoint(activeSession, {
+          cwd: opts.cwd,
+          label: line,
+        });
+      } catch (err) {
+        process.stderr.write(
+          `[checkpoint] skipped: ${err instanceof Error ? err.message : String(err)}\n`,
+        );
+      }
+      await activeSession.append({
         type: "message",
         ts: new Date().toISOString(),
         message: { role: "user", content: line },
@@ -374,7 +403,7 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
       const executor = createToolExecutor({
         registry: opts.registry,
         cwd: opts.cwd,
-        sessionId,
+        sessionId: activeSessionId,
         permission,
         // Mode may have been toggled live via /sandbox; the network
         // opt-in stays at its config/CLI value for the session.
@@ -408,7 +437,7 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
       process.once("SIGINT", sigintHandler);
       try {
         const result = await runAgentLoop({
-          sessionId,
+          sessionId: activeSessionId,
           model: currentModel,
           messages: turnHistory,
           tools: sanitized.definitions,
@@ -421,7 +450,7 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
           signal: abortController.signal,
           errorClassifier: createErrorClassifier(),
           loopDetector,
-          session,
+          session: activeSession,
           ...(composedHooks !== undefined ? { hooks: composedHooks } : {}),
           // Per-model compaction trigger: 75 % of the model's actual
           // context window beats a static 120k cap (which over-compacts
@@ -438,7 +467,7 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
                   summarizer: provider,
                   summaryModel: opts.config.summaryModel,
                 },
-                session,
+                activeSession,
               )
             ).messages,
         });
@@ -447,7 +476,7 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
         history.length = 0;
         history.push(...result.messages.filter((m) => m.role !== "system"));
         for (const msg of result.messages.slice(initialCount)) {
-          await session.append({
+          await activeSession.append({
             type: "message",
             ts: new Date().toISOString(),
             message: msg,
@@ -492,6 +521,8 @@ interface SlashCtxArgs {
   sandboxRef: { mode: "off" | "auto" | "strict" };
   providerForCurrent: () => Provider;
   summaryModel: string;
+  switchSession: (id: string) => Promise<string>;
+  reloadHistory: (messages: Message[]) => void;
 }
 
 function buildSlashCtx(a: SlashCtxArgs): SlashContext {
@@ -521,9 +552,14 @@ function buildSlashCtx(a: SlashCtxArgs): SlashContext {
         "  /theme [dark|light|none]  Change TUI theme",
         "  /compact           Manually compact history",
         "  /clear             Clear transcript (keeps session on disk)",
+        "  /resume [id]       Resume picker / load a saved session",
+        "  /rename <title>    Name the current session",
         "  /session list      List saved sessions",
         "  /session load <id> Load a session",
         "  /session branch <name>  Branch current session with a summary",
+        "  /rewind [turn|id]  Restore workspace + transcript to a turn checkpoint",
+        "  /fork [name]       Fork current session (parent stays intact)",
+        "  /clone [name]      Clone current session",
         "  /skills            List skills available for this turn",
         "  /cost              Show cumulative usage",
         "  /login             Sign in via device-code flow",
@@ -545,39 +581,8 @@ function buildSlashCtx(a: SlashCtxArgs): SlashContext {
       );
     },
     async listSessions(): Promise<string> {
-      const ids = await a.opts.sessions.list();
-      if (ids.length === 0) return "(no saved sessions)";
-
-      const { stat: fstat } = await import("node:fs/promises");
-      const { join: pjoin } = await import("node:path");
-      const { homedir: hd } = await import("node:os");
-
-      const sessDir = pjoin(hd(), ".dirgha", "sessions");
-      const withMtime = await Promise.all(
-        ids.map(async (id) => {
-          try {
-            const s = await fstat(pjoin(sessDir, `${id}.jsonl`));
-            return { id, mtime: s.mtime };
-          } catch {
-            return { id, mtime: new Date(0) };
-          }
-        }),
-      );
-
-      withMtime.sort((x, y) => y.mtime.getTime() - x.mtime.getTime());
-      const shown = withMtime.slice(0, 20);
-
-      const lines = shown.map(({ id, mtime }) => {
-        const d = mtime.toISOString().slice(0, 16).replace("T", " ");
-        return `  ${d}  ${id.slice(0, 8)}…`;
-      });
-
-      if (ids.length > 20) {
-        lines.push(
-          `  (showing 20 of ${ids.length} — use /session load <full-id> to restore)`,
-        );
-      }
-      return lines.join("\n");
+      const summaries = await a.opts.sessions.listSummaries();
+      return formatSessionPicker(summaries, 20);
     },
     async loadSession(id: string): Promise<string> {
       const next = await a.opts.sessions.open(id);
@@ -637,6 +642,13 @@ function buildSlashCtx(a: SlashCtxArgs): SlashContext {
       process.stdout.write(
         `\n  Run: dirgha keys set ${keyName} <your-key>\n\n`,
       );
+    },
+    cwd: a.opts.cwd,
+    reloadHistory(messages: Message[]): void {
+      a.reloadHistory(messages);
+    },
+    switchSession(id: string): Promise<string> {
+      return a.switchSession(id);
     },
   };
 }

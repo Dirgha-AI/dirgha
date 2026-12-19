@@ -17,10 +17,11 @@ export const resumeCommand: SlashCommand = {
       return [
         'Usage: /resume <session-id>',
         '',
-        'Available sessions:',
+        'Resume picker (updated / name / id):',
         list,
       ].join('\n');
     }
+    if (ctx.switchSession) return ctx.switchSession(id);
     return ctx.loadSession(id);
   },
 };
