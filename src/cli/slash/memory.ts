@@ -6,6 +6,8 @@
  */
 
 import { createMemoryStore, type MemoryType } from '../../context/memory.js';
+import { MemoryWriteBlockedError, resolveMemoryPolicy } from '../../context/memory-policy.js';
+import { loadConfig } from '../config.js';
 import type { SlashCommand } from './types.js';
 
 const VALID_TYPES: MemoryType[] = ['user', 'feedback', 'project', 'reference'];
@@ -27,7 +29,9 @@ export const memoryCommand: SlashCommand = {
   name: 'memory',
   description: 'Inspect or edit long-term memory in ~/.dirgha/memory',
   async execute(args) {
-    const store = createMemoryStore();
+    const config = await loadConfig(process.cwd());
+    const policy = resolveMemoryPolicy({ config, env: process.env });
+    const store = createMemoryStore({ policy });
     const op = args[0] ?? 'list';
 
     if (op === 'list') {
@@ -64,15 +68,20 @@ export const memoryCommand: SlashCommand = {
       const [, id, ...descParts] = args;
       if (!id) return `Missing id.\n${usage()}`;
       const now = new Date().toISOString();
-      await store.upsert({
-        id,
-        type: 'user',
-        name: id,
-        description: descParts.join(' ') || '(no description)',
-        body: '',
-        createdAt: now,
-        updatedAt: now,
-      });
+      try {
+        await store.upsert({
+          id,
+          type: 'user',
+          name: id,
+          description: descParts.join(' ') || '(no description)',
+          body: '',
+          createdAt: now,
+          updatedAt: now,
+        });
+      } catch (error) {
+        if (error instanceof MemoryWriteBlockedError) return error.message;
+        throw error;
+      }
       return `Added memory "${id}". Edit ~/.dirgha/memory/${id}.md to fill the body.`;
     }
 
@@ -81,7 +90,12 @@ export const memoryCommand: SlashCommand = {
       if (!id) return `Missing id.\n${usage()}`;
       const existing = await store.get(id);
       if (!existing) return `Memory "${id}" not found.`;
-      await store.remove(id);
+      try {
+        await store.remove(id);
+      } catch (error) {
+        if (error instanceof MemoryWriteBlockedError) return error.message;
+        throw error;
+      }
       return `Removed "${id}".`;
     }
 
@@ -93,7 +107,12 @@ export const memoryCommand: SlashCommand = {
       }
       const entry = await store.get(id);
       if (!entry) return `Memory "${id}" not found.`;
-      await store.upsert({ ...entry, type: typeArg as MemoryType });
+      try {
+        await store.upsert({ ...entry, type: typeArg as MemoryType });
+      } catch (error) {
+        if (error instanceof MemoryWriteBlockedError) return error.message;
+        throw error;
+      }
       return `Memory "${id}" now has type ${typeArg}.`;
     }
 

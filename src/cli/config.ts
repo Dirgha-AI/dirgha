@@ -204,6 +204,12 @@ export interface DirghaConfig {
    * `src/mcp/savvy-mcp.ts` rather than the merged project config.
    */
   savvy?: { enabled?: boolean };
+  /**
+   * Long-term memory policy. Writes are opt-in (default false) and
+   * secret/PII redaction is on by default. Override via
+   * DIRGHA_MEMORY_WRITES=1 / DIRGHA_MEMORY_REDACT=0.
+   */
+  memory?: { writes?: boolean; redact?: boolean };
 }
 
 const CURRENT_SCHEMA = 1;
@@ -226,6 +232,7 @@ export const DEFAULT_CONFIG: DirghaConfig = {
   sandboxNetworkAllowed: false,
   profile: "developer",
   modules: structuredClone(DEFAULT_MODULES_CONFIG),
+  memory: { writes: false, redact: true },
 };
 
 // ── Trust store for project-level config ──────────────────────────────

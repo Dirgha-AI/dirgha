@@ -47,6 +47,7 @@ import { loadToken } from "../integrations/device-auth.js";
 import { raceSignals } from "./abort-utils.js";
 import { isJsonParseFailure } from "../utils/json-repair.js";
 import { StableLoopGuard } from '../subagents/loop-guard.js';
+import { createSystemRuntime, type RunRuntime } from "./runtime.js";
 
 export interface AgentLoopConfig {
   sessionId: string;
@@ -116,6 +117,12 @@ export interface AgentLoopConfig {
    * caller to flush everything at the end of runAgentLoop.
    */
   session?: Session;
+  /**
+   * Injectable clock and RNG. Defaults to the wall clock. Replay and eval
+   * fixtures pass a deterministic runtime so timestamps, turn ids and
+   * durations are byte-identical across runs.
+   */
+  runtime?: RunRuntime;
 }
 
 // ── History repair helpers ────────────────────────────────────────────────────
@@ -422,6 +429,7 @@ function _recoverMinimalContext(history: Message[]): Message[] {
 
 export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
   const events = cfg.events;
+  const runtime = cfg.runtime ?? createSystemRuntime();
   const history: Message[] = [...cfg.messages];
   const totals: UsageTotal = {
     inputTokens: 0,
@@ -513,7 +521,7 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
       }
 
       turnCount = turnIndex + 1;
-      const turnId = `t${turnIndex}-${Date.now().toString(36)}`;
+      const turnId = `t${turnIndex}-${runtime.now().toString(36)}`;
       events.emit({ type: "turn_start", turnId, turnIndex });
 
       // Reset per-turn: each turn starts with a fresh compaction attempt budget
@@ -597,7 +605,7 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
           // SURVIVED compaction (or now() if the compacted history is empty).
           // Best-effort: don't block compaction on session write.
           if (cfg.session) {
-            const keptFrom = new Date().toISOString();
+            const keptFrom = runtime.iso();
             const droppedCount = history.length - compacted.length;
             void cfg.session.append({
               type: 'compaction',
@@ -933,7 +941,7 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
         history.push(assembled.message);
         _localLoopGuard.observeMessage(assembled.message);
         if (cfg.session) {
-          void cfg.session.append({ type: "message", ts: new Date().toISOString(), message: assembled.message });
+          void cfg.session.append({ type: "message", ts: runtime.iso(), message: assembled.message });
         }
       }
       try {
@@ -994,7 +1002,7 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
       if (cfg.session) {
         const toolResultMessages = appended.slice(historyLenBeforeResults);
         for (const toolResultMsg of toolResultMessages) {
-          void cfg.session.append({ type: "message", ts: new Date().toISOString(), message: toolResultMsg });
+          void cfg.session.append({ type: "message", ts: runtime.iso(), message: toolResultMsg });
         }
       }
 
@@ -1056,6 +1064,7 @@ async function executeToolCalls(
   cfg: AgentLoopConfig,
   events: EventStream,
 ): Promise<Array<{ call: ToolCall; result: ToolResult }>> {
+  const runtime = cfg.runtime ?? createSystemRuntime();
   const run = async (
     call: ToolCall,
   ): Promise<{ call: ToolCall; result: ToolResult }> => {
@@ -1226,7 +1235,7 @@ async function executeToolCalls(
       toolTimeoutCtrl.signal,
     );
 
-    const started = Date.now();
+    const started = runtime.now();
     let result: ToolResult;
     let toolTimedOut = false;
     try {
@@ -1263,13 +1272,13 @@ async function executeToolCalls(
         id: call.id,
         output: result.content,
         isError: result.isError,
-        durationMs: Date.now() - started,
+        durationMs: runtime.now() - started,
         ...(result.metadata !== undefined ? { metadata: result.metadata } : {}),
       });
       return { call: { ...call, input }, result };
     }
 
-    const durationMs = Date.now() - started;
+    const durationMs = runtime.now() - started;
     let afterResult: ToolResult = result!;
     try {
       afterResult =
