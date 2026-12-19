@@ -27,6 +27,12 @@ import type {
   ApprovalBus,
   ErrorClassifier,
   AgentHooks,
+  LoopPattern,
+  LoopBudget,
+  LoopCheckpoint,
+  EscalationArtifact,
+  LoopProgress,
+  BudgetCapKind,
 } from "./types.js";
 import type { EventStream } from "./event-stream.js";
 import type { Session } from "../context/session.js";
@@ -46,7 +52,7 @@ import { pushAuditEntries } from "../telemetry/gateway-push.js";
 import { loadToken } from "../integrations/device-auth.js";
 import { raceSignals } from "./abort-utils.js";
 import { isJsonParseFailure } from "../utils/json-repair.js";
-import { StableLoopGuard } from '../subagents/loop-guard.js';
+import { StableLoopGuard, type LoopGuardConfig } from '../subagents/loop-guard.js';
 
 export interface AgentLoopConfig {
   sessionId: string;
@@ -93,6 +99,18 @@ export interface AgentLoopConfig {
     isLoopDetected(): boolean;
     reason(): string | null;
   };
+  /**
+   * Threshold overrides for the built-in loop guard. Defaults detect 5
+   * identical tool calls, 2 identical refusals/errors, 3 stagnant turns, and
+   * 3 consecutive turns without a successful tool call.
+   */
+  loopGuard?: Partial<LoopGuardConfig>;
+  /** Hard token/time/step/tool-call caps for this run. */
+  budget?: LoopBudget;
+  /** Injectable clock (ms since epoch) for deterministic time caps. */
+  clock?: () => number;
+  /** Optional sink invoked with the escalation artifact after it is emitted. */
+  onEscalation?: (artifact: EscalationArtifact) => void | Promise<void>;
   /**
    * Ordered list of fallback models for autonomous sessions. When the
    * primary model returns a "model_not_found" or "deprecated" error,
@@ -433,24 +451,289 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
   const signal = cfg.signal ?? loopController.signal;
   cfg.signal = signal;
   const maxTurns = Math.max(1, Math.min(1000, cfg.maxTurns));
+  const clock = cfg.clock ?? (() => Date.now());
+  const loopStartedAt = clock();
   let stopReason: StopReason = "end_turn";
   let turnCount = 0;
+  let stepCount = 0;
+  let toolCallCount = 0;
   let retriesForTurn = 0;
   let _compactedThisTurn = false; // guards against infinite compact→retry→compact loops
   let _lastCompactionTurnIndex = -Infinity;
   let _historyRepairLevel = 0;   // 0=clean, 1=sanitized, 2=tool-stripped, 3=truncated
   let _fallbackIndex = 0;        // index into cfg.fallbackModels for autonomous failover
+  let finalCheckpoint: LoopCheckpoint | undefined;
+  let finalEscalation: EscalationArtifact | undefined;
+  let stopDetail: AgentResult["stopDetail"];
+  const budget: LoopBudget = cfg.budget ?? {};
+  const finiteCap = (value: number | undefined): number | undefined =>
+    typeof value === "number" && Number.isFinite(value) && value >= 0
+      ? value
+      : undefined;
+  const caps = {
+    maxTokens: finiteCap(budget.maxTokens),
+    maxInputTokens: finiteCap(budget.maxInputTokens),
+    maxOutputTokens: finiteCap(budget.maxOutputTokens),
+    maxCostUsd: finiteCap(budget.maxCostUsd),
+    maxSteps: finiteCap(budget.maxSteps),
+    maxToolCalls: finiteCap(budget.maxToolCalls),
+    maxWallClockMs: finiteCap(budget.maxWallClockMs),
+  };
   // Unified loop guard observes every (call, result) pair. Replaces the
   // previous dual mechanism of REFUSAL_ABORT_THRESHOLD + content-prefix
-  // dedupe. The guard internally tracks four patterns: repeated tool
-  // calls, identical refusals, identical refusal content, and output
-  // stagnation across turns. Reset between prompts by callers.
+  // dedupe. The guard tracks repeated tool calls, identical refusals,
+  // identical error text, identical refusal content, output stagnation,
+  // and consecutive no-progress turns. Thresholds are configurable via
+  // cfg.loopGuard for callers that need a tighter or looser N.
+  const guardOverrides: Partial<LoopGuardConfig> = {};
+  if (cfg.loopGuard) {
+    for (const key of [
+      "maxRepeatedToolCalls",
+      "maxTurnsWithoutProgress",
+      "maxIdenticalRefusals",
+      "maxIdenticalContentRepeats",
+      "contentPrefixLen",
+      "maxIdenticalErrors",
+      "maxNoProgressTurns",
+    ] as const) {
+      const value = cfg.loopGuard[key];
+      if (typeof value === "number" && Number.isFinite(value) && value > 0) {
+        guardOverrides[key] = value;
+      }
+    }
+  }
   const _localLoopGuard = new StableLoopGuard({
     maxRepeatedToolCalls: 5,
     maxTurnsWithoutProgress: 3,
     maxIdenticalRefusals: 2,
     maxIdenticalContentRepeats: 2,
+    maxIdenticalErrors: 2,
+    maxNoProgressTurns: 3,
+    ...guardOverrides,
   });
+  const makeProgress = (): LoopProgress => ({
+    turnCount,
+    stepCount,
+    toolCallCount,
+    messageCount: history.length,
+    usage: { ...totals },
+  });
+  const checkBudget = ():
+    | { cap: BudgetCapKind; limit: number; actual: number; message: string }
+    | undefined => {
+    const totalTokens = totals.inputTokens + totals.outputTokens;
+    if (caps.maxTokens !== undefined && totalTokens >= caps.maxTokens) {
+      return {
+        cap: "tokens",
+        limit: caps.maxTokens,
+        actual: totalTokens,
+        message: `token budget reached (${totalTokens}/${caps.maxTokens})`,
+      };
+    }
+    if (caps.maxInputTokens !== undefined && totals.inputTokens >= caps.maxInputTokens) {
+      return {
+        cap: "input_tokens",
+        limit: caps.maxInputTokens,
+        actual: totals.inputTokens,
+        message: `input-token budget reached (${totals.inputTokens}/${caps.maxInputTokens})`,
+      };
+    }
+    if (caps.maxOutputTokens !== undefined && totals.outputTokens >= caps.maxOutputTokens) {
+      return {
+        cap: "output_tokens",
+        limit: caps.maxOutputTokens,
+        actual: totals.outputTokens,
+        message: `output-token budget reached (${totals.outputTokens}/${caps.maxOutputTokens})`,
+      };
+    }
+    if (caps.maxCostUsd !== undefined && totals.costUsd >= caps.maxCostUsd) {
+      return {
+        cap: "cost",
+        limit: caps.maxCostUsd,
+        actual: totals.costUsd,
+        message: `cost budget reached ($${totals.costUsd.toFixed(4)}/$${caps.maxCostUsd.toFixed(4)})`,
+      };
+    }
+    const elapsed = Math.max(0, clock() - loopStartedAt);
+    if (caps.maxWallClockMs !== undefined && elapsed >= caps.maxWallClockMs) {
+      return {
+        cap: "time",
+        limit: caps.maxWallClockMs,
+        actual: elapsed,
+        message: `time budget reached (${elapsed}ms/${caps.maxWallClockMs}ms)`,
+      };
+    }
+    if (caps.maxSteps !== undefined && stepCount >= caps.maxSteps) {
+      return {
+        cap: "steps",
+        limit: caps.maxSteps,
+        actual: stepCount,
+        message: `step budget reached (${stepCount}/${caps.maxSteps})`,
+      };
+    }
+    if (caps.maxToolCalls !== undefined && toolCallCount >= caps.maxToolCalls) {
+      return {
+        cap: "tool_calls",
+        limit: caps.maxToolCalls,
+        actual: toolCallCount,
+        message: `tool-call budget reached (${toolCallCount}/${caps.maxToolCalls})`,
+      };
+    }
+    return undefined;
+  };
+  const persistCheckpoint = async (
+    reason: string,
+    trigger: string,
+    detail: string,
+  ): Promise<LoopCheckpoint> => {
+    const createdAt = new Date(clock()).toISOString();
+    const checkpointId = `loop-${cfg.sessionId}-t${turnCount}-s${stepCount}-c${toolCallCount}`;
+    const checkpoint: LoopCheckpoint = {
+      schema: "dirgha.goal-checkpoint/1",
+      checkpointId,
+      sessionId: cfg.sessionId,
+      createdAt,
+      reason,
+      trigger,
+      detail,
+      resumable: true,
+      progress: makeProgress(),
+    };
+    if (cfg.session) {
+      try {
+        await cfg.session.append({
+          type: "system",
+          ts: createdAt,
+          event: "goal_checkpoint",
+          data: { ...checkpoint },
+        });
+        await cfg.session.writeSnapshot(history);
+      } catch {
+        /* checkpoint persistence is best-effort */
+      }
+    }
+    events.emit({
+      type: "checkpoint_saved",
+      sessionId: cfg.sessionId,
+      checkpointId,
+      reason,
+      trigger,
+      turnCount,
+      stepCount,
+      toolCallCount,
+      messageCount: history.length,
+    });
+    finalCheckpoint = checkpoint;
+    return checkpoint;
+  };
+  const emitEscalation = async (
+    kind: EscalationArtifact["kind"],
+    trigger: string,
+    detail: string,
+    message: string,
+    checkpoint: LoopCheckpoint,
+  ): Promise<EscalationArtifact> => {
+    const createdAt = new Date(clock()).toISOString();
+    const artifact: EscalationArtifact = {
+      schema: "dirgha.goal-escalation/1",
+      id: `esc-${cfg.sessionId}-t${turnCount}-s${stepCount}-c${toolCallCount}`,
+      sessionId: cfg.sessionId,
+      createdAt,
+      kind,
+      trigger,
+      reason: detail,
+      message,
+      resumable: true,
+      checkpointId: checkpoint.checkpointId,
+      progress: makeProgress(),
+      resumeHint: `Resume with dirgha resume ${cfg.sessionId} (checkpoint ${checkpoint.checkpointId})`,
+    };
+    if (cfg.session) {
+      try {
+        await cfg.session.append({
+          type: "system",
+          ts: createdAt,
+          event: "escalation",
+          data: { ...artifact },
+        });
+      } catch {
+        /* escalation persistence is best-effort */
+      }
+    }
+    events.emit({ type: "escalation", sessionId: cfg.sessionId, artifact });
+    try {
+      await cfg.onEscalation?.(artifact);
+    } catch {
+      /* escalation sink errors must not mask the stop */
+    }
+    finalEscalation = artifact;
+    return artifact;
+  };
+  const stopForBudget = async (
+    hit: { cap: BudgetCapKind; limit: number; actual: number; message: string },
+    turnId?: string,
+  ): Promise<void> => {
+    stopReason = "budget";
+    stopDetail = { cap: hit.cap, trigger: hit.cap, reason: hit.message };
+    events.emit({
+      type: "budget_exceeded",
+      sessionId: cfg.sessionId,
+      cap: hit.cap,
+      limit: hit.limit,
+      actual: hit.actual,
+      message: hit.message,
+      turnCount,
+      stepCount,
+      toolCallCount,
+    });
+    const checkpoint = await persistCheckpoint("budget", hit.cap, hit.message);
+    await emitEscalation(
+      "cap",
+      hit.cap,
+      hit.message,
+      `Agent loop stopped at ${hit.cap} cap: ${hit.message}`,
+      checkpoint,
+    );
+    if (turnId) events.emit({ type: "turn_end", turnId, stopReason });
+  };
+  const stopForLoop = async (
+    pattern: LoopPattern,
+    reason: string,
+    turnId?: string,
+    turnIndex = Math.max(0, turnCount - 1),
+  ): Promise<void> => {
+    stopReason = "loop";
+    stopDetail = { loopPattern: pattern, trigger: pattern, reason };
+    events.emit({
+      type: "loop_detected",
+      sessionId: cfg.sessionId,
+      pattern,
+      reason,
+      turnIndex,
+      turnCount,
+      stepCount,
+      toolCallCount,
+    });
+    events.emit({
+      type: "error",
+      message: `[loop] ${reason} — aborting session to prevent infinite loop`,
+      reason: "loop",
+      retryable: false,
+    });
+    const kind: EscalationArtifact["kind"] =
+      pattern === "output_stagnation" || pattern === "no_progress_turns"
+        ? "stall"
+        : "loop";
+    const checkpoint = await persistCheckpoint("loop", pattern, reason);
+    await emitEscalation(
+      kind,
+      pattern,
+      reason,
+      `Agent loop ${kind === "stall" ? "stalled" : "stopped"}: ${reason}`,
+      checkpoint,
+    );
+    if (turnId) events.emit({ type: "turn_end", turnId, stopReason });
+  };
   const DEFAULT_MAX_RETRIES = 3;
   // Per-reason caps override the default. TTFT timeouts have already
   // waited 90 s — retrying once is sufficient evidence the provider is
@@ -473,6 +756,12 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
         break;
       }
 
+      const preBudgetHit = checkBudget();
+      if (preBudgetHit) {
+        await stopForBudget(preBudgetHit);
+        break;
+      }
+
       if (cfg.hooks?.beforeTurn) {
         try {
           const decision = await cfg.hooks.beforeTurn(turnIndex, history);
@@ -487,13 +776,11 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
 
       if (cfg.loopDetector?.isLoopDetected()) {
         const loopReason = cfg.loopDetector.reason() ?? "loop detected";
-        events.emit({
-          type: "error",
-          message: `Sub-agent aborted: ${loopReason}`,
-          reason: "loop",
-          retryable: false,
-        });
-        stopReason = "loop";
+        const legacyPattern: LoopPattern =
+          /stagnation|progress/i.test(loopReason)
+            ? "output_stagnation"
+            : "repeated_tool_call";
+        await stopForLoop(legacyPattern, loopReason);
         break;
       }
 
@@ -513,7 +800,8 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
       }
 
       turnCount = turnIndex + 1;
-      const turnId = `t${turnIndex}-${Date.now().toString(36)}`;
+      stepCount += 1;
+      const turnId = `t${turnIndex}-${clock().toString(36)}`;
       events.emit({ type: "turn_start", turnId, turnIndex });
 
       // Reset per-turn: each turn starts with a fresh compaction attempt budget
@@ -950,6 +1238,42 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
         events.emit({ type: "turn_end", turnId, stopReason: "end_turn" });
         break;
       }
+
+      // Budget check after the model turn (tokens/cost/time/steps). If a cap
+      // is hit with pending tool calls, record synthetic budget tool results
+      // so the transcript remains structurally valid and resumable.
+      const modelBudgetHit = checkBudget();
+      if (modelBudgetHit) {
+        if (toolUses.length > 0) {
+          const historyLenBeforeBudget = history.length;
+          const appended = appendToolResults(
+            history,
+            toolUses.map((call) => ({
+              toolUseId: call.id,
+              content: `[BUDGET] ${modelBudgetHit.cap} cap reached before tool execution`,
+              isError: true,
+            })),
+          );
+          history.length = 0;
+          history.push(...appended);
+          if (cfg.session) {
+            for (const toolResultMsg of appended.slice(historyLenBeforeBudget)) {
+              try {
+                await cfg.session.append({
+                  type: "message",
+                  ts: new Date(clock()).toISOString(),
+                  message: toolResultMsg,
+                });
+              } catch {
+                /* session append is best-effort */
+              }
+            }
+          }
+        }
+        await stopForBudget(modelBudgetHit, turnId);
+        break;
+      }
+
       if (toolUses.length === 0) {
         if (turnIndex >= maxTurns - 1) stopReason = "max_turns";
         events.emit({ type: "turn_end", turnId, stopReason: "end_turn" });
@@ -960,26 +1284,40 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
         break;
       }
 
+      const remainingToolBudget =
+        caps.maxToolCalls === undefined
+          ? toolUses.length
+          : Math.max(0, caps.maxToolCalls - toolCallCount);
+      const allowedToolUses = toolUses.slice(0, remainingToolBudget);
+      const cappedToolUses = toolUses.slice(remainingToolBudget);
       const toolResults = await executeToolCalls(
-        toolUses,
+        allowedToolUses,
         cfg,
         events,
       );
-      for (const tr of toolResults) {
-        _localLoopGuard.observe(tr.call, tr.result);
-      }
-      if (_localLoopGuard.isLoopDetected()) {
-        const reason = _localLoopGuard.reason() ?? 'loop detected';
-        events.emit({
-          type: 'error',
-          message: `[loop] ${reason} — aborting session to prevent infinite loop`,
-          reason: 'loop',
-          retryable: false,
+      toolCallCount += toolResults.length;
+      for (const call of cappedToolUses) {
+        toolResults.push({
+          call,
+          result: {
+            content: `[BUDGET] tool-call cap reached (${caps.maxToolCalls})`,
+            isError: true,
+          },
         });
-        stopReason = 'loop';
-        events.emit({ type: 'turn_end', turnId, stopReason });
-        break;
       }
+      const isBudgetSynthetic = (r: { result: ToolResult }): boolean =>
+        r.result.isError === true &&
+        r.result.content.startsWith("[BUDGET]");
+      for (const tr of toolResults) {
+        if (!isBudgetSynthetic(tr)) {
+          _localLoopGuard.observe(tr.call, tr.result);
+        }
+      }
+      _localLoopGuard.observeTurnProgress(
+        toolResults.some(
+          (tr) => tr.result.isError !== true && !isBudgetSynthetic(tr),
+        ),
+      );
       const historyLenBeforeResults = history.length;
       const appended = appendToolResults(
         history,
@@ -994,7 +1332,15 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
       if (cfg.session) {
         const toolResultMessages = appended.slice(historyLenBeforeResults);
         for (const toolResultMsg of toolResultMessages) {
-          void cfg.session.append({ type: "message", ts: new Date().toISOString(), message: toolResultMsg });
+          try {
+            await cfg.session.append({
+              type: "message",
+              ts: new Date(clock()).toISOString(),
+              message: toolResultMsg,
+            });
+          } catch {
+            /* session append is best-effort */
+          }
         }
       }
 
@@ -1026,6 +1372,18 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
         history.pop();
       }
 
+      const postToolBudgetHit = checkBudget();
+      if (postToolBudgetHit) {
+        await stopForBudget(postToolBudgetHit, turnId);
+        break;
+      }
+      if (_localLoopGuard.isLoopDetected()) {
+        const pattern = _localLoopGuard.pattern() ?? "repeated_tool_call";
+        const reason = _localLoopGuard.reason() ?? "loop detected";
+        await stopForLoop(pattern, reason, turnId, turnIndex);
+        break;
+      }
+
       events.emit({ type: "turn_end", turnId, stopReason: "tool_use" });
       try {
         await cfg.hooks?.afterTurn?.(turnIndex, totals);
@@ -1048,6 +1406,11 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
     stopReason,
     turnCount,
     sessionId: cfg.sessionId,
+    stepCount,
+    toolCallCount,
+    ...(finalCheckpoint ? { checkpoint: finalCheckpoint } : {}),
+    ...(finalEscalation ? { escalation: finalEscalation } : {}),
+    ...(stopDetail ? { stopDetail } : {}),
   };
 }
 

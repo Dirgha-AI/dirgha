@@ -53,13 +53,89 @@ export type StopReason =
   | "stop_sequence"
   | "error"
   | "aborted"
-  | "loop";
+  | "loop"
+  | "budget";
 
 export interface UsageTotal {
   inputTokens: number;
   outputTokens: number;
   cachedTokens: number;
   costUsd: number;
+}
+
+/** Loop patterns recognised by the kernel loop guard. */
+export type LoopPattern =
+  | "repeated_tool_call"
+  | "repeated_refusal"
+  | "repeated_error"
+  | "repeated_content"
+  | "output_stagnation"
+  | "no_progress_turns";
+
+/** Resource caps enforced by the kernel agent loop. */
+export type BudgetCapKind =
+  | "tokens"
+  | "input_tokens"
+  | "output_tokens"
+  | "cost"
+  | "steps"
+  | "tool_calls"
+  | "time";
+
+/**
+ * Hard caps for a single agent-loop run. Counters and wall-clock time are
+ * deterministic when an explicit `clock` is supplied on the loop config.
+ */
+export interface LoopBudget {
+  /** Input + output tokens across the run. */
+  maxTokens?: number;
+  maxInputTokens?: number;
+  maxOutputTokens?: number;
+  maxCostUsd?: number;
+  /** Model turns (steps) executed by the loop. */
+  maxSteps?: number;
+  /** Tool calls executed by the loop. */
+  maxToolCalls?: number;
+  /** Wall-clock milliseconds since the loop started. */
+  maxWallClockMs?: number;
+}
+
+/** Snapshot of progress persisted when a loop stops at a cap or on a loop. */
+export interface LoopProgress {
+  turnCount: number;
+  stepCount: number;
+  toolCallCount: number;
+  messageCount: number;
+  usage: UsageTotal;
+}
+
+export interface LoopCheckpoint {
+  schema: "dirgha.goal-checkpoint/1";
+  checkpointId: string;
+  sessionId: string;
+  createdAt: string;
+  /** Loop stop reason that caused the checkpoint (e.g. "loop" or "budget"). */
+  reason: string;
+  /** Machine-readable trigger (loop pattern or cap kind). */
+  trigger: string;
+  detail: string;
+  resumable: true;
+  progress: LoopProgress;
+}
+
+export interface EscalationArtifact {
+  schema: "dirgha.goal-escalation/1";
+  id: string;
+  sessionId: string;
+  createdAt: string;
+  kind: "loop" | "stall" | "cap";
+  trigger: string;
+  reason: string;
+  message: string;
+  resumable: true;
+  checkpointId: string;
+  progress: LoopProgress;
+  resumeHint: string;
 }
 
 export type AgentEvent =
@@ -104,6 +180,43 @@ export type AgentEvent =
       retryable?: boolean;
       failoverModel?: string;
       userMessage?: string;
+    }
+  | {
+      type: "loop_detected";
+      sessionId: string;
+      pattern: LoopPattern;
+      reason: string;
+      turnIndex: number;
+      turnCount: number;
+      stepCount: number;
+      toolCallCount: number;
+    }
+  | {
+      type: "budget_exceeded";
+      sessionId: string;
+      cap: BudgetCapKind;
+      limit: number;
+      actual: number;
+      message: string;
+      turnCount: number;
+      stepCount: number;
+      toolCallCount: number;
+    }
+  | {
+      type: "checkpoint_saved";
+      sessionId: string;
+      checkpointId: string;
+      reason: string;
+      trigger: string;
+      turnCount: number;
+      stepCount: number;
+      toolCallCount: number;
+      messageCount: number;
+    }
+  | {
+      type: "escalation";
+      sessionId: string;
+      artifact: EscalationArtifact;
     }
   // Synthesised by the projection when the model emits the
   // `[session-title] X` marker on the first line of its first
@@ -297,4 +410,19 @@ export interface AgentResult {
   stopReason: StopReason;
   turnCount: number;
   sessionId: string;
+  /** Number of model steps executed (matches turnCount for a single run). */
+  stepCount?: number;
+  /** Number of tool calls executed during the run. */
+  toolCallCount?: number;
+  /** Checkpoint persisted when the run stopped on a loop or cap. */
+  checkpoint?: LoopCheckpoint;
+  /** Human-escalation artifact emitted when stalled or at a cap. */
+  escalation?: EscalationArtifact;
+  /** Structured reason for a loop or budget stop. */
+  stopDetail?: {
+    cap?: BudgetCapKind;
+    loopPattern?: LoopPattern;
+    trigger?: string;
+    reason?: string;
+  };
 }

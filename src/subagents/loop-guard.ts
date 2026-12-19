@@ -3,14 +3,17 @@
  * (output stagnation + identical tool calls) plus REFUSAL_ABORT_THRESHOLD
  * (identical refused tool calls) that previously lived in agent-loop.ts.
  *
- * Detects four loop patterns:
+ * Detects six loop patterns:
  *   1. Same tool + identical args called >= maxRepeatedToolCalls times.
  *   2. Same tool + args + result.isError=true >= maxIdenticalRefusals times.
- *   3. Same tool + args + content-prefix repeated >= maxIdenticalContentRepeats times.
- *   4. Assistant output hash unchanged for >= maxTurnsWithoutProgress turns.
+ *   3. Identical error text returned >= maxIdenticalErrors times, regardless
+ *      of which tool/args produced it.
+ *   4. Same tool + args + content-prefix repeated >= maxIdenticalContentRepeats times.
+ *   5. Assistant output hash unchanged for >= maxTurnsWithoutProgress turns.
+ *   6. Consecutive turns with no successful tool call >= maxNoProgressTurns.
  */
 
-import type { Message, ToolCall, ToolResult } from '../kernel/types.js';
+import type { Message, ToolCall, ToolResult, LoopPattern } from '../kernel/types.js';
 
 export interface LoopGuardConfig {
   maxRepeatedToolCalls: number;
@@ -18,6 +21,10 @@ export interface LoopGuardConfig {
   maxIdenticalRefusals: number;
   maxIdenticalContentRepeats: number;
   contentPrefixLen: number;
+  /** Identical error text across any tool call, independent of call args. */
+  maxIdenticalErrors: number;
+  /** Consecutive turns where no tool call succeeded. */
+  maxNoProgressTurns: number;
 }
 
 const DEFAULT_CONFIG: LoopGuardConfig = {
@@ -26,6 +33,8 @@ const DEFAULT_CONFIG: LoopGuardConfig = {
   maxIdenticalRefusals: 2,
   maxIdenticalContentRepeats: 2,
   contentPrefixLen: 200,
+  maxIdenticalErrors: 2,
+  maxNoProgressTurns: 3,
 };
 
 /**
@@ -48,10 +57,13 @@ export class StableLoopGuard {
   private readonly config: LoopGuardConfig;
   private toolCallHistory = new Map<string, number>();
   private refusalHistory = new Map<string, number>();
+  private errorHistory = new Map<string, number>();
   private contentRefusalHistory = new Map<string, number>();
   private turnsWithoutProgress = 0;
+  private noProgressTurns = 0;
   private lastOutputHash: string | null = null;
   private lastTriggeredReason: string | null = null;
+  private lastPattern: LoopPattern | null = null;
 
   constructor(config: Partial<LoopGuardConfig> = {}) {
     this.config = { ...DEFAULT_CONFIG, ...config };
@@ -62,21 +74,32 @@ export class StableLoopGuard {
    * Increments the relevant counters and updates the stagnation hash.
    */
   observe(call: ToolCall, result: ToolResult): void {
-    const argsKey = stableStringify(call.input ?? {});
-    const callKey = `${call.name}:${argsKey}`;
+    const callObj = (call ?? {}) as Partial<ToolCall>;
+    const callName = typeof callObj.name === 'string' && callObj.name.length > 0
+      ? callObj.name
+      : 'unknown';
+    const argsKey = stableStringify(callObj.input ?? {});
+    const callKey = `${callName}:${argsKey}`;
     this.toolCallHistory.set(callKey, (this.toolCallHistory.get(callKey) ?? 0) + 1);
 
-    if (result.isError === true) {
+    const resultObj = (result ?? {}) as Partial<ToolResult>;
+    if (resultObj.isError === true) {
       this.refusalHistory.set(callKey, (this.refusalHistory.get(callKey) ?? 0) + 1);
-      const prefix =
-        typeof result.content === 'string'
-          ? result.content.slice(0, this.config.contentPrefixLen)
-          : '';
+      const content =
+        typeof resultObj.content === 'string'
+          ? resultObj.content
+          : JSON.stringify(resultObj.content ?? '');
+      const prefix = content.slice(0, this.config.contentPrefixLen);
       const contentKey = `${callKey}:${prefix}`;
       this.contentRefusalHistory.set(
         contentKey,
         (this.contentRefusalHistory.get(contentKey) ?? 0) + 1,
       );
+      // Error text is tracked independently of the call signature so a model
+      // that cycles through different tools but keeps hitting the same error
+      // is still detected as stuck.
+      const errorKey = prefix.trim().length > 0 ? prefix : callKey;
+      this.errorHistory.set(errorKey, (this.errorHistory.get(errorKey) ?? 0) + 1);
     }
   }
 
@@ -86,7 +109,7 @@ export class StableLoopGuard {
    */
   observeMessage(message: Message | undefined): void {
     if (!message) return;
-    const content = message.content;
+    const content = (message as Partial<Message>).content;
     let text: string;
     if (typeof content === 'string') {
       text = content;
@@ -105,30 +128,58 @@ export class StableLoopGuard {
   }
 
   /**
-   * Returns true if any of the four loop patterns has crossed its threshold.
-   * Side effect: caches the reason for the next reason() call.
+   * Record whether a turn made progress. A turn counts as progressed when at
+   * least one tool call succeeded (or the caller observed new evidence).
+   */
+  observeTurnProgress(progressed: boolean): void {
+    if (progressed) {
+      this.noProgressTurns = 0;
+    } else {
+      this.noProgressTurns += 1;
+    }
+  }
+
+  /**
+   * Returns true if any loop pattern has crossed its threshold.
+   * Side effect: caches the reason/pattern for the next accessor call.
    */
   isLoopDetected(): boolean {
     for (const [key, n] of this.toolCallHistory) {
       if (n >= this.config.maxRepeatedToolCalls) {
         this.lastTriggeredReason = `repeated_tool_call: ${key} (${n}x)`;
+        this.lastPattern = 'repeated_tool_call';
         return true;
       }
     }
     for (const [key, n] of this.refusalHistory) {
       if (n >= this.config.maxIdenticalRefusals) {
         this.lastTriggeredReason = `repeated_refusal: ${key} (${n}x)`;
+        this.lastPattern = 'repeated_refusal';
+        return true;
+      }
+    }
+    for (const [key, n] of this.errorHistory) {
+      if (n >= this.config.maxIdenticalErrors) {
+        this.lastTriggeredReason = `repeated_error: ${key} (${n}x)`;
+        this.lastPattern = 'repeated_error';
         return true;
       }
     }
     for (const [key, n] of this.contentRefusalHistory) {
       if (n >= this.config.maxIdenticalContentRepeats) {
         this.lastTriggeredReason = `repeated_content: ${key} (${n}x)`;
+        this.lastPattern = 'repeated_content';
         return true;
       }
     }
     if (this.turnsWithoutProgress >= this.config.maxTurnsWithoutProgress) {
       this.lastTriggeredReason = `output_stagnation: ${this.turnsWithoutProgress} turns without progress`;
+      this.lastPattern = 'output_stagnation';
+      return true;
+    }
+    if (this.noProgressTurns >= this.config.maxNoProgressTurns) {
+      this.lastTriggeredReason = `no_progress_turns: ${this.noProgressTurns} turns without a successful tool call`;
+      this.lastPattern = 'no_progress_turns';
       return true;
     }
     return false;
@@ -141,16 +192,24 @@ export class StableLoopGuard {
     return this.isLoopDetected() ? this.lastTriggeredReason : null;
   }
 
+  /** Pattern for the most recent loop detection, or null if not in a loop. */
+  pattern(): LoopPattern | null {
+    return this.isLoopDetected() ? this.lastPattern : null;
+  }
+
   /**
    * Reset all state. Called between user prompts so loops don't carry across.
    */
   reset(): void {
     this.toolCallHistory.clear();
     this.refusalHistory.clear();
+    this.errorHistory.clear();
     this.contentRefusalHistory.clear();
     this.turnsWithoutProgress = 0;
+    this.noProgressTurns = 0;
     this.lastOutputHash = null;
     this.lastTriggeredReason = null;
+    this.lastPattern = null;
   }
 }
 

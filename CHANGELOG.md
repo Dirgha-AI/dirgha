@@ -1,5 +1,30 @@
 # Dirgha CLI - Changelog
 
+## [Unreleased]
+
+### Added
+
+- Goal loop kernel slice (`src/kernel/goal-loop.ts`): runs one objective across
+  continuations with cumulative budgets, persisted `goal_state` entries,
+  completion checks, stall detection, and resumable state.
+- Configurable loop guard thresholds on `AgentLoopConfig.loopGuard` with two
+  additional patterns: identical error text across calls (`repeated_error`)
+  and consecutive turns without a successful tool call
+  (`no_progress_turns`).
+- Hard token/input/output/cost/step/tool-call/wall-clock caps on
+  `AgentLoopConfig.budget` with an injectable `clock` for deterministic tests.
+- Loop and cap stops now persist a `goal_checkpoint` (session entry +
+  snapshot), emit `loop_detected`, `budget_exceeded`, `checkpoint_saved`, and
+  `escalation` events, and expose `checkpoint`/`escalation`/`stopDetail` on
+  `AgentResult` so runs resume cleanly instead of hanging.
+- Architecture note `docs/architecture/GOAL-LOOPS.md`.
+
+### Verified
+
+- Targeted vitest: `src/kernel/__tests__/goal-loop.test.ts` (11 tests) plus
+  existing agent-loop, loop-guard, smoke, regression, and eval executor suites
+  green; root `tsc --noEmit` clean.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.

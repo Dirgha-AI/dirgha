@@ -1201,6 +1201,17 @@ async function main(): Promise<void> {
     process.exitCode = 75;
     return;
   }
+  if (result.stopReason === "loop" || result.stopReason === "budget") {
+    const detail =
+      result.escalation?.message ??
+      result.stopDetail?.reason ??
+      result.stopReason;
+    process.stderr.write(
+      `\n[${result.stopReason}] ${detail} · resume: dirgha resume ${sessionId}\n`,
+    );
+    process.exitCode = 75;
+    return;
+  }
 }
 
 async function isFirstRun(): Promise<boolean> {
