@@ -154,6 +154,10 @@ user message (a fenced block wins; otherwise the whole response is used).
   Executor error, timeout and lease expiry use existing backoff on the same run.
 - `CommandExecutor` uses the leg directory as cwd and a clean environment for
   relay legs; `HttpExecutor` uses the relay envelope and fenced extraction.
+  When the runner sandbox policy is `auto` or `strict`, relay legs also run
+  through the bwrap adapter (leg directory writable only, network denied by
+  default, fail closed if unavailable); `off` keeps the direct-spawn developer
+  profile.
 
 ## Budgets and stop conditions
 

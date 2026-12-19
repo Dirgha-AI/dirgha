@@ -60,6 +60,54 @@ For `dirgha_gate_check`, only the case-insensitive profiles `sim-release` and `s
 
 `dirgha cockpit` serves a local web page and an API on `127.0.0.1`. Every `/api/*` route needs a bearer token, printed once when the cockpit starts (or set with `--cockpit-token` / `DIRGHA_COCKPIT_TOKEN`). It sends no cross-origin headers, so other websites cannot call it. It refuses to listen on a non-local address unless you set a token yourself.
 
+## Process sandbox
+
+Spawning tools (`shell`, `git`) and the durable runner's `CommandExecutor` can
+run commands inside an OS process sandbox. The policy has three modes:
+`off` (default, direct spawn — unchanged developer profile), `auto`, and
+`strict`. In `auto` and `strict` mode an enabled command **fails closed** when
+no usable adapter is available: it is refused, never run uncontained. Network
+is denied by default; `auto` allows an explicit opt-in
+(`DIRGHA_SANDBOX_NETWORK=allow` or `--sandbox-allow-network` for CLI tools), while `strict` always
+denies network. Unknown adapter names or unknown adapter platforms/tiers are
+configuration errors and fail closed.
+
+The adapter capability matrix exposes five tiers with honest runtime
+availability and reason:
+
+| Tier | FS isolation | Network deny | pids/memory caps | seccomp | Snapshot |
+|---|---|---|---|---|---|
+| `off` (noop) | no | no | no | no | no |
+| `bwrap` (Linux) | yes | yes | cgroup v2 where available | x86_64/aarch64 | no |
+| `seatbelt` (macOS) | yes | yes | no | no | no |
+| `landlock-stub` (Linux) | unavailable (native helper not shipped) | — | — | — | — |
+| `windows-unavailable` | unavailable (no JobObject helper) | — | — | — | — |
+
+The Linux bwrap tier mounts the host filesystem read-only, overlays private
+`/tmp`, `/proc` and `/dev`, bind-mounts only the declared writable workdir
+read-write, unshares network/ipc/pid/uts/cgroup namespaces (`--unshare-net`
+unless network is explicitly allowed), installs a seccomp-BPF filter that
+blocks mount/namespace/module/kernel-key/ptrace-style syscalls (with `clone3`
+returning `ENOSYS` so thread creation falls back), and applies cgroup v2
+`pids.max`/`memory.max` caps when the host exposes a writable hierarchy
+(`DIRGHA_SANDBOX_CGROUP_ROOT` can point at a delegated subtree). When bwrap is
+missing or namespaces are disabled, availability probes report an honest
+unavailable reason.
+
+The runner reads `--sandbox-mode` / `DIRGHA_SANDBOX_MODE` (default `off`) and
+`DIRGHA_SANDBOX_NETWORK`. When enabled, relay and routine command runs execute
+through the bwrap adapter with a clean environment (ambient runner tokens and
+API keys are not passed; explicit executor `env` entries remain), and a
+non-zero exit, timeout, abort or unavailable adapter is reported as a failed
+run rather than retried unsandboxed.
+
+**Limits.** bwrap and Seatbelt are process-level isolation sharing the host
+kernel; they are not a VM/microVM boundary and are not marketed as safe for
+hostile multi-tenant code. `landlock-stub` and `windows-unavailable` report
+unavailable rather than claiming containment. There is no egress domain
+allowlist/proxy, no per-session secret broker, no filesystem/memory snapshot
+or restore, and no microVM tier yet; those remain separate work.
+
 ## Privacy
 
 - Telemetry is off unless you run `dirgha telemetry enable`. See [privacy/CLI-TELEMETRY.md](privacy/CLI-TELEMETRY.md).

@@ -1,5 +1,36 @@
 # Dirgha CLI - Changelog
 
+## [Unreleased]
+
+### Added
+
+- Sandbox adapter v2 capability matrix with five tiers (`off`, `bwrap`,
+  `seatbelt`, `landlock-stub`, `windows-unavailable`), per-tier capabilities
+  (FS isolation, network deny, pids/memory caps, seccomp, snapshot), and honest
+  runtime `available` + `reason` via `describe()` / `getSandboxCapabilityMatrix()`.
+  Unknown adapter names, platforms and tiers fail closed.
+- Hardened Linux bwrap adapter: read-only host FS (`--ro-bind / /`), writable
+  workdir only (refuses host root), private `/tmp`/`/proc`/`/dev`,
+  `--unshare-net` by default, seccomp-BPF filter (x86_64/aarch64), and cgroup v2
+  `pids.max`/`memory.max` caps with a `--block-fd` attach gate where available.
+  Availability probes both the binary and a real namespace round-trip.
+- Durable runner `CommandExecutor` sandbox wiring: `--sandbox-mode` /
+  `DIRGHA_SANDBOX_MODE` (`off` default, `auto`, `strict`), network denied by
+  default, clean environment for sandboxed runs, and `sandbox_unavailable`
+  fail-closed result when no usable adapter exists (never silently unsandboxed).
+
+### Changed
+
+- Runner `CommandExecutor` in `auto`/`strict` mode runs commands through the
+  bwrap sandbox adapter instead of a host spawn; `off` remains the direct-spawn
+  developer profile.
+
+### Verified
+
+- Targeted sandbox tests: capability matrix, unknown-adapter fail-closed,
+  bwrap hardening/seccomp/cgroup lease, bwrap integration (FS/network/seccomp),
+  runner sandbox policy/wiring, secret/env hygiene, and root tsc.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.
