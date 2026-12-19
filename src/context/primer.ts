@@ -194,6 +194,7 @@ export function composeSystemPrompt(parts: {
   primer?: string;
   ledgerContext?: string;
   kbContext?: string;
+  lspContext?: string;
   gitState?: string;
   userSystem?: string | undefined;
   firstTurn?: boolean;
@@ -216,6 +217,9 @@ export function composeSystemPrompt(parts: {
   }
   if (parts.kbContext && parts.kbContext.trim()) {
     sections.push(parts.kbContext.trim());
+  }
+  if (parts.lspContext && parts.lspContext.trim()) {
+    sections.push(parts.lspContext.trim());
   }
   if (parts.gitState && parts.gitState.trim()) {
     sections.push(parts.gitState.trim());

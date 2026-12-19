@@ -68,6 +68,8 @@ export interface RunInkTUIOptions {
    *  When a promise is passed, runInkTUI resolves it before rendering
    *  the first frame so the system prompt always includes ledger context. */
   ledgerContext?: string | Promise<string | undefined>;
+  /** LSP diagnostics context string, or a promise that resolves to one. */
+  lspContext?: string | Promise<string | undefined>;
   /** Mutable ref — App writes the active session here so runInkTUI can flush on exit. */
   sessionHandle?: { session: Session | null };
 }
@@ -138,6 +140,9 @@ export async function runInkTUI(opts: RunInkTUIOptions): Promise<void> {
   const resolvedLedgerContext = opts.ledgerContext instanceof Promise
     ? await opts.ledgerContext
     : opts.ledgerContext;
+  const resolvedLspContext = opts.lspContext instanceof Promise
+    ? await opts.lspContext
+    : opts.lspContext;
 
   // Debounce resize events so phone rotation doesn't trigger immediate full
   // repaints. The shim is installed just before render() and restored in the
@@ -174,6 +179,9 @@ export async function runInkTUI(opts: RunInkTUIOptions): Promise<void> {
     ...(opts.models !== undefined ? { models: opts.models } : {}),
     ...(resolvedLedgerContext !== undefined
       ? { ledgerContext: resolvedLedgerContext }
+      : {}),
+    ...(resolvedLspContext !== undefined
+      ? { lspContext: resolvedLspContext }
       : {}),
   });
   const instance = render(element, {

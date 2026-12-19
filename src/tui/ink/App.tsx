@@ -162,6 +162,8 @@ export interface AppProps {
   slashRegistry: SlashRegistry;
   /** Cross-session memory/ledger context injected into system prompt. */
   ledgerContext?: string;
+  /** Bounded LSP diagnostics context injected into system prompt. */
+  lspContext?: string;
   /** Mutable ref — write the active session here so runInkTUI can flush on exit. */
   sessionHandle?: { session: Session | null };
 }
@@ -592,6 +594,7 @@ export function App(props: AppProps): React.JSX.Element {
               modePreamble: modePreamble(mode),
               primer: primer.primer,
               ledgerContext: props.ledgerContext,
+              lspContext: props.lspContext,
               gitState: renderGitState(probeGitState(props.cwd)),
               userSystem: props.systemPrompt,
               firstTurn: false,
@@ -977,6 +980,7 @@ export function App(props: AppProps): React.JSX.Element {
                 primer: primer.primer,
                 ledgerContext: props.ledgerContext,
                 kbContext: kbCtx,
+                lspContext: props.lspContext,
                 gitState: renderGitState(probeGitState(props.cwd)),
                 userSystem: props.systemPrompt,
               });
@@ -2008,6 +2012,7 @@ function initialHistory(props: AppProps): Message[] {
     modePreamble: modePreamble(props.config.mode ?? "act"),
     primer: primer.primer,
     ledgerContext: props.ledgerContext,
+    lspContext: props.lspContext,
     gitState: renderGitState(probeGitState(props.cwd)),
     userSystem: props.systemPrompt,
     firstTurn: isFreshSession,

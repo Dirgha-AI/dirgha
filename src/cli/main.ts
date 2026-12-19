@@ -516,6 +516,22 @@ async function main(): Promise<void> {
   config.profile = moduleRes.profile;
   config.modules = moduleRes.modules;
 
+  // Opt-in LSP: --lsp / --no-lsp override config; manager is disabled unless
+  // config.lsp.enabled is true. Notices are printed at most once per server.
+  if (flags.lsp === true) {
+    config.lsp = { ...(config.lsp ?? {}), enabled: true };
+  }
+  if (flags["no-lsp"] === true) {
+    config.lsp = { ...(config.lsp ?? {}), enabled: false };
+  }
+  const { configureLsp, renderLspContext, getLspManager } = await import(
+    "../lsp/index.js"
+  );
+  configureLsp(config.lsp, {
+    cwd: cwd(),
+    onNotice: (msg) => process.stderr.write(`${msg}\n`),
+  });
+
   const permissionEngine = createRuntimePermissionEngine({
     cwd: cwd(),
     modules: config.modules,
@@ -787,6 +803,11 @@ async function main(): Promise<void> {
       const inkLedgerPromise = renderLedgerContext(ledgerScope("default"))
         .then((ctx) => ctx ?? undefined)
         .catch(() => undefined);
+      const inkLspPromise = renderLspContext(cwd(), {
+        ...(config.lsp?.maxFiles !== undefined
+          ? { maxFiles: config.lsp.maxFiles }
+          : {}),
+      }).catch(() => "");
       // Fire Ink mount immediately with a pending ledger promise.
       // runInkTUI resolves it inline before composing the system prompt.
       const { runInkTUI } = await import("../tui/ink/index.js");
@@ -799,8 +820,13 @@ async function main(): Promise<void> {
         systemPrompt: system,
         slashCommands,
         ledgerContext: inkLedgerPromise,
+        lspContext: inkLspPromise,
       });
       await inkPromise;
+      await Promise.race([
+        getLspManager().shutdown(),
+        new Promise((r) => setTimeout(r, 1500)),
+      ]).catch(() => {});
     } else {
       taskDelegatorRef.current = new SubagentDelegator({
         registry,
@@ -818,6 +844,10 @@ async function main(): Promise<void> {
         systemPrompt: system,
         taskDelegatorRef,
       });
+      await Promise.race([
+        getLspManager().shutdown(),
+        new Promise((r) => setTimeout(r, 1500)),
+      ]).catch(() => {});
     }
     return;
   }
@@ -1010,11 +1040,17 @@ async function main(): Promise<void> {
   // the user's prompt. Interactive sessions still inject it because
   // the conversation context anchors the model on the actual goal.
   const ledgerCtx = await renderLedgerContext(ledgerScope("default"));
+  const lspCtx = await renderLspContext(cwd(), {
+    ...(config.lsp?.maxFiles !== undefined
+      ? { maxFiles: config.lsp.maxFiles }
+      : {}),
+  }).catch(() => "");
   const composedSystem = composeSystemPrompt({
     soul: soul.text,
     modePreamble: modePreamble(mode),
     primer: primer.primer,
     ledgerContext: ledgerCtx,
+    lspContext: lspCtx,
     userSystem: system,
   });
 
@@ -1185,6 +1221,10 @@ async function main(): Promise<void> {
     await Promise.race([
       mcpShutdown(),
       new Promise((r) => setTimeout(r, 2000)),
+    ]);
+    await Promise.race([
+      getLspManager().shutdown(),
+      new Promise((r) => setTimeout(r, 1500)),
     ]);
   } catch {
     /* best-effort */
