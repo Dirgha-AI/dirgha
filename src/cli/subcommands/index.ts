@@ -68,6 +68,7 @@ export const SUBCOMMAND_MANIFEST: readonly SubcommandManifestEntry[] = [
   entry("memory", async () => (await import("./memory.js")).memorySubcommand),
   entry("ledger", async () => (await import("./ledger.js")).ledgerSubcommand),
   entry("cost", async () => (await import("./cost.js")).costSubcommand),
+  entry("spend", async () => (await import("./spend.js")).spendSubcommand),
   entry("scaffold", async () => (await import("./scaffold.js")).scaffoldSubcommand),
   entry("telemetry", async () => (await import("./telemetry.js")).telemetrySubcommand),
   entry("undo", async () => (await import("./undo.js")).undoSubcommand),

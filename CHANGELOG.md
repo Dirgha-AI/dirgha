@@ -1,5 +1,24 @@
 # Dirgha CLI - Changelog
 
+## [Unreleased]
+
+### Added
+
+- Shared Spend Authority core (`src/spend/`): durable local ledger with
+  envelopes, reservations, hash-chained entries, signed receipts, and a signed
+  audit chain over `node:sqlite` (no new dependencies). Atomic
+  reserve/commit/release with idempotency keys, fail-closed per-transaction,
+  UTC-day, lifetime, and cumulative caps, zero/missing-cap rejection, and an
+  in-memory dry-run backend that leaves zero file mutations.
+- Offline `verifySpendExport` verifier covering Ed25519 signatures, hash
+  chains, policy hashes, state transitions, and cap conservation.
+- `dirgha spend` CLI (`status`, `create-envelope`, `authorize`/`reserve`,
+  `commit`, `release`, `export`, `verify`, `keygen`) with dry-run default,
+  explicit `--apply` for live mutations, and JSON output.
+- Tests for conservation properties, UTC day rollover, idempotency conflicts,
+  concurrent reservations, crash/in-flight fail-closed behavior, dry-run zero
+  mutations, and tamper detection. Docs in `docs/SPEND.md`.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.
