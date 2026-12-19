@@ -1,5 +1,30 @@
 # Dirgha CLI - Changelog
 
+## [Unreleased]
+
+### Added
+
+- CLI TUI render-performance and replay slice:
+  - Startup/time-to-first-draw instrumentation (`src/tui/startup-timing.ts`,
+    `DIRGHA_DEBUG_TIMING=1`, `--debug-timing`) with a deterministic p95 budget
+    test (`FIRST_DRAW_BUDGET_MS = 750`; measured warm p95 ~125 ms on the shared
+    2-core host).
+  - Per-turn transcript footer with tokens in/out, tok/s and context %,
+    rendering explicit `—` unknowns when usage data is absent
+    (`src/tui/turn-footer.ts`).
+  - Incremental markdown parser that re-parses only the trailing block on
+    append and memoised block rendering so stable blocks are not re-rendered
+    (`src/tui/ink/markdown/parser.ts`, `display.tsx`).
+  - Resize replay in alternate-buffer mode and scrollback-preserving default
+    mode (`src/tui/ink/use-resize-replay.ts`).
+  - Reduced-motion / animations toggle (`animations` config,
+    `DIRGHA_ANIMATIONS`, `DIRGHA_REDUCE_MOTION`, `--no-animations`) that freezes
+    spinner animation with zero timers (`src/tui/motion.ts`,
+    `src/tui/ink/motion-context.tsx`).
+- Render-performance docs (`docs/CLI-RENDER.md`) and tests
+  (`src/__tests__/tui-render-perf.test.ts`,
+  `src/__tests__/markdown-incremental.test.ts`).
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.
