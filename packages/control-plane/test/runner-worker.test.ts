@@ -6,11 +6,16 @@
 
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type {
   AutomationDto,
   AutomationRunDto,
   ExecutorInput,
   ExecutorResult,
+  RelayArtifactSubmission,
+  RelayLegContext,
   RunnerApi,
   RunnerAvatar,
   RunnerExecutor,
@@ -74,6 +79,23 @@ class FakeApi implements RunnerApi {
   conflictOnHeartbeatCall: number | null = null;
   conflictOnCheckpointSeq: number | null = null;
   transientHeartbeatFailures = 0;
+  relayLeg: RelayLegContext | null = null;
+  relayLegError = false;
+  relayLegCalls = 0;
+  relaySubmissions: { runId: string; leaseToken: string; content: string }[] = [];
+  relaySubmissionResult: RelayArtifactSubmission = {
+    artifact: { sha256: "sha_1", bytes: 2 },
+    score: 95,
+    ok: true,
+    verdict: "promoted",
+    accepted: true,
+    bestScore: 95,
+    relayStatus: "active",
+    nextLegId: "rleg_2",
+  };
+  relaySubmitConflict = false;
+  relaySubmitNull = false;
+  relaySubmitError: Error | null = null;
 
   async claim(req: { owner: string; leaseMs: number }): Promise<{ run: AutomationRunDto | null; leaseToken?: string }> {
     this.calls.push({ method: "claim", args: [req] });
@@ -156,6 +178,28 @@ class FakeApi implements RunnerApi {
     this.runnerHeartbeats.push({ runnerId, status });
     this.events.push(`runnerHeartbeat:${status}`);
     if (this.heartbeatRunnerError) throw new Error("heartbeatRunner failed");
+  }
+
+  async getRelayLeg(runId: string): Promise<RelayLegContext | null> {
+    this.calls.push({ method: "getRelayLeg", args: [runId] });
+    this.events.push("getRelayLeg");
+    this.relayLegCalls += 1;
+    if (this.relayLegError) throw new Error("getRelayLeg failed");
+    return this.relayLeg ? { ...this.relayLeg, baseArtifact: this.relayLeg.baseArtifact ? { ...this.relayLeg.baseArtifact } : null } : null;
+  }
+
+  async submitRelayArtifact(
+    runId: string,
+    leaseToken: string,
+    body: { content: string },
+  ): Promise<RelayArtifactSubmission | null> {
+    this.calls.push({ method: "submitRelayArtifact", args: [runId, leaseToken, body] });
+    this.events.push("submitRelayArtifact");
+    this.relaySubmissions.push({ runId, leaseToken, content: body.content });
+    if (this.relaySubmitConflict) throw new LeaseConflictError("lease_conflict");
+    if (this.relaySubmitError) throw this.relaySubmitError;
+    if (this.relaySubmitNull) return null;
+    return { ...this.relaySubmissionResult };
   }
 }
 
@@ -693,6 +737,176 @@ describe("DurableRunner avatar, runner registry, memory and durable waits", () =
   });
 });
 
+describe("DurableRunner relay legs", () => {
+  function makeRelayLeg(overrides: Partial<RelayLegContext> = {}): RelayLegContext {
+    return {
+      runId: "arun_1",
+      relayId: "rly_1",
+      legId: "rleg_1",
+      legNumber: 1,
+      slotIndex: 0,
+      goalPrompt: "minimize the numeric artifact",
+      direction: "minimize",
+      targetScore: 50,
+      baseScore: 100,
+      baseArtifact: { filename: "artifact.txt", content: "100", sha256: "sha_100" },
+      avatarId: "avt_1",
+      artifactPath: "artifact.txt",
+      instructions: "Improve the artifact in the clean workspace.",
+      model: "avatar-model",
+      ...overrides,
+    };
+  }
+
+  it("seeds a clean leg workspace, submits the artifact before complete, skips memory and removes the workspace", async () => {
+    const root = mkdtempSync(join(tmpdir(), "dirgha-relay-worker-"));
+    try {
+      const api = new FakeApi();
+      api.run = makeRun({ relayLegId: "rleg_1" });
+      api.automation = { id: "auto_1", name: "relay:rly_1", prompt: "goal", avatarId: "avt_1" };
+      api.avatar = makeAvatar();
+      api.relayLeg = makeRelayLeg();
+      let seenWorkspace: string | null = null;
+      const executor = new FakeExecutor(async (input) => {
+        assert.equal(input.relay?.legId, "rleg_1");
+        assert.ok(input.workspaceDir);
+        seenWorkspace = input.workspaceDir;
+        assert.deepEqual(readdirSync(input.workspaceDir), ["artifact.txt"], "only the base artifact is seeded");
+        assert.equal(readFileSync(join(input.workspaceDir, "artifact.txt"), "utf8"), "100");
+        assert.equal(input.avatar?.id, "avt_1");
+        assert.equal(input.avatar?.instructions, "Verify every gate before reporting.");
+        assert.equal(input.relay?.instructions, "Improve the artifact in the clean workspace.");
+        return {
+          status: "succeeded",
+          output: "stdout-ignored-when-artifact-present",
+          artifact: { content: "90", filename: "artifact.txt" },
+        };
+      });
+      const runner = makeRunner(api, executor, { autoRegister: false, relayWorkspaceRoot: root });
+
+      const outcome = await runner.runOnce();
+
+      assert.equal(outcome.outcome, "succeeded");
+      assert.ok(seenWorkspace, "executor received a workspace dir");
+      assert.equal(existsSync(seenWorkspace as string), false, "leg workspace removed after the run");
+      assert.equal(api.relaySubmissions.length, 1);
+      assert.deepEqual(api.relaySubmissions[0], { runId: "arun_1", leaseToken: LEASE_VALUE, content: "90" });
+      const submitIdx = api.events.indexOf("submitRelayArtifact");
+      const completeIdx = api.events.indexOf("complete:succeeded");
+      assert.ok(submitIdx >= 0 && completeIdx > submitIdx, "artifact submitted before completing the run");
+      const relayCheckpoint = api.checkpoints.find(
+        (cp) => typeof cp.state === "object" && cp.state !== null && (cp.state as Record<string, unknown>).phase === "relay_leg",
+      );
+      assert.ok(relayCheckpoint, "relay_leg checkpoint recorded");
+      assert.equal(relayCheckpoint?.leaseToken, LEASE_VALUE);
+      assert.deepEqual(relayCheckpoint?.state, {
+        phase: "relay_leg",
+        relayId: "rly_1",
+        legId: "rleg_1",
+        legNumber: 1,
+        targetScore: 50,
+        baseArtifactSha256: "sha_100",
+      });
+      assert.equal(api.memories.length, 0, "relay legs never write generic memory write-back");
+      assert.deepEqual(api.avatarStatuses.map((entry) => `${entry.avatarId}:${entry.status}`), [
+        "avt_1:working",
+        "avt_1:idle",
+      ]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("falls back to executor output as the artifact, cleans up after failure and maps relay submission errors", async () => {
+    const root = mkdtempSync(join(tmpdir(), "dirgha-relay-worker-"));
+    try {
+      // Output fallback when the executor has no explicit artifact.
+      const api = new FakeApi();
+      api.run = makeRun({ relayLegId: "rleg_1" });
+      api.automation = { id: "auto_1", name: "relay:rly_1", prompt: "goal", avatarId: "avt_1" };
+      api.avatar = makeAvatar();
+      api.relayLeg = makeRelayLeg();
+      const outputOnly = new FakeExecutor(async () => ({ status: "succeeded", output: "95" }));
+      assert.equal((await makeRunner(api, outputOnly, { autoRegister: false, relayWorkspaceRoot: root }).runOnce()).outcome, "succeeded");
+      assert.equal(api.relaySubmissions[0]?.content, "95");
+      assert.equal(api.memories.length, 0);
+
+      // Failure path: no submission and the workspace is still removed.
+      const failing = new FakeApi();
+      failing.run = makeRun({ relayLegId: "rleg_1", attempt: 1, maxAttempts: 3 });
+      failing.automation = { id: "auto_1", name: "relay:rly_1", prompt: "goal", avatarId: "avt_1" };
+      failing.avatar = makeAvatar();
+      failing.relayLeg = makeRelayLeg();
+      let failedWorkspace: string | null = null;
+      const boom = new FakeExecutor(async (input) => {
+        failedWorkspace = input.workspaceDir ?? null;
+        return { status: "failed", error: "boom", errorClass: "transient", retryable: true };
+      });
+      const failOutcome = await makeRunner(failing, boom, { autoRegister: false, relayWorkspaceRoot: root }).runOnce();
+      assert.equal(failOutcome.outcome, "retried");
+      assert.ok(failedWorkspace);
+      assert.equal(existsSync(failedWorkspace as string), false);
+      assert.equal(failing.relaySubmissions.length, 0);
+
+      // Submission lease conflict -> lease_conflict and no completion.
+      const conflicted = new FakeApi();
+      conflicted.run = makeRun({ relayLegId: "rleg_1" });
+      conflicted.relayLeg = makeRelayLeg();
+      conflicted.relaySubmitConflict = true;
+      const okExecutor = new FakeExecutor(async () => ({ status: "succeeded", output: "90" }));
+      const conflictOutcome = await makeRunner(conflicted, okExecutor, { autoRegister: false, relayWorkspaceRoot: root }).runOnce();
+      assert.deepEqual(conflictOutcome, { outcome: "lease_conflict", runId: "arun_1" });
+      assert.equal(conflicted.completes.length, 0);
+
+      // Non-conflict submission failure completes failed (non-retryable) without memory.
+      const rejected = new FakeApi();
+      rejected.run = makeRun({ relayLegId: "rleg_1" });
+      rejected.automation = { id: "auto_1", name: "relay:rly_1", prompt: "goal", avatarId: "avt_1" };
+      rejected.avatar = makeAvatar();
+      rejected.relayLeg = makeRelayLeg();
+      rejected.relaySubmitError = new Error("HTTP 400 invalid_request: artifact too large");
+      const rejectedOutcome = await makeRunner(rejected, okExecutor, { autoRegister: false, relayWorkspaceRoot: root }).runOnce();
+      assert.equal(rejectedOutcome.outcome, "failed");
+      assert.equal(rejectedOutcome.outcome === "failed" ? rejectedOutcome.errorClass : null, "relay_submit_failed");
+      assert.equal(rejected.completes.length, 1);
+      assert.equal(rejected.completes[0]?.body.status, "failed");
+      assert.equal(rejected.completes[0]?.body.retryable, false);
+      assert.equal(rejected.memories.length, 0);
+
+      // Brief fetch failure is tolerated (null) and still never writes memory for a relay-bound run.
+      const lost = new FakeApi();
+      lost.run = makeRun({ relayLegId: "rleg_1" });
+      lost.automation = { id: "auto_1", name: "relay:rly_1", prompt: "goal", avatarId: "avt_1" };
+      lost.avatar = makeAvatar();
+      lost.relayLegError = true;
+      let seenRelay: RelayLegContext | null | undefined = undefined;
+      const plainExecutor = new FakeExecutor(async (input) => {
+        seenRelay = input.relay;
+        return { status: "succeeded", output: "plain output" };
+      });
+      const lostOutcome = await makeRunner(lost, plainExecutor, { autoRegister: false, relayWorkspaceRoot: root }).runOnce();
+      assert.equal(lostOutcome.outcome, "succeeded");
+      assert.equal(seenRelay, undefined);
+      assert.equal(lost.memories.length, 0, "relay-bound runs skip memory even if the brief fetch failed");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("does not call the relay leg endpoint for non-relay runs", async () => {
+    const api = new FakeApi();
+    api.run = makeRun();
+    api.automation = { id: "auto_1", name: "Normal", prompt: "p", avatarId: "avt_1" };
+    api.avatar = makeAvatar();
+    const executor = new FakeExecutor(async () => ({ status: "succeeded", output: "regular output" }));
+    const outcome = await makeRunner(api, executor, { autoRegister: false }).runOnce();
+    assert.equal(outcome.outcome, "succeeded");
+    assert.equal(api.relayLegCalls, 0);
+    assert.equal(api.memories.length, 1);
+    assert.match(api.memories[0]?.content ?? "", /regular output/);
+  });
+});
+
 describe("DurableRunner.runLoop", () => {
   it("stops cleanly when aborted during an idle poll wait", async () => {
     const api = new FakeApi();
@@ -947,5 +1161,79 @@ describe("HttpRunnerApi", () => {
     });
     await assert.rejects(() => failing.registerRunner("r", []), /HTTP 500/);
     await assert.rejects(() => failing.writeMemory("avt_1", "x"), /HTTP 500/);
+  });
+
+  it("fetches relay leg briefs and submits relay artifacts with the lease token", async () => {
+    const requests: { url: string; init: RequestInit }[] = [];
+    const relayLeg = {
+      runId: "arun_1",
+      relayId: "rly_1",
+      legId: "rleg_1",
+      legNumber: 2,
+      slotIndex: 0,
+      goalPrompt: "minimize",
+      direction: "minimize",
+      targetScore: 88,
+      baseScore: 95,
+      baseArtifact: { filename: "artifact.txt", content: "95", sha256: "sha_95" },
+      avatarId: null,
+      artifactPath: "artifact.txt",
+      instructions: null,
+      model: null,
+    };
+    const outcome = {
+      artifact: { sha256: "sha_90", bytes: 2 },
+      score: 90,
+      ok: true,
+      verdict: "promoted",
+      accepted: true,
+      bestScore: 90,
+      relayStatus: "active",
+      nextLegId: "rleg_3",
+    };
+    const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+      requests.push({ url: String(input), init: init ?? {} });
+      const url = String(input);
+      if (url.endsWith("/automation-runs/arun_1/relay-leg")) return jsonResponse(200, { leg: relayLeg });
+      if (url.endsWith("/automation-runs/arun_plain/relay-leg")) return jsonResponse(200, { leg: null });
+      if (url.endsWith("/automation-runs/arun_1/relay-artifact")) return jsonResponse(200, outcome);
+      if (url.endsWith("/automation-runs/arun_conflict/relay-artifact")) {
+        return jsonResponse(409, { error: { code: "lease_conflict", message: "Lease token does not match the active lease" } });
+      }
+      return jsonResponse(404, { error: { code: "not_found", message: "missing" } });
+    }) as typeof fetch;
+    const api = new HttpRunnerApi({ baseUrl: "http://cp.local", workspaceId: "ws_1", token: "tok-1", fetchImpl });
+
+    const leg = await api.getRelayLeg("arun_1");
+    assert.deepEqual(leg, relayLeg);
+    assert.equal(await api.getRelayLeg("arun_plain"), null);
+    assert.equal(await api.getRelayLeg("arun_missing"), null);
+
+    const submitted = await api.submitRelayArtifact("arun_1", "lease-1", { content: "90" });
+    assert.deepEqual(submitted, outcome);
+    assert.equal(await api.submitRelayArtifact("arun_missing", "lease-1", { content: "90" }), null);
+    await assert.rejects(
+      () => api.submitRelayArtifact("arun_conflict", LEASE_VALUE, { content: "90" }),
+      (error: unknown) => {
+        assert.ok(error instanceof LeaseConflictError);
+        assert.equal(error.message.includes(LEASE_VALUE), false);
+        return true;
+      },
+    );
+
+    assert.deepEqual(
+      requests.map((request) => `${request.init.method} ${request.url}`),
+      [
+        "GET http://cp.local/api/v1/workspaces/ws_1/automation-runs/arun_1/relay-leg",
+        "GET http://cp.local/api/v1/workspaces/ws_1/automation-runs/arun_plain/relay-leg",
+        "GET http://cp.local/api/v1/workspaces/ws_1/automation-runs/arun_missing/relay-leg",
+        "POST http://cp.local/api/v1/workspaces/ws_1/automation-runs/arun_1/relay-artifact",
+        "POST http://cp.local/api/v1/workspaces/ws_1/automation-runs/arun_missing/relay-artifact",
+        "POST http://cp.local/api/v1/workspaces/ws_1/automation-runs/arun_conflict/relay-artifact",
+      ],
+    );
+    const submitRequest = requests[3];
+    assert.deepEqual(JSON.parse(String(submitRequest?.init.body)), { leaseToken: "lease-1", content: "90" });
+    assert.equal((submitRequest?.init.headers as Record<string, string>).Authorization, "Bearer tok-1");
   });
 });

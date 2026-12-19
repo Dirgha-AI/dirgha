@@ -1321,6 +1321,82 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX IF NOT EXISTS avatar_computers_avatar_idx
     ON avatar_computers(workspace_id, avatar_id, created_at);
   `,
+  `
+  -- Avatars Wave 3: single-slot relay loops on the durable runner. A relay owns
+  -- a best verified artifact and score ledger; every leg is one automation_run
+  -- claimed under the existing fenced lease. Additive and forward-only.
+  ALTER TABLE automations ADD COLUMN kind TEXT NOT NULL DEFAULT 'routine';
+  ALTER TABLE automation_runs ADD COLUMN relay_leg_id TEXT;
+  CREATE INDEX IF NOT EXISTS automation_runs_relay_leg_idx
+    ON automation_runs(workspace_id, relay_leg_id);
+
+  CREATE TABLE IF NOT EXISTS avatar_relays (
+    id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    avatar_id TEXT,
+    name TEXT NOT NULL,
+    goal_prompt TEXT NOT NULL,
+    direction TEXT NOT NULL DEFAULT 'minimize' CHECK (direction IN ('minimize','maximize')),
+    evaluator_cmd TEXT NOT NULL,
+    evaluator_args_json TEXT NOT NULL DEFAULT '[]',
+    artifact_path TEXT NOT NULL DEFAULT 'artifact.txt',
+    target_score REAL,
+    best_score REAL,
+    best_artifact TEXT,
+    best_sha256 TEXT,
+    budget_cents INTEGER NOT NULL DEFAULT 0,
+    spent_cents INTEGER NOT NULL DEFAULT 0,
+    leg_budget_cents INTEGER NOT NULL DEFAULT 0,
+    max_legs INTEGER NOT NULL DEFAULT 6,
+    legs_used INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'active'
+      CHECK (status IN ('active','target_hit','completed','parked','failed','cancelled')),
+    created_by TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS avatar_relays_workspace_idx
+    ON avatar_relays(workspace_id, created_at DESC);
+
+  CREATE TABLE IF NOT EXISTS avatar_relay_legs (
+    id TEXT PRIMARY KEY,
+    relay_id TEXT NOT NULL REFERENCES avatar_relays(id) ON DELETE CASCADE,
+    workspace_id TEXT NOT NULL,
+    leg_number INTEGER NOT NULL,
+    slot_index INTEGER NOT NULL DEFAULT 0,
+    run_id TEXT,
+    status TEXT NOT NULL DEFAULT 'queued'
+      CHECK (status IN ('queued','claimed','running','scored','promoted','rejected','failed','cancelled')),
+    base_score REAL,
+    base_artifact TEXT,
+    base_sha256 TEXT,
+    target_score REAL,
+    result_score REAL,
+    result_artifact TEXT,
+    result_sha256 TEXT,
+    verdict TEXT,
+    error TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    finished_at TEXT,
+    UNIQUE (relay_id, leg_number)
+  );
+  CREATE INDEX IF NOT EXISTS avatar_relay_legs_run_idx
+    ON avatar_relay_legs(workspace_id, run_id);
+
+  CREATE TABLE IF NOT EXISTS avatar_relay_events (
+    id TEXT PRIMARY KEY,
+    relay_id TEXT NOT NULL REFERENCES avatar_relays(id) ON DELETE CASCADE,
+    workspace_id TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    data_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    UNIQUE (relay_id, seq)
+  );
+  CREATE INDEX IF NOT EXISTS avatar_relay_events_relay_idx
+    ON avatar_relay_events(relay_id, seq);
+  `,
 ];
 
 export function migrate(db: DatabaseSync): void {

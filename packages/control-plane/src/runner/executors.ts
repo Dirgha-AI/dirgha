@@ -7,6 +7,16 @@
  */
 
 import { spawn } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { isAbsolute, relative, resolve } from "node:path";
+import type { RelayLegContext } from "./types.ts";
+import {
+  buildCommandBrief,
+  buildRelayHttpSystemPrompt,
+  buildRelayHttpUserBrief,
+  extractRelayHttpArtifact,
+  type RelayBriefLeg,
+} from "../avatars/relay-brief.ts";
 
 export interface CheckpointCallback {
   (state: unknown): Promise<void>;
@@ -29,6 +39,10 @@ export interface ExecutorInput {
   checkpoint: unknown;
   onCheckpoint: CheckpointCallback;
   signal?: AbortSignal;
+  /** Present only when this run executes a relay leg. */
+  relay?: RelayLegContext | null;
+  /** Clean per-leg workspace directory created by the runner for relay legs. */
+  workspaceDir?: string;
 }
 
 export interface ExecutorResult {
@@ -38,6 +52,8 @@ export interface ExecutorResult {
   errorClass?: string;
   retryable?: boolean;
   retryAfterMs?: number;
+  /** Candidate artifact produced by a relay leg. */
+  artifact?: { content: string; filename?: string };
 }
 
 export interface RunnerExecutor {
@@ -85,6 +101,103 @@ function truncateOutput(text: string, maxChars: number): string {
   return text.slice(0, maxChars);
 }
 
+const RELAY_ENV_KEEP = [
+  "PATH",
+  "Path",
+  "SYSTEMROOT",
+  "SystemRoot",
+  "COMSPEC",
+  "ComSpec",
+  "PATHEXT",
+  "WINDIR",
+  "NUMBER_OF_PROCESSORS",
+  "PROCESSOR_ARCHITECTURE",
+  "OS",
+  "LANG",
+  "LC_ALL",
+];
+
+/**
+ * Clean environment for a relay-leg command process: no OPENCODE_* session
+ * ids, no DIRGHA_* runner/control-plane vars, no *_TOKEN / *_API_KEY values
+ * from the parent environment. HOME, USERPROFILE, TMPDIR and TMP (plus
+ * TEMP/XDG dirs) point inside the disposable leg workspace. Explicit executor
+ * options.env entries are the only added variables (operator configuration).
+ */
+function buildRelayEnv(workspaceDir: string, explicit?: Record<string, string>): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const key of RELAY_ENV_KEEP) {
+    const value = process.env[key];
+    if (value !== undefined) env[key] = value;
+  }
+  env.HOME = workspaceDir;
+  env.USERPROFILE = workspaceDir;
+  env.TMPDIR = workspaceDir;
+  env.TMP = workspaceDir;
+  env.TEMP = workspaceDir;
+  env.XDG_CONFIG_HOME = workspaceDir;
+  env.XDG_CACHE_HOME = workspaceDir;
+  if (explicit) {
+    for (const [key, value] of Object.entries(explicit)) {
+      env[key] = value;
+    }
+  }
+  return env;
+}
+
+function isValidRelayArtifactPath(value: string): boolean {
+  if (typeof value !== "string" || value.length === 0 || value.length > 200) return false;
+  if (value.includes("\0") || value.includes("\\")) return false;
+  if (value.startsWith("/") || isAbsolute(value) || /^[A-Za-z]:/.test(value)) return false;
+  const segments = value.split("/");
+  if (segments.length > 8) return false;
+  return segments.every(
+    (segment) =>
+      segment.length > 0 &&
+      segment !== "." &&
+      segment !== ".." &&
+      /^[A-Za-z0-9._-]+$/.test(segment) &&
+      /^[A-Za-z]:/.test(segment) === false,
+  );
+}
+
+function resolveRelayArtifactFile(workspaceDir: string, artifactPath: string): string {
+  if (!isValidRelayArtifactPath(artifactPath)) throw new Error("invalid_artifact_path");
+  const root = resolve(workspaceDir);
+  const full = resolve(root, artifactPath);
+  const rel = relative(root, full);
+  if (rel === "" || rel === ".." || rel.startsWith(`..\\`) || rel.startsWith("../") || isAbsolute(rel)) {
+    throw new Error("invalid_artifact_path");
+  }
+  return full;
+}
+
+function readRelayWorkspaceArtifact(
+  workspaceDir: string,
+  relay: RelayLegContext,
+): { content: string; filename: string } | undefined {
+  try {
+    const target = resolveRelayArtifactFile(workspaceDir, relay.artifactPath);
+    if (!existsSync(target)) return undefined;
+    const content = readFileSync(target, "utf8");
+    if (relay.baseArtifact !== null && content === relay.baseArtifact.content) return undefined;
+    return { content, filename: relay.artifactPath };
+  } catch {
+    return undefined;
+  }
+}
+
+function relayBriefFrom(relay: RelayLegContext): RelayBriefLeg {
+  return {
+    goalPrompt: relay.goalPrompt,
+    direction: relay.direction,
+    targetScore: relay.targetScore,
+    baseScore: relay.baseScore,
+    baseArtifact: relay.baseArtifact,
+    artifactPath: relay.artifactPath,
+  };
+}
+
 export type MockExecutorHandler = (input: ExecutorInput) => ExecutorResult | Promise<ExecutorResult>;
 
 /** Scriptable executor for tests; records every input it receives. */
@@ -122,7 +235,13 @@ export class CommandExecutor implements RunnerExecutor {
   }
 
   execute(input: ExecutorInput): Promise<ExecutorResult> {
-    const prompt = commandPromptFrom(input);
+    const relay = input.relay ?? null;
+    const relayInstructions = relay
+      ? relay.instructions ?? input.avatar?.instructions ?? null
+      : null;
+    const prompt = relay
+      ? buildCommandBrief(relayBriefFrom(relay), relayInstructions)
+      : commandPromptFrom(input);
     if (prompt === null) return Promise.resolve(noAutomationResult());
 
     if (input.signal?.aborted) {
@@ -140,10 +259,13 @@ export class CommandExecutor implements RunnerExecutor {
     const args = [...(this.options.args ?? [])];
     if (promptVia === "arg") args.push(prompt);
 
-    const env: NodeJS.ProcessEnv = {
-      ...process.env,
-      ...(this.options.env ?? {}),
-    };
+    const cwd = relay ? input.workspaceDir ?? this.options.cwd : this.options.cwd;
+    const env: NodeJS.ProcessEnv = relay
+      ? buildRelayEnv(input.workspaceDir ?? this.options.cwd ?? process.cwd(), this.options.env)
+      : {
+          ...process.env,
+          ...(this.options.env ?? {}),
+        };
 
     return new Promise<ExecutorResult>((resolve) => {
       let settled = false;
@@ -192,7 +314,7 @@ export class CommandExecutor implements RunnerExecutor {
       let child: ReturnType<typeof spawn>;
       try {
         child = spawn(this.options.command, args, {
-          cwd: this.options.cwd,
+          cwd,
           env,
           stdio: ["pipe", "pipe", "pipe"],
           windowsHide: true,
@@ -238,6 +360,13 @@ export class CommandExecutor implements RunnerExecutor {
         }
         const output = truncateOutput(stdout, maxOutputChars);
         if (code === 0) {
+          if (relay && input.workspaceDir) {
+            const artifact = readRelayWorkspaceArtifact(input.workspaceDir, relay);
+            if (artifact) {
+              finish({ status: "succeeded", output, artifact });
+              return;
+            }
+          }
           finish({ status: "succeeded", output });
           return;
         }
@@ -313,7 +442,8 @@ export class HttpExecutor implements RunnerExecutor {
   }
 
   async execute(input: ExecutorInput): Promise<ExecutorResult> {
-    const prompt = promptFrom(input);
+    const relay = input.relay ?? null;
+    const prompt = relay ? buildRelayHttpUserBrief(relayBriefFrom(relay)) : promptFrom(input);
     if (prompt === null) return noAutomationResult();
 
     const timeoutMs = this.options.timeoutMs ?? DEFAULT_HTTP_TIMEOUT_MS;
@@ -329,12 +459,28 @@ export class HttpExecutor implements RunnerExecutor {
     };
     const messages: Array<{ role: string; content: string }> = [];
     const avatar = input.avatar ?? null;
-    const model =
-      avatar && typeof avatar.model === "string" && avatar.model.length > 0 ? avatar.model : this.options.model;
-    const systemPrompt =
-      avatar && typeof avatar.instructions === "string" && avatar.instructions.length > 0
-        ? avatar.instructions
-        : this.options.systemPrompt;
+    let model: string;
+    let systemPrompt: string | undefined;
+    if (relay) {
+      const relayModel = typeof relay.model === "string" && relay.model.length > 0 ? relay.model : undefined;
+      const avatarModel = avatar && typeof avatar.model === "string" && avatar.model.length > 0 ? avatar.model : undefined;
+      model = relayModel ?? avatarModel ?? this.options.model;
+      const relayInstructions =
+        typeof relay.instructions === "string" && relay.instructions.trim().length > 0 ? relay.instructions : undefined;
+      const avatarInstructions =
+        avatar && typeof avatar.instructions === "string" && avatar.instructions.length > 0 ? avatar.instructions : undefined;
+      systemPrompt = buildRelayHttpSystemPrompt(
+        relayBriefFrom(relay),
+        relayInstructions ?? avatarInstructions ?? this.options.systemPrompt ?? null,
+      );
+    } else {
+      model =
+        avatar && typeof avatar.model === "string" && avatar.model.length > 0 ? avatar.model : this.options.model;
+      systemPrompt =
+        avatar && typeof avatar.instructions === "string" && avatar.instructions.length > 0
+          ? avatar.instructions
+          : this.options.systemPrompt;
+    }
     if (systemPrompt) {
       messages.push({ role: "system", content: systemPrompt });
     }
@@ -444,9 +590,17 @@ export class HttpExecutor implements RunnerExecutor {
         };
       }
 
+      const output = content.slice(0, maxOutputChars);
+      if (relay) {
+        return {
+          status: "succeeded",
+          output,
+          artifact: { content: extractRelayHttpArtifact(content), filename: relay.artifactPath },
+        };
+      }
       return {
         status: "succeeded",
-        output: content.slice(0, maxOutputChars),
+        output,
       };
     } finally {
       clearTimeout(timer);

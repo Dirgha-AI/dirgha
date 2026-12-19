@@ -47,6 +47,7 @@ export interface AutomationRunRow {
   trigger: AutomationRunTrigger;
   runId: string | null;
   error: string | null;
+  relayLegId: string | null;
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
@@ -123,6 +124,7 @@ function toAutomationRun(row: Row): AutomationRunRow {
     trigger: str(row.trigger) as AutomationRunTrigger,
     runId: nullableStr(row.run_id),
     error: nullableStr(row.error),
+    relayLegId: nullableStr(row.relay_leg_id),
     createdAt,
     startedAt: nullableStr(row.started_at),
     finishedAt: nullableStr(row.finished_at),
@@ -178,6 +180,7 @@ export function automationRunDto(row: AutomationRunRow): Record<string, unknown>
     trigger: row.trigger,
     runId: row.runId,
     error: row.error,
+    relayLegId: row.relayLegId,
     createdAt: row.createdAt,
     startedAt: row.startedAt,
     finishedAt: row.finishedAt,
@@ -196,15 +199,20 @@ export function automationRunDto(row: AutomationRunRow): Record<string, unknown>
 // ── automations ────────────────────────────────────────────────────────────
 
 export function listAutomations(repo: Repository, workspaceId: string): AutomationRow[] {
+  // Relay loops keep one hidden backing automation per loop (kind = 'relay');
+  // it exists only so automation_runs can reference it and is never listed as
+  // a user-visible routine.
   const rows = repo.db
-    .prepare("SELECT * FROM automations WHERE workspace_id = ? ORDER BY created_at DESC, rowid DESC")
+    .prepare(
+      "SELECT * FROM automations WHERE workspace_id = ? AND kind <> 'relay' ORDER BY created_at DESC, rowid DESC",
+    )
     .all(workspaceId) as Row[];
   return rows.map(toAutomation);
 }
 
 export function countAutomations(repo: Repository, workspaceId: string): number {
   const row = repo.db
-    .prepare("SELECT COUNT(*) AS total FROM automations WHERE workspace_id = ?")
+    .prepare("SELECT COUNT(*) AS total FROM automations WHERE workspace_id = ? AND kind <> 'relay'")
     .get(workspaceId) as Row;
   return num(row.total);
 }
@@ -320,6 +328,8 @@ export interface CreateAutomationRunInput {
   trigger: AutomationRunTrigger;
   runId: string | null;
   error?: string | null;
+  /** Relay leg this run executes, when the run belongs to a relay loop. */
+  relayLegId?: string | null;
   createdAt: string;
   startedAt?: string | null;
   finishedAt?: string | null;
@@ -329,8 +339,8 @@ export function createAutomationRun(repo: Repository, input: CreateAutomationRun
   repo.db
     .prepare(
       `INSERT INTO automation_runs
-         (id, automation_id, workspace_id, status, "trigger", run_id, error, created_at, started_at, finished_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, automation_id, workspace_id, status, "trigger", run_id, error, relay_leg_id, created_at, started_at, finished_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       input.id,
@@ -340,6 +350,7 @@ export function createAutomationRun(repo: Repository, input: CreateAutomationRun
       input.trigger,
       input.runId,
       input.error ?? null,
+      input.relayLegId ?? null,
       input.createdAt,
       input.startedAt ?? null,
       input.finishedAt ?? null,

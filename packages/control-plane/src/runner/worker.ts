@@ -9,10 +9,15 @@
  * is redacted from any error message built here.
  */
 
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type {
   AutomationDto,
   AutomationRunDto,
   ExecutorResult,
+  RelayArtifactSubmission,
+  RelayLegContext,
   RunOutcome,
   RunnerApi,
   RunnerAvatar,
@@ -67,6 +72,75 @@ function narrowAvatar(value: unknown): RunnerAvatar | null {
     model: str("model"),
     status: str("status"),
   };
+}
+
+function narrowRelayLeg(value: unknown): RelayLegContext | null {
+  if (typeof value !== "object" || value === null) return null;
+  const record = value as Record<string, unknown>;
+  const str = (key: string): string => (typeof record[key] === "string" ? (record[key] as string) : "");
+  if (str("relayId").length === 0 || str("legId").length === 0) return null;
+  let baseArtifact: RelayLegContext["baseArtifact"] = null;
+  const rawBase = record.baseArtifact;
+  if (typeof rawBase === "object" && rawBase !== null) {
+    const base = rawBase as Record<string, unknown>;
+    if (typeof base.content === "string") {
+      baseArtifact = {
+        filename: typeof base.filename === "string" && base.filename.length > 0 ? base.filename : "artifact.txt",
+        content: base.content,
+        sha256: typeof base.sha256 === "string" ? base.sha256 : "",
+      };
+    }
+  }
+  const optionalString = (key: string): string | null =>
+    typeof record[key] === "string" && (record[key] as string).length > 0 ? (record[key] as string) : null;
+  return {
+    runId: str("runId"),
+    relayId: str("relayId"),
+    legId: str("legId"),
+    legNumber: typeof record.legNumber === "number" && Number.isFinite(record.legNumber) ? record.legNumber : 0,
+    slotIndex: typeof record.slotIndex === "number" && Number.isFinite(record.slotIndex) ? record.slotIndex : 0,
+    goalPrompt: str("goalPrompt"),
+    direction: record.direction === "maximize" ? "maximize" : "minimize",
+    targetScore: typeof record.targetScore === "number" && Number.isFinite(record.targetScore) ? record.targetScore : null,
+    baseScore: typeof record.baseScore === "number" && Number.isFinite(record.baseScore) ? record.baseScore : null,
+    baseArtifact,
+    avatarId: optionalString("avatarId"),
+    artifactPath: optionalString("artifactPath") ?? "artifact.txt",
+    instructions: typeof record.instructions === "string" ? record.instructions : null,
+    model: typeof record.model === "string" ? record.model : null,
+  };
+}
+
+function relayPathSegment(value: string): string {
+  const cleaned = value.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 24);
+  return cleaned.length > 0 ? cleaned : "x";
+}
+
+function isValidRelayArtifactPath(value: string): boolean {
+  if (typeof value !== "string" || value.length === 0 || value.length > 200) return false;
+  if (value.includes("\0") || value.includes("\\")) return false;
+  if (value.startsWith("/") || isAbsolute(value) || /^[A-Za-z]:/.test(value)) return false;
+  const segments = value.split("/");
+  if (segments.length > 8) return false;
+  return segments.every(
+    (segment) =>
+      segment.length > 0 &&
+      segment !== "." &&
+      segment !== ".." &&
+      /^[A-Za-z0-9._-]+$/.test(segment) &&
+      !/^[A-Za-z]:/.test(segment),
+  );
+}
+
+function resolveRelayWorkspaceFile(workspaceDir: string, artifactPath: string): string {
+  if (!isValidRelayArtifactPath(artifactPath)) throw new Error("invalid_artifact_path");
+  const root = resolve(workspaceDir);
+  const full = resolve(root, artifactPath);
+  const rel = relative(root, full);
+  if (rel === "" || rel === ".." || rel.startsWith(`..\\`) || rel.startsWith("../") || isAbsolute(rel)) {
+    throw new Error("invalid_artifact_path");
+  }
+  return full;
 }
 
 export interface HttpRunnerApiOptions {
@@ -247,6 +321,37 @@ export class HttpRunnerApi implements RunnerApi {
       { status },
     );
   }
+
+  async getRelayLeg(runId: string): Promise<RelayLegContext | null> {
+    try {
+      const data = await this.request<{ leg?: unknown }>(
+        "GET",
+        this.workspacePath(`/automation-runs/${encodeURIComponent(runId)}/relay-leg`),
+      );
+      return narrowRelayLeg(data?.leg);
+    } catch (error) {
+      if (error instanceof Error && error.message.startsWith("HTTP 404")) return null;
+      throw error;
+    }
+  }
+
+  async submitRelayArtifact(
+    runId: string,
+    leaseToken: string,
+    body: { content: string },
+  ): Promise<RelayArtifactSubmission | null> {
+    try {
+      return await this.request<RelayArtifactSubmission>(
+        "POST",
+        this.workspacePath(`/automation-runs/${encodeURIComponent(runId)}/relay-artifact`),
+        { leaseToken, content: body.content },
+        leaseToken,
+      );
+    } catch (error) {
+      if (error instanceof Error && error.message.startsWith("HTTP 404")) return null;
+      throw error;
+    }
+  }
 }
 
 type ExecutionSettled =
@@ -320,6 +425,8 @@ export class DurableRunner {
     let resolveAbort: ((value: { aborted: true }) => void) | null = null;
     let workingAvatarId: string | null = null;
     let runnerMarkedBusy = false;
+    let relay: RelayLegContext | null = null;
+    let relayWorkspaceDir: string | null = null;
 
     const stopHeartbeat = () => {
       if (timer !== null) {
@@ -380,6 +487,16 @@ export class DurableRunner {
         }
       }
 
+      // Best-effort relay leg brief: only relay-bound runs have one; non-relay
+      // runs make no extra API call and keep their exact previous behaviour.
+      if (run.relayLegId) {
+        try {
+          relay = await this.api.getRelayLeg(run.id);
+        } catch {
+          relay = null;
+        }
+      }
+
       await heartbeat();
       if (leaseLost) return { outcome: "lease_conflict", runId: run.id };
       if (controller.signal.aborted) return this.abortedOutcome(run, leaseLost);
@@ -403,6 +520,53 @@ export class DurableRunner {
       }
       if (leaseLost) return { outcome: "lease_conflict", runId: run.id };
       if (controller.signal.aborted) return this.abortedOutcome(run, leaseLost);
+
+      // Relay leg: fresh throwaway workspace seeded ONLY with the current best
+      // artifact at `artifactPath`. No memory, chat, prior leg dir or tooling.
+      let relaySetupError: string | null = null;
+      if (relay) {
+        try {
+          const relayRoot = this.config.relayWorkspaceRoot ?? tmpdir();
+          mkdirSync(relayRoot, { recursive: true });
+          relayWorkspaceDir = mkdtempSync(
+            join(relayRoot, `relay-${relayPathSegment(relay.relayId)}-${relayPathSegment(relay.legId)}-`),
+          );
+          if (relay.baseArtifact) {
+            const target = resolveRelayWorkspaceFile(relayWorkspaceDir, relay.artifactPath);
+            mkdirSync(dirname(target), { recursive: true });
+            writeFileSync(target, relay.baseArtifact.content, "utf8");
+          }
+        } catch (error) {
+          relaySetupError = (error instanceof Error ? error.message : String(error ?? "")).slice(0, MAX_ERROR_LENGTH) ||
+            "relay_workspace_failed";
+          if (relayWorkspaceDir !== null) {
+            try {
+              rmSync(relayWorkspaceDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 25 });
+            } catch {
+              // Best-effort cleanup; the finally block also removes the leg dir.
+            }
+            relayWorkspaceDir = null;
+          }
+        }
+        if (relaySetupError === null) {
+          seq += 1;
+          try {
+            await this.api.checkpoint(run.id, leaseToken, seq, {
+              phase: "relay_leg",
+              relayId: relay.relayId,
+              legId: relay.legId,
+              legNumber: relay.legNumber,
+              targetScore: relay.targetScore,
+              baseArtifactSha256: relay.baseArtifact?.sha256 ?? null,
+            });
+          } catch (error) {
+            if (error instanceof LeaseConflictError) return { outcome: "lease_conflict", runId: run.id };
+            throw error;
+          }
+          if (leaseLost) return { outcome: "lease_conflict", runId: run.id };
+          if (controller.signal.aborted) return this.abortedOutcome(run, leaseLost);
+        }
+      }
 
       if (this.runnerId) {
         runnerMarkedBusy = true;
@@ -435,19 +599,31 @@ export class DurableRunner {
       if (controller.signal.aborted) abortListener();
       else controller.signal.addEventListener("abort", abortListener, { once: true });
 
-      const execution: Promise<ExecutionSettled> = this.executor
-        .execute({
-          run,
-          automation,
-          avatar,
-          checkpoint: run.checkpoint,
-          onCheckpoint,
-          signal: controller.signal,
-        })
-        .then(
-          (result): ExecutionSettled => ({ kind: "result", result }),
-          (error): ExecutionSettled => ({ kind: "error", error }),
-        );
+      const execution: Promise<ExecutionSettled> =
+        relaySetupError !== null
+          ? Promise.resolve({
+              kind: "result",
+              result: {
+                status: "failed",
+                error: relaySetupError,
+                errorClass: "relay_workspace",
+                retryable: true,
+              },
+            })
+          : this.executor
+              .execute({
+                run,
+                automation,
+                avatar,
+                checkpoint: run.checkpoint,
+                onCheckpoint,
+                signal: controller.signal,
+                ...(relay ? { relay, workspaceDir: relayWorkspaceDir ?? undefined } : {}),
+              })
+              .then(
+                (result): ExecutionSettled => ({ kind: "result", result }),
+                (error): ExecutionSettled => ({ kind: "error", error }),
+              );
 
       const raced: ExecutionSettled | { aborted: true } = await Promise.race([execution, abortPromise]);
       if (abortListener) {
@@ -460,6 +636,53 @@ export class DurableRunner {
       if (externalSignal?.aborted || controller.signal.aborted) return this.abortedOutcome(run, leaseLost);
 
       if (raced.kind === "result" && raced.result.status === "succeeded") {
+        if (relay) {
+          // Relay leg: submit the artifact for host evaluation before marking
+          // the run succeeded, and never write generic memory write-back.
+          const artifactContent = raced.result.artifact?.content ?? raced.result.output ?? "";
+          let relaySubmitError: string | null = null;
+          try {
+            const submission = await this.api.submitRelayArtifact(run.id, leaseToken, { content: artifactContent });
+            if (submission === null) relaySubmitError = "relay_leg_not_found";
+          } catch (error) {
+            if (error instanceof LeaseConflictError) return { outcome: "lease_conflict", runId: run.id };
+            const message = error instanceof Error ? error.message : String(error ?? "");
+            relaySubmitError = message.slice(0, MAX_ERROR_LENGTH) || "relay_submit_failed";
+          }
+          if (relaySubmitError !== null) {
+            try {
+              await this.api.complete(run.id, leaseToken, {
+                status: "failed",
+                error: relaySubmitError,
+                errorClass: "relay_submit_failed",
+                retryable: false,
+              });
+            } catch (error) {
+              if (error instanceof LeaseConflictError) return { outcome: "lease_conflict", runId: run.id };
+              throw error;
+            }
+            return {
+              outcome: "failed",
+              runId: run.id,
+              attempt: run.attempt,
+              error: relaySubmitError,
+              errorClass: "relay_submit_failed",
+            };
+          }
+          try {
+            await this.api.complete(run.id, leaseToken, { status: "succeeded" });
+          } catch (error) {
+            if (error instanceof LeaseConflictError) return { outcome: "lease_conflict", runId: run.id };
+            throw error;
+          }
+          const relayOutput = raced.result.output;
+          return {
+            outcome: "succeeded",
+            runId: run.id,
+            attempt: run.attempt,
+            ...(relayOutput !== undefined ? { output: relayOutput } : {}),
+          };
+        }
         try {
           await this.api.complete(run.id, leaseToken, { status: "succeeded" });
         } catch (error) {
@@ -467,7 +690,7 @@ export class DurableRunner {
           throw error;
         }
         const output = raced.result.output;
-        if (avatar && typeof output === "string" && output.trim().length > 0) {
+        if (!run.relayLegId && avatar && typeof output === "string" && output.trim().length > 0) {
           const label = automation?.name ?? run.automationId;
           const content = `Automation "${label}": ${output.trim().slice(0, 480)}`;
           try {
@@ -553,6 +776,14 @@ export class DurableRunner {
       throw error;
     } finally {
       stopHeartbeat();
+      if (relayWorkspaceDir !== null) {
+        try {
+          rmSync(relayWorkspaceDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 25 });
+        } catch {
+          // Best-effort cleanup of the throwaway leg workspace.
+        }
+        relayWorkspaceDir = null;
+      }
       if (workingAvatarId !== null) {
         try {
           await this.api.updateAvatarStatus(workingAvatarId, "idle");

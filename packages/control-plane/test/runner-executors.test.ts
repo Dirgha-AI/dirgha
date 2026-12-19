@@ -1,8 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { CommandExecutor, HttpExecutor, MockExecutor } from "../src/runner/executors.ts";
 import type { ExecutorInput, ExecutorResult, RunnerAvatar } from "../src/runner/executors.ts";
-import { createExecutorFromConfig } from "../src/runner/cli.ts";
+import type { RelayLegContext } from "../src/runner/types.ts";
+import { createExecutorFromConfig, parseArgs } from "../src/runner/cli.ts";
 
 function makeAvatar(overrides: Partial<RunnerAvatar> = {}): RunnerAvatar {
   return {
@@ -321,6 +325,159 @@ test("HttpExecutor uses the avatar model and instructions with fallbacks", async
     { role: "system", content: "fallback prompt" },
     { role: "user", content: "routine prompt" },
   ]);
+});
+
+function makeRelay(overrides: Partial<RelayLegContext> = {}): RelayLegContext {
+  return {
+    runId: "arun_relay",
+    relayId: "rly_test",
+    legId: "rleg_test",
+    legNumber: 1,
+    slotIndex: 0,
+    goalPrompt: "Minimize the numeric artifact.",
+    direction: "minimize",
+    targetScore: 50,
+    baseScore: 100,
+    baseArtifact: { filename: "artifact.txt", content: "100", sha256: "sha_100" },
+    avatarId: "avt_test",
+    artifactPath: "artifact.txt",
+    instructions: "Keep the artifact minimal.",
+    model: "relay-model",
+    ...overrides,
+  };
+}
+
+test("CommandExecutor relay runs in the clean workspace with a minimal env and returns the rewritten artifact", async () => {
+  const workspaceDir = mkdtempSync(join(tmpdir(), "dirgha-command-relay-"));
+  const saved: Record<string, string | undefined> = {
+    OPENCODE_SESSION: process.env.OPENCODE_SESSION,
+    DIRGHA_RUNNER_TOKEN: process.env.DIRGHA_RUNNER_TOKEN,
+    MODEL_API_KEY: process.env.MODEL_API_KEY,
+    SOME_TOKEN: process.env.SOME_TOKEN,
+  };
+  process.env.OPENCODE_SESSION = "leak-session";
+  process.env.DIRGHA_RUNNER_TOKEN = "leak-runner-token";
+  process.env.MODEL_API_KEY = "leak-key";
+  process.env.SOME_TOKEN = "leak-token";
+  try {
+    writeFileSync(join(workspaceDir, "artifact.txt"), "100", "utf8");
+    const script = [
+      "const fs=require('node:fs');",
+      "const base=fs.readFileSync('artifact.txt','utf8');",
+      "const improved=String(Number(base)-10);",
+      "fs.writeFileSync('artifact.txt', improved);",
+      "console.log(JSON.stringify({cwd:process.cwd(),home:process.env.HOME,userprofile:process.env.USERPROFILE,tmpdir:process.env.TMPDIR,tmp:process.env.TMP,opencode:process.env.OPENCODE_SESSION??null,dirgha:process.env.DIRGHA_RUNNER_TOKEN??null,apiKey:process.env.MODEL_API_KEY??null,token:process.env.SOME_TOKEN??null,explicit:process.env.EXPLICIT_FLAG??null}));",
+    ].join("");
+    const executor = new CommandExecutor({
+      command: process.execPath,
+      args: ["-e", script],
+      env: { EXPLICIT_FLAG: "ok" },
+    });
+    const input = makeInput("automation prompt that must not be used", {
+      relay: makeRelay(),
+      workspaceDir,
+      avatar: makeAvatar(),
+    });
+    const result = await executor.execute(input);
+    assert.equal(result.status, "succeeded", result.error);
+    assert.deepEqual(result.artifact, { content: "90", filename: "artifact.txt" });
+    const report = JSON.parse(String(result.output).trim()) as Record<string, unknown>;
+    assert.equal(report.cwd, workspaceDir);
+    assert.equal(report.home, workspaceDir);
+    assert.equal(report.userprofile, workspaceDir);
+    assert.equal(report.tmpdir, workspaceDir);
+    assert.equal(report.tmp, workspaceDir);
+    assert.equal(report.opencode, null, "OPENCODE_* stripped from relay env");
+    assert.equal(report.dirgha, null, "DIRGHA_* stripped from relay env");
+    assert.equal(report.apiKey, null, "*_API_KEY stripped from relay env");
+    assert.equal(report.token, null, "*_TOKEN stripped from relay env");
+    assert.equal(report.explicit, "ok", "explicit options.env is kept");
+    assert.equal(readFileSync(join(workspaceDir, "artifact.txt"), "utf8"), "90");
+  } finally {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    rmSync(workspaceDir, { recursive: true, force: true });
+  }
+});
+
+test("CommandExecutor relay keeps the base prompt/brief clean and falls back to stdout when the artifact is unchanged", async () => {
+  const workspaceDir = mkdtempSync(join(tmpdir(), "dirgha-command-relay-"));
+  try {
+    writeFileSync(join(workspaceDir, "artifact.txt"), "100", "utf8");
+    const captureScript = "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>{console.log(JSON.stringify({prompt:d}))})";
+    const capturing = new CommandExecutor({ command: process.execPath, args: ["-e", captureScript] });
+    const captured = await capturing.execute(makeInput("ignored routine", { relay: makeRelay(), workspaceDir }));
+    assert.equal(captured.status, "succeeded");
+    assert.equal(captured.artifact, undefined, "unchanged artifact file is not returned as a candidate");
+    const parsed = JSON.parse(String(captured.output).trim()) as { prompt: string };
+    assert.match(parsed.prompt, /Minimize the numeric artifact\./);
+    assert.match(parsed.prompt, /Objective direction: minimize \(lower is better\)/);
+    assert.match(parsed.prompt, /Current best score: 100\./);
+    assert.match(parsed.prompt, /Target score: 50\./);
+    assert.match(parsed.prompt, /----- BEGIN ARTIFACT -----\n100\n----- END ARTIFACT -----/);
+    assert.match(parsed.prompt, /Keep the artifact minimal\./);
+    assert.match(parsed.prompt, /Replace `artifact\.txt` with the complete improved artifact/);
+    assert.equal(parsed.prompt.includes("ignored routine"), false, "non-relay automation prompt is not used");
+    assert.equal(/evaluator_cmd|evaluatorCmd/i.test(parsed.prompt), false);
+  } finally {
+    rmSync(workspaceDir, { recursive: true, force: true });
+  }
+});
+
+test("HttpExecutor relay sends the static envelope plus brief and extracts fenced or full artifacts", async () => {
+  const bodies: Array<{ model: string; messages: Array<{ role: string; content: string }> }> = [];
+  const responses = [
+    "intro\n<<<ARTIFACT>>>\n{\"x\":40,\"idea\":\"hybrid\"}\n<<<END_ARTIFACT>>>\noutro",
+    "  {\"x\":41,\"idea\":\"hybrid\"}  ",
+  ];
+  let call = 0;
+  const fetchImpl = (async (_url: string | URL | Request, init?: RequestInit) => {
+    bodies.push(JSON.parse(String(init?.body)));
+    const content = responses[call] ?? "";
+    call += 1;
+    return new Response(JSON.stringify({ choices: [{ message: { content } }] }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  }) as typeof fetch;
+  const executor = new HttpExecutor({
+    baseUrl: "https://router.example/v1",
+    model: "fallback-model",
+    systemPrompt: "fallback prompt",
+    fetchImpl,
+  });
+  const relay = makeRelay({ direction: "minimize", targetScore: 12 });
+  const first = await executor.execute(makeInput("ignored routine", { relay, avatar: makeAvatar() }));
+  assert.equal(first.status, "succeeded");
+  assert.equal(first.artifact?.content, "{\"x\":40,\"idea\":\"hybrid\"}");
+  assert.equal(first.artifact?.filename, "artifact.txt");
+  assert.equal(bodies[0]?.model, "relay-model");
+  assert.equal(bodies[0]?.messages.length, 2);
+  assert.equal(bodies[0]?.messages[0]?.role, "system");
+  assert.match(bodies[0]?.messages[0]?.content ?? "", /improving a candidate artifact against a numeric score/);
+  assert.match(bodies[0]?.messages[0]?.content ?? "", /Target score: 12\./);
+  assert.match(bodies[0]?.messages[0]?.content ?? "", /Keep the artifact minimal\./);
+  assert.equal(bodies[0]?.messages[1]?.role, "user");
+  assert.match(bodies[0]?.messages[1]?.content ?? "", /Minimize the numeric artifact\./);
+  assert.match(bodies[0]?.messages[1]?.content ?? "", /<<<ARTIFACT>>>/);
+  assert.equal((bodies[0]?.messages[1]?.content ?? "").includes("ignored routine"), false);
+
+  const second = await executor.execute(makeInput("ignored routine", { relay }));
+  assert.equal(second.status, "succeeded");
+  assert.equal(second.artifact?.content, "{\"x\":41,\"idea\":\"hybrid\"}");
+  assert.equal(bodies[1]?.model, "relay-model", "relay snapshot model used without an avatar");
+});
+
+test("parseArgs and main config accept --relay-workspace-root and DIRGHA_RUNNER_RELAY_ROOT", () => {
+  const fromFlag = parseArgs(["--workspace", "ws_1", "--relay-workspace-root", "/tmp/relay-root"], {});
+  assert.equal(fromFlag.relayWorkspaceRoot, "/tmp/relay-root");
+  assert.equal(fromFlag.flags["--relay-workspace-root"], "/tmp/relay-root");
+  const fromEnv = parseArgs(["--workspace", "ws_1"], { DIRGHA_RUNNER_RELAY_ROOT: "/tmp/env-relay-root" });
+  assert.equal(fromEnv.relayWorkspaceRoot, "/tmp/env-relay-root");
+  const absent = parseArgs(["--workspace", "ws_1"], {});
+  assert.equal(absent.relayWorkspaceRoot, undefined);
 });
 
 test("createExecutorFromConfig builds command and http executors without running them", async () => {

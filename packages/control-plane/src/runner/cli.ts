@@ -3,11 +3,13 @@
  *
  * Flags: --url, --workspace, --owner, --token, --interval (ms), --once,
  * --executor (command|http), --command, --args, --cwd, --timeout-ms, --model,
- * --model-base-url, --model-api-key, --system-prompt, --help.
+ * --model-base-url, --model-api-key, --system-prompt, --relay-workspace-root,
+ * --help.
  * Fallbacks: DIRGHA_CONTROL_PLANE_URL, DIRGHA_WORKSPACE_ID, DIRGHA_RUNNER_NAME,
  * DIRGHA_RUNNER_TOKEN, DIRGHA_RUNNER_EXECUTOR, DIRGHA_RUNNER_COMMAND,
  * DIRGHA_RUNNER_ARGS, DIRGHA_RUNNER_CWD, DIRGHA_RUNNER_MODEL,
- * DIRGHA_MODEL_BASE_URL, DIRGHA_MODEL_API_KEY and DIRGHA_RUNNER_SYSTEM_PROMPT.
+ * DIRGHA_MODEL_BASE_URL, DIRGHA_MODEL_API_KEY, DIRGHA_RUNNER_SYSTEM_PROMPT and
+ * DIRGHA_RUNNER_RELAY_ROOT.
  *
  * The executor module is loaded dynamically so the CLI stays decoupled from the
  * concrete executor implementation. API keys are never printed or logged.
@@ -35,6 +37,7 @@ Options:
   --model-base-url <url> OpenAI-compatible base URL for the http executor (env DIRGHA_MODEL_BASE_URL)
   --model-api-key <key>  Bearer key for the model endpoint (env DIRGHA_MODEL_API_KEY)
   --system-prompt <text> Fallback system prompt for the http executor (env DIRGHA_RUNNER_SYSTEM_PROMPT)
+  --relay-workspace-root <dir> Root directory for throwaway relay leg workspaces (env DIRGHA_RUNNER_RELAY_ROOT, default OS temp dir)
   --once                 Claim and execute at most one run, then exit
   -h, --help             Show this help
 `;
@@ -49,6 +52,7 @@ export interface CliOptions {
   intervalMs: number;
   once: boolean;
   help: boolean;
+  relayWorkspaceRoot?: string;
   flags: Record<string, string | boolean>;
 }
 
@@ -67,6 +71,7 @@ const VALUE_FLAGS = new Set([
   "--model-base-url",
   "--model-api-key",
   "--system-prompt",
+  "--relay-workspace-root",
 ]);
 
 export function parseArgs(argv: string[], env: NodeJS.ProcessEnv = process.env): CliOptions {
@@ -104,6 +109,9 @@ export function parseArgs(argv: string[], env: NodeJS.ProcessEnv = process.env):
   const owner = String(flags["--owner"] ?? env.DIRGHA_RUNNER_NAME ?? `runner-${hostname()}`);
   const tokenValue = flags["--token"] ?? env.DIRGHA_RUNNER_TOKEN;
   const token = tokenValue === undefined || tokenValue === "" ? undefined : String(tokenValue);
+  const relayRootRaw = flags["--relay-workspace-root"] ?? env.DIRGHA_RUNNER_RELAY_ROOT;
+  const relayRootTrimmed = typeof relayRootRaw === "string" ? relayRootRaw.trim() : "";
+  const relayWorkspaceRoot = relayRootTrimmed.length > 0 ? relayRootTrimmed : undefined;
 
   let intervalMs = 2000;
   const intervalValue = flags["--interval"];
@@ -120,7 +128,17 @@ export function parseArgs(argv: string[], env: NodeJS.ProcessEnv = process.env):
     throw new Error("Missing workspace: pass --workspace <id> or set DIRGHA_WORKSPACE_ID");
   }
 
-  return { url, workspace, owner, token, intervalMs, once: flags.once === true, help, flags };
+  return {
+    url,
+    workspace,
+    owner,
+    token,
+    intervalMs,
+    once: flags.once === true,
+    help,
+    ...(relayWorkspaceRoot !== undefined ? { relayWorkspaceRoot } : {}),
+    flags,
+  };
 }
 
 function readFlag(flags: ExecutorFlagRecord, name: string): string | undefined {
@@ -274,6 +292,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     pollIntervalMs: options.intervalMs,
     autoRegister: true,
     signal: controller.signal,
+    ...(options.relayWorkspaceRoot !== undefined ? { relayWorkspaceRoot: options.relayWorkspaceRoot } : {}),
   };
   const api = new HttpRunnerApi({
     baseUrl: options.url,

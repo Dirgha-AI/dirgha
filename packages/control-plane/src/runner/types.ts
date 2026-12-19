@@ -11,6 +11,7 @@ export interface AutomationRunDto {
   trigger: string;
   runId: string | null;
   error: string | null;
+  relayLegId?: string | null;
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
@@ -47,6 +48,46 @@ export interface CheckpointCallback {
   (seq: number, state: unknown): Promise<void>;
 }
 
+export interface RelayLegBaseArtifact {
+  filename: string;
+  content: string;
+  sha256: string;
+}
+
+/**
+ * Brief for one relay leg. Deliberately contains only the goal, direction,
+ * one numeric target, current best score and the current best artifact (plus
+ * the bound Avatar's instructions/model snapshot). Never carries memory, chat,
+ * prior leg outputs or evaluator configuration.
+ */
+export interface RelayLegContext {
+  runId: string;
+  relayId: string;
+  legId: string;
+  legNumber: number;
+  slotIndex: number;
+  goalPrompt: string;
+  direction: "minimize" | "maximize";
+  targetScore: number | null;
+  baseScore: number | null;
+  baseArtifact: RelayLegBaseArtifact | null;
+  avatarId: string | null;
+  artifactPath: string;
+  instructions?: string | null;
+  model?: string | null;
+}
+
+export interface RelayArtifactSubmission {
+  artifact: { sha256: string; bytes: number };
+  score: number | null;
+  ok: boolean;
+  verdict: string;
+  accepted: boolean;
+  bestScore: number | null;
+  relayStatus: string;
+  nextLegId: string | null;
+}
+
 export interface ExecutorInput {
   run: AutomationRunDto;
   automation: AutomationDto | null;
@@ -54,6 +95,10 @@ export interface ExecutorInput {
   checkpoint: unknown;
   onCheckpoint: CheckpointCallback;
   signal?: AbortSignal;
+  /** Present only when this run executes a relay leg. */
+  relay?: RelayLegContext | null;
+  /** Clean per-leg workspace directory created by the runner for relay legs. */
+  workspaceDir?: string;
 }
 
 export interface ExecutorResult {
@@ -63,6 +108,8 @@ export interface ExecutorResult {
   errorClass?: string;
   retryable?: boolean;
   retryAfterMs?: number;
+  /** Candidate artifact produced by a relay leg (falls back to `output`). */
+  artifact?: { content: string; filename?: string };
 }
 
 export interface RunnerExecutor {
@@ -90,6 +137,14 @@ export interface RunnerApi {
   writeMemory(avatarId: string, content: string, category?: "fact" | "decision"): Promise<void>;
   registerRunner(name: string, capabilities: string[]): Promise<string | null>;
   heartbeatRunner(runnerId: string, status: "online" | "busy" | "offline"): Promise<void>;
+  /** Relay leg brief for a relay-bound run; null for non-relay runs. */
+  getRelayLeg(runId: string): Promise<RelayLegContext | null>;
+  /** Submit a relay candidate artifact; host evaluates, arbitrates and advances. */
+  submitRelayArtifact(
+    runId: string,
+    leaseToken: string,
+    body: { content: string },
+  ): Promise<RelayArtifactSubmission | null>;
 }
 
 export interface RunnerConfig {
@@ -102,6 +157,8 @@ export interface RunnerConfig {
   pollIntervalMs?: number;
   autoRegister?: boolean;
   signal?: AbortSignal;
+  /** Root directory for per-leg relay workspaces (default OS temp dir). */
+  relayWorkspaceRoot?: string;
 }
 
 export type RunOutcome =
