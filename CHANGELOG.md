@@ -1,5 +1,17 @@
 # Dirgha CLI - Changelog
 
+## [Unreleased]
+
+### Added
+
+- Grants/investor narrative pack under `docs/grants/`: one-pager, evidence
+  pack, six target submissions (all `draft - not submitted`) and a deadlines
+  calendar, with owner placeholders instead of unverified facts.
+- `scripts/grants-check.mjs` plus its `node:test` suite
+  (`npm run test:grants-check`): validates required documents and sections,
+  lists every owner placeholder, rejects unsourced money/percent/metric
+  numbers, and requires all six submissions to stay in draft.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.
