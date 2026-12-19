@@ -99,6 +99,8 @@ const VALUE_FLAGS = new Set<string>([
   "name",
   "org",
   "out",
+  "output-format",
+  "format",
   "path",
   "policy",
   "policy-version",

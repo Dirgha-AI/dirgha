@@ -13,9 +13,14 @@ Usage:
   dirgha "prompt"                     One-shot non-interactive (equivalent to dirgha ask)
   echo prompt | dirgha --print        Stdin prompt → stdout answer
   dirgha --json "prompt"              NDJSON event stream
+  dirgha run "prompt" --output-format stream-json
+                                      Headless JSONL stream (schema-validated)
 
 Subcommands:
   ask "<prompt>"                      Headless agent (tools, --max-turns 30 default)
+  run "<prompt>" [--output-format text|json|stream-json]
+                                      Headless agent with schema-validated JSON/JSONL
+                                      output and stable exit codes (--json = stream-json)
   chat "<prompt>"                     Pure LLM call, no tools
   doctor [--json]                     Environment diagnostics
   status [--json]                     Account / model / providers / sessions
