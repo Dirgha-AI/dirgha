@@ -53,7 +53,8 @@ export type StopReason =
   | "stop_sequence"
   | "error"
   | "aborted"
-  | "loop";
+  | "loop"
+  | "budget";
 
 export interface UsageTotal {
   inputTokens: number;
@@ -297,4 +298,13 @@ export interface AgentResult {
   stopReason: StopReason;
   turnCount: number;
   sessionId: string;
+  /** Present when stopReason === "budget": the cap that killed the run. */
+  budgetExceeded?: {
+    kind: string;
+    cap: string;
+    limit: number;
+    used: number;
+    phase: string;
+    message: string;
+  };
 }

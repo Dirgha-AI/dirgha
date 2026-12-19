@@ -141,6 +141,10 @@ async function main(): Promise<void> {
     // direction for a network policy.
     process.env["DIRGHA_SANDBOX_NETWORK"] = "deny";
   }
+  if (flags.otel === true) {
+    // Opt-in local span export (offline file exporter by default).
+    process.env["DIRGHA_OBSERVABILITY"] = "1";
+  }
 
   // Stage 1 (startup services): BYOK hydration, update check, extension
   // loading. Since T-395 this runs lazily via `ensureStage1()` at the point
@@ -494,6 +498,9 @@ async function main(): Promise<void> {
   const { loadSkills } = await import("../skills/loader.js");
   const { matchSkills } = await import("../skills/matcher.js");
   const { injectSkills } = await import("../skills/runtime.js");
+  const { createTracerFromEnv, defaultCostLedgerPath } =
+    await import("../observability/config.js");
+  const { createCostLedger } = await import("../observability/ledger.js");
 
   const config = await loadConfig(cwd());
 
@@ -571,6 +578,25 @@ async function main(): Promise<void> {
     typeof flags["max-turns"] === "string"
       ? Number.parseInt(flags["max-turns"], 10)
       : config.maxTurns;
+  const numericFlag = (name: string): number | undefined => {
+    const raw = flags[name];
+    if (typeof raw !== "string") return undefined;
+    const n = Number(raw);
+    return Number.isFinite(n) && n >= 0 ? n : undefined;
+  };
+  const maxTokens = numericFlag("max-tokens");
+  const maxToolCalls = numericFlag("max-tool-calls");
+  const maxCostUsd = numericFlag("max-cost-usd");
+  const maxSandboxCalls = numericFlag("max-sandbox-calls");
+  const maxSandboxMs = numericFlag("max-sandbox-ms");
+  const budgetCaps = {
+    ...(maxTokens !== undefined ? { maxTokens } : {}),
+    ...(maxToolCalls !== undefined ? { maxToolCalls } : {}),
+    ...(maxCostUsd !== undefined ? { maxCostUsd } : {}),
+    ...(maxSandboxCalls !== undefined ? { maxSandboxCalls } : {}),
+    ...(maxSandboxMs !== undefined ? { maxSandboxMs } : {}),
+  };
+  const hasBudgetCaps = Object.keys(budgetCaps).length > 0;
 
   const providers = new ProviderRegistry();
   const sessions = createSessionStore();
@@ -1123,6 +1149,8 @@ async function main(): Promise<void> {
   const userHooks = buildAgentHooksFromConfig(config);
   const composedHooks = composeHooks(enforceMode(mode), userHooks);
   const errorClassifier = createErrorClassifier();
+  const tracer = createTracerFromEnv();
+  const ledger = createCostLedger({ path: defaultCostLedgerPath() });
   const agentRun = runAgentLoop({
     sessionId,
     model: activeModel,
@@ -1140,6 +1168,10 @@ async function main(): Promise<void> {
     autoApprove,
     costCalculator: computeCost,
     session,
+    ...(hasBudgetCaps ? { budget: budgetCaps } : {}),
+    ...(tracer !== null ? { tracer } : {}),
+    ledger,
+    runId: sessionId,
     ...(composedHooks !== undefined ? { hooks: composedHooks } : {}),
   });
   // Governance cleanup covers success, provider errors, thrown failures and
@@ -1197,6 +1229,13 @@ async function main(): Promise<void> {
   if (result.stopReason === "max_turns") {
     process.stderr.write(
       `\n[max-turns] Limit reached after ${result.turnCount} turns · resume: dirgha --resume ${sessionId} "<prompt>"\n`,
+    );
+    process.exitCode = 75;
+    return;
+  }
+  if (result.stopReason === "budget") {
+    process.stderr.write(
+      `\n[budget] ${result.budgetExceeded?.message ?? "Run budget cap exceeded"} · checkpoint saved: dirgha --resume ${sessionId} "<prompt>"\n`,
     );
     process.exitCode = 75;
     return;

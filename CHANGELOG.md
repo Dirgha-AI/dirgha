@@ -1,5 +1,29 @@
 # Dirgha CLI - Changelog
 
+## [Unreleased]
+
+### Added
+
+- Hard per-run budget caps in the agent loop (`--max-tokens`,
+  `--max-tool-calls`, `--max-cost-usd`, `--max-sandbox-calls`,
+  `--max-sandbox-ms`): checked before each provider request and tool call,
+  stops at the cap with a named reason, persists a session checkpoint/progress
+  marker, and emits an escalation/audit entry. No further provider or tool
+  call is issued after the cap trips.
+- Per-run/per-session cost ledger (`src/observability/ledger.ts`) with
+  estimated/free/unknown cost status, exact ±0 reconciliation against
+  fixture totals, JSONL persistence, and JSON/CSV summary export via
+  `dirgha cost ledger` / `dirgha cost export`.
+- Offline OTel-compatible span export for run/turn/provider/tool spans
+  (trace/span ids, parent links, OTel KeyValue attributes, unix-nano timing)
+  with local file and console exporters. Off by default; opt in with
+  `--otel`, `DIRGHA_OBSERVABILITY=1` or `DIRGHA_OTEL_SPANS=1`; no network
+  exporter.
+- `dirgha audit export [--format=ndjson|json] [--out <path>] [--since=...]`
+  for offline audit log export.
+- `docs/OBSERVABILITY.md` documenting caps, ledger, spans, opt-in rules and
+  audit export.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.
