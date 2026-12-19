@@ -1,5 +1,15 @@
 # Dirgha CLI - Changelog
 
+## [Unreleased]
+
+### Added
+
+- Efficiency gate (`scripts/efficiency.mjs`, `npm run efficiency:check`):
+  records a host-stamped baseline for CLI startup, peak RSS, targeted test
+  runtime, bundle size and package size, and fails on regressions past the
+  per-metric bands. Method, thresholds and the baseline live in
+  `docs/validation/`.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.
