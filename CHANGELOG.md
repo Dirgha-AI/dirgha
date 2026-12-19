@@ -1,5 +1,17 @@
 # Dirgha CLI - Changelog
 
+## [Unreleased] - 2026-12-19
+
+### Added
+
+- Release & Migration Captain (AV12): `dirgha release plan|approve|execute`
+  dry-run planner (semver suggestion, changelog entries, dependency/API
+  migration checklist, risk flags, gated vs automatic rollout steps),
+  digest-bound local approval records with audit entries, and a closed
+  git/release command allowlist that rejects tag/push/publish/deploy
+  without approval. Never auto-tags, pushes, publishes or deploys.
+  See `docs/RELEASE-CAPTAIN.md`.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.
