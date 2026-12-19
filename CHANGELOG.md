@@ -1,5 +1,28 @@
 # Dirgha CLI - Changelog
 
+## [Unreleased]
+
+### Added
+
+- Unified Runner + Sandbox execution contract (`src/runner/`): one
+  `Runner` interface (submit/cancel/status/stream + capability descriptor)
+  with an in-process adapter and an adapter over the existing
+  `src/safety/sandbox` policy/exec path (fail-closed, network denied by
+  default).
+- Durable runner: fsynced append-only journal with monotonic sequence,
+  crash resume from the last checkpoint, idempotent submit by run key,
+  at-least-once events with consumer-side dedupe, durable wait/signal
+  without burning an attempt, outbox for side effects, bounded retries
+  with journaled exponential backoff, cancel, concurrency caps and
+  workspace cleanup.
+- File/worktree materialization with path-traversal and symlink-escape
+  refusal; secret env values are kept out of the journal.
+- Optional agent-path wiring behind `DIRGHA_DURABLE_RUNNER=1` (default
+  off; existing shell/sandbox behavior unchanged).
+- DI1–DI9 gate registry (`src/runner/di-gates.ts`) with per-gate evidence
+  and explicit documented gaps, plus architecture notes in
+  `docs/architecture/RUNNER-SANDBOX.md`.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.

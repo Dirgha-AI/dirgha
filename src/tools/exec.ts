@@ -20,6 +20,8 @@ import type {
 } from "./registry.js";
 import type { SandboxAdapter } from "../safety/sandbox/iface.js";
 import { resolveSandboxPolicy } from "../safety/sandbox/policy.js";
+import type { Runner } from "../runner/iface.js";
+import { durableRunnerEnabled, getAgentRunner } from "../runner/agent-bridge.js";
 import type { PermissionDecision, PermissionEngine } from "./permission.js";
 import { safeEnvironment } from "../utils/env.js";
 import { selectSandbox } from "../safety/sandbox/select.js";
@@ -60,6 +62,10 @@ export interface ToolExecutorOptions {
    *  ("auto"/"strict"), spawning tools fail closed if no real platform
    *  sandbox is available — see src/safety/sandbox/policy.ts. */
   sandboxPolicy?: SandboxPolicy;
+  /** Optional durable runner (UN7). When omitted and
+   *  DIRGHA_DURABLE_RUNNER=1, the executor lazily creates the shared
+   *  journal-backed runner; otherwise the existing path is unchanged. */
+  runner?: Runner;
   /**
    * Optional promise that, when pending, defers the "not registered" error
    * until after it resolves. Used for lazy-loaded MCP servers: the first
@@ -181,6 +187,11 @@ export function createToolExecutor(opts: ToolExecutorOptions): ToolExecutor {
         return toolError('permission', `Approval required: ${decision.reason}`);
       }
       const sandbox = await sandboxPromise;
+      const runner =
+        opts.runner ??
+        (durableRunnerEnabled()
+          ? await getAgentRunner({ workspaceRoot: opts.cwd })
+          : undefined);
       const ctx: ToolContext = {
         cwd: opts.cwd,
         env,
@@ -189,6 +200,7 @@ export function createToolExecutor(opts: ToolExecutorOptions): ToolExecutor {
         sandbox,
         sandboxMode: sandboxPolicy.mode,
         sandboxPolicy,
+        ...(runner ? { runner } : {}),
         autoApprove: opts.autoApprove,
         log: opts.log,
         onProgress: opts.onProgress
