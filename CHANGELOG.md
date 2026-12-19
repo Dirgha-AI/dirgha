@@ -1,5 +1,15 @@
 # Dirgha CLI - Changelog
 
+## [2.2.2] - 2026-12-19
+
+Patch release. Fixes the lockfile root-version bump so `npm ci` installs cleanly.
+
+### Fixed
+
+- Restored `package-lock.json` dependency versions from 2.2.0 and updated only the root
+  package version to 2.2.2 (the 2.2.1 bump accidentally rewrote a dependency entry and
+  broke `npm ci`).
+
 ## [2.2.1] - 2026-12-19
 
 Patch release. Fixes pack hygiene for the public npm package.
