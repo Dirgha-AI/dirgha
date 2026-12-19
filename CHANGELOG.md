@@ -1,5 +1,35 @@
 # Dirgha CLI - Changelog
 
+## [Unreleased]
+
+### Added
+
+- Cross-surface design-token drift checker (`scripts/design-drift.mjs`,
+  `npm run design:drift`): compares the canonical `design/tokens.json` against
+  surface CSS/JSON with per-surface manifests under `design/surfaces/`,
+  reports missing/divergent/extra tokens, and exits nonzero in strict mode.
+  13 offline tests cover fixtures, skips, manifests and JSON output.
+- Canonical design tokens v1.1.0: shared type scale, weights, tracking,
+  elevation and CJK font fallbacks; `color.dark` / `color.darkText` are now
+  DTCG aliases instead of duplicated hex values.
+- Desktop `HonestState` component (loading / empty / error / offline /
+  unavailable): worded states, `role="status"` or `role="alert"`, and a retry
+  only when the caller can retry. Component tests plus an async-surface audit
+  ratchet that classifies every async surface and registers each remaining
+  state gap with a reason.
+- Desktop contrast matrix (457 pairs across 7 themes) and keyboard
+  reachability contract tests (tabindex, clickable non-interactive targets,
+  focus-visible ring, outline/focus ratchets).
+- `docs/design/DRIFT-REPORT.md` with the cross-surface results and
+  per-surface recommendations.
+
+### Fixed
+
+- Desktop warm-mono values aligned with the canonical source:
+  `--surface-selected` `#e2d8c6` → `#e2d8c5`, `--text-tertiary` `#5a5147` →
+  `#665c4f` (light) and `#b9ae9d` → `#c9bfaf` (dark), with the imported-theme
+  fallbacks kept in sync.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.

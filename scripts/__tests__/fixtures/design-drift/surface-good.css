@@ -1,0 +1,11 @@
+:root {
+  /* A surface that matches every comparable canonical token. */
+  --ink: #191612;
+  --paper: #f4efe4;
+  --accent: #191612;
+  --muted: #665c4f;
+  --radius-sm: 8px;
+  --spacing-md: 12px;
+  --size-base: 1rem;
+  --product-local: 12px;
+}

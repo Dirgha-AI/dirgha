@@ -1,0 +1,63 @@
+{
+  "label": "dirgha-web",
+  "aliases": {
+    "paper": "color.paper",
+    "paper-warm": "color.paperWarm",
+    "paper-warm-deep": "color.paperDeep",
+    "ink": "color.ink",
+    "ink-soft": "color.inkSoft",
+    "ink-muted": "color.inkMuted",
+    "hairline": "color.hairline",
+    "accent": "color.accent",
+    "accent-hover": "color.accentHover",
+    "accent-bright": "color.accentBright",
+    "blocked": "color.blocked",
+    "dark": "color.dark",
+    "dark-raised": "color.darkRaised",
+    "dark-border": "color.darkBorder",
+    "dark-text": "color.darkText",
+    "dark-muted": "color.darkMuted",
+    "radius": "radius.xs",
+    "motion-fast": "motion.fast",
+    "motion-standard": "motion.standard",
+    "motion-slow": "motion.slow",
+    "ease-standard": "motion.easeStandard",
+    "ease-decelerate": "motion.easeDecelerate",
+    "ease-accelerate": "motion.easeAccelerate",
+    "font-product": "typography.fontUi",
+    "font-product-mono": "typography.fontMono"
+  },
+  "ignoreCanonical": [
+    {
+      "pattern": "shadow.*",
+      "reason": "the web console has one window shadow, not the desktop elevation scale"
+    },
+    {
+      "pattern": "typography.size.*",
+      "reason": "the web console has no type-scale tokens yet; sizes are set per component"
+    },
+    {
+      "pattern": "typography.weight.*",
+      "reason": "the web console has no weight tokens yet"
+    },
+    {
+      "pattern": "typography.tracking.*",
+      "reason": "the web console has no tracking tokens yet"
+    },
+    {
+      "pattern": "typography.fontSizeBase",
+      "reason": "the web console sets font size on the root without a token"
+    }
+  ],
+  "local": [
+    { "pattern": "accent-wash", "reason": "web-only accent tint" },
+    { "pattern": "hairline-dark", "reason": "web-only dark hairline" },
+    { "pattern": "font-display", "reason": "marketing editorial face, not part of the product UI" },
+    { "pattern": "font-sans", "reason": "marketing editorial face, not part of the product UI" },
+    { "pattern": "font-mono", "reason": "marketing editorial face, not part of the product UI" },
+    { "pattern": "container", "reason": "layout width" },
+    { "pattern": "gutter", "reason": "layout gutter" },
+    { "pattern": "radius-sm", "reason": "legacy 4px radius whose name collides with the canonical 8px step; rename before mapping" },
+    { "pattern": "shadow-window", "reason": "web-only window shadow" }
+  ]
+}

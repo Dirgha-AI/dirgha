@@ -1,0 +1,68 @@
+{
+  "label": "desktop",
+  "aliases": {
+    "surface-sidebar": "color.paper",
+    "surface-sidebar-strong": "color.paperWarm",
+    "surface-selected": "color.paperDeep",
+    "surface-shell": "color.shell",
+    "surface-raised": "color.raised",
+    "text-primary": "color.ink",
+    "text-secondary": "color.inkSoft",
+    "text-tertiary": "color.inkMuted",
+    "border-strong": "color.hairline",
+    "signal": "color.accent",
+    "signal-strong": "color.accentHover",
+    "danger": "color.blocked",
+    "surface-terminal-raised": "color.darkRaised",
+    "border-terminal": "color.darkBorder",
+    "text-terminal": "color.darkText",
+    "text-micro": "typography.size.micro",
+    "text-2xs": "typography.size.2xs",
+    "text-xs": "typography.size.xs",
+    "text-sm": "typography.size.sm",
+    "text-base": "typography.size.base",
+    "text-lg": "typography.size.lg",
+    "text-xl": "typography.size.xl",
+    "text-2xl": "typography.size.2xl",
+    "text-3xl": "typography.size.3xl",
+    "weight-regular": "typography.weight.regular",
+    "weight-medium": "typography.weight.medium",
+    "weight-semibold": "typography.weight.semibold",
+    "weight-bold": "typography.weight.bold",
+    "weight-display": "typography.weight.display",
+    "tracking-display": "typography.tracking.display",
+    "tracking-tight": "typography.tracking.tight",
+    "tracking-normal": "typography.tracking.normal",
+    "tracking-wide": "typography.tracking.wide",
+    "tracking-caps": "typography.tracking.caps"
+  },
+  "ignoreCanonical": [
+    {
+      "pattern": "color.dark",
+      "reason": "the dark ground is the dark-scheme copy of color.shell; the dark palette is covered by the desktop contrast suite"
+    },
+    {
+      "pattern": "color.darkMuted",
+      "reason": "dark muted text lives in the data-theme block, which this default-block reader does not compare; covered by the desktop contrast suite"
+    },
+    {
+      "pattern": "color.accentBright",
+      "reason": "no desktop token carries the bright ochre accent yet; the CLI mono theme is its only consumer"
+    }
+  ],
+  "local": [
+    { "pattern": "scrim", "reason": "dialog scrim is a desktop-only surface" },
+    { "pattern": "hairline", "reason": "desktop uses --hairline for the 1px width; the colour is --border-strong" },
+    { "pattern": "conversation-width", "reason": "layout constraint, not a design token" },
+    { "pattern": "font-ui-preferred", "reason": "user font preference slot, empty by default" },
+    { "pattern": "font-mono-preferred", "reason": "user font preference slot, empty by default" },
+    { "pattern": "font-display", "reason": "display optical-size stack; the canonical typography tokens cover the UI and mono faces" },
+    { "pattern": "surface-*", "reason": "semantic desktop surfaces beyond the canonical primitives" },
+    { "pattern": "text-*", "reason": "semantic text roles (inverse, on-accent, terminal) beyond the canonical primitives" },
+    { "pattern": "border-*", "reason": "desktop border ramp (subtle/emphasis) is local" },
+    { "pattern": "signal-*", "reason": "accent tints are desktop-local" },
+    { "pattern": "success*", "reason": "status palette is desktop-local" },
+    { "pattern": "attention*", "reason": "status palette is desktop-local" },
+    { "pattern": "danger*", "reason": "status palette is desktop-local" }
+  ]
+}

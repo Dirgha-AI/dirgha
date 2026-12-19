@@ -1,0 +1,6 @@
+{
+  "label": "fixture-ignore",
+  "aliases": { "size-base": "typography.size.base" },
+  "ignoreCanonical": [{ "pattern": "color.muted", "reason": "fixture documents the gap" }],
+  "local": [{ "pattern": "product-*", "reason": "fixture product-local token" }]
+}

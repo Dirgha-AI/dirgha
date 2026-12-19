@@ -1,0 +1,39 @@
+{
+  "label": "sancho",
+  "aliases": {
+    "color-ink": "color.ink",
+    "color-ink-muted": "color.inkMuted",
+    "color-terracotta": "color.accent"
+  },
+  "ignoreCanonical": [
+    {
+      "pattern": "color.*",
+      "reason": "Sancho is a clinical vertical with its own teal action palette; only ink and the editorial terracotta are shared"
+    },
+    {
+      "pattern": "typography.*",
+      "reason": "Sancho uses its own editorial face set (Literata, Instrument Sans, IBM Plex Mono)"
+    },
+    {
+      "pattern": "radius.*",
+      "reason": "Sancho uses the Tailwind radius scale"
+    },
+    {
+      "pattern": "motion.*",
+      "reason": "Sancho uses the Tailwind transition defaults"
+    },
+    {
+      "pattern": "shadow.*",
+      "reason": "Sancho uses the Tailwind shadow scale"
+    }
+  ],
+  "local": [
+    { "pattern": "color-*", "reason": "Sancho palette (canvas, surface, action, pastels, shadcn aliases) is product-local" },
+    { "pattern": "radius-*", "reason": "Tailwind radius scale" },
+    { "pattern": "spacing-*", "reason": "Tailwind spacing scale" },
+    { "pattern": "font-*", "reason": "Sancho editorial face set" },
+    { "pattern": "text-*", "reason": "Sancho type utilities" },
+    { "pattern": "duration-*", "reason": "Sancho motion utilities" },
+    { "pattern": "ease-*", "reason": "Sancho motion utilities" }
+  ]
+}

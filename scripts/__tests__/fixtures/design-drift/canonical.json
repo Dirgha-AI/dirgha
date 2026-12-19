@@ -1,0 +1,14 @@
+{
+  "$schema": "https://design-tokens.github.io/community-group/format/",
+  "name": "Fixture Warm Mono",
+  "version": "1.0.0",
+  "color": {
+    "ink": "#191612",
+    "paper": "#f4efe4",
+    "accent": { "$value": "{color.ink}", "$type": "color" },
+    "muted": "#665c4f"
+  },
+  "radius": { "sm": "8px" },
+  "spacing": { "md": "12px" },
+  "typography": { "size": { "base": "1rem" } }
+}

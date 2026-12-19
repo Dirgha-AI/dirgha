@@ -74,6 +74,38 @@ describe("Dirgha Warm Mono CLI themes", () => {
     }
   });
 
+  it("keeps the canonical palette readable on its surfaces", () => {
+    // The shared colour roles are the source every surface copies from, so a
+    // pair that fails here is wrong everywhere. Light ink sits on light
+    // surfaces; the dark text roles sit on the dark ground. rgb() tints are
+    // excluded: they only ever tint a fill, never carry text.
+    const lightText = ["ink", "inkSoft", "inkMuted", "accent", "accentHover", "blocked"] as const;
+    const lightSurfaces = ["paper", "paperWarm", "paperDeep", "shell", "raised"] as const;
+    const darkText = ["darkText", "darkMuted", "accentBright"] as const;
+    const darkSurfaces = ["ink", "darkRaised"] as const;
+    // color.dark and color.darkText are DTCG aliases ({color.ink}); resolve one hop.
+    const colorValue = (name: string): string => {
+      const value = tokens.color[name];
+      if (typeof value === "string") return value;
+      const ref = /^\{color\.([\w]+)\}$/.exec(value.$value);
+      return ref ? tokens.color[ref[1]] : value.$value;
+    };
+    const failures: string[] = [];
+    for (const foreground of lightText) {
+      for (const surface of lightSurfaces) {
+        const ratio = contrastRatio(colorValue(foreground), colorValue(surface));
+        if (ratio < 4.5) failures.push(`${foreground} on ${surface} = ${ratio.toFixed(2)}:1`);
+      }
+    }
+    for (const foreground of darkText) {
+      for (const surface of darkSurfaces) {
+        const ratio = contrastRatio(colorValue(foreground), colorValue(surface));
+        if (ratio < 4.5) failures.push(`${foreground} on ${surface} = ${ratio.toFixed(2)}:1`);
+      }
+    }
+    expect(failures).toEqual([]);
+  });
+
   it("provides complete ANSI token tables matching the Theme shape", () => {
     const keys = Object.keys(darkTheme).sort();
     for (const name of ["mono-dark", "mono-light"] as const) {

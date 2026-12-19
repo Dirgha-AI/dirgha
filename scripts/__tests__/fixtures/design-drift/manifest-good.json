@@ -1,0 +1,4 @@
+{
+  "label": "fixture-good",
+  "local": [{ "pattern": "product-*", "reason": "fixture product-local token" }]
+}
