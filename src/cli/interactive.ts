@@ -10,6 +10,7 @@ import { registerSession, closeSession } from "../state/index.js";
 import { createInterface, emitKeypressEvents } from "node:readline";
 import type { Message, UsageTotal, Provider } from "../kernel/types.js";
 import { createEventStream } from "../kernel/event-stream.js";
+import { TurnDiffTracker } from "../diff/last-turn.js";
 import { appendAudit } from "../audit/writer.js";
 import { runAgentLoop } from "../kernel/agent-loop.js";
 import type { ProviderRegistry } from "../providers/index.js";
@@ -85,6 +86,17 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
   });
 
   events.subscribe(render);
+
+  const turnDiffTracker = new TurnDiffTracker();
+  events.subscribe((ev) => {
+    if (ev.type === "agent_start") {
+      turnDiffTracker.beginTurn();
+    } else if (ev.type === "tool_exec_end") {
+      turnDiffTracker.record(ev.metadata);
+    } else if (ev.type === "agent_end") {
+      turnDiffTracker.endTurn();
+    }
+  });
 
   let currentModel = opts.config.model;
   let isProcessing = false;
@@ -335,6 +347,7 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
           },
           providerForCurrent: () => opts.providers.forModel(currentModel),
           summaryModel: opts.config.summaryModel,
+          lastTurnDiff: () => turnDiffTracker.getLastTurn(),
         });
         try {
           const result = await slash.dispatch(line, ctx);
@@ -492,6 +505,7 @@ interface SlashCtxArgs {
   sandboxRef: { mode: "off" | "auto" | "strict" };
   providerForCurrent: () => Provider;
   summaryModel: string;
+  lastTurnDiff?: () => string | null;
 }
 
 function buildSlashCtx(a: SlashCtxArgs): SlashContext {
@@ -526,6 +540,7 @@ function buildSlashCtx(a: SlashCtxArgs): SlashContext {
         "  /session branch <name>  Branch current session with a summary",
         "  /skills            List skills available for this turn",
         "  /cost              Show cumulative usage",
+        "  /diff [scope]      Review diffs (working|branch|last-turn; read-only)",
         "  /login             Sign in via device-code flow",
         "  /account           Show billing tier, balance, limits",
         "  /upgrade           Upgrade to a paid tier",
@@ -632,6 +647,12 @@ function buildSlashCtx(a: SlashCtxArgs): SlashContext {
     },
     getSummaryModel(): string {
       return a.summaryModel;
+    },
+    getLastTurnDiff(): string | null {
+      return a.lastTurnDiff?.() ?? null;
+    },
+    getCwd(): string {
+      return a.opts.cwd;
     },
     requestKey(keyName: string): void {
       process.stdout.write(

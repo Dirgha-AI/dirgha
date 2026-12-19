@@ -1,5 +1,31 @@
 # Dirgha CLI - Changelog
 
+## [Unreleased]
+
+### Added
+
+- CLI diff review surface: `/diff [working|branch|last-turn]` with automatic
+  split/unified layout (split only at >= 100 columns), file tree with per-file
+  hunks, word wrap (`--wrap` / `--no-wrap`), viewport-aware truncation, and
+  honest empty states. Collection is strictly read-only (argv-based git calls
+  with `--no-optional-locks`, no file writes or git mutations).
+- Last-turn diff tracking from file-edit tool metadata (`TurnDiffTracker`),
+  surfaced by `/diff last-turn` and honestly empty when no edits were recorded.
+- Resize-safe Ink `DiffView` component reading live terminal dimensions during
+  render; deterministic plain-text renderer with ANSI/control stripping.
+- Documentation in `docs/CLI-DIFF.md`.
+
+### Verified
+
+- Golden snapshots for the diff renderer at 80x24 (unified) and 120x40
+  (split); layout fallback, word wrap, clean/empty/error states, large-diff
+  truncation, and ANSI sanitization covered by targeted tests.
+- Resize-storm tests assert complete, correctly-sized frames with no torn,
+  blank-content, or stale-layout renders; read-only test asserts the repository
+  tree, `.git/index`, and `git status` are byte-for-byte unchanged after
+  running all scopes.
+- Targeted vitest suites and root `tsc --noEmit` pass.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.

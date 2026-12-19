@@ -35,6 +35,8 @@ export {
   type HelpSlashCommand,
 } from "./components/HelpOverlay.js";
 export { AtFileComplete } from "./components/AtFileComplete.js";
+export { DiffView, type DiffViewProps } from "./components/DiffView.js";
+export { useTerminalSize } from "./use-terminal-size.js";
 export { PasteCollapseView, detectPaste } from "./components/PasteCollapse.js";
 export {
   applyVimKey,

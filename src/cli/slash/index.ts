@@ -12,6 +12,7 @@ import { clearCommand } from "./clear.js";
 import { compactCommand } from "./compact.js";
 import { configCommand } from "./config.js";
 import { costCommand } from "./cost.js";
+import { diffCommand } from "./diff.js";
 import { exitCommand } from "./exit.js";
 import { exportCommand } from "./export.js";
 import { fleetCommand } from "./fleet.js";
@@ -50,6 +51,7 @@ export const builtinSlashCommands: SlashCommand[] = [
   memoryCommand,
   compactCommand,
   costCommand,
+  diffCommand,
   modeCommand,
   exitCommand,
   historyCommand,
@@ -81,6 +83,7 @@ export {
   compactCommand,
   configCommand,
   costCommand,
+  diffCommand,
   exitCommand,
   exportCommand,
   fleetCommand,
