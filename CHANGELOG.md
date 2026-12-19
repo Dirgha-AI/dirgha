@@ -1,5 +1,27 @@
 # Dirgha CLI - Changelog
 
+## [Unreleased]
+
+### Added
+
+- Global dry-run switch and fail-closed dispatch gate
+  (`src/safety/dry-run.ts`): `DRY_RUN=1` makes guarded flows plan instead of
+  dispatching; a real dispatch needs both a call-site override and
+  `DRY_RUN_OVERRIDE`. Adapters that spend, send, deploy, dispatch or commit
+  refuse at their transport boundary.
+- Dry-run for five risky flows: GPU `provision`/`stop` (`dryRun`), mail send
+  (`dirgha agent send --dry-run`, `Mailbox.planSend`), deploy client mutating
+  calls (`createDeployClient({ dryRun: true })`), fleet dispatch
+  (`runFleet({ dryRun: true })`) and git apply-back
+  (`applyBack(worktree, { dryRun: true })`). Each prints a deterministic plan
+  and performs no transport, fs or exec call.
+- Generated risky-flow inventory (`src/safety/risky-flows.json` →
+  `docs/validation/RISKY_FLOWS.md` + `risky-flows.json`) with a `--check`
+  gate: `npm run inventory:risky-flows`.
+- Bounded nightly soak harness (`src/safety/soak.ts`, `npm run soak`): 20
+  cycles of a representative dry-run pipeline checked for determinism,
+  temp-file/handle/heap leaks and growing state.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.
