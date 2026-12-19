@@ -57,14 +57,17 @@ async function main(): Promise<void> {
   // the wizard blocking them.
   const rawArgs = argv.slice(2);
   const isBareInvocation = rawArgs.length === 0;
+  // If offline mode is already requested through the environment, install
+  // the fetch guard before any startup probe or first-run detection.
+  if (process.env["DIRGHA_OFFLINE"]) {
+    const { isOfflineMode, installOfflineFetchGuard } =
+      await import("../providers/offline.js");
+    if (isOfflineMode()) installOfflineFetchGuard();
+  }
   if (isBareInvocation) {
-    const { checkFirstRun, showWelcomeWizard } =
-      await import("./first-run.js");
-    if (checkFirstRun()) {
-      const outcome = await showWelcomeWizard();
-      if (outcome === "exit" || outcome === "demo") exit(0);
-      if (outcome === "desktop") argv.push("desktop");
-    }
+    const { runOnboarding } = await import("./onboarding.js");
+    const result = await runOnboarding();
+    if (result.outcome === "exit" || result.outcome === "skip") exit(0);
   }
 
   const { flags, positionals, unknownFlags } = parseFlags(argv.slice(2));
@@ -106,6 +109,17 @@ async function main(): Promise<void> {
     exit(0);
   }
 
+  // Safe mode and offline mode switches. Clean mode isolates HOME before any
+  // config/key/extension/memory read; offline mode installs the fetch guard
+  // before any provider or startup network path can run.
+  if (flags.clean === true) {
+    const { enableCleanMode } = await import("./clean-mode.js");
+    enableCleanMode({ isolate: true });
+  }
+  if (flags.offline === true) {
+    const { enableOfflineMode } = await import("../providers/offline.js");
+    enableOfflineMode();
+  }
 
   // Sandbox policy flags: `--sandbox=<off|auto|strict>` plus the network
   // opt-in/out switches `--sandbox-allow-network` /
@@ -160,19 +174,24 @@ async function main(): Promise<void> {
     const { createExtensionAPI, loadExtensions } =
       await import("../extensions/api.js");
 
+    const { isCleanMode } = await import("./clean-mode.js");
+    const clean = isCleanMode();
+
     // BYOK hydration: run both in parallel — pool first (highest-priority
     // non-exhausted entry wins), then the legacy single-slot keystore for
     // backwards compat. Real env vars beat both, so a shell-exported override
     // still wins. Parallelised so a slow key-pool response doesn't block the
-    // keystore read (or vice versa).
-    await Promise.all([
-      hydrateEnvFromPool(),
-      hydrateEnvFromKeyStore(),
-    ]);
+    // keystore read (or vice versa). Clean mode ignores stored keys entirely.
+    if (!clean) {
+      await Promise.all([
+        hydrateEnvFromPool(),
+        hydrateEnvFromKeyStore(),
+      ]);
+    }
 
     // Fire-and-forget startup update check — doesn't block launch. Gated by
     // DIRGHA_NO_UPDATE_CHECK=1 (and re-checked inside checkStartupUpdate).
-    if (!isUpdateCheckDisabled()) {
+    if (!clean && !isUpdateCheckDisabled()) {
       checkStartupUpdate(PKG_VERSION).catch(() => {});
     }
 
@@ -186,19 +205,21 @@ async function main(): Promise<void> {
     // extension (e.g. one that pulls in heavy dependencies) must never block
     // the TUI from mounting. Failed extensions are reported via callback.
     const { api: extAPI, registry: extRegistry } = createExtensionAPI();
-    void (async () => {
-      const { join: pathJoin } = await import("node:path");
-      const { homedir: hd } = await import("node:os");
-      const extResult = await loadExtensions({
-        rootDir: pathJoin(hd(), ".dirgha", "extensions"),
-        api: extAPI,
-      });
-      for (const f of extResult.failed) {
-        process.stderr.write(
-          `[extensions] ${f.name} failed to load: ${f.error.message}\n`,
-        );
-      }
-    })();
+    if (!clean) {
+      void (async () => {
+        const { join: pathJoin } = await import("node:path");
+        const { homedir: hd } = await import("node:os");
+        const extResult = await loadExtensions({
+          rootDir: pathJoin(hd(), ".dirgha", "extensions"),
+          api: extAPI,
+        });
+        for (const f of extResult.failed) {
+          process.stderr.write(
+            `[extensions] ${f.name} failed to load: ${f.error.message}\n`,
+          );
+        }
+      })();
+    }
     // Fire-and-forget: let extension loading race with TUI mount.
     // The TUI's slash/tool registries are updated lazily when extensions
     // finish loading.
@@ -496,6 +517,9 @@ async function main(): Promise<void> {
   const { injectSkills } = await import("../skills/runtime.js");
 
   const config = await loadConfig(cwd());
+  if (config.localBaseUrl && !process.env["LLAMACPP_URL"]) {
+    process.env["LLAMACPP_URL"] = config.localBaseUrl;
+  }
 
   // Resolve optional stack modules (Lokahi, Arniko, Ahimsa, GPU Cloud Market)
   // and enforce Enterprise Org Policy Lock (/etc/dirgha/policy.json) if present.
@@ -591,6 +615,8 @@ async function main(): Promise<void> {
     if (mcpLazyLoaded) return;
     mcpLazyLoaded = true;
     try {
+      const { isCleanMode } = await import("./clean-mode.js");
+      if (isCleanMode()) return;
       const { loadMcpConfig, loadProjectMcpServers } = await import("../mcp/mcp-config.js");
       const persistedEntries = await loadMcpConfig();
       const persistedSpecs: Record<string, import("../mcp/loader.js").McpServerSpec> = {};
@@ -724,7 +750,8 @@ async function main(): Promise<void> {
     // First-run wizard: if the user has no BYOK keys saved AND no
     // hosted token, auto-launch the three-step setup flow. The wizard
     // itself prints CI-safe help when stdin is non-TTY.
-    if (stdin.isTTY && (await isFirstRun())) {
+    const { isCleanMode } = await import("./clean-mode.js");
+    if (stdin.isTTY && !isCleanMode() && (await isFirstRun())) {
       const { runWizard } = await import("./flows/wizard.js");
       const code = await runWizard([]);
       // If they completed setup, fall through into the REPL so they

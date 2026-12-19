@@ -52,6 +52,9 @@ const BOOLEAN_FLAGS = new Set<string>([
   "require-revocation-list",
   "open-pr",
   "keep-pack",
+  // Onboarding / safe-mode switches (C11).
+  "clean",
+  "offline",
 ]);
 
 /**

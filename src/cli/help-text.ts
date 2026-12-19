@@ -79,13 +79,17 @@ Options:
       --sandbox-deny-network          Explicitly deny sandboxed network (wins over allow)
       --print                         Non-interactive; text output
       --json                          NDJSON event output
+      --clean                         Safe mode: ignore user config, keys,
+                                      memory, hooks, skills; isolated home
+      --offline                       Refuse all network calls (same as
+                                      DIRGHA_OFFLINE=1)
   -h, --help                          This help
 
 Environment:
   DIRGHA_MODEL, DIRGHA_MAX_TURNS, DIRGHA_SHOW_THINKING
   DIRGHA_PROFILE, DIRGHA_LOKAHI_MODE, DIRGHA_LOKAHI_MANIFEST, DIRGHA_ARNIKO,
   DIRGHA_GPU_MARKET, DIRGHA_ORG_POLICY, DIRGHA_SANDBOX_MODE,
-  DIRGHA_SANDBOX_NETWORK (allow|deny)
+  DIRGHA_SANDBOX_NETWORK (allow|deny), DIRGHA_OFFLINE, DIRGHA_CLEAN
   NVIDIA_API_KEY, OPENROUTER_API_KEY, ANTHROPIC_API_KEY, OPENAI_API_KEY,
   GEMINI_API_KEY / GOOGLE_API_KEY
 `;

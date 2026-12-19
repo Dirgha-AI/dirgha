@@ -22,6 +22,7 @@ import { spawn } from "node:child_process";
 import type { AgentHooks, ToolCall, ToolResult } from "../kernel/types.js";
 import type { DirghaConfig } from "../cli/config.js";
 import { safeEnvironment } from "../utils/env.js";
+import { isCleanMode } from "../cli/clean-mode.js";
 
 interface HookEntry {
   command: string;
@@ -88,6 +89,7 @@ function matches(entry: HookEntry, name: string): boolean {
 export function buildAgentHooksFromConfig(
   config: DirghaConfig,
 ): AgentHooks | undefined {
+  if (isCleanMode()) return undefined;
   const cfg = config.hooks;
   if (!cfg) return undefined;
   const hasBeforeTurn = (cfg.before_turn ?? []).length > 0;

@@ -25,6 +25,7 @@ import { join } from 'path';
 import type { AgentEvent, Message, StreamRequest } from '../kernel/types.js';
 import type { Provider, ProviderConfig } from './iface.js';
 import { ProviderError } from './iface.js';
+import { assertNetworkAllowed } from './offline.js';
 
 // ── Binary / model search paths ───────────────────────────────────────
 
@@ -145,6 +146,7 @@ interface QdrantPoint {
 
 async function resolveQdrantCollection(): Promise<string | null> {
   try {
+    assertNetworkAllowed(`${QDRANT_BASE}/collections`);
     const res = await fetch(`${QDRANT_BASE}/collections`, {
       signal: AbortSignal.timeout(3_000),
     });
@@ -169,6 +171,7 @@ async function fetchCodexContext(query: string, collection: string): Promise<str
       .slice(0, 6);
     if (!keywords.length) return '';
 
+    assertNetworkAllowed(`${QDRANT_BASE}/collections/${collection}/points/scroll`);
     const res = await fetch(`${QDRANT_BASE}/collections/${collection}/points/scroll`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

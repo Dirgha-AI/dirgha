@@ -1,5 +1,30 @@
 # Dirgha CLI - Changelog
 
+## [Unreleased] - 2026-12-19
+
+### Added
+
+- **CLI onboarding + local/offline (C11):**
+  - First-run wizard (`src/cli/onboarding.ts`) distinguishes an existing
+    configuration from a fresh HOME, probes local Ollama and LM Studio
+    servers through an injectable, non-throwing prober, offers a local or
+    BYOK cloud pick (or skip), persists `~/.dirgha/config.json` / `keys.json`,
+    and reaches a first response in one action with a detected local model.
+  - `/connect` slash command for quick provider connect/switch, including
+    one-step BYOK key save and local model switching.
+  - `--clean` safe mode (and `DIRGHA_CLEAN=1`) ignores user config, stored
+    keys, memory, hooks, skills, user soul, extensions, and persisted MCP
+    servers, with an isolated temporary HOME.
+  - `--offline` / `DIRGHA_OFFLINE=1` refuses provider network calls before
+    `fetch` with a named `OfflineModeError` and installs a process-wide
+    fetch guard.
+  - Docs in `docs/CLI-ONBOARDING.md`.
+
+### Verified
+
+- Targeted vitest suites for offline, onboarding, clean mode, and `/connect`
+  plus root `tsc --noEmit` pass.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.
