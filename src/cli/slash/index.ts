@@ -22,6 +22,7 @@ import { historyCommand } from "./history.js";
 import { initCommand } from "./init.js";
 import { keysCommand } from "./keys.js";
 import { loginCommand } from "./login.js";
+import { loopCommand } from "./loop.js";
 import { mcpCommand } from "./mcp.js";
 import { voiceSlashCommand } from "./voice.js";
 import { memoryCommand } from "./memory.js";
@@ -68,6 +69,7 @@ export const builtinSlashCommands: SlashCommand[] = [
   exportCommand,
   fsCommand,
   mcpCommand,
+  loopCommand,
   voiceSlashCommand,
 ];
 
@@ -90,6 +92,7 @@ export {
   initCommand,
   keysCommand,
   loginCommand,
+  loopCommand,
   mcpCommand,
   memoryCommand,
   modeCommand,

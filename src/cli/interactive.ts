@@ -48,6 +48,15 @@ import { isAutoApprove } from "../context/mode.js";
 import { createErrorClassifier } from "../intelligence/error-classifier.js";
 import { SubagentDelegator } from "../subagents/delegator.js";
 import { LoopDetector } from "../subagents/loop-detector.js";
+import { LoopScheduler } from "./loop.js";
+import {
+  collectNotificationSecrets,
+  createDesktopNotificationSink,
+  createNotificationService,
+  createTerminalNotificationSink,
+  notifyApprovalBus,
+  notifyOnAgentEvents,
+} from "../tui/notifications.js";
 
 export interface InteractiveOptions {
   registry: ToolRegistry;
@@ -77,9 +86,24 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
   const events = createEventStream();
   const slash = createDefaultSlashRegistry();
   await registerBuiltinSlashCommands(slash);
-  const approvalBus = createTuiApprovalBus(
-    new Set(opts.config.autoApproveTools),
+  const notificationService = createNotificationService({
+    config: opts.config.notifications,
+    secrets: collectNotificationSecrets(),
+    sinks: [
+      createTerminalNotificationSink({
+        write: (chunk) => {
+          process.stdout.write(chunk);
+        },
+        isTTY: process.stdout.isTTY === true,
+      }),
+      createDesktopNotificationSink(),
+    ],
+  });
+  const approvalBus = notifyApprovalBus(
+    createTuiApprovalBus(new Set(opts.config.autoApproveTools)),
+    notificationService,
   );
+  notifyOnAgentEvents(events, notificationService);
   const render = renderStreamingEvents({
     showThinking: opts.config.showThinking,
   });
@@ -124,6 +148,10 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
     (opts.config.theme as ThemeName | undefined) ?? "readable";
   let currentTheme: Theme = getTheme(currentThemeName);
   let currentSandboxMode: "off" | "auto" | "strict" = opts.config.sandbox ?? "off";
+  // /loop scheduler is created after handleLine is defined (it re-enters the
+  // REPL); prompts that arrive mid-turn are queued and drained in the finally.
+  let loopScheduler: LoopScheduler | null = null;
+  const pendingLoopPrompts: string[] = [];
 
   const initial: Message[] = [...(opts.initialMessages ?? [])];
   // System prompt is rebuilt per turn below so mode changes apply live.
@@ -207,6 +235,7 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
     void handleLine(line);
   });
   rl.on("close", () => {
+    loopScheduler?.dispose();
     session.close();
     void closeSession(sessionId);
     process.exit(0);
@@ -223,6 +252,7 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
 
   const gracefulShutdown = (): void => {
     restoreTerminal();
+    loopScheduler?.dispose();
     try {
       session.close();
       void closeSession(sessionId);
@@ -335,6 +365,7 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
           },
           providerForCurrent: () => opts.providers.forModel(currentModel),
           summaryModel: opts.config.summaryModel,
+          loopScheduler: () => loopScheduler,
         });
         try {
           const result = await slash.dispatch(line, ctx);
@@ -474,8 +505,21 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
       rl.prompt();
     } finally {
       isProcessing = false;
+      const queued = pendingLoopPrompts.shift();
+      if (queued !== undefined) void handleLine(queued);
     }
   };
+
+  loopScheduler = new LoopScheduler({
+    onFire: (entry) => {
+      if (isProcessing) {
+        pendingLoopPrompts.push(entry.prompt);
+        emitStatus(`loop ${entry.id}: queued (session busy)`);
+        return;
+      }
+      void handleLine(entry.prompt);
+    },
+  });
 }
 
 interface SlashCtxArgs {
@@ -492,6 +536,7 @@ interface SlashCtxArgs {
   sandboxRef: { mode: "off" | "auto" | "strict" };
   providerForCurrent: () => Provider;
   summaryModel: string;
+  loopScheduler: () => LoopScheduler | null;
 }
 
 function buildSlashCtx(a: SlashCtxArgs): SlashContext {
@@ -632,6 +677,9 @@ function buildSlashCtx(a: SlashCtxArgs): SlashContext {
     },
     getSummaryModel(): string {
       return a.summaryModel;
+    },
+    getLoopScheduler(): LoopScheduler | null {
+      return a.loopScheduler();
     },
     requestKey(keyName: string): void {
       process.stdout.write(

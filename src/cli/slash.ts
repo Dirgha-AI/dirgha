@@ -10,6 +10,7 @@ import type { Mode } from "../context/mode.js";
 import type { ThemeName } from "../tui/theme.js";
 import type { Session, SessionStore } from "../context/session.js";
 import type { Provider } from "../kernel/types.js";
+import type { LoopScheduler } from "./loop.js";
 import { PRICES } from "../intelligence/prices.js";
 
 export interface SlashContext {
@@ -64,6 +65,13 @@ export interface SlashContext {
   getProvider(): Provider | null;
   /** Model used for background summaries (e.g. branch summarisation). */
   getSummaryModel(): string;
+
+  /**
+   * Session-owned loop scheduler for /loop. Headless contexts omit it;
+   * the command then reports that loops are unavailable instead of
+   * silently doing nothing.
+   */
+  getLoopScheduler?(): LoopScheduler | null;
 }
 
 export type SlashHandler = (

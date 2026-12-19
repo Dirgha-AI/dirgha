@@ -1,5 +1,32 @@
 # Dirgha CLI - Changelog
 
+## [Unreleased]
+
+### Added
+
+- `/loop` schedules a prompt in the current session on an interval or a
+  five-field cron expression, with `list` / `stop <id|all>`, bounded
+  iterations (`--max`, default 100, hard cap 1000), queueing while a turn is
+  busy, and an injectable clock for deterministic tests.
+- Notification boundary (`src/tui/notifications.ts`) with terminal OSC 777 and
+  opt-in desktop sinks, `notifications` config switches and event filters,
+  credential/secret redaction, and approval/agent-end/error bridges.
+- Session tab state machine (`src/tui/session-tabs.ts`): open/switch/close/
+  rename with unique names, active-tab fallback, atomic persistence to
+  `~/.dirgha/session-tabs.json`, and versioned snapshot restore.
+- Declarative plugin manifests (`src/extensions/manifest.ts`) with strict
+  validation, local-manifest install/disable/uninstall, permission gating,
+  and `dirgha plugin <install|list|enable|disable|uninstall|tools>`.
+- MCP server mode (`src/mcp/server.ts`, `dirgha mcp serve`) exposing Dirgha
+  tools over stdio JSON-RPC with tools and resources support, plus client
+  `resources/list` / `resources/read`.
+- Docs: `docs/agent-features.md`.
+
+### Verified
+
+- Agent-feature suites green (loops, notifications, session tabs, plugin
+  manifest/CLI, MCP server fixture and CLI serving); `tsc --noEmit` clean.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.
