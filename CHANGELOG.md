@@ -1,5 +1,27 @@
 # Dirgha CLI - Changelog
 
+## [Unreleased]
+
+### Added
+
+- Lab simulation/twin upgrade: deterministic offline workcell twin in
+  `@dirgha/lab-sim` modeling plate maps, well volumes, simulated timing and
+  synthetic temperature evolution with injected clock/RNG, a deterministic
+  fault matrix (`pipette_failure`, `temperature_drift`, `missed_step`,
+  `volume_short`), hash-chained traces, byte-identical golden trace snapshot
+  and offline trace verification/replay. Reports always carry
+  `simulated: true`; documentation explicitly makes no physics-validated twin
+  claim. `@dirgha/lab-runtime` mock runtime accepts injected clock/RNG and
+  records `simulated: true` in its audit trail. See `docs/lab/TWIN.md`.
+
+### Verified
+
+- `npx tsc -p packages/lab-sim/tsconfig.json --noEmit` and
+  `npx tsc -p packages/lab-runtime/tsconfig.json --noEmit` pass.
+- Targeted lab-sim and lab-runtime Vitest suites pass, including golden trace
+  byte-identity, replay verification, tamper rejection, fault matrix
+  determinism and simulated-flag checks.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.
