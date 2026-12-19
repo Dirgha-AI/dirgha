@@ -10,6 +10,7 @@ import { requireCsrf, requireIdentity, requireWorkspaceRole } from "../http/guar
 import type { Router } from "../http/router.ts";
 import { ROLE_RANK, type ApprovalNotify, type ApprovalStatus, type Role } from "../types.ts";
 import { applyApprovedCaptainAction, type CaptainApplyResult } from "../avatars/captain-apply.ts";
+import { applyApprovedRelayAction, RELAY_APPROVAL_TOOL, type RelayApplyResult } from "../avatars/relay-apply.ts";
 import { sendApprovalEmail } from "./notify.ts";
 import {
   assertMayDecide,
@@ -169,19 +170,26 @@ export function registerApprovalRoutes(router: Router, ctx: AppContext): void {
     const approval = toApprovalDto(outcome.approval, now);
     publishApprovalEvent(request, "approval.decided", approval.workspaceId, approval);
 
-    // Only an approved decision may touch an Avatar. Refusals never call the
-    // applier; non-captain approvals report that they are not captain actions.
-    let applied: CaptainApplyResult;
+    // Only an approved decision may touch an Avatar or a relay loop. Refusals
+    // never call an applier; tools outside the applied families report that
+    // they are not actionable here.
+    let applied: CaptainApplyResult | RelayApplyResult;
     if (outcome.approval.status !== "approved") {
       applied = { applied: false, error: "not_approved" };
-    } else if (outcome.approval.tool !== "avatar.captain") {
-      applied = { applied: false, error: "not_captain_action" };
-    } else {
+    } else if (outcome.approval.tool === "avatar.captain") {
       applied = applyApprovedCaptainAction(request.repo, outcome.approval, now.toISOString());
       publishApprovalEvent(request, "approval.applied", approval.workspaceId, {
         approvalId: approval.id,
         ...applied,
       });
+    } else if (outcome.approval.tool === RELAY_APPROVAL_TOOL) {
+      applied = applyApprovedRelayAction(request.repo, outcome.approval, now.toISOString());
+      publishApprovalEvent(request, "approval.applied", approval.workspaceId, {
+        approvalId: approval.id,
+        ...applied,
+      });
+    } else {
+      applied = { applied: false, error: "not_captain_action" };
     }
     return { body: { approval, applied } };
   });

@@ -702,6 +702,86 @@ export function cancelRelay(
   });
 }
 
+// ── runner-up promotion (P1 slice) ─────────────────────────────────────────
+
+export const RELAY_PROMOTE_REASON_MAX_LENGTH = 500;
+
+export interface PromoteRelayLegResult {
+  relay: RelayRow;
+  promotedLegId: string;
+}
+
+/**
+ * Switch the loop's base artifact and score to a previously scored runner-up
+ * leg (P1). Only a leg of this relay with a numeric `resultScore` and a stored
+ * `resultArtifact` is eligible: queued, unscored and failed legs are rejected.
+ * The relay's status is left truthful (no auto-refill, no re-enqueue, no
+ * status change) and the promotion is journaled as `relay_leg_promoted` with
+ * ids, numbers and the optional reason only — never artifact bodies, lease
+ * tokens or evaluator configuration.
+ */
+export function promoteRelayLeg(
+  repo: Repository,
+  workspaceId: string,
+  relayId: string,
+  legId: string,
+  reason: string | null,
+  nowIso: string,
+): PromoteRelayLegResult | undefined {
+  return repo.transaction(() => {
+    const relay = relayById(repo, workspaceId, relayId);
+    if (!relay) return undefined;
+    if (relay.status === "cancelled") throw new RelayConflictError("Relay is cancelled");
+
+    const trimmedLegId = typeof legId === "string" ? legId.trim() : "";
+    if (trimmedLegId.length === 0) throw new RelayValidationError('Field "legId" is required');
+    const trimmedReason =
+      typeof reason === "string" && reason.trim().length > 0 ? reason.trim() : null;
+    if (trimmedReason !== null && trimmedReason.length > RELAY_PROMOTE_REASON_MAX_LENGTH) {
+      throw new RelayValidationError(
+        `Field "reason" exceeds ${RELAY_PROMOTE_REASON_MAX_LENGTH} characters`,
+      );
+    }
+
+    const leg = relayLegById(repo, workspaceId, trimmedLegId);
+    if (!leg || leg.relayId !== relay.id) {
+      throw new RelayValidationError("Relay leg not found for this relay");
+    }
+    if (
+      leg.resultScore === null ||
+      !Number.isFinite(leg.resultScore) ||
+      leg.resultArtifact === null
+    ) {
+      throw new RelayConflictError("Relay leg has no scored artifact to promote");
+    }
+
+    const previousBestScore = relay.bestScore;
+    const artifactSha256 = leg.resultSha256 ?? sha256Hex(leg.resultArtifact);
+    repo.db
+      .prepare(
+        `UPDATE avatar_relays
+            SET best_score = ?, best_artifact = ?, best_sha256 = ?, updated_at = ?
+          WHERE id = ? AND workspace_id = ?`,
+      )
+      .run(leg.resultScore, leg.resultArtifact, artifactSha256, nowIso, relay.id, workspaceId);
+    appendRelayEvent(
+      repo,
+      relay.id,
+      workspaceId,
+      "relay_leg_promoted",
+      {
+        legId: leg.id,
+        legNumber: leg.legNumber,
+        score: leg.resultScore,
+        previousBestScore,
+        reason: trimmedReason,
+      },
+      nowIso,
+    );
+    return { relay: relayById(repo, workspaceId, relay.id) as RelayRow, promotedLegId: leg.id };
+  });
+}
+
 // ── leg context (runner brief) ─────────────────────────────────────────────
 
 /**

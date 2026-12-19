@@ -12,9 +12,13 @@ targets and shares only the best artifact and score.
 relay on the durable runner) is implemented: the schema, `/avatar-relays`
 routes, host evaluator, clean-workspace leg brief, runner `relay-leg` and
 `relay-artifact` endpoints, and the deterministic benchmark harness live under
-`packages/control-plane` and `bench/relay-swarm`. P1 (swarm slots, reviewer,
-approval gates, surfaces) and P2 (hardening, receipts, Captain integration) are
-roadmap designs, not implemented behavior.
+`packages/control-plane` and `bench/relay-swarm`. One P1 slice is implemented
+on top of P0: runner-up promotion (`POST /avatar-relays/:id/promote`) and the
+approval-gated raise budget (`POST /avatar-relays/:id/raise-budget` plus the
+`avatar.relay` `raise_budget` applier wired into the approvals decision route).
+The rest of P1 (swarm slots, tiered targets, reviewer, start/apply gates,
+surfaces) and P2 (hardening, receipts, Captain integration) are roadmap
+designs, not implemented behavior.
 
 ## Motivation
 
@@ -86,6 +90,8 @@ calls). Cross-workspace ids return `404`; stale leases or scored legs `409`.
 | `GET` | `/avatar-relays` | `{ relays, count }` |
 | `GET` | `/avatar-relays/:id` | `{ relay, legs, events }` |
 | `POST` | `/avatar-relays/:id/cancel` | Loop → `cancelled`, queued legs cancelled, their queued runs marked `skipped`; returns `{ relay, cancelledLegIds }` |
+| `POST` | `/avatar-relays/:id/promote` | P1 slice. Body: `legId` (required), `reason?` (≤500 chars). The leg must belong to this relay and carry a numeric `resultScore` and stored `resultArtifact` — a scored runner-up; queued/unscored/failed legs are `409`, an unknown or foreign leg is `400`, a cancelled relay is `409`. Sets best score/artifact/sha, updates `updated_at`, changes nothing else (status stays truthful, no auto-refill, no enqueue) and appends `relay_leg_promoted` `{ legId, legNumber, score, previousBestScore, reason }`. Returns `{ relay, promotedLegId }` |
+| `POST` | `/avatar-relays/:id/raise-budget` | P1 slice. Body: `additionalCents` (positive integer; rejected when it would exceed the `RELAY_BUDGET_MAX_CENTS` cap; a non-parked relay is `409`). Opens a pending approval (tool `avatar.relay`, action `raise_budget`, rule `avatar.relay.raise_budget`) and returns `202 { status: "pending_approval", approvalId, approval }`; the relay is untouched until an approve decision. Approval applies exactly once fail-closed: `budget_cents += additionalCents`, `parked → active`, event `budget_raised` `{ approvalId, additionalCents, budgetCents }`; refuse/expiry/replay never apply. No leg is auto-enqueued by this slice |
 | `GET` | `/automation-runs/:rid/relay-leg` | `{ leg: null }` for non-relay runs; otherwise the leg brief context. Never exposes the evaluator command or arguments |
 | `POST` | `/automation-runs/:rid/relay-artifact` | Body `{ leaseToken, content }`. Checks the live lease and unscored leg, redacts and size-checks the candidate, evaluates host-side, records the outcome and enqueues the next leg when allowed. Returns `{ artifact: { sha256, bytes }, score, ok, verdict, accepted, bestScore, relayStatus, nextLegId }` |
 
@@ -173,7 +179,8 @@ transaction as the state change. P0 kinds: `relay_created`, `relay_leg_enqueued`
 `relay_cancelled`. Per-leg lifecycle events (`claimed`, `checkpoint`,
 `succeeded`, `failed`, `retry`, `lease_expired`) stay in `automation_run_events`.
 Events carry ids, hashes and numeric scores only: no artifact content, lease
-token, evaluator command, arguments or raw output, and no API keys.
+token, evaluator command, arguments or raw output, and no API keys. The
+implemented P1 slice adds `relay_leg_promoted` and `budget_raised`.
 
 P1 adds `relay_review`, `relay_target_assigned`, `relay_best_applied`,
 `relay_budget_raised`, signed `relay.completed` / `relay.best_applied` traces
@@ -248,7 +255,7 @@ until then swarm stays opt-in and labeled experimental.
 | Phase | Scope | State |
 |---|---|---|
 | P0 | Single-slot relay loop, relay/leg/event tables, host evaluator, runner relay path with clean workspace and lean brief, create/list/get/cancel, leg brief and artifact endpoints, CLI create/list/show/legs/events/stop | Contract specified here; implementation lands separately and is not on this branch |
-| P1 | Swarm slots, tiered targets, early diversity and lineage, runner-up promotion, deterministic plateau gate plus optional stateless reviewer, `avatar.relay` approvals (start, raise budget, apply), usage settlement and Avatar budget pre-check, web/desktop relay board, CLI swarm/promote/apply, benchmark harness | Roadmap; not implemented |
+| P1 | Swarm slots, tiered targets, early diversity and lineage, runner-up promotion, deterministic plateau gate plus optional stateless reviewer, `avatar.relay` approvals (start, raise budget, apply), usage settlement and Avatar budget pre-check, web/desktop relay board, CLI swarm/promote/apply, benchmark harness | Slice implemented: runner-up promotion and the approval-gated raise budget (`avatar.relay` / `raise_budget`); the rest is roadmap |
 | P2 | Mid-leg progress and promotion, external artifact store for large or multi-file bundles, team/Captain relay tools, receipts and replay, cost analytics, adaptive policies | Roadmap; not implemented |
 
 ## Related

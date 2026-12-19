@@ -15,12 +15,13 @@ import type { AppContext } from "../http/context.ts";
 import { isRecord, requireString } from "../http/context.ts";
 import { ApiError, badRequest, conflict, notFound } from "../http/errors.ts";
 import { requireCsrf, requireIdentity, requireWorkspaceRole } from "../http/guards.ts";
-import { newId } from "../lib/crypto.ts";
+import { canonicalizeJcs, newId, sha256Hex } from "../lib/crypto.ts";
 import {
   AutomationRunNotFoundError,
   LeaseConflictError,
   automationRunByIdInWorkspace,
 } from "../automations/store.ts";
+import { createApproval, publishApprovalEvent, toApprovalDto } from "../approvals/service.ts";
 import { avatarById } from "./store.ts";
 import {
   ARTIFACT_MAX_BYTES,
@@ -32,6 +33,7 @@ import {
   RELAY_BUDGET_MAX_CENTS,
   RELAY_DIRECTIONS,
   RELAY_MAX_LEGS_LIMIT,
+  RELAY_PROMOTE_REASON_MAX_LENGTH,
   RelayConflictError,
   RelayValidationError,
   cancelRelay,
@@ -39,6 +41,7 @@ import {
   listRelayEvents,
   listRelayLegs,
   listRelays,
+  promoteRelayLeg,
   recordRelayArtifact,
   redactArtifactContent,
   relayArtifactPrecheck,
@@ -50,6 +53,7 @@ import {
   type RelayArtifactResult,
   type RelayDirection,
 } from "./relay-store.ts";
+import { RELAY_APPROVAL_RULE_ID, RELAY_APPROVAL_TOOL } from "./relay-apply.ts";
 
 const BASE = "/api/v1/workspaces/:wid/avatar-relays";
 const MAX_NAME_LENGTH = 200;
@@ -274,6 +278,93 @@ export function registerAvatarRelayRoutes(router: Router, _ctx: AppContext): voi
         relay: relayDto(result.relay),
         cancelledLegIds: result.cancelledLegIds,
       },
+    };
+  });
+
+  // ── promote a scored runner-up leg as the new best (P1 slice) ─────────────
+  router.post(`${BASE}/:id/promote`, async (ctx) => {
+    const identity = requireIdentity(ctx);
+    requireCsrf(ctx, identity);
+    const workspaceId = ctx.params.wid as string;
+    requireWorkspaceRole(ctx, identity, workspaceId, "approver");
+    const body = bodyRecord(ctx.body);
+    const legId = requireString(ctx.body, "legId", { maxLength: 200 });
+    let reason: string | null = null;
+    if (body.reason !== undefined && body.reason !== null) {
+      if (typeof body.reason !== "string") throw badRequest('Field "reason" must be a string');
+      const trimmed = body.reason.trim();
+      if (trimmed.length > RELAY_PROMOTE_REASON_MAX_LENGTH) {
+        throw badRequest(`Field "reason" exceeds ${RELAY_PROMOTE_REASON_MAX_LENGTH} characters`);
+      }
+      reason = trimmed.length > 0 ? trimmed : null;
+    }
+    const result = relaySync(() =>
+      promoteRelayLeg(
+        ctx.repo,
+        workspaceId,
+        ctx.params.id as string,
+        legId,
+        reason,
+        ctx.now().toISOString(),
+      ),
+    );
+    if (!result) throw notFound("Relay not found");
+    return {
+      body: {
+        relay: relayDto(result.relay),
+        promotedLegId: result.promotedLegId,
+      },
+    };
+  });
+
+  // ── raise budget: opens a pending `avatar.relay` approval, never mutates ──
+  router.post(`${BASE}/:id/raise-budget`, async (ctx) => {
+    const identity = requireIdentity(ctx);
+    requireCsrf(ctx, identity);
+    const workspaceId = ctx.params.wid as string;
+    requireWorkspaceRole(ctx, identity, workspaceId, "approver");
+    const relay = relayById(ctx.repo, workspaceId, ctx.params.id as string);
+    if (!relay) throw notFound("Relay not found");
+
+    const body = bodyRecord(ctx.body);
+    const additionalCents = body.additionalCents;
+    if (
+      typeof additionalCents !== "number" ||
+      !Number.isInteger(additionalCents) ||
+      additionalCents <= 0
+    ) {
+      throw badRequest('Field "additionalCents" must be a positive integer');
+    }
+    if (relay.status !== "parked") {
+      throw conflict("Only a parked relay can raise its budget");
+    }
+    if (relay.budgetCents + additionalCents > RELAY_BUDGET_MAX_CENTS) {
+      throw badRequest(`Field "additionalCents" exceeds the relay budget cap of ${RELAY_BUDGET_MAX_CENTS}`);
+    }
+
+    const approvalInput = { relayId: relay.id, additionalCents };
+    const hostDigest = sha256Hex(canonicalizeJcs(approvalInput));
+    const now = ctx.now();
+    const row = createApproval(
+      ctx.repo,
+      ctx.config,
+      {
+        workspaceId,
+        tool: RELAY_APPROVAL_TOOL,
+        action: "raise_budget",
+        target: relay.id,
+        input: approvalInput,
+        hostDigest,
+        ruleId: RELAY_APPROVAL_RULE_ID,
+        requestedBy: identity.userId,
+      },
+      now,
+    );
+    const approval = toApprovalDto(row, now);
+    publishApprovalEvent(ctx, "approval.requested", workspaceId, approval);
+    return {
+      status: 202,
+      body: { status: "pending_approval", approvalId: row.id, approval },
     };
   });
 
