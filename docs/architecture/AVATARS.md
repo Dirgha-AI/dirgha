@@ -110,10 +110,13 @@ generic memory write-back, and the evaluator command never reaches the leg.
 The P0 single-slot relay contract (tables `avatar_relays`,
 `avatar_relay_legs`, `avatar_relay_events`, `automations.kind` and
 `automation_runs.relay_leg_id`; routes under `/avatar-relays` plus the
-runner's `relay-leg` and `relay-artifact` endpoints) is implemented. P1 adds multi-slot
-swarms with tiered targets, approval-gated start, budget raise and apply, and
-an optional stateless reviewer. See [AVATARS-RELAYS.md](AVATARS-RELAYS.md) for
-the state model, contracts, security boundaries and benchmark plan.
+runner's `relay-leg` and `relay-artifact` endpoints) is implemented, along with
+the P1 slices for runner-up promotion, approval-gated raise budget, and
+multi-slot swarms with tiered targets/directions, lane-isolated workspaces,
+deterministic fan-in, and approval-gated start and apply. An optional stateless
+reviewer and plateau gate remain roadmap. See
+[AVATARS-RELAYS.md](AVATARS-RELAYS.md) for the state model, contracts, security
+boundaries and benchmark plan.
 
 ## Client surfaces
 
