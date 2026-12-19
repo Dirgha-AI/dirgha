@@ -24,6 +24,8 @@ Subcommands:
   init [path] [--force]               Scaffold DIRGHA.md
   keys <list|set|get|clear> ...       BYOK key store (~/.dirgha/keys.json)
   models <list|default|info> ...      Model catalogue + default
+  modules [list|show <id>] [--json]   Dirgha module map, versions, licences
+                                      and local presence (alias: --modules)
   memory <list|show|add|remove> ...   Long-term memory in ~/.dirgha/memory
   avatar <list|create|show|...>       Local Avatars: versioned instructions,
                                       role templates, portable export/import

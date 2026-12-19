@@ -56,6 +56,8 @@ async function main(): Promise<void> {
   // `keys set`, `login` still work so users can configure things without
   // the wizard blocking them.
   const rawArgs = argv.slice(2);
+  // `dirgha --modules` is a convenience alias for the `modules` subcommand.
+  if (rawArgs[0] === "--modules") rawArgs[0] = "modules";
   const isBareInvocation = rawArgs.length === 0;
   if (isBareInvocation) {
     const { checkFirstRun, showWelcomeWizard } =

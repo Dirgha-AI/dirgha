@@ -108,7 +108,7 @@ Start with [`docs/lab/QUICKSTART.md`](docs/lab/QUICKSTART.md) and the runnable [
 
 ## The Dirgha Suite
 
-Dirgha is part of the [Dirgha AI](https://github.com/Dirgha-AI) open-source stack. Use the product whose job matches yours:
+Dirgha is part of the [Dirgha AI](https://github.com/Dirgha-AI) open-source stack. Use the product whose job matches yours. The canonical module map — Dirgha names, repository aliases, status, recorded versions, licences and install hints — is [`docs/MODULES.md`](docs/MODULES.md), backed by `modules.manifest.json` and `dirgha modules`; the release train is in [`docs/RELEASES.md`](docs/RELEASES.md).
 
 | Need | Use |
 |---|---|
