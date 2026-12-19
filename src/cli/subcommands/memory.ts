@@ -9,6 +9,11 @@
 
 import { stdout, stderr } from 'node:process';
 import { createMemoryStore, type MemoryType } from '../../context/memory.js';
+import {
+  appendProjectMemory,
+  locateProjectMemoryFile,
+  readProjectMemory,
+} from '../../context/project-memory.js';
 import { style, defaultTheme } from '../../tui/theme.js';
 import type { Subcommand } from './index.js';
 
@@ -23,19 +28,52 @@ const HELP = [
   '  dirgha memory add <id> <description>   Add a note',
   '  dirgha memory remove <id>              Delete a memory',
   '  dirgha memory type <id> <type>         Set type (user|feedback|project|reference)',
+  '  dirgha memory project [show|path|append <text>]  Project memory file (DIRGHA.md/CLAUDE.md/AGENTS.md)',
 ].join('\n');
 
 export const memorySubcommand: Subcommand = {
   name: 'memory',
   description: 'Inspect or edit long-term memory',
-  async run(argv): Promise<number> {
-    const store = createMemoryStore();
+  async run(argv, ctx): Promise<number> {
     const op = argv[0] ?? 'list';
 
     if (op === 'help' || op === '-h' || op === '--help') {
       stdout.write(HELP + '\n');
       return 0;
     }
+
+    if (op === 'project') {
+      const sub = argv[1] ?? 'show';
+      const cwd = ctx?.cwd ?? process.cwd();
+      if (sub === 'path') {
+        const loc = locateProjectMemoryFile(cwd);
+        stdout.write((loc ? loc.path : '(no project memory file)') + '\n');
+        return 0;
+      }
+      if (sub === 'show') {
+        const found = await readProjectMemory(cwd);
+        if (!found) {
+          stdout.write('(no project memory file)\n');
+          return 1;
+        }
+        stdout.write(`# ${found.path}\n\n${found.content.trimEnd()}\n`);
+        return 0;
+      }
+      if (sub === 'append') {
+        const text = argv.slice(2).join(' ').trim();
+        if (!text) {
+          stderr.write(`Missing text to append.\n${HELP}\n`);
+          return 2;
+        }
+        const result = await appendProjectMemory(cwd, text, { createFile: 'AGENTS.md' });
+        stdout.write(style(defaultTheme.success, `✓ ${result.created ? 'created' : 'appended to'} ${result.path}\n`));
+        return 0;
+      }
+      stderr.write(`Unknown project subcommand "${sub}".\n${HELP}\n`);
+      return 2;
+    }
+
+    const store = createMemoryStore();
 
     if (op === 'list') {
       const all = await store.list();

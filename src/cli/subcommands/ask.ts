@@ -39,6 +39,11 @@ import { modePreamble, type Mode } from "../../context/mode.js";
 import type { Subcommand } from "./index.js";
 import { loadSoul } from "../../context/soul.js";
 import { loadProjectPrimer, composeSystemPrompt } from "../../context/primer.js";
+import {
+  loadAutoMemoryContext,
+  makeTurnMemoryNote,
+  recordAutoMemory,
+} from "../../context/auto-memory.js";
 import { ledgerScope, renderLedgerContext } from "../../context/ledger.js";
 import { queryKb } from "../../context/kb-query.js";
 import { probeGitState, renderGitState } from "../../context/git-state.js";
@@ -50,11 +55,16 @@ async function buildAskSystem(opts: {
   mode: Mode;
   userSystem?: string;
   firstTurn?: string;
+  autoMemory?: boolean;
 }): Promise<string> {
-  const [soulLoaded, primerLoaded, ledgerCtx] = await Promise.all([
+  const [soulLoaded, primerLoaded, ledgerCtx, autoMemoryCtx] = await Promise.all([
     Promise.resolve(loadSoul()),
     Promise.resolve(loadProjectPrimer(opts.cwd)),
     renderLedgerContext(ledgerScope("default")).catch(() => ""),
+    loadAutoMemoryContext({
+      enabled: opts.autoMemory === true,
+      cwd: opts.cwd,
+    }).catch(() => ""),
   ]);
 
   let kbCtx: string | undefined;
@@ -66,6 +76,7 @@ async function buildAskSystem(opts: {
     soul: soulLoaded.text,
     modePreamble: modePreamble(opts.mode),
     primer: primerLoaded.primer,
+    autoMemoryContext: autoMemoryCtx,
     ledgerContext: ledgerCtx,
     kbContext: kbCtx,
     gitState: renderGitState(probeGitState(opts.cwd)),
@@ -125,6 +136,7 @@ export const askSubcommand: Subcommand = {
       mode: resolvedMode,
       userSystem,
       firstTurn: prompt,
+      autoMemory: config.autoMemory === true,
     });
 
     const providers = new ProviderRegistry();
@@ -193,6 +205,16 @@ export const askSubcommand: Subcommand = {
       ...(modeHooks !== undefined ? { hooks: modeHooks } : {}),
     });
 
+    if (result.stopReason !== "error") {
+      try {
+        await recordAutoMemory(
+          { enabled: config.autoMemory === true, cwd },
+          makeTurnMemoryNote(prompt, result.stopReason),
+        );
+      } catch {
+        /* auto-memory write failures must not break the command */
+      }
+    }
     if (!json) stdout.write("\n");
     return result.stopReason === "error" ? 2 : 0;
   },

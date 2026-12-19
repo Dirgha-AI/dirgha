@@ -113,6 +113,15 @@ export interface DirghaConfig {
    */
   kbAutoInject?: boolean;
   /**
+   * Opt-in cross-session auto-memory. Default false: when off, no
+   * auto-memory directory or file is created and no notes are loaded.
+   * When true, completed turns append a compact note under
+   * ~/.dirgha/auto-memory/ and fresh sessions in the same project load
+   * those notes into the system prompt. Override with
+   * DIRGHA_AUTO_MEMORY=1|0.
+   */
+  autoMemory?: boolean;
+  /**
    * Optional MCP servers to spawn on startup. Each entry runs as a
    * subprocess; its tools are bridged into the local tool registry
    * with a `${name}_` prefix. Standard `mcpServers` block shape so
@@ -221,6 +230,7 @@ export const DEFAULT_CONFIG: DirghaConfig = {
   compaction: { triggerTokens: 120_000, preserveLastTurns: 6 },
   telemetry: { enabled: false },
   kbAutoInject: true,
+  autoMemory: false,
   alternateBuffer: false,
   sandbox: "off",
   sandboxNetworkAllowed: false,
@@ -441,6 +451,22 @@ function readEnvOverrides(): Partial<DirghaConfig> {
   ) {
     out.sandboxNetworkAllowed = false;
   }
+  const autoMemoryEnv = process.env.DIRGHA_AUTO_MEMORY?.trim().toLowerCase();
+  if (
+    autoMemoryEnv === "1" ||
+    autoMemoryEnv === "true" ||
+    autoMemoryEnv === "yes" ||
+    autoMemoryEnv === "on"
+  ) {
+    out.autoMemory = true;
+  } else if (
+    autoMemoryEnv === "0" ||
+    autoMemoryEnv === "false" ||
+    autoMemoryEnv === "no" ||
+    autoMemoryEnv === "off"
+  ) {
+    out.autoMemory = false;
+  }
   if (process.env.DIRGHA_EMBEDDINGS_ENDPOINT) {
     out.embeddingsEndpoint = process.env.DIRGHA_EMBEDDINGS_ENDPOINT;
   }
@@ -553,6 +579,9 @@ function validate(cfg: DirghaConfig): void {
   }
   if (typeof cfg.sandboxNetworkAllowed !== "boolean") {
     cfg.sandboxNetworkAllowed = false;
+  }
+  if (typeof cfg.autoMemory !== "boolean") {
+    cfg.autoMemory = false;
   }
 }
 

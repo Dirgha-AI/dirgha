@@ -1,5 +1,27 @@
 # Dirgha CLI - Changelog
 
+## [Unreleased]
+
+### Added
+
+- Project memory file support compatible with `DIRGHA.md` / `CLAUDE.md` /
+  `AGENTS.md` precedence, with `dirgha memory project` and `/memory project`
+  read/path/append commands.
+- Opt-in cross-session auto-memory (`autoMemory`, default `false`,
+  `DIRGHA_AUTO_MEMORY` override) that records compact turn notes under
+  `~/.dirgha/auto-memory/` and recalls them in fresh sessions; opt-out writes
+  zero files.
+- `/learn` slash command to distill a session or fixture into a valid
+  `.dirgha/skills/<name>/SKILL.md` loadable by the skill loader, with an
+  offline eval fixture (`datasets/eval/skill-learn.json`).
+- `/curator` slash command to prune empty memory entries and merge duplicates
+  across long-term memory and auto-memory, dry-run preview by default and
+  `--apply` to write.
+
+### Verified
+
+- Targeted memory/skill/curator suites and root `tsc --noEmit` pass.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.
