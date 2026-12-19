@@ -1,5 +1,31 @@
 # Dirgha CLI - Changelog
 
+## [Unreleased]
+
+### Added
+
+- Git task helpers (`src/git/`): isolated worktrees with one checkout per
+  branch, a staged-diff summary plus signed-off commit message drafting, and
+  a branch → pull-request draft with a dry-run default and an injectable
+  forge runner.
+- ACP/IDE bridge (`src/acp/bridge.ts`) over an injectable stdio transport:
+  initialize/session/new/prompt streaming/cancel/shutdown, bounded request
+  timeouts, bounded message size, and graceful disconnect via `AbortSignal`.
+
+### Fixed
+
+- Gateway shared-secret checks now compare tokens in constant time and read
+  repeated `Authorization`/`x-api-key` headers safely; remote binds still
+  refuse to start without a token and loopback binds stay open by default.
+
+### Verified
+
+- Targeted suites for the git helpers, ACP bridge and gateway auth, plus the
+  existing gateway stabilization and fleet worktree suites.
+- Root `npx tsc --noEmit -p tsconfig.json` clean.
+
+See [docs/git-ide-bridge.md](docs/git-ide-bridge.md).
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.
