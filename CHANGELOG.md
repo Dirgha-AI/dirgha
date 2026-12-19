@@ -1,5 +1,18 @@
 # Dirgha CLI - Changelog
 
+## [Unreleased]
+
+### Added
+
+- Mobile network/SSE resilience (M4): resumable SSE client with
+  `Last-Event-ID` reconnect, bounded exponential backoff (always under two
+  seconds), duplicate-event suppression across reconnects, and pause/resume on
+  offline, background and manual states. Injectable network and app-lifecycle
+  adapters fall back to `navigator.onLine`/`online`/`offline` and
+  `document.visibilityState`. Adds a run/session store with live status, a
+  unified diff parser, and 320px-first accessible run-list, connection-banner
+  and diff-review views (`mobile/src/`, `docs/mobile/network-sse-resilience.md`).
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.
