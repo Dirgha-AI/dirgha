@@ -2,6 +2,7 @@ import { lazy, Suspense, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useSystemDarkMode } from "../../app/useSystemDarkMode";
+import type { GhostTextConfig } from "../workbench/ghostText";
 import type { CodeWorkbenchController } from "../workbench/useCodeWorkbench";
 import { InspectorEmpty } from "./InspectorEmpty";
 import { languageFor } from "./inspectorFormat";
@@ -13,14 +14,36 @@ interface FilesPanelProps {
   trusted: boolean;
   hasActiveTurn: boolean;
   workbench: CodeWorkbenchController;
+  ghostText?: GhostTextConfig;
   onOpenFile(path: string): Promise<void>;
   onDownload?: (path: string) => Promise<void>;
+}
+
+function ghostTextNotice(ghostText: GhostTextConfig | undefined, t: ReturnType<typeof useTranslation>["t"]): string | null {
+  if (!ghostText?.settings.enabled) return null;
+  if (ghostText.availability.available && ghostText.endpoint) {
+    return t(
+      "inspector.files.ghostTextOn",
+      "Ghost text on · Tab accepts · Esc dismisses",
+    );
+  }
+  if (ghostText.availability.reason === "no_model") {
+    return t(
+      "inspector.files.ghostTextNoModel",
+      "Ghost text is on, but no Agent model is selected. Pick a model in Settings.",
+    );
+  }
+  return t(
+    "inspector.files.ghostTextNoProvider",
+    "Ghost text is on, but no model provider is configured. Connect a provider in Settings.",
+  );
 }
 
 export function FilesPanel({
   trusted,
   hasActiveTurn,
   workbench,
+  ghostText,
   onOpenFile,
   onDownload,
 }: FilesPanelProps) {
@@ -30,6 +53,7 @@ export function FilesPanel({
   const dirty = Boolean(
     workbench.file && workbench.draft !== workbench.file.content,
   );
+  const ghostNotice = ghostTextNotice(ghostText, t);
 
   return (
     <div className={styles.filesView}>
@@ -90,6 +114,18 @@ export function FilesPanel({
             </div>
           </header>
           {downloadError && <p role="alert">{downloadError}</p>}
+          {ghostNotice ? (
+            <p
+              className={styles.editorNotice}
+              data-ghost-text-status={
+                ghostText?.availability.available && ghostText.endpoint
+                  ? "available"
+                  : ghostText?.availability.reason ?? "disabled"
+              }
+            >
+              {ghostNotice}
+            </p>
+          ) : null}
           <Suspense
             fallback={
               <div className={styles.editorLoading}>
@@ -102,6 +138,7 @@ export function FilesPanel({
               language={languageFor(workbench.file.path)}
               value={workbench.draft}
               onChange={(value) => workbench.setDraft(value ?? "")}
+              ghostText={ghostText}
               theme={darkMode ? "vs-dark" : "vs-light"}
               options={{
                 minimap: { enabled: false },

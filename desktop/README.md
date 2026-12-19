@@ -14,6 +14,7 @@ Desktop is a visual client that connects directly to the Dirgha daemon and nativ
 
 * **Interactive Coding & Chat:** Run agents in one-shot, iterative chat, or fleet worktree mode.
 * **Monaco Editor Integration:** In-window code inspection, diffing, and editing powered by Monaco Editor (`@monaco-editor/react`).
+* **Opt-in Editor Ghost Text:** Settings → General → Editor ghost text enables a Monaco `InlineCompletionsProvider` backed by the app-server `editor/complete` endpoint and your configured Agent model (BYOK or local). Off by default; debounced, cancellation-safe, bounded to an 800 ms latency budget, persisted via `settings/update`, and sends no telemetry. Tab accepts a suggestion, Esc dismisses it.
 * **Streaming Terminal:** Embedded xterm emulator (`@xterm/xterm`) for command execution and live agent output.
 * **Lokahi Gate & Human Approvals:** Visual popups for human-in-the-loop `S2` approval tickets and irreversible action confirmations from one configured trusted approver.
 * **Provider Switcher:** Switch between supported LLM providers, BYOK endpoints, or local Ollama / GGUF models.

@@ -1,5 +1,24 @@
 # Dirgha CLI - Changelog
 
+## [Unreleased] - 2026-12-19
+
+### Added
+
+- Desktop opt-in editor ghost text (D7): a Monaco `InlineCompletionsProvider`
+  backed by the app-server `editor/complete` endpoint and the configured Agent
+  model (BYOK or local). Default off, persisted through `settings/update`
+  (`editor.inlineCompletions`), debounced, cancels stale requests, bounded to an
+  800 ms latency budget, and sends no telemetry. Tab accepts; the editor shows
+  an honest notice when no model/provider is configured.
+- App-server `editor/complete` local RPC and `editor.inlineCompletions`
+  config/settings projection with validated fields.
+
+### Verified
+
+- Desktop targeted vitest (ghost text provider, settings card, files panel
+  status, RPC contract inventory) and `tsc --noEmit` pass; protocol and
+  app-server method inventory drift guards pass.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.

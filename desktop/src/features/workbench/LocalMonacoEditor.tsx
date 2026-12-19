@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import Editor, { loader, type EditorProps } from "@monaco-editor/react";
 import * as monaco from "monaco-editor/esm/vs/editor/editor.api.js";
 import editorWorker from "monaco-editor/esm/vs/editor/editor.worker?worker";
@@ -10,6 +11,8 @@ import "monaco-editor/esm/vs/basic-languages/python/python.contribution.js";
 import "monaco-editor/esm/vs/basic-languages/rust/rust.contribution.js";
 import "monaco-editor/esm/vs/basic-languages/typescript/typescript.contribution.js";
 import "monaco-editor/esm/vs/basic-languages/yaml/yaml.contribution.js";
+
+import { installGhostTextProvider, type GhostTextConfig } from "./ghostText";
 
 const workerEnvironment: monaco.Environment = {
   getWorker(_moduleId: string, label: string) {
@@ -24,6 +27,42 @@ const workerEnvironment: monaco.Environment = {
 
 loader.config({ monaco });
 
-export default function LocalMonacoEditor(props: EditorProps) {
+export interface LocalMonacoEditorProps extends EditorProps {
+  ghostText?: GhostTextConfig;
+}
+
+export default function LocalMonacoEditor({
+  ghostText,
+  ...props
+}: LocalMonacoEditorProps) {
+  const enabled = Boolean(
+    ghostText?.settings.enabled &&
+      ghostText.availability.available &&
+      ghostText.endpoint,
+  );
+  const endpoint = ghostText?.endpoint ?? null;
+  const debounceMs = ghostText?.settings.debounceMs ?? 120;
+  const latencyBudgetMs = ghostText?.settings.latencyBudgetMs ?? 800;
+  const maxTokens = ghostText?.settings.maxTokens ?? 64;
+  const workspacePath = ghostText?.workspacePath;
+
+  useEffect(() => {
+    if (!enabled || !endpoint) return;
+    const installed = installGhostTextProvider(monaco.languages, {
+      settings: { enabled, debounceMs, latencyBudgetMs, maxTokens },
+      availability: { available: true, reason: null },
+      endpoint,
+      workspacePath,
+    });
+    return () => installed?.dispose();
+  }, [
+    debounceMs,
+    enabled,
+    endpoint,
+    latencyBudgetMs,
+    maxTokens,
+    workspacePath,
+  ]);
+
   return <Editor {...props} />;
 }

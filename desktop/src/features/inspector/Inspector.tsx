@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import type {
   Artifact,
   Item,
+  SettingsSnapshot,
   Thread,
   Turn,
   WorkflowRun,
@@ -12,6 +13,11 @@ import type {
 import type { ClientRuntime } from "../../rpc/contracts";
 import type { DesktopInspectorTab } from "../../app/useDesktopUi";
 import { confirmAction } from "../../platform/confirmAction";
+import {
+  createRuntimeCompletionEndpoint,
+  inlineCompletionAvailability,
+  readInlineCompletionSettings,
+} from "../workbench/ghostText";
 import type {
   CodeWorkbenchController,
 } from "../workbench/useCodeWorkbench";
@@ -34,6 +40,7 @@ export interface InspectorProps {
   items: Item[];
   workflows: WorkflowRun[];
   artifacts: Artifact[];
+  settings?: SettingsSnapshot | null;
   selectedItemId: string | null;
   tab: DesktopInspectorTab;
   onSelectItem(itemId: string): void;
@@ -79,6 +86,7 @@ export function InspectorView({
   items,
   workflows,
   artifacts,
+  settings,
   selectedItemId,
   tab,
   onSelectItem,
@@ -89,6 +97,19 @@ export function InspectorView({
   showClose = true,
 }: InspectorViewProps) {
   const { t } = useTranslation();
+  const completionEndpoint = useMemo(
+    () => createRuntimeCompletionEndpoint(runtime),
+    [runtime],
+  );
+  const ghostText = useMemo(
+    () => ({
+      settings: readInlineCompletionSettings(settings),
+      availability: inlineCompletionAvailability(settings),
+      endpoint: completionEndpoint,
+      workspacePath: thread?.workspacePath ?? undefined,
+    }),
+    [completionEndpoint, settings, thread?.workspacePath],
+  );
   const selected = items.find((item) => item.id === selectedItemId) ?? null;
   const dirty = Boolean(
     workbench.file && workbench.draft !== workbench.file.content,
@@ -216,6 +237,7 @@ export function InspectorView({
             trusted={trusted}
             hasActiveTurn={hasActiveTurn}
             workbench={workbench}
+            ghostText={ghostText}
             onOpenFile={openFile}
           />
         ) : null}

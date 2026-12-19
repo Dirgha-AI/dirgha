@@ -725,6 +725,7 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
               items={state.items}
               workflows={state.workflows}
               artifacts={state.artifacts}
+              settings={state.settings}
               selectedItemId={state.selectedItemId}
               inspectorTab={ui.inspectorTab}
               onSelectItem={controller.selectItem}

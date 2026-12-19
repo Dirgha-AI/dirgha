@@ -6,6 +6,7 @@ import type {
   Artifact,
   FileEntry,
   Item,
+  SettingsSnapshot,
   Thread,
   Turn,
   WorkflowRun,
@@ -75,6 +76,7 @@ interface SidePaneProps {
   items: Item[];
   workflows: WorkflowRun[];
   artifacts: Artifact[];
+  settings?: SettingsSnapshot | null;
   selectedItemId: string | null;
   inspectorTab: DesktopInspectorTab;
   onSelectItem(itemId: string): void;
@@ -103,6 +105,7 @@ export function SidePane({
   items,
   workflows,
   artifacts,
+  settings,
   selectedItemId,
   inspectorTab,
   onSelectItem,
@@ -217,6 +220,7 @@ export function SidePane({
             items={items}
             workflows={workflows}
             artifacts={artifacts}
+            settings={settings}
             selectedItemId={selectedItemId}
             tab={inspectorTab}
             onSelectItem={onSelectItem}

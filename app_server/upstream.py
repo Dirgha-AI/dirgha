@@ -39,6 +39,7 @@ LOCAL_METHODS: tuple[str, ...] = (
     "checkpoint/read",
     "checkpoint/restore",
     "checkpoint/delete",
+    "editor/complete",
     "workflow/start",
 )
 

@@ -228,6 +228,23 @@ class AppServer:
             }
         if method == "shutdown":
             return {"ok": True}
+        if method == "editor/complete":
+            if not self._enable_upstream:
+                raise RpcError(
+                    -32603,
+                    "editor/complete requires the upstream runtime",
+                    {
+                        "code": "EDITOR_COMPLETION_UNAVAILABLE",
+                        "retryable": False,
+                        "correlationId": "editor-complete",
+                    },
+                )
+            # Ensure DEEPCODE_HOME is set by the upstream runtime before the
+            # completion service resolves config and credentials.
+            self._runtime()
+            from .editor_completion import complete_editor
+
+            return complete_editor(params)
         if method == "workflow/start":
             return self._workflow(params)
         if method == "artifact/list":

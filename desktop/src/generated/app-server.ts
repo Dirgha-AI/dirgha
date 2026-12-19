@@ -211,6 +211,7 @@ export interface MethodParams {
   "provider/logout": ProviderLogoutParams;
   "dictation/status": OptionalProjectParams;
   "dictation/transcribe": DictationTranscribeParams;
+  "editor/complete": EditorCompleteParams;
 }
 export interface InitializeParams {
   protocolVersion: "1.0";
@@ -871,6 +872,15 @@ export interface DictationTranscribeParams {
   language?: null | string;
   projectId?: string;
 }
+export interface EditorCompleteParams {
+  path?: string;
+  language?: string;
+  prefix: string;
+  suffix: string;
+  workspacePath?: string;
+  maxTokens?: number;
+  timeoutMs?: number;
+}
 export interface MethodResults {
   initialize: InitializeResult;
   shutdown: {
@@ -1142,6 +1152,7 @@ export interface MethodResults {
   "provider/logout": ProviderLogoutResult;
   "dictation/status": DictationStatusResult;
   "dictation/transcribe": DictationTranscribeResult;
+  "editor/complete": EditorCompleteResult;
 }
 export interface InitializeResult {
   protocolVersion: "1.0";
@@ -1319,6 +1330,14 @@ export interface SettingsSnapshot {
    * Security settings the project's config file asks for but cannot set: Full access, or the sandbox off.
    */
   ignoredProjectSecurity: ("accessPreset" | "sandbox")[];
+  editor?: {
+    inlineCompletions: {
+      enabled: boolean;
+      debounceMs: number;
+      latencyBudgetMs: number;
+      maxTokens: number;
+    };
+  };
   providers: SettingsProvider[];
   models: SettingsModel[];
 }
@@ -2639,6 +2658,11 @@ export interface DictationStatusResult {
 export interface DictationTranscribeResult {
   text: string;
   model: string;
+}
+export interface EditorCompleteResult {
+  text: string;
+  model: string;
+  latencyMs?: number;
 }
 export interface Notifications {
   "thread.updated": Event;
