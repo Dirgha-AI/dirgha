@@ -1,5 +1,47 @@
 # Dirgha CLI - Changelog
 
+## [Unreleased] - 2026-12-19
+
+Permission-rule and mode-enforcement hardening slice.
+
+### Added
+
+- Canonical deny-wins permission rule model (`src/safety/permission-rules.ts`):
+  action/resource/effect rules with canonical symlink-safe path matching,
+  `**`/`*`/`?`/`{a,b}` globs, command and URL/domain matchers, built-in,
+  user (`~/.dirgha/permissions.json`), project (`.dirgha/permissions.json`),
+  and session loaders, and fail-closed validation (`invalid_permission_rule`).
+- Permission decision audit (`src/safety/decision-audit.ts`): one redacted,
+  length-capped JSONL entry per executor decision via the strict audit writer,
+  with fail-closed `audit_unavailable` handling for allow/ask and preserved
+  deny on audit failure.
+- `permissions` config block (`rules`, `writableRoots`, `autoAccept`) with
+  validation defaults.
+
+### Changed
+
+- `createPolicyEngine` now adapts `PolicyRule` callers onto the deny-wins
+  engine; `pathMatches` is implemented and rule order can no longer let an
+  allow override a deny. Built-in audit-key and outside-cwd write denies
+  cannot be weakened by user/project/session rules.
+- Runtime permission engine and tool executor accept `executionMode`; plan,
+  verify, and ask modes hard-deny mutating tool calls in the permission path
+  for direct executor/SDK/CLI callers, not only in agent-loop hooks.
+- Shared mutating tool set now includes `transactional_write` and other
+  side-effecting tools (browser/GitHub/GPU mutations, host exec, task and
+  media generation), with read-only actions still allowed.
+- Approval buses unify on `approve_once`/`approve_session`/`deny_once`/
+  `deny_always`: `approve_once` is never sticky, `approve_session` is
+  session-only, deny wins over later session allows, and timeout/abort/EOF/
+  unrecognised input resolves deny. The Ink approval prompt defaults to deny
+  and its bus adds a bounded timeout.
+
+### Tests
+
+- Added `tests/permissions/{rule-matrix,deny-wins,audit-log,approval-bus,
+  plan-mode.integration}.test.ts`; updated legacy approval-bus and TUI prompt
+  tests for the new decision semantics.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.
