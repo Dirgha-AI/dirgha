@@ -4,6 +4,18 @@
 
 ### Added
 
+- UN10 hero wedge demo (`npm run hero-demo`, `scripts/hero-demo.mjs`): runs
+  offline from a fresh temporary HOME and temporary git repository with a
+  deterministic scripted provider — offline `dirgha demo` proof, `dirgha init`,
+  an Avatar team from the `code-review-lead` / `ci-triage-engineer` /
+  `release-captain` templates, a policy-gated write + shell task with harness
+  `approve_once` approval and audit entries, real diff + `node --test`
+  verification, canonical decision receipts verified offline with
+  `dirgha evidence verify`, and Avatar usage/budget cap state. Targeted test
+  `npm run test:hero-demo`; path and honest limits in
+  `docs/DEMO-GOVERNED-TEAMMATES.md`.
+- `src/modules/abundance/index.ts`: type-only imports marked `type` so Node's
+  built-in TypeScript transform can load the module graph without a build step.
 - Twelve engineering Avatar templates across four pillars, bringing the
   built-in catalogue to 17 alongside the original five: Ship & Verify
   (`code-review-lead`, `verification-engineer`, `ci-triage-engineer`),
