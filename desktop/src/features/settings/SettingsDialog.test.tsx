@@ -272,6 +272,15 @@ describe("Settings dialog navigation", () => {
     expect(
       within(dialog).getByRole("combobox", { name: "Default Session access" }),
     ).toBeTruthy();
+    // General carries the Savvy opt-in card, off by default.
+    expect(
+      within(dialog).getByRole("heading", { name: "Savvy" }),
+    ).toBeTruthy();
+    expect(
+      within(dialog).getByLabelText(
+        "Enable Savvy computer use (experimental)",
+      ),
+    ).toHaveProperty("checked", false);
 
     // Agent > Instructions carries the context meter.
     fireEvent.click(within(rail).getByRole("button", { name: "Instructions" }));

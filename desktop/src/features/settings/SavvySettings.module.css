@@ -1,0 +1,71 @@
+/* Savvy opt-in controls. Warm tokens only — no literal colors. */
+
+.toggleRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.toggleRow input {
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+  margin: 0;
+  accent-color: var(--signal);
+  cursor: pointer;
+}
+
+.toggleRow input:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 2px;
+}
+
+.toggleRow label {
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  cursor: pointer;
+}
+
+.status {
+  margin: 10px 0 0;
+  color: var(--text-tertiary);
+  font-size: var(--text-2xs);
+  line-height: 1.55;
+}
+
+.status[data-enabled="true"] {
+  color: var(--attention);
+}
+
+.capabilitiesTitle {
+  margin: 16px 0 0;
+  color: var(--text-secondary);
+  font-size: var(--text-micro);
+  font-weight: var(--weight-semibold);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.capabilities {
+  display: grid;
+  gap: 8px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.capabilities li {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  gap: 8px;
+  color: var(--text-secondary);
+  font-size: var(--text-2xs);
+  line-height: 1.55;
+}
+
+.capabilities strong {
+  color: var(--text-primary);
+  font-weight: var(--weight-semibold);
+}
