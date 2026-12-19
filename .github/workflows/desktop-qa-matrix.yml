@@ -1,0 +1,52 @@
+name: Desktop QA matrix
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "desktop/**"
+      - ".github/workflows/desktop-qa-matrix.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-qa-matrix-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dom-matrix:
+    name: DOM journeys + 320/768/1440 matrix
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - name: Use npm 11
+        run: npm install -g npm@11
+      - name: Install desktop dependencies
+        run: npm ci
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Desktop DOM e2e journeys (>= 20 scenarios)
+        run: npm run test:dom-e2e
+      - name: Width matrix (320/768/1440, JUnit + JSON)
+        run: npm run test:widths
+      - name: Upload matrix report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: desktop-width-matrix
+          path: |
+            desktop/test-results/width-matrix/width-matrix.json
+            desktop/test-results/width-matrix/width-matrix.xml
+            desktop/test-results/width-matrix/width-*.json
+          if-no-files-found: warn
+          retention-days: 14

@@ -1,5 +1,27 @@
 # Dirgha CLI - Changelog
 
+## [Unreleased]
+
+### Added
+
+- Desktop first-run onboarding checklist (provider key, workspace, first
+  message) with persisted progress, skip, and a fresh-profile-to-first-turn
+  DOM e2e against fake backends.
+- Desktop update policy: SemVer comparison including prereleases, stable/beta
+  channel selection, deterministic staged rollout, injectable check-for-update
+  abstraction, offline/error states, consent-gated install and a deterministic
+  download-progress fixture.
+- Desktop 3-width QA matrix (`npm run test:widths`) recording JUnit/JSON at
+  320/768/1440, plus a Desktop QA matrix CI workflow, and a 27-scenario DOM e2e
+  journey suite (onboarding, chat, approvals, settings, artifacts, updates,
+  notifications, recovery).
+
+### Notes
+
+- PNG screenshots are not produced in this environment: there is no browser or
+  Electron harness and jsdom cannot render pixels. The matrix report records
+  that gap; see `docs/release/desktop-onboarding-updates-qa.md`.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.
