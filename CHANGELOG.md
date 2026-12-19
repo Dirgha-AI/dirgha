@@ -1,5 +1,17 @@
 # Dirgha CLI - Changelog
 
+## [Unreleased]
+
+### Added
+
+- Mobile offline outbox & queue (M5): durable FIFO queue with idempotency
+  keys, canonical request hashes, per-item TTL, capped exponential backoff,
+  duplicate suppression, 409 conflict resolution (keep/retry/discard view
+  model and accessible card) and permanent-failure surfacing. Storage and
+  connectivity are injectable (in-memory in tests, IndexedDB when available);
+  no new runtime dependencies (`mobile/src/outbox/`,
+  `docs/mobile/offline-outbox.md`).
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.
