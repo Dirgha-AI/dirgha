@@ -82,6 +82,15 @@ export interface ApprovalRecord {
   decisionSignature: string | null;
   /** Computed by the server at read time; still re-derived against a synced clock. */
   secondsRemaining: number;
+  /** Canonical UN4 fields, present when the control plane exposes them. */
+  kind?: string;
+  riskLevel?: string;
+  canonicalStatus?: "pending" | "approved" | "denied" | "expired" | "cancelled";
+  resource?: { summary: string; diffRef: string | null; contextRef: string | null };
+  requester?: { id: string; kind: string; label?: string };
+  stepUp?: { required: boolean; methods: string[] };
+  auditRef?: string | null;
+  receiptRef?: string | null;
 }
 
 export interface ApprovalQueue {
@@ -235,6 +244,41 @@ export function asApproval(value: unknown): ApprovalRecord | null {
       typeof value.decisionSignature === "string" ? value.decisionSignature : null,
     secondsRemaining:
       typeof value.secondsRemaining === "number" ? value.secondsRemaining : 0,
+    ...(typeof value.kind === "string" ? { kind: value.kind } : {}),
+    ...(typeof value.riskLevel === "string" ? { riskLevel: value.riskLevel } : {}),
+    ...(typeof value.canonicalStatus === "string"
+      ? { canonicalStatus: value.canonicalStatus as NonNullable<ApprovalRecord["canonicalStatus"]> }
+      : {}),
+    ...(isRecord(value.resource)
+      ? {
+          resource: {
+            summary: asString(value.resource.summary),
+            diffRef: typeof value.resource.diffRef === "string" ? value.resource.diffRef : null,
+            contextRef: typeof value.resource.contextRef === "string" ? value.resource.contextRef : null,
+          },
+        }
+      : {}),
+    ...(isRecord(value.requester)
+      ? {
+          requester: {
+            id: asString(value.requester.id),
+            kind: asString(value.requester.kind),
+            ...(typeof value.requester.label === "string" ? { label: value.requester.label } : {}),
+          },
+        }
+      : {}),
+    ...(isRecord(value.stepUp)
+      ? {
+          stepUp: {
+            required: value.stepUp.required === true,
+            methods: Array.isArray(value.stepUp.methods)
+              ? value.stepUp.methods.filter((m): m is string => typeof m === "string")
+              : [],
+          },
+        }
+      : {}),
+    ...(typeof value.auditRef === "string" ? { auditRef: value.auditRef } : {}),
+    ...(typeof value.receiptRef === "string" ? { receiptRef: value.receiptRef } : {}),
   };
 }
 

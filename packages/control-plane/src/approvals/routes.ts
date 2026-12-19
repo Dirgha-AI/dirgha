@@ -1,6 +1,8 @@
 /**
- * S2 approvals over HTTP: intake, status-truthful listing, decisions inside the
- * window, and the Server-Sent Events stream the UI subscribes to.
+ * S2 / canonical approvals over HTTP: intake, status-truthful listing, one
+ * record read, decisions inside the window, idempotent double-decide,
+ * cancellation, tamper verification, and the Server-Sent Events stream the
+ * UI subscribes to.
  */
 
 import { isRecord, optionalString, requireString } from "../http/context.ts";
@@ -8,25 +10,32 @@ import type { AppContext, RequestContext } from "../http/context.ts";
 import { badRequest, gone, notFound } from "../http/errors.ts";
 import { requireCsrf, requireIdentity, requireWorkspaceRole } from "../http/guards.ts";
 import type { Router } from "../http/router.ts";
-import { ROLE_RANK, type ApprovalNotify, type ApprovalStatus, type Role } from "../types.ts";
+import { ROLE_RANK, type ApprovalNotify, type ApprovalStatus, type CanonicalApprovalStatus, type Role } from "../types.ts";
 import { applyApprovedCaptainAction, type CaptainApplyResult } from "../avatars/captain-apply.ts";
 import { applyApprovedRelayAction, RELAY_APPROVAL_TOOL, type RelayApplyResult } from "../avatars/relay-apply.ts";
 import { sendApprovalEmail } from "./notify.ts";
 import {
+  APPROVAL_KINDS,
+  APPROVAL_RISK_LEVELS,
   assertMayDecide,
+  cancelApproval,
   createApproval,
   decideApproval,
   listApprovals,
   publishApprovalEvent,
   toApprovalDto,
+  verifyApprovals,
+  type StepUpProof,
 } from "./service.ts";
 
-const APPROVAL_STATUSES: readonly ApprovalStatus[] = [
+const APPROVAL_STATUSES: readonly string[] = [
   "pending",
   "approved",
   "refused",
+  "denied",
   "expired",
   "expired_unowned",
+  "cancelled",
 ];
 
 const NOTIFY_MODES: readonly ApprovalNotify[] = ["none", "email"];
@@ -55,6 +64,33 @@ function frame(event: { id: string; type: string; payload: unknown; createdAt: s
   return `event: dirgha\ndata: ${JSON.stringify(event)}\nid: ${event.id}\n\n`;
 }
 
+function parseStepUp(body: Record<string, unknown>): StepUpProof | null {
+  const raw = body.stepUp;
+  if (!isRecord(raw)) return null;
+  const method = optionalString(raw, "method");
+  const proof = optionalString(raw, "proof");
+  if (!method || !proof) return null;
+  return { method, proof };
+}
+
+function parseCreateStepUp(body: Record<string, unknown>): boolean | { required?: boolean; methods?: string[] } {
+  const raw = body.stepUp;
+  if (typeof raw === "boolean") return raw;
+  if (isRecord(raw)) {
+    const methods = Array.isArray(raw.methods)
+      ? raw.methods.filter((m): m is string => typeof m === "string")
+      : undefined;
+    return { required: raw.required === true || methods !== undefined, ...(methods ? { methods } : {}) };
+  }
+  if (body.stepUpRequired === true) {
+    const methods = Array.isArray(body.stepUpMethods)
+      ? body.stepUpMethods.filter((m): m is string => typeof m === "string")
+      : undefined;
+    return { required: true, ...(methods ? { methods } : {}) };
+  }
+  return false;
+}
+
 export function registerApprovalRoutes(router: Router, ctx: AppContext): void {
   router.post("/api/v1/approvals", async (request) => {
     const identity = requireIdentity(request);
@@ -68,6 +104,16 @@ export function registerApprovalRoutes(router: Router, ctx: AppContext): void {
     const notifyValue = optionalString(body, "notify") ?? "none";
     if (!(NOTIFY_MODES as readonly string[]).includes(notifyValue)) {
       throw badRequest(`Field "notify" must be one of ${NOTIFY_MODES.join(", ")}`);
+    }
+    const resource = isRecord(body.resource) ? body.resource : {};
+    const requester = isRecord(body.requester) ? body.requester : {};
+    const kind = optionalString(body, "kind");
+    if (kind && !(APPROVAL_KINDS as readonly string[]).includes(kind)) {
+      throw badRequest(`Field "kind" must be one of ${APPROVAL_KINDS.join(", ")}`);
+    }
+    const riskLevel = optionalString(body, "riskLevel");
+    if (riskLevel && !(APPROVAL_RISK_LEVELS as readonly string[]).includes(riskLevel)) {
+      throw badRequest(`Field "riskLevel" must be one of ${APPROVAL_RISK_LEVELS.join(", ")}`);
     }
 
     const row = createApproval(
@@ -86,6 +132,14 @@ export function registerApprovalRoutes(router: Router, ctx: AppContext): void {
         assigneeUserId,
         assigneeRole,
         notify: notifyValue as ApprovalNotify,
+        kind,
+        riskLevel,
+        resourceSummary: optionalString(body, "resourceSummary") ?? optionalString(resource, "summary") ?? optionalString(body, "summary"),
+        diffRef: optionalString(body, "diffRef") ?? optionalString(resource, "diffRef"),
+        contextRef: optionalString(body, "contextRef") ?? optionalString(resource, "contextRef"),
+        requesterKind: optionalString(requester, "kind") ?? optionalString(body, "requesterKind") ?? "user",
+        requesterLabel: optionalString(requester, "label") ?? optionalString(body, "requesterLabel"),
+        stepUp: parseCreateStepUp(body),
       },
       now,
     );
@@ -114,15 +168,19 @@ export function registerApprovalRoutes(router: Router, ctx: AppContext): void {
     requireWorkspaceRole(request, identity, workspaceId, "viewer");
 
     const statusParam = request.query.status?.trim();
-    if (statusParam && !APPROVAL_STATUSES.includes(statusParam as ApprovalStatus)) {
+    if (statusParam && !APPROVAL_STATUSES.includes(statusParam)) {
       throw badRequest(`Query parameter "status" must be one of ${APPROVAL_STATUSES.join(", ")}`);
+    }
+    const kindParam = request.query.kind?.trim();
+    if (kindParam && !(APPROVAL_KINDS as readonly string[]).includes(kindParam)) {
+      throw badRequest(`Query parameter "kind" must be one of ${APPROVAL_KINDS.join(", ")}`);
     }
 
     const now = request.now();
     const rows = listApprovals(
       request.repo,
       workspaceId,
-      { status: statusParam as ApprovalStatus | undefined },
+      { status: statusParam as ApprovalStatus | CanonicalApprovalStatus | undefined, kind: kindParam },
       now,
     );
     return {
@@ -133,14 +191,34 @@ export function registerApprovalRoutes(router: Router, ctx: AppContext): void {
     };
   });
 
+  router.get("/api/v1/approvals/verify", async (request) => {
+    const identity = requireIdentity(request);
+    const workspaceId = workspaceIdFromQuery(request);
+    requireWorkspaceRole(request, identity, workspaceId, "viewer");
+    return { body: verifyApprovals(request.repo, workspaceId) };
+  });
+
+  router.get("/api/v1/approvals/:id", async (request) => {
+    const identity = requireIdentity(request);
+    const approvalId = request.params.id as string;
+    const existing = request.repo.approvalById(approvalId);
+    if (!existing) throw notFound("Approval not found");
+    requireWorkspaceRole(request, identity, existing.workspaceId, "viewer");
+    const now = request.now();
+    request.repo.expireApprovals(now.toISOString());
+    const row = request.repo.approvalById(approvalId) ?? existing;
+    return { body: { approval: toApprovalDto(row, now) } };
+  });
+
   router.post("/api/v1/approvals/:id/decide", async (request) => {
     const identity = requireIdentity(request);
     requireCsrf(request, identity);
     const body = isRecord(request.body) ? request.body : {};
-    const decision = requireString(body, "decision").toLowerCase();
-    if (decision !== "approve" && decision !== "refuse") {
-      throw badRequest('Field "decision" must be "approve" or "refuse"');
+    const decisionRaw = requireString(body, "decision").toLowerCase();
+    if (decisionRaw !== "approve" && decisionRaw !== "refuse" && decisionRaw !== "deny") {
+      throw badRequest('Field "decision" must be "approve" or "deny"');
     }
+    const decision: "approve" | "deny" = decisionRaw === "approve" ? "approve" : "deny";
 
     const approvalId = request.params.id as string;
     const existing = request.repo.approvalById(approvalId);
@@ -149,13 +227,16 @@ export function registerApprovalRoutes(router: Router, ctx: AppContext): void {
     assertMayDecide(existing, identity, callerRole);
 
     const now = request.now();
-    const outcome = decideApproval(
+    const outcome = await decideApproval(
       request.repo,
       request.config,
       {
         approvalId,
         decision,
         note: optionalString(body, "note"),
+        reason: optionalString(body, "reason") ?? optionalString(body, "note"),
+        idempotencyKey: optionalString(body, "idempotencyKey"),
+        stepUp: parseStepUp(body),
         decidedBy: identity.userId,
       },
       now,
@@ -168,6 +249,15 @@ export function registerApprovalRoutes(router: Router, ctx: AppContext): void {
     }
 
     const approval = toApprovalDto(outcome.approval, now);
+    if (outcome.idempotent) {
+      return {
+        body: {
+          approval,
+          applied: { applied: false, error: "idempotent_replay" },
+          idempotent: true,
+        },
+      };
+    }
     publishApprovalEvent(request, "approval.decided", approval.workspaceId, approval);
 
     // Only an approved decision may touch an Avatar or a relay loop. Refusals
@@ -191,7 +281,39 @@ export function registerApprovalRoutes(router: Router, ctx: AppContext): void {
     } else {
       applied = { applied: false, error: "not_captain_action" };
     }
-    return { body: { approval, applied } };
+    return { body: { approval, applied, idempotent: false } };
+  });
+
+  router.post("/api/v1/approvals/:id/cancel", async (request) => {
+    const identity = requireIdentity(request);
+    requireCsrf(request, identity);
+    const body = isRecord(request.body) ? request.body : {};
+    const approvalId = request.params.id as string;
+    const existing = request.repo.approvalById(approvalId);
+    if (!existing) throw notFound("Approval not found");
+    requireWorkspaceRole(request, identity, existing.workspaceId, "approver");
+
+    const now = request.now();
+    const outcome = cancelApproval(
+      request.repo,
+      {
+        approvalId,
+        cancelledBy: identity.userId,
+        reason: optionalString(body, "reason") ?? optionalString(body, "note"),
+        idempotencyKey: optionalString(body, "idempotencyKey"),
+      },
+      now,
+    );
+    if (outcome.kind === "expired") {
+      const expired = toApprovalDto(outcome.approval, now);
+      publishApprovalEvent(request, "approval.expired", expired.workspaceId, expired);
+      throw gone("The approval window has expired", { approvalId, status: "expired" });
+    }
+    const approval = toApprovalDto(outcome.approval, now);
+    if (!outcome.idempotent) {
+      publishApprovalEvent(request, "approval.cancelled", approval.workspaceId, approval);
+    }
+    return { body: { approval, idempotent: outcome.idempotent } };
   });
 
   router.get("/api/v1/events", async (request) => {
