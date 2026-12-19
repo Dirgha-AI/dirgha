@@ -1,5 +1,46 @@
 # Dirgha CLI - Changelog
 
+## [Unreleased] - 2026-12-19
+
+### Added
+
+- **Connector adapters (Avatars AV5):** GitLab (merge requests/issues/pipelines),
+  Linear (issues/comments), Jira (issues/search/projects), Datadog
+  (monitors/events/log query), Sentry (issues/events), and Grafana
+  (alerts/dashboards). Catalog grows to 19 providers / 86 tools with
+  least-privilege scopes, token/OAuth placeholder config, fixture-driven
+  request/response tests, and write tools validated to flag approval.
+- **Shared upstream error taxonomy** (`packages/integrations/src/errors.mjs`)
+  returned on failed results and recorded as `errorCode` on hash-chained audit
+  entries; recursive secret redaction for parsed JSON responses.
+- **Webhook event contract** (`packages/integrations/src/events.mjs`):
+  per-provider signature/token verification, normalization to internal events
+  (MR opened, issue assigned, monitor alert, Sentry issue created, Grafana
+  alert firing, and related types), stable dedupe keys, and an idempotent
+  ingress helper.
+- **Event-triggered Avatar routines:** control-plane event-trigger tables and
+  routes to subscribe a webhook routine (optionally bound to an Avatar) to a
+  connector provider, verify signatures over the raw body, filter subscribed
+  event types, dedupe deliveries per trigger, journal the normalized event on
+  the queued run, and publish `automation.event.triggered` on the event bus.
+  Signing secrets are AES-256-GCM encrypted under the master key and returned
+  once at creation/rotation.
+- **Docs:** `docs/CONNECTORS.md` covers provider auth/scopes/actions, error
+  taxonomy, webhook setup for all six providers, and security boundaries.
+
+### Fixed
+
+- Gateway URL construction now preserves base path segments on `apiBase`
+  (e.g. GitLab `/api/v4`, Sentry `/api/0`) instead of resolving against the
+  host root.
+
+### Verified
+
+- Integrations targeted tests (connectors, events, catalog, gateway, server,
+  CLI) and control-plane targeted tests (connector event triggers, automations,
+  avatar automation binding, route coverage) pass; root `tsc --noEmit` and
+  control-plane typecheck pass.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.

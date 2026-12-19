@@ -12,12 +12,32 @@
 import type { AppContext } from "../http/context.ts";
 import type { Repository } from "../db/repository.ts";
 import { isRecord, optionalString, requireString } from "../http/context.ts";
-import { ApiError, badRequest, notFound, unauthorized } from "../http/errors.ts";
+import { ApiError, badRequest, conflict, notFound, unauthorized } from "../http/errors.ts";
 import { requireCsrf, requireIdentity, requireWorkspaceRole, safeEqualHex } from "../http/guards.ts";
 import type { Router } from "../http/router.ts";
-import { newId, randomToken, sha256Hex } from "../lib/crypto.ts";
+import { decryptSecret, encryptSecret, newId, randomToken, sha256Hex } from "../lib/crypto.ts";
 import { avatarById } from "../avatars/store.ts";
 import { nextRunAt, validateSchedule, type AutomationTriggerType } from "./schedule.ts";
+import {
+  EventError,
+  INTERNAL_EVENT_TYPES,
+  normalizeProviderEvent,
+  verifyProviderWebhook,
+} from "../../../integrations/src/events.mjs";
+import {
+  EVENT_PROVIDER_IDS,
+  attachDeliveryRun,
+  createEventTrigger,
+  deleteEventTrigger,
+  eventTriggerByAutomationProvider,
+  eventTriggerById,
+  eventTriggerByIdUnscoped,
+  eventTriggerDto,
+  listEventTriggers,
+  recordEventDelivery,
+  updateEventTriggerSecret,
+  type EventProviderId,
+} from "./event-triggers.ts";
 import {
   AutomationRunNotFoundError,
   CheckpointConflictError,
@@ -28,6 +48,7 @@ import {
   RUN_LEASE_MAX_MS,
   RUN_LEASE_MIN_MS,
   RunValidationError,
+  appendRunEvent,
   automationById,
   automationByIdUnscoped,
   automationDto,
@@ -91,6 +112,34 @@ function avatarIdOf(body: unknown, repo: Repository, workspaceId: string): strin
     throw badRequest('Field "avatarId" must reference an Avatar in this workspace');
   }
   return avatarId;
+}
+
+function eventProviderOf(body: unknown): EventProviderId {
+  const provider = requireString(body, "provider", { maxLength: 40 });
+  if (!(EVENT_PROVIDER_IDS as readonly string[]).includes(provider)) {
+    throw badRequest(`Field "provider" must be one of ${EVENT_PROVIDER_IDS.join(", ")}`);
+  }
+  return provider as EventProviderId;
+}
+
+function eventTypesOf(body: unknown): string[] {
+  if (!isRecord(body) || body.eventTypes === undefined) return [];
+  const value = body.eventTypes;
+  if (!Array.isArray(value)) throw badRequest('Field "eventTypes" must be an array of internal event types');
+  const allowed = INTERNAL_EVENT_TYPES as readonly string[];
+  for (const item of value) {
+    if (typeof item !== "string" || !allowed.includes(item)) {
+      throw badRequest(`Field "eventTypes" contains unsupported event type: ${String(item)}`);
+    }
+  }
+  return [...new Set(value as string[])];
+}
+
+function requireMasterKey(request: { config: { masterKey: string | null } }): string {
+  if (!request.config.masterKey) {
+    throw new ApiError(503, "master_key_unconfigured", "DIRGHA_MASTER_KEY is required to store webhook signing secrets");
+  }
+  return request.config.masterKey;
 }
 
 function leaseDurationOf(body: unknown, field: string): number {
@@ -331,6 +380,210 @@ export function registerAutomationRoutes(router: Router, _ctx: AppContext): void
       createdAt: request.now().toISOString(),
     });
     return { status: 202, body: { run: automationRunDto(run) } };
+  });
+
+  // ── connector event triggers: subscribe a webhook routine to provider events ──
+
+  router.get("/api/v1/workspaces/:wid/automations/:aid/event-triggers", async (request) => {
+    const identity = requireIdentity(request);
+    const workspaceId = request.params.wid as string;
+    requireWorkspaceRole(request, identity, workspaceId, "viewer");
+    const automation = automationById(request.repo, workspaceId, request.params.aid as string);
+    if (!automation) throw notFound("Automation not found");
+    const triggers = listEventTriggers(request.repo, workspaceId, automation.id).map(eventTriggerDto);
+    return { body: { triggers } };
+  });
+
+  router.post("/api/v1/workspaces/:wid/automations/:aid/event-triggers", async (request) => {
+    const identity = requireIdentity(request);
+    requireCsrf(request, identity);
+    const workspaceId = request.params.wid as string;
+    requireWorkspaceRole(request, identity, workspaceId, "approver");
+    const automation = automationById(request.repo, workspaceId, request.params.aid as string);
+    if (!automation) throw notFound("Automation not found");
+    if (automation.triggerType !== "webhook") {
+      throw badRequest('Event triggers require an automation with triggerType "webhook"');
+    }
+    const provider = eventProviderOf(request.body);
+    const eventTypes = eventTypesOf(request.body);
+    if (eventTriggerByAutomationProvider(request.repo, automation.id, provider)) {
+      throw conflict(`Automation already has a ${provider} event trigger`);
+    }
+    const masterKey = requireMasterKey(request);
+    const signingSecret = randomToken(32);
+    const nowIso = request.now().toISOString();
+    const trigger = createEventTrigger(request.repo, {
+      id: newId("aevt"),
+      automationId: automation.id,
+      workspaceId,
+      provider,
+      eventTypes,
+      signingSecretCiphertext: encryptSecret(signingSecret, masterKey),
+      signingSecretHash: sha256Hex(signingSecret),
+      createdBy: identity.userId,
+      createdAt: nowIso,
+    });
+    return {
+      status: 201,
+      body: {
+        trigger: eventTriggerDto(trigger),
+        signingSecret,
+        webhookPath: `/api/v1/connectors/${provider}/events/${trigger.id}`,
+      },
+    };
+  });
+
+  router.post("/api/v1/workspaces/:wid/automations/:aid/event-triggers/:tid/rotate-secret", async (request) => {
+    const identity = requireIdentity(request);
+    requireCsrf(request, identity);
+    const workspaceId = request.params.wid as string;
+    requireWorkspaceRole(request, identity, workspaceId, "approver");
+    const automation = automationById(request.repo, workspaceId, request.params.aid as string);
+    if (!automation) throw notFound("Automation not found");
+    const existing = eventTriggerById(request.repo, workspaceId, automation.id, request.params.tid as string);
+    if (!existing) throw notFound("Event trigger not found");
+    const masterKey = requireMasterKey(request);
+    const signingSecret = randomToken(32);
+    const trigger = updateEventTriggerSecret(
+      request.repo,
+      workspaceId,
+      automation.id,
+      existing.id,
+      encryptSecret(signingSecret, masterKey),
+      sha256Hex(signingSecret),
+      request.now().toISOString(),
+    );
+    if (!trigger) throw notFound("Event trigger not found");
+    return { body: { trigger: eventTriggerDto(trigger), signingSecret } };
+  });
+
+  router.delete("/api/v1/workspaces/:wid/automations/:aid/event-triggers/:tid", async (request) => {
+    const identity = requireIdentity(request);
+    requireCsrf(request, identity);
+    const workspaceId = request.params.wid as string;
+    requireWorkspaceRole(request, identity, workspaceId, "approver");
+    const automation = automationById(request.repo, workspaceId, request.params.aid as string);
+    if (!automation) throw notFound("Automation not found");
+    if (!deleteEventTrigger(request.repo, workspaceId, automation.id, request.params.tid as string)) {
+      throw notFound("Event trigger not found");
+    }
+    return { status: 204 };
+  });
+
+  // Unauthenticated by design: the provider's signature/token is the credential.
+  // Unknown provider/trigger is 404; missing or invalid signature is 401. A
+  // verified event is normalized to the internal event contract, filtered by
+  // the trigger's subscription, deduped per trigger+provider event id, and
+  // queued as exactly one run with the normalized event in its journal.
+  router.post("/api/v1/connectors/:provider/events/:tid", async (request) => {
+    const provider = request.params.provider as string;
+    if (!(EVENT_PROVIDER_IDS as readonly string[]).includes(provider)) throw notFound("Connector not found");
+    const trigger = eventTriggerByIdUnscoped(request.repo, request.params.tid as string);
+    if (!trigger || trigger.provider !== provider) throw notFound("Event trigger not found");
+    const automation = automationById(request.repo, trigger.workspaceId, trigger.automationId);
+    if (!automation) throw notFound("Automation not found");
+    const masterKey = requireMasterKey(request);
+    let secret: string;
+    try {
+      secret = decryptSecret(trigger.signingSecretCiphertext, masterKey);
+    } catch {
+      throw new ApiError(503, "secret_unavailable", "webhook signing secret could not be decrypted");
+    }
+    const rawBody = typeof request.rawBody === "string"
+      ? request.rawBody
+      : JSON.stringify(request.body ?? {});
+    const verdict = verifyProviderWebhook({
+      providerId: provider,
+      headers: request.req.headers,
+      rawBody,
+      secret,
+    });
+    if (!verdict.ok) {
+      const status = verdict.code === "SIGNATURE_MISSING" || verdict.code === "SIGNATURE_INVALID" ? 401 : 503;
+      throw new ApiError(status, verdict.code.toLowerCase(), verdict.reason ?? "webhook verification failed");
+    }
+    let event: ReturnType<typeof normalizeProviderEvent>;
+    try {
+      event = normalizeProviderEvent({ providerId: provider, headers: request.req.headers, rawBody });
+    } catch (error) {
+      if (error instanceof EventError) throw new ApiError(400, error.code.toLowerCase(), error.message);
+      throw error;
+    }
+    if (trigger.enabled !== 1 || automation.enabled !== 1) {
+      return { status: 202, body: { ok: true, status: "ignored", reason: "disabled", eventType: event.type } };
+    }
+    if (trigger.eventTypes.length > 0 && !trigger.eventTypes.includes(event.type)) {
+      return {
+        status: 202,
+        body: { ok: true, status: "ignored", reason: "event_not_subscribed", eventType: event.type },
+      };
+    }
+    const nowIso = request.now().toISOString();
+    const outcome = request.repo.transaction(() => {
+      const inserted = recordEventDelivery(request.repo, {
+        id: newId("aed"),
+        triggerId: trigger.id,
+        workspaceId: trigger.workspaceId,
+        provider: trigger.provider,
+        providerEventId: event.dedupeKey,
+        internalEventType: event.type,
+        payloadDigest: event.payloadDigest,
+        receivedAt: nowIso,
+      });
+      if (!inserted) return { duplicate: true, run: null };
+      const run = createAutomationRun(request.repo, {
+        id: newId("arun"),
+        automationId: automation.id,
+        workspaceId: trigger.workspaceId,
+        status: "queued",
+        trigger: "webhook",
+        runId: null,
+        createdAt: nowIso,
+      });
+      attachDeliveryRun(request.repo, trigger.id, event.dedupeKey, run.id);
+      appendRunEvent(
+        request.repo,
+        run.id,
+        trigger.workspaceId,
+        "event.received",
+        {
+          provider: event.provider,
+          type: event.type,
+          action: event.action,
+          dedupeKey: event.dedupeKey,
+          occurredAt: event.occurredAt,
+          resource: event.resource,
+          actor: event.actor,
+          summary: event.summary,
+          payloadDigest: event.payloadDigest,
+        },
+        nowIso,
+      );
+      request.repo.db
+        .prepare("UPDATE automations SET last_run_at = ? WHERE id = ?")
+        .run(nowIso, automation.id);
+      return { duplicate: false, run };
+    });
+    if (outcome.duplicate || !outcome.run) {
+      return { status: 200, body: { ok: true, status: "duplicate", event, run: null } };
+    }
+    request.events.publish({
+      id: newId("evt"),
+      workspaceId: trigger.workspaceId,
+      type: "automation.event.triggered",
+      payload: {
+        automationId: automation.id,
+        avatarId: automation.avatarId,
+        triggerId: trigger.id,
+        runId: outcome.run.id,
+        event,
+      },
+      createdAt: nowIso,
+    });
+    return {
+      status: 202,
+      body: { ok: true, status: "accepted", event, run: automationRunDto(outcome.run) },
+    };
   });
 
   // ── durable runs: claim, heartbeat, checkpoint, complete, events ─────────

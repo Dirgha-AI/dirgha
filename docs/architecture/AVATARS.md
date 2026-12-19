@@ -76,6 +76,24 @@ update its working/idle status, and write a short memory note when a run
 succeeds with output. Approval-required outcomes are checkpointed as waiting
 work and retried with backoff by the durable lease engine.
 
+### Connector event triggers
+
+A webhook routine can subscribe to connector provider events (GitLab, Linear,
+Jira, Datadog, Sentry, Grafana) through `automation_event_triggers`:
+
+| Method | Path | Notes |
+|---|---|---|
+| `GET/POST` | `/api/v1/workspaces/:wid/automations/:aid/event-triggers` | List/create subscriptions; signing secret returned once on create |
+| `POST` | `/api/v1/workspaces/:wid/automations/:aid/event-triggers/:tid/rotate-secret` | Rotate signing secret; old secret stops verifying |
+| `DELETE` | `/api/v1/workspaces/:wid/automations/:aid/event-triggers/:tid` | Remove subscription and delivery history |
+| `POST` | `/api/v1/connectors/:provider/events/:tid` | Provider webhook ingress: signature-verified, normalized, filtered, deduped, queued |
+
+Verified events are normalized to the shared internal event contract, deduped
+on `(trigger_id, provider_event_id)` in `automation_event_deliveries`, and
+queued as one `webhook` run with an `event.received` journal entry. The signing
+secret is stored encrypted under the workspace master key. See
+[CONNECTORS.md](../CONNECTORS.md) for provider setup and payload mappings.
+
 ## Durable runner
 
 The runner (`packages/control-plane/src/runner/`) is a lease-fenced worker:

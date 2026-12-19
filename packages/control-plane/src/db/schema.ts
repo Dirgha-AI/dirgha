@@ -1397,6 +1397,46 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX IF NOT EXISTS avatar_relay_events_relay_idx
     ON avatar_relay_events(relay_id, seq);
   `,
+  `
+  -- Avatars Wave 5: connector event triggers. A webhook routine subscribes to
+  -- a connector provider; inbound provider events are signature-verified,
+  -- normalized, deduped per trigger+provider event id, and queued as one
+  -- automation run (with the normalized event in the run journal). The
+  -- signing secret is stored encrypted; only its hash is indexed. Additive
+  -- and forward-only.
+  CREATE TABLE IF NOT EXISTS automation_event_triggers (
+    id                        TEXT PRIMARY KEY,
+    automation_id             TEXT NOT NULL REFERENCES automations(id) ON DELETE CASCADE,
+    workspace_id              TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    provider                  TEXT NOT NULL
+      CHECK (provider IN ('gitlab','linear','jira','datadog','sentry','grafana')),
+    event_types_json          TEXT NOT NULL DEFAULT '[]',
+    signing_secret_ciphertext TEXT NOT NULL,
+    signing_secret_hash       TEXT NOT NULL,
+    enabled                   INTEGER NOT NULL DEFAULT 1,
+    created_by                TEXT NOT NULL,
+    created_at                TEXT NOT NULL,
+    updated_at                TEXT NOT NULL,
+    UNIQUE (automation_id, provider)
+  );
+  CREATE INDEX IF NOT EXISTS automation_event_triggers_workspace_idx
+    ON automation_event_triggers(workspace_id, provider);
+
+  CREATE TABLE IF NOT EXISTS automation_event_deliveries (
+    id                  TEXT PRIMARY KEY,
+    trigger_id          TEXT NOT NULL REFERENCES automation_event_triggers(id) ON DELETE CASCADE,
+    workspace_id        TEXT NOT NULL,
+    provider            TEXT NOT NULL,
+    provider_event_id   TEXT NOT NULL,
+    internal_event_type TEXT NOT NULL,
+    payload_digest      TEXT NOT NULL,
+    automation_run_id   TEXT,
+    received_at         TEXT NOT NULL,
+    UNIQUE (trigger_id, provider_event_id)
+  );
+  CREATE INDEX IF NOT EXISTS automation_event_deliveries_workspace_idx
+    ON automation_event_deliveries(workspace_id, received_at);
+  `,
 ];
 
 export function migrate(db: DatabaseSync): void {
