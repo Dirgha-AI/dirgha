@@ -1,5 +1,6 @@
 /** JSON-only command-line interface for the Dirgha Lab SDK. */
 
+import { readFile } from "node:fs/promises";
 import {
   validateCapability,
   type CampaignEvidenceBundle,
@@ -47,6 +48,9 @@ import {
   reviewProtocolPack,
   verifyDriverRegistry,
   verifyEvidenceFile,
+  validateElnArchive,
+  verifyElnAuditExport,
+  type AuditExportManifest,
   type DriverConformanceReport,
   type DriverRegistry,
   type OptimizationCampaignRequest,
@@ -60,7 +64,7 @@ export interface CliOutput {
 }
 
 const USAGE = {
-  commands: ["init <dir>", "demo <dir>", "check <workcell.json> [protocol.json]", "compile <workcell.json> <protocol.json>", "simulate <workcell.json> <protocol.json>", "shadow <request.json>", "supervise <request.json>", "assay <request.json>", "campaign <request.json>", "verify <evidence.json>", "conformance <simulated-liquid-handler|simulated-plate-reader>", "schedule <workcell.json> <plan.json>", "fleet health <registry.json> <health.json>", "fleet calibration <registry.json> <calibration.json> [horizonDays]", "fleet seal <release.json>", "fleet verify <sealed-release.json>", "fleet rollback <current-release.json> <previous-release.json>", "fleet apply <sealed-release.json> <state.json>", "fleet restore <backup.json> <state.json>", "bench [generated_for]", "protocols list [family]", "protocols show <protocol_id> [version]", "pack review <manifest.json>", "pack bundle <manifest.json>", "certify <conformance-report.json>", "registry verify <registry.json>"],
+  commands: ["init <dir>", "demo <dir>", "check <workcell.json> [protocol.json]", "compile <workcell.json> <protocol.json>", "simulate <workcell.json> <protocol.json>", "shadow <request.json>", "supervise <request.json>", "assay <request.json>", "campaign <request.json>", "verify <evidence.json>", "conformance <simulated-liquid-handler|simulated-plate-reader>", "schedule <workcell.json> <plan.json>", "fleet health <registry.json> <health.json>", "fleet calibration <registry.json> <calibration.json> [horizonDays]", "fleet seal <release.json>", "fleet verify <sealed-release.json>", "fleet rollback <current-release.json> <previous-release.json>", "fleet apply <sealed-release.json> <state.json>", "fleet restore <backup.json> <state.json>", "bench [generated_for]", "protocols list [family]", "protocols show <protocol_id> [version]", "pack review <manifest.json>", "pack bundle <manifest.json>", "certify <conformance-report.json>", "registry verify <registry.json>", "eln validate <archive.eln>", "audit verify <audit.jsonl> <audit-manifest.json>"],
 };
 
 function emit(output: CliOutput, value: unknown): void {
@@ -292,6 +296,31 @@ export async function runCli(argv: readonly string[], output: CliOutput = consol
         const result = await createProtocolPackSubmission(manifest);
         emit(output, result);
         return result.status === "ready-for-review" ? 0 : 1;
+      }
+      case "eln": {
+        if (args.length !== 2 || args[0] !== "validate") throw new LabSdkError("USAGE", "eln expects validate <archive.eln>");
+        let bytes: Buffer;
+        try {
+          bytes = await readFile(args[1]!);
+        } catch (error) {
+          throw new LabSdkError("FILE_READ_FAILED", `Cannot read ${args[1]!}: ${error instanceof Error ? error.message : String(error)}`);
+        }
+        const result = validateElnArchive(new Uint8Array(bytes));
+        emit(output, result);
+        return result.valid ? 0 : 1;
+      }
+      case "audit": {
+        if (args.length !== 3 || args[0] !== "verify") throw new LabSdkError("USAGE", "audit expects verify <audit.jsonl> <audit-manifest.json>");
+        let jsonl: string;
+        try {
+          jsonl = await readFile(args[1]!, "utf8");
+        } catch (error) {
+          throw new LabSdkError("FILE_READ_FAILED", `Cannot read ${args[1]!}: ${error instanceof Error ? error.message : String(error)}`);
+        }
+        const manifest = await readJsonFile(args[2]!) as AuditExportManifest;
+        const result = verifyElnAuditExport(jsonl, manifest);
+        emit(output, result);
+        return result.valid ? 0 : 1;
       }
       case "certify": {
         requireArity(command, args, 1);

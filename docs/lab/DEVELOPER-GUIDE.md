@@ -42,6 +42,7 @@ reviewed runtime.
 | `@dirgha/lab-campaign` | Budgeted propose → execute → record → optimize orchestration with signed evidence and reproducibility manifests. |
 | `@dirgha/lab-conformance` | Reusable fail-closed driver conformance suite, certification records and driver registries. |
 | `@dirgha/lab-packs` | Protocol-pack manifests, deterministic review reports and local submission bundles. |
+| `@dirgha/lab-eln` | Versioned ELN/LIMS records, approval states, e-signature ceremony, sample custody, audit export/verify and `.eln`/RO-Crate export. Supports controls; not validated/GxP. |
 | `@dirgha/lab-protocols` | Versioned protocol catalog, capability requirements and workcell compilation. |
 | `@dirgha/lab-fleet` | Fleet registry, health aggregation, calibration sweeps, sealed releases, rollback planning and update state. |
 | `@dirgha/lab-sdk` | High-level TypeScript API and JSON-only CLI over the packages above. |

@@ -1,5 +1,20 @@
 # Dirgha CLI - Changelog
 
+## [Unreleased] - 2026-12-19
+
+### Added
+
+- **Dirgha Lab ELN/LIMS records (`@dirgha/lab-eln`)**: immutable versioned
+  records with hash chaining, draft/in_review/approved/rejected approval
+  states, author/reviewer/approver role matrix with separation of duties,
+  e-signature ceremony (meaning + two distinct components bound to the record
+  version hash), sample chain-of-custody, immutable audit trail with
+  JSONL/manifest export and verification, deterministic `.eln`/RO-Crate export
+  and offline structural validator. SDK re-exports and `dirgha-lab-sdk eln
+  validate` / `audit verify` CLI commands. Docs (`docs/lab/ELN-RECORDS.md`)
+  state explicitly that this supports controls and is not validated or GxP
+  compliant.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.
