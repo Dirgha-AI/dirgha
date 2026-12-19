@@ -9,3 +9,8 @@ export * from './bwrap.js';
 export * from './windows.js';
 export * from './select.js';
 export * from './policy.js';
+export * from './egress.js';
+export * from './secrets.js';
+export * from './remote.js';
+export * from './remote-fake.js';
+export * from './remote-http.js';

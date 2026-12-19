@@ -18,6 +18,25 @@
   `DIRGHA_SANDBOX_MODE` (`off` default, `auto`, `strict`), network denied by
   default, clean environment for sandboxed runs, and `sandbox_unavailable`
   fail-closed result when no usable adapter exists (never silently unsandboxed).
+- Remote sandbox adapter contract (`create`, `exec`, `upload`, `download`,
+  `snapshot`, `status`, `destroy`, optional browser contexts) with capability
+  descriptors, pinned-region validation, honest unavailable states when
+  provider/endpoint/region configuration is absent, a generic HTTP provider
+  adapter with injectable fetch, and an in-process fixture provider for
+  offline contract tests.
+- Egress policy contract with domain allowlist, wildcard subdomains, port
+  pinning, strict fail-closed empty/unknown allowlists, proxy environment
+  construction, and unconditional metadata IP/hostname blocking
+  (`169.254.0.0/16`, `100.100.100.200`, `192.0.0.192`, IPv6 link-local,
+  `fd00:ec2::254`, IPv4-mapped IPv6 and metadata hostnames). Adapters enforce
+  it before sandbox network commands and browser navigation.
+- Per-session short-lived secret broker with env/file/pipe injection,
+  expiry, raw/encoded redaction across outputs, errors, events and downloads,
+  blocked secret exfiltration fixtures, and cleanup on sandbox destroy.
+- Isolated browser context contract in the fixture provider (per-context
+  cookies, egress-gated navigation, close/destroy cleanup).
+- `docs/SANDBOX-PROVIDERS.md` documenting the DI8 contract, wire shape,
+  egress/secret guarantees, and remaining limits.
 
 ### Changed
 
@@ -30,6 +49,11 @@
 - Targeted sandbox tests: capability matrix, unknown-adapter fail-closed,
   bwrap hardening/seccomp/cgroup lease, bwrap integration (FS/network/seccomp),
   runner sandbox policy/wiring, secret/env hygiene, and root tsc.
+- DI8 targeted tests: remote sandbox contract per fixture provider (fake
+  in-process + HTTP adapter over recorded HTTP fixture), honest unavailable and
+  region-pinning checks, egress allowlist/metadata/strict fail-closed with a
+  local loopback HTTP fixture, secret injection/redaction/exfil-blocked/destroy
+  cleanup, browser context isolation, and root tsc.
 
 ## [2.2.3] - 2026-12-19
 

@@ -104,9 +104,15 @@ run rather than retried unsandboxed.
 **Limits.** bwrap and Seatbelt are process-level isolation sharing the host
 kernel; they are not a VM/microVM boundary and are not marketed as safe for
 hostile multi-tenant code. `landlock-stub` and `windows-unavailable` report
-unavailable rather than claiming containment. There is no egress domain
-allowlist/proxy, no per-session secret broker, no filesystem/memory snapshot
-or restore, and no microVM tier yet; those remain separate work.
+unavailable rather than claiming containment. The local bwrap/Seatbelt tier
+has no egress domain allowlist/proxy and no per-session secret broker; those
+are implemented at the remote sandbox adapter layer (see
+[SANDBOX-PROVIDERS.md](SANDBOX-PROVIDERS.md)) with domain allowlists, metadata
+IP/hostname blocks, short-lived per-session secrets and isolated browser
+contexts. The remote adapter is not yet auto-selected by the runner CLI, and
+no microVM tier, filesystem/memory snapshot restore or live provider
+integration is shipped yet. The in-process fixture provider is test-only and
+provides no real isolation.
 
 ## Privacy
 
