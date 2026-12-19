@@ -1,5 +1,26 @@
 # Dirgha CLI - Changelog
 
+## [Unreleased]
+
+### Added
+
+- **Sub-agent isolation slice (MO3)** — per-child isolated workspaces
+  (`src/subagents/workspace.ts`): git worktree or temp-copy root outside the
+  parent repo with private `HOME`/`TMPDIR`/session dir, allowlisted child env
+  (parent secrets stripped), and idempotent worktree/branch/root cleanup.
+- **Isolated sub-agent runtime** (`src/subagents/isolation.ts`): bounded
+  concurrency, parent-abort propagation that cancels all children and reaps
+  tool process groups/workspaces, mid-run `steer()` queue delivered at the
+  next turn boundary and recorded in transcript/session, and a typed
+  `IsolatedChildReport` contract.
+- **Worktree arena** (`src/subagents/arena.ts`): run the same task in N
+  isolated worktrees, capture diffs, deterministic rubric-based winner
+  selection, loser cleanup, clean parent worktree until an explicit
+  `applyWinner({ approved: true })` call.
+- Architecture note: `docs/architecture/SUBAGENT-ISOLATION.md`.
+- Tests: `src/subagents/__tests__/isolation.test.ts` and
+  `src/subagents/__tests__/arena.test.ts`.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.
