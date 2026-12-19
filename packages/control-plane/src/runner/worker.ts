@@ -215,11 +215,22 @@ export class HttpRunnerApi implements RunnerApi {
     return (data ?? null) as T | null;
   }
 
-  async claim(req: { owner: string; leaseMs: number }): Promise<{ run: AutomationRunDto | null; leaseToken?: string }> {
+  async claim(req: {
+    owner: string;
+    leaseMs: number;
+    capabilities?: string[];
+    runnerId?: string;
+  }): Promise<{ run: AutomationRunDto | null; leaseToken?: string }> {
+    const body: { owner: string; leaseMs: number; capabilities?: string[]; runnerId?: string } = {
+      owner: req.owner,
+      leaseMs: req.leaseMs,
+    };
+    if (req.capabilities !== undefined) body.capabilities = req.capabilities;
+    if (req.runnerId !== undefined) body.runnerId = req.runnerId;
     const data = await this.request<{ run?: AutomationRunDto | null; leaseToken?: string }>(
       "POST",
       this.workspacePath("/automation-runs/claim"),
-      { owner: req.owner, leaseMs: req.leaseMs },
+      body,
     );
     if (!data || !data.run) return { run: null };
     return { run: data.run, leaseToken: data.leaseToken };
@@ -390,13 +401,19 @@ export class DurableRunner {
     return nonNegativeInt(this.config.pollIntervalMs, DEFAULT_POLL_INTERVAL_MS);
   }
 
+  private runnerCapabilities(): string[] {
+    const configured = this.config.capabilities;
+    if (configured === undefined) return ["automations"];
+    return configured.map((capability) => capability.trim()).filter((capability) => capability.length > 0);
+  }
+
   /** Best-effort, once per instance: register this worker with the runner registry. */
   private async ensureRegistered(): Promise<string | null> {
     if (this.config.autoRegister === false) return null;
     if (!this.registrationAttempted) {
       this.registrationAttempted = true;
       try {
-        const id = await this.api.registerRunner(this.config.owner, ["automations"]);
+        const id = await this.api.registerRunner(this.config.owner, this.runnerCapabilities());
         this.runnerId = typeof id === "string" && id.length > 0 ? id : null;
       } catch {
         this.runnerId = null;
@@ -411,7 +428,12 @@ export class DurableRunner {
 
     const leaseMs = this.leaseMs();
     await this.ensureRegistered();
-    const claimed = await this.api.claim({ owner: this.config.owner, leaseMs });
+    const claimed = await this.api.claim({
+      owner: this.config.owner,
+      leaseMs,
+      capabilities: this.runnerCapabilities(),
+      ...(this.runnerId ? { runnerId: this.runnerId } : {}),
+    });
     const run = claimed.run;
     const leaseToken = claimed.leaseToken;
     if (!run || !leaseToken) return { outcome: "idle" };

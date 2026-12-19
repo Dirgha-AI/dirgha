@@ -4,12 +4,12 @@
  * Flags: --url, --workspace, --owner, --token, --interval (ms), --once,
  * --executor (command|http), --command, --args, --cwd, --timeout-ms, --model,
  * --model-base-url, --model-api-key, --system-prompt, --relay-workspace-root,
- * --help.
+ * --capabilities, --help.
  * Fallbacks: DIRGHA_CONTROL_PLANE_URL, DIRGHA_WORKSPACE_ID, DIRGHA_RUNNER_NAME,
  * DIRGHA_RUNNER_TOKEN, DIRGHA_RUNNER_EXECUTOR, DIRGHA_RUNNER_COMMAND,
  * DIRGHA_RUNNER_ARGS, DIRGHA_RUNNER_CWD, DIRGHA_RUNNER_MODEL,
- * DIRGHA_MODEL_BASE_URL, DIRGHA_MODEL_API_KEY, DIRGHA_RUNNER_SYSTEM_PROMPT and
- * DIRGHA_RUNNER_RELAY_ROOT.
+ * DIRGHA_MODEL_BASE_URL, DIRGHA_MODEL_API_KEY, DIRGHA_RUNNER_SYSTEM_PROMPT,
+ * DIRGHA_RUNNER_RELAY_ROOT and DIRGHA_RUNNER_CAPABILITIES.
  *
  * The executor module is loaded dynamically so the CLI stays decoupled from the
  * concrete executor implementation. API keys are never printed or logged.
@@ -38,6 +38,7 @@ Options:
   --model-api-key <key>  Bearer key for the model endpoint (env DIRGHA_MODEL_API_KEY)
   --system-prompt <text> Fallback system prompt for the http executor (env DIRGHA_RUNNER_SYSTEM_PROMPT)
   --relay-workspace-root <dir> Root directory for throwaway relay leg workspaces (env DIRGHA_RUNNER_RELAY_ROOT, default OS temp dir)
+  --capabilities <list>  Comma-separated or JSON capability list (env DIRGHA_RUNNER_CAPABILITIES, default automations)
   --once                 Claim and execute at most one run, then exit
   -h, --help             Show this help
 `;
@@ -53,6 +54,7 @@ export interface CliOptions {
   once: boolean;
   help: boolean;
   relayWorkspaceRoot?: string;
+  capabilities?: string[];
   flags: Record<string, string | boolean>;
 }
 
@@ -72,6 +74,7 @@ const VALUE_FLAGS = new Set([
   "--model-api-key",
   "--system-prompt",
   "--relay-workspace-root",
+  "--capabilities",
 ]);
 
 export function parseArgs(argv: string[], env: NodeJS.ProcessEnv = process.env): CliOptions {
@@ -112,6 +115,25 @@ export function parseArgs(argv: string[], env: NodeJS.ProcessEnv = process.env):
   const relayRootRaw = flags["--relay-workspace-root"] ?? env.DIRGHA_RUNNER_RELAY_ROOT;
   const relayRootTrimmed = typeof relayRootRaw === "string" ? relayRootRaw.trim() : "";
   const relayWorkspaceRoot = relayRootTrimmed.length > 0 ? relayRootTrimmed : undefined;
+  const capabilitiesRaw = flags["--capabilities"] ?? env.DIRGHA_RUNNER_CAPABILITIES;
+  let capabilities: string[] | undefined;
+  if (typeof capabilitiesRaw === "string" && capabilitiesRaw.trim().length > 0) {
+    const trimmed = capabilitiesRaw.trim();
+    let parsed: unknown;
+    if (trimmed.startsWith("[")) {
+      try {
+        parsed = JSON.parse(trimmed);
+      } catch {
+        throw new Error("--capabilities must be a JSON array of strings or a comma-separated list");
+      }
+    } else {
+      parsed = trimmed.split(",").map((item) => item.trim());
+    }
+    if (!Array.isArray(parsed) || !parsed.every((item) => typeof item === "string" && item.trim().length > 0)) {
+      throw new Error("--capabilities must be a JSON array of non-empty strings or a comma-separated list");
+    }
+    capabilities = [...new Set((parsed as string[]).map((item) => item.trim()))];
+  }
 
   let intervalMs = 2000;
   const intervalValue = flags["--interval"];
@@ -137,6 +159,7 @@ export function parseArgs(argv: string[], env: NodeJS.ProcessEnv = process.env):
     once: flags.once === true,
     help,
     ...(relayWorkspaceRoot !== undefined ? { relayWorkspaceRoot } : {}),
+    ...(capabilities !== undefined ? { capabilities } : {}),
     flags,
   };
 }
@@ -293,6 +316,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     autoRegister: true,
     signal: controller.signal,
     ...(options.relayWorkspaceRoot !== undefined ? { relayWorkspaceRoot: options.relayWorkspaceRoot } : {}),
+    ...(options.capabilities !== undefined ? { capabilities: options.capabilities } : {}),
   };
   const api = new HttpRunnerApi({
     baseUrl: options.url,

@@ -80,10 +80,12 @@ work and retried with backoff by the durable lease engine.
 
 The runner (`packages/control-plane/src/runner/`) is a lease-fenced worker:
 
-1. Registers itself in the workspace runner registry and heartbeats `busy` /
-   `online`.
-2. Claims the oldest eligible queued `automation_runs` row with a fenced lease
-   token and loads the automation and, when bound, the Avatar.
+1. Registers itself in the workspace runner registry with its declared
+   capabilities and heartbeats `busy` / `online`.
+2. Claims the highest-priority eligible queued `automation_runs` row whose
+   required capabilities it matches (weighted fairness and per-workspace caps
+   apply across workspaces) with a fenced lease token, then loads the
+   automation and, when bound, the Avatar.
 3. Marks a bound Avatar `working`, executes through the configured executor,
    checkpoints progress and beats the lease while running.
 4. Completes `succeeded`, retryable `failed` (including `approval_required`
@@ -95,7 +97,9 @@ headless command with the prompt on stdin/arg, `HttpExecutor` calls an
 OpenAI-compatible chat-completions endpoint and uses the Avatar's model and
 instructions, and `MockExecutor` is for tests. The CLI entrypoint
 (`packages/control-plane/src/runner/cli.ts`) selects the executor with
-`--executor command|http` or `DIRGHA_RUNNER_EXECUTOR`.
+`--executor command|http` or `DIRGHA_RUNNER_EXECUTOR`, and declares runner
+capabilities with `--capabilities` or `DIRGHA_RUNNER_CAPABILITIES` (default
+`automations`).
 
 ## Relay and swarm mode
 
