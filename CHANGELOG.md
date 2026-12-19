@@ -1,5 +1,44 @@
 # Dirgha CLI - Changelog
 
+## [Unreleased]
+
+iOS native track (M12, gated optional): the same web bundle as Android, with
+native capabilities behind injectable adapters that report an honest
+unavailable state. No Xcode build is included; TestFlight and store steps are a
+manual checklist.
+
+### Added
+
+- Mobile `src/ios/capability-gate.ts`: pure gate over iOS detection, Home
+  Screen install, Web Push and passkey support plus the M10 evidence facts
+  (approval round-trip p95 < 10s, offline replay >= 99%, biometric step-up
+  verified, measured native need, App Store pre-check). A closed gate returns
+  one honest message per reason and falls back to the approvals inbox.
+- Mobile `src/ios/apns.ts`: APNs registration state machine with denied
+  permission, malformed token rejection, `410-unregistered` /
+  `bad-device-token` / TTL expiry handling, re-registration guidance and
+  token redaction.
+- Mobile `src/ios/biometrics.ts`: Face ID / Touch ID step-up with required,
+  unavailable, retryable lockout/denial and policy-gated device-passcode
+  fallback; it never approves without a successful authentication.
+- Mobile `src/ios/qr-pairing.ts`: pairing payload parser (`dirgha://` and
+  https links), injectable camera port with manual-entry fallback, single
+  camera stop on every exit path, and instrumentation that never carries the
+  code.
+- Mobile `src/ios/voiceover.ts`: accessibility trees and focus order for the
+  approval sheet, inbox, pairing and push-permission flows, with an audit for
+  labels, roles, hints, live regions and document-order focus.
+- Mobile `src/ios/bundle-contract.ts`: asserts one Capacitor config, one
+  `webDir`, one entry document and no platform branching outside the
+  capability adapters.
+- Mobile `src/ios/push-latency.ts`: nearest-rank p50/p95/max from recorded
+  push round-trip samples with the strict p95 < 10s gate and pass/fail
+  fixtures.
+- `mobile/IOS-BUILD.md`: gate logic, adapter contracts, VoiceOver pass and the
+  TestFlight / App Store smoke checklist with what is not automatable.
+- `mobile/tsconfig.json` and mobile `test` / `typecheck` scripts; 61 tests in
+  `mobile/test/` run on Node's built-in test runner with type stripping.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.

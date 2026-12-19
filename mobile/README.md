@@ -54,3 +54,11 @@ is committed here.
   Point `server.url` at a local dev server if you need an offline build.
 - The palette here mirrors `desktop/src/styles/tokens.css` and the desktop
   Tauri config so the native shells and the PWA read as one product.
+
+## iOS native track (gated, optional)
+
+iOS runs the same web bundle as Android. Native capabilities (APNs push,
+Face ID / Touch ID step-up, QR scanner) are optional, injectable adapters in
+`src/ios/`, and the track only proceeds when the capability gate is open. Gate
+logic, the VoiceOver pass and the TestFlight/store smoke checklist are in
+[IOS-BUILD.md](IOS-BUILD.md).
