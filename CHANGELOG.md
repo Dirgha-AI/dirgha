@@ -36,11 +36,41 @@ Permission-rule and mode-enforcement hardening slice.
   unrecognised input resolves deny. The Ink approval prompt defaults to deny
   and its bus adds a bounded timeout.
 
+### Added (Dirgha Guard, UN6)
+
+- Canonical Guard module (`src/safety/guard/`): one deny-wins policy engine
+  surface with `createGuard({ cwd }).check(call)` returning deterministic
+  `{ effect, ruleIds, reason, policyVersion, trace }`; malformed calls,
+  invalid rule sets and evaluation errors fail closed with frozen rule ids.
+- Deterministic explain traces (`dirgha.guard.explain.v1`) at `notes`,
+  `fails` and `full` levels with masked inputs, `inputsDigest`, `traceHash`
+  and `traceId` (RFC 8785 canonical JSON), plus `verifyGuardTrace`.
+- Versioned hash-chained decision log (`dirgha.guard.decision-log.v1`):
+  append-only JSONL with `seq`/`prevHash`/`hash`, recursive idempotent
+  PII/secret masking (keys, emails, phones, Luhn cards, national ids, OTP,
+  bearer/secret tokens), resume-from-valid-tail, tamper rejection and
+  `verifyDecisionLogFile`/`verifyDecisionLogText`. Records are forwarded to
+  the existing `decision-audit` writer as `permission_decision` entries with
+  a `guard` link.
+- Module adapter contract (`GuardAdapter`) with concrete in-repo adapters for
+  Dirgha CLI/runner tool calls, generic MCP tool calls and the Savvy
+  computer-use gate, plus documented mapping for Mail and clinical safety
+  rules; log/audit write failure fails closed (`guard.audit_unavailable`).
+- `dirgha guard <check|explain|verify-log>` CLI with deterministic `--json`
+  output, honest exit codes and `--log` append; registered in the lazy
+  subcommand manifest and top-level help.
+- `docs/GUARD.md`: canonical decision model, frozen rule ids, explain
+  contract, decision-log schema/masking, adapter guide and CLI contract.
+
 ### Tests
 
 - Added `tests/permissions/{rule-matrix,deny-wins,audit-log,approval-bus,
   plan-mode.integration}.test.ts`; updated legacy approval-bus and TUI prompt
   tests for the new decision semantics.
+- Added `src/safety/guard/__tests__/guard.test.ts` (deny-wins matrix,
+  explain golden vector, masking, decision-log chain/tamper, adapter
+  round-trips, fail-closed log/audit) and
+  `src/cli/subcommands/__tests__/guard.test.ts` (CLI check/explain/verify-log).
 
 ## [2.2.3] - 2026-12-19
 

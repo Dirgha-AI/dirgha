@@ -54,6 +54,8 @@ Subcommands:
   policy <keygen|init|sign|verify|approve|evidence>
                                       Sign, verify and approve Lokahi/Ahimsa
                                       policy manifests; run 'dirgha policy --help'
+  guard <check|explain|verify-log>    Dirgha Guard deny-wins policy check,
+                                      explain trace and decision-log verify
   demo [--keep] [--json]              Zero-key proof: signed Lokahi manifest,
                                       real policy verdicts, verified trace
   web [--port=<n>] [--json]           Read-only localhost dashboard (audit /
