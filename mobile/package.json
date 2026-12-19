@@ -8,7 +8,9 @@
     "android": "cap add android && cap sync android",
     "ios": "cap add ios && cap sync ios",
     "open:android": "cap open android",
-    "open:ios": "cap open ios"
+    "open:ios": "cap open ios",
+    "test": "node --test src/observability/*.test.ts src/a11y/*.test.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
     "@capacitor/android": "^7.0.0",
@@ -19,5 +21,6 @@
   },
   "devDependencies": {
     "@capacitor/cli": "^7.0.0"
-  }
+  },
+  "type": "module"
 }

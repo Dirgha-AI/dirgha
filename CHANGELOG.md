@@ -1,5 +1,32 @@
 # Dirgha CLI - Changelog
 
+## [Unreleased]
+
+Mobile observability and Android GA gates (M11).
+
+### Added
+
+- `mobile/src/observability`: injectable crash/error reporter with explicit
+  consent, recursive PII redaction (e-mail, phone, bearer/API tokens, JWTs,
+  home paths, credential-named keys), bounded breadcrumbs with capped payloads,
+  a per-session event budget and an honest unavailable sink by default.
+- Activation funnel counters over a fixed stage list with opaque session ids
+  and PII-free snapshots.
+- Release gates over session fixtures: crash-free >= 99.5% and ANR < 0.5%
+  (fail-closed on insufficient evidence), push delivery -> ack p95 SLO, and
+  Play staged-rollout decisions that advance through percentage stages, hold on
+  missing evidence or push latency, and latch a halt on a crash/ANR breach.
+- `mobile/src/a11y`: accessible label/role model and audit (missing or
+  ambiguous names, unknown roles, sub-48dp targets, non-announcing status,
+  mislabeled decorative images) with TalkBack/Switch Access expectations as
+  unit tests.
+- Docs: `docs/GA-CHECKLIST.md` (release gates, staged rollout, data safety,
+  privacy, accessibility, device pass).
+
+### Verified
+
+- `cd mobile && npm test` -> 61/61 pass; `npm run typecheck` -> 0 errors.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.
