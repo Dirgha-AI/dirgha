@@ -1397,6 +1397,57 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX IF NOT EXISTS avatar_relay_events_relay_idx
     ON avatar_relay_events(relay_id, seq);
   `,
+  `
+  -- Durable side-effect outbox and idempotency keys. Additive and forward-only.
+  --
+  -- Idempotency keys are stored only as SHA-256 hashes scoped to the workspace
+  -- (never the raw caller key). A completed row carries the prior result until
+  -- expires_at; a pending row carries a lease so a crashed worker's claim can
+  -- be taken over after lease_expires_at. The statements use portable SQL
+  -- (composite PRIMARY KEY, UNIQUE, ON CONFLICT DO NOTHING, ISO-8601 TEXT
+  -- timestamps) so a Postgres adapter can reuse the same shape with $n binds.
+  CREATE TABLE IF NOT EXISTS idempotency_keys (
+    workspace_id     TEXT NOT NULL,
+    scope            TEXT NOT NULL,
+    key_hash         TEXT NOT NULL,
+    request_hash     TEXT NOT NULL,
+    status           TEXT NOT NULL CHECK (status IN ('pending','completed')),
+    lease_expires_at TEXT,
+    response_json    TEXT,
+    expires_at       TEXT NOT NULL,
+    created_at       TEXT NOT NULL,
+    updated_at       TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, scope, key_hash)
+  );
+  CREATE INDEX IF NOT EXISTS idempotency_keys_expires_idx ON idempotency_keys(expires_at);
+
+  CREATE TABLE IF NOT EXISTS durable_outbox (
+    id                   TEXT PRIMARY KEY,
+    workspace_id         TEXT NOT NULL,
+    run_id               TEXT REFERENCES automation_runs(id) ON DELETE SET NULL,
+    kind                 TEXT NOT NULL,
+    idempotency_key_hash TEXT NOT NULL,
+    payload_json         TEXT NOT NULL DEFAULT '{}',
+    status               TEXT NOT NULL DEFAULT 'pending'
+      CHECK (status IN ('pending','processing','delivered','failed')),
+    attempts             INTEGER NOT NULL DEFAULT 0,
+    max_attempts         INTEGER NOT NULL DEFAULT 5,
+    available_at         TEXT NOT NULL,
+    lease_owner          TEXT,
+    lease_token_hash     TEXT,
+    lease_expires_at     TEXT,
+    last_error           TEXT,
+    result_json          TEXT,
+    created_at           TEXT NOT NULL,
+    updated_at           TEXT NOT NULL,
+    delivered_at         TEXT,
+    UNIQUE (workspace_id, idempotency_key_hash)
+  );
+  CREATE INDEX IF NOT EXISTS durable_outbox_claim_idx
+    ON durable_outbox(status, available_at, created_at);
+  CREATE INDEX IF NOT EXISTS durable_outbox_workspace_idx
+    ON durable_outbox(workspace_id, status, created_at);
+  `,
 ];
 
 export function migrate(db: DatabaseSync): void {

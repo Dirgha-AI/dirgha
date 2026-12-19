@@ -1,5 +1,27 @@
 # Dirgha CLI - Changelog
 
+## [Unreleased]
+
+### Added
+
+- Durable outbox (`durable_outbox`) with fenced drain leases, retry backoff,
+  result storage and a drain worker (`drainOutbox` / `startOutboxDrainer`);
+  effects replay after a crash between the effect commit and outbox ack
+  without executing twice.
+- Workspace-scoped idempotency keys (`idempotency_keys`) with hashed keys,
+  prior-result replay, lease takeover and TTL cleanup; applied to manual and
+  webhook run creation, run step memoization and side-effect enqueue, plus
+  `Idempotency-Key` support on those APIs.
+- Architecture doc `docs/architecture/OUTBOX-IDEMPOTENCY.md` covering
+  exactly-once semantics, TTL/cleanup policy, drain usage and SQLite/Postgres
+  adapter parity notes.
+
+### Verified
+
+- New targeted control-plane tests for crash/restart replay with a fake clock,
+  duplicate-key prior results, exactly-once drain, concurrent drain race and
+  TTL cleanup; control-plane typecheck 0.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.
