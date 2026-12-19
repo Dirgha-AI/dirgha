@@ -1,5 +1,18 @@
 # Dirgha CLI - Changelog
 
+## [Unreleased]
+
+### Added
+
+- Formal verifier loop (`dirgha formal check|counterexample|apply`, `src/formal/`):
+  task-spec adapter rendering Lean theorem stubs and proof attempts for
+  state-machine/permission/concurrency properties, bounded Lean runner with
+  honest `verified` / `unverified` / `unavailable` states (missing toolchain is
+  never a pass), deterministic finite-model or fixture counterexample
+  evaluation, and an approval-gated draft fix patch generated in an isolated
+  git worktree that never auto-pushes. See `docs/FORMAL-VERIFIER.md` and
+  `examples/formal/`.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.

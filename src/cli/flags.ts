@@ -52,6 +52,7 @@ const BOOLEAN_FLAGS = new Set<string>([
   "require-revocation-list",
   "open-pr",
   "keep-pack",
+  "keep-worktree",
 ]);
 
 /**
@@ -64,7 +65,9 @@ const VALUE_FLAGS = new Set<string>([
   "actor",
   "amount",
   "api-base",
+  "approval",
   "approver",
+  "artifact",
   "ask-timeout",
   "budget-usd",
   "bundle-id",
@@ -108,6 +111,7 @@ const VALUE_FLAGS = new Set<string>([
   "provider",
   "pubkey",
   "reason",
+  "repo",
   "report-key",
   "residency",
   "resume",
@@ -119,6 +123,7 @@ const VALUE_FLAGS = new Set<string>([
   "skill",
   "system",
   "temperature",
+  "timeout-ms",
   "token",
   "tool",
   "trajectories",
