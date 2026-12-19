@@ -56,6 +56,20 @@ const READ_TOOLS = new Set([
   "qmd",
 ]);
 
+// Savvy computer-use MCP tools: reads only inspect the machine; exec tools
+// actuate it and therefore keep the normal approval step.
+const SAVVY_READ_TOOLS = new Set([
+  "savvy_observe",
+  "savvy_decide",
+  "savvy_plan",
+  "savvy_stop", // emergency stop must never wait behind an approval
+]);
+
+const SAVVY_EXEC_TOOLS = new Set([
+  "savvy_act",
+  "savvy_replay",
+]);
+
 const WRITE_TOOLS = new Set([
   "fs_write",
   "fs_edit",
@@ -181,6 +195,23 @@ export function extractToolIntent(
       JSON.stringify(input);
     return {
       check: { tool: name, action: "network", target },
+      isS2Critical: false,
+    };
+  }
+
+  if (SAVVY_READ_TOOLS.has(name)) {
+    return {
+      check: { tool: name, action: "read", target: cwd },
+      isS2Critical: false,
+    };
+  }
+
+  if (SAVVY_EXEC_TOOLS.has(name)) {
+    const target =
+      firstString(input, ["target", "workflow_id", "command"]) ??
+      (Object.keys(input).length > 0 ? JSON.stringify(input) : cwd);
+    return {
+      check: { tool: name, action: "exec", target },
       isS2Critical: false,
     };
   }

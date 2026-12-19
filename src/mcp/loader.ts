@@ -8,7 +8,7 @@
  */
 
 import { StdioTransport, HttpTransport, type Transport } from './transport.js';
-import { DefaultMcpClient } from './client.js';
+import { DefaultMcpClient, resolveRequestTimeoutMs } from './client.js';
 import { bridgeMcpTools } from './tool-bridge.js';
 import type { Tool } from '../tools/registry.js';
 
@@ -20,13 +20,21 @@ import type { Tool } from '../tools/registry.js';
  *   "remote": { "url": "https://mcp.example.com/v1" }   // HTTP/SSE
  */
 export type McpServerSpec =
-  | { command: string; args?: string[]; env?: Record<string, string>; cwd?: string }
+  | {
+      command: string;
+      args?: string[];
+      env?: Record<string, string>;
+      cwd?: string;
+      /** Per-request JSON-RPC timeout in ms (default 30000). */
+      timeoutMs?: number;
+    }
   | {
       url: string;
       bearerToken?: string;
       /** Async OAuth-style refresh hook — called before every request. */
       bearerProvider?: () => Promise<string | undefined> | string | undefined;
       headers?: Record<string, string>;
+      /** Transport + per-request timeout in ms (default 30000). */
       timeoutMs?: number;
     };
 
@@ -58,7 +66,9 @@ export async function loadMcpServers(servers: Record<string, McpServerSpec>, opt
           ...(spec.cwd !== undefined ? { cwd: spec.cwd } : {}),
         });
       }
-      const client = new DefaultMcpClient(transport);
+      const client = new DefaultMcpClient(transport, {
+        requestTimeoutMs: resolveRequestTimeoutMs(spec),
+      });
       await client.initialize();
       const bridged = await bridgeMcpTools(client, { serverName: name });
       allTools.push(...bridged);

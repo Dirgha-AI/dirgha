@@ -42,6 +42,19 @@ export interface McpServerEntry {
   url?: string;
   /** http only: static bearer token */
   bearerToken?: string;
+  /**
+   * Per-request JSON-RPC timeout in ms (default 30000). Computer-use
+   * servers (e.g. Savvy) should set 120000; other servers keep the default
+   * so a crashed server still cannot hang the parent forever.
+   */
+  timeoutMs?: number;
+}
+
+/** Accept only finite positive timeout values from config files. */
+function normalizeTimeoutMs(raw: unknown): number | undefined {
+  return typeof raw === 'number' && Number.isFinite(raw) && raw > 0
+    ? raw
+    : undefined;
 }
 
 export interface ProjectMcpConfig {
@@ -66,6 +79,8 @@ function normalizeServerEntry(raw: unknown): McpServerEntry | null {
       }
       if (Object.keys(env).length > 0) normalized.env = env;
     }
+    const stdioTimeout = normalizeTimeoutMs(entry.timeoutMs);
+    if (stdioTimeout !== undefined) normalized.timeoutMs = stdioTimeout;
     return normalized;
   }
   if (typeof entry.url === 'string' && entry.url.length > 0) {
@@ -79,6 +94,8 @@ function normalizeServerEntry(raw: unknown): McpServerEntry | null {
         if (match?.[1]) normalized.bearerToken = match[1].trim();
       }
     }
+    const httpTimeout = normalizeTimeoutMs(entry.timeoutMs);
+    if (httpTimeout !== undefined) normalized.timeoutMs = httpTimeout;
     return normalized;
   }
   return null;

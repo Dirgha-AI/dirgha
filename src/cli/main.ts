@@ -600,11 +600,13 @@ async function main(): Promise<void> {
             command: entry.command,
             ...(entry.args !== undefined ? { args: entry.args } : {}),
             ...(entry.env !== undefined ? { env: entry.env } : {}),
+            ...(entry.timeoutMs !== undefined ? { timeoutMs: entry.timeoutMs } : {}),
           };
         } else if (entry.type === "http" && entry.url) {
           persistedSpecs[n] = {
             url: entry.url,
             ...(entry.bearerToken !== undefined ? { bearerToken: entry.bearerToken } : {}),
+            ...(entry.timeoutMs !== undefined ? { timeoutMs: entry.timeoutMs } : {}),
           };
         }
       }
@@ -616,18 +618,31 @@ async function main(): Promise<void> {
             command: entry.command,
             ...(entry.args !== undefined ? { args: entry.args } : {}),
             ...(entry.env !== undefined ? { env: entry.env } : {}),
+            ...(entry.timeoutMs !== undefined ? { timeoutMs: entry.timeoutMs } : {}),
           };
         } else if (entry.type === "http" && entry.url) {
           projectSpecs[n] = {
             url: entry.url,
             ...(entry.bearerToken !== undefined ? { bearerToken: entry.bearerToken } : {}),
+            ...(entry.timeoutMs !== undefined ? { timeoutMs: entry.timeoutMs } : {}),
           };
         }
       }
       const merged = { ...persistedSpecs, ...projectSpecs, ...(config.mcpServers ?? {}) };
-      if (Object.keys(merged).length > 0) {
+      // Opt-in Savvy MCP (default OFF): inject only when the user enabled
+      // it in ~/.dirgha/config.json, no explicit `savvy` server exists, and
+      // the executable is present. Missing binary warns but never crashes.
+      const { applySavvyMcpInjection, readSavvyEnabled } = await import("../mcp/savvy-mcp.js");
+      const savvyResult = applySavvyMcpInjection(merged, {
+        enabled: readSavvyEnabled(),
+      });
+      if (savvyResult.warning) {
+        process.stderr.write(`warning: ${savvyResult.warning}\n`);
+      }
+      const specs = savvyResult.specs;
+      if (Object.keys(specs).length > 0) {
         const { loadMcpServers } = await import("../mcp/loader.js");
-        const mcp = await loadMcpServers(merged, {
+        const mcp = await loadMcpServers(specs, {
           onWarn: (msg) => { process.stderr.write(`warning: ${msg}\n`); },
         });
         for (const tool of mcp.tools) {

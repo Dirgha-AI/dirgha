@@ -45,6 +45,7 @@ Subcommands:
   login / logout / setup              Auth + first-run wizard
   update [--check] [--yes]            Check for + install latest @dirgha/code
   telemetry <status|enable|...>      Anonymous usage opt-in (default: OFF)
+  savvy <status|enable|disable>      Opt-in Savvy computer-use MCP (default: OFF)
   submit-paper <doi>                  Fetch Crossref metadata, emit JSON
   scaffold "<prompt>" [--serve]      Spin up a new project from a prompt
   gpu <list|providers|submit|certify|budget|jobs>

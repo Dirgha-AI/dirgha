@@ -30,6 +30,24 @@ export interface McpToolCallResult {
   isError?: boolean;
 }
 
+/** Default per-request JSON-RPC timeout: 30 s. */
+export const DEFAULT_MCP_REQUEST_TIMEOUT_MS = 30_000;
+
+/**
+ * Resolve the per-request timeout for one MCP server entry.
+ *
+ * Computer-use servers (e.g. Savvy) should set `timeoutMs: 120000`: a
+ * realistic screen-grab + plan + actuate + verify turn exceeds 30 s, and on
+ * timeout the client rejects while the server may still complete the action.
+ * Every other server keeps the 30 s default so a crashed server cannot hang
+ * the parent forever.
+ */
+export function resolveRequestTimeoutMs(server?: {
+  timeoutMs?: number;
+}): number {
+  return server?.timeoutMs ?? DEFAULT_MCP_REQUEST_TIMEOUT_MS;
+}
+
 interface JsonRpcRequest {
   jsonrpc: "2.0";
   id: number;
@@ -62,7 +80,9 @@ export class DefaultMcpClient implements McpClient {
   ) {
     // 30 s default — enough for slow MCP tools, short enough that a
     // server crash during a request can't hang the parent forever.
-    this.requestTimeoutMs = opts.requestTimeoutMs ?? 30_000;
+    // Computer-use servers override this via their server entry's timeoutMs.
+    this.requestTimeoutMs =
+      opts.requestTimeoutMs ?? DEFAULT_MCP_REQUEST_TIMEOUT_MS;
     this.transport.onMessage((msg) => this.handle(msg));
     this.transport.onClose?.(() => this.failPending("transport closed"));
   }

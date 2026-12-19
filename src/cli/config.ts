@@ -197,6 +197,13 @@ export interface DirghaConfig {
    * Can be overridden by CLI flags unless locked by /etc/dirgha/policy.json.
    */
   modules?: ModulesConfig;
+  /**
+   * Opt-in Savvy computer-use MCP preference, persisted by
+   * `dirgha savvy enable|disable`. Absent or enabled !== true means OFF;
+   * the lazy MCP loader reads the user config directly via
+   * `src/mcp/savvy-mcp.ts` rather than the merged project config.
+   */
+  savvy?: { enabled?: boolean };
 }
 
 const CURRENT_SCHEMA = 1;
