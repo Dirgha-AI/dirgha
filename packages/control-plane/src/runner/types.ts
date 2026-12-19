@@ -23,6 +23,9 @@ export interface AutomationRunDto {
   nextAttemptAt: string | null;
   checkpointSeq: number;
   checkpoint: unknown;
+  maxRuntimeMs?: number;
+  deadlineAt?: string | null;
+  scheduledFor?: string | null;
   updatedAt: string | null;
 }
 
@@ -117,7 +120,11 @@ export interface RunnerExecutor {
 }
 
 export interface RunnerApi {
-  claim(req: { owner: string; leaseMs: number }): Promise<{ run: AutomationRunDto | null; leaseToken?: string }>;
+  claim(req: {
+    owner: string;
+    leaseMs: number;
+    maxRuntimeMs?: number;
+  }): Promise<{ run: AutomationRunDto | null; leaseToken?: string }>;
   getAutomation(automationId: string): Promise<AutomationDto | null>;
   heartbeat(runId: string, leaseToken: string, extendMs: number): Promise<void>;
   checkpoint(runId: string, leaseToken: string, seq: number, state: unknown): Promise<void>;
@@ -155,6 +162,8 @@ export interface RunnerConfig {
   leaseMs?: number;
   heartbeatIntervalMs?: number;
   pollIntervalMs?: number;
+  /** Requested per-run max runtime budget in ms; server default applies if omitted. */
+  maxRuntimeMs?: number;
   autoRegister?: boolean;
   signal?: AbortSignal;
   /** Root directory for per-leg relay workspaces (default OS temp dir). */

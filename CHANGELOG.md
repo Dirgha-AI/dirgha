@@ -1,5 +1,25 @@
 # Dirgha CLI - Changelog
 
+## [Unreleased] - 2026-12-19
+
+### Added
+
+- Durable automation timers (`automation_timers` table and workspace API
+  `set` / `cancel` / `fire`): one-shot timers persist in SQLite across server
+  and runner restarts, support workspace-scoped idempotency keys, fire at most
+  once under duplicate ticks, queue a scheduled run with a `timer_fired`
+  journal event, and are pumped by the opt-in scheduler tick.
+- Max-runtime deadlines for automation runs: claims stamp `max_runtime_ms` and
+  `deadline_at` (default 15 minutes, claim override `maxRuntimeMs`); the runner
+  aborts a runaway executor (killing a spawned child process) at the deadline
+  and completes `max_runtime_exceeded` with the normal retry policy, while the
+  server deadline sweep reclaims overdue running rows even if the lease is live
+  (requeue while attempts remain, terminal fail at `max_attempts`).
+- Explicit cron catch-up policy (`catchUpPolicy`: `once` default, `skip`)
+  with a 60 s skew grace window and `scheduled_for` unique occurrence guard:
+  a missed batch queues at most one catch-up run (never a stampede), and
+  duplicate ticks or backward/forward clock skew are idempotent.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.

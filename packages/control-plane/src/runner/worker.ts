@@ -215,11 +215,20 @@ export class HttpRunnerApi implements RunnerApi {
     return (data ?? null) as T | null;
   }
 
-  async claim(req: { owner: string; leaseMs: number }): Promise<{ run: AutomationRunDto | null; leaseToken?: string }> {
+  async claim(req: {
+    owner: string;
+    leaseMs: number;
+    maxRuntimeMs?: number;
+  }): Promise<{ run: AutomationRunDto | null; leaseToken?: string }> {
+    const body: { owner: string; leaseMs: number; maxRuntimeMs?: number } = {
+      owner: req.owner,
+      leaseMs: req.leaseMs,
+    };
+    if (req.maxRuntimeMs !== undefined) body.maxRuntimeMs = req.maxRuntimeMs;
     const data = await this.request<{ run?: AutomationRunDto | null; leaseToken?: string }>(
       "POST",
       this.workspacePath("/automation-runs/claim"),
-      { owner: req.owner, leaseMs: req.leaseMs },
+      body,
     );
     if (!data || !data.run) return { run: null };
     return { run: data.run, leaseToken: data.leaseToken };
@@ -390,6 +399,28 @@ export class DurableRunner {
     return nonNegativeInt(this.config.pollIntervalMs, DEFAULT_POLL_INTERVAL_MS);
   }
 
+  /**
+   * Remaining max-runtime budget for a claimed run, in relative milliseconds.
+   * Server claims stamp `heartbeatAt` and `deadlineAt` with the same clock, so
+   * their difference is the budget regardless of local wall-clock skew; a
+   * configured budget is the fallback for older servers or test doubles.
+   */
+  private deadlineDelayMs(run: AutomationRunDto, configuredMaxRuntimeMs?: number): number | null {
+    const deadlineMs = typeof run.deadlineAt === "string" ? Date.parse(run.deadlineAt) : NaN;
+    if (Number.isFinite(deadlineMs)) {
+      const anchorRaw = run.heartbeatAt ?? run.startedAt;
+      const anchorMs = typeof anchorRaw === "string" ? Date.parse(anchorRaw) : NaN;
+      if (Number.isFinite(anchorMs)) return Math.max(0, deadlineMs - anchorMs);
+    }
+    const runBudget =
+      typeof run.maxRuntimeMs === "number" && Number.isFinite(run.maxRuntimeMs) && run.maxRuntimeMs > 0
+        ? Math.floor(run.maxRuntimeMs)
+        : undefined;
+    const budget = runBudget ?? configuredMaxRuntimeMs;
+    if (budget !== undefined && budget > 0) return budget;
+    return null;
+  }
+
   /** Best-effort, once per instance: register this worker with the runner registry. */
   private async ensureRegistered(): Promise<string | null> {
     if (this.config.autoRegister === false) return null;
@@ -410,8 +441,17 @@ export class DurableRunner {
     if (externalSignal?.aborted) return { outcome: "idle" };
 
     const leaseMs = this.leaseMs();
+    const configuredMaxRuntimeMs =
+      this.config.maxRuntimeMs !== undefined && Number.isFinite(this.config.maxRuntimeMs)
+        ? positiveInt(this.config.maxRuntimeMs, 1)
+        : undefined;
     await this.ensureRegistered();
-    const claimed = await this.api.claim({ owner: this.config.owner, leaseMs });
+    const claimed = await this.api.claim({
+      owner: this.config.owner,
+      leaseMs,
+      ...(configuredMaxRuntimeMs !== undefined ? { maxRuntimeMs: configuredMaxRuntimeMs } : {}),
+    });
+    const claimedAtRealMs = Date.now();
     const run = claimed.run;
     const leaseToken = claimed.leaseToken;
     if (!run || !leaseToken) return { outcome: "idle" };
@@ -419,6 +459,8 @@ export class DurableRunner {
     const controller = new AbortController();
     let leaseLost = false;
     let timer: ReturnType<typeof setInterval> | null = null;
+    let deadlineTimer: ReturnType<typeof setTimeout> | null = null;
+    let deadlineExceeded = false;
     let heartbeatInFlight = false;
     let externalListener: (() => void) | null = null;
     let abortListener: (() => void) | null = null;
@@ -427,11 +469,19 @@ export class DurableRunner {
     let runnerMarkedBusy = false;
     let relay: RelayLegContext | null = null;
     let relayWorkspaceDir: string | null = null;
+    const deadlineDelayMs = this.deadlineDelayMs(run, configuredMaxRuntimeMs);
 
     const stopHeartbeat = () => {
       if (timer !== null) {
         clearInterval(timer);
         timer = null;
+      }
+    };
+
+    const stopDeadline = () => {
+      if (deadlineTimer !== null) {
+        clearTimeout(deadlineTimer);
+        deadlineTimer = null;
       }
     };
 
@@ -599,6 +649,24 @@ export class DurableRunner {
       if (controller.signal.aborted) abortListener();
       else controller.signal.addEventListener("abort", abortListener, { once: true });
 
+      // Max-runtime deadline: abort the executor (which kills a runaway child
+      // process via the signal) and complete with max_runtime_exceeded so the
+      // normal retry policy requeues while attempts remain or fails terminally.
+      if (deadlineDelayMs !== null) {
+        const remainingMs = Math.max(0, deadlineDelayMs - Math.max(0, Date.now() - claimedAtRealMs));
+        if (remainingMs === 0) {
+          deadlineExceeded = true;
+          if (!controller.signal.aborted) controller.abort();
+        } else {
+          deadlineTimer = setTimeout(() => {
+            deadlineTimer = null;
+            deadlineExceeded = true;
+            if (!controller.signal.aborted) controller.abort();
+          }, remainingMs);
+          deadlineTimer.unref?.();
+        }
+      }
+
       const execution: Promise<ExecutionSettled> =
         relaySetupError !== null
           ? Promise.resolve({
@@ -626,13 +694,43 @@ export class DurableRunner {
               );
 
       const raced: ExecutionSettled | { aborted: true } = await Promise.race([execution, abortPromise]);
+      stopDeadline();
       if (abortListener) {
         controller.signal.removeEventListener("abort", abortListener);
         abortListener = null;
       }
 
-      if ("aborted" in raced) return this.abortedOutcome(run, leaseLost);
       if (leaseLost) return { outcome: "lease_conflict", runId: run.id };
+      if (deadlineExceeded) {
+        seq += 1;
+        try {
+          await this.api.checkpoint(run.id, leaseToken, seq, {
+            phase: "deadline_exceeded",
+            deadlineAt: run.deadlineAt ?? null,
+            attempt: run.attempt,
+          });
+        } catch (checkpointError) {
+          if (checkpointError instanceof LeaseConflictError) return { outcome: "lease_conflict", runId: run.id };
+          // Deadline enforcement still completes even if the advisory checkpoint fails.
+        }
+        const deadlineError = "max_runtime_exceeded";
+        try {
+          await this.api.complete(run.id, leaseToken, {
+            status: "failed",
+            error: deadlineError,
+            errorClass: deadlineError,
+            retryable: true,
+          });
+        } catch (completeError) {
+          if (completeError instanceof LeaseConflictError) return { outcome: "lease_conflict", runId: run.id };
+          throw completeError;
+        }
+        if (run.attempt < run.maxAttempts) {
+          return { outcome: "retried", runId: run.id, attempt: run.attempt, error: deadlineError, errorClass: deadlineError };
+        }
+        return { outcome: "failed", runId: run.id, attempt: run.attempt, error: deadlineError, errorClass: deadlineError };
+      }
+      if ("aborted" in raced) return this.abortedOutcome(run, leaseLost);
       if (externalSignal?.aborted || controller.signal.aborted) return this.abortedOutcome(run, leaseLost);
 
       if (raced.kind === "result" && raced.result.status === "succeeded") {
@@ -776,6 +874,7 @@ export class DurableRunner {
       throw error;
     } finally {
       stopHeartbeat();
+      stopDeadline();
       if (relayWorkspaceDir !== null) {
         try {
           rmSync(relayWorkspaceDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 25 });
