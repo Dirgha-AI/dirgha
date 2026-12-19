@@ -79,13 +79,27 @@ Options:
       --sandbox-deny-network          Explicitly deny sandboxed network (wins over allow)
       --print                         Non-interactive; text output
       --json                          NDJSON event output
+      --theme <name>                  TUI theme: default, high-contrast-dark,
+                                      high-contrast-light, colorblind-safe,
+                                      monochrome, readable, dark, light, none,
+                                      or a catalogue palette name
+      --plain                         Screen-reader/plain mode: linear, no ANSI,
+                                      no spinner, no alternate screen
   -h, --help                          This help
+
+Accessibility:
+  NO_COLOR disables ANSI colour; TERM=dumb implies plain mode.
+  --plain (or config screenReaderMode) emits linear ASCII output with
+  [tool]/[error] labels, no animations and no alternate screen.
+  Keyboard: type + Enter sends, /help lists commands, Esc cancels a turn
+  in interactive mode, Ctrl+C twice exits.
 
 Environment:
   DIRGHA_MODEL, DIRGHA_MAX_TURNS, DIRGHA_SHOW_THINKING
   DIRGHA_PROFILE, DIRGHA_LOKAHI_MODE, DIRGHA_LOKAHI_MANIFEST, DIRGHA_ARNIKO,
   DIRGHA_GPU_MARKET, DIRGHA_ORG_POLICY, DIRGHA_SANDBOX_MODE,
   DIRGHA_SANDBOX_NETWORK (allow|deny)
+  NO_COLOR, TERM, DIRGHA_THEME, DIRGHA_PLAIN, DIRGHA_REDUCED_MOTION
   NVIDIA_API_KEY, OPENROUTER_API_KEY, ANTHROPIC_API_KEY, OPENAI_API_KEY,
   GEMINI_API_KEY / GOOGLE_API_KEY
 `;

@@ -52,6 +52,8 @@ const BOOLEAN_FLAGS = new Set<string>([
   "require-revocation-list",
   "open-pr",
   "keep-pack",
+  // Accessibility switches: plain/screen-reader output is a boolean.
+  "plain",
 ]);
 
 /**
@@ -119,6 +121,7 @@ const VALUE_FLAGS = new Set<string>([
   "skill",
   "system",
   "temperature",
+  "theme",
   "token",
   "tool",
   "trajectories",

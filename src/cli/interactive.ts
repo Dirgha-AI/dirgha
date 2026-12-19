@@ -18,7 +18,8 @@ import { createToolExecutor } from "../tools/exec.js";
 import { createRuntimePermissionEngine } from "../safety/lokahi-runtime.js";
 import { resolveSandboxPolicy } from "../safety/sandbox/policy.js";
 import { renderStreamingEvents } from "../tui/renderer.js";
-import { getTheme, style, type Theme, type ThemeName } from "../tui/theme.js";
+import { createPlainRenderer, isPlainMode, PLAIN_KEYBOARD_HINTS } from "../tui/plain.js";
+import { getTheme, noColour, style, type Theme, type ThemeName } from "../tui/theme.js";
 import { createTuiApprovalBus } from "../tui/approval.js";
 import type { SessionStore, Session } from "../context/session.js";
 import { maybeCompact } from "../context/compaction.js";
@@ -80,9 +81,10 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
   const approvalBus = createTuiApprovalBus(
     new Set(opts.config.autoApproveTools),
   );
-  const render = renderStreamingEvents({
-    showThinking: opts.config.showThinking,
-  });
+  const plain = isPlainMode(opts.config);
+  const render = plain
+    ? createPlainRenderer({ showThinking: opts.config.showThinking })
+    : renderStreamingEvents({ showThinking: opts.config.showThinking });
 
   events.subscribe(render);
 
@@ -122,7 +124,7 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
   let currentMode: Mode = await resolveMode();
   let currentThemeName: ThemeName =
     (opts.config.theme as ThemeName | undefined) ?? "readable";
-  let currentTheme: Theme = getTheme(currentThemeName);
+  let currentTheme: Theme = plain ? noColour() : getTheme(currentThemeName);
   let currentSandboxMode: "off" | "auto" | "strict" = opts.config.sandbox ?? "off";
 
   const initial: Message[] = [...(opts.initialMessages ?? [])];
@@ -173,34 +175,43 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
   await migrateLegacyAuth().catch(() => undefined);
   let currentToken: Token | null = await loadToken();
 
+  const promptText = (): string =>
+    plain ? "> " : style(currentTheme.userPrompt, "❯ ");
+
   process.stdout.write(
-    style(
-      currentTheme.accent,
-      "\ndirgha-cli interactive mode.  /help for commands.\n\n",
-    ),
+    plain
+      ? `\ndirgha-cli interactive mode. /help for commands.\n${PLAIN_KEYBOARD_HINTS}\n\n`
+      : style(
+          currentTheme.accent,
+          "\ndirgha-cli interactive mode.  /help for commands.\n\n",
+        ),
   );
 
   const rl = createInterface({
     input: process.stdin,
     output: process.stdout,
     terminal: true,
-    prompt: style(currentTheme.userPrompt, "❯ "),
+    prompt: promptText(),
   });
   rl.prompt();
 
   // ESC key handling in readline mode: abort in-flight turn or clear input.
+  // Plain/screen-reader mode keeps canonical line input (no raw mode or
+  // keypress interception) so assistive tech receives normal lines.
   const abortRef: { current: AbortController | null } = { current: null };
-  emitKeypressEvents(process.stdin);
-  if (process.stdin.isTTY) process.stdin.setRawMode(true);
-  process.stdin.on("keypress", (_str, key) => {
-    if (key.name !== "escape") return;
-    if (isProcessing && abortRef.current !== null) {
-      abortRef.current.abort();
-      process.stdout.write(style(currentTheme.muted, "\n[Interrupted]\n"));
-    } else if ((rl.line?.length ?? 0) > 0) {
-      rl.write(null, { ctrl: true, name: "u" });
-    }
-  });
+  if (!plain) {
+    emitKeypressEvents(process.stdin);
+    if (process.stdin.isTTY) process.stdin.setRawMode(true);
+    process.stdin.on("keypress", (_str, key) => {
+      if (key.name !== "escape") return;
+      if (isProcessing && abortRef.current !== null) {
+        abortRef.current.abort();
+        process.stdout.write(style(currentTheme.muted, "\n[Interrupted]\n"));
+      } else if ((rl.line?.length ?? 0) > 0) {
+        rl.write(null, { ctrl: true, name: "u" });
+      }
+    });
+  }
 
   rl.on("line", (line) => {
     if (isProcessing) return;
@@ -321,8 +332,8 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
             },
             set name(v) {
               currentThemeName = v;
-              currentTheme = getTheme(v);
-              rl.setPrompt(style(currentTheme.userPrompt, "❯ "));
+              currentTheme = plain ? noColour() : getTheme(v);
+              rl.setPrompt(promptText());
             },
           },
           sandboxRef: {
@@ -518,7 +529,8 @@ function buildSlashCtx(a: SlashCtxArgs): SlashContext {
         "  /help              Show this message",
         "  /model [id]        Show or switch model",
         "  /mode [plan|act|verify]  Change execution mode",
-        "  /theme [dark|light|none]  Change TUI theme",
+        "  /theme [name]      Change TUI theme (default, high-contrast-dark,",
+        "                     high-contrast-light, colorblind-safe, monochrome, ...)",
         "  /compact           Manually compact history",
         "  /clear             Clear transcript (keeps session on disk)",
         "  /session list      List saved sessions",
@@ -530,6 +542,12 @@ function buildSlashCtx(a: SlashCtxArgs): SlashContext {
         "  /account           Show billing tier, balance, limits",
         "  /upgrade           Upgrade to a paid tier",
         "  /exit, /quit       Exit",
+        "",
+        "Keyboard:",
+        "  Enter              Send message",
+        "  Esc                Cancel active turn (interactive mode)",
+        "  Ctrl+C twice       Exit",
+        "  /help              List commands and slash help",
       ].join("\n");
     },
     async compact(): Promise<string> {

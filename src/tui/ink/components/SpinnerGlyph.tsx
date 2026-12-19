@@ -17,6 +17,7 @@ import * as React from "react";
 import { Text } from "ink";
 import { SPINNER_FRAMES } from "../spinner-context.js";
 import { spinnerIntervalMs } from "../is-small-terminal.js";
+import { isPlainMode, isReducedMotion } from "../../plain.js";
 
 let _globalFrame = 0;
 let _globalInterval: ReturnType<typeof setInterval> | null = null;
@@ -59,8 +60,12 @@ export function SpinnerGlyph({
   bold,
 }: SpinnerGlyphProps): React.JSX.Element {
   const [, setTick] = React.useState(0);
+  const plain = isPlainMode();
+  const reducedMotion = isReducedMotion();
 
   React.useEffect(() => {
+    // Reduced motion / plain mode: never start the shared animation timer.
+    if (plain || reducedMotion) return;
     if (!isActive) {
       _subscribers.delete(notify);
       return;
@@ -77,6 +82,13 @@ export function SpinnerGlyph({
   }, [isActive]);
 
   const frame = _globalFrame;
+
+  // Plain mode: no spinner glyph at all (linear text only). Reduced
+  // motion: a static ASCII ellipsis, no frame animation.
+  if (plain) return <Text> </Text>;
+  if (reducedMotion) {
+    return <Text color={color} bold={bold}>{isActive ? "..." : " "}</Text>;
+  }
 
   return (
     <Text color={color} bold={bold}>
