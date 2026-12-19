@@ -188,7 +188,8 @@ export function createDefaultSlashRegistry(): SlashRegistry {
   });
   registry.register("compact", (_, ctx) => ctx.compact());
   registry.register("skills", (_, ctx) => ctx.listSkills());
-  registry.register("cost", (_, ctx) => ctx.showCost());
+  // /cost is registered by registerBuiltinSlashCommands() so it can read
+  // the session log instead of only the live totals.
 
   return registry;
 }
