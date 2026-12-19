@@ -5,7 +5,13 @@
   "backgroundColor": "#F5F2EB",
   "server": {
     "url": "https://dirgha.ai/app",
-    "androidScheme": "https"
+    "androidScheme": "https",
+    "cleartext": false,
+    "allowNavigation": ["dirgha.ai"]
+  },
+  "android": {
+    "allowMixedContent": false,
+    "webContentsDebuggingEnabled": false
   },
   "plugins": {
     "SplashScreen": {

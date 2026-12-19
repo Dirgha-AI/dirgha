@@ -50,6 +50,12 @@ is committed here.
 
 ## Notes
 
+- Security hardening: see `docs/SECURITY-HARDENING.md` (cert pinning and
+  rotation drill, privacy screen, secure storage, WebView allowlist, MASVS
+  checklist, iOS PWA capability gate, crash-free gate). Unit tests live in
+  `mobile/src/__tests__/` and run with
+  `cd mobile && vitest run --config vitest.config.ts`; typecheck with
+  `tsc -p mobile/tsconfig.json --noEmit`.
 - The WebView needs network access at launch because it loads the hosted PWA.
   Point `server.url` at a local dev server if you need an offline build.
 - The palette here mirrors `desktop/src/styles/tokens.css` and the desktop

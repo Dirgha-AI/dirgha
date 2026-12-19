@@ -1,5 +1,42 @@
 # Dirgha CLI - Changelog
 
+## [Unreleased] - 2026-12-19
+
+Mobile hardening and iOS PWA capability gate.
+
+### Added
+
+- Certificate pinning policy with primary + backup pins, release fail-closed on
+  zero or single pins, and an automated rotation drill (`mobile/src/security/cert-pinning.ts`).
+- Privacy-screen controller (blur on inactive/background, screenshot-protection
+  boundary for sensitive screens) with honest unavailable state when no native
+  adapter is installed (`mobile/src/security/privacy-screen.ts`).
+- Secure-storage boundary that rejects plaintext backends and reports
+  unavailable when no Keychain/Keystore backend is installed
+  (`mobile/src/security/secure-storage.ts`).
+- WebView navigation allowlist (HTTPS only, no wildcards, no credentials) and a
+  Capacitor configuration reader for hardening checks.
+- MASVS-oriented checklist with automated secret-in-log/localStorage scanning,
+  config checks and explicit manual items (`mobile/src/security/masvs.ts`).
+- iOS PWA capability gate for Home Screen Web Push (16.4+), Declarative Web
+  Push (18.4+), passkeys, install guidance and inbox fallback
+  (`mobile/src/platform/ios-capability-gate.ts`).
+- Crash-free session metric with 99.5% gate, fixture normalization and an
+  injectable crash reporter adapter (`mobile/src/observability/crash-free.ts`).
+- `docs/SECURITY-HARDENING.md` with rotation runbook, MASVS checklist and the
+  manual iOS device gate.
+
+### Changed
+
+- `mobile/capacitor.config.json` disables cleartext, mixed content and WebView
+  debugging and restricts navigation to `dirgha.ai`; adds `mobile/tsconfig.json`
+  and `mobile/vitest.config.ts`.
+
+### Verified
+
+- `cd mobile && vitest run --config vitest.config.ts` — 7 files, 59 tests pass.
+- `tsc -p mobile/tsconfig.json --noEmit` — 0 errors.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.
