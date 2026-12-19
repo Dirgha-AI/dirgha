@@ -1153,6 +1153,26 @@ function AvatarUsageSection({
         </div>
       </dl>
 
+      {usageAvatar.budgetCents > 0 ? (
+        <div
+          className={styles.usageMeter}
+          role="progressbar"
+          aria-label={t("avatars.hub.usageMeter", "Usage budget")}
+          aria-valuemin={0}
+          aria-valuemax={usageAvatar.budgetCents}
+          aria-valuenow={Math.min(usageAvatar.spentCents, usageAvatar.budgetCents)}
+        >
+          <span
+            style={{
+              width: `${Math.min(
+                100,
+                Math.round((usageAvatar.spentCents / usageAvatar.budgetCents) * 100),
+              )}%`,
+            }}
+          />
+        </div>
+      ) : null}
+
       <form
         className={styles.panelForm}
         onSubmit={(event) => void onRecordUsage(event)}
