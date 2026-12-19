@@ -10,6 +10,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -162,6 +163,7 @@ describe("settings section registry (T-238 IA)", () => {
     ).toEqual([
       "General",
       "Notifications",
+      "Keyboard",
       "Identity & access",
       "Policy",
       "Members",
@@ -250,6 +252,7 @@ describe("Settings dialog navigation", () => {
       "Agent config",
       "General",
       "Notifications",
+      "Keyboard",
       "Identity & access",
       "Policy",
       "Members",
@@ -329,6 +332,27 @@ describe("Settings dialog navigation", () => {
     expect(
       await within(dialog).findByRole("heading", { name: "AI providers" }),
     ).toBeTruthy();
+  });
+
+  it("opens the Keyboard section and cancels capture with Escape without closing settings", async () => {
+    const dialog = await renderDialog("keyboard");
+    expect(
+      await within(dialog).findByRole("heading", { name: "Keyboard" }),
+    ).toBeTruthy();
+    expect(
+      within(dialog).getByRole("table", { name: "Keyboard shortcuts" }),
+    ).toBeTruthy();
+    fireEvent.click(
+      within(dialog).getByRole("button", {
+        name: "Change shortcut for Open command palette",
+      }),
+    );
+    expect(within(dialog).getByText(/Press a shortcut/)).toBeTruthy();
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() =>
+      expect(within(dialog).queryByText(/Press a shortcut/)).toBeNull(),
+    );
+    expect(screen.getByRole("dialog", { name: "Settings" })).toBeTruthy();
   });
 
   it("opens directly on a targeted section", async () => {

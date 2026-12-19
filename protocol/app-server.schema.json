@@ -5759,6 +5759,13 @@
         "security": {
           "$ref": "#/definitions/JsonObject"
         },
+        "keybindings": {
+          "description": "User-scoped desktop keybinding overrides: action id to canonical chord (empty string unbinds).",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
         "goal": {
           "description": "Goal completion checking: goal.completionVerifier and goal.maxRejections.",
           "type": "object",

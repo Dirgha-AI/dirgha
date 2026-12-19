@@ -21,3 +21,7 @@ export function modKey(): string {
 export function shiftKey(): string {
   return isMacPlatform() ? "⇧" : "Shift+";
 }
+
+export function altKey(): string {
+  return isMacPlatform() ? "⌥" : "Alt+";
+}

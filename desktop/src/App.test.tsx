@@ -1815,6 +1815,46 @@ describe("desktop command center", () => {
     );
   });
 
+  it("opens the command palette with Ctrl+K and follows a remapped shortcut", async () => {
+    if (!("ResizeObserver" in globalThis)) {
+      class ResizeObserverStub {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      }
+      (
+        globalThis as unknown as { ResizeObserver: typeof ResizeObserverStub }
+      ).ResizeObserver = ResizeObserverStub;
+    }
+    if (!Element.prototype.scrollIntoView) {
+      Element.prototype.scrollIntoView = () => {};
+    }
+    const first = render(<App runtime={new TestRuntime()} />);
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    expect(
+      await screen.findByRole("dialog", { name: "Command palette" }),
+    ).toBeTruthy();
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull(),
+    );
+    first.unmount();
+
+    const remapped = new TestRuntime();
+    remapped.settingsState = {
+      ...remapped.settingsState,
+      keybindings: { "palette.open": "Mod+Shift+P" },
+    };
+    render(<App runtime={remapped} />);
+    await waitFor(() => expect(remapped.calls).toContain("settings/read"));
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull();
+    fireEvent.keyDown(window, { key: "p", ctrlKey: true, shiftKey: true });
+    expect(
+      await screen.findByRole("dialog", { name: "Command palette" }),
+    ).toBeTruthy();
+  });
+
   it("migrates legacy deepcode project and thread selections", async () => {
     localStorage.setItem("deepcode.desktop.selectedProject", project.id);
     localStorage.setItem("deepcode.desktop.selectedThread", thread.id);

@@ -28,7 +28,11 @@ import {
 import type { Project, Thread } from "../../generated/app-server";
 import type { DesktopDestination } from "../../app/useDesktopUi";
 import type { SidecarStatus } from "../../rpc/contracts";
-import { modKey } from "../../platform/modKey";
+import {
+  DEFAULT_KEYBINDINGS,
+  formatChord,
+  matchesChord,
+} from "../keybindings/keybindings";
 import { runtimePhaseLabel } from "./runtimePhaseLabel";
 import { SessionRow } from "./SessionRow";
 import { useProjectDisclosure } from "./useProjectDisclosure";
@@ -55,6 +59,10 @@ interface DesktopSidebarProps {
   destination: DesktopDestination;
   settingsOpen: boolean;
   onOpenCommandPalette?(): void;
+  /** Canonical chord for the palette shortcut, so search focus follows remaps. */
+  paletteChord?: string;
+  /** Platform-formatted shortcut labels for hints. */
+  shortcuts?: { palette: string; newThread: string };
   onDestination(destination: DesktopDestination): void;
   onOpenSettings(): void;
   onQueryChange(query: string): void;
@@ -105,6 +113,8 @@ export function DesktopSidebar({
   destination,
   settingsOpen,
   onOpenCommandPalette,
+  paletteChord = DEFAULT_KEYBINDINGS["palette.open"],
+  shortcuts,
   onDestination,
   onOpenSettings,
   onQueryChange,
@@ -127,6 +137,10 @@ export function DesktopSidebar({
   const selectedProject =
     projects.find((project) => project.id === selectedProjectId) ?? null;
   const canCreateThread = projectCanExecute(selectedProject);
+  const paletteLabel =
+    shortcuts?.palette ?? formatChord(DEFAULT_KEYBINDINGS["palette.open"]);
+  const newThreadLabel =
+    shortcuts?.newThread ?? formatChord(DEFAULT_KEYBINDINGS["action.new-thread"]);
   const projectGroups = useMemo<SidebarProjectGroup[]>(() => {
     const projectById = new Map(projects.map((project) => [project.id, project]));
     const recoveredProjectIds = new Set(
@@ -191,10 +205,9 @@ export function DesktopSidebar({
 
   useEffect(() => {
     const handleShortcut = (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
       // Behind a panel that holds the keyboard, the sidebar takes no shortcut.
       if (inert) return;
-      if (event.key.toLocaleLowerCase() === "k") {
+      if (matchesChord(event, paletteChord)) {
         event.preventDefault();
         if (drawer === "closed") {
           searchWhenOpen.current = true;
@@ -204,18 +217,10 @@ export function DesktopSidebar({
         searchRef.current?.focus();
         searchRef.current?.select();
       }
-      if (
-        event.key.toLocaleLowerCase() === "n" &&
-        canCreateThread &&
-        !busy
-      ) {
-        event.preventDefault();
-        onCreateThread();
-      }
     };
     window.addEventListener("keydown", handleShortcut);
     return () => window.removeEventListener("keydown", handleShortcut);
-  }, [busy, canCreateThread, drawer, inert, onCreateThread, onRevealDrawer]);
+  }, [drawer, inert, onRevealDrawer, paletteChord]);
 
   return (
     <aside
@@ -263,7 +268,7 @@ export function DesktopSidebar({
           >
             <Plus size={16} strokeWidth={1.9} />
             {t("sidebar.newThread", "New Session")}
-            <kbd>{modKey()}N</kbd>
+            <kbd>{newThreadLabel}</kbd>
           </button>
 
           <label className={styles.search}>
@@ -282,7 +287,7 @@ export function DesktopSidebar({
               placeholder={t("sidebar.searchSessions", "Search Sessions")}
               spellCheck={false}
             />
-            <kbd>{modKey()}K</kbd>
+            <kbd>{paletteLabel}</kbd>
           </label>
         </>
       ) : null}
@@ -372,12 +377,12 @@ export function DesktopSidebar({
           <button
             type="button"
             onClick={onOpenCommandPalette}
-            title={`${modKey()}K`}
+            title={paletteLabel}
             aria-label={t("sidebar.commandPalette", "Command palette")}
           >
             <Search size={16} />
             {t("sidebar.commandPalette", "Command palette")}
-            <kbd className={styles.shortcutHint}>{modKey()}K</kbd>
+            <kbd className={styles.shortcutHint}>{paletteLabel}</kbd>
           </button>
         ) : null}
         <button

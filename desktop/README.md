@@ -17,6 +17,7 @@ Desktop is a visual client that connects directly to the Dirgha daemon and nativ
 * **Streaming Terminal:** Embedded xterm emulator (`@xterm/xterm`) for command execution and live agent output.
 * **Lokahi Gate & Human Approvals:** Visual popups for human-in-the-loop `S2` approval tickets and irreversible action confirmations from one configured trusted approver.
 * **Provider Switcher:** Switch between supported LLM providers, BYOK endpoints, or local Ollama / GGUF models.
+* **Keyboard shortcuts:** Settings → Keyboard lists desktop actions with their current chords, captures a replacement chord, detects conflicts (replace or cancel), and resets one or all actions. Overrides are saved in the user config (`keybindings` map, never localStorage) with platform-aware Ctrl/⌘ labels; the command palette shortcut defaults to Ctrl/⌘+K and can be remapped (for example Ctrl/⌘+Shift+P).
 
 ---
 

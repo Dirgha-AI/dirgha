@@ -1,5 +1,5 @@
 import { Menu, MessageSquarePlus, RotateCw } from "lucide-react";
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { modKey } from "./platform/modKey";
@@ -20,10 +20,12 @@ import {
   type ComposerLaunchIntent,
 } from "./features/execution/Composer";
 import { DesktopSidebar } from "./features/navigation/DesktopSidebar";
+import { CommandPalette } from "./features/navigation/CommandPalette";
 import {
-  CommandPalette,
-  isCommandPaletteShortcut,
-} from "./features/navigation/CommandPalette";
+  formatChord,
+  matchesChord,
+  resolveKeybindings,
+} from "./features/keybindings/keybindings";
 import { PaneControls } from "./features/shell/PaneControls";
 import { deriveSidePaneIssues } from "./features/shell/sidePaneIssues";
 import { StatusBar } from "./features/shell/StatusBar";
@@ -125,15 +127,6 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
   const [composerIntent, setComposerIntent] =
     useState<ComposerLaunchIntent | null>(null);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (!isCommandPaletteShortcut(event)) return;
-      event.preventDefault();
-      setCommandPaletteOpen((open) => !open);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
   // Shared by the Skills destination and Settings > Agent > Skills: both
   // start a Session that authors the Skill through the composer intent.
   const createSkillThread = async (skill: SkillInfo) => {
@@ -151,6 +144,10 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
   // The project whose "Trust folder" confirmation is open, if any.
   const [trustPromptFor, setTrustPromptFor] = useState<string | null>(null);
   const { state, selectedProject, selectedThread } = controller;
+  const keybindings = useMemo(
+    () => resolveKeybindings(state.settings?.keybindings),
+    [state.settings?.keybindings],
+  );
   // Startup timing (W73): connect when runtime status work begins (App's
   // mount is that point — the controller effect subscribes and calls
   // runtime.status() from here), ready on the first ready phase. Marks are
@@ -268,6 +265,32 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
       }
     })();
   };
+  // Global shortcuts read the persisted keybindings map; the palette and
+  // new-Session defaults stay Ctrl/⌘+K and Ctrl/⌘+N until remapped.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (matchesChord(event, keybindings["palette.open"])) {
+        event.preventDefault();
+        setCommandPaletteOpen((open) => !open);
+        return;
+      }
+      if (matchesChord(event, keybindings["action.new-thread"])) {
+        if (!projectCanExecute(selectedProject) || state.busy) return;
+        event.preventDefault();
+        createThreadWithGuard();
+        return;
+      }
+      if (
+        matchesChord(event, keybindings["view.toggle-sidebar"]) &&
+        !narrow
+      ) {
+        event.preventDefault();
+        ui.toggleSidebar();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [keybindings, state.busy, selectedProject, narrow, ui, createThreadWithGuard]);
   // On a narrower window the review panel floats over the page: it holds the
   // keyboard and Escape until it is closed, like a dialog. Its Escape layer
   // exists while the panel is open, so a dialog opened later stays above it
@@ -309,6 +332,11 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
         onOpenCommandPalette={() => {
           closeNavigation();
           setCommandPaletteOpen(true);
+        }}
+        paletteChord={keybindings["palette.open"]}
+        shortcuts={{
+          palette: formatChord(keybindings["palette.open"]),
+          newThread: formatChord(keybindings["action.new-thread"]),
         }}
         onDestination={(destination) => {
           closeNavigation();

@@ -33,7 +33,7 @@ from app_server._upstream.core.domain.project import TrustState
 from app_server._upstream.core.providers.catalog import known_model_ids, resolve_model_info
 from app_server._upstream.core.providers.registry import PROVIDERS
 
-_ALLOWED_ROOTS = {"agents", "providers", "security", "goal"}
+_ALLOWED_ROOTS = {"agents", "providers", "security", "goal", "keybindings"}
 _GOAL_FIELDS = {"completionVerifier", "maxRejections"}
 _AGENT_SECTIONS = {"defaults", "planning", "implementation"}
 _AGENT_FIELDS = {
@@ -95,6 +95,10 @@ class SettingsService:
         if scope == "project" and "providers" in patch:
             raise InvalidArgumentError(
                 "provider connections and credentials are user-scoped only"
+            )
+        if scope == "project" and "keybindings" in patch:
+            raise InvalidArgumentError(
+                "keybindings are user-scoped only"
             )
         security = patch.get("security") or {}
         if scope == "project" and security:
@@ -232,6 +236,7 @@ class SettingsService:
             "configPath": str(self.store.path),
             "agents": config.agents.model_dump(by_alias=True),
             "security": config.security.model_dump(by_alias=True),
+            "keybindings": _raw_keybindings(user_raw),
             "goal": config.goal.model_dump(by_alias=True),
             "permissionModeExplicit": "permission_mode" in security_fields,
             "userAccessPreset": user_access_preset,
@@ -273,6 +278,18 @@ class SettingsService:
         goal = patch.get("goal")
         if goal is not None:
             _require_fields(goal, _GOAL_FIELDS, "goal")
+        keybindings = patch.get("keybindings")
+        if keybindings is not None:
+            _require_object(keybindings, "keybindings")
+            for action_id, chord in keybindings.items():
+                if not isinstance(action_id, str) or not action_id.strip():
+                    raise InvalidArgumentError(
+                        "keybindings keys must be non-empty action ids"
+                    )
+                if not isinstance(chord, str) or len(chord) > 80:
+                    raise InvalidArgumentError(
+                        f"keybindings.{action_id} must be a chord string"
+                    )
         security = patch.get("security")
         if security is not None:
             _require_fields(security, _SECURITY_FIELDS, "security")
@@ -311,6 +328,10 @@ def _merge_settings_patch(
     """Merge settings while giving optional access overrides real unset semantics."""
 
     merged = deep_merge(current, patch)
+    # Keybindings are replaced as a map, not deep-merged: removing an
+    # override (reset) must actually drop the key from the config file.
+    if isinstance(patch.get("keybindings"), dict):
+        merged["keybindings"] = dict(patch["keybindings"])
     security_patch = patch.get("security")
     if (
         isinstance(security_patch, dict)
@@ -329,6 +350,17 @@ def _merge_settings_patch(
 def _raw_security(config: dict[str, Any]) -> dict[str, Any]:
     security = config.get("security")
     return security if isinstance(security, dict) else {}
+
+
+def _raw_keybindings(config: dict[str, Any]) -> dict[str, str]:
+    raw = config.get("keybindings")
+    if not isinstance(raw, dict):
+        return {}
+    return {
+        action_id: chord
+        for action_id, chord in raw.items()
+        if isinstance(action_id, str) and isinstance(chord, str)
+    }
 
 
 def _raw_access_preset(config: dict[str, Any]) -> str | None:

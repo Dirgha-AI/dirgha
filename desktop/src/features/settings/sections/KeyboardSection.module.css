@@ -1,0 +1,117 @@
+/* Settings → Keyboard: shortcut table + conflict dialog. */
+
+.table {
+  width: 100%;
+  margin-top: 16px;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+
+.table th,
+.table td {
+  padding: 10px 8px;
+  border-bottom: 1px solid var(--border-subtle);
+  text-align: left;
+  vertical-align: middle;
+}
+
+.table thead th {
+  color: var(--text-tertiary);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-semibold, 600);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.table tbody th {
+  font-weight: var(--weight-medium, 500);
+}
+
+.actionTitle {
+  display: block;
+  color: var(--text-primary);
+}
+
+.actionDescription {
+  display: block;
+  margin-top: 2px;
+  color: var(--text-tertiary);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-regular, 400);
+}
+
+.chord {
+  display: inline-block;
+  min-width: 3.5rem;
+  padding: 2px 7px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-xs);
+  background: var(--surface-sunken, var(--surface-raised));
+  color: var(--text-primary);
+  font: var(--text-xs) var(--font-mono);
+  text-align: center;
+}
+
+.capturing {
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  font-style: italic;
+}
+
+.rowActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.rowActions button {
+  min-height: 28px;
+  padding: 0 9px;
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--surface-sidebar) 55%, transparent);
+  backdrop-filter: blur(2px);
+}
+
+.conflictDialog {
+  width: min(420px, 92vw);
+  padding: 18px 20px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  background: var(--surface-raised);
+  box-shadow: 0 24px 64px rgb(0 0 0 / 0.28);
+}
+
+.conflictDialog h2 {
+  margin: 0 0 8px;
+  font-size: var(--text-lg, 1.1rem);
+}
+
+.conflictDialog p {
+  margin: 0 0 16px;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+
+.conflictActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}

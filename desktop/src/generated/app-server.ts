@@ -1304,6 +1304,12 @@ export interface SettingsSnapshot {
   agents: JsonObject;
   security: JsonObject;
   /**
+   * User-scoped desktop keybinding overrides: action id to canonical chord (empty string unbinds).
+   */
+  keybindings?: {
+    [k: string]: string;
+  };
+  /**
    * Goal completion checking: goal.completionVerifier and goal.maxRejections.
    */
   goal?: {

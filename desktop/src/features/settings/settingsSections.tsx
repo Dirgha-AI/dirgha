@@ -30,6 +30,7 @@ import {
   GitBranch,
   History,
   KeyRound,
+  Keyboard,
   ListChecks,
   Puzzle,
   ScrollText,
@@ -48,6 +49,7 @@ import type {
 } from "../../generated/app-server";
 import type { ClientRuntime } from "../../rpc/contracts";
 import { GeneralSection } from "./sections/GeneralSection";
+import { KeyboardSection } from "./sections/KeyboardSection";
 import { InstructionsSection } from "./sections/InstructionsSection";
 import { ModelsSection } from "./sections/ModelsSection";
 import { PluginsSection } from "./sections/PluginsSection";
@@ -74,7 +76,8 @@ export type SettingsSectionId =
   | "usage"
   | "activity"
   | "audit-log"
-  | "notifications";
+  | "notifications"
+  | "keyboard";
 
 export type SettingsGroupId = "agent" | "review" | "organization";
 
@@ -268,6 +271,16 @@ const SECTIONS: readonly SettingsSection[] = [
     label: "Notifications",
     icon: Bell,
     component: NotificationsSection,
+    availability: "available",
+  },
+  {
+    id: "keyboard",
+    group: "organization",
+    order: 67,
+    labelKey: "settings.section.keyboard",
+    label: "Keyboard",
+    icon: Keyboard,
+    component: KeyboardSection,
     availability: "available",
   },
   {

@@ -1,5 +1,20 @@
 # Dirgha CLI - Changelog
 
+## [Unreleased] - 2026-12-19
+
+### Added
+
+- Desktop keybinding editor (Settings → Keyboard): lists actions with current shortcuts, captures replacement chords (Escape cancels, modifier-only presses ignored), detects collisions with a replace/cancel conflict dialog, resets one or all actions, and persists overrides to the user config `keybindings` map through `settings/update` (never localStorage). Labels use platform-aware Ctrl/⌘ glyphs via `platform/modKey`.
+- The shell shortcut handler reads the persisted keybindings map, so remapping the command palette shortcut (default Ctrl/⌘+K, e.g. to Ctrl/⌘+Shift+P) takes effect after reload; New Session and Toggle sidebar are also remappable.
+- Settings/read exposes `keybindings`; settings/update validates the user-scoped map and replaces it atomically so resets drop keys. Keybinding action ids align with the command-registry naming (`action.*`, `view.*`) for integration.
+
+### Verified
+
+- `cd desktop && npx vitest run src/features/keybindings/keybindings.test.ts src/features/settings/sections/KeyboardSection.test.tsx` (13 tests) green.
+- `cd desktop && npx vitest run src/features/settings/SettingsDialog.test.tsx` (11 tests) green.
+- `cd desktop && npx vitest run src/App.test.tsx -t "remapped shortcut"` (1 test) green.
+- `cd desktop && npx tsc --noEmit` clean.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.
