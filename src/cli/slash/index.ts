@@ -30,6 +30,7 @@ import { modelsCommand } from "./models.js";
 import { pasteCommand } from "./paste.js";
 import { providerCommand } from "./provider.js";
 import { resumeCommand } from "./resume.js";
+import { reviewCommand } from "./review.js";
 import { sandboxCommand } from "./sandbox.js";
 import { sessionCommand } from "./session.js";
 import { setupCommand } from "./setup.js";
@@ -54,6 +55,7 @@ export const builtinSlashCommands: SlashCommand[] = [
   exitCommand,
   historyCommand,
   resumeCommand,
+  reviewCommand,
   sandboxCommand,
   sessionCommand,
   themeCommand,
@@ -96,6 +98,7 @@ export {
   modelsCommand,
   providerCommand,
   resumeCommand,
+  reviewCommand,
   sandboxCommand,
   sessionCommand,
   setupCommand,

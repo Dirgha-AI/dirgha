@@ -1111,6 +1111,7 @@ describe("HttpRunnerApi", () => {
       role: "Captain",
       instructions: "check gates",
       model: "m1",
+      roleModels: {},
       status: "idle",
     });
     assert.equal(await api.getAvatar("avt_missing"), null);
@@ -1205,7 +1206,7 @@ describe("HttpRunnerApi", () => {
     const api = new HttpRunnerApi({ baseUrl: "http://cp.local", workspaceId: "ws_1", token: "tok-1", fetchImpl });
 
     const leg = await api.getRelayLeg("arun_1");
-    assert.deepEqual(leg, relayLeg);
+    assert.deepEqual(leg, { ...relayLeg, roleModels: {} });
     assert.equal(await api.getRelayLeg("arun_plain"), null);
     assert.equal(await api.getRelayLeg("arun_missing"), null);
 

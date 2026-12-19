@@ -11,6 +11,7 @@ import type { ThemeName } from "../tui/theme.js";
 import type { Session, SessionStore } from "../context/session.js";
 import type { Provider } from "../kernel/types.js";
 import { PRICES } from "../intelligence/prices.js";
+import type { RoleModelMap } from "../intelligence/role-models.js";
 
 export interface SlashContext {
   model: string;
@@ -62,6 +63,10 @@ export interface SlashContext {
   getSessionStore(): SessionStore | null;
   /** Provider bound to the current model — used by /session branch. */
   getProvider(): Provider | null;
+  /** Optional provider lookup by model id — used by /review role routing. */
+  getProviderForModel?(model: string): Provider | null;
+  /** Optional configured per-role models — used by /review. */
+  getRoleModels?(): RoleModelMap;
   /** Model used for background summaries (e.g. branch summarisation). */
   getSummaryModel(): string;
 }
@@ -169,7 +174,7 @@ export function createDefaultSlashRegistry(): SlashRegistry {
   registry.register("model", (args, ctx) => {
     if (args.length === 0)
       return `Current model: ${ctx.model}\nUse /models to browse and pick from the catalogue.`;
-    const id = args[0]!;
+    const id = args.join(" ").trim();
     const exactMatch = PRICES.some((p) => p.model === id);
     if (exactMatch) {
       ctx.setModel(id);
@@ -183,6 +188,16 @@ export function createDefaultSlashRegistry(): SlashRegistry {
       const best = suffixCandidates[0]!;
       ctx.setModel(best.model);
       return `Model set to ${best.model}`;
+    }
+    // Accept a provider/model-shaped id even when it is not in the local
+    // price catalogue; context is preserved and cost is reported as unknown.
+    // Bare unknown names stay rejected so typos don't silently change models.
+    if (
+      (id.includes("/") || id.includes(":")) &&
+      /^[A-Za-z0-9][A-Za-z0-9._:@/-]*$/.test(id)
+    ) {
+      ctx.setModel(id);
+      return `Model set to ${id}\nNote: not in the price catalogue — step costs will be reported as unknown.`;
     }
     return `Invalid model: ${id}. Use /models to see the catalogue.`;
   });

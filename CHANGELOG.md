@@ -1,5 +1,29 @@
 # Dirgha CLI - Changelog
 
+## [Unreleased]
+
+### Added
+
+- **Mid-task model switching:** CLI `/model <provider/model>` accepts
+  provider/model ids outside the price catalogue, persists `model_change` entries
+  in the session log, and `dirgha resume` continues with the latest persisted
+  model while preserving transcript/context.
+- **Role-model pairs:** `roleModels` config (`planner` / `writer` / `reviewer`)
+  with fallback to the single model. The agent loop runs `writer`, compaction
+  summaries use `planner`, and a new `/review [focus]` slash command runs the
+  `reviewer` role. Control-plane Avatars accept a `roleModels` map and the runner
+  HTTP executor honours `writer` for routine and relay legs.
+- **Per-step cost ledger:** CLI writes `~/.dirgha/cost-ledger.jsonl` per model
+  call with provider, model, role, token usage, session/thread/avatar/run ids
+  and honest pricing (`known` / `free` / `estimated` / `unknown` with null cost
+  for unknown models). `dirgha cost steps` summarises and filters the ledger.
+  Control-plane adds `avatar_cost_ledger` with step-cost and summary routes.
+
+### Docs
+
+- `docs/architecture/MODEL-ROUTING-AND-COST.md` documents contracts, honoured
+  role call sites and honest limits.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.

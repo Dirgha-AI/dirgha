@@ -1397,6 +1397,35 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX IF NOT EXISTS avatar_relay_events_relay_idx
     ON avatar_relay_events(relay_id, seq);
   `,
+  `
+  -- Avatars AV3: per-role model overrides on Avatars and a per-step cost
+  -- ledger keyed by avatar/run. Additive and forward-only.
+  ALTER TABLE avatars ADD COLUMN role_models_json TEXT NOT NULL DEFAULT '{}';
+
+  CREATE TABLE IF NOT EXISTS avatar_cost_ledger (
+    id             TEXT PRIMARY KEY,
+    workspace_id   TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    avatar_id      TEXT,
+    run_id         TEXT,
+    session_id     TEXT,
+    role           TEXT NOT NULL DEFAULT 'writer',
+    model          TEXT NOT NULL,
+    provider       TEXT NOT NULL DEFAULT 'unknown',
+    input_tokens   INTEGER NOT NULL DEFAULT 0,
+    output_tokens  INTEGER NOT NULL DEFAULT 0,
+    cached_tokens  INTEGER NOT NULL DEFAULT 0,
+    cost_usd       REAL,
+    pricing        TEXT NOT NULL DEFAULT 'unknown'
+      CHECK (pricing IN ('known','free','estimated','unknown')),
+    created_at     TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS avatar_cost_ledger_workspace_idx
+    ON avatar_cost_ledger(workspace_id, created_at DESC);
+  CREATE INDEX IF NOT EXISTS avatar_cost_ledger_run_idx
+    ON avatar_cost_ledger(workspace_id, run_id);
+  CREATE INDEX IF NOT EXISTS avatar_cost_ledger_avatar_idx
+    ON avatar_cost_ledger(workspace_id, avatar_id);
+  `,
 ];
 
 export function migrate(db: DatabaseSync): void {

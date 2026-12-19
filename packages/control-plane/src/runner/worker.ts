@@ -16,6 +16,7 @@ import type {
   AutomationDto,
   AutomationRunDto,
   ExecutorResult,
+  ExecutorStepUsage,
   RelayArtifactSubmission,
   RelayLegContext,
   RunOutcome,
@@ -24,6 +25,7 @@ import type {
   RunnerConfig,
   RunnerExecutor,
 } from "./types.ts";
+import { parseRoleModels } from "../avatars/role-models.ts";
 
 const HTTP_CONFLICT_STATUS = 409;
 const DEFAULT_LEASE_MS = 60_000;
@@ -70,6 +72,11 @@ function narrowAvatar(value: unknown): RunnerAvatar | null {
     role: str("role"),
     instructions: str("instructions"),
     model: str("model"),
+    roleModels: parseRoleModels(
+      typeof record.roleModels === "string"
+        ? record.roleModels
+        : JSON.stringify(record.roleModels ?? {}),
+    ),
     status: str("status"),
   };
 }
@@ -108,6 +115,11 @@ function narrowRelayLeg(value: unknown): RelayLegContext | null {
     artifactPath: optionalString("artifactPath") ?? "artifact.txt",
     instructions: typeof record.instructions === "string" ? record.instructions : null,
     model: typeof record.model === "string" ? record.model : null,
+    roleModels: parseRoleModels(
+      typeof record.roleModels === "string"
+        ? record.roleModels
+        : JSON.stringify(record.roleModels ?? {}),
+    ),
   };
 }
 
@@ -286,6 +298,19 @@ export class HttpRunnerApi implements RunnerApi {
       if (error instanceof Error && error.message.startsWith("HTTP 404")) return null;
       throw error;
     }
+  }
+
+  async recordStepCost(
+    runId: string,
+    leaseToken: string,
+    body: { avatarId?: string | null; usage: ExecutorStepUsage },
+  ): Promise<void> {
+    await this.request(
+      "POST",
+      this.workspacePath(`/automation-runs/${encodeURIComponent(runId)}/step-cost`),
+      { ...body, leaseToken },
+      leaseToken,
+    );
   }
 
   async updateAvatarStatus(avatarId: string, status: "working" | "idle"): Promise<void> {
@@ -634,6 +659,19 @@ export class DurableRunner {
       if ("aborted" in raced) return this.abortedOutcome(run, leaseLost);
       if (leaseLost) return { outcome: "lease_conflict", runId: run.id };
       if (externalSignal?.aborted || controller.signal.aborted) return this.abortedOutcome(run, leaseLost);
+
+      // Best-effort per-step cost ledger report (executors that invoke a model
+      // attach usage; command executors do not). Never fail the run for it.
+      if (raced.kind === "result" && raced.result.usage && this.api.recordStepCost) {
+        try {
+          await this.api.recordStepCost(run.id, leaseToken, {
+            avatarId: avatar?.id ?? null,
+            usage: raced.result.usage,
+          });
+        } catch (error) {
+          if (error instanceof LeaseConflictError) return { outcome: "lease_conflict", runId: run.id };
+        }
+      }
 
       if (raced.kind === "result" && raced.result.status === "succeeded") {
         if (relay) {

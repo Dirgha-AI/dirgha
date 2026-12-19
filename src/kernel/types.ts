@@ -92,6 +92,20 @@ export type AgentEvent =
     }
   | { type: "turn_end"; turnId: string; stopReason: StopReason }
   | {
+      /** One successful provider call, priced honestly (costUsd null = unknown pricing). */
+      type: "step_cost";
+      sessionId: string;
+      turnIndex: number;
+      role: string;
+      model: string;
+      provider: string;
+      inputTokens: number;
+      outputTokens: number;
+      cachedTokens: number;
+      costUsd: number | null;
+      pricing: "known" | "free" | "estimated" | "unknown";
+    }
+  | {
       type: "agent_end";
       sessionId: string;
       stopReason: StopReason;

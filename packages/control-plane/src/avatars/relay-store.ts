@@ -116,6 +116,7 @@ export interface RelayLegContextDto {
   artifactPath: string;
   instructions: string | null;
   model: string | null;
+  roleModels?: Partial<Record<"planner" | "writer" | "reviewer", string>>;
 }
 
 export interface RelayArtifactResult {
@@ -823,6 +824,7 @@ export function relayLegContextForRun(
     artifactPath: relay.artifactPath,
     instructions: avatar ? avatar.instructions : null,
     model: avatar ? avatar.model : null,
+    roleModels: avatar ? avatar.roleModels : {},
   };
 }
 
