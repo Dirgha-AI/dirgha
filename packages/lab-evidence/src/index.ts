@@ -7,16 +7,7 @@
  * Licensed under the Apache License, Version 2.0.
  */
 
-import {
-  createHmac,
-  createPrivateKey,
-  createPublicKey,
-  KeyObject,
-  sign,
-  timingSafeEqual,
-  verify,
-  type webcrypto,
-} from "node:crypto";
+import { createHmac, timingSafeEqual } from "node:crypto";
 import {
   CAMPAIGN_BUNDLE_SCHEMA,
   CAMPAIGN_MANIFEST_SCHEMA,
@@ -30,11 +21,25 @@ import {
   type LabRawArtifact,
 } from "../../lab-contracts/src/index.js";
 import { canonicalJson, canonicalSnapshot, deepFreeze, sha256, sha256CanonicalJson } from "./canonical.js";
+import {
+  parsePrivateEd25519Key,
+  parsePublicEd25519Key,
+  signEd25519Message,
+  verifyEd25519Message,
+  type Ed25519Key,
+} from "./signing.js";
 
 export { canonicalJson, sha256CanonicalJson } from "./canonical.js";
+export {
+  isCanonicalEd25519Signature,
+  parsePrivateEd25519Key,
+  parsePublicEd25519Key,
+  signEd25519Message,
+  verifyEd25519Message,
+  type Ed25519Key,
+} from "./signing.js";
 
 export type HmacKey = string | Uint8Array;
-export type Ed25519Key = string | webcrypto.CryptoKey;
 
 export interface CampaignSealOptions {
   readonly scheme: CampaignSignatureScheme;
@@ -69,36 +74,6 @@ function hmacBytes(key: HmacKey | undefined): Uint8Array | null {
   if (typeof key === "string") return key.length > 0 ? Buffer.from(key, "utf8") : null;
   if (key instanceof Uint8Array && key.byteLength > 0) return key;
   return null;
-}
-
-function privateEd25519Key(key: Ed25519Key | undefined): KeyObject | null {
-  try {
-    if (typeof key === "string") {
-      if (!key.startsWith("-----BEGIN PRIVATE KEY-----")) return null;
-      const parsed = createPrivateKey(key);
-      return parsed.asymmetricKeyType === "ed25519" ? parsed : null;
-    }
-    if (key?.algorithm.name !== "Ed25519" || key.type !== "private" || !key.usages.includes("sign")) return null;
-    const parsed = KeyObject.from(key);
-    return parsed.type === "private" && parsed.asymmetricKeyType === "ed25519" ? parsed : null;
-  } catch {
-    return null;
-  }
-}
-
-function publicEd25519Key(key: Ed25519Key | undefined): KeyObject | null {
-  try {
-    if (typeof key === "string") {
-      if (!key.startsWith("-----BEGIN PUBLIC KEY-----")) return null;
-      const parsed = createPublicKey(key);
-      return parsed.asymmetricKeyType === "ed25519" ? parsed : null;
-    }
-    if (key?.algorithm.name !== "Ed25519" || key.type !== "public" || !key.usages.includes("verify")) return null;
-    const parsed = KeyObject.from(key);
-    return parsed.type === "public" && parsed.asymmetricKeyType === "ed25519" ? parsed : null;
-  } catch {
-    return null;
-  }
 }
 
 function eventHashBody(event: object): Record<string, unknown> {
@@ -218,7 +193,7 @@ export class CampaignEvidence {
       if (key === null) throw new Error("HMAC sealing requires a non-empty key");
       signature = "";
     } else if (options.scheme === "ed25519-v1") {
-      if (privateEd25519Key(options.key as Ed25519Key | undefined) === null) {
+      if (parsePrivateEd25519Key(options.key as Ed25519Key | undefined) === null) {
         throw new Error("Ed25519 sealing requires a valid private CryptoKey or PEM");
       }
       signature = "";
@@ -238,7 +213,9 @@ export class CampaignEvidence {
     if (options.scheme === "hmac-sha256-dev") {
       signature = createHmac("sha256", hmacBytes(options.key as HmacKey)!).update(input, "utf8").digest("hex");
     } else if (options.scheme === "ed25519-v1") {
-      signature = sign(null, Buffer.from(input, "utf8"), privateEd25519Key(options.key as Ed25519Key)!).toString("base64");
+      const signed = signEd25519Message(input, options.key as Ed25519Key);
+      if (signed === null) throw new Error("Ed25519 sealing requires a valid private CryptoKey or PEM");
+      signature = signed;
     }
 
     this.receipt = deepFreeze({ ...unsignedReceipt, signature });
@@ -310,11 +287,12 @@ export function verifyCampaignBundle(
       const expected = createHmac("sha256", key).update(receiptSignatureInput(bundle.receipt, bundle.artifacts), "utf8").digest();
       if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) errors.push("HMAC signature verification failed");
     } else if (scheme === "ed25519-v1") {
-      const key = publicEd25519Key(options.publicKey);
-      if (key === null) return failure([...errors, "Ed25519 verification requires a valid public CryptoKey or PEM"]);
+      if (parsePublicEd25519Key(options.publicKey) === null) {
+        return failure([...errors, "Ed25519 verification requires a valid public CryptoKey or PEM"]);
+      }
       const supplied = signatureBytes(bundle.receipt.signature ?? "", scheme);
       if (supplied === null) return failure([...errors, "Ed25519 signature must be canonical base64 for 64 bytes"]);
-      if (!verify(null, Buffer.from(receiptSignatureInput(bundle.receipt, bundle.artifacts), "utf8"), key, supplied)) {
+      if (!verifyEd25519Message(receiptSignatureInput(bundle.receipt, bundle.artifacts), bundle.receipt.signature ?? "", options.publicKey)) {
         errors.push("Ed25519 signature verification failed");
       }
     } else {

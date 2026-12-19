@@ -1,5 +1,27 @@
 # Dirgha CLI - Changelog
 
+## [Unreleased] - 2026-12-19
+
+### Added
+
+- **Lab protocol authoring/compile v2 (LB2 slice):**
+  - `dirgha.lab.protocol-authoring/1` JSON authoring schema and fail-closed
+    validator in `@dirgha/lab-contracts` with typed parameters, unit validation
+    for volume/temperature/time (`nL/uL/mL/L`, `C/K/F`, `ms/s/min/h`),
+    preconditions, stop conditions, and named error codes.
+  - Deterministic `compileProtocolAuthoring` in `@dirgha/lab-compiler` producing
+    canonical `dirgha.lab.compiled-protocol/2` plans with `plan_sha256`,
+    `verifyCompiledProtocolV2`, golden snapshot, and determinism tests.
+  - Ed25519-signed, versioned protocol pack envelopes
+    (`dirgha.lab.protocol-pack-signed/1`) in `@dirgha/lab-packs` reusing shared
+    signing helpers in `@dirgha/lab-evidence`; tampered manifests, version
+    metadata, signatures, and wrong keys fail closed.
+  - Optional clean-room minimal AnIML-style XML and ASM-style JSON interchange
+    adapters behind `ProtocolInterchangeAdapter` in `@dirgha/lab-protocols`
+    with committed fixture round-trip tests (no external schema text vendored).
+  - Verified reference catalog remains 60 protocols (12 per family).
+  - Docs: `docs/lab/PROTOCOLS.md`.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.
