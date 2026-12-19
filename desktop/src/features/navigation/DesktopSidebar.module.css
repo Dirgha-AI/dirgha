@@ -427,3 +427,10 @@
     transition: none;
   }
 }
+
+.shortcutHint {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+  color: var(--text-tertiary);
+}

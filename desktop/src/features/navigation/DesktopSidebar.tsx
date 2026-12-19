@@ -54,6 +54,7 @@ interface DesktopSidebarProps {
   runtime: SidecarStatus;
   destination: DesktopDestination;
   settingsOpen: boolean;
+  onOpenCommandPalette?(): void;
   onDestination(destination: DesktopDestination): void;
   onOpenSettings(): void;
   onQueryChange(query: string): void;
@@ -103,6 +104,7 @@ export function DesktopSidebar({
   runtime,
   destination,
   settingsOpen,
+  onOpenCommandPalette,
   onDestination,
   onOpenSettings,
   onQueryChange,
@@ -366,6 +368,18 @@ export function DesktopSidebar({
           <ListChecks size={16} />
           {t("sidebar.issues", "Issues")}
         </button>
+        {onOpenCommandPalette ? (
+          <button
+            type="button"
+            onClick={onOpenCommandPalette}
+            title={`${modKey()}K`}
+            aria-label={t("sidebar.commandPalette", "Command palette")}
+          >
+            <Search size={16} />
+            {t("sidebar.commandPalette", "Command palette")}
+            <kbd className={styles.shortcutHint}>{modKey()}K</kbd>
+          </button>
+        ) : null}
         <button
           type="button"
           data-active={settingsOpen}

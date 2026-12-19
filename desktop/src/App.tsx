@@ -20,6 +20,10 @@ import {
   type ComposerLaunchIntent,
 } from "./features/execution/Composer";
 import { DesktopSidebar } from "./features/navigation/DesktopSidebar";
+import {
+  CommandPalette,
+  isCommandPaletteShortcut,
+} from "./features/navigation/CommandPalette";
 import { PaneControls } from "./features/shell/PaneControls";
 import { deriveSidePaneIssues } from "./features/shell/sidePaneIssues";
 import { StatusBar } from "./features/shell/StatusBar";
@@ -120,6 +124,16 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
   const runComposerCommand = useComposerCommands(controller, ui);
   const [composerIntent, setComposerIntent] =
     useState<ComposerLaunchIntent | null>(null);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!isCommandPaletteShortcut(event)) return;
+      event.preventDefault();
+      setCommandPaletteOpen((open) => !open);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
   // Shared by the Skills destination and Settings > Agent > Skills: both
   // start a Session that authors the Skill through the composer intent.
   const createSkillThread = async (skill: SkillInfo) => {
@@ -292,6 +306,10 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
         runtime={state.runtime}
         destination={ui.destination}
         settingsOpen={ui.settingsOpen}
+        onOpenCommandPalette={() => {
+          closeNavigation();
+          setCommandPaletteOpen(true);
+        }}
         onDestination={(destination) => {
           closeNavigation();
           void ui.navigateTo(destination);
@@ -728,6 +746,20 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
         thread={selectedThread}
         activeTurns={activeTurnCount}
         queuedTurns={queuedTurns.length}
+      />
+
+      <CommandPalette
+        open={commandPaletteOpen}
+        onClose={() => setCommandPaletteOpen(false)}
+        onNavigate={(destination) => {
+          closeNavigation();
+          void ui.navigateTo(destination);
+        }}
+        onOpenSettings={(section) => {
+          closeNavigation();
+          ui.openSettings(section);
+        }}
+        onCreateThread={createThreadWithGuard}
       />
 
       {ui.settingsOpen ? (
