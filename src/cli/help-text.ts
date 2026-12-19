@@ -27,6 +27,8 @@ Subcommands:
   memory <list|show|add|remove> ...   Long-term memory in ~/.dirgha/memory
   avatar <list|create|show|...>       Local Avatars: versioned instructions,
                                       role templates, portable export/import
+  digest [--json] [--fixture|--file]  Engineering Chief of Staff digest: PRs,
+                                      runs, approvals, budgets, open questions
   skills <list|show|where|install>    Loadable skill packs + security scan
   desktop [--port=<n>] [--dev]        Desktop workbench (aliases: ui, workbench)
   history [query]                     Browse + search local chat history

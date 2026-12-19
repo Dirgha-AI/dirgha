@@ -1,5 +1,19 @@
 # Dirgha CLI - Changelog
 
+## [Unreleased]
+
+### Added
+
+- **Engineering Chief of Staff digest:** `dirgha digest` (alias
+  `dirgha chief-of-staff`) builds a deterministic digest of open PRs, agent
+  runs, approvals, Avatar budgets and open questions from structured source
+  adapters or offline fixtures (`--fixture`, `--file`, `--json`, `--since`,
+  `--previous`). Unavailable sources report explicit `unavailable` states with
+  `null` counts instead of invented numbers; empty states are explicit; deltas
+  are computed from a previous digest baseline. Includes an opt-in interval
+  schedule hook (off by default; `dirgha digest schedule status|enable|disable`)
+  and `docs/CHIEF-OF-STAFF.md`.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.

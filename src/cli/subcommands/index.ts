@@ -106,6 +106,7 @@ export const SUBCOMMAND_MANIFEST: readonly SubcommandManifestEntry[] = [
   entry("eval", async () => (await import("./eval.js")).evalSubcommand),
   entry("support", async () => (await import("./support.js")).supportSubcommand),
   entry("avatar", async () => (await import("./avatar.js")).avatarSubcommand),
+  entry("digest", async () => (await import("./digest.js")).digestSubcommand, ["chief-of-staff"]),
   entry("savvy", async () => (await import("./savvy.js")).savvySubcommand),
 ];
 
