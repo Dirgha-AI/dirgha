@@ -7,7 +7,7 @@ export interface AutomationRunDto {
   id: string;
   automationId: string;
   workspaceId: string;
-  status: "queued" | "running" | "succeeded" | "failed" | "skipped";
+  status: "queued" | "running" | "waiting" | "succeeded" | "failed" | "skipped" | "cancelled";
   trigger: string;
   runId: string | null;
   error: string | null;
@@ -24,6 +24,32 @@ export interface AutomationRunDto {
   checkpointSeq: number;
   checkpoint: unknown;
   updatedAt: string | null;
+  waitResult?: unknown;
+}
+
+export interface RunWaitDto {
+  id: string;
+  runId: string;
+  workspaceId: string;
+  signal: string;
+  kind: "signal" | "approval";
+  approvalId: string | null;
+  status: "waiting" | "resumed" | "expired" | "cancelled" | "refused";
+  resolution: string | null;
+  payload: unknown;
+  result: unknown;
+  expiresAt: string;
+  createdAt: string;
+  resolvedAt: string | null;
+}
+
+export interface WaitResume {
+  waitId: string;
+  signal: string;
+  kind: "signal" | "approval";
+  approvalId: string | null;
+  status: string;
+  payload: unknown;
 }
 
 export interface AutomationDto {
@@ -95,6 +121,8 @@ export interface ExecutorInput {
   checkpoint: unknown;
   onCheckpoint: CheckpointCallback;
   signal?: AbortSignal;
+  /** Present when this attempt resumes a run that was parked on a wait. */
+  resume?: WaitResume | null;
   /** Present only when this run executes a relay leg. */
   relay?: RelayLegContext | null;
   /** Clean per-leg workspace directory created by the runner for relay legs. */
@@ -108,6 +136,12 @@ export interface ExecutorResult {
   errorClass?: string;
   retryable?: boolean;
   retryAfterMs?: number;
+  /** Named durable signal to wait on instead of failing (with errorClass approval_required). */
+  signal?: string;
+  /** Approval bound to an approval wait; implies kind "approval". */
+  approvalId?: string;
+  /** Deadline for the wait in milliseconds (defaults to retryAfterMs or one hour). */
+  waitTimeoutMs?: number;
   /** Candidate artifact produced by a relay leg (falls back to `output`). */
   artifact?: { content: string; filename?: string };
 }
@@ -139,6 +173,18 @@ export interface RunnerApi {
   heartbeatRunner(runnerId: string, status: "online" | "busy" | "offline"): Promise<void>;
   /** Relay leg brief for a relay-bound run; null for non-relay runs. */
   getRelayLeg(runId: string): Promise<RelayLegContext | null>;
+  /** Park the run in `waiting` on a named signal or approval, clearing the lease. */
+  waitForSignal(
+    runId: string,
+    leaseToken: string,
+    body: {
+      signal?: string;
+      kind?: "signal" | "approval";
+      approvalId?: string;
+      expiresInMs?: number;
+      payload?: unknown;
+    },
+  ): Promise<{ run: AutomationRunDto; wait: RunWaitDto }>;
   /** Submit a relay candidate artifact; host evaluates, arbitrates and advances. */
   submitRelayArtifact(
     runId: string,
@@ -165,6 +211,7 @@ export type RunOutcome =
   | { outcome: "idle" }
   | { outcome: "succeeded"; runId: string; attempt: number; output?: string }
   | { outcome: "retried"; runId: string; attempt: number; error: string; errorClass?: string }
+  | { outcome: "waiting"; runId: string; attempt: number; waitId: string; signal: string; expiresAt: string }
   | { outcome: "failed"; runId: string; attempt: number; error: string; errorClass?: string }
   | { outcome: "lease_conflict"; runId: string }
   | { outcome: "aborted"; runId: string; attempt: number };

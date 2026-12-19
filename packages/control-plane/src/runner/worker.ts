@@ -23,6 +23,8 @@ import type {
   RunnerAvatar,
   RunnerConfig,
   RunnerExecutor,
+  RunWaitDto,
+  WaitResume,
 } from "./types.ts";
 
 const HTTP_CONFLICT_STATUS = 409;
@@ -31,6 +33,7 @@ const DEFAULT_HEARTBEAT_INTERVAL_MS = 15_000;
 const DEFAULT_POLL_INTERVAL_MS = 2_000;
 const MAX_ERROR_LENGTH = 500;
 const MAX_ERROR_CLASS_LENGTH = 80;
+const DEFAULT_WAIT_TIMEOUT_MS = 3_600_000;
 
 export class LeaseConflictError extends Error {
   status = HTTP_CONFLICT_STATUS;
@@ -335,6 +338,27 @@ export class HttpRunnerApi implements RunnerApi {
     }
   }
 
+  async waitForSignal(
+    runId: string,
+    leaseToken: string,
+    body: {
+      signal?: string;
+      kind?: "signal" | "approval";
+      approvalId?: string;
+      expiresInMs?: number;
+      payload?: unknown;
+    },
+  ): Promise<{ run: AutomationRunDto; wait: RunWaitDto }> {
+    const data = await this.request<{ run: AutomationRunDto; wait: RunWaitDto }>(
+      "POST",
+      this.workspacePath(`/automation-runs/${encodeURIComponent(runId)}/wait`),
+      { ...body, leaseToken },
+      leaseToken,
+    );
+    if (!data) throw new Error("wait_failed");
+    return data;
+  }
+
   async submitRelayArtifact(
     runId: string,
     leaseToken: string,
@@ -352,6 +376,20 @@ export class HttpRunnerApi implements RunnerApi {
       throw error;
     }
   }
+}
+
+function parseWaitResume(value: unknown): WaitResume | null {
+  if (typeof value !== "object" || value === null) return null;
+  const record = value as Record<string, unknown>;
+  if (typeof record.waitId !== "string" || typeof record.signal !== "string") return null;
+  return {
+    waitId: record.waitId,
+    signal: record.signal,
+    kind: record.kind === "approval" ? "approval" : "signal",
+    approvalId: typeof record.approvalId === "string" && record.approvalId.length > 0 ? record.approvalId : null,
+    status: typeof record.status === "string" ? record.status : "resumed",
+    payload: record.payload,
+  };
 }
 
 type ExecutionSettled =
@@ -507,6 +545,7 @@ export class DurableRunner {
       timer.unref?.();
 
       let seq = Math.max(run.checkpointSeq ?? 0, 0);
+      let latestCheckpoint: unknown = run.checkpoint;
       seq += 1;
       try {
         await this.api.checkpoint(run.id, leaseToken, seq, {
@@ -581,6 +620,7 @@ export class DurableRunner {
         const explicitSeq = args.length >= 2 && typeof args[0] === "number" ? args[0] : null;
         const state = args.length >= 2 && explicitSeq !== null ? args[1] : args[0];
         seq = explicitSeq !== null ? Math.max(seq + 1, Math.floor(explicitSeq)) : seq + 1;
+        latestCheckpoint = state;
         try {
           await this.api.checkpoint(run.id, leaseToken, seq, state);
         } catch (error) {
@@ -618,6 +658,7 @@ export class DurableRunner {
                 checkpoint: run.checkpoint,
                 onCheckpoint,
                 signal: controller.signal,
+                ...(parseWaitResume(run.waitResult) ? { resume: parseWaitResume(run.waitResult) } : {}),
                 ...(relay ? { relay, workspaceDir: relayWorkspaceDir ?? undefined } : {}),
               })
               .then(
@@ -721,25 +762,70 @@ export class DurableRunner {
       } else {
         const result = raced.result;
         if (result.status === "failed" && result.errorClass === "approval_required") {
-          // Durable wait: record the waiting checkpoint and requeue as a
-          // retryable approval_required failure so the run awaits approval.
+          // Durable wait: park the run in `waiting` on a named signal or
+          // approval instead of failing. The lease is cleared by the control
+          // plane, the attempt count is untouched, and no retry backoff is
+          // burned while a human decides.
+          const approvalId =
+            typeof result.approvalId === "string" && result.approvalId.trim().length > 0
+              ? result.approvalId.trim()
+              : undefined;
+          const signal =
+            (typeof result.signal === "string" && result.signal.trim().length > 0
+              ? result.signal.trim()
+              : approvalId
+                ? `approval:${approvalId}`
+                : "approval");
+          const kind = approvalId ? "approval" : "signal";
+          const timeoutCandidate =
+            typeof result.waitTimeoutMs === "number" && Number.isFinite(result.waitTimeoutMs) && result.waitTimeoutMs >= 0
+              ? result.waitTimeoutMs
+              : typeof result.retryAfterMs === "number" && Number.isFinite(result.retryAfterMs) && result.retryAfterMs >= 0
+                ? result.retryAfterMs
+                : DEFAULT_WAIT_TIMEOUT_MS;
+          const expiresInMs = Math.max(1000, Math.floor(timeoutCandidate || DEFAULT_WAIT_TIMEOUT_MS));
           seq += 1;
+          const priorCheckpoint =
+            typeof latestCheckpoint === "object" && latestCheckpoint !== null && !Array.isArray(latestCheckpoint)
+              ? (latestCheckpoint as Record<string, unknown>)
+              : {};
           try {
             await this.api.checkpoint(run.id, leaseToken, seq, {
+              ...priorCheckpoint,
               phase: "waiting",
               errorClass: "approval_required",
+              signal,
+              ...(approvalId ? { approvalId } : {}),
             });
           } catch (checkpointError) {
             if (!(checkpointError instanceof LeaseConflictError)) throw checkpointError;
           }
-          error = result.error ?? "approval_required";
-          errorClass = "approval_required";
-          retryable = true;
-        } else {
-          error = result.error ?? "executor_failed";
-          errorClass = result.errorClass ?? "executor";
-          retryable = result.retryable === true;
+          stopHeartbeat();
+          let waited: { run: AutomationRunDto; wait: RunWaitDto };
+          try {
+            waited = await this.api.waitForSignal(run.id, leaseToken, {
+              signal,
+              kind,
+              ...(approvalId ? { approvalId } : {}),
+              expiresInMs,
+              payload: { error: result.error ?? "approval_required" },
+            });
+          } catch (waitError) {
+            if (waitError instanceof LeaseConflictError) return { outcome: "lease_conflict", runId: run.id };
+            throw waitError;
+          }
+          return {
+            outcome: "waiting",
+            runId: run.id,
+            attempt: run.attempt,
+            waitId: waited.wait.id,
+            signal,
+            expiresAt: waited.wait.expiresAt,
+          };
         }
+        error = result.error ?? "executor_failed";
+        errorClass = result.errorClass ?? "executor";
+        retryable = result.retryable === true;
         if (
           typeof result.retryAfterMs === "number" &&
           Number.isFinite(result.retryAfterMs) &&

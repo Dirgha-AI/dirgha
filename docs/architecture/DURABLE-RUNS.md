@@ -18,6 +18,12 @@ The existing status CHECK is kept unchanged:
 ```
 queued ──claim──▶ running ──complete succeeded──▶ succeeded
   ▲                 │
+  │                 ├──wait (named signal / approval)──▶ waiting
+  │                 │                                     │
+  │                 │                     signal/approve──┴──▶ queued (attempt unchanged)
+  │                 │                     expiry───────────▶ queued (attempt unchanged)
+  │                 │                     cancel───────────▶ cancelled
+  │                 │
   │                 ├──complete failed (retryable, attempt < max_attempts)──▶ queued
   │                 ├──complete failed (non-retryable or at max_attempts)──▶ failed
   │                 │
@@ -25,10 +31,13 @@ queued ──claim──▶ running ──complete succeeded──▶ succeeded
                     └──lease expires──┘  attempt >= max_attempts: failed (error = lease_expired)
 ```
 
-`skipped` remains a valid stored status but no transition in this slice enters
-it. `attempt` starts at 0, increments on every claim and is retained across a
-reclaim; `max_attempts` defaults to 3. A new queued row has
-`checkpoint_seq = 0`, `checkpoint = null` and lease fields null.
+`skipped` remains a valid stored status but no transition enters it.
+Cancellation from `queued`, `running` or `waiting` enters the terminal
+`cancelled` status. `attempt` starts at 0, increments on the first claim of a
+work attempt and is retained across a reclaim and across durable waits;
+resuming from `waiting` does not increment it. `max_attempts` defaults to 3. A
+new queued row has `checkpoint_seq = 0`, `checkpoint = null` and lease fields
+null.
 
 ## Lease fencing
 
@@ -81,6 +90,52 @@ Default backoffs are 30 s after attempt 1, 60 s after attempt 2, 120 s after
 attempt 3 and so on, capped at one hour. An explicit `retryAfterMs` overrides
 the exponential delay and is still capped at one hour.
 
+## Durable waits and signals
+
+A run can park in `waiting` on a named signal or on an approval instead of
+failing and burning an attempt. Two forward-only tables store the state:
+
+- `automation_run_waits` — one row per wait: `signal`, `kind` (`signal` or
+  `approval`), optional `approval_id`, `status` (`waiting`, `resumed`,
+  `expired`, `cancelled`, `refused`), `resolution`, `payload_json`,
+  `result_json`, `expires_at`, `created_at`, `resolved_at`. A partial unique
+  index allows at most one `waiting` row per run.
+- `automation_run_signals` — idempotent delivery log keyed by
+  `(workspace_id, idempotency_key)`, recording the wait, signal name, payload,
+  outcome (`resumed`, `terminated`, `expired`) and timestamp.
+
+Entering a wait requires an active lease, appends a `waiting` event, clears
+the lease and sets `status = 'waiting'`; `attempt` is unchanged. Resuming via a
+signal or approval wake sets a `resume_without_attempt` flag on the run, which
+the next claim consumes without incrementing `attempt`. The claimed run carries
+`waitResult` (`{ waitId, signal, kind, approvalId, status, payload }`) so the
+executor can continue from the work checkpoint (the waiting checkpoint merges
+the prior checkpoint state instead of discarding it).
+
+Signal delivery is idempotent: replaying the same `idempotencyKey` for the
+same run and signal returns the prior result with `duplicate: true` and changes
+nothing; reusing the key for a different run or signal is `409
+signal_conflict`. Unknown signals are `404 wait_not_found`; a signal arriving
+after the wait deadline records `wait_expired`, wakes the run with an expired
+result and returns `409 wait_expired`; a signal for an already closed wait is
+`409 wait_resolved`.
+
+Approval waits are bounded by the approval's own `expires_at` (the earlier of
+the requested deadline and the approval window). A recorded approval decision
+wakes bound runs: `approve` resumes the run with `{ decision: "approve" }`
+without consuming an attempt, `refuse` terminates the run as `failed`
+(`error = "approval_refused"`), and approval expiry wakes the run with an
+expired decision so the executor can fail closed. Pending approvals are expired
+and their waits woken by the approvals service, the ACP/MCP gates and the
+automation sweep.
+
+Cancellation (`POST …/cancel`) closes any active wait as `cancelled`, clears
+the lease and marks the run terminal `cancelled`; a second cancel is
+idempotent and cancelling a terminal run is `409 run_conflict`. Waiting runs
+have no lease, so the reaper never expires them; their waits are woken by
+`expireApprovalsAndWakeWaits` or `sweepExpiredWaits` (both run from the
+scheduler sweep and can be called directly with a fake clock in tests).
+
 ## Reaper and scheduler
 
 `sweepExpiredAutomationRuns(repo, nowIso)` scans every workspace for
@@ -104,8 +159,9 @@ and never kills the timer. The sweep is also exported for tests and callers.
 `(run_id, seq)`. Every transition appends an event with
 `seq = COALESCE(MAX(seq), 0) + 1` inside the same transaction as the state
 update. Event kinds are `claimed`, `heartbeat`, `checkpoint`, `succeeded`,
-`failed`, `retry` and `lease_expired`. Existing runs created before this slice
-have no backfilled events.
+`failed`, `retry`, `lease_expired`, `waiting`, `signaled`, `wait_expired`,
+`wait_cancelled` and `cancelled`. Existing runs created before this slice have
+no backfilled events.
 
 The event wire shape is `{ id, runId, seq, kind, data, createdAt }` with `data`
 parsed from `data_json`. `lease_token_hash` is never included.
@@ -140,27 +196,47 @@ POST /api/v1/workspaces/:wid/automation-runs/:rid/complete
 
 GET /api/v1/workspaces/:wid/automation-runs/:rid/events
 → 200 { "run": { ... }, "events": [ { "id", "runId", "seq", "kind", "data", "createdAt" } ] }
+
+POST /api/v1/workspaces/:wid/automation-runs/:rid/wait
+{ "leaseToken": "...", "signal": "human-go", "expiresInMs": 60000 }
+{ "leaseToken": "...", "approvalId": "apr_...", "expiresInMs": 60000 }
+→ 201 { "run": { "status": "waiting", ... }, "wait": { "id", "signal", "kind", "status", "expiresAt", ... } }
+
+POST /api/v1/workspaces/:wid/automation-runs/:rid/signal
+{ "signal": "human-go", "idempotencyKey": "sig-1", "payload": { "answer": 42 } }
+→ 200 { "delivered": true, "duplicate": false, "outcome": "resumed", "run", "wait", "signal" }
+→ 200 { "delivered": false, "duplicate": true, "outcome": "resumed", "run", "wait", "signal" }
+
+POST /api/v1/workspaces/:wid/automation-runs/:rid/cancel
+{ "reason": "operator cancelled" }
+→ 200 { "run": { "status": "cancelled", ... }, "wait": { ... } | null }
+
+GET /api/v1/workspaces/:wid/automation-runs/:rid/waits
+→ 200 { "run": { ... }, "waits": [ ... ], "signals": [ ... ] }
 ```
 
 `leaseMs` (claim) and `extendMs` (heartbeat) are integers from 1000 to
 3,600,000, defaulting to 60,000. `complete.status` is `succeeded` or `failed`.
 Run DTOs carry `attempt`, `maxAttempts`, `leaseOwner` (null unless running),
 `leaseExpiresAt`, `heartbeatAt`, `nextAttemptAt`, `checkpointSeq`,
-`checkpoint` and `updatedAt`, alongside the existing fields.
+`checkpoint`, `updatedAt`, `resumeWithoutAttempt` and `waitResult`, alongside
+the existing fields. `expiresInMs` on wait is an integer from 1,000 to
+604,800,000 (default 3,600,000).
 
 ## Relation to the runner and fleet work
 
-E4's remote runner is expected to claim automation runs through this contract,
-heartbeat while working, checkpoint progress and complete with a retryable or
-terminal failure. E12's fleet durability work adds durable waits and a web
-dashboard on top of the same journal and lease rules; the database schema
+The remote runner claims automation runs through this contract, heartbeats
+while working, checkpoints progress and completes with a retryable or terminal
+failure. An `approval_required` executor result parks the run with
+`POST …/wait` (using the executor's `approvalId` or `signal`) and returns a
+`waiting` outcome instead of a failed completion; on resume the runner passes
+the `resume` result and the preserved checkpoint to the executor. Durable
+waits and signals live on the same journal and lease rules; the database schema
 stays forward-only.
 
 ## Non-goals in this slice
 
 - No workflow DSL, graph execution, scheduling language or conditional steps.
-- No agent execution runtime is wired here; runs are not actually executed.
-- No new run statuses or changes to the existing status CHECK.
 - No event backfill for runs created before this migration.
 - No cross-workspace claiming, no lease stealing before expiry and no
   multi-writer coordination beyond SQLite's single-writer transaction.

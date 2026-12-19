@@ -433,7 +433,7 @@ describe("Avatars Wave 2 acceptance", () => {
     );
     assert.equal(waitQueued.status, 202);
     const waitOutcome = await runner.runOnce();
-    assert.equal(waitOutcome.outcome, "retried");
+    assert.equal(waitOutcome.outcome, "waiting");
     const waitRuns = await api<{ runs: AutomationRunDto[] }>(
       base,
       "GET",
@@ -442,9 +442,9 @@ describe("Avatars Wave 2 acceptance", () => {
     );
     assert.equal(waitRuns.status, 200);
     const waitRun = waitRuns.body.runs[0];
-    assert.equal(waitRun?.status, "queued");
-    assert.equal(waitRun?.attempt, 1);
-    assert.ok(waitRun?.nextAttemptAt);
+    assert.equal(waitRun?.status, "waiting");
+    assert.equal(waitRun?.attempt, 1, "waiting must not consume an attempt");
+    assert.equal(waitRun?.nextAttemptAt, null);
     const waitEvents = await api<{ events: AutomationRunEventDto[] }>(
       base,
       "GET",
@@ -453,6 +453,6 @@ describe("Avatars Wave 2 acceptance", () => {
     );
     assert.equal(waitEvents.status, 200);
     assert.ok(waitEvents.body.events.some((event) => event.kind === "checkpoint"));
-    assert.ok(waitEvents.body.events.some((event) => event.kind === "retry"));
+    assert.ok(waitEvents.body.events.some((event) => event.kind === "waiting"));
   });
 });
