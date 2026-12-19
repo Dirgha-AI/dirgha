@@ -1,5 +1,49 @@
 # Dirgha CLI - Changelog
 
+## [Unreleased] - 2026-12-19
+
+### Changed
+
+- **Lab trust hardening (LB4).** Ed25519 (`ed25519-v1`) is now the default
+  signing scheme for campaign evidence, shadow/supervised/campaign runs, fleet
+  release manifests and audit exports. Sealing or exporting without a valid
+  Ed25519 key fails closed.
+- **Behavior change:** unsigned `unsigned-dev` evidence/audit exports are
+  rejected by default everywhere. `verifyCampaignBundle`, SDK
+  `verifyEvidenceFile`, `dirgha lab verify`, the Lab console and the Lab module
+  require explicit opt-in (`allowUnsigned: true`, CLI `--allow-unsigned`, or
+  console `--allow-unsigned`); accepted unsigned artifacts are labelled
+  development-only (`trust: "unsigned-dev"`). Existing development tests and
+  reference requests that assumed unsigned defaults now pass an explicit
+  `{ scheme: "unsigned-dev" }` seal or an Ed25519 key.
+- Fleet releases now use Ed25519 signatures instead of shared-key HMAC.
+  Legacy `hmac-sha256-dev` sealing/verification requires explicit
+  `allowLegacyHmac: true` (CLI `--allow-legacy-hmac`) and remains
+  development-only. Fleet CLI env vars changed to
+  `DIRGHA_FLEET_PRIVATE_KEY(_FILE)` / `DIRGHA_FLEET_PUBLIC_KEY(_FILE)` /
+  `DIRGHA_FLEET_TRUST_STORE`; keys can also be passed as flags.
+
+### Added
+
+- Offline Ed25519 trust store (`dirgha.lab.trust-store/1`) with `active`,
+  `retired` and `revoked` keys plus validity windows for key rotation, shared
+  by evidence, fleet and audit verification (`validateTrustStore`,
+  `resolveTrustedEd25519Keys`).
+- Optional `key_id` bound into campaign receipts, fleet release envelopes and
+  signed audit manifests.
+- Signed audit exports (`exportAuditLog(..., { signingKey, keyId })`) with an
+  `anchorHook` that binds an external anchor record to the manifest digest;
+  `verifyAuditExport` checks signature, trust store and anchor binding.
+- Offline verifier CLI `dirgha-lab-verify` (`auto|evidence|fleet|audit`) plus
+  `dirgha lab verify` options `--public-key`, `--trust-store`, `--key-id`,
+  `--hmac-key` and `--allow-unsigned`.
+- LB4 tests: tamper/reorder/truncate matrix, unsigned rejected by default,
+  explicit development opt-in, trust-store rotation/revocation, deterministic
+  Ed25519 vectors, and cross-verification of evidence/fleet/audit with domain
+  separation.
+- Documentation: `docs/lab/TRUST-AND-VERIFICATION.md` and updated Lab
+  READMEs/operations guides.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.
