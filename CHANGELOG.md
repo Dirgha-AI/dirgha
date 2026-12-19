@@ -1,5 +1,33 @@
 # Dirgha CLI - Changelog
 
+## [2.2.3] - 2026-12-19
+
+Patch release. Design polish and SDK type resync.
+
+### Added
+
+- Shared warm-mono design tokens (`design/tokens.json`) with a generator
+  (`scripts/build-design-tokens.mjs`, `--check` drift gate) and CLI
+  `mono-dark` / `mono-light` themes available in `/theme`.
+- Desktop command palette (Ctrl/Cmd+K) built on cmdk 1.1.1 (MIT) inside the
+  existing accessible `Dialog` primitive: focus trap, Escape stack, focus
+  restore, sidebar shortcut.
+- Desktop Avatar usage budget meter on the Avatars hub.
+
+### Fixed
+
+- `packages/sdk/src/generated.ts` regenerated from the live route table
+  (193 paths, API 2.2.3): the committed types had drifted behind the relay
+  artifact route; `npm run sdk:check` now passes against the served
+  OpenAPI document.
+
+### Verified
+
+- CLI jitter/flicker suites green (render loop, flush throttling and
+  terminal-size handling untouched).
+- Root build, pack smoke and pack hygiene pass; control-plane typecheck 0;
+  desktop tsc 0 with targeted Avatars/CommandPalette tests green.
+
 ## [2.2.2] - 2026-12-19
 
 Patch release. Fixes the lockfile root-version bump so `npm ci` installs cleanly.
