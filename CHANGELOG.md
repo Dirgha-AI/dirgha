@@ -1,5 +1,31 @@
 # Dirgha CLI - Changelog
 
+## [Unreleased]
+
+### Added
+
+- **Lab LB1 driver boundary + SiLA 2 adapter:** `LabDriverAdapter` interface
+  (`connect`, `capabilities`, `descriptors`, `execute`, `status`, `disconnect`)
+  over the frozen `LabDriver` contract; clean-room `Sila2Driver` protocol client
+  over an injectable `Sila2Transport` with a guarded HTTP frame transport;
+  optional `PyLabRobotDriver` backend detection via a local Python probe with
+  honest `unavailable` when absent; fixture-backed SiLA 2 conformance test.
+- `docs/lab/DRIVERS.md` documenting the adapter boundary, shadow no-call rule,
+  supervised physical opt-in, and driver verification commands.
+
+### Changed
+
+- Supervised workcell physical actions on `provenance: "real"` drivers or
+  workcells now fail closed unless `allow_physical_execution: true` is supplied;
+  approved runs pass `approval_ref` through the driver execute context.
+- Opentrons `run_protocol` refusal keeps the named reason
+  `RUN_PROTOCOL_UNSUPPORTED` until separately reviewed.
+
+### Verified
+
+- Targeted offline lab suites (drivers, conformance, shadow, supervised) and
+  root `tsc --noEmit` pass with no hardware or live network.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.

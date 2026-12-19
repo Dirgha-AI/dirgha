@@ -26,6 +26,8 @@ export interface SupervisedAssayInput {
   readonly approval_ref: string;
   readonly protocol: LabProtocol;
   readonly workcell: LabWorkcell;
+  /** Explicit opt-in required before physical actions run on real drivers. */
+  readonly allow_physical_execution?: boolean;
   readonly controls?: readonly ThermostabilityControlInput[];
   readonly agent?: string;
   readonly seal?: CampaignSealOptions;
@@ -139,11 +141,23 @@ export class SupervisedWorkcell {
 
       for (const action of compiled.protocol.actions) {
         const driver = this.registry.getDriver(action.instrument_id);
-        if (action.effect === "physical" && driver.mode !== "supervised") {
-          return this.failure(input.campaign_id, errors, `driver ${action.instrument_id} is not in supervised mode`, compiled.protocol, simulation);
+        if (action.effect === "physical") {
+          if (driver.mode !== "supervised") {
+            return this.failure(input.campaign_id, errors, `driver ${action.instrument_id} is not in supervised mode`, compiled.protocol, simulation);
+          }
+          const driverProvenance = driver.capabilities().provenance;
+          if ((driverProvenance === "real" || input.workcell.provenance === "real") && input.allow_physical_execution !== true) {
+            return this.failure(
+              input.campaign_id,
+              errors,
+              `physical execution on real hardware requires allow_physical_execution opt-in (action ${action.id})`,
+              compiled.protocol,
+              simulation,
+            );
+          }
         }
         evidence.append("action_started", { action_id: action.id, instrument_id: action.instrument_id, capability: action.capability });
-        const result = await driver.execute(action);
+        const result = await driver.execute(action, { approval_ref: input.approval_ref });
         if (result.status !== "succeeded") {
           evidence.append("action_failed", { action_id: action.id, error: result.error ?? { code: "UNKNOWN", message: "driver failed" } });
           return this.failure(input.campaign_id, errors, `action ${action.id} failed: ${result.error?.code ?? "UNKNOWN"}`, compiled.protocol, simulation);

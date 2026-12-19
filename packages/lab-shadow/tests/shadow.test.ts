@@ -16,6 +16,7 @@ import {
   type LabProtocol,
   type LabWorkcell,
 } from "../../lab-contracts/src/index.js";
+import { Sila2Driver, type Sila2RequestFrame, type Sila2ResponseFrame, type Sila2Transport } from "../../lab-drivers/src/index.js";
 import { ResourceScheduler, WorkcellRegistry } from "../../lab-ops/src/index.js";
 import { ShadowWorkcell } from "../src/index.js";
 
@@ -162,5 +163,38 @@ describe("ShadowWorkcell", () => {
     const report = await shadow.run({ campaign_id: "", protocol: protocol(), workcell: workcell() });
     expect(report.ok).toBe(false);
     expect(report.errors).toContain("campaign_id must be a non-empty string");
+  });
+
+  it("keeps a shadow-mode SiLA 2 adapter transport silent across the whole run", async () => {
+    const frames: Sila2RequestFrame[] = [];
+    const spy: Sila2Transport = {
+      async send(frame: Sila2RequestFrame): Promise<Sila2ResponseFrame> {
+        frames.push(frame);
+        return { status: "ok", payload: {} };
+      },
+    };
+    const driver = new Sila2Driver({
+      endpoint: "https://sila.example",
+      instrument_id: "reader-1",
+      kind: "plate_reader",
+      transport: spy,
+      clock: () => NOW,
+      descriptors: [{ name: "measure", effect: "read", risk: "low", reversible: true }],
+      calibration: {
+        instrument_id: "reader-1",
+        status: "valid",
+        calibrated_at: NOW.toISOString(),
+        valid_until: "2027-01-01T00:00:00Z",
+      },
+    });
+    const registry = new WorkcellRegistry();
+    await registry.register(driver);
+    const scheduler = new ResourceScheduler();
+    const shadow = new ShadowWorkcell(registry, scheduler, () => NOW);
+    const report = await shadow.run({ campaign_id: "campaign-sila-shadow", protocol: protocol(), workcell: workcell() });
+    expect(report.ok).toBe(true);
+    expect(driver.mode).toBe("shadow");
+    expect(frames).toEqual([]);
+    expect(scheduler.listForInstrument("reader-1")[0]?.state).toBe("released");
   });
 });
