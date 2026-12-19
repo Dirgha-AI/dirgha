@@ -1,5 +1,29 @@
 # Dirgha CLI - Changelog
 
+## [Unreleased] - 2026-12-19
+
+### Added
+
+- Lab operations console report viewer: `/api/report` artifact adapter for
+  campaign evidence bundles, protocols and generic artifacts; evidence report
+  with receipt summary, attached artifacts and ordered campaign/run timeline;
+  protocol viewer with ordered steps, hazards and stop conditions.
+- Fail-closed evidence badge rule: green only for verified signed schemes
+  (`hmac-sha256-dev`, `ed25519-v1`); unsigned, failed, tampered and unavailable
+  bundles are never green. Optional in-memory verification keys for the server
+  are never echoed to clients.
+- Offline-only inline UI with keyboard navigation (`/`, `Escape`, arrow keys
+  between report buttons), live regions, focus handling, responsive CSS and
+  captured 320/768/1440 px screenshots in `docs/lab/screenshots/`.
+
+### Verified
+
+- `npx vitest run --config vitest.offline.config.ts packages/lab-console/tests`
+  (35 passed, 2 files) including badge, adapter, read-only/no-auth, jsdom UI,
+  keyboard/a11y and screenshot-width checks.
+- Root and package TypeScript checks pass; capture script reports zero axe
+  violations (0 serious/critical) and no horizontal overflow at all widths.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.
