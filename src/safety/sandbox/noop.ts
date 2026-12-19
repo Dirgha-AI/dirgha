@@ -24,6 +24,7 @@ export interface RunDirectExtras {
 }
 
 const NOOP_CAPABILITIES: SandboxCapabilities = {
+  isolation: 'none',
   fsIsolation: false,
   networkDeny: false,
   pidsCap: false,

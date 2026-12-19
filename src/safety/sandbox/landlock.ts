@@ -14,6 +14,7 @@ import type { SandboxAdapter, SandboxCapabilities, SandboxDescriptor, SandboxExe
 import { BwrapSandbox } from './bwrap.js';
 
 const LANDLOCK_STUB_CAPABILITIES: SandboxCapabilities = {
+  isolation: 'none',
   fsIsolation: false,
   networkDeny: false,
   pidsCap: false,

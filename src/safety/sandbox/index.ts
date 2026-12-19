@@ -6,6 +6,7 @@ export * from './noop.js';
 export * from './seatbelt.js';
 export * from './landlock.js';
 export * from './bwrap.js';
+export * from './microvm.js';
 export * from './windows.js';
 export * from './select.js';
 export * from './policy.js';

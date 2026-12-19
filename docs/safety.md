@@ -72,16 +72,17 @@ is denied by default; `auto` allows an explicit opt-in
 denies network. Unknown adapter names or unknown adapter platforms/tiers are
 configuration errors and fail closed.
 
-The adapter capability matrix exposes five tiers with honest runtime
-availability and reason:
+The adapter capability matrix exposes six tiers with honest runtime
+availability, isolation boundary strength, and reason:
 
-| Tier | FS isolation | Network deny | pids/memory caps | seccomp | Snapshot |
-|---|---|---|---|---|---|
-| `off` (noop) | no | no | no | no | no |
-| `bwrap` (Linux) | yes | yes | cgroup v2 where available | x86_64/aarch64 | no |
-| `seatbelt` (macOS) | yes | yes | no | no | no |
-| `landlock-stub` (Linux) | unavailable (native helper not shipped) | — | — | — | — |
-| `windows-unavailable` | unavailable (no JobObject helper) | — | — | — | — |
+| Tier | Isolation | FS isolation | Network deny | pids/memory caps | seccomp | Snapshot |
+|---|---|---|---|---|---|---|
+| `off` (noop) | none | no | no | no | no | no |
+| `bwrap` (Linux) | process-level | yes | yes | cgroup v2 where available | x86_64/aarch64 | no |
+| `seatbelt` (macOS) | process-level | yes | yes | no | no | no |
+| `microvm` (Linux) | VM-grade | yes | yes | yes | no (guest kernel) | yes |
+| `landlock-stub` (Linux) | none | unavailable (native helper not shipped) | — | — | — | — |
+| `windows-unavailable` | none | unavailable (no JobObject helper) | — | — | — | — |
 
 The Linux bwrap tier mounts the host filesystem read-only, overlays private
 `/tmp`, `/proc` and `/dev`, bind-mounts only the declared writable workdir
@@ -101,12 +102,53 @@ API keys are not passed; explicit executor `env` entries remain), and a
 non-zero exit, timeout, abort or unavailable adapter is reported as a failed
 run rather than retried unsandboxed.
 
+### Local microVM tier and snapshot/restore
+
+`microvm` is a VM-grade tier behind the same `SandboxAdapter` interface. A
+guest kernel is separate from the host kernel, unlike the process-level
+`bwrap` and `seatbelt` tiers. Host requirements are Linux, a readable/writable
+`/dev/kvm`, and an installed provider binary (`DIRGHA_MICROVM_BIN`, default
+`dirgha-microvm` on `PATH`). Detection checks filesystem access bits only and
+never executes the binary. When KVM or the provider binary is absent,
+`describe()` reports `available: false` with the concrete reason.
+
+An explicit microVM request (`DIRGHA_SANDBOX=microvm` or
+`selectSandbox("microvm")`) fails closed with a named
+`MicroVmUnavailableError`/unavailable error and never silently falls back to
+bwrap. Auto-detection prefers an available microVM on Linux and may fall
+through to the process-level tiers only when it is unavailable.
+
+The microVM tier implements the snapshot/restore contract:
+
+- `snapshot(workspace)` returns a snapshot `{ id, workspace, createdAt }`,
+  capturing the workspace tree and its environment (from `boot(workspace, env)`
+  or an explicit `{ env }` option);
+- `destroy(id)` releases a live instance (removing its workspace) or a stored
+  snapshot;
+- `restore(id)` creates a fresh workspace with the snapshotted files and env
+  preserved, returns the measured `bootMs`, and registers it for later
+  snapshot/destroy calls.
+
+Boot/restore measurements flow through an optional `onBootMeasured` hook and
+`getBootMetrics()` (p50/p95/max against a 2000 ms p95 budget for reporting).
+`FakeMicroVmProvider` is an in-process, filesystem-backed provider for CI and
+tests that exercises these semantics without KVM. `CliMicroVmProvider` shells
+out to the provider binary with `shell: false`, a hard timeout (30 s default,
+capped), bounded output, and a JSON request/response protocol over stdin/stdout
+so environment values do not appear in argv. The provider binary is not
+bundled; snapshots in this slice preserve workspace files and environment, not
+guest memory.
+
 **Limits.** bwrap and Seatbelt are process-level isolation sharing the host
 kernel; they are not a VM/microVM boundary and are not marketed as safe for
 hostile multi-tenant code. `landlock-stub` and `windows-unavailable` report
-unavailable rather than claiming containment. There is no egress domain
-allowlist/proxy, no per-session secret broker, no filesystem/memory snapshot
-or restore, and no microVM tier yet; those remain separate work.
+unavailable rather than claiming containment. The microVM tier requires an
+external provider binary and KVM, and like any sandbox still needs host
+hardening and patching; its boot-time budget has a measurement hook and fake
+provider coverage but no KVM-host/ARM/x86 CI run is claimed here. There is no
+egress domain allowlist/proxy and no per-session secret broker; snapshot/restore
+is microVM-only (process-level tiers report `snapshot: false`). Those remain
+separate work.
 
 ## Privacy
 

@@ -127,6 +127,7 @@ export class BwrapSandbox implements SandboxAdapter {
       cgroup.available &&
       (this.limits.pidsMax !== undefined || this.limits.memoryMaxMb !== undefined);
     return {
+      isolation: 'process',
       fsIsolation: true,
       networkDeny: true,
       pidsCap: cgroupCaps && this.limits.pidsMax !== undefined,

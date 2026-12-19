@@ -17,6 +17,7 @@ import { runDirect } from "./noop.js";
 const SANDBOX_EXEC = "/usr/bin/sandbox-exec";
 
 const SEATBELT_CAPABILITIES: SandboxCapabilities = {
+  isolation: 'process',
   fsIsolation: true,
   networkDeny: true,
   pidsCap: false,

@@ -22,6 +22,7 @@ import {
 } from "../index.js";
 import type { SandboxAdapter, SandboxExecOptions } from "../iface.js";
 import { BwrapSandbox, buildBwrapArgs } from "../bwrap.js";
+import { MicroVmSandbox } from "../microvm.js";
 import { createCgroupLease, detectCgroupV2 } from "../cgroup.js";
 import { buildSeccompFilter, seccompProfile, seccompSupported } from "../seccomp.js";
 import { selectSandbox } from "../select.js";
@@ -80,15 +81,17 @@ afterEach(() => {
 });
 
 describe("capability matrix", () => {
-  it("exposes exactly the five v2 tiers with declared capability ceilings", () => {
+  it("exposes exactly the six tiers with declared capability ceilings", () => {
     expect([...SANDBOX_TIERS]).toEqual([
       "off",
       "bwrap",
       "seatbelt",
+      "microvm",
       "landlock-stub",
       "windows-unavailable",
     ]);
     expect(SANDBOX_CAPABILITY_MATRIX.off).toEqual({
+      isolation: "none",
       fsIsolation: false,
       networkDeny: false,
       pidsCap: false,
@@ -97,6 +100,7 @@ describe("capability matrix", () => {
       snapshot: false,
     });
     expect(SANDBOX_CAPABILITY_MATRIX.bwrap).toMatchObject({
+      isolation: "process",
       fsIsolation: true,
       networkDeny: true,
       pidsCap: true,
@@ -105,12 +109,22 @@ describe("capability matrix", () => {
       snapshot: false,
     });
     expect(SANDBOX_CAPABILITY_MATRIX.seatbelt).toMatchObject({
+      isolation: "process",
       fsIsolation: true,
       networkDeny: true,
       pidsCap: false,
       memoryCap: false,
       seccomp: false,
       snapshot: false,
+    });
+    expect(SANDBOX_CAPABILITY_MATRIX.microvm).toEqual({
+      isolation: "vm",
+      fsIsolation: true,
+      networkDeny: true,
+      pidsCap: true,
+      memoryCap: true,
+      seccomp: false,
+      snapshot: true,
     });
     expect(SANDBOX_CAPABILITY_MATRIX["landlock-stub"].fsIsolation).toBe(false);
     expect(SANDBOX_CAPABILITY_MATRIX["windows-unavailable"].fsIsolation).toBe(false);
@@ -126,6 +140,10 @@ describe("capability matrix", () => {
     expect(matrix.bwrap.reason).toMatch(/bubblewrap binary not found/);
     expect(matrix.seatbelt.available).toBe(false);
     expect(matrix.seatbelt.reason).toMatch(/sandbox-exec/);
+    expect(matrix.microvm.available).toBe(false);
+    expect(matrix.microvm.reason).toMatch(/KVM device .* not readable/);
+    expect(matrix.microvm.reason).toMatch(/provider binary/);
+    expect(matrix.microvm.capabilities.isolation).toBe("vm");
     expect(matrix["landlock-stub"].available).toBe(false);
     expect(matrix["landlock-stub"].reason).toMatch(/native Landlock helper not shipped/i);
     expect(matrix["windows-unavailable"].available).toBe(false);
@@ -133,7 +151,9 @@ describe("capability matrix", () => {
     // Runtime capabilities must never exceed the declared ceiling.
     for (const tier of SANDBOX_TIERS) {
       const ceiling = SANDBOX_CAPABILITY_MATRIX[tier];
+      expect(matrix[tier].capabilities.isolation).toBe(ceiling.isolation);
       for (const key of Object.keys(ceiling) as Array<keyof typeof ceiling>) {
+        if (typeof ceiling[key] !== "boolean") continue;
         if (matrix[tier].capabilities[key]) expect(ceiling[key]).toBe(true);
       }
     }
@@ -141,7 +161,8 @@ describe("capability matrix", () => {
 
   it("capabilitiesForTier fails closed on an unknown tier", () => {
     expect(() => capabilitiesForTier("docker" as never)).toThrow(/Unknown sandbox tier/);
-    expect(() => sandboxAdapterForTier("microvm" as never)).toThrow(/Unknown sandbox tier/);
+    expect(() => sandboxAdapterForTier("container" as never)).toThrow(/Unknown sandbox tier/);
+    expect(sandboxAdapterForTier("microvm")).toBeInstanceOf(MicroVmSandbox);
   });
 });
 
@@ -161,7 +182,7 @@ describe("unknown adapter fails closed", () => {
   it("describeSandboxAdapter rejects an adapter with an unknown tier", async () => {
     const bogus = {
       platform: "linux-bwrap",
-      tier: "microvm",
+      tier: "container",
       available: async () => true,
       exec: async () => {
         throw new Error("must not run");
@@ -276,7 +297,9 @@ describe("bwrap adapter hardening", () => {
   it("never advertises capabilities above the declared bwrap ceiling", () => {
     const caps = new BwrapSandbox().capabilities();
     const ceiling = SANDBOX_CAPABILITY_MATRIX.bwrap;
+    expect(caps.isolation).toBe("process");
     for (const key of Object.keys(ceiling) as Array<keyof typeof ceiling>) {
+      if (typeof ceiling[key] !== "boolean") continue;
       if (caps[key]) expect(ceiling[key]).toBe(true);
     }
     expect(caps.snapshot).toBe(false);

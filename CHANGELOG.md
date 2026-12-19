@@ -4,11 +4,24 @@
 
 ### Added
 
-- Sandbox adapter v2 capability matrix with five tiers (`off`, `bwrap`,
-  `seatbelt`, `landlock-stub`, `windows-unavailable`), per-tier capabilities
-  (FS isolation, network deny, pids/memory caps, seccomp, snapshot), and honest
-  runtime `available` + `reason` via `describe()` / `getSandboxCapabilityMatrix()`.
-  Unknown adapter names, platforms and tiers fail closed.
+- Sandbox adapter v2 capability matrix with six tiers (`off`, `bwrap`,
+  `seatbelt`, `microvm`, `landlock-stub`, `windows-unavailable`), per-tier
+  capabilities (isolation boundary none/process/VM, FS isolation, network
+  deny, pids/memory caps, seccomp, snapshot), and honest runtime `available` +
+  `reason` via `describe()` / `getSandboxCapabilityMatrix()`. Unknown adapter
+  names, platforms and tiers fail closed.
+- Local `microvm` sandbox tier behind `SandboxAdapter` (`MicroVmSandbox`):
+  filesystem-only detection of `/dev/kvm` and the provider binary
+  (`DIRGHA_MICROVM_BIN`, default `dirgha-microvm`) without executing anything,
+  honest `available: false` + reason when absent, and named
+  `MicroVmUnavailableError` refusal — an explicit `DIRGHA_SANDBOX=microvm`
+  request never falls back to bwrap.
+- Snapshot/restore contract on the microVM tier: `snapshot(workspace)` → id,
+  `destroy(id)`, `restore(id)` preserving workspace files + env and returning
+  measured `bootMs`, with an `onBootMeasured` hook and p95 boot metrics
+  (2000 ms reporting budget). Includes `FakeMicroVmProvider` for KVM-free CI
+  tests and a bounded, `shell: false` `CliMicroVmProvider` (JSON over
+  stdin/stdout so env stays out of argv).
 - Hardened Linux bwrap adapter: read-only host FS (`--ro-bind / /`), writable
   workdir only (refuses host root), private `/tmp`/`/proc`/`/dev`,
   `--unshare-net` by default, seccomp-BPF filter (x86_64/aarch64), and cgroup v2
@@ -24,12 +37,20 @@
 - Runner `CommandExecutor` in `auto`/`strict` mode runs commands through the
   bwrap sandbox adapter instead of a host spawn; `off` remains the direct-spawn
   developer profile.
+- Sandbox selection adds the `microvm` tier: explicit requests verify KVM +
+  provider availability and fail closed; Linux auto-detection prefers a usable
+  microVM and falls through to process-level tiers only when it is unavailable.
+  Docs (`docs/safety.md`) now state isolation strength (VM-grade vs
+  process-level) per tier.
 
 ### Verified
 
-- Targeted sandbox tests: capability matrix, unknown-adapter fail-closed,
-  bwrap hardening/seccomp/cgroup lease, bwrap integration (FS/network/seccomp),
-  runner sandbox policy/wiring, secret/env hygiene, and root tsc.
+- Targeted sandbox tests: capability matrix (six tiers), unknown-adapter
+  fail-closed, microVM probe/unavailable/no-fallback, fake snapshot → destroy →
+  restore preserving files + env, destroy cleanup, boot-time metrics hook,
+  bounded no-shell CLI provider, bwrap hardening/seccomp/cgroup lease, bwrap
+  integration (FS/network/seccomp), runner sandbox policy/wiring, secret/env
+  hygiene, and root tsc.
 
 ## [2.2.3] - 2026-12-19
 

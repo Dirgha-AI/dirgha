@@ -26,6 +26,7 @@
 import type { SandboxAdapter, SandboxCapabilities, SandboxDescriptor, SandboxExecOptions, SandboxResult } from './iface.js';
 
 const WINDOWS_UNAVAILABLE_CAPABILITIES: SandboxCapabilities = {
+  isolation: 'none',
   fsIsolation: false,
   networkDeny: false,
   pidsCap: false,

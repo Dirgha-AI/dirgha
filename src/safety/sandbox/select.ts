@@ -9,9 +9,17 @@ import { NoopSandbox } from './noop.js';
 import { SeatbeltSandbox } from './seatbelt.js';
 import { BwrapSandbox } from './bwrap.js';
 import { LandlockSandbox } from './landlock.js';
+import { MicroVmSandbox } from './microvm.js';
 import { WindowsSandbox } from './windows.js';
 
-export const SANDBOX_NAMES = ['noop', 'seatbelt', 'landlock', 'bwrap', 'windows'] as const;
+export const SANDBOX_NAMES = [
+  'noop',
+  'seatbelt',
+  'landlock',
+  'bwrap',
+  'microvm',
+  'windows',
+] as const;
 
 export async function selectSandbox(override?: string): Promise<SandboxAdapter> {
   const choice = (override ?? process.env.DIRGHA_SANDBOX ?? '').trim();
@@ -38,6 +46,21 @@ export async function selectSandbox(override?: string): Promise<SandboxAdapter> 
         return landlock;
       }
       case 'bwrap': return new BwrapSandbox();
+      case 'microvm': {
+        // Explicit microVM request is strict: verify KVM + provider binary up
+        // front and fail with a named unavailable error. Never fall back to
+        // the process-level bwrap tier behind the caller's back.
+        const microvm = new MicroVmSandbox();
+        const desc = await microvm.describe();
+        if (!desc.available) {
+          throw new Error(
+            `MicroVmSandbox is not available on this host: ${desc.reason}. ` +
+              'Refusing to fall back to a process-level sandbox such as bwrap. ' +
+              'Install a microVM provider and enable KVM, or explicitly choose another tier.',
+          );
+        }
+        return microvm;
+      }
       case 'windows': return new WindowsSandbox();
       default:
         // An unrecognised name used to fall through to auto-detection and, on a
@@ -56,6 +79,10 @@ export async function selectSandbox(override?: string): Promise<SandboxAdapter> 
     if (await seatbelt.available()) return seatbelt;
   }
   if (current === 'linux') {
+    // Prefer VM-grade isolation when a microVM host is actually usable;
+    // auto-detection may fall through to process-level tiers when it is not.
+    const microvm = new MicroVmSandbox();
+    if (await microvm.available()) return microvm;
     const landlock = new LandlockSandbox();
     if (await landlock.available()) return landlock;
     const bwrap = new BwrapSandbox();

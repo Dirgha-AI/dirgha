@@ -17,6 +17,7 @@ import { BwrapSandbox } from './bwrap.js';
 import { LandlockSandbox } from './landlock.js';
 import { NoopSandbox } from './noop.js';
 import { SeatbeltSandbox } from './seatbelt.js';
+import { MicroVmSandbox } from './microvm.js';
 import { WindowsSandbox } from './windows.js';
 
 /**
@@ -67,6 +68,8 @@ export function sandboxAdapterForTier(tier: SandboxTier): SandboxAdapter {
       return new BwrapSandbox();
     case 'seatbelt':
       return new SeatbeltSandbox();
+    case 'microvm':
+      return new MicroVmSandbox();
     case 'landlock-stub':
       return new LandlockSandbox();
     case 'windows-unavailable':

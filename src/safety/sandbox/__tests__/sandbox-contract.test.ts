@@ -37,6 +37,7 @@ import type {
 } from "../iface.js";
 import { BwrapSandbox } from "../bwrap.js";
 import { LandlockSandbox } from "../landlock.js";
+import { MicroVmSandbox } from "../microvm.js";
 import { NoopSandbox } from "../noop.js";
 import { SeatbeltSandbox } from "../seatbelt.js";
 import { WindowsSandbox } from "../windows.js";
@@ -57,13 +58,14 @@ const accessMock = vi.mocked(accessSync);
 /** Exact SandboxResult key set, sorted for comparison. */
 const RESULT_KEYS = ["exitCode", "platform", "stderr", "stdout", "timedOut"];
 
-/** All five shipped adapters, in barrel/construction order. */
+/** All six shipped adapters, in barrel/construction order. */
 function allAdapters(): SandboxAdapter[] {
   return [
     new NoopSandbox(),
     new SeatbeltSandbox(),
     new LandlockSandbox(),
     new BwrapSandbox(),
+    new MicroVmSandbox(),
     new WindowsSandbox(),
   ];
 }
@@ -89,18 +91,20 @@ describe("sandbox barrel (index.ts)", () => {
     expect(barrel.SeatbeltSandbox).toBe(SeatbeltSandbox);
     expect(barrel.LandlockSandbox).toBe(LandlockSandbox);
     expect(barrel.BwrapSandbox).toBe(BwrapSandbox);
+    expect(barrel.MicroVmSandbox).toBe(MicroVmSandbox);
     expect(barrel.WindowsSandbox).toBe(WindowsSandbox);
     expect(barrel.runDirect).toBeTypeOf("function");
     expect(barrel.selectSandbox).toBeTypeOf("function");
     expect(barrel.SANDBOX_NAMES).toBe(barrel.SANDBOX_NAMES);
   });
 
-  it("SANDBOX_NAMES is exactly the five selector names, in order", () => {
+  it("SANDBOX_NAMES is exactly the six selector names, in order", () => {
     expect([...barrel.SANDBOX_NAMES]).toEqual([
       "noop",
       "seatbelt",
       "landlock",
       "bwrap",
+      "microvm",
       "windows",
     ]);
   });
@@ -109,7 +113,14 @@ describe("sandbox barrel (index.ts)", () => {
 describe("SandboxAdapter contract (iface.ts)", () => {
   it("every shipped adapter carries its promised SandboxPlatform label", () => {
     const platforms: SandboxPlatform[] = allAdapters().map((a) => a.platform);
-    expect(platforms).toEqual(["noop", "macos", "linux", "linux-bwrap", "windows"]);
+    expect(platforms).toEqual([
+      "noop",
+      "macos",
+      "linux",
+      "linux-bwrap",
+      "linux-microvm",
+      "windows",
+    ]);
   });
 
   it("every shipped adapter exposes available() and exec() functions", () => {
@@ -128,6 +139,7 @@ describe("SandboxAdapter contract (iface.ts)", () => {
     await expect(new LandlockSandbox().available()).resolves.toBe(false);
     await expect(new WindowsSandbox().available()).resolves.toBe(false);
     await expect(new BwrapSandbox().available()).resolves.toBe(false);
+    await expect(new MicroVmSandbox().available()).resolves.toBe(false);
     await expect(new SeatbeltSandbox().available()).resolves.toBe(false);
   });
 

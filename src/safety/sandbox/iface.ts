@@ -10,13 +10,20 @@
  * seatbelt) share the host kernel and are NOT VM-grade isolation.
  */
 
-export type SandboxPlatform = 'macos' | 'linux' | 'linux-bwrap' | 'windows' | 'noop';
+export type SandboxPlatform =
+  | 'macos'
+  | 'linux'
+  | 'linux-bwrap'
+  | 'linux-microvm'
+  | 'windows'
+  | 'noop';
 
 /** Containment tiers exposed by the v2 capability matrix. */
 export type SandboxTier =
   | 'off'
   | 'bwrap'
   | 'seatbelt'
+  | 'microvm'
   | 'landlock-stub'
   | 'windows-unavailable';
 
@@ -24,12 +31,22 @@ export const SANDBOX_TIERS: readonly SandboxTier[] = [
   'off',
   'bwrap',
   'seatbelt',
+  'microvm',
   'landlock-stub',
   'windows-unavailable',
 ];
 
+/** Honest strength of the isolation boundary a tier provides. */
+export type SandboxIsolation = 'none' | 'process' | 'vm';
+
 /** What a sandbox tier can enforce. False means "not provided", never "maybe". */
 export interface SandboxCapabilities {
+  /**
+   * Boundary strength: 'vm' is VM-grade (dedicated guest kernel), 'process'
+   * shares the host kernel (namespaces/LSM/profile), 'none' provides no
+   * containment.
+   */
+  isolation: SandboxIsolation;
   /** Confines filesystem writes to declared paths (host FS read-only). */
   fsIsolation: boolean;
   /** Can deny network access (namespace/profile rule). */
@@ -51,6 +68,7 @@ export interface SandboxCapabilities {
  */
 export const SANDBOX_CAPABILITY_MATRIX: Record<SandboxTier, SandboxCapabilities> = {
   off: {
+    isolation: 'none',
     fsIsolation: false,
     networkDeny: false,
     pidsCap: false,
@@ -59,6 +77,7 @@ export const SANDBOX_CAPABILITY_MATRIX: Record<SandboxTier, SandboxCapabilities>
     snapshot: false,
   },
   bwrap: {
+    isolation: 'process',
     fsIsolation: true,
     networkDeny: true,
     pidsCap: true,
@@ -67,6 +86,7 @@ export const SANDBOX_CAPABILITY_MATRIX: Record<SandboxTier, SandboxCapabilities>
     snapshot: false,
   },
   seatbelt: {
+    isolation: 'process',
     fsIsolation: true,
     networkDeny: true,
     pidsCap: false,
@@ -74,7 +94,17 @@ export const SANDBOX_CAPABILITY_MATRIX: Record<SandboxTier, SandboxCapabilities>
     seccomp: false,
     snapshot: false,
   },
+  microvm: {
+    isolation: 'vm',
+    fsIsolation: true,
+    networkDeny: true,
+    pidsCap: true,
+    memoryCap: true,
+    seccomp: false,
+    snapshot: true,
+  },
   'landlock-stub': {
+    isolation: 'none',
     fsIsolation: false,
     networkDeny: false,
     pidsCap: false,
@@ -83,6 +113,7 @@ export const SANDBOX_CAPABILITY_MATRIX: Record<SandboxTier, SandboxCapabilities>
     snapshot: false,
   },
   'windows-unavailable': {
+    isolation: 'none',
     fsIsolation: false,
     networkDeny: false,
     pidsCap: false,
@@ -120,6 +151,40 @@ export interface SandboxResult {
   platform: SandboxPlatform;
 }
 
+/** Metadata returned when a workspace is snapshotted. */
+export interface SandboxSnapshot {
+  id: string;
+  workspace: string;
+  createdAt: string;
+}
+
+/** Result of restoring a snapshot: fresh workspace path plus preserved env. */
+export interface SandboxRestoreResult {
+  snapshotId: string;
+  /** Instance/workspace identifier for the restored VM. */
+  id: string;
+  workspace: string;
+  env: Record<string, string>;
+  /** Measured boot/restore time in milliseconds. */
+  bootMs: number;
+}
+
+/**
+ * Snapshot/restore lifecycle contract. Adapters that advertise
+ * capabilities.snapshot=true implement these in addition to SandboxAdapter.
+ * snapshot(workspace) returns a snapshot id; destroy(id) releases either a
+ * live instance or a stored snapshot; restore(id) produces a fresh workspace
+ * with the snapshotted files and environment preserved.
+ */
+export interface SandboxSnapshotCapable {
+  snapshot(
+    workspace: string,
+    opts?: { env?: Record<string, string> },
+  ): Promise<SandboxSnapshot>;
+  restore(id: string): Promise<SandboxRestoreResult>;
+  destroy(id: string): Promise<void>;
+}
+
 export interface SandboxAdapter {
   readonly platform: SandboxPlatform;
   /** Optional explicit tier; derived from platform when omitted. */
@@ -141,6 +206,7 @@ export function isKnownSandboxPlatform(value: unknown): value is SandboxPlatform
     value === 'macos' ||
     value === 'linux' ||
     value === 'linux-bwrap' ||
+    value === 'linux-microvm' ||
     value === 'windows' ||
     value === 'noop'
   );
@@ -163,6 +229,8 @@ export function adapterTier(adapter: SandboxAdapter): SandboxTier {
   switch (adapter.platform) {
     case 'linux-bwrap':
       return 'bwrap';
+    case 'linux-microvm':
+      return 'microvm';
     case 'macos':
       return 'seatbelt';
     case 'linux':
