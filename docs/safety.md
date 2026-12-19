@@ -83,16 +83,24 @@ availability and reason:
 | `landlock-stub` (Linux) | unavailable (native helper not shipped) | — | — | — | — |
 | `windows-unavailable` | unavailable (no JobObject helper) | — | — | — | — |
 
-The Linux bwrap tier mounts the host filesystem read-only, overlays private
-`/tmp`, `/proc` and `/dev`, bind-mounts only the declared writable workdir
-read-write, unshares network/ipc/pid/uts/cgroup namespaces (`--unshare-net`
-unless network is explicitly allowed), installs a seccomp-BPF filter that
-blocks mount/namespace/module/kernel-key/ptrace-style syscalls (with `clone3`
-returning `ENOSYS` so thread creation falls back), and applies cgroup v2
-`pids.max`/`memory.max` caps when the host exposes a writable hierarchy
-(`DIRGHA_SANDBOX_CGROUP_ROOT` can point at a delegated subtree). When bwrap is
-missing or namespaces are disabled, availability probes report an honest
-unavailable reason.
+The Linux bwrap tier starts from an empty tmpfs root and populates only a
+minimal read-only runtime (`/usr`, `/bin`, `/lib`, `/lib64`, and the dynamic
+linker cache/alternatives under `/etc`; resolver, hosts and CA files are added
+only when network use is explicitly allowed). Host paths such as
+`/etc/passwd`, `/root`, `/home`, `/sys`, `/var` and host `/tmp` are absent
+rather than merely read-only. It overlays private `/tmp`, a fresh `/proc` in an
+unshared PID namespace, and a minimal `/dev`; bind-mounts only the declared
+writable workdir read-write; remounts the root read-only after bind setup;
+drops capabilities (`--cap-drop ALL`); unshares network/ipc/pid/uts/cgroup
+namespaces (`--unshare-net` unless network is explicitly allowed); installs a
+seccomp-BPF filter that blocks mount/namespace/module/kernel-key/ptrace-style
+syscalls (with `clone3` returning `ENOSYS` so thread creation falls back); and
+applies cgroup v2 `pids.max`/`memory.max` caps (with `memory.swap.max=0`) when
+the host exposes a writable hierarchy (`DIRGHA_SANDBOX_CGROUP_ROOT` can point
+at a delegated subtree). A shell trampoline moves the process into the capped
+cgroup synchronously before `exec`ing bwrap, so every descendant inherits the
+caps without a post-spawn race. When bwrap is missing or namespaces are
+disabled, availability probes report an honest unavailable reason.
 
 The runner reads `--sandbox-mode` / `DIRGHA_SANDBOX_MODE` (default `off`) and
 `DIRGHA_SANDBOX_NETWORK`. When enabled, relay and routine command runs execute
@@ -100,6 +108,50 @@ through the bwrap adapter with a clean environment (ambient runner tokens and
 API keys are not passed; explicit executor `env` entries remain), and a
 non-zero exit, timeout, abort or unavailable adapter is reported as a failed
 run rather than retried unsandboxed.
+
+### Red-team verification (DI9)
+
+The sandbox red-team suite lives at
+`src/safety/sandbox/__tests__/sandbox-redteam.test.ts` and runs with:
+
+```sh
+npx vitest run src/safety/sandbox/__tests__ --config vitest.offline.config.ts
+```
+
+Where bubblewrap and working namespaces are available, it exercises the real
+bwrap tier and proves: host filesystem reads/writes outside the writable
+workdir fail (`/etc/passwd`, `/root`, host temp sentinel, ephemeral root);
+network exfiltration fails by default (metadata `169.254.169.254`, an external
+host, and a host loopback listener); `/sys` is absent and `/proc` exposes only
+the sandbox PID namespace; ambient host secrets and files outside the workdir
+do not appear in the environment, `/proc/self/environ` or output; seccomp
+blocks `unshare`, `mount` and `chroot` with `EPERM`; a bounded fork storm is
+capped by cgroup `pids.max` and a 128 MiB allocation is killed under
+`memory.max=48 MiB`; payload exit, timeout and abort leave no orphan
+processes; and unknown adapters/tiers plus unavailable strict tiers fail
+closed without spawning. When bwrap, namespaces, cgroup v2 or python3 are
+unavailable the relevant real-process cases skip with the honest reason in the
+test name instead of silently passing. A machine-readable snapshot from the
+2026-12-19 host run is in `docs/security/sandbox-redteam-report.json`.
+
+**Per-tier guarantees and limits.**
+
+- `bwrap` (Linux): process-level isolation sharing the host kernel — **not**
+  VM/microVM-grade and not safe for hostile multi-tenant code on its own.
+  The read-only runtime paths (`/usr`, `/bin`, `/lib`, `/lib64`, minimal
+  `/etc`) are still visible; `/tmp` is a private ephemeral writable tmpfs;
+  `/proc` is a fresh PID-namespace view, not a full sysctl boundary; seccomp
+  is a default-allow blocklist rather than a complete syscall allowlist; pids
+  and memory caps depend on a writable cgroup v2 hierarchy and are reported
+  `false` honestly when absent. There is no egress domain allowlist/proxy, no
+  per-session secret broker, and no filesystem/memory snapshot or restore.
+- `seatbelt` (macOS): process-level profile with FS/network rules; pids/memory
+  caps and seccomp are not provided, and this tier is not exercised by the
+  Linux red-team run.
+- `landlock-stub` and `windows-unavailable`: report unavailable and refuse
+  execution; no containment is claimed.
+- A VM/microVM tier is not implemented in this build; any VM-tier evidence is
+  tracked separately and must not be inferred from the bwrap results above.
 
 **Limits.** bwrap and Seatbelt are process-level isolation sharing the host
 kernel; they are not a VM/microVM boundary and are not marketed as safe for

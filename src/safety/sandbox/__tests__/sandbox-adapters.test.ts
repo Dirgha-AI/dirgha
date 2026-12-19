@@ -350,8 +350,17 @@ describe("BwrapSandbox (Linux bubblewrap)", () => {
     expect(rec.args).toEqual([
       "--die-with-parent",
       "--new-session",
-      // Host filesystem is mounted read-only; proc/dev/tmp are private overlays.
-      "--ro-bind", "/", "/",
+      "--cap-drop", "ALL",
+      // Empty root with only a minimal read-only runtime; host paths outside
+      // these are absent (never mounted), and proc/dev/tmp are private.
+      "--tmpfs", "/",
+      "--ro-bind", "/usr", "/usr",
+      "--ro-bind-try", "/bin", "/bin",
+      "--ro-bind-try", "/lib", "/lib",
+      "--ro-bind-try", "/lib64", "/lib64",
+      "--dir", "/etc",
+      "--ro-bind-try", "/etc/ld.so.cache", "/etc/ld.so.cache",
+      "--ro-bind-try", "/etc/alternatives", "/etc/alternatives",
       "--proc", "/proc",
       "--dev", "/dev",
       "--tmpfs", "/tmp",
@@ -361,6 +370,7 @@ describe("BwrapSandbox (Linux bubblewrap)", () => {
       "--ro-bind", "/data/ro", "/data/ro",
       "--bind", "/data/rw", "/data/rw",
       "--bind", "/cache", "/cache",
+      "--remount-ro", "/",
       "--unshare-net",
       "--unshare-ipc",
       "--unshare-pid",
@@ -486,7 +496,11 @@ describe("LandlockSandbox (Linux Landlock — v1 delegates to bwrap)", () => {
   it("delegates to bwrap when bwrap is installed", async () => {
     stubAvailable([BWRAP]);
     const result = await runAndSettle(new LandlockSandbox(), baseOpts(), { exitCode: 0 });
-    expect(lastSpawn().file).toBe(BWRAP);
+    const rec = lastSpawn();
+    // When a writable cgroup v2 hierarchy exists, bwrap is launched through a
+    // tiny shell trampoline that moves the process into the capped cgroup
+    // before exec; otherwise bwrap is spawned directly.
+    expect(rec.file === BWRAP || (rec.file === "/bin/sh" && rec.args.includes(BWRAP))).toBe(true);
     expect(result.platform).toBe("linux-bwrap");
   });
 

@@ -61,8 +61,8 @@ describe("BwrapSandbox integration (real namespaces)", () => {
       networkAllowed: false,
       timeoutMs: 10_000,
     });
-    expect(readHost.exitCode).toBe(0);
-    expect(readHost.stdout).toContain("root:");
+    expect(readHost.exitCode).not.toBe(0);
+    expect(readHost.stdout).not.toContain("root:");
   });
 
   integration("denies network by default (loopback listener unreachable)", async () => {

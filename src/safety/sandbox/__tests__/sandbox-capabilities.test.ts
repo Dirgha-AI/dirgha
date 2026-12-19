@@ -240,11 +240,24 @@ describe("bwrap adapter hardening", () => {
       seccompFd: 3,
       gateFd: 4,
     });
-    expect(args).toContain("--ro-bind");
+    expect(args).toContain("--tmpfs");
+    expect(args.slice(args.indexOf("--tmpfs"), args.indexOf("--tmpfs") + 2)).toEqual([
+      "--tmpfs",
+      "/",
+    ]);
+    // Host root is never bind-mounted; only the minimal runtime is exposed.
+    const roSources: string[] = [];
+    for (let i = 0; i < args.length - 1; i++) {
+      if (args[i] === "--ro-bind" || args[i] === "--ro-bind-try") roSources.push(args[i + 1]);
+    }
+    expect(roSources).not.toContain("/");
+    expect(roSources).toContain("/usr");
+    expect(args).toContain("--cap-drop");
+    expect(args[args.indexOf("--cap-drop") + 1]).toBe("ALL");
     expect(args.slice(args.indexOf("--ro-bind"), args.indexOf("--ro-bind") + 3)).toEqual([
       "--ro-bind",
-      "/",
-      "/",
+      "/usr",
+      "/usr",
     ]);
     expect(args).toContain("--unshare-net");
     expect(args).toContain("--unshare-pid");

@@ -2,10 +2,16 @@
  * Linux bubblewrap adapter (v2 hardened).
  *
  * Containment model:
- *   - host filesystem mounted read-only (`--ro-bind / /`), a private tmpfs on
- *     /tmp, and a fresh procfs/devfs;
+ *   - an empty tmpfs root populated with only a minimal read-only runtime
+ *     (`/usr`, `/bin`, `/lib`, `/lib64`, `/etc/ld.so.cache`,
+ *     `/etc/alternatives`, plus resolv.conf/hosts/CA certs only when network
+ *     is explicitly allowed). Host paths such as `/etc/passwd`, `/root`,
+ *     `/home`, `/sys`, `/var` and host `/tmp` are absent;
+ *   - a private tmpfs on `/tmp`, fresh procfs in an unshared PID namespace,
+ *     and a minimal devfs;
  *   - only `writablePaths` (the tool cwd in practice) are bind-mounted
  *     read-write; the cwd is mounted read-only unless named there;
+ *   - capabilities are dropped (`--cap-drop ALL`);
  *   - network is denied by default via `--unshare-net` (plus ipc/pid/uts/
  *     cgroup namespaces);
  *   - a seccomp-BPF filter (see seccomp.ts) blocks mount/namespace/module/
@@ -220,13 +226,30 @@ export class BwrapSandbox implements SandboxAdapter {
         gateFd,
       });
 
+      let command = [BWRAP_BINARY, ...args, '--', ...opts.command];
+      if (lease) {
+        // bubblewrap forks its inner process before honoring --block-fd, so
+        // attaching the directly-spawned pid races with that fork and the
+        // payload can escape the cgroup. A tiny shell trampoline moves itself
+        // into the capped cgroup synchronously and then execs bwrap, so every
+        // descendant inherits the pids/memory caps.
+        const procsPath = join(lease.dir, 'cgroup.procs');
+        command = [
+          '/bin/sh',
+          '-c',
+          'echo "$$" > "$1" || exit 125; shift; exec "$@"',
+          'dirgha-sandbox-cgroup',
+          procsPath,
+          ...command,
+        ];
+      }
+
       const result = await runDirect(
         {
           ...opts,
-          command: [BWRAP_BINARY, ...args, '--', ...opts.command],
+          command,
           extraFds,
           gateFd,
-          onSpawned: (pid) => lease?.attach(pid),
         },
         'linux-bwrap',
       );
@@ -266,13 +289,36 @@ export function buildBwrapArgs(
   const args = [
     '--die-with-parent',
     '--new-session',
-    '--ro-bind', '/', '/',
+    '--cap-drop', 'ALL',
+    // Start from an empty root so host paths outside the runtime are absent
+    // rather than merely read-only. /etc is not broadly bound: only the
+    // dynamic-linker cache and alternatives symlinks are exposed.
+    '--tmpfs', '/',
+    '--ro-bind', '/usr', '/usr',
+    '--ro-bind-try', '/bin', '/bin',
+    '--ro-bind-try', '/lib', '/lib',
+    '--ro-bind-try', '/lib64', '/lib64',
+    '--dir', '/etc',
+    '--ro-bind-try', '/etc/ld.so.cache', '/etc/ld.so.cache',
+    '--ro-bind-try', '/etc/alternatives', '/etc/alternatives',
+  ];
+  if (opts.networkAllowed) {
+    // Only expose the name-service/CA files needed when network use was
+    // explicitly opted in; the default deny path never sees them.
+    args.push(
+      '--ro-bind-try', '/etc/resolv.conf', '/etc/resolv.conf',
+      '--ro-bind-try', '/etc/hosts', '/etc/hosts',
+      '--ro-bind-try', '/etc/nsswitch.conf', '/etc/nsswitch.conf',
+      '--ro-bind-try', '/etc/ssl/certs', '/etc/ssl/certs',
+    );
+  }
+  args.push(
     '--proc', '/proc',
     '--dev', '/dev',
     '--tmpfs', '/tmp',
     cwdWritable ? '--bind' : '--ro-bind', opts.cwd, opts.cwd,
     '--chdir', opts.cwd,
-  ];
+  );
   for (const path of readOnly) {
     if (path === opts.cwd) continue; // already mounted above; never double-mount
     args.push('--ro-bind', path, path);
@@ -281,6 +327,9 @@ export function buildBwrapArgs(
     if (path === opts.cwd) continue; // already mounted writable above
     args.push('--bind', path, path);
   }
+  // Freeze the root mount read-only after creating bind destinations so the
+  // ephemeral root directories (e.g. /etc) cannot be written either.
+  args.push('--remount-ro', '/');
   if (!opts.networkAllowed) args.push('--unshare-net');
   args.push('--unshare-ipc', '--unshare-pid', '--unshare-uts', '--unshare-cgroup-try');
   if (hardening.seccompFd !== undefined) {
