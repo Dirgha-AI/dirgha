@@ -1,5 +1,27 @@
 # Dirgha CLI - Changelog
 
+## [Unreleased] - 2026-12-19
+
+### Added
+
+- Mobile approval push round-trip (M7) in `mobile/src/approvals/`: allowlisted
+  deep-link parsing and routing to the approval sheet (unknown scheme/host,
+  malformed ids and credential-bearing links rejected); accessible 320px-first
+  sheet markup with a live region, described hint and two-step confirm for
+  approve and deny; injectable biometric step-up boundary that is required for
+  approve and reports an honest unavailable state; idempotent decide that
+  reuses one key across double taps, 401 re-auth, retries and offline replay,
+  with 409 refresh, 410/expiry handling, optimistic state and rollback; SSE ack
+  tracking with incremental frame parsing, event de-duplication and timeout
+  refresh; offline outbox with TTL, backoff and conflict handling.
+- Docs: `docs/mobile-approvals.md`; 320px sheet evidence at
+  `mobile/evidence/approval-sheet-320.png` rendered by
+  `mobile/scripts/render-approval-sheet.mjs`.
+
+### Verified
+
+- `cd mobile && npm test` -> 67/67 pass; `npm run typecheck` -> 0 errors.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.

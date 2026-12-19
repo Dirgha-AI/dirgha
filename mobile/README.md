@@ -14,6 +14,14 @@ The shell carries only native identity and chrome:
 
 `www/index.html` is a connectivity fallback; it is not the app.
 
+## Approval round-trip
+
+`src/approvals/` implements the deep link → approval sheet → biometric step-up
+→ idempotent decide → SSE ack flow, with an offline outbox and honest
+unavailable states. It is platform-free: Capacitor capabilities are injected
+adapters. See `docs/mobile-approvals.md`; run `npm test` and
+`npm run typecheck`.
+
 ## Two commands to scaffold
 
 ```bash
