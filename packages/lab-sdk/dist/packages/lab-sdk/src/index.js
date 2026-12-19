@@ -160,3 +160,16 @@ export async function runOptimizationCampaign(request) {
         agent: "dirgha-lab-sdk",
     });
 }
+// Stable surface re-exports (LB8). These are the key APIs of each composed Lab
+// package; names are unique within this module and covered by the public
+// surface check (`scripts/lab-sdk-surface.mjs`). Add names here, never remove
+// one without a deprecation note in docs/lab/SDK-SURFACE.md.
+export { SIMULATION_FAULT_TYPES, WorkcellSimulator, canonicalJson, simulateCompiledProtocol, verifyEventTrace, } from "../../lab-sim/src/index.js";
+export { AUDIT_EXPORT_SCHEMA, AUDIT_GENESIS_SHA256, CalibrationStore, InventoryStore, LAB_FEATURES, LabOpsError, ResourceScheduler, WorkcellRegistry, isLabPermission, isLabRole, roleGrants, validateSiteRecord, validateTenantRecord, } from "../../lab-ops/src/index.js";
+export { DEFAULT_FLEET_REGISTRY_UPDATED_AT, DEFAULT_FLEET_UPDATE_STATE_UPDATED_AT, FLEET_RELEASE_SIGNATURE_SCHEME, FLEET_UPDATE_AGENT_SCHEMA, FLEET_UPDATE_CHANNEL_SCHEMA, FLEET_UPDATE_REPORT_SCHEMA, FLEET_UPDATE_STATE_SCHEMA, FleetError, validateFleetUpdateChannelIndex, } from "../../lab-fleet/src/index.js";
+export { runCampaign, } from "../../lab-campaign/src/index.js";
+export { ARTIFACT_CATEGORIES, CLI_USAGE, CONSOLE_PAGE_TITLE, DEFAULT_MAX_DEPTH, DEFAULT_MAX_FILE_BYTES, SCHEMA_CATEGORIES, SKIPPED_DIRECTORIES, classifySchema, main as runConsoleCli, parseCliArgs, resolveArtifactPath, resolveScanLimits, } from "../../lab-console/src/index.js";
+export { LocalArtifactStore, } from "./artifacts.js";
+export { LAB_ARTIFACT_INDEX_SCHEMA, LAB_ARTIFACT_SCHEMA } from "../../lab-contracts/src/index.js";
+export { ELN_ENTRY_KINDS, ELN_RECORD_SCHEMA, ELN_SEAL_SCHEMA, appendElnEntry, createElnRecord, exportElnRecord, sealElnRecord, validateElnEntry, validateElnRecord, } from "./eln.js";
+export { STANDARDS_FORMATS, STANDARDS_IMPORT_SCHEMA, importLadsFixture, importOpcUaFixture, importSila2Fixture, } from "./standards/index.js";
