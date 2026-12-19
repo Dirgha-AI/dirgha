@@ -1,5 +1,24 @@
 # Dirgha CLI - Changelog
 
+## Unreleased
+
+### Added
+
+- Desktop artifacts & media browser v2: artifacts grouped by turn (newest
+  first, collapsible), an in-place Refresh that merges new rows without
+  losing scroll, collapsed groups or the open preview, and dedicated
+  renderers for Markdown, images, PDF (embed with fallback), video and
+  sandboxed HTML (`allow-scripts` only, never with `allow-same-origin`).
+- Per-artifact Download with the artifact's MIME type and a sanitized
+  filename, plus a Copy path action.
+- Bounded artifact previews (128 KiB) that stop paging a huge artifact
+  instead of pulling its whole body into the renderer.
+
+### Verified
+
+- Desktop: targeted vitest for the artifacts browser, preview, media helpers
+  and inspector suites green; `tsc --noEmit` clean.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.
