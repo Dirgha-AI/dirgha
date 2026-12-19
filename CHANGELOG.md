@@ -1,5 +1,17 @@
 # Dirgha CLI - Changelog
 
+## [Unreleased]
+
+### Added
+
+- **CI failure triage loop** (`src/triage/`, `dirgha triage ci`): deterministic
+  offline analyzer for GitHub Actions, compiler, test, lint and build failure
+  logs with grouped diagnoses, bounded redacted excerpts and honest `unknown`
+  states; isolated-worktree fixup staging with rule-based/scripted fixers;
+  approval-record gate bound to fixup id, branch, commit and diff digest; local
+  fast-forward apply only; strict JSONL audit entries; no push/network calls
+  (`docs/CI-TRIAGE.md`).
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.
