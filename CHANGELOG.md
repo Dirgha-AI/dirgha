@@ -4,6 +4,64 @@
 
 ### Added
 
+- **Desktop telemetry consent (DESK-31):** the shell can report a closed,
+  anonymous event list — off by default, opt-in only, and revocable at any
+  time. A first-run dialog and a Settings → General "Usage data" card list
+  every event name and every field with its allowed tokens, plus what is
+  never sent (prompts, messages, file names, paths, file contents, tool
+  arguments, account details, keys). A local "Preview events" view renders
+  the exact payload the sender would build; no transport is configured in
+  this build, so nothing leaves the machine yet. The sender sits behind an
+  injectable transport, refuses any field outside the catalog, and reads the
+  consent record afresh on each send so an opt-out in one surface stops
+  another. Consent is stored as a versioned record bound to the event list
+  version (`2026-12-1`); changing the list re-asks rather than reusing the
+  old answer. New modules under `desktop/src/features/telemetry/`.
+
+- CLI stacked pull requests and guided review (`dirgha pr`): derive PR stacks
+  oldest -> newest from base refs, show `stack status`, and dry-run or
+  `--apply` `stack restack` onto updated parents (refuses dirty worktrees,
+  aborts and stops on conflict). Guided `pr review [--step]` walks the diff
+  hunk by hunk, validates annotations, and emits deterministic JSON +
+  Markdown artifacts. Library-only bounded autofix loop (`runAutofixLoop`)
+  takes an injectable fix proposer and approval gate, applies accepted
+  patches via `git apply`, re-reviews after accept, never pushes, and records
+  bounded outcomes. Builds on the injectable git/forge helpers in `src/git/`.
+- **Desktop identity and device-session panel (DESK-01):** Settings →
+  Identity & access now reads the signed-in account, organization memberships,
+  paired devices and access tokens through an injectable `IdentityClient`,
+  using the control plane's existing `auth/me`, workspace devices, token list
+  and token-revoke routes. Switching the active organization and signing out
+  are real actions; the panel renders explicit loading, not-signed-in,
+  unconfigured and unavailable states, fails closed on malformed responses
+  (`invalid_response`), and keeps credentials out of the panel: it never
+  touches storage itself, and signing out only clears the credential this
+  device already held. With no control plane configured it says so instead of
+  showing sample data. Tests cover the 320/768/1440 widths, every state,
+  switch/revoke/sign-out and keyboard focus.
+- **Desktop worktree lanes:** a read-only parity surface that groups sessions
+  by worktree, shows each lane's branch/base/ahead-behind, and renders that
+  branch's pull request stack bottom-to-top with state and review state.
+  Switching a lane opens its most recent session; PR links open only reported
+  http(s) URLs. Data comes through an injectable `LanesClient` (runtime-backed
+  in the app, fake in tests); missing worktrees, duplicated branches, an
+  unread `git/status`, an unavailable PR source and malformed records are each
+  stated rather than invented. Stack order stays read-only until the app
+  server exposes a reorder method. Tests cover 320/768/1440 widths, grouping,
+  stack ordering, empty and offline states. See
+  `docs/release/desktop-worktree-lanes.md`.
+
+- **Desktop extensions manager (DESK-22):** a new Extensions destination lists
+  installed extensions with name, version, enable toggle and update
+  availability; installs from a local `dirgha.extension/1` manifest (file or
+  pasted JSON) or a host-picked package; enables, disables, updates and removes
+  with confirmation. Enabling always opens a consent dialog for the manifest's
+  declared capabilities, and the acknowledged list travels with the request so
+  the host can refuse a mismatch. The page is backed by an injectable
+  `ExtensionRegistryClient`: with no native bridge or registry it fails closed,
+  shows the reason and disables the controls. The renderer never installs,
+  imports or executes extension code.
+
 - CLI project knowledge surfaces under `<repo>/.dirgha/`:
   - `dirgha wiki build [--json]` writes a deterministic `.dirgha/wiki/`
     module map, architecture summary (entry points + static import edges),
@@ -21,6 +79,16 @@
     calls, no new runtime deps) with targeted tests and docs in
     `docs/repo-wiki.md`.
 
+- **Desktop scope selector (DESK-03):** the sidebar now carries an
+  organization → project → workspace switcher. The organization is the
+  control-plane account, the project is the local project, and the workspace
+  is a control-plane membership; the choice is remembered per workspace in the
+  desktop settings store. With no connection, or an unreachable one, the
+  selector states that phase and still switches the local project. The catalog
+  client is injectable and reads the existing `/api/v1/auth/me` endpoint; the
+  control plane has no organization or project entity yet, which the copy says
+  rather than inventing one.
+
 - **Engineering Chief of Staff digest:** `dirgha digest` (alias
   `dirgha chief-of-staff`) builds a deterministic digest of open PRs, agent
   runs, approvals, Avatar budgets and open questions from structured source
@@ -30,6 +98,17 @@
   are computed from a previous digest baseline. Includes an opt-in interval
   schedule hook (off by default; `dirgha digest schedule status|enable|disable`)
   and `docs/CHIEF-OF-STAFF.md`.
+
+- **Desktop SSO (DESK-28):** an OpenID Connect authorization-code flow with
+  PKCE, state and nonce validation, a single-use loopback redirect listener
+  behind an injectable platform adapter, token exchange and JWKS signature
+  verification through an injectable HTTP client, a session store that never
+  writes tokens to web storage, refresh, sign-out, and a sign-in panel with
+  one sentence per failure code at 320/768/1440. The end-to-end suite starts
+  a local fake IdP over real sockets (discovery, PKCE enforcement, RS256 ID
+  tokens), so the flow is proven without a live provider or credentials.
+  `desktop/src/features/auth/`, docs in `docs/release/desktop-sso-oidc.md`.
+
 ### Fixed
 
 - Desktop Settings Savvy card now reads and writes the CLI's real
@@ -747,6 +826,25 @@ Permission-rule and mode-enforcement hardening slice.
 
 ### Added
 
+- Hard per-run budget caps in the agent loop (`--max-tokens`,
+  `--max-tool-calls`, `--max-cost-usd`, `--max-sandbox-calls`,
+  `--max-sandbox-ms`): checked before each provider request and tool call,
+  stops at the cap with a named reason, persists a session checkpoint/progress
+  marker, and emits an escalation/audit entry. No further provider or tool
+  call is issued after the cap trips.
+- Per-run/per-session cost ledger (`src/observability/ledger.ts`) with
+  estimated/free/unknown cost status, exact ±0 reconciliation against
+  fixture totals, JSONL persistence, and JSON/CSV summary export via
+  `dirgha cost ledger` / `dirgha cost export`.
+- Offline OTel-compatible span export for run/turn/provider/tool spans
+  (trace/span ids, parent links, OTel KeyValue attributes, unix-nano timing)
+  with local file and console exporters. Off by default; opt in with
+  `--otel`, `DIRGHA_OBSERVABILITY=1` or `DIRGHA_OTEL_SPANS=1`; no network
+  exporter.
+- `dirgha audit export [--format=ndjson|json] [--out <path>] [--since=...]`
+  for offline audit log export.
+- `docs/OBSERVABILITY.md` documenting caps, ledger, spans, opt-in rules and
+  audit export.
 - **Lifecycle hooks:** config-driven `session_start`, `session_end`,
   `turn_end`, `pre_tool`, and `post_tool` hooks with per-hook timeout
   (`timeout` / `timeoutMs`), tool matchers, deterministic failure policy
@@ -853,6 +951,41 @@ Permission-rule and mode-enforcement hardening slice.
 - Desktop: targeted vitest for the artifacts browser, preview, media helpers
   and inspector suites green; `tsc --noEmit` clean.
 
+## [Unreleased]
+
+### Added
+
+- Desktop notification service behind an injectable `OsNotifier` port:
+  browser Notification API, an injected native desktop bridge, and an
+  in-memory adapter for tests and previews.
+- In-app notification center with unread counts, mark-read, dismiss and
+  clear; it records every signal even when the OS refuses to show one.
+- Approval notifications that deep-link back to the exact thread, turn, item
+  and approval request, with an honest `thread-missing` outcome instead of a
+  guess. Denied and unsupported OS permission states are reported in the UI.
+- Notification preferences for approvals, finished runs and errors, plus
+  quiet hours (overnight windows supported), persisted on the machine only.
+- Tray menu model (show, new Session, quit) and background-session
+  coordination, tested against an in-memory tray host; hiding the window
+  never stops a running Session.
+- `docs/desktop-notifications.md` describing the host contracts and limits.
+
+### Verified
+
+- Desktop targeted suites: notifications feature + notification settings
+  tests green; `npx tsc --noEmit -p desktop/tsconfig.json` reports 0 errors.
+
+## [Unreleased]
+
+### Added
+
+- Desktop enterprise surfaces (D14): Identity (SSO/MFA), Policy, Members
+  (roles, invite state, seats), Billing (plan, usage, invoices), Activity and
+  a searchable/exportable Audit log, all driven by an injectable
+  `EnterpriseClient` over the control plane. Offline reads are explicit with
+  Retry; last data stays visible marked stale; JSON/CSV exports sanitize the
+  filename. Accessible tabs and tables, responsive at 320/768/1440.
+
 ## [Unreleased] - 2026-12-19
 
 ### Added
@@ -867,6 +1000,85 @@ Permission-rule and mode-enforcement hardening slice.
   validate` / `audit verify` CLI commands. Docs (`docs/lab/ELN-RECORDS.md`)
   state explicitly that this supports controls and is not validated or GxP
   compliant.
+- Release & Migration Captain (AV12): `dirgha release plan|approve|execute`
+  dry-run planner (semver suggestion, changelog entries, dependency/API
+  migration checklist, risk flags, gated vs automatic rollout steps),
+  digest-bound local approval records with audit entries, and a closed
+  git/release command allowlist that rejects tag/push/publish/deploy
+  without approval. Never auto-tags, pushes, publishes or deploys.
+  See `docs/RELEASE-CAPTAIN.md`.
+## [Unreleased] - 2026-12-20
+
+### Added
+
+- **Session tree view:** `dirgha sessions tree` (plus `--json`) and
+  `/session tree` render the parent/child lineage persisted in session JSONL
+  by fork/branch, with branch glyphs, derived status, age, message counts,
+  token totals and cost. Ordering is deterministic (creation time, then id);
+  missing parents are flagged `orphan` and parent cycles are cut and flagged
+  `cycle`. `dirgha sessions jump <#n|id|prefix>` and `/session jump` resolve a
+  tree entry (exact id, unambiguous prefix or 1-based index).
+- **Export matrix:** `dirgha sessions export` writes a bundle with raw JSONL
+  (byte-for-byte), a self-contained escaped HTML transcript (tool calls,
+  results and thinking folded with native `<details>`; no scripts or external
+  assets) and a manifest for single, subtree or all selections. Single
+  sessions can stream to stdout as `html`, `jsonl` or the native `json`.
+- **Manifest fidelity + verification:** per-file SHA-256 and a canonical
+  entry-stream hash (`entriesSha256`) assert that JSONL export -> import
+  reproduces identical state; `dirgha sessions verify <dir|file>` checks
+  sizes, hashes, entry counts and the canonical entry hash.
+- **Share bundle:** `dirgha sessions share` writes one local JSON file
+  embedding the HTML, JSONL and hashed manifest for handoff to another
+  machine. Upload/distribution stays owner-gated infrastructure; the command
+  performs no network I/O.
+- `import-session` now accepts raw JSONL in addition to native JSON exports.
+
+### Verified
+
+- Targeted vitest: session tree (lineage chains, deterministic ordering,
+  orphan/cycle handling, reference resolution, subtree order), export matrix
+  (HTML escaping of hostile content, no script/attribute injection,
+  JSONL round-trip through the import parser and store, subtree/all selection,
+  manifest tamper detection, share-file verification, byte determinism),
+  `sessions` subcommand end-to-end, `/session tree|jump`, lazy manifest and
+  completion drift guards, session store suite.
+- Root `tsc --noEmit -p tsconfig.json` clean.
+
+## [Unreleased]
+
+### Added
+
+- Markdown-defined custom agents (`.dirgha/agents/*.md`,
+  `~/.dirgha/agents/*.md`) with frontmatter for name, description, model and
+  tool allow/deny policy. Tool access is deny-by-default; unknown tool names
+  and malformed files are refused with file-scoped errors. `/agents` lists and
+  manages them, `/agent <name> <task>` runs one in the foreground.
+- Markdown/TOML custom slash commands (`.dirgha/commands/`) with argument
+  substitution (`$ARGUMENTS`, `$1`..`$9`, `$name`, `{{name}}`), registered
+  into slash discovery and listed by `/commands`.
+- Background/parallel agent runs with `/agents spawn`, a `/agents status`
+  dashboard (state, tokens, last output line, attach/stop) and the
+  `dirgha agents status|list|commands|stop|validate` verbs. Write-capable
+  runs are isolated in git worktrees; each run enforces its definition's tool
+  policy through a scoped registry.
+
+## [Unreleased] - 2026-12-19
+
+### Added
+
+- **Deterministic replay + fixture evals:** injectable clock/RNG runtime in
+  the agent loop and eval executor (`src/kernel/runtime.ts`); run-trace
+  fixtures record provider requests/events, tool results and timestamps and
+  replay byte-identically offline (`src/eval/run-fixture.ts`, named
+  `ReplayDriftError`/`ReplayFixtureError`); fixture eval suite over the
+  existing runner with deterministic JSON report and optional gate policy
+  (`src/eval/fixture-suite.ts`, `dirgha eval fixtures`).
+- **Memory write policy:** long-term memory writes are opt-in by default
+  (`memory.writes` / `DIRGHA_MEMORY_WRITES=1`) with secret and PII redaction
+  on write (`src/context/memory-policy.ts`, CLI and slash memory commands);
+  `MemoryWriteBlockedError` names blocked writes and redaction can be
+  explicitly disabled.
+- Docs: `docs/REPLAY-EVALS-MEMORY.md`.
 
 ## [2.2.3] - 2026-12-19
 

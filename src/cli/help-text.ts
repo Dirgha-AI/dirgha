@@ -25,7 +25,7 @@ Subcommands:
   doctor [--json]                     Environment diagnostics
   status [--json]                     Account / model / providers / sessions
   stats [today|week|month|all]        Usage aggregates
-  audit [list|tail|search <q>]        Local audit log
+  audit [list|tail|search <q>|export] Local audit log (+ offline export)
   init [path] [--force]               Scaffold DIRGHA.md
   keys <list|set|get|clear> ...       BYOK key store (~/.dirgha/keys.json)
   identity <show|list|create|import|export|verify|rotate|revoke|attest>
@@ -42,6 +42,8 @@ Subcommands:
   rules <validate|list|resolve>       Scoped rules in .dirgha/rules
   avatar <list|create|show|...>       Local Avatars: versioned instructions,
                                       role templates, portable export/import
+  release <plan|approve|execute>      Dry-run release plan, risk flags and
+                                      approval-gated tag/push/publish/deploy
   digest [--json] [--fixture|--file]  Engineering Chief of Staff digest: PRs,
                                       runs, approvals, budgets, open questions
   skills <list|show|where|install>    Loadable skill packs + security scan
@@ -49,7 +51,8 @@ Subcommands:
   history [query]                     Browse + search local chat history
   hunks [patch-file]                  Review a diff hunk by hunk, apply a subset
   undo [n] [--session <id>]           Roll back the last N turns of a session
-  cost [today|week|all] [--json]      Token spend from the audit log
+cost [today|week|all|ledger] [--json] Token spend from the audit log; ledger
+                                      exports per-run/per-session cost summary
   spend <status|authorize|commit|release|verify|...>
                                       Shared spend ledger (dry-run default)
   orchestra <up|list|attach|kill>     Multi-agent task orchestration
@@ -63,7 +66,10 @@ Subcommands:
   eval <run|gate|report|replay>      Evaluate suites, gate reports, replay trajectories
   compact [sessionId]                 Force-compact a session on disk
   export-session <id> [path|-]        Dump session JSON
-  import-session <path>               Load session JSON into the store
+  import-session <path>               Load session JSON or JSONL into the store
+  sessions <tree|jump|export|share|verify>
+                                      Session lineage tree, JSONL/HTML export
+                                      bundles + manifest, share file
   import --from <claude|codex|opencode>  Import an agent session off disk
   login / logout / setup              Auth + first-run wizard
   update [--check] [--yes]            Check for + install latest @dirgha/code
@@ -98,6 +104,12 @@ Options:
   -t, --temperature <n>               Sampling temperature
   -s, --system <text>                 System prompt
       --max-turns <n>                 Max agent turns
+      --max-tokens <n>                Hard per-run token cap (input + output)
+      --max-tool-calls <n>            Hard per-run tool-call cap
+      --max-cost-usd <n>              Hard per-run estimated USD cap
+      --max-sandbox-calls <n>         Hard per-run sandbox tool-call cap
+      --max-sandbox-ms <n>            Hard per-run sandbox execution-ms cap
+      --otel                          Opt in to local offline OTel span export (default off)
       --profile <name>                Stack profile: developer|safe-dev|team|enterprise|robotics
       --lokahi / --no-lokahi          Enable/disable Lokahi runtime gate (subject to org lock)
       --lokahi-mode <mode>            Lokahi mode: off | advisory | enforce
@@ -122,7 +134,8 @@ Environment:
   DIRGHA_ANIMATIONS (1|0), DIRGHA_REDUCE_MOTION (1), DIRGHA_DEBUG_TIMING (1)
   DIRGHA_PROFILE, DIRGHA_LOKAHI_MODE, DIRGHA_LOKAHI_MANIFEST, DIRGHA_ARNIKO,
   DIRGHA_GPU_MARKET, DIRGHA_ORG_POLICY, DIRGHA_SANDBOX_MODE, DIRGHA_LSP,
-  DIRGHA_SANDBOX_NETWORK (allow|deny)
+  DIRGHA_SANDBOX_NETWORK (allow|deny), DIRGHA_OBSERVABILITY (1 = local spans),
+  DIRGHA_OTEL_EXPORTER (file|console), DIRGHA_OTEL_SPANS_FILE
   NVIDIA_API_KEY, OPENROUTER_API_KEY, ANTHROPIC_API_KEY, OPENAI_API_KEY,
   GEMINI_API_KEY / GOOGLE_API_KEY
 `;

@@ -19,4 +19,6 @@ export * from './swe-bench.js';
 export * from './terminal-bench.js';
 export * from './schema.js';
 export * from './replay.js';
+export * from './run-fixture.js';
+export * from './fixture-suite.js';
 export * from './compare.js';
