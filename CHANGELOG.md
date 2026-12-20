@@ -4,6 +4,22 @@
 
 ### Added
 
+- Gateway hardening modules (`src/gateway/hardening/`): inbound prompt-injection
+  scanning on the OpenAI and Anthropic wires (instruction overrides, role
+  spoofing, chat-template delimiter escapes, exfiltration, hidden/zero-width
+  text, encoded payloads; structured findings with redacted snippets only;
+  configurable `log` default, `block` 400, or `sanitise` action via
+  `DIRGHA_GATEWAY_INJECTION_ACTION`); per-provider named credential maps with
+  documented tenant/environment/default selection and fail-closed unknown names
+  or missing secrets (`DIRGHA_PROVIDER_CREDENTIALS`); model-aware routing tables
+  with exact/prefix/default entries and an explicit unknown-model policy
+  (fail closed by default or a named fallback, `DIRGHA_MODEL_ROUTING`); and
+  streaming token-usage capture that records real prompt/completion tokens from
+  provider-reported usage (OpenAI final `usage` chunk under
+  `stream_options.include_usage`, Anthropic `message_start`/`message_delta`)
+  instead of `"unknown"`, staying honestly unknown when usage is not reported.
+  `requestStreamUsage` / `DIRGHA_GATEWAY_REQUEST_STREAM_USAGE` optionally asks
+  OpenAI streaming upstreams for usage.
 - **Desktop app-server additions for merged desktop features:** local
   `git/worktree/list` lists every registered worktree of a workspace (path,
   branch, base branch, ahead/behind, dirty flag), including worktrees without

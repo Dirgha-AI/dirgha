@@ -26,8 +26,28 @@ import {
   handleAnthropicProxy,
   handleOpenAIProxy,
   PayloadTooLargeError,
+  type GatewayProviderRuntime,
+  type GatewayWire,
   type ProxyContext,
 } from "./upstream-proxy.js";
+import {
+  INJECTION_ACTION_ENV,
+  parseInjectionAction,
+  type InjectionAction,
+} from "./hardening/injection.js";
+import {
+  CREDENTIAL_ENVIRONMENT_ENV,
+  hasResolvableCredential,
+  parseProviderCredentialMaps,
+  providerCredentialMapsFromEnv,
+  type ProviderCredentialConfig,
+} from "./hardening/credentials.js";
+import {
+  modelRoutingFromEnv,
+  parseModelRoutingConfig,
+  validateModelRoutingProviders,
+  type ModelRoutingConfig,
+} from "./hardening/model-routing.js";
 import { resolveRequestId } from "./observability/trace.js";
 import {
   budgetPolicyFromEnv,
@@ -38,6 +58,12 @@ import {
 } from "./observability/instrumentation.js";
 import type { BudgetPolicy } from "./observability/budget.js";
 import type { ModelPriceTable } from "./observability/prices.js";
+
+export interface GatewayProviderDefinition {
+  wire: GatewayWire;
+  baseUrl: string;
+  fallbackBaseUrls?: string[];
+}
 
 export interface GatewayServerOptions {
   port?: number;
@@ -66,6 +92,29 @@ export interface GatewayServerOptions {
   usageLedgerFile?: string;
   /** Pre-built instrumentation; overrides budgets/priceTable/env defaults. */
   instrumentation?: GatewayInstrumentation;
+  /** Named upstream providers (id -> wire + base URLs) for model-aware routing. */
+  providers?: Record<string, GatewayProviderDefinition>;
+  /** Per-provider named credential maps (see `hardening/credentials.ts`). */
+  credentialMaps?: Record<string, ProviderCredentialConfig>;
+  /** Environment name for credential selection; also `DIRGHA_GATEWAY_CREDENTIAL_ENV`. */
+  credentialEnvironment?: string;
+  /** Model-aware routing table; also parsed from `DIRGHA_MODEL_ROUTING`. */
+  modelRouting?: ModelRoutingConfig;
+  /** Inbound prompt-injection action; also parsed from `DIRGHA_GATEWAY_INJECTION_ACTION`. */
+  injectionAction?: InjectionAction;
+  /** Ask OpenAI streaming upstreams for usage (`stream_options.include_usage`). */
+  requestStreamUsage?: boolean;
+}
+
+/** Environment variable enabling outbound `stream_options.include_usage` requests. */
+export const REQUEST_STREAM_USAGE_ENV = "DIRGHA_GATEWAY_REQUEST_STREAM_USAGE";
+
+function parseStreamUsageRequest(raw: string | undefined): boolean {
+  if (!raw) return false;
+  const value = raw.trim().toLowerCase();
+  if (value === "1" || value === "true" || value === "on") return true;
+  if (value === "0" || value === "false" || value === "off") return false;
+  throw new Error(`${REQUEST_STREAM_USAGE_ENV} must be a boolean (1/true/on or 0/false/off).`);
 }
 
 function parseFallbackList(raw: string | undefined): string[] {
@@ -103,20 +152,82 @@ export function startGatewayServer(options: GatewayServerOptions = {}): http.Ser
     allowPrivateNetwork: options.allowPrivateUpstream,
     lookup: options.upstreamLookup,
   };
-  const anthropicRouter = new ProviderRouter<http.IncomingMessage>({
-    ...routerOptions,
-    providers: buildProviderList(
-      anthropicBaseUrl,
-      options.anthropicBaseUrls ?? parseFallbackList(process.env.DIRGHA_ANTHROPIC_FALLBACK_URLS),
-    ),
-  });
-  const openaiRouter = new ProviderRouter<http.IncomingMessage>({
-    ...routerOptions,
-    providers: buildProviderList(
-      openaiBaseUrl,
-      options.openaiBaseUrls ?? parseFallbackList(process.env.DIRGHA_OPENAI_FALLBACK_URLS),
-    ),
-  });
+  // Named upstream providers (defaults `anthropic`/`openai`, overridable and
+  // extendable through `options.providers`) drive model-aware routing and
+  // per-provider credential maps. Malformed config fails closed at startup.
+  const defaultAnthropicFallbacks =
+    options.anthropicBaseUrls ?? parseFallbackList(process.env.DIRGHA_ANTHROPIC_FALLBACK_URLS);
+  const defaultOpenAIFallbacks =
+    options.openaiBaseUrls ?? parseFallbackList(process.env.DIRGHA_OPENAI_FALLBACK_URLS);
+  const providerDefinitions: Record<string, GatewayProviderDefinition> = {
+    anthropic: {
+      wire: "anthropic" as const,
+      baseUrl: anthropicBaseUrl,
+      fallbackBaseUrls: defaultAnthropicFallbacks,
+    },
+    openai: {
+      wire: "openai" as const,
+      baseUrl: openaiBaseUrl,
+      fallbackBaseUrls: defaultOpenAIFallbacks,
+    },
+    ...(options.providers ?? {}),
+  };
+  const providerRuntimes = new Map<string, GatewayProviderRuntime>();
+  for (const [id, definition] of Object.entries(providerDefinitions)) {
+    if (definition.wire !== "anthropic" && definition.wire !== "openai") {
+      throw new Error(`Gateway provider '${id}' must declare wire "anthropic" or "openai".`);
+    }
+    const providers = buildProviderList(
+      definition.baseUrl,
+      definition.fallbackBaseUrls ?? [],
+    );
+    if (providers.length === 0) {
+      throw new Error(`Gateway provider '${id}' requires a baseUrl.`);
+    }
+    providerRuntimes.set(id, {
+      id,
+      wire: definition.wire,
+      router: new ProviderRouter<http.IncomingMessage>({ ...routerOptions, providers }),
+    });
+  }
+  const anthropicRouter = providerRuntimes.get("anthropic")?.router;
+  const openaiRouter = providerRuntimes.get("openai")?.router;
+  if (!anthropicRouter || !openaiRouter) {
+    throw new Error("Gateway requires an 'anthropic' and an 'openai' provider definition.");
+  }
+
+  const injectionAction =
+    options.injectionAction ?? parseInjectionAction(process.env[INJECTION_ACTION_ENV]);
+  const credentialMaps = options.credentialMaps
+    ? parseProviderCredentialMaps(options.credentialMaps)
+    : providerCredentialMapsFromEnv();
+  const credentialEnvironment =
+    options.credentialEnvironment ?? process.env[CREDENTIAL_ENVIRONMENT_ENV];
+  const modelRouting = options.modelRouting
+    ? parseModelRoutingConfig(options.modelRouting)
+    : modelRoutingFromEnv();
+  if (modelRouting) {
+    // Unknown providers in the routing table refuse startup (fail closed).
+    validateModelRoutingProviders(modelRouting, providerDefinitions);
+  }
+  const requestStreamUsage =
+    options.requestStreamUsage ?? parseStreamUsageRequest(process.env[REQUEST_STREAM_USAGE_ENV]);
+
+  // Browser-origin requests require gateway auth whenever any same-wire
+  // provider may have the gateway inject its own credential (env provider key
+  // or a resolvable named credential).
+  const mayInjectCredentialForWire = (wire: GatewayWire): boolean =>
+    Object.entries(providerDefinitions).some(([id, definition]) => {
+      if (definition.wire !== wire) return false;
+      const credentialMap = credentialMaps?.[id];
+      if (credentialMap) return hasResolvableCredential(credentialMap);
+      if (id === "anthropic") return Boolean(process.env.ANTHROPIC_API_KEY);
+      if (id === "openai") return Boolean(process.env.OPENAI_API_KEY);
+      return false;
+    });
+  const mayInjectAnthropicCredential = mayInjectCredentialForWire("anthropic");
+  const mayInjectOpenAICredential = mayInjectCredentialForWire("openai");
+
   // `*BaseUrls` accepts the full ordered list including the primary; dedupe
   // keeps a repeated primary from being attempted twice.
   const proxyContext: ProxyContext = {
@@ -124,6 +235,12 @@ export function startGatewayServer(options: GatewayServerOptions = {}): http.Ser
     gatewayAuthConfigured: Boolean(authToken),
     anthropicRouter,
     openaiRouter,
+    providers: providerRuntimes,
+    ...(credentialMaps ? { credentialMaps } : {}),
+    ...(modelRouting ? { modelRouting } : {}),
+    injectionAction,
+    ...(credentialEnvironment ? { credentialEnvironment } : {}),
+    requestStreamUsage,
   };
 
   // Observability: metrics are always available; budget enforcement and the
@@ -161,8 +278,8 @@ export function startGatewayServer(options: GatewayServerOptions = {}): http.Ser
       }
 
       const mayInjectProviderCredential =
-        ((pathname === "/v1/messages" || pathname === "/secure-claude") && Boolean(process.env.ANTHROPIC_API_KEY)) ||
-        (pathname === "/v1/chat/completions" && Boolean(process.env.OPENAI_API_KEY));
+        ((pathname === "/v1/messages" || pathname === "/secure-claude") && mayInjectAnthropicCredential) ||
+        (pathname === "/v1/chat/completions" && mayInjectOpenAICredential);
       if (origin && !explicitlyAllowedOrigin && !authToken && mayInjectProviderCredential) {
         res.writeHead(403, { "Content-Type": "application/json" });
         res.end(JSON.stringify({
@@ -177,7 +294,7 @@ export function startGatewayServer(options: GatewayServerOptions = {}): http.Ser
         res.setHeader("Vary", "Origin");
       }
       res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-      res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, x-api-key, anthropic-version, x-dirgha-tenant, x-dirgha-team");
+      res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, x-api-key, anthropic-version, x-dirgha-tenant, x-dirgha-team, x-dirgha-credential");
 
       // Request correlation and tenant identity for observability. The request
       // id is echoed back so a client can correlate logs/ledger/metrics.

@@ -41,6 +41,11 @@ interface OpenAIChunkMetadata {
 type ToolCheck = { allowed: boolean; reason: string; target: string };
 type ToolEvaluation = { args: Record<string, unknown>; check: ToolCheck };
 
+/** Optional observer for parsed SSE data events (used for usage capture). */
+export interface StreamObserver {
+  onParsedEvent?(parsed: unknown): void;
+}
+
 function serializeAnthropicEvent(eventType: string, data: unknown): string {
   return `event: ${eventType}\ndata: ${JSON.stringify(data)}\n\n`;
 }
@@ -420,6 +425,7 @@ export function handleAnthropicSSEStream(
   upstreamRes: http.IncomingMessage,
   clientRes: http.ServerResponse,
   cwd: string,
+  observer?: StreamObserver,
 ): void {
   const budget = new BufferedStreamBudget();
   const decoder = new StringDecoder("utf8");
@@ -584,6 +590,7 @@ export function handleAnthropicSSEStream(
       writer.write(rawEvent + "\n\n");
       return;
     }
+    observer?.onParsedEvent?.(parsed);
 
     try {
       if (terminalPhaseStarted && ["content_block_start", "content_block_delta", "content_block_stop"].includes(eventType)) {
@@ -674,6 +681,7 @@ export function handleOpenAISSEStream(
   upstreamRes: http.IncomingMessage,
   clientRes: http.ServerResponse,
   cwd: string,
+  observer?: StreamObserver,
 ): void {
   const budget = new BufferedStreamBudget();
   const decoder = new StringDecoder("utf8");
@@ -811,6 +819,7 @@ export function handleOpenAISSEStream(
       budget.add(nextMetadataBytes - metadataBytes);
       metadataBytes = nextMetadataBytes;
       metadata = nextMetadata;
+      observer?.onParsedEvent?.(parsed);
       if (parsed.choices !== undefined && !Array.isArray(parsed.choices)) {
         throw new Error("OpenAI choices must be an array.");
       }
