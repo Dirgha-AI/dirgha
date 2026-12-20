@@ -41,6 +41,38 @@ Permission-rule and mode-enforcement hardening slice.
 - Added `tests/permissions/{rule-matrix,deny-wins,audit-log,approval-bus,
   plan-mode.integration}.test.ts`; updated legacy approval-bus and TUI prompt
   tests for the new decision semantics.
+## [Unreleased]
+
+### Security
+
+- **Mobile shell loads the console locally instead of remote content at the
+  app origin.** `mobile/capacitor.config.json` no longer sets `server.url`
+  (it previously loaded `https://dirgha.ai/app` in the WebView); `allowNavigation`
+  is empty and `androidScheme` stays `https`. Capacitor packages are pinned at
+  or above the patched `7.6.9` release (GHSA-rvm3-566m-v7fv / CVE-2026-103922
+  covers `7.0.0`–`7.6.8`): `@capacitor/core|android|ios|cli` `^7.6.9`,
+  `@capacitor/splash-screen` `^7.0.5`, `@capacitor/status-bar` `^7.0.6`.
+- `mobile/scripts/sync-web.mjs` (`npm run sync:web`) bundles a built
+  `dirgha-web` dist (tag `v0.1.24` or later) into `mobile/www`, refusing an
+  app shell that loads remote scripts or styles; generated files are
+  git-ignored. `mobile/scripts/verify-config.test.mjs` (`npm run verify:config`)
+  guards the no-remote-URL, empty-allowNavigation, no-cleartext and patched-
+  version contract. `mobile/README.md` documents the local-bundle build.
+### Fixed
+
+- Desktop Settings Savvy card now reads and writes the CLI's real
+  `savvy.enabled` preference in `~/.dirgha/config.json` through two new local
+  app-server RPC methods (`savvy/status`, `savvy/set-enabled`), instead of a
+  disconnected localStorage value. The sidecar runs its vendored upstream with
+  an isolated home, so the bridge targets the CLI config directly using the
+  same rules as `dirgha savvy status|enable|disable` (default off, exact
+  `true` only, `SAVVY_BIN` authoritative, PATH scan without executing
+  anything, atomic private write preserving other keys). The card shows the
+  config path, detected executable, install hint and malformed-config
+  warning, never claims a live connection, and falls back to localStorage
+  with an explicit message only when the sidecar is unreachable. Protocol
+  schema + generated types updated; inventory counts 117 declared / 82 called
+  / 17 implemented.
 
 ## [2.2.3] - 2026-12-19
 
