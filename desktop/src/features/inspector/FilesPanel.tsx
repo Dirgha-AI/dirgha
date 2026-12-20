@@ -1,8 +1,28 @@
-import { lazy, Suspense, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useSystemDarkMode } from "../../app/useSystemDarkMode";
+import type { SettingsSnapshot } from "../../generated/app-server";
 import { confirmAction } from "../../platform/confirmAction";
+import { applySuggestedEdit } from "../nextEdit/applyEdit";
+import { NextEditGhost } from "../nextEdit/NextEditGhost";
+import {
+  candidateLocationsFromText,
+  createDeterministicNextEditProvider,
+  hunkFromTextEdit,
+  pushRecentEdit,
+} from "../nextEdit/provider";
+import { readNextEditSettings } from "../nextEdit/settings";
+import type { CursorContext, RecentEdit } from "../nextEdit/types";
+import { useNextEdit, type NextEditConfig } from "../nextEdit/useNextEdit";
 import type {
   CodeWorkbenchController,
   EditorTab,
@@ -24,6 +44,8 @@ interface FilesPanelProps {
   workbench: CodeWorkbenchController;
   onOpenFile(path: string): Promise<void>;
   onDownload?: (path: string) => Promise<void>;
+  settings?: SettingsSnapshot | null;
+  nextEdit?: NextEditConfig | null;
 }
 
 export function FilesPanel({
@@ -32,6 +54,8 @@ export function FilesPanel({
   workbench,
   onOpenFile,
   onDownload,
+  settings,
+  nextEdit,
 }: FilesPanelProps) {
   const { t } = useTranslation();
   const [downloadError, setDownloadError] = useState<string | null>(null);
@@ -41,6 +65,99 @@ export function FilesPanel({
   const dirty = activeTab ? isTabDirty(activeTab) : false;
   const readOnly =
     !trusted || hasActiveTurn || Boolean(workbench.file?.truncated);
+
+  const nextEditSettings = useMemo(
+    () => readNextEditSettings(settings),
+    [settings],
+  );
+  const fallbackProvider = useMemo(
+    () => createDeterministicNextEditProvider(),
+    [],
+  );
+  const provider = nextEdit?.provider ?? fallbackProvider;
+  const editorPath = workbench.file?.path ?? null;
+  const nextEditEnabled = Boolean(
+    nextEditSettings.enabled &&
+      editorPath &&
+      workbench.file &&
+      !workbench.file.truncated &&
+      trusted &&
+      !hasActiveTurn,
+  );
+  const cursorRef = useRef<CursorContext | null>(null);
+  const recentEditsRef = useRef<RecentEdit[]>([]);
+
+  const {
+    suggestion,
+    latencyMs,
+    requestPrediction,
+    accept,
+    dismiss,
+    reset,
+  } = useNextEdit({
+    provider,
+    enabled: nextEditEnabled,
+    budgetMs: nextEditSettings.latencyBudgetMs,
+    now: nextEdit?.now,
+    timers: nextEdit?.timers,
+    onAccept: (accepted) => {
+      if (!workbench.file) return;
+      workbench.setDraft(applySuggestedEdit(workbench.draft, accepted.edit));
+    },
+  });
+
+  useEffect(() => {
+    recentEditsRef.current = [];
+    cursorRef.current = null;
+    reset();
+  }, [editorPath, reset]);
+
+  const handleEditorChange = (value: string | undefined) => {
+    if (readOnly) return;
+    const next = value ?? "";
+    const previous = workbench.draft;
+    const file = workbench.file;
+    workbench.setDraft(next);
+    if (!nextEditEnabled || !file || next === previous) return;
+    const hunk = hunkFromTextEdit(previous, next);
+    if (!hunk) return;
+    recentEditsRef.current = pushRecentEdit(recentEditsRef.current, {
+      path: file.path,
+      hunks: [hunk],
+    });
+    const lastChangedLine = hunk.newText.split("\n").pop() ?? "";
+    const cursor: CursorContext =
+      cursorRef.current && cursorRef.current.path === file.path
+        ? cursorRef.current
+        : {
+            path: file.path,
+            line: hunk.endLine,
+            column: lastChangedLine.length + 1,
+          };
+    cursorRef.current = cursor;
+    requestPrediction({
+      recentEdits: recentEditsRef.current,
+      cursor,
+      candidates: candidateLocationsFromText(file.path, next),
+    });
+  };
+
+  const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (!suggestion) return;
+    if (
+      event.key === "Tab" &&
+      !event.altKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.shiftKey
+    ) {
+      event.preventDefault();
+      accept();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      dismiss();
+    }
+  };
 
   const requestClose = async (tab: EditorTab) => {
     if (isTabDirty(tab)) {
@@ -110,7 +227,10 @@ export function FilesPanel({
         ) : null}
       </div>
       {workbench.file ? (
-        <div className={styles.fileEditor}>
+        <div
+          className={styles.fileEditor}
+          onKeyDownCapture={handleKeyDown}
+        >
           <div
             className={styles.editorTabs}
             role="tablist"
@@ -182,6 +302,18 @@ export function FilesPanel({
               ))}
             </nav>
             <div>
+              {nextEditEnabled ? (
+                <small
+                  className={styles.nextEditIndicator}
+                  data-next-edit-indicator={
+                    suggestion ? "suggestion" : "idle"
+                  }
+                >
+                  {suggestion
+                    ? t("inspector.files.nextEditReady", "Next edit ready")
+                    : t("inspector.files.nextEditOn", "Next edit on")}
+                </small>
+              ) : null}
               {onDownload && (
                 <button
                   type="button"
@@ -233,7 +365,10 @@ export function FilesPanel({
             </p>
           ) : null}
           {downloadError && <p role="alert">{downloadError}</p>}
-          <div className={styles.editorBody}>
+          <div
+            className={styles.editorBody}
+            data-next-edit-enabled={nextEditEnabled ? "true" : "false"}
+          >
             <Suspense
               fallback={
                 <div className={styles.editorLoading}>
@@ -246,9 +381,14 @@ export function FilesPanel({
                 path={workbench.file.path}
                 language={languageFor(workbench.file.path)}
                 value={workbench.draft}
-                onChange={(value) => {
-                  if (readOnly) return;
-                  workbench.setDraft(value ?? "");
+                onChange={handleEditorChange}
+                onCursorChange={(cursor) => {
+                  if (!editorPath) return;
+                  cursorRef.current = {
+                    path: editorPath,
+                    line: cursor.line,
+                    column: cursor.column,
+                  };
                 }}
                 theme={darkMode ? "vs-dark" : "vs-light"}
                 options={{
@@ -263,6 +403,14 @@ export function FilesPanel({
                 }}
               />
             </Suspense>
+            {nextEditEnabled && suggestion ? (
+              <NextEditGhost
+                suggestion={suggestion}
+                latencyMs={latencyMs}
+                onAccept={accept}
+                onDismiss={dismiss}
+              />
+            ) : null}
             {hasActiveTurn ? (
               <p className={styles.editorNotice}>
                 {t(

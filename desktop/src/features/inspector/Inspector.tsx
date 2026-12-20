@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import type {
   Artifact,
   Item,
+  SettingsSnapshot,
   Thread,
   Turn,
   WorkflowRun,
@@ -12,6 +13,7 @@ import type {
 import type { ClientRuntime } from "../../rpc/contracts";
 import type { DesktopInspectorTab } from "../../app/useDesktopUi";
 import { confirmAction } from "../../platform/confirmAction";
+import type { NextEditConfig } from "../nextEdit/useNextEdit";
 import { BrowserUsePanel } from "../browser/BrowserUsePanel";
 import { ComputerUsePanel } from "../computer/ComputerUsePanel";
 import { createSavvyBrowserBridge } from "../computer/savvyBrowserAdapter";
@@ -39,6 +41,8 @@ export interface InspectorProps {
   items: Item[];
   workflows: WorkflowRun[];
   artifacts: Artifact[];
+  settings?: SettingsSnapshot | null;
+  nextEdit?: NextEditConfig | null;
   selectedItemId: string | null;
   tab: DesktopInspectorTab;
   onSelectItem(itemId: string): void;
@@ -89,6 +93,8 @@ export function InspectorView({
   items,
   workflows,
   artifacts,
+  settings,
+  nextEdit,
   selectedItemId,
   tab,
   onSelectItem,
@@ -220,6 +226,8 @@ export function InspectorView({
             trusted={trusted}
             hasActiveTurn={hasActiveTurn}
             workbench={workbench}
+            settings={settings}
+            nextEdit={nextEdit}
             onOpenFile={openFile}
           />
         ) : null}
