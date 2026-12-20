@@ -60,7 +60,7 @@ test("backed modules pass, gated modules are reported, missing evidence fails", 
   assert.match(cli.stdout, /gated {2}delta/);
 });
 
-test("explicit docs/tests arrays are honoured and must exist", (t) => {
+test("explicit docs/tests arrays are honoured and a missing path fails", (t) => {
   const root = makeRepo(t, {
     "profiles/modules.json": JSON.stringify([
       { name: "alpha", docs: ["docs/alpha.md", "docs/gone.md"], tests: ["src/alpha.test.ts"] },
@@ -71,7 +71,30 @@ test("explicit docs/tests arrays are honoured and must exist", (t) => {
   const report = checkModuleManifest({ root });
   assert.deepEqual(report.modules[0].docs, ["docs/alpha.md"]);
   assert.deepEqual(report.modules[0].tests, ["src/alpha.test.ts"]);
-  assert.equal(report.modules[0].ok, true);
+  assert.deepEqual(report.modules[0].problems, ["listed docs path does not exist: docs/gone.md"]);
+  assert.equal(report.modules[0].ok, false);
+  const cli = runCli(root);
+  assert.equal(cli.status, 1);
+  assert.match(cli.stdout, /FAIL {3}alpha.*listed docs path does not exist: docs\/gone\.md/);
+});
+
+test("a gated module must record why", (t) => {
+  const root = makeRepo(t, {
+    "profiles/modules.json": JSON.stringify([{ name: "alpha", gated: true }]),
+  });
+  const report = checkModuleManifest({ root });
+  assert.equal(report.modules[0].ok, false);
+  assert.deepEqual(report.modules[0].problems, ["gated module without a gatedReason"]);
+});
+
+test("duplicate module names are a manifest error", (t) => {
+  const root = makeRepo(t, {
+    "profiles/modules.json": JSON.stringify([{ name: "alpha" }, { name: "alpha" }]),
+  });
+  assert.throws(() => checkModuleManifest({ root }), /duplicate module name: alpha/);
+  const cli = runCli(root);
+  assert.equal(cli.status, 1);
+  assert.match(cli.stderr, /duplicate module name: alpha/);
 });
 
 test("a clean manifest exits 0 and --json emits the report", (t) => {

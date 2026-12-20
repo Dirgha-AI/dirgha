@@ -34,6 +34,7 @@ and the keyboard dictation / `<input type="file">` paths keep working.
 - **Insertion.** `insertTranscript` replaces the selection (or appends),
   adds a single separating space only where words would collide, normalises
   CRLF, and returns the new caret position.
+<!-- evidence: mobile/src/voice/dictation.test.ts -->
 - **Privacy.** Prefer on-device recognition (`onDevice: true` on the start
   options where supported); a cloud recognizer needs explicit consent before
   audio leaves the device. The adapter reports only `on-device`/`cloud`/
@@ -58,6 +59,7 @@ and the keyboard dictation / `<input type="file">` paths keep working.
 - A small custom plugin projects `ACTION_SEND`/`ACTION_VIEW` into
   `InboundIntent` (`id`, `action`, `type`, `text`, `url`, `file`). This module
   never imports Android code; the shell supplies the plugin.
+<!-- evidence: mobile/src/share/inbound.test.ts -->
 - **Validation before the composer sees anything:** supported actions only;
   URL fields and URL-only text must be http(s) (script/data/file schemes are
   rejected, not inserted); text strips NUL/C0 controls, keeps tab/newline, and

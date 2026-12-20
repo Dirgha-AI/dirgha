@@ -126,6 +126,12 @@
       "file": "docs/release/2.1.7-verification.md",
       "contains": "2.1.7",
       "reason": "historical release record; must not be rewritten"
+    },
+    {
+      "file": "docs/desktop/RELEASE.md",
+      "contains": "is supported by the manifest",
+      "reason": "desktop release limitation statement; the desktop release track owns this doc",
+      "expires": "2027-06-30"
     }
   ]
 }

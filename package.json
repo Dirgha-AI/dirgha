@@ -149,6 +149,7 @@
     "docs:evidence:check": "node scripts/evidence-index.mjs --check",
     "check:modules": "node scripts/module-manifest-check.mjs",
     "test:docs": "node --test scripts/docs-truth.test.mjs scripts/evidence-index.test.mjs scripts/module-manifest-check.test.mjs",
+    "docs:gates": "npm run docs:truth && npm run docs:evidence:check && npm run check:modules && npm run test:docs",
     "hero-demo": "node --disable-warning=ExperimentalWarning scripts/hero-demo.mjs",
     "test:hero-demo": "node --test scripts/hero-demo.test.mjs",
     "prepublishOnly": "npm run lint && npm run typecheck && npm run build && npm run modules:check && npm run test:modules && npm test && npm run test:conformance && npm run test:pack-hygiene && npm run test:pack",
