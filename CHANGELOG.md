@@ -1432,6 +1432,14 @@ and sound alerts. Evidence artifacts live in `docs/validation/evidence/cli/`
 
 ### Added
 
+- Desktop opt-in editor ghost text (D7): a Monaco `InlineCompletionsProvider`
+  backed by the app-server `editor/complete` endpoint and the configured Agent
+  model (BYOK or local). Default off, persisted through `settings/update`
+  (`editor.inlineCompletions`), debounced, cancels stale requests, bounded to an
+  800 ms latency budget, and sends no telemetry. Tab accepts; the editor shows
+  an honest notice when no model/provider is configured.
+- App-server `editor/complete` local RPC and `editor.inlineCompletions`
+  config/settings projection with validated fields.
 - Durable automation timers (`automation_timers` table and workspace API
   `set` / `cancel` / `fire`): one-shot timers persist in SQLite across server
   and runner restarts, support workspace-scoped idempotency keys, fire at most
@@ -1447,6 +1455,13 @@ and sound alerts. Evidence artifacts live in `docs/validation/evidence/cli/`
   with a 60 s skew grace window and `scheduled_for` unique occurrence guard:
   a missed batch queues at most one catch-up run (never a stampede), and
   duplicate ticks or backward/forward clock skew are idempotent.
+
+### Verified
+
+- Desktop targeted vitest (ghost text provider, settings card, files panel
+  status, RPC contract inventory) and `tsc --noEmit` pass; protocol and
+  app-server method inventory drift guards pass.
+
 ## [Unreleased]
 
 ### Added

@@ -11,6 +11,7 @@ import { useTranslation } from "react-i18next";
 import type { editor as monacoEditor } from "monaco-editor";
 
 import { useSystemDarkMode } from "../../app/useSystemDarkMode";
+import type { GhostTextConfig } from "../workbench/ghostText";
 import type { SettingsSnapshot } from "../../generated/app-server";
 import { confirmAction } from "../../platform/confirmAction";
 import type { ClientRuntime } from "../../rpc/contracts";
@@ -51,6 +52,7 @@ interface FilesPanelProps {
   trusted: boolean;
   hasActiveTurn: boolean;
   workbench: CodeWorkbenchController;
+  ghostText?: GhostTextConfig;
   onOpenFile(path: string): Promise<void>;
   onDownload?: (path: string) => Promise<void>;
   settings?: SettingsSnapshot | null;
@@ -60,11 +62,32 @@ interface FilesPanelProps {
   workspacePath?: string | null;
 }
 
+function ghostTextNotice(ghostText: GhostTextConfig | undefined, t: ReturnType<typeof useTranslation>["t"]): string | null {
+  if (!ghostText?.settings.enabled) return null;
+  if (ghostText.availability.available && ghostText.endpoint) {
+    return t(
+      "inspector.files.ghostTextOn",
+      "Ghost text on · Tab accepts · Esc dismisses",
+    );
+  }
+  if (ghostText.availability.reason === "no_model") {
+    return t(
+      "inspector.files.ghostTextNoModel",
+      "Ghost text is on, but no Agent model is selected. Pick a model in Settings.",
+    );
+  }
+  return t(
+    "inspector.files.ghostTextNoProvider",
+    "Ghost text is on, but no model provider is configured. Connect a provider in Settings.",
+  );
+}
+
 export function FilesPanel({
   runtime,
   trusted,
   hasActiveTurn,
   workbench,
+  ghostText,
   onOpenFile,
   onDownload,
   settings,
@@ -75,6 +98,7 @@ export function FilesPanel({
   const { t } = useTranslation();
   const [downloadError, setDownloadError] = useState<string | null>(null);
   const darkMode = useSystemDarkMode();
+  const ghostNotice = ghostTextNotice(ghostText, t);
   const editorRef = useRef<monacoEditor.IStandaloneCodeEditor | null>(null);
   const activeTab =
     workbench.tabs.find((tab) => tab.path === workbench.activePath) ?? null;
@@ -451,6 +475,18 @@ export function FilesPanel({
             </p>
           ) : null}
           {downloadError && <p role="alert">{downloadError}</p>}
+          {ghostNotice ? (
+            <p
+              className={styles.editorNotice}
+              data-ghost-text-status={
+                ghostText?.availability.available && ghostText.endpoint
+                  ? "available"
+                  : ghostText?.availability.reason ?? "disabled"
+              }
+            >
+              {ghostNotice}
+            </p>
+          ) : null}
           <div
             className={styles.editorBody}
             data-next-edit-enabled={nextEditEnabled ? "true" : "false"}
@@ -488,6 +524,7 @@ export function FilesPanel({
                   onMount={(editor) => {
                     editorRef.current = editor;
                   }}
+                  ghostText={ghostText}
                   theme={darkMode ? "vs-dark" : "vs-light"}
                   options={{
                     minimap: { enabled: false },

@@ -13,6 +13,11 @@ import type {
 import type { ClientRuntime } from "../../rpc/contracts";
 import type { DesktopInspectorTab } from "../../app/useDesktopUi";
 import { confirmAction } from "../../platform/confirmAction";
+import {
+  createRuntimeCompletionEndpoint,
+  inlineCompletionAvailability,
+  readInlineCompletionSettings,
+} from "../workbench/ghostText";
 import type { NextEditConfig } from "../nextEdit/useNextEdit";
 import { BrowserUsePanel } from "../browser/BrowserUsePanel";
 import { ComputerUsePanel } from "../computer/ComputerUsePanel";
@@ -106,6 +111,19 @@ export function InspectorView({
   savvyClient = null,
 }: InspectorViewProps) {
   const { t } = useTranslation();
+  const completionEndpoint = useMemo(
+    () => createRuntimeCompletionEndpoint(runtime),
+    [runtime],
+  );
+  const ghostText = useMemo(
+    () => ({
+      settings: readInlineCompletionSettings(settings),
+      availability: inlineCompletionAvailability(settings),
+      endpoint: completionEndpoint,
+      workspacePath: thread?.workspacePath ?? undefined,
+    }),
+    [completionEndpoint, settings, thread?.workspacePath],
+  );
   // One adapter per client so the browser panel's effects do not re-subscribe
   // on every render; when no Savvy client is attached the webbuild iframe
   // renderer stays in charge.
@@ -229,6 +247,7 @@ export function InspectorView({
             trusted={trusted}
             hasActiveTurn={hasActiveTurn}
             workbench={workbench}
+            ghostText={ghostText}
             settings={settings}
             nextEdit={nextEdit}
             onOpenFile={openFile}

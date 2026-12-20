@@ -39,6 +39,7 @@ LOCAL_METHODS: tuple[str, ...] = (
     "checkpoint/read",
     "checkpoint/restore",
     "checkpoint/delete",
+    "editor/complete",
     "git/apply-hunk",
     "git/branch/checkout",
     "git/branch/list",

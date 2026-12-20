@@ -86,13 +86,13 @@ the declared inventory; or when dispositions overlap.
 
 | Set | Count |
 |---|---:|
-| `declared` | 122 |
-| `called` | 87 |
-| `implemented` | 22 |
+| `declared` | 123 |
+| `called` | 85 |
+| `implemented` | 23 |
 | `upstream_delegated` | 70 |
 | `explicitly_unsupported` | 0 |
 | `called_not_implemented` | 0 |
-| `declared_not_called` | 35 |
+| `declared_not_called` | 38 |
 | `implemented_not_declared` | 2 |
 | `upstream_not_declared` | 0 |
 | `unsupported_not_declared` | 0 |
@@ -108,15 +108,15 @@ method assigned to more than one disposition.
 **Scope note:** the existing drift guard counts quoted top-level keys only.
 `initialize` and `shutdown` are unquoted top-level keys in both generated
 interfaces, so they are declared by the TypeScript contract but fall outside
-the guard's 117-method quoted-key inventory. The script preserves that exact
+the guard's 123-method quoted-key inventory. The script preserves that exact
 guard scope and therefore reports those two lifecycle methods in
 `implemented_not_declared`. Tests verify that both keys exist in both generated
 interfaces; `--check` exempts exactly those two lifecycle keys from the
 undeclared-disposition gate.
 
-**implemented (22):** `artifact/list`, `artifact/read`,
+**implemented (23):** `artifact/list`, `artifact/read`,
 `browser/proof/list`, `browser/proof/read`, `checkpoint/delete`,
-`checkpoint/list`, `checkpoint/read`, `checkpoint/restore`,
+`checkpoint/list`, `checkpoint/read`, `checkpoint/restore`, `editor/complete`,
 `git/apply-hunk`, `git/branch/checkout`, `git/branch/list`,
 `git/pull-request/files`, `git/pull-request/list`, `initialize`,
 `plugins/add`, `plugins/list`, `plugins/remove`, `plugins/set-enabled`,
