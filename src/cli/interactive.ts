@@ -10,6 +10,7 @@ import { registerSession, closeSession } from "../state/index.js";
 import { createInterface, emitKeypressEvents } from "node:readline";
 import type { Message, UsageTotal, Provider, ApprovalBus } from "../kernel/types.js";
 import { createEventStream } from "../kernel/event-stream.js";
+import { TurnDiffTracker } from "../diff/last-turn.js";
 import { appendAudit } from "../audit/writer.js";
 import { runAgentLoop } from "../kernel/agent-loop.js";
 import type { ProviderRegistry } from "../providers/index.js";
@@ -124,6 +125,17 @@ const approvalBus = createModeAwareApprovalBus({
     : renderStreamingEvents({ showThinking: opts.config.showThinking });
 
   events.subscribe(render);
+
+  const turnDiffTracker = new TurnDiffTracker();
+  events.subscribe((ev) => {
+    if (ev.type === "agent_start") {
+      turnDiffTracker.beginTurn();
+    } else if (ev.type === "tool_exec_end") {
+      turnDiffTracker.record(ev.metadata);
+    } else if (ev.type === "agent_end") {
+      turnDiffTracker.endTurn();
+    }
+  });
 
   let currentModel = opts.config.model;
   let isProcessing = false;
@@ -444,6 +456,7 @@ const approvalBus = createModeAwareApprovalBus({
           roleModels: opts.config.roleModels,
           stepStats,
           summaryModel: opts.config.summaryModel,
+          lastTurnDiff: () => turnDiffTracker.getLastTurn(),
           submit: (prompt: string) => {
             // Queue as the next turn instead of recursing into handleLine
             // while this dispatch is still on the stack.
@@ -667,6 +680,7 @@ interface SlashCtxArgs {
   roleModels?: import("../intelligence/role-models.js").RoleModelMap;
   stepStats: { steps: number; unknownCostSteps: number };
   summaryModel: string;
+  lastTurnDiff?: () => string | null;
   submit: (prompt: string) => void;
   compactHistory: () => Promise<string>;
 }
@@ -819,6 +833,12 @@ function buildSlashCtx(a: SlashCtxArgs): SlashContext {
     },
     getSummaryModel(): string {
       return a.summaryModel;
+    },
+    getLastTurnDiff(): string | null {
+      return a.lastTurnDiff?.() ?? null;
+    },
+    getCwd(): string {
+      return a.opts.cwd;
     },
     getApprovalBus(): ApprovalBus {
       return a.approvalBus;

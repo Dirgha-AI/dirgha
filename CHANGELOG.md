@@ -1628,6 +1628,27 @@ and sound alerts. Evidence artifacts live in `docs/validation/evidence/cli/`
 
 ### Added
 
+- CLI diff review surface: `/diff [working|branch|last-turn]` with automatic
+  split/unified layout (split only at >= 100 columns), file tree with per-file
+  hunks, word wrap (`--wrap` / `--no-wrap`), viewport-aware truncation, and
+  honest empty states. Collection is strictly read-only (argv-based git calls
+  with `--no-optional-locks`, no file writes or git mutations).
+- Last-turn diff tracking from file-edit tool metadata (`TurnDiffTracker`),
+  surfaced by `/diff last-turn` and honestly empty when no edits were recorded.
+- Resize-safe Ink `DiffView` component reading live terminal dimensions during
+  render; deterministic plain-text renderer with ANSI/control stripping.
+- Documentation in `docs/CLI-DIFF.md`.
+
+### Verified
+
+- Golden snapshots for the diff renderer at 80x24 (unified) and 120x40
+  (split); layout fallback, word wrap, clean/empty/error states, large-diff
+  truncation, and ANSI sanitization covered by targeted tests.
+- Resize-storm tests assert complete, correctly-sized frames with no torn,
+  blank-content, or stale-layout renders; read-only test asserts the repository
+  tree, `.git/index`, and `git status` are byte-for-byte unchanged after
+  running all scopes.
+- Targeted vitest suites and root `tsc --noEmit` pass.
 - CLI accessibility and themes: named `default`, `high-contrast-light`,
   `high-contrast-dark`, `colorblind-safe` and `monochrome` themes with
   semantic colour tokens, selectable via `--theme`, `DIRGHA_THEME` or the
