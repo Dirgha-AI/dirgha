@@ -2,7 +2,27 @@
 
 ## [Unreleased]
 
+### Added
+
+- Desktop downloadable release readiness: a fail-closed release manifest
+  schema (`desktop/release-manifest.json`) and validator
+  (`releaseManifest.ts`) wired into the desktop update-channel policy
+  (`checkForUpdateFromManifest`, injectable fetcher, downgrade refusal,
+  channel mismatch, consent preserved), SBOM generation in the renamed
+  `.github/workflows/desktop-release.yml` (tag `desktop-v*`, matrix build,
+  checksums, draft upload), an offline `scripts/desktop-release-dry-run.mjs`
+  preflight, and `docs/desktop/RELEASE.md`.
+
 ### Fixed
+
+- Desktop packaging metadata aligned at `2.2.3` (Tauri config, desktop
+  package/lock, Cargo manifest/lock), bundle icons and per-platform targets
+  declared (`dmg`/`app`, `appimage`, `nsis`), webview CSP hardened
+  (`object-src 'none'`, `base-uri 'self'`, `frame-ancestors 'none'`,
+  `form-action 'self'`, no `unsafe-eval`), and the main capability reduced to
+  least privilege (`dialog:allow-confirm` added, unused `opener`/`message`
+  grants removed). Checked-in updater config stays an empty placeholder with
+  no fake URL.
 
 - Desktop Settings Savvy card now reads and writes the CLI's real
   `savvy.enabled` preference in `~/.dirgha/config.json` through two new local
