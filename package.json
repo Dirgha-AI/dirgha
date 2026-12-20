@@ -144,7 +144,7 @@
     "test:licences": "node --test scripts/release/",
     "orch-schedule": "node scripts/orch-schedule.mjs",
     "test:orch-schedule": "node --test scripts/orch-schedule.test.mjs",
-"docs:truth": "node scripts/docs-truth.mjs",
+    "docs:truth": "node scripts/docs-truth.mjs",
     "docs:evidence": "node scripts/evidence-index.mjs --write",
     "docs:evidence:check": "node scripts/evidence-index.mjs --check",
     "check:modules": "node scripts/module-manifest-check.mjs",
@@ -205,7 +205,7 @@
   },
   "devDependencies": {
     "@types/better-sqlite3": "7.6.13",
-    "@types/node": "^26.6.12",
+    "@types/node": "^22.20.5",
     "@types/react": "^19.2.0",
     "@vitest/coverage-v8": "^5.1.2",
     "eslint": "10.17.0",
