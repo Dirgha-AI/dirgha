@@ -4,6 +4,468 @@
 
 ### Added
 
+- **Engineering Chief of Staff digest:** `dirgha digest` (alias
+  `dirgha chief-of-staff`) builds a deterministic digest of open PRs, agent
+  runs, approvals, Avatar budgets and open questions from structured source
+  adapters or offline fixtures (`--fixture`, `--file`, `--json`, `--since`,
+  `--previous`). Unavailable sources report explicit `unavailable` states with
+  `null` counts instead of invented numbers; empty states are explicit; deltas
+  are computed from a previous digest baseline. Includes an opt-in interval
+  schedule hook (off by default; `dirgha digest schedule status|enable|disable`)
+  and `docs/CHIEF-OF-STAFF.md`.
+### Fixed
+
+- Desktop Settings Savvy card now reads and writes the CLI's real
+  `savvy.enabled` preference in `~/.dirgha/config.json` through two new local
+  app-server RPC methods (`savvy/status`, `savvy/set-enabled`), instead of a
+  disconnected localStorage value. The sidecar runs its vendored upstream with
+  an isolated home, so the bridge targets the CLI config directly using the
+  same rules as `dirgha savvy status|enable|disable` (default off, exact
+  `true` only, `SAVVY_BIN` authoritative, PATH scan without executing
+  anything, atomic private write preserving other keys). The card shows the
+  config path, detected executable, install hint and malformed-config
+  warning, never claims a live connection, and falls back to localStorage
+  with an explicit message only when the sidecar is unreachable. Protocol
+  schema + generated types updated; inventory counts 117 declared / 82 called
+  / 17 implemented.
+
+## [2.2.3] - 2026-12-19
+
+Patch release. Design polish and SDK type resync.
+
+### Added
+
+- Shared warm-mono design tokens (`design/tokens.json`) with a generator
+  (`scripts/build-design-tokens.mjs`, `--check` drift gate) and CLI
+  `mono-dark` / `mono-light` themes available in `/theme`.
+- Desktop command palette (Ctrl/Cmd+K) built on cmdk 1.1.1 (MIT) inside the
+  existing accessible `Dialog` primitive: focus trap, Escape stack, focus
+  restore, sidebar shortcut.
+- Desktop Avatar usage budget meter on the Avatars hub.
+
+### Fixed
+
+- `packages/sdk/src/generated.ts` regenerated from the live route table
+  (193 paths, API 2.2.3): the committed types had drifted behind the relay
+  artifact route; `npm run sdk:check` now passes against the served
+  OpenAPI document.
+
+### Verified
+
+- CLI jitter/flicker suites green (render loop, flush throttling and
+  terminal-size handling untouched).
+- Root build, pack smoke and pack hygiene pass; control-plane typecheck 0;
+  desktop tsc 0 with targeted Avatars/CommandPalette tests green.
+
+## [2.2.2] - 2026-12-19
+
+Patch release. Fixes the lockfile root-version bump so `npm ci` installs cleanly.
+
+### Fixed
+
+- Restored `package-lock.json` dependency versions from 2.2.0 and updated only the root
+  package version to 2.2.2 (the 2.2.1 bump accidentally rewrote a dependency entry and
+  broke `npm ci`).
+
+## [2.2.1] - 2026-12-19
+
+Patch release. Fixes pack hygiene for the public npm package.
+
+### Fixed
+
+- Removed the internal provider-routing name from the default Avatar model string in
+  `src/cli/subcommands/avatar.ts` (now `deepseek/deepseek-v4.1-flash-1214`) so
+  `npm run test:pack-hygiene` passes; tests updated to use a neutral provider fixture.
+
+## [2.2.0] - 2026-12-19
+
+Feature release. Avatars Waves 1–3, Relay P0/P1, optional Savvy computer-use integration
+(default off), and the web Relays board.
+
+### Added
+
+- **Avatars:** Avatar CRUD with versioned instructions and templates; Teams with `@mention`
+  delegation, group chat and approval-gated Captain tools; Avatar-scoped memory; per-Avatar
+  computer registry; usage budgets; Avatar-bound automations; runner v2 with Avatar-aware
+  execution, memory write-back, approval waits and CLI/HTTP command selection.
+- **Relay loops:** single-slot relay on the durable runner with clean per-leg workspaces,
+  host-side evaluator, artifact-only handoff, no memory write-back, target/max-legs/budget
+  stop conditions, and deterministic benchmark harness; P1 adds runner-up promotion
+  (`POST /avatar-relays/:id/promote`) and approval-gated budget raise
+  (`POST /avatar-relays/:id/raise-budget` via `avatar.relay` approvals).
+- **Savvy integration (opt-in, default off):** `dirgha savvy status|enable|disable`; when
+  enabled and `savvy` is installed, lazy-loads `savvy mcp` with a 120s per-server timeout;
+  Savvy read/exec tool intent classes in the Lokahi runtime; desktop Settings Savvy card
+  (default off, local preference only, no auto-install); no background service.
+- **Desktop and web Avatars surfaces:** Teams/Captain and Avatar hub (memory, computers,
+  routines, usage) on desktop and web; web Relays console board (list/create/inspect/cancel,
+  legs, events, best artifact); warm Dirgha palette across desktop/web surfaces.
+
+## [2.1.24] - 2026-12-18
+
+Patch release. Material 3 desktop surfaces, bundled Google Sans fonts, a
+contrast gate over every palette, and a packaged-sidecar stress harness.
+
+### Added
+
+- Desktop and web-console surfaces use the Material 3 palette (Google Blue
+  accent, graphite ink ramp, M3 surfaces, motion and elevation tokens) with
+  WCAG AA contrast tests over light, dark, paper, midnight, sand, sand-dark and
+  contrast palettes.
+- Self-hosted SIL OFL 1.1 Latin subsets of Google Sans Flex and Google Sans
+  Code in the desktop app and web console; licence texts ship with both builds
+  and in the desktop bundle under `licenses/`.
+- Launchpad brand mark, Google Blue primary actions and chip-style readiness
+  steps; active sidebar destinations use the blue-tinted selected state.
+- `bench/desktop-sidecar-stress.py`: concurrency, terminal-churn and
+  process-tree RSS probe against the frozen app-server sidecar.
+
+### Fixed
+
+- Browser-mode desktop client now offers the legacy RPC subprotocols and no
+  longer treats a service that does not advertise a frontend build id as a
+  mismatch; both blocked the real app-server from connecting in a browser.
+- Legacy warm-palette contrast gaps (dark tertiary on selected, attention on
+  selected and legacy paper/midnight/sand themes) and midnight accent text.
+
+## [2.1.23] - 2026-12-17
+
+Patch release. Real desktop RPC implementations from a pinned MIT upstream,
+Windows ConPTY terminals, and verified frozen-sidecar packaging.
+
+### Added
+
+- Delegation for all 70 previously unsupported desktop RPC methods to a pinned,
+  vendored upstream runtime, while preserving Dirgha's local artifact,
+  browser-proof, plugin, checkpoint, and workflow handlers.
+- Windows ConPTY terminal backend with bounded UTF-8 output, resize, exit
+  notifications, activity leases, and process-tree cleanup.
+- Namespaced upstream resources in the frozen sidecar and runtime probes for the
+  vendored dispatcher, MCP presets, goal prompts, skills, and helper scripts.
+
+### Fixed
+
+- Sidecar builds preserve venv Python symlinks instead of resolving to the system
+  interpreter.
+- Packaged sidecar smoke now exercises the actual stdio transport used by Tauri.
+- Dynamic MCP preset and goal-prompt resource lookups use the vendored namespace.
+- Upstream session stores are explicitly isolated per app-server state directory.
+
+### Known limits
+
+- Full native desktop end-to-end behavior and a packaged Windows ConPTY smoke
+  remain release gates.
+- Signed/notarized desktop installers still require a credentialed release run.
+- Multi-instance high availability remains unsupported.
+
+## [2.1.22] - 2026-12-17
+
+Patch release. Honest desktop RPC coverage and fail-closed desktop release
+automation.
+
+### Added
+
+- Typed `UNSUPPORTED_METHOD` (`-32004`) responses for the 70 desktop RPC methods
+  that have no real app-server implementation yet. Unknown methods remain
+  `-32601`; unsupported requests have no subsystem side effects.
+- Inventory reporting for implemented, explicitly unsupported, and missing
+  methods. Every detected desktop call now has an explicit disposition.
+- Desktop release workflow gates for signing credentials, updater configuration,
+  Windows certificate import, sidecar packaging, and installer verification.
+- Production desktop releases stay drafts and ship only signature-verifiable
+  DMG, AppImage, and NSIS formats.
+
+### Changed
+
+- Desktop production tags cannot fall back to unsigned builds, including manual
+  dispatches that specify an existing release tag.
+- Unsigned draft builds receive no signing material and are explicitly marked
+  non-distributable.
+
+### Known limits
+
+- The 70 unsupported RPC methods still require real implementations; this
+  release does not claim full desktop support.
+- Signed/notarized desktop installers remain unproven until a credentialed
+  `desktop-v*` run succeeds end-to-end.
+- `.deb` remains excluded until Debian signing and verification are wired.
+
+## [2.1.21] - 2026-12-17
+
+Patch release. Publishes the 2.1.20 transport, tenancy, availability, and
+package-hygiene changes after the previous release attempt was blocked by
+GitHub macOS runner capacity. No code changes relative to 2.1.20.
+
+## [2.1.20] - 2026-12-16
+
+Patch release. Transport parity, tenant authorization hardening, and an
+explicit single-writer availability decision.
+
+### Added
+
+- One desktop transport selector and shared error vocabulary for native and
+  browser hosts. Lost side-effecting requests now report `RESULT_UNKNOWN` and
+  are never marked safely retryable.
+- Workspace-scoped published-artifact deletion for admins and owners.
+- Public package hygiene gate that rejects internal instructions, local
+  workspace paths, provider-routing notes, session IDs, and wave labels.
+- Architecture decision record for the supported single-writer SQLite topology.
+
+### Fixed
+
+- Workspace API tokens now recheck creator membership and role on every use.
+  Member removal, demotion, and SCIM deprovisioning revoke affected tokens.
+- Chat quota requests require workspace access before reading or creating a plan.
+- Artifact publication now requires admin/owner rather than viewer access.
+- Internal release notes and agent instructions are excluded from the npm package.
+
+### Known limits
+
+- Multi-instance high availability remains unsupported. The accepted topology
+  is one active SQLite writer with off-host backup and tested restore.
+- These authorization fixes are not a claim of complete tenant isolation or
+  data-residency certification.
+- Desktop support graduation remains blocked by the documented app-server RPC
+  implementation gap and the lack of a signed desktop-installer pipeline.
+
+## [2.1.19] - 2026-12-16
+
+Patch release. Includes the Lab foundation described below, plus a fix for
+an intermittent native-kernel release test.
+
+### Fixed
+
+- Wait for the host refusal path to exit before asserting its stderr message,
+  removing a socket-versus-stderr race in the native dial-out tests.
+
+## [2.1.18] - 2026-12-16
+
+Patch release. Dirgha Lab protocol library, fleet operations, multi-assay
+scheduling, offline demo, console security benchmarks, enterprise operations,
+and standalone package extraction.
+
+### Added
+
+- Lab protocol library with 60 reference protocols, fleet operations, and
+  multi-assay scheduling.
+- One-command offline Lab demo and console security benchmarks.
+- Enterprise Lab operations documentation, SBOM/OTA checks, and release
+  candidate acceptance/migration/runbook material.
+- Standalone Lab package extraction tooling with deterministic import rewrites
+  and typechecks for contracts, runtime, drivers, and conformance packages.
+- Lab security review and independent review pack with explicit limitations.
+
+### Changed
+
+- Lab release documentation now distinguishes simulated, shadow, and supervised
+  execution and states that no production instrument driver or wet-lab evidence
+  is shipped.
+
+## [2.1.17] - 2026-12-16
+
+Patch release. Differentiator spikes and protocol regeneration. These are
+flagged/standalone foundations, not supported realtime/computer-use claims.
+
+### Added
+
+- Recovered desktop protocol JSON Schema (`protocol/app-server.schema.json`),
+  deterministic TypeScript generation, and `protocol:check` CI drift gate.
+- Computer-use planner spike: typed actions, deterministic target resolution,
+  digest-bound plans, default-deny policy, kill switch, and dry-run adapter.
+  No OS input injection or live tool registration ships.
+- Provider-agnostic realtime voice state machine with a labelled simulated
+  local fallback. No provider integration, audio capture, or latency claim.
+- Desktop read-only multi-agent worktree board with status grouping, conflict
+  warnings, and Review navigation to Changes. No auto-merge.
+- Browser proof recordings: redacted action sequences, content hash/length,
+  and deterministic replay validation. No replay executor ships.
+- Offline eval regression CI workflow with case-level reports and a seeded
+  regression that fails the gate.
+
+### Changed
+
+- Desktop protocol types are generated from the committed schema; the
+  inventory guard remains as an independent coverage check.
+- Multi-agent board Review action opens the existing Changes inspector.
+
+### Known limits
+
+- 70 detected desktop RPC methods remain unimplemented by the in-tree Python
+  app-server; schema recovery does not implement them.
+- Computer-use approval tokens are contract-only; live approval/evidence
+  integration and real adapters remain future work.
+- Voice provider wiring and measured latency remain future work.
+- Multi-agent board live fleet/worktree read-model wiring remains follow-up.
+- Browser recordings are not yet surfaced through the app-server/UI.
+- Eval CI proves harness wiring, not product/model capability.
+
+## [2.1.16] - 2026-12-16
+
+Patch release. Enterprise integrator readiness: deployment discovery, generated
+SDK, air-gap bundle tooling, backup/restore, operator SLOs, and security review
+artefacts.
+
+### Added
+
+- Public deployment discovery at `/.well-known/dirgha.json` and
+  `/api/v1/discovery`; `dirgha login --server` uses it when available and falls
+  back cleanly for older deployments.
+- Generated TypeScript SDK (`@dirgha/sdk`) with deterministic OpenAPI drift
+  check, bearer/session auth, typed paths, and desktop-evidence/audit examples.
+- Air-gap source-bundle builder and verifier with allowlists, checksums,
+  manifest validation, and an offline install runbook. Docker image payload is
+  explicitly optional/not included when Docker is unavailable.
+- Consistent control-plane backup/restore scripts using SQLite `VACUUM INTO`,
+  checksum/manifest verification, master-key non-bundling, and a restore drill
+  that verifies old evidence.
+- Operator SLO/quota/spend snapshot at
+  `GET /api/v1/observability/slo?workspaceId=...`; missing measurements return
+  `null` with reasons rather than invented zeros.
+- Enterprise security review pack: overview, questionnaire, SOC 2 gap,
+  disclosure policy, and data-flow diagrams.
+- Cross-product compatibility matrix and upgrade order. Arniko/Lokahi version
+  drift is recorded as a blocker to external compatibility claims.
+
+### Changed
+
+- SDK generation is wired to the live control-plane route table; discovery and
+  SLO routes are included in the generated 142-path surface.
+
+### Known limits
+
+- Air-gap image inclusion and isolated-host install were not executed (no
+  Docker daemon); source bundle creation/verification passed.
+- SLO HTTP metrics are process-wide, not workspace-scoped; fixed-window
+  timestamps and spend aggregation remain instrumentation gaps.
+- SAML, MFA, SOC 2/ISO certification, HA, and tenant-isolation proof remain
+  not implemented and are stated plainly in the security pack.
+- Gitea mirror and dirgha.ai deploy remain externally blocked.
+
+## [2.1.15] - 2026-12-16
+
+Patch release. Desktop-to-cloud evidence sync, web evidence viewer, mobile
+approval reliability, CLI JSON envelope/completion, self-hosted fonts, and
+integrator docs.
+
+### Added
+
+- Control-plane desktop evidence API: ingest/list/read checkpoint and
+  browser-proof records with viewer read / approver write roles and a 2 MB
+  JSON payload cap.
+- Desktop explicit "Sync to control plane" actions for checkpoints and browser
+  proofs; no automatic/background upload, with workspace resolution and
+  honest disconnected/error states.
+- Web Console "Desktop Evidence" section with kind/thread filters, checkpoint
+  details, browser-proof details, and allowlisted screenshot rendering.
+- CLI stable JSON envelope for `status`, `doctor`, `models list|info`, and
+  `keys list`; `dirgha completion <bash|zsh|fish>` generates shell completion
+  from the verb manifest/help.
+- `docs/AGENT-INTEGRATION.md`: public agent and enterprise integrator quickstart.
+- Web performance smoke (`npm run perf:smoke`) with LCP/CLS/long-task budgets,
+  compressed loopback serving, JSON reports, and feature-gate skips.
+
+### Changed
+
+- Mobile approvals keep bottom navigation, respect safe-area insets, use 44px
+  touch targets, expose sign-out, and report Live/Reconnecting/Not live
+  honestly. No background delivery is claimed.
+- PWA metadata aligned with the manifest; native mobile distribution is
+  explicitly blocked on signing/push credentials and a physical-device run.
+- `doctor --json` uses the same `{ok,data}` envelope through both the launcher
+  fast path and the TypeScript subcommand.
+- Fonts are self-hosted subset latin woff2 files with OFL licences; the body
+  font is preloaded and `font-display: optional` prevents late swaps.
+
+### Fixed
+
+- Desktop evidence helper tests now run in the default web suite.
+- CLI completion no longer trips the child-process shell-budget guard.
+
+### Known performance gate
+
+Final compressed mobile/4× CPU smoke on the Windows authoring host: downloads
+1.82 s and app 1.56 s passed; home 5.90 s failed; pricing skipped as
+feature-gated. CLS and long-task counts passed. The home run includes a 1.7 s
+localhost DNS lookup in the harness. Budgets were not widened; an idle Linux
+reference-host rerun is required before performance claims.
+
+## [2.1.14] - 2026-12-16
+
+Patch release. Desktop checkpoints, browser proof artifacts, startup-state
+quality, native e2e, and the app-server contract inventory.
+
+### Added
+
+- Desktop checkpoint timeline: list, preview, delete, and additive restore of
+  session checkpoints. Restore appends a marker and snapshot messages to the
+  session log; it never truncates or rewrites history.
+- Browser proof artifacts: successful browser screenshot/content actions write
+  proof manifests, and Desktop's Artifacts panel can list and view them.
+- Desktop startup timing marks and a non-blank connecting skeleton. Latency
+  budgets are documented as targets until a reference-host run records values.
+- Native Tauri/WebKitWebDriver smoke harness
+  (`desktop/scripts/run-native-e2e.mjs`) with an isolated local stub,
+  JSON/screenshot artifacts, and explicit prerequisite reporting. The Linux
+  release binary now passes launch → Session → Turn → approval → receipt.
+- Executable app-server method inventory (`app_server/inventory_methods.py`)
+  and tests: 115 quoted declared methods, 80 detected call sites, 15 implemented
+  methods, 70 detected called methods still unimplemented at release time.
+- Dedicated Linux native-desktop CI workflow.
+
+### Changed
+
+- `useWorkspaceController.ts` split from 1,168 lines into a 299-line composition
+  root plus project/thread/settings/goal/turn/workflow/approval domain modules.
+  Public behaviour and `WorkspaceController` shape are unchanged.
+- `docs/PROTOCOL.md`, `docs/KNOWN-LIMITS.md`, and the Desktop README now state
+  the measured RPC coverage and native support scope.
+
+### Fixed
+
+- Desktop empty-state test now awaits the ready runtime instead of asserting
+  the pre-ready onboarding flash that the startup skeleton intentionally removes.
+- Tauri `Cargo.lock` refreshed; native e2e builds through the Tauri CLI so the
+  release binary embeds the production web bundle instead of the development
+  URL, and prepares/restores the optional sidecar resource correctly.
+
+## [2.1.13] - 2026-12-16
+
+Patch release. Desktop Issues destination, executable RBAC/audit-export
+verification, the canonical CLI exit-code contract, and the desktop RPC
+contract inventory guard.
+
+### Added
+
+- Desktop: GitHub Issues destination backed by the control plane (repo +
+  state picker, labels/author/updated, honest disconnected/empty/error
+  states). This closes the last reference-only taxonomy surface.
+- `docs/EXIT-CODES.md`: the canonical CLI exit-code contract, with the
+  deterministic paths pinned by executed subprocess tests.
+- Desktop CI now runs on GitHub (typecheck, unit tests, web build) with the
+  test-runner dependencies declared.
+
+### Changed
+
+- Audit export (`GET /api/v1/traces/export`, incl. chargeback) now requires
+  the admin role instead of viewer; the control-plane README documents
+  export formats and the append-only retention posture.
+- Desktop RPC types are declared hand-maintained (the generating schema was
+  never committed); a contract inventory test guards the declared/called
+  method sets (109 declared, 76 called) until schema recovery lands
+  (see `docs/PROTOCOL.md`).
+
+### Fixed
+
+- Control-plane OpenAPI route handler now satisfies the async route-handler
+  type (control-plane typecheck clean).
+
+## [2.1.12] - 2026-12-16
+
+Patch release. Fixes the release-blocking Lokahi gate WASM pin and lands the
+quality pass across CLI, desktop and control plane.
+
+### Added
+
 - AppSec exploit/auth tester loop slice (`src/appsec/`): a `127.0.0.1` fixture
   API with seeded auth, tenant-boundary, forwarded-header, and weak-token
   weaknesses; deterministic probes; Lokahi policy/WASM gate enforcement with an
