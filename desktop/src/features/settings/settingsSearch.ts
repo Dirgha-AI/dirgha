@@ -162,6 +162,20 @@ const SECTION_SEARCH_META: Record<SettingsSectionId, SectionSearchMeta> = {
     ],
     keys: ["dirgha.notificationPrefs.v1"],
   },
+  keybindings: {
+    description:
+      "Rebind keyboard shortcuts, detect conflicts, and persist the keymap.",
+    keywords: [
+      "keybindings",
+      "keyboard",
+      "shortcuts",
+      "hotkeys",
+      "keymap",
+      "chords",
+      "conflicts",
+    ],
+    keys: ["keybindings"],
+  },
   "identity-access": {
     description:
       "Sign-in, single sign-on, and identity-provider settings are not available in Desktop settings yet.",

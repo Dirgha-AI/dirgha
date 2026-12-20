@@ -25,9 +25,10 @@ import { createUsageMeter } from "../tui/usage-meter.js";
 import { createNotificationSound } from "../tui/notification-sound.js";
 import { getTheme, noColour, style, type Theme, type ThemeName } from "../tui/theme.js";
 import { createTuiApprovalBus } from "../tui/approval.js";
-import { createModeAwareApprovalBus } from "../safety/permission-modes.js";
 import type { SessionStore, Session } from "../context/session.js";
+import { recordTurnCheckpoint } from "../context/workspace-checkpoints.js";
 import { maybeCompact, manualCompact } from "../context/compaction.js";
+import { createModeAwareApprovalBus } from "../safety/permission-modes.js";
 import { ProgressLedgerTracker } from "../context/progress-ledger.js";
 import { contextWindowFor, findPrice } from "../intelligence/prices.js";
 import { resolveRoleModel } from "../intelligence/role-models.js";
@@ -88,7 +89,8 @@ export interface InteractiveOptions {
 
 export async function runInteractive(opts: InteractiveOptions): Promise<void> {
   const sessionId = randomUUID();
-  const session = await opts.sessions.create(sessionId);
+let activeSessionId: string = sessionId;
+  let activeSession: Session = await opts.sessions.create(sessionId);
   const progressLedger = await ProgressLedgerTracker.open({ sessionId });
   // Register in unified state index (fire-and-forget, never blocks).
   void registerSession(sessionId, opts.config.model);
@@ -229,7 +231,7 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
         ledger: progressLedger.snapshot(),
         tools: sanitized.definitions,
       },
-      session,
+      activeSession,
     );
     if (!result.compacted) {
       return "Nothing to compact (history is already within the preserved tail).";
@@ -258,7 +260,7 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
       totals.cachedTokens += ev.cachedTokens;
       totals.costUsd += ev.costUsd ?? 0;
       try {
-        await session.append({
+        await activeSession.append({
           type: "usage",
           ts: new Date().toISOString(),
           usage: {
@@ -340,8 +342,8 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
   });
   rl.on("close", () => {
     loopScheduler?.dispose();
-    session.close();
-    void closeSession(sessionId);
+    activeSession.close();
+    void closeSession(activeSessionId);
     process.exit(0);
   });
 
@@ -358,8 +360,8 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
     restoreTerminal();
     loopScheduler?.dispose();
     try {
-      session.close();
-      void closeSession(sessionId);
+      activeSession.close();
+      void closeSession(activeSessionId);
     } catch {
       /* best-effort */
     }
@@ -430,7 +432,7 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
 
       if (line.startsWith("/")) {
         const ctx = buildSlashCtx({
-          session,
+          session: activeSession,
           opts,
           approvalBus,
           modelRef: {
@@ -488,6 +490,23 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
           roleModels: opts.config.roleModels,
           stepStats,
           summaryModel: opts.config.summaryModel,
+          switchSession: async (id: string): Promise<string> => {
+            const next = await opts.sessions.open(id);
+            if (!next) return `Session ${id} not found.`;
+            try { activeSession.close(); } catch { /* best-effort */ }
+            void closeSession(activeSessionId);
+            activeSession = next;
+            activeSessionId = id;
+            void registerSession(id, currentModel);
+            const msgs = await next.messages();
+            history.length = 0;
+            history.push(...msgs.filter((m) => m.role !== "system"));
+            return `Switched to session ${id} (${msgs.length} message${msgs.length === 1 ? "" : "s"}).`;
+          },
+          reloadHistory: (messages: Message[]): void => {
+            history.length = 0;
+            history.push(...messages.filter((m) => m.role !== "system"));
+          },
           loopScheduler: () => loopScheduler,
           lastTurnDiff: () => turnDiffTracker.getLastTurn(),
           submit: (prompt: string) => {
@@ -519,7 +538,17 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
         : [...history];
       turnHistory.push({ role: "user", content: line });
       history.push({ role: "user", content: line });
-      await session.append({
+      try {
+        await recordTurnCheckpoint(activeSession, {
+          cwd: opts.cwd,
+          label: line,
+        });
+      } catch (err) {
+        process.stderr.write(
+          `[checkpoint] skipped: ${err instanceof Error ? err.message : String(err)}\n`,
+        );
+      }
+      await activeSession.append({
         type: "message",
         ts: new Date().toISOString(),
         message: { role: "user", content: line },
@@ -538,7 +567,7 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
       const executor = createToolExecutor({
         registry: opts.registry,
         cwd: opts.cwd,
-        sessionId,
+        sessionId: activeSessionId,
         permission,
         executionMode: currentMode,
         approvalMode: isAutoApprove(currentMode) ? "yolo" : "ask",
@@ -589,7 +618,7 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
       const unsubscribeMeter = events.subscribe((ev) => turnMeter.observe(ev));
       try {
         const result = await runAgentLoop({
-          sessionId,
+          sessionId: activeSessionId,
           model: currentModel,
           messages: turnHistory,
           tools: sanitized.definitions,
@@ -602,7 +631,7 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
           signal: abortController.signal,
           errorClassifier: createErrorClassifier(),
           loopDetector,
-          session,
+          session: activeSession,
           roleModels: opts.config.roleModels,
           role: "writer",
           providerFactory: (modelId: string) => opts.providers.forModel(modelId),
@@ -625,7 +654,7 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
                   ledger: progressLedger.snapshot(),
                   tools: sanitized.definitions,
                 },
-                session,
+                activeSession,
               )
             ).messages,
         });
@@ -644,7 +673,7 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
         history.length = 0;
         history.push(...result.messages.filter((m) => m.role !== "system"));
         for (const msg of result.messages.slice(initialCount)) {
-          await session.append({
+          await activeSession.append({
             type: "message",
             ts: new Date().toISOString(),
             message: msg,
@@ -726,6 +755,8 @@ interface SlashCtxArgs {
   roleModels?: import("../intelligence/role-models.js").RoleModelMap;
   stepStats: { steps: number; unknownCostSteps: number };
   summaryModel: string;
+  switchSession: (id: string) => Promise<string>;
+  reloadHistory: (messages: Message[]) => void;
   loopScheduler: () => LoopScheduler | null;
   lastTurnDiff?: () => string | null;
   submit: (prompt: string) => void;
@@ -900,6 +931,13 @@ getLoopScheduler(): LoopScheduler | null {
       process.stdout.write(
         `\n  Run: dirgha keys set ${keyName} <your-key>\n\n`,
       );
+    },
+    cwd: a.opts.cwd,
+    reloadHistory(messages: Message[]): void {
+      a.reloadHistory(messages);
+    },
+    switchSession(id: string): Promise<string> {
+      return a.switchSession(id);
     },
   };
 }

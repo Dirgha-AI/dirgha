@@ -120,7 +120,6 @@ const NOOPS = {
   closeSettings: noop,
   createThread: noop,
   forkThread: noop,
-  openHandoff: noop,
   renameThread: noop,
   archiveThread: noop,
   deleteThread: noop,
@@ -137,6 +136,7 @@ const NOOPS = {
   setFontSize: noop,
   copyText: noop,
   openConfigFile: noop,
+  openHandoff: noop,
 };
 
 function paletteContext(
