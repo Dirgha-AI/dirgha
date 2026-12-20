@@ -8,7 +8,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type {
   Approval,
@@ -44,6 +44,21 @@ import type {
   SidecarStatus,
 } from "./rpc/contracts";
 
+beforeAll(() => {
+  if (!("ResizeObserver" in globalThis)) {
+    class ResizeObserverStub {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    (globalThis as unknown as { ResizeObserver: typeof ResizeObserverStub }).ResizeObserver =
+      ResizeObserverStub;
+  }
+  if (!Element.prototype.scrollIntoView) {
+    Element.prototype.scrollIntoView = () => {};
+  }
+});
+
 const readyStatus: SidecarStatus = {
   phase: "ready",
   message: null,
@@ -53,7 +68,7 @@ const readyStatus: SidecarStatus = {
     serverInfo: { name: "deepcode-app-server", version: "test" },
     clientInfo: { name: "desktop-test", version: "test" },
     capabilities: {
-      methods: [],
+      methods: ["turn/steer"],
       eventReplay: true,
       liveEvents: true,
       maxMessageBytes: 1024 * 1024,
@@ -2424,7 +2439,13 @@ describe("desktop command center", () => {
     });
     fireEvent.change(composer, { target: { value: "run later" } });
     fireEvent.keyDown(composer, { key: "Enter" });
-    await waitFor(() => expect(runtime.calls).toContain("turn/enqueue"));
+    // Queueing is local and optimistic: the pending list above the composer
+    // shows the message and no RPC competes with the running Turn yet.
+    expect(
+      await screen.findByRole("list", { name: "Queued messages" }),
+    ).toBeTruthy();
+    expect(screen.getByText("run later")).toBeTruthy();
+    expect(runtime.calls).not.toContain("turn/enqueue");
     expect(runtime.calls).not.toContain("turn/steer");
 
     // Cmd/Ctrl+Enter performs the other verb: steer.
@@ -2619,6 +2640,66 @@ describe("desktop command center", () => {
     );
     expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull();
   });
+
+  it("opens the command palette over Settings and switches sections", async () => {
+    const runtime = new TestRuntime([project], [thread], []);
+    render(<App runtime={runtime} />);
+
+    await screen.findByRole("heading", { name: "Recovered task" });
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    const settings = await screen.findByRole(
+      "dialog",
+      { name: "Settings" },
+      { timeout: 10_000 },
+    );
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    const palette = await screen.findByRole(
+      "dialog",
+      { name: "Command palette" },
+      { timeout: 10_000 },
+    );
+    const input = within(palette).getByRole("combobox");
+    expect(document.activeElement).toBe(input);
+    expect(screen.getByRole("dialog", { name: "Settings" })).toBe(settings);
+    fireEvent.change(input, { target: { value: "Agent config" } });
+    await waitFor(
+      () => expect(within(palette).getByText("Agent config")).toBeTruthy(),
+      { timeout: 10_000 },
+    );
+    fireEvent.click(within(palette).getByText("Agent config"));
+    expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull();
+    await within(settings).findByRole(
+      "heading",
+      { name: "AI providers" },
+      { timeout: 10_000 },
+    );
+  }, 30_000);
+
+  it("runs New thread from the command palette while Settings is open", async () => {
+    const runtime = new TestRuntime([project], [thread], []);
+    render(<App runtime={runtime} />);
+
+    await screen.findByRole("heading", { name: "Recovered task" });
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    await screen.findByRole("dialog", { name: "Settings" }, { timeout: 10_000 });
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    const palette = await screen.findByRole(
+      "dialog",
+      { name: "Command palette" },
+      { timeout: 10_000 },
+    );
+    fireEvent.change(within(palette).getByRole("combobox"), {
+      target: { value: "new thread" },
+    });
+    await waitFor(
+      () => expect(within(palette).getByText("New thread")).toBeTruthy(),
+      { timeout: 10_000 },
+    );
+    fireEvent.click(within(palette).getByText("New thread"));
+    await waitFor(() => expect(runtime.calls).toContain("thread/start"), {
+      timeout: 5_000,
+    });
+  }, 30_000);
 
   it("says provider connections ignore the project write scope", async () => {
     const runtime = new TestRuntime([project], [thread], []);
@@ -4014,14 +4095,20 @@ describe("desktop command center", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Queue next" }));
 
-    await waitFor(() => expect(runtime.calls).toContain("turn/enqueue"));
-    expect(screen.getByText("Queued for the next Turn.")).toBeTruthy();
+    // The explicit action is the only way in, and it only reaches the
+    // pending list: the running Turn is not steered and no competing Turn
+    // is created on the service.
+    expect(
+      await screen.findByRole("list", { name: "Queued messages" }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("button", {
+        name: "Steer message 1 into the running Turn",
+      }),
+    ).toBeTruthy();
     expect(runtime.calls).not.toContain("turn/steer");
-    const request = runtime.requests.find(
-      (candidate) => candidate.method === "turn/enqueue",
-    )?.params as MethodParams["turn/enqueue"];
-    expect(request.prompt).toBe("Run this after the current work");
-    expect(request.messageId).toMatch(/^desktop-/);
+    expect(runtime.calls).not.toContain("turn/enqueue");
+    expect(runtime.calls).not.toContain("turn/start");
   });
 
   it("restores a waiting Paper2Code review without using the agent composer", async () => {

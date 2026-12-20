@@ -1,0 +1,323 @@
+.reviewShell {
+  container-type: inline-size;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.reviewToolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-sidebar);
+}
+
+.reviewSummary {
+  color: var(--text-tertiary);
+  font: var(--text-micro) var(--font-mono);
+  letter-spacing: var(--tracking-caps);
+  text-transform: uppercase;
+}
+
+.reviewControls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.reviewControls button,
+.viewToggle button {
+  min-height: 30px;
+  padding: 0 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-xs);
+  background: var(--surface-raised);
+  color: var(--text-secondary);
+  font-size: var(--text-2xs);
+}
+
+.reviewControls button:hover:not(:disabled),
+.viewToggle button:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.reviewControls button:disabled,
+.viewToggle button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.viewToggle {
+  display: inline-flex;
+  gap: 2px;
+}
+
+.viewToggle button[aria-pressed="true"] {
+  border-color: var(--signal);
+  background: var(--signal-soft);
+  color: var(--signal);
+}
+
+.contextError {
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: var(--text-2xs);
+}
+
+.reviewScroll {
+  display: flex;
+  max-height: 68vh;
+  min-width: 0;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 2px;
+}
+
+.fileSection {
+  min-width: 0;
+  overflow: clip;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+}
+
+.fileHeader {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--surface-raised);
+  box-shadow: 0 1px 0 var(--border-subtle);
+}
+
+.fileCollapse {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 180px;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 4px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-primary);
+  text-align: left;
+}
+
+.fileCollapse:hover {
+  background: var(--surface-hover);
+}
+
+.fileCollapse:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 1px;
+}
+
+.filePath {
+  min-width: 0;
+  overflow: hidden;
+  font: var(--text-2xs) var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fileMeta {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-tertiary);
+  font: var(--text-micro) var(--font-ui);
+}
+
+.fileMeta span {
+  text-transform: uppercase;
+}
+
+.fileMeta b {
+  color: var(--success);
+  font-style: normal;
+}
+
+.fileMeta i {
+  color: var(--danger);
+  font-style: normal;
+}
+
+.fileBody {
+  min-width: 0;
+}
+
+.unmappedHunks {
+  display: grid;
+  gap: 4px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.binaryNotice {
+  margin: 0;
+  padding: 10px 12px;
+  color: var(--text-tertiary);
+  font-size: var(--text-2xs);
+}
+
+.diffViewport {
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.reviewDiff {
+  --diff-background-color: var(--surface-raised);
+  --diff-text-color: var(--text-primary);
+  --diff-font-family: var(--font-mono);
+  --diff-gutter-insert-background-color: var(--success-soft);
+  --diff-gutter-insert-text-color: var(--success);
+  --diff-gutter-delete-background-color: var(--danger-soft);
+  --diff-gutter-delete-text-color: var(--danger);
+  --diff-code-insert-background-color: var(--success-soft);
+  --diff-code-insert-text-color: var(--text-primary);
+  --diff-code-delete-background-color: var(--danger-soft);
+  --diff-code-delete-text-color: var(--text-primary);
+  --diff-code-selected-background-color: var(--signal-soft);
+  --diff-code-selected-text-color: var(--text-primary);
+  --diff-omit-gutter-line-color: var(--border-strong);
+  width: 100%;
+  font: var(--text-2xs)/1.6 var(--font-mono);
+}
+
+.reviewDiff :global(.diff-gutter-col) {
+  width: 4.2ch;
+}
+
+.reviewDiff :global(.diff-code) {
+  padding: 0 0 0 0.6em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.hunkWidget {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 9px;
+  background: var(--signal-soft);
+  color: var(--signal);
+  font: var(--text-micro) var(--font-mono);
+}
+
+.hunkWidget:focus-visible,
+.hunkWidget:focus-within {
+  outline: 2px solid var(--signal);
+  outline-offset: -2px;
+}
+
+.hunkRange {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hunkActions {
+  display: flex;
+  gap: 5px;
+}
+
+.hunkActions button {
+  min-height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-xs);
+  background: var(--surface-raised);
+  color: var(--text-secondary);
+  font: var(--text-micro) var(--font-ui);
+}
+
+.hunkActions button:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.hunkActions button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.reviewStatus {
+  min-height: 18px;
+  margin: 0;
+  color: var(--text-tertiary);
+  font: var(--text-2xs) var(--font-ui);
+}
+
+@container (max-width: 560px) {
+  .reviewToolbar {
+    align-items: stretch;
+  }
+
+  .reviewControls {
+    width: 100%;
+  }
+
+  .reviewControls button {
+    flex: 1 1 auto;
+  }
+
+  .fileHeader {
+    align-items: stretch;
+  }
+
+  .fileCollapse {
+    flex-basis: 100%;
+  }
+
+  .filePath {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .reviewScroll {
+    max-height: none;
+  }
+}
+
+@media (max-width: 480px) {
+  .fileHeader {
+    padding: 7px 8px;
+  }
+
+  .hunkWidget {
+    align-items: stretch;
+  }
+
+  .hunkActions {
+    width: 100%;
+  }
+
+  .hunkActions button {
+    flex: 1 1 0;
+  }
+}

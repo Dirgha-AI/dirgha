@@ -18,10 +18,12 @@ import { ApprovalsPanel } from "./ApprovalsPanel";
 import { PoliciesPanel } from "./PoliciesPanel";
 import { TracesPanel } from "./TracesPanel";
 import { ConnectionPanel } from "./ConnectionPanel";
+import { WorkspaceAutomationsPanel } from "../automations/workspace/WorkspaceAutomationsPanel";
+import { controlPlaneAutomationsClient } from "../automations/workspace/workspaceAutomationsClient";
 import page from "../management/ManagementWorkspace.module.css";
 import styles from "./ControlPlane.module.css";
 
-type Tab = "approvals" | "traces" | "policies";
+type Tab = "approvals" | "traces" | "policies" | "automations";
 
 export function ControlPlanePage() {
   const { t } = useTranslation();
@@ -47,6 +49,10 @@ export function ControlPlanePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, session.phase, workspaceId]);
 
+  const automationsClient = useMemo(
+    () => (client ? controlPlaneAutomationsClient(client) : null),
+    [client],
+  );
   const ready = session.phase === "ready" && client !== null;
   const live = useLiveEvents(client, workspaceId, ready, setEvent);
   const queue = useApprovalQueue(client, workspaceId, ready, live.event);
@@ -259,6 +265,15 @@ export function ControlPlanePage() {
               {t("controlPlane.tab.policies", "Policies")}
               <span className={styles.tabCount}>{policyCount}</span>
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "automations"}
+              data-active={tab === "automations"}
+              onClick={() => setTab("automations")}
+            >
+              {t("controlPlane.tab.automations", "Automations")}
+            </button>
           </div>
 
           {tab === "approvals" ? (
@@ -275,8 +290,14 @@ export function ControlPlanePage() {
             />
           ) : tab === "traces" ? (
             <TracesPanel ledger={ledger} />
-          ) : (
+          ) : tab === "policies" ? (
             <PoliciesPanel list={policies} />
+          ) : (
+            <WorkspaceAutomationsPanel
+              client={automationsClient}
+              workspaceId={workspaceId}
+              workspaceName={workspace?.name ?? null}
+            />
           )}
         </>
       )}

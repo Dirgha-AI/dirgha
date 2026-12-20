@@ -105,7 +105,7 @@ describe("--clean safe mode", () => {
 
   it("ignores user memory", async () => {
     const home = homedir();
-    const normalStore = createMemoryStore({ useFtsIndex: false });
+    const normalStore = createMemoryStore({ useFtsIndex: false, writesEnabled: true });
     await normalStore.upsert({
       id: "user-secret-memory",
       type: "user",

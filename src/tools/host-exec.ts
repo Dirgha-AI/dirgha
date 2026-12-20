@@ -2,14 +2,14 @@
  * `host_exec` — act on one registered Dirgha host.
  *
  * This tool runs nothing itself. It builds the Action half of the runtime contract Dirgha
- * assimilated from OpenHands (`openhands/runtime/client/runtime.py`,
+ * assimilated from a prior agent-runtime (`openhands/runtime/client/runtime.py`,
  * `openhands/runtime/impl/action_execution/action_execution_client.py`: a backend sends
  * `Action {action: "run", args: {command}}` to an Action Execution Server beside the target and
  * receives an `Observation` over REST), signs it, and sends it to `dirgha-hostd` on loopback.
  * The daemon verifies the signature against the key the host registered, runs the command, and
  * appends a hash-chained receipt before it answers.
  *
- * Two guarantees sit on top of the OpenHands shape and are enforced on the Rust side:
+ * Two guarantees sit on top of that runtime shape and are enforced on the Rust side:
  * an Ed25519 signature over the envelope, and a receipt chain that
  * `dirgha evidence verify --receipt <ledger> --pubkey <host.pub>` checks with the daemon stopped.
  * The action's canonical signing bytes must stay identical to

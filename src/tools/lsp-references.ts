@@ -3,12 +3,23 @@ import type { Tool } from "../tools/registry.js";
 import type { ToolResult } from "../kernel/types.js";
 import { getLspManager } from "../lsp/index.js";
 
+function unavailableContent(
+  filePath: string,
+  reason: string,
+  code: string,
+): string {
+  if (code === "no-server") {
+    return `No language server available for ${filePath}. Install the appropriate LSP server (e.g. typescript-language-server, pyright, rust-analyzer). Use search_grep as a fallback for symbol lookup.`;
+  }
+  return `Language server unavailable for ${filePath}: ${reason}. Use search_grep as a fallback for symbol lookup.`;
+}
+
 export const lspFindReferencesTool: Tool = {
   name: "find_references",
   description:
     "Find all references to a symbol at a given position using LSP. " +
-    "Supports TypeScript, JavaScript, Python, Rust, and Go files when the " +
-    "corresponding language server is installed.",
+    "Opt-in: requires language servers enabled in config or --lsp. " +
+    "Supports TypeScript, JavaScript, and Python files by default.",
   inputSchema: {
     type: "object",
     properties: {
@@ -26,12 +37,11 @@ export const lspFindReferencesTool: Tool = {
     const filePath = resolve(input.filePath);
     const lsp = getLspManager();
 
-    // Check if any language server is serving this file before calling.
-    const clients = await lsp.getClients(filePath);
-    if (clients.length === 0) {
+    const res = await lsp.getClientForFile(filePath);
+    if (!res.ok) {
       return {
-        content: `No language server available for ${filePath}. Install the appropriate LSP server (e.g. typescript-language-server, pyright, rust-analyzer). Use search_grep as a fallback for symbol lookup.`,
-        data: { references: [] },
+        content: unavailableContent(filePath, res.reason, res.code),
+        data: { references: [], available: false, reason: res.reason },
         isError: false,
       };
     }
@@ -64,6 +74,7 @@ export const lspFindReferencesTool: Tool = {
     } catch (err: unknown) {
       return {
         content: `LSP find_references failed: ${err instanceof Error ? err.message : String(err)}`,
+        data: { references: [], available: false },
         isError: true,
       };
     }
