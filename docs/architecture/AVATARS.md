@@ -42,7 +42,7 @@ sessions. Bearer workspace tokens work the same way for automation and runners.
 | `PATCH` | `/avatars/:aid` | Update fields/status; changing `instructions` increments the version and appends a history row |
 | `DELETE` | `/avatars/:aid` | Delete an Avatar |
 | `GET` | `/avatars/:aid/versions` | Instruction version history |
-| `GET` | `/avatar-templates` | Built-in templates (`engineer`, `security-reviewer`, `release-captain`, `health-tech-engineer`, `research-ops`) |
+| `GET` | `/avatar-templates` | Built-in templates (17 total; see [Built-in templates](#built-in-templates)) |
 | `POST` | `/avatars/:aid/usage` | Record spend against the Avatar; returns `409` when the amount would exceed a configured non-zero budget |
 | `GET/POST/PATCH/DELETE` | `/avatars/:aid/memories[/:mid]` | Avatar-scoped durable memory; writes append the signed `memory.write` trace |
 | `GET/POST` | `/avatars/:aid/computers` | List/register computers for an Avatar |
@@ -50,6 +50,31 @@ sessions. Bearer workspace tokens work the same way for automation and runners.
 | `POST` | `/avatars/:aid/computers/:cid/takeover` | Record a human taking control of the computer |
 | `POST` | `/avatars/:aid/computers/:cid/release` | Release takeover and mark the computer ready |
 | `DELETE` | `/avatars/:aid/computers/:cid` | Remove a computer registration |
+
+### Built-in templates
+
+The read-only catalogue exposes 17 templates. The original five cover general
+engineering (`engineer`), security review (`security-reviewer`), release gates
+(`release-captain`), regulated health-tech work (`health-tech-engineer`) and
+research operations (`research-ops`). Twelve engineering role templates are
+grouped into four pillars:
+
+| Pillar | Template ids |
+|---|---|
+| Ship & Verify | `code-review-lead`, `verification-engineer`, `ci-triage-engineer` |
+| Optimize & Research | `performance-engineer`, `data-infra-engineer`, `platform-optimizer` |
+| Secure & Test | `supply-chain-reviewer`, `appsec-tester`, `browser-qa-engineer` |
+| Operate & Coordinate | `oncall-monitor`, `migration-captain`, `chief-of-staff` (with `release-captain`) |
+
+Every template supplies a neutral name and role, clean-room instructions,
+thinking level, policy profile (`standard` or `strict`), memory scope, a
+capability list drawn from the shared vocabulary, and a warm colour token.
+Instructions carry the workspace governance discipline: never merge, push,
+deploy, publish or mutate production without explicit human approval, and
+verify before claiming a result (for example, a missing proof toolchain must
+be reported as unavailable, never as a pass). Clients (API, CLI, desktop and
+web pickers) read the same catalogue, so adding a template is a single registry
+change.
 
 ### Teams, group chat and Captain tools
 
