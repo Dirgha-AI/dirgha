@@ -22,6 +22,7 @@ import {
   type ProbeTransport,
 } from "../index.js";
 import { createAuditLog } from "../../safety/audit-log.js";
+import type { PolicyRule } from "../../safety/policy.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -297,6 +298,8 @@ describe("AppSec probe runner against the fixture API", () => {
     expect(await audit.verify()).toEqual({ valid: true });
   });
 
+  // Two `node --test` child runs are allowed 15s each inside runNodeTests, so
+  // the 20s default test timeout is below the worst case and flakes under load.
   it("emits reproducible node:test files that fail on the vulnerable fixture and pass when clean", async () => {
     const vulnerableApi = await startFixture();
     const result = await runAppSecProbes({ target: vulnerableApi.url, outputDir: tempDir() });
@@ -336,7 +339,7 @@ describe("AppSec probe runner against the fixture API", () => {
         `${finding.findingId} should pass on clean fixture:\n${cleanRun.output}`,
       ).toMatch(new RegExp(`ok \\d+ - ${finding.findingId}:`));
     }
-  });
+  }, 60_000);
 });
 
 describe("AppSec target authorization and approval gate", () => {
@@ -398,6 +401,87 @@ describe("AppSec target authorization and approval gate", () => {
     expect(
       authorizeProbeTarget({ target: "http://127.0.0.1:1234", probes: [] }),
     ).toMatchObject({ allowed: false, reason: "no_probes_selected" });
+  });
+
+  it("authorizes loopback targets with the tool-scoped appsec-loopback allow", () => {
+    for (const target of [
+      "http://127.0.0.1:1234",
+      "https://localhost:8443",
+      "http://[::1]:9000",
+    ]) {
+      const result = authorizeProbeTarget({ target, probes: PROBE_IDS });
+      expect(result).toMatchObject({ allowed: true, loopback: true });
+      if (!result.allowed) throw new Error(`${target} must be authorized`);
+      expect(result.policyReason).toContain("appsec-loopback");
+      expect(result.policyReason).not.toContain("network-default");
+    }
+  });
+
+  it("still asks for a loopback target when no allow rule matches", () => {
+    const result = authorizeProbeTarget({
+      target: "http://127.0.0.1:1234",
+      probes: PROBE_IDS,
+      policyRules: [],
+    });
+    expect(result).toMatchObject({ allowed: false });
+    if (result.allowed) throw new Error("loopback without an allow rule must not be authorized");
+    expect(result.reason).toContain("policy_requires_approval_for_loopback");
+    expect(result.reason).toContain("network-default");
+  });
+
+  it("never lets a loopback allow override an explicit deny", () => {
+    const allowLocal: PolicyRule = {
+      id: "test-allow-loopback",
+      applies: { tools: ["appsec_probe"], actions: ["network"] },
+      when: { startsWith: "http://127." },
+      effect: "allow",
+      reason: "test local allow",
+    };
+    const denyLoopback: PolicyRule = {
+      id: "test-deny-loopback",
+      applies: { actions: ["network"] },
+      effect: "deny",
+      reason: "loopback denied by test policy",
+    };
+    const result = authorizeProbeTarget({
+      target: "http://127.0.0.1:1234",
+      probes: PROBE_IDS,
+      policyRules: [allowLocal, denyLoopback],
+    });
+    expect(result).toMatchObject({ allowed: false });
+    if (result.allowed) throw new Error("a deny must never be overridden");
+    expect(result.reason).toContain("policy_denied");
+    expect(result.reason).toContain("test-deny-loopback");
+  });
+
+  it("keeps non-loopback targets on the normal approval and deny path", () => {
+    const origin = "https://staging.example.test";
+    const unapproved = authorizeProbeTarget({
+      target: origin,
+      probes: PROBE_IDS,
+      allowNonLocal: [origin],
+    });
+    expect(unapproved).toMatchObject({
+      allowed: false,
+      reason: "non_local_approval_required",
+    });
+
+    const denied = authorizeProbeTarget({
+      target: origin,
+      probes: PROBE_IDS,
+      allowNonLocal: [origin],
+      policyRules: [
+        {
+          id: "test-deny-remote",
+          applies: { actions: ["network"] },
+          effect: "deny",
+          reason: "remote denied by test policy",
+        },
+      ],
+    });
+    expect(denied).toMatchObject({ allowed: false });
+    if (denied.allowed) throw new Error("a remote deny must hold");
+    expect(denied.reason).toContain("policy_denied");
   });
 
   it("binds approval to the exact origin and probe plan and rejects stale records", () => {
