@@ -1,6 +1,6 @@
 # Dirgha Enterprise Stack — Commercial & Sovereign Deployment Guide
 
-> **Status (Dirgha 2.0.4):** A production-grade, non-root Helm chart for self-hosted in-VPC deployment ships in the public repository at `deploy/helm/dirgha/` (see §8). Environment-specific values, secret mounting, and cluster wiring remain deployment work; an independent third-party penetration test remains separate (see the evaluation boundary below).
+> **Status:** A production-grade, non-root Helm chart for self-hosted in-VPC deployment ships in the public repository at `deploy/helm/dirgha/` (see §8). Environment-specific values, secret mounting, and cluster wiring remain deployment work; an independent third-party penetration test remains separate (see the evaluation boundary below).
 
 Dirgha 2.0 is designed around **progressive governance**: solo developers get a fast, zero-friction local coding agent out of the box, while security teams, regulated enterprises, and robotics integrators can turn on **Lokahi** policy enforcement, **Arniko** supply-chain scanning, **Ahimsa AI** impact manifests, and **Open GPU Cloud Market** data-residency controls using standard profiles or an IT-managed organization lock.
 

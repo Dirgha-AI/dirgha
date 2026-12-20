@@ -1,0 +1,114 @@
+/**
+ * Tests for scripts/evidence-index.mjs — run with:
+ *   node --test scripts/evidence-index.test.mjs
+ */
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { buildEvidenceIndex, renderEvidenceIndex } from "./evidence-index.mjs";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const SCRIPT = path.join(HERE, "evidence-index.mjs");
+
+function makeRepo(t, files) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "evidence-index-test-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  for (const [rel, content] of Object.entries(files)) {
+    const target = path.join(root, rel);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, content);
+  }
+  return root;
+}
+
+function runCli(root, args) {
+  return spawnSync(process.execPath, [SCRIPT, "--root", root, "--no-git", ...args], { encoding: "utf8" });
+}
+
+const FIXTURE = {
+  "docs/feature-alpha.md": "# Alpha\n\nCovers the alpha feature.\n",
+  "docs/feature-beta.md": "# Beta\n\nNo test mentions this.\n",
+  "docs/adr/0001-record.md": "# Record\n",
+  "docs/evidence-index.config.json": JSON.stringify({
+    exclude: [{ glob: "docs/adr/**", reason: "decision record" }],
+  }),
+  "src/feature/__tests__/feature-alpha.test.ts": "test('alpha doc', () => {});\n",
+  "src/other/__tests__/unrelated.test.ts": "test('unrelated', () => {});\n",
+};
+
+test("maps docs to tests and lists orphans and excluded records", (t) => {
+  const root = makeRepo(t, FIXTURE);
+  const { entries, testCount } = buildEvidenceIndex({ root, useGit: false });
+  assert.equal(testCount, 2);
+  const alpha = entries.find((entry) => entry.doc === "docs/feature-alpha.md");
+  assert.deepEqual(alpha.tests, ["src/feature/__tests__/feature-alpha.test.ts"]);
+  const beta = entries.find((entry) => entry.doc === "docs/feature-beta.md");
+  assert.deepEqual(beta.tests, []);
+  const adr = entries.find((entry) => entry.doc === "docs/adr/0001-record.md");
+  assert.equal(adr.excluded, "decision record");
+
+  const rendered = renderEvidenceIndex({ entries, testCount });
+  assert.match(rendered, /Orphans \(feature doc without a test\)/);
+  const orphanSection = rendered.split("## Orphans")[1].split("## Excluded records")[0];
+  assert.match(orphanSection, /- `docs\/feature-beta.md`/);
+  assert.doesNotMatch(orphanSection, /0001-record/);
+  assert.match(rendered, /## Excluded records[^]*?- `docs\/adr\/0001-record.md` — decision record/);
+});
+
+test("mapping accepts explicit evidence markers and test links", (t) => {
+  const root = makeRepo(t, {
+    "docs/feature.md": [
+      "# Feature",
+      "<!-- evidence: src/a/__tests__/explicit.test.ts -->",
+      "See [the suite](../src/b/__tests__/linked.test.ts).",
+    ].join("\n"),
+    "src/a/__tests__/explicit.test.ts": "test('a', () => {});\n",
+    "src/b/__tests__/linked.test.ts": "test('b', () => {});\n",
+  });
+  const { entries } = buildEvidenceIndex({ root, useGit: false });
+  assert.deepEqual(entries[0].tests, [
+    "src/a/__tests__/explicit.test.ts",
+    "src/b/__tests__/linked.test.ts",
+  ]);
+});
+
+test("generic stems do not over-map (README)", (t) => {
+  const root = makeRepo(t, {
+    "docs/README.md": "# Docs index\n",
+    "src/foo/__tests__/foo.test.ts": "// reads readme.md for instructions\ntest('x', () => {});\n",
+  });
+  const { entries } = buildEvidenceIndex({ root, useGit: false });
+  assert.deepEqual(entries[0].tests, []);
+});
+
+test("rendering is deterministic", (t) => {
+  const root = makeRepo(t, FIXTURE);
+  const first = renderEvidenceIndex(buildEvidenceIndex({ root, useGit: false }));
+  const second = renderEvidenceIndex(buildEvidenceIndex({ root, useGit: false }));
+  assert.equal(first, second);
+});
+
+test("--check fails when the index is missing or stale and passes after --write", (t) => {
+  const root = makeRepo(t, FIXTURE);
+  const missing = runCli(root, ["--check"]);
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /missing/);
+
+  const write = runCli(root, ["--write"]);
+  assert.equal(write.status, 0, write.stderr);
+  assert.equal(runCli(root, ["--check"]).status, 0);
+
+  fs.writeFileSync(path.join(root, "docs/feature-gamma.md"), "# Gamma\n");
+  const stale = runCli(root, ["--check"]);
+  assert.equal(stale.status, 1);
+  assert.match(stale.stderr, /stale/);
+});
+
+test("unknown arguments exit 2", (t) => {
+  const root = makeRepo(t, FIXTURE);
+  assert.equal(runCli(root, ["--bogus"]).status, 2);
+});

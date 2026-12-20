@@ -2002,6 +2002,35 @@ Mobile observability and Android GA gates (M11).
 - Agent-feature suites green (loops, notifications, session tabs, plugin
   manifest/CLI, MCP server fixture and CLI serving); `tsc --noEmit` clean.
 
+## [Unreleased]
+
+### Added
+
+- Freeze-gate tooling (UN11): `scripts/docs-truth.mjs` checks version
+  mentions, local links, tag claims and qualitative claims against the repo
+  (claim/evidence markers plus `docs/claims-allowlist.json`);
+  `scripts/evidence-index.mjs` generates `docs/EVIDENCE-INDEX.md` mapping
+  each doc to its tests and last commit, with an orphan list;
+  `scripts/module-manifest-check.mjs` verifies every module in
+  `profiles/modules.json` has docs and tests or is gated; `docs/FREEZE.md`
+  records the gates and the open owner actions.
+
+### Fixed
+
+- Stale version claims removed: the enterprise stack status line, the GPU
+  market and robotics scope notes no longer pin an old release, and the
+  security disclosure now names the current release (checked by a claim
+  marker).
+- Two tutorial links pointed at `architecture.md` instead of
+  `ARCHITECTURE.md` on case-sensitive filesystems.
+
+### Verified
+
+- `node --test scripts/docs-truth.test.mjs scripts/evidence-index.test.mjs scripts/module-manifest-check.test.mjs`
+  (16 tests), `node scripts/docs-truth.mjs`, `node scripts/evidence-index.mjs --check`,
+  `node scripts/module-manifest-check.mjs` and
+  `npx tsc --noEmit -p tsconfig.json`.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.
