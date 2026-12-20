@@ -1,4 +1,7 @@
 export * from './iface.js';
+export * from './capabilities.js';
+export * from './cgroup.js';
+export * from './seccomp.js';
 export * from './noop.js';
 export * from './seatbelt.js';
 export * from './landlock.js';

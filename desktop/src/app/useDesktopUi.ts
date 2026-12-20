@@ -13,13 +13,16 @@ export type DesktopDestination =
   | "agents"
   | "science"
   | "control-plane"
+  | "enterprise"
   | "evidence"
-  | "issues";
+  | "issues"
+  | "lanes";
 export type DesktopInspectorTab =
   | "changes"
   | "files"
   | "verify"
   | "artifacts"
+  | "browser"
   | "tests"
   | "checkpoints"
   | "terminal"

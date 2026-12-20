@@ -26,7 +26,9 @@ export type AuditKind =
   | 'model_call'
   | 'session_start'
   | 'session_end'
-  | 'release';
+  | 'release'
+  | 'appsec_probe'
+  | 'appsec_finding';
 
 export interface AuditEntry {
   id: string;
