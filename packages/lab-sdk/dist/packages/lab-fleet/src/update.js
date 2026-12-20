@@ -55,7 +55,7 @@ function withMembers(state, members, updatedAt) {
 /**
  * Verify and apply a sealed release to the update state.
  *
- * The HMAC is verified before the manifest is trusted (a bad seal throws
+ * The signature is verified before the manifest is trusted (a bad seal throws
  * `INVALID_RELEASE`). Per member, an existing state entry must have the same
  * workcell and must not be downgraded (semver). Any refusal fails the whole
  * update closed: the returned state equals the input state.
@@ -63,7 +63,14 @@ function withMembers(state, members, updatedAt) {
 export function applyFleetRelease(sealed, options) {
     const state = requireState(options?.state);
     const appliedAt = requireAppliedAt(options?.appliedAt);
-    const verification = verifyFleetRelease(sealed, { hmacKey: options?.hmacKey });
+    const verification = verifyFleetRelease(sealed, {
+        ...(options?.publicKey === undefined ? {} : { publicKey: options.publicKey }),
+        ...(options?.trustStore === undefined ? {} : { trustStore: options.trustStore }),
+        ...(options?.keyId === undefined ? {} : { keyId: options.keyId }),
+        ...(options?.now === undefined ? {} : { now: options.now }),
+        ...(options?.allowLegacyHmac === undefined ? {} : { allowLegacyHmac: options.allowLegacyHmac }),
+        ...(options?.hmacKey === undefined ? {} : { hmacKey: options.hmacKey }),
+    });
     if (!verification.ok) {
         throw new FleetError("INVALID_RELEASE", `Sealed fleet release failed verification: ${verification.errors.join("; ")}`, {
             errors: verification.errors,

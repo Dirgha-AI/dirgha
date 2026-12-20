@@ -28,7 +28,18 @@ import {
 
 const NOW = "2026-12-16T00:00:00.000Z";
 const LATER = "2026-12-17T01:02:03.000Z";
-const KEY = "fleet-update-test-key";
+const PRIVATE_KEY = `-----BEGIN PRIVATE KEY-----
+MC4CAQAwBQYDK2VwBCIEIJz7YxUaUx1Ii6222Q1wZydruuf2HRT6szqY9eZQUK1A
+-----END PRIVATE KEY-----
+`;
+const PUBLIC_KEY = `-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEAAfTpXg0XAsCv4esHYITaxXvTRMHjOFTippcdcOPfDyM=
+-----END PUBLIC KEY-----
+`;
+const OTHER_PUBLIC_KEY = `-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEAJbYeS8E9uqKXmORQmGA/vjs4xWPB1NemFhcir9VTDGc=
+-----END PUBLIC KEY-----
+`;
 
 const tempDirs: string[] = [];
 
@@ -103,7 +114,7 @@ function previousRelease(overrides: Partial<FleetReleaseManifest> = {}): FleetRe
 }
 
 function sealedRelease(manifest: FleetReleaseManifest = release()) {
-  return sealFleetRelease(manifest, { hmacKey: KEY });
+  return sealFleetRelease(manifest, { privateKey: PRIVATE_KEY, keyId: "fleet-update-key" });
 }
 
 describe("fleet update state", () => {
@@ -244,7 +255,7 @@ describe("fleet update state", () => {
 describe("fleet release apply", () => {
   it("applies a sealed release and reports every member", () => {
     const original = baseState();
-    const result = applyFleetRelease(sealedRelease(), { hmacKey: KEY, state: original, appliedAt: LATER });
+    const result = applyFleetRelease(sealedRelease(), { publicKey: PUBLIC_KEY, state: original, appliedAt: LATER });
 
     expect(result.report).toEqual({
       schema: FLEET_UPDATE_REPORT_SCHEMA,
@@ -268,7 +279,7 @@ describe("fleet release apply", () => {
 
   it("adds a member that the state does not track yet", () => {
     const result = applyFleetRelease(sealedRelease(), {
-      hmacKey: KEY,
+      publicKey: PUBLIC_KEY,
       state: state(stateMember()),
       appliedAt: LATER,
     });
@@ -289,7 +300,7 @@ describe("fleet release apply", () => {
       stateMember({ version: "2.0.0" }),
       stateMember({ member_id: "member-b", workcell_id: "workcell-b" }),
     );
-    const result = applyFleetRelease(sealedRelease(), { hmacKey: KEY, state: original, appliedAt: LATER });
+    const result = applyFleetRelease(sealedRelease(), { publicKey: PUBLIC_KEY, state: original, appliedAt: LATER });
 
     expect(result.report.ok).toBe(false);
     expect(result.report.applied).toEqual([]);
@@ -305,7 +316,7 @@ describe("fleet release apply", () => {
       stateMember({ workcell_id: "workcell-z" }),
       stateMember({ member_id: "member-b", workcell_id: "workcell-b" }),
     );
-    const result = applyFleetRelease(sealedRelease(), { hmacKey: KEY, state: original, appliedAt: LATER });
+    const result = applyFleetRelease(sealedRelease(), { publicKey: PUBLIC_KEY, state: original, appliedAt: LATER });
     expect(result.report.ok).toBe(false);
     expect(result.report.refused[0]?.reason).toContain("workcell mismatch");
     expect(result.state).toEqual(original);
@@ -316,7 +327,7 @@ describe("fleet release apply", () => {
       stateMember(),
       stateMember({ member_id: "member-x", workcell_id: "workcell-b" }),
     );
-    const result = applyFleetRelease(sealedRelease(), { hmacKey: KEY, state: original, appliedAt: LATER });
+    const result = applyFleetRelease(sealedRelease(), { publicKey: PUBLIC_KEY, state: original, appliedAt: LATER });
     expect(result.report.ok).toBe(false);
     expect(result.report.refused).toContainEqual({
       member_id: "member-b",
@@ -327,10 +338,11 @@ describe("fleet release apply", () => {
 
   it("rejects a tampered signature or manifest", () => {
     const sealed = sealedRelease();
-    const last = sealed.signature.at(-1) === "0" ? "1" : "0";
-    const badSignature = { ...sealed, signature: `${sealed.signature.slice(0, -1)}${last}` };
+    const chars = sealed.signature.split("");
+    chars[10] = chars[10] === "A" ? "B" : "A";
+    const badSignature = { ...sealed, signature: chars.join("") };
     expectFleetError(
-      () => applyFleetRelease(badSignature, { hmacKey: KEY, state: baseState(), appliedAt: LATER }),
+      () => applyFleetRelease(badSignature, { publicKey: PUBLIC_KEY, state: baseState(), appliedAt: LATER }),
       "INVALID_RELEASE",
     );
 
@@ -342,25 +354,25 @@ describe("fleet release apply", () => {
       },
     };
     expectFleetError(
-      () => applyFleetRelease(tamperedManifest, { hmacKey: KEY, state: baseState(), appliedAt: LATER }),
+      () => applyFleetRelease(tamperedManifest, { publicKey: PUBLIC_KEY, state: baseState(), appliedAt: LATER }),
       "INVALID_RELEASE",
     );
   });
 
   it("rejects a release sealed with a different key", () => {
     expectFleetError(
-      () => applyFleetRelease(sealedRelease(), { hmacKey: "wrong-key", state: baseState(), appliedAt: LATER }),
+      () => applyFleetRelease(sealedRelease(), { publicKey: OTHER_PUBLIC_KEY, state: baseState(), appliedAt: LATER }),
       "INVALID_RELEASE",
     );
   });
 
   it("rejects an invalid state or an invalid appliedAt", () => {
     expectFleetError(
-      () => applyFleetRelease(sealedRelease(), { hmacKey: KEY, state: { ...baseState(), updated_at: "bad" }, appliedAt: LATER }),
+      () => applyFleetRelease(sealedRelease(), { publicKey: PUBLIC_KEY, state: { ...baseState(), updated_at: "bad" }, appliedAt: LATER }),
       "INVALID_UPDATE_STATE",
     );
     expectFleetError(
-      () => applyFleetRelease(sealedRelease(), { hmacKey: KEY, state: baseState(), appliedAt: "yesterday" }),
+      () => applyFleetRelease(sealedRelease(), { publicKey: PUBLIC_KEY, state: baseState(), appliedAt: "yesterday" }),
       "INVALID_INPUT",
     );
   });
@@ -370,7 +382,7 @@ describe("fleet release apply", () => {
       stateMember({ version: "1.2.0", release_id: "release-2" }),
       stateMember({ member_id: "member-b", workcell_id: "workcell-b", version: "1.2.0", release_id: "release-2" }),
     );
-    const result = applyFleetRelease(sealedRelease(), { hmacKey: KEY, state: original, appliedAt: LATER });
+    const result = applyFleetRelease(sealedRelease(), { publicKey: PUBLIC_KEY, state: original, appliedAt: LATER });
     expect(result.report.ok).toBe(true);
     expect(result.report.applied).toContainEqual({ member_id: "member-a", from_version: "1.2.0", to_version: "1.2.0" });
   });
@@ -481,7 +493,7 @@ describe("fleet update crash safety", () => {
     );
     const before = readFileSync(path);
 
-    const result = applyFleetRelease(sealedRelease(), { hmacKey: KEY, state: loadFleetUpdateState(path), appliedAt: LATER });
+    const result = applyFleetRelease(sealedRelease(), { publicKey: PUBLIC_KEY, state: loadFleetUpdateState(path), appliedAt: LATER });
     expect(result.report.ok).toBe(false);
     // A failed apply must never be persisted: the prior bytes survive.
     expect(readFileSync(path).equals(before)).toBe(true);

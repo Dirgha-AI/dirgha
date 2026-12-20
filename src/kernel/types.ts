@@ -92,6 +92,20 @@ export type AgentEvent =
     }
   | { type: "turn_end"; turnId: string; stopReason: StopReason }
   | {
+      /** One successful provider call, priced honestly (costUsd null = unknown pricing). */
+      type: "step_cost";
+      sessionId: string;
+      turnIndex: number;
+      role: string;
+      model: string;
+      provider: string;
+      inputTokens: number;
+      outputTokens: number;
+      cachedTokens: number;
+      costUsd: number | null;
+      pricing: "known" | "free" | "estimated" | "unknown";
+    }
+  | {
       type: "agent_end";
       sessionId: string;
       stopReason: StopReason;
@@ -243,13 +257,35 @@ export interface ToolExecutor {
   execute(call: ToolCall, signal: AbortSignal, approval?: ToolExecutionApproval): Promise<ToolResult>;
 }
 
+/**
+ * Unified approval outcome. `approve_once`/`deny_once` apply to one call
+ * only and are never cached; `approve_session`/`deny_always` apply for the
+ * lifetime of the in-memory session only. Legacy `approve`/`deny` aliases
+ * are accepted for existing callers and behave like one-shot answers.
+ */
+export type ApprovalDecision =
+  | "approve"
+  | "deny"
+  | "approve_once"
+  | "approve_session"
+  | "deny_once"
+  | "deny_always";
+
+export function isApprovalGrant(decision: unknown): boolean {
+  return (
+    decision === "approve" ||
+    decision === "approve_once" ||
+    decision === "approve_session"
+  );
+}
+
 export interface ApprovalBus {
   request(req: {
     id: string;
     tool: string;
     summary: string;
     diff?: string;
-  }): Promise<"approve" | "deny" | "approve_once" | "deny_always">;
+  }): Promise<ApprovalDecision>;
   requiresApproval(toolName: string, input: unknown): boolean;
 }
 

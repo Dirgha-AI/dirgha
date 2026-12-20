@@ -120,4 +120,47 @@ describe("MockLabRuntime", () => {
     await runtime.stop();
     expect(await runtime.health()).toMatchObject({ state: "stopped" });
   });
+
+  it("uses injected clock and RNG deterministically and marks audit events simulated", async () => {
+    const build = () => {
+      let current = 10;
+      let drawIndex = 0;
+      const draws = [0.25, 0.75];
+      const runtime = new MockLabRuntime(workcell(), {
+        clock: {
+          now_s: () => current,
+          advance_s: (seconds: number) => { current += seconds; },
+        },
+        rng: { next: () => draws[drawIndex++]! },
+      });
+      return { runtime, clockNow: () => current };
+    };
+    const first = build();
+    const result = await first.runtime.execute(command({ action: action({ max_duration_s: 3 }) }));
+    expect(result.status).toBe("succeeded");
+    expect(first.clockNow()).toBe(13);
+    expect(first.runtime.auditSnapshot()[0]).toMatchObject({
+      simulated: true,
+      clock_s: 13,
+      rng_draw: 0.25,
+    });
+    expect(first.runtime.verifyAudit()).toEqual([]);
+    await first.runtime.execute(command({ command_id: "cmd-2" }));
+    expect(first.runtime.auditSnapshot()[1]).toMatchObject({ clock_s: 14, rng_draw: 0.75 });
+
+    const second = build();
+    const secondResult = await second.runtime.execute(command({ action: action({ max_duration_s: 3 }) }));
+    expect(secondResult.artifacts).toEqual(result.artifacts);
+  });
+
+  it("rejects invalid injected clock and RNG outputs without throwing", async () => {
+    const badRng = new MockLabRuntime(workcell(), { rng: { next: () => 2 } });
+    expect((await badRng.execute(command())).error?.code).toBe("INVALID_RNG_OUTPUT");
+    expect(badRng.verifyAudit()).toEqual([]);
+    const badClock = new MockLabRuntime(workcell(), {
+      clock: { now_s: () => Number.NaN, advance_s: () => undefined },
+    });
+    expect((await badClock.execute(command())).error?.code).toBe("INVALID_CLOCK_OUTPUT");
+    expect(badClock.verifyAudit()).toEqual([]);
+  });
 });

@@ -79,6 +79,7 @@ export interface ApprovalCancellationDto {
   reason: string | null;
   idempotencyKey: string;
 }
+import { expireApprovalsAndWakeWaits, wakeApprovalWaits } from "../automations/store.ts";
 
 export interface ApprovalDto {
   id: string;
@@ -431,7 +432,7 @@ export function listApprovals(
   opts: { status?: ApprovalStatus | CanonicalApprovalStatus; kind?: string; limit?: number },
   now: Date,
 ): ApprovalRow[] {
-  repo.expireApprovals(now.toISOString());
+  expireApprovalsAndWakeWaits(repo, now.toISOString());
   const rawStatus = opts.status;
   if (rawStatus === "denied") {
     return repo.listApprovals(workspaceId, { status: "refused", kind: opts.kind, cancelled: false, limit: opts.limit });
@@ -507,12 +508,12 @@ export async function decideApproval(
   if (!existing) throw notFound("Approval not found");
 
   const nowIso = now.toISOString();
-  repo.expireApprovals(nowIso);
+  expireApprovalsAndWakeWaits(repo, nowIso);
   const row = repo.approvalById(input.approvalId);
   if (!row) throw notFound("Approval not found");
 
   if (row.status === "expired" || row.status === "expired_unowned" || Date.parse(row.expiresAt) <= now.getTime()) {
-    repo.expireApprovals(nowIso);
+    expireApprovalsAndWakeWaits(repo, nowIso);
     return { kind: "expired", approval: repo.approvalById(input.approvalId) as ApprovalRow };
   }
 
@@ -639,6 +640,7 @@ export async function decideApproval(
     });
     return finalRow;
   });
+  wakeApprovalWaits(repo, updated, nowIso);
   return { kind: "decided", approval: updated, idempotent: false };
 }
 

@@ -17,7 +17,7 @@ import {
 } from "../../lab-contracts/src/index.js";
 import { runThermostabilityAssay, type ThermostabilityControlInput } from "../../lab-assay/src/index.js";
 import { compileProtocol } from "../../lab-compiler/src/index.js";
-import { CampaignEvidence, verifyCampaignBundle, type CampaignSealOptions } from "../../lab-evidence/src/index.js";
+import { CampaignEvidence, verificationKeyForSeal, verifyCampaignBundle, type CampaignSealOptions } from "../../lab-evidence/src/index.js";
 import { InventoryStore, ResourceScheduler, WorkcellRegistry } from "../../lab-ops/src/index.js";
 import { simulateCompiledProtocol, type SimulationReport } from "../../lab-sim/src/index.js";
 
@@ -26,6 +26,8 @@ export interface SupervisedAssayInput {
   readonly approval_ref: string;
   readonly protocol: LabProtocol;
   readonly workcell: LabWorkcell;
+  /** Explicit opt-in required before physical actions run on real drivers. */
+  readonly allow_physical_execution?: boolean;
   readonly controls?: readonly ThermostabilityControlInput[];
   readonly agent?: string;
   readonly seal?: CampaignSealOptions;
@@ -139,11 +141,23 @@ export class SupervisedWorkcell {
 
       for (const action of compiled.protocol.actions) {
         const driver = this.registry.getDriver(action.instrument_id);
-        if (action.effect === "physical" && driver.mode !== "supervised") {
-          return this.failure(input.campaign_id, errors, `driver ${action.instrument_id} is not in supervised mode`, compiled.protocol, simulation);
+        if (action.effect === "physical") {
+          if (driver.mode !== "supervised") {
+            return this.failure(input.campaign_id, errors, `driver ${action.instrument_id} is not in supervised mode`, compiled.protocol, simulation);
+          }
+          const driverProvenance = driver.capabilities().provenance;
+          if ((driverProvenance === "real" || input.workcell.provenance === "real") && input.allow_physical_execution !== true) {
+            return this.failure(
+              input.campaign_id,
+              errors,
+              `physical execution on real hardware requires allow_physical_execution opt-in (action ${action.id})`,
+              compiled.protocol,
+              simulation,
+            );
+          }
         }
         evidence.append("action_started", { action_id: action.id, instrument_id: action.instrument_id, capability: action.capability });
-        const result = await driver.execute(action);
+        const result = await driver.execute(action, { approval_ref: input.approval_ref });
         if (result.status !== "succeeded") {
           evidence.append("action_failed", { action_id: action.id, error: result.error ?? { code: "UNKNOWN", message: "driver failed" } });
           return this.failure(input.campaign_id, errors, `action ${action.id} failed: ${result.error?.code ?? "UNKNOWN"}`, compiled.protocol, simulation);
@@ -172,13 +186,14 @@ export class SupervisedWorkcell {
       validateAssayResult(assay).forEach((error) => errors.push(`assay: ${error}`));
       evidence.append("assay_completed", { assay_id: assay.assay_id, qc_passed: assay.qc.passed });
       evidence.attachArtifact({ sha256: digest(assay), media_type: "application/json" });
-      const seal = input.seal ?? { scheme: "unsigned-dev" as CampaignSignatureScheme };
+      const seal = input.seal ?? { scheme: "ed25519-v1" as CampaignSignatureScheme };
       evidence.seal(seal);
       const bundle = evidence.toBundle();
+      const verificationKey = verificationKeyForSeal(seal);
       const verification = verifyCampaignBundle(bundle, {
         allowUnsigned: seal.scheme === "unsigned-dev",
         ...(seal.scheme === "hmac-sha256-dev" ? { hmacKey: seal.key as string | Uint8Array } : {}),
-        ...(seal.scheme === "ed25519-v1" ? { publicKey: seal.key as string } : {}),
+        ...(seal.scheme === "ed25519-v1" && verificationKey !== undefined ? { publicKey: verificationKey } : {}),
       });
       if (!verification.ok) errors.push(...verification.errors.map((error) => `evidence: ${error}`));
       return {

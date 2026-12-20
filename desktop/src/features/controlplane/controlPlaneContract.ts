@@ -757,13 +757,30 @@ export type AvatarTaskStatus = (typeof AVATAR_TASK_STATUSES)[number];
 export const AVATAR_MEMORY_CATEGORIES = ["fact", "decision", "preference", "constraint"] as const;
 export type AvatarMemoryCategory = (typeof AVATAR_MEMORY_CATEGORIES)[number];
 
-export const AVATAR_COMPUTER_KINDS = ["worktree", "local", "docker", "remote"] as const;
+export const AVATAR_COMPUTER_KINDS = [
+  "worktree",
+  "local",
+  "docker",
+  "remote",
+  "laptop",
+  "workstation",
+  "server",
+  "gpu",
+  "robot",
+] as const;
 export type AvatarComputerKind = (typeof AVATAR_COMPUTER_KINDS)[number];
 
-export const AVATAR_COMPUTER_STATUSES = ["offline", "ready", "busy", "takeover"] as const;
+export const AVATAR_COMPUTER_STATUSES = [
+  "offline",
+  "ready",
+  "busy",
+  "takeover",
+  "online",
+  "revoked",
+] as const;
 export type AvatarComputerStatus = (typeof AVATAR_COMPUTER_STATUSES)[number];
 
-export const AVATAR_COMPUTER_HEARTBEAT_STATUSES = ["ready", "busy", "offline"] as const;
+export const AVATAR_COMPUTER_HEARTBEAT_STATUSES = ["online", "ready", "busy", "offline"] as const;
 export type AvatarComputerHeartbeatStatus =
   (typeof AVATAR_COMPUTER_HEARTBEAT_STATUSES)[number];
 
@@ -965,14 +982,22 @@ export interface AvatarComputerDto {
   id: string;
   workspaceId: string;
   avatarId: string;
+  ownerId?: string | null;
   label: string;
   kind: AvatarComputerKind;
   status: AvatarComputerStatus;
   rootPath: string | null;
   capabilities: string[];
+  arch?: string | null;
+  gpu?: string | null;
+  tools?: string[];
   lastSeenAt: string | null;
+  leaseOwner?: string | null;
+  leaseExpiresAt?: string | null;
   takeoverBy: string | null;
   takeoverAt: string | null;
+  revokedAt?: string | null;
+  connection?: Record<string, unknown> | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -986,7 +1011,11 @@ export interface CreateAvatarComputerRequest {
   label: string;
   kind?: AvatarComputerKind;
   rootPath?: string | null;
-  capabilities?: string[];
+  capabilities?: string[] | { arch?: string | null; gpu?: string | null; tools?: string[] };
+  arch?: string | null;
+  gpu?: string | null;
+  tools?: string[];
+  connection?: Record<string, unknown> | null;
 }
 
 export interface HeartbeatAvatarComputerRequest {
