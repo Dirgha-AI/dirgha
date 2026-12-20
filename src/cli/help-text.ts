@@ -13,39 +13,75 @@ Usage:
   dirgha "prompt"                     One-shot non-interactive (equivalent to dirgha ask)
   echo prompt | dirgha --print        Stdin prompt → stdout answer
   dirgha --json "prompt"              NDJSON event stream
+  dirgha run "prompt" --output-format stream-json
+                                      Headless JSONL stream (schema-validated)
 
 Subcommands:
   ask "<prompt>"                      Headless agent (tools, --max-turns 30 default)
+  run "<prompt>" [--output-format text|json|stream-json]
+                                      Headless agent with schema-validated JSON/JSONL
+                                      output and stable exit codes (--json = stream-json)
   chat "<prompt>"                     Pure LLM call, no tools
   doctor [--json]                     Environment diagnostics
   status [--json]                     Account / model / providers / sessions
   stats [today|week|month|all]        Usage aggregates
-  audit [list|tail|search <q>]        Local audit log
+  audit [list|tail|search <q>|export] Local audit log (+ offline export)
   init [path] [--force]               Scaffold DIRGHA.md
   keys <list|set|get|clear> ...       BYOK key store (~/.dirgha/keys.json)
+  identity <show|list|create|import|export|verify|rotate|revoke|attest>
+                                      Dirgha ID: did:key identity, trust store,
+                                      rotation/revocation, attestation hook
   models <list|default|info> ...      Model catalogue + default
+  modules [list|show <id>] [--json]   Dirgha module map, versions, licences
+                                      and local presence (alias: --modules)
   memory <list|show|add|remove> ...   Long-term memory in ~/.dirgha/memory
+                                      (project subcommands use .dirgha/memory)
+  wiki build [--json]                 Static repo wiki in .dirgha/wiki
+  knowledge <validate|list|search|attach>
+                                      Project knowledge cards in .dirgha/knowledge
+  rules <validate|list|resolve>       Scoped rules in .dirgha/rules
   avatar <list|create|show|...>       Local Avatars: versioned instructions,
                                       role templates, portable export/import
+  release <plan|approve|execute>      Dry-run release plan, risk flags and
+                                      approval-gated tag/push/publish/deploy
+  digest [--json] [--fixture|--file]  Engineering Chief of Staff digest: PRs,
+                                      runs, approvals, budgets, open questions
   skills <list|show|where|install>    Loadable skill packs + security scan
   desktop [--port=<n>] [--dev]        Desktop workbench (aliases: ui, workbench)
   history [query]                     Browse + search local chat history
+  hunks [patch-file]                  Review a diff hunk by hunk, apply a subset
   undo [n] [--session <id>]           Roll back the last N turns of a session
-  cost [today|week|all] [--json]      Token spend from the audit log
+cost [today|week|all|ledger] [--json] Token spend from the audit log; ledger
+                                      exports per-run/per-session cost summary
+  spend <status|authorize|commit|release|verify|...>
+                                      Shared spend ledger (dry-run default)
   orchestra <up|list|attach|kill>     Multi-agent task orchestration
   cluster <init|join|status|run>      P2P distributed inference / VRAM pooling
   fleet <launch|list|merge|...> ...   Parallel agents in git worktrees
+  triage ci <log> [--json] [--stage] Analyze CI failures; stage approval-gated fixups
   agent <send|inbox|read> ...        Durable messages between local sessions
   verify "<goal>" --accept "<cmd>"    Run goal then gate on shell exit 0
+  formal <check|counterexample|apply> Formal verifier: Lean proof tasks and
+                                      approval-gated counterexample drafts
+  receipt verify --in <file> [--key <pem>] [--trust-store <json>]
+                                      Offline-verify canonical receipts/ledgers
   eval <run|gate|report|replay>      Evaluate suites, gate reports, replay trajectories
   compact [sessionId]                 Force-compact a session on disk
   export-session <id> [path|-]        Dump session JSON
-  import-session <path>               Load session JSON into the store
+  import-session <path>               Load session JSON or JSONL into the store
+  sessions <tree|jump|export|share|verify>
+                                      Session lineage tree, JSONL/HTML export
+                                      bundles + manifest, share file
   import --from <claude|codex|opencode>  Import an agent session off disk
   login / logout / setup              Auth + first-run wizard
   update [--check] [--yes]            Check for + install latest @dirgha/code
   telemetry <status|enable|...>      Anonymous usage opt-in (default: OFF)
   savvy <status|enable|disable>      Opt-in Savvy computer-use MCP (default: OFF)
+  lsp <status|diagnostics|definition|references|code-actions|enable|disable>
+                                      Opt-in language-server diagnostics and navigation
+  monitor <triage|propose|approve|apply>
+                                      On-call log triage, PII redaction,
+                                      root-cause grouping, approval-gated fixes
   submit-paper <doi>                  Fetch Crossref metadata, emit JSON
   scaffold "<prompt>" [--serve]      Spin up a new project from a prompt
   gpu <list|providers|submit|certify|budget|jobs>
@@ -54,6 +90,11 @@ Subcommands:
   policy <keygen|init|sign|verify|approve|evidence>
                                       Sign, verify and approve Lokahi/Ahimsa
                                       policy manifests; run 'dirgha policy --help'
+  approvals <list|show|request|approve|deny|cancel|verify>
+                                      One approval center: inspect, decide and
+                                      verify the queue (--json supported)
+  guard <check|explain|verify-log>    Dirgha Guard deny-wins policy check,
+                                      explain trace and decision-log verify
   demo [--keep] [--json]              Zero-key proof: signed Lokahi manifest,
                                       real policy verdicts, verified trace
   web [--port=<n>] [--json]           Read-only localhost dashboard (audit /
@@ -65,11 +106,18 @@ Options:
   -t, --temperature <n>               Sampling temperature
   -s, --system <text>                 System prompt
       --max-turns <n>                 Max agent turns
+      --max-tokens <n>                Hard per-run token cap (input + output)
+      --max-tool-calls <n>            Hard per-run tool-call cap
+      --max-cost-usd <n>              Hard per-run estimated USD cap
+      --max-sandbox-calls <n>         Hard per-run sandbox tool-call cap
+      --max-sandbox-ms <n>            Hard per-run sandbox execution-ms cap
+      --otel                          Opt in to local offline OTel span export (default off)
       --profile <name>                Stack profile: developer|safe-dev|team|enterprise|robotics
       --lokahi / --no-lokahi          Enable/disable Lokahi runtime gate (subject to org lock)
       --lokahi-mode <mode>            Lokahi mode: off | advisory | enforce
       --arniko / --no-arniko          Enable/disable Arniko security scanner
       --no-gpu                        Disable GPU Cloud Market tools for this run
+      --lsp / --no-lsp                Enable/disable opt-in language servers (default off)
       --sandbox <mode>                Tool sandbox: off | auto | strict (default off).
                                       Enabled modes confine shell/git to the cwd via the
                                       OS sandbox and fail closed where none is available.
@@ -77,15 +125,19 @@ Options:
       --sandbox-allow-network         Opt sandboxed commands into network access
                                       (auto mode only; denied by default)
       --sandbox-deny-network          Explicitly deny sandboxed network (wins over allow)
+      --animations / --no-animations  Enable/disable decorative TUI motion
+      --debug-timing                  Print startup/first-draw timing to stderr
       --print                         Non-interactive; text output
       --json                          NDJSON event output
   -h, --help                          This help
 
 Environment:
   DIRGHA_MODEL, DIRGHA_MAX_TURNS, DIRGHA_SHOW_THINKING
+  DIRGHA_ANIMATIONS (1|0), DIRGHA_REDUCE_MOTION (1), DIRGHA_DEBUG_TIMING (1)
   DIRGHA_PROFILE, DIRGHA_LOKAHI_MODE, DIRGHA_LOKAHI_MANIFEST, DIRGHA_ARNIKO,
-  DIRGHA_GPU_MARKET, DIRGHA_ORG_POLICY, DIRGHA_SANDBOX_MODE,
-  DIRGHA_SANDBOX_NETWORK (allow|deny)
+  DIRGHA_GPU_MARKET, DIRGHA_ORG_POLICY, DIRGHA_SANDBOX_MODE, DIRGHA_LSP,
+  DIRGHA_SANDBOX_NETWORK (allow|deny), DIRGHA_OBSERVABILITY (1 = local spans),
+  DIRGHA_OTEL_EXPORTER (file|console), DIRGHA_OTEL_SPANS_FILE
   NVIDIA_API_KEY, OPENROUTER_API_KEY, ANTHROPIC_API_KEY, OPENAI_API_KEY,
   GEMINI_API_KEY / GOOGLE_API_KEY
 `;

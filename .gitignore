@@ -27,6 +27,7 @@ Thumbs.db
 /dist/
 /bin/native/
 /desktop/dist/
+/desktop/test-results/
 /desktop/src-tauri/target/
 **/data/keys/
 data/*.jsonl

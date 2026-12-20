@@ -7,8 +7,8 @@ export const lspHoverTool: Tool = {
   name: "hover_documentation",
   description:
     "Get hover documentation for a symbol at a given position using LSP. " +
-    "Supports TypeScript, JavaScript, Python, Rust, and Go files when the " +
-    "corresponding language server is installed.",
+    "Opt-in: requires language servers enabled in config or --lsp. " +
+    "Supports TypeScript, JavaScript, and Python files by default.",
   inputSchema: {
     type: "object",
     properties: {
@@ -26,12 +26,15 @@ export const lspHoverTool: Tool = {
     const filePath = resolve(input.filePath);
     const lsp = getLspManager();
 
-    // Check if any language server is serving this file before calling.
-    const clients = await lsp.getClients(filePath);
-    if (clients.length === 0) {
+    const res = await lsp.getClientForFile(filePath);
+    if (!res.ok) {
+      const content =
+        res.code === "no-server"
+          ? `No language server available for ${filePath}. Install the appropriate LSP server (e.g. typescript-language-server, pyright, rust-analyzer). Use search_grep as a fallback for symbol lookup.`
+          : `Language server unavailable for ${filePath}: ${res.reason}. Use search_grep as a fallback for symbol lookup.`;
       return {
-        content: `No language server available for ${filePath}. Install the appropriate LSP server (e.g. typescript-language-server, pyright, rust-analyzer). Use search_grep as a fallback for symbol lookup.`,
-        data: { hover: null },
+        content,
+        data: { hover: null, available: false, reason: res.reason },
         isError: false,
       };
     }
@@ -78,6 +81,7 @@ export const lspHoverTool: Tool = {
     } catch (err: unknown) {
       return {
         content: `LSP hover failed: ${err instanceof Error ? err.message : String(err)}`,
+        data: { hover: null, available: false },
         isError: true,
       };
     }

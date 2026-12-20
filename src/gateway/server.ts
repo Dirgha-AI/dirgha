@@ -7,6 +7,7 @@
 import * as http from "node:http";
 import * as https from "node:https";
 import { isIP } from "node:net";
+import { presentedToken, tokensMatch } from "./auth.js";
 import { evaluateInterceptedToolCall } from "./interceptor.js";
 import {
   handleAnthropicSSEStream,
@@ -173,11 +174,8 @@ export function startGatewayServer(options: GatewayServerOptions = {}): http.Ser
 
       // Authentication verification (if DIRGHA_GATEWAY_TOKEN / authToken configured)
       if (authToken) {
-        const authHeader = req.headers.authorization;
-        const apiKeyHeader = req.headers["x-api-key"] as string;
-        const bearerMatch = authHeader ? authHeader.replace(/^Bearer\s+/i, "").trim() : "";
-        const presented = bearerMatch || apiKeyHeader;
-        if (presented !== authToken) {
+        const presented = presentedToken(req.headers);
+        if (!tokensMatch(presented, authToken)) {
           res.writeHead(401, { "Content-Type": "application/json" });
           res.end(JSON.stringify({
             error: "Unauthorized",

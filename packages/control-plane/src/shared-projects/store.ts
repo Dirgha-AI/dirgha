@@ -657,6 +657,11 @@ export function listActiveRunSnapshots(repo: Repository, workspaceId: string, li
       runId: nullableStr(row.run_id),
       error: nullableStr(row.error),
       relayLegId: nullableStr(row.relay_leg_id),
+      priority: Number(row.priority ?? 1),
+      requiredCapabilities: (() => {
+        const caps = parseJson(row.required_capabilities_json);
+        return Array.isArray(caps) ? caps.filter((c): c is string => typeof c === "string") : [];
+      })(),
       createdAt: str(row.created_at),
       startedAt: nullableStr(row.started_at),
       finishedAt: nullableStr(row.finished_at),
@@ -669,6 +674,8 @@ export function listActiveRunSnapshots(repo: Repository, workspaceId: string, li
       checkpointSeq: Number(row.checkpoint_seq ?? 0),
       checkpoint: parseJson(row.checkpoint_json),
       updatedAt: nullableStr(row.updated_at) ?? str(row.created_at),
+      resumeWithoutAttempt: Number(row.resume_without_attempt ?? 0) === 1,
+      waitResult: parseJson(row.wait_result_json),
     };
     return {
       id: runRow.id,
