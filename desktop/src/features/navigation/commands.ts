@@ -101,6 +101,7 @@ const DESTINATIONS: readonly {
   { id: "automations", labelKey: "sidebar.automations", label: "Automations", keywords: ["routines", "schedules"] },
   { id: "skills", labelKey: "sidebar.skills", label: "Skills", keywords: ["capabilities"] },
   { id: "plugins", labelKey: "sidebar.plugins", label: "Plugins", keywords: ["extensions"] },
+  { id: "extensions", labelKey: "sidebar.extensions", label: "Extensions", keywords: ["install", "permissions", "capabilities"] },
   { id: "mcp", labelKey: "sidebar.mcp", label: "MCP", keywords: ["servers", "tools"] },
   { id: "agents", labelKey: "sidebar.agents", label: "Agents", keywords: ["avatars", "teams", "inbox"] },
   { id: "science", labelKey: "sidebar.science", label: "Science", keywords: ["workbench", "runs"] },

@@ -28,6 +28,17 @@
   stack ordering, empty and offline states. See
   `docs/release/desktop-worktree-lanes.md`.
 
+- **Desktop extensions manager (DESK-22):** a new Extensions destination lists
+  installed extensions with name, version, enable toggle and update
+  availability; installs from a local `dirgha.extension/1` manifest (file or
+  pasted JSON) or a host-picked package; enables, disables, updates and removes
+  with confirmation. Enabling always opens a consent dialog for the manifest's
+  declared capabilities, and the acknowledged list travels with the request so
+  the host can refuse a mismatch. The page is backed by an injectable
+  `ExtensionRegistryClient`: with no native bridge or registry it fails closed,
+  shows the reason and disables the controls. The renderer never installs,
+  imports or executes extension code.
+
 - CLI project knowledge surfaces under `<repo>/.dirgha/`:
   - `dirgha wiki build [--json]` writes a deterministic `.dirgha/wiki/`
     module map, architecture summary (entry points + static import edges),

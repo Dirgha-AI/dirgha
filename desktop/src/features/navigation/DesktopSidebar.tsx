@@ -1,4 +1,5 @@
 import {
+  Blocks,
   ChevronRight,
   Cable,
   Building2,
@@ -328,6 +329,14 @@ export function DesktopSidebar({
         >
           <Puzzle size={16} />
           {t("sidebar.plugins", "Plugins")}
+        </button>
+        <button
+          type="button"
+          data-active={destination === "extensions"}
+          onClick={() => onDestination("extensions")}
+        >
+          <Blocks size={16} />
+          {t("sidebar.extensions", "Extensions")}
         </button>
         <button
           type="button"
