@@ -105,6 +105,8 @@
     "lint": "eslint src bin",
     "test": "npm run test:offline",
     "test:offline": "npm run build:lab-sdk && npm run test:lab && vitest run --dir src --config vitest.offline.config.ts && node --test ./bin/dirgha.test.mjs",
+    "soak": "vitest run --config vitest.offline.config.ts src/safety/__tests__/soak.test.ts",
+    "inventory:risky-flows": "node scripts/risky-flow-inventory.mjs",
     "test:conformance": "node packages/receipt-conformance/check.mjs",
     "test:coverage": "vitest run --dir src --config vitest.offline.config.ts --coverage",
     "test:e2e": "vitest run --dir src --config vitest.e2e.config.ts",

@@ -7,6 +7,7 @@
 import type { AuthToken } from '../../integrations/auth.js';
 import type { ArnikoClient, ScanResult } from '../../integrations/arniko-client.js';
 import type { DeployClient, Deployment } from '../../integrations/deploy-client.js';
+import { isDeployPlan } from '../../integrations/deploy-client.js';
 import { buildTarball } from './tarball.js';
 
 export interface FullCycleOptions {
@@ -47,6 +48,13 @@ export async function runFullCycle(opts: FullCycleOptions): Promise<FullCycleRes
 
   phase('upload', `uploading ${tarball.sizeBytes} bytes`);
   const deployment = await opts.deploy.cli.upload(opts.projectId, tarball.path, opts.token.jwt);
+
+  if (isDeployPlan(deployment)) {
+    // Dry-run: the upload was planned, not sent. There is no deployment id to
+    // stream logs for, and no URL to report.
+    phase('done', 'dry-run: upload planned; nothing was sent');
+    return { deployment: undefined, scan, aborted: false, reason: 'dry-run: deploy plan only' };
+  }
 
   phase('logs', 'streaming deployment logs');
   try {
