@@ -21,24 +21,31 @@ export interface AuditEntry {
   [key: string]: unknown;
 }
 
-const AUDIT_DIR = join(homedir(), '.dirgha', 'audit');
-const AUDIT_FILE = join(AUDIT_DIR, 'events.jsonl');
+// Resolve at call time so tests and hermetic HOME redirection work even
+// after this module has been imported. DIRGHA_AUDIT_DIR is an explicit
+// override for tests and isolated runners.
+function auditDir(): string {
+  return process.env.DIRGHA_AUDIT_DIR || join(homedir(), '.dirgha', 'audit');
+}
 
-let ensured = false;
+function auditFile(): string {
+  return join(auditDir(), 'events.jsonl');
+}
+
+let ensuredDir: string | null = null;
 
 async function ensure(): Promise<void> {
-  if (ensured) return;
-  try {
-    await mkdir(AUDIT_DIR, { recursive: true });
-    ensured = true;
-  } catch { /* if mkdir fails, future appendFile calls will fail too — caller swallows */ }
+  const dir = auditDir();
+  if (ensuredDir === dir) return;
+  await mkdir(dir, { recursive: true });
+  ensuredDir = dir;
 }
 
 export async function appendAudit(partial: { kind: string; actor?: string; summary?: string; [key: string]: unknown }): Promise<void> {
   try {
     await ensure();
     const entry = { ts: new Date().toISOString(), ...partial };
-    await appendFile(AUDIT_FILE, JSON.stringify(entry) + '\n', 'utf8');
+    await appendFile(auditFile(), JSON.stringify(entry) + '\n', 'utf8');
   } catch { /* never break the CLI run for an audit write */ }
 }
 
@@ -50,8 +57,7 @@ export async function appendAudit(partial: { kind: string; actor?: string; summa
  * not use this module at all — `dirgha_hostd::HostState::append_receipt` is already strict.
  */
 export async function appendAuditStrict(partial: { kind: string; actor?: string; summary?: string; [key: string]: unknown }): Promise<void> {
-  await mkdir(AUDIT_DIR, { recursive: true });
-  ensured = true;
+  await ensure();
   const entry = { ts: new Date().toISOString(), ...partial };
-  await appendFile(AUDIT_FILE, JSON.stringify(entry) + '\n', 'utf8');
+  await appendFile(auditFile(), JSON.stringify(entry) + '\n', 'utf8');
 }

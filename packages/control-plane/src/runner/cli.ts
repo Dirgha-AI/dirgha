@@ -2,13 +2,14 @@
  * Command-line entry for the durable runner worker.
  *
  * Flags: --url, --workspace, --owner, --token, --interval (ms), --once,
- * --executor (command|http), --command, --args, --cwd, --timeout-ms, --model,
- * --model-base-url, --model-api-key, --system-prompt, --relay-workspace-root,
- * --help.
+ * --executor (command|http), --command, --args, --cwd, --timeout-ms,
+ * --sandbox-mode (off|auto|strict), --model, --model-base-url, --model-api-key,
+ * --system-prompt, --relay-workspace-root, --help.
  * Fallbacks: DIRGHA_CONTROL_PLANE_URL, DIRGHA_WORKSPACE_ID, DIRGHA_RUNNER_NAME,
  * DIRGHA_RUNNER_TOKEN, DIRGHA_RUNNER_EXECUTOR, DIRGHA_RUNNER_COMMAND,
- * DIRGHA_RUNNER_ARGS, DIRGHA_RUNNER_CWD, DIRGHA_RUNNER_MODEL,
- * DIRGHA_MODEL_BASE_URL, DIRGHA_MODEL_API_KEY, DIRGHA_RUNNER_SYSTEM_PROMPT and
+ * DIRGHA_RUNNER_ARGS, DIRGHA_RUNNER_CWD, DIRGHA_SANDBOX_MODE,
+ * DIRGHA_SANDBOX_NETWORK, DIRGHA_RUNNER_MODEL, DIRGHA_MODEL_BASE_URL,
+ * DIRGHA_MODEL_API_KEY, DIRGHA_RUNNER_SYSTEM_PROMPT and
  * DIRGHA_RUNNER_RELAY_ROOT.
  *
  * The executor module is loaded dynamically so the CLI stays decoupled from the
@@ -19,6 +20,7 @@ import { hostname } from "node:os";
 import { pathToFileURL } from "node:url";
 import type { RunnerConfig, RunnerExecutor } from "./types.ts";
 import { DurableRunner, HttpRunnerApi } from "./worker.ts";
+import { isRunnerSandboxMode, resolveRunnerSandboxPolicy } from "./sandbox.ts";
 
 const USAGE = `Usage: node src/runner/cli.ts [options]
 
@@ -33,6 +35,7 @@ Options:
   --args <json>          JSON array of command arguments (env DIRGHA_RUNNER_ARGS)
   --cwd <dir>            Working directory for the command executor (env DIRGHA_RUNNER_CWD)
   --timeout-ms <ms>      Executor timeout in ms (command and http)
+  --sandbox-mode <mode>  Command executor sandbox: off (default), auto, strict (env DIRGHA_SANDBOX_MODE)
   --model <id>           Model id for the http executor (env DIRGHA_RUNNER_MODEL)
   --model-base-url <url> OpenAI-compatible base URL for the http executor (env DIRGHA_MODEL_BASE_URL)
   --model-api-key <key>  Bearer key for the model endpoint (env DIRGHA_MODEL_API_KEY)
@@ -67,6 +70,7 @@ const VALUE_FLAGS = new Set([
   "--args",
   "--cwd",
   "--timeout-ms",
+  "--sandbox-mode",
   "--model",
   "--model-base-url",
   "--model-api-key",
@@ -249,7 +253,15 @@ export async function createExecutorFromConfig(
   const command = readSetting(flags, env, "command", "DIRGHA_RUNNER_COMMAND", "dirgha") ?? "dirgha";
   const args = parseCommandArgs(readSetting(flags, env, "args", "DIRGHA_RUNNER_ARGS"));
   const cwd = readSetting(flags, env, "cwd", "DIRGHA_RUNNER_CWD");
-  const options: Record<string, unknown> = { command, args };
+  const sandboxMode = readSetting(flags, env, "sandbox-mode", "DIRGHA_SANDBOX_MODE");
+  if (sandboxMode !== undefined && !isRunnerSandboxMode(sandboxMode)) {
+    throw new Error("--sandbox-mode must be off, auto, or strict");
+  }
+  const sandboxPolicy = resolveRunnerSandboxPolicy({
+    mode: sandboxMode,
+    env: env as Record<string, string | undefined>,
+  });
+  const options: Record<string, unknown> = { command, args, sandboxPolicy };
   if (cwd !== undefined) options.cwd = cwd;
   if (timeoutMs !== undefined) options.timeoutMs = timeoutMs;
   return instantiate(mod, "CommandExecutor", options);
