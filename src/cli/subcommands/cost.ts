@@ -19,6 +19,12 @@ import { dirname, join } from 'node:path';
 import { stdout, stderr } from 'node:process';
 import { findPrice } from '../../intelligence/prices.js';
 import { routeModel } from '../../providers/dispatch.js';
+import {
+  readStepCosts,
+  summarizeStepCosts,
+  type StepCostFilter,
+  type StepCostSummary,
+} from '../../intelligence/cost-ledger.js';
 import { style, defaultTheme } from '../../tui/theme.js';
 import {
   defaultCostLedgerPath,
@@ -131,6 +137,8 @@ function usage(): string {
     '  dirgha cost day <YYYY-MM-DD> Specific day',
     '  dirgha cost week             Last 7 days',
     '  dirgha cost all              Everything',
+    '  dirgha cost steps            Per-step cost ledger summary',
+    '  dirgha cost steps [--session <id>] [--run <id>] [--avatar <id>]',
     '  dirgha cost ledger           Export the per-run/per-session cost ledger summary',
     '  dirgha cost export [--format=json|csv] [--out <path>]',
     '  dirgha cost ... --json       JSON output',
@@ -148,6 +156,41 @@ function flagValue(argv: string[], name: string): string | undefined {
   return undefined;
 }
 
+function readFlagValue(args: string[], name: string): string | undefined {
+  const idx = args.indexOf(name);
+  if (idx === -1) return undefined;
+  const value = args[idx + 1];
+  return value && !value.startsWith('--') ? value : undefined;
+}
+
+function emitStepSummary(summary: StepCostSummary, json: boolean, label: string): void {
+  if (json) {
+    stdout.write(`${JSON.stringify({ label, summary })}\n`);
+    return;
+  }
+  if (summary.steps === 0) {
+    stdout.write(style(defaultTheme.muted, `(no step ledger entries for ${label})\n`));
+    return;
+  }
+  stdout.write(style(defaultTheme.accent, `\n${label}\n`));
+  stdout.write(`  steps ${summary.steps}  in=${fmt(summary.inputTokens)}  out=${fmt(summary.outputTokens)}  cached=${fmt(summary.cachedTokens)}  cost=$${summary.costUsd.toFixed(4)}`);
+  if (summary.unknownCostSteps > 0) {
+    stdout.write(style(defaultTheme.muted, `  (${summary.unknownCostSteps} step(s) with unknown pricing excluded from cost)`));
+  }
+  stdout.write('\n');
+  const row = (labelName: string, value: string, b: StepCostSummary['byModel'][string]): string => {
+    const cost = b.unknownCostSteps > 0 && b.costUsd === 0
+      ? 'unknown'
+      : `$${b.costUsd.toFixed(4)}`;
+    return `  ${labelName.padEnd(14)} ${value.padEnd(40).slice(0, 40)}  ${String(b.steps).padStart(5)}  ${fmt(b.inputTokens).padStart(8)}  ${fmt(b.outputTokens).padStart(8)}  ${cost.padStart(10)}\n`;
+  };
+  stdout.write(style(defaultTheme.muted, `  ${'by'.padEnd(14)} ${'key'.padEnd(40)}  ${'steps'.padStart(5)}  ${'in'.padStart(8)}  ${'out'.padStart(8)}  ${'cost'.padStart(10)}\n`));
+  for (const [key, b] of Object.entries(summary.byRole)) stdout.write(row('role', key, b));
+  for (const [key, b] of Object.entries(summary.byProvider)) stdout.write(row('provider', key, b));
+  for (const [key, b] of Object.entries(summary.byModel)) stdout.write(row('model', key, b));
+  stdout.write('\n');
+}
+
 export const costSubcommand: Subcommand = {
   name: 'cost',
   description: 'Cumulative token usage + USD spend from the audit log',
@@ -159,6 +202,25 @@ export const costSubcommand: Subcommand = {
     const json = argv.includes('--json');
     const args = argv.filter(a => a !== '--json');
     const op = args[0] ?? 'today';
+    if (op === 'steps') {
+      const filter: StepCostFilter = {};
+      const sessionId = readFlagValue(args, '--session');
+      const runId = readFlagValue(args, '--run');
+      const avatarId = readFlagValue(args, '--avatar');
+      if (sessionId) filter.sessionId = sessionId;
+      if (runId) filter.runId = runId;
+      if (avatarId) filter.avatarId = avatarId;
+      const summary = summarizeStepCosts(await readStepCosts(), filter);
+      const label = sessionId || runId || avatarId
+        ? `step ledger (${[
+            sessionId ? `session=${sessionId}` : '',
+            runId ? `run=${runId}` : '',
+            avatarId ? `avatar=${avatarId}` : '',
+          ].filter(Boolean).join(' ')})`
+        : 'step ledger (all)';
+      emitStepSummary(summary, json, label);
+      return 0;
+    }
     if (op === 'ledger' || op === 'export') {
       const formatRaw = flagValue(argv, 'format') ?? (argv.includes('--csv') ? 'csv' : 'json');
       if (formatRaw !== 'json' && formatRaw !== 'csv') {

@@ -54,6 +54,9 @@ const BOOLEAN_FLAGS = new Set<string>([
   "keep-pack",
   // Opt-in local span export (off by default).
   "otel",
+  "animations",
+  "no-animations",
+  "debug-timing",
 ]);
 
 /**
@@ -62,11 +65,34 @@ const BOOLEAN_FLAGS = new Set<string>([
  */
 const VALUE_FLAGS = new Set<string>([
   "accept",
+  "approval",
+  "audit-file",
+  "burst-window-ms",
+  "decision",
+  "note",
+  "proposal",
+  "repo",
+  "worktree-root",
   "accept-timeout",
+  "action",
   "actor",
   "amount",
   "api-base",
   "approver",
+  "kind",
+  "requester",
+  "requester-kind",
+  "risk",
+  "summary",
+  "target",
+  "action",
+  "idempotency-key",
+  "step-up",
+  "diff-ref",
+  "context-ref",
+  "decider",
+  "url",
+  "status",
   "ask-timeout",
   "budget-usd",
   "bundle-id",
@@ -77,6 +103,9 @@ const VALUE_FLAGS = new Set<string>([
   "days",
   "email",
   "endpoint",
+  "expected-count",
+  "expected-head",
+  "explain",
   "file",
   "from",
   "gate",
@@ -89,6 +118,7 @@ const VALUE_FLAGS = new Set<string>([
   "jurisdiction",
   "jurisdictions",
   "key",
+  "log",
   "lokahi-mode",
   "manifest-path",
   "max-attempts",
@@ -125,6 +155,7 @@ const VALUE_FLAGS = new Set<string>([
   "session",
   "skill",
   "system",
+  "target",
   "temperature",
   "token",
   "tool",
@@ -132,6 +163,7 @@ const VALUE_FLAGS = new Set<string>([
   "ttl",
   "vram",
   "wait",
+  "workspace",
 ]);
 
 /**

@@ -25,3 +25,15 @@ export function formatBytes(value: number | null): string {
   if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KiB`;
   return `${(value / (1024 * 1024)).toFixed(1)} MiB`;
 }
+
+/** Breadcrumb labels for a file path, root-first. */
+export function pathBreadcrumbs(path: string): string[] {
+  const parts = path.replace(/\\/g, "/").split("/").filter(Boolean);
+  return parts.length > 0 ? parts : [path];
+}
+
+/** The last segment of a file path ("src/main.ts" → "main.ts"). */
+export function baseNameOfPath(path: string): string {
+  const parts = path.replace(/\\/g, "/").split("/").filter(Boolean);
+  return parts.at(-1) ?? path;
+}

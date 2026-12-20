@@ -13,6 +13,7 @@ import { resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { stdout, stderr } from 'node:process';
 import { createSessionStore, type SessionEntry } from '../../context/session.js';
+import { importSessionJsonl } from '../../observability/session-export.js';
 import type { Message } from '../../kernel/types.js';
 import { style, defaultTheme } from '../../tui/theme.js';
 import { runImportAgent } from './import-agent.js';
@@ -67,16 +68,27 @@ export const importSessionSubcommand: Subcommand = {
     if (!pathArg) { stderr.write('usage: dirgha import-session <path>\n'); return 1; }
 
     const path = resolve(ctx.cwd, pathArg);
-    let raw: unknown;
+    let text: string;
     try {
-      const text = await readFile(path, 'utf8');
-      raw = JSON.parse(text);
+      text = await readFile(path, 'utf8');
     } catch (err) {
       stderr.write(`cannot read ${path}: ${err instanceof Error ? err.message : String(err)}\n`);
       return 1;
     }
 
-    const { entries } = parse(raw);
+    let entries: SessionEntry[];
+    try {
+      entries = parse(JSON.parse(text) as unknown).entries;
+    } catch {
+      // Not a single JSON document: try the JSONL export format
+      // (one session entry per line).
+      try {
+        entries = importSessionJsonl(text);
+      } catch (err) {
+        stderr.write(`cannot parse ${path}: ${err instanceof Error ? err.message : String(err)}\n`);
+        return 1;
+      }
+    }
     if (entries.length === 0) {
       stderr.write('no entries found — expected { id?, entries|messages } or a bare message array\n');
       return 1;

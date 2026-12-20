@@ -11,6 +11,7 @@ import { readFileSync, existsSync, writeFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { randomUUID } from "node:crypto";
+import { assertRealDispatchAllowed } from "../safety/dry-run.js";
 
 const DIR = () => join(homedir(), ".dirgha");
 const JOBS_FILE = () => join(DIR(), "gpu-jobs.json");
@@ -112,6 +113,9 @@ export async function registerGPUJob(opts: {
   costPerHr: number;
   instanceId?: string;
 }): Promise<GPUJob> {
+  // A job row records a spend that already happened at the provider; it must
+  // never be writable from a dry-run.
+  assertRealDispatchAllowed("spend");
   const data = await readJobs();
   const job: GPUJob = {
     id: randomUUID().slice(0, 12),

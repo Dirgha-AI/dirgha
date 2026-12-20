@@ -601,10 +601,10 @@ describe("avatar relay P1: approval-gated raise budget", () => {
     assert.deepEqual(run({ status: "refused" }), { applied: false, error: "not_approved" });
     assert.deepEqual(run({ status: "pending" }), { applied: false, error: "not_approved" });
     assert.deepEqual(run({ tool: "shell" }), { applied: false, error: "not_relay_action" });
-    assert.deepEqual(run({ action: "start" }), {
+    assert.deepEqual(run({ action: "reload" }), {
       applied: false,
       tool: "avatar.relay",
-      action: "start",
+      action: "reload",
       error: "unknown_action",
     });
     assert.deepEqual(run({ inputJson: "not-json" }), {

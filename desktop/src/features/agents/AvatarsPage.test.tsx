@@ -289,6 +289,32 @@ const ENGINEER_TEMPLATE: AvatarTemplateDto = {
   capabilities: ["read_code"],
 };
 
+const VERIFICATION_TEMPLATE: AvatarTemplateDto = {
+  id: "verification-engineer",
+  name: "Verification Engineer",
+  role: "Formal verification engineer",
+  description: "Drafts proofs and counterexamples with honest toolchain states.",
+  instructions: "Template instructions: report unavailable toolchains plainly.",
+  thinkingLevel: "high",
+  avatarColor: "warm-olive",
+  policyProfile: "strict",
+  memoryScope: "workspace",
+  capabilities: ["read_code", "run_tests", "request_approval"],
+};
+
+const CODE_REVIEW_TEMPLATE: AvatarTemplateDto = {
+  id: "code-review-lead",
+  name: "Code Review Lead",
+  role: "Multi-pass code review lead",
+  description: "Reviews diffs for logic bugs and races.",
+  instructions: "Template instructions: review in multiple passes.",
+  thinkingLevel: "high",
+  avatarColor: "terracotta",
+  policyProfile: "standard",
+  memoryScope: "workspace",
+  capabilities: ["read_code", "review_diff"],
+};
+
 function connect(
   options: {
     workspaceId?: string | null;
@@ -903,6 +929,43 @@ describe("avatars surface — control-plane connected mode", () => {
     await waitFor(() => expect(within(refreshed).getByText("Builder")).toBeTruthy());
     expect((await screen.findByTestId("workspace-avatar-notice")).textContent).toContain(
       "Created Builder.",
+    );
+  });
+
+  it("lists engineering role templates from the API in the template picker", async () => {
+    connect();
+    const existing = avatarDto();
+    cp.listAvatars.mockResolvedValue({ avatars: [existing], count: 1 });
+    cp.listAvatarTemplates.mockResolvedValue({
+      templates: [ENGINEER_TEMPLATE, VERIFICATION_TEMPLATE, CODE_REVIEW_TEMPLATE],
+    });
+    cp.getAvatar.mockResolvedValue(detailOf(existing));
+    render(<AvatarsPage transport={new FakeTransport()} session="cli" />);
+
+    await screen.findByTestId("workspace-avatar-roster");
+    const templateSelect = screen.getByLabelText("Template") as HTMLSelectElement;
+    await waitFor(() =>
+      expect(
+        within(templateSelect).getByRole("option", { name: "Verification Engineer" }),
+      ).toBeTruthy(),
+    );
+    expect(within(templateSelect).getByRole("option", { name: "Code Review Lead" })).toBeTruthy();
+    expect([...templateSelect.options].map((option) => option.value)).toEqual([
+      "",
+      "engineer",
+      "verification-engineer",
+      "code-review-lead",
+    ]);
+
+    fireEvent.change(templateSelect, { target: { value: "verification-engineer" } });
+    const roleInput = screen.getByLabelText("Role") as HTMLInputElement;
+    const instructionsInput = screen.getByLabelText("Instructions") as HTMLTextAreaElement;
+    expect(roleInput.value).toBe("Formal verification engineer");
+    expect(instructionsInput.value).toBe(
+      "Template instructions: report unavailable toolchains plainly.",
+    );
+    expect(screen.getByTestId("avatar-template-description").textContent).toContain(
+      "Drafts proofs and counterexamples with honest toolchain states.",
     );
   });
 
