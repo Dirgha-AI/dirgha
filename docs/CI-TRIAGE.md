@@ -35,6 +35,7 @@ Exit codes: `0` diagnosed/staged, `1` honest unknown/no-fix/fixer-error,
 `analyzeCiLog` (`src/triage/analyze.ts`) parses common failure formats into
 grouped `TriageDiagnosis` records with failing step, error class, file/line
 location, optional code/symbol, confidence, occurrence count and bounded,
+<!-- evidence: src/triage/__tests__/analyze.test.ts -->
 secret-redacted excerpts. Supported patterns include:
 
 - GitHub Actions step logs (`##[group]Run ...`, `##[error]...`) with timestamps

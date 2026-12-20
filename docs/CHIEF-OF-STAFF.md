@@ -76,12 +76,14 @@ or:
 { "status": "unavailable", "reason": "control-plane unreachable" }
 ```
 
+<!-- evidence: src/chief-of-staff/__tests__/chief-of-staff.test.ts -->
 Supported source keys are `pullRequests`, `agentRuns`, `approvals`, `usage`
 and `questions`. Unknown keys and malformed fields are rejected rather than
 silently ignored.
 
 ## Opt-in schedule
 
+<!-- evidence: src/chief-of-staff/__tests__/chief-of-staff.test.ts -->
 The schedule is **off by default**. Two explicit opt-ins are supported:
 
 - Stored config at `~/.dirgha/chief-of-staff/schedule.json` managed by

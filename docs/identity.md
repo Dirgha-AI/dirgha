@@ -217,6 +217,7 @@ Migration notes for the remaining modules:
 
 ## Limits
 
+<!-- evidence: src/identity/__tests__/identity.test.ts -->
 - Only Ed25519 is supported. Post-quantum and other multicodecs fail closed.
 - `did:key` has no on-chain/registry update or deactivation; lifecycle is
   expressed in the trust store and identity documents.

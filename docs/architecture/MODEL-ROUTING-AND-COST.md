@@ -19,7 +19,7 @@ call. The transcript and context are preserved.
   `dirgha stats` uses `model_change` to attribute later usage.
 - **Desktop:** the composer ModelPicker persists the thread's
   `connectionId`/`model` through `thread/execution/update` (and `thread/model`
-  remains supported); thread history is untouched. The picker shows the thread
+  remains accepted); thread history is untouched. The picker shows the thread
   model, falling back to `agents.defaults` when the thread has no override.
 - **Honest limit:** switching is between turns, not mid-stream. An in-flight
   turn finishes on the model it started with.

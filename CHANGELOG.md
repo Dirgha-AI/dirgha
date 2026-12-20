@@ -190,6 +190,16 @@
   regressions that broke `tsc` after recent merges are repaired too
   (`ChangesPanel` workbench fake completed against `CodeWorkbenchController`,
   and the palette `CommandContext` fake gained `openHandoff`).
+- **UN11 freeze gates:** `docs-truth` is green again (evidence markers for the
+  supported-capability lines it flags, one allowlisted desktop release-limit
+  statement) and `docs/EVIDENCE-INDEX.md` is regenerated. The index gate no
+  longer writes merge-fragile commit SHAs by default (`--with-commits` for
+  local triage), ignores evidence examples inside code fences, fails on broken
+  evidence pointers and ratchets the orphan count with `maxOrphans`. The
+  module manifest gate now fails on duplicate module names, gated modules
+  without a reason and explicitly listed docs/tests paths that do not exist.
+  `npm run docs:gates` combines all four and runs in the new `docs-freeze` CI
+  job.
 
 ### Added
 

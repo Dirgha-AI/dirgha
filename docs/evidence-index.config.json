@@ -1,4 +1,5 @@
 {
+  "maxOrphans": 111,
   "exclude": [
     { "glob": "docs/adr/**", "reason": "architecture decision records, not feature docs" },
     { "glob": "docs/release/**", "reason": "release records and one-off diagnosis notes" },
