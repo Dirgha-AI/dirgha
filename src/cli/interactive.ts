@@ -43,6 +43,11 @@ import {
 } from "../integrations/device-auth.js";
 import { resolveMode, type Mode } from "../context/mode.js";
 import { loadProjectPrimer, composeSystemPrompt } from "../context/primer.js";
+import {
+  loadAutoMemoryContext,
+  makeTurnMemoryNote,
+  recordAutoMemory,
+} from "../context/auto-memory.js";
 import { queryKb } from "../context/kb-query.js";
 import { ledgerScope, renderLedgerContext } from "../context/ledger.js";
 import { probeGitState, renderGitState } from "../context/git-state.js";
@@ -300,6 +305,10 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
   /** Build the per-turn system prompt: soul + mode + primer + kb + git_state + --system. */
   const buildSystem = async (userTurn?: string): Promise<string> => {
     const ledgerCtx = await renderLedgerContext(ledgerScope("default"));
+    const autoMemoryCtx = await loadAutoMemoryContext({
+      enabled: opts.config.autoMemory === true,
+      cwd: opts.cwd,
+    });
     const kbCtx =
       opts.config.kbAutoInject !== false && userTurn
         ? await queryKb(userTurn)
@@ -308,6 +317,7 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
       soul: soulLoaded.text,
       modePreamble: modePreamble(currentMode),
       primer: primerLoaded.primer,
+      autoMemoryContext: autoMemoryCtx,
       ledgerContext: ledgerCtx,
       kbContext: kbCtx,
       gitState: renderGitState(probeGitState(opts.cwd)),
@@ -508,6 +518,16 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
               )
             ).messages,
         });
+        if (result.stopReason !== "error") {
+          try {
+            await recordAutoMemory(
+              { enabled: opts.config.autoMemory === true, cwd: opts.cwd },
+              makeTurnMemoryNote(line, result.stopReason),
+            );
+          } catch {
+            /* auto-memory write failures must not break the turn */
+          }
+        }
         // Persist only the non-system portion so /mode changes don't
         // calcify a stale preamble into the history.
         history.length = 0;
@@ -597,6 +617,8 @@ function buildSlashCtx(a: SlashCtxArgs): SlashContext {
         "  /session load <id> Load a session",
         "  /session branch <name>  Branch current session with a summary",
         "  /skills            List skills available for this turn",
+        "  /learn             Distill a reusable skill from this session",
+        "  /curator           Prune/merge memory entries (dry-run preview)",
         "  /cost              Show cumulative usage",
         "  /login             Sign in via device-code flow",
         "  /account           Show billing tier, balance, limits",

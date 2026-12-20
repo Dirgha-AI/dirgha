@@ -499,6 +499,8 @@ async function main(): Promise<void> {
   const { routeModel } = await import("../providers/dispatch.js");
   const { loadProjectPrimer, composeSystemPrompt } =
     await import("../context/primer.js");
+  const { loadAutoMemoryContext, makeTurnMemoryNote, recordAutoMemory } =
+    await import("../context/auto-memory.js");
   const { loadSoul } = await import("../context/soul.js");
   const { ledgerScope, renderLedgerContext } =
     await import("../context/ledger.js");
@@ -1030,10 +1032,15 @@ async function main(): Promise<void> {
   // the user's prompt. Interactive sessions still inject it because
   // the conversation context anchors the model on the actual goal.
   const ledgerCtx = await renderLedgerContext(ledgerScope("default"));
+  const autoMemoryCtx = await loadAutoMemoryContext({
+    enabled: config.autoMemory === true,
+    cwd: cwd(),
+  });
   const composedSystem = composeSystemPrompt({
     soul: soul.text,
     modePreamble: modePreamble(mode),
     primer: primer.primer,
+    autoMemoryContext: autoMemoryCtx,
     ledgerContext: ledgerCtx,
     userSystem: system,
   });
@@ -1207,6 +1214,16 @@ async function main(): Promise<void> {
       await session.append({ type: "message", ts: sessionTs(), message: msg });
     } catch {
       /* swallow */
+    }
+  }
+  if (result.stopReason !== "error") {
+    try {
+      await recordAutoMemory(
+        { enabled: config.autoMemory === true, cwd: cwd() },
+        makeTurnMemoryNote(prompt, result.stopReason),
+      );
+    } catch {
+      /* auto-memory write failures must not break the turn */
     }
   }
   try {
