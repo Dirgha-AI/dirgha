@@ -4,6 +4,29 @@
 
 ### Added
 
+- **CLI parity: OS sandbox, vim editing mode, MCP event channels (CLI-07/18/36).**
+  - **CLI-07** `src/safety/sandbox/`: a **container** containment tier
+    (`container.ts`, docker/podman, opt-in via `DIRGHA_SANDBOX=container` and an
+    image — never auto-selected, never pulls or builds), a **profile policy**
+    (`profile.ts`: `read-only` writes only to a scratch dir, `workspace-write`
+    writes to the workspace) that every adapter binds instead of re-deriving, an
+    **argv-only contract** (`argv.ts`) that rejects string commands and
+    `sh -c` / `cmd /c` / `pwsh -Command` wrappers before spawn, and honest
+    unavailability: a missing runtime or image means `available() === false` with a
+    reason and `exec()` throws rather than running uncontained. Tests use injected
+    probes/runners, so no real sandbox is spawned.
+  - **CLI-18** `src/tui/ink/components/vim-bindings.ts`: vim editing mode for the
+    prompt composer — NORMAL/INSERT/VISUAL, `hjkl`, `w/b/e`, `0/$`, `x`, `dd`,
+    `dw`, `yy`, `p`, `i/a/o`, `u` (bounded undo) and visual `d/y`, with a
+    documented `VIM_KEY_TABLE`. Opt-in only (`config.vimMode`, default off); the
+    ordinary composer path is unchanged.
+  - **CLI-36** `src/mcp/events.ts`: MCP event channels — `McpServer.notify()`
+    pushes a server-initiated notification, `DefaultMcpClient.onNotification()`
+    streams it, and `McpEventChannel` routes it to live-session sinks with topic
+    filters and a bounded queue that drops the oldest event and counts it under
+    backpressure. Tested against a real `McpServer` over the in-process loopback
+    transport.
+
 - Gateway hardening modules (`src/gateway/hardening/`): inbound prompt-injection
   scanning on the OpenAI and Anthropic wires (instruction overrides, role
   spoofing, chat-template delimiter escapes, exfiltration, hidden/zero-width

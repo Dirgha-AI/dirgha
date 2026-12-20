@@ -7,5 +7,8 @@ export * from './seatbelt.js';
 export * from './landlock.js';
 export * from './bwrap.js';
 export * from './windows.js';
+export * from './container.js';
+export * from './argv.js';
+export * from './profile.js';
 export * from './select.js';
 export * from './policy.js';

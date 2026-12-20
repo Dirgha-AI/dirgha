@@ -115,6 +115,18 @@ export class McpServer {
     await this.queue;
   }
 
+  /**
+   * Push a server-initiated notification to the connected client (CLI-36).
+   * A notification has no id, so the client routes it to its event channel
+   * rather than a pending request. Returns false when the server is closed.
+   */
+  async notify(method: string, params?: unknown): Promise<boolean> {
+    if (this.closed) return false;
+    if (!method) throw new Error("MCP notify() requires a method name");
+    await this.send({ jsonrpc: "2.0", method, params });
+    return true;
+  }
+
   async close(): Promise<void> {
     this.closed = true;
     await this.transport.close();
