@@ -28,9 +28,9 @@ const WORKCELL_B = {
 
 /** Every recognized artifact in the standard fixture, by category. */
 const FIXTURE_COUNTS = {
-  total: 11,
+  total: 12,
   byCategory: {
-    "campaign-bundle": 2,
+    "campaign-bundle": 3,
     "driver-certification": 1,
     "driver-conformance": 1,
     "fleet-health": 1,
@@ -41,6 +41,15 @@ const FIXTURE_COUNTS = {
     workcell: 2,
   },
 };
+
+const PRIVATE_KEY = `-----BEGIN PRIVATE KEY-----
+MC4CAQAwBQYDK2VwBCIEIJz7YxUaUx1Ii6222Q1wZydruuf2HRT6szqY9eZQUK1A
+-----END PRIVATE KEY-----
+`;
+const PUBLIC_KEY = `-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEAAfTpXg0XAsCv4esHYITaxXvTRMHjOFTippcdcOPfDyM=
+-----END PUBLIC KEY-----
+`;
 
 const tempDirs: string[] = [];
 const runningServers: ConsoleServer[] = [];
@@ -82,6 +91,21 @@ function tamperedBundle(): Record<string, unknown> {
   return bundle as Record<string, unknown>;
 }
 
+function signedBundle(): Record<string, unknown> {
+  const evidence = new CampaignEvidence({
+    schema: CAMPAIGN_MANIFEST_SCHEMA,
+    campaign_id: "console-signed-fixture",
+    protocol: { protocol_id: "thermostability-reference-v1", version: "1.0.0", sha256: "a".repeat(64) },
+    workcell_id: "reference-thermostability-cell",
+    created_at: "2026-12-16T00:00:00.000Z",
+    agent: "lab-console-test",
+    provenance: "simulated",
+  });
+  evidence.append("measurement", { sample_id: "sample-a", value: 62.4, unit: "C" });
+  evidence.seal({ scheme: "ed25519-v1", key: PRIVATE_KEY, keyId: "console-key-1" });
+  return JSON.parse(JSON.stringify(evidence.toBundle())) as Record<string, unknown>;
+}
+
 function fixtureRoot(): string {
   const root = tempDir();
   writeJson(root, "workcells/alpha.json", WORKCELL_A);
@@ -89,6 +113,7 @@ function fixtureRoot(): string {
   writeJson(root, "protocols/thermo.json", { schema: "dirgha.lab.protocol/1", protocol_id: "thermo" });
   writeJson(root, "evidence/valid.json", unsignedBundle());
   writeJson(root, "evidence/tampered.json", tamperedBundle());
+  writeJson(root, "evidence/signed.json", signedBundle());
   writeJson(root, "fleet/registry.json", { schema: "dirgha.lab.fleet-registry/1", members: [] });
   writeJson(root, "fleet/health.json", { schema: "dirgha.lab.fleet-health/1", passed: true });
   writeJson(root, "fleet/update-state.json", { schema: "dirgha.lab.fleet-update-state/1", members: [] });
@@ -285,8 +310,20 @@ describe("artifact inventory", () => {
 });
 
 describe("campaign evidence verification", () => {
-  it("verifies a valid unsigned bundle", async () => {
+  it("rejects unsigned evidence by default", async () => {
     const consoleServer = await startServer({ root: fixtureRoot() });
+    const { status, body } = await getJson(
+      `${consoleServer.url}/api/evidence?path=evidence/valid.json`,
+    );
+    expect(status).toBe(200);
+    expect(body.ok).toBe(true);
+    expect(body.verified).toBe(false);
+    expect(body.trust).toBeNull();
+    expect(body.errors.join(" ")).toContain("allowUnsigned");
+  });
+
+  it("verifies unsigned evidence only with explicit development opt-in", async () => {
+    const consoleServer = await startServer({ root: fixtureRoot(), allowUnsigned: true });
     const { status, body } = await getJson(
       `${consoleServer.url}/api/evidence?path=evidence/valid.json`,
     );
@@ -300,8 +337,32 @@ describe("campaign evidence verification", () => {
     });
   });
 
+  it("verifies Ed25519-signed evidence with a public key or trust store", async () => {
+    const consoleServer = await startServer({ root: fixtureRoot(), publicKey: PUBLIC_KEY });
+    const { status, body } = await getJson(
+      `${consoleServer.url}/api/evidence?path=evidence/signed.json`,
+    );
+    expect(status).toBe(200);
+    expect(body).toEqual({
+      ok: true,
+      path: "evidence/signed.json",
+      verified: true,
+      trust: "ed25519-v1",
+      errors: [],
+    });
+    const storeServer = await startServer({
+      root: fixtureRoot(),
+      trustStore: {
+        schema: "dirgha.lab.trust-store/1",
+        keys: [{ key_id: "console-key-1", public_key: PUBLIC_KEY, status: "active" }],
+      },
+    });
+    const stored = await getJson(`${storeServer.url}/api/evidence?path=evidence/signed.json`);
+    expect(stored.body).toMatchObject({ verified: true, trust: "ed25519-v1" });
+  });
+
   it("reports a tampered bundle as unverified with HTTP 200", async () => {
-    const consoleServer = await startServer({ root: fixtureRoot() });
+    const consoleServer = await startServer({ root: fixtureRoot(), allowUnsigned: true });
     const { status, body } = await getJson(
       `${consoleServer.url}/api/evidence?path=evidence/tampered.json`,
     );
@@ -380,8 +441,12 @@ describe("CLI parsing", () => {
     expect(parseCliArgs(["artifacts"])).toEqual({
       root: "artifacts",
       port: 0,
-      host: undefined,
+      allowUnsigned: false,
       help: false,
+    });
+    expect(parseCliArgs(["artifacts", "--allow-unsigned"])).toMatchObject({
+      root: "artifacts",
+      allowUnsigned: true,
     });
     expect(parseCliArgs(["artifacts", "--port", "8080", "--host", "::1"])).toMatchObject({
       root: "artifacts",

@@ -69,6 +69,10 @@ try {
   check(shipped.has("plugins/dsh-plugin-dirgha/cordis.patch.yml"), "tarball ships the dsh Cordis bundle");
   check(shipped.has("plugins/robotics-physical-ai/mujoco_eval_sidecar.py"), "tarball ships the robotics sidecar");
   check(shipped.has("docs/safety.md"), "tarball ships linked safety documentation");
+  check(shipped.has("modules.manifest.json"), "tarball ships the canonical module manifest");
+  check(shipped.has("design/modules.schema.json"), "tarball ships the module manifest schema");
+  check(shipped.has("docs/MODULES.md"), "tarball ships the module map");
+  check(shipped.has("docs/RELEASES.md"), "tarball ships the release-train guide");
   check(shipped.has("packages/lab-sdk/dist/packages/lab-sdk/src/index.js"), "tarball ships the built Lab SDK");
   check(shipped.has("packages/lab-sdk/dist/packages/lab-conformance/src/index.js"), "tarball ships the built driver conformance kit");
   check(shipped.has("docs/lab/DRIVER-CONFORMANCE.md"), "tarball ships the driver conformance guide");

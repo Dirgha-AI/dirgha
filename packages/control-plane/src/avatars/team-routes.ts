@@ -9,12 +9,17 @@
 
 import type { AppContext, RequestContext } from "../http/context.ts";
 import { isRecord, optionalString, requireString } from "../http/context.ts";
-import { badRequest, forbidden, notFound } from "../http/errors.ts";
+import { ApiError, badRequest, forbidden, notFound } from "../http/errors.ts";
 import { requireCsrf, requireIdentity, requireWorkspaceRole } from "../http/guards.ts";
 import type { Router } from "../http/router.ts";
 import { canonicalizeJcs, newId, sha256Hex } from "../lib/crypto.ts";
 import { createApproval, publishApprovalEvent, toApprovalDto } from "../approvals/service.ts";
 import type { Identity } from "../types.ts";
+import {
+  TEAM_BUDGET_APPROVAL_RULE_ID,
+  TEAM_BUDGET_APPROVAL_TOOL,
+} from "../spend/apply.ts";
+import { scopeForTeam, syncScopeEnvelopeCaps } from "../spend/service.ts";
 import * as store from "./team-store.ts";
 
 const MEMBER_ROLES: readonly store.TeamMemberRole[] = ["captain", "specialist"];
@@ -95,6 +100,18 @@ function optionalNullableId(body: Record<string, unknown>, field: string): strin
   return trimmed;
 }
 
+function readTeamBudgetCents(value: unknown): number {
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 0 ||
+    value > 100_000_000
+  ) {
+    throw badRequest('Field "budgetCents" must be an integer between 0 and 100000000');
+  }
+  return value;
+}
+
 function parseMemberRole(value: unknown): store.TeamMemberRole {
   if (typeof value !== "string" || !MEMBER_ROLES.includes(value as store.TeamMemberRole)) {
     throw badRequest(`Field "memberRole" must be one of ${MEMBER_ROLES.join(", ")}`);
@@ -134,12 +151,14 @@ export function registerAvatarTeamRoutes(router: Router, _ctx: AppContext): void
       const lead = store.getAvatar(ctx.repo.db, wid, leadAvatarId);
       if (!lead) throw notFound("Lead Avatar not found in this workspace");
     }
+    const budgetCents = body.budgetCents === undefined ? 0 : readTeamBudgetCents(body.budgetCents);
     const team = store.createTeam(ctx.repo, {
       id: newId("team"),
       workspaceId: wid,
       name,
       description,
       leadAvatarId,
+      budgetCents,
       createdBy: identity.userId,
       nowIso: ctx.now().toISOString(),
     });
@@ -157,9 +176,9 @@ export function registerAvatarTeamRoutes(router: Router, _ctx: AppContext): void
   });
 
   router.patch("/api/v1/workspaces/:wid/avatar-teams/:tid", async (ctx) => {
-    const { wid } = requireWriter(ctx);
+    const { identity, wid } = requireWriter(ctx);
     const tid = ctx.params.tid as string;
-    requireTeam(ctx, wid, tid);
+    const existing = requireTeam(ctx, wid, tid);
     const body = bodyRecord(ctx.body);
     const name = "name" in body && body.name !== undefined
       ? requireString(body, "name", { maxLength: 120 })
@@ -170,6 +189,56 @@ export function registerAvatarTeamRoutes(router: Router, _ctx: AppContext): void
       const lead = store.getAvatar(ctx.repo.db, wid, leadAvatarId);
       if (!lead) throw notFound("Lead Avatar not found in this workspace");
     }
+    let budgetCents: number | undefined;
+    if ("budgetCents" in body && body.budgetCents !== undefined) {
+      const nextBudget = readTeamBudgetCents(body.budgetCents);
+      if (existing.budgetCents > 0 && nextBudget > existing.budgetCents) {
+        const approvalInput = { teamId: tid, additionalCents: nextBudget - existing.budgetCents };
+        const hostDigest = sha256Hex(canonicalizeJcs(approvalInput));
+        const now = ctx.now();
+        const row = createApproval(
+          ctx.repo,
+          ctx.config,
+          {
+            workspaceId: wid,
+            tool: TEAM_BUDGET_APPROVAL_TOOL,
+            action: "raise_budget",
+            target: tid,
+            input: approvalInput,
+            hostDigest,
+            ruleId: TEAM_BUDGET_APPROVAL_RULE_ID,
+            requestedBy: identity.userId,
+          },
+          now,
+        );
+        const approval = toApprovalDto(row, now);
+        publishApprovalEvent(ctx, "approval.requested", wid, approval);
+        return {
+          status: 202,
+          body: { status: "pending_approval", approvalId: row.id, approval },
+        };
+      }
+      if (nextBudget !== existing.budgetCents) {
+        const synced = syncScopeEnvelopeCaps({
+          repo: ctx.repo,
+          config: ctx.config,
+          workspaceId: wid,
+          scope: scopeForTeam(tid),
+          budgetCents: nextBudget,
+          reason: "team.budget.set",
+          now: ctx.now(),
+        });
+        if (!synced.ok) {
+          throw new ApiError(
+            409,
+            "conflict",
+            `Team budget update rejected: ${synced.reasonCode ?? "cap_update_failed"}`,
+            { reasonCode: synced.reasonCode, detail: synced.detail },
+          );
+        }
+        budgetCents = nextBudget;
+      }
+    }
     const team = store.updateTeam(
       ctx.repo.db,
       wid,
@@ -178,6 +247,7 @@ export function registerAvatarTeamRoutes(router: Router, _ctx: AppContext): void
         ...(name !== undefined ? { name } : {}),
         ...(description !== undefined ? { description } : {}),
         ...(leadAvatarId !== undefined ? { leadAvatarId } : {}),
+        ...(budgetCents !== undefined ? { budgetCents } : {}),
       },
       ctx.now().toISOString(),
     );

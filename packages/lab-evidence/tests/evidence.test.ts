@@ -7,9 +7,36 @@ import {
   type CampaignEvidenceBundle,
   type CampaignManifest,
 } from "../../lab-contracts/src/index.js";
-import { CampaignEvidence, canonicalJson, sha256CanonicalJson, verifyCampaignBundle } from "../src/index.js";
+import {
+  CampaignEvidence,
+  TRUST_STORE_SCHEMA,
+  canonicalJson,
+  publicKeyPemFromPrivate,
+  sha256CanonicalJson,
+  validateTrustStore,
+  verifyCampaignBundle,
+  type LabTrustStore,
+} from "../src/index.js";
 
 const NOW = "2026-12-15T12:00:00.000Z";
+
+// Deterministic fixture keys (test-only; never use in production).
+const FIXTURE_PRIVATE_KEY = `-----BEGIN PRIVATE KEY-----
+MC4CAQAwBQYDK2VwBCIEIJz7YxUaUx1Ii6222Q1wZydruuf2HRT6szqY9eZQUK1A
+-----END PRIVATE KEY-----
+`;
+const FIXTURE_PUBLIC_KEY = `-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEAAfTpXg0XAsCv4esHYITaxXvTRMHjOFTippcdcOPfDyM=
+-----END PUBLIC KEY-----
+`;
+const FIXTURE_OTHER_PRIVATE_KEY = `-----BEGIN PRIVATE KEY-----
+MC4CAQAwBQYDK2VwBCIEIHEzEkyTVMWLKGsOQj8IL+GJu1xIK5dR/wZUf8U/uu60
+-----END PRIVATE KEY-----
+`;
+const FIXTURE_OTHER_PUBLIC_KEY = `-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEAJbYeS8E9uqKXmORQmGA/vjs4xWPB1NemFhcir9VTDGc=
+-----END PUBLIC KEY-----
+`;
 
 function manifest(overrides: Partial<CampaignManifest> = {}): CampaignManifest {
   return {
@@ -38,6 +65,26 @@ function hmacBundle(key: string | Uint8Array = "test-hmac-key"): CampaignEvidenc
   evidence.attachArtifact({ sha256: "b".repeat(64), uri: "file:///offline/raw.bin", media_type: "application/octet-stream" });
   evidence.seal({ scheme: "hmac-sha256-dev", key });
   return evidence.toBundle();
+}
+
+function signedBundle(key = FIXTURE_PRIVATE_KEY, keyId?: string): CampaignEvidenceBundle {
+  const evidence = new CampaignEvidence(manifest());
+  evidence.append("started", { ok: true });
+  evidence.append("measurement", { index: 1, nested: { b: 2, a: 1 } });
+  evidence.attachArtifact({ sha256: "b".repeat(64), uri: "file:///offline/raw.bin", media_type: "application/octet-stream" });
+  evidence.seal({ scheme: "ed25519-v1", key, ...(keyId === undefined ? {} : { keyId }) });
+  return evidence.toBundle();
+}
+
+function trustStore(overrides: Partial<LabTrustStore> = {}): LabTrustStore {
+  return {
+    schema: TRUST_STORE_SCHEMA,
+    keys: [
+      { key_id: "key-1", public_key: FIXTURE_PUBLIC_KEY, status: "active", valid_from: "2026-01-01T00:00:00.000Z", valid_until: "2030-01-01T00:00:00.000Z" },
+      { key_id: "key-2", public_key: FIXTURE_OTHER_PUBLIC_KEY, status: "retired", valid_from: "2026-01-01T00:00:00.000Z", valid_until: "2030-01-01T00:00:00.000Z" },
+    ],
+    ...overrides,
+  };
 }
 
 function clone(bundle: CampaignEvidenceBundle): any {
@@ -325,5 +372,120 @@ describe("verification policy and tamper resistance", () => {
     const nonJson: any = clone(unsignedBundle(1));
     nonJson.events[0].payload.value = undefined;
     expect(verifyCampaignBundle(nonJson, { allowUnsigned: true }).ok).toBe(false);
+  });
+});
+
+describe("LB4 trust hardening", () => {
+  it("defaults sealing to ed25519-v1 and refuses unsigned without a key", () => {
+    const evidence = new CampaignEvidence(manifest());
+    expect(() => evidence.seal()).toThrow(/Ed25519 sealing requires/);
+    expect(() => evidence.seal({ scheme: "ed25519-v1" })).toThrow(/Ed25519 sealing requires/);
+    evidence.append("measurement", { value: 1 });
+    const receipt = evidence.seal({ key: FIXTURE_PRIVATE_KEY, keyId: "key-1" });
+    expect(receipt.scheme).toBe("ed25519-v1");
+    expect(receipt.key_id).toBe("key-1");
+    expect(verifyCampaignBundle(evidence.toBundle(), { publicKey: FIXTURE_PUBLIC_KEY }))
+      .toEqual({ ok: true, trust: "ed25519-v1", errors: [] });
+  });
+
+  it("rejects unsigned evidence by default and labels explicit opt-in as unsigned-dev", () => {
+    const bundle = unsignedBundle(2);
+    const rejected = verifyCampaignBundle(bundle);
+    expect(rejected.ok).toBe(false);
+    expect(rejected.trust).toBeNull();
+    expect(rejected.errors.join(" ")).toContain("allowUnsigned");
+    const accepted = verifyCampaignBundle(bundle, { allowUnsigned: true });
+    expect(accepted).toEqual({ ok: true, trust: "unsigned-dev", errors: [] });
+  });
+
+  it("rejects a tamper/reorder/truncate matrix against Ed25519-signed evidence", () => {
+    const mutations: Array<[string, (bundle: any) => void, RegExp]> = [
+      ["event payload tamper", (b) => { b.events[0].payload.ok = false; }, /events\[0\]\.hash/],
+      ["event type tamper", (b) => { b.events[1].type = "other"; }, /events\[1\]\.hash/],
+      ["event timestamp tamper", (b) => { b.events[0].ts = "2026-12-15T12:00:01.000Z"; }, /events\[0\]\.hash/],
+      ["reorder events", (b) => { b.events.reverse(); }, /prev_hash|seq|hash/],
+      ["truncate events", (b) => { b.events.pop(); }, /head_hash|last_seq/],
+      ["duplicate event", (b) => { b.events.push(b.events[1]); }, /seq|prev_hash|head_hash|last_seq/],
+      ["delete genesis event", (b) => { b.events.shift(); }, /seq|prev_hash|head_hash|last_seq/],
+      ["manifest tamper", (b) => { b.manifest.agent = "attacker"; }, /manifest_sha256/],
+      ["receipt campaign tamper", (b) => { b.receipt.campaign_id = "other"; }, /signature verification failed|manifest/],
+      ["receipt head tamper", (b) => { b.receipt.head_hash = "0".repeat(64); }, /head_hash/],
+      ["receipt cursor tamper", (b) => { b.receipt.last_seq = 9; }, /last_seq/],
+      ["receipt key_id tamper", (b) => { b.receipt.key_id = "key-2"; }, /signature verification failed|no key/],
+      ["artifact metadata tamper", (b) => { b.artifacts[0].sha256 = "c".repeat(64); }, /signature verification failed/],
+      ["artifact addition", (b) => { b.artifacts.push({ sha256: "c".repeat(64) }); }, /signature verification failed/],
+      ["signature tamper", (b) => { b.receipt.signature = "A".repeat(86) + "=="; }, /signature verification failed/],
+      ["scheme downgrade", (b) => { b.receipt.scheme = "unsigned-dev"; b.receipt.signature = null; }, /allowUnsigned/],
+    ];
+    for (const [label, mutate, pattern] of mutations) {
+      const bundle: any = clone(signedBundle(FIXTURE_PRIVATE_KEY, "key-1"));
+      mutate(bundle);
+      const result = verifyCampaignBundle(bundle, {
+        publicKey: FIXTURE_PUBLIC_KEY,
+        trustStore: trustStore(),
+        now: NOW,
+      });
+      expect(result.ok, label).toBe(false);
+      expect(result.trust, label).toBeNull();
+      expect(result.errors.join(" "), label).toMatch(pattern);
+    }
+  });
+
+  it("supports trust-store key rotation, retirement, validity windows and revocation", () => {
+    const store = trustStore();
+    expect(validateTrustStore(store)).toEqual([]);
+    expect(publicKeyPemFromPrivate(FIXTURE_PRIVATE_KEY)).toBe(FIXTURE_PUBLIC_KEY);
+
+    const oldBundle = signedBundle(FIXTURE_PRIVATE_KEY, "key-1");
+    expect(verifyCampaignBundle(oldBundle, { trustStore: store, keyId: "key-1", now: NOW }))
+      .toEqual({ ok: true, trust: "ed25519-v1", errors: [] });
+    // Retired keys still verify existing artifacts.
+    const retiredBundle = signedBundle(FIXTURE_OTHER_PRIVATE_KEY, "key-2");
+    expect(verifyCampaignBundle(retiredBundle, { trustStore: store, now: NOW }))
+      .toEqual({ ok: true, trust: "ed25519-v1", errors: [] });
+    // Wrong key id does not verify.
+    expect(verifyCampaignBundle(oldBundle, { trustStore: store, keyId: "key-2", now: NOW }).ok).toBe(false);
+    // Revoked key is refused even when the signature is valid.
+    const revoked = trustStore({
+      keys: store.keys.map((entry) => entry.key_id === "key-1" ? { ...entry, status: "revoked" as const, revoked_at: NOW } : entry),
+    });
+    const revokedResult = verifyCampaignBundle(oldBundle, { trustStore: revoked, keyId: "key-1", now: NOW });
+    expect(revokedResult.ok).toBe(false);
+    expect(revokedResult.errors.join(" ")).toMatch(/revoked/);
+    // Expired window is refused.
+    const expired = verifyCampaignBundle(oldBundle, { trustStore: store, keyId: "key-1", now: "2031-01-01T00:00:00.000Z" });
+    expect(expired.ok).toBe(false);
+    expect(expired.errors.join(" ")).toMatch(/expired/);
+    // Malformed trust store fails closed.
+    expect(validateTrustStore({ schema: TRUST_STORE_SCHEMA, keys: [] }).length).toBeGreaterThan(0);
+    expect(verifyCampaignBundle(oldBundle, { trustStore: { schema: TRUST_STORE_SCHEMA, keys: [] } as unknown as LabTrustStore }).ok).toBe(false);
+  });
+
+  it("rejects wrong public keys and malformed signatures without throwing", () => {
+    const bundle = signedBundle(FIXTURE_PRIVATE_KEY, "key-1");
+    expect(verifyCampaignBundle(bundle, { publicKey: FIXTURE_OTHER_PUBLIC_KEY }).errors.join(" ")).toMatch(/signature verification failed/);
+    const badSig: any = clone(bundle);
+    badSig.receipt.signature = "not-base64";
+    expect(verifyCampaignBundle(badSig, { publicKey: FIXTURE_PUBLIC_KEY }).ok).toBe(false);
+    const badKeyId: any = clone(bundle);
+    badKeyId.receipt.key_id = "";
+    expect(verifyCampaignBundle(badKeyId, { publicKey: FIXTURE_PUBLIC_KEY }).ok).toBe(false);
+  });
+
+  it("produces deterministic Ed25519 vectors for fixed inputs", () => {
+    const first = signedBundle(FIXTURE_PRIVATE_KEY, "key-1");
+    const second = signedBundle(FIXTURE_PRIVATE_KEY, "key-1");
+    expect(JSON.stringify(first)).toBe(JSON.stringify(second));
+    expect(first.receipt).toEqual({
+      schema: CAMPAIGN_RECEIPT_SCHEMA,
+      campaign_id: "campaign-1",
+      manifest_sha256: sha256CanonicalJson(first.manifest),
+      head_hash: first.events[1]!.hash,
+      last_seq: 1,
+      scheme: "ed25519-v1",
+      issued_at: NOW,
+      key_id: "key-1",
+      signature: "2p/hE6lMeGl/7TXxV3gfnYd+WS+GEEMArUlDN9fnaYWlbPRGJs6CIq2EI95r4wIB1zDuILR9qRx8aJKUcCPrCA==",
+    });
   });
 });

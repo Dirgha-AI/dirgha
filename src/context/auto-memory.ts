@@ -1,0 +1,182 @@
+/**
+ * Opt-in cross-session auto-memory.
+ *
+ * Disabled by default (`autoMemory: false` in config). When enabled,
+ * each completed turn records a compact note under
+ * `~/.dirgha/auto-memory/<project-key>.md`, and every fresh session in
+ * the same project loads the notes into its system prompt.
+ *
+ * Opt-out contract: every read/write path checks `enabled` first and
+ * returns without creating directories or files. `/curator` operates on
+ * an existing file only; it never creates one during a dry-run preview.
+ */
+
+import { createHash } from "node:crypto";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { existsSync, readFileSync } from "node:fs";
+import { basename, join, resolve } from "node:path";
+import { homedir } from "node:os";
+
+export const AUTO_MEMORY_MAX_ENTRIES = 100;
+export const AUTO_MEMORY_NOTE_MAX_CHARS = 400;
+
+export interface AutoMemoryEntry {
+  timestamp: string;
+  text: string;
+}
+
+export interface AutoMemoryLocation {
+  cwd?: string;
+  home?: string;
+  /** Explicit directory override (used by tests). */
+  directory?: string;
+}
+
+export interface AutoMemoryOptions extends AutoMemoryLocation {
+  enabled: boolean;
+  now?: () => Date;
+}
+
+function projectSlug(cwd: string): string {
+  const resolved = resolve(cwd);
+  const base = basename(resolved)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 32) || "project";
+  const hash = createHash("sha256").update(resolved).digest("hex").slice(0, 12);
+  return `${base}-${hash}`;
+}
+
+export function autoMemoryDirectory(loc: AutoMemoryLocation = {}): string {
+  if (loc.directory) return loc.directory;
+  const home = loc.home ?? homedir();
+  return join(home, ".dirgha", "auto-memory");
+}
+
+export function autoMemoryFilePath(loc: AutoMemoryLocation = {}): string {
+  const cwd = loc.cwd ?? process.cwd();
+  return join(autoMemoryDirectory(loc), `${projectSlug(cwd)}.md`);
+}
+
+function cleanNote(text: string): string {
+  return text.replace(/\s+/g, " ").trim().slice(0, AUTO_MEMORY_NOTE_MAX_CHARS);
+}
+
+function normalizeForCompare(text: string): string {
+  return cleanNote(text).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+export function parseAutoMemoryEntries(text: string): AutoMemoryEntry[] {
+  const out: AutoMemoryEntry[] = [];
+  for (const line of text.split(/\r?\n/)) {
+    const match = /^-\s+\[([^\]]+)\]\s+(.+)$/.exec(line.trim());
+    if (!match) continue;
+    const note = cleanNote(match[2] ?? "");
+    if (!note) continue;
+    out.push({ timestamp: match[1] ?? "", text: note });
+  }
+  return out;
+}
+
+export function renderAutoMemoryFile(loc: AutoMemoryLocation, entries: AutoMemoryEntry[]): string {
+  const cwd = resolve(loc.cwd ?? process.cwd());
+  const lines = [
+    `# Auto memory: ${basename(cwd)}`,
+    "",
+    `<!-- dirgha auto-memory for ${cwd}; opt-in via autoMemory: true -->`,
+    "",
+  ];
+  for (const entry of entries) {
+    lines.push(`- [${entry.timestamp}] ${entry.text}`);
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+/** Read existing entries without creating anything. */
+export async function readAutoMemoryEntries(loc: AutoMemoryLocation = {}): Promise<AutoMemoryEntry[]> {
+  const path = autoMemoryFilePath(loc);
+  const text = await readFile(path, "utf8").catch(() => undefined);
+  if (!text) return [];
+  return parseAutoMemoryEntries(text);
+}
+
+export function readAutoMemoryEntriesSync(loc: AutoMemoryLocation = {}): AutoMemoryEntry[] {
+  const path = autoMemoryFilePath(loc);
+  if (!existsSync(path)) return [];
+  try {
+    return parseAutoMemoryEntries(readFileSync(path, "utf8"));
+  } catch {
+    return [];
+  }
+}
+
+export async function writeAutoMemoryEntries(
+  loc: AutoMemoryLocation,
+  entries: AutoMemoryEntry[],
+): Promise<string> {
+  const dir = autoMemoryDirectory(loc);
+  await mkdir(dir, { recursive: true });
+  const path = autoMemoryFilePath(loc);
+  const capped = entries.slice(-AUTO_MEMORY_MAX_ENTRIES);
+  await writeFile(path, renderAutoMemoryFile(loc, capped), "utf8");
+  return path;
+}
+
+/** Render the system-prompt block for this project, or "" when disabled/empty. */
+export async function loadAutoMemoryContext(opts: AutoMemoryOptions): Promise<string> {
+  if (!opts.enabled) return "";
+  const entries = await readAutoMemoryEntries(opts);
+  return formatAutoMemoryContext(opts, entries);
+}
+
+export function loadAutoMemoryContextSync(opts: AutoMemoryOptions): string {
+  if (!opts.enabled) return "";
+  return formatAutoMemoryContext(opts, readAutoMemoryEntriesSync(opts));
+}
+
+function formatAutoMemoryContext(loc: AutoMemoryLocation, entries: AutoMemoryEntry[]): string {
+  if (entries.length === 0) return "";
+  const path = autoMemoryFilePath(loc);
+  const lines = entries.map((entry) => `- [${entry.timestamp}] ${entry.text}`);
+  return `<auto_memory source="${path}">\n${lines.join("\n")}\n</auto_memory>`;
+}
+
+export interface RecordAutoMemoryResult {
+  written: boolean;
+  path?: string;
+  reason?: "disabled" | "empty" | "duplicate";
+}
+
+/**
+ * Append one note to this project's auto-memory file. No-op (and zero
+ * filesystem writes) when disabled or empty. Consecutive duplicates are
+ * collapsed; the file is capped at the newest 100 entries.
+ */
+export async function recordAutoMemory(
+  opts: AutoMemoryOptions,
+  note: string,
+): Promise<RecordAutoMemoryResult> {
+  if (!opts.enabled) return { written: false, reason: "disabled" };
+  const cleaned = cleanNote(note);
+  if (!cleaned) return { written: false, reason: "empty" };
+
+  const existing = await readAutoMemoryEntries(opts);
+  const last = existing[existing.length - 1];
+  if (last && normalizeForCompare(last.text) === normalizeForCompare(cleaned)) {
+    return { written: false, reason: "duplicate" };
+  }
+  const now = opts.now?.() ?? new Date();
+  const next = [...existing, { timestamp: now.toISOString(), text: cleaned }];
+  const path = await writeAutoMemoryEntries(opts, next);
+  return { written: true, path };
+}
+
+/** Deterministic note recorded at the end of a completed session turn. */
+export function makeTurnMemoryNote(prompt: string, stopReason?: string): string {
+  const snippet = cleanNote(prompt);
+  if (!snippet) return "";
+  return stopReason
+    ? `Session request (${stopReason}): ${snippet}`
+    : `Session request: ${snippet}`;
+}

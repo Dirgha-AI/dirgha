@@ -336,7 +336,8 @@ footer p { margin: 0.2rem 0; }
     }
     var body = result.body;
     if (body.verified) {
-      statusCell.textContent = 'verified (' + (body.trust || 'unsigned') + ')';
+      var trust = body.trust || 'unsigned';
+      statusCell.textContent = 'verified (' + trust + (trust === 'unsigned-dev' ? ', development-only' : '') + ')';
       statusCell.className = 'status good';
     } else {
       var errors = body.errors || [];
