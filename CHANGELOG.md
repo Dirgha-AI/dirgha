@@ -168,6 +168,11 @@
 
 ### Fixed
 
+- **Cost property tests on fast-check 5:** `src/intelligence/__tests__/cost.properties.test.ts`
+  and `src/web/__tests__/cost.properties.test.ts` now import the named
+  `fast-check` exports (`import * as fc`) and await `fc.sample()`, which is
+  async in fast-check 5 and has no default export. Both files failed at
+  collection on main.
 - **Main-branch lint debt:** removed unused imports, locals and dead helpers
   flagged by `@typescript-eslint/no-unused-vars` across `src/` so the
   TypeScript CLI lint job is green again (no behaviour change).

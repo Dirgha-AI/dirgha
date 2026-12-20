@@ -14,7 +14,7 @@
  * every later budget check meaningless.
  */
 import { describe, it, expect } from 'vitest';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { createCostTracker } from '../cost.js';
 import { findPrice } from '../prices.js';
 import type { UsageTotal } from '../../kernel/types.js';
@@ -231,14 +231,15 @@ describe('cost tracker - properties (T-09)', () => {
     );
   });
 
-  it('the generators draw the awkward inputs, so the properties above are not vacuous', () => {
-    const usages = fc.sample(usageArb, { numRuns: 2000 });
+  it('the generators draw the awkward inputs, so the properties above are not vacuous', async () => {
+    // fast-check 5 returns a promise from sample().
+    const usages = await fc.sample(usageArb, { numRuns: 2000 });
     const tokens = usages.flatMap((u) => [u.inputTokens, u.outputTokens, u.cachedTokens]);
     expect(tokens.some((n) => !Number.isFinite(n))).toBe(true); // NaN / +-Infinity
     expect(tokens.some((n) => n < 0)).toBe(true); // negative
     expect(tokens.some((n) => Number.isInteger(n) && n >= 0)).toBe(true); // the good case
 
-    const pairs = fc.sample(pairArb, { numRuns: 200 });
+    const pairs = await fc.sample(pairArb, { numRuns: 200 });
     expect(pairs.some((p) => findPrice(p.provider, p.model) !== undefined)).toBe(true);
     expect(pairs.some((p) => findPrice(p.provider, p.model) === undefined)).toBe(true);
   });
