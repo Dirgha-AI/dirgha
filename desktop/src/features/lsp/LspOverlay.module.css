@@ -20,7 +20,7 @@
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-md);
   background: var(--surface-raised);
-  box-shadow: 0 12px 32px color-mix(in srgb, black 22%, transparent);
+  box-shadow: var(--shadow-menu);
 }
 
 .header {

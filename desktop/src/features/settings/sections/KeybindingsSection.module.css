@@ -21,7 +21,7 @@
 
 .header h2 {
   margin: 0 0 4px;
-  font-size: var(--text-md, 1rem);
+  font-size: var(--text-md);
   font-weight: var(--weight-semibold);
 }
 
@@ -101,16 +101,16 @@
 }
 
 .notice[data-kind="saved"] {
-  color: var(--success, var(--text-primary));
-  border-color: color-mix(in srgb, var(--success, var(--border-strong)) 45%, transparent);
+  color: var(--success);
+  border-color: color-mix(in srgb, var(--success) 45%, transparent);
 }
 
 .notice[data-kind="conflict"],
 .notice[data-kind="reserved"],
 .notice[data-kind="invalid"] {
   color: var(--text-primary);
-  border-color: color-mix(in srgb, var(--attention, var(--border-strong)) 60%, transparent);
-  background: color-mix(in srgb, var(--attention-soft, transparent) 70%, transparent);
+  border-color: color-mix(in srgb, var(--attention) 60%, transparent);
+  background: color-mix(in srgb, var(--attention-soft) 70%, transparent);
 }
 
 .empty {
@@ -128,7 +128,7 @@
 .groupLabel {
   margin: 4px 0 0;
   color: var(--text-tertiary);
-  font-size: var(--text-2xs, 0.7rem);
+  font-size: var(--text-2xs);
   font-weight: var(--weight-semibold);
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -204,7 +204,7 @@
 .defaultHint,
 .captureHint {
   color: var(--text-tertiary);
-  font-size: var(--text-2xs, 0.7rem);
+  font-size: var(--text-2xs);
 }
 .captureHint {
   color: var(--text-primary);

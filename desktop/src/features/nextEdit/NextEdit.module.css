@@ -10,7 +10,7 @@
   border: 1px solid color-mix(in srgb, var(--signal) 32%, var(--border-subtle));
   border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--surface-raised) 94%, transparent);
-  box-shadow: 0 6px 18px color-mix(in srgb, black 16%, transparent);
+  box-shadow: var(--shadow-float);
   font: var(--text-2xs) var(--font-ui);
   overflow-wrap: anywhere;
 }
@@ -36,14 +36,14 @@
 }
 
 .old {
-  color: var(--danger, #b42318);
+  color: var(--danger);
   opacity: 0.75;
   text-decoration: line-through;
 }
 
 .new {
-  color: var(--success, #1f7a4d);
-  background: color-mix(in srgb, var(--success, #1f7a4d) 10%, transparent);
+  color: var(--success);
+  background: color-mix(in srgb, var(--success) 10%, transparent);
 }
 
 .actions {

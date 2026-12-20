@@ -4,9 +4,9 @@
   gap: 12px;
   max-width: 560px;
   padding: 18px 20px;
-  border: 1px solid var(--border-subtle, color-mix(in srgb, currentColor 16%, transparent));
+  border: 1px solid var(--border-subtle);
   border-radius: 12px;
-  background: var(--surface-raised, transparent);
+  background: var(--surface-raised);
 }
 
 .header {
@@ -89,7 +89,7 @@
 .step[data-done="true"] .marker {
   border-color: transparent;
   background: currentColor;
-  color: var(--surface-raised, Canvas);
+  color: var(--surface-raised);
 }
 
 .copy {

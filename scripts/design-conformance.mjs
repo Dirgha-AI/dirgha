@@ -42,6 +42,11 @@ export const DOCUMENTED_EXCEPTIONS = [
     path: "src/tui/ink/components/ToolGroup.tsx",
     reason: "legacy diff fallback hex predating the shared token set",
   },
+  {
+    path: "desktop/src/screenshot/sceneData.ts",
+    reason:
+      "screenshot scene fixture injects a static demo artifact as literal HTML for capture; not product UI, and the scene test pins its content",
+  },
 ];
 
 const REQUIRED_PALETTE_KEYS = [

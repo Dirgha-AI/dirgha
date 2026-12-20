@@ -112,7 +112,7 @@
 
 .branchName {
   font-weight: 600;
-  font-family: var(--dsh-mono, ui-monospace, monospace);
+  font-family: var(--dsh-mono);
   word-break: break-all;
 }
 
@@ -160,18 +160,18 @@
 }
 
 .currentTag {
-  color: #0b6e4f;
+  color: var(--success);
   border-color: currentColor;
 }
 
 .tag[data-tone="danger"] {
-  color: #b62626;
+  color: var(--danger);
 }
 .tag[data-tone="attention"] {
-  color: #9a6a00;
+  color: var(--attention);
 }
 .tag[data-tone="success"] {
-  color: #0b6e4f;
+  color: var(--success);
 }
 
 .checkout,
@@ -218,10 +218,10 @@
   opacity: 0.7;
 }
 .prState[data-state="merged"] {
-  color: #6f42c1;
+  color: var(--signal);
 }
 .prState[data-state="closed"] {
-  color: #b62626;
+  color: var(--danger);
 }
 
 .prMeta {
@@ -251,7 +251,7 @@
 
 .filePath {
   flex: 1 1 auto;
-  font-family: var(--dsh-mono, ui-monospace, monospace);
+  font-family: var(--dsh-mono);
   font-size: 0.76rem;
   word-break: break-all;
   min-width: 0;
@@ -263,10 +263,10 @@
   white-space: nowrap;
 }
 .fileMeta[data-status="added"] {
-  color: #0b6e4f;
+  color: var(--success);
 }
 .fileMeta[data-status="removed"] {
-  color: #b62626;
+  color: var(--danger);
 }
 
 .error {
@@ -274,9 +274,9 @@
   align-items: center;
   gap: 0.5rem;
   padding: 0.5rem 0.6rem;
-  border: 1px solid #b62626;
+  border: 1px solid var(--danger);
   border-radius: 6px;
-  color: #b62626;
+  color: var(--danger);
   font-size: 0.8rem;
 }
 

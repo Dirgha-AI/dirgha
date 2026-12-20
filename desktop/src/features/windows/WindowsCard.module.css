@@ -77,7 +77,7 @@
   padding: 10px 12px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
-  background: var(--surface-base, transparent);
+  background: var(--surface-base);
 }
 
 .row[data-active="true"] {
@@ -121,7 +121,7 @@
 }
 
 .unsaved {
-  color: var(--warning, var(--danger));
+  color: var(--warning);
   background: color-mix(in srgb, currentColor 12%, transparent);
 }
 

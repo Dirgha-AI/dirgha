@@ -151,7 +151,7 @@
   flex: none;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-pill);
-  background: var(--surface-sunken, var(--surface-raised));
+  background: var(--surface-sunken);
   transition: background 120ms ease, border-color 120ms ease;
 }
 

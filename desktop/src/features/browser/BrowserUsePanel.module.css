@@ -164,7 +164,7 @@
   height: 100%;
   min-height: 240px;
   border: 0;
-  background: #ffffff;
+  background: var(--surface-raised);
 }
 
 .control {

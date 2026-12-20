@@ -75,7 +75,7 @@
   padding: 10px 12px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
-  background: var(--surface-sunken, transparent);
+  background: var(--surface-sunken);
 }
 
 .capabilities li[data-risk="high"] {
