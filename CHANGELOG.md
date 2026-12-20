@@ -51,6 +51,38 @@
     applying never pushes, tags, or publishes.
   - Docs: `docs/OPTIMIZER-LOOPS.md`.
 
+## [Unreleased]
+
+### Added
+
+- Desktop first-run onboarding checklist (provider key, workspace, first
+  message) with persisted progress, skip, and a fresh-profile-to-first-turn
+  DOM e2e against fake backends.
+- Desktop update policy: SemVer comparison including prereleases, stable/beta
+  channel selection, deterministic staged rollout, injectable check-for-update
+  abstraction, offline/error states, consent-gated install and a deterministic
+  download-progress fixture.
+- Desktop 3-width QA matrix (`npm run test:widths`) recording JUnit/JSON at
+  320/768/1440, plus a Desktop QA matrix CI workflow, and a 27-scenario DOM e2e
+  journey suite (onboarding, chat, approvals, settings, artifacts, updates,
+  notifications, recovery).
+- Desktop App shell now mounts the first-run onboarding checklist as an
+  in-flow, non-blocking dock with persisted progress/skip driven by live
+  provider, workspace and first-turn signals; the Updates card stays reachable
+  through the Settings dialog with an App-shell test.
+- Desktop rendered screenshot harness (`desktop/scripts/desktop-screenshots.mjs`)
+  mounts the real `App` against a deterministic fake runtime in headless
+  Chromium via Playwright and writes 24 PNGs at 320x800, 768x1024 and 1440x900
+  under `docs/validation/screenshots/desktop/` (onboarding, chat/thread, plan
+  review, artifacts, notifications settings, settings/updates, control plane,
+  offline evidence), plus `docs/desktop/VISUAL-EVIDENCE.md` and a PNG
+  validation test. The script skips cleanly when Chromium is missing.
+
+### Notes
+
+- PNGs are real App-shell renders with fixture data (no sidecar/network), not
+  live backend measurements; see `docs/desktop/VISUAL-EVIDENCE.md`.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.

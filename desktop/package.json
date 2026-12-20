@@ -11,8 +11,11 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:dom-e2e": "vitest run src/e2e/desktopJourneys.test.tsx",
+    "test:widths": "node scripts/run-width-matrix.mjs",
     "tauri": "tauri",
-    "tauri:build": "tauri build"
+    "tauri:build": "tauri build",
+    "screenshots": "node scripts/desktop-screenshots.mjs"
   },
   "dependencies": {
     "@monaco-editor/react": "^4.7.0",
