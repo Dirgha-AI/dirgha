@@ -1,11 +1,11 @@
 /**
  * General (Organization group, T-238) — the dsh General page adapted:
  * the default Session access preset first (the safety default every new
- * Session inherits unless it overrides), then machine-local language and
- * appearance, application maintenance last. Session-start defaults that
- * are not safety policy — the starting preset, Goal checking, busy-Enter
- * behavior — live in Sessions, where they describe a Session's start
- * rather than this machine.
+ * Session inherits unless it overrides), then machine-local language,
+ * appearance and usage-data consent, application maintenance last.
+ * Session-start defaults that are not safety policy — the starting preset,
+ * Goal checking, busy-Enter behavior — live in Sessions, where they describe
+ * a Session's start rather than this machine.
  */
 
 import { useTranslation } from "react-i18next";
@@ -20,6 +20,8 @@ import { PermissionCard } from "./PermissionCard";
 import { ServiceCard } from "./ServiceCard";
 import { UpdatesCard } from "./UpdatesCard";
 import styles from "../../management/ManagementWorkspace.module.css";
+import { TelemetrySettingsCard } from "../../telemetry/TelemetrySettingsCard";
+import { WindowsCard } from "../../windows/WindowsCard";
 
 export function GeneralSection(props: SettingsSectionProps) {
   const { runtime, project, settings, busy, scope, onUpdate } = props;
@@ -42,7 +44,9 @@ export function GeneralSection(props: SettingsSectionProps) {
       />
       <SavvySettings runtime={runtime} />
       <ServiceCard runtime={runtime} />
+      <WindowsCard />
       <UpdatesCard runtime={runtime} />
+      <TelemetrySettingsCard />
       <DiagnosticsCard runtime={runtime} project={project} />
       <aside
         className={styles.credits}

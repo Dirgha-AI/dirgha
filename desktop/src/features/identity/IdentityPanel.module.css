@@ -1,0 +1,153 @@
+/* Identity & access layout only. Colour, type, cards and buttons come from
+   ManagementWorkspace.module.css so the section reads like the rest of
+   Settings; these rules move between one and two columns and keep the
+   device table readable at the 320px floor. */
+
+.panel {
+  display: grid;
+  gap: 14px;
+  margin-top: 0;
+}
+
+.panel h2:focus-visible,
+.panel h3:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 4px;
+}
+
+.panel h3 {
+  margin: 0 0 6px;
+  color: var(--text-primary);
+  font-family: var(--font-display);
+  font-size: var(--text-base);
+  font-weight: var(--weight-semibold);
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.panel[data-layout="narrow"] .grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.sessionsCard {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+.cardHeader {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.account {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.userName {
+  color: var(--text-primary);
+  font-family: var(--font-display);
+  font-size: var(--text-base);
+  font-weight: var(--weight-semibold);
+  overflow-wrap: anywhere;
+}
+
+.userEmail {
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.memberships {
+  display: grid;
+  gap: 10px;
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.membership {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 0;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.membershipText {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.membershipText strong {
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  overflow-wrap: anywhere;
+}
+
+.membershipMeta {
+  color: var(--text-tertiary);
+  font: var(--text-xs) var(--font-ui);
+  overflow-wrap: anywhere;
+}
+
+.membershipActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.tableWrap {
+  margin-top: 12px;
+  overflow-x: auto;
+}
+
+.tableWrap table {
+  min-width: 520px;
+}
+
+.detail {
+  display: block;
+  margin-top: 2px;
+  color: var(--text-tertiary);
+  font: var(--text-2xs) var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+.caption {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  border: 0;
+  white-space: nowrap;
+}
+
+.notice {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+}
+
+.error {
+  margin: 0;
+  color: var(--attention);
+  font-size: var(--text-sm);
+}

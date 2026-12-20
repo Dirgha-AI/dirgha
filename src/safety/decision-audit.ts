@@ -50,6 +50,16 @@ export interface DecisionAuditEntry {
   promptOutcome?: string;
   latencyMs: number;
   reason?: string;
+  /** Optional link to the hash-chained Guard decision log record. */
+  guard?: {
+    schema: string;
+    seq: number;
+    hash: string;
+    prevHash: string;
+    traceId: string;
+    traceHash: string;
+    masking: { applied: boolean; redactions: number };
+  };
 }
 
 export type DecisionAuditWriter = (

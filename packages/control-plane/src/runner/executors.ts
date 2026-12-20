@@ -9,7 +9,8 @@
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
-import type { RelayLegContext } from "./types.ts";
+import type { ExecutorStepUsage, RelayLegContext, WaitResume } from "./types.ts";
+import { SshTransport, type RemoteCommandPolicy, type RemoteTarget } from "./transport.ts";
 import {
   buildCommandBrief,
   buildRelayHttpSystemPrompt,
@@ -17,6 +18,7 @@ import {
   extractRelayHttpArtifact,
   type RelayBriefLeg,
 } from "../avatars/relay-brief.ts";
+import { resolveRoleModel, type RoleModelMap } from "../avatars/role-models.ts";
 import {
   resolveRunnerSandboxPolicy,
   selectRunnerSandbox,
@@ -36,6 +38,7 @@ export interface RunnerAvatar {
   role: string;
   instructions: string;
   model: string;
+  roleModels?: RoleModelMap;
   status: string;
 }
 
@@ -46,6 +49,8 @@ export interface ExecutorInput {
   checkpoint: unknown;
   onCheckpoint: CheckpointCallback;
   signal?: AbortSignal;
+  /** Present when this attempt resumes a run that was parked on a wait. */
+  resume?: WaitResume | null;
   /** Present only when this run executes a relay leg. */
   relay?: RelayLegContext | null;
   /** Clean per-leg workspace directory created by the runner for relay legs. */
@@ -61,6 +66,8 @@ export interface ExecutorResult {
   retryAfterMs?: number;
   /** Candidate artifact produced by a relay leg. */
   artifact?: { content: string; filename?: string };
+  /** Per-call model usage for the per-step cost ledger, when reported. */
+  usage?: ExecutorStepUsage;
 }
 
 export interface RunnerExecutor {
@@ -577,6 +584,8 @@ export interface HttpExecutorOptions {
   baseUrl: string;
   apiKey?: string;
   model: string;
+  /** Provider label recorded in the cost ledger (defaults to "http"). */
+  provider?: string;
   timeoutMs?: number;
   maxOutputChars?: number;
   systemPrompt?: string;
@@ -615,7 +624,9 @@ export class HttpExecutor implements RunnerExecutor {
     if (relay) {
       const relayModel = typeof relay.model === "string" && relay.model.length > 0 ? relay.model : undefined;
       const avatarModel = avatar && typeof avatar.model === "string" && avatar.model.length > 0 ? avatar.model : undefined;
-      model = relayModel ?? avatarModel ?? this.options.model;
+      const baseModel = relayModel ?? avatarModel ?? this.options.model;
+      const roleModels = { ...(avatar?.roleModels ?? {}), ...(relay.roleModels ?? {}) };
+      model = resolveRoleModel(roleModels, baseModel, "writer").model;
       const relayInstructions =
         typeof relay.instructions === "string" && relay.instructions.trim().length > 0 ? relay.instructions : undefined;
       const avatarInstructions =
@@ -625,8 +636,9 @@ export class HttpExecutor implements RunnerExecutor {
         relayInstructions ?? avatarInstructions ?? this.options.systemPrompt ?? null,
       );
     } else {
-      model =
+      const baseModel =
         avatar && typeof avatar.model === "string" && avatar.model.length > 0 ? avatar.model : this.options.model;
+      model = resolveRoleModel(avatar?.roleModels, baseModel, "writer").model;
       systemPrompt =
         avatar && typeof avatar.instructions === "string" && avatar.instructions.length > 0
           ? avatar.instructions
@@ -742,16 +754,22 @@ export class HttpExecutor implements RunnerExecutor {
       }
 
       const output = content.slice(0, maxOutputChars);
+      const usage = extractStepUsage(parsed, {
+        model,
+        provider: this.options.provider ?? "http",
+      });
       if (relay) {
         return {
           status: "succeeded",
           output,
           artifact: { content: extractRelayHttpArtifact(content), filename: relay.artifactPath },
+          ...(usage ? { usage } : {}),
         };
       }
       return {
         status: "succeeded",
         output,
+        ...(usage ? { usage } : {}),
       };
     } finally {
       clearTimeout(timer);
@@ -768,4 +786,166 @@ function extractContent(parsed: unknown): unknown {
   const message = (first as { message?: unknown }).message;
   if (!message || typeof message !== "object") return undefined;
   return (message as { content?: unknown }).content;
+}
+
+function nonNegInt(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? Math.round(value)
+    : 0;
+}
+
+/**
+ * Read token usage from an OpenAI-compatible response. Returns undefined when
+ * the response carries no usage block rather than fabricating zeros. Pricing
+ * is reported as unknown: the control plane has no price catalogue, so a
+ * null cost is the honest value.
+ */
+function extractStepUsage(
+  parsed: unknown,
+  meta: { model: string; provider: string },
+): ExecutorStepUsage | undefined {
+  if (!parsed || typeof parsed !== "object") return undefined;
+  const raw = (parsed as { usage?: unknown }).usage;
+  if (!raw || typeof raw !== "object") return undefined;
+  const usage = raw as Record<string, unknown>;
+  const details =
+    usage.prompt_tokens_details && typeof usage.prompt_tokens_details === "object"
+      ? (usage.prompt_tokens_details as Record<string, unknown>)
+      : null;
+  const inputTokens = nonNegInt(usage.prompt_tokens ?? usage.input_tokens);
+  const outputTokens = nonNegInt(usage.completion_tokens ?? usage.output_tokens);
+  const cachedTokens = nonNegInt(details?.cached_tokens ?? usage.cached_tokens);
+  return {
+    model: meta.model,
+    provider: meta.provider,
+    role: "writer",
+    inputTokens,
+    outputTokens,
+    cachedTokens,
+    costUsd: null,
+    pricing: "unknown",
+  };
+}
+
+export interface RemoteCommandExecutorOptions extends RemoteTarget {
+  /** Remote command line (default `dirgha --print`); the prompt is sent on stdin. */
+  command?: string;
+  timeoutMs?: number;
+  maxOutputChars?: number;
+  sshBinary?: string;
+  /** First-token allowlist; defaults to the first token of `command`. */
+  allowedCommands?: string[];
+  policy?: RemoteCommandPolicy;
+  connectTimeoutSeconds?: number;
+  platform?: NodeJS.Platform;
+  spawnImpl?: typeof spawn;
+}
+
+/**
+ * Runs the headless agent on a registered remote device over a transport
+ * adapter (`SshTransport` by default). Missing ssh is reported as
+ * `transport_unavailable`, never as a successful run.
+ */
+export class RemoteCommandExecutor implements RunnerExecutor {
+  private readonly options: RemoteCommandExecutorOptions;
+  private readonly transport: SshTransport;
+  private readonly target: RemoteTarget;
+  private readonly remoteCommand: string;
+
+  constructor(options: RemoteCommandExecutorOptions) {
+    this.options = options;
+    this.remoteCommand = options.command ?? "dirgha --print";
+    this.target = {
+      host: options.host,
+      ...(options.port !== undefined ? { port: options.port } : {}),
+      ...(options.user !== undefined ? { user: options.user } : {}),
+      ...(options.identityFile !== undefined ? { identityFile: options.identityFile } : {}),
+      ...(options.proxyJump !== undefined ? { proxyJump: options.proxyJump } : {}),
+      ...(options.knownHostsFile !== undefined ? { knownHostsFile: options.knownHostsFile } : {}),
+      ...(options.hostKeyChecking !== undefined ? { hostKeyChecking: options.hostKeyChecking } : {}),
+    };
+    const firstToken = this.remoteCommand.trim().split(/\s+/)[0] ?? "";
+    const allowedCommands =
+      options.policy?.allowedCommands ?? options.allowedCommands ?? (firstToken ? [firstToken] : []);
+    this.transport = new SshTransport({
+      ...(options.sshBinary !== undefined ? { sshBinary: options.sshBinary } : {}),
+      ...(options.timeoutMs !== undefined ? { defaultTimeoutMs: options.timeoutMs } : {}),
+      ...(options.maxOutputChars !== undefined ? { defaultMaxOutputChars: options.maxOutputChars } : {}),
+      ...(options.connectTimeoutSeconds !== undefined
+        ? { connectTimeoutSeconds: options.connectTimeoutSeconds }
+        : {}),
+      ...(options.platform !== undefined ? { platform: options.platform } : {}),
+      ...(options.spawnImpl !== undefined ? { spawnImpl: options.spawnImpl } : {}),
+      policy: { ...(options.policy ?? {}), allowedCommands },
+    });
+  }
+
+  async execute(input: ExecutorInput): Promise<ExecutorResult> {
+    const relay = input.relay ?? null;
+    const relayInstructions = relay
+      ? relay.instructions ?? input.avatar?.instructions ?? null
+      : null;
+    const prompt = relay
+      ? buildCommandBrief(relayBriefFrom(relay), relayInstructions)
+      : commandPromptFrom(input);
+    if (prompt === null) return noAutomationResult();
+    if (input.signal?.aborted) {
+      return { status: "failed", error: "aborted", errorClass: "aborted", retryable: false };
+    }
+
+    const timeoutMs = this.options.timeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS;
+    const maxOutputChars = this.options.maxOutputChars ?? DEFAULT_MAX_OUTPUT_CHARS;
+    const result = await this.transport.run({
+      target: this.target,
+      command: this.remoteCommand,
+      stdin: prompt,
+      timeoutMs,
+      maxOutputChars,
+      ...(input.signal ? { signal: input.signal } : {}),
+    });
+
+    const output = truncateOutput(result.stdout, maxOutputChars);
+    const sanitizeError = (text: string): string => truncateOutput(redact(text, prompt), ERROR_MAX_CHARS);
+
+    if (result.errorClass === "ssh_unavailable") {
+      return {
+        status: "failed",
+        error: sanitizeError(result.error ?? "ssh_unavailable"),
+        errorClass: "transport_unavailable",
+        retryable: false,
+      };
+    }
+    if (result.errorClass === "aborted") {
+      return { status: "failed", error: "aborted", errorClass: "aborted", retryable: false };
+    }
+    if (result.timedOut || result.errorClass === "timeout") {
+      return {
+        status: "failed",
+        error: "timeout",
+        errorClass: "timeout",
+        retryable: true,
+        output,
+      };
+    }
+    if (result.errorClass !== undefined) {
+      return {
+        status: "failed",
+        error: sanitizeError(result.error ?? result.errorClass),
+        errorClass: result.errorClass,
+        retryable: false,
+        output,
+      };
+    }
+    if (result.status === 0) {
+      return { status: "succeeded", output };
+    }
+    const detail = result.stderr.trim() || result.stdout.trim() || "command_exit";
+    return {
+      status: "failed",
+      error: sanitizeError(detail),
+      errorClass: "command_exit",
+      retryable: false,
+      output,
+    };
+  }
 }

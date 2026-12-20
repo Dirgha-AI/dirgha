@@ -1,5 +1,5 @@
 import { Menu, MessageSquarePlus, RotateCw } from "lucide-react";
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { modKey } from "./platform/modKey";
@@ -20,7 +20,9 @@ import {
   Composer,
   type ComposerLaunchIntent,
 } from "./features/execution/Composer";
+import { runtimeAdvertisesSteer } from "./features/execution/queue/queueModel";
 import { DesktopSidebar } from "./features/navigation/DesktopSidebar";
+import { createRuntimeLanesClient } from "./features/lanes/lanesClient";
 import {
   CommandPalette,
   isCommandPaletteShortcut,
@@ -28,6 +30,11 @@ import {
 import { RenameThreadDialog } from "./features/navigation/RenameThreadDialog";
 import type { CommandContext } from "./features/navigation/commands";
 import { PaneControls } from "./features/shell/PaneControls";
+import { NotificationCenter } from "./features/notifications/NotificationCenter";
+import { applyDeepLink, resolveDeepLink } from "./features/notifications/deepLink";
+import { resolveTrayHost } from "./features/notifications/tray";
+import { useApprovalNotifications } from "./features/notifications/useApprovalNotifications";
+import { useDesktopTray } from "./features/notifications/useDesktopTray";
 import { deriveSidePaneIssues } from "./features/shell/sidePaneIssues";
 import { StatusBar } from "./features/shell/StatusBar";
 import { TabStrip } from "./features/shell/TabStrip";
@@ -36,9 +43,11 @@ import { ThreadHeader } from "./features/thread/ThreadHeader";
 import { TrustFolderDialog } from "./features/thread/TrustFolderDialog";
 import { OnboardingLaunchpad } from "./features/onboarding/OnboardingLaunchpad";
 import { useTranscriptMode } from "./features/thread/transcriptMode";
+import { useRecommendations } from "./features/recommendations/useRecommendations";
 import { SessionFolderContext } from "./features/thread/sessionFolder";
 import type { SkillInfo, ThreadMode } from "./generated/app-server";
 import type { ClientRuntime } from "./rpc/contracts";
+import { resolveSourcePath } from "./features/wiki/wikiModel";
 import { initI18n } from "./app/i18n";
 import {
   getStartupTimingFile,
@@ -69,6 +78,11 @@ const ManagementWorkspace = lazy(() =>
 const IssuesPage = lazy(() =>
   import("./features/issues/IssuesPage").then((module) => ({
     default: module.IssuesPage,
+  })),
+);
+const LanesPage = lazy(() =>
+  import("./features/lanes/LanesPage").then((module) => ({
+    default: module.LanesPage,
   })),
 );
 const SettingsDialog = lazy(() =>
@@ -116,6 +130,12 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
   // and exposed so appearance commands in the palette share the same store.
   const appearance = useAppearance();
   const ui = useDesktopUi();
+  // One lanes client per runtime: a changed host is a new source, not a
+  // re-created client on every render.
+  const lanesClient = useMemo(
+    () => createRuntimeLanesClient(runtime),
+    [runtime],
+  );
   const {
     narrow,
     open: navigationOpen,
@@ -176,6 +196,9 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
     }
   }, [state.runtime.phase]);
   const activeTurn = latestExecutingTurn(state.turns, selectedThread?.id);
+  // Steering a queued message is only offered when the app server says it
+  // takes mid-Turn input; the queue explains the disabled state otherwise.
+  const steerSupported = runtimeAdvertisesSteer(state.runtime.serverInfo);
   const queuedTurns = state.turns
     .filter(
       (turn) =>
@@ -187,6 +210,14 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
       turn.threadId === selectedThread?.id &&
       ["queued", "running", "waiting_approval"].includes(turn.status),
   );
+  // Follow-up cards for the newest finished Turn. Local rules by default; a
+  // failure or a streaming Turn simply shows nothing.
+  const recommendationSession = useRecommendations({
+    threadId: selectedThread?.id ?? null,
+    turns: state.turns,
+    items: state.items,
+    busy: state.busy || hasPendingTurn,
+  });
   const latestWorkflow =
     [...state.workflows].sort((left, right) =>
       right.updatedAt.localeCompare(left.updatedAt),
@@ -273,6 +304,36 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
       }
     })();
   };
+  // Notifications (D12): an approval raises one in-app entry and one OS
+  // attempt; a click resolves back to its exact thread/approval. Tray and
+  // background-session state ride the same shell state.
+  const notifications = useApprovalNotifications({
+    approvals: state.approvals,
+    threads: state.threads,
+    onOpen: async (target) => {
+      const plan = resolveDeepLink(target, {
+        threads: state.threads,
+        selectedThreadId: state.selectedThreadId,
+        destination: ui.destination,
+      });
+      await applyDeepLink(plan, {
+        navigateToThreads: () => ui.navigateTo("threads"),
+        focusThread: (threadId) => controller.selectThread(threadId),
+        focusItem: (itemId) => controller.selectItem(itemId),
+        openApproval: () => ui.openInspector("details"),
+      });
+    },
+  });
+  const trayHost = useMemo(() => resolveTrayHost(), []);
+  useDesktopTray({
+    host: trayHost,
+    activeSessions: activeTurnCount,
+    unread: notifications.unread,
+    canCreateSession: Boolean(selectedProject) && !state.busy,
+    onShowWindow: () => window.focus(),
+    onNewSession: createThreadWithGuard,
+    onQuit: () => window.close(),
+  });
   const selectThreadFromPalette = (threadId: string) => {
     closeNavigation();
     if (threadId === state.selectedThreadId && ui.destination === "threads") return;
@@ -793,9 +854,19 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
                     ui.openInspector("details");
                   }}
                   onPickContextFiles={controller.pickContextFiles}
+                  recommendations={recommendationSession.recommendations}
+                  onAcceptRecommendation={(recommendation) => {
+                    recommendationSession.accept(recommendation);
+                    // "Open changed file" also reveals the changes surface;
+                    // its prompt is already in the draft.
+                    if (recommendation.kind === "open-file") {
+                      ui.openInspector("changes");
+                    }
+                  }}
+                  onDismissRecommendation={recommendationSession.dismiss}
                   onCommand={runComposerCommand}
                   onSend={controller.sendTurn}
-                  onQueue={controller.queueTurn}
+                  steerSupported={steerSupported}
                   onInterrupt={() => void controller.interrupt()}
                   launchIntent={composerIntent}
                   onLaunchIntentConsumed={() => setComposerIntent(null)}
@@ -811,13 +882,25 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
               </LoadingSurface>
             }
           >
-            {ui.destination === "issues" ? (
+            {ui.destination === "lanes" ? (
+              <LanesPage
+                client={lanesClient}
+                onSwitchLane={(threadId) => {
+                  void (async () => {
+                    if (await ui.navigateTo("threads")) {
+                      await controller.selectThread(threadId);
+                    }
+                  })();
+                }}
+              />
+            ) : ui.destination === "issues" ? (
               <IssuesPage />
             ) : (
               <ManagementWorkspace
                 destination={ui.destination}
                 runtime={runtime}
                 project={selectedProject}
+                threadId={selectedThread?.id ?? null}
                 onThreadCreated={controller.registerThread}
                 onOpenThread={(threadId) => {
                   void (async () => {
@@ -827,6 +910,15 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
                   })();
                 }}
                 onCreateSkill={createSkillThread}
+                onOpenSource={(path) => {
+                  const root =
+                    selectedThread?.workspacePath ??
+                    selectedProject?.canonicalPath;
+                  if (!root) return;
+                  void runtime
+                    .openPath(resolveSourcePath(root, path))
+                    .catch(() => undefined);
+                }}
                 onOpenReview={() => {
                   void (async () => {
                     if (await ui.navigateTo("threads")) {
@@ -892,6 +984,18 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
         thread={selectedThread}
         activeTurns={activeTurnCount}
         queuedTurns={queuedTurns.length}
+        trailing={
+          <NotificationCenter
+            center={notifications.center}
+            permission={notifications.permission}
+            onMarkRead={notifications.markRead}
+            onMarkAllRead={notifications.markAllRead}
+            onDismiss={notifications.dismiss}
+            onClear={notifications.clear}
+            onOpen={notifications.open}
+            onRequestPermission={notifications.requestPermission}
+          />
+        }
       />
 
       <CommandPalette

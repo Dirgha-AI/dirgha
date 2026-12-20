@@ -63,6 +63,11 @@ export class SessionStore {
     private readonly dir: string = join(homedir(), ".dirgha", "sessions"),
   ) {}
 
+  /** Directory backing this store (one `<id>.jsonl` per session). */
+  get directory(): string {
+    return this.dir;
+  }
+
   async create(id: string): Promise<Session> {
     await this.ensure();
     const path = join(this.dir, `${id}.jsonl`);
@@ -209,6 +214,25 @@ export function createSessionStore(
   opts: SessionStoreOptions = {},
 ): SessionStore {
   return new SessionStore(opts.directory);
+}
+
+/**
+ * Parse JSONL session content into entries. Invalid lines (including a
+ * partial trailing line left by a crash) are skipped, mirroring replay().
+ * Used by the tree/export readers so they agree with the session replay
+ * semantics on what counts as an entry.
+ */
+export function parseSessionEntries(content: string): SessionEntry[] {
+  const entries: SessionEntry[] = [];
+  for (const line of content.split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      entries.push(JSON.parse(line) as SessionEntry);
+    } catch {
+      continue;
+    }
+  }
+  return entries;
 }
 
 export async function streamJsonl(

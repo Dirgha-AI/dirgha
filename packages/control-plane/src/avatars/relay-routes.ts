@@ -378,7 +378,7 @@ export function registerAvatarRelayRoutes(router: Router, _ctx: AppContext): voi
         requireStartApproval,
         ...(tierTargets ? { tierTargets } : {}),
         ...(slotConfigs ? { slotConfigs } : {}),
-      }),
+      }, ctx.config),
     );
 
     let approval: Record<string, unknown> | null = null;
@@ -500,6 +500,7 @@ export function registerAvatarRelayRoutes(router: Router, _ctx: AppContext): voi
         ctx.params.id as string,
         identity.userId,
         ctx.now().toISOString(),
+        ctx.config,
       ),
     );
     if (!result) throw notFound("Relay not found");
@@ -731,6 +732,7 @@ export function registerAvatarRelayRoutes(router: Router, _ctx: AppContext): voi
         candidate,
         evaluation,
         ctx.now().toISOString(),
+        ctx.config,
       ),
     );
     return { body: outcome };
