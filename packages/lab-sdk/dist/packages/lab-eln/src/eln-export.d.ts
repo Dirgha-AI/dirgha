@@ -8,6 +8,7 @@
  *
  * Licensed under the Apache License, Version 2.0.
  */
+import { type AuditExportOptions } from "./audit.js";
 import { type ElnStore, type ElnVerification } from "./records.js";
 export declare const ELN_MIMETYPE: "application/vnd.eln+zip";
 export declare const ELN_ARCHIVE_MEDIA_TYPE: "application/vnd.eln+zip";
@@ -20,6 +21,13 @@ export interface ElnArchiveOptions {
     readonly description?: string;
     readonly license?: string;
     readonly exported_at?: string;
+    /**
+     * Explicit development-only opt-in to export an unsigned audit manifest.
+     * The audit export is fail-closed: with neither `allowUnsigned` nor a
+     * `signingKey`, `buildElnArchive` rejects the request.
+     */
+    readonly allowUnsigned?: boolean;
+    readonly signingKey?: AuditExportOptions["signingKey"];
 }
 export interface ElnArchiveValidation extends ElnVerification {
     readonly entries?: readonly string[];
@@ -27,4 +35,6 @@ export interface ElnArchiveValidation extends ElnVerification {
 /** Build a deterministic .eln archive (RO-Crate + records/samples/audit). */
 export declare function buildElnArchive(store: ElnStore, options: ElnArchiveOptions): Uint8Array;
 /** Offline structural validation of a .eln archive. Never throws. */
-export declare function validateElnArchive(input: unknown): ElnArchiveValidation;
+export declare function validateElnArchive(input: unknown, options?: {
+    allowUnsigned?: boolean;
+}): ElnArchiveValidation;

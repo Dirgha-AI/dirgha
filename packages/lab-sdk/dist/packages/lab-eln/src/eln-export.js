@@ -69,7 +69,11 @@ export function buildElnArchive(store, options) {
     const samples = store.listSamples();
     const auditEvents = store.auditTrail();
     const exportedAt = options.exported_at ?? auditEvents.at(-1)?.ts ?? "1970-01-01T00:00:00.000Z";
-    const audit = exportElnAudit(auditEvents, { exported_at: exportedAt });
+    const audit = exportElnAudit(auditEvents, {
+        exported_at: exportedAt,
+        allowUnsigned: options.allowUnsigned,
+        signingKey: options.signingKey,
+    });
     const fileEntries = [
         { name: "data/records.json", data: jsonBytes(records), encodingFormat: "application/json" },
         { name: "data/samples.json", data: jsonBytes(samples), encodingFormat: "application/json" },
@@ -153,7 +157,7 @@ export function buildElnArchive(store, options) {
     return createZip(zipEntries);
 }
 /** Offline structural validation of a .eln archive. Never throws. */
-export function validateElnArchive(input) {
+export function validateElnArchive(input, options = {}) {
     try {
         if (!(input instanceof Uint8Array))
             return { valid: false, errors: ["archive must be bytes"] };
@@ -343,7 +347,7 @@ export function validateElnArchive(input) {
             try {
                 const jsonl = Buffer.from(auditEntry.data).toString("utf8");
                 const manifest = JSON.parse(Buffer.from(auditManifestEntry.data).toString("utf8"));
-                const result = verifyElnAuditExport(jsonl, manifest);
+                const result = verifyElnAuditExport(jsonl, manifest, { allowUnsigned: options.allowUnsigned });
                 if (!result.valid)
                     errors.push(...result.errors.map((error) => `audit export: ${error}`));
             }

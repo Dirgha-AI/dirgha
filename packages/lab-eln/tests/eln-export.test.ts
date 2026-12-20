@@ -25,6 +25,7 @@ const OPTIONS: ElnArchiveOptions = {
   description: "Offline ELN export fixture",
   license: "Apache-2.0",
   exported_at: "2026-12-19T14:00:00.000Z",
+  allowUnsigned: true,
 };
 
 function makeClock(): () => string {
@@ -106,7 +107,7 @@ describe(".eln / RO-Crate export", () => {
     const second = buildElnArchive(store, OPTIONS);
     expect(Buffer.from(archive).equals(Buffer.from(second))).toBe(true);
 
-    const validation = validateElnArchive(archive);
+    const validation = validateElnArchive(archive, { allowUnsigned: true });
     expect(validation).toEqual({
       valid: true,
       errors: [],
@@ -137,7 +138,7 @@ describe(".eln / RO-Crate export", () => {
     expect(records).toHaveLength(1);
     expect(verifyElnRecordSnapshot(records[0]).valid).toBe(true);
     const manifest = JSON.parse(Buffer.from(entries.get("data/audit-manifest.json")!).toString("utf8"));
-    const audit = verifyElnAuditExport(Buffer.from(entries.get("data/audit.jsonl")!).toString("utf8"), manifest);
+    const audit = verifyElnAuditExport(Buffer.from(entries.get("data/audit.jsonl")!).toString("utf8"), manifest, { allowUnsigned: true });
     expect(audit).toEqual({ valid: true, errors: [] });
   });
 
@@ -150,7 +151,7 @@ describe(".eln / RO-Crate export", () => {
     const marker = Buffer.from(corrupt).indexOf(Buffer.from("Thermostability run"));
     expect(marker).toBeGreaterThan(0);
     corrupt[marker] = 0x58;
-    expect(validateElnArchive(corrupt).valid).toBe(false);
+    expect(validateElnArchive(corrupt, { allowUnsigned: true }).valid).toBe(false);
 
     // Re-zipped changed records with stale metadata fails the RO-Crate sha256 binding.
     const tamperedRecords = Buffer.from(entries.get("data/records.json")!)
@@ -164,7 +165,7 @@ describe(".eln / RO-Crate export", () => {
       { name: "data/audit.jsonl", data: entries.get("data/audit.jsonl")! },
       { name: "data/audit-manifest.json", data: entries.get("data/audit-manifest.json")! },
     ]);
-    const staleVerdict = validateElnArchive(staleMetadataArchive);
+    const staleVerdict = validateElnArchive(staleMetadataArchive, { allowUnsigned: true });
     expect(staleVerdict.valid).toBe(false);
     expect(staleVerdict.errors.join(" ")).toContain("sha256 does not match");
 
@@ -180,7 +181,7 @@ describe(".eln / RO-Crate export", () => {
       { name: "data/audit.jsonl", data: entries.get("data/audit.jsonl")! },
       { name: "data/audit-manifest.json", data: entries.get("data/audit-manifest.json")! },
     ]);
-    const contentVerdict = validateElnArchive(contentArchive);
+    const contentVerdict = validateElnArchive(contentArchive, { allowUnsigned: true });
     expect(contentVerdict.valid).toBe(false);
     expect(contentVerdict.errors.join(" ")).toContain("content_sha256");
 
@@ -196,7 +197,7 @@ describe(".eln / RO-Crate export", () => {
       { name: "data/audit.jsonl", data: new TextEncoder().encode(auditTampered) },
       { name: "data/audit-manifest.json", data: entries.get("data/audit-manifest.json")! },
     ]);
-    expect(validateElnArchive(auditArchive).valid).toBe(false);
+    expect(validateElnArchive(auditArchive, { allowUnsigned: true }).valid).toBe(false);
   });
 
   it("rejects malformed archives and invalid options without throwing", () => {

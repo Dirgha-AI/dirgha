@@ -139,7 +139,7 @@
   color: var(--text-inverse);
   font-size: var(--text-sm);
   font-weight: var(--weight-bold);
-  box-shadow: 0 6px 16px rgb(27 34 30 / 12%);
+  box-shadow: var(--shadow-soft);
   transition:
     transform 150ms ease,
     opacity 150ms ease;

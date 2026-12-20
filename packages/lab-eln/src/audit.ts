@@ -41,11 +41,15 @@ export function exportElnAudit(events: readonly ElnAuditEvent[], options: AuditE
  * Verify both the lab-ops JSONL chain manifest and the internal ELN audit
  * event hashes and required fields. Never throws.
  */
-export function verifyElnAuditExport(jsonl: string, manifest: AuditExportManifest): ElnVerification {
+export function verifyElnAuditExport(
+  jsonl: string,
+  manifest: AuditExportManifest,
+  options: { allowUnsigned?: boolean } = {},
+): ElnVerification {
   const errors: string[] = [];
   let outerValid = false;
   try {
-    const outer = verifyAuditExport(jsonl, manifest);
+    const outer = verifyAuditExport(jsonl, manifest, { allowUnsigned: options.allowUnsigned });
     if (!outer.valid) errors.push(...outer.errors.map((error) => `export: ${error}`));
     outerValid = outer.valid;
   } catch (error) {

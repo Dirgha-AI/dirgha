@@ -1,13 +1,94 @@
 /** JSON-only command-line interface for the Dirgha Lab SDK. */
 import { readFile } from "node:fs/promises";
+import { readFileSync } from "node:fs";
 import { validateCapability, } from "../../lab-contracts/src/index.js";
 import { compileProtocol } from "../../lab-compiler/src/index.js";
 import { runThermostabilityAssay } from "../../lab-assay/src/index.js";
+import { validateTrustStore, } from "../../lab-evidence/src/index.js";
 import { checkAndCompile, initWorkcell, loadProtocol, loadWorkcell, runOptimizationCampaign, runShadowRequest, runSupervisedRequest, simulateProtocol, runOfflineDemo, runLabBenchmarks, scheduleAssays, runSimulatedDriverConformance, ASSAY_FAMILIES, REFERENCE_PROTOCOL_CATALOG, aggregateFleetHealth, calibrationExpirySweep, getProtocol, listProtocols, certifyDriverReport, createProtocolPackSubmission, applyFleetRelease, loadFleetUpdateState, planRollback, restoreFleetUpdateState, saveFleetUpdateState, sealFleetRelease, verifyFleetRelease, loadProtocolPack, reviewProtocolPack, verifyDriverRegistry, verifyEvidenceFile, validateElnArchive, verifyElnAuditExport, } from "./index.js";
 import { LabSdkError, readJsonFile } from "./io.js";
 const USAGE = {
-    commands: ["init <dir>", "demo <dir>", "check <workcell.json> [protocol.json]", "compile <workcell.json> <protocol.json>", "simulate <workcell.json> <protocol.json>", "shadow <request.json>", "supervise <request.json>", "assay <request.json>", "campaign <request.json>", "verify <evidence.json>", "conformance <simulated-liquid-handler|simulated-plate-reader>", "schedule <workcell.json> <plan.json>", "fleet health <registry.json> <health.json>", "fleet calibration <registry.json> <calibration.json> [horizonDays]", "fleet seal <release.json>", "fleet verify <sealed-release.json>", "fleet rollback <current-release.json> <previous-release.json>", "fleet apply <sealed-release.json> <state.json>", "fleet restore <backup.json> <state.json>", "bench [generated_for]", "protocols list [family]", "protocols show <protocol_id> [version]", "pack review <manifest.json>", "pack bundle <manifest.json>", "certify <conformance-report.json>", "registry verify <registry.json>", "eln validate <archive.eln>", "audit verify <audit.jsonl> <audit-manifest.json>"],
+    commands: ["init <dir>", "demo <dir>", "check <workcell.json> [protocol.json]", "compile <workcell.json> <protocol.json>", "simulate <workcell.json> <protocol.json>", "shadow <request.json>", "supervise <request.json>", "assay <request.json>", "campaign <request.json>", "verify <evidence.json> [--public-key <pem|file>] [--trust-store <file>] [--key-id <id>] [--allow-unsigned] [--hmac-key <key>]", "conformance <simulated-liquid-handler|simulated-plate-reader>", "schedule <workcell.json> <plan.json>", "fleet health <registry.json> <health.json>", "fleet calibration <registry.json> <calibration.json> [horizonDays]", "fleet seal <release.json> [--private-key <pem|file>] [--key-id <id>]", "fleet verify <sealed-release.json> [--public-key <pem|file>] [--trust-store <file>] [--key-id <id>]", "fleet rollback <current-release.json> <previous-release.json>", "fleet apply <sealed-release.json> <state.json> [--public-key <pem|file>] [--trust-store <file>] [--key-id <id>]", "fleet restore <backup.json> <state.json>", "bench [generated_for]", "protocols list [family]", "protocols show <protocol_id> [version]", "pack review <manifest.json>", "pack bundle <manifest.json>", "certify <conformance-report.json>", "registry verify <registry.json>", "eln validate <archive.eln> [--allow-unsigned]", "audit verify <audit.jsonl> <audit-manifest.json> [--allow-unsigned]"],
 };
+function parseCliOptions(command, args, valueOptions, flagOptions) {
+    const positional = [];
+    const values = new Map();
+    const flags = new Set();
+    for (let index = 0; index < args.length; index += 1) {
+        const argument = args[index];
+        if (valueOptions.includes(argument)) {
+            const value = args[index + 1];
+            if (value === undefined || value.startsWith("--"))
+                throw new LabSdkError("USAGE", `${command} option ${argument} requires a value`);
+            if (values.has(argument))
+                throw new LabSdkError("USAGE", `${command} option ${argument} may be given once`);
+            values.set(argument, value);
+            index += 1;
+        }
+        else if (flagOptions.includes(argument)) {
+            flags.add(argument);
+        }
+        else if (argument.startsWith("--")) {
+            throw new LabSdkError("USAGE", `Unknown option for ${command}: ${argument}`);
+        }
+        else {
+            positional.push(argument);
+        }
+    }
+    return { positional, values, flags };
+}
+function loadPemOrFile(value, label) {
+    if (value.includes("-----BEGIN"))
+        return value;
+    try {
+        return readFileSync(value, "utf8");
+    }
+    catch (error) {
+        throw new LabSdkError("FILE_READ_FAILED", `Cannot read ${label} ${value}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+}
+function loadTrustStoreFile(path) {
+    let parsed;
+    try {
+        parsed = JSON.parse(readFileSync(path, "utf8"));
+    }
+    catch (error) {
+        throw new LabSdkError("INVALID_JSON", `Cannot load trust store ${path}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    const errors = validateTrustStore(parsed);
+    if (errors.length > 0)
+        throw new LabSdkError("INVALID_INPUT", `Invalid trust store: ${errors.join("; ")}`);
+    return parsed;
+}
+function evidenceVerificationOptions(parsed) {
+    const publicKeyValue = parsed.values.get("--public-key");
+    const trustStoreValue = parsed.values.get("--trust-store");
+    const keyId = parsed.values.get("--key-id");
+    const hmacKey = parsed.values.get("--hmac-key");
+    return {
+        allowUnsigned: parsed.flags.has("--allow-unsigned"),
+        ...(publicKeyValue === undefined ? {} : { publicKey: loadPemOrFile(publicKeyValue, "public key") }),
+        ...(trustStoreValue === undefined ? {} : { trustStore: loadTrustStoreFile(trustStoreValue) }),
+        ...(keyId === undefined ? {} : { keyId }),
+        ...(hmacKey === undefined ? {} : { hmacKey }),
+    };
+}
+function fleetVerificationOptions(parsed) {
+    const publicKeyValue = parsed.values.get("--public-key")
+        ?? process.env.DIRGHA_FLEET_PUBLIC_KEY
+        ?? (process.env.DIRGHA_FLEET_PUBLIC_KEY_FILE === undefined ? undefined : loadPemOrFile(process.env.DIRGHA_FLEET_PUBLIC_KEY_FILE, "public key"));
+    const trustStoreValue = parsed.values.get("--trust-store") ?? process.env.DIRGHA_FLEET_TRUST_STORE;
+    const keyId = parsed.values.get("--key-id");
+    const allowLegacyHmac = parsed.flags.has("--allow-legacy-hmac");
+    const hmacKey = parsed.values.get("--hmac-key") ?? (allowLegacyHmac ? process.env.DIRGHA_FLEET_HMAC_KEY : undefined);
+    return {
+        ...(publicKeyValue === undefined ? {} : { publicKey: loadPemOrFile(publicKeyValue, "public key") }),
+        ...(trustStoreValue === undefined ? {} : { trustStore: loadTrustStoreFile(trustStoreValue) }),
+        ...(keyId === undefined ? {} : { keyId }),
+        ...(allowLegacyHmac ? { allowLegacyHmac: true } : {}),
+        ...(hmacKey === undefined ? {} : { hmacKey }),
+    };
+}
 function emit(output, value) {
     output.log(JSON.stringify(value));
 }
@@ -181,21 +262,42 @@ export async function runCli(argv, output = console) {
                     return 0;
                 }
                 if (operation === "seal") {
-                    requireArity("fleet seal", rest, 1);
-                    const key = process.env.DIRGHA_FLEET_HMAC_KEY;
-                    if (key === undefined || key.length === 0)
-                        throw new LabSdkError("USAGE", "fleet seal requires DIRGHA_FLEET_HMAC_KEY");
-                    const manifest = await readJsonFile(rest[0]);
-                    emit(output, sealFleetRelease(manifest, { hmacKey: key }));
+                    const parsed = parseCliOptions("fleet seal", rest, ["--private-key", "--key-id", "--hmac-key"], ["--allow-legacy-hmac"]);
+                    requireArity("fleet seal", parsed.positional, 1);
+                    const manifest = await readJsonFile(parsed.positional[0]);
+                    const keyId = parsed.values.get("--key-id");
+                    const allowLegacyHmac = parsed.flags.has("--allow-legacy-hmac");
+                    let sealOptions;
+                    if (allowLegacyHmac) {
+                        const hmacKey = parsed.values.get("--hmac-key") ?? process.env.DIRGHA_FLEET_HMAC_KEY;
+                        if (hmacKey === undefined || hmacKey.length === 0) {
+                            throw new LabSdkError("USAGE", "fleet seal --allow-legacy-hmac requires --hmac-key or DIRGHA_FLEET_HMAC_KEY");
+                        }
+                        sealOptions = { scheme: "hmac-sha256-dev", hmacKey, allowLegacyHmac: true };
+                    }
+                    else {
+                        const privateKeyValue = parsed.values.get("--private-key")
+                            ?? process.env.DIRGHA_FLEET_PRIVATE_KEY
+                            ?? (process.env.DIRGHA_FLEET_PRIVATE_KEY_FILE === undefined
+                                ? undefined
+                                : loadPemOrFile(process.env.DIRGHA_FLEET_PRIVATE_KEY_FILE, "private key"));
+                        if (privateKeyValue === undefined || privateKeyValue.length === 0) {
+                            throw new LabSdkError("USAGE", "fleet seal requires --private-key, DIRGHA_FLEET_PRIVATE_KEY, or DIRGHA_FLEET_PRIVATE_KEY_FILE (Ed25519)");
+                        }
+                        sealOptions = {
+                            scheme: "ed25519-v1",
+                            privateKey: loadPemOrFile(privateKeyValue, "private key"),
+                            ...(keyId === undefined ? {} : { keyId }),
+                        };
+                    }
+                    emit(output, sealFleetRelease(manifest, sealOptions));
                     return 0;
                 }
                 if (operation === "verify") {
-                    requireArity("fleet verify", rest, 1);
-                    const key = process.env.DIRGHA_FLEET_HMAC_KEY;
-                    if (key === undefined || key.length === 0)
-                        throw new LabSdkError("USAGE", "fleet verify requires DIRGHA_FLEET_HMAC_KEY");
-                    const sealed = await readJsonFile(rest[0]);
-                    const result = verifyFleetRelease(sealed, { hmacKey: key });
+                    const parsed = parseCliOptions("fleet verify", rest, ["--public-key", "--trust-store", "--key-id", "--hmac-key"], ["--allow-legacy-hmac"]);
+                    requireArity("fleet verify", parsed.positional, 1);
+                    const sealed = await readJsonFile(parsed.positional[0]);
+                    const result = verifyFleetRelease(sealed, fleetVerificationOptions(parsed));
                     emit(output, result);
                     return result.ok ? 0 : 1;
                 }
@@ -207,14 +309,16 @@ export async function runCli(argv, output = console) {
                     return 0;
                 }
                 if (operation === "apply") {
-                    requireArity("fleet apply", rest, 2);
-                    const key = process.env.DIRGHA_FLEET_HMAC_KEY;
-                    if (key === undefined || key.length === 0)
-                        throw new LabSdkError("USAGE", "fleet apply requires DIRGHA_FLEET_HMAC_KEY");
-                    const sealed = await readJsonFile(rest[0]);
-                    const statePath = rest[1];
+                    const parsed = parseCliOptions("fleet apply", rest, ["--public-key", "--trust-store", "--key-id", "--hmac-key"], ["--allow-legacy-hmac"]);
+                    requireArity("fleet apply", parsed.positional, 2);
+                    const sealed = await readJsonFile(parsed.positional[0]);
+                    const statePath = parsed.positional[1];
                     const state = loadFleetUpdateState(statePath);
-                    const result = applyFleetRelease(sealed, { hmacKey: key, state, appliedAt: new Date().toISOString() });
+                    const result = applyFleetRelease(sealed, {
+                        ...fleetVerificationOptions(parsed),
+                        state,
+                        appliedAt: new Date().toISOString(),
+                    });
                     if (result.report.ok)
                         saveFleetUpdateState(statePath, result.state);
                     emit(output, result.report);
@@ -244,31 +348,35 @@ export async function runCli(argv, output = console) {
                 return result.status === "ready-for-review" ? 0 : 1;
             }
             case "eln": {
-                if (args.length !== 2 || args[0] !== "validate")
-                    throw new LabSdkError("USAGE", "eln expects validate <archive.eln>");
+                const parsed = parseCliOptions("eln", args, [], ["--allow-unsigned"]);
+                if (parsed.positional.length !== 2 || parsed.positional[0] !== "validate") {
+                    throw new LabSdkError("USAGE", "eln expects validate <archive.eln> [--allow-unsigned]");
+                }
                 let bytes;
                 try {
-                    bytes = await readFile(args[1]);
+                    bytes = await readFile(parsed.positional[1]);
                 }
                 catch (error) {
-                    throw new LabSdkError("FILE_READ_FAILED", `Cannot read ${args[1]}: ${error instanceof Error ? error.message : String(error)}`);
+                    throw new LabSdkError("FILE_READ_FAILED", `Cannot read ${parsed.positional[1]}: ${error instanceof Error ? error.message : String(error)}`);
                 }
-                const result = validateElnArchive(new Uint8Array(bytes));
+                const result = validateElnArchive(new Uint8Array(bytes), { allowUnsigned: parsed.flags.has("--allow-unsigned") });
                 emit(output, result);
                 return result.valid ? 0 : 1;
             }
             case "audit": {
-                if (args.length !== 3 || args[0] !== "verify")
-                    throw new LabSdkError("USAGE", "audit expects verify <audit.jsonl> <audit-manifest.json>");
+                const parsed = parseCliOptions("audit", args, [], ["--allow-unsigned"]);
+                if (parsed.positional.length !== 3 || parsed.positional[0] !== "verify") {
+                    throw new LabSdkError("USAGE", "audit expects verify <audit.jsonl> <audit-manifest.json> [--allow-unsigned]");
+                }
                 let jsonl;
                 try {
-                    jsonl = await readFile(args[1], "utf8");
+                    jsonl = await readFile(parsed.positional[1], "utf8");
                 }
                 catch (error) {
-                    throw new LabSdkError("FILE_READ_FAILED", `Cannot read ${args[1]}: ${error instanceof Error ? error.message : String(error)}`);
+                    throw new LabSdkError("FILE_READ_FAILED", `Cannot read ${parsed.positional[1]}: ${error instanceof Error ? error.message : String(error)}`);
                 }
-                const manifest = await readJsonFile(args[2]);
-                const result = verifyElnAuditExport(jsonl, manifest);
+                const manifest = await readJsonFile(parsed.positional[2]);
+                const result = verifyElnAuditExport(jsonl, manifest, { allowUnsigned: parsed.flags.has("--allow-unsigned") });
                 emit(output, result);
                 return result.valid ? 0 : 1;
             }
@@ -288,15 +396,9 @@ export async function runCli(argv, output = console) {
                 return result.passed ? 0 : 1;
             }
             case "verify": {
-                requireArity(command, args, 1);
-                const bundle = await readJsonFile(args[0]);
-                // HMAC/Ed25519 keys can be supplied through the TypeScript API. The CLI
-                // verifies unsigned development bundles and refuses signed ones without keys.
-                const result = await verifyEvidenceFile(args[0], { allowUnsigned: true });
-                if (bundle.receipt?.scheme !== "unsigned-dev") {
-                    emit(output, { ...result, ok: false, trust: null, errors: [...result.errors, "Signed evidence requires verifyEvidenceFile with hmacKey or publicKey"] });
-                    return 1;
-                }
+                const parsed = parseCliOptions("verify", args, ["--public-key", "--trust-store", "--key-id", "--hmac-key"], ["--allow-unsigned"]);
+                requireArity("verify", parsed.positional, 1);
+                const result = await verifyEvidenceFile(parsed.positional[0], evidenceVerificationOptions(parsed));
                 emit(output, result);
                 return status(result);
             }

@@ -5,7 +5,8 @@
  * cron jobs. Use `--session <id>` to dump full details for one entry.
  */
 
-import { listSessions, querySession } from '../../state/index.js';
+import { listSessionTree, querySession } from '../../state/index.js';
+import { renderSessionTree } from '../../state/session-tree.js';
 import type { Subcommand } from './index.js';
 
 export const stateSubcommand: Subcommand = {
@@ -31,24 +32,16 @@ export const stateSubcommand: Subcommand = {
       return 0;
     }
 
-    // List recent sessions
-    const sessions = await listSessions(20);
-    if (sessions.length === 0) {
+    // List recent sessions as a tree (children under their parent).
+    const tree = await listSessionTree(20);
+    if (tree.length === 0) {
       process.stdout.write('No sessions recorded yet.\n');
       return 0;
     }
 
-    process.stdout.write(`Recent sessions (${sessions.length}):\n\n`);
-    for (const s of sessions) {
-      const status = s.endedAt ? 'done' : 'active';
-      const started = new Date(s.startedAt).toLocaleString();
-      process.stdout.write(
-        `  ${s.sessionId.slice(0, 8)}  ${started}  ${status}` +
-          (s.checkpointIds.length ? `  ckpt:${s.checkpointIds.length}` : '') +
-          (s.cronJobIds.length ? `  cron:${s.cronJobIds.length}` : '') +
-          (s.model ? `  [${s.model}]` : '') +
-          '\n',
-      );
+    process.stdout.write('Recent sessions (tree):\n\n');
+    for (const line of renderSessionTree(tree, { detail: true })) {
+      process.stdout.write(`  ${line}\n`);
     }
     process.stdout.write('\nUse: dirgha state --session <id> for full details\n');
     return 0;

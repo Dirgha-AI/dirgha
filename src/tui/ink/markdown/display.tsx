@@ -64,12 +64,23 @@ interface BlockViewProps {
   idx: number;
 }
 
-function BlockView({
+/**
+ * Test-only probe fired whenever a block actually renders. Because the
+ * incremental parser keeps stable block object identities and BlockView
+ * is memoised, appending a streaming chunk should only re-render the
+ * trailing block(s), not the whole document.
+ */
+export const __markdownRenderProbe: {
+  onBlock?: (kind: Block["kind"], idx: number) => void;
+} = {};
+
+const BlockView = React.memo(function BlockView({
   block,
   palette,
   width,
   idx,
 }: BlockViewProps): React.ReactElement | null {
+  __markdownRenderProbe.onBlock?.(block.kind, idx);
   switch (block.kind) {
     case "blank":
       return <Box height={1} />;
@@ -195,7 +206,7 @@ function BlockView({
         </Box>
       );
   }
-}
+});
 
 interface ListItemRowProps {
   item: ListItem;

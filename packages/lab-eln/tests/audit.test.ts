@@ -68,10 +68,10 @@ describe("ELN audit trail", () => {
     }
     expect(verifyElnAuditTrail(events)).toEqual({ valid: true, errors: [] });
 
-    const exported = exportElnAudit(events, { exported_at: "2026-12-19T13:10:00.000Z", tenant_id: "tenant-a" });
+    const exported = exportElnAudit(events, { exported_at: "2026-12-19T13:10:00.000Z", tenant_id: "tenant-a", allowUnsigned: true });
     expect(exported.manifest.entries).toBe(6);
     expect(exported.manifest.tenant_id).toBe("tenant-a");
-    expect(verifyElnAuditExport(exported.jsonl, exported.manifest)).toEqual({ valid: true, errors: [] });
+    expect(verifyElnAuditExport(exported.jsonl, exported.manifest, { allowUnsigned: true })).toEqual({ valid: true, errors: [] });
     const parsed = linesOf(exported.jsonl).map((line) => JSON.parse(line) as ElnAuditEvent);
     expect(parsed.map((event) => event.action)).toEqual([
       "record.created",
@@ -84,32 +84,33 @@ describe("ELN audit trail", () => {
   });
 
   it("detects tampered, reordered, truncated and manifest-altered exports", () => {
-    const exported = exportElnAudit(populatedStore().auditTrail());
+    const exported = exportElnAudit(populatedStore().auditTrail(), { allowUnsigned: true });
     const lines = linesOf(exported.jsonl);
 
     const tamperedEntry = { ...(JSON.parse(lines[0]!) as Record<string, unknown>), reason: "forged reason" };
     const tamperedJsonl = [`${JSON.stringify(tamperedEntry)}`, ...lines.slice(1)].join("\n") + "\n";
-    const tamperedVerdict = verifyElnAuditExport(tamperedJsonl, exported.manifest);
+    const tamperedVerdict = verifyElnAuditExport(tamperedJsonl, exported.manifest, { allowUnsigned: true });
     expect(tamperedVerdict.valid).toBe(false);
 
     // Even a consistent outer manifest regenerated over tampered entries fails
     // the internal ELN audit hash chain.
     const outerRewritten = exportAuditLog(
       [tamperedEntry as unknown as AuditEntry, ...lines.slice(1).map((line) => JSON.parse(line) as AuditEntry)],
+      { allowUnsigned: true },
     );
-    const rewrittenVerdict = verifyElnAuditExport(outerRewritten.jsonl, outerRewritten.manifest);
+    const rewrittenVerdict = verifyElnAuditExport(outerRewritten.jsonl, outerRewritten.manifest, { allowUnsigned: true });
     expect(rewrittenVerdict.valid).toBe(false);
     expect(rewrittenVerdict.errors.join(" ")).toContain("hash");
 
     const reordered = `${lines[1]}\n${lines[0]}\n${lines.slice(2).join("\n")}\n`;
-    expect(verifyElnAuditExport(reordered, exported.manifest).valid).toBe(false);
+    expect(verifyElnAuditExport(reordered, exported.manifest, { allowUnsigned: true }).valid).toBe(false);
 
     const truncated = `${lines.slice(0, 2).join("\n")}\n`;
-    expect(verifyElnAuditExport(truncated, exported.manifest).valid).toBe(false);
+    expect(verifyElnAuditExport(truncated, exported.manifest, { allowUnsigned: true }).valid).toBe(false);
 
     const badManifest = { ...exported.manifest, head_sha256: "f".repeat(64) };
-    expect(verifyElnAuditExport(exported.jsonl, badManifest).valid).toBe(false);
-    expect(verifyElnAuditExport(exported.jsonl, null as unknown as typeof exported.manifest).valid).toBe(false);
+    expect(verifyElnAuditExport(exported.jsonl, badManifest, { allowUnsigned: true }).valid).toBe(false);
+    expect(verifyElnAuditExport(exported.jsonl, null as unknown as typeof exported.manifest, { allowUnsigned: true }).valid).toBe(false);
   });
 
   it("rejects events missing actor, reason, time or a valid chain", () => {
@@ -126,7 +127,7 @@ describe("ELN audit trail", () => {
 
     // A chain entry whose reason is missing is rejected even when the outer
     // lab-ops manifest is regenerated consistently.
-    const outer = exportAuditLog([{ ...events[0], reason: "" } as unknown as AuditEntry]);
-    expect(verifyElnAuditExport(outer.jsonl, outer.manifest).valid).toBe(false);
+    const outer = exportAuditLog([{ ...events[0], reason: "" } as unknown as AuditEntry], { allowUnsigned: true });
+    expect(verifyElnAuditExport(outer.jsonl, outer.manifest, { allowUnsigned: true }).valid).toBe(false);
   });
 });

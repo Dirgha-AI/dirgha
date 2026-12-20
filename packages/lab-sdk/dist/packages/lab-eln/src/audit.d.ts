@@ -18,4 +18,6 @@ export declare function exportElnAudit(events: readonly ElnAuditEvent[], options
  * Verify both the lab-ops JSONL chain manifest and the internal ELN audit
  * event hashes and required fields. Never throws.
  */
-export declare function verifyElnAuditExport(jsonl: string, manifest: AuditExportManifest): ElnVerification;
+export declare function verifyElnAuditExport(jsonl: string, manifest: AuditExportManifest, options?: {
+    allowUnsigned?: boolean;
+}): ElnVerification;

@@ -9,7 +9,7 @@
  * Licensed under the Apache License, Version 2.0.
  */
 
-import { exportElnAudit, verifyElnAuditExport, type AuditExportManifest } from "./audit.js";
+import { exportElnAudit, verifyElnAuditExport, type AuditExportManifest, type AuditExportOptions } from "./audit.js";
 import {
   deepFreeze,
   isIsoTimestamp,
@@ -43,6 +43,13 @@ export interface ElnArchiveOptions {
   readonly description?: string;
   readonly license?: string;
   readonly exported_at?: string;
+  /**
+   * Explicit development-only opt-in to export an unsigned audit manifest.
+   * The audit export is fail-closed: with neither `allowUnsigned` nor a
+   * `signingKey`, `buildElnArchive` rejects the request.
+   */
+  readonly allowUnsigned?: boolean;
+  readonly signingKey?: AuditExportOptions["signingKey"];
 }
 
 export interface ElnArchiveValidation extends ElnVerification {
@@ -102,7 +109,11 @@ export function buildElnArchive(store: ElnStore, options: ElnArchiveOptions): Ui
   const samples: ElnSampleSnapshot[] = store.listSamples();
   const auditEvents = store.auditTrail();
   const exportedAt = options.exported_at ?? auditEvents.at(-1)?.ts ?? "1970-01-01T00:00:00.000Z";
-  const audit = exportElnAudit(auditEvents, { exported_at: exportedAt });
+  const audit = exportElnAudit(auditEvents, {
+    exported_at: exportedAt,
+    allowUnsigned: options.allowUnsigned,
+    signingKey: options.signingKey,
+  });
 
   const fileEntries: { name: string; data: Uint8Array; encodingFormat: string }[] = [
     { name: "data/records.json", data: jsonBytes(records), encodingFormat: "application/json" },
@@ -189,7 +200,7 @@ export function buildElnArchive(store: ElnStore, options: ElnArchiveOptions): Ui
 }
 
 /** Offline structural validation of a .eln archive. Never throws. */
-export function validateElnArchive(input: unknown): ElnArchiveValidation {
+export function validateElnArchive(input: unknown, options: { allowUnsigned?: boolean } = {}): ElnArchiveValidation {
   try {
     if (!(input instanceof Uint8Array)) return { valid: false, errors: ["archive must be bytes"] };
     const zip = readZipEntries(input);
@@ -351,7 +362,7 @@ export function validateElnArchive(input: unknown): ElnArchiveValidation {
       try {
         const jsonl = Buffer.from(auditEntry.data).toString("utf8");
         const manifest = JSON.parse(Buffer.from(auditManifestEntry.data).toString("utf8")) as AuditExportManifest;
-        const result = verifyElnAuditExport(jsonl, manifest);
+        const result = verifyElnAuditExport(jsonl, manifest, { allowUnsigned: options.allowUnsigned });
         if (!result.valid) errors.push(...result.errors.map((error) => `audit export: ${error}`));
       } catch {
         errors.push("data/audit-manifest.json is not valid JSON");

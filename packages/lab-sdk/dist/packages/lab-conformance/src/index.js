@@ -180,7 +180,10 @@ export async function runDriverConformance(driver, options = {}) {
                     }
                 }
                 try {
-                    const result = await driver.execute(action);
+                    const context = action.effect === "physical" && isNonEmptyString(options.approvalRef)
+                        ? { approval_ref: options.approvalRef }
+                        : undefined;
+                    const result = await driver.execute(action, context);
                     const resultProblems = resultErrors(result, identity.instrument_id, "execute");
                     if (result.status !== "succeeded")
                         resultProblems.push(`execute status is ${result.status}; expected succeeded`);
