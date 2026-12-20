@@ -1,0 +1,161 @@
+/**
+ * `dirgha run "<prompt>"` — headless one-shot agent with a stable machine
+ * contract.
+ *
+ * Output formats:
+ *   --output-format text          plain assistant text (default)
+ *   --output-format json          one schema-validated result document
+ *   --output-format stream-json   schema-validated JSONL event stream
+ *   --json                        alias for --output-format stream-json
+ *
+ * Exit codes: 0 ok · 2 usage · 3 run/provider failure · 4 fail-closed hook
+ * blocked · 75 max turns. See docs/CLI-HOOKS-HEADLESS.md.
+ */
+
+import { stdout, stderr } from "node:process";
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
+import { parseFlags } from "../flags.js";
+import { loadConfig } from "../config.js";
+import { MODES, type Mode } from "../../context/mode.js";
+import type { Subcommand } from "./index.js";
+import {
+  RUN_EXIT_USAGE,
+  runHeadless,
+  writeRunFailure,
+} from "../headless-run.js";
+import type { RunOutputFormat } from "../run-stream.js";
+
+export const RUN_USAGE = [
+  'usage: dirgha run "<prompt>" [options]',
+  "  --output-format <text|json|stream-json>  Output format (default: text)",
+  "  --json                                   Alias for --output-format stream-json",
+  "  -m, --model <id>                         Model id (default from config)",
+  "  -s, --system <text>                      Extra system prompt",
+  "  --max-turns <n>                          Max agent turns",
+  "  --mode <plan|act|yolo|verify|ask>        Execution mode (default: act)",
+  "  --cwd <dir>                              Workspace directory for tools",
+].join("\n");
+
+function parseFormat(
+  flags: Record<string, string | boolean>,
+): RunOutputFormat | undefined {
+  const raw =
+    flags["output-format"] !== undefined
+      ? flags["output-format"]
+      : flags.format !== undefined
+        ? flags.format
+        : flags.json === true
+          ? "stream-json"
+          : "text";
+  if (raw === "text" || raw === "json" || raw === "stream-json") {
+    return raw;
+  }
+  return undefined;
+}
+
+export const runSubcommand: Subcommand = {
+  name: "run",
+  description:
+    "Headless one-shot agent with schema-validated JSON / stream-json output",
+  async run(argv, ctx): Promise<number> {
+    const { flags, positionals, unknownFlags } = parseFlags(argv);
+    if (flags.help === true || flags.h === true) {
+      stdout.write(`${RUN_USAGE}\n`);
+      return 0;
+    }
+    if (unknownFlags.length > 0) {
+      stderr.write(
+        `dirgha run: unknown option(s) ${unknownFlags.map((f) => `--${f}`).join(", ")}\n${RUN_USAGE}\n`,
+      );
+      return RUN_EXIT_USAGE;
+    }
+    const prompt = positionals.join(" ").trim();
+    if (!prompt) {
+      stderr.write(`${RUN_USAGE}\n`);
+      return RUN_EXIT_USAGE;
+    }
+    const format = parseFormat(flags);
+    if (!format) {
+      stderr.write(
+        `dirgha run: invalid --output-format (expected: text | json | stream-json)\n${RUN_USAGE}\n`,
+      );
+      return RUN_EXIT_USAGE;
+    }
+    const cwdFlag = typeof flags.cwd === "string" ? flags.cwd : undefined;
+    const cwd = cwdFlag ? resolve(cwdFlag) : ctx.cwd;
+    if (cwdFlag && !existsSync(cwd)) {
+      stderr.write(`--cwd: directory does not exist: ${cwd}\n`);
+      return RUN_EXIT_USAGE;
+    }
+    let maxTurns: number | undefined;
+    if (flags["max-turns"] !== undefined) {
+      const parsed =
+        typeof flags["max-turns"] === "string"
+          ? Number.parseInt(flags["max-turns"], 10)
+          : Number.NaN;
+      if (!Number.isFinite(parsed) || parsed < 1) {
+        stderr.write("dirgha run: --max-turns must be a positive integer\n");
+        return RUN_EXIT_USAGE;
+      }
+      maxTurns = parsed;
+    }
+    let mode: Mode = "act";
+    if (flags.mode !== undefined) {
+      if (
+        typeof flags.mode !== "string" ||
+        !(MODES as readonly string[]).includes(flags.mode)
+      ) {
+        stderr.write(
+          `dirgha run: invalid --mode (expected: ${MODES.join(" | ")})\n`,
+        );
+        return RUN_EXIT_USAGE;
+      }
+      mode = flags.mode as Mode;
+    }
+
+    let config;
+    try {
+      config = await loadConfig(cwd);
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      return writeRunFailure({
+        format,
+        model:
+          typeof flags.model === "string"
+            ? flags.model
+            : typeof flags.m === "string"
+              ? flags.m
+              : "unknown",
+        code: "CONFIG_LOAD_FAILED",
+        message,
+      });
+    }
+
+    const { resolveModelAlias } = await import("../../intelligence/prices.js");
+    const rawModel =
+      typeof flags.model === "string"
+        ? flags.model
+        : typeof flags.m === "string"
+          ? flags.m
+          : config.model;
+    const model = resolveModelAlias(rawModel);
+    const system =
+      typeof flags.system === "string"
+        ? flags.system
+        : typeof flags.s === "string"
+          ? flags.s
+          : undefined;
+
+    return runHeadless({
+      prompt,
+      cwd,
+      config,
+      model,
+      mode,
+      ...(system !== undefined ? { system } : {}),
+      ...(maxTurns !== undefined ? { maxTurns } : {}),
+      outputFormat: format,
+    });
+  },
+};

@@ -12,6 +12,7 @@ import type { AppContext } from "../http/context.ts";
 import { canonicalizeJcs, sha256Hex } from "../lib/crypto.ts";
 import { createApproval, publishApprovalEvent, toApprovalDto } from "../approvals/service.ts";
 import type { ApprovalRow } from "../types.ts";
+import { expireApprovalsAndWakeWaits } from "../automations/store.ts";
 import type { AcpPolicyEngine, AcpToolIntent, AcpVerdict, AcpVerdictKind } from "./engine.ts";
 
 export interface GateDecision {
@@ -146,7 +147,7 @@ export class AcpGate {
         return { status: row.status, decidedBy: row.decidedBy, decidedAt: row.decidedAt };
       }
       if (row.status === "expired" || Date.now() >= deadline) {
-        this.ctx.repo.expireApprovals(this.ctx.now().toISOString());
+        expireApprovalsAndWakeWaits(this.ctx.repo, this.ctx.now().toISOString());
         return { status: "expired", decidedBy: null, decidedAt: null };
       }
       await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));

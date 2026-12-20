@@ -1,0 +1,14 @@
+{
+  "name": "@dirgha/lab-eln",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Offline ELN/LIMS records, audit trail, e-signature ceremony, sample custody and .eln export for Dirgha Lab.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/packages/lab-eln/src/index.js",
+  "types": "./dist/packages/lab-eln/src/index.d.ts",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run --config ../../vitest.offline.config.ts tests"
+  }
+}

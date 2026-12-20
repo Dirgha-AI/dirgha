@@ -36,6 +36,12 @@ import type { ToolResult } from "../kernel/types.js";
 import type { Message } from "../kernel/types.js";
 import { SessionStore, type SessionEntry } from "../context/session.js";
 import { registerCheckpoint } from "../state/index.js";
+import {
+  createCheckpointEnvelope,
+  decodeCheckpointEnvelope,
+  serializeCheckpointEnvelope,
+} from "../workflow/checkpoint.js";
+import { CheckpointError, CheckpointFormatError } from "../workflow/errors.js";
 
 export interface CheckpointToolOptions {
   store?: SessionStore;
@@ -99,15 +105,38 @@ function fail(content: string): ToolResult<never> {
   return { content, isError: true } as ToolResult<never>;
 }
 
+function validateCheckpointPayload(payload: unknown): CheckpointFile {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    throw new CheckpointFormatError("checkpoint payload must be an object");
+  }
+  const candidate = payload as Partial<CheckpointFile>;
+  if (typeof candidate.id !== "string" || !candidate.id) {
+    throw new CheckpointFormatError("checkpoint payload id is invalid");
+  }
+  if (typeof candidate.sessionId !== "string" || !candidate.sessionId) {
+    throw new CheckpointFormatError("checkpoint payload sessionId is invalid");
+  }
+  if (typeof candidate.createdAt !== "string" || !Number.isFinite(Date.parse(candidate.createdAt))) {
+    throw new CheckpointFormatError("checkpoint payload createdAt is invalid");
+  }
+  if (typeof candidate.cwd !== "string") {
+    throw new CheckpointFormatError("checkpoint payload cwd is invalid");
+  }
+  if (typeof candidate.messageCount !== "number" || !Array.isArray(candidate.messages)) {
+    throw new CheckpointFormatError("checkpoint payload messages are invalid");
+  }
+  return candidate as CheckpointFile;
+}
+
 async function readCheckpoint(id: string): Promise<CheckpointFile | undefined> {
   const p = checkpointPath(id);
   const raw = await readFile(p, "utf8").catch(() => undefined);
-  if (!raw) return undefined;
-  try {
-    return JSON.parse(raw) as CheckpointFile;
-  } catch {
-    return undefined;
-  }
+  if (raw === undefined) return undefined;
+  // Legacy pre-envelope files (flat CheckpointFile) are accepted as v1 and
+  // migrated in memory; v2 envelopes are checksum-verified. Unknown/newer
+  // versions and tampered payloads throw named CheckpointError subclasses.
+  const decoded = decodeCheckpointEnvelope<unknown>(raw, { acceptLegacyPayload: true });
+  return validateCheckpointPayload(decoded.payload);
 }
 
 async function listCheckpointFiles(): Promise<string[]> {
@@ -120,7 +149,7 @@ async function summarise(
   fileName: string,
 ): Promise<CheckpointSummary | undefined> {
   const id = fileName.replace(/\.json$/, "");
-  const cp = await readCheckpoint(id);
+  const cp = await readCheckpoint(id).catch(() => undefined);
   if (!cp) return undefined;
   const info = await stat(checkpointPath(id)).catch(() => undefined);
   return {
@@ -163,7 +192,7 @@ async function doSave(
     messages,
   };
   const path = checkpointPath(id);
-  await writeFile(path, JSON.stringify(payload, null, 2), "utf8");
+  await writeFile(path, serializeCheckpointEnvelope(createCheckpointEnvelope(payload)), "utf8");
   // Register in unified state index (fire-and-forget, never blocks).
   void registerCheckpoint(ctx.sessionId, id);
   const info = await stat(path).catch(() => undefined);
@@ -330,9 +359,11 @@ export function createCheckpointTool(opts: CheckpointToolOptions = {}): Tool {
             );
         }
       } catch (err) {
-        return fail(
-          `checkpoint ${input.action} failed: ${(err as Error).message}`,
-        );
+        const detail =
+          err instanceof CheckpointError
+            ? `${err.name} (${err.code}): ${err.message}`
+            : (err as Error).message;
+        return fail(`checkpoint ${input.action} failed: ${detail}`);
       }
     },
   };

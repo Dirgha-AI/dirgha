@@ -1,8 +1,19 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { Artifact } from "../../generated/app-server";
 import type { ClientRuntime } from "../../rpc/contracts";
+import { MarkdownContent } from "../thread/MarkdownContent";
+import {
+  ARTIFACT_HTML_SANDBOX,
+  ARTIFACT_PREVIEW_MAX_CHARS,
+  artifactDataUrl,
+  boundPreview,
+  classifyArtifact,
+  normalizeMediaType,
+  planArtifactDownload,
+  sanitizeArtifactFilename,
+} from "./artifactMedia";
 import { formatBytes } from "./inspectorFormat";
 import styles from "./Inspector.module.css";
 
@@ -10,31 +21,21 @@ import styles from "./Inspector.module.css";
  * Rendered artifact preview: the panel and the inline thread viewer both use
  * this, so an artifact reads the same way wherever it is opened.
  *
- * HTML and SVG render in a sandboxed iframe (no same-origin, so generated
- * content cannot reach the app's storage or RPC runtime). Everything else
- * falls back to the source view; binary artifacts without text content keep
- * their "recorded but not rendered" notice.
+ * HTML renders in a sandboxed iframe (scripts only, never same-origin), so
+ * generated content cannot reach the app's storage, node bridge or RPC
+ * runtime. Markdown, images, PDF, video and text each get their own
+ * renderer; anything else falls back honestly instead of rendering blank.
+ * Reads are bounded at ARTIFACT_PREVIEW_MAX_CHARS.
  */
 
 type PreviewResult = {
-  artifact: Artifact;
   content: string | null;
   directory: boolean;
-  /** True while more chunks are still arriving; cleared on the final chunk. */
+  /** The server says more chunks are available for this artifact. */
   truncated: boolean;
+  /** The preview stopped at its size bound instead of reading everything. */
+  bounded: boolean;
 };
-
-function isRenderableMedia(mediaType: string): boolean {
-  return (
-    mediaType === "text/html" ||
-    mediaType === "image/svg+xml" ||
-    mediaType.startsWith("image/")
-  );
-}
-
-export function isRenderableArtifact(artifact: Artifact): boolean {
-  return isRenderableMedia(artifact.mediaType);
-}
 
 /** Best-effort read of the artifact id an Item's payload carries. */
 export function artifactIdFromPayload(
@@ -63,115 +64,213 @@ export function ArtifactPreview({
   onClose?(): void;
 }) {
   const { t } = useTranslation();
+  const kind = classifyArtifact(artifact.mediaType, artifact.name);
+  const artifactId = artifact.id;
   const [result, setResult] = useState<PreviewResult | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  // Source first for non-renderable media; renderable media opens rendered.
   const [view, setView] = useState<"render" | "source">(
-    isRenderableArtifact(artifact) ? "render" : "source",
+    kind === "html" ||
+      kind === "markdown" ||
+      kind === "image" ||
+      kind === "pdf" ||
+      kind === "video"
+      ? "render"
+      : "source",
   );
+  const [pathCopied, setPathCopied] = useState(false);
+
+  useEffect(() => {
+    setView(
+      kind === "html" ||
+        kind === "markdown" ||
+        kind === "image" ||
+        kind === "pdf" ||
+        kind === "video"
+        ? "render"
+        : "source",
+    );
+  }, [artifactId, kind]);
 
   useEffect(() => {
     let cancelled = false;
+    let accumulated: string | null = null;
     setLoading(true);
     setError(null);
     setResult(null);
 
-    const readChunk = (offset: number): Promise<void> =>
-      runtime
-        .request("artifact/read", { artifactId: artifact.id, offset })
-        .then((response) => {
-          if (cancelled) return;
-          setResult((current) => {
-            const chunk = response.content;
-            const content =
-              current?.content != null && chunk != null
-                ? current.content + chunk
-                : chunk;
-            return {
-              artifact,
-              content,
-              directory: response.directory,
-              truncated: response.truncated,
-            } satisfies PreviewResult;
-          });
-          setLoading(false);
-          return response.nextOffset != null
-            ? readChunk(response.nextOffset)
-            : Promise.resolve();
-        })
-        .catch((cause: unknown) => {
-          if (cancelled) return;
-          setError(cause instanceof Error ? cause.message : String(cause));
-          setLoading(false);
+    const readChunk = async (offset: number): Promise<void> => {
+      let response;
+      try {
+        response = await runtime.request("artifact/read", {
+          artifactId,
+          offset,
         });
+      } catch (cause: unknown) {
+        if (cancelled) return;
+        setError(cause instanceof Error ? cause.message : String(cause));
+        setLoading(false);
+        return;
+      }
+      if (cancelled) return;
+      if (response.content != null) {
+        accumulated =
+          accumulated === null
+            ? response.content
+            : accumulated + response.content;
+      }
+      const bounded = boundPreview(accumulated, ARTIFACT_PREVIEW_MAX_CHARS);
+      setResult({
+        content: bounded.text,
+        directory: response.directory,
+        truncated: response.truncated || bounded.truncated,
+        bounded: bounded.truncated,
+      });
+      setLoading(false);
+      // Stop at the bound (or when the server has nothing more): a huge
+      // artifact must never pull its whole body into the renderer.
+      if (
+        bounded.truncated ||
+        response.content == null ||
+        response.nextOffset == null
+      ) {
+        return;
+      }
+      return readChunk(response.nextOffset);
+    };
 
     void readChunk(0);
     return () => {
       cancelled = true;
     };
-  }, [artifact, runtime]);
+  }, [artifactId, runtime]);
 
-  const rendered = result !== null && !result.directory && isRenderableArtifact(artifact);
+  const rendered = result !== null && !result.directory && result.content !== null;
   const active = view === "render" && rendered ? "render" : "source";
+  const canToggle =
+    rendered && (kind === "html" || kind === "markdown" || kind === "image");
 
-  const renderFrame = useMemo(() => {
-    const content = result?.content;
-    if (rendered && content !== null && content !== undefined) {
-      if (artifact.mediaType.startsWith("image/") && artifact.mediaType !== "image/svg+xml") {
-        return (
-          <img
-            className={styles.artifactRender}
-            src={`data:${artifact.mediaType};base64,${content}`}
-            alt={artifact.name}
-          />
-        );
-      }
-      return (
-        <iframe
-          className={styles.artifactRender}
-          // No same-origin: generated content stays sandboxed away from the
-          // app's storage, cookies and RPC runtime.
-          sandbox="allow-scripts"
-          srcDoc={content}
-          title={t("inspector.artifacts.renderTitle", "Rendered preview")}
-        />
-      );
-    }
-    return null;
-  }, [artifact.mediaType, artifact.name, rendered, result, t]);
-
-  const copySource = async () => {
-    if (result?.content) {
+  const copyContent = async () => {
+    if (result?.content && navigator.clipboard) {
       await navigator.clipboard.writeText(result.content);
     }
+  };
+
+  const copyPath = async () => {
+    if (!navigator.clipboard) return;
+    await navigator.clipboard.writeText(artifact.storagePath);
+    setPathCopied(true);
+    window.setTimeout(() => setPathCopied(false), 1600);
   };
 
   const download = () => {
     const content = result?.content;
     if (content === null || content === undefined) return;
-    const binary =
-      artifact.mediaType.startsWith("image/") &&
-      artifact.mediaType !== "image/svg+xml";
-    const href = binary
-      ? `data:${artifact.mediaType};base64,${content}`
-      : URL.createObjectURL(new Blob([content], { type: artifact.mediaType }));
+    const plan = planArtifactDownload(artifact, content);
+    const href =
+      plan.kind === "data"
+        ? plan.href
+        : URL.createObjectURL(new Blob([plan.content], { type: plan.mimeType }));
     const anchor = document.createElement("a");
     anchor.href = href;
-    anchor.download = artifact.name;
+    anchor.download = plan.filename;
+    anchor.rel = "noopener";
     anchor.click();
-    if (!binary) URL.revokeObjectURL(href);
+    if (plan.kind === "blob") URL.revokeObjectURL(href);
   };
 
+  const renderBody = () => {
+    const content = result?.content;
+    if (!rendered || content === null || content === undefined) return null;
+    if (kind === "image") {
+      const mime = normalizeMediaType(artifact.mediaType);
+      // SVG artifacts arrive as text; every other image is base64. An
+      // `<img>` never executes SVG scripts, unlike a frame or inline node.
+      const src =
+        mime === "image/svg+xml"
+          ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(content)}`
+          : artifactDataUrl(mime, content);
+      return (
+        <img
+          className={styles.artifactRender}
+          src={src}
+          alt={artifact.name}
+        />
+      );
+    }
+    if (kind === "html") {
+      return (
+        <iframe
+          className={styles.artifactRender}
+          // Scripts only, never same-origin: generated content stays away
+          // from the app's storage, cookies, node bridge and RPC runtime.
+          sandbox={ARTIFACT_HTML_SANDBOX}
+          referrerPolicy="no-referrer"
+          srcDoc={content}
+          title={t("inspector.artifacts.renderTitle", "Rendered preview")}
+        />
+      );
+    }
+    if (kind === "markdown") {
+      return (
+        <div className={styles.artifactMarkdown}>
+          <MarkdownContent>{content}</MarkdownContent>
+        </div>
+      );
+    }
+    if (kind === "pdf") {
+      const href = artifactDataUrl("application/pdf", content);
+      return (
+        <div className={styles.artifactEmbed}>
+          <embed
+            className={styles.artifactEmbedFrame}
+            type="application/pdf"
+            src={href}
+            title={artifact.name}
+          />
+          <p className={styles.artifactNotice}>
+            {t(
+              "inspector.artifacts.pdfFallback",
+              "If the PDF does not display, open it directly:",
+            )}{" "}
+            <a
+              href={href}
+              download={sanitizeArtifactFilename(artifact.name, "application/pdf")}
+            >
+              {artifact.name}
+            </a>
+          </p>
+        </div>
+      );
+    }
+    if (kind === "video") {
+      return (
+        <video className={styles.artifactRender} controls preload="metadata">
+          <source
+            src={artifactDataUrl(artifact.mediaType, content)}
+            type={artifact.mediaType}
+          />
+          {t(
+            "inspector.artifacts.videoFallback",
+            "This video format cannot play here; download it instead.",
+          )}
+        </video>
+      );
+    }
+    return null;
+  };
+
+  const renderFrame = renderBody();
+
   return (
-    <div className={styles.artifactPreview}>
+    <div className={styles.artifactPreview} data-media-kind={kind}>
       <div className={styles.artifactPreviewBar}>
         <small>
           {artifact.mediaType}
           {artifact.byteSize !== null ? ` · ${formatBytes(artifact.byteSize)}` : ""}
         </small>
         <div className={styles.artifactPreviewActions}>
-          {rendered ? (
+          {canToggle ? (
             <div
               className={styles.artifactViewToggle}
               role="tablist"
@@ -198,15 +297,20 @@ export function ArtifactPreview({
             </div>
           ) : null}
           {result?.content ? (
-            <>
-              <button type="button" onClick={() => void copySource()}>
-                {t("inspector.artifacts.copy", "Copy")}
-              </button>
-              <button type="button" onClick={download}>
-                {t("inspector.artifacts.download", "Download")}
-              </button>
-            </>
+            <button type="button" onClick={() => void copyContent()}>
+              {t("inspector.artifacts.copy", "Copy")}
+            </button>
           ) : null}
+          {result?.content ? (
+            <button type="button" onClick={download}>
+              {t("inspector.artifacts.download", "Download")}
+            </button>
+          ) : null}
+          <button type="button" onClick={() => void copyPath()}>
+            {pathCopied
+              ? t("inspector.artifacts.pathCopied", "Path copied")
+              : t("inspector.artifacts.copyPath", "Copy path")}
+          </button>
           {onClose ? (
             <button type="button" onClick={onClose}>
               {t("inspector.artifacts.closePreview", "Close")}
@@ -233,15 +337,39 @@ export function ArtifactPreview({
             renderFrame
           ) : result.content === null ? (
             <p className={styles.artifactNotice}>
-              {t(
-                "inspector.artifacts.binary",
-                "Binary artifacts are recorded but not rendered as text.",
-              )}
+              {kind === "unknown"
+                ? t(
+                    "inspector.artifacts.unknownBinary",
+                    "No preview for {{mediaType}}. Download it, or copy its path and open it elsewhere.",
+                    { mediaType: artifact.mediaType },
+                  )
+                : t(
+                    "inspector.artifacts.binary",
+                    "Binary artifacts are recorded but not rendered as text.",
+                  )}
             </p>
           ) : (
-            <pre>{result.content}</pre>
+            <>
+              {kind === "unknown" ? (
+                <p className={styles.artifactNotice}>
+                  {t(
+                    "inspector.artifacts.unknown",
+                    "No preview for {{mediaType}}; showing its text content instead.",
+                    { mediaType: artifact.mediaType },
+                  )}
+                </p>
+              ) : null}
+              <pre>{result.content}</pre>
+            </>
           )}
-          {result.truncated ? (
+          {result.bounded ? (
+            <small role="status">
+              {t(
+                "inspector.artifacts.truncated",
+                "Preview truncated at 128 KiB.",
+              )}
+            </small>
+          ) : result.truncated ? (
             <small role="status">
               {t("inspector.artifacts.streaming", "Streaming more content…")}
             </small>

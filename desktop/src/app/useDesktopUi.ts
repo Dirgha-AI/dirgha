@@ -9,12 +9,16 @@ export type DesktopDestination =
   | "automations"
   | "skills"
   | "plugins"
+  | "extensions"
   | "mcp"
   | "agents"
+  | "wiki"
   | "science"
   | "control-plane"
+  | "enterprise"
   | "evidence"
-  | "issues";
+  | "issues"
+  | "lanes";
 export type DesktopInspectorTab =
   | "changes"
   | "files"

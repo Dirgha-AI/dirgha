@@ -1,0 +1,10 @@
+{
+  "schema": "dirgha.lab.artifact/2",
+  "artifact_id": "NOT-A-SHA256",
+  "kind": "",
+  "media_type": "application/json",
+  "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+  "bytes": -1,
+  "created_at": "not-a-timestamp",
+  "producer": "dirgha-lab-sdk"
+}
