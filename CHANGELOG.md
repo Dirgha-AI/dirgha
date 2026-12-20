@@ -168,6 +168,14 @@
 
 ### Fixed
 
+- **Spend CLI honours the global dry-run switch:** `dirgha spend` was already
+  dry-run by default, but `--apply` bypassed `DRY_RUN`. Live ledger writes now
+  go through `assertRealDispatchAllowed("spend", { override: true })` before the
+  ledger (or its key file) is opened, so `DRY_RUN=1` refuses with
+  `DRY-RUN-REFUSED` unless the operator also sets `DRY_RUN_OVERRIDE=spend`.
+  `src/cli/subcommands/spend.ts` is registered in the risky-flow inventory as a
+  dry-run-covered spend flow, with a test proving the refusal writes nothing and
+  the two-key override works.
 - **Cost property tests on fast-check 5:** `src/intelligence/__tests__/cost.properties.test.ts`
   and `src/web/__tests__/cost.properties.test.ts` now import the named
   `fast-check` exports (`import * as fc`) and await `fc.sample()`, which is
