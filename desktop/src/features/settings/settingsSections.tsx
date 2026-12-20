@@ -29,6 +29,7 @@ import {
   Gauge,
   GitBranch,
   History,
+  Keyboard,
   KeyRound,
   ListChecks,
   Puzzle,
@@ -47,6 +48,7 @@ import type {
   SkillInfo,
 } from "../../generated/app-server";
 import type { ClientRuntime } from "../../rpc/contracts";
+import { IdentitySection } from "../identity/IdentitySection";
 import { GeneralSection } from "./sections/GeneralSection";
 import { InstructionsSection } from "./sections/InstructionsSection";
 import { ModelsSection } from "./sections/ModelsSection";
@@ -54,6 +56,7 @@ import { PluginsSection } from "./sections/PluginsSection";
 import { RepositoriesSection } from "./sections/RepositoriesSection";
 import { SessionsSection } from "./sections/SessionsSection";
 import { NotificationsSection } from "./sections/NotificationsSection";
+import { KeybindingsSection } from "./sections/KeybindingsSection";
 import { SkillsSection } from "./sections/SkillsSection";
 import { unavailableSettingsSection } from "./sections/UnavailableSection";
 import { UsageSection } from "./sections/UsageSection";
@@ -74,7 +77,8 @@ export type SettingsSectionId =
   | "usage"
   | "activity"
   | "audit-log"
-  | "notifications";
+  | "notifications"
+  | "keybindings";
 
 export type SettingsGroupId = "agent" | "review" | "organization";
 
@@ -141,12 +145,6 @@ const gitPrsUnavailable = unavailableSettingsSection(
   "Git & PRs",
   "settings.unavailable.gitPrs",
   "Git and pull-request settings are not connected to Desktop yet. Repository changes are reviewed in the workspace inspector, not from Settings.",
-);
-const identityUnavailable = unavailableSettingsSection(
-  "settings.section.identityAccess",
-  "Identity & access",
-  "settings.unavailable.identityAccess",
-  "Sign-in, single sign-on, and identity-provider settings are not available in Desktop settings yet.",
 );
 const policyUnavailable = unavailableSettingsSection(
   "settings.section.policy",
@@ -271,14 +269,24 @@ const SECTIONS: readonly SettingsSection[] = [
     availability: "available",
   },
   {
+    id: "keybindings",
+    group: "organization",
+    order: 66,
+    labelKey: "settings.section.keybindings",
+    label: "Keyboard shortcuts",
+    icon: Keyboard,
+    component: KeybindingsSection,
+    availability: "available",
+  },
+  {
     id: "identity-access",
     group: "organization",
     order: 70,
     labelKey: "settings.section.identityAccess",
     label: "Identity & access",
     icon: KeyRound,
-    component: identityUnavailable,
-    availability: "unavailable",
+    component: IdentitySection,
+    availability: "available",
   },
   {
     id: "policy",

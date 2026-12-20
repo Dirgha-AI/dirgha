@@ -1,0 +1,87 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dirgha.ai/schemas/desktop-release-manifest.schema.json",
+  "title": "Dirgha Desktop release manifest",
+  "description": "Format of the signed desktop release manifest and update feed consumed by the desktop update checker. Instances are generated at release time from the verified installers; the repository ships this schema only. Artifact URLs, sha256 digests, sizes and signatures are required and validated by desktop/src/features/settings/updates/releaseManifest.ts.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "version",
+    "channel",
+    "minSupportedVersion",
+    "notesUrl",
+    "platforms"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1,
+      "description": "Manifest format version. Bump only with a validator update."
+    },
+    "version": {
+      "type": "string",
+      "description": "Semantic version of this release (no leading 'v').",
+      "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?$"
+    },
+    "channel": {
+      "type": "string",
+      "enum": ["stable", "beta"]
+    },
+    "minSupportedVersion": {
+      "type": "string",
+      "description": "Oldest installed version allowed to update directly to this release.",
+      "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?$"
+    },
+    "notesUrl": {
+      "type": "string",
+      "format": "uri",
+      "pattern": "^https://",
+      "description": "HTTPS URL of the human-readable release notes."
+    },
+    "publishedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "platforms": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": false,
+      "properties": {
+        "macos-arm64": { "$ref": "#/$defs/artifact" },
+        "macos-x64": { "$ref": "#/$defs/artifact" },
+        "windows-x64": { "$ref": "#/$defs/artifact" },
+        "linux-x64": { "$ref": "#/$defs/artifact" }
+      }
+    }
+  },
+  "$defs": {
+    "artifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["url", "sha256", "size", "signature"],
+      "properties": {
+        "url": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https://",
+          "description": "HTTPS download URL for the installer."
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-fA-F]{64}$",
+          "description": "Lowercase hex SHA-256 of the installer bytes."
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Installer size in bytes."
+        },
+        "signature": {
+          "type": "string",
+          "minLength": 16,
+          "description": "Detached updater signature over the installer bytes."
+        }
+      }
+    }
+  }
+}

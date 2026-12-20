@@ -1,0 +1,579 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`Chief of Staff digest builder > matches the engineering fixture snapshot with exact counts and links > engineering fixture digest 1`] = `
+{
+  "agentRuns": {
+    "counts": {
+      "active": 3,
+      "blocked": 0,
+      "cancelled": 1,
+      "failed": 1,
+      "queued": 1,
+      "running": 1,
+      "succeeded": 1,
+      "total": 6,
+      "waitingApproval": 1,
+    },
+    "items": [
+      {
+        "avatarId": "av_shadow",
+        "avatarName": "Shadow Engineer",
+        "blocker": null,
+        "finishedAt": null,
+        "id": "run_20261219_b",
+        "startedAt": "2026-12-19T10:10:00.000Z",
+        "status": "running",
+        "summary": "Triage failing CI",
+        "updatedAt": "2026-12-19T10:20:00.000Z",
+        "url": "https://example.test/runs/run_20261219_b",
+      },
+      {
+        "avatarId": "av_engineer",
+        "avatarName": "Dirgha Engineer",
+        "blocker": "needs approval for migration",
+        "finishedAt": null,
+        "id": "run_20261219_c",
+        "startedAt": "2026-12-19T09:50:00.000Z",
+        "status": "waiting_approval",
+        "summary": "Apply schema migration",
+        "updatedAt": "2026-12-19T10:18:00.000Z",
+        "url": "https://example.test/runs/run_20261219_c",
+      },
+      {
+        "avatarId": "av_engineer",
+        "avatarName": "Dirgha Engineer",
+        "blocker": null,
+        "finishedAt": null,
+        "id": "run_20261219_d",
+        "startedAt": null,
+        "status": "queued",
+        "summary": "Draft release notes",
+        "updatedAt": "2026-12-19T10:12:00.000Z",
+        "url": "https://example.test/runs/run_20261219_d",
+      },
+      {
+        "avatarId": "av_release",
+        "avatarName": "Release Captain",
+        "blocker": "typecheck failed in packages/control-plane",
+        "finishedAt": "2026-12-19T10:05:00.000Z",
+        "id": "run_20261219_a",
+        "startedAt": "2026-12-19T10:00:00.000Z",
+        "status": "failed",
+        "summary": "Verify release gates",
+        "updatedAt": "2026-12-19T10:05:00.000Z",
+        "url": "https://example.test/runs/run_20261219_a",
+      },
+      {
+        "avatarId": "av_release",
+        "avatarName": "Release Captain",
+        "blocker": null,
+        "finishedAt": "2026-12-18T08:20:00.000Z",
+        "id": "run_20261218_e",
+        "startedAt": "2026-12-18T08:00:00.000Z",
+        "status": "succeeded",
+        "summary": "Run smoke suite",
+        "updatedAt": "2026-12-18T08:20:00.000Z",
+        "url": "https://example.test/runs/run_20261218_e",
+      },
+      {
+        "avatarId": "av_shadow",
+        "avatarName": "Shadow Engineer",
+        "blocker": null,
+        "finishedAt": "2026-12-17T18:00:00.000Z",
+        "id": "run_20261218_f",
+        "startedAt": "2026-12-17T17:00:00.000Z",
+        "status": "cancelled",
+        "summary": "Old branch watch",
+        "updatedAt": "2026-12-17T18:00:00.000Z",
+        "url": "https://example.test/runs/run_20261218_f",
+      },
+    ],
+    "reason": null,
+    "status": "ok",
+  },
+  "approvals": {
+    "counts": {
+      "approved": 1,
+      "decided": 3,
+      "denied": 1,
+      "expired": 1,
+      "pending": 2,
+    },
+    "decided": [
+      {
+        "action": "staging",
+        "decidedAt": "2026-12-18T09:30:00.000Z",
+        "decidedBy": "user_owner",
+        "expiresAt": "2026-12-18T09:40:00.000Z",
+        "id": "ap_20261218_02",
+        "note": "Hold until migration review",
+        "requestedAt": "2026-12-18T09:10:00.000Z",
+        "status": "denied",
+        "target": "service/api",
+        "tool": "deploy",
+        "url": "https://example.test/approvals/ap_20261218_02",
+      },
+      {
+        "action": "apply_patch",
+        "decidedAt": "2026-12-18T09:00:00.000Z",
+        "decidedBy": "user_owner",
+        "expiresAt": "2026-12-18T09:20:00.000Z",
+        "id": "ap_20261218_01",
+        "note": null,
+        "requestedAt": "2026-12-18T08:50:00.000Z",
+        "status": "approved",
+        "target": "workspace/main",
+        "tool": "shell",
+        "url": "https://example.test/approvals/ap_20261218_01",
+      },
+      {
+        "action": "tag",
+        "decidedAt": "2026-12-18T08:00:00.000Z",
+        "decidedBy": null,
+        "expiresAt": "2026-12-18T08:00:00.000Z",
+        "id": "ap_20261218_03",
+        "note": "Expired before decision",
+        "requestedAt": "2026-12-18T07:30:00.000Z",
+        "status": "expired",
+        "target": "v2.2.3",
+        "tool": "shell",
+        "url": "https://example.test/approvals/ap_20261218_03",
+      },
+    ],
+    "pending": [
+      {
+        "action": "push",
+        "decidedAt": null,
+        "decidedBy": null,
+        "expiresAt": "2026-12-19T10:45:00.000Z",
+        "id": "ap_20261219_02",
+        "note": "Push fixup commit to branch",
+        "requestedAt": "2026-12-19T10:15:00.000Z",
+        "status": "pending",
+        "target": "refs/heads/fix-ci",
+        "tool": "shell",
+        "url": "https://example.test/approvals/ap_20261219_02",
+      },
+      {
+        "action": "raise_budget",
+        "decidedAt": null,
+        "decidedBy": null,
+        "expiresAt": "2026-12-19T11:05:00.000Z",
+        "id": "ap_20261219_01",
+        "note": "Raise relay budget by $5",
+        "requestedAt": "2026-12-19T10:05:00.000Z",
+        "status": "pending",
+        "target": "relay_20261219_01",
+        "tool": "avatar.relay",
+        "url": "https://example.test/approvals/ap_20261219_01",
+      },
+    ],
+    "reason": null,
+    "status": "ok",
+  },
+  "blockers": [
+    {
+      "detail": "Waiting on migration review; checks failing; changes requested",
+      "id": "PR-142",
+      "source": "pull_requests",
+      "title": "Fix CI flake in control-plane approvals",
+      "url": "https://example.test/dirgha/pull/142",
+    },
+    {
+      "detail": "typecheck failed in packages/control-plane",
+      "id": "run_20261219_a",
+      "source": "agent_runs",
+      "title": "Verify release gates",
+      "url": "https://example.test/runs/run_20261219_a",
+    },
+    {
+      "detail": "spent 3100 cents against a 3000 cent budget",
+      "id": "av_shadow",
+      "source": "usage",
+      "title": "Shadow Engineer over budget",
+      "url": "https://example.test/avatars/av_shadow",
+    },
+    {
+      "detail": "blocking open question",
+      "id": "q_101",
+      "source": "questions",
+      "title": "Which migration window should we use?",
+      "url": "https://example.test/questions/q_101",
+    },
+  ],
+  "decisionsNeeded": [
+    {
+      "detail": "Push fixup commit to branch",
+      "dueAt": "2026-12-19T10:45:00.000Z",
+      "id": "ap_20261219_02",
+      "source": "approvals",
+      "title": "shell push: refs/heads/fix-ci",
+      "url": "https://example.test/approvals/ap_20261219_02",
+    },
+    {
+      "detail": "Raise relay budget by $5",
+      "dueAt": "2026-12-19T11:05:00.000Z",
+      "id": "ap_20261219_01",
+      "source": "approvals",
+      "title": "avatar.relay raise_budget: relay_20261219_01",
+      "url": "https://example.test/approvals/ap_20261219_01",
+    },
+    {
+      "detail": "needs approval for migration",
+      "dueAt": null,
+      "id": "run_20261219_c",
+      "source": "agent_runs",
+      "title": "Apply schema migration",
+      "url": "https://example.test/runs/run_20261219_c",
+    },
+    {
+      "detail": "owner: user_owner",
+      "dueAt": null,
+      "id": "q_101",
+      "source": "questions",
+      "title": "Which migration window should we use?",
+      "url": "https://example.test/questions/q_101",
+    },
+    {
+      "detail": "owner: user_owner",
+      "dueAt": null,
+      "id": "q_103",
+      "source": "questions",
+      "title": "Approve the staged rollout percentage?",
+      "url": "https://example.test/questions/q_103",
+    },
+  ],
+  "deltas": {
+    "activeRuns": 1,
+    "baselineAt": "2026-12-18T12:00:00.000Z",
+    "budgetSpentCents": 800,
+    "openPullRequests": 1,
+    "openQuestions": 1,
+    "pendingApprovals": 1,
+    "status": "ok",
+  },
+  "generatedAt": "2026-12-19T12:00:00.000Z",
+  "kind": "dirgha.chief-of-staff.digest",
+  "pullRequests": {
+    "counts": {
+      "blocked": 1,
+      "changesRequested": 1,
+      "draft": 1,
+      "failingChecks": 1,
+      "open": 3,
+    },
+    "items": [
+      {
+        "author": "release-captain",
+        "blocker": "Waiting on migration review",
+        "checks": "failing",
+        "draft": false,
+        "id": "PR-142",
+        "number": 142,
+        "relatedRunIds": [
+          "run_20261219_a",
+        ],
+        "reviewDecision": "changes_requested",
+        "state": "open",
+        "title": "Fix CI flake in control-plane approvals",
+        "updatedAt": "2026-12-19T10:15:00.000Z",
+        "url": "https://example.test/dirgha/pull/142",
+      },
+      {
+        "author": "shadow-engineer",
+        "blocker": null,
+        "checks": "passing",
+        "draft": true,
+        "id": "PR-143",
+        "number": 143,
+        "relatedRunIds": [],
+        "reviewDecision": "review_required",
+        "state": "open",
+        "title": "Draft: tighten digest source validation",
+        "updatedAt": "2026-12-19T09:40:00.000Z",
+        "url": "https://example.test/dirgha/pull/143",
+      },
+      {
+        "author": "engineer",
+        "blocker": null,
+        "checks": "passing",
+        "draft": false,
+        "id": "PR-141",
+        "number": 141,
+        "relatedRunIds": [],
+        "reviewDecision": "approved",
+        "state": "open",
+        "title": "Document opt-in digest schedule",
+        "updatedAt": "2026-12-18T20:00:00.000Z",
+        "url": "https://example.test/dirgha/pull/141",
+      },
+    ],
+    "reason": null,
+    "status": "ok",
+  },
+  "questions": {
+    "counts": {
+      "answered": 1,
+      "blocking": 1,
+      "closed": 0,
+      "needsDecision": 2,
+      "open": 3,
+    },
+    "items": [
+      {
+        "askedBy": "release-captain",
+        "blocking": true,
+        "createdAt": "2026-12-19T10:00:00.000Z",
+        "id": "q_101",
+        "needsDecision": true,
+        "owner": "user_owner",
+        "status": "open",
+        "title": "Which migration window should we use?",
+        "updatedAt": "2026-12-19T10:20:00.000Z",
+        "url": "https://example.test/questions/q_101",
+      },
+      {
+        "askedBy": "engineer",
+        "blocking": false,
+        "createdAt": "2026-12-19T09:30:00.000Z",
+        "id": "q_103",
+        "needsDecision": true,
+        "owner": "user_owner",
+        "status": "open",
+        "title": "Approve the staged rollout percentage?",
+        "updatedAt": "2026-12-19T09:55:00.000Z",
+        "url": "https://example.test/questions/q_103",
+      },
+      {
+        "askedBy": "shadow-engineer",
+        "blocking": false,
+        "createdAt": "2026-12-19T09:55:00.000Z",
+        "id": "q_102",
+        "needsDecision": false,
+        "owner": null,
+        "status": "open",
+        "title": "Should the shadow engineer watch the release branch?",
+        "updatedAt": "2026-12-19T10:05:00.000Z",
+        "url": "https://example.test/questions/q_102",
+      },
+    ],
+    "reason": null,
+    "status": "ok",
+  },
+  "schemaVersion": "dirgha.chief-of-staff.digest.v1",
+  "sources": {
+    "agentRuns": {
+      "reason": null,
+      "status": "ok",
+    },
+    "approvals": {
+      "reason": null,
+      "status": "ok",
+    },
+    "pullRequests": {
+      "reason": null,
+      "status": "ok",
+    },
+    "questions": {
+      "reason": null,
+      "status": "ok",
+    },
+    "usage": {
+      "reason": null,
+      "status": "ok",
+    },
+  },
+  "summary": {
+    "activeRuns": 3,
+    "blockers": 4,
+    "budgetRemainingCents": 750,
+    "budgetSpentCents": 4800,
+    "budgetTotalCents": 5000,
+    "decisionsNeeded": 5,
+    "openPullRequests": 3,
+    "openQuestions": 3,
+    "pendingApprovals": 2,
+    "unavailableSources": [],
+  },
+  "usage": {
+    "items": [
+      {
+        "avatarId": "av_engineer",
+        "avatarName": "Dirgha Engineer",
+        "budgetCents": 2000,
+        "currency": "USD",
+        "overBudget": false,
+        "remainingCents": 750,
+        "spentCents": 1250,
+        "url": "https://example.test/avatars/av_engineer",
+      },
+      {
+        "avatarId": "av_release",
+        "avatarName": "Release Captain",
+        "budgetCents": 0,
+        "currency": "USD",
+        "overBudget": false,
+        "remainingCents": null,
+        "spentCents": 450,
+        "url": "https://example.test/avatars/av_release",
+      },
+      {
+        "avatarId": "av_shadow",
+        "avatarName": "Shadow Engineer",
+        "budgetCents": 3000,
+        "currency": "USD",
+        "overBudget": true,
+        "remainingCents": 0,
+        "spentCents": 3100,
+        "url": "https://example.test/avatars/av_shadow",
+      },
+    ],
+    "period": {
+      "end": "2026-12-19T12:00:00.000Z",
+      "start": "2026-12-18T12:00:00.000Z",
+    },
+    "reason": null,
+    "status": "ok",
+    "totals": {
+      "budgetedAvatars": 2,
+      "overBudgetAvatars": 1,
+      "remainingCents": 750,
+      "totalBudgetCents": 5000,
+      "totalSpentCents": 4800,
+    },
+  },
+  "window": {
+    "since": null,
+    "until": "2026-12-19T12:00:00.000Z",
+  },
+}
+`;
+
+exports[`Chief of Staff digest builder > matches the engineering fixture snapshot with exact counts and links > engineering fixture text 1`] = `
+"Chief of Staff Digest — 2026-12-19T12:00:00.000Z
+Window: all current items | until 2026-12-19T12:00:00.000Z
+Schema: dirgha.chief-of-staff.digest.v1
+
+Summary
+  Open PRs: 3
+  Active runs: 3
+  Pending approvals: 2
+  Budget: $48.00 / $50.00 (remaining $7.50)
+  Open questions: 3
+  Blockers: 4
+  Decisions needed: 5
+  Unavailable sources: none
+
+Deltas since 2026-12-18T12:00:00.000Z:
+  Open PRs: +1
+  Active runs: +1
+  Pending approvals: +1
+  Budget spend: +800 cents
+  Open questions: +1
+
+Pull requests: ok
+  3 open, 1 draft, 1 failing checks, 1 changes requested, 1 blocked
+  - PR-142 (#142) [open] Fix CI flake in control-plane approvals
+    link: https://example.test/dirgha/pull/142
+    author: release-captain; review: changes_requested; checks: failing; updated: 2026-12-19T10:15:00.000Z
+    blocker: Waiting on migration review
+    runs: run_20261219_a
+  - PR-143 (#143) [open, draft] Draft: tighten digest source validation
+    link: https://example.test/dirgha/pull/143
+    author: shadow-engineer; review: review_required; checks: passing; updated: 2026-12-19T09:40:00.000Z
+  - PR-141 (#141) [open] Document opt-in digest schedule
+    link: https://example.test/dirgha/pull/141
+    author: engineer; review: approved; checks: passing; updated: 2026-12-18T20:00:00.000Z
+
+Agent runs: ok
+  6 total, 3 active (1 running, 1 queued, 1 waiting approval), 1 succeeded, 1 failed, 0 blocked, 1 cancelled
+  - run_20261219_b [running] Shadow Engineer: Triage failing CI
+    link: https://example.test/runs/run_20261219_b
+    avatar: av_shadow; updated: 2026-12-19T10:20:00.000Z; started: 2026-12-19T10:10:00.000Z
+  - run_20261219_c [waiting_approval] Dirgha Engineer: Apply schema migration
+    link: https://example.test/runs/run_20261219_c
+    avatar: av_engineer; updated: 2026-12-19T10:18:00.000Z; started: 2026-12-19T09:50:00.000Z
+    blocker: needs approval for migration
+  - run_20261219_d [queued] Dirgha Engineer: Draft release notes
+    link: https://example.test/runs/run_20261219_d
+    avatar: av_engineer; updated: 2026-12-19T10:12:00.000Z
+  - run_20261219_a [failed] Release Captain: Verify release gates
+    link: https://example.test/runs/run_20261219_a
+    avatar: av_release; updated: 2026-12-19T10:05:00.000Z; started: 2026-12-19T10:00:00.000Z; finished: 2026-12-19T10:05:00.000Z
+    blocker: typecheck failed in packages/control-plane
+  - run_20261218_e [succeeded] Release Captain: Run smoke suite
+    link: https://example.test/runs/run_20261218_e
+    avatar: av_release; updated: 2026-12-18T08:20:00.000Z; started: 2026-12-18T08:00:00.000Z; finished: 2026-12-18T08:20:00.000Z
+  - run_20261218_f [cancelled] Shadow Engineer: Old branch watch
+    link: https://example.test/runs/run_20261218_f
+    avatar: av_shadow; updated: 2026-12-17T18:00:00.000Z; started: 2026-12-17T17:00:00.000Z; finished: 2026-12-17T18:00:00.000Z
+
+Approvals: ok
+  2 pending, 1 approved, 1 denied, 1 expired (3 decided)
+  Pending:
+  - ap_20261219_02 [pending] shell push -> refs/heads/fix-ci
+    link: https://example.test/approvals/ap_20261219_02
+    requested: 2026-12-19T10:15:00.000Z; expires: 2026-12-19T10:45:00.000Z
+    note: Push fixup commit to branch
+  - ap_20261219_01 [pending] avatar.relay raise_budget -> relay_20261219_01
+    link: https://example.test/approvals/ap_20261219_01
+    requested: 2026-12-19T10:05:00.000Z; expires: 2026-12-19T11:05:00.000Z
+    note: Raise relay budget by $5
+  Decided:
+  - ap_20261218_02 [denied] deploy staging -> service/api
+    link: https://example.test/approvals/ap_20261218_02
+    decided: 2026-12-18T09:30:00.000Z; by: user_owner
+    note: Hold until migration review
+  - ap_20261218_01 [approved] shell apply_patch -> workspace/main
+    link: https://example.test/approvals/ap_20261218_01
+    decided: 2026-12-18T09:00:00.000Z; by: user_owner
+  - ap_20261218_03 [expired] shell tag -> v2.2.3
+    link: https://example.test/approvals/ap_20261218_03
+    decided: 2026-12-18T08:00:00.000Z
+    note: Expired before decision
+
+Usage and budget: ok
+  period: 2026-12-18T12:00:00.000Z -> 2026-12-19T12:00:00.000Z
+  2 budgeted avatars; spend $48.00 / $50.00; remaining $7.50; 1 over budget
+  - Dirgha Engineer (av_engineer): $12.50 / $20.00 (remaining $7.50)
+    link: https://example.test/avatars/av_engineer
+  - Release Captain (av_release): $4.50 (no budget cap)
+    link: https://example.test/avatars/av_release
+  - Shadow Engineer (av_shadow): $31.00 / $30.00 — OVER BUDGET by $1.00
+    link: https://example.test/avatars/av_shadow
+
+Open questions: ok
+  3 open, 1 answered, 0 closed; 1 blocking, 2 need a decision
+  - q_101 [open, blocking, needs decision] Which migration window should we use?
+    link: https://example.test/questions/q_101
+    asked by: release-captain; owner: user_owner; updated: 2026-12-19T10:20:00.000Z
+  - q_103 [open, needs decision] Approve the staged rollout percentage?
+    link: https://example.test/questions/q_103
+    asked by: engineer; owner: user_owner; updated: 2026-12-19T09:55:00.000Z
+  - q_102 [open] Should the shadow engineer watch the release branch?
+    link: https://example.test/questions/q_102
+    asked by: shadow-engineer; updated: 2026-12-19T10:05:00.000Z
+
+Blockers: 4
+  - [pull_requests] PR-142: Fix CI flake in control-plane approvals — Waiting on migration review; checks failing; changes requested
+    link: https://example.test/dirgha/pull/142
+  - [agent_runs] run_20261219_a: Verify release gates — typecheck failed in packages/control-plane
+    link: https://example.test/runs/run_20261219_a
+  - [usage] av_shadow: Shadow Engineer over budget — spent 3100 cents against a 3000 cent budget
+    link: https://example.test/avatars/av_shadow
+  - [questions] q_101: Which migration window should we use? — blocking open question
+    link: https://example.test/questions/q_101
+
+Decisions needed: 5
+  - [approvals] ap_20261219_02: shell push: refs/heads/fix-ci — Push fixup commit to branch (due 2026-12-19T10:45:00.000Z)
+    link: https://example.test/approvals/ap_20261219_02
+  - [approvals] ap_20261219_01: avatar.relay raise_budget: relay_20261219_01 — Raise relay budget by $5 (due 2026-12-19T11:05:00.000Z)
+    link: https://example.test/approvals/ap_20261219_01
+  - [agent_runs] run_20261219_c: Apply schema migration — needs approval for migration
+    link: https://example.test/runs/run_20261219_c
+  - [questions] q_101: Which migration window should we use? — owner: user_owner
+    link: https://example.test/questions/q_101
+  - [questions] q_103: Approve the staged rollout percentage? — owner: user_owner
+    link: https://example.test/questions/q_103
+"
+`;

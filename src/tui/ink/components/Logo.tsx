@@ -26,6 +26,7 @@
 import * as React from 'react';
 import { Box, Text, useStdout } from 'ink';
 import { useTheme } from '../theme-context.js';
+import { isPlainEnv } from '../../theme.js';
 
 export interface LogoProps {
   version: string;
@@ -93,6 +94,12 @@ export function renderLogoString(
   version: string,
   cols: number,
 ): string {
+  // Colour-suppressed or plain environments get a clean text banner with
+  // no ANSI escapes and no box-drawing art. NO_COLOR is checked by presence
+  // (per the NO_COLOR convention) rather than by value.
+  if (isPlainEnv() || process.env['NO_COLOR'] !== undefined) {
+    return `  Dirgha Code  v${version}\n\n`;
+  }
   const skin = skinFor(themeName);
   const border = hexToAnsiFg(skin.border);
   const tag = hexToAnsiFg(skin.tag);

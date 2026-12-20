@@ -10,6 +10,7 @@ import {
   type BusyEnterBehavior,
 } from "../../../app/composerBehavior";
 import { useTranslation } from "react-i18next";
+import { SETTINGS_ANCHORS } from "../settingsAnchors";
 import styles from "../../management/ManagementWorkspace.module.css";
 
 const BEHAVIOR_LABELS: Record<BusyEnterBehavior, string> = {
@@ -21,7 +22,7 @@ export function ComposerBehaviorCard() {
   const { busyEnter, setBusyEnter } = useComposerBehavior();
   const { t } = useTranslation();
   return (
-    <section className={styles.formCard}>
+    <section id={SETTINGS_ANCHORS.composer} className={styles.formCard}>
       <header>
         <div>
           <h2>{t("settings.composer.title", "Enter behavior while busy")}</h2>
