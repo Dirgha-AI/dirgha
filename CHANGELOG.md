@@ -4,6 +4,15 @@
 
 ### Added
 
+- Desktop downloadable release readiness: a fail-closed release manifest
+  schema (`desktop/release-manifest.json`) and validator
+  (`releaseManifest.ts`) wired into the desktop update-channel policy
+  (`checkForUpdateFromManifest`, injectable fetcher, downgrade refusal,
+  channel mismatch, consent preserved), SBOM generation in the renamed
+  `.github/workflows/desktop-release.yml` (tag `desktop-v*`, matrix build,
+  checksums, draft upload), an offline `scripts/desktop-release-dry-run.mjs`
+  preflight, and `docs/desktop/RELEASE.md`.
+
 - Desktop composer pending queue with steering (peer parity with the terminal
   prompt queue): while a Turn runs, further messages are kept in a pending
   list above the composer instead of being dropped or interleaved, with
@@ -151,12 +160,20 @@
 
 ### Fixed
 
+- Desktop packaging metadata aligned at `2.2.3` (Tauri config, desktop
+  package/lock, Cargo manifest/lock), bundle icons and per-platform targets
+  declared (`dmg`/`app`, `appimage`, `nsis`), webview CSP hardened
+  (`object-src 'none'`, `base-uri 'self'`, `frame-ancestors 'none'`,
+  `form-action 'self'`, no `unsafe-eval`), and the main capability reduced to
+  least privilege (`dialog:allow-confirm` added, unused `opener`/`message`
+  grants removed). Checked-in updater config stays an empty placeholder with
+  no fake URL.
+
 - Green baseline: aligned root `typescript` to `^6.0.3` (lockfile updated) so
   `typescript-eslint@8.76.0`'s `<6.1.0` peer range resolves and `npm ci`
   succeeds in CLI CI, and fixed the desktop TypeScript baseline (complete
   Avatar computer label maps, tab-aware hunk updates in `useCodeWorkbench`,
   and complete `CodeWorkbenchController` test mock).
-
 - Desktop Settings Savvy card now reads and writes the CLI's real
   `savvy.enabled` preference in `~/.dirgha/config.json` through two new local
   app-server RPC methods (`savvy/status`, `savvy/set-enabled`), instead of a
