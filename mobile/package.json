@@ -12,7 +12,7 @@
     "ios": "cap add ios && cap sync ios",
     "open:android": "cap open android",
     "open:ios": "cap open ios",
-"test": "node --test src/approvals/*.test.ts src/push/*.test.ts && node --experimental-strip-types --test test/pairing-protocol.test.ts test/pairing-client.test.ts",
+"test": "node --test src/approvals/*.test.ts src/push/*.test.ts && node --experimental-strip-types --test test/*.test.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
