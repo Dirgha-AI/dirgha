@@ -18,6 +18,8 @@ import {
   type LabWorkcell,
 } from "../../lab-contracts/src/index.js";
 
+export * from "./authoring.js";
+
 const DEFAULT_DURATION_S = 1;
 
 type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };

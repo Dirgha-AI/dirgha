@@ -57,6 +57,12 @@ export {
   type TrustStoreKey,
   type TrustedKey,
 } from "./trust-store.js";
+export {
+  parsePrivateEd25519Key,
+  parsePublicEd25519Key,
+  signEd25519Message,
+  verifyEd25519Message,
+} from "./signing.js";
 
 export type HmacKey = string | Uint8Array;
 

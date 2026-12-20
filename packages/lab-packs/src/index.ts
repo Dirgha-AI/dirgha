@@ -16,6 +16,13 @@ import {
   type LabProtocol,
   type LabWorkcell,
 } from "../../lab-contracts/src/index.js";
+import {
+  canonicalJson,
+  parsePublicEd25519Key,
+  signEd25519Message,
+  verifyEd25519Message,
+  type Ed25519Key,
+} from "../../lab-evidence/src/index.js";
 
 export const PROTOCOL_PACK_SCHEMA = "dirgha.lab.protocol-pack/1" as const;
 export const PROTOCOL_PACK_REVIEW_SCHEMA = "dirgha.lab.protocol-pack-review/1" as const;
@@ -358,4 +365,211 @@ export function validateProtocolPackSubmission(raw: unknown): string[] {
     errors.push("rejected submissions require a failing review");
   }
   return errors;
+}
+
+export const SIGNED_PROTOCOL_PACK_SCHEMA = "dirgha.lab.protocol-pack-signed/1" as const;
+export const PROTOCOL_PACK_SIGNATURE_DOMAIN = "dirgha.lab.protocol-pack-signature/1" as const;
+export const PROTOCOL_PACK_SIGNATURE_SCHEME = "ed25519-v1" as const;
+
+export interface ProtocolPackVersionMetadata {
+  readonly pack_id: string;
+  readonly pack_version: string;
+  readonly manifest_schema: typeof PROTOCOL_PACK_SCHEMA;
+  readonly protocol_count: number;
+}
+
+export interface ProtocolPackSignature {
+  readonly scheme: typeof PROTOCOL_PACK_SIGNATURE_SCHEME;
+  readonly key_id: string | null;
+  readonly value: string;
+}
+
+export interface SignedProtocolPack {
+  readonly schema: typeof SIGNED_PROTOCOL_PACK_SCHEMA;
+  readonly format_version: 1;
+  readonly manifest: ProtocolPackManifest;
+  readonly manifest_sha256: string;
+  readonly version_metadata: ProtocolPackVersionMetadata;
+  readonly signature: ProtocolPackSignature;
+}
+
+export interface SignProtocolPackOptions {
+  readonly key: Ed25519Key;
+  readonly key_id?: string;
+}
+
+export interface VerifySignedProtocolPackOptions {
+  readonly publicKey: Ed25519Key;
+}
+
+export interface SignedProtocolPackVerification {
+  readonly ok: boolean;
+  readonly errors: readonly string[];
+  readonly manifest_sha256: string | null;
+}
+
+export type ProtocolPackSigningErrorCode = "INVALID_MANIFEST" | "INVALID_KEY_ID" | "INVALID_SIGNING_KEY";
+
+export class ProtocolPackSigningError extends Error {
+  readonly code: ProtocolPackSigningErrorCode;
+  readonly errors: readonly string[];
+
+  constructor(code: ProtocolPackSigningErrorCode, message: string, errors: readonly string[] = []) {
+    super(`${code}: ${message}${errors.length > 0 ? ` (${errors.join("; ")})` : ""}`);
+    this.name = "ProtocolPackSigningError";
+    this.code = code;
+    this.errors = [...errors];
+  }
+}
+
+function versionMetadataFor(manifest: ProtocolPackManifest): ProtocolPackVersionMetadata {
+  return {
+    pack_id: manifest.pack_id,
+    pack_version: manifest.version,
+    manifest_schema: PROTOCOL_PACK_SCHEMA,
+    protocol_count: manifest.protocols.length,
+  };
+}
+
+function signatureInput(
+  manifestSha256: string,
+  versionMetadata: ProtocolPackVersionMetadata,
+  keyId: string | null,
+): string {
+  return canonicalJson({
+    domain: PROTOCOL_PACK_SIGNATURE_DOMAIN,
+    format_version: 1,
+    manifest_sha256: manifestSha256,
+    version_metadata: versionMetadata,
+    signature: { scheme: PROTOCOL_PACK_SIGNATURE_SCHEME, key_id: keyId },
+  });
+}
+
+/**
+ * Sign a protocol pack manifest with Ed25519. The signed envelope binds the
+ * canonical manifest hash and version metadata deterministically.
+ */
+export function signProtocolPack(
+  manifest: ProtocolPackManifest,
+  options: SignProtocolPackOptions,
+): SignedProtocolPack {
+  const manifestErrors = validateProtocolPackManifest(manifest);
+  if (manifestErrors.length > 0) {
+    throw new ProtocolPackSigningError("INVALID_MANIFEST", "cannot sign an invalid protocol pack manifest", manifestErrors);
+  }
+  const keyId = options.key_id ?? null;
+  if (keyId !== null && !isNonEmptyString(keyId)) {
+    throw new ProtocolPackSigningError("INVALID_KEY_ID", "key_id must be a non-empty string when supplied");
+  }
+  let manifestSha: string;
+  try {
+    manifestSha = manifestHash(manifest);
+  } catch (error) {
+    throw new ProtocolPackSigningError("INVALID_MANIFEST", error instanceof Error ? error.message : String(error));
+  }
+  const versionMetadata = versionMetadataFor(manifest);
+  const value = signEd25519Message(signatureInput(manifestSha, versionMetadata, keyId), options.key);
+  if (value === null) {
+    throw new ProtocolPackSigningError("INVALID_SIGNING_KEY", "signing requires a valid Ed25519 private CryptoKey or PEM");
+  }
+  return {
+    schema: SIGNED_PROTOCOL_PACK_SCHEMA,
+    format_version: 1,
+    manifest,
+    manifest_sha256: manifestSha,
+    version_metadata: versionMetadata,
+    signature: { scheme: PROTOCOL_PACK_SIGNATURE_SCHEME, key_id: keyId, value },
+  };
+}
+
+/** Deterministic canonical JSON serialization of a signed pack envelope. */
+export function serializeSignedProtocolPack(pack: SignedProtocolPack): string {
+  return canonicalJson(pack);
+}
+
+/** Structural validation of a signed pack envelope (no signature check). */
+export function validateSignedProtocolPack(raw: unknown): string[] {
+  if (!isRecord(raw)) return ["signed pack must be an object"];
+  const errors: string[] = [];
+  if (raw.schema !== SIGNED_PROTOCOL_PACK_SCHEMA) errors.push(`schema must be ${SIGNED_PROTOCOL_PACK_SCHEMA}`);
+  if (raw.format_version !== 1) errors.push("format_version must be 1");
+  if (!isRecord(raw.manifest)) errors.push("manifest must be an object");
+  if (!isSha256(raw.manifest_sha256)) errors.push("manifest_sha256 must be lowercase sha256 hex");
+  if (!isRecord(raw.version_metadata)) {
+    errors.push("version_metadata must be an object");
+  } else {
+    const metadata = raw.version_metadata;
+    if (!isNonEmptyString(metadata.pack_id)) errors.push("version_metadata.pack_id must be a non-empty string");
+    if (!isNonEmptyString(metadata.pack_version)) errors.push("version_metadata.pack_version must be a non-empty string");
+    if (metadata.manifest_schema !== PROTOCOL_PACK_SCHEMA) errors.push(`version_metadata.manifest_schema must be ${PROTOCOL_PACK_SCHEMA}`);
+    if (typeof metadata.protocol_count !== "number" || !Number.isInteger(metadata.protocol_count) || metadata.protocol_count < 1) {
+      errors.push("version_metadata.protocol_count must be a positive integer");
+    }
+  }
+  if (!isRecord(raw.signature)) {
+    errors.push("signature must be an object");
+  } else {
+    const signature = raw.signature;
+    if (signature.scheme !== PROTOCOL_PACK_SIGNATURE_SCHEME) errors.push(`signature.scheme must be ${PROTOCOL_PACK_SIGNATURE_SCHEME}`);
+    if (signature.key_id !== null && !isNonEmptyString(signature.key_id)) errors.push("signature.key_id must be null or a non-empty string");
+    if (typeof signature.value !== "string" || signature.value.length === 0) errors.push("signature.value must be a non-empty string");
+  }
+  return errors;
+}
+
+function failVerification(errors: readonly string[], manifestSha256: string | null = null): SignedProtocolPackVerification {
+  return { ok: false, errors: [...errors], manifest_sha256: manifestSha256 };
+}
+
+/**
+ * Verify a signed protocol pack envelope fail-closed. Rejects tampered
+ * manifests, mismatched version metadata, malformed signatures, and wrong keys.
+ */
+export function verifySignedProtocolPack(
+  raw: unknown,
+  options: VerifySignedProtocolPackOptions,
+): SignedProtocolPackVerification {
+  try {
+    const shapeErrors = validateSignedProtocolPack(raw);
+    if (shapeErrors.length > 0) return failVerification(shapeErrors.map((error) => `INVALID_SIGNED_PACK: ${error}`));
+    const pack = raw as SignedProtocolPack;
+
+    const manifestErrors = validateProtocolPackManifest(pack.manifest);
+    if (manifestErrors.length > 0) {
+      return failVerification(manifestErrors.map((error) => `INVALID_MANIFEST: ${error}`));
+    }
+    let expectedManifestSha: string;
+    try {
+      expectedManifestSha = manifestHash(pack.manifest);
+    } catch (error) {
+      return failVerification([`INVALID_MANIFEST: ${error instanceof Error ? error.message : String(error)}`]);
+    }
+    const errors: string[] = [];
+    if (pack.manifest_sha256 !== expectedManifestSha) {
+      errors.push("MANIFEST_HASH_MISMATCH: manifest_sha256 does not match canonical manifest JSON");
+    }
+    const expectedMetadata = versionMetadataFor(pack.manifest);
+    const metadata = pack.version_metadata;
+    if (
+      metadata.pack_id !== expectedMetadata.pack_id ||
+      metadata.pack_version !== expectedMetadata.pack_version ||
+      metadata.manifest_schema !== expectedMetadata.manifest_schema ||
+      metadata.protocol_count !== expectedMetadata.protocol_count
+    ) {
+      errors.push("VERSION_METADATA_MISMATCH: version_metadata does not match the manifest");
+    }
+    if (parsePublicEd25519Key(options?.publicKey) === null) {
+      errors.push("INVALID_PUBLIC_KEY: verification requires a valid Ed25519 public CryptoKey or PEM");
+    } else {
+      const input = signatureInput(expectedManifestSha, expectedMetadata, pack.signature.key_id);
+      if (!verifyEd25519Message(input, pack.signature.value, options.publicKey)) {
+        errors.push("INVALID_SIGNATURE: Ed25519 signature verification failed");
+      }
+    }
+    return errors.length === 0
+      ? { ok: true, errors: [], manifest_sha256: expectedManifestSha }
+      : failVerification(errors, expectedManifestSha);
+  } catch (error) {
+    return failVerification([`VERIFICATION_FAILED: ${error instanceof Error ? error.message : String(error)}`]);
+  }
 }
