@@ -19,6 +19,7 @@ import type {
   RunnerApi,
   RunnerAvatar,
   RunnerExecutor,
+  RunWaitDto,
 } from "../src/runner/types.ts";
 import { DurableRunner, HttpRunnerApi, LeaseConflictError } from "../src/runner/worker.ts";
 
@@ -62,6 +63,18 @@ class FakeApi implements RunnerApi {
   heartbeats: { runId: string; leaseToken: string; extendMs: number }[] = [];
   checkpoints: { runId: string; leaseToken: string; seq: number; state: unknown }[] = [];
   completes: { runId: string; leaseToken: string; body: CompleteBody }[] = [];
+  waits: {
+    runId: string;
+    leaseToken: string;
+    body: {
+      signal?: string;
+      kind?: "signal" | "approval";
+      approvalId?: string;
+      expiresInMs?: number;
+      payload?: unknown;
+    };
+  }[] = [];
+  waitConflict = false;
   avatar: RunnerAvatar | null = null;
   avatarStatuses: { avatarId: string; status: "working" | "idle" }[] = [];
   memories: { avatarId: string; content: string; category: "fact" | "decision" }[] = [];
@@ -140,6 +153,39 @@ class FakeApi implements RunnerApi {
     this.completes.push({ runId, leaseToken, body });
     this.events.push(`complete:${body.status}`);
     if (this.completeConflict) throw new LeaseConflictError("lease_conflict");
+  }
+
+  async waitForSignal(
+    runId: string,
+    leaseToken: string,
+    body: {
+      signal?: string;
+      kind?: "signal" | "approval";
+      approvalId?: string;
+      expiresInMs?: number;
+      payload?: unknown;
+    },
+  ): Promise<{ run: AutomationRunDto; wait: RunWaitDto }> {
+    this.calls.push({ method: "waitForSignal", args: [runId, leaseToken, body] });
+    this.waits.push({ runId, leaseToken, body });
+    this.events.push("wait");
+    if (this.waitConflict) throw new LeaseConflictError("lease_conflict");
+    const wait: RunWaitDto = {
+      id: "await_1",
+      runId,
+      workspaceId: "ws_1",
+      signal: body.signal ?? (body.approvalId ? `approval:${body.approvalId}` : "approval"),
+      kind: body.kind ?? (body.approvalId ? "approval" : "signal"),
+      approvalId: body.approvalId ?? null,
+      status: "waiting",
+      resolution: null,
+      payload: body.payload ?? {},
+      result: null,
+      expiresAt: "2026-12-18T01:01:01.000Z",
+      createdAt: "2026-12-18T00:00:02.000Z",
+      resolvedAt: null,
+    };
+    return { run: { ...(this.run as AutomationRunDto), status: "waiting" }, wait };
   }
 
   async getAvatar(avatarId: string): Promise<RunnerAvatar | null> {
@@ -598,7 +644,7 @@ describe("DurableRunner avatar, runner registry, memory and durable waits", () =
     assert.equal(longOutput.memories[0].category, "fact");
   });
 
-  it("treats approval_required as a durable waiting retry with a waiting checkpoint", async () => {
+  it("parks approval_required as a durable wait without burning an attempt", async () => {
     const api = new FakeApi();
     api.run = makeRun({ attempt: 1, maxAttempts: 3 });
     const executor = new FakeExecutor(async () => ({
@@ -608,62 +654,63 @@ describe("DurableRunner avatar, runner registry, memory and durable waits", () =
       retryAfterMs: 45_000,
     }));
 
-    const retried = await makeRunner(api, executor, { autoRegister: false }).runOnce();
-    assert.deepEqual(retried, {
-      outcome: "retried",
+    const waited = await makeRunner(api, executor, { autoRegister: false }).runOnce();
+    assert.deepEqual(waited, {
+      outcome: "waiting",
       runId: "arun_1",
       attempt: 1,
-      error: "approval needed",
-      errorClass: "approval_required",
+      waitId: "await_1",
+      signal: "approval",
+      expiresAt: "2026-12-18T01:01:01.000Z",
     });
     assert.deepEqual(api.checkpoints.map((cp) => cp.seq), [1, 2]);
-    assert.deepEqual(api.checkpoints[1].state, { phase: "waiting", errorClass: "approval_required" });
-    assert.deepEqual(api.completes[0].body, {
-      status: "failed",
-      error: "approval needed",
+    assert.deepEqual(api.checkpoints[1].state, {
+      phase: "waiting",
       errorClass: "approval_required",
-      retryable: true,
-      retryAfterMs: 45_000,
+      signal: "approval",
+    });
+    assert.equal(api.completes.length, 0, "waiting must not complete as a failure");
+    assert.equal(api.waits.length, 1);
+    assert.deepEqual(api.waits[0].body, {
+      signal: "approval",
+      kind: "signal",
+      expiresInMs: 45_000,
+      payload: { error: "approval needed" },
     });
 
     const atMax = new FakeApi();
     atMax.run = makeRun({ attempt: 3, maxAttempts: 3 });
     const terminal = await makeRunner(atMax, executor, { autoRegister: false }).runOnce();
-    assert.deepEqual(terminal, {
-      outcome: "failed",
-      runId: "arun_1",
-      attempt: 3,
-      error: "approval needed",
-      errorClass: "approval_required",
-    });
-    assert.equal(atMax.completes[0].body.retryable, true);
-    assert.equal(atMax.completes[0].body.errorClass, "approval_required");
+    assert.equal(terminal.outcome, "waiting", "a wait never fails the run even at max_attempts");
+    assert.equal(atMax.completes.length, 0);
+    assert.equal(atMax.waits.length, 1);
 
     const minimal = new FakeApi();
     minimal.run = makeRun({ attempt: 2, maxAttempts: 3 });
-    const bareExecutor = new FakeExecutor(async () => ({ status: "failed", errorClass: "approval_required" }));
-    const minimalOutcome = await makeRunner(minimal, bareExecutor, { autoRegister: false }).runOnce();
-    assert.deepEqual(minimalOutcome, {
-      outcome: "retried",
-      runId: "arun_1",
-      attempt: 2,
-      error: "approval_required",
-      errorClass: "approval_required",
-    });
-    assert.deepEqual(minimal.completes[0].body, {
+    const bareExecutor = new FakeExecutor(async () => ({
       status: "failed",
-      error: "approval_required",
       errorClass: "approval_required",
-      retryable: true,
-    });
-    assert.equal(minimal.completes[0].body.retryAfterMs, undefined);
+      approvalId: "apr_1",
+    }));
+    const minimalOutcome = await makeRunner(minimal, bareExecutor, { autoRegister: false }).runOnce();
+    assert.equal(minimalOutcome.outcome, "waiting");
+    assert.equal(minimalOutcome.outcome === "waiting" ? minimalOutcome.signal : "", "approval:apr_1");
+    assert.equal(minimal.waits[0].body.kind, "approval");
+    assert.equal(minimal.waits[0].body.approvalId, "apr_1");
+    assert.equal(minimal.waits[0].body.expiresInMs, 3_600_000);
 
     const conflicted = new FakeApi();
     conflicted.run = makeRun({ attempt: 1, maxAttempts: 3 });
     conflicted.conflictOnCheckpointSeq = 2;
     const conflictOutcome = await makeRunner(conflicted, executor, { autoRegister: false }).runOnce();
-    assert.equal(conflictOutcome.outcome, "retried");
-    assert.equal(conflicted.completes.length, 1);
+    assert.equal(conflictOutcome.outcome, "waiting");
+    assert.equal(conflicted.completes.length, 0);
+
+    const waitConflict = new FakeApi();
+    waitConflict.run = makeRun({ attempt: 1, maxAttempts: 3 });
+    waitConflict.waitConflict = true;
+    const leaseOutcome = await makeRunner(waitConflict, executor, { autoRegister: false }).runOnce();
+    assert.deepEqual(leaseOutcome, { outcome: "lease_conflict", runId: "arun_1" });
   });
 
   it("swallows avatar, memory and runner-heartbeat failures without failing the run", async () => {
@@ -1111,6 +1158,7 @@ describe("HttpRunnerApi", () => {
       role: "Captain",
       instructions: "check gates",
       model: "m1",
+      roleModels: {},
       status: "idle",
     });
     assert.equal(await api.getAvatar("avt_missing"), null);
@@ -1205,7 +1253,7 @@ describe("HttpRunnerApi", () => {
     const api = new HttpRunnerApi({ baseUrl: "http://cp.local", workspaceId: "ws_1", token: "tok-1", fetchImpl });
 
     const leg = await api.getRelayLeg("arun_1");
-    assert.deepEqual(leg, relayLeg);
+    assert.deepEqual(leg, { ...relayLeg, roleModels: {} });
     assert.equal(await api.getRelayLeg("arun_plain"), null);
     assert.equal(await api.getRelayLeg("arun_missing"), null);
 

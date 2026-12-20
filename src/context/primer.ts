@@ -18,8 +18,8 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, parse, resolve } from "node:path";
 import { maybeInitKb } from "./kb-init.js";
+import { PROJECT_MEMORY_FILES as PRIMER_FILES } from "./project-memory.js";
 
-const PRIMER_FILES = ["DIRGHA.md", "CLAUDE.md", "AGENTS.md"];
 const PRIMER_CAP_BYTES = 8_000;
 const MAX_PARENT_WALK = 6;
 
@@ -179,12 +179,13 @@ export function sessionTitleInstruction(): string {
  *
  *   1. soul          — who dirgha is and how it should behave
  *   2. modePreamble  — act/plan/verify/ask gates
- *   3. project primer — DIRGHA.md / CLAUDE.md
- *   4. ledgerContext — cross-session memory (digest + recent entries)
- *   5. kbContext     — top-K KB articles relevant to the current turn
- *   6. gitState      — workspace snapshot (interactive only)
- *   7. userSystem    — caller-supplied --system flag (escape hatch)
- *   8. firstTurn     — session title instruction (only on first turn)
+ *   3. project primer — DIRGHA.md / CLAUDE.md / AGENTS.md
+ *   4. autoMemory    — opt-in cross-session notes (when enabled)
+ *   5. ledgerContext — cross-session memory (digest + recent entries)
+ *   6. kbContext     — top-K KB articles relevant to the current turn
+ *   7. gitState      — workspace snapshot (interactive only)
+ *   8. userSystem    — caller-supplied --system flag (escape hatch)
+ *   9. firstTurn     — session title instruction (only on first turn)
  *
  * Empty sections drop out — no leading/trailing blank lines.
  */
@@ -192,6 +193,7 @@ export function composeSystemPrompt(parts: {
   soul?: string;
   modePreamble: string;
   primer?: string;
+  autoMemoryContext?: string;
   ledgerContext?: string;
   kbContext?: string;
   gitState?: string;
@@ -210,6 +212,9 @@ export function composeSystemPrompt(parts: {
     sections.push(
       `<project_primer>\n${parts.primer.trim()}\n</project_primer>`,
     );
+  }
+  if (parts.autoMemoryContext && parts.autoMemoryContext.trim()) {
+    sections.push(parts.autoMemoryContext.trim());
   }
   if (parts.ledgerContext && parts.ledgerContext.trim()) {
     sections.push(parts.ledgerContext.trim());

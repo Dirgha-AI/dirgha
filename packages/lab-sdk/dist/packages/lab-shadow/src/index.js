@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import { CAMPAIGN_MANIFEST_SCHEMA, validateCompiledProtocol, validateProtocol, validateWorkcell, } from "../../lab-contracts/src/index.js";
 import { compileProtocol } from "../../lab-compiler/src/index.js";
-import { CampaignEvidence, verifyCampaignBundle } from "../../lab-evidence/src/index.js";
+import { CampaignEvidence, verificationKeyForSeal, verifyCampaignBundle } from "../../lab-evidence/src/index.js";
 import { simulateCompiledProtocol } from "../../lab-sim/src/index.js";
 function canonicalJson(value) {
     if (value === null || typeof value !== "object")
@@ -103,13 +103,14 @@ export class ShadowWorkcell {
                 evidence.append("resource_reserved", { reservation_id: reservationId });
             }
             evidence.attachArtifact({ sha256: digest(simulation), media_type: "application/json" });
-            const seal = input.seal ?? { scheme: "unsigned-dev" };
+            const seal = input.seal ?? { scheme: "ed25519-v1" };
             evidence.seal(seal);
             const bundle = evidence.toBundle();
+            const verificationKey = verificationKeyForSeal(seal);
             const verification = verifyCampaignBundle(bundle, {
                 allowUnsigned: seal.scheme === "unsigned-dev",
                 ...(seal.scheme === "hmac-sha256-dev" ? { hmacKey: seal.key } : {}),
-                ...(seal.scheme === "ed25519-v1" ? { publicKey: seal.key } : {}),
+                ...(seal.scheme === "ed25519-v1" && verificationKey !== undefined ? { publicKey: verificationKey } : {}),
             });
             if (!verification.ok) {
                 errors.push(...verification.errors.map((error) => `evidence: ${error}`));

@@ -14,11 +14,41 @@
 
 import type { AppContext } from "../http/context.ts";
 import type { Repository } from "../db/repository.ts";
+import type { ApprovalRow } from "../types.ts";
 import { newId, randomToken, sha256Hex } from "../lib/crypto.ts";
 import { safeEqualHex } from "../http/guards.ts";
 import { nextRunAt, type AutomationTriggerType } from "./schedule.ts";
+import {
+  PRIORITY_DEFAULT,
+  PRIORITY_MAX,
+  STARVATION_STREAK_LIMIT,
+  chooseWeightedWorkspace,
+  effectivePriority,
+  nextVirtualRuntime,
+  parseCapabilitiesJson,
+  requiredCapabilitiesMatch,
+  schedulerSettings,
+  updateSchedulerRuntime,
+  validateCapabilities,
+  validatePriority,
+  type SchedulerCandidate,
+} from "./scheduler.ts";
+import {
+  enqueueOutbox,
+  hashIdempotencyKey,
+  runIdempotentSync,
+  validateIdempotencyKey,
+  type OutboxRow,
+} from "./outbox.ts";
 
-export type AutomationRunStatus = "queued" | "running" | "succeeded" | "failed" | "skipped";
+export type AutomationRunStatus =
+  | "queued"
+  | "running"
+  | "waiting"
+  | "succeeded"
+  | "failed"
+  | "skipped"
+  | "cancelled";
 export type AutomationRunTrigger = "schedule" | "manual" | "webhook";
 
 export interface AutomationRow {
@@ -32,6 +62,8 @@ export interface AutomationRow {
   enabled: number;
   hookTokenHash: string | null;
   avatarId: string | null;
+  priority: number;
+  requiredCapabilities: string[];
   createdBy: string;
   createdAt: string;
   updatedAt: string;
@@ -48,6 +80,8 @@ export interface AutomationRunRow {
   runId: string | null;
   error: string | null;
   relayLegId: string | null;
+  priority: number;
+  requiredCapabilities: string[];
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
@@ -60,6 +94,41 @@ export interface AutomationRunRow {
   checkpointSeq: number;
   checkpoint: unknown;
   updatedAt: string;
+  resumeWithoutAttempt: boolean;
+  waitResult: unknown;
+}
+
+export type AutomationRunWaitKind = "signal" | "approval";
+export type AutomationRunWaitStatus = "waiting" | "resumed" | "expired" | "cancelled" | "refused";
+
+export interface AutomationRunWaitRow {
+  id: string;
+  runId: string;
+  workspaceId: string;
+  signal: string;
+  kind: AutomationRunWaitKind;
+  approvalId: string | null;
+  status: AutomationRunWaitStatus;
+  resolution: string | null;
+  payload: unknown;
+  result: unknown;
+  expiresAt: string;
+  createdAt: string;
+  resolvedAt: string | null;
+}
+
+export type AutomationRunSignalOutcome = "resumed" | "terminated" | "expired";
+
+export interface AutomationRunSignalRow {
+  id: string;
+  workspaceId: string;
+  runId: string;
+  waitId: string;
+  signal: string;
+  idempotencyKey: string;
+  payload: unknown;
+  outcome: AutomationRunSignalOutcome;
+  createdAt: string;
 }
 
 export interface AutomationRunEventRow {
@@ -106,6 +175,8 @@ function toAutomation(row: Row): AutomationRow {
     enabled: num(row.enabled),
     hookTokenHash: nullableStr(row.hook_token_hash),
     avatarId: nullableStr(row.avatar_id),
+    priority: num(row.priority ?? PRIORITY_DEFAULT),
+    requiredCapabilities: parseCapabilitiesJson(row.required_capabilities_json),
     createdBy: str(row.created_by),
     createdAt: str(row.created_at),
     updatedAt: str(row.updated_at),
@@ -125,6 +196,8 @@ function toAutomationRun(row: Row): AutomationRunRow {
     runId: nullableStr(row.run_id),
     error: nullableStr(row.error),
     relayLegId: nullableStr(row.relay_leg_id),
+    priority: num(row.priority ?? PRIORITY_DEFAULT),
+    requiredCapabilities: parseCapabilitiesJson(row.required_capabilities_json),
     createdAt,
     startedAt: nullableStr(row.started_at),
     finishedAt: nullableStr(row.finished_at),
@@ -137,6 +210,72 @@ function toAutomationRun(row: Row): AutomationRunRow {
     checkpointSeq: num(row.checkpoint_seq),
     checkpoint: parseJsonValue(row.checkpoint_json),
     updatedAt: nullableStr(row.updated_at) ?? createdAt,
+    resumeWithoutAttempt: num(row.resume_without_attempt) === 1,
+    waitResult: parseJsonValue(row.wait_result_json),
+  };
+}
+
+function toAutomationRunWait(row: Row): AutomationRunWaitRow {
+  return {
+    id: str(row.id),
+    runId: str(row.run_id),
+    workspaceId: str(row.workspace_id),
+    signal: str(row.signal),
+    kind: str(row.kind) === "approval" ? "approval" : "signal",
+    approvalId: nullableStr(row.approval_id),
+    status: str(row.status) as AutomationRunWaitStatus,
+    resolution: nullableStr(row.resolution),
+    payload: parseJsonValue(row.payload_json),
+    result: parseJsonValue(row.result_json),
+    expiresAt: str(row.expires_at),
+    createdAt: str(row.created_at),
+    resolvedAt: nullableStr(row.resolved_at),
+  };
+}
+
+function toAutomationRunSignal(row: Row): AutomationRunSignalRow {
+  return {
+    id: str(row.id),
+    workspaceId: str(row.workspace_id),
+    runId: str(row.run_id),
+    waitId: str(row.wait_id),
+    signal: str(row.signal),
+    idempotencyKey: str(row.idempotency_key),
+    payload: parseJsonValue(row.payload_json),
+    outcome: str(row.outcome) as AutomationRunSignalOutcome,
+    createdAt: str(row.created_at),
+  };
+}
+
+export function automationRunWaitDto(row: AutomationRunWaitRow): Record<string, unknown> {
+  return {
+    id: row.id,
+    runId: row.runId,
+    workspaceId: row.workspaceId,
+    signal: row.signal,
+    kind: row.kind,
+    approvalId: row.approvalId,
+    status: row.status,
+    resolution: row.resolution,
+    payload: row.payload,
+    result: row.result,
+    expiresAt: row.expiresAt,
+    createdAt: row.createdAt,
+    resolvedAt: row.resolvedAt,
+  };
+}
+
+export function automationRunSignalDto(row: AutomationRunSignalRow): Record<string, unknown> {
+  return {
+    id: row.id,
+    workspaceId: row.workspaceId,
+    runId: row.runId,
+    waitId: row.waitId,
+    signal: row.signal,
+    idempotencyKey: row.idempotencyKey,
+    payload: row.payload,
+    outcome: row.outcome,
+    createdAt: row.createdAt,
   };
 }
 
@@ -163,6 +302,8 @@ export function automationDto(row: AutomationRow): Record<string, unknown> {
     timezone: row.timezone,
     enabled: row.enabled === 1,
     avatarId: row.avatarId,
+    priority: row.priority,
+    requiredCapabilities: row.requiredCapabilities,
     createdBy: row.createdBy,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
@@ -181,6 +322,8 @@ export function automationRunDto(row: AutomationRunRow): Record<string, unknown>
     runId: row.runId,
     error: row.error,
     relayLegId: row.relayLegId,
+    priority: row.priority,
+    requiredCapabilities: row.requiredCapabilities,
     createdAt: row.createdAt,
     startedAt: row.startedAt,
     finishedAt: row.finishedAt,
@@ -193,6 +336,8 @@ export function automationRunDto(row: AutomationRunRow): Record<string, unknown>
     checkpointSeq: row.checkpointSeq,
     checkpoint: row.checkpoint,
     updatedAt: row.updatedAt,
+    resumeWithoutAttempt: row.resumeWithoutAttempt,
+    waitResult: row.waitResult,
   };
 }
 
@@ -242,18 +387,23 @@ export interface CreateAutomationInput {
   hookTokenHash: string | null;
   /** Avatar this routine runs as; null or omitted leaves it unbound. */
   avatarId?: string | null;
+  priority?: number;
+  requiredCapabilities?: string[];
   createdBy: string;
   createdAt: string;
   nextRunAt: string | null;
 }
 
 export function createAutomation(repo: Repository, input: CreateAutomationInput): AutomationRow {
+  const priority = validatePriority(input.priority ?? PRIORITY_DEFAULT);
+  const requiredCapabilities = validateCapabilities(input.requiredCapabilities ?? [], "requiredCapabilities");
   repo.db
     .prepare(
       `INSERT INTO automations
          (id, workspace_id, name, prompt, trigger_type, schedule, timezone, enabled,
-          hook_token_hash, avatar_id, created_by, created_at, updated_at, last_run_at, next_run_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, NULL, ?)`,
+          hook_token_hash, avatar_id, priority, required_capabilities_json,
+          created_by, created_at, updated_at, last_run_at, next_run_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
     )
     .run(
       input.id,
@@ -265,6 +415,8 @@ export function createAutomation(repo: Repository, input: CreateAutomationInput)
       input.timezone,
       input.hookTokenHash,
       input.avatarId ?? null,
+      priority,
+      JSON.stringify(requiredCapabilities),
       input.createdBy,
       input.createdAt,
       input.createdAt,
@@ -281,6 +433,8 @@ export interface AutomationPatch {
   nextRunAt?: string | null;
   /** undefined keeps the current binding; null clears it. */
   avatarId?: string | null;
+  priority?: number;
+  requiredCapabilities?: string[];
   updatedAt: string;
 }
 
@@ -292,11 +446,17 @@ export function updateAutomation(
 ): AutomationRow | undefined {
   const existing = automationById(repo, workspaceId, id);
   if (!existing) return undefined;
+  const priority =
+    patch.priority === undefined ? existing.priority : validatePriority(patch.priority);
+  const requiredCapabilities =
+    patch.requiredCapabilities === undefined
+      ? existing.requiredCapabilities
+      : validateCapabilities(patch.requiredCapabilities, "requiredCapabilities");
   repo.db
     .prepare(
       `UPDATE automations
           SET name = ?, prompt = ?, enabled = ?, schedule = ?, next_run_at = ?,
-              avatar_id = ?, updated_at = ?
+              avatar_id = ?, priority = ?, required_capabilities_json = ?, updated_at = ?
         WHERE id = ? AND workspace_id = ?`,
     )
     .run(
@@ -306,6 +466,8 @@ export function updateAutomation(
       patch.schedule === undefined ? existing.schedule : patch.schedule,
       patch.nextRunAt === undefined ? existing.nextRunAt : patch.nextRunAt,
       patch.avatarId === undefined ? existing.avatarId : patch.avatarId,
+      priority,
+      JSON.stringify(requiredCapabilities),
       patch.updatedAt,
       id,
       workspaceId,
@@ -330,17 +492,22 @@ export interface CreateAutomationRunInput {
   error?: string | null;
   /** Relay leg this run executes, when the run belongs to a relay loop. */
   relayLegId?: string | null;
+  priority?: number;
+  requiredCapabilities?: string[];
   createdAt: string;
   startedAt?: string | null;
   finishedAt?: string | null;
 }
 
 export function createAutomationRun(repo: Repository, input: CreateAutomationRunInput): AutomationRunRow {
+  const priority = validatePriority(input.priority ?? PRIORITY_DEFAULT);
+  const requiredCapabilities = validateCapabilities(input.requiredCapabilities ?? [], "requiredCapabilities");
   repo.db
     .prepare(
       `INSERT INTO automation_runs
-         (id, automation_id, workspace_id, status, "trigger", run_id, error, relay_leg_id, created_at, started_at, finished_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, automation_id, workspace_id, status, "trigger", run_id, error, relay_leg_id,
+          priority, required_capabilities_json, created_at, started_at, finished_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       input.id,
@@ -351,6 +518,8 @@ export function createAutomationRun(repo: Repository, input: CreateAutomationRun
       input.runId,
       input.error ?? null,
       input.relayLegId ?? null,
+      priority,
+      JSON.stringify(requiredCapabilities),
       input.createdAt,
       input.startedAt ?? null,
       input.finishedAt ?? null,
@@ -424,12 +593,45 @@ export class RunValidationError extends Error {
   }
 }
 
+export class WaitNotFoundError extends Error {
+  constructor(message = "No matching wait for this run") {
+    super(message);
+    this.name = "WaitNotFoundError";
+  }
+}
+
+export class WaitResolvedError extends Error {
+  readonly waitStatus: string;
+  constructor(message: string, waitStatus: string) {
+    super(message);
+    this.name = "WaitResolvedError";
+    this.waitStatus = waitStatus;
+  }
+}
+
+export class SignalConflictError extends Error {
+  constructor(message = "Signal idempotency key was already used for a different signal") {
+    super(message);
+    this.name = "SignalConflictError";
+  }
+}
+
+export class RunConflictError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "RunConflictError";
+  }
+}
+
 export const RUN_CHECKPOINT_MAX_BYTES = 65_536;
 export const RUN_LEASE_DEFAULT_MS = 60_000;
 export const RUN_LEASE_MIN_MS = 1_000;
 export const RUN_LEASE_MAX_MS = 3_600_000;
 export const RUN_ERROR_MAX_LENGTH = 500;
 export const RUN_ERROR_CLASS_MAX_LENGTH = 80;
+export const RUN_WAIT_DEFAULT_MS = 3_600_000;
+export const RUN_WAIT_MIN_MS = 1_000;
+export const RUN_WAIT_MAX_MS = 604_800_000;
 const RUN_RETRY_BASE_MS = 30_000;
 const RUN_RETRY_MAX_MS = 3_600_000;
 
@@ -543,7 +745,7 @@ function reclaimExpiredRunTx(repo: Repository, runId: string, nowIso: string): "
         `UPDATE automation_runs
             SET status = 'queued', next_attempt_at = ?, finished_at = NULL,
                 lease_owner = NULL, lease_token_hash = NULL, lease_expires_at = NULL,
-                heartbeat_at = NULL, updated_at = ?
+                heartbeat_at = NULL, resume_without_attempt = 0, updated_at = ?
           WHERE id = ?`,
       )
       .run(nowIso, nowIso, run.id);
@@ -575,6 +777,10 @@ export interface ClaimAutomationRunInput {
   owner: string;
   leaseMs: number;
   nowIso: string;
+  /** Runner capabilities; jobs with required capabilities only match when all are declared. */
+  capabilities?: string[];
+  /** Registered runner id in the workspace; its stored capabilities take precedence. */
+  runnerId?: string;
 }
 
 export interface ClaimAutomationRunResult {
@@ -583,11 +789,123 @@ export interface ClaimAutomationRunResult {
   event: AutomationRunEventRow;
 }
 
-export function claimAutomationRun(
+function reclaimExpiredForWorkspaceTx(repo: Repository, workspaceId: string, nowIso: string): void {
+  const stale = repo.db
+    .prepare(
+      `SELECT id FROM automation_runs
+        WHERE workspace_id = ? AND status = 'running'
+          AND lease_expires_at IS NOT NULL AND lease_expires_at <= ?
+        ORDER BY created_at ASC, rowid ASC`,
+    )
+    .all(workspaceId, nowIso) as Row[];
+  for (const row of stale) {
+    reclaimExpiredRunTx(repo, str(row.id), nowIso);
+  }
+}
+
+function countRunningForWorkspace(repo: Repository, workspaceId: string): number {
+  const row = repo.db
+    .prepare("SELECT COUNT(*) AS total FROM automation_runs WHERE workspace_id = ? AND status = 'running'")
+    .get(workspaceId) as Row;
+  return num(row.total);
+}
+
+function resolveClaimCapabilities(
   repo: Repository,
   workspaceId: string,
   input: ClaimAutomationRunInput,
-): ClaimAutomationRunResult | null {
+): string[] {
+  if (typeof input.runnerId === "string" && input.runnerId.length > 0) {
+    if (input.runnerId.length > 120) {
+      throw new RunValidationError('Field "runnerId" must be at most 120 characters');
+    }
+    const row = repo.db
+      .prepare("SELECT capabilities_json FROM runners WHERE id = ? AND workspace_id = ?")
+      .get(input.runnerId, workspaceId) as Row | undefined;
+    if (row) return parseCapabilitiesJson(row.capabilities_json);
+  }
+  return validateCapabilities(input.capabilities ?? [], "capabilities");
+}
+
+function eligibleQueuedRows(repo: Repository, workspaceId: string, nowIso: string): Row[] {
+  return repo.db
+    .prepare(
+      `SELECT rowid AS __rowid, * FROM automation_runs
+        WHERE workspace_id = ? AND status = 'queued'
+          AND (next_attempt_at IS NULL OR next_attempt_at <= ?)
+        ORDER BY priority DESC, created_at ASC, rowid ASC`,
+    )
+    .all(workspaceId, nowIso) as Row[];
+}
+
+interface RunPick {
+  raw: Row;
+  priority: number;
+  effectivePriority: number;
+  createdAt: string;
+  rowId: number;
+  hasLowerPriorityQueued: boolean;
+}
+
+function compareRunPick(a: RunPick, b: RunPick): number {
+  if (a.effectivePriority !== b.effectivePriority) return a.effectivePriority - b.effectivePriority;
+  if (a.priority !== b.priority) return a.priority - b.priority;
+  if (a.createdAt !== b.createdAt) return a.createdAt < b.createdAt ? 1 : -1;
+  return b.rowId - a.rowId;
+}
+
+function pickRunForWorkspace(
+  rows: readonly Row[],
+  capabilities: readonly string[],
+  nowMs: number,
+  priorityStreak: number,
+): RunPick | null {
+  const eligible: RunPick[] = [];
+  for (const raw of rows) {
+    const run = toAutomationRun(raw);
+    if (!requiredCapabilitiesMatch(run.requiredCapabilities, capabilities)) continue;
+    eligible.push({
+      raw,
+      priority: run.priority,
+      effectivePriority: effectivePriority(run.priority, run.createdAt, nowMs),
+      createdAt: run.createdAt,
+      rowId: num(raw.__rowid),
+      hasLowerPriorityQueued: false,
+    });
+  }
+  if (eligible.length === 0) return null;
+
+  let best = eligible[0] as RunPick;
+  for (const candidate of eligible) {
+    if (compareRunPick(candidate, best) > 0) best = candidate;
+  }
+
+  // Starvation protection: after a bounded run of higher-priority claims, the
+  // oldest queued lower-priority run is promoted ahead of the backlog.
+  if (priorityStreak >= STARVATION_STREAK_LIMIT) {
+    let oldestLower: RunPick | null = null;
+    for (const candidate of eligible) {
+      if (candidate.priority >= best.priority) continue;
+      if (
+        oldestLower === null ||
+        candidate.createdAt < oldestLower.createdAt ||
+        (candidate.createdAt === oldestLower.createdAt && candidate.rowId < oldestLower.rowId)
+      ) {
+        oldestLower = candidate;
+      }
+    }
+    if (oldestLower !== null) {
+      best = { ...oldestLower, effectivePriority: PRIORITY_MAX + 1 };
+    }
+  }
+
+  return {
+    ...best,
+    hasLowerPriorityQueued: eligible.some((candidate) => candidate.priority < best.priority),
+  };
+}
+
+function validateClaimInput(input: ClaimAutomationRunInput): number {
   const nowMs = validIsoNow(input.nowIso);
   if (!input.owner || input.owner.length > 120) {
     throw new RunValidationError('Field "owner" must be 1..120 characters');
@@ -595,63 +913,150 @@ export function claimAutomationRun(
   if (!Number.isInteger(input.leaseMs) || input.leaseMs < RUN_LEASE_MIN_MS || input.leaseMs > RUN_LEASE_MAX_MS) {
     throw new RunValidationError("leaseMs must be an integer between 1000 and 3600000");
   }
+  if (input.capabilities !== undefined) validateCapabilities(input.capabilities, "capabilities");
+  if (input.runnerId !== undefined && (typeof input.runnerId !== "string" || input.runnerId.length > 120)) {
+    throw new RunValidationError('Field "runnerId" must be at most 120 characters');
+  }
+  return nowMs;
+}
 
-  return repo.transaction(() => {
-    const stale = repo.db
-      .prepare(
-        `SELECT id FROM automation_runs
-          WHERE workspace_id = ? AND status = 'running'
-            AND lease_expires_at IS NOT NULL AND lease_expires_at <= ?
-          ORDER BY created_at ASC, rowid ASC`,
-      )
-      .all(workspaceId, input.nowIso) as Row[];
-    for (const row of stale) {
-      reclaimExpiredRunTx(repo, str(row.id), input.nowIso);
-    }
-
-    const raw = repo.db
-      .prepare(
-        `SELECT * FROM automation_runs
-          WHERE workspace_id = ? AND status = 'queued'
-            AND (next_attempt_at IS NULL OR next_attempt_at <= ?)
-          ORDER BY created_at ASC, rowid ASC
-          LIMIT 1`,
-      )
-      .get(workspaceId, input.nowIso) as Row | undefined;
-    if (!raw) return null;
-
-    const run = toAutomationRun(raw);
-    const leaseToken = randomToken(32);
-    const leaseExpiresAt = new Date(nowMs + input.leaseMs).toISOString();
-    const attempt = run.attempt + 1;
-    repo.db
-      .prepare(
-        `UPDATE automation_runs
-            SET attempt = attempt + 1, status = 'running', lease_owner = ?,
-                lease_token_hash = ?, lease_expires_at = ?, heartbeat_at = ?,
-                started_at = COALESCE(started_at, ?), error = NULL,
-                next_attempt_at = NULL, updated_at = ?
-          WHERE id = ? AND workspace_id = ?`,
-      )
-      .run(
-        input.owner,
-        sha256Hex(leaseToken),
-        leaseExpiresAt,
-        input.nowIso,
-        input.nowIso,
-        input.nowIso,
-        run.id,
-        workspaceId,
-      );
-    const event = appendRunEvent(
-      repo,
+function claimSelectedRunTx(
+  repo: Repository,
+  raw: Row,
+  workspaceId: string,
+  input: ClaimAutomationRunInput,
+  nowMs: number,
+): ClaimAutomationRunResult {
+  const run = toAutomationRun(raw);
+  const leaseToken = randomToken(32);
+  const leaseExpiresAt = new Date(nowMs + input.leaseMs).toISOString();
+  const resumed = run.resumeWithoutAttempt;
+  const attempt = resumed ? run.attempt : run.attempt + 1;
+  repo.db
+    .prepare(
+      `UPDATE automation_runs
+          SET attempt = ?, resume_without_attempt = 0, status = 'running', lease_owner = ?,
+              lease_token_hash = ?, lease_expires_at = ?, heartbeat_at = ?,
+              started_at = COALESCE(started_at, ?), error = NULL,
+              next_attempt_at = NULL, updated_at = ?
+        WHERE id = ? AND workspace_id = ?`,
+    )
+    .run(
+      attempt,
+      input.owner,
+      sha256Hex(leaseToken),
+      leaseExpiresAt,
+      input.nowIso,
+      input.nowIso,
+      input.nowIso,
       run.id,
       workspaceId,
-      "claimed",
-      { owner: input.owner, attempt, leaseExpiresAt },
+    );
+  const event = appendRunEvent(
+    repo,
+    run.id,
+    workspaceId,
+    "claimed",
+    resumed
+      ? { owner: input.owner, attempt, leaseExpiresAt, resumed: true }
+      : { owner: input.owner, attempt, leaseExpiresAt },
+    input.nowIso,
+  );
+  return { run: automationRunById(repo, run.id) as AutomationRunRow, leaseToken, event };
+}
+
+export function claimAutomationRun(
+  repo: Repository,
+  workspaceId: string,
+  input: ClaimAutomationRunInput,
+): ClaimAutomationRunResult | null {
+  const nowMs = validateClaimInput(input);
+  return repo.transaction(() => {
+    reclaimExpiredForWorkspaceTx(repo, workspaceId, input.nowIso);
+    const settings = schedulerSettings(repo, workspaceId);
+    if (
+      settings.maxConcurrentRuns > 0 &&
+      countRunningForWorkspace(repo, workspaceId) >= settings.maxConcurrentRuns
+    ) {
+      return null;
+    }
+    const capabilities = resolveClaimCapabilities(repo, workspaceId, input);
+    const rows = eligibleQueuedRows(repo, workspaceId, input.nowIso);
+    const pick = pickRunForWorkspace(rows, capabilities, nowMs, settings.priorityStreak);
+    if (!pick) return null;
+    const result = claimSelectedRunTx(repo, pick.raw, workspaceId, input, nowMs);
+    updateSchedulerRuntime(
+      repo,
+      workspaceId,
+      {
+        priorityStreak: pick.hasLowerPriorityQueued ? settings.priorityStreak + 1 : 0,
+      },
       input.nowIso,
     );
-    return { run: automationRunById(repo, run.id) as AutomationRunRow, leaseToken, event };
+    return result;
+  });
+}
+
+interface FairCandidate extends SchedulerCandidate {
+  raw: Row;
+  weight: number;
+  hasLowerPriorityQueued: boolean;
+}
+
+/**
+ * Claim one run across several workspaces using priority + weighted fair
+ * scheduling. Workspaces over their concurrency cap are skipped; ties on
+ * effective priority go to the lowest weighted virtual runtime.
+ */
+export function claimFairAutomationRun(
+  repo: Repository,
+  workspaceIds: readonly string[],
+  input: ClaimAutomationRunInput,
+): ClaimAutomationRunResult | null {
+  const nowMs = validateClaimInput(input);
+  const uniqueWorkspaces = [...new Set(workspaceIds.filter((id) => typeof id === "string" && id.length > 0))];
+  if (uniqueWorkspaces.length === 0) return null;
+
+  return repo.transaction(() => {
+    const candidates: FairCandidate[] = [];
+    for (const workspaceId of uniqueWorkspaces) {
+      reclaimExpiredForWorkspaceTx(repo, workspaceId, input.nowIso);
+      const settings = schedulerSettings(repo, workspaceId);
+      if (
+        settings.maxConcurrentRuns > 0 &&
+        countRunningForWorkspace(repo, workspaceId) >= settings.maxConcurrentRuns
+      ) {
+        continue;
+      }
+      const capabilities = resolveClaimCapabilities(repo, workspaceId, input);
+      const rows = eligibleQueuedRows(repo, workspaceId, input.nowIso);
+      const pick = pickRunForWorkspace(rows, capabilities, nowMs, settings.priorityStreak);
+      if (!pick) continue;
+      candidates.push({
+        workspaceId,
+        priority: pick.priority,
+        effectivePriority: pick.effectivePriority,
+        virtualRuntime: settings.virtualRuntime,
+        raw: pick.raw,
+        weight: settings.weight,
+        hasLowerPriorityQueued: pick.hasLowerPriorityQueued,
+      });
+    }
+    const winner = chooseWeightedWorkspace(candidates);
+    if (!winner) return null;
+
+    const result = claimSelectedRunTx(repo, winner.raw, winner.workspaceId, input, nowMs);
+    const settings = schedulerSettings(repo, winner.workspaceId);
+    updateSchedulerRuntime(
+      repo,
+      winner.workspaceId,
+      {
+        virtualRuntime: nextVirtualRuntime(settings.virtualRuntime, settings.weight),
+        priorityStreak: winner.hasLowerPriorityQueued ? settings.priorityStreak + 1 : 0,
+      },
+      input.nowIso,
+    );
+    return result;
   });
 }
 
@@ -769,7 +1174,8 @@ export function completeAutomationRun(
           `UPDATE automation_runs
               SET status = 'succeeded', finished_at = ?, error = NULL,
                   next_attempt_at = NULL, lease_owner = NULL, lease_token_hash = NULL,
-                  lease_expires_at = NULL, heartbeat_at = NULL, updated_at = ?
+                  lease_expires_at = NULL, heartbeat_at = NULL, resume_without_attempt = 0,
+                  wait_result_json = NULL, updated_at = ?
             WHERE id = ? AND workspace_id = ?`,
         )
         .run(input.nowIso, input.nowIso, runId, workspaceId);
@@ -796,7 +1202,7 @@ export function completeAutomationRun(
           `UPDATE automation_runs
               SET status = 'queued', error = ?, next_attempt_at = ?, finished_at = NULL,
                   lease_owner = NULL, lease_token_hash = NULL, lease_expires_at = NULL,
-                  heartbeat_at = NULL, updated_at = ?
+                  heartbeat_at = NULL, resume_without_attempt = 0, wait_result_json = NULL, updated_at = ?
             WHERE id = ? AND workspace_id = ?`,
         )
         .run(storedError, nextAttemptAt, input.nowIso, runId, workspaceId);
@@ -816,7 +1222,7 @@ export function completeAutomationRun(
         `UPDATE automation_runs
             SET status = 'failed', error = ?, finished_at = ?, next_attempt_at = NULL,
                 lease_owner = NULL, lease_token_hash = NULL, lease_expires_at = NULL,
-                heartbeat_at = NULL, updated_at = ?
+                heartbeat_at = NULL, resume_without_attempt = 0, wait_result_json = NULL, updated_at = ?
           WHERE id = ? AND workspace_id = ?`,
       )
       .run(storedError, input.nowIso, input.nowIso, runId, workspaceId);
@@ -825,8 +1231,106 @@ export function completeAutomationRun(
   });
 }
 
+// ── idempotent run steps and side effects ──────────────────────────────────
+
+export interface RecordAutomationRunStepInput {
+  leaseToken: string;
+  idempotencyKey: string;
+  result: unknown;
+  nowIso: string;
+  ttlMs?: number;
+}
+
+/**
+ * Memoize one step result for a run under the caller's idempotency key. The
+ * first request appends a `step` event and stores the result; a duplicate key
+ * returns the prior result without appending a second event. Scoped to the run
+ * so two runs never share a key space.
+ */
+export function recordAutomationRunStep(
+  repo: Repository,
+  workspaceId: string,
+  runId: string,
+  input: RecordAutomationRunStepInput,
+): { result: unknown; replayed: boolean } {
+  validIsoNow(input.nowIso);
+  validateIdempotencyKey(input.idempotencyKey);
+  const raw = rawRunInWorkspace(repo, workspaceId, runId);
+  if (!raw) throw new AutomationRunNotFoundError();
+  assertActiveLease(raw, input.leaseToken, input.nowIso);
+
+  let requestHash: string;
+  try {
+    requestHash = sha256Hex(JSON.stringify(input.result ?? null) ?? "null");
+  } catch {
+    throw new RunValidationError('Field "result" must be JSON-serializable');
+  }
+
+  return runIdempotentSync(repo, {
+    workspaceId,
+    scope: `run_step:${runId}`,
+    key: input.idempotencyKey,
+    requestFingerprint: requestHash,
+    nowIso: input.nowIso,
+    ttlMs: input.ttlMs,
+    work: () => {
+      appendRunEvent(
+        repo,
+        runId,
+        workspaceId,
+        "step",
+        { keyHash: hashIdempotencyKey(workspaceId, input.idempotencyKey), result: input.result },
+        input.nowIso,
+      );
+      return input.result;
+    },
+  });
+}
+
+export interface EnqueueRunSideEffectInput {
+  leaseToken: string;
+  kind: string;
+  idempotencyKey: string;
+  payload?: unknown;
+  nowIso: string;
+  maxAttempts?: number;
+  availableAt?: string;
+}
+
+/**
+ * Enqueue a durable side effect for a running run. Requires the active fenced
+ * lease; a duplicate idempotency key returns the existing outbox row (and its
+ * prior result once delivered) instead of creating a second effect.
+ */
+export function enqueueAutomationRunSideEffect(
+  repo: Repository,
+  workspaceId: string,
+  runId: string,
+  input: EnqueueRunSideEffectInput,
+): { item: OutboxRow; created: boolean } {
+  validIsoNow(input.nowIso);
+  validateIdempotencyKey(input.idempotencyKey);
+  return repo.transaction(() => {
+    const raw = rawRunInWorkspace(repo, workspaceId, runId);
+    if (!raw) throw new AutomationRunNotFoundError();
+    assertActiveLease(raw, input.leaseToken, input.nowIso);
+    return enqueueOutbox(repo, {
+      workspaceId,
+      runId,
+      kind: input.kind,
+      idempotencyKey: input.idempotencyKey,
+      payload: input.payload ?? {},
+      nowIso: input.nowIso,
+      maxAttempts: input.maxAttempts,
+      availableAt: input.availableAt,
+    });
+  });
+}
+
 export function sweepExpiredAutomationRuns(repo: Repository, nowIso: string): { requeued: number; failed: number } {
   validIsoNow(nowIso);
+  expireApprovalsAndWakeWaits(repo, nowIso);
+  sweepExpiredWaits(repo, nowIso);
   const candidates = repo.db
     .prepare(
       `SELECT id FROM automation_runs
@@ -845,6 +1349,665 @@ export function sweepExpiredAutomationRuns(repo: Repository, nowIso: string): { 
     else if (outcome === "failed") failed += 1;
   }
   return { requeued, failed };
+}
+
+// ── durable waits and signals ──────────────────────────────────────────────
+
+function serializeWaitJson(value: unknown, field: string): string {
+  let serialized: string | undefined;
+  try {
+    serialized = JSON.stringify(value ?? {});
+  } catch {
+    throw new RunValidationError(`Field "${field}" must be JSON-serializable`);
+  }
+  if (serialized === undefined) {
+    throw new RunValidationError(`Field "${field}" must be JSON-serializable`);
+  }
+  if (Buffer.byteLength(serialized, "utf8") > RUN_CHECKPOINT_MAX_BYTES) {
+    throw new CheckpointTooLargeError(`${field} exceeds ${RUN_CHECKPOINT_MAX_BYTES} bytes`);
+  }
+  return serialized;
+}
+
+function waitResultJson(
+  wait: Pick<AutomationRunWaitRow, "id" | "signal" | "kind" | "approvalId">,
+  status: string,
+  payload: unknown,
+): string {
+  return JSON.stringify({
+    waitId: wait.id,
+    signal: wait.signal,
+    kind: wait.kind,
+    approvalId: wait.approvalId,
+    status,
+    payload,
+  });
+}
+
+export function automationRunWaitById(repo: Repository, id: string): AutomationRunWaitRow | undefined {
+  const row = repo.db.prepare("SELECT * FROM automation_run_waits WHERE id = ?").get(id) as Row | undefined;
+  return row ? toAutomationRunWait(row) : undefined;
+}
+
+export function listAutomationRunWaits(
+  repo: Repository,
+  workspaceId: string,
+  runId: string,
+): AutomationRunWaitRow[] {
+  const rows = repo.db
+    .prepare(
+      `SELECT * FROM automation_run_waits
+        WHERE workspace_id = ? AND run_id = ?
+        ORDER BY created_at ASC, rowid ASC`,
+    )
+    .all(workspaceId, runId) as Row[];
+  return rows.map(toAutomationRunWait);
+}
+
+export function listAutomationRunSignals(
+  repo: Repository,
+  workspaceId: string,
+  runId: string,
+): AutomationRunSignalRow[] {
+  const rows = repo.db
+    .prepare(
+      `SELECT * FROM automation_run_signals
+        WHERE workspace_id = ? AND run_id = ?
+        ORDER BY created_at ASC, rowid ASC`,
+    )
+    .all(workspaceId, runId) as Row[];
+  return rows.map(toAutomationRunSignal);
+}
+
+function signalByIdempotencyKey(
+  repo: Repository,
+  workspaceId: string,
+  idempotencyKey: string,
+): AutomationRunSignalRow | undefined {
+  const row = repo.db
+    .prepare("SELECT * FROM automation_run_signals WHERE workspace_id = ? AND idempotency_key = ?")
+    .get(workspaceId, idempotencyKey) as Row | undefined;
+  return row ? toAutomationRunSignal(row) : undefined;
+}
+
+export interface CreateAutomationRunWaitInput {
+  leaseToken: string;
+  signal?: string;
+  kind?: AutomationRunWaitKind;
+  approvalId?: string | null;
+  expiresInMs?: number;
+  payload?: unknown;
+  nowIso: string;
+}
+
+export function createAutomationRunWait(
+  repo: Repository,
+  workspaceId: string,
+  runId: string,
+  input: CreateAutomationRunWaitInput,
+): { run: AutomationRunRow; wait: AutomationRunWaitRow; event: AutomationRunEventRow } {
+  const nowMs = validIsoNow(input.nowIso);
+  const expiresInMs = input.expiresInMs ?? RUN_WAIT_DEFAULT_MS;
+  if (!Number.isInteger(expiresInMs) || expiresInMs < RUN_WAIT_MIN_MS || expiresInMs > RUN_WAIT_MAX_MS) {
+    throw new RunValidationError(
+      `expiresInMs must be an integer between ${RUN_WAIT_MIN_MS} and ${RUN_WAIT_MAX_MS}`,
+    );
+  }
+  const approvalId =
+    typeof input.approvalId === "string" && input.approvalId.trim().length > 0 ? input.approvalId.trim() : null;
+  const kind: AutomationRunWaitKind = input.kind ?? (approvalId ? "approval" : "signal");
+  if (kind !== "signal" && kind !== "approval") {
+    throw new RunValidationError('Field "kind" must be "signal" or "approval"');
+  }
+  let effectiveExpiryMs = nowMs + expiresInMs;
+  if (kind === "approval") {
+    if (!approvalId) throw new RunValidationError('Field "approvalId" is required for an approval wait');
+    const approval = repo.approvalById(approvalId);
+    if (!approval || approval.workspaceId !== workspaceId) {
+      throw new RunValidationError("Approval was not found in this workspace");
+    }
+    if (approval.status !== "pending") {
+      throw new RunValidationError(`Approval is already ${approval.status}`);
+    }
+    effectiveExpiryMs = Math.min(effectiveExpiryMs, Date.parse(approval.expiresAt));
+    if (!Number.isFinite(effectiveExpiryMs) || effectiveExpiryMs <= nowMs) {
+      throw new RunValidationError("Approval window has already closed");
+    }
+  } else if (approvalId) {
+    throw new RunValidationError('Field "approvalId" is only valid when kind is "approval"');
+  }
+  const signal = (typeof input.signal === "string" ? input.signal.trim() : approvalId ? `approval:${approvalId}` : "");
+  if (signal.length < 1 || signal.length > 200) {
+    throw new RunValidationError('Field "signal" must be 1..200 characters');
+  }
+  const payloadJson = serializeWaitJson(input.payload ?? {}, "payload");
+  const expiresAt = new Date(effectiveExpiryMs).toISOString();
+
+  return repo.transaction(() => {
+    const raw = rawRunInWorkspace(repo, workspaceId, runId);
+    if (!raw) throw new AutomationRunNotFoundError();
+    assertActiveLease(raw, input.leaseToken, input.nowIso);
+    const existing = repo.db
+      .prepare("SELECT id FROM automation_run_waits WHERE run_id = ? AND status = 'waiting'")
+      .get(runId) as Row | undefined;
+    if (existing) throw new RunConflictError("Run already has an active wait");
+
+    const waitId = newId("await");
+    repo.db
+      .prepare(
+        `INSERT INTO automation_run_waits
+           (id, run_id, workspace_id, signal, kind, approval_id, status, payload_json, expires_at, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'waiting', ?, ?, ?)`,
+      )
+      .run(waitId, runId, workspaceId, signal, kind, approvalId, payloadJson, expiresAt, input.nowIso);
+    repo.db
+      .prepare(
+        `UPDATE automation_runs
+            SET status = 'waiting', error = NULL, next_attempt_at = NULL, finished_at = NULL,
+                lease_owner = NULL, lease_token_hash = NULL, lease_expires_at = NULL,
+                heartbeat_at = NULL, resume_without_attempt = 0, wait_result_json = NULL,
+                updated_at = ?
+          WHERE id = ? AND workspace_id = ?`,
+      )
+      .run(input.nowIso, runId, workspaceId);
+    const event = appendRunEvent(
+      repo,
+      runId,
+      workspaceId,
+      "waiting",
+      { waitId, signal, kind, approvalId, expiresAt },
+      input.nowIso,
+    );
+    return {
+      run: automationRunById(repo, runId) as AutomationRunRow,
+      wait: automationRunWaitById(repo, waitId) as AutomationRunWaitRow,
+      event,
+    };
+  });
+}
+
+export interface DeliverAutomationRunSignalInput {
+  signal: string;
+  idempotencyKey: string;
+  payload?: unknown;
+  nowIso: string;
+}
+
+export interface DeliverAutomationRunSignalResult {
+  duplicate: boolean;
+  outcome: AutomationRunSignalOutcome;
+  run: AutomationRunRow;
+  wait: AutomationRunWaitRow;
+  signal: AutomationRunSignalRow;
+}
+
+export function deliverAutomationRunSignal(
+  repo: Repository,
+  workspaceId: string,
+  runId: string,
+  input: DeliverAutomationRunSignalInput,
+): DeliverAutomationRunSignalResult {
+  validIsoNow(input.nowIso);
+  const signalName = typeof input.signal === "string" ? input.signal.trim() : "";
+  if (signalName.length < 1 || signalName.length > 200) {
+    throw new RunValidationError('Field "signal" must be 1..200 characters');
+  }
+  const idempotencyKey = typeof input.idempotencyKey === "string" ? input.idempotencyKey.trim() : "";
+  if (idempotencyKey.length < 1 || idempotencyKey.length > 200) {
+    throw new RunValidationError('Field "idempotencyKey" must be 1..200 characters');
+  }
+  const payloadJson = serializeWaitJson(input.payload ?? {}, "payload");
+
+  return repo.transaction(() => {
+    const prior = signalByIdempotencyKey(repo, workspaceId, idempotencyKey);
+    if (prior) {
+      if (prior.runId !== runId || prior.signal !== signalName) {
+        throw new SignalConflictError();
+      }
+      const run = automationRunByIdInWorkspace(repo, workspaceId, runId);
+      const wait = automationRunWaitById(repo, prior.waitId);
+      if (!run || !wait) throw new AutomationRunNotFoundError();
+      return { duplicate: true, outcome: prior.outcome, run, wait, signal: prior };
+    }
+
+    const raw = rawRunInWorkspace(repo, workspaceId, runId);
+    if (!raw) throw new AutomationRunNotFoundError();
+    const activeRow = repo.db
+      .prepare(
+        `SELECT * FROM automation_run_waits
+          WHERE run_id = ? AND workspace_id = ? AND status = 'waiting'
+          ORDER BY created_at DESC, rowid DESC LIMIT 1`,
+      )
+      .get(runId, workspaceId) as Row | undefined;
+    if (!activeRow) {
+      const priorWait = repo.db
+        .prepare(
+          `SELECT * FROM automation_run_waits
+            WHERE run_id = ? AND workspace_id = ? AND signal = ?
+            ORDER BY created_at DESC, rowid DESC LIMIT 1`,
+        )
+        .get(runId, workspaceId, signalName) as Row | undefined;
+      if (priorWait) {
+        throw new WaitResolvedError(`Wait is already ${str(priorWait.status)}`, str(priorWait.status));
+      }
+      throw new WaitNotFoundError();
+    }
+    const active = toAutomationRunWait(activeRow);
+    if (active.signal !== signalName) {
+      throw new WaitNotFoundError(`Run is waiting on signal "${active.signal}"`);
+    }
+
+    const signalId = newId("asig");
+    if (input.nowIso >= active.expiresAt) {
+      const resultJson = waitResultJson(active, "expired", { decision: "expired" });
+      repo.db
+        .prepare(
+          `UPDATE automation_run_waits
+              SET status = 'expired', resolution = 'expired', resolved_at = ?, result_json = ?
+            WHERE id = ?`,
+        )
+        .run(input.nowIso, resultJson, active.id);
+      repo.db
+        .prepare(
+          `UPDATE automation_runs
+              SET status = 'queued', error = NULL, next_attempt_at = NULL, finished_at = NULL,
+                  lease_owner = NULL, lease_token_hash = NULL, lease_expires_at = NULL,
+                  heartbeat_at = NULL, resume_without_attempt = 1, wait_result_json = ?,
+                  updated_at = ?
+            WHERE id = ? AND workspace_id = ?`,
+        )
+        .run(resultJson, input.nowIso, runId, workspaceId);
+      repo.db
+        .prepare(
+          `INSERT INTO automation_run_signals
+             (id, workspace_id, run_id, wait_id, signal, idempotency_key, payload_json, outcome, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 'expired', ?)`,
+        )
+        .run(signalId, workspaceId, runId, active.id, signalName, idempotencyKey, payloadJson, input.nowIso);
+      appendRunEvent(
+        repo,
+        runId,
+        workspaceId,
+        "wait_expired",
+        { waitId: active.id, signal: active.signal, kind: active.kind, approvalId: active.approvalId, expiresAt: active.expiresAt },
+        input.nowIso,
+      );
+      return {
+        duplicate: false,
+        outcome: "expired",
+        run: automationRunById(repo, runId) as AutomationRunRow,
+        wait: automationRunWaitById(repo, active.id) as AutomationRunWaitRow,
+        signal: signalByIdempotencyKey(repo, workspaceId, idempotencyKey) as AutomationRunSignalRow,
+      };
+    }
+
+    const payload = parseJsonValue(payloadJson);
+    const resultJson = waitResultJson(active, "resumed", payload);
+    repo.db
+      .prepare(
+        `UPDATE automation_run_waits
+            SET status = 'resumed', resolution = 'signal', resolved_at = ?, result_json = ?
+          WHERE id = ?`,
+      )
+      .run(input.nowIso, resultJson, active.id);
+    repo.db
+      .prepare(
+        `UPDATE automation_runs
+            SET status = 'queued', error = NULL, next_attempt_at = NULL, finished_at = NULL,
+                lease_owner = NULL, lease_token_hash = NULL, lease_expires_at = NULL,
+                heartbeat_at = NULL, resume_without_attempt = 1, wait_result_json = ?,
+                updated_at = ?
+          WHERE id = ? AND workspace_id = ?`,
+      )
+      .run(resultJson, input.nowIso, runId, workspaceId);
+    repo.db
+      .prepare(
+        `INSERT INTO automation_run_signals
+           (id, workspace_id, run_id, wait_id, signal, idempotency_key, payload_json, outcome, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'resumed', ?)`,
+      )
+      .run(signalId, workspaceId, runId, active.id, signalName, idempotencyKey, payloadJson, input.nowIso);
+    appendRunEvent(
+      repo,
+      runId,
+      workspaceId,
+      "signaled",
+      { waitId: active.id, signal: active.signal, idempotencyKey, resolution: "signal" },
+      input.nowIso,
+    );
+    return {
+      duplicate: false,
+      outcome: "resumed",
+      run: automationRunById(repo, runId) as AutomationRunRow,
+      wait: automationRunWaitById(repo, active.id) as AutomationRunWaitRow,
+      signal: signalByIdempotencyKey(repo, workspaceId, idempotencyKey) as AutomationRunSignalRow,
+    };
+  });
+}
+
+export function sweepExpiredWaits(repo: Repository, nowIso: string): { expired: number } {
+  validIsoNow(nowIso);
+  const candidates = repo.db
+    .prepare(
+      `SELECT id FROM automation_run_waits
+        WHERE status = 'waiting' AND expires_at <= ?
+        ORDER BY created_at ASC, rowid ASC`,
+    )
+    .all(nowIso) as Row[];
+  let expired = 0;
+  for (const candidate of candidates) {
+    const didExpire = repo.transaction(() => {
+      const row = repo.db.prepare("SELECT * FROM automation_run_waits WHERE id = ?").get(str(candidate.id)) as
+        | Row
+        | undefined;
+      if (!row) return false;
+      const wait = toAutomationRunWait(row);
+      if (wait.status !== "waiting" || wait.expiresAt > nowIso) return false;
+      const resultJson = waitResultJson(wait, "expired", { decision: "expired" });
+      repo.db
+        .prepare(
+          `UPDATE automation_run_waits
+              SET status = 'expired', resolution = 'expired', resolved_at = ?, result_json = ?
+            WHERE id = ?`,
+        )
+        .run(nowIso, resultJson, wait.id);
+      const raw = repo.db
+        .prepare("SELECT * FROM automation_runs WHERE id = ? AND workspace_id = ?")
+        .get(wait.runId, wait.workspaceId) as Row | undefined;
+      if (raw && str(raw.status) === "waiting") {
+        repo.db
+          .prepare(
+            `UPDATE automation_runs
+                SET status = 'queued', error = NULL, next_attempt_at = NULL, finished_at = NULL,
+                    lease_owner = NULL, lease_token_hash = NULL, lease_expires_at = NULL,
+                    heartbeat_at = NULL, resume_without_attempt = 1, wait_result_json = ?,
+                    updated_at = ?
+              WHERE id = ? AND workspace_id = ?`,
+          )
+          .run(resultJson, nowIso, wait.runId, wait.workspaceId);
+        appendRunEvent(
+          repo,
+          wait.runId,
+          wait.workspaceId,
+          "wait_expired",
+          { waitId: wait.id, signal: wait.signal, kind: wait.kind, approvalId: wait.approvalId, expiresAt: wait.expiresAt },
+          nowIso,
+        );
+      }
+      return true;
+    });
+    if (didExpire) expired += 1;
+  }
+  return { expired };
+}
+
+function insertWakeSignal(
+  repo: Repository,
+  wait: AutomationRunWaitRow,
+  idempotencyKey: string,
+  payloadJson: string,
+  outcome: AutomationRunSignalOutcome,
+  nowIso: string,
+): void {
+  repo.db
+    .prepare(
+      `INSERT OR IGNORE INTO automation_run_signals
+         (id, workspace_id, run_id, wait_id, signal, idempotency_key, payload_json, outcome, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(newId("asig"), wait.workspaceId, wait.runId, wait.id, wait.signal, idempotencyKey, payloadJson, outcome, nowIso);
+}
+
+/**
+ * Wake runs bound to an approval: an approval resumes the run without burning
+ * an attempt, a refusal terminates it per policy, and expiry wakes the run so
+ * the executor observes the expired decision and can fail closed itself.
+ */
+export function wakeApprovalWaits(repo: Repository, approval: ApprovalRow, nowIso: string): number {
+  validIsoNow(nowIso);
+  const decision =
+    approval.status === "approved"
+      ? "approved"
+      : approval.status === "refused"
+        ? "refused"
+        : approval.status === "expired" || approval.status === "expired_unowned"
+          ? "expired"
+          : null;
+  if (!decision) return 0;
+  const rows = repo.db
+    .prepare(
+      `SELECT id FROM automation_run_waits
+        WHERE workspace_id = ? AND approval_id = ? AND status = 'waiting'
+        ORDER BY created_at ASC, rowid ASC`,
+    )
+    .all(approval.workspaceId, approval.id) as Row[];
+  let woken = 0;
+  for (const row of rows) {
+    const woke = repo.transaction(() => {
+      const waitRow = repo.db.prepare("SELECT * FROM automation_run_waits WHERE id = ?").get(str(row.id)) as
+        | Row
+        | undefined;
+      if (!waitRow) return false;
+      const wait = toAutomationRunWait(waitRow);
+      if (wait.status !== "waiting") return false;
+      const rawRun = repo.db
+        .prepare("SELECT * FROM automation_runs WHERE id = ? AND workspace_id = ?")
+        .get(wait.runId, wait.workspaceId) as Row | undefined;
+      if (!rawRun || str(rawRun.status) !== "waiting") return false;
+
+      const resultPayload = {
+        decision: decision === "approved" ? "approve" : decision === "refused" ? "refuse" : "expired",
+        approvalId: approval.id,
+        approvalStatus: approval.status,
+        decidedAt: approval.decidedAt,
+        decidedBy: approval.decidedBy,
+      };
+      const payloadJson = JSON.stringify(resultPayload);
+      if (decision === "approved") {
+        const resultJson = waitResultJson(wait, "resumed", resultPayload);
+        repo.db
+          .prepare(
+            `UPDATE automation_run_waits
+                SET status = 'resumed', resolution = 'approved', resolved_at = ?, result_json = ?
+              WHERE id = ?`,
+          )
+          .run(nowIso, resultJson, wait.id);
+        repo.db
+          .prepare(
+            `UPDATE automation_runs
+                SET status = 'queued', error = NULL, next_attempt_at = NULL, finished_at = NULL,
+                    lease_owner = NULL, lease_token_hash = NULL, lease_expires_at = NULL,
+                    heartbeat_at = NULL, resume_without_attempt = 1, wait_result_json = ?,
+                    updated_at = ?
+              WHERE id = ? AND workspace_id = ?`,
+          )
+          .run(resultJson, nowIso, wait.runId, wait.workspaceId);
+        insertWakeSignal(repo, wait, `approval:${approval.id}:approved`, payloadJson, "resumed", nowIso);
+        appendRunEvent(
+          repo,
+          wait.runId,
+          wait.workspaceId,
+          "signaled",
+          {
+            waitId: wait.id,
+            signal: wait.signal,
+            kind: "approval",
+            approvalId: approval.id,
+            resolution: "approved",
+            decision: "approve",
+          },
+          nowIso,
+        );
+        return true;
+      }
+      if (decision === "refused") {
+        const resultJson = waitResultJson(wait, "refused", resultPayload);
+        repo.db
+          .prepare(
+            `UPDATE automation_run_waits
+                SET status = 'refused', resolution = 'refused', resolved_at = ?, result_json = ?
+              WHERE id = ?`,
+          )
+          .run(nowIso, resultJson, wait.id);
+        repo.db
+          .prepare(
+            `UPDATE automation_runs
+                SET status = 'failed', error = 'approval_refused', finished_at = ?, next_attempt_at = NULL,
+                    lease_owner = NULL, lease_token_hash = NULL, lease_expires_at = NULL,
+                    heartbeat_at = NULL, resume_without_attempt = 0, wait_result_json = ?,
+                    updated_at = ?
+              WHERE id = ? AND workspace_id = ?`,
+          )
+          .run(nowIso, resultJson, nowIso, wait.runId, wait.workspaceId);
+        insertWakeSignal(repo, wait, `approval:${approval.id}:refused`, payloadJson, "terminated", nowIso);
+        appendRunEvent(
+          repo,
+          wait.runId,
+          wait.workspaceId,
+          "signaled",
+          {
+            waitId: wait.id,
+            signal: wait.signal,
+            kind: "approval",
+            approvalId: approval.id,
+            resolution: "refused",
+            decision: "refuse",
+          },
+          nowIso,
+        );
+        appendRunEvent(
+          repo,
+          wait.runId,
+          wait.workspaceId,
+          "failed",
+          { errorClass: "approval_refused", approvalId: approval.id },
+          nowIso,
+        );
+        return true;
+      }
+      const resultJson = waitResultJson(wait, "expired", resultPayload);
+      repo.db
+        .prepare(
+          `UPDATE automation_run_waits
+              SET status = 'expired', resolution = 'approval_expired', resolved_at = ?, result_json = ?
+            WHERE id = ?`,
+        )
+        .run(nowIso, resultJson, wait.id);
+      repo.db
+        .prepare(
+          `UPDATE automation_runs
+              SET status = 'queued', error = NULL, next_attempt_at = NULL, finished_at = NULL,
+                  lease_owner = NULL, lease_token_hash = NULL, lease_expires_at = NULL,
+                  heartbeat_at = NULL, resume_without_attempt = 1, wait_result_json = ?,
+                  updated_at = ?
+            WHERE id = ? AND workspace_id = ?`,
+        )
+        .run(resultJson, nowIso, wait.runId, wait.workspaceId);
+      insertWakeSignal(repo, wait, `approval:${approval.id}:expired`, payloadJson, "expired", nowIso);
+      appendRunEvent(
+        repo,
+        wait.runId,
+        wait.workspaceId,
+        "wait_expired",
+        {
+          waitId: wait.id,
+          signal: wait.signal,
+          kind: "approval",
+          approvalId: approval.id,
+          expiresAt: wait.expiresAt,
+          approvalStatus: approval.status,
+        },
+        nowIso,
+      );
+      return true;
+    });
+    if (woke) woken += 1;
+  }
+  return woken;
+}
+
+/** Expire pending approvals and wake any runs waiting on them in one call. */
+export function expireApprovalsAndWakeWaits(repo: Repository, nowIso: string): string[] {
+  validIsoNow(nowIso);
+  const expired = repo.expireApprovals(nowIso);
+  for (const id of expired) {
+    const approval = repo.approvalById(id);
+    if (approval) wakeApprovalWaits(repo, approval, nowIso);
+  }
+  return expired;
+}
+
+export interface CancelAutomationRunInput {
+  reason?: string;
+  nowIso: string;
+}
+
+export function cancelAutomationRun(
+  repo: Repository,
+  workspaceId: string,
+  runId: string,
+  input: CancelAutomationRunInput,
+): { run: AutomationRunRow; event: AutomationRunEventRow | null; wait: AutomationRunWaitRow | null } {
+  validIsoNow(input.nowIso);
+  const reasonRaw = typeof input.reason === "string" ? input.reason.trim() : "";
+  const reason = reasonRaw.length > 0 ? reasonRaw.slice(0, RUN_ERROR_MAX_LENGTH) : null;
+  return repo.transaction(() => {
+    const raw = rawRunInWorkspace(repo, workspaceId, runId);
+    if (!raw) throw new AutomationRunNotFoundError();
+    const run = toAutomationRun(raw);
+    if (run.status === "cancelled") {
+      return { run, event: null, wait: null };
+    }
+    if (run.status === "succeeded" || run.status === "failed" || run.status === "skipped") {
+      throw new RunConflictError(`Run is already ${run.status}`);
+    }
+    const waitRow = repo.db
+      .prepare("SELECT * FROM automation_run_waits WHERE run_id = ? AND workspace_id = ? AND status = 'waiting' LIMIT 1")
+      .get(runId, workspaceId) as Row | undefined;
+    let wait: AutomationRunWaitRow | null = null;
+    if (waitRow) {
+      wait = toAutomationRunWait(waitRow);
+      const resultJson = waitResultJson(wait, "cancelled", { reason });
+      repo.db
+        .prepare(
+          `UPDATE automation_run_waits
+              SET status = 'cancelled', resolution = 'cancelled', resolved_at = ?, result_json = ?
+            WHERE id = ?`,
+        )
+        .run(input.nowIso, resultJson, wait.id);
+      appendRunEvent(
+        repo,
+        runId,
+        workspaceId,
+        "wait_cancelled",
+        { waitId: wait.id, signal: wait.signal, reason },
+        input.nowIso,
+      );
+    }
+    repo.db
+      .prepare(
+        `UPDATE automation_runs
+            SET status = 'cancelled', error = ?, finished_at = ?, next_attempt_at = NULL,
+                lease_owner = NULL, lease_token_hash = NULL, lease_expires_at = NULL,
+                heartbeat_at = NULL, resume_without_attempt = 0, wait_result_json = NULL,
+                updated_at = ?
+          WHERE id = ? AND workspace_id = ?`,
+      )
+      .run(reason ?? "cancelled", input.nowIso, input.nowIso, runId, workspaceId);
+    const event = appendRunEvent(
+      repo,
+      runId,
+      workspaceId,
+      "cancelled",
+      { reason, waitId: wait?.id ?? null },
+      input.nowIso,
+    );
+    return {
+      run: automationRunById(repo, runId) as AutomationRunRow,
+      event,
+      wait: wait ? automationRunWaitById(repo, wait.id) ?? null : null,
+    };
+  });
 }
 
 // ── scheduler ──────────────────────────────────────────────────────────────
@@ -893,6 +2056,8 @@ export function runDueAutomations(ctx: AppContext, now: Date): number {
         status: "queued",
         trigger: "schedule",
         runId: null,
+        priority: fresh.priority,
+        requiredCapabilities: fresh.requiredCapabilities,
         createdAt: nowIso,
       });
       ctx.repo.db

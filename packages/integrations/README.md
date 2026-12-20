@@ -38,8 +38,9 @@ extensible to any REST/GraphQL API — and puts custody where it belongs:
 - **Zero dependencies.** Node standard library only — no npm supply chain,
   nothing to phone home. `npm install` is a no-op.
 
-Status: **v0.1 foundation** — 15 Tier-0 providers, 51 tools, HTTP + MCP + CLI
-surfaces, full test suite. See [`docs/DESIGN.md`](docs/DESIGN.md) for the
+Status: **v0.2** — 19 providers, 86 tools (including GitLab, Linear, Jira,
+Datadog, Sentry and Grafana connectors), HTTP + MCP + CLI surfaces, signed
+webhook event contract, full test suite. See [`docs/DESIGN.md`](docs/DESIGN.md) for the
 architecture and honest v0 limits, and [`docs/DISCOVERY.md`](docs/DISCOVERY.md)
 for how the catalog was found and what Tier 1 adds next.
 
@@ -56,7 +57,7 @@ openssl rand -hex 32   # -> DIRGHA_INTEGRATIONS_TOKEN
 ```bash
 export DIRGHA_INTEGRATIONS_KEY=<64 hex chars>
 export DIRGHA_INTEGRATIONS_TOKEN=<gateway token>
-npm test               # 65 tests: vault, policy, mandates, settlements, security regressions, execution, HTTP, MCP, CLI
+npm test               # vault, policy, mandates, settlements, security regressions, connectors, events, execution, HTTP, MCP, CLI
 npm start              # HTTP gateway on :8787 (PORT to override)
 ```
 
@@ -72,7 +73,7 @@ node src/cli.mjs execute github issues.create <connectionId> \
   '{"pathParams":{"owner":"acme","repo":"widgets"},"body":{"title":"Bug"}}' --approved
 ```
 
-For OAuth providers (GitHub, Slack, Google, Linear-style flows), build the
+For OAuth providers (GitHub, Slack, Google, GitLab, Linear, Jira), build the
 authorize URL, run the user through it, then exchange the code:
 
 ```bash

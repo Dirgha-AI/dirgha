@@ -11,12 +11,11 @@ import type {
 } from "../../generated/app-server";
 import type { ClientRuntime } from "../../rpc/contracts";
 import type { DesktopInspectorTab } from "../../app/useDesktopUi";
-import { confirmAction } from "../../platform/confirmAction";
 import type {
   CodeWorkbenchController,
 } from "../workbench/useCodeWorkbench";
 import { TerminalPanel } from "../workbench/TerminalPanel";
-import { useCodeWorkbench } from "../workbench/useCodeWorkbench";
+import { isTabDirty, useCodeWorkbench } from "../workbench/useCodeWorkbench";
 import { ArtifactsPanel } from "./ArtifactsPanel";
 import { ChangesPanel } from "./ChangesPanel";
 import { CheckpointsPanel } from "./CheckpointsPanel";
@@ -90,9 +89,7 @@ export function InspectorView({
 }: InspectorViewProps) {
   const { t } = useTranslation();
   const selected = items.find((item) => item.id === selectedItemId) ?? null;
-  const dirty = Boolean(
-    workbench.file && workbench.draft !== workbench.file.content,
-  );
+  const dirty = workbench.tabs.some(isTabDirty);
   const latestTurn = useMemo(
     () =>
       [...turns]
@@ -128,31 +125,15 @@ export function InspectorView({
     return () => onDirtyChange(false);
   }, [dirty, onDirtyChange]);
 
-  // Every way of opening a file goes through here: another file replaces
-  // the editor draft, so ask first.
+  // Opening another file adds or activates its tab; drafts in other tabs
+  // stay put, so no confirmation is needed here.
   const openFile = async (path: string) => {
-    if (
-      dirty &&
-      !(await confirmAction(
-        t(
-          "confirm.discardDraft.openFile",
-          "Discard the unsaved editor draft and open another file? Your edits cannot be recovered.",
-        ),
-        {
-          confirmLabel: t("confirm.discardDraft.confirm", "Discard draft"),
-        },
-      ))
-    ) {
-      return;
-    }
     await workbench.openFile(path);
   };
 
   const openChangedFile = (path: string) => {
     onTabChange("files");
-    // The file being edited is shown with its draft as it stands.
-    if (dirty && workbench.file?.path === path) return;
-    void openFile(path);
+    void workbench.openFile(path);
   };
 
   const badge = (candidate: DesktopInspectorTab): number | null => {

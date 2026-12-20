@@ -23,10 +23,34 @@
  * do something.
  */
 
-import type { SandboxAdapter, SandboxExecOptions, SandboxResult } from './iface.js';
+import type { SandboxAdapter, SandboxCapabilities, SandboxDescriptor, SandboxExecOptions, SandboxResult } from './iface.js';
+
+const WINDOWS_UNAVAILABLE_CAPABILITIES: SandboxCapabilities = {
+  fsIsolation: false,
+  networkDeny: false,
+  pidsCap: false,
+  memoryCap: false,
+  seccomp: false,
+  snapshot: false,
+};
 
 export class WindowsSandbox implements SandboxAdapter {
   readonly platform = 'windows' as const;
+  readonly tier = 'windows-unavailable' as const;
+
+  capabilities(): SandboxCapabilities {
+    return { ...WINDOWS_UNAVAILABLE_CAPABILITIES };
+  }
+
+  async describe(): Promise<SandboxDescriptor> {
+    return {
+      tier: 'windows-unavailable',
+      available: false,
+      reason:
+        'Windows containment unavailable: no JobObject or integrity-level helper has shipped',
+      capabilities: this.capabilities(),
+    };
+  }
 
   async available(): Promise<boolean> {
     // See the module comment: there is no containment to claim yet.

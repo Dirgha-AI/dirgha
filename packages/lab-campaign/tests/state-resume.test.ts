@@ -20,6 +20,11 @@ import {
   type CampaignRunState,
 } from "../src/index.js";
 
+// State/resume tests exercise campaign orchestration, not evidence crypto, so
+// they opt into the explicit development-only unsigned scheme rather than the
+// fail-closed Ed25519 default (which requires a real signing key).
+const SEAL = { scheme: "unsigned-dev" as const };
+
 const FIXED_NOW = "2026-12-19T00:00:00.000Z";
 const clock = () => new Date(FIXED_NOW);
 const tempDirs: string[] = [];
@@ -182,6 +187,7 @@ describe("persistent campaign crash-resume", () => {
       policy: "grid" as const,
       clock,
       instrument,
+      seal: SEAL,
     };
 
     const uninterrupted = await runPersistentCampaign({ ...input, statePath: uninterruptedPath });
@@ -234,6 +240,7 @@ describe("persistent campaign crash-resume", () => {
       seed: 4,
       clock,
       instrument,
+      seal: SEAL,
     };
     const first = await runPersistentCampaign({ ...input, statePath: firstPath });
 
@@ -266,6 +273,7 @@ describe("persistent campaign crash-resume", () => {
       policy: "grid" as const,
       clock,
       instrument,
+      seal: SEAL,
     };
     const uninterrupted = await runPersistentCampaign({ ...input, statePath: uninterruptedPath });
     expect(uninterrupted.report.stopped_reason).toBe("budget_cost");
@@ -304,6 +312,7 @@ describe("persistent campaign crash-resume", () => {
         return instrument(proposal);
       },
       statePath: join(dir, "zero.json"),
+      seal: SEAL,
     });
     expect(calls).toBe(0);
     expect(result.report.experiments).toEqual([]);
@@ -321,6 +330,7 @@ describe("persistent campaign crash-resume", () => {
       policy: "grid" as const,
       clock,
       instrument,
+      seal: SEAL,
     };
     const first = await runPersistentCampaign({ ...input, statePath: path });
     const again = await runPersistentCampaign({ ...input, statePath: path });

@@ -15,11 +15,11 @@ import {
   ACTION_EFFECTS,
   type ActionContext,
   type DirghaModule,
-  EvidenceBundle,
-  EvidenceReference,
-  ModuleHealth,
-  ModuleManifest,
-  VerificationResult,
+  type EvidenceBundle,
+  type EvidenceReference,
+  type ModuleHealth,
+  type ModuleManifest,
+  type VerificationResult,
 } from "../contracts.js";
 import type {
   AbundanceAuthorizationResponse,
