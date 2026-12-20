@@ -4,6 +4,18 @@
 
 ### Added
 
+- **Desktop worktree lanes:** a read-only parity surface that groups sessions
+  by worktree, shows each lane's branch/base/ahead-behind, and renders that
+  branch's pull request stack bottom-to-top with state and review state.
+  Switching a lane opens its most recent session; PR links open only reported
+  http(s) URLs. Data comes through an injectable `LanesClient` (runtime-backed
+  in the app, fake in tests); missing worktrees, duplicated branches, an
+  unread `git/status`, an unavailable PR source and malformed records are each
+  stated rather than invented. Stack order stays read-only until the app
+  server exposes a reorder method. Tests cover 320/768/1440 widths, grouping,
+  stack ordering, empty and offline states. See
+  `docs/release/desktop-worktree-lanes.md`.
+
 - CLI project knowledge surfaces under `<repo>/.dirgha/`:
   - `dirgha wiki build [--json]` writes a deterministic `.dirgha/wiki/`
     module map, architecture summary (entry points + static import edges),

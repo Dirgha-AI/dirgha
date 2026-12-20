@@ -14,7 +14,8 @@ export type DesktopDestination =
   | "science"
   | "control-plane"
   | "evidence"
-  | "issues";
+  | "issues"
+  | "lanes";
 export type DesktopInspectorTab =
   | "changes"
   | "files"
