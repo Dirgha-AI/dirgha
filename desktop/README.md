@@ -17,6 +17,34 @@ Desktop is a visual client that connects directly to the Dirgha daemon and nativ
 * **Streaming Terminal:** Embedded xterm emulator (`@xterm/xterm`) for command execution and live agent output.
 * **Lokahi Gate & Human Approvals:** Visual popups for human-in-the-loop `S2` approval tickets and irreversible action confirmations from one configured trusted approver.
 * **Provider Switcher:** Switch between supported LLM providers, BYOK endpoints, or local Ollama / GGUF models.
+* **Browser-use preview:** Inspect a localhost page in the inspector, watch the agent drive it step by step, take over or stop, and keep the console log and a screenshot artifact.
+
+---
+
+## Browser use (inspector ▸ browser)
+
+The browser tab embeds a page preview and, when a page bridge is connected,
+lets the agent drive it while you watch.
+
+* **Preview:** an iframe in the web build. The renderer is a prop
+  (`BrowserPreviewRenderer`), so tests mount a fake page and a native build can
+  swap in a webview without touching the panel.
+* **Origin policy:** only `localhost`, `*.localhost`, `127.0.0.1` and `[::1]`
+  load by default. Anything else must be named in the allowlist; a refused URL
+  shows the origin and the reason instead of a blank frame.
+* **Agent control:** while the agent is driving, a banner names the target and
+  the current step. **Take over** pauses the loop and hands you the page;
+  **Resume agent** continues. **Stop** ends the run and leaves the page loaded.
+* **Console:** messages stream from the bridge with their level; the newest
+  200 are kept.
+* **Artifacts:** Stop or Capture screenshot saves a PNG (inline base64) with the
+  URL, title, time, size, dimensions, steps run, console log and last error.
+
+The bridge contract is `BrowserBridge` in
+`src/features/browser/browserBridge.ts`. The desktop shell does not ship a
+webview bridge yet, so the tab is preview-only there and says so; the panel's
+control, console and artifact flows are exercised against a fake bridge in
+`src/features/browser/BrowserUsePanel.test.tsx`.
 
 ---
 
