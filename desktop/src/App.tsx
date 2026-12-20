@@ -16,6 +16,8 @@ import { useNavigationDrawer } from "./app/useNavigationDrawer";
 import { useComposerCommands } from "./app/useComposerCommands";
 import { useCommandKeybindings } from "./app/useCommandKeybindings";
 import { useWorkspaceController } from "./app/useWorkspaceController";
+import { useOpenInNewWindow } from "./features/windows/useOpenInNewWindow";
+import { useWindowTargetHydration } from "./features/windows/useWindowTargetHydration";
 import { RuntimeNotice } from "./components/RuntimeNotice";
 import {
   Composer,
@@ -51,7 +53,6 @@ import { TrustFolderDialog } from "./features/thread/TrustFolderDialog";
 import { OnboardingLaunchpad } from "./features/onboarding/OnboardingLaunchpad";
 import { useTranscriptMode } from "./features/thread/transcriptMode";
 import { useRecommendations } from "./features/recommendations/useRecommendations";
-import { useOpenInNewWindow } from "./features/windows/useOpenInNewWindow";
 import { SessionFolderContext } from "./features/thread/sessionFolder";
 import type { SkillInfo, ThreadMode } from "./generated/app-server";
 import type { ClientRuntime } from "./rpc/contracts";
@@ -145,6 +146,19 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
   // and exposed so appearance commands in the palette share the same store.
   const appearance = useAppearance();
   const ui = useDesktopUi();
+  const openInNewWindow = useOpenInNewWindow();
+  const windowTarget = useWindowTargetHydration({
+    controller,
+    ui,
+    verifyFile: async (path, threadId) => {
+      try {
+        await runtime.request("file/read", { threadId, path, maxBytes: 1 });
+        return true;
+      } catch {
+        return false;
+      }
+    },
+  });
   // One lanes client per runtime: a changed host is a new source, not a
   // re-created client on every render.
   const lanesClient = useMemo(
@@ -160,7 +174,6 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
   } = useNavigationDrawer(NAVIGATION_ID);
   const floatingReviewWidth = useMediaQuery(FLOATING_REVIEW);
   const transcript = useTranscriptMode();
-  const openInNewWindow = useOpenInNewWindow();
   const runComposerCommand = useComposerCommands(controller, ui);
   const [composerIntent, setComposerIntent] =
     useState<ComposerLaunchIntent | null>(null);
@@ -1083,6 +1096,12 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
               onClose={() => void ui.closeInspector()}
               fileOpenRequest={fileOpenRequest}
               onFileOpenHandled={() => setFileOpenRequest(null)}
+              initialFile={windowTarget.launchFile}
+              onActiveFileChange={windowTarget.recognizeActiveFile}
+              onOpenInNewWindow={(path) =>
+                openInNewWindow.open({ kind: "file", path })
+              }
+              openInNewWindowReason={openInNewWindow.disabledReason}
             />
           </Suspense>
         </section>

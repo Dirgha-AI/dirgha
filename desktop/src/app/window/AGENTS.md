@@ -16,6 +16,7 @@ display or file directly; the native shell is behind an injected adapter.
 | `tauriPlatform.ts` | Tauri v2 adapter (lazy imports) + platform factory |
 | `layoutSnapshot.ts` | Versioned multi-window layout parse/build |
 | `layoutRestore.ts` | One-time restore against the current displays |
+| `targetHydration.ts` | Read/update one labelled window's persisted target |
 | `windowPlacement.ts` | Cascade placement and `win-N` label allocation |
 | `lifecycleTypes.ts` | Public result/view vocabulary |
 | `lifecycle.ts` | `WindowLifecycle`: open/focus/close/restore/last-window |

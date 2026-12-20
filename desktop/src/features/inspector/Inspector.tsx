@@ -60,6 +60,10 @@ export interface InspectorProps {
   workspaceRoot?: string | null;
   lspAdapter?: ProcessAdapter;
   lspRegistry?: LspServerRegistry;
+  /** Open a file-tree entry in a separate window. */
+  onOpenInNewWindow?(path: string): void | Promise<unknown>;
+  /** Stated reason the host cannot open a second window (web build). */
+  openInNewWindowReason?: string | null;
   /** Optional Savvy bridge client; enables the Savvy-backed panels. */
   savvyClient?: SavvyTaskClient | null;
 }
@@ -115,6 +119,8 @@ export function InspectorView({
   workspaceRoot,
   lspAdapter,
   lspRegistry,
+  onOpenInNewWindow,
+  openInNewWindowReason,
   workbench,
   showClose = true,
   savvyClient = null,
@@ -260,6 +266,8 @@ export function InspectorView({
             settings={settings}
             nextEdit={nextEdit}
             onOpenFile={openFile}
+            onOpenInNewWindow={onOpenInNewWindow}
+            openInNewWindowReason={openInNewWindowReason}
             workspaceRoot={workspaceRoot ?? thread?.workspacePath ?? null}
             lspAdapter={lspAdapter}
             lspRegistry={lspRegistry}

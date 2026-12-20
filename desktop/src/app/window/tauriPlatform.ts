@@ -56,6 +56,16 @@ export function createTauriWindowPlatform(): WindowPlatform {
       reason: null,
     }),
 
+    async currentWindowLabel(): Promise<string | null> {
+      try {
+        const { getCurrentWindow } = await import("@tauri-apps/api/window");
+        const label = getCurrentWindow().label;
+        return typeof label === "string" && label.length > 0 ? label : null;
+      } catch {
+        return null;
+      }
+    },
+
     async listDisplays(): Promise<readonly DisplayInfo[]> {
       const { availableMonitors } = await import("@tauri-apps/api/window");
       const monitors = await availableMonitors();
