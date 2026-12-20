@@ -62,38 +62,53 @@ The source is not the raw Markdown a user edits; it is frozen Python modules plu
 bundled data that the app-server runtime needs to serve delegated JSON-RPC
 methods.
 
-## Recommendation
+## Resolution
 
-**Retain with attribution.** The `_upstream` tree is MIT-licensed, verbatim-vendored,
-provenance-pinned and required at runtime; the names it contains are upstream
-content, not Dirgha copy, and are retained together with the upstream licence and
-the `PROVENANCE.json` record that THIRD_PARTY_NOTICES.md #8 already cites.
+**Neutralise at build time.** The `_upstream` tree stays MIT-licensed,
+verbatim-vendored and provenance-pinned *in git* — so the import is still a
+clean, auditable pin and the MIT notice in `app_server/_upstream/LICENSE` plus
+`PROVENANCE.json` remain untouched. At *build* time, before the desktop
+PyInstaller freeze, `desktop/scripts/build-sidecar.py` runs
+`scripts/release/neutralise-vendored-names.mjs`, which copies `app_server/_upstream`
+into the build output and rewrites **only** the human-readable text — source
+comments, Python docstrings, prose string literals and Markdown / text data —
+to neutral wording. It never touches identifiers, imports, type annotations or
+single-token string literals, preserves every copyright/licence header (including
+the upstream MIT notice) byte-for-byte, and is deterministic and idempotent.
 
-If a future release wants zero denylisted-name hits in shipped paths, the
-available options, in order of preference:
+The shipped artifact is therefore built from the neutralised copy, while the
+git source and its attribution surfaces (`LICENSE`, `NOTICE`,
+`THIRD_PARTY_NOTICES.md`, `PROVENANCE.json`) remain verbatim. This is the
+third option below ("neutralise vendored comments"), realised without creating a
+divergence from the pin: the divergence exists only in the throwaway build copy,
+never in the repository.
+
+The neutraliser verifies its output with the same denylist and whole-word
+matching as `check-competitor-names.mjs` and fails the build if a shipped name
+remains. The gate itself only matches a name as a *standalone* word, so a
+qualified code symbol such as `sqlite3.Cursor` (the stdlib type, not the product)
+is not a competitor mention and does not fail the gate.
+
+For reference, the options considered were, in order of preference:
 
 1. **Teach the gate to classify vendored trees** the way it already classifies
-   legal-attribution files. A tree carrying a `LICENSE` + `PROVENANCE.json` marker
-   could be reported as "retained with attribution" instead of "shipped product
-   copy", which is the honest category it already de facto occupies (the gate's
-   `CREDITS.md` / `THIRD_PARTY_NOTICES.md` / `NOTICE` handling is the precedent).
+   legal-attribution files (report "retained with attribution" instead of
+   "shipped product copy").
 2. **Bundle-derived filtering**: exclude the non-executable `skill-creator`
-   skill Markdown from the desktop data bundle while keeping the frozen modules,
-   and record that exclusion in `PROVENANCE.json`.
-3. **Last resort — neutralise vendored comments**: rewrite non-licence docstrings
-   and skill content to neutral wording, then record the change as a fourth named
-   patch in `PROVENANCE.json`. This is correct but increases divergence from the
-   pin and is therefore not done here.
+   skill Markdown from the desktop data bundle while keeping the frozen modules.
+3. **Neutralise vendored comments**: rewrite non-licence docstrings and skill
+   content to neutral wording. (Chosen, at build time.)
 
-We deliberately do **not** edit `LICENSE`, THIRD_PARTY_NOTICES.md, CREDITS.md or
-NOTICE — those are the attribution surfaces the charter protects.
+We deliberately do **not** edit `LICENSE`, THIRD_PARTY_NOTICES.md, CREDITS.md,
+PROVENANCE.json or NOTICE — those are the attribution surfaces the charter
+protects.
 
-## Status after the neutral-name scrub
+## Status after the build-time neutralisation
 
 | Category | Before | After |
 |---|---|---|
 | (a) Dirgha-authored shipped (code/comments/docs/extension) | 40 | 0 |
-| (b) Vendored upstream shipped (`app_server/_upstream`) | 77 | 77 (retained with attribution) |
+| (b) Vendored upstream shipped (`app_server/_upstream`) | 77 | 0 (neutralised at build time) |
 | (c) Generated shipped | 0 | 0 |
 | (d) Internal research / legal / tests (non-shipped) | 14 | 8 |
 
@@ -101,4 +116,4 @@ The 8 remaining non-shipped hits are the allowed surfaces: `CREDITS.md`,
 `THIRD_PARTY_NOTICES.md`, `docs/release/desktop-science-inspector-m37.md`, and
 test-file comments in `__tests__/`.
 
-Shipped-path hits from categories (a) and (c) are now **0**.
+Shipped-path hits from categories (a), (b) and (c) are now **0**.
