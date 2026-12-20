@@ -2198,6 +2198,27 @@ Mobile observability and Android GA gates (M11).
   - Docs: `docs/lab/PROTOCOLS.md`.
 
 
+## [2.2.4] - 2026-12-20
+
+Release merging the parity-program wave into `main` plus the desktop closure waves.
+
+### Added (desktop)
+- Extensions marketplace catalog; cloud handoff state machine for background agents.
+- OS notification and tray host in Rust (`os_notifications_*`, `os_tray_apply`, click/tray events, `window.__DIRGHA_DESKTOP__` host) with a renderer adapter covering permission, delivery, click and tray states.
+- Multi-window lifecycle evidence and enterprise-shaped OIDC e2e (PKCE, nonce, audience, expiry, key rotation, refresh reuse).
+- Update release-notes surface (safe text/HTTPS link) and an honest rollback path.
+- Rendered screenshot matrix 320/768/1440 x light/dark, settings-search capture, width matrix, desktop bundle-budget gate (baseline 1,515.7 KB gz) and a desktop benchmark harness.
+
+### Fixed
+- **Windows Savvy toggle:** the app-server called the POSIX-only `os.fchmod`, so `savvy/set-enabled` always failed on Windows and leaked a temp descriptor. Guarded with descriptor-safe cleanup.
+- Settings hash deep links to cards that mount late now highlight correctly.
+- Pre-existing Windows-only `lsp.rs` type error that blocked `cargo check`.
+- Desktop case-collision typecheck debt (logic modules renamed to `*.logic.ts`).
+
+### Changed
+- SDK types regenerated from the live route table (240 paths, API 2.2.4).
+- Includes the parity program's merged work since 2.2.3 (CLI, web console, mobile, Avatars, relays, durable runs, gateway and policy slices).
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.
