@@ -1,12 +1,21 @@
 /**
  * Machine-local notification preferences: per-category switches, sound and
- * quiet hours. They never reach the server or another workspace, and corrupt
- * stored values fall back to the defaults instead of breaking the settings
- * dialog (the same contract as appearance and language).
+ * quiet hours. They never reach the server or another workspace.
+ *
+ * The single source of truth for these values is the desktop settings schema
+ * (`desktop/src/app/settings/schema.ts`): each field is a declared row with a
+ * default, a validator and a legacy key, persisted through the one validated
+ * envelope in `app/settings/store.ts`. This module is a thin adapter so the
+ * approval flow and the Settings UI read and write the *same* envelope instead
+ * of a separate `dirgha.notificationPrefs.v1` blob — the pre-schema key is kept
+ * only so `store.ts` can migrate an older install on first read.
  */
 
+import { settingDefault } from "../../app/settings/schema";
+import { readSetting, writeSettings } from "../../app/settings/store";
 import type { NotificationCategory } from "./types";
 
+/** The pre-schema key; kept for migration and for tests that seed legacy data. */
 export const NOTIFICATION_PREFS_KEY = "dirgha.notificationPrefs.v1";
 
 export interface QuietHours {
@@ -30,24 +39,20 @@ export interface NotificationPrefs {
 }
 
 export const DEFAULT_QUIET_HOURS: QuietHours = {
-  enabled: false,
-  start: "22:00",
-  end: "07:00",
+  enabled: settingDefault<boolean>("notifications.quietHours.enabled"),
+  start: settingDefault<string>("notifications.quietHours.start"),
+  end: settingDefault<string>("notifications.quietHours.end"),
 };
 
 export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
-  approvals: true,
-  taskComplete: true,
-  errors: true,
-  sound: false,
+  approvals: settingDefault<boolean>("notifications.approvals"),
+  taskComplete: settingDefault<boolean>("notifications.taskComplete"),
+  errors: settingDefault<boolean>("notifications.errors"),
+  sound: settingDefault<boolean>("notifications.sound"),
   quietHours: DEFAULT_QUIET_HOURS,
 };
 
 type StorageLike = Pick<Storage, "getItem" | "setItem">;
-
-function asBoolean(value: unknown, fallback: boolean): boolean {
-  return typeof value === "boolean" ? value : fallback;
-}
 
 /** "HH:MM" on a 24-hour clock, or null when the text is not a real time. */
 export function parseClockTime(value: unknown): number | null {
@@ -61,56 +66,50 @@ export function parseClockTime(value: unknown): number | null {
   return hours * 60 + minutes;
 }
 
-function normalizeQuietHours(value: unknown): QuietHours {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    return { ...DEFAULT_QUIET_HOURS };
-  }
-  const record = value as Record<string, unknown>;
-  return {
-    enabled: asBoolean(record.enabled, DEFAULT_QUIET_HOURS.enabled),
-    start:
-      parseClockTime(record.start) === null
-        ? DEFAULT_QUIET_HOURS.start
-        : (record.start as string),
-    end:
-      parseClockTime(record.end) === null
-        ? DEFAULT_QUIET_HOURS.end
-        : (record.end as string),
-  };
-}
-
 export function loadNotificationPrefs(
   storage: StorageLike | null | undefined,
 ): NotificationPrefs {
-  try {
-    const raw = storage?.getItem(NOTIFICATION_PREFS_KEY);
-    if (!raw) return { ...DEFAULT_NOTIFICATION_PREFS, quietHours: { ...DEFAULT_QUIET_HOURS } };
-    const parsed = JSON.parse(raw) as Partial<NotificationPrefs>;
-    return {
-      approvals: asBoolean(parsed.approvals, DEFAULT_NOTIFICATION_PREFS.approvals),
-      taskComplete: asBoolean(
-        parsed.taskComplete,
-        DEFAULT_NOTIFICATION_PREFS.taskComplete,
+  return {
+    approvals: readSetting<boolean>("notifications.approvals", storage ?? undefined),
+    taskComplete: readSetting<boolean>(
+      "notifications.taskComplete",
+      storage ?? undefined,
+    ),
+    errors: readSetting<boolean>("notifications.errors", storage ?? undefined),
+    sound: readSetting<boolean>("notifications.sound", storage ?? undefined),
+    quietHours: {
+      enabled: readSetting<boolean>(
+        "notifications.quietHours.enabled",
+        storage ?? undefined,
       ),
-      errors: asBoolean(parsed.errors, DEFAULT_NOTIFICATION_PREFS.errors),
-      sound: asBoolean(parsed.sound, DEFAULT_NOTIFICATION_PREFS.sound),
-      quietHours: normalizeQuietHours(parsed.quietHours),
-    };
-  } catch {
-    return { ...DEFAULT_NOTIFICATION_PREFS, quietHours: { ...DEFAULT_QUIET_HOURS } };
-  }
+      start: readSetting<string>(
+        "notifications.quietHours.start",
+        storage ?? undefined,
+      ),
+      end: readSetting<string>(
+        "notifications.quietHours.end",
+        storage ?? undefined,
+      ),
+    },
+  };
 }
 
 export function saveNotificationPrefs(
   storage: StorageLike | null | undefined,
   prefs: NotificationPrefs,
 ): void {
-  try {
-    storage?.setItem(NOTIFICATION_PREFS_KEY, JSON.stringify(prefs));
-  } catch {
-    // Storage can be unavailable (private mode, quota). The toggle still
-    // applies for this session; failing the click would be worse.
-  }
+  writeSettings(
+    {
+      "notifications.approvals": prefs.approvals,
+      "notifications.taskComplete": prefs.taskComplete,
+      "notifications.errors": prefs.errors,
+      "notifications.sound": prefs.sound,
+      "notifications.quietHours.enabled": prefs.quietHours.enabled,
+      "notifications.quietHours.start": prefs.quietHours.start,
+      "notifications.quietHours.end": prefs.quietHours.end,
+    },
+    storage ?? undefined,
+  );
 }
 
 /**

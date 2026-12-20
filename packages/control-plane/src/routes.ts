@@ -35,6 +35,7 @@ import { registerAvatarTeamRoutes } from "./avatars/team-routes.ts";
 import { registerAvatarMemoryRoutes } from "./avatars/memory-routes.ts";
 import { registerAvatarComputerRoutes } from "./avatars/computer-routes.ts";
 import { registerAvatarRelayRoutes } from "./avatars/relay-routes.ts";
+import { registerAvatarObservabilityRoutes } from "./avatars/observability-routes.ts";
 import { registerRunnerRoutes } from "./runners/routes.ts";
 import { registerStateRoutes } from "./state/routes.ts";
 import { registerAutomationRoutes } from "./automations/routes.ts";
@@ -46,6 +47,9 @@ import { registerMcpRoutes } from "./mcp/routes.ts";
 import { registerPilotRoutes } from "./pilot/routes.ts";
 import { registerScimRoutes } from "./auth/scim-routes.ts";
 import { registerObservabilityRoutes } from "./observability/routes.ts";
+import { registerPairingRoutes } from "./pairing/routes.ts";
+import { registerPushRoutes } from "./push/routes.ts";
+import { registerSharedProjectRoutes } from "./shared-projects/routes.ts";
 
 export function registerRoutes(router: Router, ctx: AppContext): void {
   registerHealthRoutes(router, ctx);
@@ -79,6 +83,7 @@ export function registerRoutes(router: Router, ctx: AppContext): void {
   registerAvatarMemoryRoutes(router, ctx);
   registerAvatarComputerRoutes(router, ctx);
   registerAvatarRelayRoutes(router, ctx);
+  registerAvatarObservabilityRoutes(router, ctx);
   registerRunnerRoutes(router, ctx);
   registerStateRoutes(router, ctx);
   registerAutomationRoutes(router, ctx);
@@ -89,4 +94,7 @@ export function registerRoutes(router: Router, ctx: AppContext): void {
   registerMcpRoutes(router, ctx);
   registerPilotRoutes(router, ctx);
   registerScimRoutes(router, ctx);
+registerPairingRoutes(router, ctx);
+  registerPushRoutes(router, ctx);
+  registerSharedProjectRoutes(router, ctx);
 }

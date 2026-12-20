@@ -15,10 +15,12 @@ import {
   verifyCampaignBundle,
   type CampaignVerificationOptions,
   type Ed25519Key,
+  type HmacKey,
   type LabTrustStore,
 } from "../../lab-evidence/src/index.js";
 import { renderConsolePage } from "./page.js";
 import { resolveArtifactPath, type PathResolution } from "./paths.js";
+import { buildReportView } from "./report.js";
 import { buildInventory, resolveScanLimits, scanArtifacts, type ScanLimits, type ScannedArtifact } from "./scan.js";
 import { CONSOLE_NAME, CONSOLE_VERSION } from "./version.js";
 
@@ -36,6 +38,8 @@ export interface ConsoleServerOptions extends ScanLimits {
   readonly publicKey?: Ed25519Key;
   /** Ed25519 trust store used to verify signed evidence bundles. */
   readonly trustStore?: LabTrustStore;
+  /** Optional HMAC key for verifying hmac-sha256-dev campaign evidence. */
+  readonly hmacKey?: HmacKey;
   /** Explicit development-only opt-in to accept unsigned-dev evidence. Default: false. */
   readonly allowUnsigned?: boolean;
 }
@@ -196,13 +200,40 @@ function respondEvidence(response: ServerResponse, url: URL, context: HandlerCon
     sendJson(response, 404, errorPayload("not_found", "The campaign evidence bundle could not be read as JSON."));
     return;
   }
-  const verification = verifyCampaignBundle(read.value, context.verification);
+const verification = verifyCampaignBundle(read.value, context.verification);
   sendJson(response, 200, {
     ok: true,
     path: resolution.path,
     verified: verification.ok,
     trust: verification.trust,
     errors: verification.errors,
+  });
+}
+
+function respondReport(response: ServerResponse, url: URL, context: HandlerContext): void {
+  const resolution = resolveArtifactPath(url.searchParams.get("path"));
+  if (!resolution.ok) {
+    sendPathError(response, resolution);
+    return;
+  }
+  const artifact = findArtifact(context.root, context.limits, resolution.path);
+  if (artifact === null) {
+    sendJson(response, 404, errorPayload("not_found", "No recognized Lab artifact at that path."));
+    return;
+  }
+  const read = readArtifact(context.root, artifact);
+  if (!read.ok) {
+    sendJson(response, 404, errorPayload("not_found", "The artifact could not be read as JSON."));
+    return;
+  }
+  const verification = artifact.category === "campaign-bundle" ? verifyCampaignBundle(read.value, context.verification) : null;
+  const report = buildReportView(artifact, read.value, verification);
+  sendJson(response, 200, {
+    ok: true,
+    path: artifact.path,
+    category: artifact.category,
+    schema: artifact.schema,
+    report,
   });
 }
 
@@ -238,6 +269,9 @@ function route(request: IncomingMessage, response: ServerResponse, context: Hand
       return;
     case "/api/evidence":
       respondEvidence(response, url, context);
+      return;
+    case "/api/report":
+      respondReport(response, url, context);
       return;
     default:
       sendJson(response, 404, errorPayload("not_found", `Unknown route: ${url.pathname}`));
@@ -294,7 +328,7 @@ export async function createConsoleServer(options: ConsoleServerOptions): Promis
   // Validate limits eagerly so a bad value fails at startup, not on first request.
   resolveScanLimits({ maxDepth: options.maxDepth, maxFileBytes: options.maxFileBytes });
 
-  if (options.allowUnsigned !== undefined && typeof options.allowUnsigned !== "boolean") {
+if (options.allowUnsigned !== undefined && typeof options.allowUnsigned !== "boolean") {
     throw new TypeError("allowUnsigned must be a boolean");
   }
   const context: HandlerContext = {
@@ -303,6 +337,7 @@ export async function createConsoleServer(options: ConsoleServerOptions): Promis
     verification: {
       ...(options.publicKey === undefined ? {} : { publicKey: options.publicKey }),
       ...(options.trustStore === undefined ? {} : { trustStore: options.trustStore }),
+      ...(options.hmacKey === undefined ? {} : { hmacKey: options.hmacKey }),
       allowUnsigned: options.allowUnsigned === true,
     },
   };

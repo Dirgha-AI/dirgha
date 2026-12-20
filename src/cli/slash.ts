@@ -9,7 +9,7 @@ import type { Token } from "../integrations/device-auth.js";
 import type { Mode } from "../context/mode.js";
 import type { ThemeName } from "../tui/theme.js";
 import type { Session, SessionStore } from "../context/session.js";
-import type { Provider } from "../kernel/types.js";
+import type { ApprovalBus, Provider } from "../kernel/types.js";
 import { PRICES } from "../intelligence/prices.js";
 import type { RoleModelMap } from "../intelligence/role-models.js";
 
@@ -69,6 +69,22 @@ export interface SlashContext {
   getRoleModels?(): RoleModelMap;
   /** Model used for background summaries (e.g. branch summarisation). */
   getSummaryModel(): string;
+
+  /** Unified diff patch of file edits recorded in the previous turn
+   *  (null/undefined when no edits were recorded). Used by /diff last-turn. */
+  getLastTurnDiff?(): string | null | undefined;
+
+  /** Working directory of the interactive session. Used by /diff. */
+  getCwd?(): string;
+
+  /**
+   * Approval bus for slash commands that dispatch mutating actions
+   * (e.g. /computer start). Optional: commands must fail closed when
+   * absent instead of auto-approving.
+   */
+  getApprovalBus?(): ApprovalBus;
+  /** Queue a prompt to run as the next agent turn (custom commands). */
+  submitPrompt?(prompt: string): void;
 }
 
 export type SlashHandler = (
@@ -232,4 +248,8 @@ export async function registerBuiltinSlashCommands(
       }
     }
   }
+  // User-defined commands from .dirgha/commands/ register last so they can
+  // never shadow a built-in; conflicts surface through /commands.
+  const { registerCustomSlashCommands } = await import("./slash/custom.js");
+  await registerCustomSlashCommands(registry);
 }

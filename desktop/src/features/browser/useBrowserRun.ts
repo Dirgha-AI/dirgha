@@ -280,6 +280,13 @@ export function useBrowserRun(options: BrowserRunOptions): BrowserRunController 
     // The phase flips first so the loop cannot start another step while the
     // screenshot is being captured; the page stays exactly where it is.
     setPhaseBoth("stopped");
+    // A Savvy-backed bridge stops its engine task here; the webbuild
+    // renderer has no backend, so the optional call is a no-op there.
+    try {
+      await bridge?.stop?.();
+    } catch (cause) {
+      setErrorMessage(`Stop failed: ${messageOf(cause)}`);
+    }
     await saveArtifact("stopped");
   }, [bridge, saveArtifact, setPhaseBoth]);
 

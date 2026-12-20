@@ -10,6 +10,7 @@ import { homedir } from "node:os";
 import { createInterface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
 import { migrateDeprecatedModel } from "../intelligence/prices.js";
+import { isCleanMode } from "./clean-mode.js";
 import type { LspConfig } from "../lsp/config.js";
 import {
   sanitizeRoleModels,
@@ -62,14 +63,20 @@ export interface DirghaConfig {
   /**
    * TUI colour palette. Defaults to 'readable'. Users switch via /theme at
    * runtime; the preference is persisted to ~/.dirgha/config.json.
-   * Accepts the full 20-theme catalogue from `src/tui/theme.ts` (15 native
-   * + 5 ports from gemini-cli).
+   * Accepts every named palette from `src/tui/theme.ts` (native palettes
+   * plus ported palettes), including the accessibility themes
+   * high-contrast-light/dark, colorblind-safe and monochrome.
    */
   theme?:
+    | "default"
     | "readable"
     | "dark"
     | "light"
     | "none"
+    | "high-contrast-light"
+    | "high-contrast-dark"
+    | "colorblind-safe"
+    | "monochrome"
     | "midnight"
     | "ocean"
     | "solarized"
@@ -97,6 +104,17 @@ export interface DirghaConfig {
    * trade-off.
    */
   alternateBuffer?: boolean;
+  /**
+   * Screen-reader / plain mode. When true the CLI emits linear, ASCII-safe
+   * output with no ANSI escapes, no spinner animation and no alternate
+   * screen. Also enabled by `--plain`, DIRGHA_PLAIN=1 or TERM=dumb.
+   */
+  screenReaderMode?: boolean;
+  /**
+   * Suppress animated UI (spinners, blinking/elapsed tickers). Also enabled
+   * by DIRGHA_REDUCED_MOTION=1.
+   */
+  reducedMotion?: boolean;
   /**
    * Sandbox mode for tools that spawn external commands (shell, git).
    * Default `off` = current behaviour, no containment. `auto` and
@@ -126,6 +144,20 @@ export interface DirghaConfig {
    * Changed live via /mode; also honoured by fresh sessions.
    */
   mode?: "plan" | "act" | "yolo" | "verify" | "ask";
+  /**
+   * Permission posture layered on top of the execution mode (not used
+   * when the mode is plan or yolo, which have their own posture).
+   *   default      read-only actions run, everything else asks.
+   *   auto-accept  reads + in-workspace writes run; shell/network ask.
+   *   classifier   rule-class based (destructive commands are refused).
+   * Set via config or DIRGHA_PERMISSION_MODE.
+   */
+  permissionMode?: "default" | "auto-accept" | "classifier";
+  /**
+   * Play a terminal bell when an approval prompt appears or is answered.
+   * Off by default; also silent on hosts without audio output.
+   */
+  soundAlerts?: boolean;
   /**
    * When true (default), the top-K most relevant KB articles from
    * ~/.dirgha/knowledge/ are injected into the system prompt on each
@@ -233,6 +265,18 @@ export interface DirghaConfig {
    */
   savvy?: { enabled?: boolean };
   /**
+   * Optional OpenAI-compatible base URL for a local server (for example an
+   * LM Studio instance on :1234). Applied to the llama.cpp provider when
+   * `LLAMACPP_URL` is not already set.
+   */
+  localBaseUrl?: string;
+  /**
+   * Long-term memory policy. Writes are opt-in (default false) and
+   * secret/PII redaction is on by default. Override via
+   * DIRGHA_MEMORY_WRITES=1 / DIRGHA_MEMORY_REDACT=0.
+   */
+  memory?: { writes?: boolean; redact?: boolean };
+  /**
    * Opt-in language-server integration (default OFF). When enabled, the
    * manager launches configured servers on demand and surfaces bounded
    * diagnostics into context plus navigation/code-action tools.
@@ -271,10 +315,15 @@ export const DEFAULT_CONFIG: DirghaConfig = {
   autoMemory: false,
   animations: true,
   alternateBuffer: false,
+  screenReaderMode: false,
+  reducedMotion: false,
   sandbox: "off",
   sandboxNetworkAllowed: false,
+  permissionMode: "default",
+  soundAlerts: false,
   profile: "developer",
   modules: structuredClone(DEFAULT_MODULES_CONFIG),
+  memory: { writes: false, redact: true },
   lsp: { enabled: false },
   permissions: { rules: [], writableRoots: [], autoAccept: false },
 };
@@ -380,14 +429,15 @@ export async function loadConfig(
 ): Promise<DirghaConfig> {
   const userPath = join(homedir(), ".dirgha", "config.json");
   const projectPath = join(cwd, ".dirgha", "config.json");
+  const clean = isCleanMode();
 
-  const userPartial = await readJson(userPath);
-  let projectPartial = await readJson(projectPath);
+  const userPartial = clean ? {} : await readJson(userPath);
+  let projectPartial = clean ? {} : await readJson(projectPath);
   const envPartial = readEnvOverrides();
 
   // Gate project-level dangerous keys behind trust
   const dangers = hasDangerousKeys(projectPartial);
-  if (dangers.dangerous) {
+  if (!clean && dangers.dangerous) {
     const projectRoot = await resolveProjectRoot(cwd);
     const trusted = readTrustStore();
     if (trusted.has(projectRoot)) {
@@ -414,6 +464,13 @@ export async function loadConfig(
   }
 
   const merged = merge(DEFAULT_CONFIG, userPartial, projectPartial, envPartial);
+  if (clean) {
+    // Safe mode: never inherit hooks, MCP servers, or skills from user state.
+    delete merged.hooks;
+    delete merged.mcpServers;
+    merged.skills = { enabled: false };
+    merged.savvy = { enabled: false };
+  }
   validate(merged);
   migrateConfigSchema(merged);
   // Check for deprecated-model IDs (models a specific provider has
@@ -499,6 +556,16 @@ function readEnvOverrides(): Partial<DirghaConfig> {
   ) {
     out.sandbox = sandboxEnv;
   }
+  const permissionEnv = process.env.DIRGHA_PERMISSION_MODE;
+  if (
+    permissionEnv === "default" ||
+    permissionEnv === "auto-accept" ||
+    permissionEnv === "classifier"
+  ) {
+    out.permissionMode = permissionEnv;
+  }
+  if (process.env.DIRGHA_SOUND === "on") out.soundAlerts = true;
+  if (process.env.DIRGHA_SOUND === "off") out.soundAlerts = false;
   // DIRGHA_SANDBOX_NETWORK: allow|deny (plus true/false/1/0). Anything
   // unrecognised leaves the field unset so resolution defaults to deny.
   const sandboxNetEnv = process.env.DIRGHA_SANDBOX_NETWORK?.trim().toLowerCase();
@@ -561,6 +628,20 @@ function readEnvOverrides(): Partial<DirghaConfig> {
   }
   if (Object.keys(modOverrides).length > 0) {
     out.modules = modOverrides as ModulesConfig;
+  }
+if (process.env.DIRGHA_THEME) {
+    out.theme = process.env.DIRGHA_THEME as DirghaConfig["theme"];
+  }
+  const plainEnv = (process.env.DIRGHA_PLAIN ?? process.env.DIRGHA_SCREEN_READER)?.trim().toLowerCase();
+  if (plainEnv === "1" || plainEnv === "true" || plainEnv === "yes" || plainEnv === "on") {
+    out.screenReaderMode = true;
+  }
+  const motionEnv = process.env.DIRGHA_REDUCED_MOTION?.trim().toLowerCase();
+  if (motionEnv === "1" || motionEnv === "true" || motionEnv === "yes" || motionEnv === "on") {
+    out.reducedMotion = true;
+  }
+  if (process.env.TERM === "dumb") {
+    out.screenReaderMode = true;
   }
   const lspEnv = process.env.DIRGHA_LSP?.trim().toLowerCase();
   if (lspEnv === "1" || lspEnv === "true" || lspEnv === "yes") {
@@ -652,7 +733,13 @@ function validate(cfg: DirghaConfig): void {
   if (typeof cfg.sandboxNetworkAllowed !== "boolean") {
     cfg.sandboxNetworkAllowed = false;
   }
-if (typeof cfg.autoMemory !== "boolean") {
+if (typeof cfg.screenReaderMode !== "boolean") {
+    cfg.screenReaderMode = false;
+  }
+  if (typeof cfg.reducedMotion !== "boolean") {
+    cfg.reducedMotion = false;
+  }
+  if (typeof cfg.autoMemory !== "boolean") {
     cfg.autoMemory = false;
   }
   if (cfg.roleModels !== undefined) {

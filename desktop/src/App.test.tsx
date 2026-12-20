@@ -34,6 +34,7 @@ import { App } from "./App";
 import { useWorkspaceController } from "./app/useWorkspaceController";
 import { __resetComposerBehaviorForTests } from "./app/composerBehavior";
 import { __resetEscapeLayersForTests } from "./app/escapeLayer";
+import { writeSetting } from "./app/settings/store";
 import { __setLocaleForTests } from "./app/i18n";
 import type {
   AnyRpcNotification,
@@ -68,7 +69,7 @@ const readyStatus: SidecarStatus = {
     serverInfo: { name: "deepcode-app-server", version: "test" },
     clientInfo: { name: "desktop-test", version: "test" },
     capabilities: {
-      methods: [],
+      methods: ["turn/steer"],
       eventReplay: true,
       liveEvents: true,
       maxMessageBytes: 1024 * 1024,
@@ -1866,6 +1867,126 @@ describe("desktop command center", () => {
     );
   });
 
+  it("mounts the first-run checklist with persisted skip and keeps the main UI usable", async () => {
+    const runtime = new TestRuntime();
+    runtime.settingsState = {
+      ...runtime.settingsState,
+      providers: runtime.settingsState.providers.map((provider) => ({
+        ...provider,
+        configured: false,
+      })),
+      models: [],
+    };
+    const { unmount } = render(<App runtime={runtime} />);
+
+    expect(await screen.findByText("Get to your first Turn")).toBeTruthy();
+    expect(screen.getByText("0 of 3")).toBeTruthy();
+    // The checklist is not a modal: the launchpad behind it stays in the DOM.
+    expect(
+      await screen.findByRole("heading", {
+        name: "Connect a model or Ollama to begin.",
+      }),
+    ).toBeTruthy();
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Configure provider: Connect a model provider",
+      }),
+    );
+    const dialog = await screen.findByRole(
+      "dialog",
+      { name: "Settings" },
+      { timeout: 5_000 },
+    );
+    expect(
+      within(dialog)
+        .getByRole("button", { name: "Agent config" })
+        .getAttribute("data-active"),
+    ).toBe("true");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close settings" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Skip for now" }));
+    await waitFor(() =>
+      expect(screen.queryByText("Get to your first Turn")).toBeNull(),
+    );
+    expect(
+      JSON.parse(
+        localStorage.getItem("dirgha.desktop.onboarding.v1") ?? "{}",
+      ).skipped,
+    ).toBe(true);
+    unmount();
+
+    render(<App runtime={runtime} />);
+    await waitFor(() =>
+      expect(screen.queryByText("Get to your first Turn")).toBeNull(),
+    );
+  });
+
+  it("completes checklist steps from live signals and focuses the composer", async () => {
+    const runtime = new TestRuntime([project], [thread], []);
+    render(<App runtime={runtime} />);
+
+    expect(await screen.findByText("2 of 3")).toBeTruthy();
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Write a message: Send your first message",
+      }),
+    );
+    await waitFor(() =>
+      expect(document.activeElement?.id).toBe("turn-prompt"),
+    );
+  });
+
+  it("hides the checklist once every step is done and persists completion", async () => {
+    const runtime = new TestRuntime([project], [thread], recoveryEvents);
+    const { unmount } = render(<App runtime={runtime} />);
+
+    await waitFor(() =>
+      expect(
+        JSON.parse(
+          localStorage.getItem("dirgha.desktop.onboarding.v1") ?? "{}",
+        ).completed,
+      ).toEqual(["provider-key", "workspace", "first-message"]),
+    );
+    expect(screen.queryByText("Get to your first Turn")).toBeNull();
+    unmount();
+
+    render(<App runtime={runtime} />);
+    await waitFor(() =>
+      expect(screen.queryByText("Get to your first Turn")).toBeNull(),
+    );
+  });
+
+  it("reaches the updates card from the App shell settings dialog", async () => {
+    const available: DesktopUpdateInfo = {
+      currentVersion: "2.2.3",
+      version: "2.2.4",
+      date: "2026-12-20T00:00:00Z",
+      body: "Desktop polish and stability fixes.",
+    };
+    const runtime = new TestRuntime([project], [thread], [], [], available);
+    render(<App runtime={runtime} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    const dialog = await screen.findByRole(
+      "dialog",
+      { name: "Settings" },
+      { timeout: 5_000 },
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "General" }));
+    expect(
+      await within(dialog).findByRole("heading", {
+        name: "Application updates",
+      }),
+    ).toBeTruthy();
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Check for updates" }),
+    );
+    const install = await within(dialog).findByRole("button", {
+      name: "Install 2.2.4",
+    });
+    fireEvent.click(install);
+    await waitFor(() => expect(runtime.updateInstallCount).toBe(1));
+  });
+
   it("lets an untrusted project be trusted from the inline callout", async () => {
     const untrusted = { ...project, trustState: "untrusted" as const };
     const runtime = new TestRuntime([untrusted], [thread], []);
@@ -2425,10 +2546,9 @@ describe("desktop command center", () => {
   });
 
   it("lets plain Enter queue while busy when the preference says queue", async () => {
-    localStorage.setItem(
-      "deepcode.desktop.composer.v1",
-      JSON.stringify({ busyEnter: "queue" }),
-    );
+    // The preference lives in the unified desktop settings envelope now; the
+    // migration from the old composer key is covered by the store tests.
+    writeSetting("composer.busyEnter", "queue");
     __resetComposerBehaviorForTests();
     const runningThread = { ...thread, status: "running" as const };
     const runtime = new TestRuntime([project], [runningThread], runningEvents);
@@ -2439,7 +2559,13 @@ describe("desktop command center", () => {
     });
     fireEvent.change(composer, { target: { value: "run later" } });
     fireEvent.keyDown(composer, { key: "Enter" });
-    await waitFor(() => expect(runtime.calls).toContain("turn/enqueue"));
+    // Queueing is local and optimistic: the pending list above the composer
+    // shows the message and no RPC competes with the running Turn yet.
+    expect(
+      await screen.findByRole("list", { name: "Queued messages" }),
+    ).toBeTruthy();
+    expect(screen.getByText("run later")).toBeTruthy();
+    expect(runtime.calls).not.toContain("turn/enqueue");
     expect(runtime.calls).not.toContain("turn/steer");
 
     // Cmd/Ctrl+Enter performs the other verb: steer.
@@ -2486,6 +2612,7 @@ describe("desktop command center", () => {
       "智能体配置",
       "通用",
       "通知",
+      "键盘快捷键",
       "身份与访问",
       "策略",
       "成员",
@@ -2608,6 +2735,7 @@ describe("desktop command center", () => {
       "Agent config",
       "General",
       "Notifications",
+      "Keyboard shortcuts",
       "Identity & access",
       "Policy",
       "Members",
@@ -4089,14 +4217,20 @@ describe("desktop command center", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Queue next" }));
 
-    await waitFor(() => expect(runtime.calls).toContain("turn/enqueue"));
-    expect(screen.getByText("Queued for the next Turn.")).toBeTruthy();
+    // The explicit action is the only way in, and it only reaches the
+    // pending list: the running Turn is not steered and no competing Turn
+    // is created on the service.
+    expect(
+      await screen.findByRole("list", { name: "Queued messages" }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("button", {
+        name: "Steer message 1 into the running Turn",
+      }),
+    ).toBeTruthy();
     expect(runtime.calls).not.toContain("turn/steer");
-    const request = runtime.requests.find(
-      (candidate) => candidate.method === "turn/enqueue",
-    )?.params as MethodParams["turn/enqueue"];
-    expect(request.prompt).toBe("Run this after the current work");
-    expect(request.messageId).toMatch(/^desktop-/);
+    expect(runtime.calls).not.toContain("turn/enqueue");
+    expect(runtime.calls).not.toContain("turn/start");
   });
 
   it("restores a waiting Paper2Code review without using the agent composer", async () => {

@@ -115,7 +115,7 @@ universal SLA behind these numbers.
 
 ## Desktop release signing
 
-The desktop installer pipeline (`.github/workflows/release-desktop.yml`)
+The desktop installer pipeline (`.github/workflows/desktop-release.yml`)
 now fails closed for production tags: a `desktop-v*` tag build validates the
 platform signing credentials (`desktop/scripts/validate-release-environment.py`)
 before building, always builds the Python app-server sidecar, and verifies the

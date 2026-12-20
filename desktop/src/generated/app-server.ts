@@ -189,6 +189,10 @@ export interface MethodParams {
   "git/diff": GitDiffParams;
   "git/discard": GitDiscardParams;
   "git/apply-hunk": GitApplyHunkParams;
+  "git/branch/list": ThreadReadParams;
+  "git/branch/checkout": GitBranchCheckoutParams;
+  "git/pull-request/list": ThreadReadParams;
+  "git/pull-request/files": GitPullRequestFilesParams;
   "git/worktree/create": ThreadReadParams;
   "git/worktree/remove": WorktreeRemoveParams;
   "git/worktree/list": GitWorktreeListParams;
@@ -213,6 +217,7 @@ export interface MethodParams {
   "provider/logout": ProviderLogoutParams;
   "dictation/status": OptionalProjectParams;
   "dictation/transcribe": DictationTranscribeParams;
+  "editor/complete": EditorCompleteParams;
   "savvy/status": EmptyParams;
   "savvy/set-enabled": SavvySetEnabledParams;
   "telemetry/consent/get": EmptyParams;
@@ -807,6 +812,14 @@ export interface GitApplyHunkParams {
   hunkIndex: number;
   action: "accept" | "reject";
 }
+export interface GitBranchCheckoutParams {
+  threadId: string;
+  branch: string;
+}
+export interface GitPullRequestFilesParams {
+  threadId: string;
+  number: number;
+}
 export interface WorktreeRemoveParams {
   threadId: string;
   disposition: "clean" | "keep";
@@ -892,6 +905,15 @@ export interface DictationTranscribeParams {
   mimeType: string;
   language?: null | string;
   projectId?: string;
+}
+export interface EditorCompleteParams {
+  path?: string;
+  language?: string;
+  prefix: string;
+  suffix: string;
+  workspacePath?: string;
+  maxTokens?: number;
+  timeoutMs?: number;
 }
 export interface SavvySetEnabledParams {
   enabled: boolean;
@@ -1128,6 +1150,14 @@ export interface MethodResults {
     path: string;
   };
   "git/apply-hunk": GitApplyHunkResult;
+  "git/branch/list": {
+    branches: GitBranch[];
+  };
+  "git/branch/checkout": GitBranchCheckoutResult;
+  "git/pull-request/list": GitPullRequestListResult;
+  "git/pull-request/files": {
+    files: GitPullRequestFile[];
+  };
   "git/worktree/create": WorktreeResult;
   "git/worktree/remove": WorktreeResult;
   "git/worktree/list": GitWorktreeListResult;
@@ -1173,6 +1203,7 @@ export interface MethodResults {
   "provider/logout": ProviderLogoutResult;
   "dictation/status": DictationStatusResult;
   "dictation/transcribe": DictationTranscribeResult;
+  "editor/complete": EditorCompleteResult;
   "savvy/status": SavvyStatusResult;
   "savvy/set-enabled": SavvyStatusResult;
   "telemetry/consent/get": TelemetryConsentResult;
@@ -1354,19 +1385,12 @@ export interface SettingsSnapshot {
    * Security settings the project's config file asks for but cannot set: Full access, or the sandbox off.
    */
   ignoredProjectSecurity: ("accessPreset" | "sandbox")[];
-  /**
-   * Desktop editor preferences, default off.
-   */
-  editor: {
+  editor?: {
     inlineCompletions: {
       enabled: boolean;
       debounceMs: number;
       latencyBudgetMs: number;
       maxTokens: number;
-    };
-    nextEdit: {
-      enabled: boolean;
-      latencyBudgetMs: number;
     };
   };
   providers: SettingsProvider[];
@@ -2617,6 +2641,49 @@ export interface GitApplyHunkResult {
   path: string;
   file: FileContent;
 }
+export interface GitBranch {
+  name: string;
+  current: boolean;
+  remote: boolean;
+}
+export interface GitBranchCheckoutResult {
+  branch: string;
+  changed: boolean;
+}
+export interface GitPullRequestListResult {
+  available: boolean;
+  source: string | null;
+  reason: string | null;
+  pullRequests: GitPullRequestSummary[];
+}
+export interface GitPullRequestSummary {
+  number: number;
+  title: string;
+  state: string;
+  htmlUrl: string;
+  headRef: string;
+  baseRef: string;
+  author: string;
+  additions: number;
+  deletions: number;
+  updatedAt: string;
+  checks: GitPullRequestChecks;
+  reviewState: string | null;
+}
+export interface GitPullRequestChecks {
+  status: string;
+  conclusion: string | null;
+  total: number;
+  succeeded: number;
+  failed: number;
+  pending: number;
+}
+export interface GitPullRequestFile {
+  path: string;
+  status: string;
+  additions: number;
+  deletions: number;
+}
 export interface WorktreeResult {
   thread: Thread;
   path: string;
@@ -2708,6 +2775,11 @@ export interface DictationStatusResult {
 export interface DictationTranscribeResult {
   text: string;
   model: string;
+}
+export interface EditorCompleteResult {
+  text: string;
+  model: string;
+  latencyMs?: number;
 }
 /**
  * Savvy opt-in status read from the CLI user config (~/.dirgha/config.json). Desktop never installs, probes or starts Savvy.

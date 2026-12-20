@@ -58,6 +58,34 @@ test("capacitor core packages are pinned at or above the patched 7.6.9 release",
   }
 });
 
+test("capacitor config names the app and keeps navigation on https", () => {
+  assert.equal(config.appId, "ai.dirgha.console");
+  assert.equal(config.appName, "Dirgha");
+  assert.match(config.appId, /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/);
+  assert.equal(config.server?.url, undefined);
+  assert.deepEqual(config.server?.allowNavigation, []);
+  assert.notEqual(config.server?.cleartext, true);
+  assert.equal(config.server?.androidScheme, "https");
+});
+
+test("@capacitor/app is declared on the Capacitor 7 line (MIT)", () => {
+  const range = pkg.dependencies?.["@capacitor/app"];
+  assert.ok(range, "@capacitor/app must be declared");
+  const [major] = minVersion(range);
+  assert.equal(major, 7);
+  assert.ok(atLeast(range, [7, 1, 2]), `@capacitor/app range ${range} must be >= 7.1.2`);
+});
+
+test("native deep-link docs register dirgha scheme for Android and iOS", () => {
+  const docPath = join(mobileRoot, "..", "docs", "mobile", "NATIVE-DEEPLINKS.md");
+  assert.equal(existsSync(docPath), true);
+  const doc = readFileSync(docPath, "utf8");
+  assert.match(doc, /android:scheme="dirgha"/);
+  assert.match(doc, /android\.intent\.action\.VIEW/);
+  assert.match(doc, /CFBundleURLTypes/);
+  assert.match(doc, /<string>dirgha<\/string>/);
+});
+
 test("web directory has an entry document", () => {
   assert.equal(existsSync(join(mobileRoot, "www", "index.html")), true);
 });

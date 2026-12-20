@@ -17,9 +17,10 @@ import { requireCsrf, requireIdentity, requireWorkspaceRole, safeEqualHex } from
 import type { Router } from "../http/router.ts";
 import { decryptSecret, encryptSecret, newId, randomToken, sha256Hex } from "../lib/crypto.ts";
 import { avatarById } from "../avatars/store.ts";
+import { publishWorkspaceEvent } from "../shared-projects/events.ts";
 import { ROLE_RANK } from "../types.ts";
 import { commitRelayLegSpendForRun, releaseRelayLegSpendForRun } from "../avatars/relay-store.ts";
-import { nextRunAt, validateSchedule, type AutomationTriggerType } from "./schedule.ts";
+import { nextRunAt, validateCatchUpPolicy, validateSchedule, type AutomationTriggerType, type CatchUpPolicy } from "./schedule.ts";
 import {
   EventError,
   INTERNAL_EVENT_TYPES,
@@ -67,10 +68,14 @@ import {
   RUN_LEASE_DEFAULT_MS,
   RUN_LEASE_MAX_MS,
   RUN_LEASE_MIN_MS,
+  RUN_MAX_RUNTIME_MAX_MS,
+  RUN_MAX_RUNTIME_MIN_MS,
   RUN_WAIT_MAX_MS,
   RUN_WAIT_MIN_MS,
   RunConflictError,
   RunValidationError,
+  TIMER_IDEMPOTENCY_MAX_LENGTH,
+  TimerConflictError,
   appendRunEvent,
   SignalConflictError,
   WaitNotFoundError,
@@ -82,23 +87,29 @@ import {
   automationRunDto,
   automationRunSignalDto,
   automationRunWaitDto,
+  automationTimerDto,
   cancelAutomationRun,
+  cancelAutomationTimer,
   checkpointAutomationRun,
   claimAutomationRun,
   claimFairAutomationRun,
   completeAutomationRun,
   countAutomations,
   createAutomationRunWait,
+  createAutomationTimer,
   deliverAutomationRunSignal,
   createAutomation,
   createAutomationRun,
   deleteAutomation,
   enqueueAutomationRunSideEffect,
+  fireAutomationTimer,
+  fireDueTimers,
   heartbeatAutomationRun,
   listAutomationRunEvents,
   listAutomationRunSignals,
   listAutomationRunWaits,
   listAutomationRuns,
+  listAutomationTimers,
   listAutomations,
   recordAutomationRunStep,
   updateAutomation,
@@ -230,6 +241,7 @@ function mapDurableError(error: unknown): never {
   if (error instanceof LeaseConflictError) throw new ApiError(409, "lease_conflict", error.message);
   if (error instanceof CheckpointConflictError) throw new ApiError(409, "checkpoint_conflict", error.message);
   if (error instanceof CheckpointTooLargeError) throw new ApiError(400, "checkpoint_too_large", error.message);
+  if (error instanceof TimerConflictError) throw new ApiError(409, "timer_conflict", error.message);
   if (error instanceof WaitNotFoundError) throw new ApiError(404, "wait_not_found", error.message);
   if (error instanceof WaitResolvedError) {
     throw new ApiError(409, "wait_resolved", error.message, { status: error.waitStatus });
@@ -277,6 +289,35 @@ function runnerIdFieldOf(body: unknown): string | undefined {
   return trimmed;
 }
 
+function catchUpPolicyOf(body: unknown): CatchUpPolicy | undefined {
+  if (!isRecord(body) || body.catchUpPolicy === undefined) return undefined;
+  try {
+    return validateCatchUpPolicy(body.catchUpPolicy);
+  } catch (error) {
+    throw badRequest(error instanceof Error ? error.message : String(error));
+  }
+}
+
+function maxRuntimeOf(body: unknown): number | undefined {
+  if (!isRecord(body) || body.maxRuntimeMs === undefined) return undefined;
+  const value = body.maxRuntimeMs;
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < RUN_MAX_RUNTIME_MIN_MS ||
+    value > RUN_MAX_RUNTIME_MAX_MS
+  ) {
+    throw badRequest(`Field "maxRuntimeMs" must be an integer between ${RUN_MAX_RUNTIME_MIN_MS} and ${RUN_MAX_RUNTIME_MAX_MS}`);
+  }
+  return value;
+}
+
+function timerFireAtOf(body: unknown): string {
+  const fireAt = requireString(body, "fireAt", { maxLength: 64 });
+  if (!Number.isFinite(Date.parse(fireAt))) throw badRequest('Field "fireAt" must be an ISO date-time');
+  return new Date(Date.parse(fireAt)).toISOString();
+}
+
 function durable<T>(work: () => T): T {
   try {
     return work();
@@ -305,6 +346,7 @@ export function registerAutomationRoutes(router: Router, _ctx: AppContext): void
     const schedule = scheduleOf(request.body, triggerType, true);
     const timezone = optionalString(request.body, "timezone")?.slice(0, MAX_TIMEZONE_LENGTH) ?? null;
     const avatarId = avatarIdOf(request.body, request.repo, workspaceId);
+    const catchUpPolicy = catchUpPolicyOf(request.body);
     const priority = priorityFieldOf(request.body);
     const requiredCapabilities = capabilitiesFieldOf(request.body, "requiredCapabilities");
 
@@ -326,6 +368,7 @@ export function registerAutomationRoutes(router: Router, _ctx: AppContext): void
       timezone,
       hookTokenHash: hookToken ? sha256Hex(hookToken) : null,
       avatarId: avatarId ?? null,
+      ...(catchUpPolicy !== undefined ? { catchUpPolicy } : {}),
       ...(priority !== undefined ? { priority } : {}),
       ...(requiredCapabilities !== undefined ? { requiredCapabilities } : {}),
       createdBy: identity.userId,
@@ -366,6 +409,7 @@ export function registerAutomationRoutes(router: Router, _ctx: AppContext): void
       schedule?: string | null;
       nextRunAt?: string | null;
       avatarId?: string | null;
+      catchUpPolicy?: CatchUpPolicy;
       priority?: number;
       requiredCapabilities?: string[];
       updatedAt: string;
@@ -399,6 +443,8 @@ export function registerAutomationRoutes(router: Router, _ctx: AppContext): void
     }
 
     if (avatarId !== undefined) patch.avatarId = avatarId;
+    const catchUpPolicy = catchUpPolicyOf(body);
+    if (catchUpPolicy !== undefined) patch.catchUpPolicy = catchUpPolicy;
     const priority = priorityFieldOf(body);
     if (priority !== undefined) patch.priority = priority;
     const requiredCapabilities = capabilitiesFieldOf(body, "requiredCapabilities");
@@ -460,7 +506,9 @@ export function registerAutomationRoutes(router: Router, _ctx: AppContext): void
 
     if (!idempotencyKey) {
       const run = request.repo.transaction(createRows);
-      return { status: 202, body: { run: automationRunDto(run) } };
+      const dto = automationRunDto(run);
+      publishWorkspaceEvent(request, "run.updated", workspaceId, dto);
+      return { status: 202, body: { run: dto } };
     }
 
     const result = durable(() =>
@@ -475,10 +523,14 @@ export function registerAutomationRoutes(router: Router, _ctx: AppContext): void
     );
     const run = automationRunByIdInWorkspace(request.repo, workspaceId, result.result.runId);
     if (!run) throw notFound("Automation run not found");
+    const dto = automationRunDto(run);
+    if (!result.replayed) {
+      publishWorkspaceEvent(request, "run.updated", workspaceId, dto);
+    }
     return {
       status: result.replayed ? 200 : 202,
       ...(result.replayed ? { headers: { "idempotent-replay": "true" } } : {}),
-      body: { run: automationRunDto(run) },
+      body: { run: dto },
     };
   });
 
@@ -519,7 +571,9 @@ export function registerAutomationRoutes(router: Router, _ctx: AppContext): void
       });
     if (!idempotencyKey) {
       const run = createHookRun();
-      return { status: 202, body: { run: automationRunDto(run) } };
+      const dto = automationRunDto(run);
+      publishWorkspaceEvent(request, "run.updated", automation.workspaceId, dto);
+      return { status: 202, body: { run: dto } };
     }
     const result = durable(() =>
       runIdempotentSync(request.repo, {
@@ -533,6 +587,9 @@ export function registerAutomationRoutes(router: Router, _ctx: AppContext): void
     );
     const run = automationRunByIdInWorkspace(request.repo, automation.workspaceId, result.result.runId);
     if (!run) throw notFound("Automation run not found");
+    if (!result.replayed) {
+      publishWorkspaceEvent(request, "run.updated", automation.workspaceId, automationRunDto(run));
+    }
     return {
       status: result.replayed ? 200 : 202,
       ...(result.replayed ? { headers: { "idempotent-replay": "true" } } : {}),
@@ -813,6 +870,7 @@ export function registerAutomationRoutes(router: Router, _ctx: AppContext): void
     requireWorkspaceRole(request, identity, workspaceId, "approver");
     const owner = requireString(request.body, "owner", { maxLength: 120 });
     const leaseMs = leaseDurationOf(request.body, "leaseMs");
+    const maxRuntimeMs = maxRuntimeOf(request.body);
     const capabilities = capabilitiesFieldOf(request.body, "capabilities");
     const runnerId = runnerIdFieldOf(request.body);
     const result = durable(() =>
@@ -820,12 +878,15 @@ export function registerAutomationRoutes(router: Router, _ctx: AppContext): void
         owner,
         leaseMs,
         nowIso: request.now().toISOString(),
+        ...(maxRuntimeMs !== undefined ? { maxRuntimeMs } : {}),
         ...(capabilities !== undefined ? { capabilities } : {}),
         ...(runnerId !== undefined ? { runnerId } : {}),
       }),
     );
     if (!result) return { body: { run: null } };
-    return { body: { run: automationRunDto(result.run), leaseToken: result.leaseToken } };
+    const dto = automationRunDto(result.run);
+    publishWorkspaceEvent(request, "run.updated", workspaceId, dto);
+    return { body: { run: dto, leaseToken: result.leaseToken } };
   });
 
   router.post("/api/v1/workspaces/:wid/automation-runs/:rid/heartbeat", async (request) => {
@@ -922,7 +983,9 @@ export function registerAutomationRoutes(router: Router, _ctx: AppContext): void
         );
       }
     }
-    return { body: { run: automationRunDto(run) } };
+    const dto = automationRunDto(run);
+    publishWorkspaceEvent(request, "run.updated", workspaceId, dto);
+    return { body: { run: dto } };
   });
 
   // Idempotent step memoization: a duplicate Idempotency-Key returns the prior
@@ -948,6 +1011,10 @@ export function registerAutomationRoutes(router: Router, _ctx: AppContext): void
         nowIso: request.now().toISOString(),
       }),
     );
+    const run = automationRunByIdInWorkspace(request.repo, workspaceId, request.params.rid as string);
+    if (run) {
+      publishWorkspaceEvent(request, "run.updated", workspaceId, automationRunDto(run));
+    }
     return {
       status: 200,
       ...(outcome.replayed ? { headers: { "idempotent-replay": "true" } } : {}),
@@ -1116,5 +1183,105 @@ export function registerAutomationRoutes(router: Router, _ctx: AppContext): void
         signals: listAutomationRunSignals(request.repo, workspaceId, run.id).map(automationRunSignalDto),
       },
     };
+  });
+
+  // ── durable timers ────────────────────────────────────────────────────────
+
+  router.get("/api/v1/workspaces/:wid/automation-timers", async (request) => {
+    const identity = requireIdentity(request);
+    const workspaceId = request.params.wid as string;
+    requireWorkspaceRole(request, identity, workspaceId, "viewer");
+    const automationId = request.query.automationId;
+    const timers = listAutomationTimers(
+      request.repo,
+      workspaceId,
+      automationId ? { automationId } : {},
+    ).map(automationTimerDto);
+    return { body: { timers } };
+  });
+
+  router.post("/api/v1/workspaces/:wid/automation-timers", async (request) => {
+    const identity = requireIdentity(request);
+    requireCsrf(request, identity);
+    const workspaceId = request.params.wid as string;
+    requireWorkspaceRole(request, identity, workspaceId, "approver");
+    const automationId = requireString(request.body, "automationId", { maxLength: 120 });
+    const automation = automationById(request.repo, workspaceId, automationId);
+    if (!automation) throw notFound("Automation not found");
+    const fireAt = timerFireAtOf(request.body);
+    const record = isRecord(request.body) ? request.body : {};
+    if (
+      record.idempotencyKey !== undefined &&
+      record.idempotencyKey !== null &&
+      (typeof record.idempotencyKey !== "string" ||
+        record.idempotencyKey.trim().length > TIMER_IDEMPOTENCY_MAX_LENGTH)
+    ) {
+      throw badRequest(
+        `Field "idempotencyKey" must be a string up to ${TIMER_IDEMPOTENCY_MAX_LENGTH} characters`,
+      );
+    }
+    const idempotencyKey =
+      typeof record.idempotencyKey === "string" ? record.idempotencyKey.trim() : null;
+    const result = durable(() =>
+      createAutomationTimer(request.repo, {
+        id: newId("atmr"),
+        workspaceId,
+        automationId: automation.id,
+        fireAt,
+        payload: record.payload,
+        idempotencyKey,
+        createdBy: identity.userId,
+        nowIso: request.now().toISOString(),
+      }),
+    );
+    return {
+      status: result.created ? 201 : 200,
+      body: { timer: automationTimerDto(result.timer), created: result.created },
+    };
+  });
+
+  router.post("/api/v1/workspaces/:wid/automation-timers/fire", async (request) => {
+    const identity = requireIdentity(request);
+    requireCsrf(request, identity);
+    const workspaceId = request.params.wid as string;
+    requireWorkspaceRole(request, identity, workspaceId, "approver");
+    const result = durable(() => fireDueTimers(request.repo, request.now().toISOString(), workspaceId));
+    return {
+      body: { fired: result.fired, timers: result.timers.map(automationTimerDto) },
+    };
+  });
+
+  router.post("/api/v1/workspaces/:wid/automation-timers/:tid/cancel", async (request) => {
+    const identity = requireIdentity(request);
+    requireCsrf(request, identity);
+    const workspaceId = request.params.wid as string;
+    requireWorkspaceRole(request, identity, workspaceId, "approver");
+    const timer = durable(() =>
+      cancelAutomationTimer(
+        request.repo,
+        workspaceId,
+        request.params.tid as string,
+        request.now().toISOString(),
+      ),
+    );
+    if (!timer) throw notFound("Automation timer not found");
+    return { body: { timer: automationTimerDto(timer) } };
+  });
+
+  router.post("/api/v1/workspaces/:wid/automation-timers/:tid/fire", async (request) => {
+    const identity = requireIdentity(request);
+    requireCsrf(request, identity);
+    const workspaceId = request.params.wid as string;
+    requireWorkspaceRole(request, identity, workspaceId, "approver");
+    const timer = durable(() =>
+      fireAutomationTimer(
+        request.repo,
+        workspaceId,
+        request.params.tid as string,
+        request.now().toISOString(),
+      ),
+    );
+    if (!timer) throw notFound("Automation timer not found");
+    return { body: { timer: automationTimerDto(timer) } };
   });
 }

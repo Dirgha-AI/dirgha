@@ -191,12 +191,83 @@ The opt-in scheduler (`DIRGHA_AUTOMATIONS_ENABLED=1`) calls the sweep before
 `runDueAutomations` inside its existing try/catch, so a sweep failure is logged
 and never kills the timer. The sweep is also exported for tests and callers.
 
+## Max-runtime deadlines
+
+Every claim stamps `max_runtime_ms` (default 900,000 ms = 15 minutes; request
+override `maxRuntimeMs` must be an integer from 1,000 to 86,400,000) and
+`deadline_at = claim time + max_runtime_ms`. The run DTO exposes
+`maxRuntimeMs`, `deadlineAt` and `scheduledFor`. Heartbeats extend the lease but
+never move `deadline_at`; the deadline is absolute for that attempt.
+
+- Runner enforcement: `DurableRunner` starts a timer for the remaining budget
+  (derived from `deadlineAt - heartbeatAt`, so local clock skew does not shift
+  it), aborts the executor signal at expiry (which kills a runaway
+  `CommandExecutor` child), writes a `phase: "deadline_exceeded"` checkpoint
+  and completes `status: "failed"`, `errorClass: "max_runtime_exceeded"`,
+  `retryable: true`. Normal retry policy then requeues while
+  `attempt < max_attempts` (outcome `retried`) or fails terminally (outcome
+  `failed`).
+- Server enforcement: `sweepDeadlineExceededRuns(repo, nowIso)` (also called by
+  `runAutomationTick` and inline by claim) reclaims any `running` row whose
+  `deadline_at <= nowIso`, even if its lease is still live. It appends
+  `deadline_exceeded` `{ owner, attempt, deadlineAt }`, then either requeues
+  with a `retry` event `{ errorClass: "max_runtime_exceeded" }` or marks the run
+  `failed` with `error = "max_runtime_exceeded"` and a `failed` event
+  `{ errorClass: "max_runtime_exceeded" }`. Reclaiming clears `deadline_at` so
+  the next claim computes a fresh deadline.
+
+## Cron catch-up and clock skew
+
+Each automation carries `catchUpPolicy`, defaulting to `once` (valid values:
+`once`, `skip`). `runDueAutomations` re-reads the due row in its transaction
+and records the missed occurrence in `automation_runs.scheduled_for` (unique
+per automation). A unique partial index plus the in-transaction re-check makes
+duplicate ticks and two slightly skewed schedulers idempotent.
+
+- `once`: any overdue occurrence queues exactly one run for the missed
+  `next_run_at`, then advances `next_run_at` to the next occurrence strictly
+  after `now`. It never queues one run per missed occurrence (no stampede).
+- `skip`: if more than one occurrence is overdue beyond the
+  `CATCH_UP_GRACE_MS` (60 s) skew window, the missed batch is dropped and only
+  `next_run_at` advances; a single due occurrence inside the grace window still
+  runs once.
+- Clock skew: an early tick waits; a backward jump cannot re-fire an already
+  advanced occurrence; a small forward skew on a second tick sees the advanced
+  `next_run_at` and is a no-op. `scheduled_for` provides an extra database-level
+  guard against replaying the same occurrence.
+
+## Durable timers
+
+`automation_timers` stores one-shot timers in SQLite: `id`, `workspace_id`,
+`automation_id`, `fire_at`, `status` (`pending` / `fired` / `cancelled`),
+`fired_at`, `payload_json` (≤64 KiB JSON), optional workspace-scoped
+`idempotency_key`, `created_by` and timestamps. Pending timers survive process
+and runner restarts; firing a timer queues one `schedule`-triggered automation
+run and appends a `timer_fired` event `{ timerId, fireAt, payload }` to that
+run's journal.
+
+- Set: a repeated set with the same workspace `idempotencyKey` returns the
+  existing row (`created: false`, HTTP 200) instead of inserting a duplicate.
+- Cancel: cancelling a pending timer marks it `cancelled` (idempotent);
+  cancelling a `fired` timer is `409 timer_conflict`.
+- Fire: `fireDueTimers(repo, nowIso, workspaceId?)` fires pending timers with
+  `fire_at <= nowIso` in one transaction each and flips `status` to `fired`
+  with `fired_at = nowIso`. Firing the same timer twice (duplicate tick,
+  restart or manual fire) produces one run. `fireAutomationTimer` force-fires
+  one pending timer immediately; a cancelled timer is `409 timer_conflict` and
+  an already-fired timer is returned unchanged.
+- The scheduler tick runs deadline sweep → lease sweep → due timers → due
+  schedules through `runAutomationTick(ctx, now)`, which is deterministic for a
+  supplied fake clock.
+
 ## Event journal
 
 `automation_run_events` is append-only by convention and primary key/unique
 `(run_id, seq)`. Every transition appends an event with
 `seq = COALESCE(MAX(seq), 0) + 1` inside the same transaction as the state
 update. Event kinds are `claimed`, `heartbeat`, `checkpoint`, `succeeded`,
+`failed`, `retry`, `lease_expired`, `deadline_exceeded` and `timer_fired`.
+Existing runs created before this slice have no backfilled events.
 `failed`, `retry`, `lease_expired`, `waiting`, `signaled`, `wait_expired`,
 `wait_cancelled` and `cancelled`. Existing runs created before this slice have
 no backfilled events.
@@ -278,8 +349,35 @@ GET /api/v1/workspaces/:wid/automation-runs/:rid/waits
 
 `leaseMs` (claim) and `extendMs` (heartbeat) are integers from 1000 to
 3,600,000, defaulting to 60,000. `complete.status` is `succeeded` or `failed`.
+Claim also accepts optional `maxRuntimeMs` (1000..86,400,000; default 900,000).
 Run DTOs carry `attempt`, `maxAttempts`, `leaseOwner` (null unless running),
 `leaseExpiresAt`, `heartbeatAt`, `nextAttemptAt`, `checkpointSeq`,
+`checkpoint`, `maxRuntimeMs`, `deadlineAt`, `scheduledFor` and `updatedAt`,
+alongside the existing fields. Automations expose `catchUpPolicy` (`once` by
+default; `skip` supported) and accept it on create and patch.
+
+Durable timer routes (`viewer` for list, `approver` + CSRF for mutations):
+
+```http
+GET  /api/v1/workspaces/:wid/automation-timers[?automationId=...]
+→ 200 { "timers": [ { "id", "automationId", "fireAt", "status", "firedAt",
+                     "payload", "idempotencyKey", "createdBy", "createdAt", "updatedAt" } ] }
+
+POST /api/v1/workspaces/:wid/automation-timers
+{ "automationId": "auto_...", "fireAt": "2026-12-19T12:00:00.000Z",
+  "payload": { ... }, "idempotencyKey": "optional-key" }
+→ 201 { "timer": { ... }, "created": true }
+→ 200 { "timer": { ... }, "created": false }   // same idempotencyKey
+
+POST /api/v1/workspaces/:wid/automation-timers/:tid/cancel
+→ 200 { "timer": { ... } }                     // 409 timer_conflict if fired
+
+POST /api/v1/workspaces/:wid/automation-timers/:tid/fire
+→ 200 { "timer": { ... } }                     // force-fire pending now
+
+POST /api/v1/workspaces/:wid/automation-timers/fire
+→ 200 { "fired": 1, "timers": [ ... ] }        // fire all due timers in workspace
+```
 `checkpoint`, `priority`, `requiredCapabilities`, `updatedAt`,
 `resumeWithoutAttempt` and `waitResult`, alongside the existing fields. `expiresInMs` on wait is an integer from 1,000 to
 604,800,000 (default 3,600,000).
@@ -315,6 +413,10 @@ envelope in `checkpoint` without changing the durable-run store or wire shape.
 - No agent execution runtime is wired here; runs are not actually executed.
 - No new run statuses or changes to the existing status CHECK.
 - No event backfill for runs created before this migration.
+- No cross-workspace claiming, no lease stealing before expiry and no
+  multi-writer coordination beyond SQLite's single-writer transaction.
+- Timers are one-shot automation wake-ups; recurring work stays on automation
+  schedules. No per-timer timezone or cron expression.
 - No lease stealing before expiry, no forced preemption of running work, and
   no multi-writer coordination beyond SQLite's single-writer transaction.
 - No Postgres backend or multi-region scheduler; the cross-workspace claim is

@@ -10,7 +10,7 @@
 import type { Project, Thread, ThreadMode } from "../../generated/app-server";
 import type { DesktopDestination, DesktopInspectorTab } from "../../app/useDesktopUi";
 import type { ThemePreference } from "../../app/appearance";
-import { modKey } from "../../platform/modKey";
+import { effectiveKeybinding } from "../../app/settings/keybindings";
 import { projectCanExecute } from "../../app/projectPresentation";
 import type { TranscriptMode } from "../thread/transcriptMode";
 import {
@@ -40,6 +40,8 @@ export interface CommandContext {
   clipboardAvailable: boolean;
 
   navigate(destination: DesktopDestination): void;
+  /** Opens (or closes) the command palette; absent on embedded surfaces. */
+  openCommandPalette?(): void;
   openSettings(section?: SettingsSectionId): void;
   closeSettings(): void;
   createThread(mode?: ThreadMode): void;
@@ -61,6 +63,12 @@ export interface CommandContext {
   setFontSize(size: number): void;
   copyText(text: string): void;
   openConfigFile(): void;
+  /** Opens the "Continue on another device" handoff dialog. */
+  openHandoff(): void;
+  canOpenInNewWindow: boolean;
+  /** Stated reason the action is unavailable (web single-window build). */
+  openInNewWindowReason: string | null;
+  openCurrentSessionInNewWindow(): void;
 }
 
 export interface CommandDefinition {
@@ -70,8 +78,6 @@ export interface CommandDefinition {
   titleKey?: string;
   group: CommandGroup;
   keywords?: readonly string[];
-  /** A literal chord or a factory evaluated when the registry resolves. */
-  keybinding?: string | (() => string);
   run(context: CommandContext): void | Promise<void>;
   /** Defaults to always available. */
   when?(context: CommandContext): boolean;
@@ -101,13 +107,17 @@ const DESTINATIONS: readonly {
   { id: "automations", labelKey: "sidebar.automations", label: "Automations", keywords: ["routines", "schedules"] },
   { id: "skills", labelKey: "sidebar.skills", label: "Skills", keywords: ["capabilities"] },
   { id: "plugins", labelKey: "sidebar.plugins", label: "Plugins", keywords: ["extensions"] },
+  { id: "extensions", labelKey: "sidebar.extensions", label: "Extensions", keywords: ["install", "permissions", "capabilities"] },
   { id: "mcp", labelKey: "sidebar.mcp", label: "MCP", keywords: ["servers", "tools"] },
   { id: "agents", labelKey: "sidebar.agents", label: "Agents", keywords: ["avatars", "teams", "inbox"] },
+  { id: "tasks", labelKey: "sidebar.tasks", label: "Task manager", keywords: ["agents", "roots", "spawn", "stop"] },
+  { id: "wiki", labelKey: "sidebar.wiki", label: "Repo wiki", keywords: ["docs", "documentation", "modules"] },
   { id: "science", labelKey: "sidebar.science", label: "Science", keywords: ["workbench", "runs"] },
   { id: "control-plane", labelKey: "sidebar.controlPlane", label: "Control Plane", keywords: ["workspace", "api"] },
   { id: "enterprise", labelKey: "sidebar.enterprise", label: "Enterprise", keywords: ["identity", "policy", "members", "billing", "audit"] },
   { id: "evidence", labelKey: "sidebar.evidence", label: "Evidence", keywords: ["receipts", "bundles"] },
   { id: "issues", labelKey: "sidebar.issues", label: "Issues", keywords: ["findings"] },
+  { id: "notifications", labelKey: "sidebar.notifications", label: "Notifications", keywords: ["inbox", "alerts", "unread", "approvals"] },
 ];
 
 const INSPECTOR_TABS: readonly {
@@ -174,6 +184,23 @@ function canActOnThread(context: CommandContext): boolean {
 }
 
 function threadActionReason(context: CommandContext): string {
+  if (context.busy) return busyReason();
+  return sessionReason();
+}
+
+function canOpenSessionWindow(context: CommandContext): boolean {
+  return Boolean(
+    context.thread && context.canOpenInNewWindow && !context.busy,
+  );
+}
+
+function openSessionWindowReason(context: CommandContext): string {
+  if (!context.canOpenInNewWindow) {
+    return (
+      context.openInNewWindowReason ??
+      "This build manages a single window."
+    );
+  }
   if (context.busy) return busyReason();
   return sessionReason();
 }
@@ -292,6 +319,15 @@ const INSPECTOR_COMMANDS: CommandDefinition[] = INSPECTOR_TABS.map((tab) => ({
 export const COMMANDS: readonly CommandDefinition[] = [
   ...DESTINATION_COMMANDS,
   {
+    id: "nav.command-palette",
+    title: "Open command palette",
+    group: "navigate",
+    keywords: ["search", "commands", "actions", "palette"],
+    run: (context) => context.openCommandPalette?.(),
+    when: (context) => Boolean(context.openCommandPalette),
+    disabledReason: () => "The command palette is not available in this surface.",
+  },
+  {
     id: "nav.settings",
     title: "Open Settings",
     group: "navigate",
@@ -306,7 +342,6 @@ export const COMMANDS: readonly CommandDefinition[] = [
     title: "New thread",
     group: "actions",
     keywords: ["new session", "create thread", "start"],
-    keybinding: () => `${modKey()}N`,
     run: (context) => context.createThread("code"),
     when: canCreateThread,
     disabledReason: createThreadReason,
@@ -319,6 +354,15 @@ export const COMMANDS: readonly CommandDefinition[] = [
     run: (context) => context.createThread("paper"),
     when: canCreateThread,
     disabledReason: createThreadReason,
+  },
+  {
+    id: "action.open-session-window",
+    title: "Open current session in new window",
+    group: "actions",
+    keywords: ["window", "new window", "detach", "session"],
+    run: (context) => context.openCurrentSessionInNewWindow(),
+    when: canOpenSessionWindow,
+    disabledReason: openSessionWindowReason,
   },
   {
     id: "action.fork-thread",
@@ -414,6 +458,16 @@ export const COMMANDS: readonly CommandDefinition[] = [
     disabledReason: copySessionReason,
   },
   {
+    id: "action.handoff-session",
+    title: "Continue on another device",
+    group: "actions",
+    keywords: ["handoff", "another device", "export", "import", "transfer"],
+    run: (context) => context.openHandoff(),
+    when: (context) => Boolean(context.thread && !context.busy),
+    disabledReason: (context) =>
+      context.busy ? busyReason() : sessionReason(),
+  },
+  {
     id: "action.copy-workspace-path",
     title: "Copy workspace path",
     group: "actions",
@@ -482,7 +536,6 @@ export const COMMANDS: readonly CommandDefinition[] = [
     title: "Cycle transcript detail",
     group: "view",
     keywords: ["transcript", "verbosity", "detail"],
-    keybinding: "Ctrl+O",
     run: (context) => {
       const order: TranscriptMode[] = ["normal", "verbose", "summary"];
       const next = order[(order.indexOf(context.transcriptMode) + 1) % order.length];
@@ -533,10 +586,10 @@ export function resolveCommands(
       titleKey: definition.titleKey,
       group: definition.group,
       keywords: definition.keywords ?? [],
-      keybinding:
-        typeof definition.keybinding === "function"
-          ? definition.keybinding()
-          : definition.keybinding,
+      // One source of truth: the chord the keybinding editor resolved for
+      // this command, including a user's override, or nothing when the
+      // command has no shortcut. Registry literals are gone on purpose.
+      keybinding: effectiveKeybinding(definition.id),
       available,
       disabledReason,
       run: () => definition.run(context),

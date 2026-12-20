@@ -152,6 +152,34 @@ describe("ArtifactPreview renderers", () => {
     expect(screen.queryByRole("tab")).toBeNull();
   });
 
+  it("keeps markdown-like plain text verbatim in the source view", async () => {
+    const target = artifact({ name: "notes.txt", mediaType: "text/plain" });
+    const { runtime } = runtimeWith(
+      readResult({ artifact: target, content: "# Notes" }),
+    );
+    const { container } = render(
+      <ArtifactPreview runtime={runtime} artifact={target} />,
+    );
+    expect(await screen.findByText("# Notes")).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Notes" })).toBeNull();
+    expect(screen.queryByRole("tab")).toBeNull();
+    expect(
+      container.querySelector('[data-media-kind="text"]'),
+    ).toBeTruthy();
+  });
+
+  it("lets markdown artifacts switch to their raw source view", async () => {
+    const target = artifact({ name: "notes.md", mediaType: "text/markdown" });
+    const { runtime } = runtimeWith(
+      readResult({ artifact: target, content: "# Notes" }),
+    );
+    render(<ArtifactPreview runtime={runtime} artifact={target} />);
+    await screen.findByRole("heading", { name: "Notes" });
+    fireEvent.click(screen.getByRole("tab", { name: "Source" }));
+    expect(screen.getByText("# Notes")).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Notes" })).toBeNull();
+  });
+
   it("shows an honest fallback for unknown media with text content", async () => {
     const target = artifact({
       name: "payload.bin",

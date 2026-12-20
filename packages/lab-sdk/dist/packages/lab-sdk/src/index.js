@@ -28,6 +28,7 @@ export { OfflineDriver } from "./offline-driver.js";
 export { quadraticInstrument } from "./campaign.js";
 export { DRIVER_CONFORMANCE_SCHEMA, runDriverConformance, runSimulatedDriverConformance, validateDriverConformanceReport, certifyDriverReport, createDriverRegistry, validateDriverCertificationRecord, validateDriverRegistry, verifyDriverRegistry, } from "../../lab-conformance/src/index.js";
 export { createProtocolPackSubmission, loadProtocolPack, reviewProtocolPack, validateProtocolPackManifest, validateProtocolPackReview, validateProtocolPackSubmission, } from "../../lab-packs/src/index.js";
+export { ELN_ROLES, ELN_PERMISSIONS, ELN_ROLE_PERMISSIONS, ELN_SIGNATURE_MEANINGS, ELN_MEANING_ROLE, ELN_MEANING_PERMISSION, ELN_SIGNATURE_SCHEMA, ELN_SAMPLE_SCHEMA, ELN_AUDIT_EVENT_SCHEMA, ELN_AUDIT_GENESIS_SHA256, ELN_MIMETYPE, ELN_ARCHIVE_MEDIA_TYPE, RO_CRATE_CONTEXT, RO_CRATE_PROFILE, ElnError, ElnStore, roleGrantsEln, permissionsForEln, roleCanSignMeaning, verifyElnSignature, verifyElnRecordSnapshot, verifyElnSample, verifyElnAuditTrail, exportElnAudit, verifyElnAuditExport, buildElnArchive, validateElnArchive, createZip, readZipEntries, } from "../../lab-eln/src/index.js";
 export { buildFluorescenceTemplate, buildThermostabilityTemplate, getAssayTemplate, listAssayTemplates, runFluorescenceAssay, } from "../../lab-assay/src/index.js";
 export { SCHEDULE_OPTIMIZATION_SCHEMA, optimizeSchedule, validateScheduleOptimization, } from "../../lab-optimize/src/index.js";
 export { assertLabBenchmarkReport, runLabBenchmarks, validateLabBenchmarkReport, } from "../../lab-bench/src/index.js";
@@ -168,7 +169,7 @@ export async function runOptimizationCampaign(request) {
 // one without a deprecation note in docs/lab/SDK-SURFACE.md.
 export { SIMULATION_FAULT_TYPES, WorkcellSimulator, canonicalJson, simulateCompiledProtocol, verifyEventTrace, } from "../../lab-sim/src/index.js";
 export { AUDIT_EXPORT_SCHEMA, AUDIT_GENESIS_SHA256, CalibrationStore, InventoryStore, LAB_FEATURES, LabOpsError, ResourceScheduler, WorkcellRegistry, isLabPermission, isLabRole, roleGrants, validateSiteRecord, validateTenantRecord, } from "../../lab-ops/src/index.js";
-export { DEFAULT_FLEET_REGISTRY_UPDATED_AT, DEFAULT_FLEET_UPDATE_STATE_UPDATED_AT, FLEET_RELEASE_SIGNATURE_SCHEME, FLEET_UPDATE_AGENT_SCHEMA, FLEET_UPDATE_CHANNEL_SCHEMA, FLEET_UPDATE_REPORT_SCHEMA, FLEET_UPDATE_STATE_SCHEMA, FleetError, validateFleetUpdateChannelIndex, } from "../../lab-fleet/src/index.js";
+export { DEFAULT_FLEET_REGISTRY_UPDATED_AT, DEFAULT_FLEET_UPDATE_STATE_UPDATED_AT, FLEET_UPDATE_AGENT_SCHEMA, FLEET_UPDATE_CHANNEL_SCHEMA, FLEET_UPDATE_REPORT_SCHEMA, FLEET_UPDATE_STATE_SCHEMA, FleetError, validateFleetUpdateChannelIndex, } from "../../lab-fleet/src/index.js";
 export { runCampaign, } from "../../lab-campaign/src/index.js";
 export { ARTIFACT_CATEGORIES, CLI_USAGE, CONSOLE_PAGE_TITLE, DEFAULT_MAX_DEPTH, DEFAULT_MAX_FILE_BYTES, SCHEMA_CATEGORIES, SKIPPED_DIRECTORIES, classifySchema, main as runConsoleCli, parseCliArgs, resolveArtifactPath, resolveScanLimits, } from "../../lab-console/src/index.js";
 export { LocalArtifactStore, } from "./artifacts.js";

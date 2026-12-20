@@ -810,6 +810,20 @@ export type AvatarComputerHeartbeatStatus =
 export const AUTOMATION_TRIGGER_TYPES = ["interval", "cron", "webhook"] as const;
 export type AutomationTriggerType = (typeof AUTOMATION_TRIGGER_TYPES)[number];
 
+export const AUTOMATION_RUN_STATUSES = [
+  "queued",
+  "running",
+  "waiting",
+  "succeeded",
+  "failed",
+  "skipped",
+  "cancelled",
+] as const;
+export type AutomationRunStatus = (typeof AUTOMATION_RUN_STATUSES)[number];
+
+export const AUTOMATION_RUN_TRIGGERS = ["schedule", "manual", "webhook"] as const;
+export type AutomationRunTrigger = (typeof AUTOMATION_RUN_TRIGGERS)[number];
+
 export const CAPTAIN_TOOLS = ["set_child_instructions", "set_child_model", "archive_child"] as const;
 export type CaptainTool = (typeof CAPTAIN_TOOLS)[number];
 
@@ -1075,6 +1089,45 @@ export interface AutomationList {
   automations: AutomationDto[];
 }
 
+/**
+ * Create/update bodies mirror `packages/control-plane/src/automations/routes.ts`.
+ * A webhook trigger has no schedule; interval and cron triggers require one.
+ * The plaintext hook token exists only in the create response.
+ */
+export interface CreateAutomationRequest {
+  name: string;
+  prompt: string;
+  triggerType: AutomationTriggerType;
+  schedule?: string;
+  timezone?: string;
+}
+
+export interface CreateAutomationResult {
+  automation: AutomationDto;
+  hookToken: string | null;
+}
+
+export interface UpdateAutomationRequest {
+  name?: string;
+  prompt?: string;
+  schedule?: string;
+  enabled?: boolean;
+}
+
+/** One queued run row, as `automationRunDto` returns it. */
+export interface AutomationRunDto {
+  id: string;
+  automationId: string;
+  workspaceId: string;
+  status: AutomationRunStatus;
+  trigger: AutomationRunTrigger;
+  runId: string | null;
+  error: string | null;
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+}
+
 export function asTeamDto(value: unknown): TeamDto | null {
   if (!isRecord(value)) return null;
   if (typeof value.id !== "string" || value.id.length === 0) return null;
@@ -1302,5 +1355,26 @@ export function asApiToken(value: unknown): ControlPlaneApiToken | null {
     createdAt: asString(value.createdAt),
     lastUsedAt: typeof value.lastUsedAt === "string" ? value.lastUsedAt : null,
     revokedAt: typeof value.revokedAt === "string" ? value.revokedAt : null,
+  };
+}
+
+/** Refuse a run row without its ids/statuses instead of rendering it half-known. */
+export function asAutomationRunDto(value: unknown): AutomationRunDto | null {
+  if (!isRecord(value)) return null;
+  if (typeof value.id !== "string" || value.id.length === 0) return null;
+  if (typeof value.automationId !== "string" || value.automationId.length === 0) return null;
+  if (!oneOf(value.status, AUTOMATION_RUN_STATUSES)) return null;
+  if (!oneOf(value.trigger, AUTOMATION_RUN_TRIGGERS)) return null;
+  return {
+    id: value.id,
+    automationId: value.automationId,
+    workspaceId: asString(value.workspaceId),
+    status: value.status,
+    trigger: value.trigger,
+    runId: typeof value.runId === "string" && value.runId.length > 0 ? value.runId : null,
+    error: typeof value.error === "string" && value.error.length > 0 ? value.error : null,
+    createdAt: asString(value.createdAt),
+    startedAt: typeof value.startedAt === "string" ? value.startedAt : null,
+    finishedAt: typeof value.finishedAt === "string" ? value.finishedAt : null,
   };
 }

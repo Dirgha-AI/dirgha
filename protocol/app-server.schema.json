@@ -741,6 +741,18 @@
         "git/apply-hunk": {
           "$ref": "#/definitions/GitApplyHunkParams"
         },
+        "git/branch/list": {
+          "$ref": "#/definitions/ThreadReadParams"
+        },
+        "git/branch/checkout": {
+          "$ref": "#/definitions/GitBranchCheckoutParams"
+        },
+        "git/pull-request/list": {
+          "$ref": "#/definitions/ThreadReadParams"
+        },
+        "git/pull-request/files": {
+          "$ref": "#/definitions/GitPullRequestFilesParams"
+        },
         "git/worktree/create": {
           "$ref": "#/definitions/ThreadReadParams"
         },
@@ -813,6 +825,9 @@
         "dictation/transcribe": {
           "$ref": "#/definitions/DictationTranscribeParams"
         },
+        "editor/complete": {
+          "$ref": "#/definitions/EditorCompleteParams"
+        },
         "savvy/status": {
           "$ref": "#/definitions/EmptyParams"
         },
@@ -846,17 +861,22 @@
         "dictation/status",
         "dictation/transcribe",
         "directory/list",
+        "editor/complete",
         "event/replay",
         "file/list",
         "file/read",
         "file/write",
         "git/apply-hunk",
+        "git/branch/checkout",
+        "git/branch/list",
         "git/diff",
         "git/discard",
+        "git/pull-request/files",
+        "git/pull-request/list",
         "git/status",
         "git/worktree/create",
-        "git/worktree/list",
         "git/worktree/remove",
+        "git/worktree/list",
         "hooks/approve",
         "hooks/list",
         "initialize",
@@ -904,8 +924,6 @@
         "skills/list",
         "skills/reload",
         "skills/set-enabled",
-        "telemetry/consent/get",
-        "telemetry/consent/set",
         "terminal/close",
         "terminal/create",
         "terminal/list",
@@ -949,7 +967,9 @@
         "workflow/read",
         "workflow/respond",
         "workflow/retry",
-        "workflow/start"
+        "workflow/start",
+        "telemetry/consent/get",
+        "telemetry/consent/set"
       ]
     },
     "InitializeParams": {
@@ -3695,163 +3715,216 @@
         "threadId"
       ]
     },
-    "GitWorktreeListParams": {
+    "GitBranchCheckoutParams": {
       "type": "object",
       "properties": {
-        "workspacePath": {
-          "type": "string"
-        },
-        "workspaceRoot": {
-          "type": "string"
-        },
-        "root": {
-          "type": "string"
-        },
-        "path": {
-          "type": "string"
-        },
         "threadId": {
           "type": "string"
         },
-        "projectId": {
-          "type": "string"
-        },
-        "baseBranch": {
+        "branch": {
           "type": "string"
         }
-      }
+      },
+      "required": [
+        "threadId",
+        "branch"
+      ]
     },
-    "GitWorktreeInfo": {
+    "GitPullRequestFilesParams": {
       "type": "object",
       "properties": {
-        "path": {
+        "threadId": {
           "type": "string"
         },
-        "branch": {
-          "type": [
-            "null",
-            "string"
-          ]
+        "number": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "threadId",
+        "number"
+      ]
+    },
+    "GitBranch": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
         },
-        "base": {
-          "type": [
-            "null",
-            "string"
-          ]
-        },
-        "baseBranch": {
-          "type": [
-            "null",
-            "string"
-          ]
-        },
-        "ahead": {
-          "type": "integer"
-        },
-        "behind": {
-          "type": "integer"
-        },
-        "detached": {
+        "current": {
           "type": "boolean"
         },
-        "dirty": {
+        "remote": {
           "type": "boolean"
         }
       },
       "required": [
-        "ahead",
-        "base",
-        "baseBranch",
-        "behind",
-        "branch",
-        "detached",
-        "dirty",
-        "path"
+        "name",
+        "current",
+        "remote"
       ]
     },
-    "GitWorktreeListResult": {
+    "GitBranchCheckoutResult": {
       "type": "object",
       "properties": {
-        "worktrees": {
+        "branch": {
+          "type": "string"
+        },
+        "changed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "branch",
+        "changed"
+      ]
+    },
+    "GitPullRequestChecks": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string"
+        },
+        "conclusion": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "total": {
+          "type": "integer"
+        },
+        "succeeded": {
+          "type": "integer"
+        },
+        "failed": {
+          "type": "integer"
+        },
+        "pending": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "status",
+        "conclusion",
+        "total",
+        "succeeded",
+        "failed",
+        "pending"
+      ]
+    },
+    "GitPullRequestSummary": {
+      "type": "object",
+      "properties": {
+        "number": {
+          "type": "integer"
+        },
+        "title": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "htmlUrl": {
+          "type": "string"
+        },
+        "headRef": {
+          "type": "string"
+        },
+        "baseRef": {
+          "type": "string"
+        },
+        "author": {
+          "type": "string"
+        },
+        "additions": {
+          "type": "integer"
+        },
+        "deletions": {
+          "type": "integer"
+        },
+        "updatedAt": {
+          "type": "string"
+        },
+        "checks": {
+          "$ref": "#/definitions/GitPullRequestChecks"
+        },
+        "reviewState": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "number",
+        "title",
+        "state",
+        "htmlUrl",
+        "headRef",
+        "baseRef",
+        "author",
+        "additions",
+        "deletions",
+        "updatedAt",
+        "checks",
+        "reviewState"
+      ]
+    },
+    "GitPullRequestListResult": {
+      "type": "object",
+      "properties": {
+        "available": {
+          "type": "boolean"
+        },
+        "source": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pullRequests": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/GitWorktreeInfo"
+            "$ref": "#/definitions/GitPullRequestSummary"
           }
         }
       },
       "required": [
-        "worktrees"
+        "available",
+        "source",
+        "reason",
+        "pullRequests"
       ]
     },
-    "TelemetryConsentSetParams": {
+    "GitPullRequestFile": {
       "type": "object",
       "properties": {
-        "enabled": {
-          "type": "boolean"
-        },
-        "payloadVersion": {
+        "path": {
           "type": "string"
-        }
-      },
-      "required": [
-        "enabled"
-      ]
-    },
-    "TelemetryConsentRecord": {
-      "description": "Versioned machine-local telemetry consent record; default OFF. The desktop owns any sender.",
-      "type": "object",
-      "properties": {
-        "version": {
+        },
+        "status": {
+          "type": "string"
+        },
+        "additions": {
           "type": "integer"
         },
-        "enabled": {
-          "type": "boolean"
-        },
-        "payloadVersion": {
-          "type": "string"
-        },
-        "timestamp": {
-          "type": [
-            "null",
-            "string"
-          ]
-        }
-      },
-      "required": [
-        "enabled",
-        "payloadVersion",
-        "timestamp",
-        "version"
-      ]
-    },
-    "TelemetryConsentResult": {
-      "type": "object",
-      "properties": {
-        "version": {
+        "deletions": {
           "type": "integer"
-        },
-        "enabled": {
-          "type": "boolean"
-        },
-        "payloadVersion": {
-          "type": "string"
-        },
-        "timestamp": {
-          "type": [
-            "null",
-            "string"
-          ]
-        },
-        "consent": {
-          "$ref": "#/definitions/TelemetryConsentRecord"
         }
       },
       "required": [
-        "consent",
-        "enabled",
-        "payloadVersion",
-        "timestamp",
-        "version"
+        "path",
+        "status",
+        "additions",
+        "deletions"
       ]
     },
     "TerminalListParams": {
@@ -4115,6 +4188,54 @@
       "required": [
         "audio",
         "mimeType"
+      ]
+    },
+    "EditorCompleteParams": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "language": {
+          "type": "string"
+        },
+        "prefix": {
+          "type": "string"
+        },
+        "suffix": {
+          "type": "string"
+        },
+        "workspacePath": {
+          "type": "string"
+        },
+        "maxTokens": {
+          "type": "number"
+        },
+        "timeoutMs": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "prefix",
+        "suffix"
+      ]
+    },
+    "EditorCompleteResult": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "latencyMs": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "text",
+        "model"
       ]
     },
     "MethodResults": {
@@ -4996,6 +5117,40 @@
         "git/apply-hunk": {
           "$ref": "#/definitions/GitApplyHunkResult"
         },
+        "git/branch/list": {
+          "type": "object",
+          "properties": {
+            "branches": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/GitBranch"
+              }
+            }
+          },
+          "required": [
+            "branches"
+          ]
+        },
+        "git/branch/checkout": {
+          "$ref": "#/definitions/GitBranchCheckoutResult"
+        },
+        "git/pull-request/list": {
+          "$ref": "#/definitions/GitPullRequestListResult"
+        },
+        "git/pull-request/files": {
+          "type": "object",
+          "properties": {
+            "files": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/GitPullRequestFile"
+              }
+            }
+          },
+          "required": [
+            "files"
+          ]
+        },
         "git/worktree/create": {
           "$ref": "#/definitions/WorktreeResult"
         },
@@ -5158,6 +5313,9 @@
         "dictation/transcribe": {
           "$ref": "#/definitions/DictationTranscribeResult"
         },
+        "editor/complete": {
+          "$ref": "#/definitions/EditorCompleteResult"
+        },
         "savvy/status": {
           "$ref": "#/definitions/SavvyStatusResult"
         },
@@ -5191,17 +5349,22 @@
         "dictation/status",
         "dictation/transcribe",
         "directory/list",
+        "editor/complete",
         "event/replay",
         "file/list",
         "file/read",
         "file/write",
         "git/apply-hunk",
+        "git/branch/checkout",
+        "git/branch/list",
         "git/diff",
         "git/discard",
+        "git/pull-request/files",
+        "git/pull-request/list",
         "git/status",
         "git/worktree/create",
-        "git/worktree/list",
         "git/worktree/remove",
+        "git/worktree/list",
         "hooks/approve",
         "hooks/list",
         "initialize",
@@ -5249,8 +5412,6 @@
         "skills/list",
         "skills/reload",
         "skills/set-enabled",
-        "telemetry/consent/get",
-        "telemetry/consent/set",
         "terminal/close",
         "terminal/create",
         "terminal/list",
@@ -5294,7 +5455,9 @@
         "workflow/read",
         "workflow/respond",
         "workflow/retry",
-        "workflow/start"
+        "workflow/start",
+        "telemetry/consent/get",
+        "telemetry/consent/set"
       ]
     },
     "InitializeResult": {
@@ -6158,7 +6321,6 @@
           }
         },
         "editor": {
-          "description": "Desktop editor preferences, default off.",
           "type": "object",
           "properties": {
             "inlineCompletions": {
@@ -6183,26 +6345,10 @@
                 "latencyBudgetMs",
                 "maxTokens"
               ]
-            },
-            "nextEdit": {
-              "type": "object",
-              "properties": {
-                "enabled": {
-                  "type": "boolean"
-                },
-                "latencyBudgetMs": {
-                  "type": "number"
-                }
-              },
-              "required": [
-                "enabled",
-                "latencyBudgetMs"
-              ]
             }
           },
           "required": [
-            "inlineCompletions",
-            "nextEdit"
+            "inlineCompletions"
           ]
         },
         "providers": {
@@ -6222,7 +6368,6 @@
         "agents",
         "configPath",
         "configRevision",
-        "editor",
         "ignoredProjectSecurity",
         "models",
         "permissionModeExplicit",
@@ -12879,6 +13024,165 @@
       "required": [
         "status",
         "step"
+      ]
+    },
+    "GitWorktreeListParams": {
+      "type": "object",
+      "properties": {
+        "workspacePath": {
+          "type": "string"
+        },
+        "workspaceRoot": {
+          "type": "string"
+        },
+        "root": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "threadId": {
+          "type": "string"
+        },
+        "projectId": {
+          "type": "string"
+        },
+        "baseBranch": {
+          "type": "string"
+        }
+      }
+    },
+    "GitWorktreeInfo": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "branch": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "base": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "baseBranch": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "ahead": {
+          "type": "integer"
+        },
+        "behind": {
+          "type": "integer"
+        },
+        "detached": {
+          "type": "boolean"
+        },
+        "dirty": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "ahead",
+        "base",
+        "baseBranch",
+        "behind",
+        "branch",
+        "detached",
+        "dirty",
+        "path"
+      ]
+    },
+    "GitWorktreeListResult": {
+      "type": "object",
+      "properties": {
+        "worktrees": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/GitWorktreeInfo"
+          }
+        }
+      },
+      "required": [
+        "worktrees"
+      ]
+    },
+    "TelemetryConsentSetParams": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "payloadVersion": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "enabled"
+      ]
+    },
+    "TelemetryConsentRecord": {
+      "description": "Versioned machine-local telemetry consent record; default OFF. The desktop owns any sender.",
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "payloadVersion": {
+          "type": "string"
+        },
+        "timestamp": {
+          "type": [
+            "null",
+            "string"
+          ]
+        }
+      },
+      "required": [
+        "enabled",
+        "payloadVersion",
+        "timestamp",
+        "version"
+      ]
+    },
+    "TelemetryConsentResult": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "payloadVersion": {
+          "type": "string"
+        },
+        "timestamp": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "consent": {
+          "$ref": "#/definitions/TelemetryConsentRecord"
+        }
+      },
+      "required": [
+        "consent",
+        "enabled",
+        "payloadVersion",
+        "timestamp",
+        "version"
       ]
     }
   }

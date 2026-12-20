@@ -48,6 +48,11 @@ plugin policy, checkpoints, and workflow behavior do not change:
   branch, base branch, ahead/behind, dirty), including linked worktrees with
   no sessions. argv-only git with `safe_git_options`, timeouts, and typed
   errors; the workspace path must resolve to the repository root.
+- `git/branch/list`, `git/branch/checkout` — local branch listing and switch,
+  run with `safe_git` hardening; checkout requires a trusted workspace.
+- `git/pull-request/list`, `git/pull-request/files` — pull requests and their
+  changed files, read from the repository's GitHub `origin` remote. A missing
+  remote or a refused read returns `available: false` (never fabricated data).
 - `savvy/status`, `savvy/set-enabled` — read and write the CLI's
   `savvy.enabled` preference in `~/.dirgha/config.json` (the sidecar's
   isolated upstream home does not hold it). Detection is read-only; Desktop
@@ -94,13 +99,13 @@ the declared inventory; or when dispositions overlap.
 
 | Set | Count |
 |---|---:|
-| `declared` | 121 |
-| `called` | 84 |
-| `implemented` | 21 |
+| `declared` | 126 |
+| `called` | 85 |
+| `implemented` | 26 |
 | `upstream_delegated` | 70 |
 | `explicitly_unsupported` | 0 |
 | `called_not_implemented` | 0 |
-| `declared_not_called` | 37 |
+| `declared_not_called` | 41 |
 | `implemented_not_declared` | 2 |
 | `upstream_not_declared` | 0 |
 | `unsupported_not_declared` | 0 |
@@ -116,19 +121,20 @@ method assigned to more than one disposition.
 **Scope note:** the existing drift guard counts quoted top-level keys only.
 `initialize` and `shutdown` are unquoted top-level keys in both generated
 interfaces, so they are declared by the TypeScript contract but fall outside
-the guard's 121-method quoted-key inventory. The script preserves that exact
+the guard's 126-method quoted-key inventory. The script preserves that exact
 guard scope and therefore reports those two lifecycle methods in
 `implemented_not_declared`. Tests verify that both keys exist in both generated
 interfaces; `--check` exempts exactly those two lifecycle keys from the
 undeclared-disposition gate.
 
-**implemented (21):** `artifact/list`, `artifact/read`,
+**implemented (26):** `artifact/list`, `artifact/read`,
 `browser/proof/list`, `browser/proof/read`, `checkpoint/delete`,
-`checkpoint/list`, `checkpoint/read`, `checkpoint/restore`,
-`git/apply-hunk`, `git/worktree/list`, `initialize`, `plugins/add`,
-`plugins/list`, `plugins/remove`, `plugins/set-enabled`,
-`savvy/set-enabled`, `savvy/status`, `shutdown`, `telemetry/consent/get`,
-`telemetry/consent/set`, `workflow/start`.
+`checkpoint/list`, `checkpoint/read`, `checkpoint/restore`, `editor/complete`,
+`git/apply-hunk`, `git/branch/checkout`, `git/branch/list`,
+`git/pull-request/files`, `git/pull-request/list`, `git/worktree/list`,
+`initialize`, `plugins/add`, `plugins/list`, `plugins/remove`,
+`plugins/set-enabled`, `savvy/set-enabled`, `savvy/status`, `shutdown`,
+`telemetry/consent/get`, `telemetry/consent/set`, `workflow/start`.
 
 **upstream_delegated (70):** `approval/respond`, `automation/create`,
 `automation/list`, `automation/remove`, `automation/run`, `automation/runs`,

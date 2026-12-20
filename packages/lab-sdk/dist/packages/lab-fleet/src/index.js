@@ -16,3 +16,4 @@ export { DEFAULT_FLEET_UPDATE_STATE_UPDATED_AT, FLEET_UPDATE_STATE_SCHEMA, creat
 export { FLEET_UPDATE_REPORT_SCHEMA, applyFleetRelease, rollbackFleetRelease, } from "./update.js";
 export { FLEET_UPDATE_CHANNEL_SCHEMA, FileUpdateChannel, validateFleetUpdateChannelIndex, } from "./channel.js";
 export { FLEET_UPDATE_AGENT_SCHEMA, FleetUpdateAgent, } from "./agent.js";
+export { FLEET_ROLLBACK_DRILL_SCHEMA, runFleetRollbackDrill, } from "./drill.js";

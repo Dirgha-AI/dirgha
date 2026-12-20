@@ -446,7 +446,7 @@ external-act test scans the whole pilot module for a network or send call site.
 ## ACP agent host
 
 The control plane can host an operator-configured Agent Client Protocol agent — the same open
-protocol Codex and Zed speak — while keeping the one property they do not have:
+protocol several open agent CLIs speak — while keeping the one property they do not have:
 the agent cannot act without the gate. This client implements **ACP v1**
 (`protocolVersion: 1`, https://agentclientprotocol.com/protocol/v1): JSON-RPC 2.0
 over stdio, newline-delimited frames, the baseline methods `initialize`,
