@@ -158,11 +158,14 @@ path**. Extract the embedded evidence and verify it:
 
 ```bash
 node --input-type=module -e "import fs from 'node:fs'; const r=JSON.parse(fs.readFileSync('my-shadow-result.json','utf8')); if(!r.ok) process.exit(1); fs.writeFileSync('my-shadow-evidence.json', JSON.stringify(r.evidence,null,2)+'\n');"
-node bin/dirgha.mjs lab verify my-shadow-evidence.json
+node bin/dirgha.mjs lab verify my-shadow-evidence.json --allow-unsigned
 ```
 
-Expected: `ok: true`, `trust: "unsigned-dev"`. That proves schema and hash-chain
-consistency, not signer identity.
+Expected: `ok: true`, `trust: "unsigned-dev"`. Unsigned evidence is rejected
+without `--allow-unsigned`; the request explicitly opts into development-only
+unsigned evidence. That proves schema and hash-chain consistency, not signer
+identity. For signed evidence use `seal: { scheme: "ed25519-v1", key }` and
+verify with `--public-key` or `--trust-store`.
 
 ## 6. Run the one-command demo
 
