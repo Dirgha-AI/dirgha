@@ -1,0 +1,14 @@
+{
+  "row": "CLI-22",
+  "hostProbe": {
+    "linux-headless": false,
+    "linux-display": true,
+    "ci-darwin": false,
+    "explicit-on": true
+  },
+  "approvalBusEvents": [
+    "approval_requested",
+    "approval_denied"
+  ],
+  "disabledEvents": []
+}

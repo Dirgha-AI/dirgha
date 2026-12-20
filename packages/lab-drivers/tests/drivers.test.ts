@@ -4,6 +4,7 @@ import {
   HttpJsonTransportError,
   NodeFetchHttpJsonTransport,
   OPENTRONS_INSTRUMENT_ID,
+  OPENTRONS_RUN_PROTOCOL_REFUSAL,
   OpentronsDriver,
   SHADOW_MODE_NO_ACTUATION,
   sanitizeMetadata,
@@ -107,11 +108,28 @@ describe("Opentrons mode safety", () => {
     expect(transport.calls).toEqual([]);
   });
 
-  it("refuses run_protocol in supervised mode", async () => {
+  it("refuses run_protocol in supervised mode with a named reason until separately reviewed", async () => {
     const transport = new RecordingTransport([]);
     const result = await driver(transport, { mode: "supervised" }).execute(protocolAction());
-    expect(result.error?.code).toBe("RUN_PROTOCOL_UNSUPPORTED");
+    expect(result.error?.code).toBe(OPENTRONS_RUN_PROTOCOL_REFUSAL);
+    expect(result.error?.message).toContain("separately reviewed");
     expect(transport.calls).toEqual([]);
+  });
+
+  it("exposes the adapter lifecycle with shadow connect staying offline and supervised connect probing", async () => {
+    const shadowTransport = new RecordingTransport([]);
+    const shadow = driver(shadowTransport);
+    expect(await shadow.connect()).toMatchObject({ state: "connected", shadow: true, adapter: "opentrons" });
+    expect(await shadow.status()).toMatchObject({ capability_health: "healthy", action_count: 3 });
+    expect(shadow.descriptors().map((descriptor) => descriptor.name)).toEqual(["read_status", "safety_stop", "run_protocol"]);
+    await shadow.disconnect();
+    expect((await shadow.status()).state).toBe("disconnected");
+    expect(shadowTransport.calls).toEqual([]);
+
+    const supervisedTransport = new RecordingTransport([ok(ROBOT), ok(HEALTH)]);
+    const supervised = driver(supervisedTransport, { mode: "supervised" });
+    expect(await supervised.connect()).toMatchObject({ state: "connected", shadow: false });
+    expect(supervisedTransport.calls.map((call) => call.url)).toEqual(["https://robot.example/robot", "https://robot.example/health"]);
   });
 
   it("rejects mismatched safety metadata, missing run ID, and wrong instrument", async () => {

@@ -17,6 +17,14 @@ vi.mock("../workbench/LocalMonacoEditor", () => ({
 }));
 
 function workbench(): CodeWorkbenchController {
+  const file = {
+    path: "a.ts",
+    content: "const answer",
+    byteSize: 12,
+    sha256: "sha",
+    lineCount: 1,
+    truncated: false,
+  };
   return {
     entries: [{ path: "a.ts", name: "a.ts", kind: "file", size: 1, modifiedAt: null, hidden: false }],
     entriesTruncated: false,
@@ -24,25 +32,26 @@ function workbench(): CodeWorkbenchController {
     diffs: [],
     tests: [],
     lastTestRun: null,
-    file: {
-      path: "a.ts",
-      content: "const answer",
-      byteSize: 12,
-      sha256: "sha",
-      lineCount: 1,
-      truncated: false,
-    },
+    tabs: [{ path: "a.ts", file, draft: "const answer" }],
+    activePath: "a.ts",
+    file,
     draft: "const answer",
+    activeTab: { path: "a.ts", file, draft: "const answer" },
     loading: false,
     error: null,
     gitError: null,
     testError: null,
     refresh: vi.fn(async () => {}),
     openFile: vi.fn(async () => {}),
+    selectTab: vi.fn(),
+    closeTab: vi.fn(),
     setDraft: vi.fn(),
+    revertDraft: vi.fn(),
     saveFile: vi.fn(async () => {}),
     runTest: vi.fn(async () => {}),
     discardChange: vi.fn(async () => {}),
+    applyHunk: vi.fn(async () => {}),
+    readFileForContext: vi.fn(async () => file),
     createWorktree: vi.fn(async () => {}),
     resolveWorktree: vi.fn(async () => {}),
   };

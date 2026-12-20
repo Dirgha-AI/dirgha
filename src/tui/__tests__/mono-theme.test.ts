@@ -88,7 +88,7 @@ describe("Dirgha Warm Mono CLI themes", () => {
 
   it("keeps desktop warm tokens aligned with design/tokens.json", () => {
     const desktopCss = readFileSync(
-      fileURLToPath(new URL("../../../desktop/src/styles/tokens.css", import.meta.url)),
+      fileURLToPath(new URL("../../../desktop/src/styles/generated-tokens.css", import.meta.url)),
       "utf8",
     );
     const pairs: Array<[keyof typeof tokens.color, string]> = [

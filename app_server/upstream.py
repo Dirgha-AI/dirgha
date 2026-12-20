@@ -40,6 +40,9 @@ LOCAL_METHODS: tuple[str, ...] = (
     "checkpoint/restore",
     "checkpoint/delete",
     "editor/complete",
+    "git/apply-hunk",
+    "savvy/status",
+    "savvy/set-enabled",
     "workflow/start",
 )
 

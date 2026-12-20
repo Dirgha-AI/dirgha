@@ -524,3 +524,213 @@ def test_editor_inline_completions_are_opt_in_and_fail_closed_without_model(serv
         {"path": "a.py", "language": "python", "prefix": "x = ", "suffix": ""},
     )
     assert unavailable["data"]["code"] == "EDITOR_COMPLETION_UNAVAILABLE"
+
+
+def _file_diff(server, thread_id: str, path: str) -> dict:
+    files = rpc(server, "git/diff", {"threadId": thread_id, "scope": "all", "path": path})[
+        "files"
+    ]
+    assert len(files) == 1, files
+    return files[0]
+
+
+def _add_active_turn(server, thread_id: str) -> None:
+    from app_server._upstream.core.domain.turn import Turn, TurnStatus
+    from app_server._upstream.core.persistence.execution_repository import TurnRepository
+
+    runtime = server._runtime()
+    runtime._load()
+    with runtime._application.database.transaction() as connection:
+        TurnRepository(connection).add(
+            Turn(
+                thread_id=thread_id,
+                ordinal=1,
+                prompt="active turn",
+                status=TurnStatus.QUEUED,
+            )
+        )
+
+
+def test_git_apply_hunk_reviews_and_patches_only_the_selected_hunk(server, tmp_path):
+    rpc(server, "initialize", INITIALIZE_PARAMS)
+    workspace = tmp_path / "workspace"
+    make_git_workspace(workspace)
+    original = "".join(f"line {index}\n" for index in range(1, 13))
+    (workspace / "sample.txt").write_text(original, encoding="utf-8")
+    git(["git", "add", "sample.txt"], workspace)
+    git(["git", "commit", "-m", "add sample"], workspace)
+    updated = original.replace("line 2\n", "LINE 2\n").replace("line 11\n", "LINE 11\n")
+    (workspace / "sample.txt").write_text(updated, encoding="utf-8")
+    project_id = add_project(server, workspace)["id"]
+    thread_id = start_thread(server, project_id, workspace)["id"]
+
+    diff = _file_diff(server, thread_id, "sample.txt")
+    assert len(diff["hunks"]) == 2
+    revision = diff["revision"]
+
+    # Rejecting the first hunk restores only that hunk; the second stays and
+    # unrelated files are untouched.
+    rejected = rpc(
+        server,
+        "git/apply-hunk",
+        {
+            "threadId": thread_id,
+            "path": "sample.txt",
+            "expectedRevision": revision,
+            "hunkIndex": 0,
+            "action": "reject",
+        },
+    )
+    assert rejected["applied"] is True
+    assert rejected["changed"] is True
+    assert rejected["path"] == "sample.txt"
+    assert "line 2\n" in rejected["file"]["content"]
+    assert "LINE 11\n" in rejected["file"]["content"]
+    assert (workspace / "sample.txt").read_text(encoding="utf-8") == rejected["file"]["content"]
+    assert (workspace / "README.md").read_text(encoding="utf-8") == "initial\n"
+    assert (workspace / "package.json").read_text(encoding="utf-8").startswith('{"name"')
+
+    # The revision changed after the write; the stale revision is rejected.
+    stale = rpc_error(
+        server,
+        "git/apply-hunk",
+        {
+            "threadId": thread_id,
+            "path": "sample.txt",
+            "expectedRevision": revision,
+            "hunkIndex": 0,
+            "action": "reject",
+        },
+    )
+    assert stale["data"]["code"] == "FILE_CHANGED"
+    current = _file_diff(server, thread_id, "sample.txt")
+    assert current["revision"] != revision
+    assert len(current["hunks"]) == 1
+
+    # Accept on a hunk that is already on disk is an idempotent no-op.
+    accepted = rpc(
+        server,
+        "git/apply-hunk",
+        {
+            "threadId": thread_id,
+            "path": "sample.txt",
+            "expectedRevision": current["revision"],
+            "hunkIndex": 0,
+            "action": "accept",
+        },
+    )
+    assert accepted["applied"] is True
+    assert accepted["changed"] is False
+    assert (workspace / "sample.txt").read_text(encoding="utf-8") == accepted["file"]["content"]
+
+    # Invalid hunk index is a typed invalid request.
+    invalid_index = rpc_error(
+        server,
+        "git/apply-hunk",
+        {
+            "threadId": thread_id,
+            "path": "sample.txt",
+            "expectedRevision": current["revision"],
+            "hunkIndex": 5,
+            "action": "reject",
+        },
+    )
+    assert invalid_index["data"]["code"] == "INVALID_REQUEST"
+
+    # Rejecting the remaining worktree hunk restores the original bytes.
+    reverted = rpc(
+        server,
+        "git/apply-hunk",
+        {
+            "threadId": thread_id,
+            "path": "sample.txt",
+            "expectedRevision": current["revision"],
+            "hunkIndex": 0,
+            "action": "reject",
+        },
+    )
+    assert reverted["changed"] is True
+    assert (workspace / "sample.txt").read_text(encoding="utf-8") == original
+
+    # Binary and deleted files are rejected with INVALID_REQUEST.
+    (workspace / "binary.bin").write_bytes(b"\x00\x01\x02")
+    git(["git", "add", "binary.bin"], workspace)
+    git(["git", "commit", "-m", "add binary"], workspace)
+    (workspace / "binary.bin").write_bytes(b"\x00\x03\x04")
+    binary_diff = _file_diff(server, thread_id, "binary.bin")
+    assert binary_diff["binary"] is True
+    binary_error = rpc_error(
+        server,
+        "git/apply-hunk",
+        {
+            "threadId": thread_id,
+            "path": "binary.bin",
+            "expectedRevision": binary_diff["revision"],
+            "hunkIndex": 0,
+            "action": "reject",
+        },
+    )
+    assert binary_error["data"]["code"] == "INVALID_REQUEST"
+
+    (workspace / "sample.txt").unlink()
+    deleted_diff = _file_diff(server, thread_id, "sample.txt")
+    assert deleted_diff["status"] == "deleted"
+    deleted_error = rpc_error(
+        server,
+        "git/apply-hunk",
+        {
+            "threadId": thread_id,
+            "path": "sample.txt",
+            "expectedRevision": deleted_diff["revision"],
+            "hunkIndex": 0,
+            "action": "accept",
+        },
+    )
+    assert deleted_error["data"]["code"] == "INVALID_REQUEST"
+
+    # Untrusted workspaces are denied.
+    untrusted_workspace = tmp_path / "untrusted-workspace"
+    make_git_workspace(untrusted_workspace)
+    (untrusted_workspace / "README.md").write_text("changed\n", encoding="utf-8")
+    untrusted_project = rpc(
+        server,
+        "project/add",
+        {
+            "path": str(untrusted_workspace),
+            "displayName": "untrusted",
+            "trustState": "untrusted",
+        },
+    )["project"]
+    untrusted_thread = start_thread(
+        server, untrusted_project["id"], untrusted_workspace
+    )["id"]
+    untrusted_diff = _file_diff(server, untrusted_thread, "README.md")
+    untrusted_error = rpc_error(
+        server,
+        "git/apply-hunk",
+        {
+            "threadId": untrusted_thread,
+            "path": "README.md",
+            "expectedRevision": untrusted_diff["revision"],
+            "hunkIndex": 0,
+            "action": "reject",
+        },
+    )
+    assert untrusted_error["data"]["code"] == "PERMISSION_DENIED"
+
+    # An active Turn locks hunk review with CONFLICT.
+    (workspace / "sample.txt").write_text(updated, encoding="utf-8")
+    active_diff = _file_diff(server, thread_id, "sample.txt")
+    _add_active_turn(server, thread_id)
+    active_error = rpc_error(
+        server,
+        "git/apply-hunk",
+        {
+            "threadId": thread_id,
+            "path": "sample.txt",
+            "expectedRevision": active_diff["revision"],
+            "hunkIndex": 0,
+            "action": "reject",
+        },
+    )
+    assert active_error["data"]["code"] == "CONFLICT"

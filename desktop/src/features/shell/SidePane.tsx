@@ -15,7 +15,6 @@ import type {
   DesktopInspectorTab,
   DesktopSidePaneTab,
 } from "../../app/useDesktopUi";
-import { confirmAction } from "../../platform/confirmAction";
 import type { ClientRuntime } from "../../rpc/contracts";
 import { InspectorView } from "../inspector/Inspector";
 import { useCodeWorkbench } from "../workbench/useCodeWorkbench";
@@ -119,9 +118,6 @@ export function SidePane({
   const { t } = useTranslation();
   const workbench = useCodeWorkbench(runtime, thread);
   const [zoomPath, setZoomPath] = useState("");
-  const dirty = Boolean(
-    workbench.file && workbench.draft !== workbench.file.content,
-  );
   const filePath = workbench.file?.path ?? null;
 
   // A new Session starts browsing at its workspace root; opening a file
@@ -139,21 +135,6 @@ export function SidePane({
   );
 
   const openFile = async (path: string) => {
-    if (
-      dirty &&
-      workbench.file?.path !== path &&
-      !(await confirmAction(
-        t(
-          "confirm.discardDraft.openFile",
-          "Discard the unsaved editor draft and open another file? Your edits cannot be recovered.",
-        ),
-        {
-          confirmLabel: t("confirm.discardDraft.confirm", "Discard draft"),
-        },
-      ))
-    ) {
-      return;
-    }
     await workbench.openFile(path);
   };
 

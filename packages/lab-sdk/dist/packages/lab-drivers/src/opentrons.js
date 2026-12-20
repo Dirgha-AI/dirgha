@@ -1,8 +1,11 @@
 /** Opentrons Flex / OT-2 driver. Shadow is the default and never actuates. */
 import { validateCalibrationRecord, validateDriverHealth, validateDriverIdentity, } from "../../lab-contracts/src/index.js";
 import { assertSafeHttpUrl, HttpJsonTransportError, NodeFetchHttpJsonTransport, responseMetadata, sanitizeMetadata, } from "./transport.js";
+import { cloneDescriptors, } from "./adapter.js";
 export const OPENTRONS_INSTRUMENT_ID = "opentrons-flex";
 export const SHADOW_MODE_NO_ACTUATION = "SHADOW_MODE_NO_ACTUATION";
+/** Named refusal until protocol execution receives a separate safety review. */
+export const OPENTRONS_RUN_PROTOCOL_REFUSAL = "RUN_PROTOCOL_UNSUPPORTED";
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 export class OpentronsValidationError extends Error {
     metadata;
@@ -51,6 +54,7 @@ function capability(model, instrumentId) {
 }
 export class OpentronsDriver {
     name = "opentrons";
+    adapter = "opentrons";
     mode;
     instrumentId;
     runId;
@@ -59,6 +63,8 @@ export class OpentronsDriver {
     transport;
     configuredCalibration;
     stoppedLocally = false;
+    connectionState = "disconnected";
+    connectionMessage = "not connected";
     constructor(options) {
         const url = assertSafeHttpUrl(options.base_url);
         this.baseUrl = url.toString().replace(/\/+$/, "");
@@ -77,6 +83,57 @@ export class OpentronsDriver {
                 throw new TypeError("Calibration instrument_id does not match driver");
             this.configuredCalibration = structuredClone(options.calibration);
         }
+    }
+    connectionStatus() {
+        return {
+            state: this.connectionState,
+            adapter: this.adapter,
+            mode: this.mode,
+            instrument_id: this.instrumentId,
+            kind: "opentrons",
+            message: this.connectionMessage,
+            shadow: this.mode === "shadow",
+            checked_at: new Date().toISOString(),
+        };
+    }
+    async connect() {
+        if (this.mode === "shadow") {
+            this.connectionState = "connected";
+            this.connectionMessage = "shadow mode: no transport contacted";
+            return this.connectionStatus();
+        }
+        try {
+            await this.identify();
+            await this.health();
+            this.connectionState = "connected";
+            this.connectionMessage = "Opentrons API connected";
+        }
+        catch (error) {
+            this.connectionState = "unavailable";
+            this.connectionMessage = String(sanitizeMetadata(error instanceof Error ? error.message : "Opentrons API unavailable"));
+        }
+        return this.connectionStatus();
+    }
+    async status() {
+        const capabilityHealth = this.mode === "shadow"
+            ? "healthy"
+            : this.connectionState === "connected"
+                ? "healthy"
+                : this.connectionState === "unavailable"
+                    ? "unavailable"
+                    : "unknown";
+        return {
+            ...this.connectionStatus(),
+            capability_health: capabilityHealth,
+            action_count: this.capabilities().actions.length,
+        };
+    }
+    async disconnect() {
+        this.connectionState = "disconnected";
+        this.connectionMessage = "disconnected";
+    }
+    descriptors() {
+        return cloneDescriptors(this.capabilities().actions);
     }
     async identify() {
         const response = await this.request("/robot");
@@ -172,7 +229,7 @@ export class OpentronsDriver {
             return this.failure(SHADOW_MODE_NO_ACTUATION, "Shadow mode never actuates hardware; no request was sent.");
         }
         if (action.capability === "run_protocol") {
-            return this.failure("RUN_PROTOCOL_UNSUPPORTED", "run_protocol is not supported for execution in supervised MVP.");
+            return this.failure(OPENTRONS_RUN_PROTOCOL_REFUSAL, "run_protocol is refused until separately reviewed; no request was sent.");
         }
         if (action.capability !== "safety_stop") {
             return this.failure("UNSUPPORTED_CAPABILITY", `Supervised execution supports only safety_stop, not ${action.capability}.`);

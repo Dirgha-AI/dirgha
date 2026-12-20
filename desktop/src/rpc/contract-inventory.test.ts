@@ -44,6 +44,7 @@ const EXPECTED_DECLARED: readonly string[] = [
   "file/write",
   "git/diff",
   "git/discard",
+  "git/apply-hunk",
   "git/status",
   "git/worktree/create",
   "git/worktree/remove",
@@ -82,6 +83,8 @@ const EXPECTED_DECLARED: readonly string[] = [
   "provider/remove",
   "provider/test",
   "provider/upsert",
+  "savvy/set-enabled",
+  "savvy/status",
   "settings/read",
   "settings/update",
   "skill/read",
@@ -138,7 +141,6 @@ const EXPECTED_DECLARED: readonly string[] = [
 
 /** Declared methods the desktop UI does not call yet (sorted). */
 const EXPECTED_UNCALLED: readonly string[] = [
-  "artifact/list",
   "browser/proof/list",
   "browser/proof/read",
   "git/worktree/create",
