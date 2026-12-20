@@ -21,6 +21,18 @@
   (`app_server/_upstream`, MIT-licensed HKUDS/DeepCode) that legitimately names
   competitors in upstream-authored content.
 
+- Neutralised the vendored `app_server/_upstream` tree at build time so no
+  competitor name ships in the desktop bundle: added
+  `scripts/release/neutralise-vendored-names.mjs`, which copies the vendored
+  tree into the build output and rewrites only human-readable text (source
+  comments, Python docstrings, prose string literals and Markdown/text data) to
+  neutral wording while preserving the upstream MIT notice and
+  `PROVENANCE.json` verbatim and never touching identifiers, imports, type
+  annotations or single-token string literals. `desktop/scripts/build-sidecar.py`
+  now builds from the neutralised copy. The gate's whole-word matcher no longer
+  matches a qualified code symbol (e.g. `sqlite3.Cursor`) as a product name.
+  Shipped-path hits for the vendored tree are now 0.
+
 ### Security
 
 - Hardened the local Agent Gateway (`src/gateway/`): constant-time gateway

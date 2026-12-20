@@ -22,6 +22,13 @@ BUILD_ROOT = DESKTOP_ROOT / "build" / "sidecar"
 DIST_ROOT = BUILD_ROOT / "dist"
 APP_SERVER_ROOT = DIST_ROOT / "deepcode-app-server"
 SIDECAR_ENV_ROOT = BUILD_ROOT / ".venv"
+# The vendored MIT-licensed upstream tree is neutralised at build time (see
+# scripts/release/neutralise-vendored-names.mjs) so competitor/product names do
+# not ship in the frozen modules or bundled data, while attribution and the MIT
+# notice are preserved. The git source is never modified: PyInstaller freezes
+# the neutralised copy instead.
+NEUTRALISED_ROOT = BUILD_ROOT / "neutralised"
+NEUTRALISED_UPSTREAM_ROOT = NEUTRALISED_ROOT / "app_server" / "_upstream"
 BUNDLED_DATA = (
     (REPOSITORY_ROOT / "app_server" / "web_assets", "app_server/web_assets"),
     # Keep the legacy top-level resources used by local compatibility code.
@@ -203,9 +210,50 @@ def sidecar_binary_name(target: str, name: str = "deepcode-app-server") -> str:
     return f"{name}.exe" if "windows" in target else name
 
 
+def neutralise_vendored_source() -> Path:
+    """Generate the neutralised `app_server/_upstream` copy for this build.
+
+    Copies the `app_server` package shell verbatim (so the package still imports),
+    then runs the release neutraliser to rewrite the vendored `_upstream`
+    comments/docstrings/prose to neutral wording. The neutraliser exits non-zero
+    if a denylisted name still ships, which fails the build here. The git source
+    is never modified.
+    """
+    shutil.rmtree(NEUTRALISED_ROOT, ignore_errors=True)
+    shell = NEUTRALISED_ROOT / "app_server"
+    shutil.copytree(
+        REPOSITORY_ROOT / "app_server",
+        shell,
+        ignore=shutil.ignore_patterns("_upstream"),
+    )
+    subprocess.run(
+        [
+            "node",
+            str(REPOSITORY_ROOT / "scripts" / "release" / "neutralise-vendored-names.mjs"),
+            "--out",
+            str(NEUTRALISED_ROOT),
+        ],
+        cwd=REPOSITORY_ROOT,
+        check=True,
+    )
+    if not (NEUTRALISED_UPSTREAM_ROOT / "LICENSE").is_file():
+        raise RuntimeError("neutralised vendored tree is missing the upstream LICENSE")
+    return NEUTRALISED_UPSTREAM_ROOT
+
+
+def _neutralised_source(source: Path) -> Path:
+    """Map a bundled source path under the vendored tree to its neutralised copy."""
+    try:
+        relative = source.relative_to(UPSTREAM_ROOT)
+    except ValueError:
+        return source
+    return NEUTRALISED_UPSTREAM_ROOT / relative
+
+
 def main() -> int:
     target = target_triple()
     name = "deepcode-app-server"
+    neutralise_vendored_source()
     shutil.rmtree(APP_SERVER_ROOT, ignore_errors=True)
     command = [
         str(builder_python()),
@@ -216,6 +264,8 @@ def main() -> int:
         "--onedir",
         "--name",
         name,
+        "--paths",
+        str(NEUTRALISED_ROOT),
         "--paths",
         str(REPOSITORY_ROOT),
         "--distpath",
@@ -230,6 +280,7 @@ def main() -> int:
     for module in HIDDEN_IMPORTS:
         command.extend(("--hidden-import", module))
     for source, destination in BUNDLED_DATA:
+        source = _neutralised_source(source)
         if not source.exists():
             raise RuntimeError(f"required sidecar resource is missing: {source}")
         command.extend(("--add-data", f"{source}{os.pathsep}{destination}"))
