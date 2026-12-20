@@ -64,7 +64,10 @@ cost [today|week|all|ledger] [--json] Token spend from the audit log; ledger
   eval <run|gate|report|replay>      Evaluate suites, gate reports, replay trajectories
   compact [sessionId]                 Force-compact a session on disk
   export-session <id> [path|-]        Dump session JSON
-  import-session <path>               Load session JSON into the store
+  import-session <path>               Load session JSON or JSONL into the store
+  sessions <tree|jump|export|share|verify>
+                                      Session lineage tree, JSONL/HTML export
+                                      bundles + manifest, share file
   import --from <claude|codex|opencode>  Import an agent session off disk
   login / logout / setup              Auth + first-run wizard
   update [--check] [--yes]            Check for + install latest @dirgha/code

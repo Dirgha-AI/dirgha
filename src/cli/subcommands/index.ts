@@ -87,6 +87,7 @@ export const SUBCOMMAND_MANIFEST: readonly SubcommandManifestEntry[] = [
   entry("compact", async () => (await import("./compact.js")).compactSubcommand),
   entry("export-session", async () => (await import("./export-session.js")).exportSessionSubcommand, ["export"]),
   entry("import-session", async () => (await import("./import-session.js")).importSessionSubcommand, ["import"]),
+  entry("sessions", async () => (await import("./sessions.js")).sessionsSubcommand),
   entry("resume", async () => (await import("./resume.js")).resumeSubcommand),
   entry("hardware", async () => (await import("./hardware.js")).hardwareSubcommand, ["sysinfo", "system"]),
   entry("web", async () => (await import("./web.js")).webSubcommand),
