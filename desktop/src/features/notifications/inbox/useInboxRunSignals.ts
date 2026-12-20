@@ -9,7 +9,7 @@
 import { useEffect, useRef } from "react";
 
 import type { Event } from "../../../generated/app-server";
-import type { NotificationEntry } from "../notificationCenter";
+import type { NotificationEntry } from "../notificationCenter.logic";
 import { loadNotificationPrefs } from "../prefs";
 import {
   createInboxSignalSubscriber,
