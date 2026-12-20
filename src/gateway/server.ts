@@ -28,6 +28,16 @@ import {
   PayloadTooLargeError,
   type ProxyContext,
 } from "./upstream-proxy.js";
+import { resolveRequestId } from "./observability/trace.js";
+import {
+  budgetPolicyFromEnv,
+  createGatewayInstrumentation,
+  priceTableFromEnv,
+  renderGatewayMetrics,
+  type GatewayInstrumentation,
+} from "./observability/instrumentation.js";
+import type { BudgetPolicy } from "./observability/budget.js";
+import type { ModelPriceTable } from "./observability/prices.js";
 
 export interface GatewayServerOptions {
   port?: number;
@@ -48,6 +58,14 @@ export interface GatewayServerOptions {
   allowPrivateUpstream?: boolean;
   /** Injectable DNS lookup for deterministic upstream validation tests. */
   upstreamLookup?: HostLookup;
+  /** Per-tenant budgets/rate limits; also parsed from `DIRGHA_TENANT_BUDGETS`. */
+  budgets?: BudgetPolicy;
+  /** Model price table for cost estimation; also from `DIRGHA_MODEL_PRICES`. */
+  priceTable?: ModelPriceTable;
+  /** When set, persist a usage ledger to this JSONL file (bounded + rotated). */
+  usageLedgerFile?: string;
+  /** Pre-built instrumentation; overrides budgets/priceTable/env defaults. */
+  instrumentation?: GatewayInstrumentation;
 }
 
 function parseFallbackList(raw: string | undefined): string[] {
@@ -108,6 +126,18 @@ export function startGatewayServer(options: GatewayServerOptions = {}): http.Ser
     openaiRouter,
   };
 
+  // Observability: metrics are always available; budget enforcement and the
+  // persisted usage ledger are opt-in (options or env). Fail-closed config
+  // errors (malformed env JSON) propagate and abort startup rather than
+  // silently disabling enforcement.
+  const instrumentation: GatewayInstrumentation =
+    options.instrumentation ??
+    createGatewayInstrumentation({
+      budgets: options.budgets ?? budgetPolicyFromEnv(),
+      priceTable: options.priceTable ?? priceTableFromEnv(),
+      ledgerFile: options.usageLedgerFile,
+    });
+
   const server = http.createServer(async (req, res) => {
     try {
       validateRequestFraming(req);
@@ -149,6 +179,13 @@ export function startGatewayServer(options: GatewayServerOptions = {}): http.Ser
       res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
       res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, x-api-key, anthropic-version, x-dirgha-tenant, x-dirgha-team");
 
+      // Request correlation and tenant identity for observability. The request
+      // id is echoed back so a client can correlate logs/ledger/metrics.
+      const requestId = resolveRequestId(req.headers);
+      const tenantHeader = req.headers["x-dirgha-tenant"];
+      const tenant = (Array.isArray(tenantHeader) ? tenantHeader[0] : tenantHeader) || "default";
+      res.setHeader("X-Request-Id", requestId);
+
       if (req.method === "OPTIONS") {
         res.writeHead(204);
         res.end();
@@ -167,7 +204,7 @@ export function startGatewayServer(options: GatewayServerOptions = {}): http.Ser
 
       // Health details include local paths and are authenticated on remote binds.
       if (pathname === "/health" || pathname === "/v1/health") {
-        const tenant = (req.headers["x-dirgha-tenant"] as string) || "default";
+        const healthTenant = tenant;
         const team = (req.headers["x-dirgha-team"] as string) || "engineering";
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(
@@ -177,7 +214,7 @@ export function startGatewayServer(options: GatewayServerOptions = {}): http.Ser
             version: "2.1.2",
             gate: "LOKAHI_WASM",
             auth_required: Boolean(authToken),
-            tenant,
+            tenant: healthTenant,
             team,
             host,
             port,
@@ -187,15 +224,33 @@ export function startGatewayServer(options: GatewayServerOptions = {}): http.Ser
         return;
       }
 
+      // Prometheus text exposition of the in-memory metrics + tenant budgets.
+      // Redacted (no prompts, keys, or headers); restricted to loopback or
+      // authenticated binds to avoid leaking tenant/model usage externally.
+      if (pathname === "/metrics" && req.method === "GET") {
+        if (!isLocalBinding(host) && !authToken) {
+          res.writeHead(403, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "Forbidden", message: "Metrics require loopback or gateway authentication." }));
+          return;
+        }
+        const body = renderGatewayMetrics(instrumentation);
+        res.writeHead(200, {
+          "Content-Type": "text/plain; version=0.0.4; charset=utf-8",
+          "Content-Length": Buffer.byteLength(body),
+        });
+        res.end(body);
+        return;
+      }
+
       // Anthropic wire endpoint (/v1/messages or /secure-claude)
       if ((pathname === "/v1/messages" || pathname === "/secure-claude") && req.method === "POST") {
-        await handleAnthropicProxy(req, res, proxyContext);
+        await handleAnthropicProxy(req, res, { ...proxyContext, tenant, requestId, instrumentation });
         return;
       }
 
       // OpenAI wire endpoint (/v1/chat/completions)
       if (pathname === "/v1/chat/completions" && req.method === "POST") {
-        await handleOpenAIProxy(req, res, proxyContext);
+        await handleOpenAIProxy(req, res, { ...proxyContext, tenant, requestId, instrumentation });
         return;
       }
 

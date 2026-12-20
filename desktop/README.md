@@ -1,4 +1,4 @@
-# Dirgha Desktop (v2.1.2)
+# Dirgha Desktop (v2.2.3)
 
 Dirgha Desktop is the native **Tauri v2 workbench** for Dirgha. It provides an interactive visual client for Dirgha agents, sessions, models, skills, git review, terminal execution, and Lokahi capability gate approvals.
 
@@ -13,13 +13,34 @@ Desktop is a visual client that connects directly to the Dirgha daemon and nativ
 ## Capabilities
 
 * **Interactive Coding & Chat:** Run agents in one-shot, iterative chat, or fleet worktree mode.
+* **Task/agent manager:** One grouped view across every open workspace root with
+  task status, worktree/branch, model, tokens, last activity, spawn/stop/attach
+  over an injectable runner, and per-task local persistence.
 * **Opt-in Editor Ghost Text:** Settings → General → Editor ghost text enables a Monaco `InlineCompletionsProvider` backed by the app-server `editor/complete` endpoint and your configured Agent model (BYOK or local). Off by default; debounced, cancellation-safe, bounded to an 800 ms latency budget, persisted via `settings/update`, and sends no telemetry. Tab accepts a suggestion, Esc dismisses it.
 * **Artifacts & Media Browser:** Workflow outputs grouped by the turn that produced them (newest first, collapsible, refreshable in place) with dedicated renderers for Markdown, images, PDF, video and sandboxed HTML, plus per-artifact download and copy-path actions.
 * **Monaco Editor Integration:** Lazy-loaded Monaco workbench with multi-tab editing (per-tab dirty dots and confirm-on-close), a breadcrumb path, an Inspector file tree, Save/Discard via `file/write`, and a read-only banner that disables edits for untrusted folders.
+* **Editor LSP Navigation:** Go-to-definition (`F12` / `Cmd`-click), references (`Shift+F12`) and document/workspace symbol quick pick (`Ctrl/Cmd+Shift+O`) over an argv-only language-server manager; see `docs/DESKTOP-LSP.md` for the process-adapter requirement.
 * **Streaming Terminal:** Embedded xterm emulator (`@xterm/xterm`) for command execution and live agent output.
 * **Lokahi Gate & Human Approvals:** Visual popups for human-in-the-loop `S2` approval tickets and irreversible action confirmations from one configured trusted approver.
 * **Notifications & Tray:** Local notification center for approvals, finished runs and errors, with per-category switches, quiet hours and deep links back to the exact thread; the native tray coordinates background Sessions while the window is hidden.
 * **Provider Switcher:** Switch between supported LLM providers, BYOK endpoints, or local Ollama / GGUF models.
+* **Settings Search & Navigation:** Cross-section search across section labels, card descriptions, keywords, and setting keys, with results grouped by section, arrow/Enter keyboard navigation, an explicit empty state, breadcrumbs, and hash deep links. `Ctrl+,` / `Cmd+,` opens Settings from anywhere; `/` focuses the search field unless you are already typing in a control. Unavailable sections remain indexed and land on their honest placeholder.
+
+### Settings search and deep links
+
+* Search matches labels, descriptions, human keywords, and setting keys
+  (for example `savvy`, `policy`, `theme`, `language`, `models`, or
+  `security.accessPreset`). Selecting a card result navigates to its
+  section, focuses the card, and highlights it until the next navigation.
+* Deep links use `#settings/<section>` or `#settings/<section>/<anchor>`
+  (for example `#settings/general/settings-savvy`); legacy `models` and
+  `agent-presets` ids normalize to their current sections. The hash is kept
+  in sync while the dialog is open and cleared on close.
+* Unavailable sections (Policy, Identity & access, Members, Billing,
+  Activity, Audit log, Git & PRs) are still searchable and resolve to the
+  "Not available yet" placeholder rather than a dead end.
+* Responsive screenshots of Settings search at 320 / 768 / 1440 widths
+  remain to be captured in the evidence pass.
 * **Browser-use preview:** Inspect a localhost page in the inspector, watch the agent drive it step by step, take over or stop, and keep the console log and a screenshot artifact.
 * **Command Palette:** `Ctrl/Cmd+K` searches actions, destinations, settings, workspace files and Sessions with keybinding hints; backed by a typed command registry with explicit disabled reasons, plus debounced, ranked file and Session providers (bounded results; selecting a file opens it in the workbench, selecting a Session switches to it).
 * **Unified Review Surface:** the Changes tab renders every changed file in one scrollable multibuffer with sticky file headers, collapsible sections, persisted split/unified diff view, per-hunk Accept/Reject, context expansion, and Next/Previous change navigation with full keyboard support.

@@ -11,5 +11,6 @@ export default defineConfig({
     globals: false,
     restoreMocks: true,
     clearMocks: true,
+
   },
 });

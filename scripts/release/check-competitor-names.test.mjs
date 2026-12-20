@@ -77,6 +77,21 @@ test("matching is whole-word/phrase so ordinary identifiers do not hit", (t) => 
   assert.equal(result.status, 0, result.stderr);
 });
 
+test("a qualified member access (e.g. sqlite3.Cursor) is not a product mention", (t) => {
+  // `sqlite3.Cursor` is a stdlib type, not the product; standalone `Cursor`
+  // still matches. This keeps `std::io::Cursor`-/`sqlite3.Cursor`-style code
+  // symbols from false-failing the gate.
+  const root = makeRoot(t, {
+    "src/repo.py": "def read() -> sqlite3.Cursor:\n    return conn.cursor()\n",
+    "src/ui.ts": "// opens the Cursor IDE\n",
+  });
+  const deny = writeDenylist(root, ["Cursor"]);
+  const result = run(["--root", root, "--denylist", deny]);
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /src\/ui\.ts:1: Cursor \[shipped\]/);
+  assert.doesNotMatch(result.stdout, /src\/repo\.py:1: Cursor/);
+});
+
 test("hits in internal/non-shipped paths are reported but do not fail unless --include-internal", (t) => {
   const root = makeRoot(t, {
     "src/clean.ts": "export const ok = true;\n",

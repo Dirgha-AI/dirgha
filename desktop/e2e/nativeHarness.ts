@@ -9,6 +9,8 @@ import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
+import { requiredHarnessEnv } from "./harnessEnv";
+
 export const NATIVE_PROMPT =
   "Create native-smoke.txt, then finish with the receipt artifact.";
 export const NATIVE_ARTIFACT_NAME = "native-receipt.json";
@@ -297,18 +299,16 @@ function now(): string {
   return new Date().toISOString();
 }
 
-function requiredEnv(name: string): string {
-  const value = process.env[name]?.trim();
-  if (!value) throw new Error(`${name} is required for the native E2E stub`);
-  return value;
+function requiredEnv(name: Parameters<typeof requiredHarnessEnv>[0]): string {
+  return requiredHarnessEnv(name, process.env, "for the native E2E stub");
 }
 
 function stubConfig(): StubConfig {
   const config = {
-    workspace: requiredEnv("DEEPCODE_NATIVE_STUB_WORKSPACE"),
-    artifactDir: requiredEnv("DEEPCODE_NATIVE_STUB_ARTIFACT_DIR"),
-    statePath: requiredEnv("DEEPCODE_NATIVE_STUB_STATE"),
-    requestLog: requiredEnv("DEEPCODE_NATIVE_STUB_REQUEST_LOG"),
+    workspace: requiredEnv("DIRGHA_NATIVE_STUB_WORKSPACE"),
+    artifactDir: requiredEnv("DIRGHA_NATIVE_STUB_ARTIFACT_DIR"),
+    statePath: requiredEnv("DIRGHA_NATIVE_STUB_STATE"),
+    requestLog: requiredEnv("DIRGHA_NATIVE_STUB_REQUEST_LOG"),
   };
   mkdirSync(config.workspace, { recursive: true });
   mkdirSync(config.artifactDir, { recursive: true });

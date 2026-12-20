@@ -10,6 +10,7 @@ import {
   shouldDeliver,
   type NotificationPrefs,
 } from "./prefs";
+import { DESKTOP_SETTINGS_KEY } from "../../app/settings/store";
 import type { NotificationCategory } from "./types";
 
 function memoryStorage(initial: Record<string, string> = {}) {
@@ -43,9 +44,15 @@ describe("notification prefs", () => {
       quietHours: { enabled: true, start: "21:30", end: "06:15" },
     });
     saveNotificationPrefs(storage, next);
-    expect(JSON.parse(storage.values.get(NOTIFICATION_PREFS_KEY) ?? "{}")).toMatchObject({
-      approvals: false,
-      quietHours: { enabled: true, start: "21:30", end: "06:15" },
+    // One validated envelope for every desktop preference, not one key per
+    // feature; defaults are omitted.
+    const stored = JSON.parse(storage.values.get(DESKTOP_SETTINGS_KEY) ?? "{}");
+    expect(stored.values).toMatchObject({
+      "notifications.approvals": false,
+      "notifications.sound": true,
+      "notifications.quietHours.enabled": true,
+      "notifications.quietHours.start": "21:30",
+      "notifications.quietHours.end": "06:15",
     });
     expect(loadNotificationPrefs(storage)).toEqual(next);
   });

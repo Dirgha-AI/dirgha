@@ -10,6 +10,7 @@
 import { useTranslation } from "react-i18next";
 
 import type { SettingsSnapshot } from "../../../generated/app-server";
+import { SETTINGS_ANCHORS } from "../settingsAnchors";
 import styles from "../../management/ManagementWorkspace.module.css";
 
 export interface ContextMeterData {
@@ -76,7 +77,7 @@ export function ContextMeterCard({
   const { modelId, contextWindow, maxOutputTokens, percent } =
     contextMeterData(settings);
   return (
-    <section className={styles.formCard}>
+    <section id={SETTINGS_ANCHORS.contextMeter} className={styles.formCard}>
       <header>
         <div>
           <h2>{t("settings.contextMeter.title", "Context meter")}</h2>

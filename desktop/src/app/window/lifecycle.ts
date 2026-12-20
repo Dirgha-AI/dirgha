@@ -287,6 +287,20 @@ export class WindowLifecycle {
     return true;
   }
 
+  /** Record a target switch inside an existing window and persist it so the
+   * next launch restores the last Session/file shown there. */
+  async updateTarget(label: string, target: WindowTarget): Promise<boolean> {
+    await this.ensureRestored();
+    const window = this.windows.find((candidate) => candidate.label === label);
+    if (!window) return false;
+    const normalized = normalizeWindowTarget(target);
+    if (!normalized) return false;
+    window.target = normalized;
+    this.touch();
+    this.save();
+    return true;
+  }
+
   /** Mark a window's unsaved state; the next close asks before discarding. */
   async markUnsaved(label: string, unsaved: boolean): Promise<boolean> {
     await this.ensureRestored();

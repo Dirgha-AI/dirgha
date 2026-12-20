@@ -8,13 +8,23 @@ import {
 } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
+import { ExternalLink } from "lucide-react";
 import type { editor as monacoEditor } from "monaco-editor";
 
 import { useSystemDarkMode } from "../../app/useSystemDarkMode";
-import type { GhostTextConfig } from "../workbench/ghostText";
 import type { SettingsSnapshot } from "../../generated/app-server";
 import { confirmAction } from "../../platform/confirmAction";
 import type { ClientRuntime } from "../../rpc/contracts";
+import { formatLocationSuffix, workspacePathFromUri } from "../lsp/locations";
+import { LspResultsPanel } from "../lsp/LspResultsPanel";
+import { LspSymbolPicker } from "../lsp/LspSymbolPicker";
+import {
+  unavailableLspProcessAdapter,
+  type ProcessAdapter,
+} from "../lsp/processAdapter";
+import { languageIdForPath, type LspServerRegistry } from "../lsp/registry";
+import { useLspNavigation } from "../lsp/useLspNavigation";
+import { useLspWorkbench } from "../lsp/useLspWorkbench";
 import { applySuggestedEdit } from "../nextEdit/applyEdit";
 import { NextEditGhost } from "../nextEdit/NextEditGhost";
 import {
@@ -31,6 +41,7 @@ import type {
   EditorTab,
 } from "../workbench/useCodeWorkbench";
 import { isTabDirty } from "../workbench/useCodeWorkbench";
+import type { GhostTextConfig } from "../workbench/ghostText";
 import {
   InlineChatHost,
   type InlineChatSurface,
@@ -52,14 +63,24 @@ interface FilesPanelProps {
   trusted: boolean;
   hasActiveTurn: boolean;
   workbench: CodeWorkbenchController;
-  ghostText?: GhostTextConfig;
   onOpenFile(path: string): Promise<void>;
+  /** Open a file-tree entry in its own window; defaults to the shared
+   * window lifecycle manager. */
+  onOpenInNewWindow?(path: string): void | Promise<unknown>;
+  /** Stated reason the host cannot open a second window (web build). */
+  openInNewWindowReason?: string | null;
   onDownload?: (path: string) => Promise<void>;
   settings?: SettingsSnapshot | null;
   nextEdit?: NextEditConfig | null;
   /** Inline chat runs one ephemeral Session under this project. */
   projectId?: string | null;
   workspacePath?: string | null;
+  /** Absolute workspace root; LSP needs it to resolve file URIs. */
+  workspaceRoot?: string | null;
+  /** Injected process host for language servers (tests use a fake server). */
+  lspAdapter?: ProcessAdapter;
+  lspRegistry?: LspServerRegistry;
+  ghostText?: GhostTextConfig;
 }
 
 function ghostTextNotice(ghostText: GhostTextConfig | undefined, t: ReturnType<typeof useTranslation>["t"]): string | null {
@@ -87,24 +108,60 @@ export function FilesPanel({
   trusted,
   hasActiveTurn,
   workbench,
-  ghostText,
   onOpenFile,
+  onOpenInNewWindow,
+  openInNewWindowReason = null,
   onDownload,
   settings,
   nextEdit,
   projectId = null,
   workspacePath = null,
+  workspaceRoot = null,
+  lspAdapter,
+  lspRegistry,
+  ghostText,
 }: FilesPanelProps) {
   const { t } = useTranslation();
   const [downloadError, setDownloadError] = useState<string | null>(null);
   const darkMode = useSystemDarkMode();
-  const ghostNotice = ghostTextNotice(ghostText, t);
   const editorRef = useRef<monacoEditor.IStandaloneCodeEditor | null>(null);
   const activeTab =
     workbench.tabs.find((tab) => tab.path === workbench.activePath) ?? null;
   const dirty = activeTab ? isTabDirty(activeTab) : false;
   const readOnly =
     !trusted || hasActiveTurn || Boolean(workbench.file?.truncated);
+
+  const filePath = workbench.file?.path ?? null;
+  const languageId = filePath ? languageIdForPath(filePath) : null;
+
+  const lsp = useLspWorkbench({
+    workspaceRoot,
+    adapter: lspAdapter ?? unavailableLspProcessAdapter,
+    registry: lspRegistry,
+    document:
+      filePath && languageId
+        ? { path: filePath, languageId, text: workbench.draft }
+        : null,
+  });
+  const navigation = useLspNavigation({
+    lsp,
+    workspaceRoot,
+    activeFilePath: filePath,
+    openFile: onOpenFile,
+  });
+
+  const lspStatus =
+    lsp.state.status === "unavailable"
+      ? t("inspector.lsp.unavailable", "LSP unavailable: {{reason}}", {
+          reason: lsp.state.reason ?? "",
+        })
+      : lsp.state.status === "restarting"
+        ? t("inspector.lsp.restarting", "LSP server restarting…")
+        : lsp.state.status === "starting"
+          ? t("inspector.lsp.starting", "LSP server starting…")
+          : null;
+
+  const ghostNotice = ghostTextNotice(ghostText, t);
 
   const inlineSurface = useMemo<InlineChatSurface>(
     () => ({
@@ -269,6 +326,20 @@ export function FilesPanel({
     }
   };
 
+  const openInNewWindow = async (path: string) => {
+    try {
+      if (onOpenInNewWindow) {
+        await onOpenInNewWindow(path);
+        return;
+      }
+      const { windowLifecycle } = await import("../windows/useWindowLifecycle");
+      await windowLifecycle().open({ kind: "file", path });
+    } catch {
+      // The window host refused or storage is unavailable; the file stays
+      // open in this window and the host reports its own error.
+    }
+  };
+
   const requestClose = async (tab: EditorTab) => {
     if (isTabDirty(tab)) {
       const confirmed = await confirmAction(
@@ -313,19 +384,36 @@ export function FilesPanel({
         aria-label={t("inspector.files.label", "Workspace files")}
       >
         {workbench.entries.map((entry) => (
-          <button
-            key={entry.path}
-            type="button"
-            disabled={entry.kind !== "file"}
-            onClick={() => void onOpenFile(entry.path)}
-            data-active={
-              workbench.activePath === entry.path ? "true" : undefined
-            }
-            style={{ paddingLeft: `${10 + (entry.path.split("/").length - 1) * 10}px` }}
-          >
-            <span aria-hidden="true">{entry.kind === "directory" ? "▾" : "·"}</span>
-            {entry.name}
-          </button>
+          <div key={entry.path} className={styles.treeRow}>
+            <button
+              type="button"
+              className={styles.treeEntry}
+              disabled={entry.kind !== "file"}
+              onClick={() => void onOpenFile(entry.path)}
+              data-active={
+                workbench.activePath === entry.path ? "true" : undefined
+              }
+              style={{ paddingLeft: `${10 + (entry.path.split("/").length - 1) * 10}px` }}
+            >
+              <span aria-hidden="true">{entry.kind === "directory" ? "▾" : "·"}</span>
+              {entry.name}
+            </button>
+            {entry.kind === "file" ? (
+              <button
+                type="button"
+                className={styles.treeWindowAction}
+                aria-label={`${t("inspector.files.openInNewWindow", "Open in new window")}: ${entry.path}`}
+                title={
+                  openInNewWindowReason ??
+                  t("inspector.files.openInNewWindow", "Open in new window")
+                }
+                disabled={Boolean(openInNewWindowReason)}
+                onClick={() => void openInNewWindow(entry.path)}
+              >
+                <ExternalLink size={12} aria-hidden="true" />
+              </button>
+            ) : null}
+          </div>
         ))}
         {workbench.entriesTruncated ? (
           <p className={styles.treeNotice}>
@@ -475,6 +563,21 @@ export function FilesPanel({
             </p>
           ) : null}
           {downloadError && <p role="alert">{downloadError}</p>}
+          {lspStatus ? (
+            <p className={styles.lspStatus} role="status">
+              {lspStatus}
+            </p>
+          ) : null}
+          {navigation.definitionEmpty ? (
+            <p className={styles.lspStatus} role="status">
+              {t("inspector.lsp.noDefinition", "No definition found.")}
+            </p>
+          ) : null}
+          {navigation.definitionError ? (
+            <p className={styles.lspError} role="alert">
+              {navigation.definitionError}
+            </p>
+          ) : null}
           {ghostNotice ? (
             <p
               className={styles.editorNotice}
@@ -524,6 +627,15 @@ export function FilesPanel({
                   onMount={(editor) => {
                     editorRef.current = editor;
                   }}
+                  modelPath={workbench.file.path}
+                  revealTarget={navigation.revealTarget}
+                  onGoToDefinition={(position) => {
+                    void navigation.goToDefinition(position);
+                  }}
+                  onFindReferences={(position) => {
+                    void navigation.findReferences(position);
+                  }}
+                  onOpenSymbols={() => navigation.openSymbols()}
                   ghostText={ghostText}
                   theme={darkMode ? "vs-dark" : "vs-light"}
                   options={{
@@ -556,6 +668,33 @@ export function FilesPanel({
               </p>
             ) : null}
           </div>
+          {navigation.references ? (
+            <LspResultsPanel
+              title={t("inspector.lsp.referencesTitle", "References")}
+              items={navigation.references.items}
+              loading={navigation.references.loading}
+              error={navigation.references.error}
+              emptyMessage={t(
+                "inspector.lsp.noReferences",
+                "No references found.",
+              )}
+              onSelect={navigation.selectReference}
+              onClose={navigation.closeReferences}
+            />
+          ) : null}
+          {navigation.symbolsOpen ? (
+            <LspSymbolPicker
+              documentSymbols={() => navigation.loadDocumentSymbols()}
+              workspaceSymbols={(query) =>
+                navigation.loadWorkspaceSymbols(query)
+              }
+              locationLabel={(symbol) =>
+                `${workspacePathFromUri(symbol.uri, workspaceRoot ?? "")}:${formatLocationSuffix(symbol.selectionRange)}`
+              }
+              onSelect={navigation.selectSymbol}
+              onClose={navigation.closeSymbols}
+            />
+          ) : null}
         </div>
       ) : (
         <InspectorEmpty

@@ -20,6 +20,8 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { readHarnessEnv } from "./harness-env.mjs";
+
 const desktopRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const configPath = join(desktopRoot, "src-tauri", "tauri.conf.json");
 const sidecarDist = join(desktopRoot, "build", "sidecar", "dist", "deepcode-app-server");
@@ -32,7 +34,7 @@ function run(command, args) {
 }
 
 function findPython312() {
-  const configured = process.env.DEEPCODE_SIDECAR_BOOTSTRAP_PYTHON;
+  const configured = readHarnessEnv("DIRGHA_SIDECAR_BOOTSTRAP_PYTHON");
   const candidates = configured ? [configured] : ["python3.12", "python3", "python"];
   for (const candidate of candidates) {
     const probe = spawnSync(
@@ -45,7 +47,7 @@ function findPython312() {
   }
   throw new Error(
     "[sidecar] DIRGHA_BUILD_SIDECAR=true requires Python 3.12 on PATH (or " +
-      "DEEPCODE_SIDECAR_BOOTSTRAP_PYTHON). Leave the option off for a normal " +
+      "DIRGHA_SIDECAR_BOOTSTRAP_PYTHON). Leave the option off for a normal " +
       "sidecar-free release.",
   );
 }

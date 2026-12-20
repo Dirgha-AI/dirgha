@@ -12,12 +12,14 @@ export type DesktopDestination =
   | "extensions"
   | "mcp"
   | "agents"
+  | "tasks"
   | "wiki"
   | "science"
   | "control-plane"
   | "enterprise"
   | "evidence"
   | "issues"
+  | "notifications"
   | "lanes";
 export type DesktopInspectorTab =
   | "changes"

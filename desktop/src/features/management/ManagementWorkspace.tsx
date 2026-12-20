@@ -13,6 +13,8 @@ import { SciencePanelPage } from "../science/SciencePanelPage";
 import { ControlPlanePage } from "../controlplane/ControlPlanePage";
 import { EnterpriseSurfacesPage } from "../enterprise/EnterpriseSurfacesPage";
 import { EvidencePage } from "../evidence/EvidencePage";
+import { TaskManagerPage } from "../tasks/TaskManagerPage";
+import { taskRootsFromProjects } from "../tasks/taskManagerModel";
 import { WikiPanelPage } from "../wiki/WikiPanelPage";
 import { createAppServerWikiClient } from "../wiki/wikiClient";
 
@@ -20,6 +22,8 @@ interface ManagementWorkspaceProps {
   destination: DesktopDestination;
   runtime: ClientRuntime;
   project: Project | null;
+  /** Every open workspace root; the task manager groups tasks by these. */
+  projects: Project[];
   /** The active session; the wiki is read from its workspace. */
   threadId?: string | null;
   onThreadCreated(thread: Thread): void;
@@ -33,6 +37,7 @@ export function ManagementWorkspace({
   destination,
   runtime,
   project,
+  projects,
   threadId = null,
   onThreadCreated,
   onOpenThread,
@@ -72,6 +77,9 @@ export function ManagementWorkspace({
   }
   if (destination === "agents") {
     return <AgentPanelPage onOpenReview={onOpenReview} />;
+  }
+  if (destination === "tasks") {
+    return <TaskManagerPage roots={taskRootsFromProjects(projects)} />;
   }
   if (destination === "wiki") {
     return (

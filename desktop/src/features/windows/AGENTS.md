@@ -10,6 +10,7 @@ closes.
 | `WindowsCard.module.css` | Layout-only responsive rules, tokens for colour |
 | `useWindowLifecycle.ts` | Shared manager singleton + `useSyncExternalStore` |
 | `useOpenInNewWindow.ts` | Sidebar/palette action: target -> manager.open + notice |
+| `useWindowTargetHydration.ts` | Launch target hydration + switch persistence |
 
 Invariants:
 - The manager is the one from `src/app/window/lifecycle.ts`; this surface

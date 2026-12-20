@@ -15,6 +15,14 @@ The shell carries only native identity and chrome:
 replaces `www/` with the built web console (`dirgha-web` tag `v0.1.24` or
 later).
 
+## Approval round-trip
+
+`src/approvals/` implements the deep link → approval sheet → biometric step-up
+→ idempotent decide → SSE ack flow, with an offline outbox and honest
+unavailable states. It is platform-free: Capacitor capabilities are injected
+adapters. See `docs/mobile-approvals.md`; run `npm test` and
+`npm run typecheck`.
+
 ## Build the local web bundle first
 
 ```bash
@@ -69,6 +77,32 @@ npm run open:ios
 Signing material stays in Android Studio / Xcode (or your CI secrets); nothing
 is committed here.
 
+## Observability, GA gates and tests
+
+`src/observability/` holds the release instrumentation, dependency-free and
+transport-agnostic:
+
+- `crash-reporter.ts` — injectable crash/error adapter with consent, PII
+  redaction, bounded breadcrumbs and an event budget. The default sink is
+  honestly unavailable; nothing is sent unless the app injects a sink and the
+  person granted consent.
+- `funnel.ts` — activation funnel counters keyed by opaque session ids (no PII
+  in snapshots).
+- `reliability.ts` / `push-slo.ts` / `rollout.ts` — crash-free (>= 99.5%) and
+  ANR (< 0.5%) gates, push delivery -> ack p95, and staged-rollout decisions
+  that halt on a crash-gate breach.
+
+`src/a11y/` models the accessible label/role tree so TalkBack and Switch
+Access expectations are unit-tested without a device.
+
+```bash
+npm test          # node --test (no extra dependencies)
+npm run typecheck # tsc -p tsconfig.json --noEmit
+```
+
+The full release checklist (Play staging, data safety, privacy, device pass)
+is `docs/GA-CHECKLIST.md` at the repository root.
+
 ## Voice, share and files
 
 `src/` holds the mobile capability layer as framework-free TypeScript with
@@ -96,10 +130,23 @@ Run the mobile checks from the repository root:
 npx vitest run --config mobile/vitest.config.ts
 npx tsc -p mobile/tsconfig.json --noEmit
 ```
-
 ## Notes
 
+- Security hardening: see `docs/SECURITY-HARDENING.md` (cert pinning and
+  rotation drill, privacy screen, secure storage, WebView allowlist, MASVS
+  checklist, iOS PWA capability gate, crash-free gate). Unit tests live in
+  `mobile/src/__tests__/` and run with
+  `cd mobile && vitest run --config vitest.config.ts`; typecheck with
+  `tsc -p mobile/tsconfig.json --noEmit`.
 - The WebView needs no network at launch for its shell; the console talks to
   the control plane it is configured with.
 - The palette here mirrors `desktop/src/styles/tokens.css` and the desktop
   Tauri config so the native shells and the PWA read as one product.
+
+## iOS native track (gated, optional)
+
+iOS runs the same web bundle as Android. Native capabilities (APNs push,
+Face ID / Touch ID step-up, QR scanner) are optional, injectable adapters in
+`src/ios/`, and the track only proceeds when the capability gate is open. Gate
+logic, the VoiceOver pass and the TestFlight/store smoke checklist are in
+[IOS-BUILD.md](IOS-BUILD.md).

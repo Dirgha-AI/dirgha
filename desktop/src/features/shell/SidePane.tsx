@@ -91,6 +91,14 @@ interface SidePaneProps {
   /** Palette file selection: open this path in the pane's workbench. */
   fileOpenRequest?: { path: string; nonce: number } | null;
   onFileOpenHandled?(): void;
+  /** File target hydrated at launch. */
+  initialFile?: string | null;
+  /** Notify the shell when the active editor file changes. */
+  onActiveFileChange?(path: string | null): void;
+  /** Open a file-tree entry in a separate window. */
+  onOpenInNewWindow?(path: string): void | Promise<unknown>;
+  /** Stated reason the host cannot open a second window (web build). */
+  openInNewWindowReason?: string | null;
 }
 
 const TABS: DesktopSidePaneTab[] = ["overview", "issues", "file"];
@@ -123,9 +131,16 @@ export function SidePane({
   onClose,
   fileOpenRequest = null,
   onFileOpenHandled,
+  initialFile = null,
+  onActiveFileChange,
+  onOpenInNewWindow,
+  openInNewWindowReason = null,
 }: SidePaneProps) {
   const { t } = useTranslation();
-  const workbench = useCodeWorkbench(runtime, thread);
+  const workbench = useCodeWorkbench(runtime, thread, {
+    initialFile,
+    onActiveFileChange,
+  });
   const [zoomPath, setZoomPath] = useState("");
   const filePath = workbench.file?.path ?? null;
   const dirty = Boolean(
@@ -251,6 +266,8 @@ export function SidePane({
             onTabChange={onInspectorTabChange}
             onDirtyChange={onDirtyChange}
             onClose={onClose}
+            onOpenInNewWindow={onOpenInNewWindow}
+            openInNewWindowReason={openInNewWindowReason}
             workbench={workbench}
             showClose={false}
           />

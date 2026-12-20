@@ -21,6 +21,7 @@ import { readFileSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { homedir } from 'node:os';
 import { join, dirname } from 'node:path';
+import { isCleanMode } from '../cli/clean-mode.js';
 
 const SOUL_CAP_BYTES = 4_000;
 
@@ -51,11 +52,13 @@ function readCapped(path: string): string {
  */
 export function loadSoul(home: string = homedir()): SoulResult {
   const userPath = userSoulPath(home);
-  try {
-    if (statSync(userPath).isFile()) {
-      return { text: readCapped(userPath), source: 'user', path: userPath };
-    }
-  } catch { /* not present */ }
+  if (!isCleanMode()) {
+    try {
+      if (statSync(userPath).isFile()) {
+        return { text: readCapped(userPath), source: 'user', path: userPath };
+      }
+    } catch { /* not present */ }
+  }
   if (process.env.DIRGHA_DEBUG_SOUL) {
     process.stderr.write(`[soul] using fallback: default\n`);
   }

@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 
 import type { Project } from "../../../generated/app-server";
 import type { ClientRuntime } from "../../../rpc/contracts";
+import { SETTINGS_ANCHORS } from "../settingsAnchors";
 import { useDiagnostics } from "../useDiagnostics";
 import styles from "../../management/ManagementWorkspace.module.css";
 import { diagnosticsCheckText } from "./diagnosticsCheckText";
@@ -39,7 +40,7 @@ export function DiagnosticsCard({
   };
 
   return (
-    <section className={styles.section}>
+    <section id={SETTINGS_ANCHORS.diagnostics} className={styles.section}>
       <header className={styles.sectionHeader}>
         <div>
           <h2>{t("settings.diagnostics.title", "Diagnostics")}</h2>

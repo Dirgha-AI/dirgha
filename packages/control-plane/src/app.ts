@@ -18,6 +18,7 @@ import { EventBus } from "./events/bus.ts";
 import { AlertEvaluator } from "./observability/alerts.ts";
 import { MetricsRegistry } from "./observability/metrics.ts";
 import { emitOtelSpan } from "./observability/otel.ts";
+import type { PairingDeps } from "./pairing/service.ts";
 import { registerRoutes } from "./routes.ts";
 import { registerDesktopEvidenceRoutes } from "./desktop-evidence/routes.ts";
 import { registerDiscoveryRoutes } from "./discovery/routes.ts";
@@ -33,6 +34,8 @@ export interface CreateAppOptions {
   /** Observability state; a fresh pair is created when not supplied. */
   metrics?: MetricsRegistry;
   alerts?: AlertEvaluator;
+/** Mobile-pairing overrides used by tests and embedders; production uses defaults. */
+  pairing?: PairingDeps;
   /** Push-token registry; defaults to a process-local in-memory store. */
   pushTokens?: PushTokenStore;
 }
@@ -95,7 +98,7 @@ export function createApp(options: CreateAppOptions): ControlPlaneApp {
   const router = new Router();
   const metrics = options.metrics ?? new MetricsRegistry();
   const alerts = options.alerts ?? new AlertEvaluator();
-  const ctx: AppContext = {
+const ctx: AppContext = {
     config: options.config,
     repo: options.repo,
     events,
@@ -103,6 +106,7 @@ export function createApp(options: CreateAppOptions): ControlPlaneApp {
     now,
     metrics,
     alerts,
+    pairing: options.pairing,
     pushTokens: options.pushTokens ?? new InMemoryPushTokenStore(),
   };
   const staticFiles = options.config.staticDir ? createStaticHandler(options.config.staticDir) : null;
