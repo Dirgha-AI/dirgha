@@ -54,6 +54,17 @@
   are computed from a previous digest baseline. Includes an opt-in interval
   schedule hook (off by default; `dirgha digest schedule status|enable|disable`)
   and `docs/CHIEF-OF-STAFF.md`.
+
+- **Desktop SSO (DESK-28):** an OpenID Connect authorization-code flow with
+  PKCE, state and nonce validation, a single-use loopback redirect listener
+  behind an injectable platform adapter, token exchange and JWKS signature
+  verification through an injectable HTTP client, a session store that never
+  writes tokens to web storage, refresh, sign-out, and a sign-in panel with
+  one sentence per failure code at 320/768/1440. The end-to-end suite starts
+  a local fake IdP over real sockets (discovery, PKCE enforcement, RS256 ID
+  tokens), so the flow is proven without a live provider or credentials.
+  `desktop/src/features/auth/`, docs in `docs/release/desktop-sso-oidc.md`.
+
 ### Fixed
 
 - Desktop Settings Savvy card now reads and writes the CLI's real

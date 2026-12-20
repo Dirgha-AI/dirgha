@@ -1,0 +1,154 @@
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: min(560px, 100%);
+  padding: 20px 22px;
+  border: 1px solid var(--border-subtle, color-mix(in srgb, currentColor 16%, transparent));
+  border-radius: var(--radius-md, 12px);
+  background: var(--surface-raised, transparent);
+  color: var(--text-primary, inherit);
+  font-family: var(--font-ui, system-ui, sans-serif);
+}
+
+.header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.eyebrow {
+  margin: 0 0 4px;
+  color: var(--text-tertiary, inherit);
+  font-size: var(--text-micro, 11px);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.title {
+  margin: 0;
+  font-family: var(--font-display, var(--font-ui, system-ui, sans-serif));
+  font-size: var(--text-lg, 17px);
+  font-weight: var(--weight-semibold, 600);
+  line-height: 1.3;
+}
+
+.badge {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill, 999px);
+  background: var(--success-soft, var(--signal-soft, color-mix(in srgb, currentColor 12%, transparent)));
+  color: var(--success, inherit);
+  font-size: var(--text-micro, 11px);
+  font-weight: var(--weight-medium, 500);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.explanation,
+.provider,
+.footnote {
+  margin: 0;
+  color: var(--text-secondary, inherit);
+  font-size: var(--text-sm, 13px);
+  line-height: 1.6;
+}
+
+.provider {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: var(--text-xs, 12px);
+  overflow-wrap: anywhere;
+}
+
+.status {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 0;
+}
+
+.status p {
+  margin: 0;
+  font-size: var(--text-sm, 13px);
+  line-height: 1.55;
+}
+
+.identity {
+  font-weight: var(--weight-medium, 500);
+  overflow-wrap: anywhere;
+}
+
+.meta {
+  color: var(--text-tertiary, inherit);
+  font-size: var(--text-xs, 12px);
+}
+
+.error {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--danger, color-mix(in srgb, #c0392b 40%, transparent));
+  border-radius: var(--radius-sm, 8px);
+  background: var(--danger-soft, color-mix(in srgb, #c0392b 12%, transparent));
+  color: var(--danger, inherit);
+  font-size: var(--text-sm, 13px);
+  line-height: 1.5;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.actions button {
+  min-height: 34px;
+  padding: 0 16px;
+  border-radius: var(--radius-sm, 8px);
+  font-family: inherit;
+  font-size: var(--text-sm, 13px);
+  font-weight: var(--weight-medium, 500);
+  cursor: pointer;
+}
+
+.actions button:disabled {
+  cursor: progress;
+  opacity: 0.6;
+}
+
+.primary {
+  border: 1px solid var(--signal, currentColor);
+  background: var(--signal, currentColor);
+  color: var(--surface-raised, #fff);
+}
+
+.secondary {
+  border: 1px solid var(--border-strong, color-mix(in srgb, currentColor 26%, transparent));
+  background: transparent;
+  color: inherit;
+}
+
+.footnote {
+  font-size: var(--text-xs, 12px);
+  color: var(--text-tertiary, inherit);
+}
+
+/* Below the narrow breakpoint the card fills the pane and the header stacks.
+   Nothing is hidden: the same controls remain in the same order. */
+.panel[data-compact="true"] {
+  width: 100%;
+  padding: 16px;
+}
+
+.panel[data-compact="true"] .header {
+  flex-direction: column;
+  gap: 8px;
+}
+
+.panel[data-compact="true"] .actions {
+  flex-direction: column;
+}
+
+.panel[data-compact="true"] .actions button {
+  width: 100%;
+}
