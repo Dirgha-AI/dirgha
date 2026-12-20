@@ -35,14 +35,17 @@ export {
   type FleetCalibrationReport,
 } from "./calibration.js";
 export {
+  FLEET_RELEASE_LEGACY_HMAC_SCHEME,
   FLEET_RELEASE_SCHEMA,
   FLEET_RELEASE_SIGNATURE_SCHEME,
   sealFleetRelease,
   validateFleetReleaseManifest,
   verifyFleetRelease,
+  type FleetEd25519Key,
   type FleetHmacKey,
   type FleetReleaseManifest,
   type FleetReleaseMember,
+  type FleetReleaseScheme,
   type FleetReleaseSealOptions,
   type FleetReleaseVerification,
   type FleetReleaseVerifyOptions,

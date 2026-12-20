@@ -23,6 +23,9 @@ Subcommands:
   audit [list|tail|search <q>]        Local audit log
   init [path] [--force]               Scaffold DIRGHA.md
   keys <list|set|get|clear> ...       BYOK key store (~/.dirgha/keys.json)
+  identity <show|list|create|import|export|verify|rotate|revoke|attest>
+                                      Dirgha ID: did:key identity, trust store,
+                                      rotation/revocation, attestation hook
   models <list|default|info> ...      Model catalogue + default
   memory <list|show|add|remove> ...   Long-term memory in ~/.dirgha/memory
   avatar <list|create|show|...>       Local Avatars: versioned instructions,
@@ -37,8 +40,11 @@ Subcommands:
   orchestra <up|list|attach|kill>     Multi-agent task orchestration
   cluster <init|join|status|run>      P2P distributed inference / VRAM pooling
   fleet <launch|list|merge|...> ...   Parallel agents in git worktrees
+  triage ci <log> [--json] [--stage] Analyze CI failures; stage approval-gated fixups
   agent <send|inbox|read> ...        Durable messages between local sessions
   verify "<goal>" --accept "<cmd>"    Run goal then gate on shell exit 0
+  receipt verify --in <file> [--key <pem>] [--trust-store <json>]
+                                      Offline-verify canonical receipts/ledgers
   eval <run|gate|report|replay>      Evaluate suites, gate reports, replay trajectories
   compact [sessionId]                 Force-compact a session on disk
   export-session <id> [path|-]        Dump session JSON
@@ -48,6 +54,9 @@ Subcommands:
   update [--check] [--yes]            Check for + install latest @dirgha/code
   telemetry <status|enable|...>      Anonymous usage opt-in (default: OFF)
   savvy <status|enable|disable>      Opt-in Savvy computer-use MCP (default: OFF)
+  monitor <triage|propose|approve|apply>
+                                      On-call log triage, PII redaction,
+                                      root-cause grouping, approval-gated fixes
   submit-paper <doi>                  Fetch Crossref metadata, emit JSON
   scaffold "<prompt>" [--serve]      Spin up a new project from a prompt
   gpu <list|providers|submit|certify|budget|jobs>

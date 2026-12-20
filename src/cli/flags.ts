@@ -60,6 +60,14 @@ const BOOLEAN_FLAGS = new Set<string>([
  */
 const VALUE_FLAGS = new Set<string>([
   "accept",
+  "approval",
+  "audit-file",
+  "burst-window-ms",
+  "decision",
+  "note",
+  "proposal",
+  "repo",
+  "worktree-root",
   "accept-timeout",
   "actor",
   "amount",
