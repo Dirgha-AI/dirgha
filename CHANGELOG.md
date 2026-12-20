@@ -308,6 +308,19 @@ See [docs/git-ide-bridge.md](docs/git-ide-bridge.md).
   Turn's review is persisted locally across reloads. See
   `docs/desktop-plan-mode.md`.
 
+## [Unreleased]
+
+### Added
+
+- Desktop multi-window foundation: single-instance launch handoff (a second
+  launch focuses the running window and forwards deep-link/CLI paths instead
+  of opening a duplicate), window state persistence validated against the
+  current displays with a 360px minimum width, multi-root workspaces (grouped
+  file tree, per-root settings, removing one root keeps the others) and
+  versioned session snapshots that restore windows and roots after a kill,
+  falling back to defaults for corrupt state. See
+  `docs/release/desktop-multiwindow-recovery.md`.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.
