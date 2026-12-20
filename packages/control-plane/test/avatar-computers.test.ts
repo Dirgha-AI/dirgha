@@ -23,14 +23,22 @@ interface ComputerDto {
   id: string;
   workspaceId: string;
   avatarId: string;
+  ownerId: string | null;
   label: string;
-  kind: "worktree" | "local" | "docker" | "remote";
-  status: "offline" | "ready" | "busy" | "takeover";
+  kind: string;
+  status: string;
   rootPath: string | null;
   capabilities: string[];
+  arch: string | null;
+  gpu: string | null;
+  tools: string[];
   lastSeenAt: string | null;
+  leaseOwner: string | null;
+  leaseExpiresAt: string | null;
   takeoverBy: string | null;
   takeoverAt: string | null;
+  revokedAt: string | null;
+  connection: Record<string, unknown> | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -54,17 +62,25 @@ interface Fixture {
 }
 
 const COMPUTER_KEYS = [
+  "arch",
   "avatarId",
   "capabilities",
+  "connection",
   "createdAt",
+  "gpu",
   "id",
   "kind",
   "label",
   "lastSeenAt",
+  "leaseExpiresAt",
+  "leaseOwner",
+  "ownerId",
+  "revokedAt",
   "rootPath",
   "status",
   "takeoverAt",
   "takeoverBy",
+  "tools",
   "updatedAt",
   "workspaceId",
 ];
@@ -154,14 +170,22 @@ describe("per-avatar computer registry", () => {
     assert.deepEqual(Object.keys(computer).sort(), COMPUTER_KEYS);
     assert.equal(computer.workspaceId, fx.workspaceId);
     assert.equal(computer.avatarId, avatarId);
+    assert.equal(computer.ownerId, fx.owner.user.id);
     assert.equal(computer.label, "Primary worktree");
     assert.equal(computer.kind, "worktree");
     assert.equal(computer.status, "offline");
     assert.equal(computer.rootPath, "D:/work/register-tester");
     assert.deepEqual(computer.capabilities, ["code", "browser"]);
+    assert.equal(computer.arch, null);
+    assert.equal(computer.gpu, null);
+    assert.deepEqual(computer.tools, []);
     assert.equal(computer.lastSeenAt, null);
+    assert.equal(computer.leaseOwner, null);
+    assert.equal(computer.leaseExpiresAt, null);
     assert.equal(computer.takeoverBy, null);
     assert.equal(computer.takeoverAt, null);
+    assert.equal(computer.revokedAt, null);
+    assert.equal(computer.connection, null);
     assert.equal(typeof computer.createdAt, "string");
     assert.equal(computer.updatedAt, computer.createdAt);
 
@@ -254,7 +278,7 @@ describe("per-avatar computer registry", () => {
     assert.equal(initial.status, "offline");
     assert.equal(initial.lastSeenAt, null);
 
-    // Empty body defaults the heartbeat status to "ready".
+    // Empty body defaults the heartbeat status to "online".
     const ready = await api<ComputerBody>(
       fx.server.baseUrl,
       "POST",
@@ -262,7 +286,7 @@ describe("per-avatar computer registry", () => {
       { cookie: fx.owner.cookie, csrf: fx.owner.csrfToken, body: {} },
     );
     assert.equal(ready.status, 200, JSON.stringify(ready.body));
-    assert.equal(ready.body.computer.status, "ready");
+    assert.equal(ready.body.computer.status, "online");
     assert.equal(typeof ready.body.computer.lastSeenAt, "string");
     assert.ok(Date.parse(ready.body.computer.lastSeenAt as string) > 0);
     assert.ok(Date.parse(ready.body.computer.updatedAt) >= Date.parse(initial.updatedAt));
@@ -294,8 +318,8 @@ describe("per-avatar computer registry", () => {
     assert.equal(offline.body.computer.status, "offline");
     assert.equal(typeof offline.body.computer.lastSeenAt, "string");
 
-    // "takeover" and unknown values are not heartbeat statuses.
-    for (const invalid of ["takeover", "online", "ready ", "", 42, null]) {
+    // "takeover", "revoked", legacy "ready" and unknown values are not heartbeat statuses.
+    for (const invalid of ["takeover", "revoked", "ready", "ready ", "", 42, null]) {
       const rejected = await api(
         fx.server.baseUrl,
         "POST",
@@ -321,7 +345,7 @@ describe("per-avatar computer registry", () => {
       fx.server.baseUrl,
       "POST",
       `/api/v1/workspaces/${fx.workspaceId}/avatars/${avatarId}/computers/cmp_missing/heartbeat`,
-      { cookie: fx.owner.cookie, csrf: fx.owner.csrfToken, body: { status: "ready" } },
+      { cookie: fx.owner.cookie, csrf: fx.owner.csrfToken, body: { status: "online" } },
     );
     assert.equal(missing.status, 404);
   });
@@ -362,6 +386,8 @@ describe("per-avatar computer registry", () => {
     assert.equal(takeover.id, computerId);
     assert.equal(takeover.status, "takeover");
     assert.equal(takeover.takeoverBy, fx.owner.user.id);
+    assert.equal(takeover.leaseOwner, fx.owner.user.id);
+    assert.equal(typeof takeover.leaseExpiresAt, "string");
     assert.equal(typeof takeover.takeoverAt, "string");
     assert.ok(Date.parse(takeover.takeoverAt as string) > 0);
     assert.equal(takeover.takeoverAt, takeover.updatedAt);
@@ -385,9 +411,11 @@ describe("per-avatar computer registry", () => {
     );
     assert.equal(released.status, 200, JSON.stringify(released.body));
     const afterRelease = released.body.computer;
-    assert.equal(afterRelease.status, "ready");
+    assert.equal(afterRelease.status, "online");
     assert.equal(afterRelease.takeoverBy, null);
     assert.equal(afterRelease.takeoverAt, null);
+    assert.equal(afterRelease.leaseOwner, null);
+    assert.equal(afterRelease.leaseExpiresAt, null);
     assert.equal(afterRelease.lastSeenAt, lastSeenAt, "release does not fabricate a heartbeat");
     assert.equal(typeof afterRelease.updatedAt, "string");
     assert.ok(Date.parse(afterRelease.updatedAt) >= Date.parse(takeover.updatedAt));
@@ -407,11 +435,15 @@ describe("per-avatar computer registry", () => {
 
     // SQL proof: takeover columns are cleared in the row.
     const stored = fx.server.repo.db
-      .prepare("SELECT status, takeover_by, takeover_at, last_seen_at FROM avatar_computers WHERE id = ?")
+      .prepare(
+        "SELECT status, takeover_by, takeover_at, lease_owner, lease_expires_at, last_seen_at FROM avatar_computers WHERE id = ?",
+      )
       .get(computerId) as Record<string, unknown>;
-    assert.equal(stored.status, "ready");
+    assert.equal(stored.status, "online");
     assert.equal(stored.takeover_by, null);
     assert.equal(stored.takeover_at, null);
+    assert.equal(stored.lease_owner, null);
+    assert.equal(stored.lease_expires_at, null);
     assert.equal(stored.last_seen_at, lastSeenAt);
 
     const missingTakeover = await api(
@@ -486,7 +518,7 @@ describe("per-avatar computer registry", () => {
       fx.server.baseUrl,
       "POST",
       `/api/v1/workspaces/${fx.workspaceId}/avatars/${avatarId}/computers/${targetId}/heartbeat`,
-      { cookie: fx.owner.cookie, csrf: fx.owner.csrfToken, body: { status: "ready" } },
+      { cookie: fx.owner.cookie, csrf: fx.owner.csrfToken, body: { status: "online" } },
     );
     assert.equal(heartbeat.status, 404);
     const takeover = await api(
@@ -550,7 +582,7 @@ describe("per-avatar computer registry", () => {
       fx.server.baseUrl,
       "POST",
       `/api/v1/workspaces/${fx.workspaceId}/avatars/${avatarA}/computers/${computerId}/heartbeat`,
-      { cookie: fx.viewer.cookie, csrf: fx.viewer.csrfToken, body: { status: "ready" } },
+      { cookie: fx.viewer.cookie, csrf: fx.viewer.csrfToken, body: { status: "online" } },
     );
     assert.equal(viewerHeartbeat.status, 403);
     const viewerTakeover = await api(
@@ -594,7 +626,7 @@ describe("per-avatar computer registry", () => {
       fx.server.baseUrl,
       "POST",
       `/api/v1/workspaces/${fx.workspaceId}/avatars/${avatarA}/computers/${computerId}/heartbeat`,
-      { cookie: fx.owner.cookie, body: { status: "ready" } },
+      { cookie: fx.owner.cookie, body: { status: "online" } },
     );
     assert.equal(noCsrfHeartbeat.status, 403);
     const noCsrfTakeover = await api(
@@ -640,7 +672,7 @@ describe("per-avatar computer registry", () => {
       fx.server.baseUrl,
       "POST",
       `/api/v1/workspaces/${fx.workspaceId}/avatars/${avatarB}/computers/${computerId}/heartbeat`,
-      { cookie: fx.owner.cookie, csrf: fx.owner.csrfToken, body: { status: "ready" } },
+      { cookie: fx.owner.cookie, csrf: fx.owner.csrfToken, body: { status: "online" } },
     );
     assert.equal(siblingHeartbeat.status, 404);
     const siblingTakeover = await api(
@@ -707,7 +739,7 @@ describe("per-avatar computer registry", () => {
       fx.server.baseUrl,
       "POST",
       `/api/v1/workspaces/${fx.otherWorkspaceId}/avatars/${fx.foreignAvatarId}/computers/${computerId}/heartbeat`,
-      { cookie: fx.owner.cookie, csrf: fx.owner.csrfToken, body: { status: "ready" } },
+      { cookie: fx.owner.cookie, csrf: fx.owner.csrfToken, body: { status: "online" } },
     );
     assert.equal(foreignHeartbeat.status, 404);
     const foreignTakeover = await api(

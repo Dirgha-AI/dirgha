@@ -63,6 +63,12 @@ export interface InputBoxProps {
   queueLength?: number;
   /** Pop the last queued message back into the input for editing. */
   onDequeueForEdit?: () => void;
+  /** Draft will be queued as a mid-turn steer instead of a post-turn prompt. */
+  steerMode?: boolean;
+  /** Toggle steer mode for the draft (Ctrl+T). */
+  onRequestSteerToggle?: () => void;
+  /** Move the last queued message by `delta` slots (Alt+Up / Alt+Down). */
+  onQueueReorder?: (delta: number) => void;
 }
 
 const CTRL_C_TIMEOUT_MS = 1500;
@@ -163,17 +169,18 @@ export function InputBox(props: InputBoxProps): React.JSX.Element {
   // Notify parent whenever the leading `/<token>` shifts. We only emit
   // a non-null query when the buffer is *just* the slash command being
   // typed (no first-token whitespace yet) — once the user adds an
-  // argument, the dropdown auto-dismisses.
+  // argument, the dropdown auto-dismisses. While a turn is running,
+  // submissions are queued as plain text (only `/queue ...` controls are
+  // interpreted), so slash autocomplete is suppressed to avoid suggesting
+  // commands that will not execute.
   React.useEffect(() => {
     if (props.onSlashQueryChange) {
       const token = leadingSlashToken(props.value);
-      // Only suggest while the buffer is JUST the command name, i.e.
-      // there is no whitespace anywhere in the value yet. After the
-      // user types a space the suggestion is in the way.
-      const active = token !== null && !/\s/.test(props.value);
+      const active =
+        props.busy !== true && token !== null && !/\s/.test(props.value);
       props.onSlashQueryChange(active ? token : null);
     }
-  }, [props.value, props.onSlashQueryChange]);
+  }, [props.value, props.onSlashQueryChange, props.busy]);
 
   // Paste-in-progress guard: slow terminals may chunk a single paste into
   // multiple keystroke ticks. The first chunk hits the char/line threshold
@@ -299,6 +306,23 @@ export function InputBox(props: InputBoxProps): React.JSX.Element {
         if (props.onRequestYoloToggle) props.onRequestYoloToggle();
         return;
       }
+      // Ctrl+T toggles whether the next submission steers the running turn
+      // or waits for it to finish. Always active so it works while busy.
+      if (key.ctrl && _ch === "t") {
+        if (props.onRequestSteerToggle) props.onRequestSteerToggle();
+        return;
+      }
+      // Alt+Up / Alt+Down reorder the most recently queued message. Only
+      // meaningful while a turn is running and something is queued.
+      if (
+        key.meta &&
+        (key.upArrow || key.downArrow) &&
+        props.busy &&
+        (props.queueLength ?? 0) > 0
+      ) {
+        if (props.onQueueReorder) props.onQueueReorder(key.upArrow ? -1 : 1);
+        return;
+      }
       // Up arrow on empty input while busy: pull last queued message back for
       // editing. Must live here (isActive: true) because the focus-gated handler
       // below is inactive whenever busy=true.
@@ -323,7 +347,7 @@ export function InputBox(props: InputBoxProps): React.JSX.Element {
       // muscle memory). Cache preserves every visited level including the
       // original unsubmitted input at index -1. While busy the always-active
       // handler (above) dequeues from the prompt queue instead.
-      if (key.upArrow && history.length > 0) {
+      if (key.upArrow && !props.busy && history.length > 0) {
         const nextIdx = historyIdx === null ? 0 : historyIdx + 1;
         if (nextIdx >= history.length) return; // At oldest entry, no-op.
         // Save current text before moving.
@@ -339,7 +363,7 @@ export function InputBox(props: InputBoxProps): React.JSX.Element {
         setTextInputKey((k) => k + 1);
         return;
       }
-      if (key.downArrow && historyIdx !== null) {
+      if (key.downArrow && !props.busy && historyIdx !== null) {
         historyCacheRef.current.set(historyIdx, props.value);
         const nextIdx = historyIdx - 1;
         if (nextIdx < -1) return; // Past cache bottom — shouldn't happen.
@@ -395,7 +419,7 @@ export function InputBox(props: InputBoxProps): React.JSX.Element {
       // Ctrl+C handling — highest priority.
       //   1. If the buffer has text → clear it (don't arm exit).
       //   2. If the buffer is empty → arm exit; second press within 1.5s exits.
-      // This matches the muscle memory most shells / Claude Code use.
+      // This matches the muscle memory most shells / agent CLIs use.
       if (key.ctrl && inputCh === "c") {
         if (props.value.length > 0) {
           props.onChange("");
@@ -525,6 +549,11 @@ export function InputBox(props: InputBoxProps): React.JSX.Element {
       </Box>
       <Box paddingX={1} justifyContent="space-between">
         <Box gap={1}>
+          {props.steerMode === true && (
+            <Text color={palette.accent} bold>
+              [steer]
+            </Text>
+          )}
           {props.vimMode === true && (
             <Text color={vimActive ? palette.accent : palette.brand} bold>
               [{vimModeLabel(vimState.mode)}]

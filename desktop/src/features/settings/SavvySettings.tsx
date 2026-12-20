@@ -1,16 +1,23 @@
 /**
  * Savvy — optional computer-use safety layer opt-in.
  *
- * Machine-local preference only, off by default. Desktop does not install,
- * probe, or start Savvy: enabling this records the user's choice, and Savvy
- * runs through the Dirgha CLI MCP integration only when it is also installed
- * and enabled there (`dirgha savvy enable`). The status line never claims a
- * live connection because this surface has no evidence of one.
+ * Machine-local preference only, off by default. The toggle reads and writes
+ * the same `savvy.enabled` key in `~/.dirgha/config.json` that
+ * `dirgha savvy enable|disable` writes, through the local
+ * `savvy/status` and `savvy/set-enabled` RPC methods. Desktop never installs,
+ * probes or starts Savvy: it records the preference the CLI's lazy MCP loader
+ * reads, and the status line never claims a live connection.
+ *
+ * When the sidecar is unreachable (browser-only or offline builds), the
+ * preference falls back to localStorage and the card says so instead of
+ * pretending the CLI config was updated.
  */
 
-import { useId, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import type { SavvyStatusResult } from "../../generated/app-server";
+import type { ClientRuntime } from "../../rpc/contracts";
 import styles from "../management/ManagementWorkspace.module.css";
 import { SETTINGS_ANCHORS } from "./settingsAnchors";
 import savvyStyles from "./SavvySettings.module.css";
@@ -78,19 +85,109 @@ const SAVVY_CAPABILITIES = [
   },
 ] as const;
 
-export function SavvySettings() {
+export interface SavvySettingsProps {
+  runtime?: ClientRuntime | null;
+}
+
+type Connection = "loading" | "rpc" | "local";
+
+function localStatus(): SavvyStatusResult {
+  return {
+    enabled: loadSavvyEnabled(browserStorage()),
+    installed: false,
+    command: null,
+    source: null,
+    configPath: "",
+    hint: null,
+    warning: null,
+  };
+}
+
+export function SavvySettings({ runtime }: SavvySettingsProps) {
   const { t } = useTranslation();
   const headingId = useId();
   const toggleId = useId();
   const statusId = useId();
-  const [enabled, setEnabled] = useState<boolean>(() =>
-    loadSavvyEnabled(browserStorage()),
-  );
+  const [connection, setConnection] = useState<Connection>("loading");
+  const [status, setStatus] = useState<SavvyStatusResult | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [fallbackError, setFallbackError] = useState<string | null>(null);
 
-  const onChange = (next: boolean) => {
-    setEnabled(next);
-    saveSavvyEnabled(browserStorage(), next);
+  const useLocalFallback = useCallback(() => {
+    setConnection("local");
+    setStatus(localStatus());
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    if (!runtime) {
+      useLocalFallback();
+      return () => {
+        active = false;
+      };
+    }
+    runtime
+      .request("savvy/status", {})
+      .then((result) => {
+        if (!active) return;
+        setStatus(result);
+        setConnection("rpc");
+      })
+      .catch(() => {
+        if (!active) return;
+        useLocalFallback();
+      });
+    return () => {
+      active = false;
+    };
+  }, [runtime, useLocalFallback]);
+
+  const onChange = async (next: boolean) => {
+    if (busy) return;
+    setBusy(true);
+    setFallbackError(null);
+    if (connection === "rpc" && runtime) {
+      try {
+        const result = await runtime.request("savvy/set-enabled", {
+          enabled: next,
+        });
+        setStatus(result);
+      } catch {
+        // The CLI config could not be written. Keep the honest offline
+        // behaviour rather than claiming the preference reached the CLI.
+        saveSavvyEnabled(browserStorage(), next);
+        setConnection("local");
+        setStatus(localStatus());
+        setFallbackError(
+          t(
+            "settings.savvy.saveFailed",
+            "The Dirgha CLI config could not be updated. This preference is stored on this device only.",
+          ),
+        );
+      }
+    } else {
+      saveSavvyEnabled(browserStorage(), next);
+      setStatus(localStatus());
+    }
+    setBusy(false);
   };
+
+  if (!status) {
+    return (
+      <section className={styles.formCard} aria-labelledby={headingId}>
+        <header>
+          <div>
+            <h2 id={headingId}>{t("settings.savvy.title", "Savvy")}</h2>
+          </div>
+        </header>
+        <p className={styles.note} role="status">
+          {t("settings.savvy.loading", "Checking Savvy preference…")}
+        </p>
+      </section>
+    );
+  }
+
+  const enabled = status.enabled;
 
   return (
     <section
@@ -107,7 +204,7 @@ export function SavvySettings() {
       <p className={styles.note}>
         {t(
           "settings.savvy.description",
-          "Savvy is an optional computer-use safety layer (the dirgha-savvy Python package and MCP server). It is disabled by default. Turning this preference on only exposes Savvy to Desktop when it is also installed and enabled in the Dirgha CLI with dirgha savvy enable — Desktop never installs it.",
+          "Savvy is an optional computer-use safety layer (the dirgha-savvy Python package and MCP server). It is disabled by default. Turning this preference on writes savvy.enabled in your Dirgha CLI config (~/.dirgha/config.json), the same setting as dirgha savvy enable — Desktop never installs, probes, or starts it.",
         )}
       </p>
       <div className={savvyStyles.toggleRow}>
@@ -115,8 +212,9 @@ export function SavvySettings() {
           id={toggleId}
           type="checkbox"
           checked={enabled}
+          disabled={busy}
           aria-describedby={statusId}
-          onChange={(event) => onChange(event.target.checked)}
+          onChange={(event) => void onChange(event.target.checked)}
         />
         <label htmlFor={toggleId}>
           {t(
@@ -130,14 +228,50 @@ export function SavvySettings() {
         role="status"
         className={savvyStyles.status}
         data-enabled={enabled}
+        data-connection={connection}
       >
-        {enabled
-          ? t(
-              "settings.savvy.statusEnabled",
-              "Savvy preference enabled. Savvy is not installed, probed, or started by Desktop; it runs only when it is also installed and enabled in the Dirgha CLI.",
-            )
-          : t("settings.savvy.statusDisabled", "Savvy is disabled.")}
+        {connection === "local"
+          ? enabled
+            ? t(
+                "settings.savvy.statusLocalEnabled",
+                "Savvy preference enabled on this device only. The Dirgha CLI config was not reached; run dirgha savvy enable to opt in for the CLI.",
+              )
+            : t("settings.savvy.statusDisabled", "Savvy is disabled.")
+          : enabled
+            ? status.installed && status.command
+              ? t(
+                  "settings.savvy.statusEnabledInstalled",
+                  "Savvy preference enabled. Executable detected at {{command}}. Savvy runs only when a Dirgha CLI session loads its MCP server; Desktop does not start it.",
+                  { command: status.command },
+                )
+              : t(
+                  "settings.savvy.statusEnabledMissing",
+                  "Savvy preference enabled, but no savvy executable was found. Install it with pip install dirgha-savvy (or set SAVVY_BIN); Desktop does not install it.",
+                )
+            : t("settings.savvy.statusDisabled", "Savvy is disabled.")}
       </p>
+      {fallbackError ? (
+        <p className={savvyStyles.status} role="alert">
+          {fallbackError}
+        </p>
+      ) : null}
+      {status.hint ? (
+        <p className={savvyStyles.status} role="note">
+          {status.hint}
+        </p>
+      ) : null}
+      {status.warning ? (
+        <p className={savvyStyles.status} role="alert">
+          {status.warning}
+        </p>
+      ) : null}
+      {connection === "rpc" && status.configPath ? (
+        <p className={styles.note}>
+          {t("settings.savvy.configPath", "CLI config: {{path}}", {
+            path: status.configPath,
+          })}
+        </p>
+      ) : null}
       <p className={styles.note}>
         {t(
           "settings.savvy.readiness",
