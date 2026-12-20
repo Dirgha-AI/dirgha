@@ -15,6 +15,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { __setLocaleForTests, initI18n } from "../../app/i18n";
+import { readRefreshInterval } from "./agentAutoRefresh";
 import {
   AgentCliMalformedError,
   AgentCliMissingError,
@@ -485,9 +486,8 @@ describe("agent panel auto-refresh", () => {
 
     const select = screen.getByLabelText("Refresh every") as HTMLSelectElement;
     fireEvent.change(select, { target: { value: "5000" } });
-    expect(
-      localStorage.getItem("deepcode.desktop.agents.refresh.v1"),
-    ).toContain("5000");
+    // The preference round-trips through the unified desktop settings store.
+    expect(readRefreshInterval()).toBe(5_000);
 
     await advance(5_000);
     expect(transport.inboxCalls).toBe(2);

@@ -442,6 +442,18 @@
   schedule hook (off by default; `dirgha digest schedule status|enable|disable`)
   and `docs/CHIEF-OF-STAFF.md`.
 
+- **Desktop keyboard shortcuts and one settings schema.** Settings now has a
+  Keyboard shortcuts page: a searchable command list, the chord currently in
+  force, key capture (press the combination rather than typing it), duplicate
+  detection that warns and refuses to store, an explicit refusal of chords the
+  operating system owns, and per-command and global reset. Remaps are honoured
+  by the palette, the sidebar, transcript cycling and the new shell dispatcher.
+  Every desktop preference (appearance, locale, composer, transcript, agent
+  polling, notifications including quiet hours, keybindings) is now declared
+  once in `desktop/src/app/settings/schema.ts` — key, type, default,
+  validation, section and legacy key — and is persisted through one validated
+  envelope; pre-schema storage keys are migrated on first read.
+
 - **Desktop SSO (DESK-28):** an OpenID Connect authorization-code flow with
   PKCE, state and nonce validation, a single-use loopback redirect listener
   behind an injectable platform adapter, token exchange and JWKS signature

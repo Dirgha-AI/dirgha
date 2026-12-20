@@ -34,6 +34,7 @@ import { App } from "./App";
 import { useWorkspaceController } from "./app/useWorkspaceController";
 import { __resetComposerBehaviorForTests } from "./app/composerBehavior";
 import { __resetEscapeLayersForTests } from "./app/escapeLayer";
+import { writeSetting } from "./app/settings/store";
 import { __setLocaleForTests } from "./app/i18n";
 import type {
   AnyRpcNotification,
@@ -2425,10 +2426,9 @@ describe("desktop command center", () => {
   });
 
   it("lets plain Enter queue while busy when the preference says queue", async () => {
-    localStorage.setItem(
-      "deepcode.desktop.composer.v1",
-      JSON.stringify({ busyEnter: "queue" }),
-    );
+    // The preference lives in the unified desktop settings envelope now; the
+    // migration from the old composer key is covered by the store tests.
+    writeSetting("composer.busyEnter", "queue");
     __resetComposerBehaviorForTests();
     const runningThread = { ...thread, status: "running" as const };
     const runtime = new TestRuntime([project], [runningThread], runningEvents);
@@ -2492,6 +2492,7 @@ describe("desktop command center", () => {
       "智能体配置",
       "通用",
       "通知",
+      "键盘快捷键",
       "身份与访问",
       "策略",
       "成员",
@@ -2614,6 +2615,7 @@ describe("desktop command center", () => {
       "Agent config",
       "General",
       "Notifications",
+      "Keyboard shortcuts",
       "Identity & access",
       "Policy",
       "Members",
