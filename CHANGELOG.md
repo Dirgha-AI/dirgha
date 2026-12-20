@@ -802,6 +802,19 @@ Permission-rule and mode-enforcement hardening slice.
 - `docs/lab/OPS-DEPTH.md` documenting APIs, guarantees, and verification
   commands.
 
+## [Unreleased]
+
+### Added
+
+- Desktop browser-use panel in the inspector: an embedded preview with an
+  injectable renderer, agent-control banner (target + current step) with
+  Stop and Take over / Resume, page console capture, and screenshot
+  artifacts carrying the console log and last error. Loopback-only by
+  default, with an explicit origin allowlist; refused origins are reported
+  instead of failing silently. The page bridge is an interface
+  (`desktop/src/features/browser/browserBridge.ts`) so the flows run under
+  vitest without Electron.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.
