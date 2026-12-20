@@ -1,5 +1,17 @@
 # Dirgha CLI - Changelog
 
+## [Unreleased] - 2026-12-19
+
+### Added
+
+- Desktop command palette v2: a central command registry (`desktop/src/features/navigation/commands.ts`) with 60+ real actions covering destinations, settings sections, thread actions (new/fork/rename/archive/delete), appearance and theme controls, transcript modes, review-panel tabs, copy/open helpers and server restart, each with availability and a disabled reason when unavailable.
+- Palette shows fuzzy-scored actions, destinations and settings with keybinding hints (Ctrl/Cmd+N, Ctrl+O), recent commands and recent Sessions, an empty state, and a compact layout down to 320 px.
+- Rename Session dialog reachable from the palette; palette opens over Settings and can switch Settings sections while open.
+
+### Verified
+
+- `cd desktop && npx vitest run src/features/navigation/commands.test.ts src/features/navigation/CommandPalette.test.tsx` (19 tests) and `npx vitest run src/App.test.tsx -t "command palette"` (2 tests) green.
+- `cd desktop && npx tsc --noEmit` clean.
 ## [Unreleased]
 
 ### Added
