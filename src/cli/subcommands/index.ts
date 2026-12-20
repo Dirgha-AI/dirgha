@@ -81,6 +81,7 @@ export const SUBCOMMAND_MANIFEST: readonly SubcommandManifestEntry[] = [
   entry("rules", async () => (await import("./rules.js")).rulesSubcommand),
   entry("skills", async () => (await import("./skills.js")).skillsSubcommand),
   entry("verify", async () => (await import("./verify.js")).verifySubcommand),
+  entry("formal", async () => (await import("./formal.js")).formalSubcommand),
   entry("chat", async () => (await import("./chat.js")).chatSubcommand),
   entry("ask", async () => (await import("./ask.js")).askSubcommand),
   entry("run", async () => (await import("./run.js")).runSubcommand),

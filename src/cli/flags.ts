@@ -52,6 +52,7 @@ const BOOLEAN_FLAGS = new Set<string>([
   "require-revocation-list",
   "open-pr",
   "keep-pack",
+  "keep-worktree",
   "step",
   "apply",
   // Opt-in local span export (off by default).
@@ -85,6 +86,7 @@ const VALUE_FLAGS = new Set<string>([
   "approval",
   "approval-file",
   "approver",
+  "artifact",
   "annotations",
   "audit-dir",
   "kind",
@@ -175,6 +177,7 @@ const VALUE_FLAGS = new Set<string>([
   "system",
   "target",
   "temperature",
+  "timeout-ms",
   "token",
   "tool",
   "trajectories",

@@ -61,6 +61,8 @@ cost [today|week|all|ledger] [--json] Token spend from the audit log; ledger
   triage ci <log> [--json] [--stage] Analyze CI failures; stage approval-gated fixups
   agent <send|inbox|read> ...        Durable messages between local sessions
   verify "<goal>" --accept "<cmd>"    Run goal then gate on shell exit 0
+  formal <check|counterexample|apply> Formal verifier: Lean proof tasks and
+                                      approval-gated counterexample drafts
   receipt verify --in <file> [--key <pem>] [--trust-store <json>]
                                       Offline-verify canonical receipts/ledgers
   eval <run|gate|report|replay>      Evaluate suites, gate reports, replay trajectories
