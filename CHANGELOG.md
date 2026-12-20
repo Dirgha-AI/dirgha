@@ -168,6 +168,16 @@
 
 ### Fixed
 
+- **CLI-23 compaction is verified end-to-end and overflow recovery is
+  bounded:** the REPL now prints a `[context compacted]` notice when the
+  75 %-threshold transform fires, keeps its mutable history on the compacted
+  view (so the next turn is not re-summarised), and the agent loop retries a
+  context-length 400 exactly once after a forced compaction before surfacing
+  an honest error (previously a second 400 could retry forever). The forced
+  path is labelled `overflow`, not `manual`. `src/cli/interactive.ts`,
+  `src/kernel/agent-loop.ts`, `src/context/compaction.ts`; REPL-level e2e in
+  `src/cli/__tests__/repl-compaction.test.ts` and recovery tests in
+  `src/kernel/__tests__/context-overflow-recovery.test.ts`.
 - **AppSec loopback probes are authorized again:** `authorizeProbeTarget`
   treated the generic builtin `network-default` ask as outranking the
   tool-scoped `appsec-loopback-*` allow (SOURCE_RANK prefers builtins), so every
