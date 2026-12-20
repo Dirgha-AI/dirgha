@@ -54,6 +54,19 @@ describe("iOS PWA / Web Push / passkey capability gate", () => {
     expect(gate.declarativeWebPush.status).toBe("unavailable");
   });
 
+  it("never promises Declarative Web Push outside iOS", () => {
+    const android = evaluateIosCapabilityGate(
+      iosEnv({ platform: "android", iosVersion: undefined, standalone: false }),
+    );
+    expect(android.webPush.status).toBe("available");
+    expect(android.declarativeWebPush.status).toBe("unavailable");
+    expect(android.declarativeWebPush.reason).toContain("not supported on this platform");
+    const web = evaluateIosCapabilityGate(
+      iosEnv({ platform: "web", iosVersion: undefined }),
+    );
+    expect(web.declarativeWebPush.status).toBe("unavailable");
+  });
+
   it("gates Declarative Web Push on iOS 18.4+", () => {
     const before = evaluateIosCapabilityGate(iosEnv({ iosVersion: "18.3" }));
     expect(before.webPush.status).toBe("available");

@@ -161,6 +161,15 @@
 
 ### Fixed
 
+- **Mobile same-bundle contract:** the bundle contract test is green again.
+  `push/controller.ts` no longer duplicates the Android check that
+  `channels.ts` already owns, and the iOS capability gate now reports
+  Declarative Web Push as unavailable on Android/web instead of promising a
+  Safari-only capability. `bundle-contract.ts` allows platform branching in the
+  `mobile/src/platform/` capability adapters and only treats platform config
+  blocks as shell forks when they override `webDir` or `server` (native WebView
+  hardening keys stay allowed). Regression tests cover the hardened config and
+  the non-iOS Declarative Web Push decision.
 - **Desktop version alignment (DESK-33):** `desktop/package.json`,
   `desktop/package-lock.json` and the desktop README now report 2.2.3 to match
   the root package, with a consistency test that fails on drift.
