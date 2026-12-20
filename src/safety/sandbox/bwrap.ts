@@ -190,9 +190,6 @@ export class BwrapSandbox implements SandboxAdapter {
         throw new Error('BwrapSandbox refuses to bind the host root (/) writable');
       }
     }
-    const readOnly = opts.readOnlyPaths ?? [];
-    const cwdWritable = writable.includes(opts.cwd);
-
     let seccompFd: number | undefined;
     let seccompDir: string | undefined;
     let lease: ReturnType<typeof createCgroupLease> = null;

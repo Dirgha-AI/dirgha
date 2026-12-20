@@ -8,6 +8,7 @@
  * Licensed under the Apache License, Version 2.0.
  */
 import { type LabProtocol, type LabWorkcell } from "../../lab-contracts/src/index.js";
+import { type Ed25519Key } from "../../lab-evidence/src/index.js";
 export declare const PROTOCOL_PACK_SCHEMA: "dirgha.lab.protocol-pack/1";
 export declare const PROTOCOL_PACK_REVIEW_SCHEMA: "dirgha.lab.protocol-pack-review/1";
 export declare const PROTOCOL_PACK_SUBMISSION_SCHEMA: "dirgha.lab.protocol-pack-submission/1";
@@ -79,3 +80,57 @@ export declare function createProtocolPackSubmission(manifest: ProtocolPackManif
 export declare function validateProtocolPackReview(raw: unknown): string[];
 /** Validate a local submission bundle and its manifest/hash/review consistency. */
 export declare function validateProtocolPackSubmission(raw: unknown): string[];
+export declare const SIGNED_PROTOCOL_PACK_SCHEMA: "dirgha.lab.protocol-pack-signed/1";
+export declare const PROTOCOL_PACK_SIGNATURE_DOMAIN: "dirgha.lab.protocol-pack-signature/1";
+export declare const PROTOCOL_PACK_SIGNATURE_SCHEME: "ed25519-v1";
+export interface ProtocolPackVersionMetadata {
+    readonly pack_id: string;
+    readonly pack_version: string;
+    readonly manifest_schema: typeof PROTOCOL_PACK_SCHEMA;
+    readonly protocol_count: number;
+}
+export interface ProtocolPackSignature {
+    readonly scheme: typeof PROTOCOL_PACK_SIGNATURE_SCHEME;
+    readonly key_id: string | null;
+    readonly value: string;
+}
+export interface SignedProtocolPack {
+    readonly schema: typeof SIGNED_PROTOCOL_PACK_SCHEMA;
+    readonly format_version: 1;
+    readonly manifest: ProtocolPackManifest;
+    readonly manifest_sha256: string;
+    readonly version_metadata: ProtocolPackVersionMetadata;
+    readonly signature: ProtocolPackSignature;
+}
+export interface SignProtocolPackOptions {
+    readonly key: Ed25519Key;
+    readonly key_id?: string;
+}
+export interface VerifySignedProtocolPackOptions {
+    readonly publicKey: Ed25519Key;
+}
+export interface SignedProtocolPackVerification {
+    readonly ok: boolean;
+    readonly errors: readonly string[];
+    readonly manifest_sha256: string | null;
+}
+export type ProtocolPackSigningErrorCode = "INVALID_MANIFEST" | "INVALID_KEY_ID" | "INVALID_SIGNING_KEY";
+export declare class ProtocolPackSigningError extends Error {
+    readonly code: ProtocolPackSigningErrorCode;
+    readonly errors: readonly string[];
+    constructor(code: ProtocolPackSigningErrorCode, message: string, errors?: readonly string[]);
+}
+/**
+ * Sign a protocol pack manifest with Ed25519. The signed envelope binds the
+ * canonical manifest hash and version metadata deterministically.
+ */
+export declare function signProtocolPack(manifest: ProtocolPackManifest, options: SignProtocolPackOptions): SignedProtocolPack;
+/** Deterministic canonical JSON serialization of a signed pack envelope. */
+export declare function serializeSignedProtocolPack(pack: SignedProtocolPack): string;
+/** Structural validation of a signed pack envelope (no signature check). */
+export declare function validateSignedProtocolPack(raw: unknown): string[];
+/**
+ * Verify a signed protocol pack envelope fail-closed. Rejects tampered
+ * manifests, mismatched version metadata, malformed signatures, and wrong keys.
+ */
+export declare function verifySignedProtocolPack(raw: unknown, options: VerifySignedProtocolPackOptions): SignedProtocolPackVerification;

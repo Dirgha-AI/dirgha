@@ -16,6 +16,7 @@ import { resolveTrustedEd25519Keys } from "./trust-store.js";
 export { canonicalJson, sha256CanonicalJson } from "./canonical.js";
 export { isCanonicalEd25519Signature, privateEd25519Key, publicEd25519Key, publicKeyPemFromPrivate, signEd25519Base64, verifyEd25519Base64, } from "./crypto.js";
 export { TRUST_KEY_STATUSES, TRUST_STORE_SCHEMA, resolveTrustedEd25519Keys, validateTrustStore, } from "./trust-store.js";
+export { parsePrivateEd25519Key, parsePublicEd25519Key, signEd25519Message, verifyEd25519Message, } from "./signing.js";
 const SIGNATURE_DOMAIN = "dirgha.lab.campaign-evidence-receipt/1";
 const SIGNATURE_SCHEMES = ["unsigned-dev", "hmac-sha256-dev", "ed25519-v1"];
 function isRecord(value) {

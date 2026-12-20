@@ -5,6 +5,7 @@
  */
 import { createHash } from "node:crypto";
 import { validateCapability, validateProtocol, validateWorkcell, } from "../../lab-contracts/src/index.js";
+export * from "./authoring.js";
 const DEFAULT_DURATION_S = 1;
 function isRecord(value) {
     return typeof value === "object" && value !== null && !Array.isArray(value);

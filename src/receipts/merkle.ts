@@ -39,10 +39,6 @@ function splitIndex(n: number): number {
   return k;
 }
 
-function toBuffer(value: Buffer | Uint8Array): Buffer {
-  return Buffer.isBuffer(value) ? value : Buffer.from(value);
-}
-
 function rootToBuffer(root: Buffer | Uint8Array | string): Buffer | null {
   if (typeof root === "string") {
     if (!/^[a-f0-9]{64}$/.test(root)) return null;

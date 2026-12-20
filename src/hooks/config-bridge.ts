@@ -16,7 +16,6 @@
 
 import type { AgentHooks, ToolCall, ToolResult } from "../kernel/types.js";
 import type { DirghaConfig } from "../cli/config.js";
-import { safeEnvironment } from "../utils/env.js";
 import { isCleanMode } from "../cli/clean-mode.js";
 import type { DirghaProfile } from "../safety/modules-config.js";
 import { appendAudit } from "../audit/writer.js";

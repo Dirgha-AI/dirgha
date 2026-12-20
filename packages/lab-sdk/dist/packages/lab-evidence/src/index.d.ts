@@ -14,6 +14,7 @@ import { type LabTrustStore } from "./trust-store.js";
 export { canonicalJson, sha256CanonicalJson } from "./canonical.js";
 export { isCanonicalEd25519Signature, privateEd25519Key, publicEd25519Key, publicKeyPemFromPrivate, signEd25519Base64, verifyEd25519Base64, type Ed25519Key, } from "./crypto.js";
 export { TRUST_KEY_STATUSES, TRUST_STORE_SCHEMA, resolveTrustedEd25519Keys, validateTrustStore, type LabTrustStore, type TrustKeyStatus, type TrustStoreKey, type TrustedKey, } from "./trust-store.js";
+export { parsePrivateEd25519Key, parsePublicEd25519Key, signEd25519Message, verifyEd25519Message, } from "./signing.js";
 export type HmacKey = string | Uint8Array;
 export interface CampaignSealOptions {
     /** Defaults to `ed25519-v1`; `unsigned-dev` is explicit development-only opt-in. */

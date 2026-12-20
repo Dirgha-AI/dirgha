@@ -27,7 +27,6 @@ import {
   verifyLedger,
   type CanonicalReceipt,
   type ChainEntry,
-  type ReceiptCheckpoint,
 } from "../index.js";
 
 const KEY_SEED = Buffer.alloc(32, 0x11);

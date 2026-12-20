@@ -11,3 +11,4 @@ export * from "./capability.js";
 export * from "./errors.js";
 export * from "./protocols.js";
 export * from "./catalog.js";
+export * from "./interchange.js";

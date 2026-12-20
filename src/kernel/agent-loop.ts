@@ -57,7 +57,6 @@ import { isJsonParseFailure } from "../utils/json-repair.js";
 import { StableLoopGuard, type LoopGuardConfig } from '../subagents/loop-guard.js';
 import { createSystemRuntime, type RunRuntime } from "./runtime.js";
 import { appendAudit } from "../audit/writer.js";
-import { findPrice } from "../intelligence/prices.js";
 import {
   RunBudget,
   isSandboxTool,
@@ -2123,22 +2122,6 @@ async function executeToolCalls(
     out.push(await run(u));
   }
   return violation ? { results: out, budgetViolation: violation } : { results: out };
-}
-
-function estimateTurnCost(
-  provider: string,
-  model: string,
-  inputTokens: number,
-  outputTokens: number,
-  cachedTokens: number,
-): number {
-  const price = findPrice(provider, model);
-  if (!price) return 0;
-  return (
-    (inputTokens / 1_000_000) * price.inputPerM +
-    (outputTokens / 1_000_000) * price.outputPerM +
-    (cachedTokens / 1_000_000) * (price.cachedInputPerM ?? 0)
-  );
 }
 
 /**
