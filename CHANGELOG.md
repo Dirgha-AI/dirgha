@@ -28,6 +28,19 @@
 
 ### Added
 
+- **Mobile shell wiring:** `mobile/www/adapters.ts` and `mobile/www/shell.ts`
+  wire the deep-link, share-sheet and offline-queue modules into the plain DOM
+  console shell without adding a framework or native dependency. Deep links
+  use a Capacitor `App` plugin adapter when present and a `window.location` /
+  `dirgha:appUrlOpen` custom-event fallback in the browser; cold-start links
+  wait for `start()` to mark the shell ready, warm links route immediately,
+  repeats dedupe and invalid links render the honest accessible alert. Session
+  and artifact views probe Web Share then clipboard, always pass through
+  redaction, keep artifact content off unless explicitly chosen and treat
+  cancellation as a no-op. The message composer queues through the persisted
+  offline queue, drains on `online` reconnect with bounded backoff, dedupes
+  client ids and renders pending/failed items with edit, cancel and retry
+  controls plus live status regions. Tests: 17 integration/adapter tests.
 - **Desktop next-edit suggestions:** opt-in inline next-edit prediction on
   top of the editor workbench. A pure deterministic ranker scores candidate
   locations from recent diff hunks (identifier matches, renames, import ->

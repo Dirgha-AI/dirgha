@@ -128,13 +128,6 @@ interface PersistedQueueV1 {
   sentIds: string[];
 }
 
-interface LoadedQueue {
-  items: OutboundMessage[];
-  sentIds: string[];
-  error?: string;
-  blocked: boolean;
-}
-
 function byteLength(text: string): number {
   const encoder = (globalThis as { TextEncoder?: new () => { encode(value: string): Uint8Array } })
     .TextEncoder;
