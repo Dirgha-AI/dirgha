@@ -7,6 +7,10 @@
     "androidScheme": "https",
     "allowNavigation": []
   },
+  "android": {
+    "allowMixedContent": false,
+    "webContentsDebuggingEnabled": false
+  },
   "plugins": {
     "SplashScreen": {
       "backgroundColor": "#F5F2EB",

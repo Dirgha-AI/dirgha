@@ -107,6 +107,12 @@ npx tsc -p mobile/tsconfig.json --noEmit
 
 ## Notes
 
+- Security hardening: see `docs/SECURITY-HARDENING.md` (cert pinning and
+  rotation drill, privacy screen, secure storage, WebView allowlist, MASVS
+  checklist, iOS PWA capability gate, crash-free gate). Unit tests live in
+  `mobile/src/__tests__/` and run with
+  `cd mobile && vitest run --config vitest.config.ts`; typecheck with
+  `tsc -p mobile/tsconfig.json --noEmit`.
 - The WebView needs no network at launch for its shell; the console talks to
   the control plane it is configured with.
 - The palette here mirrors `desktop/src/styles/tokens.css` and the desktop
