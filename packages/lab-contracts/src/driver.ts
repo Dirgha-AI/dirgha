@@ -48,6 +48,12 @@ export interface DriverExecuteResult {
   };
 }
 
+/** Per-command context supplied by an approval-gated caller. */
+export interface DriverExecuteContext {
+  /** Human approval reference required for physical actions on real hardware. */
+  readonly approval_ref?: string;
+}
+
 export interface LabDriver {
   readonly name: string;
   readonly mode: DriverMode;
@@ -56,7 +62,7 @@ export interface LabDriver {
   capabilities(): LabCapability;
   calibration(): Promise<CalibrationRecord>;
   read(parameters?: Readonly<Record<string, unknown>>): Promise<DriverReadResult>;
-  execute(action: CompiledAction): Promise<DriverExecuteResult>;
+  execute(action: CompiledAction, context?: DriverExecuteContext): Promise<DriverExecuteResult>;
   stop(): Promise<void>;
 }
 

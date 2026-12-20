@@ -3,10 +3,14 @@
  *
  * Licensed under the Apache License, Version 2.0.
  */
+import { type LabTrustStore } from "../../lab-evidence/src/index.js";
 export interface CliOptions {
     readonly root: string;
     readonly port: number;
     readonly host?: string;
+    readonly publicKey?: string;
+    readonly trustStore?: LabTrustStore;
+    readonly allowUnsigned: boolean;
     readonly help: boolean;
 }
 export declare const CLI_USAGE: string;

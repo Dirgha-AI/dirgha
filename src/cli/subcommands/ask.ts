@@ -162,7 +162,13 @@ export const askSubcommand: Subcommand = {
     const permission = createHeadlessPermissionEngine(cwd, {
       onAdvisory: (msg) => stderr.write(`${msg}\n`),
     });
-    const executor = createToolExecutor({ registry, cwd, sessionId, permission });
+    const executor = createToolExecutor({
+      registry,
+      cwd,
+      sessionId,
+      permission,
+      executionMode: resolvedMode,
+    });
     const sanitized = registry.sanitize({
       descriptionLimit: 200,
       allowlist: HEADLESS_ALLOWED_TOOLS,
