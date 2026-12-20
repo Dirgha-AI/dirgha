@@ -87,6 +87,7 @@ export const SUBCOMMAND_MANIFEST: readonly SubcommandManifestEntry[] = [
   entry("web", async () => (await import("./web.js")).webSubcommand),
   entry("state", async () => (await import("./state.js")).stateSubcommand),
   entry("history", async () => (await import("./history.js")).historySubcommand, ["h"]),
+  entry("hunks", async () => (await import("./hunks.js")).hunksSubcommand, ["hunk"]),
   entry("ping", async () => (await import("./ping.js")).pingSubcommand),
   entry("voice", async () => (await import("./voice.js")).voiceSubcommand),
   entry("register", async () => (await import("./register.js")).registerSubcommand, ["reg"]),

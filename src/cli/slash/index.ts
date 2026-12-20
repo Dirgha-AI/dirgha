@@ -19,6 +19,7 @@ import { spawnCommand } from "./spawn.js";
 import { fsCommand } from "./fs.js";
 import { helpCommand, registerHelpSource } from "./help.js";
 import { historyCommand } from "./history.js";
+import { hunksCommand } from "./hunks.js";
 import { initCommand } from "./init.js";
 import { keysCommand } from "./keys.js";
 import { loginCommand } from "./login.js";
@@ -55,6 +56,7 @@ export const builtinSlashCommands: SlashCommand[] = [
   modeCommand,
   exitCommand,
   historyCommand,
+  hunksCommand,
   resumeCommand,
   sandboxCommand,
   sessionCommand,
@@ -89,6 +91,7 @@ export {
   fsCommand,
   helpCommand,
   historyCommand,
+  hunksCommand,
   initCommand,
   keysCommand,
   loginCommand,

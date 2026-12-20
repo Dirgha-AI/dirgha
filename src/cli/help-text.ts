@@ -35,6 +35,7 @@ Subcommands:
   skills <list|show|where|install>    Loadable skill packs + security scan
   desktop [--port=<n>] [--dev]        Desktop workbench (aliases: ui, workbench)
   history [query]                     Browse + search local chat history
+  hunks [patch-file]                  Review a diff hunk by hunk, apply a subset
   undo [n] [--session <id>]           Roll back the last N turns of a session
   cost [today|week|all] [--json]      Token spend from the audit log
   orchestra <up|list|attach|kill>     Multi-agent task orchestration
