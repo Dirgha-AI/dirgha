@@ -188,8 +188,14 @@ export interface MethodParams {
   "git/status": ThreadReadParams;
   "git/diff": GitDiffParams;
   "git/discard": GitDiscardParams;
+  "git/apply-hunk": GitApplyHunkParams;
+  "git/branch/list": ThreadReadParams;
+  "git/branch/checkout": GitBranchCheckoutParams;
+  "git/pull-request/list": ThreadReadParams;
+  "git/pull-request/files": GitPullRequestFilesParams;
   "git/worktree/create": ThreadReadParams;
   "git/worktree/remove": WorktreeRemoveParams;
+  "git/worktree/list": GitWorktreeListParams;
   "terminal/list": TerminalListParams;
   "terminal/read": TerminalReadParams;
   "terminal/create": TerminalCreateParams;
@@ -211,6 +217,11 @@ export interface MethodParams {
   "provider/logout": ProviderLogoutParams;
   "dictation/status": OptionalProjectParams;
   "dictation/transcribe": DictationTranscribeParams;
+  "editor/complete": EditorCompleteParams;
+  "savvy/status": EmptyParams;
+  "savvy/set-enabled": SavvySetEnabledParams;
+  "telemetry/consent/get": EmptyParams;
+  "telemetry/consent/set": TelemetryConsentSetParams;
 }
 export interface InitializeParams {
   protocolVersion: "1.0";
@@ -794,11 +805,35 @@ export interface GitDiscardParams {
   path: string;
   expectedRevision: string;
 }
+export interface GitApplyHunkParams {
+  threadId: string;
+  path: string;
+  expectedRevision: string;
+  hunkIndex: number;
+  action: "accept" | "reject";
+}
+export interface GitBranchCheckoutParams {
+  threadId: string;
+  branch: string;
+}
+export interface GitPullRequestFilesParams {
+  threadId: string;
+  number: number;
+}
 export interface WorktreeRemoveParams {
   threadId: string;
   disposition: "clean" | "keep";
   force?: boolean;
   deleteBranch?: boolean;
+}
+export interface GitWorktreeListParams {
+  workspacePath?: string;
+  workspaceRoot?: string;
+  root?: string;
+  path?: string;
+  threadId?: string;
+  projectId?: string;
+  baseBranch?: string;
 }
 export interface TerminalListParams {
   threadId: string;
@@ -870,6 +905,22 @@ export interface DictationTranscribeParams {
   mimeType: string;
   language?: null | string;
   projectId?: string;
+}
+export interface EditorCompleteParams {
+  path?: string;
+  language?: string;
+  prefix: string;
+  suffix: string;
+  workspacePath?: string;
+  maxTokens?: number;
+  timeoutMs?: number;
+}
+export interface SavvySetEnabledParams {
+  enabled: boolean;
+}
+export interface TelemetryConsentSetParams {
+  enabled: boolean;
+  payloadVersion?: string;
 }
 export interface MethodResults {
   initialize: InitializeResult;
@@ -1098,8 +1149,18 @@ export interface MethodResults {
     discarded: boolean;
     path: string;
   };
+  "git/apply-hunk": GitApplyHunkResult;
+  "git/branch/list": {
+    branches: GitBranch[];
+  };
+  "git/branch/checkout": GitBranchCheckoutResult;
+  "git/pull-request/list": GitPullRequestListResult;
+  "git/pull-request/files": {
+    files: GitPullRequestFile[];
+  };
   "git/worktree/create": WorktreeResult;
   "git/worktree/remove": WorktreeResult;
+  "git/worktree/list": GitWorktreeListResult;
   "terminal/list": TerminalListResult;
   "terminal/read": TerminalReadResult;
   "terminal/create": {
@@ -1142,6 +1203,11 @@ export interface MethodResults {
   "provider/logout": ProviderLogoutResult;
   "dictation/status": DictationStatusResult;
   "dictation/transcribe": DictationTranscribeResult;
+  "editor/complete": EditorCompleteResult;
+  "savvy/status": SavvyStatusResult;
+  "savvy/set-enabled": SavvyStatusResult;
+  "telemetry/consent/get": TelemetryConsentResult;
+  "telemetry/consent/set": TelemetryConsentResult;
 }
 export interface InitializeResult {
   protocolVersion: "1.0";
@@ -1319,6 +1385,14 @@ export interface SettingsSnapshot {
    * Security settings the project's config file asks for but cannot set: Full access, or the sandbox off.
    */
   ignoredProjectSecurity: ("accessPreset" | "sandbox")[];
+  editor?: {
+    inlineCompletions: {
+      enabled: boolean;
+      debounceMs: number;
+      latencyBudgetMs: number;
+      maxTokens: number;
+    };
+  };
   providers: SettingsProvider[];
   models: SettingsModel[];
 }
@@ -2561,11 +2635,73 @@ export interface DiffLine {
   oldLine: null | number;
   newLine: null | number;
 }
+export interface GitApplyHunkResult {
+  applied: boolean;
+  changed: boolean;
+  path: string;
+  file: FileContent;
+}
+export interface GitBranch {
+  name: string;
+  current: boolean;
+  remote: boolean;
+}
+export interface GitBranchCheckoutResult {
+  branch: string;
+  changed: boolean;
+}
+export interface GitPullRequestListResult {
+  available: boolean;
+  source: string | null;
+  reason: string | null;
+  pullRequests: GitPullRequestSummary[];
+}
+export interface GitPullRequestSummary {
+  number: number;
+  title: string;
+  state: string;
+  htmlUrl: string;
+  headRef: string;
+  baseRef: string;
+  author: string;
+  additions: number;
+  deletions: number;
+  updatedAt: string;
+  checks: GitPullRequestChecks;
+  reviewState: string | null;
+}
+export interface GitPullRequestChecks {
+  status: string;
+  conclusion: string | null;
+  total: number;
+  succeeded: number;
+  failed: number;
+  pending: number;
+}
+export interface GitPullRequestFile {
+  path: string;
+  status: string;
+  additions: number;
+  deletions: number;
+}
 export interface WorktreeResult {
   thread: Thread;
   path: string;
   branch: string;
   disposition: "cleaned" | "created" | "kept" | "reclaimed";
+  dirty: boolean;
+}
+export interface GitWorktreeListResult {
+  worktrees: GitWorktreeInfo[];
+}
+export interface GitWorktreeInfo {
+  path: string;
+  branch: null | string;
+  base: null | string;
+  baseBranch: null | string;
+  ahead: number;
+  behind: number;
+  detached: boolean;
   dirty: boolean;
 }
 export interface TerminalListResult {
@@ -2639,6 +2775,39 @@ export interface DictationStatusResult {
 export interface DictationTranscribeResult {
   text: string;
   model: string;
+}
+export interface EditorCompleteResult {
+  text: string;
+  model: string;
+  latencyMs?: number;
+}
+/**
+ * Savvy opt-in status read from the CLI user config (~/.dirgha/config.json). Desktop never installs, probes or starts Savvy.
+ */
+export interface SavvyStatusResult {
+  enabled: boolean;
+  installed: boolean;
+  command: null | string;
+  source: ("env" | "path") | null;
+  configPath: string;
+  hint: null | string;
+  warning: null | string;
+}
+export interface TelemetryConsentResult {
+  version: number;
+  enabled: boolean;
+  payloadVersion: string;
+  timestamp: null | string;
+  consent: TelemetryConsentRecord;
+}
+/**
+ * Versioned machine-local telemetry consent record; default OFF. The desktop owns any sender.
+ */
+export interface TelemetryConsentRecord {
+  version: number;
+  enabled: boolean;
+  payloadVersion: string;
+  timestamp: null | string;
 }
 export interface Notifications {
   "thread.updated": Event;

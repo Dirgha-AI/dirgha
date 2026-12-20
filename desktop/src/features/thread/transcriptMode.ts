@@ -1,23 +1,30 @@
 import { useCallback, useEffect, useState } from "react";
 
-export type TranscriptMode = "normal" | "verbose" | "summary";
+import {
+  TRANSCRIPT_MODES,
+  settingDefault,
+  type TranscriptMode,
+} from "../../app/settings/schema";
+import {
+  readSetting,
+  readStoredSetting,
+  writeSetting,
+} from "../../app/settings/store";
+import { matchesKeybinding } from "../../app/settings/keybindings";
 
-export const transcriptModes: readonly TranscriptMode[] = [
-  "normal",
-  "verbose",
-  "summary",
-];
+export type { TranscriptMode };
 
-const STORAGE_KEY = "deepcode.desktop.transcriptMode";
+export const transcriptModes: readonly TranscriptMode[] = TRANSCRIPT_MODES;
 
-function isTranscriptMode(value: string | null): value is TranscriptMode {
-  return transcriptModes.some((mode) => mode === value);
-}
+const TRANSCRIPT_COMMAND_ID = "view.transcript-cycle";
 
 function initialMode(): TranscriptMode {
   try {
-    const stored = localStorage.getItem(STORAGE_KEY);
-    return isTranscriptMode(stored) ? stored : "normal";
+    // Unset means "normal"; the schema validates whatever was stored.
+    return (
+      readStoredSetting<TranscriptMode>("transcript.mode") ??
+      settingDefault<TranscriptMode>("transcript.mode")
+    );
   } catch {
     return "normal";
   }
@@ -34,7 +41,7 @@ export function useTranscriptMode() {
   const selectMode = useCallback((next: TranscriptMode) => {
     setMode(next);
     try {
-      localStorage.setItem(STORAGE_KEY, next);
+      writeSetting("transcript.mode", next);
     } catch {
       // Private storage modes may reject writes; the in-memory choice remains.
     }
@@ -42,28 +49,33 @@ export function useTranscriptMode() {
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (
-        event.ctrlKey &&
-        !event.altKey &&
-        !event.metaKey &&
-        !event.shiftKey &&
-        event.key.toLowerCase() === "o"
-      ) {
-        event.preventDefault();
-        setMode((current) => {
-          const next = nextTranscriptMode(current);
-          try {
-            localStorage.setItem(STORAGE_KEY, next);
-          } catch {
-            // Keep the active UI responsive even when storage is unavailable.
-          }
-          return next;
-        });
-      }
+      // The chord is whatever the keybinding editor resolved for this command,
+      // so remapping it in Settings moves both the palette hint and this
+      // listener instead of leaving one behind.
+      if (!matchesKeybinding(event, TRANSCRIPT_COMMAND_ID)) return;
+      event.preventDefault();
+      setMode((current) => {
+        const next = nextTranscriptMode(current);
+        try {
+          writeSetting("transcript.mode", next);
+        } catch {
+          // Keep the active UI responsive even when storage is unavailable.
+        }
+        return next;
+      });
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, []);
 
   return { mode, selectMode };
+}
+
+/** Read-only accessor for non-React callers (tests, diagnostics). */
+export function currentTranscriptMode(): TranscriptMode {
+  try {
+    return readSetting<TranscriptMode>("transcript.mode");
+  } catch {
+    return "normal";
+  }
 }

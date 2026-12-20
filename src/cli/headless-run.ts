@@ -1,0 +1,559 @@
+/**
+ * Headless run engine for `dirgha run`.
+ *
+ * Contract:
+ *   --output-format stream-json  one schema-validated JSONL event per line
+ *   --output-format json         one schema-validated result document
+ *   --output-format text         plain assistant text on stdout
+ *
+ * Stable exit codes (see docs/CLI-HOOKS-HEADLESS.md):
+ *   0   success
+ *   2   usage / invalid arguments
+ *   3   agent, provider, or internal run failure
+ *   4   a fail-closed lifecycle hook failed (action blocked / run aborted)
+ *   75  max turns reached (EX_TEMPFAIL)
+ *
+ * Lifecycle hooks (`session_start`, `session_end`, `turn_end`, `pre_tool`,
+ * `post_tool`) run through the same runner as the interactive CLI, so
+ * fail-closed policy and audit logging are identical.
+ */
+
+import { randomUUID } from "node:crypto";
+import type { AgentResult, Message, Provider, StopReason, UsageTotal } from "../kernel/types.js";
+import { createEventStream } from "../kernel/event-stream.js";
+import { runAgentLoop } from "../kernel/agent-loop.js";
+import {
+  builtInTools,
+  createToolExecutor,
+  createToolRegistry,
+} from "../tools/index.js";
+import {
+  createHeadlessPermissionEngine,
+  HEADLESS_ALLOWED_TOOLS,
+} from "../safety/headless-policy.js";
+import { composeHooks, enforceMode } from "../context/mode-enforcement.js";
+import { isAutoApprove, type Mode } from "../context/mode.js";
+import { ProviderRegistry } from "../providers/index.js";
+import type { DirghaConfig } from "./config.js";
+import { appendAudit } from "../audit/writer.js";
+import {
+  buildAgentHooksFromConfig,
+  createHooksRunnerFromConfig,
+} from "../hooks/config-bridge.js";
+import type { LifecycleHookRunnerOptions } from "../hooks/lifecycle.js";
+import {
+  encodeRunStreamEvent,
+  RUN_STREAM_VERSION,
+  validateRunResultDocument,
+  validateRunStreamEvent,
+  type RunOutputFormat,
+  type RunResultDocument,
+  type RunStatus,
+  type RunStopReason,
+  type RunStreamEvent,
+  type RunStreamEventMap,
+  type RunStreamEventType,
+} from "./run-stream.js";
+
+export const RUN_EXIT_OK = 0;
+export const RUN_EXIT_USAGE = 2;
+export const RUN_EXIT_FAILURE = 3;
+export const RUN_EXIT_HOOK_BLOCKED = 4;
+export const RUN_EXIT_MAX_TURNS = 75;
+
+const ZERO_USAGE: UsageTotal = {
+  inputTokens: 0,
+  outputTokens: 0,
+  cachedTokens: 0,
+  costUsd: 0,
+};
+
+export interface HeadlessRunOptions {
+  prompt: string;
+  cwd: string;
+  config: DirghaConfig;
+  model: string;
+  provider?: Provider;
+  providerFactory?: (model: string) => Provider;
+  mode?: Mode;
+  system?: string;
+  maxTurns?: number;
+  outputFormat?: RunOutputFormat;
+  sessionId?: string;
+  stdout?: (chunk: string) => void;
+  stderr?: (chunk: string) => void;
+  audit?: LifecycleHookRunnerOptions["audit"];
+  now?: () => string;
+}
+
+class RunStreamEmitter {
+  seq = 0;
+  private readonly now: () => string;
+  constructor(
+    private readonly format: RunOutputFormat,
+    private readonly out: (chunk: string) => void,
+    private readonly err: (chunk: string) => void,
+    now?: () => string,
+  ) {
+    this.now = now ?? (() => new Date().toISOString());
+  }
+
+  emit<K extends RunStreamEventType>(
+    type: K,
+    data: RunStreamEventMap[K],
+  ): RunStreamEvent {
+    const event = {
+      v: RUN_STREAM_VERSION,
+      seq: this.seq++,
+      ts: this.now(),
+      type,
+      data,
+    } as RunStreamEvent;
+    const checked = validateRunStreamEvent(event);
+    if (!checked.ok) {
+      throw new Error(
+        `run stream schema violation for ${type}: ${checked.errors.join("; ")}`,
+      );
+    }
+    if (this.format === "stream-json") {
+      this.out(encodeRunStreamEvent(checked.value));
+    } else if (this.format === "text") {
+      if (checked.value.type === "text_delta") {
+        this.out(checked.value.data.delta);
+      } else if (checked.value.type === "error") {
+        this.err(`error: ${checked.value.data.message}\n`);
+      }
+    }
+    return checked.value;
+  }
+}
+
+function extractAssistantText(messages: Message[]): string {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const msg = messages[i];
+    if (msg.role !== "assistant") continue;
+    if (typeof msg.content === "string") return msg.content;
+    return msg.content
+      .filter((p): p is { type: "text"; text: string } => p.type === "text")
+      .map((p) => p.text)
+      .join("");
+  }
+  return "";
+}
+
+function statusExitCode(status: RunStatus): number {
+  switch (status) {
+    case "ok":
+      return RUN_EXIT_OK;
+    case "max_turns":
+      return RUN_EXIT_MAX_TURNS;
+    case "hook_blocked":
+      return RUN_EXIT_HOOK_BLOCKED;
+    case "error":
+      return RUN_EXIT_FAILURE;
+  }
+}
+
+function writeJsonResult(
+  doc: RunResultDocument,
+  out: (chunk: string) => void,
+): void {
+  const checked = validateRunResultDocument(doc);
+  if (!checked.ok) {
+    throw new Error(`run result schema violation: ${checked.errors.join("; ")}`);
+  }
+  out(`${JSON.stringify(checked.value)}\n`);
+}
+
+/**
+ * Emit a machine-readable failure for a run that never started (config or
+ * provider setup failure). Returns the stable exit code to use.
+ */
+export function writeRunFailure(opts: {
+  format: RunOutputFormat;
+  sessionId?: string;
+  model: string;
+  code: string;
+  message: string;
+  stdout?: (chunk: string) => void;
+  stderr?: (chunk: string) => void;
+  now?: () => string;
+}): number {
+  const out = opts.stdout ?? ((chunk: string) => process.stdout.write(chunk));
+  const err = opts.stderr ?? ((chunk: string) => process.stderr.write(chunk));
+  const sessionId = opts.sessionId ?? randomUUID();
+  const now = opts.now ?? (() => new Date().toISOString());
+  if (opts.format === "stream-json") {
+    const errorEvent = validateRunStreamEvent({
+      v: RUN_STREAM_VERSION,
+      seq: 0,
+      ts: now(),
+      type: "error",
+      data: { message: opts.message, reason: "setup" },
+    });
+    const endEvent = validateRunStreamEvent({
+      v: RUN_STREAM_VERSION,
+      seq: 1,
+      ts: now(),
+      type: "run_end",
+      data: {
+        sessionId,
+        model: opts.model,
+        status: "error",
+        stopReason: "error",
+        turns: 0,
+        usage: ZERO_USAGE,
+        exitCode: RUN_EXIT_FAILURE,
+      },
+    });
+    if (!errorEvent.ok) throw new Error(errorEvent.errors.join("; "));
+    if (!endEvent.ok) throw new Error(endEvent.errors.join("; "));
+    out(encodeRunStreamEvent(errorEvent.value));
+    out(encodeRunStreamEvent(endEvent.value));
+  } else if (opts.format === "json") {
+    writeJsonResult(
+      {
+        v: RUN_STREAM_VERSION,
+        ok: false,
+        sessionId,
+        model: opts.model,
+        status: "error",
+        stopReason: "error",
+        turns: 0,
+        usage: ZERO_USAGE,
+        text: "",
+        error: { code: opts.code, message: opts.message },
+      },
+      out,
+    );
+  } else {
+    err(`error: ${opts.message}\n`);
+  }
+  return RUN_EXIT_FAILURE;
+}
+
+export async function runHeadless(
+  opts: HeadlessRunOptions,
+): Promise<number> {
+  const out = opts.stdout ?? ((chunk: string) => process.stdout.write(chunk));
+  const err = opts.stderr ?? ((chunk: string) => process.stderr.write(chunk));
+  const format = opts.outputFormat ?? "text";
+  const sessionId = opts.sessionId ?? randomUUID();
+  const model = opts.model;
+  const cwd = opts.cwd;
+  const mode: Mode = opts.mode ?? "act";
+  const maxTurns = opts.maxTurns ?? opts.config.maxTurns ?? 16;
+  const now = opts.now ?? (() => new Date().toISOString());
+  const emitter = new RunStreamEmitter(format, out, err, now);
+
+  emitter.emit("run_start", {
+    sessionId,
+    model,
+    cwd,
+    mode,
+    maxTurns,
+  });
+
+  const runner = createHooksRunnerFromConfig(opts.config, {
+    sessionId,
+    cwd,
+    audit: opts.audit ?? appendAudit,
+    onLog: (line) => err(`${line}\n`),
+  });
+
+  let provider = opts.provider;
+  if (!provider) {
+    try {
+      provider = (
+        opts.providerFactory ??
+        ((m: string) => new ProviderRegistry().forModel(m))
+      )(model);
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      emitter.emit("error", { message, reason: "provider" });
+      emitter.emit("run_end", {
+        sessionId,
+        model,
+        status: "error",
+        stopReason: "error",
+        turns: 0,
+        usage: ZERO_USAGE,
+        exitCode: RUN_EXIT_FAILURE,
+      });
+      await runner.flush();
+      return RUN_EXIT_FAILURE;
+    }
+  }
+
+  const startOutcome = await runner.sessionStart({
+    sessionId,
+    cwd,
+    model,
+    mode,
+    ts: now(),
+  });
+  if (startOutcome.blocked) {
+    const reason = startOutcome.reason ?? "session_start hook blocked";
+    emitter.emit("error", { message: reason, reason: "hook_blocked" });
+    emitter.emit("run_end", {
+      sessionId,
+      model,
+      status: "hook_blocked",
+      stopReason: "hook_blocked",
+      turns: 0,
+      usage: ZERO_USAGE,
+      exitCode: RUN_EXIT_HOOK_BLOCKED,
+    });
+    await runner.flush();
+    return RUN_EXIT_HOOK_BLOCKED;
+  }
+
+  const registry = createToolRegistry(builtInTools);
+  const { SubagentDelegator } = await import("../subagents/delegator.js");
+  const { createTaskTool } = await import("../tools/task.js");
+  const taskDelegatorRef: { current: InstanceType<typeof SubagentDelegator> | null } = {
+    current: null,
+  };
+  registry.register(
+    createTaskTool({
+      delegate: async (req: Parameters<InstanceType<typeof SubagentDelegator>["delegate"]>[0]) => {
+        if (!taskDelegatorRef.current) {
+          throw new Error("subagent delegator not yet initialised");
+        }
+        return taskDelegatorRef.current.delegate(req);
+      },
+    } as InstanceType<typeof SubagentDelegator>),
+  );
+
+  const permission = createHeadlessPermissionEngine(cwd, {
+    onAdvisory: (msg) => err(`${msg}\n`),
+  });
+  const executor = createToolExecutor({
+    registry,
+    cwd,
+    sessionId,
+    permission,
+  });
+  const sanitized = registry.sanitize({
+    descriptionLimit: 200,
+    allowlist: HEADLESS_ALLOWED_TOOLS,
+  });
+
+  const messages: Message[] = [];
+  if (opts.system) messages.push({ role: "system", content: opts.system });
+  messages.push({ role: "user", content: opts.prompt });
+
+  taskDelegatorRef.current = new SubagentDelegator({
+    registry,
+    providers: new ProviderRegistry(),
+    defaultModel: model,
+    cwd,
+    parentSessionId: sessionId,
+  });
+
+  const events = createEventStream();
+  let errorEmitted = false;
+  events.subscribe((ev) => {
+    switch (ev.type) {
+      case "agent_start":
+        emitter.emit("agent_start", {
+          sessionId: ev.sessionId,
+          model: ev.model,
+        });
+        break;
+      case "turn_start":
+        emitter.emit("turn_start", {
+          turnId: ev.turnId,
+          turnIndex: ev.turnIndex,
+        });
+        break;
+      case "text_delta":
+        if (ev.delta.length > 0) {
+          emitter.emit("text_delta", { delta: ev.delta });
+        }
+        break;
+      case "text_end":
+        emitter.emit("text_end", {});
+        break;
+      case "tool_exec_start":
+        emitter.emit("tool_start", {
+          id: ev.id,
+          name: ev.name,
+          input: ev.input ?? null,
+        });
+        break;
+      case "tool_exec_end":
+        emitter.emit("tool_end", {
+          id: ev.id,
+          output: ev.output,
+          isError: ev.isError,
+          durationMs: ev.durationMs,
+        });
+        break;
+      case "usage":
+        emitter.emit("usage", {
+          inputTokens: ev.inputTokens,
+          outputTokens: ev.outputTokens,
+          cachedTokens: ev.cachedTokens ?? 0,
+        });
+        break;
+      case "turn_end":
+        emitter.emit("turn_end", {
+          turnId: ev.turnId,
+          stopReason: ev.stopReason,
+        });
+        break;
+      case "error":
+        errorEmitted = true;
+        emitter.emit("error", {
+          message: ev.message,
+          ...(ev.reason !== undefined ? { reason: ev.reason } : {}),
+        });
+        break;
+      default:
+        break;
+    }
+  });
+
+  const userHooks = buildAgentHooksFromConfig(opts.config, {
+    runner,
+    sessionId,
+    cwd,
+    audit: opts.audit ?? appendAudit,
+    onLog: (line) => err(`${line}\n`),
+  });
+  const hooks = composeHooks(enforceMode(mode), userHooks);
+
+  let result: AgentResult | undefined;
+  let thrown: unknown;
+  try {
+    result = await runAgentLoop({
+      sessionId,
+      model,
+      messages,
+      tools: sanitized.definitions,
+      maxTurns,
+      provider,
+      toolExecutor: executor,
+      events,
+      autoApprove: isAutoApprove(mode),
+      ...(hooks !== undefined ? { hooks } : {}),
+    });
+  } catch (e) {
+    thrown = e;
+  }
+
+  if (thrown !== undefined) {
+    const message = thrown instanceof Error ? thrown.message : String(thrown);
+    if (!errorEmitted) {
+      emitter.emit("error", { message, reason: "exception" });
+      errorEmitted = true;
+    }
+    result = {
+      messages,
+      usage: ZERO_USAGE,
+      stopReason: "error" as StopReason,
+      turnCount: 0,
+      sessionId,
+    };
+  }
+  const finalResult: AgentResult = result ?? {
+    messages,
+    usage: ZERO_USAGE,
+    stopReason: "error" as StopReason,
+    turnCount: 0,
+    sessionId,
+  };
+
+  const endOutcome = await runner.sessionEnd({
+    sessionId,
+    stopReason: finalResult.stopReason,
+    turns: finalResult.turnCount,
+    usage: finalResult.usage,
+    ts: now(),
+  });
+
+  let status: RunStatus = "ok";
+  let stopReasonOut: RunStopReason = finalResult.stopReason;
+  if (thrown !== undefined || finalResult.stopReason === "error") {
+    status = "error";
+  } else if (finalResult.stopReason === "max_turns") {
+    status = "max_turns";
+  }
+  const hookViolation =
+    runner.failClosedViolations[0] ??
+    (endOutcome.blocked
+      ? {
+          event: endOutcome.event,
+          reason: endOutcome.reason ?? "session_end hook blocked",
+        }
+      : undefined);
+  if (hookViolation) {
+    status = "hook_blocked";
+    stopReasonOut = "hook_blocked";
+    emitter.emit("error", {
+      message: hookViolation.reason,
+      reason: "hook_blocked",
+    });
+    errorEmitted = true;
+  }
+  const exitCode = statusExitCode(status);
+  const text = extractAssistantText(finalResult.messages);
+
+  if (format === "json") {
+    const errorMessage = errorEmitted
+      ? status === "hook_blocked"
+        ? hookViolation?.reason ?? "fail-closed hook blocked the run"
+        : thrown instanceof Error
+          ? thrown.message
+          : finalResult.stopReason === "error"
+            ? "agent run ended with an error"
+            : undefined
+      : undefined;
+    const doc: RunResultDocument = {
+      v: RUN_STREAM_VERSION,
+      ok: exitCode === RUN_EXIT_OK,
+      sessionId,
+      model,
+      status,
+      stopReason: stopReasonOut,
+      turns: finalResult.turnCount,
+      usage: finalResult.usage,
+      text,
+      ...(exitCode !== RUN_EXIT_OK
+        ? {
+            error: {
+              code:
+                status === "hook_blocked"
+                  ? "HOOK_BLOCKED"
+                  : status === "max_turns"
+                    ? "MAX_TURNS"
+                    : "RUN_FAILED",
+              message:
+                errorMessage ??
+                (status === "max_turns"
+                  ? `max turns reached (${maxTurns})`
+                  : "run failed"),
+            },
+          }
+        : {}),
+    };
+    writeJsonResult(doc, out);
+  } else if (format === "stream-json") {
+    emitter.emit("run_end", {
+      sessionId,
+      model,
+      status,
+      stopReason: stopReasonOut,
+      turns: finalResult.turnCount,
+      usage: finalResult.usage,
+      exitCode,
+      ...(text.length > 0 ? { text } : {}),
+    });
+  } else {
+    if (text.length > 0 && !text.endsWith("\n")) out("\n");
+  }
+
+  await runner.flush();
+  return exitCode;
+}

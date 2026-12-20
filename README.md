@@ -73,7 +73,7 @@ Switch profiles per session (`--profile team`, `--lokahi`, `--arniko`), or deplo
 ## Core capabilities
 
 - **Governed AI teammates (Avatars).** Create persistent Avatars with versioned instructions, scoped durable memory, teams with `@mention` delegation and approval-gated Captain tools, and routines bound to an Avatar and executed by the lease-fenced runner. Every Avatar can register a computer, and the CLI provisions a local working directory with `dirgha avatar computer`; see [`docs/architecture/AVATARS.md`](docs/architecture/AVATARS.md). Relay loops add clean-context legs, host-side scoring and approval-gated budget raises; see [`docs/architecture/AVATARS-RELAYS.md`](docs/architecture/AVATARS-RELAYS.md).
-- **Optional Savvy computer use (opt-in, default off).** Install `dirgha-savvy` separately and enable with `dirgha savvy enable`; Dirgha lazy-loads `savvy mcp` (120s timeout) only when enabled, routes Savvy reads/execs through the Lokahi intent classes, and `dirgha savvy disable` turns it off. Nothing is auto-installed or started while disabled; the desktop Settings Savvy card is default off and stores only a local preference.
+- **Optional Savvy computer use (opt-in, default off).** Install `dirgha-savvy` separately and enable with `dirgha savvy enable`; Dirgha lazy-loads `savvy mcp` (120s timeout) only when enabled, routes Savvy reads/execs through the Lokahi intent classes, and `dirgha savvy disable` turns it off. Nothing is auto-installed or started while disabled; the desktop Settings Savvy card is default off and reads/writes the same `savvy.enabled` preference in `~/.dirgha/config.json` through the local `savvy/status` and `savvy/set-enabled` RPC methods (falling back to a local preference only when the sidecar is unreachable).
 - **Any model, cloud or offline.** Bring your own keys for the providers above, or run fully offline against Ollama and llama.cpp.
 - **Loopback SSE gateway.** Put deterministic Lokahi enforcement in front of any Anthropic- or OpenAI-wire coding agent over `127.0.0.1`, with no proxy fees and no inbound ports.
 - **Host-scoped execution with offline-verifiable receipts.** A host is identified by its Ed25519 key fingerprint, never a hostname. `dirgha-hostd` runs one verb and every action seals a per-host ledger segment that verifies offline with `dirgha evidence verify`, with the daemon stopped. **The transport off the machine is not deployed yet**: the Noise XX channel (`crates/dirgha-channel`) and the relay (`crates/dirgha-relay`) exist, but the relay runs on loopback for the demo, so today the whole path is local. See [`docs/host-exec.md`](docs/host-exec.md) and [`docs/host-transport.md`](docs/host-transport.md).
@@ -108,7 +108,7 @@ Start with [`docs/lab/QUICKSTART.md`](docs/lab/QUICKSTART.md) and the runnable [
 
 ## The Dirgha Suite
 
-Dirgha is part of the [Dirgha AI](https://github.com/Dirgha-AI) open-source stack. Use the product whose job matches yours:
+Dirgha is part of the [Dirgha AI](https://github.com/Dirgha-AI) open-source stack. Use the product whose job matches yours. The canonical module map — Dirgha names, repository aliases, status, recorded versions, licences and install hints — is [`docs/MODULES.md`](docs/MODULES.md), backed by `modules.manifest.json` and `dirgha modules`; the release train is in [`docs/RELEASES.md`](docs/RELEASES.md).
 
 | Need | Use |
 |---|---|
@@ -145,7 +145,7 @@ No CLA; sign off commits; contributors are credited in release notes.
 
 **For agents and contributors:** start with this README, then use the smallest entry point that matches the task — `dirgha --help` and `dirgha <verb> --help` for the CLI surface, [`docs/mcp-tools.md`](docs/mcp-tools.md) (generated from the native binary's own tool list) for MCP tools, `desktop/src/generated/app-server.ts` for the typed desktop protocol, and [`https://dirgha.ai/llms.txt`](https://dirgha.ai/llms.txt) for the website's agent-readable index. The end-to-end agent and enterprise integrator quickstart is at [`docs/AGENT-INTEGRATION.md`](docs/AGENT-INTEGRATION.md). Prefer documented commands and types over guessing flags.
 
-In-depth guides live under [`docs/`](docs/): [getting started](docs/getting-started.md) · [architecture](docs/ARCHITECTURE.md) · [safety](docs/safety.md) · [local models](docs/local-models.md) · [host execution](docs/host-exec.md) · [host transport](docs/host-transport.md) · [MCP tools](docs/mcp-tools.md) · [robotics](docs/robotics.md) · [lab quickstart](docs/lab/QUICKSTART.md) · [extensions](docs/extensions.md) · [enterprise stack](docs/ENTERPRISE_STACK.md) · [compatibility](docs/compatibility/README.md) · [changelog](CHANGELOG.md).
+In-depth guides live under [`docs/`](docs/): [getting started](docs/getting-started.md) · [architecture](docs/ARCHITECTURE.md) · [safety](docs/safety.md) · [local models](docs/local-models.md) · [host execution](docs/host-exec.md) · [host transport](docs/host-transport.md) · [MCP tools](docs/mcp-tools.md) · [agent features](docs/agent-features.md) · [robotics](docs/robotics.md) · [lab quickstart](docs/lab/QUICKSTART.md) · [extensions](docs/extensions.md) · [enterprise stack](docs/ENTERPRISE_STACK.md) · [compatibility](docs/compatibility/README.md) · [changelog](CHANGELOG.md).
 
 **Known limits:**
 

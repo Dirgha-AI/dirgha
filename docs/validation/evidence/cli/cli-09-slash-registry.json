@@ -1,0 +1,142 @@
+{
+  "row": "CLI-09",
+  "builtinCount": 30,
+  "names": [
+    "account",
+    "clear",
+    "compact",
+    "config",
+    "cost",
+    "exit",
+    "export",
+    "fleet",
+    "fs",
+    "help",
+    "history",
+    "init",
+    "keys",
+    "login",
+    "mcp",
+    "memory",
+    "mode",
+    "models",
+    "paste",
+    "provider",
+    "resume",
+    "sandbox",
+    "session",
+    "setup",
+    "spawn",
+    "status",
+    "theme",
+    "update",
+    "upgrade",
+    "voice"
+  ],
+  "aliases": [
+    {
+      "alias": "?",
+      "command": "help"
+    },
+    {
+      "alias": "mod",
+      "command": "models"
+    },
+    {
+      "alias": "providers",
+      "command": "provider"
+    },
+    {
+      "alias": "quit",
+      "command": "exit"
+    },
+    {
+      "alias": "up",
+      "command": "update"
+    }
+  ],
+  "helpLineCount": 47,
+  "coreHelpEntries": [
+    {
+      "names": [
+        "help"
+      ],
+      "description": "Show this message"
+    },
+    {
+      "names": [
+        "model"
+      ],
+      "description": "Show or switch model"
+    },
+    {
+      "names": [
+        "mode"
+      ],
+      "description": "Change execution mode (plan/act/yolo/verify/ask)"
+    },
+    {
+      "names": [
+        "theme"
+      ],
+      "description": "Change TUI theme"
+    },
+    {
+      "names": [
+        "compact"
+      ],
+      "description": "Manually compact history"
+    },
+    {
+      "names": [
+        "clear"
+      ],
+      "description": "Clear transcript (keeps session on disk)"
+    },
+    {
+      "names": [
+        "session"
+      ],
+      "description": "List, load or branch sessions"
+    },
+    {
+      "names": [
+        "skills"
+      ],
+      "description": "List skills available for this turn"
+    },
+    {
+      "names": [
+        "cost"
+      ],
+      "description": "Show cumulative usage"
+    },
+    {
+      "names": [
+        "login"
+      ],
+      "description": "Sign in via device-code flow"
+    },
+    {
+      "names": [
+        "account"
+      ],
+      "description": "Show billing tier, balance, limits"
+    },
+    {
+      "names": [
+        "upgrade"
+      ],
+      "description": "Upgrade to a paid tier"
+    },
+    {
+      "names": [
+        "exit",
+        "quit",
+        "stop"
+      ],
+      "description": "Exit"
+    }
+  ],
+  "help": "Slash commands:\n  /account     Show billing tier, balance, and limits\n  /clear       Clear the transcript (on-disk session is preserved)\n  /compact     Summarise older turns to free up context budget\n  /config      Show or edit DIRGHA.md in the current directory\n  /cost        Show cumulative token usage and estimated cost\n  /exit        Exit the REPL  (aliases: /quit)\n  /export      Export session as markdown, JSON, or HTML\n  /fleet       Parallel agents in git worktrees (`/fleet list`, `/fleet help` here; `dirgha fleet launch` in a shell)\n  /fs          Filesystem mount management: /fs mount | /fs unmount | /fs list\n  /help        Show every slash command  (aliases: /?)\n  /history     Show prompts from the current session\n  /init        Initialise DIRGHA.md in the current directory\n  /keys        Manage BYOK API keys at ~/.dirgha/keys.json\n  /login       Sign in via device-code flow\n  /mcp         Manage MCP connections: /mcp connect | /mcp list | /mcp disconnect | /mcp saved\n  /memory      Inspect or edit long-term memory in ~/.dirgha/memory\n  /mode        Show or switch execution mode (plan|act|yolo|verify|ask)\n  /models      List models and optionally switch the current one  (aliases: /mod)\n  /paste       Paste from system clipboard (image or text) into the next turn\n  /provider    List, add, or check LLM providers  (aliases: /providers)\n  /resume      Resume a prior session by id (or list them)\n  /sandbox     View or change tool sandbox mode (off | auto | strict). Affects shell/git; fs-* tools unsandboxed today. Enabled modes fail closed.\n  /session     Session management: list / load / rename / branch\n  /setup       Show provider key status and point at the full wizard\n  /spawn       Dispatch an in-process sub-agent: /spawn <prompt>\n  /status      Session summary: model, token usage, project profile\n  /theme       Pick TUI theme (14 palettes — opens picker with no args)\n  /update      Check for a newer @dirgha/code on npm  (aliases: /up)\n  /upgrade     Show current plan and upgrade URL\n  /voice       🎤 Record voice, transcribe, and submit as prompt\n\nREPL built-ins from the core registry:\nSlash commands:\n  /help              Show this message\n  /model             Show or switch model\n  /mode              Change execution mode (plan/act/yolo/verify/ask)\n  /theme             Change TUI theme\n  /compact           Manually compact history\n  /clear             Clear transcript (keeps session on disk)\n  /session           List, load or branch sessions\n  /skills            List skills available for this turn\n  /cost              Show cumulative usage\n  /login             Sign in via device-code flow\n  /account           Show billing tier, balance, limits\n  /upgrade           Upgrade to a paid tier\n  /exit, /quit, /stop Exit"
+}
