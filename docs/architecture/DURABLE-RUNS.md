@@ -148,6 +148,14 @@ Run DTOs carry `attempt`, `maxAttempts`, `leaseOwner` (null unless running),
 `leaseExpiresAt`, `heartbeatAt`, `nextAttemptAt`, `checkpointSeq`,
 `checkpoint` and `updatedAt`, alongside the existing fields.
 
+## Outbox and idempotency keys
+
+Side effects and idempotent run/step creation build on this lease/journal
+contract in [`OUTBOX-IDEMPOTENCY.md`](OUTBOX-IDEMPOTENCY.md): a durable outbox
+with fenced drain leases, workspace-scoped hashed idempotency keys with TTL
+cleanup, and the `Idempotency-Key` routes for manual/webhook runs, run steps
+and side-effect enqueue.
+
 ## Relation to the runner and fleet work
 
 E4's remote runner is expected to claim automation runs through this contract,
