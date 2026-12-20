@@ -1,6 +1,7 @@
 import {
   Archive,
   Check,
+  ExternalLink,
   MoreHorizontal,
   Pencil,
   Trash2,
@@ -31,6 +32,10 @@ interface SessionRowProps {
   onRename(threadId: string, title: string): Promise<void>;
   onArchive(threadId: string): Promise<void>;
   onDelete(threadId: string): Promise<void>;
+  /** Opens this exact Session in a new window via the window lifecycle. */
+  onOpenInNewWindow?(threadId: string): void;
+  /** Non-null on a single-window host: the menu item is disabled with this. */
+  openInNewWindowReason?: string | null;
 }
 
 type RowMode = "closed" | "menu" | "rename" | "archive" | "delete";
@@ -45,6 +50,8 @@ export function SessionRow({
   onRename,
   onArchive,
   onDelete,
+  onOpenInNewWindow,
+  openInNewWindowReason = null,
 }: SessionRowProps) {
   const { t } = useTranslation();
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -202,6 +209,26 @@ export function SessionRow({
             <Pencil size={14} />
             {t("session.renameAction", "Rename")}
           </button>
+          {onOpenInNewWindow ? (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMode("closed");
+                  onOpenInNewWindow(thread.id);
+                }}
+                disabled={Boolean(openInNewWindowReason)}
+                title={openInNewWindowReason ?? undefined}
+              >
+                <ExternalLink size={14} />
+                {t("session.openInNewWindow", "Open in new window")}
+              </button>
+              {openInNewWindowReason ? (
+                <p className={styles.menuNote}>{openInNewWindowReason}</p>
+              ) : null}
+            </>
+          ) : null}
           <button
             type="button"
             role="menuitem"

@@ -63,6 +63,10 @@ export interface CommandContext {
   openConfigFile(): void;
   /** Opens the "Continue on another device" handoff dialog. */
   openHandoff(): void;
+  canOpenInNewWindow: boolean;
+  /** Stated reason the action is unavailable (web single-window build). */
+  openInNewWindowReason: string | null;
+  openCurrentSessionInNewWindow(): void;
 }
 
 export interface CommandDefinition {
@@ -178,6 +182,23 @@ function canActOnThread(context: CommandContext): boolean {
 }
 
 function threadActionReason(context: CommandContext): string {
+  if (context.busy) return busyReason();
+  return sessionReason();
+}
+
+function canOpenSessionWindow(context: CommandContext): boolean {
+  return Boolean(
+    context.thread && context.canOpenInNewWindow && !context.busy,
+  );
+}
+
+function openSessionWindowReason(context: CommandContext): string {
+  if (!context.canOpenInNewWindow) {
+    return (
+      context.openInNewWindowReason ??
+      "This build manages a single window."
+    );
+  }
   if (context.busy) return busyReason();
   return sessionReason();
 }
@@ -323,6 +344,15 @@ export const COMMANDS: readonly CommandDefinition[] = [
     run: (context) => context.createThread("paper"),
     when: canCreateThread,
     disabledReason: createThreadReason,
+  },
+  {
+    id: "action.open-session-window",
+    title: "Open current session in new window",
+    group: "actions",
+    keywords: ["window", "new window", "detach", "session"],
+    run: (context) => context.openCurrentSessionInNewWindow(),
+    when: canOpenSessionWindow,
+    disabledReason: openSessionWindowReason,
   },
   {
     id: "action.fork-thread",

@@ -95,6 +95,9 @@ function makeContext(overrides: Partial<CommandContext> = {}): CommandContext {
     copyText: vi.fn(),
     openConfigFile: vi.fn(),
     openHandoff: vi.fn(),
+    canOpenInNewWindow: true,
+    openInNewWindowReason: null,
+    openCurrentSessionInNewWindow: vi.fn(),
     ...overrides,
   };
 }

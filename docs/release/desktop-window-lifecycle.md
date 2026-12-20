@@ -75,9 +75,13 @@ card at 320/768/1440 plus open/focus/close/last-window flows.
   treats construction as the point of no return, and `quit` uses the process
   plugin's `exit(0)`. A real second window, a real mixed-DPI move and a real
   native quit remain to be smoke-tested in the native harness.
-- The card currently opens a home window; per-Session "open in new window"
-  entry points in the sidebar/command palette can call the same manager next
-  without changing this module.
+- The Settings card opens a home window; the sidebar Session menu and the
+  command palette command now call the same manager for per-Session windows
+  (with focus dedupe, the 12-window ceiling and web disabled reasons). The
+  new window's shell does not yet hydrate its selected Session/file from the
+  persisted window target on launch, and the file tree has no "open in new
+  window" entry point yet; both can use `WindowLifecycle.open` next without
+  changing this module.
 - Monitor work areas come from monitor position/size divided by the monitor
   scale factor; a mixed-DPI virtual desktop may need host correction.
 - `recovery.ts` (crash snapshot of windows + roots) and this layout snapshot
