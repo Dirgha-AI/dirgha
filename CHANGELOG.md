@@ -1000,6 +1000,24 @@ Permission-rule and mode-enforcement hardening slice.
   completion drift guards, session store suite.
 - Root `tsc --noEmit -p tsconfig.json` clean.
 
+## [Unreleased]
+
+### Added
+
+- Markdown-defined custom agents (`.dirgha/agents/*.md`,
+  `~/.dirgha/agents/*.md`) with frontmatter for name, description, model and
+  tool allow/deny policy. Tool access is deny-by-default; unknown tool names
+  and malformed files are refused with file-scoped errors. `/agents` lists and
+  manages them, `/agent <name> <task>` runs one in the foreground.
+- Markdown/TOML custom slash commands (`.dirgha/commands/`) with argument
+  substitution (`$ARGUMENTS`, `$1`..`$9`, `$name`, `{{name}}`), registered
+  into slash discovery and listed by `/commands`.
+- Background/parallel agent runs with `/agents spawn`, a `/agents status`
+  dashboard (state, tokens, last output line, attach/stop) and the
+  `dirgha agents status|list|commands|stop|validate` verbs. Write-capable
+  runs are isolated in git worktrees; each run enforces its definition's tool
+  policy through a scoped registry.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.

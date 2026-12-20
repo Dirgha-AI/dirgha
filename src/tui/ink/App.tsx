@@ -1093,6 +1093,7 @@ export function App(props: AppProps): React.JSX.Element {
           getProviderForModel: (m: string) => props.providers.forModel(m),
           getRoleModels: () => props.config.roleModels ?? {},
           getSummaryModel: () => props.config.summaryModel,
+          submitPrompt: (prompt: string) => setInput(prompt),
         };
         void (async () => {
           try {
