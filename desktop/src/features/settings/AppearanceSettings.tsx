@@ -16,6 +16,7 @@ import {
 import { useAppearance } from "../../app/useAppearance";
 import { parseVsCodeTheme, ThemeImportError } from "../../app/importedTheme";
 import { useTranslation } from "react-i18next";
+import { SETTINGS_ANCHORS } from "./settingsAnchors";
 import styles from "../management/ManagementWorkspace.module.css";
 import modeStyles from "./AppearanceSettings.module.css";
 
@@ -121,7 +122,7 @@ export function AppearanceSettings() {
   };
 
   return (
-    <section className={styles.formCard}>
+    <section id={SETTINGS_ANCHORS.appearance} className={styles.formCard}>
       <header>
         <div>
           <h2>{t("settings.appearance.title", "Appearance")}</h2>

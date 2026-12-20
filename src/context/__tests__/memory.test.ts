@@ -21,7 +21,7 @@ describe("memory store", () => {
 
   describe("keyed API", () => {
     it("saves and loads a note with frontmatter and tags", async () => {
-      const store = createKeyedMemoryStore({ directory: dir, useFtsIndex: false });
+      const store = createKeyedMemoryStore({ directory: dir, useFtsIndex: false, writesEnabled: true });
       await store.save(
         "project_build",
         { title: "Build", content: "# Build\n\nUse npm test.", tags: ["ci"] },
@@ -40,19 +40,19 @@ describe("memory store", () => {
     });
 
     it("accepts a plain string and derives the title from the first heading", async () => {
-      const store = createKeyedMemoryStore({ directory: dir, useFtsIndex: false });
+      const store = createKeyedMemoryStore({ directory: dir, useFtsIndex: false, writesEnabled: true });
       await store.save("note_one", "# Deploy notes\n\nRun ./deploy.sh");
 
       const entry = await createMemoryStore({
         directory: dir,
-        useFtsIndex: false,
+        useFtsIndex: false, writesEnabled: true,
       }).get("note_one");
       expect(entry?.name).toBe("Deploy notes");
       expect(entry?.description).toBe("Run ./deploy.sh");
     });
 
     it("replaces the tags marker on re-save instead of stacking it", async () => {
-      const store = createKeyedMemoryStore({ directory: dir, useFtsIndex: false });
+      const store = createKeyedMemoryStore({ directory: dir, useFtsIndex: false, writesEnabled: true });
       await store.save("note_tags", { content: "body", tags: ["a"] });
       await store.save("note_tags", { content: "body", tags: ["b", "c"] });
 
@@ -63,7 +63,7 @@ describe("memory store", () => {
     });
 
     it("drops stale tags when re-saved without tags", async () => {
-      const store = createKeyedMemoryStore({ directory: dir, useFtsIndex: false });
+      const store = createKeyedMemoryStore({ directory: dir, useFtsIndex: false, writesEnabled: true });
       await store.save("note_drop", { content: "body", tags: ["old"] });
       await store.save("note_drop", "body");
 
@@ -72,8 +72,8 @@ describe("memory store", () => {
     });
 
     it("infers the memory type from the key prefix and keeps it on update", async () => {
-      const legacy = createMemoryStore({ directory: dir, useFtsIndex: false });
-      const store = createKeyedMemoryStore({ directory: dir, useFtsIndex: false });
+      const legacy = createMemoryStore({ directory: dir, useFtsIndex: false, writesEnabled: true });
+      const store = createKeyedMemoryStore({ directory: dir, useFtsIndex: false, writesEnabled: true });
 
       await store.save("project_x", "one");
       await store.save("feedback_y", "two");
@@ -88,7 +88,7 @@ describe("memory store", () => {
     });
 
     it("rejects keys that could escape the memory directory", async () => {
-      const store = createKeyedMemoryStore({ directory: dir, useFtsIndex: false });
+      const store = createKeyedMemoryStore({ directory: dir, useFtsIndex: false, writesEnabled: true });
       for (const key of ["", "../etc", "a/b", "..", "-leading-dash"]) {
         await expect(store.save(key, "x")).rejects.toThrow(/Invalid memory id/);
       }
@@ -97,7 +97,7 @@ describe("memory store", () => {
     });
 
     it("lists keys and deletes notes idempotently", async () => {
-      const store = createKeyedMemoryStore({ directory: dir, useFtsIndex: false });
+      const store = createKeyedMemoryStore({ directory: dir, useFtsIndex: false, writesEnabled: true });
       await store.save("a_one", "1");
       await store.save("b_two", "2");
 
@@ -109,7 +109,7 @@ describe("memory store", () => {
     });
 
     it("searches by substring when no FTS index is available", async () => {
-      const store = createKeyedMemoryStore({ directory: dir, useFtsIndex: false });
+      const store = createKeyedMemoryStore({ directory: dir, useFtsIndex: false, writesEnabled: true });
       await store.save("alpha", { title: "Alpha", content: "deployment steps" });
       await store.save("beta", { title: "Beta", content: "unrelated" });
 
@@ -125,7 +125,7 @@ describe("memory store", () => {
 
   describe("legacy structured API", () => {
     it("round-trips entries and preserves createdAt on update", async () => {
-      const store = createMemoryStore({ directory: dir, useFtsIndex: false });
+      const store = createMemoryStore({ directory: dir, useFtsIndex: false, writesEnabled: true });
       await store.upsert({
         id: "entry",
         type: "project",
@@ -148,11 +148,11 @@ describe("memory store", () => {
     });
 
     it("escapes values containing colons and newlines", async () => {
-      const store = createMemoryStore({ directory: dir, useFtsIndex: false });
+      const store = createMemoryStore({ directory: dir, useFtsIndex: false, writesEnabled: true });
       await store.upsert({
         id: "escaped",
         type: "reference",
-        name: 'Key: "value"',
+        name: 'Label: "value"',
         description: "line one\nline two",
         body: "payload",
         createdAt: "",
@@ -160,13 +160,13 @@ describe("memory store", () => {
       });
 
       const entry = await store.get("escaped");
-      expect(entry?.name).toBe('Key: "value"');
+      expect(entry?.name).toBe('Label: "value"');
       expect(entry?.description).toBe("line one\nline two");
       expect(entry?.body).toBe("payload");
     });
 
     it("writes a MEMORY.md index that links every note", async () => {
-      const store = createMemoryStore({ directory: dir, useFtsIndex: false });
+      const store = createMemoryStore({ directory: dir, useFtsIndex: false, writesEnabled: true });
       await store.upsert({
         id: "indexed",
         type: "user",
@@ -183,7 +183,7 @@ describe("memory store", () => {
     });
 
     it("ignores MEMORY.md and non-markdown files in listings", async () => {
-      const store = createMemoryStore({ directory: dir, useFtsIndex: false });
+      const store = createMemoryStore({ directory: dir, useFtsIndex: false, writesEnabled: true });
       await store.upsert({
         id: "real",
         type: "user",
@@ -201,7 +201,7 @@ describe("memory store", () => {
     });
 
     it("returns undefined for a missing entry and tolerates unreadable files", async () => {
-      const store = createMemoryStore({ directory: dir, useFtsIndex: false });
+      const store = createMemoryStore({ directory: dir, useFtsIndex: false, writesEnabled: true });
       expect(await store.get("missing")).toBeUndefined();
 
       await writeFile(join(dir, "unparseable.md"), "not frontmatter", "utf8");
@@ -209,7 +209,7 @@ describe("memory store", () => {
     });
 
     it("sorts listings by most recently updated first", async () => {
-      const store = createMemoryStore({ directory: dir, useFtsIndex: false });
+      const store = createMemoryStore({ directory: dir, useFtsIndex: false, writesEnabled: true });
       await writeFile(
         join(dir, "old.md"),
         "---\nid: old\nname: Old\nupdatedAt: 2020-01-01T00:00:00.000Z\n---\n\nold",
@@ -225,7 +225,7 @@ describe("memory store", () => {
     });
 
     it("removes entries without throwing when they are already gone", async () => {
-      const store = createMemoryStore({ directory: dir, useFtsIndex: false });
+      const store = createMemoryStore({ directory: dir, useFtsIndex: false, writesEnabled: true });
       await expect(store.remove("never-existed")).resolves.toBeUndefined();
       expect(await readdir(dir)).toContain("MEMORY.md");
     });

@@ -7,7 +7,8 @@
  * deployment remains human-gated. Every operation is fail-closed: if any
  * member is refused, the whole state is returned unchanged.
  */
-import { type FleetHmacKey, type SealedFleetRelease } from "./release.js";
+import type { LabTrustStore } from "../../lab-evidence/src/trust-store.js";
+import { type FleetEd25519Key, type FleetHmacKey, type SealedFleetRelease } from "./release.js";
 import { type FleetRollbackPlan } from "./rollback.js";
 import { type FleetUpdateState } from "./state.js";
 export declare const FLEET_UPDATE_REPORT_SCHEMA: "dirgha.lab.fleet-update-report/1";
@@ -34,7 +35,12 @@ export interface FleetUpdateResult {
     readonly report: FleetUpdateReport;
 }
 export interface FleetApplyReleaseOptions {
-    readonly hmacKey: FleetHmacKey;
+    readonly publicKey?: FleetEd25519Key;
+    readonly trustStore?: LabTrustStore;
+    readonly keyId?: string;
+    readonly now?: Date | string;
+    readonly allowLegacyHmac?: boolean;
+    readonly hmacKey?: FleetHmacKey;
     readonly state: FleetUpdateState;
     readonly appliedAt: string;
 }
@@ -45,7 +51,7 @@ export interface FleetRollbackReleaseOptions {
 /**
  * Verify and apply a sealed release to the update state.
  *
- * The HMAC is verified before the manifest is trusted (a bad seal throws
+ * The signature is verified before the manifest is trusted (a bad seal throws
  * `INVALID_RELEASE`). Per member, an existing state entry must have the same
  * workcell and must not be downgraded (semver). Any refusal fails the whole
  * update closed: the returned state equals the input state.

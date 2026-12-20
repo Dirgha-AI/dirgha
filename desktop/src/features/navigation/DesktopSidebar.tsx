@@ -1,11 +1,17 @@
 import {
+  Bell,
+  Blocks,
   ChevronRight,
   Cable,
+  Building2,
+  BookOpen,
   FlaskConical,
   Folder,
   FolderClock,
   FolderOpen,
+  ClipboardList,
   FileJson,
+  GitBranch,
   Inbox,
   ListChecks,
   MessageSquare,
@@ -19,7 +25,7 @@ import {
   WandSparkles,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef } from "react";
 
 import {
   isRecoveredHistoryProject,
@@ -27,11 +33,14 @@ import {
 } from "../../app/projectPresentation";
 import type { Project, Thread } from "../../generated/app-server";
 import type { DesktopDestination } from "../../app/useDesktopUi";
+import { matchesKeybinding } from "../../app/settings/keybindings";
 import type { SidecarStatus } from "../../rpc/contracts";
 import { modKey } from "../../platform/modKey";
 import { runtimePhaseLabel } from "./runtimePhaseLabel";
-import { SessionRow } from "./SessionRow";
+import { SessionTree } from "./SessionTree";
+import { matchesThreadQuery } from "./sessionTree";
 import { useProjectDisclosure } from "./useProjectDisclosure";
+import { ScopeSelector } from "../scope/ScopeSelector";
 import { useTranslation } from "react-i18next";
 
 import styles from "./DesktopSidebar.module.css";
@@ -65,6 +74,8 @@ interface DesktopSidebarProps {
   onRenameThread(threadId: string, title: string): Promise<void>;
   onArchiveThread(threadId: string): Promise<void>;
   onDeleteThread(threadId: string): Promise<void>;
+  onOpenInNewWindow?(threadId: string): void;
+  openInNewWindowReason?: string | null;
 }
 
 interface SidebarProjectGroup {
@@ -73,16 +84,17 @@ interface SidebarProjectGroup {
   displayName: string;
   description: string;
   threads: Thread[];
+  /** The query the tree applies: empty when the project name itself matches. */
+  query: string;
   active: boolean;
 }
 
-function matches(
+function projectMatchesQuery(
   project: Project,
-  thread: Thread,
   normalizedQuery: string,
 ): boolean {
   if (!normalizedQuery) return true;
-  return [project.displayName, project.canonicalPath, thread.title, thread.workspacePath]
+  return [project.displayName, project.canonicalPath]
     .join("\n")
     .toLocaleLowerCase()
     .includes(normalizedQuery);
@@ -115,6 +127,8 @@ export function DesktopSidebar({
   onRenameThread,
   onArchiveThread,
   onDeleteThread,
+  onOpenInNewWindow,
+  openInNewWindowReason,
   id,
   drawer,
   inert,
@@ -128,7 +142,6 @@ export function DesktopSidebar({
     projects.find((project) => project.id === selectedProjectId) ?? null;
   const canCreateThread = projectCanExecute(selectedProject);
   const projectGroups = useMemo<SidebarProjectGroup[]>(() => {
-    const projectById = new Map(projects.map((project) => [project.id, project]));
     const recoveredProjectIds = new Set(
       projects
         .filter(isRecoveredHistoryProject)
@@ -137,41 +150,60 @@ export function DesktopSidebar({
     const regularGroups: SidebarProjectGroup[] = projects
       .filter((project) => !recoveredProjectIds.has(project.id))
       .map((project) => {
-        const projectThreads = threads
-          .filter((thread) => thread.projectId === project.id)
-          .filter((thread) => matches(project, thread, normalizedQuery))
-          .sort((left, right) =>
-            right.updatedAt.localeCompare(left.updatedAt),
-          );
+        const projectThreads = threads.filter(
+          (thread) => thread.projectId === project.id,
+        );
+        const wholeProjectMatches = projectMatchesQuery(
+          project,
+          normalizedQuery,
+        );
         return {
           key: project.id,
           project,
           displayName: project.displayName,
           description: projectDescription(project),
           threads: projectThreads,
+          query: wholeProjectMatches ? "" : normalizedQuery,
           active: project.id === selectedProjectId,
         };
       })
-      .filter((group) => !normalizedQuery || group.threads.length > 0);
+      .filter(
+        (group) =>
+          !normalizedQuery ||
+          group.query === "" ||
+          group.threads.some((thread) =>
+            matchesThreadQuery(thread, normalizedQuery),
+          ),
+      );
 
-    const recoveredThreads = threads
-      .filter((thread) => recoveredProjectIds.has(thread.projectId))
-      .filter((thread) => {
-        const project = projectById.get(thread.projectId);
-        return project ? matches(project, thread, normalizedQuery) : false;
-      })
-      .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+    const recoveredProjects = projects.filter(isRecoveredHistoryProject);
+    const recoveredThreads = threads.filter((thread) =>
+      recoveredProjectIds.has(thread.projectId),
+    );
     if (recoveredThreads.length > 0) {
-      regularGroups.push({
+      const recoveredMatches = recoveredProjects.some((project) =>
+        projectMatchesQuery(project, normalizedQuery),
+      );
+      const recoveredGroup: SidebarProjectGroup = {
         key: "recovered-history",
         project: null,
         displayName: t("sidebar.previousSessions", "Previous Sessions"),
         description: t("sidebar.folderUnavailable", "Original folders unavailable"),
         threads: recoveredThreads,
+        query: recoveredMatches ? "" : normalizedQuery,
         active: recoveredThreads.some(
           (thread) => thread.projectId === selectedProjectId,
         ),
-      });
+      };
+      if (
+        !normalizedQuery ||
+        recoveredGroup.query === "" ||
+        recoveredThreads.some((thread) =>
+          matchesThreadQuery(thread, normalizedQuery),
+        )
+      ) {
+        regularGroups.push(recoveredGroup);
+      }
     }
     return regularGroups;
   }, [normalizedQuery, projects, selectedProjectId, t, threads]);
@@ -191,10 +223,11 @@ export function DesktopSidebar({
 
   useEffect(() => {
     const handleShortcut = (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
       // Behind a panel that holds the keyboard, the sidebar takes no shortcut.
       if (inert) return;
-      if (event.key.toLocaleLowerCase() === "k") {
+      // Both chords come from the keybinding settings, so remapping the
+      // command palette or New thread moves the drawer's copy too.
+      if (matchesKeybinding(event, "nav.command-palette")) {
         event.preventDefault();
         if (drawer === "closed") {
           searchWhenOpen.current = true;
@@ -203,9 +236,10 @@ export function DesktopSidebar({
         }
         searchRef.current?.focus();
         searchRef.current?.select();
+        return;
       }
       if (
-        event.key.toLocaleLowerCase() === "n" &&
+        matchesKeybinding(event, "action.new-thread") &&
         canCreateThread &&
         !busy
       ) {
@@ -287,6 +321,12 @@ export function DesktopSidebar({
         </>
       ) : null}
 
+      <ScopeSelector
+        projects={projects}
+        selectedProjectId={selectedProjectId}
+        onSelectProject={onSelectProject}
+      />
+
       <nav className={styles.destinations} aria-label={t("sidebar.destinations", "Dirgha destinations")}>
         <button
           type="button"
@@ -322,6 +362,14 @@ export function DesktopSidebar({
         </button>
         <button
           type="button"
+          data-active={destination === "extensions"}
+          onClick={() => onDestination("extensions")}
+        >
+          <Blocks size={16} />
+          {t("sidebar.extensions", "Extensions")}
+        </button>
+        <button
+          type="button"
           data-active={destination === "mcp"}
           onClick={() => onDestination("mcp")}
         >
@@ -335,6 +383,22 @@ export function DesktopSidebar({
         >
           <Inbox size={16} />
           {t("sidebar.agents", "Agent inbox")}
+        </button>
+        <button
+            type="button"
+          data-active={destination === "tasks"}
+          onClick={() => onDestination("tasks")}
+        >
+          <ClipboardList size={16} />
+          {t("sidebar.tasks", "Task manager")}
+        </button>
+        <button
+          type="button"
+          data-active={destination === "wiki"}
+          onClick={() => onDestination("wiki")}
+        >
+          <BookOpen size={16} />
+          {t("sidebar.wiki", "Repo wiki")}
         </button>
         <button
           type="button"
@@ -354,6 +418,14 @@ export function DesktopSidebar({
         </button>
         <button
           type="button"
+          data-active={destination === "enterprise"}
+          onClick={() => onDestination("enterprise")}
+        >
+          <Building2 size={16} />
+          {t("sidebar.enterprise", "Enterprise")}
+        </button>
+        <button
+          type="button"
           data-active={destination === "evidence"}
           onClick={() => onDestination("evidence")}
         >
@@ -367,6 +439,22 @@ export function DesktopSidebar({
         >
           <ListChecks size={16} />
           {t("sidebar.issues", "Issues")}
+        </button>
+        <button
+          type="button"
+          data-active={destination === "notifications"}
+          onClick={() => onDestination("notifications")}
+        >
+          <Bell size={16} />
+          {t("sidebar.notifications", "Notifications")}
+        </button>
+        <button
+          type="button"
+          data-active={destination === "lanes"}
+          onClick={() => onDestination("lanes")}
+        >
+          <GitBranch size={16} />
+          {t("sidebar.lanes", "Worktree lanes")}
         </button>
         {onOpenCommandPalette ? (
           <button
@@ -470,8 +558,8 @@ export function DesktopSidebar({
                   id={`project-sessions-${group.key}`}
                   expanded={expanded}
                   threads={group.threads}
+                  query={group.query}
                   selectedThreadId={selectedThreadId}
-                  searching={Boolean(normalizedQuery)}
                   busy={busy}
                   onSelectThread={(threadId) => {
                     disclosure.expand(group.key);
@@ -480,6 +568,8 @@ export function DesktopSidebar({
                   onRenameThread={onRenameThread}
                   onArchiveThread={onArchiveThread}
                   onDeleteThread={onDeleteThread}
+                  onOpenInNewWindow={onOpenInNewWindow}
+                  openInNewWindowReason={openInNewWindowReason}
                 />
               </section>
             );
@@ -499,82 +589,53 @@ export function DesktopSidebar({
   );
 }
 
-const SESSION_PREVIEW_LIMIT = 6;
+const SESSION_TREE_PREVIEW_LIMIT = 6;
 
 interface ProjectSessionsProps {
   id: string;
   expanded: boolean;
   threads: Thread[];
+  query: string;
   selectedThreadId: string | null;
-  searching: boolean;
   busy: boolean;
   onSelectThread(threadId: string): void;
   onRenameThread(threadId: string, title: string): Promise<void>;
   onArchiveThread(threadId: string): Promise<void>;
   onDeleteThread(threadId: string): Promise<void>;
+  onOpenInNewWindow?(threadId: string): void;
+  openInNewWindowReason?: string | null;
 }
 
+/** A project's Sessions as a lineage tree; a collapsed project renders none. */
 function ProjectSessions({
   id,
   expanded,
   threads,
+  query,
   selectedThreadId,
-  searching,
   busy,
   onSelectThread,
   onRenameThread,
   onArchiveThread,
   onDeleteThread,
+  onOpenInNewWindow,
+  openInNewWindowReason,
 }: ProjectSessionsProps) {
-  const [showAll, setShowAll] = useState(false);
-  const { t } = useTranslation();
-
   if (!expanded) return null;
-
-  const visibleThreads =
-    searching || showAll
-      ? threads
-      : threads.slice(0, SESSION_PREVIEW_LIMIT);
-  if (
-    !searching &&
-    !showAll &&
-    selectedThreadId &&
-    !visibleThreads.some((thread) => thread.id === selectedThreadId)
-  ) {
-    const selected = threads.find((thread) => thread.id === selectedThreadId);
-    if (selected) {
-      visibleThreads.splice(Math.max(0, SESSION_PREVIEW_LIMIT - 1), 1, selected);
-    }
-  }
-  const hiddenCount = threads.length - visibleThreads.length;
-
   return (
-    <div className={styles.threadList} id={id}>
-      {threads.length === 0 ? (
-        <p className={styles.noSessions}>{t("sidebar.noSessions", "No Sessions")}</p>
-      ) : (
-        visibleThreads.map((thread) => (
-          <SessionRow
-            key={thread.id}
-            thread={thread}
-            active={thread.id === selectedThreadId}
-            busy={busy}
-            onSelect={onSelectThread}
-            onRename={onRenameThread}
-            onArchive={onArchiveThread}
-            onDelete={onDeleteThread}
-          />
-        ))
-      )}
-      {!searching && threads.length > SESSION_PREVIEW_LIMIT ? (
-        <button
-          type="button"
-          className={styles.showMore}
-          onClick={() => setShowAll((current) => !current)}
-        >
-          {showAll ? t("sidebar.showLess", "Show less") : t("sidebar.showMore", "Show {{count}} more", { count: hiddenCount })}
-        </button>
-      ) : null}
-    </div>
+    <SessionTree
+      id={id}
+      threads={threads}
+      query={query}
+      previewLimit={SESSION_TREE_PREVIEW_LIMIT}
+      selectedThreadId={selectedThreadId}
+      busy={busy}
+      onSelectThread={onSelectThread}
+      onRenameThread={onRenameThread}
+      onArchiveThread={onArchiveThread}
+      onDeleteThread={onDeleteThread}
+      onOpenInNewWindow={onOpenInNewWindow}
+      openInNewWindowReason={openInNewWindowReason}
+    />
   );
 }

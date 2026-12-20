@@ -105,6 +105,9 @@ export interface PolicyRow {
  */
 export type ApprovalStatus = "pending" | "approved" | "refused" | "expired" | "expired_unowned";
 
+/** Canonical UN4 status exposed alongside the legacy status column. */
+export type CanonicalApprovalStatus = "pending" | "approved" | "denied" | "expired" | "cancelled";
+
 export type ApprovalNotify = "none" | "email";
 
 export type NotifyStatus = "sent" | "skipped" | "failed";
@@ -133,6 +136,41 @@ export interface ApprovalRow {
   notify: ApprovalNotify;
   notifyStatus: NotifyStatus | null;
   notifyReason: string | null;
+  kind?: string;
+  riskLevel?: string;
+  resourceSummary?: string | null;
+  diffRef?: string | null;
+  contextRef?: string | null;
+  requesterKind?: string;
+  requesterLabel?: string | null;
+  stepUpRequired?: boolean;
+  stepUpMethods?: string[];
+  decisionIdempotencyKey?: string | null;
+  decisionStepUpJson?: string | null;
+  cancelledAt?: string | null;
+  cancelledBy?: string | null;
+  cancelReason?: string | null;
+  cancelIdempotencyKey?: string | null;
+  auditRef?: string | null;
+  receiptRef?: string | null;
+  recordDigest?: string | null;
+}
+
+export interface ApprovalAuditRow {
+  id: string;
+  workspaceId: string;
+  approvalId: string;
+  action: "approve" | "deny" | "cancel" | "expire";
+  actor: string;
+  decisionStatus: string;
+  reason: string | null;
+  idempotencyKey: string | null;
+  auditRef: string;
+  receiptRef: string | null;
+  payloadJson: string;
+  prevHash: string;
+  entryHash: string;
+  createdAt: string;
 }
 
 export interface TraceRow {
@@ -638,4 +676,33 @@ export interface OidcLogoutEventRow {
   jwtId: string;
   revokedSessions: number;
   receivedAt: string;
+}
+
+// ── mobile pairing & device management ────────────────────────────────────
+
+/** One short-lived, single-use pairing code. `codeHash` is the SHA-256 of the code's secret half. */
+export interface PairingCodeRow {
+  id: string;
+  codeHash: string;
+  userId: string;
+  deviceName: string;
+  platform: string | null;
+  createdAt: string;
+  expiresAt: string;
+  redeemedAt: string | null;
+  redeemedSessionId: string | null;
+  failedAttempts: number;
+}
+
+/** A phone or tablet paired through a pairing code, bound to one session. */
+export interface PairedDeviceRow {
+  id: string;
+  userId: string;
+  name: string;
+  platform: string | null;
+  sessionId: string | null;
+  pushToken: string | null;
+  createdAt: string;
+  lastSeenAt: string;
+  revokedAt: string | null;
 }

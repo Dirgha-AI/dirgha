@@ -37,6 +37,7 @@ export async function sendTurnOperation(
   >,
   prompt: string,
   skillIds: string[] = [],
+  messageId?: string,
 ): Promise<InteractiveDelivery | null> {
   const { selectedThread } = dependencies;
   if (!selectedThread) return null;
@@ -49,6 +50,9 @@ export async function sendTurnOperation(
       prompt,
       cachedActiveTurnId: active?.id ?? null,
       skillIds,
+      // A queued message keeps its idempotency key across retries; a fresh
+      // draft lets the router mint one.
+      ...(messageId ? { messageId } : {}),
     }),
   );
   if (!result) return null;
@@ -179,7 +183,7 @@ export function useTurnsDomain(dependencies: TurnsDependencies) {
   } = dependencies;
 
   const sendTurn = useCallback(
-    (prompt: string, skillIds: string[] = []) =>
+    (prompt: string, skillIds: string[] = [], messageId?: string) =>
       sendTurnOperation(
         {
           runtime,
@@ -191,6 +195,7 @@ export function useTurnsDomain(dependencies: TurnsDependencies) {
         },
         prompt,
         skillIds,
+        messageId,
       ),
     [dispatch, reportError, runtime, selectedThread, turns, withBusy],
   );

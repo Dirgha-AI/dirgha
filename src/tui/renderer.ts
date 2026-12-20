@@ -94,7 +94,7 @@ export function renderStreamingEvents(opts: StreamRendererOptions = {}) {
 
 const PREVIEW_MAX = 72;
 
-function summarizeToolInput(name: string, input: unknown): string {
+export function summarizeToolInput(name: string, input: unknown): string {
   if (!input || typeof input !== 'object') return '';
   const obj = input as Record<string, unknown>;
   // Pick the most informative field for known tools first.
@@ -111,7 +111,7 @@ function summarizeToolInput(name: string, input: unknown): string {
   return '';
 }
 
-function summarizeToolOutput(output: string, isError: boolean): string {
+export function summarizeToolOutput(output: string, isError: boolean): string {
   if (!output) return '';
   const text = output.trim();
   if (text.length === 0) return '';

@@ -59,7 +59,7 @@ export const WORKSPACE_PATH_CONSTRAINT =
 /**
  * Credential material the agent must never read, even inside its workspace.
  *
- * Trailing-dot / trailing-space hardening (Nov 2026 Copilot RCE class): Win32
+ * Trailing-dot / trailing-space hardening (Nov 2026 agent-assistant RCE class): Win32
  * strips trailing dots and spaces from path components, so `.env.`, `.env `,
  * `server.pem.` and `id_ed25519.` all resolve to the same secret files as their
  * clean spellings. Every alternative below therefore tolerates and consumes a

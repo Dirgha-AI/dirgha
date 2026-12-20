@@ -43,7 +43,8 @@ export type TranscriptItem =
       failoverModel?: string;
       userMessage?: string;
     }
-  | { kind: "notice"; id: string; text: string };
+  | { kind: "notice"; id: string; text: string }
+  | { kind: "footer"; id: string; text: string };
 
 export interface EventProjection {
   liveItems: TranscriptItem[];

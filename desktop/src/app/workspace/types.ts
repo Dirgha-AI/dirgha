@@ -4,6 +4,7 @@ import type { TFunction } from "i18next";
 import type {
   ApprovalDecision,
   ConfigScope,
+  Event,
   ExecutionAccessPreset,
   GoalCheck,
   JsonObject,
@@ -70,6 +71,7 @@ export interface WorkspaceController {
   sendTurn(
     prompt: string,
     skillIds?: string[],
+    messageId?: string,
   ): Promise<InteractiveDelivery | null>;
   queueTurn(prompt: string, skillIds?: string[]): Promise<boolean>;
   retryTurn(turnId: string): Promise<void>;
@@ -91,6 +93,8 @@ export interface WorkspaceController {
   interrupt(): Promise<void>;
   respondToApproval(approvalId: string, decision: ApprovalDecision): Promise<void>;
   selectItem(itemId: string | null): void;
+  /** Live runtime events (all threads), for shell notification subscribers. */
+  subscribeEvents(listener: (event: Event) => void): () => void;
   restartRuntime(): Promise<void>;
   dismissError(): void;
 }

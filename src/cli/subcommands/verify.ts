@@ -216,6 +216,7 @@ export const verifySubcommand: Subcommand = {
         cwd,
         sessionId,
         permission,
+        executionMode: config.mode ?? "act",
       });
 
       stdout.write(

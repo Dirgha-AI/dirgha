@@ -20,6 +20,7 @@ interface AvatarDto {
   instructions: string;
   instructionsVersion: number;
   model: string;
+  roleModels: Record<string, string>;
   thinkingLevel: string;
   status: string;
   avatarColor: string;
@@ -66,6 +67,7 @@ const AVATAR_DTO_KEYS = [
   "instructions",
   "instructionsVersion",
   "model",
+  "roleModels",
   "thinkingLevel",
   "status",
   "avatarColor",
@@ -807,7 +809,7 @@ describe("avatars core API", () => {
     }
   });
 
-  it("lists the five built-in avatar templates for viewers and rejects non-members", async () => {
+  it("lists the seventeen built-in avatar templates for viewers and rejects non-members", async () => {
     const fx = await fixture();
     try {
       const listed = await api<{
@@ -830,10 +832,28 @@ describe("avatars core API", () => {
         { cookie: fx.owner.cookie },
       );
       assert.equal(listed.status, 200, JSON.stringify(listed.body));
-      assert.equal(listed.body.templates.length, 5);
+      assert.equal(listed.body.templates.length, 17);
       assert.deepEqual(
         listed.body.templates.map((template) => template.id),
-        ["engineer", "security-reviewer", "release-captain", "health-tech-engineer", "research-ops"],
+        [
+          "engineer",
+          "security-reviewer",
+          "release-captain",
+          "health-tech-engineer",
+          "research-ops",
+          "code-review-lead",
+          "verification-engineer",
+          "ci-triage-engineer",
+          "performance-engineer",
+          "data-infra-engineer",
+          "platform-optimizer",
+          "supply-chain-reviewer",
+          "appsec-tester",
+          "browser-qa-engineer",
+          "oncall-monitor",
+          "migration-captain",
+          "chief-of-staff",
+        ],
       );
       for (const template of listed.body.templates) {
         assert.deepEqual(Object.keys(template).sort(), TEMPLATE_KEYS);
@@ -864,7 +884,7 @@ describe("avatars core API", () => {
         { cookie: viewer.cookie },
       );
       assert.equal(viewerRead.status, 200, JSON.stringify(viewerRead.body));
-      assert.equal(viewerRead.body.templates.length, 5);
+      assert.equal(viewerRead.body.templates.length, 17);
 
       // A non-member has no access to the workspace.
       const outsider = await registerUser(fx.server, "templates-outsider@example.com");
@@ -1012,7 +1032,43 @@ describe("avatars core API", () => {
         assert.equal(response.body.error.code, "invalid_request");
       }
 
-      // Failed creates added no rows: only the two successful template avatars exist.
+      // Every new engineering template creates through the API with its defaults.
+      for (const templateId of [
+        "code-review-lead",
+        "verification-engineer",
+        "ci-triage-engineer",
+        "performance-engineer",
+        "data-infra-engineer",
+        "platform-optimizer",
+        "supply-chain-reviewer",
+        "appsec-tester",
+        "browser-qa-engineer",
+        "oncall-monitor",
+        "migration-captain",
+        "chief-of-staff",
+      ]) {
+        const engineering = await api<{ avatar: AvatarDto }>(
+          fx.server.baseUrl,
+          "POST",
+          `/api/v1/workspaces/${fx.workspaceId}/avatars`,
+          {
+            body: { templateId, name: `Avatar ${templateId}`, model: "test/model" },
+            cookie: fx.owner.cookie,
+            csrf: fx.owner.csrfToken,
+          },
+        );
+        assert.equal(engineering.status, 201, `${templateId}: ${JSON.stringify(engineering.body)}`);
+        const template = listAvatarTemplates().find((entry) => entry.id === templateId);
+        assert.ok(template, `${templateId} is registered`);
+        assert.equal(engineering.body.avatar.templateId, templateId);
+        assert.equal(engineering.body.avatar.role, template.role);
+        assert.equal(engineering.body.avatar.instructions, template.instructions);
+        assert.equal(engineering.body.avatar.policyProfile, template.policyProfile);
+        assert.equal(engineering.body.avatar.memoryScope, template.memoryScope);
+        assert.deepEqual(engineering.body.avatar.capabilities, template.capabilities);
+      }
+
+      // Failed creates added no rows: only the two original plus twelve new avatars exist.
       const listed = await api<{ avatars: AvatarDto[]; count: number }>(
         fx.server.baseUrl,
         "GET",
@@ -1020,7 +1076,7 @@ describe("avatars core API", () => {
         { cookie: fx.owner.cookie },
       );
       assert.equal(listed.status, 200);
-      assert.equal(listed.body.count, 2);
+      assert.equal(listed.body.count, 14);
       const ids = listed.body.avatars.map((entry) => entry.id);
       assert.ok(ids.includes(avatar.id));
       assert.ok(ids.includes(scout.id));

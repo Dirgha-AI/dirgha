@@ -41,6 +41,13 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
   const selectedThreadRef = useRef<string | null>(null);
   const loadedRuntimeRef = useRef(false);
   const eventStreamRef = useRef<ThreadEventStream | null>(null);
+  const eventListenersRef = useRef(new Set<(event: Event) => void>());
+  const subscribeEvents = useCallback((listener: (event: Event) => void) => {
+    eventListenersRef.current.add(listener);
+    return () => {
+      eventListenersRef.current.delete(listener);
+    };
+  }, []);
 
   const reportError = useCallback((error: unknown) => {
     dispatch({ type: "error", error: normalizeError(error) });
@@ -186,6 +193,13 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
         return;
       }
       if (isEvent(notification.params)) {
+        for (const listener of eventListenersRef.current) {
+          try {
+            listener(notification.params);
+          } catch {
+            // Subscribers must never interrupt the runtime's state flow.
+          }
+        }
         const threadId = selectedThreadRef.current;
         if (threadId === notification.params.threadId) {
           if (eventStreamRef.current?.threadId === threadId) {
@@ -279,6 +293,7 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
       interrupt: workflows.interrupt,
       respondToApproval: approvals.respondToApproval,
       selectItem: (itemId: string | null) => dispatch({ type: "select-item", itemId }),
+      subscribeEvents,
       restartRuntime,
       dismissError: () => dispatch({ type: "error", error: null }),
     }),
@@ -293,6 +308,7 @@ export function useWorkspaceController(runtime: ClientRuntime): WorkspaceControl
       turns,
       workflows,
       approvals,
+      subscribeEvents,
       restartRuntime,
     ],
   );

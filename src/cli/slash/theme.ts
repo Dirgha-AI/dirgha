@@ -31,7 +31,7 @@ async function writeConfig(cfg: Record<string, unknown>): Promise<void> {
 
 export const themeCommand: SlashCommand = {
   name: 'theme',
-  description: 'Pick TUI theme (14 palettes — opens picker with no args)',
+  description: 'Pick TUI theme (named palettes incl. high-contrast/colorblind-safe/monochrome)',
   async execute(args, ctx) {
     const current = ctx.getTheme();
     if (args.length === 0) {
