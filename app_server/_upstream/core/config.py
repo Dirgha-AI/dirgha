@@ -446,24 +446,34 @@ class GoalConfig(_Base):
 
 
 class EditorInlineCompletionsConfig(_Base):
-    """Opt-in editor ghost-text completions.
+    """Opt-in editor inline ghost-text completions.
 
-    Disabled by default. When enabled, the desktop editor asks the daemon for
-    a short continuation of the text around the cursor using the configured
-    Agent model. No content is logged or telemetered.
+    Disabled by default. When enabled, the desktop editor may request a short
+    continuation from the configured Agent model. No editor content is logged
+    or telemetered.
     """
 
-    enabled: bool = False
-    debounce_ms: int = Field(default=120, ge=0, le=2000)
-    latency_budget_ms: int = Field(default=800, ge=100, le=5000)
-    max_tokens: int = Field(default=64, ge=1, le=512)
+    enabled: bool = Field(default=False, strict=True)
+    debounce_ms: int = Field(default=120, strict=True, ge=0, le=2000)
+    latency_budget_ms: int = Field(default=800, strict=True, ge=100, le=5000)
+    max_tokens: int = Field(default=64, strict=True, ge=1, le=512)
+
+
+class EditorNextEditConfig(_Base):
+    """Opt-in editor next-edit suggestions (disabled by default)."""
+
+    enabled: bool = Field(default=False, strict=True)
+    latency_budget_ms: int = Field(default=800, strict=True, ge=100, le=5000)
 
 
 class EditorConfig(_Base):
-    """Editor preferences (currently inline ghost-text completions)."""
+    """Desktop editor preferences, persisted in the user config."""
 
     inline_completions: EditorInlineCompletionsConfig = Field(
         default_factory=EditorInlineCompletionsConfig
+    )
+    next_edit: EditorNextEditConfig = Field(
+        default_factory=EditorNextEditConfig
     )
 
 
