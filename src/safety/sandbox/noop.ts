@@ -5,17 +5,52 @@
  */
 
 import { spawn } from "node:child_process";
+import { closeSync } from "node:fs";
 import type {
   SandboxAdapter,
+  SandboxCapabilities,
+  SandboxDescriptor,
   SandboxExecOptions,
   SandboxResult,
 } from "./iface.js";
 
+export interface RunDirectExtras {
+  /** Extra inherited fds for hardened wrappers (e.g. bwrap --seccomp FD). */
+  extraFds?: Array<{ childFd: number; parentFd: number }>;
+  /** Child fd used as bwrap --block-fd; unblocked after onSpawned(). */
+  gateFd?: number;
+  /** Runs after spawn and before the gate fd is released. */
+  onSpawned?: (pid: number | undefined) => void;
+}
+
+const NOOP_CAPABILITIES: SandboxCapabilities = {
+  fsIsolation: false,
+  networkDeny: false,
+  pidsCap: false,
+  memoryCap: false,
+  seccomp: false,
+  snapshot: false,
+};
+
 export class NoopSandbox implements SandboxAdapter {
   readonly platform = "noop" as const;
+  readonly tier = "off" as const;
 
   async available(): Promise<boolean> {
     return true;
+  }
+
+  capabilities(): SandboxCapabilities {
+    return { ...NOOP_CAPABILITIES };
+  }
+
+  async describe(): Promise<SandboxDescriptor> {
+    return {
+      tier: "off",
+      available: true,
+      reason: "no containment: explicit pass-through adapter (never accepted for auto/strict)",
+      capabilities: this.capabilities(),
+    };
   }
 
   async exec(opts: SandboxExecOptions): Promise<SandboxResult> {
@@ -24,7 +59,7 @@ export class NoopSandbox implements SandboxAdapter {
 }
 
 export async function runDirect(
-  opts: SandboxExecOptions,
+  opts: SandboxExecOptions & RunDirectExtras,
   platform: "noop" | "macos" | "linux" | "linux-bwrap" | "windows",
 ): Promise<SandboxResult> {
   // Cancellation requested before we start must not spawn a child at all.
@@ -38,11 +73,66 @@ export async function runDirect(
     throw err;
   }
   return new Promise((resolve) => {
-    const child = spawn(opts.command[0], opts.command.slice(1), {
-      cwd: opts.cwd,
-      env: opts.env,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
+    const stdio: unknown[] = ["ignore", "pipe", "pipe"];
+    const setStdio = (idx: number, value: unknown): void => {
+      while (stdio.length <= idx) stdio.push("ignore");
+      stdio[idx] = value;
+    };
+    for (const extra of opts.extraFds ?? []) {
+      setStdio(extra.childFd, extra.parentFd);
+    }
+    if (opts.gateFd !== undefined) setStdio(opts.gateFd, "pipe");
+
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn(opts.command[0], opts.command.slice(1), {
+        cwd: opts.cwd,
+        env: opts.env,
+        stdio: stdio as never,
+      });
+    } catch (err) {
+      for (const extra of opts.extraFds ?? []) {
+        try {
+          closeSync(extra.parentFd);
+        } catch {
+          /* ignore */
+        }
+      }
+      resolve({
+        stdout: "",
+        stderr: err instanceof Error ? err.message : String(err),
+        exitCode: -1,
+        timedOut: false,
+        platform,
+      });
+      return;
+    }
+
+    for (const extra of opts.extraFds ?? []) {
+      try {
+        closeSync(extra.parentFd);
+      } catch {
+        /* ignore */
+      }
+    }
+
+    // Move the spawned process into its cgroup (or perform any other
+    // post-spawn hook) BEFORE releasing bwrap's --block-fd gate.
+    try {
+      opts.onSpawned?.(child.pid);
+    } finally {
+      if (opts.gateFd !== undefined) {
+        const gate = (child as unknown as { stdio?: Array<{ write?: (s: string) => void; end?: () => void } | null> })
+          .stdio?.[opts.gateFd];
+        try {
+          gate?.write?.("1");
+          gate?.end?.();
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+
     const stdout: Buffer[] = [];
     const stderr: Buffer[] = [];
     let timedOut = false;
@@ -59,8 +149,8 @@ export async function runDirect(
       opts.signal.addEventListener("abort", onAbort, { once: true });
     }
 
-    child.stdout.on("data", (buf) => stdout.push(buf));
-    child.stderr.on("data", (buf) => stderr.push(buf));
+    if (child.stdout) child.stdout.on("data", (buf) => stdout.push(buf));
+    if (child.stderr) child.stderr.on("data", (buf) => stderr.push(buf));
     child.on("error", () => {
       clearTimeout(timer);
       resolve({

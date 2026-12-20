@@ -15,6 +15,7 @@
 import type { Repository } from "../db/repository.ts";
 import { newId } from "../lib/crypto.ts";
 import { DEFAULT_AGENTS } from "../agents/defaults.ts";
+import { parseRoleModels, type RoleModelMap } from "./role-models.ts";
 
 export const THINKING_LEVELS = ["low", "medium", "high"] as const;
 export type ThinkingLevel = (typeof THINKING_LEVELS)[number];
@@ -36,6 +37,7 @@ export interface AvatarRow {
   instructions: string;
   instructionsVersion: number;
   model: string;
+  roleModels: RoleModelMap;
   thinkingLevel: ThinkingLevel;
   status: AvatarStatus;
   avatarColor: string;
@@ -97,6 +99,7 @@ export function toAvatarRow(row: Row): AvatarRow {
     instructions: str(row.instructions),
     instructionsVersion: num(row.instructions_version),
     model: str(row.model),
+    roleModels: parseRoleModels(row.role_models_json),
     thinkingLevel: str(row.thinking_level) as ThinkingLevel,
     status: str(row.status) as AvatarStatus,
     avatarColor: str(row.avatar_color),
@@ -136,6 +139,7 @@ export function avatarDto(row: AvatarRow): Record<string, unknown> {
     instructions: row.instructions,
     instructionsVersion: row.instructionsVersion,
     model: row.model,
+    roleModels: row.roleModels,
     thinkingLevel: row.thinkingLevel,
     status: row.status,
     avatarColor: row.avatarColor,
@@ -212,6 +216,7 @@ export interface CreateAvatarInput {
   role: string;
   instructions: string;
   model: string;
+  roleModels?: RoleModelMap;
   thinkingLevel: ThinkingLevel;
   status: AvatarStatus;
   avatarColor: string;
@@ -232,10 +237,10 @@ function insertAvatarTx(repo: Repository, input: CreateAvatarInput): AvatarRow {
     .prepare(
       `INSERT INTO avatars
          (id, workspace_id, name, role, instructions, instructions_version, model,
-          thinking_level, status, avatar_color, policy_profile, memory_scope,
-          budget_cents, spent_cents, capabilities_json, template_id, created_by,
-          created_at, updated_at, last_active_at)
-       VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+          role_models_json, thinking_level, status, avatar_color, policy_profile,
+          memory_scope, budget_cents, spent_cents, capabilities_json, template_id,
+          created_by, created_at, updated_at, last_active_at)
+       VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
     )
     .run(
       input.id,
@@ -244,6 +249,7 @@ function insertAvatarTx(repo: Repository, input: CreateAvatarInput): AvatarRow {
       input.role,
       input.instructions,
       input.model,
+      JSON.stringify(input.roleModels ?? {}),
       input.thinkingLevel,
       input.status,
       input.avatarColor,
@@ -285,6 +291,7 @@ export interface AvatarPatch {
   role?: string;
   instructions?: string;
   model?: string;
+  roleModels?: RoleModelMap;
   thinkingLevel?: ThinkingLevel;
   status?: AvatarStatus;
   avatarColor?: string;
@@ -324,8 +331,9 @@ export function updateAvatar(
       .prepare(
         `UPDATE avatars
             SET name = ?, role = ?, instructions = ?, instructions_version = ?, model = ?,
-                thinking_level = ?, status = ?, avatar_color = ?, policy_profile = ?,
-                memory_scope = ?, budget_cents = ?, capabilities_json = ?, updated_at = ?
+                role_models_json = ?, thinking_level = ?, status = ?, avatar_color = ?,
+                policy_profile = ?, memory_scope = ?, budget_cents = ?,
+                capabilities_json = ?, updated_at = ?
           WHERE id = ? AND workspace_id = ?`,
       )
       .run(
@@ -334,6 +342,7 @@ export function updateAvatar(
         nextInstructions,
         nextVersion,
         patch.model ?? existing.model,
+        JSON.stringify(patch.roleModels ?? existing.roleModels),
         patch.thinkingLevel ?? existing.thinkingLevel,
         patch.status ?? existing.status,
         patch.avatarColor ?? existing.avatarColor,
@@ -453,6 +462,7 @@ export function ensureDefaultAvatars(repo: Repository, workspaceId: string, nowI
           role: seed.role,
           instructions: seed.systemPrompt,
           model: seed.model,
+          roleModels: {},
           thinkingLevel: "medium",
           status: "idle",
           avatarColor: DEFAULT_AVATAR_COLORS[index % DEFAULT_AVATAR_COLORS.length] as string,

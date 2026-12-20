@@ -1,0 +1,351 @@
+{
+  "schema": "dirgha.risky-flows.registry.v1",
+  "description": "Classification registry for the risky-flow dry-run inventory. The generator (scripts/risky-flow-inventory.mjs) scans every TypeScript file under `roots`, flags files that can mutate, spend, send, deploy, dispatch, commit or reach the network, and requires each to resolve to an exact entry, an exemption, or a documented root default. Files matching `criticalIndicators` may not fall back to a root default.",
+  "roots": [
+    {
+      "dir": "src/tools",
+      "defaultCategory": "exec",
+      "defaultReason": "Agent tool behind the per-call approval gate; the sandbox policy bounds filesystem and network effects. Flows that spend, send, deploy or dispatch are classified explicitly."
+    },
+    {
+      "dir": "src/cli/subcommands",
+      "defaultCategory": "mutation",
+      "defaultReason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+    },
+    {
+      "dir": "src/fleet",
+      "defaultCategory": "dispatch",
+      "defaultReason": "Fleet internals; dispatch and apply-back are guarded at their adapters."
+    },
+    {
+      "dir": "src/gpu",
+      "defaultCategory": "spend",
+      "defaultReason": "GPU provider adapter, reachable only through the guarded provision/stop paths."
+    },
+    {
+      "dir": "src/integrations",
+      "defaultCategory": "network",
+      "defaultReason": "Integration client dialling through SSRF-safe fetch; mutating deploy calls are guarded."
+    },
+    {
+      "dir": "src/state",
+      "defaultCategory": "mutation",
+      "defaultReason": "Local SQLite state only; the mail send path is guarded."
+    },
+    {
+      "dir": "src/modules",
+      "defaultCategory": "mutation",
+      "defaultReason": "In-process module host; no transport of its own."
+    },
+    {
+      "dir": "src/providers",
+      "defaultCategory": "model",
+      "defaultReason": "Model provider adapter; calls are user-initiated and metered by the cost ledger."
+    },
+    {
+      "dir": "src/subagents",
+      "defaultCategory": "dispatch",
+      "defaultReason": "Subagent delegation bounded by pool caps and the parent's sandbox/approval context."
+    },
+    {
+      "dir": "src/daemon",
+      "defaultCategory": "network",
+      "defaultReason": "Loopback-bound daemon with authenticated routes; no outbound dispatch."
+    }
+  ],
+  "riskIndicators": "spawn\\(|execFile|execSync|fetch\\(|writeFile|appendFile|mkdir|unlink|rename|\\.send\\(|deploy|provision|commit|payment|spend|wallet|POST|jsonRequest|sseRequest|\\.listen\\(",
+  "criticalIndicators": {
+    "spend": "provision\\(|registerGPUJob|wallet|escrow|payment",
+    "send": "\\.send\\(",
+    "deploy": "createDeployClient|deployments\\.|rollback\\(",
+    "git-write": "\"commit\"|createPullRequest|pr_create",
+    "dispatch": "runFleet\\(|host_exec|dispatch\\("
+  },
+  "entries": [
+    {
+      "file": "src/tools/gpu-compute.ts",
+      "category": "spend",
+      "entryPoint": "gpu_compute tool: provision/stop actions",
+      "dryRun": {
+        "mode": "supported",
+        "flag": "dryRun",
+        "guard": "assertRealDispatchAllowed",
+        "test": "src/tools/__tests__/gpu-compute-dry-run.test.ts"
+      }
+    },
+    {
+      "file": "src/gpu/jobs.ts",
+      "category": "spend",
+      "entryPoint": "registerGPUJob (spend ledger write)",
+      "dryRun": {
+        "mode": "supported",
+        "guard": "assertRealDispatchAllowed",
+        "test": "src/safety/__tests__/dry-run.test.ts"
+      }
+    },
+    {
+      "file": "src/state/mailbox.ts",
+      "category": "send",
+      "entryPoint": "Mailbox.send / planMailboxSend",
+      "dryRun": {
+        "mode": "supported",
+        "flag": "planMailboxSend",
+        "guard": "assertRealDispatchAllowed",
+        "test": "src/state/__tests__/mailbox-dry-run.test.ts"
+      }
+    },
+    {
+      "file": "src/cli/subcommands/agent.ts",
+      "category": "send",
+      "entryPoint": "dirgha agent send --dry-run",
+      "dryRun": {
+        "mode": "supported",
+        "flag": "dry-run",
+        "guard": "planMailboxSend",
+        "test": "src/state/__tests__/mailbox-dry-run.test.ts"
+      }
+    },
+    {
+      "file": "src/integrations/deploy-client.ts",
+      "category": "deploy",
+      "entryPoint": "createDeployClient: mutating project/deployment/upload calls",
+      "dryRun": {
+        "mode": "supported",
+        "flag": "dryRun",
+        "guard": "assertRealDispatchAllowed",
+        "test": "src/integrations/__tests__/deploy-client-dry-run.test.ts"
+      }
+    },
+    {
+      "file": "src/fleet/runner.ts",
+      "category": "dispatch",
+      "entryPoint": "runFleet",
+      "dryRun": {
+        "mode": "supported",
+        "flag": "dryRun",
+        "guard": "assertRealDispatchAllowed",
+        "test": "src/fleet/__tests__/runner-dry-run.test.ts"
+      }
+    },
+    {
+      "file": "src/fleet/apply-back.ts",
+      "category": "git-write",
+      "entryPoint": "applyBack (commit + 3way/merge/cherry-pick)",
+      "dryRun": {
+        "mode": "supported",
+        "flag": "dryRun",
+        "guard": "assertRealDispatchAllowed",
+        "test": "src/fleet/__tests__/apply-back-dry-run.test.ts"
+      }
+    },
+    {
+      "file": "src/cli/subcommands/stack.ts",
+      "category": "deploy",
+      "entryPoint": "dirgha stack up --dry-run",
+      "dryRun": {
+        "mode": "supported",
+        "flag": "dry-run",
+        "guard": "dryRunPlan",
+        "test": "src/cli/subcommands/__tests__/stack.test.ts"
+      }
+    },
+    {
+      "file": "src/tools/github.ts",
+      "category": "git-write",
+      "entryPoint": "github tool: pr_create / issue_create",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Mutating gh actions require the tool approval prompt, which shows the exact command before it runs. A dry-run is tracked as follow-up work, not claimed here."
+      }
+    },
+    {
+      "file": "src/tools/shell.ts",
+      "category": "exec",
+      "entryPoint": "shell tool: arbitrary command execution",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Every command is approval-gated and routed through the sandbox policy; DRY_RUN does not yet suppress shell execution. The sandbox is the control, not a dry-run."
+      }
+    },
+    {
+      "file": "src/tools/studio.ts",
+      "category": "spend",
+      "entryPoint": "image/video/audio generation tools",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Generation spends provider credit and requires the approval prompt; no dry-run plan exists yet. Tracked as follow-up."
+      }
+    },
+    {
+      "file": "src/tools/host-exec.ts",
+      "category": "dispatch",
+      "entryPoint": "host_exec tool: dispatch to a fleet host",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Host dispatch is gated by the fleet host policy and a pinned channel; remote transport is double opt-in. Under DRY_RUN the host session is not suppressed, so this stays accepted risk."
+      }
+    },
+    {
+      "file": "src/providers/dispatch.ts",
+      "category": "model",
+      "entryPoint": "provider dispatch (model calls)",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Model calls are the product's core action, metered in the cost ledger. A fake-provider dry-run exists for tests (tinker/fake-provider.ts) but is not wired as a user-facing dry-run."
+      }
+    },
+    {
+      "file": "src/subagents/delegator.ts",
+      "category": "dispatch",
+      "entryPoint": "subagent delegation",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Delegation is bounded by pool caps and inherits the parent's sandbox/approval context; no separate dispatch boundary to gate."
+      }
+    },
+    {
+      "file": "src/modules/abundance/index.ts",
+      "category": "spend",
+      "entryPoint": "Abundance spend evaluation",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "This module evaluates mandates through an injected backend; it never signs, holds funds or executes a payment. The backend is authoritative for caps and approvals."
+      }
+    },
+    {
+      "file": "src/fleet/host-client.ts",
+      "category": "dispatch",
+      "entryPoint": "fleet host dispatch client",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Host dispatch requires an explicit policy grant; loopback is the only default transport and remote needs both allowRemote and a pinned fingerprint. Refusals are named verdicts."
+      }
+    },
+    {
+      "file": "src/fleet/host-session.ts",
+      "category": "dispatch",
+      "entryPoint": "authenticated host session",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "The session enforces replay guards, bounded queues and channel pinning; there is no spend/send/deploy transport to plan."
+      }
+    },
+    {
+      "file": "src/fleet/tripleshot.ts",
+      "category": "dispatch",
+      "entryPoint": "runTripleshot (three fleet variants)",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Runs through runFleet, which refuses under DRY_RUN; the variant loop adds no separate transport."
+      }
+    },
+    {
+      "file": "src/fleet/dag.ts",
+      "category": "send",
+      "entryPoint": "fleet DAG step notifications",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Notifications go through Mailbox.send, which refuses under DRY_RUN; no external transport."
+      }
+    },
+    {
+      "file": "src/fleet/cli-command.ts",
+      "category": "dispatch",
+      "entryPoint": "dirgha fleet CLI front-end",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Front-end for runFleet and the mailbox; both adapters guard themselves, so the CLI cannot dispatch under DRY_RUN."
+      }
+    },
+    {
+      "file": "src/state/agent-tasks.ts",
+      "category": "send",
+      "entryPoint": "agent task lifecycle notifications",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Task notifications go through Mailbox.send, which refuses under DRY_RUN; no external transport."
+      }
+    },
+    {
+      "file": "src/gpu/akash.ts",
+      "category": "spend",
+      "entryPoint": "Akash provider adapter",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Remote provider adapter reachable only through gpu_compute provision/stop, which plan under DRY_RUN and guard before spend."
+      }
+    },
+    {
+      "file": "src/gpu/runpod.ts",
+      "category": "spend",
+      "entryPoint": "RunPod provider adapter",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Remote provider adapter reachable only through gpu_compute provision/stop, which plan under DRY_RUN and guard before spend."
+      }
+    },
+    {
+      "file": "src/gpu/spheron.ts",
+      "category": "spend",
+      "entryPoint": "Spheron provider adapter",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Remote provider adapter reachable only through gpu_compute provision/stop, which plan under DRY_RUN and guard before spend."
+      }
+    },
+    {
+      "file": "src/gpu/vast.ts",
+      "category": "spend",
+      "entryPoint": "Vast.ai provider adapter",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Remote provider adapter reachable only through gpu_compute provision/stop, which plan under DRY_RUN and guard before spend."
+      }
+    },
+    {
+      "file": "src/gpu/providers.ts",
+      "category": "spend",
+      "entryPoint": "GPU provider registry",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Selects provider adapters; no transport of its own."
+      }
+    },
+    {
+      "file": "src/gpu/provider-spec.ts",
+      "category": "spend",
+      "entryPoint": "GPU provider manifests/certification",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Manifest validation and registry persistence; certification probes are explicit admin actions."
+      }
+    },
+    {
+      "file": "src/daemon/server.ts",
+      "category": "network",
+      "entryPoint": "local daemon HTTP server",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Binds a loopback-only authenticated server; it is a service entry point, not a spend/send/deploy flow that can be planned."
+      }
+    }
+  ],
+  "criticalExemptions": [
+    {
+      "file": "src/fleet/index.ts",
+      "reason": "Re-export barrel; declares no transport."
+    },
+    {
+      "file": "src/fleet/types.ts",
+      "reason": "Type declarations only."
+    },
+    {
+      "file": "src/fleet/templates.ts",
+      "reason": "Static team-template data; no transport."
+    },
+    {
+      "file": "src/modules/abundance/types.ts",
+      "reason": "Type declarations only."
+    }
+  ]
+}

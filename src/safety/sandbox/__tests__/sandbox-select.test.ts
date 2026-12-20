@@ -38,6 +38,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { accessSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { platform as osPlatform } from "node:os";
 import { selectSandbox } from "../select.js";
 import { BwrapSandbox } from "../bwrap.js";
@@ -56,7 +57,13 @@ vi.mock("node:fs", async (importOriginal) => {
   return { ...actual, accessSync: vi.fn(actual.accessSync) };
 });
 
+vi.mock("node:child_process", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:child_process")>();
+  return { ...actual, spawnSync: vi.fn() };
+});
+
 const accessMock = vi.mocked(accessSync);
+const spawnSyncMock = vi.mocked(spawnSync);
 const osPlatformMock = vi.mocked(osPlatform);
 
 const BWRAP = "/usr/bin/bwrap";
@@ -85,6 +92,8 @@ beforeEach(() => {
   // Baseline: no override, nothing installed, a Linux host. Every test
   // overrides explicitly what it needs.
   delete process.env.DIRGHA_SANDBOX;
+  spawnSyncMock.mockReset();
+  spawnSyncMock.mockReturnValue({ status: 0, stdout: "", stderr: "" } as never);
   stubAvailable([]);
   accessMock.mockClear();
   osPlatformMock.mockReset();

@@ -35,6 +35,7 @@ import {
   sandboxReady,
   sandboxRefusal,
 } from "../safety/sandbox/policy.js";
+import { runCommandThroughRunner } from "../runner/agent-bridge.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -98,6 +99,8 @@ interface Output {
   stdoutBytes: number;
   stderrBytes: number;
   truncated: boolean;
+  /** Present when the command ran through the durable runner (UN7). */
+  runId?: string;
 }
 
 const DEFAULT_TIMEOUT_MS = 120_000;
@@ -146,6 +149,60 @@ export const shellTool: Tool = {
       const baseSep = resolvedCtx.endsWith(sep) ? resolvedCtx : resolvedCtx + sep;
       if (resolvedCwd !== resolvedCtx && !resolvedCwd.startsWith(baseSep)) {
         return { content: `cwd escapes workspace: ${cwd}`, isError: true };
+      }
+    }
+
+    // Durable runner routing (UN7): opt-in through DIRGHA_DURABLE_RUNNER=1
+    // or an explicitly injected runner. When present it owns execution
+    // (and its own sandbox adapter); the direct/sandbox paths below are
+    // unchanged otherwise.
+    if (ctx.runner) {
+      const command =
+        process.platform === "win32"
+          ? [
+              (await resolveWindowsShell()).cmd,
+              ...(await resolveWindowsShell()).args(input.command),
+            ]
+          : ["/bin/sh", "-c", input.command];
+      try {
+        const result = await runCommandThroughRunner(ctx.runner, {
+          command,
+          cwd,
+          env: ctx.env,
+          timeoutMs,
+          signal: ctx.signal,
+        });
+        const cap = (text: string): string =>
+          text.length > MAX_OUTPUT_BYTES ? text.slice(0, MAX_OUTPUT_BYTES) : text;
+        const stdout = cap(result.stdout);
+        const stderr = cap(result.stderr);
+        const truncated =
+          stdout.length < result.stdout.length || stderr.length < result.stderr.length;
+        const label = `[runner: durable/${result.status}]`;
+        const content =
+          [
+            label,
+            stdout && `STDOUT:\n${stdout}`,
+            stderr && `STDERR:\n${stderr}`,
+            `Exit: ${result.exitCode}${result.timedOut ? " (timeout)" : ""}`,
+            truncated && "(output truncated)",
+          ]
+            .filter(Boolean)
+            .join("\n\n") || label;
+        return {
+          content,
+          isError: result.exitCode !== 0,
+          data: {
+            exitCode: result.exitCode,
+            stdoutBytes: stdout.length,
+            stderrBytes: stderr.length,
+            truncated,
+            runId: result.runId,
+          },
+        };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        return { content: `Durable runner failed: ${msg}`, isError: true };
       }
     }
 

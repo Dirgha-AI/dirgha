@@ -1,0 +1,7 @@
+{
+  "endpoint_name": "BrokenReader",
+  "variables": [
+    { "browse_name": "Temperature", "value": { "nested": true } }
+  ],
+  "methods": [{ "node_id": "ns=2;s=NoBrowseName" }]
+}
