@@ -170,6 +170,16 @@
 
 ### Added
 
+- **Desktop notification inbox run outcomes:** live shell `turn.completed`
+  events now produce inbox entries for finished runs (`runFinished`) and
+  failed runs (`error`) through a pure event-to-entry mapper and a small
+  subscriber on the workspace controller's event stream, recorded through the
+  same notification reducer/store as approvals. Entries carry the session and
+  turn ids (plus a safe repo-relative artifact path when a matching artifact is
+  known), fail closed to a sanitized error code for failures, never include
+  prompts, message bodies or raw error text, dedupe by `run:<turnId>` with a
+  bounded 200-id FIFO set, respect per-category notification preferences and
+  stay within the inbox's 50-entry bound; opening an entry marks it read.
 - **Capacitor App plugin and native deep-link config:** declared `@capacitor/app`
   `^7.1.2` (MIT) alongside the pinned Capacitor 7 core packages, tightened
   `mobile/www/adapters.ts` so a detected Capacitor App plugin must expose
@@ -350,6 +360,20 @@
   gains a Windows card (open/focus/close, new window, last-window behavior)
   tested at 320/768/1440. No new runtime dependencies; details in
   `docs/release/desktop-window-lifecycle.md`.
+
+- **Desktop notification inbox:** a standalone Notifications destination lists
+  the local notification records with kind, read/unread state, timestamp and
+  body preview, plus filters (all, unread, approvals, run finished, errors),
+  search, mark read/unread, dismiss one, and clear-all behind a confirmation.
+  The view reads and mutates through an injectable `NotificationInboxClient`;
+  the app adapter wraps the existing notifications controller, and the
+  durable store validates each record on read (corrupt entries are dropped and
+  counted), caps the persisted list at 50 entries dropping the oldest read
+  entries first, and reports an honest offline state when storage is
+  unavailable. Rows are keyboard navigable (arrows, Home/End, Enter opens,
+  Delete dismisses) and deep-link to the related session or file when the
+  payload carries one. New modules under
+  `desktop/src/features/notifications/inbox/`.
 
 - **Desktop telemetry consent (DESK-31):** the shell can report a closed,
   anonymous event list — off by default, opt-in only, and revocable at any

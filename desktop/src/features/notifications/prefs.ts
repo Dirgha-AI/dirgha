@@ -144,6 +144,15 @@ const CATEGORY_PREF: Record<
   error: "errors",
 };
 
+/** Whether the category switch allows the signal at all. Quiet hours only
+ * suppress OS delivery; the in-app inbox still records the entry. */
+export function isCategoryEnabled(
+  prefs: NotificationPrefs,
+  category: NotificationCategory,
+): boolean {
+  return prefs[CATEGORY_PREF[category]];
+}
+
 /** Category switch first, then quiet hours: both must allow OS delivery. */
 export function shouldDeliver(
   prefs: NotificationPrefs,

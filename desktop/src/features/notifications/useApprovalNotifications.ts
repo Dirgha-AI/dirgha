@@ -62,6 +62,8 @@ export interface ApprovalNotificationController {
   markAllRead(): void;
   dismiss(id: string): void;
   clear(): void;
+  /** Record a new entry through the same reducer/store as approvals. */
+  record(entry: NotificationEntry): void;
   open(entry: NotificationEntry): void;
   /** Ask the OS on a user gesture; a no-op when the host cannot ask. */
   requestPermission(): void;
@@ -155,6 +157,10 @@ export function useApprovalNotifications(
   }, [notifier, options.approvals, options.threads, storage]);
 
   const unread = unreadCounts(center.entries).total;
+  const record = useCallback(
+    (entry: NotificationEntry) => dispatch({ type: "add", entry }),
+    [],
+  );
   const open = useCallback((entry: NotificationEntry) => {
     dispatch({ type: "mark-read", id: entry.id });
     if (entry.target) void onOpenRef.current(entry.target);
@@ -178,6 +184,7 @@ export function useApprovalNotifications(
       markAllRead: () => dispatch({ type: "mark-all-read" }),
       dismiss: (id: string) => dispatch({ type: "dismiss", id }),
       clear: () => dispatch({ type: "clear" }),
+      record,
       open,
       requestPermission,
     }),
@@ -186,6 +193,7 @@ export function useApprovalNotifications(
       inboxDropped,
       open,
       permission,
+      record,
       requestPermission,
       storageOffline,
       unread,

@@ -42,6 +42,7 @@ import { createRuntimeNotificationInboxClient } from "./features/notifications/i
 import type { InboxDeepLink } from "./features/notifications/inbox/inboxTypes";
 import { resolveTrayHost } from "./features/notifications/tray";
 import { useApprovalNotifications } from "./features/notifications/useApprovalNotifications";
+import { useInboxRunSignals } from "./features/notifications/inbox/useInboxRunSignals";
 import { useDesktopTray } from "./features/notifications/useDesktopTray";
 import { deriveSidePaneIssues } from "./features/shell/sidePaneIssues";
 import { StatusBar } from "./features/shell/StatusBar";
@@ -369,6 +370,13 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
         openApproval: () => ui.openInspector("details"),
       });
     },
+  });
+  // Finished/failed run events ride the controller's live event stream and
+  // land in the same reducer/store as approvals (preferences respected).
+  useInboxRunSignals({
+    subscribe: controller.subscribeEvents,
+    record: notifications.record,
+    artifacts: state.artifacts,
   });
   const inboxClient = useMemo(
     () => createRuntimeNotificationInboxClient(notifications),
