@@ -2,6 +2,34 @@
 
 ## [Unreleased]
 
+### Added
+
+- Savvy computer-use surface bridge (`src/savvy/`): one typed
+  `SavvyTaskClient` contract (health, capabilities, startTask, pause, stop,
+  inject, respond, status, events, screenshots) with an argv-only process
+  adapter (`shell: false`), a loopback-only local HTTP adapter (non-local
+  endpoints refused unless explicitly allowed), a fake adapter for tests and
+  an honest unavailable client. Mutating operations (`startTask`, `inject`,
+  approving a request) require the existing approval bus; event logs and
+  approval payloads are redacted; malformed replies and errors fail closed
+  with typed reasons.
+- CLI `dirgha computer` subcommand group (start/status/pause/stop/inject/
+  respond/events/screenshot) with JSON-envelope output for agents and
+  fail-closed approval in non-interactive mode, plus the `/computer` slash
+  command wired to the session approval bus.
+- Desktop computer-use panel (`desktop/src/features/computer/`): desktop
+  tasks with agent-control indicator, stop/take-over, approve/deny for
+  pending destructive actions, redacted event log and screenshots as
+  artifacts at three widths; the D11 browser panel can run on the Savvy
+  bridge through `SavvyBrowserBridge` implementing `BrowserBridge` when a
+  client is supplied (iframe renderer remains the default). Inspector gains
+  a `computer` tab.
+- Mobile computer-use task view (`mobile/www/computer/`): status, events,
+  approve/deny, screenshot list over the same bridge contract with a fake
+  adapter and an honest offline state when no bridge is connected.
+- Docs `docs/savvy/SURFACES.md` with the architecture diagram, CLI/HTTP
+  contracts, security rules and an explicit honesty section.
+
 ### Fixed
 
 - Desktop Settings Savvy card now reads and writes the CLI's real

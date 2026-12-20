@@ -28,7 +28,10 @@ export type JsonErrorCode =
   | "AUTH_REQUIRED"
   | "INVALID_ARGUMENT"
   | "NOT_FOUND"
-  | "INTERNAL";
+  | "INTERNAL"
+  | "ENGINE_UNAVAILABLE"
+  | "APPROVAL_REQUIRED"
+  | "APPROVAL_DENIED";
 
 export interface JsonError {
   code: JsonErrorCode;

@@ -10,6 +10,7 @@ import type { SlashCommand } from "./types.js";
 import { accountCommand } from "./account.js";
 import { clearCommand } from "./clear.js";
 import { compactCommand } from "./compact.js";
+import { computerSlashCommand } from "./computer.js";
 import { configCommand } from "./config.js";
 import { costCommand } from "./cost.js";
 import { exitCommand } from "./exit.js";
@@ -69,6 +70,7 @@ export const builtinSlashCommands: SlashCommand[] = [
   fsCommand,
   mcpCommand,
   voiceSlashCommand,
+  computerSlashCommand,
 ];
 
 // Wire /help so it can introspect the full list without a circular import.
@@ -79,6 +81,7 @@ export {
   accountCommand,
   clearCommand,
   compactCommand,
+  computerSlashCommand,
   configCommand,
   costCommand,
   exitCommand,

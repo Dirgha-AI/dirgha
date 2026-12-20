@@ -8,7 +8,7 @@
 import { randomUUID } from "node:crypto";
 import { registerSession, closeSession } from "../state/index.js";
 import { createInterface, emitKeypressEvents } from "node:readline";
-import type { Message, UsageTotal, Provider } from "../kernel/types.js";
+import type { Message, UsageTotal, Provider, ApprovalBus } from "../kernel/types.js";
 import { createEventStream } from "../kernel/event-stream.js";
 import { appendAudit } from "../audit/writer.js";
 import { runAgentLoop } from "../kernel/agent-loop.js";
@@ -284,6 +284,7 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
         const ctx = buildSlashCtx({
           session,
           opts,
+          approvalBus,
           modelRef: {
             get model() {
               return currentModel;
@@ -481,6 +482,7 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
 interface SlashCtxArgs {
   session: Session;
   opts: InteractiveOptions;
+  approvalBus: ApprovalBus;
   modelRef: { model: string };
   totals: UsageTotal;
   clearHistory: () => void;
@@ -632,6 +634,9 @@ function buildSlashCtx(a: SlashCtxArgs): SlashContext {
     },
     getSummaryModel(): string {
       return a.summaryModel;
+    },
+    getApprovalBus(): ApprovalBus {
+      return a.approvalBus;
     },
     requestKey(keyName: string): void {
       process.stdout.write(

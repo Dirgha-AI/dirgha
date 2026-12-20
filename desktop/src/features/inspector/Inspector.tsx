@@ -13,6 +13,9 @@ import type { ClientRuntime } from "../../rpc/contracts";
 import type { DesktopInspectorTab } from "../../app/useDesktopUi";
 import { confirmAction } from "../../platform/confirmAction";
 import { BrowserUsePanel } from "../browser/BrowserUsePanel";
+import { ComputerUsePanel } from "../computer/ComputerUsePanel";
+import { createSavvyBrowserBridge } from "../computer/savvyBrowserAdapter";
+import type { SavvyTaskClient } from "../computer/savvyClient";
 import type {
   CodeWorkbenchController,
 } from "../workbench/useCodeWorkbench";
@@ -41,6 +44,8 @@ export interface InspectorProps {
   onTabChange(tab: DesktopInspectorTab): void;
   onDirtyChange(dirty: boolean): void;
   onClose(): void;
+  /** Optional Savvy bridge client; enables the Savvy-backed panels. */
+  savvyClient?: SavvyTaskClient | null;
 }
 
 // Verify is deliberately third: it is the tab a reviewer reaches for after
@@ -51,6 +56,7 @@ const tabs: DesktopInspectorTab[] = [
   "verify",
   "artifacts",
   "browser",
+  "computer",
   "tests",
   "checkpoints",
   "terminal",
@@ -89,8 +95,16 @@ export function InspectorView({
   onClose,
   workbench,
   showClose = true,
+  savvyClient = null,
 }: InspectorViewProps) {
   const { t } = useTranslation();
+  // One adapter per client so the browser panel's effects do not re-subscribe
+  // on every render; when no Savvy client is attached the webbuild iframe
+  // renderer stays in charge.
+  const savvyBrowserBridge = useMemo(
+    () => (savvyClient ? createSavvyBrowserBridge(savvyClient) : undefined),
+    [savvyClient],
+  );
   const selected = items.find((item) => item.id === selectedItemId) ?? null;
   const dirty = Boolean(
     workbench.file && workbench.draft !== workbench.file.content,
@@ -169,6 +183,7 @@ export function InspectorView({
     verify: t("inspector.tab.verify", "verify"),
     artifacts: t("inspector.tab.artifacts", "artifacts"),
     browser: t("inspector.tab.browser", "browser"),
+    computer: t("inspector.tab.computer", "computer"),
     tests: t("inspector.tab.tests", "tests"),
     checkpoints: t("inspector.tab.checkpoints", "checkpoints"),
     terminal: t("inspector.tab.terminal", "terminal"),
@@ -233,7 +248,8 @@ export function InspectorView({
             artifacts={artifacts}
           />
         ) : null}
-        {tab === "browser" ? <BrowserUsePanel /> : null}
+        {tab === "browser" ? <BrowserUsePanel bridge={savvyBrowserBridge} /> : null}
+        {tab === "computer" ? <ComputerUsePanel client={savvyClient} /> : null}
         {tab === "tests" ? (
           <TestsPanel
             trusted={trusted}
