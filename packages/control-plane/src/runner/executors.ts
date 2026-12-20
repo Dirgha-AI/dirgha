@@ -9,7 +9,7 @@
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
-import type { RelayLegContext, WaitResume } from "./types.ts";
+import type { ExecutorStepUsage, RelayLegContext, WaitResume } from "./types.ts";
 import { SshTransport, type RemoteCommandPolicy, type RemoteTarget } from "./transport.ts";
 import {
   buildCommandBrief,
@@ -18,6 +18,7 @@ import {
   extractRelayHttpArtifact,
   type RelayBriefLeg,
 } from "../avatars/relay-brief.ts";
+import { resolveRoleModel, type RoleModelMap } from "../avatars/role-models.ts";
 import {
   resolveRunnerSandboxPolicy,
   selectRunnerSandbox,
@@ -37,6 +38,7 @@ export interface RunnerAvatar {
   role: string;
   instructions: string;
   model: string;
+  roleModels?: RoleModelMap;
   status: string;
 }
 
@@ -64,6 +66,8 @@ export interface ExecutorResult {
   retryAfterMs?: number;
   /** Candidate artifact produced by a relay leg. */
   artifact?: { content: string; filename?: string };
+  /** Per-call model usage for the per-step cost ledger, when reported. */
+  usage?: ExecutorStepUsage;
 }
 
 export interface RunnerExecutor {
@@ -580,6 +584,8 @@ export interface HttpExecutorOptions {
   baseUrl: string;
   apiKey?: string;
   model: string;
+  /** Provider label recorded in the cost ledger (defaults to "http"). */
+  provider?: string;
   timeoutMs?: number;
   maxOutputChars?: number;
   systemPrompt?: string;
@@ -618,7 +624,9 @@ export class HttpExecutor implements RunnerExecutor {
     if (relay) {
       const relayModel = typeof relay.model === "string" && relay.model.length > 0 ? relay.model : undefined;
       const avatarModel = avatar && typeof avatar.model === "string" && avatar.model.length > 0 ? avatar.model : undefined;
-      model = relayModel ?? avatarModel ?? this.options.model;
+      const baseModel = relayModel ?? avatarModel ?? this.options.model;
+      const roleModels = { ...(avatar?.roleModels ?? {}), ...(relay.roleModels ?? {}) };
+      model = resolveRoleModel(roleModels, baseModel, "writer").model;
       const relayInstructions =
         typeof relay.instructions === "string" && relay.instructions.trim().length > 0 ? relay.instructions : undefined;
       const avatarInstructions =
@@ -628,8 +636,9 @@ export class HttpExecutor implements RunnerExecutor {
         relayInstructions ?? avatarInstructions ?? this.options.systemPrompt ?? null,
       );
     } else {
-      model =
+      const baseModel =
         avatar && typeof avatar.model === "string" && avatar.model.length > 0 ? avatar.model : this.options.model;
+      model = resolveRoleModel(avatar?.roleModels, baseModel, "writer").model;
       systemPrompt =
         avatar && typeof avatar.instructions === "string" && avatar.instructions.length > 0
           ? avatar.instructions
@@ -745,16 +754,22 @@ export class HttpExecutor implements RunnerExecutor {
       }
 
       const output = content.slice(0, maxOutputChars);
+      const usage = extractStepUsage(parsed, {
+        model,
+        provider: this.options.provider ?? "http",
+      });
       if (relay) {
         return {
           status: "succeeded",
           output,
           artifact: { content: extractRelayHttpArtifact(content), filename: relay.artifactPath },
+          ...(usage ? { usage } : {}),
         };
       }
       return {
         status: "succeeded",
         output,
+        ...(usage ? { usage } : {}),
       };
     } finally {
       clearTimeout(timer);
@@ -771,6 +786,45 @@ function extractContent(parsed: unknown): unknown {
   const message = (first as { message?: unknown }).message;
   if (!message || typeof message !== "object") return undefined;
   return (message as { content?: unknown }).content;
+}
+
+function nonNegInt(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? Math.round(value)
+    : 0;
+}
+
+/**
+ * Read token usage from an OpenAI-compatible response. Returns undefined when
+ * the response carries no usage block rather than fabricating zeros. Pricing
+ * is reported as unknown: the control plane has no price catalogue, so a
+ * null cost is the honest value.
+ */
+function extractStepUsage(
+  parsed: unknown,
+  meta: { model: string; provider: string },
+): ExecutorStepUsage | undefined {
+  if (!parsed || typeof parsed !== "object") return undefined;
+  const raw = (parsed as { usage?: unknown }).usage;
+  if (!raw || typeof raw !== "object") return undefined;
+  const usage = raw as Record<string, unknown>;
+  const details =
+    usage.prompt_tokens_details && typeof usage.prompt_tokens_details === "object"
+      ? (usage.prompt_tokens_details as Record<string, unknown>)
+      : null;
+  const inputTokens = nonNegInt(usage.prompt_tokens ?? usage.input_tokens);
+  const outputTokens = nonNegInt(usage.completion_tokens ?? usage.output_tokens);
+  const cachedTokens = nonNegInt(details?.cached_tokens ?? usage.cached_tokens);
+  return {
+    model: meta.model,
+    provider: meta.provider,
+    role: "writer",
+    inputTokens,
+    outputTokens,
+    cachedTokens,
+    costUsd: null,
+    pricing: "unknown",
+  };
 }
 
 export interface RemoteCommandExecutorOptions extends RemoteTarget {

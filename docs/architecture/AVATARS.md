@@ -16,7 +16,8 @@ The control-plane SQLite schema (forward-only migrations) adds:
 
 | Table | Purpose |
 |---|---|
-| `avatars` | Identity, role, instructions + version, model, thinking level, status (`idle`, `working`, `paused`, `archived`), colour, policy profile, memory scope, budget/spend, capabilities, template id |
+| `avatars` | Identity, role, instructions + version, model, per-role `roleModels` JSON (`planner`/`writer`/`reviewer`), thinking level, status (`idle`, `working`, `paused`, `archived`), colour, policy profile, memory scope, budget/spend, capabilities, template id |
+| `avatar_cost_ledger` | Per-step model usage: avatar/run/session ids, role, provider, model, tokens, nullable `cost_usd`, pricing status (`known`/`free`/`estimated`/`unknown`) |
 | `avatar_instruction_versions` | Append-only history of instruction revisions with author and change note |
 | `avatar_teams` | Team name/description and the lead Captain Avatar |
 | `avatar_team_members` | Team membership and role (`captain` / `specialist`) |
@@ -44,6 +45,8 @@ sessions. Bearer workspace tokens work the same way for automation and runners.
 | `GET` | `/avatars/:aid/versions` | Instruction version history |
 | `GET` | `/avatar-templates` | Built-in templates (17 total; see [Built-in templates](#built-in-templates)) |
 | `POST` | `/avatars/:aid/usage` | Record spend against the Avatar; returns `409` when the amount would exceed a configured non-zero budget |
+| `POST` | `/automation-runs/:rid/step-cost` | Record one executor step in the per-step cost ledger (approver, `leaseToken`, `usage` with role/model/provider/tokens/pricing/nullable cost) |
+| `GET` | `/cost-ledger` | Summarise the workspace per-step cost ledger (`runId`, `avatarId`, `sessionId` filters); reconciles totals from stored rows |
 | `GET/POST/PATCH/DELETE` | `/avatars/:aid/memories[/:mid]` | Avatar-scoped durable memory; writes append the signed `memory.write` trace |
 | `GET/POST` | `/avatars/:aid/computers` | List/register devices for an Avatar; `capabilities` accepts the legacy string array or `{ arch, gpu, tools }`, plus top-level `arch`, `gpu`, `tools` and a sanitized `connection` ref |
 | `POST` | `/avatars/:aid/computers/:cid/heartbeat` | Refresh liveness and status (`online` default, `busy`, `offline`); optional `leaseOwner` must match an active lease |
@@ -127,10 +130,13 @@ The runner (`packages/control-plane/src/runner/`) is a lease-fenced worker:
 
 Executors in `runner/executors.ts` are pluggable: `CommandExecutor` runs a
 headless command with the prompt on stdin/arg, `HttpExecutor` calls an
-OpenAI-compatible chat-completions endpoint and uses the Avatar's model and
-instructions, `RemoteCommandExecutor` runs the headless command on a remote
-device through the transport adapter in `runner/transport.ts`, and
-`MockExecutor` is for tests. The CLI entrypoint
+OpenAI-compatible chat-completions endpoint and uses the Avatar's
+`roleModels.writer` model (falling back to the Avatar model) and instructions,
+`RemoteCommandExecutor` runs the headless command on a remote device through
+the transport adapter in `runner/transport.ts`, and `MockExecutor` is for
+tests. `HttpExecutor` parses response token usage and the runner reports it
+best-effort to the per-step cost ledger with honest unknown pricing. The CLI
+entrypoint
 (`packages/control-plane/src/runner/cli.ts`) selects the executor with
 `--executor command|http|remote` or `DIRGHA_RUNNER_EXECUTOR`; remote runs use
 `--remote-host`, `--remote-port`, `--remote-user`, `--remote-identity-file`,
@@ -223,3 +229,9 @@ boundaries and benchmark plan.
   dispatch; remote relay artifact retrieval, host-key onboarding UI and key
   rotation remain out of scope for this slice.
 - Voice conversation and native mobile push are not part of the Avatars module.
+- Role models: the agent loop executes `writer`; compaction summaries use
+  `planner`; `/review` uses `reviewer`; the control-plane runner honours
+  `writer` for routine and relay legs. The host relay evaluator is a
+  subprocess and does not call a model, and subagent delegation still uses its
+  single default model. See
+  [MODEL-ROUTING-AND-COST.md](MODEL-ROUTING-AND-COST.md).

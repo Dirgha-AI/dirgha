@@ -11,6 +11,10 @@ import { createInterface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
 import { migrateDeprecatedModel } from "../intelligence/prices.js";
 import {
+  sanitizeRoleModels,
+  type RoleModelMap,
+} from "../intelligence/role-models.js";
+import {
   DEFAULT_MODULES_CONFIG,
   isValidLokahiMode,
   isValidProfile,
@@ -25,6 +29,13 @@ export interface DirghaConfig {
   model: string;
   cheapModel: string;
   summaryModel: string;
+  /**
+   * Optional per-role model overrides. Supported roles: planner, writer,
+   * reviewer. Any role without an entry falls back to `model`. The agent loop
+   * runs the writer role, compaction summaries use planner, and `/review`
+   * uses reviewer. See docs/architecture/AVATARS-RELAYS.md for honest limits.
+   */
+  roleModels?: RoleModelMap;
   maxTurns: number;
   temperature?: number;
   thinking?: "off" | "low" | "medium" | "high";
@@ -598,6 +609,11 @@ function validate(cfg: DirghaConfig): void {
   }
   if (typeof cfg.sandboxNetworkAllowed !== "boolean") {
     cfg.sandboxNetworkAllowed = false;
+  }
+  if (cfg.roleModels !== undefined) {
+    cfg.roleModels = sanitizeRoleModels(cfg.roleModels, (message) => {
+      process.stderr.write(`[dirgha] warn: ${message}\n`);
+    });
   }
   if (!cfg.permissions || typeof cfg.permissions !== "object") {
     cfg.permissions = { rules: [], writableRoots: [], autoAccept: false };

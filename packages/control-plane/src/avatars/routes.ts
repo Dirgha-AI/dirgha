@@ -11,7 +11,7 @@
  */
 
 import type { AppContext } from "../http/context.ts";
-import { isRecord } from "../http/context.ts";
+import { isRecord, requireString } from "../http/context.ts";
 import { badRequest, conflict, notFound } from "../http/errors.ts";
 import { requireCsrf, requireIdentity, requireWorkspaceRole } from "../http/guards.ts";
 import type { Router } from "../http/router.ts";
@@ -40,6 +40,18 @@ import {
   listAvatarTemplates,
   type AvatarTemplateOverrides,
 } from "./templates.ts";
+import { validateRoleModels, type RoleModelMap } from "./role-models.ts";
+import {
+  COST_LEDGER_ROLES,
+  COST_PRICING_STATUSES,
+  costLedgerDto,
+  insertCostLedgerStep,
+  listCostLedgerRows,
+  summarizeCostLedgerRows,
+  type CostLedgerRole,
+  type CostPricingStatus,
+} from "./cost-ledger.ts";
+import { automationRunByIdInWorkspace } from "../automations/store.ts";
 
 const MAX_NAME_LENGTH = 120;
 const MAX_ROLE_LENGTH = 80;
@@ -98,6 +110,12 @@ function readModel(value: unknown): string {
     throw badRequest(`Field "model" exceeds ${MAX_MODEL_LENGTH} characters`);
   }
   return trimmed;
+}
+
+function readRoleModels(value: unknown): RoleModelMap {
+  const result = validateRoleModels(value);
+  if (!result.ok) throw badRequest(result.errors.join("; "));
+  return result.roleModels;
 }
 
 function readThinkingLevel(value: unknown, fallback?: ThinkingLevel): ThinkingLevel {
@@ -271,6 +289,7 @@ export function registerAvatarRoutes(router: Router, _ctx: AppContext): void {
         role: fields.role,
         instructions: fields.instructions,
         model: fields.model,
+        roleModels: readRoleModels(body.roleModels),
         thinkingLevel: fields.thinkingLevel,
         status: "idle",
         avatarColor: fields.avatarColor,
@@ -293,6 +312,7 @@ export function registerAvatarRoutes(router: Router, _ctx: AppContext): void {
     const rawInstructions = body.instructions !== undefined ? body.instructions : body.systemPrompt;
     const instructions = readInstructions(rawInstructions);
     const model = readModel(body.model);
+    const roleModels = readRoleModels(body.roleModels);
     const thinkingLevel = readThinkingLevel(body.thinkingLevel, "medium");
     const avatarColor = readBoundedString(body.avatarColor, "avatarColor", MAX_AVATAR_COLOR_LENGTH, "terracotta");
     const policyProfile = readBoundedString(body.policyProfile, "policyProfile", MAX_POLICY_PROFILE_LENGTH, "standard");
@@ -306,6 +326,7 @@ export function registerAvatarRoutes(router: Router, _ctx: AppContext): void {
       role,
       instructions,
       model,
+      roleModels,
       thinkingLevel,
       status: "idle",
       avatarColor,
@@ -358,6 +379,7 @@ export function registerAvatarRoutes(router: Router, _ctx: AppContext): void {
     if (body.name !== undefined) patch.name = readName(body.name);
     if (body.role !== undefined) patch.role = readRole(body.role);
     if (body.model !== undefined) patch.model = readModel(body.model);
+    if (body.roleModels !== undefined) patch.roleModels = readRoleModels(body.roleModels);
     if (body.thinkingLevel !== undefined) patch.thinkingLevel = readThinkingLevel(body.thinkingLevel);
     if (body.status !== undefined) patch.status = readStatus(body.status);
     if (body.avatarColor !== undefined) {
@@ -406,6 +428,100 @@ export function registerAvatarRoutes(router: Router, _ctx: AppContext): void {
       throw conflict("Avatar budget exceeded");
     }
     return { body: { avatar: avatarDto(result.avatar) } };
+  });
+
+  // ── per-step cost ledger (AV3) ───────────────────────────────────────────
+  router.post("/api/v1/workspaces/:wid/automation-runs/:rid/step-cost", async (ctx) => {
+    const identity = requireIdentity(ctx);
+    requireCsrf(ctx, identity);
+    const workspaceId = ctx.params.wid as string;
+    requireWorkspaceRole(ctx, identity, workspaceId, "approver");
+    requireString(ctx.body, "leaseToken", { maxLength: 512 });
+    const runId = ctx.params.rid as string;
+    const run = automationRunByIdInWorkspace(ctx.repo, workspaceId, runId);
+    if (!run) throw notFound("Automation run not found");
+    const body = bodyRecord(ctx.body);
+    const rawUsage = body.usage;
+    if (!isRecord(rawUsage)) throw badRequest('Field "usage" is required');
+    const role = rawUsage.role;
+    if (typeof role !== "string" || !(COST_LEDGER_ROLES as readonly string[]).includes(role)) {
+      throw badRequest(`usage.role must be one of ${COST_LEDGER_ROLES.join(", ")}`);
+    }
+    const model = typeof rawUsage.model === "string" ? rawUsage.model.trim() : "";
+    if (!model || model.length > MAX_MODEL_LENGTH) {
+      throw badRequest(`usage.model must be a non-empty string of at most ${MAX_MODEL_LENGTH} characters`);
+    }
+    const provider = typeof rawUsage.provider === "string" ? rawUsage.provider.trim() : "";
+    if (!provider || provider.length > MAX_MODEL_LENGTH) {
+      throw badRequest(`usage.provider must be a non-empty string of at most ${MAX_MODEL_LENGTH} characters`);
+    }
+    const tokenField = (name: string): number => {
+      const value = rawUsage[name];
+      if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || !Number.isInteger(value)) {
+        throw badRequest(`usage.${name} must be a non-negative integer`);
+      }
+      return value;
+    };
+    const inputTokens = tokenField("inputTokens");
+    const outputTokens = tokenField("outputTokens");
+    const cachedTokens = rawUsage.cachedTokens === undefined ? 0 : tokenField("cachedTokens");
+    const pricingRaw = rawUsage.pricing;
+    if (typeof pricingRaw !== "string" || !(COST_PRICING_STATUSES as readonly string[]).includes(pricingRaw)) {
+      throw badRequest(`usage.pricing must be one of ${COST_PRICING_STATUSES.join(", ")}`);
+    }
+    const pricing = pricingRaw as CostPricingStatus;
+    let costUsd: number | null = null;
+    if (rawUsage.costUsd !== null && rawUsage.costUsd !== undefined) {
+      if (typeof rawUsage.costUsd !== "number" || !Number.isFinite(rawUsage.costUsd) || rawUsage.costUsd < 0) {
+        throw badRequest("usage.costUsd must be a non-negative number or null");
+      }
+      costUsd = rawUsage.costUsd;
+    }
+    let avatarId: string | null = null;
+    if (body.avatarId !== undefined && body.avatarId !== null) {
+      if (typeof body.avatarId !== "string" || body.avatarId.trim().length === 0) {
+        throw badRequest('Field "avatarId" must be a non-empty string');
+      }
+      avatarId = body.avatarId.trim();
+    }
+    const sessionId = typeof body.sessionId === "string" && body.sessionId.trim().length > 0
+      ? body.sessionId.trim()
+      : null;
+    const row = insertCostLedgerStep(
+      ctx.repo,
+      workspaceId,
+      {
+        avatarId,
+        runId,
+        sessionId,
+        role: role as CostLedgerRole,
+        model,
+        provider,
+        inputTokens,
+        outputTokens,
+        cachedTokens,
+        costUsd,
+        pricing,
+      },
+      ctx.now().toISOString(),
+    );
+    return { status: 201, body: { step: costLedgerDto(row) } };
+  });
+
+  router.get("/api/v1/workspaces/:wid/cost-ledger", async (ctx) => {
+    const identity = requireIdentity(ctx);
+    const workspaceId = ctx.params.wid as string;
+    requireWorkspaceRole(ctx, identity, workspaceId, "viewer");
+    const avatarId = ctx.query.avatarId?.trim() || undefined;
+    const runId = ctx.query.runId?.trim() || undefined;
+    const sessionId = ctx.query.sessionId?.trim() || undefined;
+    const rows = listCostLedgerRows(ctx.repo, workspaceId, { avatarId, runId, sessionId });
+    return {
+      body: {
+        summary: summarizeCostLedgerRows(rows),
+        steps: rows.map(costLedgerDto),
+      },
+    };
   });
 
   // ── delete ────────────────────────────────────────────────────────────────

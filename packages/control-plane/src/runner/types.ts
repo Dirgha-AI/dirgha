@@ -60,12 +60,16 @@ export interface AutomationDto {
   [k: string]: unknown;
 }
 
+export type RunnerRoleModelMap = Partial<Record<"planner" | "writer" | "reviewer", string>>;
+
 export interface RunnerAvatar {
   id: string;
   name: string;
   role: string;
   instructions: string;
   model: string;
+  /** Optional per-role model overrides; absent roles fall back to `model`. */
+  roleModels?: RunnerRoleModelMap;
   status: string;
 }
 
@@ -104,6 +108,7 @@ export interface RelayLegContext {
   artifactPath: string;
   instructions?: string | null;
   model?: string | null;
+  roleModels?: RunnerRoleModelMap;
 }
 
 export interface RelayArtifactSubmission {
@@ -133,6 +138,18 @@ export interface ExecutorInput {
   workspaceDir?: string;
 }
 
+export interface ExecutorStepUsage {
+  model: string;
+  provider: string;
+  role: "planner" | "writer" | "reviewer";
+  inputTokens: number;
+  outputTokens: number;
+  cachedTokens: number;
+  /** Estimated USD when pricing is known; null when unknown. */
+  costUsd: number | null;
+  pricing: "known" | "free" | "estimated" | "unknown";
+}
+
 export interface ExecutorResult {
   status: "succeeded" | "failed";
   output?: string;
@@ -148,6 +165,8 @@ export interface ExecutorResult {
   waitTimeoutMs?: number;
   /** Candidate artifact produced by a relay leg (falls back to `output`). */
   artifact?: { content: string; filename?: string };
+  /** Per-call model usage for the per-step cost ledger, when reported. */
+  usage?: ExecutorStepUsage;
 }
 
 export interface RunnerExecutor {
@@ -171,6 +190,15 @@ export interface RunnerApi {
     },
   ): Promise<void>;
   getAvatar(avatarId: string): Promise<RunnerAvatar | null>;
+  /** Optional best-effort per-step cost reporting for the ledger. */
+  recordStepCost?(
+    runId: string,
+    leaseToken: string,
+    body: {
+      avatarId?: string | null;
+      usage: ExecutorStepUsage;
+    },
+  ): Promise<void>;
   updateAvatarStatus(avatarId: string, status: "working" | "idle"): Promise<void>;
   writeMemory(avatarId: string, content: string, category?: "fact" | "decision"): Promise<void>;
   registerRunner(name: string, capabilities: string[]): Promise<string | null>;

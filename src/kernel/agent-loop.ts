@@ -49,6 +49,8 @@ import { loadToken } from "../integrations/device-auth.js";
 import { raceSignals } from "./abort-utils.js";
 import { isJsonParseFailure } from "../utils/json-repair.js";
 import { StableLoopGuard } from '../subagents/loop-guard.js';
+import { resolveRoleModel, type AgentRole, type RoleModelMap } from "../intelligence/role-models.js";
+import { estimateStepCost } from "../intelligence/cost-ledger.js";
 import {
   messageText,
   type ProgressLedgerTracker,
@@ -116,6 +118,14 @@ export interface AgentLoopConfig {
    * error recovery.
    */
   providerFactory?: (modelId: string) => Provider;
+  /**
+   * Optional per-role models (planner/writer/reviewer). The agent loop runs
+   * the writer role; an absent role entry falls back to `model`. Requires
+   * `providerFactory` when a role resolves to a different model.
+   */
+  roleModels?: RoleModelMap;
+  /** Role this loop executes. Defaults to "writer". */
+  role?: AgentRole;
   /**
    * Optional session for per-turn crash-safe checkpointing. When provided,
    * each assistant message and each batch of tool results is appended to the
@@ -447,6 +457,27 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
   const signal = cfg.signal ?? loopController.signal;
   cfg.signal = signal;
   const maxTurns = Math.max(1, Math.min(1000, cfg.maxTurns));
+  const loopRole: AgentRole = cfg.role ?? "writer";
+  const baseModel = cfg.model;
+  const roleResolution = resolveRoleModel(cfg.roleModels, baseModel, loopRole);
+  let activeModel = roleResolution.model;
+  let activeProvider = cfg.provider;
+  if (roleResolution.source === "role" && roleResolution.model !== baseModel) {
+    if (cfg.providerFactory) {
+      activeProvider = cfg.providerFactory(roleResolution.model);
+    } else {
+      // Honest fallback: without a provider factory we cannot route the
+      // role-specific model, so keep the base model and surface the issue.
+      events.emit({
+        type: "error",
+        message: `Role model for ${loopRole} (${roleResolution.model}) ignored: providerFactory is not configured`,
+        reason: "role_model_provider_unavailable",
+        retryable: false,
+      });
+      activeModel = baseModel;
+      activeProvider = cfg.provider;
+    }
+  }
   let stopReason: StopReason = "end_turn";
   let turnCount = 0;
   let retriesForTurn = 0;
@@ -477,7 +508,7 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
   events.emit({
     type: "agent_start",
     sessionId: cfg.sessionId,
-    model: cfg.model,
+    model: activeModel,
   });
 
   if (cfg.progressLedger) {
@@ -527,11 +558,11 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
       // consecutive failovers, surface the failover so the TUI/caller
       // can prompt the user to switch. If a fallback chain is configured,
       // show the next entry as a suggestion.
-      if (turnIndex === 0 && isBlacklisted(cfg.provider.id, cfg.model)) {
+      if (turnIndex === 0 && isBlacklisted(activeProvider.id, activeModel)) {
         const nextFb = cfg.fallbackModels?.[_fallbackIndex];
         events.emit({
           type: "error",
-          message: `Model "${cfg.model}" is blacklisted after repeated failures`,
+          message: `Model "${activeModel}" is blacklisted after repeated failures`,
           reason: "failover",
           retryable: false,
           ...(nextFb ? { failoverModel: nextFb.model } : {}),
@@ -685,8 +716,8 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
         ? raceSignals(signal, streamCtrl.signal)
         : { signal, cancel: () => {} };
       try {
-        const dispatchModel = resolveModelForDispatch(cfg.model);
-        for await (const ev of cfg.provider.stream({
+        const dispatchModel = resolveModelForDispatch(activeModel);
+        for await (const ev of activeProvider.stream({
           model: dispatchModel,
           messages: messagesForCall,
           tools: cfg.tools,
@@ -714,25 +745,25 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
           signal.aborted;
         if (isAbort) {
           stopReason = "aborted";
-          recordRequest(cfg.provider.id, false, 0);
+          recordRequest(activeProvider.id, false, 0);
           events.emit({ type: "turn_end", turnId, stopReason });
           break;
         }
         const classified = cfg.errorClassifier?.classify(
           err,
-          cfg.provider.id,
-          cfg.model,
+          activeProvider.id,
+          activeModel,
         );
-        recordRequest(cfg.provider.id, false, 0);
+        recordRequest(activeProvider.id, false, 0);
         if (classified?.reason === "rate_limit")
-          recordRateLimit(cfg.provider.id);
+          recordRateLimit(activeProvider.id);
         // Suggest a known-good fallback model so the TUI can prompt the
         // user to switch instead of just dead-ending the turn. Only
         // fires for errors that look fixable by swapping models —
         // bad-id (400 "not a valid model"), deprecated, rate-limit,
         // or 5xx upstream failures.
         const errMsg = err instanceof Error ? err.message : String(err);
-        recordHealthFailure(cfg.provider.id, cfg.model, errMsg);
+        recordHealthFailure(activeProvider.id, activeModel, errMsg);
 
         // ── Auto-compaction on context-length errors ──────────────────────
         // When the provider says the conversation exceeds the model's context
@@ -836,7 +867,7 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
         const isModelNotFound =
           /not a valid model id|deprecated|model_not_found/i.test(errMsg);
         if (isModelNotFound) {
-          recordFailover(cfg.model);
+          recordFailover(activeModel);
         }
         events.emit({
           type: "error",
@@ -867,13 +898,13 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
             const fbEntry = cfg.fallbackModels[_fallbackIndex];
             _fallbackIndex++;
             // Skip if it's the same model we're already on (would loop the same error)
-            if (fbEntry.model !== cfg.model) {
+            if (fbEntry.model !== activeModel) {
               try {
                 const fbProvider = cfg.providerFactory(fbEntry.model);
                 // Swap the provider and model in-place so subsequent turns
                 // use the new backend.
-                (cfg as { provider: Provider; model: string }).provider = fbProvider;
-                (cfg as { provider: Provider; model: string }).model = fbEntry.model;
+                activeProvider = fbProvider;
+                activeModel = fbEntry.model;
                 // Reset per-turn retry state for the new provider
                 retriesForTurn = 0;
                 _historyRepairLevel = 0;
@@ -938,17 +969,38 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
       totals.inputTokens += assembled.inputTokens;
       totals.outputTokens += assembled.outputTokens;
       totals.cachedTokens += assembled.cachedTokens;
-      recordRequest(cfg.provider.id, true, 0);
-      recordHealthSuccess(cfg.provider.id, cfg.model, 0);
+      recordRequest(activeProvider.id, true, 0);
+      recordHealthSuccess(activeProvider.id, activeModel, 0);
       retriesForTurn = 0;
       _historyRepairLevel = 0; // reset repair level after a clean successful turn
+      const priced = estimateStepCost(activeProvider.id, activeModel, {
+        inputTokens: assembled.inputTokens,
+        outputTokens: assembled.outputTokens,
+        cachedTokens: assembled.cachedTokens,
+      });
+      let stepCostUsd: number | null = priced.costUsd;
       if (cfg.costCalculator) {
-        totals.costUsd += cfg.costCalculator(
+        const customCost = cfg.costCalculator(
           assembled.inputTokens,
           assembled.outputTokens,
           assembled.cachedTokens,
         );
+        stepCostUsd = Number.isFinite(customCost) && customCost >= 0 ? customCost : null;
       }
+      totals.costUsd += stepCostUsd ?? 0;
+      events.emit({
+        type: "step_cost",
+        sessionId: cfg.sessionId,
+        turnIndex,
+        role: loopRole,
+        model: activeModel,
+        provider: activeProvider.id,
+        inputTokens: assembled.inputTokens,
+        outputTokens: assembled.outputTokens,
+        cachedTokens: assembled.cachedTokens,
+        costUsd: stepCostUsd,
+        pricing: priced.pricing,
+      });
       const toolUses = extractToolUses(assembled.message);
       // Always push the assistant message when there are tool calls — the
       // provider requires tool results to follow an assistant message with

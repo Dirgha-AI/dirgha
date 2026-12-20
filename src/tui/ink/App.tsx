@@ -23,6 +23,9 @@ import type { EventStream } from "../../kernel/event-stream.js";
 import { appendAudit } from "../../audit/writer.js";
 import { maybeCompact } from "../../context/compaction.js";
 import { contextWindowFor, resolveModelAlias } from "../../intelligence/prices.js";
+import { resolveRoleModel } from "../../intelligence/role-models.js";
+import { appendStepCost } from "../../intelligence/cost-ledger.js";
+import { persistModelSwitch } from "../../context/model-switch.js";
 import { buildAgentHooksFromConfig } from "../../hooks/config-bridge.js";
 import { enforceMode, composeHooks } from "../../context/mode-enforcement.js";
 import {
@@ -275,6 +278,16 @@ export function App(props: AppProps): React.JSX.Element {
   const [recommendationIndex, setRecommendationIndex] = React.useState(0);
   const activeTools = useToolProgress(props.events);
   const [currentModel, setCurrentModel] = React.useState(props.config.model);
+  // Persist mid-session model switches as `model_change` entries; the
+  // transcript/history is untouched so context carries across turns.
+  const persistedModelRef = React.useRef(props.config.model);
+  React.useEffect(() => {
+    const from = persistedModelRef.current;
+    if (from === currentModel) return;
+    persistedModelRef.current = currentModel;
+    const s = sessionRef.current;
+    if (s) void persistModelSwitch(s, from, currentModel).catch(() => undefined);
+  }, [currentModel]);
   // Inline key entry: set when a provider throws "X_API_KEY is required"
   // (either at model-pick time or when a turn fires). Cleared on save/cancel.
   const [pendingKey, setPendingKey] = React.useState<{
@@ -754,6 +767,33 @@ export function App(props: AppProps): React.JSX.Element {
           isError: ev.isError,
           durationMs: ev.durationMs,
         });
+      } else if (ev.type === "step_cost") {
+        void appendStepCost({
+          sessionId: sessionIdRef.current,
+          threadId: sessionIdRef.current,
+          step: ev.turnIndex,
+          role: ev.role,
+          provider: ev.provider,
+          model: ev.model,
+          inputTokens: ev.inputTokens,
+          outputTokens: ev.outputTokens,
+          cachedTokens: ev.cachedTokens,
+          costUsd: ev.costUsd,
+          pricing: ev.pricing,
+        }).catch(() => undefined);
+        const s = sessionRef.current;
+        if (s) {
+          void s.append({
+            type: "usage",
+            ts: new Date().toISOString(),
+            usage: {
+              inputTokens: ev.inputTokens,
+              outputTokens: ev.outputTokens,
+              cachedTokens: ev.cachedTokens,
+              costUsd: ev.costUsd ?? 0,
+            },
+          }).catch(() => undefined);
+        }
       } else if (ev.type === "agent_end") {
         void appendAudit({
           kind: "turn-end",
@@ -900,6 +940,17 @@ export function App(props: AppProps): React.JSX.Element {
                 text: `Model set to ${suffixMatch.model}`,
               };
               setTranscript((prev) => [...prev, note]);
+            } else if (
+              (id.includes("/") || id.includes(":")) &&
+              /^[A-Za-z0-9][A-Za-z0-9._:@/-]*$/.test(id)
+            ) {
+              setCurrentModel(id);
+              const note: TranscriptItem = {
+                kind: "notice",
+                id: randomUUID(),
+                text: `Model set to ${id}\nNote: not in the price catalogue — step costs will be reported as unknown.`,
+              };
+              setTranscript((prev) => [...prev, note]);
             } else {
               const note: TranscriptItem = {
                 kind: "notice",
@@ -983,7 +1034,10 @@ export function App(props: AppProps): React.JSX.Element {
             return s ? `Loaded ${id}.` : `Session ${id} not found.`;
           },
           listSkills: async () => "(run `dirgha skills` for the full list)",
-          showCost: () => `model=${currentModel}`,
+          showCost: () => {
+            const t = projection.totals;
+            return `tokens in=${t.inputTokens} out=${t.outputTokens} cached=${t.cachedTokens} cost=$${t.costUsd.toFixed(4)} model=${currentModel}`;
+          },
           exit: (code = 0) => {
             exit();
             process.exit(code);
@@ -1021,9 +1075,11 @@ export function App(props: AppProps): React.JSX.Element {
           setSandbox: (next: "off" | "auto" | "strict") => {
             sandboxModeRef.current = next;
           },
-          getSession: () => null,
+          getSession: () => sessionRef.current,
           getSessionStore: () => props.sessions,
           getProvider: () => props.providers.forModel(currentModel),
+          getProviderForModel: (m: string) => props.providers.forModel(m),
+          getRoleModels: () => props.config.roleModels ?? {},
           getSummaryModel: () => props.config.summaryModel,
         };
         void (async () => {
@@ -1169,6 +1225,15 @@ export function App(props: AppProps): React.JSX.Element {
       });
       const sanitized = props.registry.sanitize({ descriptionLimit: 200 });
       const provider = props.providers.forModel(currentModel);
+      const plannerResolution = resolveRoleModel(
+        props.config.roleModels,
+        currentModel,
+        "planner",
+      );
+      const plannerProvider =
+        plannerResolution.source === "role"
+          ? props.providers.forModel(plannerResolution.model)
+          : provider;
       const approvalBus = approvalBusRef.current!;
 
       // Context-aware compaction: trigger at 75 % of the active model's
@@ -1179,8 +1244,8 @@ export function App(props: AppProps): React.JSX.Element {
           await maybeCompact(msgs, {
             triggerTokens: Math.floor(contextWindowFor(currentModel) * 0.75),
             preserveLastTurns: props.config.compaction?.preserveLastTurns ?? 6,
-            summarizer: provider,
-            summaryModel: props.config.summaryModel ?? currentModel,
+            summarizer: plannerProvider,
+            summaryModel: plannerResolution.model,
           })
         ).messages;
 
@@ -1209,6 +1274,9 @@ export function App(props: AppProps): React.JSX.Element {
         tools: sanitized.definitions,
         maxTurns: props.config.maxTurns,
         provider,
+        roleModels: props.config.roleModels,
+        role: "writer",
+        providerFactory: (modelId: string) => props.providers.forModel(modelId),
         toolExecutor: executor,
         approvalBus,
         events: props.events,

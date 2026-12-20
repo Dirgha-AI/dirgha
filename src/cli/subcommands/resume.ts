@@ -16,8 +16,10 @@ import { ProviderRegistry } from '../../providers/index.js';
 import { builtInTools, createToolExecutor, createToolRegistry } from '../../tools/index.js';
 import { renderStreamingEvents } from '../../tui/renderer.js';
 import { createSessionStore } from '../../context/session.js';
-import { contextWindowFor, findPrice, resolveModelAlias } from '../../intelligence/prices.js';
-import { routeModel } from '../../providers/dispatch.js';
+import { contextWindowFor, resolveModelAlias } from '../../intelligence/prices.js';
+import { resolveRoleModel } from '../../intelligence/role-models.js';
+import { appendStepCost } from '../../intelligence/cost-ledger.js';
+import { lastSessionModel } from '../../context/model-switch.js';
 import { maybeCompact } from '../../context/compaction.js';
 import { ProgressLedgerTracker, messageText } from '../../context/progress-ledger.js';
 import { appendAudit } from '../../audit/writer.js';
@@ -73,9 +75,12 @@ export const resumeSubcommand: Subcommand = {
       return 0;
     }
 
-    // Run a new turn on top of the existing history.
+    // Run a new turn on top of the existing history. If the user did not pass
+    // an explicit model, continue with the model persisted by the latest
+    // mid-session `/model` switch, falling back to the configured model.
     const config = await loadConfig();
-    const rawModel = typeof flags.model === 'string' ? flags.model : (typeof flags.m === 'string' ? flags.m : config.model);
+    const explicitModel = typeof flags.model === 'string' ? flags.model : (typeof flags.m === 'string' ? flags.m : null);
+    const rawModel = explicitModel ?? (await lastSessionModel(session, config.model));
     const model = resolveModelAlias(rawModel);
     const maxTurns = typeof flags['max-turns'] === 'string' ? Number.parseInt(flags['max-turns'], 10) : config.maxTurns;
 
@@ -85,23 +90,36 @@ export const resumeSubcommand: Subcommand = {
 
     const providers = new ProviderRegistry();
     const provider = providers.forModel(model);
+    const plannerResolution = resolveRoleModel(config.roleModels, model, 'planner');
+    const plannerProvider = plannerResolution.source === 'role'
+      ? providers.forModel(plannerResolution.model)
+      : provider;
     const registry = createToolRegistry(builtInTools);
     const sanitized = registry.sanitize({ descriptionLimit: 200 });
     const executor = createToolExecutor({ registry, cwd: process.cwd(), sessionId });
 
-    // Cost + audit subscribers — same shape as one-shot in main.ts.
-    const providerId = routeModel(model);
-    const price = findPrice(providerId, model);
-    const computeCost = (i: number, o: number, c: number): number => price
-      ? (i / 1_000_000) * price.inputPerM + (o / 1_000_000) * price.outputPerM + (c / 1_000_000) * (price.cachedInputPerM ?? 0)
-      : 0;
+    // Per-step cost ledger + audit subscribers — same shape as one-shot in main.ts.
+    let lastStepModel = model;
     events.subscribe(async ev => {
       try {
-        if (ev.type === 'usage') {
-          const cached = ev.cachedTokens ?? 0;
+        if (ev.type === 'step_cost') {
+          lastStepModel = ev.model;
           await session.append({ type: 'usage', ts: new Date().toISOString(), usage: {
-            inputTokens: ev.inputTokens, outputTokens: ev.outputTokens, cachedTokens: cached, costUsd: computeCost(ev.inputTokens, ev.outputTokens, cached),
+            inputTokens: ev.inputTokens, outputTokens: ev.outputTokens, cachedTokens: ev.cachedTokens, costUsd: ev.costUsd ?? 0,
           } });
+          await appendStepCost({
+            sessionId,
+            threadId: sessionId,
+            step: ev.turnIndex,
+            role: ev.role,
+            provider: ev.provider,
+            model: ev.model,
+            inputTokens: ev.inputTokens,
+            outputTokens: ev.outputTokens,
+            cachedTokens: ev.cachedTokens,
+            costUsd: ev.costUsd,
+            pricing: ev.pricing,
+          });
         }
       } catch { /* swallow */ }
     });
@@ -109,7 +127,7 @@ export const resumeSubcommand: Subcommand = {
       if (ev.type === 'tool_exec_end') {
         void appendAudit({ kind: 'tool', actor: sessionId, summary: `${ev.id} ${ev.isError ? 'error' : 'done'} ${ev.durationMs}ms` });
       } else if (ev.type === 'agent_end') {
-        void appendAudit({ kind: 'turn-end', actor: sessionId, summary: `model=${model} stop=${ev.stopReason} in=${ev.usage.inputTokens} out=${ev.usage.outputTokens}` });
+        void appendAudit({ kind: 'turn-end', actor: sessionId, model: lastStepModel, summary: `model=${lastStepModel} stop=${ev.stopReason} in=${ev.usage.inputTokens} out=${ev.usage.outputTokens}` });
       } else if (ev.type === 'error') {
         void appendAudit({ kind: 'error', actor: sessionId, summary: ev.message });
       }
@@ -134,6 +152,9 @@ export const resumeSubcommand: Subcommand = {
       tools: sanitized.definitions,
       maxTurns,
       provider,
+      roleModels: config.roleModels,
+      role: 'writer',
+      providerFactory: (modelId: string) => providers.forModel(modelId),
       toolExecutor: executor,
       events,
       session,
@@ -141,8 +162,8 @@ export const resumeSubcommand: Subcommand = {
       contextTransform: async msgs => (await maybeCompact(msgs, {
         triggerTokens: Math.floor(contextWindowFor(model) * 0.75),
         preserveLastTurns: config.compaction.preserveLastTurns,
-        summarizer: provider,
-        summaryModel: config.summaryModel,
+        summarizer: plannerProvider,
+        summaryModel: plannerResolution.model,
         ledger: progressLedger.snapshot(),
         tools: sanitized.definitions,
       }, session)).messages,
