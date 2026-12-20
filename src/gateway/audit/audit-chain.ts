@@ -33,7 +33,10 @@ import {
   writeAllSync,
 } from "./audit-storage.js";
 import { getOrCreateAuditKeyPairUnlocked } from "./audit-keypair.js";
-import { windowsAuditAppend, windowsAuditTruncate } from "./audit-windows.js";
+import {
+  windowsAuditAppend,
+  windowsAuditTruncate,
+} from "./audit-windows.js";
 
 export interface AuditTip {
   hashVersion: 2;

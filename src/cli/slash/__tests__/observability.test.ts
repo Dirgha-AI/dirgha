@@ -15,7 +15,7 @@ function fakeSession(id: string, entries: SessionEntry[]): Session {
     id,
     path: `/tmp/${id}.jsonl`,
     append: async () => undefined,
-    // eslint-disable-next-line require-yield
+     
     replay: async function* () {
       for (const entry of entries) yield entry;
     },
