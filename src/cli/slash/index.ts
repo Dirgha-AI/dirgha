@@ -8,7 +8,9 @@
 import type { SlashCommand } from "./types.js";
 
 import { accountCommand } from "./account.js";
+import { agentCommand, agentsCommand } from "./agents.js";
 import { clearCommand } from "./clear.js";
+import { commandsCommand } from "./commands.js";
 import { compactCommand } from "./compact.js";
 import { configCommand } from "./config.js";
 import { costCommand } from "./cost.js";
@@ -44,6 +46,9 @@ export const builtinSlashCommands: SlashCommand[] = [
   modelsCommand,
   helpCommand,
   clearCommand,
+  agentCommand,
+  agentsCommand,
+  commandsCommand,
   loginCommand,
   setupCommand,
   statusCommand,
@@ -77,7 +82,10 @@ registerHelpSource(builtinSlashCommands);
 export type { SlashCommand } from "./types.js";
 export {
   accountCommand,
+  agentCommand,
+  agentsCommand,
   clearCommand,
+  commandsCommand,
   compactCommand,
   configCommand,
   costCommand,

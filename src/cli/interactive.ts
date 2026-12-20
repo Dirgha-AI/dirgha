@@ -335,6 +335,13 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
           },
           providerForCurrent: () => opts.providers.forModel(currentModel),
           summaryModel: opts.config.summaryModel,
+          submit: (prompt: string) => {
+            // Queue as the next turn instead of recursing into handleLine
+            // while this dispatch is still on the stack.
+            setImmediate(() => {
+              if (!(rl as { closed?: boolean }).closed) void handleLine(prompt);
+            });
+          },
         });
         try {
           const result = await slash.dispatch(line, ctx);
@@ -492,6 +499,7 @@ interface SlashCtxArgs {
   sandboxRef: { mode: "off" | "auto" | "strict" };
   providerForCurrent: () => Provider;
   summaryModel: string;
+  submit: (prompt: string) => void;
 }
 
 function buildSlashCtx(a: SlashCtxArgs): SlashContext {
@@ -632,6 +640,9 @@ function buildSlashCtx(a: SlashCtxArgs): SlashContext {
     },
     getSummaryModel(): string {
       return a.summaryModel;
+    },
+    submitPrompt(prompt: string): void {
+      a.submit(prompt);
     },
     requestKey(keyName: string): void {
       process.stdout.write(

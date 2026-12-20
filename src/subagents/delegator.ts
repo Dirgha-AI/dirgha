@@ -45,6 +45,8 @@ export interface SubagentRequest {
   maxTurns?: number;
   model?: string;
   tokenBudget?: number; // max output tokens before aborting
+  /** Abort the sub-agent loop (background agents stop/attach). */
+  signal?: AbortSignal;
 }
 
 export interface SubagentResult {
@@ -141,6 +143,7 @@ export class SubagentDelegator {
       events,
       session: subSession,
       loopDetector,
+      ...(req.signal !== undefined ? { signal: req.signal } : {}),
     });
 
     // Persist any messages the agent loop didn't already append via session.

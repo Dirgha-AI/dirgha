@@ -881,6 +881,7 @@ export function App(props: AppProps): React.JSX.Element {
           getSessionStore: () => props.sessions,
           getProvider: () => props.providers.forModel(currentModel),
           getSummaryModel: () => props.config.summaryModel,
+          submitPrompt: (prompt: string) => setInput(prompt),
         };
         void (async () => {
           try {

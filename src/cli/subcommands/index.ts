@@ -101,6 +101,7 @@ export const SUBCOMMAND_MANIFEST: readonly SubcommandManifestEntry[] = [
   entry("cluster", async () => (await import("./cluster.js")).clusterSubcommand, ["cl", "swarm-infer"]),
   entry("integrations", async () => (await import("./integrations.js")).integrationsSubcommand),
   entry("agent", async () => (await import("./agent.js")).agentSubcommand),
+  entry("agents", async () => (await import("./agents.js")).agentsSubcommand),
   entry("stack", async () => (await import("./stack.js")).stackSubcommand),
   entry("evidence", async () => (await import("./evidence.js")).evidenceSubcommand),
   entry("eval", async () => (await import("./eval.js")).evalSubcommand),
