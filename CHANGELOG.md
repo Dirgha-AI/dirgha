@@ -41,6 +41,20 @@
 
 ### Added
 
+- Typed workflow/step contract (`src/workflow/`): runtime-validated step
+  inputs/outputs, deterministic topological execution order, memoization keys
+  so completed steps never re-run on resume, retry/timeout/approval hooks, and
+  a deterministic trace (golden trace test).
+- Versioned checkpoint envelope (`dirgha.checkpoint`, v2) with SHA-256
+  integrity checksum, in-memory v1 migration, and fail-closed named errors for
+  unknown/newer versions or tampered payloads.
+
+### Changed
+
+- Session checkpoints now write the checksummed v2 envelope and verify it on
+  restore; legacy flat v1 checkpoint files still restore after upgrade. The
+  desktop checkpoint reader accepts both formats and verifies the v2 checksum.
+- Added `docs/architecture/WORKFLOW-CHECKPOINTS.md`.
 - Dirgha Receipts (`src/receipts/`): one canonical `dirgha.receipt/v1`
   receipt format (RFC 8785 JCS, SHA-256 payload binding, Ed25519 signature,
   key-id trust resolution) with offline emit/verify, strict `ingest` profile,
