@@ -20,6 +20,11 @@ import { ResourceScheduler, WorkcellRegistry } from "../../lab-ops/src/index.js"
 import { ShadowWorkcell } from "../src/index.js";
 
 const NOW = new Date("2026-12-15T00:00:00Z");
+const TEST_PRIVATE_KEY = `-----BEGIN PRIVATE KEY-----
+MC4CAQAwBQYDK2VwBCIEIJz7YxUaUx1Ii6222Q1wZydruuf2HRT6szqY9eZQUK1A
+-----END PRIVATE KEY-----
+`;
+const SEAL = { scheme: "ed25519-v1" as const, key: TEST_PRIVATE_KEY, keyId: "test-key" };
 
 function capability(): LabCapability {
   return {
@@ -82,12 +87,13 @@ async function setup(driver = new FakeDriver()) {
 describe("ShadowWorkcell", () => {
   it("compiles, simulates, checks readiness, seals evidence and never actuates", async () => {
     const { driver, scheduler, shadow } = await setup();
-    const report = await shadow.run({ campaign_id: "campaign-1", protocol: protocol(), workcell: workcell() });
+    const report = await shadow.run({ campaign_id: "campaign-1", protocol: protocol(), workcell: workcell(), seal: SEAL });
     expect(report.ok).toBe(true);
     expect(report.compiled?.actions).toHaveLength(1);
     expect(report.simulation?.ok).toBe(true);
     expect(report.readiness).toHaveLength(1);
-    expect(report.verification).toMatchObject({ ok: true, trust: "unsigned-dev" });
+    expect(report.verification).toMatchObject({ ok: true, trust: "ed25519-v1" });
+    expect(report.evidence?.receipt.key_id).toBe("test-key");
     expect(driver.executeCalls).toBe(0);
     expect(scheduler.listForInstrument("reader-1")[0]?.state).toBe("released");
   });
@@ -155,6 +161,21 @@ describe("ShadowWorkcell", () => {
     });
     expect(report.ok).toBe(true);
     expect(report.verification).toMatchObject({ ok: true, trust: "hmac-sha256-dev" });
+  });
+
+  it("defaults to Ed25519 and refuses unsigned evidence unless explicitly opted in", async () => {
+    const { shadow } = await setup();
+    const missingKey = await shadow.run({ campaign_id: "campaign-1", protocol: protocol(), workcell: workcell() });
+    expect(missingKey.ok).toBe(false);
+    expect(missingKey.errors.join(" ")).toMatch(/Ed25519 sealing requires/);
+    const explicit = await shadow.run({
+      campaign_id: "campaign-1",
+      protocol: protocol(),
+      workcell: workcell(),
+      seal: { scheme: "unsigned-dev" },
+    });
+    expect(explicit.ok).toBe(true);
+    expect(explicit.verification).toMatchObject({ ok: true, trust: "unsigned-dev" });
   });
 
   it("rejects malformed campaign input without throwing", async () => {
