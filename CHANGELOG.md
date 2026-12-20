@@ -990,6 +990,16 @@ Permission-rule and mode-enforcement hardening slice.
 
 ### Added
 
+- **Dirgha Lab ELN/LIMS records (`@dirgha/lab-eln`)**: immutable versioned
+  records with hash chaining, draft/in_review/approved/rejected approval
+  states, author/reviewer/approver role matrix with separation of duties,
+  e-signature ceremony (meaning + two distinct components bound to the record
+  version hash), sample chain-of-custody, immutable audit trail with
+  JSONL/manifest export and verification, deterministic `.eln`/RO-Crate export
+  and offline structural validator. SDK re-exports and `dirgha-lab-sdk eln
+  validate` / `audit verify` CLI commands. Docs (`docs/lab/ELN-RECORDS.md`)
+  state explicitly that this supports controls and is not validated or GxP
+  compliant.
 - Release & Migration Captain (AV12): `dirgha release plan|approve|execute`
   dry-run planner (semver suggestion, changelog entries, dependency/API
   migration checklist, risk flags, gated vs automatic rollout steps),
