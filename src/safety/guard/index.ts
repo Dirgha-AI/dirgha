@@ -1,0 +1,11 @@
+/**
+ * Dirgha Guard (Lokahi) — one policy engine surface with module adapters,
+ * deterministic explain traces, and a versioned hash-chained decision log.
+ */
+
+export * from "./types.js";
+export * from "./masking.js";
+export * from "./explain.js";
+export * from "./engine.js";
+export * from "./decision-log.js";
+export * from "./adapters.js";

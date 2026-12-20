@@ -1,10 +1,35 @@
-import { lazy, Suspense, useMemo, useRef, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import type { editor as monacoEditor } from "monaco-editor";
 
 import { useSystemDarkMode } from "../../app/useSystemDarkMode";
+import type { SettingsSnapshot } from "../../generated/app-server";
+import { confirmAction } from "../../platform/confirmAction";
 import type { ClientRuntime } from "../../rpc/contracts";
-import type { CodeWorkbenchController } from "../workbench/useCodeWorkbench";
+import { applySuggestedEdit } from "../nextEdit/applyEdit";
+import { NextEditGhost } from "../nextEdit/NextEditGhost";
+import {
+  candidateLocationsFromText,
+  createDeterministicNextEditProvider,
+  hunkFromTextEdit,
+  pushRecentEdit,
+} from "../nextEdit/provider";
+import { readNextEditSettings } from "../nextEdit/settings";
+import type { CursorContext, RecentEdit } from "../nextEdit/types";
+import { useNextEdit, type NextEditConfig } from "../nextEdit/useNextEdit";
+import type {
+  CodeWorkbenchController,
+  EditorTab,
+} from "../workbench/useCodeWorkbench";
+import { isTabDirty } from "../workbench/useCodeWorkbench";
 import {
   InlineChatHost,
   type InlineChatSurface,
@@ -12,7 +37,11 @@ import {
 import { replaceRange } from "../workbench/inlineChat/lineDiff";
 import { createRuntimeInlineEditAdapter } from "../workbench/inlineChat/runtimeInlineEditAdapter";
 import { InspectorEmpty } from "./InspectorEmpty";
-import { languageFor } from "./inspectorFormat";
+import {
+  baseNameOfPath,
+  languageFor,
+  pathBreadcrumbs,
+} from "./inspectorFormat";
 import styles from "./Inspector.module.css";
 
 const LocalMonacoEditor = lazy(() => import("../workbench/LocalMonacoEditor"));
@@ -24,6 +53,8 @@ interface FilesPanelProps {
   workbench: CodeWorkbenchController;
   onOpenFile(path: string): Promise<void>;
   onDownload?: (path: string) => Promise<void>;
+  settings?: SettingsSnapshot | null;
+  nextEdit?: NextEditConfig | null;
   /** Inline chat runs one ephemeral Session under this project. */
   projectId?: string | null;
   workspacePath?: string | null;
@@ -36,6 +67,8 @@ export function FilesPanel({
   workbench,
   onOpenFile,
   onDownload,
+  settings,
+  nextEdit,
   projectId = null,
   workspacePath = null,
 }: FilesPanelProps) {
@@ -43,10 +76,12 @@ export function FilesPanel({
   const [downloadError, setDownloadError] = useState<string | null>(null);
   const darkMode = useSystemDarkMode();
   const editorRef = useRef<monacoEditor.IStandaloneCodeEditor | null>(null);
+  const activeTab =
+    workbench.tabs.find((tab) => tab.path === workbench.activePath) ?? null;
+  const dirty = activeTab ? isTabDirty(activeTab) : false;
+  const readOnly =
+    !trusted || hasActiveTurn || Boolean(workbench.file?.truncated);
 
-  // The editor as a surface: inline chat reads the live Monaco document and
-  // selection, and writes one edit on accept. Before Monaco mounts (or in a
-  // host without it) the workbench draft is the document.
   const inlineSurface = useMemo<InlineChatSurface>(
     () => ({
       readDocument: () =>
@@ -117,9 +152,135 @@ export function FilesPanel({
     [projectId, runtime, workspacePath],
   );
 
-  const dirty = Boolean(
-    workbench.file && workbench.draft !== workbench.file.content,
+  const nextEditSettings = useMemo(
+    () => readNextEditSettings(settings),
+    [settings],
   );
+  const fallbackProvider = useMemo(
+    () => createDeterministicNextEditProvider(),
+    [],
+  );
+  const provider = nextEdit?.provider ?? fallbackProvider;
+  const editorPath = workbench.file?.path ?? null;
+  const nextEditEnabled = Boolean(
+    nextEditSettings.enabled &&
+      editorPath &&
+      workbench.file &&
+      !workbench.file.truncated &&
+      trusted &&
+      !hasActiveTurn,
+  );
+  const cursorRef = useRef<CursorContext | null>(null);
+  const recentEditsRef = useRef<RecentEdit[]>([]);
+
+  const {
+    suggestion,
+    latencyMs,
+    requestPrediction,
+    accept,
+    dismiss,
+    reset,
+  } = useNextEdit({
+    provider,
+    enabled: nextEditEnabled,
+    budgetMs: nextEditSettings.latencyBudgetMs,
+    now: nextEdit?.now,
+    timers: nextEdit?.timers,
+    onAccept: (accepted) => {
+      if (!workbench.file) return;
+      workbench.setDraft(applySuggestedEdit(workbench.draft, accepted.edit));
+    },
+  });
+
+  useEffect(() => {
+    recentEditsRef.current = [];
+    cursorRef.current = null;
+    reset();
+  }, [editorPath, reset]);
+
+  const handleEditorChange = (value: string | undefined) => {
+    if (readOnly) return;
+    const next = value ?? "";
+    const previous = workbench.draft;
+    const file = workbench.file;
+    workbench.setDraft(next);
+    if (!nextEditEnabled || !file || next === previous) return;
+    const hunk = hunkFromTextEdit(previous, next);
+    if (!hunk) return;
+    recentEditsRef.current = pushRecentEdit(recentEditsRef.current, {
+      path: file.path,
+      hunks: [hunk],
+    });
+    const lastChangedLine = hunk.newText.split("\n").pop() ?? "";
+    const cursor: CursorContext =
+      cursorRef.current && cursorRef.current.path === file.path
+        ? cursorRef.current
+        : {
+            path: file.path,
+            line: hunk.endLine,
+            column: lastChangedLine.length + 1,
+          };
+    cursorRef.current = cursor;
+    requestPrediction({
+      recentEdits: recentEditsRef.current,
+      cursor,
+      candidates: candidateLocationsFromText(file.path, next),
+    });
+  };
+
+  const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (!suggestion) return;
+    if (
+      event.key === "Tab" &&
+      !event.altKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.shiftKey
+    ) {
+      event.preventDefault();
+      accept();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      dismiss();
+    }
+  };
+
+  const requestClose = async (tab: EditorTab) => {
+    if (isTabDirty(tab)) {
+      const confirmed = await confirmAction(
+        t(
+          "inspector.files.closeDirty",
+          "Discard unsaved changes to {{path}} and close the tab?",
+          { path: tab.path },
+        ),
+        {
+          confirmLabel: t(
+            "inspector.files.discardChanges",
+            "Discard changes",
+          ),
+          destructive: true,
+        },
+      );
+      if (!confirmed) return;
+    }
+    workbench.closeTab(tab.path);
+  };
+
+  const discardDraft = async () => {
+    if (!activeTab || !dirty) return;
+    const confirmed = await confirmAction(
+      t(
+        "inspector.files.discardDraftConfirm",
+        "Discard unsaved changes to {{path}}?",
+        { path: activeTab.path },
+      ),
+      {
+        confirmLabel: t("inspector.files.discardChanges", "Discard changes"),
+        destructive: true,
+      },
+    );
+    if (confirmed) workbench.revertDraft();
+  };
 
   return (
     <div className={styles.filesView}>
@@ -133,6 +294,9 @@ export function FilesPanel({
             type="button"
             disabled={entry.kind !== "file"}
             onClick={() => void onOpenFile(entry.path)}
+            data-active={
+              workbench.activePath === entry.path ? "true" : undefined
+            }
             style={{ paddingLeft: `${10 + (entry.path.split("/").length - 1) * 10}px` }}
           >
             <span aria-hidden="true">{entry.kind === "directory" ? "▾" : "·"}</span>
@@ -149,14 +313,106 @@ export function FilesPanel({
         ) : null}
       </div>
       {workbench.file ? (
-        <div className={styles.fileEditor}>
+        <div
+          className={styles.fileEditor}
+          onKeyDownCapture={handleKeyDown}
+        >
+          <div
+            className={styles.editorTabs}
+            role="tablist"
+            aria-label={t("inspector.files.tabs", "Open files")}
+          >
+            {workbench.tabs.map((tab) => {
+              const tabDirty = isTabDirty(tab);
+              const name = baseNameOfPath(tab.path);
+              return (
+                <div
+                  key={tab.path}
+                  className={styles.editorTab}
+                  data-dirty={tabDirty ? "true" : undefined}
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={tab.path === workbench.activePath}
+                    data-dirty={tabDirty ? "true" : undefined}
+                    title={tab.path}
+                    onClick={() => workbench.selectTab(tab.path)}
+                  >
+                    <span className={styles.tabName}>{name}</span>
+                    {tabDirty ? (
+                      <span
+                        className={styles.dirtyDot}
+                        data-dirty-dot="true"
+                        role="img"
+                        aria-label={t("inspector.files.unsaved", "Unsaved")}
+                      />
+                    ) : null}
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.tabClose}
+                    aria-label={t(
+                      "inspector.files.closeTab",
+                      "Close {{name}}",
+                      { name },
+                    )}
+                    onClick={() => void requestClose(tab)}
+                  >
+                    ×
+                  </button>
+                </div>
+              );
+            })}
+          </div>
           <header>
-            <span title={workbench.file.path}>{workbench.file.path}</span>
+            <nav
+              className={styles.breadcrumbs}
+              aria-label={t("inspector.files.breadcrumb", "File path")}
+            >
+              {pathBreadcrumbs(workbench.file.path).map((segment, index, all) => (
+                <span key={`${segment}-${index}`} className={styles.crumb}>
+                  {index > 0 ? (
+                    <span className={styles.crumbSep} aria-hidden="true">
+                      ›
+                    </span>
+                  ) : null}
+                  <span
+                    aria-current={
+                      index === all.length - 1 ? "location" : undefined
+                    }
+                  >
+                    {segment}
+                  </span>
+                </span>
+              ))}
+            </nav>
             <div>
-              {onDownload && <button type="button" onClick={() => {
-                setDownloadError(null);
-                void onDownload(workbench.file!.path).catch((error) => setDownloadError(String(error)));
-              }}>{t("inspector.files.download", "Download")}</button>}
+              {nextEditEnabled ? (
+                <small
+                  className={styles.nextEditIndicator}
+                  data-next-edit-indicator={
+                    suggestion ? "suggestion" : "idle"
+                  }
+                >
+                  {suggestion
+                    ? t("inspector.files.nextEditReady", "Next edit ready")
+                    : t("inspector.files.nextEditOn", "Next edit on")}
+                </small>
+              ) : null}
+              {onDownload && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDownloadError(null);
+                    void onDownload(workbench.file!.path).catch((error) =>
+                      setDownloadError(String(error)),
+                    );
+                  }}
+                >
+                  {t("inspector.files.download", "Download")}
+                </button>
+              )}
               {workbench.file.truncated ? (
                 <small>
                   {t("inspector.files.truncatedReadOnly", "Truncated · read-only")}
@@ -164,6 +420,13 @@ export function FilesPanel({
               ) : dirty ? (
                 <small>{t("inspector.files.unsaved", "Unsaved")}</small>
               ) : null}
+              <button
+                type="button"
+                onClick={() => void discardDraft()}
+                disabled={!dirty || workbench.loading}
+              >
+                {t("inspector.files.discardDraft", "Discard")}
+              </button>
               <button
                 type="button"
                 onClick={() => void workbench.saveFile()}
@@ -179,54 +442,83 @@ export function FilesPanel({
               </button>
             </div>
           </header>
-          {downloadError && <p role="alert">{downloadError}</p>}
-          <Suspense
-            fallback={
-              <div className={styles.editorLoading}>
-                {t("inspector.files.loadingEditor", "Loading editor…")}
-              </div>
-            }
-          >
-            <InlineChatHost
-              surface={inlineSurface}
-              adapter={inlineAdapter}
-              filePath={workbench.file.path}
-              language={languageFor(workbench.file.path)}
-              disabled={
-                !trusted || hasActiveTurn || workbench.file.truncated
-              }
-            >
-              <LocalMonacoEditor
-                height="100%"
-                language={languageFor(workbench.file.path)}
-                value={workbench.draft}
-                onChange={(value) => workbench.setDraft(value ?? "")}
-                onMount={(editor) => {
-                  editorRef.current = editor;
-                }}
-                theme={darkMode ? "vs-dark" : "vs-light"}
-                options={{
-                  minimap: { enabled: false },
-                  readOnly:
-                    !trusted || hasActiveTurn || workbench.file.truncated,
-                  fontSize: 12,
-                  lineHeight: 20,
-                  renderLineHighlight: "line",
-                  scrollBeyondLastLine: false,
-                  wordWrap: "on",
-                  automaticLayout: true,
-                }}
-              />
-            </InlineChatHost>
-          </Suspense>
-          {hasActiveTurn ? (
-            <p className={styles.editorNotice}>
+          {!trusted ? (
+            <p className={styles.readOnlyBanner} role="status">
               {t(
-                "inspector.files.locked",
-                "Editing is locked until the active Turn finishes.",
+                "inspector.files.readOnly",
+                "Read-only: trust this folder to edit files.",
               )}
             </p>
           ) : null}
+          {downloadError && <p role="alert">{downloadError}</p>}
+          <div
+            className={styles.editorBody}
+            data-next-edit-enabled={nextEditEnabled ? "true" : "false"}
+          >
+            <Suspense
+              fallback={
+                <div className={styles.editorLoading}>
+                  {t("inspector.files.loadingEditor", "Loading editor…")}
+                </div>
+              }
+            >
+              <InlineChatHost
+                surface={inlineSurface}
+                adapter={inlineAdapter}
+                filePath={workbench.file.path}
+                language={languageFor(workbench.file.path)}
+                disabled={
+                  !trusted || hasActiveTurn || workbench.file.truncated
+                }
+              >
+                <LocalMonacoEditor
+                  height="100%"
+                  path={workbench.file.path}
+                  language={languageFor(workbench.file.path)}
+                  value={workbench.draft}
+                  onChange={handleEditorChange}
+                  onCursorChange={(cursor) => {
+                    if (!editorPath) return;
+                    cursorRef.current = {
+                      path: editorPath,
+                      line: cursor.line,
+                      column: cursor.column,
+                    };
+                  }}
+                  onMount={(editor) => {
+                    editorRef.current = editor;
+                  }}
+                  theme={darkMode ? "vs-dark" : "vs-light"}
+                  options={{
+                    minimap: { enabled: false },
+                    readOnly,
+                    fontSize: 12,
+                    lineHeight: 20,
+                    renderLineHighlight: "line",
+                    scrollBeyondLastLine: false,
+                    wordWrap: "on",
+                    automaticLayout: true,
+                  }}
+                />
+              </InlineChatHost>
+            </Suspense>
+            {nextEditEnabled && suggestion ? (
+              <NextEditGhost
+                suggestion={suggestion}
+                latencyMs={latencyMs}
+                onAccept={accept}
+                onDismiss={dismiss}
+              />
+            ) : null}
+            {hasActiveTurn ? (
+              <p className={styles.editorNotice}>
+                {t(
+                  "inspector.files.locked",
+                  "Editing is locked until the active Turn finishes.",
+                )}
+              </p>
+            ) : null}
+          </div>
         </div>
       ) : (
         <InspectorEmpty
