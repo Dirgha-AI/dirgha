@@ -23,6 +23,10 @@ interface SessionRowProps {
   thread: Thread;
   active: boolean;
   busy: boolean;
+  /** Activity since the last visit; the tree derives and aggregates it. */
+  unread?: boolean;
+  /** Status badge text and tone, e.g. Running or Failed. */
+  badge?: { label: string; tone: string } | null;
   onSelect(threadId: string): void;
   onRename(threadId: string, title: string): Promise<void>;
   onArchive(threadId: string): Promise<void>;
@@ -35,6 +39,8 @@ export function SessionRow({
   thread,
   active,
   busy,
+  unread = false,
+  badge = null,
   onSelect,
   onRename,
   onArchive,
@@ -142,6 +148,22 @@ export function SessionRow({
             />
             <span className={styles.copy}>
               <strong>{thread.title}</strong>
+              {badge || unread ? (
+                <span className={styles.meta}>
+                  {badge ? (
+                    <span className={styles.badge} data-tone={badge.tone}>
+                      {badge.label}
+                    </span>
+                  ) : null}
+                  {unread ? (
+                    <span
+                      className={styles.unreadDot}
+                      role="img"
+                      aria-label={t("session.unread", "Unread activity")}
+                    />
+                  ) : null}
+                </span>
+              ) : null}
             </span>
           </button>
           <button

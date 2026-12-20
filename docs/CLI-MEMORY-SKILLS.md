@@ -1,0 +1,103 @@
+# CLI memory and skill growth
+
+Dirgha supports a project memory file, opt-in cross-session auto-memory,
+skill distillation from sessions, and a memory curator.
+
+## Project memory file
+
+At boot, Dirgha walks up from the working directory looking for the first
+project memory file in this precedence order:
+
+1. `DIRGHA.md`
+2. `CLAUDE.md`
+3. `AGENTS.md`
+
+The nearest directory wins; within a directory the order above applies. The
+selected file is injected into the system prompt as `<project_primer>` and
+capped at 8 KB. This is compatible with repositories that already keep
+`AGENTS.md` or `CLAUDE.md` instructions.
+
+Read and append it from the CLI or REPL:
+
+```bash
+dirgha memory project path
+dirgha memory project show
+dirgha memory project append "- Run focused tests before committing."
+```
+
+```
+/memory project show
+/memory project append "- Run focused tests before committing."
+```
+
+When no project memory file exists, `append` creates `AGENTS.md` in the
+current directory. Existing files are appended to, never overwritten.
+
+## Opt-in auto-memory across sessions
+
+Auto-memory is **off by default**. Enable it in `~/.dirgha/config.json`:
+
+```json
+{ "autoMemory": true }
+```
+
+or for one environment with `DIRGHA_AUTO_MEMORY=1`. `DIRGHA_AUTO_MEMORY=0`
+forces it off.
+
+When enabled, each completed turn records a compact note under
+`~/.dirgha/auto-memory/<project-key>.md` (keyed by the resolved working
+directory). A fresh session in the same project loads the notes into the
+system prompt as `<auto_memory>`. Consecutive duplicate notes are collapsed
+and the file keeps the newest 100 entries.
+
+When disabled, reads return nothing and writes are no-ops: no auto-memory
+directory or file is created.
+
+## `/learn` — distill a skill
+
+`/learn` turns a session transcript or fixture into a standard skill
+directory that the existing loader discovers:
+
+```
+/learn <name> [description]
+/learn <name> --from <json|jsonl|text-file>
+/learn <name> --session <id>
+/learn <name> --description "<text>" --keywords a,b [--user] [--force]
+```
+
+Project scope writes `.dirgha/skills/<name>/SKILL.md`; `--user` writes
+`~/.dirgha/skills/<name>/SKILL.md`. The generated file has loader-compatible
+frontmatter (`name`, `description`, `version`, `platforms`,
+`triggers.keywords`) and a body with when-to-use, steps, notes and
+verification sections.
+
+The shipped offline fixture `datasets/eval/skill-learn.json` verifies that a
+`/learn`-distilled skill directory passes the eval harness:
+
+```bash
+npx vitest run --config vitest.offline.config.ts src/skills/__tests__/learn.test.ts
+```
+
+## `/curator` — prune and merge memory entries
+
+```
+/curator                         Preview prune/merge (dry run)
+/curator --apply                 Apply the previewed changes
+/curator --scope store|auto|all  Limit which memory surface is curated
+```
+
+`/curator` inspects the long-term memory store at `~/.dirgha/memory` and the
+project auto-memory file. It removes empty entries and merges duplicates
+(matching normalized body, title or description), preserving unique body
+lines and keeping the newest entry. The default is a dry-run preview; files
+are only modified when `--apply` is passed.
+
+## Tests
+
+```bash
+npx vitest run --config vitest.offline.config.ts \
+  src/context/__tests__/memory-skills.test.ts \
+  src/skills/__tests__/learn.test.ts \
+  src/cli/slash/__tests__/curator.test.ts
+npx tsc --noEmit -p tsconfig.json
+```

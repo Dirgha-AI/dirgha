@@ -1480,37 +1480,455 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX IF NOT EXISTS avatar_relay_slots_workspace_idx
     ON avatar_relay_slots(workspace_id, relay_id);
   `,
+  `
+  -- Durable side-effect outbox and idempotency keys. Additive and forward-only.
+  --
+  -- Idempotency keys are stored only as SHA-256 hashes scoped to the workspace
+  -- (never the raw caller key). A completed row carries the prior result until
+  -- expires_at; a pending row carries a lease so a crashed worker's claim can
+  -- be taken over after lease_expires_at. The statements use portable SQL
+  -- (composite PRIMARY KEY, UNIQUE, ON CONFLICT DO NOTHING, ISO-8601 TEXT
+  -- timestamps) so a Postgres adapter can reuse the same shape with $n binds.
+  CREATE TABLE IF NOT EXISTS idempotency_keys (
+    workspace_id     TEXT NOT NULL,
+    scope            TEXT NOT NULL,
+    key_hash         TEXT NOT NULL,
+    request_hash     TEXT NOT NULL,
+    status           TEXT NOT NULL CHECK (status IN ('pending','completed')),
+    lease_expires_at TEXT,
+    response_json    TEXT,
+    expires_at       TEXT NOT NULL,
+    created_at       TEXT NOT NULL,
+    updated_at       TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, scope, key_hash)
+  );
+  CREATE INDEX IF NOT EXISTS idempotency_keys_expires_idx ON idempotency_keys(expires_at);
+
+  CREATE TABLE IF NOT EXISTS durable_outbox (
+    id                   TEXT PRIMARY KEY,
+    workspace_id         TEXT NOT NULL,
+    run_id               TEXT REFERENCES automation_runs(id) ON DELETE SET NULL,
+    kind                 TEXT NOT NULL,
+    idempotency_key_hash TEXT NOT NULL,
+    payload_json         TEXT NOT NULL DEFAULT '{}',
+    status               TEXT NOT NULL DEFAULT 'pending'
+      CHECK (status IN ('pending','processing','delivered','failed')),
+    attempts             INTEGER NOT NULL DEFAULT 0,
+    max_attempts         INTEGER NOT NULL DEFAULT 5,
+    available_at         TEXT NOT NULL,
+    lease_owner          TEXT,
+    lease_token_hash     TEXT,
+    lease_expires_at     TEXT,
+    last_error           TEXT,
+    result_json          TEXT,
+    created_at           TEXT NOT NULL,
+    updated_at           TEXT NOT NULL,
+    delivered_at         TEXT,
+    UNIQUE (workspace_id, idempotency_key_hash)
+  );
+  CREATE INDEX IF NOT EXISTS durable_outbox_claim_idx
+    ON durable_outbox(status, available_at, created_at);
+  CREATE INDEX IF NOT EXISTS durable_outbox_workspace_idx
+    ON durable_outbox(workspace_id, status, created_at);
+  `,
+  `
+  -- Avatars Wave 4 (connected devices): widen the computer registry into a
+  -- device registry with device kinds, canonical states, structured
+  -- capabilities, owner scoping, leases and sanitized connection references.
+  -- Existing rows are preserved; legacy 'ready' becomes 'online'.
+  CREATE TABLE avatar_computers_v4 (
+    id                 TEXT PRIMARY KEY,
+    workspace_id       TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    avatar_id          TEXT NOT NULL REFERENCES avatars(id) ON DELETE CASCADE,
+    owner_id           TEXT,
+    label              TEXT NOT NULL,
+    kind               TEXT NOT NULL DEFAULT 'worktree'
+      CHECK (kind IN ('worktree','local','docker','remote','laptop','workstation','server','gpu','robot')),
+    status             TEXT NOT NULL DEFAULT 'offline'
+      CHECK (status IN ('offline','online','busy','takeover','revoked')),
+    root_path          TEXT,
+    capabilities_json  TEXT NOT NULL DEFAULT '[]',
+    arch               TEXT,
+    gpu                TEXT,
+    tools_json         TEXT NOT NULL DEFAULT '[]',
+    last_seen_at       TEXT,
+    lease_owner        TEXT,
+    lease_expires_at   TEXT,
+    takeover_by        TEXT,
+    takeover_at        TEXT,
+    revoked_at         TEXT,
+    connection_json    TEXT,
+    created_at         TEXT NOT NULL,
+    updated_at         TEXT NOT NULL
+  );
+  INSERT INTO avatar_computers_v4
+    (id, workspace_id, avatar_id, owner_id, label, kind, status, root_path,
+     capabilities_json, arch, gpu, tools_json, last_seen_at, lease_owner,
+     lease_expires_at, takeover_by, takeover_at, revoked_at, connection_json,
+     created_at, updated_at)
+  SELECT id, workspace_id, avatar_id, NULL, label, kind,
+         CASE status WHEN 'ready' THEN 'online' ELSE status END,
+         root_path, capabilities_json, NULL, NULL, '[]', last_seen_at, NULL,
+         NULL, takeover_by, takeover_at, NULL, NULL, created_at, updated_at
+    FROM avatar_computers;
+  DROP TABLE avatar_computers;
+  ALTER TABLE avatar_computers_v4 RENAME TO avatar_computers;
+  CREATE INDEX IF NOT EXISTS avatar_computers_avatar_idx
+    ON avatar_computers(workspace_id, avatar_id, created_at);
+  `,
+  `
+  -- Durable waits and signals for automation runs: a run can park in a
+  -- waiting state with a named signal or approval wait, resume without
+  -- consuming an attempt, and receive idempotent signals. The run table is
+  -- rebuilt because SQLite cannot widen a CHECK constraint in place; the
+  -- migration runner disables foreign keys with legacy ALTER semantics so
+  -- dependent tables keep pointing at the rebuilt table.
+  ALTER TABLE automation_runs RENAME TO automation_runs_legacy;
+
+  CREATE TABLE automation_runs (
+    id            TEXT PRIMARY KEY,
+    automation_id TEXT NOT NULL REFERENCES automations(id) ON DELETE CASCADE,
+    workspace_id  TEXT NOT NULL,
+    status        TEXT NOT NULL CHECK (status IN ('queued','running','waiting','succeeded','failed','skipped','cancelled')),
+    "trigger"     TEXT NOT NULL CHECK ("trigger" IN ('schedule','manual','webhook')),
+    run_id        TEXT,
+    error         TEXT,
+    created_at    TEXT NOT NULL,
+    started_at    TEXT,
+    finished_at   TEXT,
+    attempt       INTEGER NOT NULL DEFAULT 0,
+    max_attempts  INTEGER NOT NULL DEFAULT 3,
+    lease_owner   TEXT,
+    lease_token_hash TEXT,
+    lease_expires_at TEXT,
+    heartbeat_at  TEXT,
+    next_attempt_at TEXT,
+    checkpoint_json TEXT,
+    checkpoint_seq INTEGER NOT NULL DEFAULT 0,
+    updated_at    TEXT,
+    relay_leg_id  TEXT,
+    resume_without_attempt INTEGER NOT NULL DEFAULT 0,
+    wait_result_json TEXT
+  );
+
+  INSERT INTO automation_runs (
+    id, automation_id, workspace_id, status, "trigger", run_id, error,
+    created_at, started_at, finished_at, attempt, max_attempts, lease_owner,
+    lease_token_hash, lease_expires_at, heartbeat_at, next_attempt_at,
+    checkpoint_json, checkpoint_seq, updated_at, relay_leg_id
+  )
+  SELECT
+    id, automation_id, workspace_id, status, "trigger", run_id, error,
+    created_at, started_at, finished_at, attempt, max_attempts, lease_owner,
+    lease_token_hash, lease_expires_at, heartbeat_at, next_attempt_at,
+    checkpoint_json, checkpoint_seq, updated_at, relay_leg_id
+  FROM automation_runs_legacy;
+
+  DROP TABLE automation_runs_legacy;
+
+  CREATE INDEX IF NOT EXISTS automation_runs_workspace_created_idx ON automation_runs(workspace_id, created_at);
+  CREATE INDEX IF NOT EXISTS automation_runs_automation_created_idx ON automation_runs(automation_id, created_at);
+  CREATE INDEX IF NOT EXISTS automation_runs_claim_idx ON automation_runs(workspace_id, status, next_attempt_at);
+  CREATE INDEX IF NOT EXISTS automation_runs_relay_leg_idx ON automation_runs(workspace_id, relay_leg_id);
+
+  CREATE TABLE IF NOT EXISTS automation_run_waits (
+    id            TEXT PRIMARY KEY,
+    run_id        TEXT NOT NULL REFERENCES automation_runs(id) ON DELETE CASCADE,
+    workspace_id  TEXT NOT NULL,
+    signal        TEXT NOT NULL,
+    kind          TEXT NOT NULL DEFAULT 'signal' CHECK (kind IN ('signal','approval')),
+    approval_id   TEXT,
+    status        TEXT NOT NULL DEFAULT 'waiting' CHECK (status IN ('waiting','resumed','expired','cancelled','refused')),
+    resolution    TEXT,
+    payload_json  TEXT NOT NULL DEFAULT '{}',
+    result_json   TEXT,
+    expires_at    TEXT NOT NULL,
+    created_at    TEXT NOT NULL,
+    resolved_at   TEXT
+  );
+  CREATE INDEX IF NOT EXISTS automation_run_waits_run_idx ON automation_run_waits(run_id, created_at);
+  CREATE INDEX IF NOT EXISTS automation_run_waits_workspace_idx ON automation_run_waits(workspace_id, status);
+  CREATE INDEX IF NOT EXISTS automation_run_waits_expiry_idx ON automation_run_waits(status, expires_at);
+  CREATE INDEX IF NOT EXISTS automation_run_waits_approval_idx ON automation_run_waits(workspace_id, approval_id);
+  CREATE UNIQUE INDEX IF NOT EXISTS automation_run_waits_active_idx ON automation_run_waits(run_id) WHERE status = 'waiting';
+
+  CREATE TABLE IF NOT EXISTS automation_run_signals (
+    id              TEXT PRIMARY KEY,
+    workspace_id    TEXT NOT NULL,
+    run_id          TEXT NOT NULL REFERENCES automation_runs(id) ON DELETE CASCADE,
+    wait_id         TEXT NOT NULL REFERENCES automation_run_waits(id) ON DELETE CASCADE,
+    signal          TEXT NOT NULL,
+    idempotency_key TEXT NOT NULL,
+    payload_json    TEXT NOT NULL DEFAULT '{}',
+    outcome         TEXT NOT NULL CHECK (outcome IN ('resumed','terminated','expired')),
+    created_at      TEXT NOT NULL,
+    UNIQUE (workspace_id, idempotency_key)
+  );
+  CREATE INDEX IF NOT EXISTS automation_run_signals_run_idx ON automation_run_signals(run_id, created_at);
+  `,
+  `
+  -- Avatars AV3: per-role model overrides on Avatars and a per-step cost
+  -- ledger keyed by avatar/run. Additive and forward-only.
+  ALTER TABLE avatars ADD COLUMN role_models_json TEXT NOT NULL DEFAULT '{}';
+
+  CREATE TABLE IF NOT EXISTS avatar_cost_ledger (
+    id             TEXT PRIMARY KEY,
+    workspace_id   TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    avatar_id      TEXT,
+    run_id         TEXT,
+    session_id     TEXT,
+    role           TEXT NOT NULL DEFAULT 'writer',
+    model          TEXT NOT NULL,
+    provider       TEXT NOT NULL DEFAULT 'unknown',
+    input_tokens   INTEGER NOT NULL DEFAULT 0,
+    output_tokens  INTEGER NOT NULL DEFAULT 0,
+    cached_tokens  INTEGER NOT NULL DEFAULT 0,
+    cost_usd       REAL,
+    pricing        TEXT NOT NULL DEFAULT 'unknown'
+      CHECK (pricing IN ('known','free','estimated','unknown')),
+    created_at     TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS avatar_cost_ledger_workspace_idx
+    ON avatar_cost_ledger(workspace_id, created_at DESC);
+  CREATE INDEX IF NOT EXISTS avatar_cost_ledger_run_idx
+    ON avatar_cost_ledger(workspace_id, run_id);
+  CREATE INDEX IF NOT EXISTS avatar_cost_ledger_avatar_idx
+    ON avatar_cost_ledger(workspace_id, avatar_id);
+  `,
+  `
+  -- Dirgha Spend wiring: hierarchical team budgets and the relay leg spend
+  -- reservation binding. Additive and forward-only.
+  ALTER TABLE avatar_teams ADD COLUMN budget_cents INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE avatar_teams ADD COLUMN spent_cents INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE avatar_relay_legs ADD COLUMN spend_reservation_id TEXT;
+  CREATE INDEX IF NOT EXISTS avatar_relay_legs_spend_idx
+    ON avatar_relay_legs(workspace_id, spend_reservation_id);
+  `,
+  `
+  -- Priority/fairness scheduler (DI3): per-run priority and required runner
+  -- capabilities, per-automation defaults, and per-workspace scheduler
+  -- settings (weight, concurrency cap, weighted-fair virtual runtime and
+  -- starvation streak). Additive and forward-only.
+  ALTER TABLE automations ADD COLUMN priority INTEGER NOT NULL DEFAULT 1;
+  ALTER TABLE automations ADD COLUMN required_capabilities_json TEXT NOT NULL DEFAULT '[]';
+  ALTER TABLE automation_runs ADD COLUMN priority INTEGER NOT NULL DEFAULT 1;
+  ALTER TABLE automation_runs ADD COLUMN required_capabilities_json TEXT NOT NULL DEFAULT '[]';
+
+  CREATE INDEX IF NOT EXISTS automation_runs_scheduler_idx
+    ON automation_runs(workspace_id, status, priority DESC, created_at ASC);
+
+  CREATE TABLE IF NOT EXISTS workspace_scheduler_settings (
+    workspace_id          TEXT PRIMARY KEY REFERENCES workspaces(id) ON DELETE CASCADE,
+    weight                INTEGER NOT NULL DEFAULT 1 CHECK (weight >= 1),
+    max_concurrent_runs   INTEGER NOT NULL DEFAULT 0 CHECK (max_concurrent_runs >= 0),
+    virtual_runtime       REAL NOT NULL DEFAULT 0,
+    priority_streak       INTEGER NOT NULL DEFAULT 0 CHECK (priority_streak >= 0),
+    updated_at            TEXT NOT NULL
+  );
+  `,
+  `
+  -- Avatars Wave 5: connector event triggers. A webhook routine subscribes to
+  -- a connector provider; inbound provider events are signature-verified,
+  -- normalized, deduped per trigger+provider event id, and queued as one
+  -- automation run (with the normalized event in the run journal). The
+  -- signing secret is stored encrypted; only its hash is indexed. Additive
+  -- and forward-only.
+  CREATE TABLE IF NOT EXISTS automation_event_triggers (
+    id                        TEXT PRIMARY KEY,
+    automation_id             TEXT NOT NULL REFERENCES automations(id) ON DELETE CASCADE,
+    workspace_id              TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    provider                  TEXT NOT NULL
+      CHECK (provider IN ('gitlab','linear','jira','datadog','sentry','grafana')),
+    event_types_json          TEXT NOT NULL DEFAULT '[]',
+    signing_secret_ciphertext TEXT NOT NULL,
+    signing_secret_hash       TEXT NOT NULL,
+    enabled                   INTEGER NOT NULL DEFAULT 1,
+    created_by                TEXT NOT NULL,
+    created_at                TEXT NOT NULL,
+    updated_at                TEXT NOT NULL,
+    UNIQUE (automation_id, provider)
+  );
+  CREATE INDEX IF NOT EXISTS automation_event_triggers_workspace_idx
+    ON automation_event_triggers(workspace_id, provider);
+
+  CREATE TABLE IF NOT EXISTS automation_event_deliveries (
+    id                  TEXT PRIMARY KEY,
+    trigger_id          TEXT NOT NULL REFERENCES automation_event_triggers(id) ON DELETE CASCADE,
+    workspace_id        TEXT NOT NULL,
+    provider            TEXT NOT NULL,
+    provider_event_id   TEXT NOT NULL,
+    internal_event_type TEXT NOT NULL,
+    payload_digest      TEXT NOT NULL,
+    automation_run_id   TEXT,
+    received_at         TEXT NOT NULL,
+    UNIQUE (trigger_id, provider_event_id)
+  );
+  CREATE INDEX IF NOT EXISTS automation_event_deliveries_workspace_idx
+    ON automation_event_deliveries(workspace_id, received_at);
+  `,
+  `
+  -- UN4: canonical approval fields, idempotent decisions, step-up metadata,
+  -- cancellation, and the append-only approval audit chain. Additive only.
+  ALTER TABLE approvals ADD COLUMN kind TEXT NOT NULL DEFAULT 'tool_action';
+  ALTER TABLE approvals ADD COLUMN risk_level TEXT NOT NULL DEFAULT 'medium';
+  ALTER TABLE approvals ADD COLUMN resource_summary TEXT;
+  ALTER TABLE approvals ADD COLUMN diff_ref TEXT;
+  ALTER TABLE approvals ADD COLUMN context_ref TEXT;
+  ALTER TABLE approvals ADD COLUMN requester_kind TEXT NOT NULL DEFAULT 'agent';
+  ALTER TABLE approvals ADD COLUMN requester_label TEXT;
+  ALTER TABLE approvals ADD COLUMN step_up_required INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE approvals ADD COLUMN step_up_methods_json TEXT;
+  ALTER TABLE approvals ADD COLUMN decision_idempotency_key TEXT;
+  ALTER TABLE approvals ADD COLUMN decision_step_up_json TEXT;
+  ALTER TABLE approvals ADD COLUMN cancelled_at TEXT;
+  ALTER TABLE approvals ADD COLUMN cancelled_by TEXT;
+  ALTER TABLE approvals ADD COLUMN cancel_reason TEXT;
+  ALTER TABLE approvals ADD COLUMN cancel_idempotency_key TEXT;
+  ALTER TABLE approvals ADD COLUMN audit_ref TEXT;
+  ALTER TABLE approvals ADD COLUMN receipt_ref TEXT;
+  ALTER TABLE approvals ADD COLUMN record_digest TEXT;
+  CREATE INDEX IF NOT EXISTS approvals_workspace_kind_idx ON approvals(workspace_id, kind);
+
+  CREATE TABLE IF NOT EXISTS approval_audit (
+    id              TEXT PRIMARY KEY,
+    workspace_id    TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    approval_id     TEXT NOT NULL,
+    action          TEXT NOT NULL CHECK (action IN ('approve','deny','cancel','expire')),
+    actor           TEXT NOT NULL,
+    decision_status TEXT NOT NULL,
+    reason          TEXT,
+    idempotency_key TEXT,
+    audit_ref       TEXT NOT NULL,
+    receipt_ref     TEXT,
+    payload_json    TEXT NOT NULL,
+    prev_hash       TEXT NOT NULL,
+    entry_hash      TEXT NOT NULL,
+    created_at      TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS approval_audit_workspace_idx
+    ON approval_audit(workspace_id, created_at);
+  CREATE INDEX IF NOT EXISTS approval_audit_approval_idx
+    ON approval_audit(approval_id, created_at);
+  CREATE TRIGGER IF NOT EXISTS approval_audit_append_only_update
+  BEFORE UPDATE ON approval_audit
+  BEGIN
+    SELECT RAISE(ABORT, 'approval audit is append-only');
+  END;
+  CREATE TRIGGER IF NOT EXISTS approval_audit_append_only_delete
+  BEFORE DELETE ON approval_audit
+  BEGIN
+    SELECT RAISE(ABORT, 'approval audit is append-only');
+  END;
+  `,
+  `
+  -- Shared projects / multiplayer (AV14): presence with expiry, threaded
+  -- comments on Avatar/relay runs and steps, queued steer messages and an
+  -- append-only audit log. Every row is workspace-scoped. Additive and
+  -- forward-only.
+  CREATE TABLE IF NOT EXISTS shared_project_comments (
+    id             TEXT PRIMARY KEY,
+    workspace_id   TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    run_id         TEXT NOT NULL REFERENCES automation_runs(id) ON DELETE CASCADE,
+    target_kind    TEXT NOT NULL CHECK (target_kind IN ('run','step')),
+    step_id        TEXT,
+    reply_to       TEXT,
+    body           TEXT NOT NULL,
+    author_user_id TEXT NOT NULL,
+    created_at     TEXT NOT NULL,
+    updated_at     TEXT,
+    edited_at      TEXT,
+    deleted_at     TEXT,
+    deleted_by     TEXT
+  );
+  CREATE INDEX IF NOT EXISTS shared_project_comments_workspace_idx
+    ON shared_project_comments(workspace_id, created_at DESC);
+  CREATE INDEX IF NOT EXISTS shared_project_comments_run_idx
+    ON shared_project_comments(run_id, created_at ASC);
+
+  CREATE TABLE IF NOT EXISTS shared_project_steers (
+    id             TEXT PRIMARY KEY,
+    workspace_id   TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    run_id         TEXT NOT NULL REFERENCES automation_runs(id) ON DELETE CASCADE,
+    body           TEXT NOT NULL,
+    author_user_id TEXT NOT NULL,
+    status         TEXT NOT NULL DEFAULT 'queued'
+      CHECK (status IN ('queued','delivered','cancelled')),
+    created_at     TEXT NOT NULL,
+    delivered_at   TEXT,
+    delivered_by   TEXT,
+    cancelled_at   TEXT
+  );
+  CREATE INDEX IF NOT EXISTS shared_project_steers_run_idx
+    ON shared_project_steers(workspace_id, run_id, created_at ASC);
+
+  CREATE TABLE IF NOT EXISTS shared_project_presence (
+    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    user_id      TEXT NOT NULL,
+    surface      TEXT NOT NULL CHECK (surface IN ('desktop','web','cli','mobile')),
+    target_kind  TEXT NOT NULL CHECK (target_kind IN ('project','run')),
+    target_id    TEXT NOT NULL DEFAULT '',
+    last_seen_at TEXT NOT NULL,
+    expires_at   TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, user_id, surface, target_kind, target_id)
+  );
+  CREATE INDEX IF NOT EXISTS shared_project_presence_workspace_idx
+    ON shared_project_presence(workspace_id, expires_at);
+
+  CREATE TABLE IF NOT EXISTS shared_project_audit (
+    id             TEXT PRIMARY KEY,
+    workspace_id   TEXT NOT NULL,
+    actor_user_id  TEXT,
+    actor_email    TEXT,
+    action         TEXT NOT NULL,
+    target_kind    TEXT NOT NULL,
+    target_id      TEXT,
+    data_json      TEXT NOT NULL DEFAULT '{}',
+    created_at     TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS shared_project_audit_workspace_idx
+    ON shared_project_audit(workspace_id, created_at DESC);
+  CREATE TRIGGER IF NOT EXISTS shared_project_audit_append_only_update
+  BEFORE UPDATE ON shared_project_audit
+  BEGIN
+    SELECT RAISE(ABORT, 'shared project audit is append-only');
+  END;
+  CREATE TRIGGER IF NOT EXISTS shared_project_audit_append_only_delete
+  BEFORE DELETE ON shared_project_audit
+  BEGIN
+    SELECT RAISE(ABORT, 'shared project audit is append-only');
+  END;
+  `,
 ];
 
 export function migrate(db: DatabaseSync): void {
   const row = db.prepare("PRAGMA user_version").get() as { user_version?: number } | undefined;
   const current = Number(row?.user_version ?? 0);
+  if (current >= MIGRATIONS.length) return;
   const fkRow = db.prepare("PRAGMA foreign_keys").get() as { foreign_keys?: number } | undefined;
   const fkWasOn = Number(fkRow?.foreign_keys ?? 0) === 1;
-  for (let version = current; version < MIGRATIONS.length; version += 1) {
-    const sql = MIGRATIONS[version] as string;
-    const foreignKeysOff = sql.startsWith("-- @foreign-keys-off");
-    if (foreignKeysOff) db.exec("PRAGMA foreign_keys = OFF");
-    db.exec("BEGIN");
-    try {
-      db.exec(sql);
-      if (foreignKeysOff) {
+  // Table-rebuild migrations rename and drop tables; foreign keys must be off
+  // outside the transaction and legacy ALTER semantics keep dependent tables
+  // pointing at the final table name. `PRAGMA foreign_key_check` guards commit.
+  if (fkWasOn) db.exec("PRAGMA foreign_keys = OFF");
+  db.exec("PRAGMA legacy_alter_table = ON");
+  try {
+    for (let version = current; version < MIGRATIONS.length; version += 1) {
+      db.exec("BEGIN");
+      try {
+        db.exec(MIGRATIONS[version] as string);
         const violations = db.prepare("PRAGMA foreign_key_check").all();
         if (violations.length > 0) {
-          throw new Error(`Migration ${version + 1} left ${violations.length} foreign key violation(s)`);
+          throw new Error(`migration ${version + 1} failed foreign_key_check`);
         }
-      }
-      db.exec(`PRAGMA user_version = ${version + 1}`);
-      db.exec("COMMIT");
-    } catch (error) {
-      try {
+        db.exec(`PRAGMA user_version = ${version + 1}`);
+        db.exec("COMMIT");
+      } catch (error) {
         db.exec("ROLLBACK");
-      } catch {
-        // transaction already closed
+        throw error;
       }
-      throw error;
-    } finally {
-      if (foreignKeysOff) db.exec(`PRAGMA foreign_keys = ${fkWasOn ? "ON" : "OFF"}`);
     }
+  } finally {
+    db.exec("PRAGMA legacy_alter_table = OFF");
+    if (fkWasOn) db.exec("PRAGMA foreign_keys = ON");
   }
 }

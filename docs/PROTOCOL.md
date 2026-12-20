@@ -43,6 +43,11 @@ plugin policy, checkpoints, and workflow behavior do not change:
 - `plugins/list`, `plugins/add`, `plugins/set-enabled`, `plugins/remove`
 - `checkpoint/list`, `checkpoint/read`, `checkpoint/restore`, `checkpoint/delete`
 - `git/apply-hunk` (single-hunk review; uses upstream `git/diff`, `file/read`, `file/write`)
+- `git/branch/list`, `git/branch/checkout` — local branch listing and switch,
+  run with `safe_git` hardening; checkout requires a trusted workspace.
+- `git/pull-request/list`, `git/pull-request/files` — pull requests and their
+  changed files, read from the repository's GitHub `origin` remote. A missing
+  remote or a refused read returns `available: false` (never fabricated data).
 - `savvy/status`, `savvy/set-enabled` — read and write the CLI's
   `savvy.enabled` preference in `~/.dirgha/config.json` (the sidecar's
   isolated upstream home does not hold it). Detection is read-only; Desktop
@@ -81,9 +86,9 @@ the declared inventory; or when dispositions overlap.
 
 | Set | Count |
 |---|---:|
-| `declared` | 118 |
-| `called` | 83 |
-| `implemented` | 18 |
+| `declared` | 122 |
+| `called` | 87 |
+| `implemented` | 22 |
 | `upstream_delegated` | 70 |
 | `explicitly_unsupported` | 0 |
 | `called_not_implemented` | 0 |
@@ -109,12 +114,13 @@ guard scope and therefore reports those two lifecycle methods in
 interfaces; `--check` exempts exactly those two lifecycle keys from the
 undeclared-disposition gate.
 
-**implemented (18):** `artifact/list`, `artifact/read`,
+**implemented (22):** `artifact/list`, `artifact/read`,
 `browser/proof/list`, `browser/proof/read`, `checkpoint/delete`,
 `checkpoint/list`, `checkpoint/read`, `checkpoint/restore`,
-`git/apply-hunk`, `initialize`, `plugins/add`, `plugins/list`,
-`plugins/remove`, `plugins/set-enabled`, `savvy/set-enabled`, `savvy/status`,
-`shutdown`, `workflow/start`.
+`git/apply-hunk`, `git/branch/checkout`, `git/branch/list`,
+`git/pull-request/files`, `git/pull-request/list`, `initialize`,
+`plugins/add`, `plugins/list`, `plugins/remove`, `plugins/set-enabled`,
+`savvy/set-enabled`, `savvy/status`, `shutdown`, `workflow/start`.
 
 **upstream_delegated (70):** `approval/respond`, `automation/create`,
 `automation/list`, `automation/remove`, `automation/run`, `automation/runs`,

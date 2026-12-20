@@ -5,6 +5,7 @@
  */
 export { CalibrationStore } from "./calibration-store.js";
 export { ResourceScheduler } from "./resource-scheduler.js";
+export { JobScheduler, } from "./job-scheduler.js";
 export { InventoryStore, } from "./inventory-store.js";
 export { WorkcellRegistry } from "./workcell-registry.js";
 export { TenantRegistry, validateSiteRecord, validateTenantRecord, } from "./tenancy.js";

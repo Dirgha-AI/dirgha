@@ -1,0 +1,26 @@
+{
+  "kind": "dirgha.formal-task.v1",
+  "id": "lock-mutual-exclusion",
+  "title": "Mutual exclusion lock",
+  "property": {
+    "kind": "concurrency",
+    "name": "mutual_exclusion",
+    "description": "The lock never reaches the error state while held"
+  },
+  "model": {
+    "initial": "idle",
+    "states": ["idle", "locked", "error"],
+    "transitions": [
+      { "from": "idle", "to": "locked", "label": "acquire" },
+      { "from": "locked", "to": "error", "label": "acquire_again" },
+      { "from": "locked", "to": "idle", "label": "release" }
+    ],
+    "forbiddenStates": ["error"]
+  },
+  "fix": {
+    "summary": "Reject a second acquire while the lock is held",
+    "files": {
+      "lock.ts": "export class Lock {\n  private held = false;\n\n  acquire(): boolean {\n    if (this.held) return false;\n    this.held = true;\n    return true;\n  }\n\n  release(): void {\n    this.held = false;\n  }\n}\n"
+    }
+  }
+}

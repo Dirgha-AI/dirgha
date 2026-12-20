@@ -16,6 +16,7 @@ import type {
 } from "../kernel/types.js";
 import type { SandboxAdapter } from "../safety/sandbox/iface.js";
 import type { SandboxPolicy } from "../safety/sandbox/policy.js";
+import type { Runner } from "../runner/iface.js";
 
 export type { SandboxMode, SandboxPolicy } from "../safety/sandbox/policy.js";
 import type { SandboxMode } from "../safety/sandbox/policy.js";
@@ -35,6 +36,10 @@ export interface ToolContext {
    *  in which case tools derive it from `sandboxMode` via
    *  `policyFromContext` (network denied unless the policy opted in). */
   sandboxPolicy?: SandboxPolicy;
+  /** Optional durable runner (UN7). Present only when the caller injected
+   *  one or DIRGHA_DURABLE_RUNNER=1; tools fall back to their normal path
+   *  when absent. */
+  runner?: Runner;
   /** True when the user has enabled YOLO mode (autoApprove all tools).
    *  fs-* tools relax the workspace-path check when this is true AND
    *  sandboxMode is 'off'. */

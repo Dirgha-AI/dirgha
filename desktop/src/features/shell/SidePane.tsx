@@ -6,6 +6,7 @@ import type {
   Artifact,
   FileEntry,
   Item,
+  SettingsSnapshot,
   Thread,
   Turn,
   WorkflowRun,
@@ -14,9 +15,9 @@ import type {
   DesktopInspectorTab,
   DesktopSidePaneTab,
 } from "../../app/useDesktopUi";
-import { confirmAction } from "../../platform/confirmAction";
 import type { ClientRuntime } from "../../rpc/contracts";
 import { InspectorView } from "../inspector/Inspector";
+import type { NextEditConfig } from "../nextEdit/useNextEdit";
 import { useCodeWorkbench } from "../workbench/useCodeWorkbench";
 import { FileViewer } from "./FileViewer";
 import { PathZoomBar, basenameOfPath } from "./PathZoomBar";
@@ -75,6 +76,8 @@ interface SidePaneProps {
   items: Item[];
   workflows: WorkflowRun[];
   artifacts: Artifact[];
+  settings?: SettingsSnapshot | null;
+  nextEdit?: NextEditConfig | null;
   selectedItemId: string | null;
   inspectorTab: DesktopInspectorTab;
   onSelectItem(itemId: string): void;
@@ -106,6 +109,8 @@ export function SidePane({
   items,
   workflows,
   artifacts,
+  settings,
+  nextEdit,
   selectedItemId,
   inspectorTab,
   onSelectItem,
@@ -121,10 +126,10 @@ export function SidePane({
   const { t } = useTranslation();
   const workbench = useCodeWorkbench(runtime, thread);
   const [zoomPath, setZoomPath] = useState("");
+  const filePath = workbench.file?.path ?? null;
   const dirty = Boolean(
     workbench.file && workbench.draft !== workbench.file.content,
   );
-  const filePath = workbench.file?.path ?? null;
 
   // A new Session starts browsing at its workspace root; opening a file
   // anywhere (inspector, changes, zoom bar) zooms the breadcrumb to it.
@@ -140,7 +145,7 @@ export function SidePane({
     [workbench.entries, zoomPath],
   );
 
-  const openFile = async (path: string): Promise<boolean> => {
+const openFile = async (path: string): Promise<boolean> => {
     if (dirty && workbench.file?.path === path) return true;
     if (
       dirty &&
@@ -237,6 +242,8 @@ export function SidePane({
             items={items}
             workflows={workflows}
             artifacts={artifacts}
+            settings={settings}
+            nextEdit={nextEdit}
             selectedItemId={selectedItemId}
             tab={inspectorTab}
             onSelectItem={onSelectItem}

@@ -56,6 +56,8 @@ async function main(): Promise<void> {
   // `keys set`, `login` still work so users can configure things without
   // the wizard blocking them.
   const rawArgs = argv.slice(2);
+  // `dirgha --modules` is a convenience alias for the `modules` subcommand.
+  if (rawArgs[0] === "--modules") rawArgs[0] = "modules";
   const isBareInvocation = rawArgs.length === 0;
   if (isBareInvocation) {
     const { checkFirstRun, showWelcomeWizard } =
@@ -140,6 +142,19 @@ async function main(): Promise<void> {
     // Deny wins when both switches are given: narrowing is the safe
     // direction for a network policy.
     process.env["DIRGHA_SANDBOX_NETWORK"] = "deny";
+  }
+if (flags.otel === true) {
+    // Opt-in local span export (offline file exporter by default).
+    process.env["DIRGHA_OBSERVABILITY"] = "1";
+  }
+  if (flags["no-animations"] === true) {
+    process.env["DIRGHA_ANIMATIONS"] = "0";
+  } else if (flags["animations"] === true) {
+    process.env["DIRGHA_ANIMATIONS"] = "1";
+    delete process.env["DIRGHA_REDUCE_MOTION"];
+  }
+  if (flags["debug-timing"] === true) {
+    process.env["DIRGHA_DEBUG_TIMING"] = "1";
   }
 
   // Stage 1 (startup services): BYOK hydration, update check, extension
@@ -456,8 +471,10 @@ async function main(): Promise<void> {
     await import("../safety/modules-config.js");
   const { createRuntimePermissionEngine } =
     await import("../safety/lokahi-runtime.js");
-  const { contextWindowFor, findPrice, resolveModelAlias } =
+  const { contextWindowFor, resolveModelAlias } =
     await import("../intelligence/prices.js");
+  const { resolveRoleModel } = await import("../intelligence/role-models.js");
+  const { appendStepCost } = await import("../intelligence/cost-ledger.js");
   const { ProviderRegistry } = await import("../providers/index.js");
   const { createSessionStore } = await import("../context/session.js");
   const { builtInTools, createToolExecutor, createToolRegistry } =
@@ -486,6 +503,8 @@ async function main(): Promise<void> {
   const { routeModel } = await import("../providers/dispatch.js");
   const { loadProjectPrimer, composeSystemPrompt } =
     await import("../context/primer.js");
+  const { loadAutoMemoryContext, makeTurnMemoryNote, recordAutoMemory } =
+    await import("../context/auto-memory.js");
   const { loadSoul } = await import("../context/soul.js");
   const { ledgerScope, renderLedgerContext } =
     await import("../context/ledger.js");
@@ -496,6 +515,9 @@ async function main(): Promise<void> {
   const { loadSkills } = await import("../skills/loader.js");
   const { matchSkills } = await import("../skills/matcher.js");
   const { injectSkills } = await import("../skills/runtime.js");
+  const { createTracerFromEnv, defaultCostLedgerPath } =
+    await import("../observability/config.js");
+  const { createCostLedger } = await import("../observability/ledger.js");
 
   const config = await loadConfig(cwd());
 
@@ -517,6 +539,22 @@ async function main(): Promise<void> {
   }
   config.profile = moduleRes.profile;
   config.modules = moduleRes.modules;
+
+  // Opt-in LSP: --lsp / --no-lsp override config; manager is disabled unless
+  // config.lsp.enabled is true. Notices are printed at most once per server.
+  if (flags.lsp === true) {
+    config.lsp = { ...(config.lsp ?? {}), enabled: true };
+  }
+  if (flags["no-lsp"] === true) {
+    config.lsp = { ...(config.lsp ?? {}), enabled: false };
+  }
+  const { configureLsp, renderLspContext, getLspManager } = await import(
+    "../lsp/index.js"
+  );
+  configureLsp(config.lsp, {
+    cwd: cwd(),
+    onNotice: (msg) => process.stderr.write(`${msg}\n`),
+  });
 
   const permissionEngine = createRuntimePermissionEngine({
     cwd: cwd(),
@@ -573,6 +611,25 @@ async function main(): Promise<void> {
     typeof flags["max-turns"] === "string"
       ? Number.parseInt(flags["max-turns"], 10)
       : config.maxTurns;
+  const numericFlag = (name: string): number | undefined => {
+    const raw = flags[name];
+    if (typeof raw !== "string") return undefined;
+    const n = Number(raw);
+    return Number.isFinite(n) && n >= 0 ? n : undefined;
+  };
+  const maxTokens = numericFlag("max-tokens");
+  const maxToolCalls = numericFlag("max-tool-calls");
+  const maxCostUsd = numericFlag("max-cost-usd");
+  const maxSandboxCalls = numericFlag("max-sandbox-calls");
+  const maxSandboxMs = numericFlag("max-sandbox-ms");
+  const budgetCaps = {
+    ...(maxTokens !== undefined ? { maxTokens } : {}),
+    ...(maxToolCalls !== undefined ? { maxToolCalls } : {}),
+    ...(maxCostUsd !== undefined ? { maxCostUsd } : {}),
+    ...(maxSandboxCalls !== undefined ? { maxSandboxCalls } : {}),
+    ...(maxSandboxMs !== undefined ? { maxSandboxMs } : {}),
+  };
+  const hasBudgetCaps = Object.keys(budgetCaps).length > 0;
 
   const providers = new ProviderRegistry();
   const sessions = createSessionStore();
@@ -789,6 +846,11 @@ async function main(): Promise<void> {
       const inkLedgerPromise = renderLedgerContext(ledgerScope("default"))
         .then((ctx) => ctx ?? undefined)
         .catch(() => undefined);
+      const inkLspPromise = renderLspContext(cwd(), {
+        ...(config.lsp?.maxFiles !== undefined
+          ? { maxFiles: config.lsp.maxFiles }
+          : {}),
+      }).catch(() => "");
       // Fire Ink mount immediately with a pending ledger promise.
       // runInkTUI resolves it inline before composing the system prompt.
       const { runInkTUI } = await import("../tui/ink/index.js");
@@ -801,8 +863,13 @@ async function main(): Promise<void> {
         systemPrompt: system,
         slashCommands,
         ledgerContext: inkLedgerPromise,
+        lspContext: inkLspPromise,
       });
       await inkPromise;
+      await Promise.race([
+        getLspManager().shutdown(),
+        new Promise((r) => setTimeout(r, 1500)),
+      ]).catch(() => {});
     } else {
       taskDelegatorRef.current = new SubagentDelegator({
         registry,
@@ -820,6 +887,10 @@ async function main(): Promise<void> {
         systemPrompt: system,
         taskDelegatorRef,
       });
+      await Promise.race([
+        getLspManager().shutdown(),
+        new Promise((r) => setTimeout(r, 1500)),
+      ]).catch(() => {});
     }
     return;
   }
@@ -845,35 +916,36 @@ async function main(): Promise<void> {
   // Register in unified state index (fire-and-forget, never blocks).
   void registerSession(sessionId, model);
   const sessionTs = (): string => new Date().toISOString();
-  // Compute USD cost from the price catalogue so persisted usage entries
-  // and `dirgha stats` aren't always $0.00. Provider id is resolved from
-  // the model id via the dispatch router (same routing the agent loop
-  // uses, so the price lookup matches the actual provider).
-  const providerId = routeModel(model);
-  const price = findPrice(providerId, model);
-  const computeCost = (
-    input: number,
-    output: number,
-    cached: number,
-  ): number =>
-    price
-      ? (input / 1_000_000) * price.inputPerM +
-        (output / 1_000_000) * price.outputPerM +
-        (cached / 1_000_000) * (price.cachedInputPerM ?? 0)
-      : 0;
+  let lastStepModel = model;
+  // Per-step ledger: `step_cost` carries the actual provider/model (including
+  // role overrides), token usage, and honest pricing status. Persist one
+  // session usage entry and one ledger row per step so totals reconcile.
   events.subscribe(async (ev) => {
     try {
-      if (ev.type === "usage") {
-        const cached = ev.cachedTokens ?? 0;
+      if (ev.type === "step_cost") {
+        lastStepModel = ev.model;
         await session.append({
           type: "usage",
           ts: sessionTs(),
           usage: {
             inputTokens: ev.inputTokens,
             outputTokens: ev.outputTokens,
-            cachedTokens: cached,
-            costUsd: computeCost(ev.inputTokens, ev.outputTokens, cached),
+            cachedTokens: ev.cachedTokens,
+            costUsd: ev.costUsd ?? 0,
           },
+        });
+        await appendStepCost({
+          sessionId,
+          threadId: sessionId,
+          step: ev.turnIndex,
+          role: ev.role,
+          provider: ev.provider,
+          model: ev.model,
+          inputTokens: ev.inputTokens,
+          outputTokens: ev.outputTokens,
+          cachedTokens: ev.cachedTokens,
+          costUsd: ev.costUsd,
+          pricing: ev.pricing,
         });
       }
     } catch {
@@ -934,8 +1006,8 @@ async function main(): Promise<void> {
       void appendAudit({
         kind: "turn-end",
         actor: sessionId,
-        summary: `model=${model} stop=${ev.stopReason} in=${ev.usage.inputTokens} out=${ev.usage.outputTokens}`,
-        model,
+        summary: `model=${lastStepModel} stop=${ev.stopReason} in=${ev.usage.inputTokens} out=${ev.usage.outputTokens}`,
+        model: lastStepModel,
         stopReason: ev.stopReason,
         usage: ev.usage,
       });
@@ -1016,11 +1088,22 @@ async function main(): Promise<void> {
   // the user's prompt. Interactive sessions still inject it because
   // the conversation context anchors the model on the actual goal.
   const ledgerCtx = await renderLedgerContext(ledgerScope("default"));
+  const lspCtx = await renderLspContext(cwd(), {
+    ...(config.lsp?.maxFiles !== undefined
+      ? { maxFiles: config.lsp.maxFiles }
+      : {}),
+  }).catch(() => "");
+  const autoMemoryCtx = await loadAutoMemoryContext({
+    enabled: config.autoMemory === true,
+    cwd: cwd(),
+  });
   const composedSystem = composeSystemPrompt({
     soul: soul.text,
     modePreamble: modePreamble(mode),
     primer: primer.primer,
+    autoMemoryContext: autoMemoryCtx,
     ledgerContext: ledgerCtx,
+    lspContext: lspCtx,
     userSystem: system,
   });
 
@@ -1080,6 +1163,15 @@ async function main(): Promise<void> {
   // implications the user must control.
   const activeModel = model;
   const provider = providers.forModel(model);
+  const plannerResolution = resolveRoleModel(
+    config.roleModels,
+    activeModel,
+    "planner",
+  );
+  const plannerProvider =
+    plannerResolution.source === "role"
+      ? providers.forModel(plannerResolution.model)
+      : provider;
   // Now that provider + activeModel are settled, instantiate the
   // delegator that the `task` tool delegate-shim references.
   taskDelegatorRef.current = new SubagentDelegator({
@@ -1099,8 +1191,8 @@ async function main(): Promise<void> {
   // long sessions runnable without 400-context-overflow errors.
   const baseCompactionTransform = createCompactionTransform({
     contextWindow: contextWindowFor(activeModel),
-    summarizer: provider,
-    summaryModel: activeModel,
+    summarizer: plannerProvider,
+    summaryModel: plannerResolution.model,
     session,
     history: messages,
     getLedger: () => progressLedger.snapshot(),
@@ -1135,6 +1227,8 @@ async function main(): Promise<void> {
   const userHooks = buildAgentHooksFromConfig(config);
   const composedHooks = composeHooks(enforceMode(mode), userHooks);
   const errorClassifier = createErrorClassifier();
+  const tracer = createTracerFromEnv();
+  const ledger = createCostLedger({ path: defaultCostLedgerPath() });
   const agentRun = runAgentLoop({
     sessionId,
     model: activeModel,
@@ -1144,15 +1238,20 @@ async function main(): Promise<void> {
     provider,
     fallbackModels: config.fallbackModels,
     providerFactory: (fbModel) => providers.forModel(fbModel),
+    roleModels: config.roleModels,
+    role: "writer",
     toolExecutor: executor,
     events,
     contextTransform: compactionTransform,
     contextLimit: contextWindowFor(activeModel),
     errorClassifier,
     autoApprove,
-    costCalculator: computeCost,
     session,
     progressLedger,
+    ...(hasBudgetCaps ? { budget: budgetCaps } : {}),
+    ...(tracer !== null ? { tracer } : {}),
+    ledger,
+    runId: sessionId,
     ...(composedHooks !== undefined ? { hooks: composedHooks } : {}),
   });
   // Governance cleanup covers success, provider errors, thrown failures and
@@ -1185,6 +1284,16 @@ async function main(): Promise<void> {
       /* swallow */
     }
   }
+  if (result.stopReason !== "error") {
+    try {
+      await recordAutoMemory(
+        { enabled: config.autoMemory === true, cwd: cwd() },
+        makeTurnMemoryNote(prompt, result.stopReason),
+      );
+    } catch {
+      /* auto-memory write failures must not break the turn */
+    }
+  }
   try {
     session.close();
     // Awaited, bounded teardown — then return and let the event loop drain.
@@ -1199,6 +1308,10 @@ async function main(): Promise<void> {
       mcpShutdown(),
       new Promise((r) => setTimeout(r, 2000)),
     ]);
+    await Promise.race([
+      getLspManager().shutdown(),
+      new Promise((r) => setTimeout(r, 1500)),
+    ]);
   } catch {
     /* best-effort */
   }
@@ -1210,6 +1323,13 @@ async function main(): Promise<void> {
   if (result.stopReason === "max_turns") {
     process.stderr.write(
       `\n[max-turns] Limit reached after ${result.turnCount} turns · resume: dirgha --resume ${sessionId} "<prompt>"\n`,
+    );
+    process.exitCode = 75;
+    return;
+  }
+  if (result.stopReason === "budget") {
+    process.stderr.write(
+      `\n[budget] ${result.budgetExceeded?.message ?? "Run budget cap exceeded"} · checkpoint saved: dirgha --resume ${sessionId} "<prompt>"\n`,
     );
     process.exitCode = 75;
     return;

@@ -49,6 +49,19 @@ import { loadToken } from "../integrations/device-auth.js";
 import { raceSignals } from "./abort-utils.js";
 import { isJsonParseFailure } from "../utils/json-repair.js";
 import { StableLoopGuard } from '../subagents/loop-guard.js';
+import { createSystemRuntime, type RunRuntime } from "./runtime.js";
+import { appendAudit } from "../audit/writer.js";
+import { findPrice } from "../intelligence/prices.js";
+import {
+  RunBudget,
+  isSandboxTool,
+  type BudgetViolation,
+  type RunBudgetCaps,
+} from "../observability/budget.js";
+import type { SpanHandle, Tracer } from "../observability/tracer.js";
+import type { CostLedger } from "../observability/ledger.js";
+import { resolveRoleModel, type AgentRole, type RoleModelMap } from "../intelligence/role-models.js";
+import { estimateStepCost } from "../intelligence/cost-ledger.js";
 import {
   messageText,
   type ProgressLedgerTracker,
@@ -117,12 +130,44 @@ export interface AgentLoopConfig {
    */
   providerFactory?: (modelId: string) => Provider;
   /**
+   * Optional per-role models (planner/writer/reviewer). The agent loop runs
+   * the writer role; an absent role entry falls back to `model`. Requires
+   * `providerFactory` when a role resolves to a different model.
+   */
+  roleModels?: RoleModelMap;
+  /** Role this loop executes. Defaults to "writer". */
+  role?: AgentRole;
+  /**
    * Optional session for per-turn crash-safe checkpointing. When provided,
    * each assistant message and each batch of tool results is appended to the
    * session immediately after it is produced, rather than waiting for the
    * caller to flush everything at the end of runAgentLoop.
    */
   session?: Session;
+  /**
+   * Injectable clock and RNG. Defaults to the wall clock. Replay and eval
+   * fixtures pass a deterministic runtime so timestamps, turn ids and
+   * durations are byte-identical across runs.
+   */
+  runtime?: RunRuntime;
+  /** Per-run hard budget caps. Checked before every provider and tool call. */
+  budget?: RunBudgetCaps;
+  /** Optional offline OTel-compatible span tracer. Omitted = no spans. */
+  tracer?: Tracer;
+  /** Optional per-run/per-session cost ledger. */
+  ledger?: CostLedger;
+  /** Optional run id for ledger/audit correlation. Defaults to sessionId. */
+  runId?: string;
+  /** Optional audit sink for budget escalation entries. */
+  auditSink?: (entry: {
+    ts: string;
+    kind: string;
+    actor?: string;
+    summary?: string;
+    [key: string]: unknown;
+  }) => void | Promise<void>;
+  /** Extra tool names treated as sandboxed for sandbox budget caps. */
+  sandboxToolNames?: readonly string[];
   /**
    * Optional anchored progress ledger tracker. When provided, the loop
    * deterministically records goal/constraints from user messages,
@@ -436,6 +481,7 @@ function _recoverMinimalContext(history: Message[]): Message[] {
 
 export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
   const events = cfg.events;
+  const runtime = cfg.runtime ?? createSystemRuntime();
   const history: Message[] = [...cfg.messages];
   const totals: UsageTotal = {
     inputTokens: 0,
@@ -447,6 +493,41 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
   const signal = cfg.signal ?? loopController.signal;
   cfg.signal = signal;
   const maxTurns = Math.max(1, Math.min(1000, cfg.maxTurns));
+  const runId = cfg.runId ?? cfg.sessionId;
+  const budget = cfg.budget ? new RunBudget(cfg.budget) : null;
+  let budgetViolation: BudgetViolation | null = null;
+  const tracer = cfg.tracer;
+  const runSpan: SpanHandle | undefined = tracer?.startSpan("dirgha.run", {
+    kind: "SPAN_KIND_INTERNAL",
+    attributes: {
+      "gen_ai.operation.name": "invoke_agent",
+      "gen_ai.system": cfg.provider.id,
+      "gen_ai.request.model": cfg.model,
+      "dirgha.session.id": cfg.sessionId,
+      "dirgha.run.id": runId,
+    },
+  });
+  const loopRole: AgentRole = cfg.role ?? "writer";
+  const baseModel = cfg.model;
+  const roleResolution = resolveRoleModel(cfg.roleModels, baseModel, loopRole);
+  let activeModel = roleResolution.model;
+  let activeProvider = cfg.provider;
+  if (roleResolution.source === "role" && roleResolution.model !== baseModel) {
+    if (cfg.providerFactory) {
+      activeProvider = cfg.providerFactory(roleResolution.model);
+    } else {
+      // Honest fallback: without a provider factory we cannot route the
+      // role-specific model, so keep the base model and surface the issue.
+      events.emit({
+        type: "error",
+        message: `Role model for ${loopRole} (${roleResolution.model}) ignored: providerFactory is not configured`,
+        reason: "role_model_provider_unavailable",
+        retryable: false,
+      });
+      activeModel = baseModel;
+      activeProvider = cfg.provider;
+    }
+  }
   let stopReason: StopReason = "end_turn";
   let turnCount = 0;
   let retriesForTurn = 0;
@@ -477,7 +558,7 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
   events.emit({
     type: "agent_start",
     sessionId: cfg.sessionId,
-    model: cfg.model,
+    model: activeModel,
   });
 
   if (cfg.progressLedger) {
@@ -527,11 +608,11 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
       // consecutive failovers, surface the failover so the TUI/caller
       // can prompt the user to switch. If a fallback chain is configured,
       // show the next entry as a suggestion.
-      if (turnIndex === 0 && isBlacklisted(cfg.provider.id, cfg.model)) {
+      if (turnIndex === 0 && isBlacklisted(activeProvider.id, activeModel)) {
         const nextFb = cfg.fallbackModels?.[_fallbackIndex];
         events.emit({
           type: "error",
-          message: `Model "${cfg.model}" is blacklisted after repeated failures`,
+          message: `Model "${activeModel}" is blacklisted after repeated failures`,
           reason: "failover",
           retryable: false,
           ...(nextFb ? { failoverModel: nextFb.model } : {}),
@@ -539,7 +620,7 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
       }
 
       turnCount = turnIndex + 1;
-      const turnId = `t${turnIndex}-${Date.now().toString(36)}`;
+      const turnId = `t${turnIndex}-${runtime.now().toString(36)}`;
       events.emit({ type: "turn_start", turnId, turnIndex });
 
       // Reset per-turn: each turn starts with a fresh compaction attempt budget
@@ -623,7 +704,7 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
           // SURVIVED compaction (or now() if the compacted history is empty).
           // Best-effort: don't block compaction on session write.
           if (cfg.session) {
-            const keptFrom = new Date().toISOString();
+            const keptFrom = runtime.iso();
             const droppedCount = history.length - compacted.length;
             void cfg.session.append({
               type: 'compaction',
@@ -671,6 +752,45 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
       }
 
       const streamEvents: AgentEvent[] = [];
+      // Hard budget gate: never issue another provider request once a cap
+      // is reached. Stop at the cap with a named reason, checkpoint, escalate.
+      const preProviderViolation = budget?.checkProviderRequest() ?? null;
+      if (preProviderViolation) {
+        stopReason = "budget";
+        budgetViolation = preProviderViolation;
+        events.emit({
+          type: "error",
+          message: preProviderViolation.message,
+          reason: "budget",
+          retryable: false,
+        });
+        events.emit({ type: "turn_end", turnId, stopReason });
+        await recordBudgetEscalation(cfg, preProviderViolation, history, budget, runId);
+        break;
+      }
+      const turnSpan: SpanHandle | undefined = tracer?.startSpan("dirgha.turn", {
+        kind: "SPAN_KIND_INTERNAL",
+        parent: runSpan,
+        attributes: {
+          "dirgha.turn.index": turnIndex,
+          "dirgha.turn.id": turnId,
+          "gen_ai.request.model": cfg.model,
+        },
+      });
+      const providerSpan: SpanHandle | undefined = tracer?.startSpan(
+        "dirgha.provider.request",
+        {
+          kind: "SPAN_KIND_CLIENT",
+          parent: turnSpan ?? runSpan,
+          attributes: {
+            "gen_ai.operation.name": "chat",
+            "gen_ai.system": cfg.provider.id,
+            "gen_ai.request.model": cfg.model,
+            "dirgha.turn.id": turnId,
+            "dirgha.session.id": cfg.sessionId,
+          },
+        },
+      );
       // Per-turn stream timeout: protects against provider hangs that
       // never send a terminal event. The loop signal (user Esc) still
       // takes precedence — a timeout fires only when the loop is not
@@ -685,8 +805,8 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
         ? raceSignals(signal, streamCtrl.signal)
         : { signal, cancel: () => {} };
       try {
-        const dispatchModel = resolveModelForDispatch(cfg.model);
-        for await (const ev of cfg.provider.stream({
+        const dispatchModel = resolveModelForDispatch(activeModel);
+        for await (const ev of activeProvider.stream({
           model: dispatchModel,
           messages: messagesForCall,
           tools: cfg.tools,
@@ -697,6 +817,12 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
           if (signal.aborted) break;
         }
       } catch (rawErr) {
+        const spanErrMsg =
+          rawErr instanceof Error ? rawErr.message : String(rawErr);
+        providerSpan?.setStatus("STATUS_CODE_ERROR", spanErrMsg);
+        providerSpan?.end();
+        turnSpan?.setStatus("STATUS_CODE_ERROR", spanErrMsg);
+        turnSpan?.end();
         // AbortError from our per-turn timeout is restructured as a clean
         // "stream timed out" error so the retry logic (PER_REASON_MAX_RETRIES)
         // picks it up as a retryable timeout.
@@ -714,25 +840,25 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
           signal.aborted;
         if (isAbort) {
           stopReason = "aborted";
-          recordRequest(cfg.provider.id, false, 0);
+          recordRequest(activeProvider.id, false, 0);
           events.emit({ type: "turn_end", turnId, stopReason });
           break;
         }
         const classified = cfg.errorClassifier?.classify(
           err,
-          cfg.provider.id,
-          cfg.model,
+          activeProvider.id,
+          activeModel,
         );
-        recordRequest(cfg.provider.id, false, 0);
+        recordRequest(activeProvider.id, false, 0);
         if (classified?.reason === "rate_limit")
-          recordRateLimit(cfg.provider.id);
+          recordRateLimit(activeProvider.id);
         // Suggest a known-good fallback model so the TUI can prompt the
         // user to switch instead of just dead-ending the turn. Only
         // fires for errors that look fixable by swapping models —
         // bad-id (400 "not a valid model"), deprecated, rate-limit,
         // or 5xx upstream failures.
         const errMsg = err instanceof Error ? err.message : String(err);
-        recordHealthFailure(cfg.provider.id, cfg.model, errMsg);
+        recordHealthFailure(activeProvider.id, activeModel, errMsg);
 
         // ── Auto-compaction on context-length errors ──────────────────────
         // When the provider says the conversation exceeds the model's context
@@ -836,7 +962,7 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
         const isModelNotFound =
           /not a valid model id|deprecated|model_not_found/i.test(errMsg);
         if (isModelNotFound) {
-          recordFailover(cfg.model);
+          recordFailover(activeModel);
         }
         events.emit({
           type: "error",
@@ -867,13 +993,13 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
             const fbEntry = cfg.fallbackModels[_fallbackIndex];
             _fallbackIndex++;
             // Skip if it's the same model we're already on (would loop the same error)
-            if (fbEntry.model !== cfg.model) {
+            if (fbEntry.model !== activeModel) {
               try {
                 const fbProvider = cfg.providerFactory(fbEntry.model);
                 // Swap the provider and model in-place so subsequent turns
                 // use the new backend.
-                (cfg as { provider: Provider; model: string }).provider = fbProvider;
-                (cfg as { provider: Provider; model: string }).model = fbEntry.model;
+                activeProvider = fbProvider;
+                activeModel = fbEntry.model;
                 // Reset per-turn retry state for the new provider
                 retriesForTurn = 0;
                 _historyRepairLevel = 0;
@@ -929,6 +1055,8 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
 
       // Abort via signal.aborted break (not thrown AbortError): treat identically.
       if (signal.aborted) {
+        providerSpan?.end();
+        turnSpan?.end();
         stopReason = "aborted";
         events.emit({ type: "turn_end", turnId, stopReason });
         break;
@@ -938,17 +1066,65 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
       totals.inputTokens += assembled.inputTokens;
       totals.outputTokens += assembled.outputTokens;
       totals.cachedTokens += assembled.cachedTokens;
-      recordRequest(cfg.provider.id, true, 0);
-      recordHealthSuccess(cfg.provider.id, cfg.model, 0);
+      recordRequest(activeProvider.id, true, 0);
+      recordHealthSuccess(activeProvider.id, activeModel, 0);
       retriesForTurn = 0;
       _historyRepairLevel = 0; // reset repair level after a clean successful turn
+      const priced = estimateStepCost(activeProvider.id, activeModel, {
+        inputTokens: assembled.inputTokens,
+        outputTokens: assembled.outputTokens,
+        cachedTokens: assembled.cachedTokens,
+      });
+      let stepCostUsd: number | null = priced.costUsd;
       if (cfg.costCalculator) {
-        totals.costUsd += cfg.costCalculator(
+        const customCost = cfg.costCalculator(
           assembled.inputTokens,
           assembled.outputTokens,
           assembled.cachedTokens,
         );
+        stepCostUsd = Number.isFinite(customCost) && customCost >= 0 ? customCost : null;
       }
+      totals.costUsd += stepCostUsd ?? 0;
+      events.emit({
+        type: "step_cost",
+        sessionId: cfg.sessionId,
+        turnIndex,
+        role: loopRole,
+        model: activeModel,
+        provider: activeProvider.id,
+        inputTokens: assembled.inputTokens,
+        outputTokens: assembled.outputTokens,
+        cachedTokens: assembled.cachedTokens,
+        costUsd: stepCostUsd,
+        pricing: priced.pricing,
+      });
+      budget?.recordUsage({
+        inputTokens: assembled.inputTokens,
+        outputTokens: assembled.outputTokens,
+        cachedTokens: assembled.cachedTokens,
+        costUsd: stepCostUsd ?? 0,
+      });
+      cfg.ledger?.record({
+        runId,
+        sessionId: cfg.sessionId,
+        provider: activeProvider.id,
+        model: activeModel,
+        inputTokens: assembled.inputTokens,
+        outputTokens: assembled.outputTokens,
+        cachedTokens: assembled.cachedTokens,
+      });
+      providerSpan?.setAttributes({
+        "gen_ai.usage.input_tokens": assembled.inputTokens,
+        "gen_ai.usage.output_tokens": assembled.outputTokens,
+        "gen_ai.usage.cached_tokens": assembled.cachedTokens,
+      });
+      providerSpan?.end();
+      turnSpan?.setAttributes({
+        "dirgha.turn.stop_reason": "completed",
+        "gen_ai.usage.input_tokens": assembled.inputTokens,
+        "gen_ai.usage.output_tokens": assembled.outputTokens,
+      });
+      turnSpan?.end();
       const toolUses = extractToolUses(assembled.message);
       // Always push the assistant message when there are tool calls — the
       // provider requires tool results to follow an assistant message with
@@ -961,8 +1137,24 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
         history.push(assembled.message);
         _localLoopGuard.observeMessage(assembled.message);
         if (cfg.session) {
-          void cfg.session.append({ type: "message", ts: new Date().toISOString(), message: assembled.message });
+          void cfg.session.append({ type: "message", ts: runtime.iso(), message: assembled.message });
         }
+      }
+      // Hard cap check right after usage is recorded: crossing a token/cost
+      // cap kills the run before any tool call or follow-up provider request.
+      const postProviderViolation = budget?.check("post_provider") ?? null;
+      if (postProviderViolation) {
+        stopReason = "budget";
+        budgetViolation = postProviderViolation;
+        events.emit({
+          type: "error",
+          message: postProviderViolation.message,
+          reason: "budget",
+          retryable: false,
+        });
+        events.emit({ type: "turn_end", turnId, stopReason });
+        await recordBudgetEscalation(cfg, postProviderViolation, history, budget, runId);
+        break;
       }
       try {
         cfg.loopDetector?.track({
@@ -993,11 +1185,48 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
         break;
       }
 
-      const toolResults = await executeToolCalls(
+      const toolOutcome = await executeToolCalls(
         toolUses,
         cfg,
         events,
+        budget,
+        tracer,
+        runSpan,
       );
+      const toolResults = toolOutcome.results;
+      if (toolOutcome.budgetViolation) {
+        budgetViolation = toolOutcome.budgetViolation;
+        // Persist the tool results we do have (including the synthetic
+        // blocked result) so the checkpoint keeps a valid tool_use/tool_result
+        // pairing for resume.
+        const historyLenBeforeBudget = history.length;
+        const appendedBudget = appendToolResults(
+          history,
+          toolResults.map((r) => ({
+            toolUseId: r.call.id,
+            content: r.result.content,
+            isError: r.result.isError,
+          })),
+        );
+        history.length = 0;
+        history.push(...appendedBudget);
+        if (cfg.session) {
+          const toolResultMessages = appendedBudget.slice(historyLenBeforeBudget);
+          for (const toolResultMsg of toolResultMessages) {
+            void cfg.session.append({ type: "message", ts: new Date().toISOString(), message: toolResultMsg });
+          }
+        }
+        stopReason = "budget";
+        events.emit({
+          type: "error",
+          message: toolOutcome.budgetViolation.message,
+          reason: "budget",
+          retryable: false,
+        });
+        events.emit({ type: "turn_end", turnId, stopReason });
+        await recordBudgetEscalation(cfg, toolOutcome.budgetViolation, history, budget, runId);
+        break;
+      }
       await observeProgress(cfg, {
         turn: turnIndex,
         assistantText: messageText(assembled.message),
@@ -1037,7 +1266,7 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
       if (cfg.session) {
         const toolResultMessages = appended.slice(historyLenBeforeResults);
         for (const toolResultMsg of toolResultMessages) {
-          void cfg.session.append({ type: "message", ts: new Date().toISOString(), message: toolResultMsg });
+          void cfg.session.append({ type: "message", ts: runtime.iso(), message: toolResultMsg });
         }
       }
 
@@ -1077,6 +1306,29 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
     }
   } finally {
     loopController.abort();
+    runSpan?.setAttributes({
+      "dirgha.stop_reason": stopReason,
+      "gen_ai.usage.input_tokens": totals.inputTokens,
+      "gen_ai.usage.output_tokens": totals.outputTokens,
+      "gen_ai.usage.cached_tokens": totals.cachedTokens,
+      "dirgha.usage.cost_usd": totals.costUsd,
+      ...(budgetViolation
+        ? {
+            "dirgha.budget.cap": budgetViolation.cap,
+            "dirgha.budget.used": budgetViolation.used,
+            "dirgha.budget.limit": budgetViolation.limit,
+          }
+        : {}),
+    });
+    runSpan?.setStatus(
+      stopReason === "error" || stopReason === "budget"
+        ? "STATUS_CODE_ERROR"
+        : "STATUS_CODE_OK",
+      stopReason === "budget" && budgetViolation
+        ? budgetViolation.message
+        : undefined,
+    );
+    runSpan?.end();
     events.emit({
       type: "agent_end",
       sessionId: cfg.sessionId,
@@ -1091,6 +1343,7 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
     stopReason,
     turnCount,
     sessionId: cfg.sessionId,
+    ...(budgetViolation ? { budgetExceeded: budgetViolation } : {}),
   };
 }
 
@@ -1110,11 +1363,47 @@ async function executeToolCalls(
   toolUses: ToolCall[],
   cfg: AgentLoopConfig,
   events: EventStream,
-): Promise<Array<{ call: ToolCall; result: ToolResult }>> {
+  budget: RunBudget | null = null,
+  tracer?: Tracer,
+  parentSpan?: SpanHandle,
+): Promise<{
+  results: Array<{ call: ToolCall; result: ToolResult }>;
+  budgetViolation?: BudgetViolation;
+}> {
+  const runtime = cfg.runtime ?? createSystemRuntime();
+  let violation: BudgetViolation | null = null;
+
+  const blockedResult = (
+    call: ToolCall,
+    input: unknown,
+    reason: BudgetViolation,
+  ): { call: ToolCall; result: ToolResult } => {
+    const result: ToolResult = {
+      content: `[BUDGET] ${reason.message}`,
+      isError: true,
+    };
+    events.emit({ type: "tool_exec_start", id: call.id, name: call.name, input });
+    events.emit({
+      type: "tool_exec_end",
+      id: call.id,
+      output: result.content,
+      isError: true,
+      durationMs: 0,
+    });
+    return { call: { ...call, input }, result };
+  };
+
   const run = async (
     call: ToolCall,
   ): Promise<{ call: ToolCall; result: ToolResult }> => {
     let input = call.input;
+    const sandboxCall = isSandboxTool(call.name, cfg.sandboxToolNames);
+    // Hard budget gate before the tool call (hooks, approvals, executor).
+    const preViolation = budget?.checkToolCall(sandboxCall) ?? null;
+    if (preViolation) {
+      violation = violation ?? preViolation;
+      return blockedResult(call, input, preViolation);
+    }
     if (isJsonParseFailure(input)) {
       const truncated = input.raw.length > 400 ? input.raw.slice(0, 400) + "…" : input.raw;
       const result: ToolResult = {
@@ -1266,11 +1555,32 @@ async function executeToolCalls(
       permissionApproved = true;
     }
 
+    // Re-check right before execution so concurrent/approval-delayed calls
+    // cannot slip past a cap reached while they were waiting.
+    const execViolation = budget?.checkToolCall(sandboxCall) ?? null;
+    if (execViolation) {
+      violation = violation ?? execViolation;
+      return blockedResult(call, input, execViolation);
+    }
+    budget?.recordToolCall({ sandbox: sandboxCall });
+
     events.emit({
       type: "tool_exec_start",
       id: call.id,
       name: call.name,
       input,
+    });
+
+    const toolSpan: SpanHandle | undefined = tracer?.startSpan("dirgha.tool", {
+      kind: "SPAN_KIND_INTERNAL",
+      parent: parentSpan,
+      attributes: {
+        "gen_ai.operation.name": "execute_tool",
+        "gen_ai.tool.name": call.name,
+        "dirgha.tool.call_id": call.id,
+        "dirgha.session.id": cfg.sessionId,
+        "dirgha.tool.sandbox": sandboxCall,
+      },
     });
 
     const toolTimeoutMs = 120_000;
@@ -1281,7 +1591,7 @@ async function executeToolCalls(
       toolTimeoutCtrl.signal,
     );
 
-    const started = Date.now();
+    const started = runtime.now();
     let result: ToolResult;
     let toolTimedOut = false;
     try {
@@ -1308,6 +1618,13 @@ async function executeToolCalls(
     // Shell commands and other side-effecting tools must not re-execute
     // silently; a timeout result is clean evidence the user can act on.
     if (toolTimedOut) {
+      const timedOutDurationMs = runtime.now() - started;
+      toolSpan?.setAttributes({
+        "dirgha.tool.duration_ms": timedOutDurationMs,
+        "dirgha.tool.is_error": true,
+      });
+      toolSpan?.setStatus("STATUS_CODE_ERROR", "tool timed out");
+      toolSpan?.end();
       events.emit({
         type: "error",
         message: `Tool "${call.name}" timed out after 120s`,
@@ -1318,13 +1635,18 @@ async function executeToolCalls(
         id: call.id,
         output: result.content,
         isError: result.isError,
-        durationMs: Date.now() - started,
+        durationMs: timedOutDurationMs,
         ...(result.metadata !== undefined ? { metadata: result.metadata } : {}),
       });
       return { call: { ...call, input }, result };
     }
 
-    const durationMs = Date.now() - started;
+    const durationMs = runtime.now() - started;
+    if (sandboxCall) {
+      budget?.recordSandboxMs(durationMs);
+      const postToolViolation = budget?.check("post_tool") ?? null;
+      if (postToolViolation) violation = violation ?? postToolViolation;
+    }
     let afterResult: ToolResult = result!;
     try {
       afterResult =
@@ -1337,6 +1659,14 @@ async function executeToolCalls(
       );
     }
     result = afterResult;
+    toolSpan?.setAttributes({
+      "dirgha.tool.duration_ms": durationMs,
+      "dirgha.tool.is_error": result.isError === true,
+    });
+    if (result.isError) {
+      toolSpan?.setStatus("STATUS_CODE_ERROR");
+    }
+    toolSpan?.end();
     events.emit({
       type: "tool_exec_end",
       id: call.id,
@@ -1352,8 +1682,8 @@ async function executeToolCalls(
   };
 
   if (cfg.toolConcurrency === "parallel" && toolUses.length > 1) {
-    const results = await Promise.allSettled(toolUses.map(run));
-    return results.map((r, i) =>
+    const settled = await Promise.allSettled(toolUses.map(run));
+    const results = settled.map((r, i) =>
       r.status === "fulfilled"
         ? r.value
         : {
@@ -1365,10 +1695,94 @@ async function executeToolCalls(
             },
           },
     );
+    return violation ? { results, budgetViolation: violation } : { results };
   }
   const out: Array<{ call: ToolCall; result: ToolResult }> = [];
-  for (const u of toolUses) out.push(await run(u));
-  return out;
+  for (let i = 0; i < toolUses.length; i++) {
+    const u = toolUses[i]!;
+    if (violation) {
+      out.push(blockedResult(u, u.input, violation));
+      continue;
+    }
+    out.push(await run(u));
+  }
+  return violation ? { results: out, budgetViolation: violation } : { results: out };
+}
+
+function estimateTurnCost(
+  provider: string,
+  model: string,
+  inputTokens: number,
+  outputTokens: number,
+  cachedTokens: number,
+): number {
+  const price = findPrice(provider, model);
+  if (!price) return 0;
+  return (
+    (inputTokens / 1_000_000) * price.inputPerM +
+    (outputTokens / 1_000_000) * price.outputPerM +
+    (cachedTokens / 1_000_000) * (price.cachedInputPerM ?? 0)
+  );
+}
+
+/**
+ * Persist a hard budget stop: append a checkpoint/progress marker to the
+ * session, snapshot the conversation, and emit an escalation/audit entry.
+ */
+async function recordBudgetEscalation(
+  cfg: AgentLoopConfig,
+  violation: BudgetViolation,
+  history: Message[],
+  budget: RunBudget | null,
+  runId: string,
+): Promise<void> {
+  const snapshot = budget?.snapshot();
+  const ts = new Date().toISOString();
+  if (cfg.session) {
+    try {
+      await cfg.session.append({
+        type: "system",
+        ts,
+        event: "budget_exceeded",
+        data: {
+          ...violation,
+          runId,
+          sessionId: cfg.sessionId,
+          ...(snapshot ? { usage: snapshot } : {}),
+        },
+      });
+    } catch {
+      // Checkpoint persistence is best-effort; the kill still stands.
+    }
+    try {
+      await cfg.session.writeSnapshot(history);
+    } catch {
+      // Best-effort snapshot.
+    }
+  }
+  const entry = {
+    ts,
+    kind: "escalation",
+    actor: cfg.sessionId,
+    summary: violation.message,
+    reason: "budget_cap",
+    cap: violation.cap,
+    capKind: violation.kind,
+    limit: violation.limit,
+    used: violation.used,
+    phase: violation.phase,
+    runId,
+    ...(snapshot ? { usage: snapshot } : {}),
+  };
+  try {
+    if (cfg.auditSink) {
+      await cfg.auditSink(entry);
+    } else {
+      await appendAudit(entry);
+    }
+  } catch {
+    // Audit/escalation emission must never turn a clean budget stop into a crash.
+  }
 }
 
 /**

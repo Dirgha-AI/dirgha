@@ -1,0 +1,75 @@
+.ghost {
+  position: absolute;
+  z-index: 3;
+  right: 10px;
+  left: 10px;
+  display: grid;
+  gap: 6px;
+  max-width: 520px;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--signal) 32%, var(--border-subtle));
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--surface-raised) 94%, transparent);
+  box-shadow: 0 6px 18px color-mix(in srgb, black 16%, transparent);
+  font: var(--text-2xs) var(--font-ui);
+  overflow-wrap: anywhere;
+}
+
+.hint {
+  margin: 0;
+  color: var(--text-tertiary);
+  line-height: 1.45;
+}
+
+.latency {
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.diff {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  overflow-x: auto;
+  font: var(--text-2xs)/1.5 var(--font-mono);
+  white-space: pre-wrap;
+}
+
+.old {
+  color: var(--danger, #b42318);
+  opacity: 0.75;
+  text-decoration: line-through;
+}
+
+.new {
+  color: var(--success, #1f7a4d);
+  background: color-mix(in srgb, var(--success, #1f7a4d) 10%, transparent);
+}
+
+.actions {
+  display: flex;
+  gap: 6px;
+}
+
+.actions button {
+  min-height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-xs);
+  background: var(--surface-raised);
+  color: var(--text-secondary);
+  font: var(--text-2xs) var(--font-ui);
+}
+
+.actions button:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+@media (max-width: 420px) {
+  .ghost {
+    right: 6px;
+    left: 6px;
+    padding: 6px 8px;
+  }
+}

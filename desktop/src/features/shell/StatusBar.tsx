@@ -1,4 +1,5 @@
 import { FolderGit2, FolderX, ShieldAlert, ShieldCheck } from "lucide-react";
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import { isRecoveredHistoryProject } from "../../app/projectPresentation";
@@ -13,6 +14,8 @@ interface StatusBarProps {
   thread: Thread | null;
   activeTurns: number;
   queuedTurns: number;
+  /** Shell controls that live at the far end of the bar (notifications). */
+  trailing?: ReactNode;
 }
 
 function baseName(path: string): string {
@@ -52,6 +55,7 @@ export function StatusBar({
   thread,
   activeTurns,
   queuedTurns,
+  trailing,
 }: StatusBarProps) {
   const { t } = useTranslation();
   const hostLabel =
@@ -142,6 +146,7 @@ export function StatusBar({
           })}
         </span>
       ) : null}
+      {trailing ? <span className={styles.trailing}>{trailing}</span> : null}
     </footer>
   );
 }

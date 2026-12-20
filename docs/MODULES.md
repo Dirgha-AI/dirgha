@@ -1,0 +1,88 @@
+# Dirgha modules
+
+**Dirgha** is the single product name. Every other product is a module of
+Dirgha; its repository name remains as the implementation alias for provenance
+and community continuity.
+
+The canonical source of truth is [`modules.manifest.json`](../modules.manifest.json)
+(validated against [`design/modules.schema.json`](../design/modules.schema.json)).
+Run `dirgha modules` (or `dirgha --modules`) to list modules, versions,
+licences and honest local presence; `dirgha modules --json` emits the same data
+as one JSON envelope. `npm run modules:check` validates the manifest and
+cross-checks recorded versions against this repository.
+
+## Module map
+
+| ID | Module | Repo alias | Status | Version | Licence | Install hint |
+|---|---|---|---|---|---|---|
+| `dirgha` | Dirgha | `dirgha` | built-in | 2.2.3 | Apache-2.0 | `npm install -g @dirgha/code` |
+| `avatars` | Dirgha Avatars | `dirgha` | built-in | 2.2.3 | Apache-2.0 | Bundled with `@dirgha/code` (`dirgha avatar --help`) |
+| `guard` | Dirgha Guard (Lokahi) | `lokahi` | bundled | 1.3.3 | Apache-2.0 | Pinned gate WASM in `@dirgha/code`; standalone source `github.com/Dirgha-AI/lokahi` |
+| `witness` | Dirgha Witness (Hetu) | `hetu` | separate | unknown | Apache-2.0 | Source install from `github.com/Dirgha-AI/Hetu` |
+| `receipts` | Dirgha Receipts | `dirgha` | built-in | 2.2.3 | Apache-2.0 | Bundled with `@dirgha/code` (`dirgha evidence verify`) |
+| `pay` | Dirgha Pay (Abundance) | `abundance` | separate | 0.1.1 | Apache-2.0 | Source install from `github.com/Dirgha-AI/abundance` (`abundance` CLI) |
+| `mail` | Dirgha Mail (Machine Mail / MIMP) | `machine-mail` | separate | unknown | MIT OR Apache-2.0 | Source install from `github.com/Dirgha-AI/machine-mail` (`postboxd`) |
+| `scan` | Dirgha Scan (Arniko) | `arniko` | separate | 0.2.3 | Apache-2.0 OR MPL-2.0 | Build from `github.com/Dirgha-AI/arniko` (`pnpm link --global`) |
+| `computer-use` | Dirgha Computer Use (Savvy) | `savvy` | separate | unknown | Apache-2.0 | `pip install dirgha-savvy` then `dirgha savvy enable` |
+| `health` | Dirgha Health (Sancho) | `sancho` | separate | unknown | Apache-2.0 | Source install from `github.com/Dirgha-AI/sancho` (vertical showcase) |
+| `science` | Dirgha Science | `science` | separate | unknown | Apache-2.0 | Source install from `github.com/Dirgha-AI/science` (`dirgha-science` CLI) |
+| `lab` | Dirgha Lab | `dirgha` | built-in | 0.1.0 | Apache-2.0 | Bundled with `@dirgha/code` (`dirgha lab --help`, `@dirgha/lab-sdk`) |
+
+Status values:
+
+- **built-in** — implemented and shipped inside `@dirgha/code`.
+- **bundled** — an upstream module artifact is pinned and shipped inside
+  `@dirgha/code` while the standalone repository continues separately.
+- **separate** — installed independently from its repository or package; Dirgha
+  does not auto-install or start it.
+
+`unknown` means no version is verified in this repository; the manifest records
+`version: null` and `source: null` rather than guessing. A recorded version
+always carries its `source` and `verifiedAt` date. Known drift is kept visible:
+Dirgha Guard's package (1.3.3) is ahead of its latest tag (v1.3.2), and Dirgha
+Scan's package (0.2.3), Cargo workspace (0.2.0) and latest tag (v0.3.0-pilot.1)
+do not agree. The tested combination lives in
+[`docs/compatibility/README.md`](compatibility/README.md).
+
+## Naming and alias policy
+
+- Public surfaces (READMEs, websites, CLI banners, release notes, grants and
+  investor docs) lead with **Dirgha <Module>**; the repository alias stays in
+  URLs, package names and code for continuity.
+- Internal references keep aliases in parentheses for one transition cycle
+  (for example `Dirgha Guard (Lokahi)`) and then drop them from primary
+  surfaces.
+- No new brand names. A new capability becomes a module or a feature of an
+  existing module.
+- `modules.manifest.json` `displayName` values must start with `Dirgha`; new
+  repository aliases require a naming-map decision before they are added.
+- CLI aliases that predate the naming decision (`dirgha arniko` for
+  `dirgha scan`, `dirgha lokahi` for `dirgha policy`) continue to work.
+
+## Deprecation policy for old repository and brand names
+
+Old repository names and brand names are aliases, not products. They are
+deprecated in place rather than broken:
+
+1. **Announce.** Record the deprecated name and its replacement in
+   `CHANGELOG.md` and in this document, naming the first release in which it is
+   deprecated and the earliest release in which removal may happen.
+2. **Keep working.** The old repository URL, package name, CLI alias or module
+   alias keeps working for at least one minor release of the Dirgha release
+   train. Where a CLI alias is retired, it warns on stderr and points to the
+   replacement instead of failing silently.
+3. **Remove only with a replacement.** Removal requires a documented
+   replacement, a manifest update, and a `CHANGELOG.md` entry. Never reassign a
+   retired repository or brand name to a new capability.
+4. **No tag rewriting.** Published tags and releases are immutable; a
+   correction is a new patch release.
+
+## Changing the module map
+
+1. Edit `modules.manifest.json` and update this table.
+2. Run `npm run modules:check` (structure, unique ids, licence/alias presence,
+   known-version drift, docs coverage) and `npm run test:modules`.
+3. If a module version is known, record its `source` and today's `verifiedAt`
+   date; if it is not verified, keep `version` and `source` as `null`.
+4. Add the `CHANGELOG.md` entry and run the release checklist in
+   [`docs/RELEASES.md`](RELEASES.md).

@@ -1,0 +1,7 @@
+{
+  "header": { "title": "Broken LADS document" },
+  "measurements": [
+    { "technique": "UV-Vis", "absorbance": 0.42 },
+    "not-an-object"
+  ]
+}
