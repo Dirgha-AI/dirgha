@@ -115,4 +115,4 @@ Subagent behavior is configurable in `~/.dirgha/subagents.json`:
 
 - See [fleet tutorial](./fleet.md) for project-level parallel agents
 - See [init tutorial](./init.md) for project setup
-- Read the [subagent architecture](../architecture.md#subagents)
+- Read the [subagent architecture](../ARCHITECTURE.md#subagents)

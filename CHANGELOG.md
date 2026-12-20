@@ -4,6 +4,19 @@
 
 ### Added
 
+- **Desktop app-server additions for merged desktop features:** local
+  `git/worktree/list` lists every registered worktree of a workspace (path,
+  branch, base branch, ahead/behind, dirty flag), including worktrees without
+  sessions; git runs argv-only with `safe_git_options`, timeouts, workspace
+  root validation and typed errors. The `editor` settings root now accepts and
+  persists `editor.inlineCompletions` (enabled, debounceMs, latencyBudgetMs,
+  maxTokens) and `editor.nextEdit` (enabled, latencyBudgetMs), default off,
+  with strict schema validation and clear unknown-key errors. Local
+  `telemetry/consent/get` and `telemetry/consent/set` persist a versioned
+  machine-local telemetry consent record (enabled, payloadVersion, timestamp),
+  default off and fail-closed on malformed or stale records; the app server
+  sends no telemetry (the desktop owns the sender). Protocol schema and
+  generated types, method inventory, and `docs/PROTOCOL.md` updated.
 - Desktop App shell now mounts the first-run onboarding checklist as an
   in-flow, non-blocking dock with persisted progress/skip driven by live
   provider, workspace and first-turn signals; the Updates card stays reachable
@@ -36,6 +49,14 @@
   via options or `DIRGHA_TENANT_BUDGETS` / `DIRGHA_MODEL_PRICES`; the proxy
   records usage for completed non-streaming responses and metering-only entries
   (unknown token counts) for streaming.
+- **Desktop shell integration journeys:** added five end-to-end jsdom journeys
+  under `desktop/src/e2e/` that drive the real `<App>` shell and routing over
+  fake app-server/control-plane/native-host clients: scope → identity → local
+  sign-out, extension manifest install → capability prompt → enable/disable,
+  worktree lanes → session switch → nested session tree, automation create/run
+  → repo wiki read, and telemetry opt-in/preview/opt-out → handoff export/import
+  → continuation Session. Widths vary across 320/768/1440px. The SSO journey is
+  left out until its sign-in panel is mounted in the shell.
 
 ### Changed
 
@@ -1978,6 +1999,61 @@ Mobile observability and Android GA gates (M11).
 - Targeted tests: byte-identical workspace restore, truncated-JSONL crash
   resume, fork parent-intact, resume picker/naming, slash command suite.
 - Root `tsc --noEmit -p tsconfig.json` clean.
+## [Unreleased]
+
+### Added
+
+- `/loop` schedules a prompt in the current session on an interval or a
+  five-field cron expression, with `list` / `stop <id|all>`, bounded
+  iterations (`--max`, default 100, hard cap 1000), queueing while a turn is
+  busy, and an injectable clock for deterministic tests.
+- Notification boundary (`src/tui/notifications.ts`) with terminal OSC 777 and
+  opt-in desktop sinks, `notifications` config switches and event filters,
+  credential/secret redaction, and approval/agent-end/error bridges.
+- Session tab state machine (`src/tui/session-tabs.ts`): open/switch/close/
+  rename with unique names, active-tab fallback, atomic persistence to
+  `~/.dirgha/session-tabs.json`, and versioned snapshot restore.
+- Declarative plugin manifests (`src/extensions/manifest.ts`) with strict
+  validation, local-manifest install/disable/uninstall, permission gating,
+  and `dirgha plugin <install|list|enable|disable|uninstall|tools>`.
+- MCP server mode (`src/mcp/server.ts`, `dirgha mcp serve`) exposing Dirgha
+  tools over stdio JSON-RPC with tools and resources support, plus client
+  `resources/list` / `resources/read`.
+- Docs: `docs/agent-features.md`.
+
+### Verified
+
+- Agent-feature suites green (loops, notifications, session tabs, plugin
+  manifest/CLI, MCP server fixture and CLI serving); `tsc --noEmit` clean.
+
+## [Unreleased]
+
+### Added
+
+- Freeze-gate tooling (UN11): `scripts/docs-truth.mjs` checks version
+  mentions, local links, tag claims and qualitative claims against the repo
+  (claim/evidence markers plus `docs/claims-allowlist.json`);
+  `scripts/evidence-index.mjs` generates `docs/EVIDENCE-INDEX.md` mapping
+  each doc to its tests and last commit, with an orphan list;
+  `scripts/module-manifest-check.mjs` verifies every module in
+  `profiles/modules.json` has docs and tests or is gated; `docs/FREEZE.md`
+  records the gates and the open owner actions.
+
+### Fixed
+
+- Stale version claims removed: the enterprise stack status line, the GPU
+  market and robotics scope notes no longer pin an old release, and the
+  security disclosure now names the current release (checked by a claim
+  marker).
+- Two tutorial links pointed at `architecture.md` instead of
+  `ARCHITECTURE.md` on case-sensitive filesystems.
+
+### Verified
+
+- `node --test scripts/docs-truth.test.mjs scripts/evidence-index.test.mjs scripts/module-manifest-check.test.mjs`
+  (16 tests), `node scripts/docs-truth.mjs`, `node scripts/evidence-index.mjs --check`,
+  `node scripts/module-manifest-check.mjs` and
+  `npx tsc --noEmit -p tsconfig.json`.
 
 ## [2.2.3] - 2026-12-19
 

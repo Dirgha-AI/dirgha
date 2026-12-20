@@ -32,16 +32,10 @@ from app_server._upstream.core.domain.execution_security import (
 from app_server._upstream.core.domain.project import TrustState
 from app_server._upstream.core.providers.catalog import known_model_ids, resolve_model_info
 from app_server._upstream.core.providers.registry import PROVIDERS
+from app_server.editor_settings import EditorSettingsError, validate_editor_patch
 
 _ALLOWED_ROOTS = {"agents", "providers", "security", "goal", "editor"}
 _GOAL_FIELDS = {"completionVerifier", "maxRejections"}
-_EDITOR_FIELDS = {"inlineCompletions"}
-_INLINE_COMPLETION_FIELDS = {
-    "enabled",
-    "debounceMs",
-    "latencyBudgetMs",
-    "maxTokens",
-}
 _AGENT_SECTIONS = {"defaults", "planning", "implementation"}
 _AGENT_FIELDS = {
     "connection",
@@ -283,14 +277,10 @@ class SettingsService:
             _require_fields(goal, _GOAL_FIELDS, "goal")
         editor = patch.get("editor")
         if editor is not None:
-            _require_fields(editor, _EDITOR_FIELDS, "editor")
-            inline = editor.get("inlineCompletions")
-            if inline is not None:
-                _require_fields(
-                    inline,
-                    _INLINE_COMPLETION_FIELDS,
-                    "editor.inlineCompletions",
-                )
+            try:
+                validate_editor_patch(editor)
+            except EditorSettingsError as exc:
+                raise InvalidArgumentError(str(exc)) from exc
         security = patch.get("security")
         if security is not None:
             _require_fields(security, _SECURITY_FIELDS, "security")

@@ -10,6 +10,7 @@ import type { Mode } from "../context/mode.js";
 import type { ThemeName } from "../tui/theme.js";
 import type { Session, SessionStore } from "../context/session.js";
 import type { Message, Provider, ApprovalBus } from "../kernel/types.js";
+import type { LoopScheduler } from "./loop.js";
 import { PRICES } from "../intelligence/prices.js";
 import type { RoleModelMap } from "../intelligence/role-models.js";
 
@@ -75,6 +76,12 @@ export interface SlashContext {
   reloadHistory?(messages: Message[]): void;
   /** Switch the active session in the REPL (used by /fork, /clone, /resume). */
   switchSession?(id: string): Promise<string>;
+  /**
+   * Session-owned loop scheduler for /loop. Headless contexts omit it;
+   * the command then reports that loops are unavailable instead of
+   * silently doing nothing.
+   */
+  getLoopScheduler?(): LoopScheduler | null;
   /** Unified diff patch of file edits recorded in the previous turn
    *  (null/undefined when no edits were recorded). Used by /diff last-turn. */
   getLastTurnDiff?(): string | null | undefined;
