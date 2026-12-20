@@ -1,0 +1,38 @@
+{
+  "row": "CLI-24",
+  "turns": [
+    {
+      "turn": 1,
+      "inputTokens": 1000,
+      "outputTokens": 20,
+      "cachedTokens": 5,
+      "costUsd": 0,
+      "durationMs": 2000,
+      "tokensPerSecond": 10,
+      "contextTokens": 1020,
+      "contextWindow": 10000,
+      "contextPercent": 10.2,
+      "estimated": false
+    },
+    {
+      "turn": 2,
+      "inputTokens": 500,
+      "outputTokens": 10,
+      "cachedTokens": 0,
+      "costUsd": 0,
+      "durationMs": 500,
+      "tokensPerSecond": 20,
+      "contextTokens": 510,
+      "contextWindow": 10000,
+      "contextPercent": 5.1,
+      "estimated": false
+    }
+  ],
+  "totals": {
+    "inputTokens": 1500,
+    "outputTokens": 30,
+    "cachedTokens": 5,
+    "costUsd": 0
+  },
+  "statusSegment": "20 tok/s · ctx 5%"
+}

@@ -24,12 +24,15 @@
 
 import type { ApprovalBus, ApprovalDecision } from '../../kernel/types.js';
 import type { ApprovalRequest } from './components/ApprovalPrompt.js';
+import type { NotificationSound } from '../notification-sound.js';
 
 type Listener = (req: ApprovalRequest | null) => void;
 
 export interface InkApprovalBusOptions {
   /** Bounded wait for a UI decision; resolves deny on timeout. */
   timeoutMs?: number;
+  /** Optional sound alerts fired when a prompt appears and is answered. */
+  sound?: NotificationSound;
 }
 
 export interface InkApprovalBus extends ApprovalBus {
@@ -50,6 +53,7 @@ export function createInkApprovalBus(
   opts: InkApprovalBusOptions = {},
 ): InkApprovalBus {
   const timeoutMs = opts.timeoutMs ?? 45_000;
+  const sound = opts.sound;
   const resolvers = new Map<string, (d: ApprovalDecision) => void>();
   const listeners = new Set<Listener>();
   let denied = false;
@@ -99,6 +103,13 @@ export function createInkApprovalBus(
           if (timer !== undefined) clearTimeout(timer);
           resolvers.delete(req.id);
           settle(req.id, req, decision);
+          sound?.notify(
+            decision === 'approve' ||
+              decision === 'approve_once' ||
+              decision === 'approve_session'
+              ? 'approval_granted'
+              : 'approval_denied',
+          );
           resolve(decision);
         };
         resolvers.set(req.id, finish);
@@ -111,6 +122,7 @@ export function createInkApprovalBus(
             resolve('deny');
           }, timeoutMs);
         }
+        sound?.notify('approval_requested');
         emit(req);
       });
     },

@@ -1106,6 +1106,44 @@ Permission-rule and mode-enforcement hardening slice.
   git worktree that never auto-pushes. See `docs/FORMAL-VERIFIER.md` and
   `examples/formal/`.
 
+## [Unreleased]
+
+CLI evidence hardening: automated proof for streaming render, approval
+prompts, permission modes, slash discovery, usage meters, terminal themes
+and sound alerts. Evidence artifacts live in `docs/validation/evidence/cli/`
+(see `docs/validation/cli-evidence.md`).
+
+### Added
+
+- Permission postures beyond the execution mode: `auto-accept` (reads and
+  in-workspace writes run; shell/network/outside-workspace still ask) and
+  `classifier` (rule-class based, destructive commands refused), alongside
+  `default`, `plan` and `yolo`. Selectable with `permissionMode` in config or
+  `DIRGHA_PERMISSION_MODE`. YOLO keeps a session confirmation flag and emits a
+  warning when confirmed. Decisions are mirrored to the audit log.
+- Per-turn usage meter (`src/tui/usage-meter.ts`) measuring output tokens,
+  tokens/second with an injectable clock, and context-window percentage; the
+  status bar renders `+N tok · N tok/s · ctx N%` after each turn.
+- Terminal-derived theming (`src/tui/terminal-theme.ts`): colour depth and
+  light/dark background from the environment, plus a theme-file watcher with
+  injectable watch factory/loader for live reload.
+- Notification sound alerts (`src/tui/notification-sound.ts`) behind an
+  injectable audio sink, a host-audio probe and an opt-in `soundAlerts`
+  setting (`DIRGHA_SOUND=on|off`); approval prompts and resolutions can ring
+  the terminal bell.
+
+### Fixed
+
+- The readline approval prompt's advertised `d = deny-all` now persists for
+  the session instead of only denying the current request.
+- The REPL core help block is generated from `src/cli/slash/core-help.ts`,
+  so it can no longer drift from the slash registry.
+
+### Verified
+
+- CLI evidence suites (7 files, 34 tests) and the existing TUI suites
+  (approval, theme, render, jitter, smoke) pass; `tsc --noEmit` is clean.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.
