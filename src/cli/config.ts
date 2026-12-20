@@ -41,6 +41,12 @@ export interface DirghaConfig {
    */
   vimMode?: boolean;
   /**
+   * Decorative TUI animations (spinner cycling, pulsing indicators).
+   * Defaults to true. Set false (or DIRGHA_REDUCE_MOTION=1) to render a
+   * static spinner and disable motion while streaming.
+   */
+  animations?: boolean;
+  /**
    * TUI colour palette. Defaults to 'readable'. Users switch via /theme at
    * runtime; the preference is persisted to ~/.dirgha/config.json.
    * Accepts the full 20-theme catalogue from `src/tui/theme.ts` (15 native
@@ -233,6 +239,7 @@ export const DEFAULT_CONFIG: DirghaConfig = {
   compaction: { triggerTokens: 120_000, preserveLastTurns: 6 },
   telemetry: { enabled: false },
   kbAutoInject: true,
+  animations: true,
   alternateBuffer: false,
   sandbox: "off",
   sandboxNetworkAllowed: false,
@@ -419,6 +426,31 @@ function readEnvOverrides(): Partial<DirghaConfig> {
   if (process.env.DIRGHA_MAX_TURNS)
     out.maxTurns = Number.parseInt(process.env.DIRGHA_MAX_TURNS, 10);
   if (process.env.DIRGHA_SHOW_THINKING === "1") out.showThinking = true;
+  const animationsEnv = process.env.DIRGHA_ANIMATIONS?.trim().toLowerCase();
+  if (
+    animationsEnv === "0" ||
+    animationsEnv === "false" ||
+    animationsEnv === "off" ||
+    animationsEnv === "no"
+  ) {
+    out.animations = false;
+  } else if (
+    animationsEnv === "1" ||
+    animationsEnv === "true" ||
+    animationsEnv === "on" ||
+    animationsEnv === "yes"
+  ) {
+    out.animations = true;
+  }
+  const reduceMotionEnv = process.env.DIRGHA_REDUCE_MOTION?.trim().toLowerCase();
+  if (
+    reduceMotionEnv === "1" ||
+    reduceMotionEnv === "true" ||
+    reduceMotionEnv === "on" ||
+    reduceMotionEnv === "yes"
+  ) {
+    out.animations = false;
+  }
   const modeEnv = process.env.DIRGHA_MODE;
   if (
     modeEnv &&

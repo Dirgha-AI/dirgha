@@ -115,6 +115,10 @@ import { useDeclinedVersions } from "./use-declined-versions.js";
 import { useStartupHealth, type HealthResult } from "./use-startup-health.js";
 import { useFlickerDetector } from "./use-flicker-detector.js";
 import { useTranscriptScroll } from "./use-transcript-scroll.js";
+import { useResizeReplay } from "./use-resize-replay.js";
+import { MotionProvider } from "./motion-context.js";
+import { resolveAnimations } from "../motion.js";
+import { formatTurnFooter } from "../turn-footer.js";
 import {
   useRenderMetrics,
   type RenderMetricsGetters,
@@ -373,6 +377,14 @@ export function App(props: AppProps): React.JSX.Element {
   const [liveDurationMs, setLiveDurationMs] = React.useState(0);
   const turnStartRef = React.useRef<number>(0);
   const liveOutputTokensAccRef = React.useRef<number>(0);
+  const turnUsageRef = React.useRef<{
+    inputTokens: number;
+    outputTokens: number;
+  } | null>(null);
+  const lastRequestUsageRef = React.useRef<{
+    inputTokens: number;
+    outputTokens: number;
+  } | null>(null);
 
   const [updateVersion, setUpdateVersion] = React.useState<string | null>(null);
   const updateShownRef = React.useRef(false);
@@ -408,6 +420,15 @@ export function App(props: AppProps): React.JSX.Element {
   // Uses terminal rows to determine the visible window size. Auto-scrolls
   // to follow new content only when the user is at the bottom.
   const { stdout: scrStdout } = useStdout();
+  const resizeReplay = useResizeReplay(
+    scrStdout as { columns?: number; rows?: number; on?: Function; off?: Function } | undefined,
+    transcript,
+    props.config.alternateBuffer === true,
+  );
+  const animationsEnabled = React.useMemo(
+    () => resolveAnimations(props.config),
+    [props.config],
+  );
   const _termRows = scrStdout?.rows ?? 24;
   const visibleCount = Math.max(4, Math.floor((_termRows - 6) / 1.5));
   const scroll = useTranscriptScroll(
@@ -555,6 +576,8 @@ export function App(props: AppProps): React.JSX.Element {
     const unsub = props.events.subscribe((ev) => {
       if (ev.type === "agent_start") {
         turnStartRef.current = Date.now();
+        turnUsageRef.current = null;
+        lastRequestUsageRef.current = null;
         liveOutputTokensAccRef.current = 0;
         setLiveOutputTokens(0);
         setLiveDurationMs(0);
@@ -572,7 +595,49 @@ export function App(props: AppProps): React.JSX.Element {
         // Only update the accumulator ref — the 1s tick interval reads it.
         // Calling setLiveOutputTokens here would double-render on usage events.
         liveOutputTokensAccRef.current = ev.outputTokens ?? 0;
+        const prevUsage = turnUsageRef.current ?? {
+          inputTokens: 0,
+          outputTokens: 0,
+        };
+        turnUsageRef.current = {
+          inputTokens: prevUsage.inputTokens + (ev.inputTokens ?? 0),
+          outputTokens: prevUsage.outputTokens + (ev.outputTokens ?? 0),
+        };
+        lastRequestUsageRef.current = {
+          inputTokens: ev.inputTokens ?? 0,
+          outputTokens: ev.outputTokens ?? 0,
+        };
       } else if (ev.type === "agent_end") {
+        // Commit a per-turn usage footer into the transcript. Usage is only
+        // reported when a provider actually emitted a `usage` event; when it
+        // did not, formatTurnFooter renders explicit unknowns instead of 0.
+        const hadTurn = turnStartRef.current > 0 || turnUsageRef.current !== null;
+        if (hadTurn) {
+          const turnUsage = turnUsageRef.current;
+          const lastRequest = lastRequestUsageRef.current;
+          const contextTokens = lastRequest
+            ? lastRequest.inputTokens + lastRequest.outputTokens
+            : turnUsage
+              ? turnUsage.inputTokens + turnUsage.outputTokens
+              : undefined;
+          const footerText = formatTurnFooter({
+            inputTokens: turnUsage?.inputTokens,
+            outputTokens: turnUsage?.outputTokens,
+            durationMs:
+              turnStartRef.current > 0
+                ? Date.now() - turnStartRef.current
+                : undefined,
+            contextTokens,
+            contextWindow: contextWindowFor(currentModel),
+          });
+          setTranscript((prev) => [
+            ...prev,
+            { kind: "footer", id: randomUUID(), text: footerText },
+          ]);
+        }
+        turnStartRef.current = 0;
+        turnUsageRef.current = null;
+        lastRequestUsageRef.current = null;
         setLiveDurationMs(0);
         setLiveOutputTokens(0);
         liveOutputTokensAccRef.current = 0;
@@ -605,7 +670,14 @@ export function App(props: AppProps): React.JSX.Element {
       }
     });
     return unsub;
-  }, [props.events, mode, props.cwd, props.ledgerContext, props.systemPrompt]);
+  }, [
+    props.events,
+    mode,
+    currentModel,
+    props.cwd,
+    props.ledgerContext,
+    props.systemPrompt,
+  ]);
 
   // globalSpinnerFrame removed — spinner interval now lives inside
   // SpinnerGlyph so only the glyph subtree re-renders at 80ms, not the
@@ -1556,14 +1628,15 @@ export function App(props: AppProps): React.JSX.Element {
   // turn that fills the screen. `use-flicker-detector` already warns
   // when this is about to happen.
   return (
-    <ThemeProvider activeTheme={themeName}>
-      <SpinnerContext.Provider value={spinnerCtx}>
-        <Box flexDirection="column">
+    <MotionProvider animations={animationsEnabled}>
+      <ThemeProvider activeTheme={themeName}>
+        <SpinnerContext.Provider value={spinnerCtx}>
+          <Box flexDirection="column">
           {/* Committed transcript items — rendered in <Static> so they
               land in the terminal scrollback buffer. User can scroll up
               with the mouse without the viewport snapping back on every
               Ink re-render. Only NEW items trigger a Static append. */}
-          <Static items={transcript}>
+          <Static items={resizeReplay.items}>
             {(item) => (
               <Box key={item.id} flexDirection="column">
                 {renderTranscriptItem(item)}
@@ -1793,9 +1866,10 @@ export function App(props: AppProps): React.JSX.Element {
             renderMetrics={renderMetrics}
             activeTool={activeTools[0]}
           />
-        </Box>
-      </SpinnerContext.Provider>
-    </ThemeProvider>
+          </Box>
+        </SpinnerContext.Provider>
+      </ThemeProvider>
+    </MotionProvider>
   );
 }
 
@@ -1937,6 +2011,14 @@ function TranscriptRow({
       return (
         <Box marginBottom={1}>
           <Text color="yellow">{item.text}</Text>
+        </Box>
+      );
+    case "footer":
+      return (
+        <Box marginBottom={1}>
+          <Text color="gray" dimColor>
+            {item.text}
+          </Text>
         </Box>
       );
   }

@@ -141,6 +141,15 @@ async function main(): Promise<void> {
     // direction for a network policy.
     process.env["DIRGHA_SANDBOX_NETWORK"] = "deny";
   }
+  if (flags["no-animations"] === true) {
+    process.env["DIRGHA_ANIMATIONS"] = "0";
+  } else if (flags["animations"] === true) {
+    process.env["DIRGHA_ANIMATIONS"] = "1";
+    delete process.env["DIRGHA_REDUCE_MOTION"];
+  }
+  if (flags["debug-timing"] === true) {
+    process.env["DIRGHA_DEBUG_TIMING"] = "1";
+  }
 
   // Stage 1 (startup services): BYOK hydration, update check, extension
   // loading. Since T-395 this runs lazily via `ensureStage1()` at the point

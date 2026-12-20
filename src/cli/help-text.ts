@@ -88,12 +88,15 @@ Options:
       --sandbox-allow-network         Opt sandboxed commands into network access
                                       (auto mode only; denied by default)
       --sandbox-deny-network          Explicitly deny sandboxed network (wins over allow)
+      --animations / --no-animations  Enable/disable decorative TUI motion
+      --debug-timing                  Print startup/first-draw timing to stderr
       --print                         Non-interactive; text output
       --json                          NDJSON event output
   -h, --help                          This help
 
 Environment:
   DIRGHA_MODEL, DIRGHA_MAX_TURNS, DIRGHA_SHOW_THINKING
+  DIRGHA_ANIMATIONS (1|0), DIRGHA_REDUCE_MOTION (1), DIRGHA_DEBUG_TIMING (1)
   DIRGHA_PROFILE, DIRGHA_LOKAHI_MODE, DIRGHA_LOKAHI_MANIFEST, DIRGHA_ARNIKO,
   DIRGHA_GPU_MARKET, DIRGHA_ORG_POLICY, DIRGHA_SANDBOX_MODE,
   DIRGHA_SANDBOX_NETWORK (allow|deny)
