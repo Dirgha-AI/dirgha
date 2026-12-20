@@ -4,6 +4,20 @@
 
 ### Added
 
+- **Desktop telemetry consent (DESK-31):** the shell can report a closed,
+  anonymous event list — off by default, opt-in only, and revocable at any
+  time. A first-run dialog and a Settings → General "Usage data" card list
+  every event name and every field with its allowed tokens, plus what is
+  never sent (prompts, messages, file names, paths, file contents, tool
+  arguments, account details, keys). A local "Preview events" view renders
+  the exact payload the sender would build; no transport is configured in
+  this build, so nothing leaves the machine yet. The sender sits behind an
+  injectable transport, refuses any field outside the catalog, and reads the
+  consent record afresh on each send so an opt-out in one surface stops
+  another. Consent is stored as a versioned record bound to the event list
+  version (`2026-12-1`); changing the list re-asks rather than reusing the
+  old answer. New modules under `desktop/src/features/telemetry/`.
+
 - CLI stacked pull requests and guided review (`dirgha pr`): derive PR stacks
   oldest -> newest from base refs, show `stack status`, and dry-run or
   `--apply` `stack restack` onto updated parents (refuses dirty worktrees,
