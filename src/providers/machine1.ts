@@ -25,6 +25,7 @@ import { join } from 'path';
 import type { AgentEvent, Message, StreamRequest } from '../kernel/types.js';
 import type { Provider, ProviderConfig } from './iface.js';
 import { ProviderError } from './iface.js';
+import { assertNetworkAllowed } from './offline.js';
 
 // ── Binary / model search paths ───────────────────────────────────────
 
@@ -145,6 +146,7 @@ interface QdrantPoint {
 
 async function resolveQdrantCollection(): Promise<string | null> {
   try {
+    assertNetworkAllowed(`${QDRANT_BASE}/collections`);
     const res = await fetch(`${QDRANT_BASE}/collections`, {
       signal: AbortSignal.timeout(3_000),
     });
@@ -169,6 +171,7 @@ async function fetchCodexContext(query: string, collection: string): Promise<str
       .slice(0, 6);
     if (!keywords.length) return '';
 
+    assertNetworkAllowed(`${QDRANT_BASE}/collections/${collection}/points/scroll`);
     const res = await fetch(`${QDRANT_BASE}/collections/${collection}/points/scroll`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -203,7 +206,7 @@ async function fetchCodexContext(query: string, collection: string): Promise<str
 
     if (!top.length) return '';
 
-    const lines = ['--- Dirgha Codex Context (top matches) ---'];
+    const lines = ['--- Dirgha Context (top matches) ---'];
     for (const hit of top) {
       const title =
         (hit.payload?.['title'] as string) ||
@@ -215,10 +218,10 @@ async function fetchCodexContext(query: string, collection: string): Promise<str
         (hit.payload?.['content'] as string) ||
         (hit.payload?.['description'] as string) ||
         '';
-      lines.push(`\n[Codex: ${title}]`);
+      lines.push(`\n[Context: ${title}]`);
       if (text) lines.push(text.slice(0, 600));
     }
-    lines.push('--- End Codex Context ---');
+    lines.push('--- End Context ---');
     return lines.join('\n');
   } catch {
     return '';
@@ -388,7 +391,7 @@ export class Machine1Provider implements Provider {
       );
     }
 
-    // 3. Optional: retrieve Codex context from Qdrant
+    // 3. Optional: retrieve machine context from Qdrant
     let codexContext = '';
     const collection = await resolveQdrantCollection();
     if (collection) {

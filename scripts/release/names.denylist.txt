@@ -1,0 +1,18 @@
+# INTERNAL RELEASE GATE DENYLIST — do not ship, do not copy into product copy or docs.
+# Consumed only by scripts/release/check-competitor-names.mjs.
+# One product/competitor name per line; case-sensitive whole-word/phrase match.
+# Keep names out of scripts: edit this file, never the scanner.
+Cursor
+Claude Code
+Codex
+Windsurf
+GitHub Copilot
+Copilot
+Devin
+Aider
+Cline
+Zed
+Replit
+Traycer
+OpenHands
+Roo Code

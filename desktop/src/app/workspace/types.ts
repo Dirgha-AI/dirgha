@@ -70,6 +70,7 @@ export interface WorkspaceController {
   sendTurn(
     prompt: string,
     skillIds?: string[],
+    messageId?: string,
   ): Promise<InteractiveDelivery | null>;
   queueTurn(prompt: string, skillIds?: string[]): Promise<boolean>;
   retryTurn(turnId: string): Promise<void>;

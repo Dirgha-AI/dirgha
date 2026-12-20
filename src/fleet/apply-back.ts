@@ -25,6 +25,11 @@ import { tmpdir } from "node:os";
 import { promisify } from "node:util";
 import { getRepoRoot } from "./worktree.js";
 import type { ApplyOptions, ApplyResult, WorktreeHandle } from "./types.js";
+import {
+  assertRealDispatchAllowed,
+  makeDryRunPlan,
+  shouldPlanDispatch,
+} from "../safety/dry-run.js";
 
 const pexec = promisify(execFile);
 
@@ -41,6 +46,37 @@ export async function applyBack(
   options: ApplyOptions = {},
 ): Promise<ApplyResult> {
   const strategy = options.strategy ?? "3way";
+
+  if (shouldPlanDispatch(options.dryRun, "git-commit")) {
+    // Zero side effects: no repo probe, no commit, no diff, no patch file.
+    const plan = makeDryRunPlan(
+      "git-commit",
+      `apply ${worktree.branch} back with strategy ${strategy}`,
+      [
+        `worktree: ${worktree.path}`,
+        `branch: ${worktree.branch}`,
+        `base: ${worktree.baseCommit}`,
+        `would stage and commit dirty worktree files (${options.message ?? `fleet: ${worktree.branch.split("/").pop() ?? "agent"}`})`,
+        strategy === "3way"
+          ? `would diff base..HEAD and git apply --3way into the parent tree`
+          : strategy === "merge"
+            ? `would git merge --no-ff ${worktree.branch} into the parent`
+            : `would cherry-pick base..HEAD onto the parent`,
+      ],
+    );
+    return {
+      success: true,
+      strategy,
+      appliedFiles: [],
+      conflicts: [],
+      dryRun: true,
+      plan,
+    };
+  }
+
+  // Git-write boundary: no commit/apply while DRY_RUN is set without an override.
+  assertRealDispatchAllowed("git-commit");
+
   const repoRoot = options.repoRoot ?? (await getRepoRoot(worktree.repoRoot));
   const message =
     options.message ?? `fleet: ${worktree.branch.split("/").pop() ?? "agent"}`;

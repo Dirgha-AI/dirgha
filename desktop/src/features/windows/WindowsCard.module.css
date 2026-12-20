@@ -1,0 +1,264 @@
+/* Windows settings card (DESK-27). The DOM is identical at every width;
+   data-layout only changes the row grid so 320 / 768 / 1440 all stay usable. */
+
+.card {
+  display: grid;
+  min-width: 0;
+  gap: 14px;
+  padding: 18px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+}
+
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.titleBlock {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+}
+
+.titleBlock h2 {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: var(--weight-semibold);
+}
+
+.subtitle {
+  margin: 0;
+  max-width: 66ch;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  line-height: 1.6;
+}
+
+.badge {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  color: var(--text-tertiary);
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  font: var(--weight-medium) var(--text-2xs) var(--font-ui);
+  white-space: nowrap;
+}
+
+.note {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  background: color-mix(in srgb, var(--surface-raised) 60%, transparent);
+  font-size: var(--text-sm);
+  line-height: 1.55;
+}
+
+.list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  gap: 8px;
+  list-style: none;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px 14px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-base, transparent);
+}
+
+.row[data-active="true"] {
+  border-color: color-mix(in srgb, var(--signal) 45%, var(--border-subtle));
+}
+
+.identity {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.windowLabel {
+  font: var(--weight-semibold) var(--text-xs) var(--font-mono);
+  color: var(--text-primary);
+}
+
+.target {
+  min-width: 0;
+  max-width: 42ch;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.active,
+.unsaved {
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  font: var(--weight-medium) var(--text-2xs) var(--font-ui);
+  white-space: nowrap;
+}
+
+.active {
+  color: var(--signal);
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+
+.unsaved {
+  color: var(--warning, var(--danger));
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.action {
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  background: transparent;
+  font: var(--weight-medium) var(--text-2xs) var(--font-ui);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.action:hover:not(:disabled) {
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+}
+
+.action[data-danger="true"]:hover:not(:disabled) {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 55%, var(--border-subtle));
+}
+
+.action:disabled,
+.primary:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.empty {
+  margin: 0;
+  color: var(--text-tertiary);
+  font-size: var(--text-sm);
+}
+
+.footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+}
+
+.primary {
+  min-height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--signal) 12%, var(--surface-raised));
+  font: var(--weight-semibold) var(--text-2xs) var(--font-ui);
+  cursor: pointer;
+}
+
+.status {
+  min-width: 0;
+  min-height: 1em;
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+
+.behavior {
+  display: grid;
+  margin: 0;
+  padding: 12px;
+  gap: 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+}
+
+.behavior legend {
+  padding: 0 4px;
+  color: var(--text-tertiary);
+  font: var(--weight-medium) var(--text-2xs) var(--font-ui);
+}
+
+.choice {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.choice input {
+  margin-top: 2px;
+}
+
+.choice span {
+  display: grid;
+  gap: 2px;
+}
+
+.choice strong {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+}
+
+.choice small {
+  color: var(--text-tertiary);
+  font-size: var(--text-2xs);
+  line-height: 1.5;
+}
+
+/* Compact: the action group moves under the identity so 320px keeps every
+   control reachable without horizontal scrolling. */
+.card[data-layout="compact"] .row {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.card[data-layout="compact"] .actions {
+  justify-content: flex-start;
+}
+
+.card[data-layout="compact"] .target {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.card[data-layout="compact"] .header {
+  align-items: stretch;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .action,
+  .primary {
+    transition: color 120ms ease, border-color 120ms ease;
+  }
+}

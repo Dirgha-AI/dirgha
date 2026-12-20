@@ -30,7 +30,7 @@
   z-index: 1000;
   display: grid;
   place-items: center;
-  background: #0008;
+  background: var(--scrim);
   padding: 24px;
 }
 .dialog {
@@ -39,7 +39,7 @@
   border: 1px solid var(--border-subtle);
   border-radius: 12px;
   background: var(--surface-raised);
-  box-shadow: 0 20px 80px #0005;
+  box-shadow: var(--shadow-menu);
 }
 .dialog h2 {
   margin: 0 0 16px;

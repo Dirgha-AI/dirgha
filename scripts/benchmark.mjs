@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Benchmark dashboard — compares Dirgha CLI against other coding agents
- * (Aider, Codex CLI, Claude Code) across standardised tasks.
+ * (three common CLI coding agents) across standardised tasks.
  *
  * Tasks (SWE-bench style, small):
  *   1. Fix a broken test
