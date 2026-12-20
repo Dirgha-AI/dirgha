@@ -88,7 +88,7 @@ const server = await createServer({
           .replace('export async function writePrivateFile(filePath: string, contents: string): Promise<void> {', 'export async function writePrivateFile(filePath: string, contents: string): Promise<void> {\\n  if (process.env.DIRGHA_TEST_WINDOWS_DACL_WRITABLE === "0") { await writeFileAsync(filePath, contents, "utf8"); return; }')
           .replace('export function writePrivateFileSync(filePath: string, contents: string): void {', 'export function writePrivateFileSync(filePath: string, contents: string): void {\\n  if (process.env.DIRGHA_TEST_WINDOWS_DACL_WRITABLE === "0") { writeFileSync(filePath, contents, "utf8"); return; }');
       }
-      if (file.endsWith('/src/gateway/interceptor.ts')) {
+      if (file.endsWith('/src/gateway/interceptor.ts') || file.endsWith('/src/gateway/audit/audit-windows.ts')) {
         return code
           .replace('Append(path, args[2] == "1",', 'Append(path, false,')
           .replace('bool restrict = args[2] == "1";', 'bool restrict = false;');
