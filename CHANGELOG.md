@@ -353,6 +353,18 @@ See [docs/git-ide-bridge.md](docs/git-ide-bridge.md).
   Electron harness and jsdom cannot render pixels. The matrix report records
   that gap; see `docs/release/desktop-onboarding-updates-qa.md`.
 
+## [Unreleased]
+
+### Added
+
+- `scripts/merge-train.mjs` - merge-train planner for the owner-gated PR queue:
+  simulates merges in a throwaway clone (never touching real branches or
+  origin), records clean/conflict per branch, derives stacked dependencies
+  from PR notes and commit ancestry, and emits a recommended merge order,
+  per-branch status table and conflict hot spots (`--limit`, `--dry-run`,
+  `--json`). Docs in `docs/release/merge-train.md`; tests in
+  `scripts/merge-train.test.mjs`.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.
