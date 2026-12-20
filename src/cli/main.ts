@@ -56,6 +56,8 @@ async function main(): Promise<void> {
   // `keys set`, `login` still work so users can configure things without
   // the wizard blocking them.
   const rawArgs = argv.slice(2);
+  // `dirgha --modules` is a convenience alias for the `modules` subcommand.
+  if (rawArgs[0] === "--modules") rawArgs[0] = "modules";
   const isBareInvocation = rawArgs.length === 0;
   if (isBareInvocation) {
     const { checkFirstRun, showWelcomeWizard } =
@@ -140,6 +142,15 @@ async function main(): Promise<void> {
     // Deny wins when both switches are given: narrowing is the safe
     // direction for a network policy.
     process.env["DIRGHA_SANDBOX_NETWORK"] = "deny";
+  }
+  if (flags["no-animations"] === true) {
+    process.env["DIRGHA_ANIMATIONS"] = "0";
+  } else if (flags["animations"] === true) {
+    process.env["DIRGHA_ANIMATIONS"] = "1";
+    delete process.env["DIRGHA_REDUCE_MOTION"];
+  }
+  if (flags["debug-timing"] === true) {
+    process.env["DIRGHA_DEBUG_TIMING"] = "1";
   }
 
   // Stage 1 (startup services): BYOK hydration, update check, extension
@@ -456,8 +467,10 @@ async function main(): Promise<void> {
     await import("../safety/modules-config.js");
   const { createRuntimePermissionEngine } =
     await import("../safety/lokahi-runtime.js");
-  const { contextWindowFor, findPrice, resolveModelAlias } =
+  const { contextWindowFor, resolveModelAlias } =
     await import("../intelligence/prices.js");
+  const { resolveRoleModel } = await import("../intelligence/role-models.js");
+  const { appendStepCost } = await import("../intelligence/cost-ledger.js");
   const { ProviderRegistry } = await import("../providers/index.js");
   const { createSessionStore } = await import("../context/session.js");
   const { builtInTools, createToolExecutor, createToolRegistry } =
@@ -481,9 +494,13 @@ async function main(): Promise<void> {
     await import("../intelligence/error-classifier.js");
   const { createCompactionTransform } =
     await import("../context/compaction.js");
+  const { ProgressLedgerTracker } =
+    await import("../context/progress-ledger.js");
   const { routeModel } = await import("../providers/dispatch.js");
   const { loadProjectPrimer, composeSystemPrompt } =
     await import("../context/primer.js");
+  const { loadAutoMemoryContext, makeTurnMemoryNote, recordAutoMemory } =
+    await import("../context/auto-memory.js");
   const { loadSoul } = await import("../context/soul.js");
   const { ledgerScope, renderLedgerContext } =
     await import("../context/ledger.js");
@@ -515,6 +532,22 @@ async function main(): Promise<void> {
   }
   config.profile = moduleRes.profile;
   config.modules = moduleRes.modules;
+
+  // Opt-in LSP: --lsp / --no-lsp override config; manager is disabled unless
+  // config.lsp.enabled is true. Notices are printed at most once per server.
+  if (flags.lsp === true) {
+    config.lsp = { ...(config.lsp ?? {}), enabled: true };
+  }
+  if (flags["no-lsp"] === true) {
+    config.lsp = { ...(config.lsp ?? {}), enabled: false };
+  }
+  const { configureLsp, renderLspContext, getLspManager } = await import(
+    "../lsp/index.js"
+  );
+  configureLsp(config.lsp, {
+    cwd: cwd(),
+    onNotice: (msg) => process.stderr.write(`${msg}\n`),
+  });
 
   const permissionEngine = createRuntimePermissionEngine({
     cwd: cwd(),
@@ -787,6 +820,11 @@ async function main(): Promise<void> {
       const inkLedgerPromise = renderLedgerContext(ledgerScope("default"))
         .then((ctx) => ctx ?? undefined)
         .catch(() => undefined);
+      const inkLspPromise = renderLspContext(cwd(), {
+        ...(config.lsp?.maxFiles !== undefined
+          ? { maxFiles: config.lsp.maxFiles }
+          : {}),
+      }).catch(() => "");
       // Fire Ink mount immediately with a pending ledger promise.
       // runInkTUI resolves it inline before composing the system prompt.
       const { runInkTUI } = await import("../tui/ink/index.js");
@@ -799,8 +837,13 @@ async function main(): Promise<void> {
         systemPrompt: system,
         slashCommands,
         ledgerContext: inkLedgerPromise,
+        lspContext: inkLspPromise,
       });
       await inkPromise;
+      await Promise.race([
+        getLspManager().shutdown(),
+        new Promise((r) => setTimeout(r, 1500)),
+      ]).catch(() => {});
     } else {
       taskDelegatorRef.current = new SubagentDelegator({
         registry,
@@ -818,6 +861,10 @@ async function main(): Promise<void> {
         systemPrompt: system,
         taskDelegatorRef,
       });
+      await Promise.race([
+        getLspManager().shutdown(),
+        new Promise((r) => setTimeout(r, 1500)),
+      ]).catch(() => {});
     }
     return;
   }
@@ -843,35 +890,36 @@ async function main(): Promise<void> {
   // Register in unified state index (fire-and-forget, never blocks).
   void registerSession(sessionId, model);
   const sessionTs = (): string => new Date().toISOString();
-  // Compute USD cost from the price catalogue so persisted usage entries
-  // and `dirgha stats` aren't always $0.00. Provider id is resolved from
-  // the model id via the dispatch router (same routing the agent loop
-  // uses, so the price lookup matches the actual provider).
-  const providerId = routeModel(model);
-  const price = findPrice(providerId, model);
-  const computeCost = (
-    input: number,
-    output: number,
-    cached: number,
-  ): number =>
-    price
-      ? (input / 1_000_000) * price.inputPerM +
-        (output / 1_000_000) * price.outputPerM +
-        (cached / 1_000_000) * (price.cachedInputPerM ?? 0)
-      : 0;
+  let lastStepModel = model;
+  // Per-step ledger: `step_cost` carries the actual provider/model (including
+  // role overrides), token usage, and honest pricing status. Persist one
+  // session usage entry and one ledger row per step so totals reconcile.
   events.subscribe(async (ev) => {
     try {
-      if (ev.type === "usage") {
-        const cached = ev.cachedTokens ?? 0;
+      if (ev.type === "step_cost") {
+        lastStepModel = ev.model;
         await session.append({
           type: "usage",
           ts: sessionTs(),
           usage: {
             inputTokens: ev.inputTokens,
             outputTokens: ev.outputTokens,
-            cachedTokens: cached,
-            costUsd: computeCost(ev.inputTokens, ev.outputTokens, cached),
+            cachedTokens: ev.cachedTokens,
+            costUsd: ev.costUsd ?? 0,
           },
+        });
+        await appendStepCost({
+          sessionId,
+          threadId: sessionId,
+          step: ev.turnIndex,
+          role: ev.role,
+          provider: ev.provider,
+          model: ev.model,
+          inputTokens: ev.inputTokens,
+          outputTokens: ev.outputTokens,
+          cachedTokens: ev.cachedTokens,
+          costUsd: ev.costUsd,
+          pricing: ev.pricing,
         });
       }
     } catch {
@@ -932,8 +980,8 @@ async function main(): Promise<void> {
       void appendAudit({
         kind: "turn-end",
         actor: sessionId,
-        summary: `model=${model} stop=${ev.stopReason} in=${ev.usage.inputTokens} out=${ev.usage.outputTokens}`,
-        model,
+        summary: `model=${lastStepModel} stop=${ev.stopReason} in=${ev.usage.inputTokens} out=${ev.usage.outputTokens}`,
+        model: lastStepModel,
         stopReason: ev.stopReason,
         usage: ev.usage,
       });
@@ -951,11 +999,29 @@ async function main(): Promise<void> {
     sessionId,
     agentVersion: PKG_VERSION,
   });
+  // Resolve execution mode before building the executor so plan/verify/ask
+  // enforcement lives inside the permission path (not only in hooks).
+  let mode = await resolveMode();
+  // CLI-level overrides for one-off mode flips. `--yolo` is the most
+  // surface-level form of "skip every approval", more discoverable
+  // than `DIRGHA_MODE=yolo`.
+  if (flags.yolo === true) mode = "yolo" as Mode;
+  if (
+    typeof flags.mode === "string" &&
+    (["plan", "act", "yolo", "verify", "ask"] as const).includes(
+      flags.mode as Mode,
+    )
+  ) {
+    mode = flags.mode as Mode;
+  }
+  const autoApprove = isAutoApprove(mode);
   const executor = createToolExecutor({
     registry,
     cwd: cwd(),
     sessionId,
     permission: permissionEngine,
+    executionMode: mode,
+    approvalMode: autoApprove ? "yolo" : "ask",
     // Config already folded the env layer (DIRGHA_SANDBOX_MODE /
     // DIRGHA_SANDBOX_NETWORK, which the --sandbox* flags above also set),
     // so resolve with an empty env: config is the top layer here.
@@ -978,20 +1044,6 @@ async function main(): Promise<void> {
   // CLAUDE.md, capped at 8 KB) + caller's --system text. Without
   // this, the agent has zero project awareness — it's the parity
   // matrix's #1 gap to close.
-  let mode = await resolveMode();
-  // CLI-level overrides for one-off mode flips. `--yolo` is the most
-  // surface-level form of "skip every approval", more discoverable
-  // than `DIRGHA_MODE=yolo`.
-  if (flags.yolo === true) mode = "yolo" as Mode;
-  if (
-    typeof flags.mode === "string" &&
-    (["plan", "act", "yolo", "verify", "ask"] as const).includes(
-      flags.mode as Mode,
-    )
-  ) {
-    mode = flags.mode as Mode;
-  }
-  const autoApprove = isAutoApprove(mode);
   // Audit: record session start so `dirgha audit search <model>` /
   // `audit list` can surface every dirgha invocation, not just turns.
   // Lives after mode-resolve so we can include it in the entry.
@@ -1010,11 +1062,22 @@ async function main(): Promise<void> {
   // the user's prompt. Interactive sessions still inject it because
   // the conversation context anchors the model on the actual goal.
   const ledgerCtx = await renderLedgerContext(ledgerScope("default"));
+  const lspCtx = await renderLspContext(cwd(), {
+    ...(config.lsp?.maxFiles !== undefined
+      ? { maxFiles: config.lsp.maxFiles }
+      : {}),
+  }).catch(() => "");
+  const autoMemoryCtx = await loadAutoMemoryContext({
+    enabled: config.autoMemory === true,
+    cwd: cwd(),
+  });
   const composedSystem = composeSystemPrompt({
     soul: soul.text,
     modePreamble: modePreamble(mode),
     primer: primer.primer,
+    autoMemoryContext: autoMemoryCtx,
     ledgerContext: ledgerCtx,
+    lspContext: lspCtx,
     userSystem: system,
   });
 
@@ -1074,6 +1137,15 @@ async function main(): Promise<void> {
   // implications the user must control.
   const activeModel = model;
   const provider = providers.forModel(model);
+  const plannerResolution = resolveRoleModel(
+    config.roleModels,
+    activeModel,
+    "planner",
+  );
+  const plannerProvider =
+    plannerResolution.source === "role"
+      ? providers.forModel(plannerResolution.model)
+      : provider;
   // Now that provider + activeModel are settled, instantiate the
   // delegator that the `task` tool delegate-shim references.
   taskDelegatorRef.current = new SubagentDelegator({
@@ -1083,16 +1155,22 @@ async function main(): Promise<void> {
     cwd: cwd(),
     parentSessionId: sessionId,
   });
+  // Anchored progress ledger persisted at
+  // ~/.dirgha/progress/<sessionId>/progress.json. Survives restart and is
+  // embedded in every compacted summary.
+  const progressLedger = await ProgressLedgerTracker.open({ sessionId });
   // Context-aware compaction: at 75% of the model's context window we
   // summarise older history via the same provider and replace the
-  // prefix with a synthetic user message. Keeps long sessions runnable
-  // without 400-context-overflow errors.
+  // prefix with a structured summary + anchored progress ledger. Keeps
+  // long sessions runnable without 400-context-overflow errors.
   const baseCompactionTransform = createCompactionTransform({
     contextWindow: contextWindowFor(activeModel),
-    summarizer: provider,
-    summaryModel: activeModel,
+    summarizer: plannerProvider,
+    summaryModel: plannerResolution.model,
     session,
     history: messages,
+    getLedger: () => progressLedger.snapshot(),
+    tools: sanitized.definitions,
     onCompact: (r): void => {
       const before = r.tokensBefore.toLocaleString();
       const after = r.tokensAfter.toLocaleString();
@@ -1132,14 +1210,16 @@ async function main(): Promise<void> {
     provider,
     fallbackModels: config.fallbackModels,
     providerFactory: (fbModel) => providers.forModel(fbModel),
+    roleModels: config.roleModels,
+    role: "writer",
     toolExecutor: executor,
     events,
     contextTransform: compactionTransform,
     contextLimit: contextWindowFor(activeModel),
     errorClassifier,
     autoApprove,
-    costCalculator: computeCost,
     session,
+    progressLedger,
     ...(composedHooks !== undefined ? { hooks: composedHooks } : {}),
   });
   // Governance cleanup covers success, provider errors, thrown failures and
@@ -1172,6 +1252,16 @@ async function main(): Promise<void> {
       /* swallow */
     }
   }
+  if (result.stopReason !== "error") {
+    try {
+      await recordAutoMemory(
+        { enabled: config.autoMemory === true, cwd: cwd() },
+        makeTurnMemoryNote(prompt, result.stopReason),
+      );
+    } catch {
+      /* auto-memory write failures must not break the turn */
+    }
+  }
   try {
     session.close();
     // Awaited, bounded teardown — then return and let the event loop drain.
@@ -1185,6 +1275,10 @@ async function main(): Promise<void> {
     await Promise.race([
       mcpShutdown(),
       new Promise((r) => setTimeout(r, 2000)),
+    ]);
+    await Promise.race([
+      getLspManager().shutdown(),
+      new Promise((r) => setTimeout(r, 1500)),
     ]);
   } catch {
     /* best-effort */

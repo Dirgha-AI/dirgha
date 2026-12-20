@@ -1,5 +1,6 @@
 import { evaluatePolicy, computeSpendUsage } from './policy.mjs';
 import { findSettlementByPaymentId, listSettlements as selectSettlements } from './audit.mjs';
+import { classifyUpstreamError } from './errors.mjs';
 
 /**
  * Execution gateway: catalog + vault-backed store + policy gate + HTTP
@@ -69,6 +70,19 @@ function substitutePath(path, args) {
 function redact(text, secret) {
   if (!secret || !text.includes(secret)) return text;
   return text.split(secret).join('[REDACTED]');
+}
+
+/** Recursively redact a credential echoed anywhere in a parsed JSON response. */
+function redactValue(value, secret) {
+  if (!secret) return value;
+  if (typeof value === 'string') return redact(value, secret);
+  if (Array.isArray(value)) return value.map((item) => redactValue(item, secret));
+  if (value && typeof value === 'object') {
+    const out = {};
+    for (const [key, nested] of Object.entries(value)) out[key] = redactValue(nested, secret);
+    return out;
+  }
+  return value;
 }
 
 /**
@@ -395,7 +409,10 @@ export function createGateway({ catalog, store, fetchImpl = globalThis.fetch, ti
       }
 
       const path = substitutePath(tool.path, args);
-      const url = new URL(path, provider.apiBase);
+      // Preserve any base path on apiBase (e.g. GitLab /api/v4, Sentry /api/0)
+      // instead of letting `new URL('/path', base)` discard it.
+      const base = String(provider.apiBase).replace(/\/+$/, '');
+      const url = new URL(`${base}${path.startsWith('/') ? path : `/${path}`}`);
       for (const [key, value] of Object.entries(args.query ?? {})) {
         if (value !== undefined && value !== null) url.searchParams.set(key, String(value));
       }
@@ -456,23 +473,37 @@ export function createGateway({ catalog, store, fetchImpl = globalThis.fetch, ti
         response = await fetchImpl(url.toString(), { method: tool.method, headers, body, signal: controller.signal });
       } catch (err) {
         clearTimeout(timer);
+        const timedOut = err?.name === 'AbortError';
+        const classified = classifyUpstreamError({
+          providerId, networkError: err, timedOut,
+        });
+        const safeMessage = redact(String(err?.message ?? err), credential.secret);
         if (intentEntry) {
           await audit({
             connectionId: conn.id, providerId, toolId, access: tool.access,
-            decision: 'failure', reason: 'NETWORK_ERROR', status: null, ...auditMeta, args, result: String(err?.message ?? err),
+            decision: 'failure', reason: 'NETWORK_ERROR', status: null, errorCode: classified.code,
+            ...auditMeta, args, result: safeMessage,
           });
         } else {
           await audit({
             connectionId: conn.id, providerId, toolId, access: tool.access,
-            decision: 'allow', reason: 'NETWORK_ERROR', status: null, ...auditMeta, args, result: String(err?.message ?? err),
+            decision: 'allow', reason: 'NETWORK_ERROR', status: null, errorCode: classified.code,
+            ...auditMeta, args, result: safeMessage,
           });
         }
-        throw new GatewayError(`upstream request failed: ${err?.message ?? err}`, 'UPSTREAM_ERROR', 502);
+        const gatewayErr = new GatewayError(`upstream request failed: ${safeMessage}`, 'UPSTREAM_ERROR', 502);
+        gatewayErr.errorCode = classified.code;
+        throw gatewayErr;
       }
       clearTimeout(timer);
 
       let data = await parseBody(response);
-      if (typeof data === 'string') data = redact(data, credential.secret);
+      data = redactValue(data, credential.secret);
+      const graphqlErrors = data && typeof data === 'object' && !Array.isArray(data)
+        && Array.isArray(data.errors) && data.errors.length > 0;
+      const upstreamError = !response.ok || graphqlErrors
+        ? classifyUpstreamError({ providerId, status: response.status, data })
+        : null;
       const result = {
         ok: response.ok,
         status: response.status,
@@ -480,17 +511,22 @@ export function createGateway({ catalog, store, fetchImpl = globalThis.fetch, ti
         toolId,
         access: tool.access,
         data,
+        ...(upstreamError ? { error: upstreamError } : {}),
       };
       // Spend already has its pre-fetch intent entry (SEC-GAP-1);
       // write/failure outcomes follow it without re-counting as 'allow'.
       const entry = intentEntry ?? await audit({
         connectionId: conn.id, providerId, toolId, access: tool.access,
-        decision: 'allow', reason: policy.code, status: response.status, ...auditMeta, args, result: data,
+        decision: 'allow', reason: policy.code, status: response.status,
+        errorCode: upstreamError?.code ?? null,
+        ...auditMeta, args, result: data,
       });
       if (intentEntry && !response.ok) {
         await audit({
           connectionId: conn.id, providerId, toolId, access: tool.access,
-          decision: 'failure', reason: 'UPSTREAM_FAILED', status: response.status, ...auditMeta, args, result: data,
+          decision: 'failure', reason: 'UPSTREAM_FAILED', status: response.status,
+          errorCode: upstreamError?.code ?? null,
+          ...auditMeta, args, result: data,
         });
       }
 

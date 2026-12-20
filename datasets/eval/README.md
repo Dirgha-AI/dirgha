@@ -9,6 +9,7 @@ converted to runtime tasks with `toEvalTasks`.
 | File | Suite name | Tasks | Purpose |
 | --- | --- | --- | --- |
 | `regression-smoke.json` | `regression-smoke` | 5 | Fast offline smoke coverage for artifact checks, acceptance commands, tags, turn limits and timeouts. |
+| `skill-learn.json` | `skill-learn` | 1 | Offline fixture for a `/learn`-distilled skill directory (frontmatter + body markers). |
 
 ## Schema
 

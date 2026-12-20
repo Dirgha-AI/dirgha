@@ -8,6 +8,7 @@ import {
 import { useTranslation } from "react-i18next";
 
 import type { Approval, ApprovalDecision } from "../../generated/app-server";
+import type { PlanGateDecision } from "../plan/planReview";
 import { approvalCategoryLabel } from "./itemPresentation";
 import { approvalState, canRespond } from "./approvalState";
 import styles from "./ApprovalCard.module.css";
@@ -17,6 +18,11 @@ interface ApprovalCardProps {
   approval: Approval;
   busy: boolean;
   onRespond(approvalId: string, decision: ApprovalDecision): void;
+  /**
+   * Plan-mode gate for this approval's tool call. When it is not an allow,
+   * only a deny can be sent: an unapproved plan can never authorize a write.
+   */
+  planGate?: PlanGateDecision | null;
 }
 
 function requestDetail(approval: Approval, t: (key: string, defaultValue: string, options?: Record<string, string>) => string): string {
@@ -98,17 +104,21 @@ function outcomeLabel(
   }
 }
 
-export function ApprovalCard({ approval, busy, onRespond }: ApprovalCardProps) {
+export function ApprovalCard({ approval, busy, onRespond, planGate = null }: ApprovalCardProps) {
   const { t } = useTranslation();
   const argumentsPreview = requestArguments(approval);
   const state = approvalState(approval.status);
+  const gated = planGate !== null && planGate.action !== "allow";
   const respond = (decision: ApprovalDecision) => {
+    // Fail closed even if a click slips past the disabled buttons.
+    if (gated && decision !== "denied") return;
     if (canRespond(approval.status, decision)) onRespond(approval.id, decision);
   };
   return (
     <div
       className={styles.card}
       data-state={state.tone}
+      data-plan-gated={gated || undefined}
       aria-label={t("approval.label", "Approval required")}
     >
       <div className={styles.operation}>
@@ -125,19 +135,28 @@ export function ApprovalCard({ approval, busy, onRespond }: ApprovalCardProps) {
           <pre>{argumentsPreview}</pre>
         </details>
       ) : null}
+      {gated ? (
+        <p className={styles.planGate} data-plan-gate={planGate.action} role="status">
+          {planGate.reason ??
+            t(
+              "approval.planGate",
+              "The plan must be approved before this call can run.",
+            )}
+        </p>
+      ) : null}
       {state.status === "pending" ? (
         <div className={styles.actions}>
           <button
             type="button"
             onClick={() => respond("approved_once")}
-            disabled={busy}
+            disabled={busy || gated}
           >
             {t("approval.allowOnce", "Allow once")}
           </button>
           <button
             type="button"
             onClick={() => respond("approved_session")}
-            disabled={busy}
+            disabled={busy || gated}
           >
             {sessionLabel(approval, t)}
           </button>

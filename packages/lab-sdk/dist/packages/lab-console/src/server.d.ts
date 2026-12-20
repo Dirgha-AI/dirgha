@@ -8,6 +8,7 @@
  * Licensed under the Apache License, Version 2.0.
  */
 import { type Server } from "node:http";
+import { type Ed25519Key, type LabTrustStore } from "../../lab-evidence/src/index.js";
 import { type ScanLimits } from "./scan.js";
 export interface ConsoleServerOptions extends ScanLimits {
     /** Directory of Lab JSON artifacts to serve. */
@@ -16,6 +17,12 @@ export interface ConsoleServerOptions extends ScanLimits {
     readonly port?: number;
     /** Bind address. Only 127.0.0.1 (default) and ::1 are accepted. */
     readonly host?: string;
+    /** Ed25519 public key used to verify signed evidence bundles. */
+    readonly publicKey?: Ed25519Key;
+    /** Ed25519 trust store used to verify signed evidence bundles. */
+    readonly trustStore?: LabTrustStore;
+    /** Explicit development-only opt-in to accept unsigned-dev evidence. Default: false. */
+    readonly allowUnsigned?: boolean;
 }
 export interface ConsoleServer {
     readonly server: Server;
