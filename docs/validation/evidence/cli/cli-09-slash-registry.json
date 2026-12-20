@@ -1,28 +1,43 @@
 {
   "row": "CLI-09",
-  "builtinCount": 30,
+  "builtinCount": 46,
   "names": [
     "account",
+    "agent",
+    "agents",
     "clear",
+    "clone",
+    "commands",
     "compact",
+    "computer",
     "config",
+    "connect",
     "cost",
+    "curator",
+    "diff",
     "exit",
     "export",
     "fleet",
+    "fork",
     "fs",
     "help",
     "history",
+    "hunks",
     "init",
     "keys",
+    "learn",
     "login",
+    "loop",
     "mcp",
     "memory",
     "mode",
     "models",
     "paste",
     "provider",
+    "rename",
     "resume",
+    "review",
+    "rewind",
     "sandbox",
     "session",
     "setup",
@@ -31,12 +46,25 @@
     "theme",
     "update",
     "upgrade",
+    "usage",
     "voice"
   ],
   "aliases": [
     {
       "alias": "?",
       "command": "help"
+    },
+    {
+      "alias": "checkpoints",
+      "command": "rewind"
+    },
+    {
+      "alias": "diffs",
+      "command": "diff"
+    },
+    {
+      "alias": "hunk",
+      "command": "hunks"
     },
     {
       "alias": "mod",
@@ -55,7 +83,7 @@
       "command": "update"
     }
   ],
-  "helpLineCount": 47,
+  "helpLineCount": 71,
   "coreHelpEntries": [
     {
       "names": [
@@ -95,9 +123,45 @@
     },
     {
       "names": [
+        "curator"
+      ],
+      "description": "Prune/merge memory entries (dry-run preview)"
+    },
+    {
+      "names": [
         "session"
       ],
       "description": "List, load or branch sessions"
+    },
+    {
+      "names": [
+        "resume"
+      ],
+      "description": "Resume picker / load a saved session"
+    },
+    {
+      "names": [
+        "fork"
+      ],
+      "description": "Fork current session (parent stays intact)"
+    },
+    {
+      "names": [
+        "clone"
+      ],
+      "description": "Clone current session"
+    },
+    {
+      "names": [
+        "rewind"
+      ],
+      "description": "Restore workspace + transcript to a turn checkpoint"
+    },
+    {
+      "names": [
+        "rename"
+      ],
+      "description": "Name the current session"
     },
     {
       "names": [
@@ -107,9 +171,21 @@
     },
     {
       "names": [
+        "learn"
+      ],
+      "description": "Distill a reusable skill from this session"
+    },
+    {
+      "names": [
         "cost"
       ],
       "description": "Show cumulative usage"
+    },
+    {
+      "names": [
+        "diff"
+      ],
+      "description": "Review diffs (working|branch|last-turn; read-only)"
     },
     {
       "names": [
@@ -138,5 +214,5 @@
       "description": "Exit"
     }
   ],
-  "help": "Slash commands:\n  /account     Show billing tier, balance, and limits\n  /clear       Clear the transcript (on-disk session is preserved)\n  /compact     Summarise older turns to free up context budget\n  /config      Show or edit DIRGHA.md in the current directory\n  /cost        Show cumulative token usage and estimated cost\n  /exit        Exit the REPL  (aliases: /quit)\n  /export      Export session as markdown, JSON, or HTML\n  /fleet       Parallel agents in git worktrees (`/fleet list`, `/fleet help` here; `dirgha fleet launch` in a shell)\n  /fs          Filesystem mount management: /fs mount | /fs unmount | /fs list\n  /help        Show every slash command  (aliases: /?)\n  /history     Show prompts from the current session\n  /init        Initialise DIRGHA.md in the current directory\n  /keys        Manage BYOK API keys at ~/.dirgha/keys.json\n  /login       Sign in via device-code flow\n  /mcp         Manage MCP connections: /mcp connect | /mcp list | /mcp disconnect | /mcp saved\n  /memory      Inspect or edit long-term memory in ~/.dirgha/memory\n  /mode        Show or switch execution mode (plan|act|yolo|verify|ask)\n  /models      List models and optionally switch the current one  (aliases: /mod)\n  /paste       Paste from system clipboard (image or text) into the next turn\n  /provider    List, add, or check LLM providers  (aliases: /providers)\n  /resume      Resume a prior session by id (or list them)\n  /sandbox     View or change tool sandbox mode (off | auto | strict). Affects shell/git; fs-* tools unsandboxed today. Enabled modes fail closed.\n  /session     Session management: list / load / rename / branch\n  /setup       Show provider key status and point at the full wizard\n  /spawn       Dispatch an in-process sub-agent: /spawn <prompt>\n  /status      Session summary: model, token usage, project profile\n  /theme       Pick TUI theme (14 palettes — opens picker with no args)\n  /update      Check for a newer @dirgha/code on npm  (aliases: /up)\n  /upgrade     Show current plan and upgrade URL\n  /voice       🎤 Record voice, transcribe, and submit as prompt\n\nREPL built-ins from the core registry:\nSlash commands:\n  /help              Show this message\n  /model             Show or switch model\n  /mode              Change execution mode (plan/act/yolo/verify/ask)\n  /theme             Change TUI theme\n  /compact           Manually compact history\n  /clear             Clear transcript (keeps session on disk)\n  /session           List, load or branch sessions\n  /skills            List skills available for this turn\n  /cost              Show cumulative usage\n  /login             Sign in via device-code flow\n  /account           Show billing tier, balance, limits\n  /upgrade           Upgrade to a paid tier\n  /exit, /quit, /stop Exit"
+  "help": "Slash commands:\n  /account     Show billing tier, balance, and limits\n  /agent       Run a custom agent definition: /agent <name> <task>\n  /agents      List custom agents and manage background runs\n  /clear       Clear the transcript (on-disk session is preserved)\n  /clone       Clone the current session into a new session\n  /commands    List user-defined slash commands\n  /compact     Summarise older turns to free up context budget\n  /computer    Drive Savvy computer-use tasks: /computer status | start | pause | stop | inject | respond | events | screenshot\n  /config      Show or edit DIRGHA.md in the current directory\n  /connect     Quick provider connect/switch (cloud or local)\n  /cost        Show per-turn token usage and estimated cost\n  /curator     Prune/merge memory entries with a dry-run preview\n  /diff        Review diffs (working|branch|last-turn; unified|split; read-only)  (aliases: /diffs)\n  /exit        Exit the REPL  (aliases: /quit)\n  /export      Export session as markdown, JSON, or HTML\n  /fleet       Parallel agents in git worktrees (`/fleet list`, `/fleet help` here; `dirgha fleet launch` in a shell)\n  /fork        Fork the current session into a child (parent stays intact)\n  /fs          Filesystem mount management: /fs mount | /fs unmount | /fs list\n  /help        Show every slash command  (aliases: /?)\n  /history     Show prompts from the current session\n  /hunks       Review/apply diff hunks (list, --accept 1,3, --reject 2, --keys ...)  (aliases: /hunk)\n  /init        Initialise DIRGHA.md in the current directory\n  /keys        Manage BYOK API keys at ~/.dirgha/keys.json\n  /learn       Distill a reusable skill from this session or a fixture\n  /login       Sign in via device-code flow\n  /loop        Repeat a prompt on an interval or cron schedule\n  /mcp         Manage MCP connections: /mcp connect | /mcp list | /mcp disconnect | /mcp saved\n  /memory      Inspect or edit long-term memory in ~/.dirgha/memory\n  /mode        Show or switch execution mode (plan|act|yolo|verify|ask)\n  /models      List models and optionally switch the current one  (aliases: /mod)\n  /paste       Paste from system clipboard (image or text) into the next turn\n  /provider    List, add, or check LLM providers  (aliases: /providers)\n  /rename      Name the current session (shown in /resume picker)\n  /resume      Resume a prior session by id (or list them)\n  /review      Run a reviewer-role pass over the current transcript\n  /rewind      Restore workspace + transcript to a turn checkpoint (or list them)  (aliases: /checkpoints)\n  /sandbox     View or change tool sandbox mode (off | auto | strict). Affects shell/git; fs-* tools unsandboxed today. Enabled modes fail closed.\n  /session     Session management: list / load / rename / branch\n  /setup       Show provider key status and point at the full wizard\n  /spawn       Dispatch an in-process sub-agent: /spawn <prompt>\n  /status      Runtime status: model, provider, context %, session, uptime\n  /theme       Pick TUI theme (named palettes incl. high-contrast/colorblind-safe/monochrome)\n  /update      Check for a newer @dirgha/code on npm  (aliases: /up)\n  /upgrade     Show current plan and upgrade URL\n  /usage       Aggregate token usage and cost across saved sessions\n  /voice       🎤 Record voice, transcribe, and submit as prompt\n\nREPL built-ins from the core registry:\nSlash commands:\n  /help              Show this message\n  /model             Show or switch model\n  /mode              Change execution mode (plan/act/yolo/verify/ask)\n  /theme             Change TUI theme\n  /compact           Manually compact history\n  /clear             Clear transcript (keeps session on disk)\n  /curator           Prune/merge memory entries (dry-run preview)\n  /session           List, load or branch sessions\n  /resume            Resume picker / load a saved session\n  /fork              Fork current session (parent stays intact)\n  /clone             Clone current session\n  /rewind            Restore workspace + transcript to a turn checkpoint\n  /rename            Name the current session\n  /skills            List skills available for this turn\n  /learn             Distill a reusable skill from this session\n  /cost              Show cumulative usage\n  /diff              Review diffs (working|branch|last-turn; read-only)\n  /login             Sign in via device-code flow\n  /account           Show billing tier, balance, limits\n  /upgrade           Upgrade to a paid tier\n  /exit, /quit, /stop Exit"
 }
