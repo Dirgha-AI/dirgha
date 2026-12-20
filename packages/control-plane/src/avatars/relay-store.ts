@@ -13,8 +13,14 @@
  * never lease tokens or artifact bodies.
  */
 
+import type { AppConfig } from "../config.ts";
 import type { Repository } from "../db/repository.ts";
 import { newId, sha256Hex } from "../lib/crypto.ts";
+import {
+  commitRelayLegSpend,
+  releaseRelayLegSpend,
+  reserveRelayLegSpend,
+} from "../spend/service.ts";
 import { safeEqualHex } from "../http/guards.ts";
 import {
   AutomationRunNotFoundError,
@@ -86,6 +92,7 @@ export interface RelayLegRow {
   resultSha256: string | null;
   verdict: string | null;
   error: string | null;
+  spendReservationId: string | null;
   createdAt: string;
   updatedAt: string;
   finishedAt: string | null;
@@ -227,6 +234,7 @@ function toLeg(row: Row): RelayLegRow {
     resultSha256: nullableStr(row.result_sha256),
     verdict: nullableStr(row.verdict),
     error: nullableStr(row.error),
+    spendReservationId: nullableStr(row.spend_reservation_id),
     createdAt: str(row.created_at),
     updatedAt: str(row.updated_at),
     finishedAt: nullableStr(row.finished_at),
@@ -292,6 +300,7 @@ export function relayLegDto(row: RelayLegRow): Record<string, unknown> {
     resultSha256: row.resultSha256,
     verdict: row.verdict,
     error: row.error,
+    spendReservationId: row.spendReservationId,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
     finishedAt: row.finishedAt,
@@ -423,7 +432,12 @@ interface EnqueueOutcome {
  * relay when the budget or leg cap blocks dispatch. Budget is charged at
  * enqueue time (reserve-before-dispatch).
  */
-function enqueueLegTx(repo: Repository, relay: RelayRow, nowIso: string): EnqueueOutcome {
+function enqueueLegTx(
+  repo: Repository,
+  relay: RelayRow,
+  nowIso: string,
+  config?: AppConfig,
+): EnqueueOutcome {
   if (relay.status !== "active") return { relay, leg: null };
 
   if (relay.legsUsed >= relay.maxLegs) {
@@ -447,7 +461,58 @@ function enqueueLegTx(repo: Repository, relay: RelayRow, nowIso: string): Enqueu
     return { relay: relayById(repo, relay.workspaceId, relay.id) as RelayRow, leg: null };
   }
 
-  if (relay.budgetCents > 0 && relay.spentCents + relay.legBudgetCents > relay.budgetCents) {
+  const legNumber = relay.legsUsed + 1;
+  const legId = newId("rleg");
+  const runId = newId("arun");
+  const useLedger = config !== undefined && relay.budgetCents > 0 && relay.legBudgetCents > 0;
+  let spendReservationId: string | null = null;
+  let spendRef: Record<string, unknown> | null = null;
+
+  if (useLedger) {
+    const reserved = reserveRelayLegSpend({
+      repo,
+      config,
+      workspaceId: relay.workspaceId,
+      relayId: relay.id,
+      legId,
+      legNumber,
+      budgetCents: relay.budgetCents,
+      legBudgetCents: relay.legBudgetCents,
+      now: new Date(nowIso),
+    });
+    if (!reserved.ok) {
+      repo.db
+        .prepare("UPDATE avatar_relays SET status = 'parked', updated_at = ? WHERE id = ? AND workspace_id = ?")
+        .run(nowIso, relay.id, relay.workspaceId);
+      appendRelayEvent(
+        repo,
+        relay.id,
+        relay.workspaceId,
+        "relay_budget_parked",
+        {
+          spentCents: relay.spentCents,
+          budgetCents: relay.budgetCents,
+          legBudgetCents: relay.legBudgetCents,
+          legsUsed: relay.legsUsed,
+          reasonCode: reserved.reasonCode,
+          envelopeId: reserved.envelopeId,
+          remaining: reserved.remaining,
+          approvalRequired: true,
+        },
+        nowIso,
+      );
+      return { relay: relayById(repo, relay.workspaceId, relay.id) as RelayRow, leg: null };
+    }
+    spendReservationId = reserved.reservationId;
+    spendRef = {
+      envelopeId: reserved.envelopeId,
+      reservationId: reserved.reservationId,
+      receiptId: reserved.receiptId,
+      policyVersionHash: reserved.policyVersionHash,
+      auditId: reserved.auditId,
+      auditHash: reserved.auditHash,
+    };
+  } else if (relay.budgetCents > 0 && relay.spentCents + relay.legBudgetCents > relay.budgetCents) {
     repo.db
       .prepare("UPDATE avatar_relays SET status = 'parked', updated_at = ? WHERE id = ? AND workspace_id = ?")
       .run(nowIso, relay.id, relay.workspaceId);
@@ -461,6 +526,8 @@ function enqueueLegTx(repo: Repository, relay: RelayRow, nowIso: string): Enqueu
         budgetCents: relay.budgetCents,
         legBudgetCents: relay.legBudgetCents,
         legsUsed: relay.legsUsed,
+        reasonCode: "CAP_LIFETIME",
+        approvalRequired: true,
       },
       nowIso,
     );
@@ -468,9 +535,6 @@ function enqueueLegTx(repo: Repository, relay: RelayRow, nowIso: string): Enqueu
   }
 
   const automationId = relayAutomationId(repo, relay);
-  const legId = newId("rleg");
-  const runId = newId("arun");
-  const legNumber = relay.legsUsed + 1;
   const spentCents = relay.spentCents + relay.legBudgetCents;
 
   repo.db
@@ -479,8 +543,8 @@ function enqueueLegTx(repo: Repository, relay: RelayRow, nowIso: string): Enqueu
          (id, relay_id, workspace_id, leg_number, slot_index, run_id, status,
           base_score, base_artifact, base_sha256, target_score,
           result_score, result_artifact, result_sha256, verdict, error,
-          created_at, updated_at, finished_at)
-       VALUES (?, ?, ?, ?, 0, ?, 'queued', ?, ?, ?, ?, NULL, NULL, NULL, NULL, NULL, ?, ?, NULL)`,
+          spend_reservation_id, created_at, updated_at, finished_at)
+       VALUES (?, ?, ?, ?, 0, ?, 'queued', ?, ?, ?, ?, NULL, NULL, NULL, NULL, NULL, ?, ?, ?, NULL)`,
     )
     .run(
       legId,
@@ -492,6 +556,7 @@ function enqueueLegTx(repo: Repository, relay: RelayRow, nowIso: string): Enqueu
       relay.bestArtifact,
       relay.bestSha256,
       relay.targetScore,
+      spendReservationId,
       nowIso,
       nowIso,
     );
@@ -525,6 +590,7 @@ function enqueueLegTx(repo: Repository, relay: RelayRow, nowIso: string): Enqueu
       baseScore: relay.bestScore,
       baseArtifactSha256: relay.bestSha256,
       targetScore: relay.targetScore,
+      ...(spendRef === null ? {} : { spend: spendRef }),
     },
     nowIso,
   );
@@ -557,6 +623,7 @@ export interface CreateRelayInput {
 export function createRelay(
   repo: Repository,
   input: CreateRelayInput,
+  config?: AppConfig,
 ): { relay: RelayRow; leg: RelayLegRow | null } {
   if (!isValidArtifactPath(input.artifactPath)) throw new RelayValidationError("Invalid artifactPath");
   const seedBytes = Buffer.byteLength(input.seedArtifact, "utf8");
@@ -641,7 +708,7 @@ export function createRelay(
     );
 
     const relay = relayById(repo, input.workspaceId, input.id) as RelayRow;
-    return enqueueLegTx(repo, relay, nowIso);
+    return enqueueLegTx(repo, relay, nowIso, config);
   });
 }
 
@@ -655,6 +722,7 @@ export function cancelRelay(
   relayId: string,
   actorUserId: string | null,
   nowIso: string,
+  config?: AppConfig,
 ): { relay: RelayRow; cancelledLegIds: string[] } | undefined {
   return repo.transaction(() => {
     const relay = relayById(repo, workspaceId, relayId);
@@ -663,14 +731,31 @@ export function cancelRelay(
 
     const queued = repo.db
       .prepare(
-        "SELECT id, run_id FROM avatar_relay_legs WHERE relay_id = ? AND workspace_id = ? AND status = 'queued'",
+        "SELECT id, run_id, spend_reservation_id FROM avatar_relay_legs WHERE relay_id = ? AND workspace_id = ? AND status = 'queued'",
       )
       .all(relay.id, workspaceId) as Row[];
     const cancelledLegIds: string[] = [];
+    const releasedReservationIds: string[] = [];
+    let releasedCents = 0;
     for (const row of queued) {
       const legId = str(row.id);
       const runId = nullableStr(row.run_id);
+      const reservationId = nullableStr(row.spend_reservation_id);
       cancelledLegIds.push(legId);
+      if (reservationId && config) {
+        const released = releaseRelayLegSpend({
+          repo,
+          config,
+          workspaceId,
+          reservationId,
+          reason: "relay_cancelled",
+          now: new Date(nowIso),
+        });
+        if (released && released.status === "released" && !released.idempotent) {
+          releasedReservationIds.push(reservationId);
+          releasedCents += relay.legBudgetCents;
+        }
+      }
       repo.db
         .prepare(
           "UPDATE avatar_relay_legs SET status = 'cancelled', updated_at = ?, finished_at = ? WHERE id = ? AND workspace_id = ?",
@@ -687,15 +772,24 @@ export function cancelRelay(
       }
     }
 
+    const spentCents = Math.max(0, relay.spentCents - releasedCents);
     repo.db
-      .prepare("UPDATE avatar_relays SET status = 'cancelled', updated_at = ? WHERE id = ? AND workspace_id = ?")
-      .run(nowIso, relay.id, workspaceId);
+      .prepare(
+        "UPDATE avatar_relays SET status = 'cancelled', spent_cents = ?, updated_at = ? WHERE id = ? AND workspace_id = ?",
+      )
+      .run(spentCents, nowIso, relay.id, workspaceId);
     appendRelayEvent(
       repo,
       relay.id,
       workspaceId,
       "relay_cancelled",
-      { cancelledLegIds, legsUsed: relay.legsUsed, bestScore: relay.bestScore, actor: actorUserId },
+      {
+        cancelledLegIds,
+        legsUsed: relay.legsUsed,
+        bestScore: relay.bestScore,
+        actor: actorUserId,
+        ...(releasedReservationIds.length > 0 ? { releasedReservationIds } : {}),
+      },
       nowIso,
     );
     return { relay: relayById(repo, workspaceId, relay.id) as RelayRow, cancelledLegIds };
@@ -894,6 +988,7 @@ export function recordRelayArtifact(
   candidate: string,
   evaluation: RelayEvaluationInput,
   nowIso: string,
+  config?: AppConfig,
 ): RelayArtifactResult {
   return repo.transaction(() => {
     const pre = relayArtifactPrecheck(repo, workspaceId, runId, leaseToken, nowIso);
@@ -1068,7 +1163,7 @@ export function recordRelayArtifact(
         );
         finalRelay = relayById(repo, workspaceId, relay.id) as RelayRow;
       } else {
-        const enqueued = enqueueLegTx(repo, relay, nowIso);
+        const enqueued = enqueueLegTx(repo, relay, nowIso, config);
         finalRelay = enqueued.relay;
         nextLegId = enqueued.leg ? enqueued.leg.id : null;
       }
@@ -1085,4 +1180,66 @@ export function recordRelayArtifact(
       nextLegId,
     };
   });
+}
+
+// ── spend settlement helpers (runner completion / failure) ────────────────
+
+/** Commit the leg's in-flight spend reservation when its run succeeds. */
+export function commitRelayLegSpendForRun(
+  repo: Repository,
+  config: AppConfig,
+  workspaceId: string,
+  legId: string,
+  nowIso: string,
+): { status: string } | null {
+  const leg = relayLegById(repo, workspaceId, legId);
+  if (!leg || !leg.spendReservationId) return null;
+  const result = commitRelayLegSpend({
+    repo,
+    config,
+    workspaceId,
+    reservationId: leg.spendReservationId,
+    legId: leg.id,
+    now: new Date(nowIso),
+  });
+  return result ? { status: result.status } : null;
+}
+
+/**
+ * Release a failed leg's in-flight reservation and return its budget to the
+ * relay row exactly once (idempotent ledger release guards replay).
+ */
+export function releaseRelayLegSpendForRun(
+  repo: Repository,
+  config: AppConfig,
+  workspaceId: string,
+  legId: string,
+  reason: string,
+  nowIso: string,
+): { released: boolean; reservationId: string | null } {
+  const leg = relayLegById(repo, workspaceId, legId);
+  if (!leg || !leg.spendReservationId) return { released: false, reservationId: null };
+  const result = releaseRelayLegSpend({
+    repo,
+    config,
+    workspaceId,
+    reservationId: leg.spendReservationId,
+    reason,
+    now: new Date(nowIso),
+  });
+  if (!result || result.status !== "released") {
+    return { released: false, reservationId: leg.spendReservationId };
+  }
+  if (!result.idempotent) {
+    const relay = relayById(repo, workspaceId, leg.relayId);
+    if (relay) {
+      const spentCents = Math.max(0, relay.spentCents - relay.legBudgetCents);
+      repo.db
+        .prepare(
+          "UPDATE avatar_relays SET spent_cents = ?, updated_at = ? WHERE id = ? AND workspace_id = ?",
+        )
+        .run(spentCents, nowIso, relay.id, workspaceId);
+    }
+  }
+  return { released: true, reservationId: leg.spendReservationId };
 }

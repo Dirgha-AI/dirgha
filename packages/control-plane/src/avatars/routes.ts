@@ -12,10 +12,20 @@
 
 import type { AppContext } from "../http/context.ts";
 import { isRecord } from "../http/context.ts";
-import { badRequest, conflict, notFound } from "../http/errors.ts";
+import { ApiError, badRequest, conflict, notFound } from "../http/errors.ts";
 import { requireCsrf, requireIdentity, requireWorkspaceRole } from "../http/guards.ts";
 import type { Router } from "../http/router.ts";
-import { newId } from "../lib/crypto.ts";
+import { canonicalizeJcs, newId, sha256Hex } from "../lib/crypto.ts";
+import { createApproval, publishApprovalEvent, toApprovalDto } from "../approvals/service.ts";
+import {
+  AVATAR_BUDGET_APPROVAL_RULE_ID,
+  AVATAR_BUDGET_APPROVAL_TOOL,
+} from "../spend/apply.ts";
+import {
+  recordAvatarUsageWithSpend,
+  scopeForAvatar,
+  syncScopeEnvelopeCaps,
+} from "../spend/service.ts";
 import {
   AVATAR_STATUSES,
   MEMORY_SCOPES,
@@ -204,6 +214,35 @@ function readUsageNote(value: unknown): void {
   }
 }
 
+function readUsageIdempotencyKey(ctx: { body: unknown; req: { headers: Record<string, string | string[] | undefined> } }): string {
+  const body = bodyRecord(ctx.body);
+  const header = ctx.req.headers["idempotency-key"];
+  const headerValue = Array.isArray(header) ? header[0] : header;
+  const raw = body.idempotencyKey !== undefined ? body.idempotencyKey : headerValue;
+  if (raw === undefined) return `usage_${newId("idem")}`;
+  if (typeof raw !== "string" || raw.trim().length === 0) {
+    throw badRequest('Field "idempotencyKey" must be a non-empty string');
+  }
+  const trimmed = raw.trim();
+  if (trimmed.length > 200) {
+    throw badRequest('Field "idempotencyKey" exceeds 200 characters');
+  }
+  return trimmed;
+}
+
+function readDryRun(value: unknown): boolean {
+  if (value === undefined) return false;
+  if (typeof value !== "boolean") {
+    throw badRequest('Field "dryRun" must be a boolean');
+  }
+  return value;
+}
+
+function readUsageNoteText(value: unknown): string | null {
+  readUsageNote(value);
+  return typeof value === "string" ? value : null;
+}
+
 function readChangeNote(value: unknown): string | null {
   if (value === undefined || value === null) return null;
   if (typeof value !== "string") {
@@ -217,7 +256,7 @@ function readChangeNote(value: unknown): string | null {
   return trimmed;
 }
 
-export function registerAvatarRoutes(router: Router, _ctx: AppContext): void {
+export function registerAvatarRoutes(router: Router, ctx: AppContext): void {
   // ── built-in templates (read-only catalogue) ──────────────────────────────
   router.get("/api/v1/workspaces/:wid/avatar-templates", async (ctx) => {
     const identity = requireIdentity(ctx);
@@ -372,7 +411,58 @@ export function registerAvatarRoutes(router: Router, _ctx: AppContext): void {
       );
     }
     if (body.memoryScope !== undefined) patch.memoryScope = readMemoryScope(body.memoryScope);
-    if (body.budgetCents !== undefined) patch.budgetCents = readBudgetCents(body.budgetCents, existing.budgetCents);
+    if (body.budgetCents !== undefined) {
+      const nextBudget = readBudgetCents(body.budgetCents, existing.budgetCents);
+      if (existing.budgetCents > 0 && nextBudget > existing.budgetCents) {
+        const approvalInput = {
+          avatarId,
+          additionalCents: nextBudget - existing.budgetCents,
+        };
+        const hostDigest = sha256Hex(canonicalizeJcs(approvalInput));
+        const now = ctx.now();
+        const row = createApproval(
+          ctx.repo,
+          ctx.config,
+          {
+            workspaceId,
+            tool: AVATAR_BUDGET_APPROVAL_TOOL,
+            action: "raise_budget",
+            target: avatarId,
+            input: approvalInput,
+            hostDigest,
+            ruleId: AVATAR_BUDGET_APPROVAL_RULE_ID,
+            requestedBy: identity.userId,
+          },
+          now,
+        );
+        const approval = toApprovalDto(row, now);
+        publishApprovalEvent(ctx, "approval.requested", workspaceId, approval);
+        return {
+          status: 202,
+          body: { status: "pending_approval", approvalId: row.id, approval },
+        };
+      }
+      if (nextBudget !== existing.budgetCents) {
+        const synced = syncScopeEnvelopeCaps({
+          repo: ctx.repo,
+          config: ctx.config,
+          workspaceId,
+          scope: scopeForAvatar(avatarId),
+          budgetCents: nextBudget,
+          reason: "avatar.budget.set",
+          now: ctx.now(),
+        });
+        if (!synced.ok) {
+          throw new ApiError(
+            409,
+            "conflict",
+            `Avatar budget update rejected: ${synced.reasonCode ?? "cap_update_failed"}`,
+            { reasonCode: synced.reasonCode, detail: synced.detail },
+          );
+        }
+        patch.budgetCents = nextBudget;
+      }
+    }
     if (body.capabilities !== undefined) patch.capabilities = readCapabilities(body.capabilities, existing.capabilities);
     const changeNote = body.changeNote !== undefined ? readChangeNote(body.changeNote) : null;
     if (body.instructions !== undefined) {
@@ -398,14 +488,38 @@ export function registerAvatarRoutes(router: Router, _ctx: AppContext): void {
     if (!existing) throw notFound("Avatar not found");
     const body = bodyRecord(ctx.body);
     const cents = readUsageCents(body.cents);
-    readUsageNote(body.note);
-    const nowIso = ctx.now().toISOString();
-    const result = recordAvatarUsage(ctx.repo, workspaceId, avatarId, cents, nowIso);
+    const note = readUsageNoteText(body.note);
+    const idempotencyKey = readUsageIdempotencyKey(ctx);
+    const dryRun = readDryRun(body.dryRun);
+    const now = ctx.now();
+    const result = recordAvatarUsageWithSpend({
+      repo: ctx.repo,
+      config: ctx.config,
+      workspaceId,
+      avatar: existing,
+      cents,
+      note,
+      idempotencyKey,
+      dryRun,
+      now,
+    });
     if (!result.ok) {
-      if (result.reason === "not_found") throw notFound("Avatar not found");
-      throw conflict("Avatar budget exceeded");
+      throw new ApiError(409, "conflict", result.message, {
+        reasonCode: result.reasonCode,
+        scope: result.scope,
+        scopeId: result.scopeId,
+        envelopeId: result.envelopeId,
+        remaining: result.remaining,
+        ...(result.detail === undefined ? {} : { detail: result.detail }),
+      });
     }
-    return { body: { avatar: avatarDto(result.avatar) } };
+    return {
+      body: {
+        avatar: avatarDto(result.avatar),
+        ...(result.spend === null ? {} : { spend: result.spend }),
+        ...(result.dryRun ? { dryRun: true } : {}),
+      },
+    };
   });
 
   // ── delete ────────────────────────────────────────────────────────────────

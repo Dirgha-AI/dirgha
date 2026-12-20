@@ -208,7 +208,10 @@ export type SpendDenyReason =
   | "ALREADY_COMMITTED"
   | "SETTLEMENT_CONFLICT"
   | "RELEASE_CONFLICT"
-  | "INVARIANT_VIOLATION";
+  | "INVARIANT_VIOLATION"
+  | "CAP_BELOW_USED"
+  | "INVALID_CAP_UPDATE"
+  | "APPROVAL_ALREADY_APPLIED";
 
 export interface AuthorizeAllowed {
   status: "allowed";
@@ -292,6 +295,35 @@ export interface ReleaseDenied {
 }
 
 export type ReleaseResult = ReleaseReleased | ReleaseDenied;
+
+export interface UpdateEnvelopeCapsInput {
+  envelopeId: string;
+  perTxCap?: number;
+  dayCap?: number;
+  lifetimeCap?: number;
+  cumulativeCap?: number;
+  reason: string;
+  approvalId?: string | null;
+}
+
+export interface EnvelopeCapsUpdated {
+  status: "updated";
+  envelope: SpendEnvelope;
+  previousPolicyVersionHash: string;
+  auditEvent: SpendAuditEvent;
+  idempotent: boolean;
+  dryRun: boolean;
+}
+
+export interface EnvelopeCapsUpdateDenied {
+  status: "denied" | "conflict";
+  reasonCode: SpendDenyReason;
+  envelopeId: string;
+  detail?: string;
+  dryRun: boolean;
+}
+
+export type EnvelopeCapsUpdateResult = EnvelopeCapsUpdated | EnvelopeCapsUpdateDenied;
 
 export interface SpendExportIssuer {
   kid: string;

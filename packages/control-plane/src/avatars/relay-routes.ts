@@ -234,7 +234,7 @@ export function registerAvatarRelayRoutes(router: Router, _ctx: AppContext): voi
         seedScore: seedEvaluation.score as number,
         createdBy: identity.userId,
         nowIso,
-      }),
+      }, ctx.config),
     );
     return {
       status: 201,
@@ -270,6 +270,7 @@ export function registerAvatarRelayRoutes(router: Router, _ctx: AppContext): voi
         ctx.params.id as string,
         identity.userId,
         ctx.now().toISOString(),
+        ctx.config,
       ),
     );
     if (!result) throw notFound("Relay not found");
@@ -414,6 +415,7 @@ export function registerAvatarRelayRoutes(router: Router, _ctx: AppContext): voi
         candidate,
         evaluation,
         ctx.now().toISOString(),
+        ctx.config,
       ),
     );
     return { body: outcome };

@@ -15,9 +15,9 @@ import {
   verify as cryptoVerify,
   type KeyObject,
 } from "node:crypto";
-import { canonicalizeJcs, publicKeyFingerprint, sha256Hex } from "../evidence/canonical.js";
-import { isNonEmptyString, isRecord } from "./policy.js";
-import type { SpendAuditEvent, SpendEntry, SpendSignature } from "./types.js";
+import { canonicalizeJcs, publicKeyFingerprint, sha256Hex } from "../evidence/canonical.ts";
+import { isNonEmptyString, isRecord } from "./policy.ts";
+import type { SpendAuditEvent, SpendEntry, SpendSignature } from "./types.ts";
 
 const BASE64URL_RE = /^[A-Za-z0-9_-]+$/;
 
