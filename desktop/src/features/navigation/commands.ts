@@ -10,7 +10,7 @@
 import type { Project, Thread, ThreadMode } from "../../generated/app-server";
 import type { DesktopDestination, DesktopInspectorTab } from "../../app/useDesktopUi";
 import type { ThemePreference } from "../../app/appearance";
-import { modKey } from "../../platform/modKey";
+import { effectiveKeybinding } from "../../app/settings/keybindings";
 import { projectCanExecute } from "../../app/projectPresentation";
 import type { TranscriptMode } from "../thread/transcriptMode";
 import {
@@ -40,6 +40,8 @@ export interface CommandContext {
   clipboardAvailable: boolean;
 
   navigate(destination: DesktopDestination): void;
+  /** Opens (or closes) the command palette; absent on embedded surfaces. */
+  openCommandPalette?(): void;
   openSettings(section?: SettingsSectionId): void;
   closeSettings(): void;
   createThread(mode?: ThreadMode): void;
@@ -70,8 +72,6 @@ export interface CommandDefinition {
   titleKey?: string;
   group: CommandGroup;
   keywords?: readonly string[];
-  /** A literal chord or a factory evaluated when the registry resolves. */
-  keybinding?: string | (() => string);
   run(context: CommandContext): void | Promise<void>;
   /** Defaults to always available. */
   when?(context: CommandContext): boolean;
@@ -291,6 +291,15 @@ const INSPECTOR_COMMANDS: CommandDefinition[] = INSPECTOR_TABS.map((tab) => ({
 export const COMMANDS: readonly CommandDefinition[] = [
   ...DESTINATION_COMMANDS,
   {
+    id: "nav.command-palette",
+    title: "Open command palette",
+    group: "navigate",
+    keywords: ["search", "commands", "actions", "palette"],
+    run: (context) => context.openCommandPalette?.(),
+    when: (context) => Boolean(context.openCommandPalette),
+    disabledReason: () => "The command palette is not available in this surface.",
+  },
+  {
     id: "nav.settings",
     title: "Open Settings",
     group: "navigate",
@@ -305,7 +314,6 @@ export const COMMANDS: readonly CommandDefinition[] = [
     title: "New thread",
     group: "actions",
     keywords: ["new session", "create thread", "start"],
-    keybinding: () => `${modKey()}N`,
     run: (context) => context.createThread("code"),
     when: canCreateThread,
     disabledReason: createThreadReason,
@@ -481,7 +489,6 @@ export const COMMANDS: readonly CommandDefinition[] = [
     title: "Cycle transcript detail",
     group: "view",
     keywords: ["transcript", "verbosity", "detail"],
-    keybinding: "Ctrl+O",
     run: (context) => {
       const order: TranscriptMode[] = ["normal", "verbose", "summary"];
       const next = order[(order.indexOf(context.transcriptMode) + 1) % order.length];
@@ -532,10 +539,10 @@ export function resolveCommands(
       titleKey: definition.titleKey,
       group: definition.group,
       keywords: definition.keywords ?? [],
-      keybinding:
-        typeof definition.keybinding === "function"
-          ? definition.keybinding()
-          : definition.keybinding,
+      // One source of truth: the chord the keybinding editor resolved for
+      // this command, including a user's override, or nothing when the
+      // command has no shortcut. Registry literals are gone on purpose.
+      keybinding: effectiveKeybinding(definition.id),
       available,
       disabledReason,
       run: () => definition.run(context),

@@ -1,8 +1,10 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { DESKTOP_SETTINGS_KEY } from "../../../app/settings/store";
 import {
+  DEFAULT_NOTIFICATION_PREFS,
   loadNotificationPrefs,
-  NOTIFICATION_PREFS_KEY,
   NotificationsSection,
 } from "./NotificationsSection";
 
@@ -16,7 +18,7 @@ afterEach(() => {
 });
 
 describe("NotificationsSection", () => {
-  it("renders the four preferences with their defaults", () => {
+  it("renders the four preferences from the desktop settings schema", () => {
     render(<NotificationsSection />);
     expect(screen.getByLabelText(/Approval requests/)).toHaveProperty("checked", true);
     expect(screen.getByLabelText(/Task completion/)).toHaveProperty("checked", true);
@@ -27,30 +29,30 @@ describe("NotificationsSection", () => {
   it("persists a toggle and reads it back on remount", () => {
     const { unmount } = render(<NotificationsSection />);
     fireEvent.click(screen.getByLabelText(/Approval requests/));
-    const stored = JSON.parse(window.localStorage.getItem(NOTIFICATION_PREFS_KEY) ?? "{}") as Record<
-      string,
-      unknown
-    >;
-    expect(stored.approvals).toBe(false);
+    expect(loadNotificationPrefs(window.localStorage).approvals).toBe(false);
+    // One envelope for every desktop preference, not one key per feature.
+    expect(window.localStorage.getItem(DESKTOP_SETTINGS_KEY)).toContain(
+      '"notifications.approvals":false',
+    );
     unmount();
     render(<NotificationsSection />);
     expect(screen.getByLabelText(/Approval requests/)).toHaveProperty("checked", false);
   });
 
-  it("falls back to defaults when stored JSON is corrupt", () => {
-    window.localStorage.setItem(NOTIFICATION_PREFS_KEY, "{not json");
-    expect(loadNotificationPrefs(window.localStorage)).toEqual({
-      approvals: true,
-      taskComplete: true,
-      errors: true,
-      sound: false,
-    });
+  it("falls back to defaults when the stored envelope is corrupt", () => {
+    window.localStorage.setItem(DESKTOP_SETTINGS_KEY, "{not json");
+    expect(loadNotificationPrefs(window.localStorage)).toEqual(
+      DEFAULT_NOTIFICATION_PREFS,
+    );
     render(<NotificationsSection />);
     expect(screen.getByLabelText(/Approval requests/)).toHaveProperty("checked", true);
   });
 
   it("keeps known fields when stored JSON is partial", () => {
-    window.localStorage.setItem(NOTIFICATION_PREFS_KEY, JSON.stringify({ sound: true }));
+    window.localStorage.setItem(
+      "dirgha.notificationPrefs.v1",
+      JSON.stringify({ sound: true }),
+    );
     const prefs = loadNotificationPrefs(window.localStorage);
     expect(prefs.sound).toBe(true);
     expect(prefs.approvals).toBe(true);

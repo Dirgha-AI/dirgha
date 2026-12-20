@@ -12,7 +12,7 @@
 import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
 
-const STORAGE_KEY = "deepcode.desktop.locale.v1";
+import { readStoredSetting, writeSetting } from "./settings/store";
 
 export const LOCALES = [
   { value: "en", label: "English" },
@@ -93,6 +93,29 @@ const ZH_CN: Record<string, string> = {
   "settings.section.activity": "活动",
   "settings.section.auditLog": "审计日志",
   "settings.section.notifications": "通知",
+  "settings.section.keybindings": "键盘快捷键",
+  // Keyboard shortcuts page
+  "settings.keybindings.title": "键盘快捷键",
+  "settings.keybindings.intro":
+    "快捷键改动后立即在此窗口生效。已被占用或由操作系统保留的组合会被拒绝，而不会存储。",
+  "settings.keybindings.resetAll": "全部重置",
+  "settings.keybindings.search": "搜索命令",
+  "settings.keybindings.searchPlaceholder": "命令、操作或快捷键",
+  "settings.keybindings.empty": "没有与“{{query}}”匹配的命令。",
+  "settings.keybindings.press": "请按下组合键… Esc 取消",
+  "settings.keybindings.change": "更改",
+  "settings.keybindings.cancel": "取消",
+  "settings.keybindings.reset": "重置",
+  "settings.keybindings.saved": "{{chord}} 现在执行 {{command}}。",
+  "settings.keybindings.defaultWas": "默认 {{chord}}",
+  "settings.keybindings.changeFor": "更改 {{command}} 的快捷键",
+  "settings.keybindings.cancelFor": "取消更改 {{command}}",
+  "settings.keybindings.resetFor": "将 {{command}} 重置为默认快捷键",
+  "settings.keybindings.footnote":
+    "默认值覆盖外壳已接收的快捷键，共 {{count}} 个命令。快捷键只保存在这台机器上。",
+  "settings.keybindings.group.navigation": "导航",
+  "settings.keybindings.group.sessions": "会话",
+  "settings.keybindings.group.view": "视图",
   "settings.unavailable.title": "尚未提供",
   "settings.contextMeter.title": "上下文用量表",
   "settings.usage.model": "模型",
@@ -1481,7 +1504,9 @@ const ZH_CN: Record<string, string> = {
 
 function readLocale(): Locale {
   try {
-    const stored = localStorage.getItem(STORAGE_KEY);
+    // "Unset" follows the OS; "set" is whatever the user picked, validated
+    // by the desktop settings schema.
+    const stored = readStoredSetting<string>("locale");
     if (stored && LOCALES.some((locale) => locale.value === stored)) {
       return stored as Locale;
     }
@@ -1496,7 +1521,7 @@ function readLocale(): Locale {
 
 export function setLocale(locale: Locale): void {
   try {
-    localStorage.setItem(STORAGE_KEY, locale);
+    writeSetting("locale", locale);
   } catch {
     // The session still honours the choice.
   }

@@ -17,49 +17,26 @@ import {
   sanitizeImportedTheme,
   type ImportedTheme,
 } from "./importedTheme";
-
-const STORAGE_KEY = "deepcode.desktop.appearance.v1";
+import {
+  CONVERSATION_WIDTH_RANGE,
+  FONT_SIZE_RANGE,
+  THEME_PREFERENCES,
+  settingDeclaration,
+  settingDefault,
+  type ThemePreference,
+} from "./settings/schema";
+import { readSettingGroup, writeSettingGroup } from "./settings/store";
 
 /**
  * Follow the OS, or pin one palette regardless of it.
  *
  * Each name past "system" is also a `:root[data-theme="…"]` block in
  * tokens.css; adding one is those two edits and nothing else, because the
- * value only ever reaches CSS. Dropping one is safe too — `sanitize` returns
- * a stored name that is no longer listed to the default.
+ * value only ever reaches CSS. The list itself lives in the settings schema
+ * (the stored shape) and is re-exported here (the rendered shape).
  */
-export type ThemePreference =
-  | "system"
-  | "light"
-  | "dark"
-  | "paper"
-  | "midnight"
-  | "sand"
-  | "sand-dark"
-  | "contrast"
-  | "imported";
-
-export const THEME_PREFERENCES: readonly ThemePreference[] = [
-  "system",
-  "light",
-  "dark",
-  "paper",
-  "midnight",
-  "sand",
-  "sand-dark",
-  "contrast",
-  "imported",
-];
-
-/**
- * Theme names that shipped in earlier builds. A stored preference is read on
- * every launch, so a rename without this map would silently reset a user's
- * choice to the system default. Old names are translated, never re-listed.
- */
-const LEGACY_THEME_NAMES: Record<string, ThemePreference> = {
-  claude: "sand",
-  "claude-dark": "sand-dark",
-};
+export type { ThemePreference };
+export { CONVERSATION_WIDTH_RANGE, THEME_PREFERENCES };
 
 export interface AppearanceState {
   /** Percentage of the available width the conversation column occupies. */
@@ -86,11 +63,11 @@ export interface AppearanceState {
 }
 
 export const APPEARANCE_DEFAULTS: AppearanceState = {
-  conversationWidth: 100,
-  theme: "system",
-  fontSize: 14,
-  fontFamily: "",
-  fontFamilyMono: "",
+  conversationWidth: settingDefault<number>("appearance.conversationWidth"),
+  theme: settingDefault<ThemePreference>("appearance.theme"),
+  fontSize: settingDefault<number>("appearance.fontSize"),
+  fontFamily: settingDefault<string>("appearance.fontFamily"),
+  fontFamilyMono: settingDefault<string>("appearance.fontFamilyMono"),
   importedTheme: null,
 };
 
@@ -121,26 +98,12 @@ interface AppearanceSetting<K extends keyof AppearanceState> {
   noteKey?: string;
 }
 
-function clampNumber(value: unknown, min: number, max: number, fallback: number) {
-  const parsed = typeof value === "string" ? Number(value) : value;
-  if (typeof parsed !== "number" || !Number.isFinite(parsed)) return fallback;
-  return Math.min(max, Math.max(min, Math.round(parsed)));
-}
-
 /**
- * The conversation column's own slider domain. Exported because the drag
- * handle that resizes the same column reads its floor, ceiling and step from
- * here rather than restating them.
+ * A free-text family list, read through the schema rule so storage and the
+ * field cannot disagree about trimming or the length cap.
  */
-export const CONVERSATION_WIDTH_RANGE = {
-  min: 40,
-  max: 100,
-  step: 5,
-  unit: "%",
-} as const;
-/** A free-text family list: trimmed, bounded, and never anything but a string. */
 function familyList(value: unknown): string {
-  return typeof value === "string" ? value.trim().slice(0, 200) : "";
+  return settingDeclaration("appearance.fontFamily").validate(value) as string;
 }
 
 /**
@@ -168,12 +131,7 @@ const CONVERSATION_WIDTH: AppearanceSetting<"conversationWidth"> = {
   cssVariable: "--conversation-width",
   range: CONVERSATION_WIDTH_RANGE,
   sanitize: (value) =>
-    clampNumber(
-      value,
-      CONVERSATION_WIDTH_RANGE.min,
-      CONVERSATION_WIDTH_RANGE.max,
-      APPEARANCE_DEFAULTS.conversationWidth,
-    ),
+    settingDeclaration("appearance.conversationWidth").validate(value) as number,
   // 100% restores the built-in cap rather than stretching edge to edge, so
   // the default stays exactly what it was before this setting existed.
   toCss: (value) => (value >= 100 ? "min(820px, 100%)" : `${value}%`),
@@ -187,12 +145,8 @@ const THEME: AppearanceSetting<"theme"> = {
     "is a warm low-glare reading surface, Midnight a deeper espresso, Sand an " +
     "ivory and terracotta pair. High contrast clears WCAG AAA throughout.",
   cssVariable: null,
-  sanitize: (value) => {
-    const mapped = LEGACY_THEME_NAMES[String(value)] ?? value;
-    return THEME_PREFERENCES.includes(mapped as ThemePreference)
-      ? (mapped as ThemePreference)
-      : APPEARANCE_DEFAULTS.theme;
-  },
+  sanitize: (value) =>
+    settingDeclaration("appearance.theme").validate(value) as ThemePreference,
 };
 
 const FONT_SIZE: AppearanceSetting<"fontSize"> = {
@@ -200,8 +154,9 @@ const FONT_SIZE: AppearanceSetting<"fontSize"> = {
   label: "Font size",
   description: "Base interface text size. Other sizes scale with it.",
   cssVariable: "--font-size-base",
-  range: { min: 11, max: 22, step: 1, unit: "px" },
-  sanitize: (value) => clampNumber(value, 11, 22, APPEARANCE_DEFAULTS.fontSize),
+  range: FONT_SIZE_RANGE,
+  sanitize: (value) =>
+    settingDeclaration("appearance.fontSize").validate(value) as number,
   toCss: (value) => `${value}px`,
 };
 
@@ -267,7 +222,9 @@ export function sanitizeAppearance(value: unknown): AppearanceState {
 
 export function readAppearance(): AppearanceState {
   try {
-    return sanitizeAppearance(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "{}"));
+    // One validated snapshot from the desktop settings store; the schema held
+    // the defaults and the migration from the old appearance key.
+    return sanitizeAppearance(readSettingGroup("appearance"));
   } catch {
     // Appearance is a convenience; unreadable storage must not block startup.
     return { ...APPEARANCE_DEFAULTS };
@@ -276,7 +233,7 @@ export function readAppearance(): AppearanceState {
 
 export function writeAppearance(state: AppearanceState): void {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    writeSettingGroup("appearance", { ...state });
   } catch {
     // Quota or a private-mode window: the session still honours the choice.
   }

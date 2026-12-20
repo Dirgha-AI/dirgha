@@ -14,6 +14,7 @@ import { useFocusHandoff } from "./app/useFocusHandoff";
 import { useMediaQuery } from "./app/useMediaQuery";
 import { useNavigationDrawer } from "./app/useNavigationDrawer";
 import { useComposerCommands } from "./app/useComposerCommands";
+import { useCommandKeybindings } from "./app/useCommandKeybindings";
 import { useWorkspaceController } from "./app/useWorkspaceController";
 import { RuntimeNotice } from "./components/RuntimeNotice";
 import {
@@ -23,7 +24,6 @@ import {
 import { DesktopSidebar } from "./features/navigation/DesktopSidebar";
 import {
   CommandPalette,
-  isCommandPaletteShortcut,
 } from "./features/navigation/CommandPalette";
 import { RenameThreadDialog } from "./features/navigation/RenameThreadDialog";
 import type { CommandContext } from "./features/navigation/commands";
@@ -130,15 +130,6 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
     useState<ComposerLaunchIntent | null>(null);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [renameTarget, setRenameTarget] = useState<{ id: string; title: string } | null>(null);
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (!isCommandPaletteShortcut(event)) return;
-      event.preventDefault();
-      setCommandPaletteOpen((open) => !open);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
   // Shared by the Skills destination and Settings > Agent > Skills: both
   // start a Session that authors the Skill through the composer intent.
   const createSkillThread = async (skill: SkillInfo) => {
@@ -301,6 +292,7 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
       closeNavigation();
       void ui.navigateTo(destination);
     },
+    openCommandPalette: () => setCommandPaletteOpen((open) => !open),
     openSettings: (section) => {
       closeNavigation();
       ui.openSettings(section);
@@ -410,6 +402,22 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
       void runtime.openPath(path).catch(() => undefined);
     },
   };
+  // Shell-level chords, resolved through the keybinding settings on every
+  // press. Commands with their own listener (new thread in the sidebar,
+  // transcript cycling) are absent here on purpose — nothing runs twice.
+  useCommandKeybindings({
+    "nav.command-palette": () =>
+      setCommandPaletteOpen((open) => !open),
+    "nav.settings": () => ui.openSettings(),
+    // Same availability rules as the palette rows these chords stand for.
+    "action.open-project": () => {
+      if (!state.busy) commandContext.openProject();
+    },
+    "view.toggle-sidebar": ui.toggleSidebar,
+    "view.toggle-inspector": () => {
+      if (selectedThread) void ui.toggleInspector();
+    },
+  });
   const recentThreads = [...state.threads]
     .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
     .slice(0, 5);

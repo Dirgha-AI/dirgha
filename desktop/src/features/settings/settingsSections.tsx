@@ -29,6 +29,7 @@ import {
   Gauge,
   GitBranch,
   History,
+  Keyboard,
   KeyRound,
   ListChecks,
   Puzzle,
@@ -54,6 +55,7 @@ import { PluginsSection } from "./sections/PluginsSection";
 import { RepositoriesSection } from "./sections/RepositoriesSection";
 import { SessionsSection } from "./sections/SessionsSection";
 import { NotificationsSection } from "./sections/NotificationsSection";
+import { KeybindingsSection } from "./sections/KeybindingsSection";
 import { SkillsSection } from "./sections/SkillsSection";
 import { unavailableSettingsSection } from "./sections/UnavailableSection";
 import { UsageSection } from "./sections/UsageSection";
@@ -74,7 +76,8 @@ export type SettingsSectionId =
   | "usage"
   | "activity"
   | "audit-log"
-  | "notifications";
+  | "notifications"
+  | "keybindings";
 
 export type SettingsGroupId = "agent" | "review" | "organization";
 
@@ -268,6 +271,16 @@ const SECTIONS: readonly SettingsSection[] = [
     label: "Notifications",
     icon: Bell,
     component: NotificationsSection,
+    availability: "available",
+  },
+  {
+    id: "keybindings",
+    group: "organization",
+    order: 66,
+    labelKey: "settings.section.keybindings",
+    label: "Keyboard shortcuts",
+    icon: Keyboard,
+    component: KeybindingsSection,
     availability: "available",
   },
   {

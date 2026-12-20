@@ -3,69 +3,83 @@
  * taxonomy's reference-only "Notifications settings" row). Toggles apply
  * immediately and persist on this machine only, like Language; they steer
  * which in-app/desktop signals the shell may raise, and never reach the
- * server or another workspace. Corrupt stored values fall back to the
- * defaults instead of breaking the settings dialog.
+ * server or another workspace.
+ *
+ * The four rows are not written out here: they come from the desktop settings
+ * schema (`settingsForSection("notifications")`), so the label, default,
+ * validation and storage key live in one declaration and this component only
+ * decides how a boolean is drawn. Adding a signal is one schema row.
  */
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import {
+  settingsForSection,
+  type DesktopSettingDeclaration,
+} from "../../../app/settings/schema";
+import {
+  readSetting,
+  writeSettings,
+  type SettingsStorage,
+} from "../../../app/settings/store";
 import styles from "../../management/ManagementWorkspace.module.css";
 
-export const NOTIFICATION_PREFS_KEY = "dirgha.notificationPrefs.v1";
+const PREFIX = "notifications.";
+const DECLARATIONS: readonly DesktopSettingDeclaration[] =
+  settingsForSection("notifications");
 
-export interface NotificationPrefs {
-  /** A tool/action is waiting for this user's approval. */
-  approvals: boolean;
-  /** An agent task finished (success or failure summary available). */
-  taskComplete: boolean;
-  /** A run or connection failed and needs attention. */
-  errors: boolean;
-  /** Play a sound with notifications that allow it. */
-  sound: boolean;
+function suffix(declaration: DesktopSettingDeclaration): string {
+  return declaration.key.slice(PREFIX.length);
 }
 
-export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
-  approvals: true,
-  taskComplete: true,
-  errors: true,
-  sound: false,
-};
+export type NotificationPrefs = Record<
+  "approvals" | "taskComplete" | "errors" | "sound",
+  boolean
+>;
 
-type StorageLike = Pick<Storage, "getItem" | "setItem">;
+export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = Object.fromEntries(
+  DECLARATIONS.map((declaration) => [
+    suffix(declaration),
+    declaration.validate(declaration.default) as boolean,
+  ]),
+) as NotificationPrefs;
+
+type StorageLike = SettingsStorage | null | undefined;
 
 export function loadNotificationPrefs(
-  storage: StorageLike | null | undefined,
+  storage: StorageLike,
 ): NotificationPrefs {
-  try {
-    const raw = storage?.getItem(NOTIFICATION_PREFS_KEY);
-    if (!raw) return { ...DEFAULT_NOTIFICATION_PREFS };
-    const parsed = JSON.parse(raw) as Partial<NotificationPrefs>;
-    return {
-      approvals: typeof parsed.approvals === "boolean" ? parsed.approvals : DEFAULT_NOTIFICATION_PREFS.approvals,
-      taskComplete:
-        typeof parsed.taskComplete === "boolean" ? parsed.taskComplete : DEFAULT_NOTIFICATION_PREFS.taskComplete,
-      errors: typeof parsed.errors === "boolean" ? parsed.errors : DEFAULT_NOTIFICATION_PREFS.errors,
-      sound: typeof parsed.sound === "boolean" ? parsed.sound : DEFAULT_NOTIFICATION_PREFS.sound,
-    };
-  } catch {
-    return { ...DEFAULT_NOTIFICATION_PREFS };
+  const prefs = { ...DEFAULT_NOTIFICATION_PREFS };
+  for (const declaration of DECLARATIONS) {
+    try {
+      prefs[suffix(declaration) as keyof NotificationPrefs] = readSetting<
+        boolean
+      >(declaration.key, storage);
+    } catch {
+      // Unreadable storage keeps the declared default for this row.
+    }
   }
+  return prefs;
 }
 
 export function saveNotificationPrefs(
-  storage: StorageLike | null | undefined,
+  storage: StorageLike,
   prefs: NotificationPrefs,
 ): void {
+  const patch: Record<string, unknown> = {};
+  for (const declaration of DECLARATIONS) {
+    patch[declaration.key] = prefs[suffix(declaration) as keyof NotificationPrefs];
+  }
   try {
-    storage?.setItem(NOTIFICATION_PREFS_KEY, JSON.stringify(prefs));
+    writeSettings(patch, storage);
   } catch {
     // Storage can be unavailable (private mode, quota). The toggle still
     // applies for this session; failing the click would be worse.
   }
 }
 
-function browserStorage(): StorageLike | null {
+function browserStorage(): StorageLike {
   try {
     return typeof window === "undefined" ? null : window.localStorage;
   } catch {
@@ -75,14 +89,14 @@ function browserStorage(): StorageLike | null {
 
 export function NotificationsSection() {
   const { t } = useTranslation();
-  const [prefs, setPrefs] = useState<NotificationPrefs>(() => loadNotificationPrefs(browserStorage()));
+  const [prefs, setPrefs] = useState<NotificationPrefs>(() =>
+    loadNotificationPrefs(browserStorage()),
+  );
 
-  const update = (patch: Partial<NotificationPrefs>) => {
-    setPrefs((current) => {
-      const next = { ...current, ...patch };
-      saveNotificationPrefs(browserStorage(), next);
-      return next;
-    });
+  const update = (key: keyof NotificationPrefs, value: boolean) => {
+    const next = { ...prefs, [key]: value };
+    saveNotificationPrefs(browserStorage(), next);
+    setPrefs(next);
   };
 
   return (
@@ -93,38 +107,19 @@ export function NotificationsSection() {
         </div>
       </header>
       <div className={styles.formGrid}>
-        <label>
-          <input
-            type="checkbox"
-            checked={prefs.approvals}
-            onChange={(event) => update({ approvals: event.target.checked })}
-          />{" "}
-          {t("settings.notifications.approvals", "Approval requests")}
-        </label>
-        <label>
-          <input
-            type="checkbox"
-            checked={prefs.taskComplete}
-            onChange={(event) => update({ taskComplete: event.target.checked })}
-          />{" "}
-          {t("settings.notifications.taskComplete", "Task completion")}
-        </label>
-        <label>
-          <input
-            type="checkbox"
-            checked={prefs.errors}
-            onChange={(event) => update({ errors: event.target.checked })}
-          />{" "}
-          {t("settings.notifications.errors", "Errors")}
-        </label>
-        <label>
-          <input
-            type="checkbox"
-            checked={prefs.sound}
-            onChange={(event) => update({ sound: event.target.checked })}
-          />{" "}
-          {t("settings.notifications.sound", "Sound")}
-        </label>
+        {DECLARATIONS.map((declaration) => {
+          const key = suffix(declaration) as keyof NotificationPrefs;
+          return (
+            <label key={declaration.key}>
+              <input
+                type="checkbox"
+                checked={prefs[key]}
+                onChange={(event) => update(key, event.target.checked)}
+              />{" "}
+              {t(`settings.notifications.${key}`, declaration.label)}
+            </label>
+          );
+        })}
       </div>
       <p className={styles.note}>
         {t(
