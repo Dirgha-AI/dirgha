@@ -67,6 +67,14 @@
 
 ### Added
 
+- **Desktop editor LSP client:** go-to-definition (F12 / Cmd-click),
+  references panel (Shift+F12) and document/workspace symbol quick pick
+  (Ctrl/Cmd+Shift+O) in the desktop Files editor. JSON-RPC 2.0 client over an
+  injectable transport with initialize/capabilities handshake, didOpen/
+  didChange/didClose, request timeout + `$/cancelRequest` cancellation, and an
+  argv-only server manager with bounded crash-restart backoff and an explicit
+  `LSP unavailable` state for unconfigured languages or missing process host.
+  Docs: `docs/DESKTOP-LSP.md`; tests: `desktop/src/features/lsp/__tests__/`.
 - **Desktop unified review surface:** the Changes tab is now a single
   scrollable multibuffer listing every changed file with sticky file headers,
   per-file collapse/expand, persisted split/unified diff view, per-hunk
