@@ -47,6 +47,17 @@
 
 ### Added
 
+- **Capacitor App plugin and native deep-link config:** declared `@capacitor/app`
+  `^7.1.2` (MIT) alongside the pinned Capacitor 7 core packages, tightened
+  `mobile/www/adapters.ts` so a detected Capacitor App plugin must expose
+  `getLaunchUrl`/`addListener` (otherwise the browser adapter is used without
+  throwing), and added tests for fake-plugin listener registration/removal plus
+  malformed/throwing bridges. Added `docs/mobile/NATIVE-DEEPLINKS.md` with the
+  exact Android `VIEW` intent-filter and iOS `CFBundleURLTypes` snippets for
+  the `dirgha://` scheme (native projects are generated, not committed) and
+  extended `mobile/scripts/verify-config.test.mjs` to validate the app id,
+  https-only server config, `@capacitor/app` pin and deep-link docs. Native
+  builds and on-device link delivery remain unverified in this repository.
 - **Mobile shell wiring:** `mobile/www/adapters.ts` and `mobile/www/shell.ts`
   wire the deep-link, share-sheet and offline-queue modules into the plain DOM
   console shell without adding a framework or native dependency. Deep links
