@@ -299,8 +299,10 @@ describe("SupervisedWorkcell", () => {
       protocol: realProtocol(),
       workcell,
       allow_physical_execution: true,
+      seal: SEAL,
     });
     expect(report.ok).toBe(true);
+    expect(report.verification).toMatchObject({ ok: true, trust: "ed25519-v1" });
     expect(report.observations).toHaveLength(2);
     expect(driver.executeCalls.map((call) => call.action.capability)).toEqual(["dispense", "measure"]);
     expect(driver.executeCalls.every((call) => call.context?.approval_ref === "approval-1")).toBe(true);

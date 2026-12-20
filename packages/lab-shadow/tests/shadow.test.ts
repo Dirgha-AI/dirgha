@@ -212,8 +212,9 @@ describe("ShadowWorkcell", () => {
     await registry.register(driver);
     const scheduler = new ResourceScheduler();
     const shadow = new ShadowWorkcell(registry, scheduler, () => NOW);
-    const report = await shadow.run({ campaign_id: "campaign-sila-shadow", protocol: protocol(), workcell: workcell() });
+    const report = await shadow.run({ campaign_id: "campaign-sila-shadow", protocol: protocol(), workcell: workcell(), seal: SEAL });
     expect(report.ok).toBe(true);
+    expect(report.verification?.ok).toBe(true);
     expect(driver.mode).toBe("shadow");
     expect(frames).toEqual([]);
     expect(scheduler.listForInstrument("reader-1")[0]?.state).toBe("released");
