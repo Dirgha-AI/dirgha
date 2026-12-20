@@ -124,6 +124,12 @@
 
 ### Fixed
 
+- Green baseline: aligned root `typescript` to `^6.0.3` (lockfile updated) so
+  `typescript-eslint@8.76.0`'s `<6.1.0` peer range resolves and `npm ci`
+  succeeds in CLI CI, and fixed the desktop TypeScript baseline (complete
+  Avatar computer label maps, tab-aware hunk updates in `useCodeWorkbench`,
+  and complete `CodeWorkbenchController` test mock).
+
 - Desktop Settings Savvy card now reads and writes the CLI's real
   `savvy.enabled` preference in `~/.dirgha/config.json` through two new local
   app-server RPC methods (`savvy/status`, `savvy/set-enabled`), instead of a
