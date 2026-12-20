@@ -2118,6 +2118,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{wid}/automation-timers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_api_v1_workspaces_wid_automation_timers"];
+        put?: never;
+        post: operations["post_api_v1_workspaces_wid_automation_timers"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{wid}/automation-timers/fire": {
     "/api/v1/workspaces/{wid}/automation-runs/{rid}/side-effects": {
         parameters: {
             query?: never;
@@ -2127,6 +2144,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        post: operations["post_api_v1_workspaces_wid_automation_timers_fire"];
         post: operations["post_api_v1_workspaces_wid_automation_runs_rid_side_effects"];
         delete?: never;
         options?: never;
@@ -2134,6 +2152,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{wid}/automation-timers/{tid}/cancel": {
     "/api/v1/workspaces/{wid}/automation-runs/{rid}/signal": {
         parameters: {
             query?: never;
@@ -2143,6 +2162,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        post: operations["post_api_v1_workspaces_wid_automation_timers_tid_cancel"];
         post: operations["post_api_v1_workspaces_wid_automation_runs_rid_signal"];
         delete?: never;
         options?: never;
@@ -2150,6 +2170,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{wid}/automation-timers/{tid}/fire": {
     "/api/v1/workspaces/{wid}/automation-runs/{rid}/step-cost": {
         parameters: {
             query?: never;
@@ -2159,6 +2180,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        post: operations["post_api_v1_workspaces_wid_automation_timers_tid_fire"];
         post: operations["post_api_v1_workspaces_wid_automation_runs_rid_step_cost"];
         delete?: never;
         options?: never;
@@ -2270,6 +2292,38 @@ export interface paths {
             cookie?: never;
         };
         get: operations["get_api_v1_workspaces_wid_automations_aid_runs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{wid}/avatar-observability": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_api_v1_workspaces_wid_avatar_observability"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{wid}/avatar-observability/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_api_v1_workspaces_wid_avatar_observability_export"];
         put?: never;
         post?: never;
         delete?: never;
@@ -11691,6 +11745,7 @@ export interface operations {
             };
         };
     };
+    get_api_v1_workspaces_wid_automation_timers: {
     post_api_v1_workspaces_wid_automation_runs_rid_side_effects: {
         parameters: {
             query?: never;
@@ -11748,6 +11803,7 @@ export interface operations {
             };
         };
     };
+    post_api_v1_workspaces_wid_automation_timers: {
     post_api_v1_workspaces_wid_automation_runs_rid_signal: {
         parameters: {
             query?: never;
@@ -11805,6 +11861,7 @@ export interface operations {
             };
         };
     };
+    post_api_v1_workspaces_wid_automation_timers_fire: {
     post_api_v1_workspaces_wid_automation_runs_rid_step_cost: {
         parameters: {
             query?: never;
@@ -11862,6 +11919,7 @@ export interface operations {
             };
         };
     };
+    post_api_v1_workspaces_wid_automation_timers_tid_cancel: {
     post_api_v1_workspaces_wid_automation_runs_rid_steps: {
         parameters: {
             query?: never;
@@ -11919,6 +11977,7 @@ export interface operations {
             };
         };
     };
+    post_api_v1_workspaces_wid_automation_timers_tid_fire: {
     post_api_v1_workspaces_wid_automation_runs_rid_wait: {
         parameters: {
             query?: never;
@@ -12376,6 +12435,120 @@ export interface operations {
         };
     };
     get_api_v1_workspaces_wid_automations_aid_runs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success. The body is JSON; its shape is documented by the endpoint that returns it. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Authentication is required or the supplied credential is invalid or expired. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The caller is authenticated but the workspace, role or policy forbids this action. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such resource, or it is not visible to this caller's workspace. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Rate limited. Retry after the interval named in the error body. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Internal error. The response carries a code and message, never internal detail. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_api_v1_workspaces_wid_avatar_observability: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success. The body is JSON; its shape is documented by the endpoint that returns it. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Authentication is required or the supplied credential is invalid or expired. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The caller is authenticated but the workspace, role or policy forbids this action. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such resource, or it is not visible to this caller's workspace. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Rate limited. Retry after the interval named in the error body. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Internal error. The response carries a code and message, never internal detail. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_api_v1_workspaces_wid_avatar_observability_export: {
         parameters: {
             query?: never;
             header?: never;

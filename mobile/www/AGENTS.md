@@ -18,6 +18,14 @@ bundler or runtime dependency is added; DOM views build nodes through
   queue with client-generated ids, a sent-id ledger, bounded backoff retries
   on reconnect, edit/cancel/retry, and an accessible pending/failed view.
   Corrupt, future-version or over-cap storage fails closed.
+- `adapters.ts` — injectable platform edges: Capacitor `App` plugin detection
+  with browser `window.location` / `dirgha:appUrlOpen` fallback, browser
+  `online`/`offline` connectivity, and the Web Share / clipboard capability
+  probe. No plugin is imported at module load.
+- `shell.ts` — plain-DOM console shell wiring launch/resume links to session
+  and artifact views, share controls (with redaction and opt-in artifact
+  content), and the composer/outbound-queue pending, failed, edit, cancel and
+  retry states.
 
 ## Rules
 

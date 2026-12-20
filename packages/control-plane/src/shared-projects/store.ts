@@ -673,6 +673,11 @@ export function listActiveRunSnapshots(repo: Repository, workspaceId: string, li
       nextAttemptAt: nullableStr(row.next_attempt_at),
       checkpointSeq: Number(row.checkpoint_seq ?? 0),
       checkpoint: parseJson(row.checkpoint_json),
+      maxRuntimeMs: row.max_runtime_ms === null || row.max_runtime_ms === undefined
+        ? 900_000
+        : Number(row.max_runtime_ms),
+      deadlineAt: nullableStr(row.deadline_at),
+      scheduledFor: nullableStr(row.scheduled_for),
       updatedAt: nullableStr(row.updated_at) ?? str(row.created_at),
       resumeWithoutAttempt: Number(row.resume_without_attempt ?? 0) === 1,
       waitResult: parseJson(row.wait_result_json),

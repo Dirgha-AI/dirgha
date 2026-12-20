@@ -2133,7 +2133,7 @@ impl NativeHostDaemon {
     /// Handle a single HTTP connection for the Ultra-Lightweight Native Agent Gateway:
     /// - `GET /health` or `GET /v1/health` -> 200 OK JSON status (<5 MB RAM, zero VM)
     /// - `POST /v1/messages` -> Anthropic proxy with in-process fail-closed Lokahi gate evaluation
-    /// - `POST /v1/chat/completions` -> OpenAI/Cursor proxy with in-process fail-closed Lokahi gate evaluation
+    /// - `POST /v1/chat/completions` -> OpenAI-compatible proxy with in-process fail-closed Lokahi gate evaluation
     pub fn serve_gateway_http_once(&mut self, stream: &mut TcpStream) -> Result<(), String> {
         let mut head = match read_http_request_head(stream, 10 * 1024 * 1024) {
             Ok(head) => head,

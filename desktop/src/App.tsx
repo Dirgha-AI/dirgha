@@ -29,6 +29,10 @@ import {
 } from "./features/navigation/CommandPalette";
 import { RenameThreadDialog } from "./features/navigation/RenameThreadDialog";
 import type { CommandContext } from "./features/navigation/commands";
+import {
+  createFileSearchProvider,
+  createSessionSearchProvider,
+} from "./features/navigation/paletteProviders";
 import { PaneControls } from "./features/shell/PaneControls";
 import { NotificationCenter } from "./features/notifications/NotificationCenter";
 import { applyDeepLink, resolveDeepLink } from "./features/notifications/deepLink";
@@ -100,6 +104,11 @@ const WorkflowComposer = lazy(() =>
     default: module.WorkflowComposer,
   })),
 );
+const HandoffDialog = lazy(() =>
+  import("./features/handoff/HandoffDialog").then((module) => ({
+    default: module.HandoffDialog,
+  })),
+);
 
 function LoadingSurface({
   children,
@@ -149,6 +158,11 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
   const [composerIntent, setComposerIntent] =
     useState<ComposerLaunchIntent | null>(null);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [fileOpenRequest, setFileOpenRequest] = useState<{
+    path: string;
+    nonce: number;
+  } | null>(null);
+  const [handoffOpen, setHandoffOpen] = useState(false);
   const [renameTarget, setRenameTarget] = useState<{ id: string; title: string } | null>(null);
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -303,6 +317,26 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
         await controller.createThread(mode);
       }
     })();
+  };
+  const selectedThreadId = selectedThread?.id ?? null;
+  const paletteFileProvider = useMemo(
+    () => createFileSearchProvider(runtime, selectedThreadId),
+    [runtime, selectedThreadId],
+  );
+  const paletteSessionProvider = useMemo(
+    () => createSessionSearchProvider(state.threads),
+    [state.threads],
+  );
+  useEffect(() => {
+    setFileOpenRequest(null);
+  }, [selectedThreadId]);
+  const openFileFromPalette = (path: string) => {
+    if (!selectedThread) return;
+    ui.openInspector();
+    setFileOpenRequest((current) => ({
+      path,
+      nonce: (current?.nonce ?? 0) + 1,
+    }));
   };
   // Notifications (D12): an approval raises one in-app entry and one OS
   // attempt; a click resolves back to its exact thread/approval. Tray and
@@ -469,6 +503,11 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
       const path = state.settings?.configPath;
       if (!path) return;
       void runtime.openPath(path).catch(() => undefined);
+    },
+    openHandoff: () => {
+      closeNavigation();
+      setCommandPaletteOpen(false);
+      setHandoffOpen(true);
     },
   };
   const recentThreads = [...state.threads]
@@ -651,6 +690,7 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
                 })();
               }}
               onToggleInspector={() => void ui.toggleInspector()}
+              onHandoff={() => setHandoffOpen(true)}
               reviewButtonId={REVIEW_TOGGLE_ID}
             />
 
@@ -972,6 +1012,8 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
               onTabChange={ui.setSidePaneTab}
               issues={sidePaneIssues}
               onClose={() => void ui.closeInspector()}
+              fileOpenRequest={fileOpenRequest}
+              onFileOpenHandled={() => setFileOpenRequest(null)}
             />
           </Suspense>
         </section>
@@ -1004,6 +1046,9 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
         context={commandContext}
         recentThreads={recentThreads}
         onSelectThread={selectThreadFromPalette}
+        fileProvider={selectedThread ? paletteFileProvider : undefined}
+        onSelectFile={selectedThread ? openFileFromPalette : undefined}
+        sessionProvider={paletteSessionProvider}
       />
 
       {renameTarget ? (
@@ -1017,6 +1062,44 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
             await controller.renameThread(target.id, title);
           }}
         />
+      ) : null}
+
+      {handoffOpen ? (
+        <Suspense fallback={null}>
+          <HandoffDialog
+            project={selectedProject}
+            thread={selectedThread}
+            turns={state.turns}
+            items={state.items}
+            onClose={() => setHandoffOpen(false)}
+            onContinue={
+              selectedProject
+                ? async (bundle) => {
+                    setHandoffOpen(false);
+                    if (!(await ui.navigateTo("threads"))) return;
+                    const title = `${bundle.session.title || "Handoff"} (continued)`.slice(
+                      0,
+                      160,
+                    );
+                    const created = await controller.createThread("code", title);
+                    if (!created) return;
+                    // The bundle's conversation is shown in the dialog; the new
+                    // Session starts from the last request that was carried.
+                    const lastPrompt = [...bundle.messages]
+                      .reverse()
+                      .find((message) => message.role === "user")?.text;
+                    if (lastPrompt) {
+                      setComposerIntent({
+                        threadId: created.id,
+                        prompt: lastPrompt,
+                        skillIds: [],
+                      });
+                    }
+                  }
+                : undefined
+            }
+          />
+        </Suspense>
       ) : null}
 
       {ui.settingsOpen ? (

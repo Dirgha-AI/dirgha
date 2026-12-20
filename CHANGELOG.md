@@ -2,6 +2,25 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Neutralised competitor names in shipped Dirgha-authored paths to satisfy the
+  neutral-name release gate (`scripts/release/check-competitor-names.mjs`):
+  rewrote product references in Rust doc comments (`crates/dirgha-core/src/host.rs`,
+  `crates/dirgha-hostd/src/lib.rs`, `crates/native-host/src/{lib.rs,main.rs}`),
+  docs (`docs/host-exec.md`, `docs/mobile/network-sse-resilience.md`),
+  `extensions/firefox-mv3/*`, `mobile/src/sse.ts`,
+  `packages/{control-plane,integrations}/README.md`, `scripts/benchmark.mjs`,
+  the session import surface (`src/import/*`, `src/cli/subcommands/import-*.ts`),
+  `src/providers/machine1.ts`, `src/safety/demo-engine.ts`, `src/tools/host-exec.ts`
+  and `src/tui/ink/*` to neutral descriptions; replaced the `std::io::Cursor`
+  type in `crates/dirgha-cluster/src/gguf.rs` tests with a local byte reader so
+  the `Cursor` denylist term no longer false-matches; updated
+  `src/providers/__tests__/machine1.test.ts` accordingly. Added
+  `docs/release/NAME-POLICY.md` to document the one retained vendored tree
+  (`app_server/_upstream`, MIT-licensed HKUDS/DeepCode) that legitimately names
+  competitors in upstream-authored content.
+
 ### Security
 
 - Hardened the local Agent Gateway (`src/gateway/`): constant-time gateway
@@ -28,6 +47,38 @@
 
 ### Added
 
+- **Desktop unified review surface:** the Changes tab is now a single
+  scrollable multibuffer listing every changed file with sticky file headers,
+  per-file collapse/expand, persisted split/unified diff view, per-hunk
+  Accept/Reject through the existing `git/apply-hunk` store, context
+  expansion, and Next/Previous change navigation. Keyboard: `j`/`k` or `n`/`p`
+  move across changes (expanding a collapsed file), `a`/`r` accept/reject,
+  `[`/`]` move between file headers, `c` collapses the active file, Escape
+  focuses its header. `HunkReview` is split into `reviewModel.ts`,
+  `HunkWidget.tsx`, `FileReviewSection.tsx` and `HunkReview.module.css`.
+- **Desktop command palette file and Session search:** debounced (120ms)
+  ranked providers for workspace files (`file/list`, lazily cached per
+  Session, bounded to 20 fuzzy-ranked results) and Sessions (title/id/workspace
+  match, recency tie-break, bounded to 12). Selecting a file opens it in the
+  workbench's File tab; selecting a Session switches to it. Provider rows keep
+  stable ranking and keyboard navigation, failures show an explicit
+  "File index is unavailable." state, and the existing 60+ command registry
+  and keybinding hints are unchanged.
+- Docs: `docs/release/desktop-review-palette.md`.
+
+- **Mobile shell wiring:** `mobile/www/adapters.ts` and `mobile/www/shell.ts`
+  wire the deep-link, share-sheet and offline-queue modules into the plain DOM
+  console shell without adding a framework or native dependency. Deep links
+  use a Capacitor `App` plugin adapter when present and a `window.location` /
+  `dirgha:appUrlOpen` custom-event fallback in the browser; cold-start links
+  wait for `start()` to mark the shell ready, warm links route immediately,
+  repeats dedupe and invalid links render the honest accessible alert. Session
+  and artifact views probe Web Share then clipboard, always pass through
+  redaction, keep artifact content off unless explicitly chosen and treat
+  cancellation as a no-op. The message composer queues through the persisted
+  offline queue, drains on `online` reconnect with bounded backoff, dedupes
+  client ids and renders pending/failed items with edit, cancel and retry
+  controls plus live status regions. Tests: 17 integration/adapter tests.
 - **Desktop next-edit suggestions:** opt-in inline next-edit prediction on
   top of the editor workbench. A pure deterministic ranker scores candidate
   locations from recent diff hunks (identifier matches, renames, import ->
@@ -225,6 +276,27 @@
   from the keyboard. Missing parents, self-parents and loops are indexed
   before the forest is built, so a bad `parentThreadId` renders that
   Session once as a detached root instead of recursing forever.
+
+- **Desktop workspace automations (parity):** a new Automations tab in the
+  desktop control-plane surface lists and edits the workspace's saved
+  automations end to end — name, cron or interval schedule, prompt, enabled
+  toggle, last and next run, Run now and confirmed delete. The editor validates
+  required fields and five-field cron syntax (`packages/control-plane/src/automations/schedule.ts`
+  semantics: numeric fields, lists, ranges, steps, UTC) before any request.
+  Reads and writes go through an injectable `WorkspaceAutomationsClient`
+  adapter over `ControlPlaneClient`; the renderer never executes an automation,
+  and an unconfigured or unreachable control plane renders an honest offline
+  state with no calls and disabled actions. Modules in
+  `desktop/src/features/automations/workspace/` stay under 400 lines each.
+
+- **Desktop local session handoff (DESK-15):** "Continue on another device"
+  exports the open Session and workspace metadata as a versioned
+  `dirgha.session-handoff/1` JSON bundle (conversation, model and execution
+  choices, workspace path), copies it to the clipboard or saves it, and
+  validates an arriving bundle before offering a local continuation. Credential-
+  like values are redacted on export and re-checked on import; malformed,
+  oversized, secret-bearing and unknown-version documents fail closed with a
+  named error. Protocol and runtime calls are not involved.
 
 - CLI project knowledge surfaces under `<repo>/.dirgha/`:
   - `dirgha wiki build [--json]` writes a deterministic `.dirgha/wiki/`
@@ -1368,6 +1440,21 @@ and sound alerts. Evidence artifacts live in `docs/validation/evidence/cli/`
   an honest notice when no model/provider is configured.
 - App-server `editor/complete` local RPC and `editor.inlineCompletions`
   config/settings projection with validated fields.
+- Durable automation timers (`automation_timers` table and workspace API
+  `set` / `cancel` / `fire`): one-shot timers persist in SQLite across server
+  and runner restarts, support workspace-scoped idempotency keys, fire at most
+  once under duplicate ticks, queue a scheduled run with a `timer_fired`
+  journal event, and are pumped by the opt-in scheduler tick.
+- Max-runtime deadlines for automation runs: claims stamp `max_runtime_ms` and
+  `deadline_at` (default 15 minutes, claim override `maxRuntimeMs`); the runner
+  aborts a runaway executor (killing a spawned child process) at the deadline
+  and completes `max_runtime_exceeded` with the normal retry policy, while the
+  server deadline sweep reclaims overdue running rows even if the lease is live
+  (requeue while attempts remain, terminal fail at `max_attempts`).
+- Explicit cron catch-up policy (`catchUpPolicy`: `once` default, `skip`)
+  with a 60 s skew grace window and `scheduled_for` unique occurrence guard:
+  a missed batch queues at most one catch-up run (never a stampede), and
+  duplicate ticks or backward/forward clock skew are idempotent.
 
 ### Verified
 
@@ -1388,6 +1475,41 @@ and sound alerts. Evidence artifacts live in `docs/validation/evidence/cli/`
   read-only Session and a Monaco-backed editor surface, with the full flow
   covered by DOM tests at 320/768/1440 widths and a fake streaming adapter.
   Docs: `docs/desktop-inline-chat.md`.
+
+## [Unreleased]
+
+### Added
+
+- **Browser QA journey loop (`dirgha browser-qa`):** in-repo loopback fixture
+  web app (login -> add item -> checkout) with one seeded defect; headless
+  Chromium runner driven over CDP with Node 22 built-ins (no new runtime
+  dependency) capturing per-step results, console/page errors, hashed
+  screenshot/console/DOM evidence, and a standalone failing `node:test`
+  regression test; draft fix staged in an isolated git worktree with
+  worktree verification; approval record bound to the proposal id and patch
+  SHA-256 required before apply; explicit refusal to auto-push with a git
+  command allowlist; honest `unavailable` state when Chromium is missing;
+  process-group cleanup with no orphan browser. Docs: `docs/BROWSER-QA.md`.
+  Fixtures: `fixtures/browser-qa/`.
+
+### Verified
+
+- Targeted browser-qa module tests (4), CLI tests (2), subcommand
+  manifest/completion drift tests, and root `tsc --noEmit -p tsconfig.json`
+  pass.
+
+## [Unreleased]
+
+### Added
+
+- **Swarm observability & spend:** `GET /api/v1/workspaces/:wid/avatar-observability`
+  snapshot and admin-only `/export?format=json|csv` cost ledger/audit export,
+  with per-swarm/team/Avatar/step cost, budget status (cap/used/remaining/
+  exceeded), stop reasons (budget, target, max legs), latency/SLA summary,
+  exact ledger reconciliation, and recursive secret redaction. See
+  `docs/SWARM-OBSERVABILITY.md`.
+- Targeted tests for ledger reconciliation, budget math, stop reasons,
+  JSON/CSV export, redaction/no secret leakage, RBAC and workspace scoping.
 
 ## [2.2.3] - 2026-12-19
 
@@ -1952,3 +2074,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `docs/release/PROVENANCE.md`, and `docs/release/RELEASE-NOTES.md` for this
   cycle. Real-tree findings (blocked LGPL/unknown licences and shipped-path name
   hits) are reported rather than allowlisted away.
+
+## [Unreleased]
+
+### Fixed
+
+- **Licence findings resolved with evidence instead of blanket allowlisting:**
+  `scripts/release/check-provenance.mjs` now reads a committed evidence ledger
+  (`scripts/release/licence-evidence.json`, written by the new
+  `scripts/release/resolve-licences.mjs`) for components whose licence no
+  lockfile or local registry cache can supply. Each ledger row names the
+  registry URL and retrieval date; a row without a URL is a problem, not a
+  resolution, and evidence never overrides a licence the lockfile already
+  states (a GPL component cannot be "resolved" permissive by editing the
+  ledger). Real tree: 1,422 components — 1,407 permissive, 15 reference-only
+  (all allowlisted with a written rationale), 0 unknown, 0 blocked, against 237
+  blocked before. Metadata gaps closed: 12 root and 142 desktop `Cargo.lock`
+  registry-cache misses, 68 Python sidecar packages, and npm
+  `flatbuffers@1.12.0`'s "SEE LICENSE IN LICENSE.txt" pointer (read from the
+  published licence text). `desktop/src-tauri/Cargo.toml` now declares
+  `license = "Apache-2.0"`, and the two SPDX permissive ids the classifier
+  lacked (`CDLA-Permissive-2.0`, `CNRI-Python`) now classify as permissive.
+- The 14 LGPL `@img/sharp-*` binaries remain reference-only and are allowlisted
+  as optional transitive dependencies that no Dirgha artifact contains
+  (verified: `npm pack --dry-run` emits 0 node_modules and 0 sharp/libvips
+  entries, the desktop lock is permissive-only, and no source file imports
+  sharp). PyInstaller (`GPL-2.0-or-later`) is allowlisted as a build-only
+  freezer whose Bootloader Exception permits bundling. `docs/release/PROVENANCE.md`
+  regenerated by the gate itself.
