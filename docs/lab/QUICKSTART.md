@@ -51,7 +51,7 @@ node bin/dirgha.mjs lab shadow examples/lab-workcell/shadow-request.json > examp
 node --input-type=module -e "import fs from 'node:fs'; const r=JSON.parse(fs.readFileSync(process.argv[1],'utf8')); if(!r.ok) process.exit(1); fs.writeFileSync(process.argv[2],JSON.stringify(r.evidence,null,2)+'\n');" examples/lab-workcell/out/shadow/result.json examples/lab-workcell/out/shadow/evidence.json
 ```
 
-Expected: four successful simulated actions, no observations, and `verification.trust: "unsigned-dev"`. Shadow mode must not call a driver's `execute` method.
+Expected: four successful simulated actions, no observations, and `verification.trust: "unsigned-dev"` (the reference request explicitly opts into development-only unsigned evidence; the library default is Ed25519 and requires a signing key). Shadow mode must not call a driver's `execute` method.
 
 ## 5. Run supervised simulation through the CLI
 
@@ -77,29 +77,44 @@ Expected: five grid experiments, best value `0` at `x = 0, y = 0`, total cost `0
 
 ## 7. Verify evidence
 
-The CLI accepts unsigned development evidence by default:
+Unsigned evidence is rejected by default. The reference pack explicitly uses
+`unsigned-dev`, so pass `--allow-unsigned` to accept it as development-only
+evidence:
 
 ```bash
-node bin/dirgha.mjs lab verify examples/lab-workcell/out/shadow/evidence.json
-node bin/dirgha.mjs lab verify examples/lab-workcell/out/supervised/evidence.json
-node bin/dirgha.mjs lab verify examples/lab-workcell/out/campaign/evidence.json
+node bin/dirgha.mjs lab verify examples/lab-workcell/out/shadow/evidence.json --allow-unsigned
+node bin/dirgha.mjs lab verify examples/lab-workcell/out/supervised/evidence.json --allow-unsigned
+node bin/dirgha.mjs lab verify examples/lab-workcell/out/campaign/evidence.json --allow-unsigned
 ```
 
-Expected: `ok: true` and `trust: "unsigned-dev"`. This proves schema and hash-chain consistency, not signer identity. A tampered bundle exits nonzero.
+Expected: `ok: true` and `trust: "unsigned-dev"`. Without `--allow-unsigned`
+the command exits nonzero. This proves schema and hash-chain consistency, not
+signer identity. A tampered bundle exits nonzero.
 
-Signed evidence requires the TypeScript API and the verifier's key:
+Ed25519-signed evidence is the default for new runs. Verify it offline with the
+public key or a trust store:
+
+```bash
+node bin/dirgha.mjs lab verify ./evidence.json --public-key ./public.pem
+node bin/dirgha.mjs lab verify ./evidence.json --trust-store ./trust-store.json --key-id 2026-q4
+dirgha-lab-verify auto ./evidence.json --trust-store ./trust-store.json
+```
+
+TypeScript API:
 
 ```ts
 import { verifyEvidenceFile } from "@dirgha/lab-sdk";
 
 const result = await verifyEvidenceFile("./evidence.json", {
-  allowUnsigned: false,
   publicKey, // Ed25519 public key from the approved key store
 });
 if (!result.ok) throw new Error(result.errors.join("; "));
 ```
 
-Never place private keys in a request file or repository. A failed verification must block downstream use of the result.
+Pass `{ allowUnsigned: true }` only for explicit development-only evidence.
+Never place private keys in a request file or repository. A failed verification
+must block downstream use of the result. See
+[`TRUST-AND-VERIFICATION.md`](TRUST-AND-VERIFICATION.md).
 
 ## 8. File schemas
 
@@ -134,7 +149,7 @@ For a company pilot, keep the reference pack as the acceptance fixture and add a
 - Assign one owner for protocol approval, one for instrument commissioning, and one for evidence verification.
 - Replace simulated drivers with implementations of the existing `LabDriver` interface in a separately reviewed runtime. Set `mode: "supervised"` and preserve exact capability metadata; changing provenance in JSON is not a substitute for a real driver.
 - Replace the example approval reference with a verifiable approval from the deployment's approval system. Scope it to one campaign and expire it after the run window.
-- Replace `unsigned-dev` with a production signature scheme and define key custody, rotation, recovery, and verifier availability.
+- Replace `unsigned-dev` with Ed25519 and define key custody, rotation, recovery, and verifier availability (the trust store supports active/retired/revoked keys).
 - Keep generated reports and evidence in an access-controlled artifact store. Hash verification does not replace authorization, retention policy, or tamper-resistant storage.
 - Run the reference pack in CI as a deterministic regression fixture, then run a site acceptance test with hardware isolated before supervised commissioning.
 - Do not enable network or hardware flags globally. Each workcell should declare and enforce its own boundary.

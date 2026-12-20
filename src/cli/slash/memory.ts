@@ -8,6 +8,11 @@
 import { createMemoryStore, type MemoryType } from '../../context/memory.js';
 import { MemoryWriteBlockedError, resolveMemoryPolicy } from '../../context/memory-policy.js';
 import { loadConfig } from '../config.js';
+import {
+  appendProjectMemory,
+  locateProjectMemoryFile,
+  readProjectMemory,
+} from '../../context/project-memory.js';
 import type { SlashCommand } from './types.js';
 
 const VALID_TYPES: MemoryType[] = ['user', 'feedback', 'project', 'reference'];
@@ -22,6 +27,7 @@ function usage(): string {
     '  /memory add <id> <description>          Add a note (body = stdin later; for now, empty)',
     '  /memory remove <id>                     Delete a memory',
     '  /memory type <id> <type>                Set type (user|feedback|project|reference)',
+    '  /memory project [show|path|append <text>]  Read/append AGENTS.md/CLAUDE.md project memory',
   ].join('\n');
 }
 
@@ -31,8 +37,29 @@ export const memoryCommand: SlashCommand = {
   async execute(args) {
     const config = await loadConfig(process.cwd());
     const policy = resolveMemoryPolicy({ config, env: process.env });
-    const store = createMemoryStore({ policy });
     const op = args[0] ?? 'list';
+
+    if (op === 'project') {
+      const sub = args[1] ?? 'show';
+      if (sub === 'path') {
+        const loc = locateProjectMemoryFile(process.cwd());
+        return loc ? loc.path : 'No project memory file found (DIRGHA.md, CLAUDE.md or AGENTS.md).';
+      }
+      if (sub === 'show') {
+        const found = await readProjectMemory(process.cwd());
+        if (!found) return 'No project memory file found (DIRGHA.md, CLAUDE.md or AGENTS.md).';
+        return `# ${found.path}\n\n${found.content.trimEnd()}`;
+      }
+      if (sub === 'append') {
+        const text = args.slice(2).join(' ').trim();
+        if (!text) return `Missing text to append.\n${usage()}`;
+        const result = await appendProjectMemory(process.cwd(), text, { createFile: 'AGENTS.md' });
+        return `${result.created ? 'Created' : 'Appended to'} ${result.path}.`;
+      }
+      return `Unknown project subcommand "${sub}".\n${usage()}`;
+    }
+
+    const store = createMemoryStore({ policy });
 
     if (op === 'list') {
       const all = await store.list();

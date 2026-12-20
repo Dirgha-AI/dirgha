@@ -19,7 +19,9 @@ All commands run on `dirgha-server` (Linux) at the verified tip unless noted.
 | Types | `npm run typecheck` | pass |
 | Lab suite | `npm run test:lab` | 801 passed, 41 files |
 | Reference packs | `npx vitest run ... examples/lab-workcell examples/lab-workcell-second examples/lab-protocol-pack examples/lab-driver-template` | 22 passed |
-| SBOM | `npm run lab:sbom && npm run lab:sbom:check` | 20 components |
+| SBOM | `npm run lab:sbom && npm run lab:sbom:check` | 20 components, 0 copyleft runtime |
+| Release | `npm run lab:release:dry-run` | plan `publish: false`, notes + SBOM written |
+| SDK surface | `npm run lab:surface` | exports match declarations, consumer compiles |
 | Science Kit | `python3 -m pytest packages/science-kit/tests -q` | 27 passed |
 | Full suite | `npm test` | 2151 passed, 18 skipped |
 | Bin tests | included in `npm test` | 18 passed |
@@ -34,7 +36,7 @@ Counts are from the Waves 12–19 verification. Re-run the full matrix at the re
 Read `SECURITY-REVIEW.md` before announcing. Summary:
 
 - Internal self-audit only; no external review yet.
-- Open medium findings, including unsigned-by-default development evidence and a shared fleet HMAC key.
+- LB4 trust hardening landed: Ed25519 is the default for evidence, fleet releases and audit exports; unsigned evidence requires explicit opt-in; trust store rotation/revocation and an offline verifier CLI are available. Remaining limitations: no external review/fuzzing, no production hardware drivers, no external anchoring service integration (anchor hook only).
 - No production instrument driver. Every driver is simulated, shadow, or supervised-only.
 - No wet-lab or clinical evidence. Simulated data only.
 - Console is loopback-only, read-only, and has no authentication; do not expose it beyond the host.

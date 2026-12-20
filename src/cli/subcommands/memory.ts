@@ -11,7 +11,16 @@ import { stdout, stderr } from 'node:process';
 import { createMemoryStore, type MemoryType } from '../../context/memory.js';
 import { MemoryWriteBlockedError, resolveMemoryPolicy } from '../../context/memory-policy.js';
 import { loadConfig } from '../config.js';
+import {
+  locateProjectMemoryFile,
+  readProjectMemory,
+} from '../../context/project-memory.js';
 import { style, defaultTheme } from '../../tui/theme.js';
+import { emitJson, fail, ok } from '../json.js';
+import {
+  createProjectMemoryStore,
+  ProjectMemoryError,
+} from '../../project/project-memory.js';
 import type { Subcommand } from './index.js';
 
 const VALID_TYPES: MemoryType[] = ['user', 'feedback', 'project', 'reference'];
@@ -25,21 +34,143 @@ const HELP = [
   '  dirgha memory add <id> <description>   Add a note',
   '  dirgha memory remove <id>              Delete a memory',
   '  dirgha memory type <id> <type>         Set type (user|feedback|project|reference)',
+'',
+  'Project memory (.dirgha/memory/project-memory.jsonl, bounded, path-scoped):',
+  '  dirgha memory project list [--path <p>] [--limit <n>] [--json]',
+  '  dirgha memory project add <text...> [--path <p>] [--tag <t>] [--json]',
+  '  dirgha memory project clear [--json]',
+  '',
+  'Project primer file (DIRGHA.md/CLAUDE.md/AGENTS.md, nearest wins):',
+  '  dirgha memory project show [<path>]        Dump the project primer file',
+  '  dirgha memory project path                 Print the project primer file path',
 ].join('\n');
+
+interface ProjectArgs {
+  json: boolean;
+  paths: string[];
+  tags: string[];
+  limit?: number;
+  positionals: string[];
+}
+
+function parseProjectArgs(args: readonly string[]): ProjectArgs {
+  const out: ProjectArgs = { json: false, paths: [], tags: [], positionals: [] };
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === '--json') out.json = true;
+    else if (arg === '--path' && args[i + 1] !== undefined) out.paths.push(args[++i]);
+    else if (arg.startsWith('--path=')) out.paths.push(arg.slice('--path='.length));
+    else if (arg === '--tag' && args[i + 1] !== undefined) out.tags.push(args[++i]);
+    else if (arg.startsWith('--tag=')) out.tags.push(arg.slice('--tag='.length));
+    else if (arg === '--limit' && args[i + 1] !== undefined) {
+      out.limit = Number.parseInt(args[++i], 10);
+    } else if (arg.startsWith('--limit=')) {
+      out.limit = Number.parseInt(arg.slice('--limit='.length), 10);
+    } else out.positionals.push(arg);
+  }
+  return out;
+}
+
+async function runProjectMemory(args: string[], cwd: string): Promise<number> {
+  const op = args[0] ?? 'list';
+  if (op === 'help' || op === '-h' || op === '--help') {
+    stdout.write(HELP + '\n');
+    return 0;
+  }
+  const parsed = parseProjectArgs(args.slice(1));
+  const store = createProjectMemoryStore({ cwd });
+  try {
+    // Project primer file (DIRGHA.md/CLAUDE.md/AGENTS.md) inspection.
+    if (op === 'path') {
+      const loc = locateProjectMemoryFile(cwd);
+      stdout.write((loc ? loc.path : '(no project memory file)') + '\n');
+      return 0;
+    }
+    if (op === 'show') {
+      const startDir = parsed.positionals[0] ?? cwd;
+      const found = await readProjectMemory(startDir);
+      if (!found) {
+        stdout.write('(no project memory file)\n');
+        return 1;
+      }
+      stdout.write(`# ${found.path}\n\n${found.content.trimEnd()}\n`);
+      return 0;
+    }
+
+    if (op === 'list' || op === 'read') {
+      const entries = await store.read({
+        path: parsed.paths[0],
+        limit: parsed.limit,
+      });
+      if (parsed.json) {
+        emitJson(ok({ entries }));
+      } else if (entries.length === 0) {
+        stdout.write(style(defaultTheme.muted, '(no project memory entries)\n'));
+      } else {
+        for (const entry of entries) {
+          const scope = entry.paths.join(',');
+          stdout.write(`  ${entry.id}  ${style(defaultTheme.muted, entry.createdAt)}  ${scope}\n`);
+          stdout.write(`    ${entry.text}\n`);
+        }
+      }
+      return 0;
+    }
+
+    if (op === 'add' || op === 'append') {
+      const text = parsed.positionals.join(' ').trim();
+      if (!text) {
+        if (parsed.json) emitJson(fail('INVALID_ARGUMENT', 'missing memory text'));
+        else stderr.write(`Missing memory text.\n${HELP}\n`);
+        return 2;
+      }
+      const entry = await store.append({
+        text,
+        paths: parsed.paths,
+        tags: parsed.tags,
+      });
+      if (parsed.json) emitJson(ok({ entry }));
+      else stdout.write(style(defaultTheme.success, `✓ added project memory ${entry.id}\n`));
+      return 0;
+    }
+
+    if (op === 'clear') {
+      await store.clear();
+      if (parsed.json) emitJson(ok({ cleared: true }));
+      else stdout.write(style(defaultTheme.success, '✓ cleared project memory\n'));
+      return 0;
+    }
+
+    const message = `unknown memory project subcommand "${op}"`;
+    if (parsed.json) emitJson(fail('INVALID_ARGUMENT', message));
+    else stderr.write(`${message}\n${HELP}\n`);
+    return 2;
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    const code = err instanceof ProjectMemoryError ? 'INVALID_ARGUMENT' : 'INTERNAL';
+    if (parsed.json) emitJson(fail(code, message));
+    else stderr.write(`project memory failed: ${message}\n`);
+    return 1;
+  }
+}
 
 export const memorySubcommand: Subcommand = {
   name: 'memory',
   description: 'Inspect or edit long-term memory',
-  async run(argv): Promise<number> {
-    const config = await loadConfig(process.cwd());
+  async run(argv, ctx): Promise<number> {
+    const config = await loadConfig(ctx.cwd);
     const policy = resolveMemoryPolicy({ config, env: process.env });
-    const store = createMemoryStore({ policy });
     const op = argv[0] ?? 'list';
 
     if (op === 'help' || op === '-h' || op === '--help') {
       stdout.write(HELP + '\n');
       return 0;
     }
+
+    if (op === 'project') {
+      return runProjectMemory(argv.slice(1), ctx.cwd);
+    }
+
+    const store = createMemoryStore({ policy });
 
     if (op === 'list') {
       const all = await store.list();

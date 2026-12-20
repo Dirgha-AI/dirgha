@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dirgha.ai/schemas/modules.schema.json",
+  "title": "Dirgha module manifest",
+  "description": "Canonical map of Dirgha modules: Dirgha names, repository aliases, status, recorded versions with provenance, licences and install hints.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "updatedAt", "modules"],
+  "properties": {
+    "schema": { "const": "dirgha.modules.v1" },
+    "updatedAt": { "type": "string", "format": "date" },
+    "modules": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/module" }
+    }
+  },
+  "$defs": {
+    "module": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "displayName",
+        "repoAlias",
+        "role",
+        "status",
+        "version",
+        "source",
+        "verifiedAt",
+        "license",
+        "install",
+        "detect"
+      ],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+        "displayName": { "type": "string", "pattern": "^Dirgha( |$)" },
+        "repoAlias": { "type": "string", "minLength": 1 },
+        "role": { "type": "string", "minLength": 1 },
+        "status": { "enum": ["built-in", "bundled", "separate"] },
+        "version": {
+          "type": ["string", "null"],
+          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$"
+        },
+        "source": { "type": ["string", "null"] },
+        "verifiedAt": { "type": "string", "format": "date" },
+        "license": { "type": "string", "minLength": 1 },
+        "install": { "type": "string", "minLength": 1 },
+        "detect": { "$ref": "#/$defs/detect" },
+        "commands": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "detect": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind"],
+          "properties": { "kind": { "const": "builtin" } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "path"],
+          "properties": {
+            "kind": { "const": "file" },
+            "path": { "type": "string", "minLength": 1 }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "command"],
+          "properties": {
+            "kind": { "const": "command" },
+            "command": { "type": "string", "minLength": 1 },
+            "env": { "type": "string", "minLength": 1 }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind"],
+          "properties": { "kind": { "const": "none" } }
+        }
+      ]
+    }
+  }
+}

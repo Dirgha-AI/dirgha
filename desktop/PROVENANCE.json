@@ -1,0 +1,22 @@
+{
+  "dependencies": [
+    {
+      "name": "react-diff-view",
+      "url": "https://github.com/otakustay/react-diff-view",
+      "version": "3.3.3",
+      "spdx": "MIT",
+      "files_taken": [],
+      "license_file": "desktop/node_modules/react-diff-view/LICENSE",
+      "usage": "Per-hunk unified/split diff rendering in the desktop Changes review surface (npm dependency, unmodified)."
+    },
+    {
+      "name": "diff",
+      "url": "https://github.com/kpdecker/jsdiff",
+      "version": "8.0.4",
+      "spdx": "BSD-3-Clause",
+      "files_taken": [],
+      "license_file": "desktop/node_modules/diff/LICENSE",
+      "usage": "Context expansion for the desktop Changes review surface via structuredPatch (npm dependency, unmodified)."
+    }
+  ]
+}
