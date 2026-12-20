@@ -1,4 +1,5 @@
 import {
+  Bell,
   Blocks,
   ChevronRight,
   Cable,
@@ -422,6 +423,14 @@ export function DesktopSidebar({
         >
           <ListChecks size={16} />
           {t("sidebar.issues", "Issues")}
+        </button>
+        <button
+          type="button"
+          data-active={destination === "notifications"}
+          onClick={() => onDestination("notifications")}
+        >
+          <Bell size={16} />
+          {t("sidebar.notifications", "Notifications")}
         </button>
         <button
           type="button"

@@ -112,6 +112,7 @@ const DESTINATIONS: readonly {
   { id: "enterprise", labelKey: "sidebar.enterprise", label: "Enterprise", keywords: ["identity", "policy", "members", "billing", "audit"] },
   { id: "evidence", labelKey: "sidebar.evidence", label: "Evidence", keywords: ["receipts", "bundles"] },
   { id: "issues", labelKey: "sidebar.issues", label: "Issues", keywords: ["findings"] },
+  { id: "notifications", labelKey: "sidebar.notifications", label: "Notifications", keywords: ["inbox", "alerts", "unread", "approvals"] },
 ];
 
 const INSPECTOR_TABS: readonly {
