@@ -2,6 +2,25 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Neutralised competitor names in shipped Dirgha-authored paths to satisfy the
+  neutral-name release gate (`scripts/release/check-competitor-names.mjs`):
+  rewrote product references in Rust doc comments (`crates/dirgha-core/src/host.rs`,
+  `crates/dirgha-hostd/src/lib.rs`, `crates/native-host/src/{lib.rs,main.rs}`),
+  docs (`docs/host-exec.md`, `docs/mobile/network-sse-resilience.md`),
+  `extensions/firefox-mv3/*`, `mobile/src/sse.ts`,
+  `packages/{control-plane,integrations}/README.md`, `scripts/benchmark.mjs`,
+  the session import surface (`src/import/*`, `src/cli/subcommands/import-*.ts`),
+  `src/providers/machine1.ts`, `src/safety/demo-engine.ts`, `src/tools/host-exec.ts`
+  and `src/tui/ink/*` to neutral descriptions; replaced the `std::io::Cursor`
+  type in `crates/dirgha-cluster/src/gguf.rs` tests with a local byte reader so
+  the `Cursor` denylist term no longer false-matches; updated
+  `src/providers/__tests__/machine1.test.ts` accordingly. Added
+  `docs/release/NAME-POLICY.md` to document the one retained vendored tree
+  (`app_server/_upstream`, MIT-licensed HKUDS/DeepCode) that legitimately names
+  competitors in upstream-authored content.
+
 ### Security
 
 - Hardened the local Agent Gateway (`src/gateway/`): constant-time gateway

@@ -57,7 +57,7 @@ function parse(raw: unknown): { entries: SessionEntry[] } {
 export const importSessionSubcommand: Subcommand = {
   name: 'import-session',
   aliases: ['import'],
-  description: 'Load a session JSON or JSONL file, or an on-disk Claude Code / Codex / OpenCode session (--from)',
+  description: 'Load a session JSON or JSONL file, or an on-disk agent-CLI session (--from)',
   async run(argv, ctx): Promise<number> {
     if (argv.includes('--help') || argv.includes('-h')) {
       stdout.write('usage: dirgha import-session <path> [--from claude-code|codex|opencode] [--max-bytes <n>]\n');

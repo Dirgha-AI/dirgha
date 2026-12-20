@@ -97,7 +97,7 @@ carrying hundreds of schemas.
 
 ```bash
 DIRGHA_INTEGRATIONS_KEY=... DIRGHA_INTEGRATIONS_APPROVAL_TOKEN=... node src/mcp.mjs
-# Claude Code: claude mcp add --scope user dirgha-integrations \
+# Agent CLI: claude mcp add --scope user dirgha-integrations \
 #   --env DIRGHA_INTEGRATIONS_KEY=... --env DIRGHA_INTEGRATIONS_APPROVAL_TOKEN=... -- node /path/to/src/mcp.mjs
 ```
 
