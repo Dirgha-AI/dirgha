@@ -300,7 +300,7 @@
 
 .diffLine > span {
   padding-right: 4px;
-  border-right: 1px solid rgb(23 23 22 / 6%);
+  border-right: 1px solid var(--border-subtle);
   color: var(--text-tertiary);
   text-align: right;
   user-select: none;

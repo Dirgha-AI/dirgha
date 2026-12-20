@@ -1,5 +1,155 @@
 # Dirgha CLI - Changelog
 
+## [Unreleased] - 2026-12-19
+
+### Added
+
+- Dirgha Design token source of truth: `design/tokens.json` v1.1.0 now carries
+  the shared semantic set (light/dark + optional palettes with surface, text,
+  border, status, focus ring and elevation; typography stacks/type scale/
+  weights/tracking; spacing scale; radius; motion; focus ring geometry;
+  layout) while keeping the existing CLI warm-mono roles and `mono-dark` /
+  `mono-light` themes working.
+- Generator now emits `desktop/src/styles/generated-tokens.css` alongside
+  `src/tui/mono-theme.generated.ts`, with a `--check` drift gate over both
+  outputs.
+- `scripts/design-conformance.mjs` gate and
+  `src/tui/__tests__/design-conformance.test.ts`: validates token shape,
+  generated-file drift, WCAG AA contrast (4.5:1 text, 3:1 UI/focus) across all
+  palettes and CLI mono themes, and scans desktop/CLI sources for raw colours
+  with documented exceptions.
+- `docs/DESIGN.md` documents the single source, how CLI/desktop consume it,
+  and the adapter contract for the web console, Dirgha Mail and Dirgha Health.
+
+### Changed
+
+- Desktop `tokens.css` now imports generated tokens and keeps only base
+  element styles; palette/type/spacing/radius/motion/focus/elevation values
+  come from `design/tokens.json`.
+- Replaced remaining raw colours in desktop shared styles (`webShell`,
+  `App`, `SettingsDialog`, `Inspector`, `ConfirmDialog`, `SessionRow`) with
+  semantic tokens.
+
+### Verified
+
+- `node scripts/build-design-tokens.mjs --check` green.
+- `node scripts/design-conformance.mjs --check` green (7 palettes, 518
+  contrast pairs, 305 source files scanned, 5 documented exceptions).
+- Targeted CLI design/mono-theme tests and desktop token/shell-state tests
+  green; root `tsc --noEmit -p tsconfig.json` clean.
+## [Unreleased]
+
+### Added
+
+- Dirgha Receipts (`src/receipts/`): one canonical `dirgha.receipt/v1`
+  receipt format (RFC 8785 JCS, SHA-256 payload binding, Ed25519 signature,
+  key-id trust resolution) with offline emit/verify, strict `ingest` profile,
+  replay guard and a resolver callback seam for Dirgha ID.
+- Hash-chained ledger entries (`dirgha.receipt-chain-entry/v1`), RFC 6962
+  Merkle inclusion/consistency proofs, signed epoch checkpoints
+  (`dirgha.receipt-checkpoint/v1`) with previous-checkpoint linking and an
+  optional anchor hook, plus tamper/truncation/reorder detection.
+- Adapter layer for existing Dirgha decision receipts, evidence bundles and
+  audit-log chains, legacy receipt dialects, cross-format conformance vectors
+  (`src/receipts/vectors/receipts-v1.json`), and `dirgha receipt verify` with
+  JSON output and an honest `legacy-unchecked` state.
+- `docs/receipts.md` documenting the format, trust hook, ledger/checkpoint
+  verification, adapters, CLI and limitations.
+
+### Verified
+
+- Targeted receipt/ledger/adapter/vector/CLI suites green; root
+  `tsc --noEmit` clean.
+- **Dirgha ID identity module (`src/identity/`, `dirgha identity`):** one
+  Ed25519 identity implementation: W3C `did:key` encode/decode and DID
+  Document expansion, key generation/import/export (raw/hex/base64/PEM), key
+  fingerprint and deterministic `ed25519-…` key id helpers, `dirgha.trust-store/v1`
+  trust store with `active`/`retired`/`revoked` status, validity windows,
+  rotation chains and revocation records (compatible with the shared receipt
+  trust-store shape), provider-agnostic hardware attestation hook with honest
+  unavailable state, RFC 8785 JCS + Ed25519 signed identity documents with
+  offline verification, and module adapters (`hostKeyAdapter`,
+  `scienceTrustStoreAdapter`). CLI verbs: `show`, `list`, `create`, `import`,
+  `export`, `verify`, `rotate`, `revoke`, `attest` with `--json` envelopes.
+  Conformance vectors in `src/identity/vectors/identity-v1.json`; docs in
+  `docs/identity.md`.
+- Sandbox adapter v2 capability matrix with five tiers (`off`, `bwrap`,
+  `seatbelt`, `landlock-stub`, `windows-unavailable`), per-tier capabilities
+  (FS isolation, network deny, pids/memory caps, seccomp, snapshot), and honest
+  runtime `available` + `reason` via `describe()` / `getSandboxCapabilityMatrix()`.
+  Unknown adapter names, platforms and tiers fail closed.
+- Hardened Linux bwrap adapter: read-only host FS (`--ro-bind / /`), writable
+  workdir only (refuses host root), private `/tmp`/`/proc`/`/dev`,
+  `--unshare-net` by default, seccomp-BPF filter (x86_64/aarch64), and cgroup v2
+  `pids.max`/`memory.max` caps with a `--block-fd` attach gate where available.
+  Availability probes both the binary and a real namespace round-trip.
+- Durable runner `CommandExecutor` sandbox wiring: `--sandbox-mode` /
+  `DIRGHA_SANDBOX_MODE` (`off` default, `auto`, `strict`), network denied by
+  default, clean environment for sandboxed runs, and `sandbox_unavailable`
+  fail-closed result when no usable adapter exists (never silently unsandboxed).
+- Sandbox security red-team suite (`src/safety/sandbox/__tests__/sandbox-redteam.test.ts`)
+  and machine-readable report (`docs/security/sandbox-redteam-report.json`):
+  host FS read/write isolation, metadata/external/loopback egress denial,
+  `/proc`/`/sys` restrictions, ambient secret/env exfiltration denial, seccomp
+  syscall blocking, bounded cgroup fork/memory caps, crash/timeout/abort orphan
+  cleanup, and unknown/strict-unavailable fail-closed checks. Real-process cases
+  skip honestly with the adapter's unavailable reason.
+
+### Changed
+
+- Runner `CommandExecutor` in `auto`/`strict` mode runs commands through the
+  bwrap sandbox adapter instead of a host spawn; `off` remains the direct-spawn
+  developer profile.
+- Hardened bwrap (CLI and runner) to start from an empty tmpfs root with only a
+  minimal read-only runtime instead of `--ro-bind / /`, so host paths such as
+  `/etc/passwd`, `/root`, `/sys` and host `/tmp` are absent; root is remounted
+  read-only, capabilities are dropped, and cgroup caps are applied through a
+  shell trampoline that enters the capped cgroup before bwrap forks (fixing a
+  post-spawn race that let children escape pids/memory limits). Memory caps
+  also disable swap for the cgroup.
+- `docs/safety.md` documents per-tier sandbox guarantees and limits honestly
+  (bwrap is process-level, not VM-grade; VM-tier evidence is separate).
+
+### Verified
+
+- Targeted sandbox tests: capability matrix, unknown-adapter fail-closed,
+  bwrap hardening/seccomp/cgroup lease, bwrap integration (FS/network/seccomp),
+  DI9 red-team suite (11 cases), runner sandbox policy/wiring, secret/env
+  hygiene, and root tsc.
+- Context compaction v2 (`src/context/compaction.ts`): threshold, overflow,
+  and manual `/compact` share one contract that preserves the system prompt,
+  a SHA-256 tool-schema digest, and an anchored structured progress ledger;
+  results report `tokensBefore`, `tokensAfter`, `tokensSaved`, and trigger.
+  Summariser failure falls back to the anchored ledger rather than a
+  prose-only summary. `buildResumeContext` builds a fresh-agent resume
+  context from summary + ledger alone.
+- Anchored progress ledger (`src/context/progress-ledger.ts`): schema-versioned
+  `progress.json` (`~/.dirgha/progress/<sessionId>/progress.json`) holding
+  goal, constraints, decisions, artifacts, next step, and open questions.
+  Deterministically updated by `runAgentLoop`, written atomically, survives
+  restart, and rejects malformed or unknown-version documents.
+- REPL `/compact` now performs a real forced compaction using the same
+  contract and rewrites the live history; `dirgha compact` validates the
+  session ledger and records trigger, token accounting, and ledger snapshot
+  in the session log.
+- Architecture note: `docs/architecture/CONTEXT-COMPACTION.md`.
+
+### Verified
+
+- Targeted vitest suites for compaction v1/v2, progress ledger schema and
+  restart, and agent-loop ledger updates; root `tsc --noEmit` clean.
+## [Unreleased] - 2026-12-19
+
+### Added
+
+- Desktop command palette v2: a central command registry (`desktop/src/features/navigation/commands.ts`) with 60+ real actions covering destinations, settings sections, thread actions (new/fork/rename/archive/delete), appearance and theme controls, transcript modes, review-panel tabs, copy/open helpers and server restart, each with availability and a disabled reason when unavailable.
+- Palette shows fuzzy-scored actions, destinations and settings with keybinding hints (Ctrl/Cmd+N, Ctrl+O), recent commands and recent Sessions, an empty state, and a compact layout down to 320 px.
+- Rename Session dialog reachable from the palette; palette opens over Settings and can switch Settings sections while open.
+
+### Verified
+
+- `cd desktop && npx vitest run src/features/navigation/commands.test.ts src/features/navigation/CommandPalette.test.tsx` (19 tests) and `npx vitest run src/App.test.tsx -t "command palette"` (2 tests) green.
+- `cd desktop && npx tsc --noEmit` clean.
 ## [Unreleased]
 
 ### Added
@@ -11,6 +161,167 @@
   approval-record gate bound to fixup id, branch, commit and diff digest; local
   fast-forward apply only; strict JSONL audit entries; no push/network calls
   (`docs/CI-TRIAGE.md`).
+- **Avatar relay AV2 multi-slot swarms:** relay loops now support `mode: "swarm"`
+  with 2–8 parallel lanes (`slotCount`, `maxConcurrentLegs`), lane rows in
+  `avatar_relay_slots` (schema migration with forward-only status widening),
+  tiered targets/directions (`tight`/`medium`/`bold`, round-robin), lane-scoped
+  clean runner workspaces and lane checkpoint metadata, deterministic fan-in
+  selection (score, then lower slot index, then artifact hash, then leg id) with
+  `relay_swarm_fanin` events, shared budget/stop handling across lanes, and
+  swarm-aware cancellation and promotion.
+- **Relay approvals and inspection routes:** approval-gated start
+  (`requireStartApproval` on create, `avatar.relay` `start`), approval-gated
+  apply (`POST /avatar-relays/:id/apply`, writes the best artifact once into a
+  local/worktree computer root or approved root path, journals `best_applied`),
+  approved raise-budget resuming idle swarm lanes, and `GET
+  /avatar-relays/:id/lanes`, `/lanes/:slotIndex`, `/slots`, `/events` routes.
+- SDK types regenerated from the live OpenAPI route table (198 paths, API 2.2.3).
+
+### Tests
+
+- New `relay-swarm.test.ts`: 3-lane isolated-workspace runner run, deterministic
+  fan-in in normal and reversed completion order, budget stop and approved
+  raise-budget resume, start/apply approval gates and replays, cancellation and
+  workspace/RBAC/CSRF scope checks. Existing relay P0/P1/runner tests stay green.
+- UN10 hero wedge demo (`npm run hero-demo`, `scripts/hero-demo.mjs`): runs
+  offline from a fresh temporary HOME and temporary git repository with a
+  deterministic scripted provider — offline `dirgha demo` proof, `dirgha init`,
+  an Avatar team from the `code-review-lead` / `ci-triage-engineer` /
+  `release-captain` templates, a policy-gated write + shell task with harness
+  `approve_once` approval and audit entries, real diff + `node --test`
+  verification, canonical decision receipts verified offline with
+  `dirgha evidence verify`, and Avatar usage/budget cap state. Targeted test
+  `npm run test:hero-demo`; path and honest limits in
+  `docs/DEMO-GOVERNED-TEAMMATES.md`.
+- `src/modules/abundance/index.ts`: type-only imports marked `type` so Node's
+  built-in TypeScript transform can load the module graph without a build step.
+- Twelve engineering Avatar templates across four pillars, bringing the
+  built-in catalogue to 17 alongside the original five: Ship & Verify
+  (`code-review-lead`, `verification-engineer`, `ci-triage-engineer`),
+  Optimize & Research (`performance-engineer`, `data-infra-engineer`,
+  `platform-optimizer`), Secure & Test (`supply-chain-reviewer`,
+  `appsec-tester`, `browser-qa-engineer`) and Operate & Coordinate
+  (`oncall-monitor`, `migration-captain`, `chief-of-staff`).
+- CLI `dirgha avatar create --template` now accepts all 17 template ids and
+  lists them in help; the desktop picker continues to load the catalogue from
+  the API and is covered by a multi-template picker test.
+- Registry consistency tests cover unique ids, field bounds, capability
+  vocabulary, approval/verification discipline, and absence of placeholder or
+  competitor wording.
+## [Unreleased] - 2026-12-19
+
+### Changed
+
+- **Lab trust hardening (LB4).** Ed25519 (`ed25519-v1`) is now the default
+  signing scheme for campaign evidence, shadow/supervised/campaign runs, fleet
+  release manifests and audit exports. Sealing or exporting without a valid
+  Ed25519 key fails closed.
+- **Behavior change:** unsigned `unsigned-dev` evidence/audit exports are
+  rejected by default everywhere. `verifyCampaignBundle`, SDK
+  `verifyEvidenceFile`, `dirgha lab verify`, the Lab console and the Lab module
+  require explicit opt-in (`allowUnsigned: true`, CLI `--allow-unsigned`, or
+  console `--allow-unsigned`); accepted unsigned artifacts are labelled
+  development-only (`trust: "unsigned-dev"`). Existing development tests and
+  reference requests that assumed unsigned defaults now pass an explicit
+  `{ scheme: "unsigned-dev" }` seal or an Ed25519 key.
+- Fleet releases now use Ed25519 signatures instead of shared-key HMAC.
+  Legacy `hmac-sha256-dev` sealing/verification requires explicit
+  `allowLegacyHmac: true` (CLI `--allow-legacy-hmac`) and remains
+  development-only. Fleet CLI env vars changed to
+  `DIRGHA_FLEET_PRIVATE_KEY(_FILE)` / `DIRGHA_FLEET_PUBLIC_KEY(_FILE)` /
+  `DIRGHA_FLEET_TRUST_STORE`; keys can also be passed as flags.
+
+### Added
+
+- Offline Ed25519 trust store (`dirgha.lab.trust-store/1`) with `active`,
+  `retired` and `revoked` keys plus validity windows for key rotation, shared
+  by evidence, fleet and audit verification (`validateTrustStore`,
+  `resolveTrustedEd25519Keys`).
+- Optional `key_id` bound into campaign receipts, fleet release envelopes and
+  signed audit manifests.
+- Signed audit exports (`exportAuditLog(..., { signingKey, keyId })`) with an
+  `anchorHook` that binds an external anchor record to the manifest digest;
+  `verifyAuditExport` checks signature, trust store and anchor binding.
+- Offline verifier CLI `dirgha-lab-verify` (`auto|evidence|fleet|audit`) plus
+  `dirgha lab verify` options `--public-key`, `--trust-store`, `--key-id`,
+  `--hmac-key` and `--allow-unsigned`.
+- LB4 tests: tamper/reorder/truncate matrix, unsigned rejected by default,
+  explicit development opt-in, trust-store rotation/revocation, deterministic
+  Ed25519 vectors, and cross-verification of evidence/fleet/audit with domain
+  separation.
+- Documentation: `docs/lab/TRUST-AND-VERIFICATION.md` and updated Lab
+  READMEs/operations guides.
+Permission-rule and mode-enforcement hardening slice.
+
+### Added
+
+- Canonical deny-wins permission rule model (`src/safety/permission-rules.ts`):
+  action/resource/effect rules with canonical symlink-safe path matching,
+  `**`/`*`/`?`/`{a,b}` globs, command and URL/domain matchers, built-in,
+  user (`~/.dirgha/permissions.json`), project (`.dirgha/permissions.json`),
+  and session loaders, and fail-closed validation (`invalid_permission_rule`).
+- Permission decision audit (`src/safety/decision-audit.ts`): one redacted,
+  length-capped JSONL entry per executor decision via the strict audit writer,
+  with fail-closed `audit_unavailable` handling for allow/ask and preserved
+  deny on audit failure.
+- `permissions` config block (`rules`, `writableRoots`, `autoAccept`) with
+  validation defaults.
+
+### Changed
+
+- `createPolicyEngine` now adapts `PolicyRule` callers onto the deny-wins
+  engine; `pathMatches` is implemented and rule order can no longer let an
+  allow override a deny. Built-in audit-key and outside-cwd write denies
+  cannot be weakened by user/project/session rules.
+- Runtime permission engine and tool executor accept `executionMode`; plan,
+  verify, and ask modes hard-deny mutating tool calls in the permission path
+  for direct executor/SDK/CLI callers, not only in agent-loop hooks.
+- Shared mutating tool set now includes `transactional_write` and other
+  side-effecting tools (browser/GitHub/GPU mutations, host exec, task and
+  media generation), with read-only actions still allowed.
+- Approval buses unify on `approve_once`/`approve_session`/`deny_once`/
+  `deny_always`: `approve_once` is never sticky, `approve_session` is
+  session-only, deny wins over later session allows, and timeout/abort/EOF/
+  unrecognised input resolves deny. The Ink approval prompt defaults to deny
+  and its bus adds a bounded timeout.
+
+### Tests
+
+- Added `tests/permissions/{rule-matrix,deny-wins,audit-log,approval-bus,
+  plan-mode.integration}.test.ts`; updated legacy approval-bus and TUI prompt
+  tests for the new decision semantics.
+## [Unreleased]
+
+### Security
+
+- **Mobile shell loads the console locally instead of remote content at the
+  app origin.** `mobile/capacitor.config.json` no longer sets `server.url`
+  (it previously loaded `https://dirgha.ai/app` in the WebView); `allowNavigation`
+  is empty and `androidScheme` stays `https`. Capacitor packages are pinned at
+  or above the patched `7.6.9` release (GHSA-rvm3-566m-v7fv / CVE-2026-103922
+  covers `7.0.0`–`7.6.8`): `@capacitor/core|android|ios|cli` `^7.6.9`,
+  `@capacitor/splash-screen` `^7.0.5`, `@capacitor/status-bar` `^7.0.6`.
+- `mobile/scripts/sync-web.mjs` (`npm run sync:web`) bundles a built
+  `dirgha-web` dist (tag `v0.1.24` or later) into `mobile/www`, refusing an
+  app shell that loads remote scripts or styles; generated files are
+  git-ignored. `mobile/scripts/verify-config.test.mjs` (`npm run verify:config`)
+  guards the no-remote-URL, empty-allowNavigation, no-cleartext and patched-
+  version contract. `mobile/README.md` documents the local-bundle build.
+### Fixed
+
+- Desktop Settings Savvy card now reads and writes the CLI's real
+  `savvy.enabled` preference in `~/.dirgha/config.json` through two new local
+  app-server RPC methods (`savvy/status`, `savvy/set-enabled`), instead of a
+  disconnected localStorage value. The sidecar runs its vendored upstream with
+  an isolated home, so the bridge targets the CLI config directly using the
+  same rules as `dirgha savvy status|enable|disable` (default off, exact
+  `true` only, `SAVVY_BIN` authoritative, PATH scan without executing
+  anything, atomic private write preserving other keys). The card shows the
+  config path, detected executable, install hint and malformed-config
+  warning, never claims a live connection, and falls back to localStorage
+  with an explicit message only when the sidecar is unreachable. Protocol
+  schema + generated types updated; inventory counts 117 declared / 82 called
+  / 17 implemented.
 
 ## [2.2.3] - 2026-12-19
 

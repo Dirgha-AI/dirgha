@@ -223,7 +223,7 @@
 
 .confirmation .confirmArchive:hover:not(:disabled),
 .confirmation .confirmDelete:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--danger) 86%, black);
+  background: color-mix(in srgb, var(--danger) 86%, var(--text-primary));
 }
 
 .srOnly {
