@@ -9,3 +9,4 @@ export * from './ahimsa-bridge.js';
 export * from './approval-bus.js';
 export * from './audit-log.js';
 export * from './sandbox/index.js';
+export * from './guard/index.js';

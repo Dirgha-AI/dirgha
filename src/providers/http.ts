@@ -18,6 +18,7 @@
  */
 
 import { ProviderError } from "./iface.js";
+import { assertNetworkAllowed } from "./offline.js";
 
 export interface SseRequest {
   url: string;
@@ -115,6 +116,7 @@ function linkedSignal(
  * per-provider payload semantics.
  */
 export async function* streamSSE(req: SseRequest): AsyncIterable<string> {
+  assertNetworkAllowed(req.url);
   const hasBody = req.body !== undefined && req.body !== null;
   const headers = buildSseHeaders(req.apiKey, hasBody, req.extraHeaders, req.auth ?? "bearer");
   const { signal, cancel } = linkedSignal(
@@ -221,6 +223,7 @@ export async function* streamSSE(req: SseRequest): AsyncIterable<string> {
  * token-level event fidelity.
  */
 export async function postJSON<T>(req: JsonRequest): Promise<T> {
+  assertNetworkAllowed(req.url);
   const hasBody = req.body !== undefined && req.body !== null;
   const headers = buildJsonHeaders(req.apiKey, hasBody, req.extraHeaders, req.auth ?? "bearer");
   const { signal, cancel } = linkedSignal(

@@ -50,14 +50,47 @@ describe("createApprovalBus defaults", () => {
 });
 
 describe("createApprovalBus stickiness", () => {
-  it("approve_once makes later calls approve without asking again", async () => {
+  it("approve_once is one-shot and never cached", async () => {
     const bus = createApprovalBus();
-    const sub = vi.fn().mockResolvedValue("approve_once");
+    const sub = vi
+      .fn()
+      .mockResolvedValueOnce("approve_once")
+      .mockResolvedValueOnce("approve_once");
     bus.subscribe(sub);
     expect(await bus.request(req("exec"))).toBe("approve_once");
-    expect(await bus.request(req("exec"))).toBe("approve");
+    expect(bus.requiresApproval("exec", {})).toBe(true);
+    expect(await bus.request(req("exec"))).toBe("approve_once");
+    expect(sub).toHaveBeenCalledTimes(2);
+  });
+
+  it("approve_session caches for the session only", async () => {
+    const bus = createApprovalBus();
+    const sub = vi.fn().mockResolvedValue("approve_session");
+    bus.subscribe(sub);
+    expect(await bus.request(req("exec"))).toBe("approve_session");
     expect(sub).toHaveBeenCalledTimes(1);
     expect(bus.requiresApproval("exec", {})).toBe(false);
+    expect(await bus.request(req("exec"))).toBe("approve");
+    expect(sub).toHaveBeenCalledTimes(1);
+  });
+
+  it("deny_once denies one call without becoming sticky", async () => {
+    const bus = createApprovalBus();
+    const sub = vi
+      .fn()
+      .mockResolvedValueOnce("deny_once")
+      .mockResolvedValueOnce("approve_once");
+    bus.subscribe(sub);
+    expect(await bus.request(req("exec"))).toBe("deny_once");
+    expect(bus.requiresApproval("exec", {})).toBe(true);
+    expect(await bus.request(req("exec"))).toBe("approve_once");
+    expect(sub).toHaveBeenCalledTimes(2);
+  });
+
+  it("unrecognised subscriber responses resolve deny", async () => {
+    const bus = createApprovalBus();
+    bus.subscribe(async () => "maybe" as never);
+    expect(await bus.request(req("exec"))).toBe("deny");
   });
 
   it("deny_always blocks future calls and requires approval", async () => {
@@ -68,9 +101,12 @@ describe("createApprovalBus stickiness", () => {
     expect(await bus.request(req("exec"))).toBe("deny_always");
     expect(sub).toHaveBeenCalledTimes(1);
     expect(bus.requiresApproval("exec", {})).toBe(true);
+    // Deny wins over a later session allow.
+    bus.allowToolAlways("exec");
+    expect(await bus.request(req("exec"))).toBe("deny_always");
   });
 
-  it("allowToolAlways and denyToolAlways override each other and the predicate", () => {
+  it("denyToolAlways beats allowToolAlways and the predicate (deny wins)", async () => {
     const bus = createApprovalBus();
     bus.setRequiresApprovalPredicate(() => true);
     bus.allowToolAlways("exec");
@@ -78,7 +114,8 @@ describe("createApprovalBus stickiness", () => {
     bus.denyToolAlways("exec");
     expect(bus.requiresApproval("exec", {})).toBe(true);
     bus.allowToolAlways("exec");
-    expect(bus.requiresApproval("exec", {})).toBe(false);
+    expect(bus.requiresApproval("exec", {})).toBe(true);
+    expect(await bus.request(req("exec"))).toBe("deny_always");
   });
 
   it("delegates to a custom predicate only for tools without a decision", () => {

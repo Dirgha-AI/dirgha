@@ -3,13 +3,15 @@
  *
  * The mode preamble in the system prompt tells the model "don't write
  * in plan mode" — but a model that ignores instructions can still fire
- * a destructive tool. Real enforcement happens at the kernel hook
- * layer: `enforceMode(mode)` returns an AgentHooks fragment whose
- * `beforeToolCall` blocks every write when the mode is plan or verify.
+ * a destructive tool. Real enforcement happens at two layers:
+ *   1. the kernel hook layer: `enforceMode(mode)` returns an AgentHooks
+ *      fragment whose `beforeToolCall` blocks every mutating call in
+ *      plan/verify/ask;
+ *   2. the permission/executor path, which consults the shared
+ *      `isMutatingToolCall` helper so direct executor calls (SDK, daemon,
+ *      subcommands) cannot bypass plan mode.
  *
- * Compose with user-defined hooks via `composeHooks(...)`. This module
- * also exports the canonical write-tool set so downstream consumers
- * (e.g. the agent itself, audit displays) can reason about it.
+ * Compose hooks with user-defined hooks via `composeHooks(...)`.
  */
 
 import type { AgentHooks, ToolCall } from "../kernel/types.js";
@@ -23,16 +25,57 @@ import type { Mode } from "./mode.js";
  * the project tree (only writes inside ~/.dirgha) — we still block it
  * in plan/verify so the user gets a clean read-only run.
  */
-export const WRITE_TOOLS = new Set<string>([
+export const MUTATING_TOOLS = new Set<string>([
   "fs_write",
   "fs_edit",
+  "transactional_write",
   "shell",
   "git",
   "checkpoint",
   "cron",
+  "host_exec",
+  "task_create",
+  "task_update",
+  "task_delete",
+  "image_generate",
+  "video_generate",
+  "audio_generate",
 ]);
 
+/** Backwards-compatible alias for the shared mutating set. */
+export const WRITE_TOOLS = MUTATING_TOOLS;
+
 const READ_ONLY_BROWSER_ACTIONS = new Set(["content", "close"]);
+const READ_ONLY_GITHUB_ACTIONS = new Set([
+  "pr_list",
+  "pr_view",
+  "issue_list",
+  "repo_view",
+]);
+const READ_ONLY_GPU_ACTIONS = new Set([
+  "list",
+  "providers",
+  "estimate",
+  "status",
+  "budget",
+]);
+
+export function isMutatingToolCall(call: Pick<ToolCall, "name" | "input">): boolean {
+  if (MUTATING_TOOLS.has(call.name)) return true;
+  const input = (call.input ?? {}) as { action?: unknown };
+  const action = typeof input.action === "string" ? input.action : undefined;
+  if (call.name === "browser") {
+    return !action || !READ_ONLY_BROWSER_ACTIONS.has(action);
+  }
+  if (call.name === "github") {
+    // Unknown/missing actions are treated as mutating (fail closed).
+    return !action || !READ_ONLY_GITHUB_ACTIONS.has(action);
+  }
+  if (call.name === "gpu_compute") {
+    return !action || !READ_ONLY_GPU_ACTIONS.has(action);
+  }
+  return false;
+}
 
 export function enforceMode(mode: Mode): AgentHooks | undefined {
   if (mode === "act" || mode === "yolo") return undefined;
@@ -40,15 +83,29 @@ export function enforceMode(mode: Mode): AgentHooks | undefined {
     beforeToolCall: async (call: ToolCall) => {
       if (call.name === "browser") {
         const action = (call.input as { action?: string })?.action;
-        if (!action || !READ_ONLY_BROWSER_ACTIONS.has(action)) {
-          return {
-            block: true,
-            reason: `Mode is ${mode.toUpperCase()} — browser '${action ?? "(no action)"}' is blocked. content and close are allowed (read-only).`,
-          };
-        }
-        return undefined;
+        if (!isMutatingToolCall(call)) return undefined;
+        return {
+          block: true,
+          reason: `Mode is ${mode.toUpperCase()} — browser '${action ?? "(no action)"}' is blocked. content and close are allowed (read-only).`,
+        };
       }
-      if (WRITE_TOOLS.has(call.name)) {
+      if (call.name === "github") {
+        const action = (call.input as { action?: string })?.action;
+        if (!isMutatingToolCall(call)) return undefined;
+        return {
+          block: true,
+          reason: `Mode is ${mode.toUpperCase()} — github '${action ?? "(no action)"}' is blocked. Read-only actions are allowed.`,
+        };
+      }
+      if (call.name === "gpu_compute") {
+        const action = (call.input as { action?: string })?.action;
+        if (!isMutatingToolCall(call)) return undefined;
+        return {
+          block: true,
+          reason: `Mode is ${mode.toUpperCase()} — gpu_compute '${action ?? "(no action)"}' is blocked. Read-only actions are allowed.`,
+        };
+      }
+      if (isMutatingToolCall(call)) {
         return {
           block: true,
           reason: `Mode is ${mode.toUpperCase()} — '${call.name}' is a write tool and is blocked. Switch to ACT mode to execute (slash: /mode act).`,

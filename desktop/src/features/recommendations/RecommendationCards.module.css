@@ -1,0 +1,147 @@
+/* Follow-up cards: a quiet row above the composer. The composer keeps its own
+   width and clearance; the row is part of the same region, so the
+   conversation's padding grows with it instead of hiding under it. */
+
+.cards {
+  display: grid;
+  width: var(--conversation-width);
+  max-width: 100%;
+  margin: 0 auto 8px;
+  gap: 6px;
+  pointer-events: auto;
+}
+
+.label {
+  display: flex;
+  align-items: center;
+  margin: 0;
+  padding: 0 5px;
+  gap: 5px;
+  color: var(--text-tertiary);
+  font: var(--text-2xs) var(--font-ui);
+}
+
+.label > svg {
+  flex: none;
+  color: var(--signal);
+  opacity: 0.8;
+}
+
+.list {
+  display: flex;
+  margin: 0;
+  padding: 0;
+  gap: 6px;
+  flex-wrap: wrap;
+  list-style: none;
+}
+
+/* A medium window gets two balanced columns instead of one long line. */
+.cards[data-layout="wrap"] .list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+/* The narrow shell stacks the cards so every title stays readable. */
+.cards[data-layout="stacked"] .list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.card {
+  display: flex;
+  min-width: 0;
+  align-items: stretch;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--surface-raised) 88%, transparent);
+  backdrop-filter: blur(14px);
+  transition:
+    border-color var(--motion-standard) var(--ease-standard),
+    background var(--motion-standard) var(--ease-standard),
+    color var(--motion-standard) var(--ease-standard);
+}
+
+.card:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-raised);
+}
+
+/* The whole chip lights up while either of its buttons holds focus, so the
+   keyboard path is visible even though the accept button has no ring. */
+.card:focus-within {
+  border-color: var(--signal);
+  box-shadow: 0 0 0 2px var(--signal-soft);
+}
+
+.accept {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  padding: 6px 4px 6px 11px;
+  border: 0;
+  background: none;
+  color: var(--text-secondary);
+  cursor: pointer;
+  font: var(--text-2xs) var(--font-ui);
+  font-weight: var(--weight-medium);
+  gap: 6px;
+  text-align: left;
+}
+
+.accept:focus-visible {
+  outline: none;
+}
+
+.card:hover .accept,
+.card:focus-within .accept {
+  color: var(--text-primary);
+}
+
+.icon {
+  flex: none;
+  color: var(--signal);
+}
+
+.title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cards[data-layout="stacked"] .title {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+}
+
+.dismiss {
+  display: grid;
+  width: 26px;
+  flex: none;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: none;
+  color: var(--text-tertiary);
+  cursor: pointer;
+}
+
+.dismiss:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.dismiss:focus-visible {
+  outline: 2px solid var(--signal-soft);
+  outline-offset: -2px;
+  color: var(--text-primary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card {
+    transition: none;
+  }
+}

@@ -8,7 +8,7 @@ import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { migrate } from "./schema.ts";
-import { newId } from "../lib/crypto.ts";
+import { canonicalizeJcs, newId, sha256Hex } from "../lib/crypto.ts";
 import { DEFAULT_AGENTS } from "../agents/defaults.ts";
 import { seatLimitForPlan } from "../workspaces/seats.ts";
 import type {
@@ -35,6 +35,7 @@ import type {
   WorkspaceSkillRow,
   ApiTokenRow,
   ApprovalRow,
+  ApprovalAuditRow,
   BillingOrderRow,
   BillingReconciliationAction,
   BillingReconciliationAuditRow,
@@ -53,6 +54,8 @@ import type {
   OAuthTokenRow,
   OidcLogoutEventRow,
   OidcRoleGrantRow,
+  PairedDeviceRow,
+  PairingCodeRow,
   PolicyRow,
   PublishedArtifactRow,
   Role,
@@ -177,7 +180,52 @@ function toPolicy(row: Row): PolicyRow {
   };
 }
 
+
+function approvalAuditHash(input: {
+  id: string;
+  workspaceId: string;
+  approvalId: string;
+  action: string;
+  actor: string;
+  decisionStatus: string;
+  reason: string | null;
+  idempotencyKey: string | null;
+  auditRef: string;
+  receiptRef: string | null;
+  payloadJson: string;
+  createdAt: string;
+  prevHash: string;
+}): string {
+  return sha256Hex(
+    canonicalizeJcs({
+      id: input.id,
+      workspaceId: input.workspaceId,
+      approvalId: input.approvalId,
+      action: input.action,
+      actor: input.actor,
+      decisionStatus: input.decisionStatus,
+      reason: input.reason,
+      idempotencyKey: input.idempotencyKey,
+      auditRef: input.auditRef,
+      receiptRef: input.receiptRef,
+      payloadJson: input.payloadJson,
+      createdAt: input.createdAt,
+      prevHash: input.prevHash,
+    }),
+  );
+}
+
 function toApproval(row: Row): ApprovalRow {
+  let stepUpMethods: string[] = [];
+  const methodsJson = nullableStr(row.step_up_methods_json);
+  if (methodsJson) {
+    try {
+      const parsed = JSON.parse(methodsJson) as unknown;
+      if (Array.isArray(parsed)) stepUpMethods = parsed.filter((m): m is string => typeof m === "string");
+    } catch {
+      stepUpMethods = [];
+    }
+  }
   return {
     id: str(row.id),
     workspaceId: str(row.workspace_id),
@@ -202,6 +250,43 @@ function toApproval(row: Row): ApprovalRow {
     notify: (nullableStr(row.notify) ?? "none") as ApprovalNotify,
     notifyStatus: nullableStr(row.notify_status) as NotifyStatus | null,
     notifyReason: nullableStr(row.notify_reason),
+    kind: nullableStr(row.kind) ?? "tool_action",
+    riskLevel: nullableStr(row.risk_level) ?? "medium",
+    resourceSummary: nullableStr(row.resource_summary),
+    diffRef: nullableStr(row.diff_ref),
+    contextRef: nullableStr(row.context_ref),
+    requesterKind: nullableStr(row.requester_kind) ?? "agent",
+    requesterLabel: nullableStr(row.requester_label),
+    stepUpRequired: num(row.step_up_required ?? 0) === 1,
+    stepUpMethods,
+    decisionIdempotencyKey: nullableStr(row.decision_idempotency_key),
+    decisionStepUpJson: nullableStr(row.decision_step_up_json),
+    cancelledAt: nullableStr(row.cancelled_at),
+    cancelledBy: nullableStr(row.cancelled_by),
+    cancelReason: nullableStr(row.cancel_reason),
+    cancelIdempotencyKey: nullableStr(row.cancel_idempotency_key),
+    auditRef: nullableStr(row.audit_ref),
+    receiptRef: nullableStr(row.receipt_ref),
+    recordDigest: nullableStr(row.record_digest),
+  };
+}
+
+function toApprovalAudit(row: Row): ApprovalAuditRow {
+  return {
+    id: str(row.id),
+    workspaceId: str(row.workspace_id),
+    approvalId: str(row.approval_id),
+    action: str(row.action) as ApprovalAuditRow["action"],
+    actor: str(row.actor),
+    decisionStatus: str(row.decision_status),
+    reason: nullableStr(row.reason),
+    idempotencyKey: nullableStr(row.idempotency_key),
+    auditRef: str(row.audit_ref),
+    receiptRef: nullableStr(row.receipt_ref),
+    payloadJson: str(row.payload_json),
+    prevHash: str(row.prev_hash),
+    entryHash: str(row.entry_hash),
+    createdAt: str(row.created_at),
   };
 }
 
@@ -672,6 +757,35 @@ function toDevice(row: Row): DeviceRow {
   };
 }
 
+function toPairingCode(row: Row): PairingCodeRow {
+  return {
+    id: str(row.id),
+    codeHash: str(row.code_hash),
+    userId: str(row.user_id),
+    deviceName: str(row.device_name),
+    platform: nullableStr(row.platform),
+    createdAt: str(row.created_at),
+    expiresAt: str(row.expires_at),
+    redeemedAt: nullableStr(row.redeemed_at),
+    redeemedSessionId: nullableStr(row.redeemed_session_id),
+    failedAttempts: num(row.failed_attempts),
+  };
+}
+
+function toPairedDevice(row: Row): PairedDeviceRow {
+  return {
+    id: str(row.id),
+    userId: str(row.user_id),
+    name: str(row.name),
+    platform: nullableStr(row.platform),
+    sessionId: nullableStr(row.session_id),
+    pushToken: nullableStr(row.push_token),
+    createdAt: str(row.created_at),
+    lastSeenAt: str(row.last_seen_at),
+    revokedAt: nullableStr(row.revoked_at),
+  };
+}
+
 function toDeviceTask(row: Row): DeviceTaskRow {
   return {
     id: str(row.id),
@@ -756,6 +870,16 @@ export interface CreateApprovalInput {
   assigneeUserId?: string | null;
   assigneeRole?: string | null;
   notify?: ApprovalNotify;
+  kind?: string;
+  riskLevel?: string;
+  resourceSummary?: string | null;
+  diffRef?: string | null;
+  contextRef?: string | null;
+  requesterKind?: string;
+  requesterLabel?: string | null;
+  stepUpRequired?: boolean;
+  stepUpMethods?: string[];
+  recordDigest?: string | null;
 }
 
 export interface CreateTraceInput {
@@ -1464,8 +1588,10 @@ export class Repository {
     this.db
       .prepare(
         `INSERT INTO approvals (id, workspace_id, tool, action, target, input_json, host_digest, rule_id,
-           ttl_seconds, requested_at, expires_at, status, requested_by, assignee_user_id, assignee_role, notify)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)`,
+           ttl_seconds, requested_at, expires_at, status, requested_by, assignee_user_id, assignee_role, notify,
+           kind, risk_level, resource_summary, diff_ref, context_ref, requester_kind, requester_label,
+           step_up_required, step_up_methods_json, record_digest)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         input.id,
@@ -1483,6 +1609,16 @@ export class Repository {
         input.assigneeUserId ?? null,
         input.assigneeRole ?? null,
         input.notify ?? "none",
+        input.kind ?? "tool_action",
+        input.riskLevel ?? "medium",
+        input.resourceSummary ?? null,
+        input.diffRef ?? null,
+        input.contextRef ?? null,
+        input.requesterKind ?? "agent",
+        input.requesterLabel ?? null,
+        input.stepUpRequired ? 1 : 0,
+        JSON.stringify(input.stepUpMethods ?? []),
+        input.recordDigest ?? null,
       );
     return this.approvalById(input.id) as ApprovalRow;
   }
@@ -1497,17 +1633,27 @@ export class Repository {
     return row ? toApproval(row) : undefined;
   }
 
-  listApprovals(workspaceId: string, opts?: { status?: ApprovalStatus; limit?: number }): ApprovalRow[] {
+  listApprovals(
+    workspaceId: string,
+    opts?: { status?: ApprovalStatus; kind?: string; cancelled?: boolean; limit?: number },
+  ): ApprovalRow[] {
     const limit = Math.min(Math.max(opts?.limit ?? 100, 1), 500);
-    const rows = opts?.status
-      ? (this.db
-          .prepare(
-            "SELECT * FROM approvals WHERE workspace_id = ? AND status = ? ORDER BY requested_at DESC LIMIT ?",
-          )
-          .all(workspaceId, opts.status, limit) as Row[])
-      : (this.db
-          .prepare("SELECT * FROM approvals WHERE workspace_id = ? ORDER BY requested_at DESC LIMIT ?")
-          .all(workspaceId, limit) as Row[]);
+    const clauses = ["workspace_id = ?"];
+    const params: Array<string | number> = [workspaceId];
+    if (opts?.status) {
+      clauses.push("status = ?");
+      params.push(opts.status);
+    }
+    if (opts?.kind) {
+      clauses.push("kind = ?");
+      params.push(opts.kind);
+    }
+    if (opts?.cancelled === true) clauses.push("cancelled_at IS NOT NULL");
+    if (opts?.cancelled === false) clauses.push("cancelled_at IS NULL");
+    params.push(limit);
+    const rows = this.db
+      .prepare(`SELECT * FROM approvals WHERE ${clauses.join(" AND ")} ORDER BY requested_at DESC LIMIT ?`)
+      .all(...params) as Row[];
     return rows.map(toApproval);
   }
 
@@ -1519,11 +1665,17 @@ export class Repository {
     decisionNote: string | null;
     decisionSignature: string;
     decisionTicketJson: string;
+    decisionIdempotencyKey?: string | null;
+    decisionStepUpJson?: string | null;
+    auditRef?: string | null;
+    receiptRef?: string | null;
+    recordDigest?: string | null;
   }): ApprovalRow | undefined {
     this.db
       .prepare(
         `UPDATE approvals SET status = ?, decided_at = ?, decided_by = ?, decision_note = ?,
-           decision_signature = ?, decision_ticket_json = ?
+           decision_signature = ?, decision_ticket_json = ?, decision_idempotency_key = ?,
+           decision_step_up_json = ?, audit_ref = ?, receipt_ref = ?, record_digest = ?
          WHERE id = ? AND status = 'pending'`,
       )
       .run(
@@ -1533,9 +1685,149 @@ export class Repository {
         input.decisionNote,
         input.decisionSignature,
         input.decisionTicketJson,
+        input.decisionIdempotencyKey ?? null,
+        input.decisionStepUpJson ?? null,
+        input.auditRef ?? null,
+        input.receiptRef ?? null,
+        input.recordDigest ?? null,
         input.id,
       );
     return this.approvalById(input.id);
+  }
+
+  /** Cancel a pending approval. The legacy status column becomes 'refused'
+   * while cancelled_at/cancelled_by carry the canonical cancellation. */
+  cancelApproval(input: {
+    id: string;
+    cancelledAt: string;
+    cancelledBy: string;
+    cancelReason: string | null;
+    cancelIdempotencyKey: string;
+    auditRef: string;
+    receiptRef: string;
+    recordDigest: string;
+  }): ApprovalRow | undefined {
+    this.db
+      .prepare(
+        `UPDATE approvals SET status = 'refused', cancelled_at = ?, cancelled_by = ?,
+           cancel_reason = ?, cancel_idempotency_key = ?, audit_ref = ?, receipt_ref = ?, record_digest = ?
+         WHERE id = ? AND status = 'pending' AND cancelled_at IS NULL`,
+      )
+      .run(
+        input.cancelledAt,
+        input.cancelledBy,
+        input.cancelReason,
+        input.cancelIdempotencyKey,
+        input.auditRef,
+        input.receiptRef,
+        input.recordDigest,
+        input.id,
+      );
+    return this.approvalById(input.id);
+  }
+
+  setApprovalDigest(id: string, digest: string): void {
+    this.db.prepare("UPDATE approvals SET record_digest = ? WHERE id = ?").run(digest, id);
+  }
+
+  // ── approval audit (append-only, hash-chained) ───────────────────────────
+  appendApprovalAudit(input: {
+    id: string;
+    workspaceId: string;
+    approvalId: string;
+    action: ApprovalAuditRow["action"];
+    actor: string;
+    decisionStatus: string;
+    reason: string | null;
+    idempotencyKey: string | null;
+    auditRef: string;
+    receiptRef: string | null;
+    payloadJson: string;
+    createdAt: string;
+  }): ApprovalAuditRow {
+    const last = this.db
+      .prepare(
+        "SELECT entry_hash FROM approval_audit WHERE workspace_id = ? ORDER BY rowid DESC LIMIT 1",
+      )
+      .get(input.workspaceId) as Row | undefined;
+    const prevHash = last ? str(last.entry_hash) : "GENESIS";
+    const entryHash = approvalAuditHash({ ...input, prevHash });
+    this.db
+      .prepare(
+        `INSERT INTO approval_audit (id, workspace_id, approval_id, action, actor, decision_status, reason,
+           idempotency_key, audit_ref, receipt_ref, payload_json, prev_hash, entry_hash, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        input.id,
+        input.workspaceId,
+        input.approvalId,
+        input.action,
+        input.actor,
+        input.decisionStatus,
+        input.reason,
+        input.idempotencyKey,
+        input.auditRef,
+        input.receiptRef,
+        input.payloadJson,
+        prevHash,
+        entryHash,
+        input.createdAt,
+      );
+    return this.approvalAuditById(input.id) as ApprovalAuditRow;
+  }
+
+  approvalAuditById(id: string): ApprovalAuditRow | undefined {
+    const row = this.db.prepare("SELECT * FROM approval_audit WHERE id = ?").get(id) as Row | undefined;
+    return row ? toApprovalAudit(row) : undefined;
+  }
+
+  listApprovalAudit(workspaceId: string, approvalId?: string): ApprovalAuditRow[] {
+    const rows = approvalId
+      ? (this.db
+          .prepare(
+            "SELECT * FROM approval_audit WHERE workspace_id = ? AND approval_id = ? ORDER BY rowid ASC",
+          )
+          .all(workspaceId, approvalId) as Row[])
+      : (this.db
+          .prepare("SELECT * FROM approval_audit WHERE workspace_id = ? ORDER BY rowid ASC")
+          .all(workspaceId) as Row[]);
+    return rows.map(toApprovalAudit);
+  }
+
+  verifyApprovalAudit(workspaceId: string): { valid: boolean; count: number; brokenAt?: string; reason?: string } {
+    const rows = this.listApprovalAudit(workspaceId);
+    let prev = "GENESIS";
+    for (const row of rows) {
+      if (row.prevHash !== prev) {
+        return { valid: false, count: rows.length, brokenAt: row.id, reason: "prev_hash_mismatch" };
+      }
+      let expected: string;
+      try {
+        expected = approvalAuditHash({
+          id: row.id,
+          workspaceId: row.workspaceId,
+          approvalId: row.approvalId,
+          action: row.action,
+          actor: row.actor,
+          decisionStatus: row.decisionStatus,
+          reason: row.reason,
+          idempotencyKey: row.idempotencyKey,
+          auditRef: row.auditRef,
+          receiptRef: row.receiptRef,
+          payloadJson: row.payloadJson,
+          createdAt: row.createdAt,
+          prevHash: row.prevHash,
+        });
+      } catch {
+        return { valid: false, count: rows.length, brokenAt: row.id, reason: "unhashable_entry" };
+      }
+      if (row.entryHash !== expected) {
+        return { valid: false, count: rows.length, brokenAt: row.id, reason: "hash_mismatch" };
+      }
+      prev = row.entryHash;
+    }
+    return { valid: true, count: rows.length };
   }
 
   /**
@@ -3473,5 +3765,134 @@ export class Repository {
       policies: count("SELECT COUNT(*) AS total FROM policies WHERE workspace_id = ?", workspaceId),
       approvals: count("SELECT COUNT(*) AS total FROM approvals WHERE workspace_id = ?", workspaceId),
     };
+  }
+
+  // ── mobile pairing & device management ──────────────────────────────────
+  createPairingCode(input: {
+    id: string;
+    codeHash: string;
+    userId: string;
+    deviceName: string;
+    platform?: string | null;
+    createdAt: string;
+    expiresAt: string;
+  }): PairingCodeRow {
+    this.db
+      .prepare(
+        `INSERT INTO pairing_codes (id, code_hash, user_id, device_name, platform, created_at, expires_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        input.id,
+        input.codeHash,
+        input.userId,
+        input.deviceName,
+        input.platform ?? null,
+        input.createdAt,
+        input.expiresAt,
+      );
+    return this.pairingCodeById(input.id) as PairingCodeRow;
+  }
+
+  pairingCodeById(id: string): PairingCodeRow | undefined {
+    const row = this.db.prepare("SELECT * FROM pairing_codes WHERE id = ?").get(id) as Row | undefined;
+    return row ? toPairingCode(row) : undefined;
+  }
+
+  /**
+   * Atomically spend a pairing code. Returns false when the code was already
+   * redeemed (or does not exist), so two racing redeems cannot both win.
+   */
+  redeemPairingCode(input: { id: string; redeemedAt: string; sessionId: string }): boolean {
+    const result = this.db
+      .prepare(
+        `UPDATE pairing_codes SET redeemed_at = ?, redeemed_session_id = ?
+         WHERE id = ? AND redeemed_at IS NULL`,
+      )
+      .run(input.redeemedAt, input.sessionId, input.id);
+    return Number(result.changes) > 0;
+  }
+
+  /** Record a wrong-secret attempt; returns the new total so the caller can lock the code. */
+  recordPairingFailure(id: string): number {
+    this.db.prepare("UPDATE pairing_codes SET failed_attempts = failed_attempts + 1 WHERE id = ?").run(id);
+    const row = this.db.prepare("SELECT failed_attempts FROM pairing_codes WHERE id = ?").get(id) as
+      | Row
+      | undefined;
+    return num(row?.failed_attempts);
+  }
+
+  createPairedDevice(input: {
+    id: string;
+    userId: string;
+    name: string;
+    platform?: string | null;
+    sessionId: string;
+    pushToken?: string | null;
+    createdAt: string;
+    lastSeenAt: string;
+  }): PairedDeviceRow {
+    this.db
+      .prepare(
+        `INSERT INTO paired_devices (id, user_id, name, platform, session_id, push_token, created_at, last_seen_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        input.id,
+        input.userId,
+        input.name,
+        input.platform ?? null,
+        input.sessionId,
+        input.pushToken ?? null,
+        input.createdAt,
+        input.lastSeenAt,
+      );
+    return this.pairedDeviceById(input.id) as PairedDeviceRow;
+  }
+
+  pairedDeviceById(id: string): PairedDeviceRow | undefined {
+    const row = this.db.prepare("SELECT * FROM paired_devices WHERE id = ?").get(id) as Row | undefined;
+    return row ? toPairedDevice(row) : undefined;
+  }
+
+  pairedDeviceBySessionId(sessionId: string): PairedDeviceRow | undefined {
+    const row = this.db.prepare("SELECT * FROM paired_devices WHERE session_id = ?").get(sessionId) as
+      | Row
+      | undefined;
+    return row ? toPairedDevice(row) : undefined;
+  }
+
+  /** Live devices for one user, newest first. Revoked rows stay for the audit trail. */
+  listPairedDevices(userId: string): PairedDeviceRow[] {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM paired_devices WHERE user_id = ? AND revoked_at IS NULL
+         ORDER BY created_at DESC, rowid DESC`,
+      )
+      .all(userId) as Row[];
+    return rows.map(toPairedDevice);
+  }
+
+  renamePairedDevice(input: { id: string; userId: string; name: string; at: string }): PairedDeviceRow | undefined {
+    const result = this.db
+      .prepare("UPDATE paired_devices SET name = ?, last_seen_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL")
+      .run(input.name, input.at, input.id, input.userId);
+    if (Number(result.changes) === 0) return undefined;
+    return this.pairedDeviceById(input.id);
+  }
+
+  revokePairedDevice(input: { id: string; userId: string; at: string }): PairedDeviceRow | undefined {
+    const result = this.db
+      .prepare(
+        "UPDATE paired_devices SET revoked_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL",
+      )
+      .run(input.at, input.id, input.userId);
+    if (Number(result.changes) === 0) return undefined;
+    return this.pairedDeviceById(input.id);
+  }
+
+  /** Drop a push token once the device is revoked and the sender has been told. */
+  clearPairedDevicePushToken(id: string): void {
+    this.db.prepare("UPDATE paired_devices SET push_token = NULL WHERE id = ?").run(id);
   }
 }

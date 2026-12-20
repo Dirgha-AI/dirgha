@@ -8,8 +8,9 @@
 import { randomUUID } from "node:crypto";
 import { registerSession, closeSession } from "../state/index.js";
 import { createInterface, emitKeypressEvents } from "node:readline";
-import type { Message, UsageTotal, Provider } from "../kernel/types.js";
+import type { Message, UsageTotal, Provider, ApprovalBus } from "../kernel/types.js";
 import { createEventStream } from "../kernel/event-stream.js";
+import { TurnDiffTracker } from "../diff/last-turn.js";
 import { appendAudit } from "../audit/writer.js";
 import { runAgentLoop } from "../kernel/agent-loop.js";
 import type { ProviderRegistry } from "../providers/index.js";
@@ -18,12 +19,21 @@ import { createToolExecutor } from "../tools/exec.js";
 import { createRuntimePermissionEngine } from "../safety/lokahi-runtime.js";
 import { resolveSandboxPolicy } from "../safety/sandbox/policy.js";
 import { renderStreamingEvents } from "../tui/renderer.js";
-import { getTheme, style, type Theme, type ThemeName } from "../tui/theme.js";
+import { createPlainRenderer, isPlainMode, PLAIN_KEYBOARD_HINTS } from "../tui/plain.js";
+import { renderStatusBar } from "../tui/status-bar.js";
+import { createUsageMeter } from "../tui/usage-meter.js";
+import { createNotificationSound } from "../tui/notification-sound.js";
+import { getTheme, noColour, style, type Theme, type ThemeName } from "../tui/theme.js";
 import { createTuiApprovalBus } from "../tui/approval.js";
-import { formatSessionPicker, type SessionStore, type Session } from "../context/session.js";
+import type { SessionStore, Session } from "../context/session.js";
 import { recordTurnCheckpoint } from "../context/workspace-checkpoints.js";
-import { maybeCompact } from "../context/compaction.js";
+import { maybeCompact, manualCompact } from "../context/compaction.js";
+import { createModeAwareApprovalBus } from "../safety/permission-modes.js";
+import { ProgressLedgerTracker } from "../context/progress-ledger.js";
 import { contextWindowFor, findPrice } from "../intelligence/prices.js";
+import { resolveRoleModel } from "../intelligence/role-models.js";
+import { appendStepCost } from "../intelligence/cost-ledger.js";
+import { persistModelSwitch } from "../context/model-switch.js";
 import { routeModel } from "../providers/dispatch.js";
 import { buildAgentHooksFromConfig } from "../hooks/config-bridge.js";
 import { enforceMode, composeHooks } from "../context/mode-enforcement.js";
@@ -32,6 +42,7 @@ import {
   registerBuiltinSlashCommands,
   type SlashContext,
 } from "./slash.js";
+import { renderCoreReplHelp } from "./slash/core-help.js";
 import type { DirghaConfig } from "./config.js";
 import {
   loadToken,
@@ -40,6 +51,12 @@ import {
 } from "../integrations/device-auth.js";
 import { resolveMode, type Mode } from "../context/mode.js";
 import { loadProjectPrimer, composeSystemPrompt } from "../context/primer.js";
+import { renderLspContext } from "../lsp/index.js";
+import {
+  loadAutoMemoryContext,
+  makeTurnMemoryNote,
+  recordAutoMemory,
+} from "../context/auto-memory.js";
 import { queryKb } from "../context/kb-query.js";
 import { ledgerScope, renderLedgerContext } from "../context/ledger.js";
 import { probeGitState, renderGitState } from "../context/git-state.js";
@@ -63,8 +80,9 @@ export interface InteractiveOptions {
 
 export async function runInteractive(opts: InteractiveOptions): Promise<void> {
   const sessionId = randomUUID();
-  let activeSessionId: string = sessionId;
+let activeSessionId: string = sessionId;
   let activeSession: Session = await opts.sessions.create(sessionId);
+  const progressLedger = await ProgressLedgerTracker.open({ sessionId });
   // Register in unified state index (fire-and-forget, never blocks).
   void registerSession(sessionId, opts.config.model);
   if (opts.taskDelegatorRef) {
@@ -79,14 +97,47 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
   const events = createEventStream();
   const slash = createDefaultSlashRegistry();
   await registerBuiltinSlashCommands(slash);
-  const approvalBus = createTuiApprovalBus(
-    new Set(opts.config.autoApproveTools),
-  );
-  const render = renderStreamingEvents({
-    showThinking: opts.config.showThinking,
+const approvalBus = createModeAwareApprovalBus({
+    getMode: () => currentMode,
+    override: opts.config.permissionMode,
+    inner: createTuiApprovalBus(new Set(opts.config.autoApproveTools), {
+      sound: createNotificationSound({ enabled: opts.config.soundAlerts === true }),
+    }),
+    cwd: opts.cwd,
+    onWarning: (msg) => process.stderr.write(`\n${msg}\n`),
+    audit: (entry) => {
+      void appendAudit({
+        kind: entry.kind,
+        actor: sessionId,
+        summary: `${entry.mode} ${entry.tool} ${entry.decision} (${entry.ruleClass})`,
+        mode: entry.mode,
+        tool: entry.tool,
+        action: entry.action,
+        target: entry.target,
+        ruleClass: entry.ruleClass,
+        decision: entry.decision,
+        reason: entry.reason,
+        ts: entry.ts,
+      });
+    },
   });
+  const plain = isPlainMode(opts.config);
+  const render = plain
+    ? createPlainRenderer({ showThinking: opts.config.showThinking })
+    : renderStreamingEvents({ showThinking: opts.config.showThinking });
 
   events.subscribe(render);
+
+  const turnDiffTracker = new TurnDiffTracker();
+  events.subscribe((ev) => {
+    if (ev.type === "agent_start") {
+      turnDiffTracker.beginTurn();
+    } else if (ev.type === "tool_exec_end") {
+      turnDiffTracker.record(ev.metadata);
+    } else if (ev.type === "agent_end") {
+      turnDiffTracker.endTurn();
+    }
+  });
 
   let currentModel = opts.config.model;
   let isProcessing = false;
@@ -122,37 +173,62 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
     }
   });
   let currentMode: Mode = await resolveMode();
+  // A persisted YOLO mode counts as the session opt-in: confirm it once so
+  // the permission controller allows calls, and surface the warning.
+  if (currentMode === "yolo") approvalBus.controller.confirmYolo();
   let currentThemeName: ThemeName =
     (opts.config.theme as ThemeName | undefined) ?? "readable";
-  let currentTheme: Theme = getTheme(currentThemeName);
+  let currentTheme: Theme = plain ? noColour() : getTheme(currentThemeName);
   let currentSandboxMode: "off" | "auto" | "strict" = opts.config.sandbox ?? "off";
 
   const initial: Message[] = [...(opts.initialMessages ?? [])];
   // System prompt is rebuilt per turn below so mode changes apply live.
   const history: Message[] = [...initial];
+
+  // Manual `/compact` path: same contract as automatic compaction
+  // (system prompt + tool schema digest + anchored progress ledger).
+  const compactHistory = async (): Promise<string> => {
+    if (history.length === 0) return "Nothing to compact.";
+    const provider = opts.providers.forModel(currentModel);
+    const sanitized = opts.registry.sanitize({ descriptionLimit: 200 });
+    const result = await manualCompact(
+      history,
+      {
+        triggerTokens: Math.floor(contextWindowFor(currentModel) * 0.75),
+        preserveLastTurns: opts.config.compaction.preserveLastTurns,
+        summarizer: provider,
+        summaryModel: opts.config.summaryModel,
+        ledger: progressLedger.snapshot(),
+        tools: sanitized.definitions,
+      },
+      activeSession,
+    );
+    if (!result.compacted) {
+      return "Nothing to compact (history is already within the preserved tail).";
+    }
+    history.length = 0;
+    history.push(...result.messages);
+    return `compacted ${result.tokensBefore} → ${result.tokensAfter} tokens (saved ~${result.tokensSaved})`;
+  };
   const totals: UsageTotal = {
     inputTokens: 0,
     outputTokens: 0,
     cachedTokens: 0,
     costUsd: 0,
   };
-  // Cost lookup follows whichever model is current at usage-event time.
-  // The provider id is resolved via the dispatch router so the price
-  // table query matches the actual provider that served the call.
+  const stepStats = { steps: 0, unknownCostSteps: 0 };
+  // Per-step cost ledger: the agent loop emits `step_cost` with the actual
+  // provider/model (including role-model overrides), token usage, and honest
+  // pricing status. Session usage entries are written from the same event so
+  // totals and ledger reconcile.
   events.subscribe(async (ev) => {
-    if (ev.type === "usage") {
-      const cached = ev.cachedTokens ?? 0;
-      const providerId = routeModel(currentModel);
-      const price = findPrice(providerId, currentModel);
-      const turnCost = price
-        ? (ev.inputTokens / 1_000_000) * price.inputPerM +
-          (ev.outputTokens / 1_000_000) * price.outputPerM +
-          (cached / 1_000_000) * (price.cachedInputPerM ?? 0)
-        : 0;
+    if (ev.type === "step_cost") {
+      stepStats.steps += 1;
+      if (ev.costUsd === null) stepStats.unknownCostSteps += 1;
       totals.inputTokens += ev.inputTokens;
       totals.outputTokens += ev.outputTokens;
-      totals.cachedTokens += cached;
-      totals.costUsd += turnCost;
+      totals.cachedTokens += ev.cachedTokens;
+      totals.costUsd += ev.costUsd ?? 0;
       try {
         await activeSession.append({
           type: "usage",
@@ -160,12 +236,29 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
           usage: {
             inputTokens: ev.inputTokens,
             outputTokens: ev.outputTokens,
-            cachedTokens: cached,
-            costUsd: turnCost,
+            cachedTokens: ev.cachedTokens,
+            costUsd: ev.costUsd ?? 0,
           },
         });
       } catch {
         /* swallow */
+      }
+      try {
+        await appendStepCost({
+          sessionId,
+          threadId: sessionId,
+          step: ev.turnIndex,
+          role: ev.role,
+          provider: ev.provider,
+          model: ev.model,
+          inputTokens: ev.inputTokens,
+          outputTokens: ev.outputTokens,
+          cachedTokens: ev.cachedTokens,
+          costUsd: ev.costUsd,
+          pricing: ev.pricing,
+        });
+      } catch {
+        /* ledger persistence must not break the turn */
       }
     }
   });
@@ -175,34 +268,43 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
   await migrateLegacyAuth().catch(() => undefined);
   let currentToken: Token | null = await loadToken();
 
+  const promptText = (): string =>
+    plain ? "> " : style(currentTheme.userPrompt, "❯ ");
+
   process.stdout.write(
-    style(
-      currentTheme.accent,
-      "\ndirgha-cli interactive mode.  /help for commands.\n\n",
-    ),
+    plain
+      ? `\ndirgha-cli interactive mode. /help for commands.\n${PLAIN_KEYBOARD_HINTS}\n\n`
+      : style(
+          currentTheme.accent,
+          "\ndirgha-cli interactive mode.  /help for commands.\n\n",
+        ),
   );
 
   const rl = createInterface({
     input: process.stdin,
     output: process.stdout,
     terminal: true,
-    prompt: style(currentTheme.userPrompt, "❯ "),
+    prompt: promptText(),
   });
   rl.prompt();
 
   // ESC key handling in readline mode: abort in-flight turn or clear input.
+  // Plain/screen-reader mode keeps canonical line input (no raw mode or
+  // keypress interception) so assistive tech receives normal lines.
   const abortRef: { current: AbortController | null } = { current: null };
-  emitKeypressEvents(process.stdin);
-  if (process.stdin.isTTY) process.stdin.setRawMode(true);
-  process.stdin.on("keypress", (_str, key) => {
-    if (key.name !== "escape") return;
-    if (isProcessing && abortRef.current !== null) {
-      abortRef.current.abort();
-      process.stdout.write(style(currentTheme.muted, "\n[Interrupted]\n"));
-    } else if ((rl.line?.length ?? 0) > 0) {
-      rl.write(null, { ctrl: true, name: "u" });
-    }
-  });
+  if (!plain) {
+    emitKeypressEvents(process.stdin);
+    if (process.stdin.isTTY) process.stdin.setRawMode(true);
+    process.stdin.on("keypress", (_str, key) => {
+      if (key.name !== "escape") return;
+      if (isProcessing && abortRef.current !== null) {
+        abortRef.current.abort();
+        process.stdout.write(style(currentTheme.muted, "\n[Interrupted]\n"));
+      } else if ((rl.line?.length ?? 0) > 0) {
+        rl.write(null, { ctrl: true, name: "u" });
+      }
+    });
+  }
 
   rl.on("line", (line) => {
     if (isProcessing) return;
@@ -258,16 +360,30 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
   /** Build the per-turn system prompt: soul + mode + primer + kb + git_state + --system. */
   const buildSystem = async (userTurn?: string): Promise<string> => {
     const ledgerCtx = await renderLedgerContext(ledgerScope("default"));
+    const autoMemoryCtx = await loadAutoMemoryContext({
+      enabled: opts.config.autoMemory === true,
+      cwd: opts.cwd,
+    });
     const kbCtx =
       opts.config.kbAutoInject !== false && userTurn
         ? await queryKb(userTurn)
         : undefined;
+    const lspCtx =
+      opts.config.lsp?.enabled === true
+        ? await renderLspContext(opts.cwd, {
+            ...(opts.config.lsp.maxFiles !== undefined
+              ? { maxFiles: opts.config.lsp.maxFiles }
+              : {}),
+          }).catch(() => "")
+        : "";
     return composeSystemPrompt({
       soul: soulLoaded.text,
       modePreamble: modePreamble(currentMode),
       primer: primerLoaded.primer,
+      autoMemoryContext: autoMemoryCtx,
       ledgerContext: ledgerCtx,
       kbContext: kbCtx,
+      lspContext: lspCtx,
       gitState: renderGitState(probeGitState(opts.cwd)),
       userSystem: opts.systemPrompt,
     });
@@ -286,6 +402,7 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
         const ctx = buildSlashCtx({
           session: activeSession,
           opts,
+          approvalBus,
           modelRef: {
             get model() {
               return currentModel;
@@ -315,6 +432,7 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
             },
             set mode(v) {
               currentMode = v;
+              approvalBus.setMode(v);
             },
           },
           themeRef: {
@@ -323,8 +441,8 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
             },
             set name(v) {
               currentThemeName = v;
-              currentTheme = getTheme(v);
-              rl.setPrompt(style(currentTheme.userPrompt, "❯ "));
+              currentTheme = plain ? noColour() : getTheme(v);
+              rl.setPrompt(promptText());
             },
           },
           sandboxRef: {
@@ -336,6 +454,9 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
             },
           },
           providerForCurrent: () => opts.providers.forModel(currentModel),
+          providerForModel: (model: string) => opts.providers.forModel(model),
+          roleModels: opts.config.roleModels,
+          stepStats,
           summaryModel: opts.config.summaryModel,
           switchSession: async (id: string): Promise<string> => {
             const next = await opts.sessions.open(id);
@@ -354,6 +475,15 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
             history.length = 0;
             history.push(...messages.filter((m) => m.role !== "system"));
           },
+          lastTurnDiff: () => turnDiffTracker.getLastTurn(),
+          submit: (prompt: string) => {
+            // Queue as the next turn instead of recursing into handleLine
+            // while this dispatch is still on the stack.
+            setImmediate(() => {
+              if (!(rl as { closed?: boolean }).closed) void handleLine(prompt);
+            });
+          },
+          compactHistory,
         });
         try {
           const result = await slash.dispatch(line, ctx);
@@ -396,6 +526,7 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
       const permission = createRuntimePermissionEngine({
         cwd: opts.cwd,
         modules: opts.config.modules,
+        executionMode: currentMode,
         onAdvisory: (msg) => {
           process.stderr.write(`${msg}\n`);
         },
@@ -405,6 +536,8 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
         cwd: opts.cwd,
         sessionId: activeSessionId,
         permission,
+        executionMode: currentMode,
+        approvalMode: isAutoApprove(currentMode) ? "yolo" : "ask",
         // Mode may have been toggled live via /sandbox; the network
         // opt-in stays at its config/CLI value for the session.
         sandboxPolicy: resolveSandboxPolicy({
@@ -415,6 +548,15 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
       });
       const sanitized = opts.registry.sanitize({ descriptionLimit: 200 });
       const provider = opts.providers.forModel(currentModel);
+      const plannerResolution = resolveRoleModel(
+        opts.config.roleModels,
+        currentModel,
+        "planner",
+      );
+      const plannerProvider =
+        plannerResolution.source === "role"
+          ? opts.providers.forModel(plannerResolution.model)
+          : provider;
 
       const userHooks = buildAgentHooksFromConfig(opts.config);
       const composedHooks = composeHooks(enforceMode(currentMode), userHooks);
@@ -435,6 +577,12 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
       // immediately and sigintHandler (the abort) never has a chance to run.
       process.removeListener("SIGINT", gracefulShutdown);
       process.once("SIGINT", sigintHandler);
+      // Per-turn usage meter: TPS and context-% are measured from the
+      // same event stream the renderer consumes, with a real clock.
+      const turnMeter = createUsageMeter({
+        contextWindow: contextWindowFor(currentModel),
+      });
+      const unsubscribeMeter = events.subscribe((ev) => turnMeter.observe(ev));
       try {
         const result = await runAgentLoop({
           sessionId: activeSessionId,
@@ -451,6 +599,10 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
           errorClassifier: createErrorClassifier(),
           loopDetector,
           session: activeSession,
+          roleModels: opts.config.roleModels,
+          role: "writer",
+          providerFactory: (modelId: string) => opts.providers.forModel(modelId),
+          progressLedger,
           ...(composedHooks !== undefined ? { hooks: composedHooks } : {}),
           // Per-model compaction trigger: 75 % of the model's actual
           // context window beats a static 120k cap (which over-compacts
@@ -464,13 +616,25 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
                     contextWindowFor(currentModel) * 0.75,
                   ),
                   preserveLastTurns: opts.config.compaction.preserveLastTurns,
-                  summarizer: provider,
-                  summaryModel: opts.config.summaryModel,
+                  summarizer: plannerProvider,
+                  summaryModel: plannerResolution.model,
+                  ledger: progressLedger.snapshot(),
+                  tools: sanitized.definitions,
                 },
                 activeSession,
               )
             ).messages,
         });
+        if (result.stopReason !== "error") {
+          try {
+            await recordAutoMemory(
+              { enabled: opts.config.autoMemory === true, cwd: opts.cwd },
+              makeTurnMemoryNote(line, result.stopReason),
+            );
+          } catch {
+            /* auto-memory write failures must not break the turn */
+          }
+        }
         // Persist only the non-system portion so /mode changes don't
         // calcify a stale preamble into the history.
         history.length = 0;
@@ -482,6 +646,25 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
             message: msg,
           });
         }
+        const turnUsage = turnMeter.lastTurn();
+        if (turnUsage) {
+          process.stdout.write(
+            renderStatusBar(
+              {
+                model: currentModel,
+                sessionId,
+                turn: turnUsage.turn,
+                usage: totals,
+                turnMetrics: {
+                  outputTokens: turnUsage.outputTokens,
+                  tokensPerSecond: turnUsage.tokensPerSecond,
+                  contextPercent: turnUsage.contextPercent,
+                },
+              },
+              process.stdout.columns ?? 80,
+            ) + "\n",
+          );
+        }
       } catch (err) {
         process.stdout.write(
           style(
@@ -490,6 +673,7 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
           ),
         );
       } finally {
+        unsubscribeMeter();
         // Remove sigintHandler if the turn finished before the user pressed
         // Ctrl+C (if SIGINT fired it already removed itself via `once`).
         process.removeListener("SIGINT", sigintHandler);
@@ -510,6 +694,7 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
 interface SlashCtxArgs {
   session: Session;
   opts: InteractiveOptions;
+  approvalBus: ApprovalBus;
   modelRef: { model: string };
   totals: UsageTotal;
   clearHistory: () => void;
@@ -520,9 +705,15 @@ interface SlashCtxArgs {
   themeRef: { name: ThemeName };
   sandboxRef: { mode: "off" | "auto" | "strict" };
   providerForCurrent: () => Provider;
+  providerForModel: (model: string) => Provider;
+  roleModels?: import("../intelligence/role-models.js").RoleModelMap;
+  stepStats: { steps: number; unknownCostSteps: number };
   summaryModel: string;
   switchSession: (id: string) => Promise<string>;
   reloadHistory: (messages: Message[]) => void;
+  lastTurnDiff?: () => string | null;
+  submit: (prompt: string) => void;
+  compactHistory: () => Promise<string>;
 }
 
 function buildSlashCtx(a: SlashCtxArgs): SlashContext {
@@ -541,35 +732,15 @@ function buildSlashCtx(a: SlashCtxArgs): SlashContext {
       return a.session.id;
     },
     setModel(value: string) {
+      const from = a.modelRef.model;
       a.modelRef.model = value;
+      void persistModelSwitch(a.session, from, value).catch(() => undefined);
     },
     showHelp(): string {
-      return [
-        "Slash commands:",
-        "  /help              Show this message",
-        "  /model [id]        Show or switch model",
-        "  /mode [plan|act|verify]  Change execution mode",
-        "  /theme [dark|light|none]  Change TUI theme",
-        "  /compact           Manually compact history",
-        "  /clear             Clear transcript (keeps session on disk)",
-        "  /resume [id]       Resume picker / load a saved session",
-        "  /rename <title>    Name the current session",
-        "  /session list      List saved sessions",
-        "  /session load <id> Load a session",
-        "  /session branch <name>  Branch current session with a summary",
-        "  /rewind [turn|id]  Restore workspace + transcript to a turn checkpoint",
-        "  /fork [name]       Fork current session (parent stays intact)",
-        "  /clone [name]      Clone current session",
-        "  /skills            List skills available for this turn",
-        "  /cost              Show cumulative usage",
-        "  /login             Sign in via device-code flow",
-        "  /account           Show billing tier, balance, limits",
-        "  /upgrade           Upgrade to a paid tier",
-        "  /exit, /quit       Exit",
-      ].join("\n");
+      return renderCoreReplHelp();
     },
     async compact(): Promise<string> {
-      return "(compact runs automatically each turn; use /cost to inspect usage.)";
+      return a.compactHistory();
     },
     clear(): void {
       a.clearHistory();
@@ -581,8 +752,54 @@ function buildSlashCtx(a: SlashCtxArgs): SlashContext {
       );
     },
     async listSessions(): Promise<string> {
-      const summaries = await a.opts.sessions.listSummaries();
-      return formatSessionPicker(summaries, 20);
+      const ids = await a.opts.sessions.list();
+      if (ids.length === 0) return "(no saved sessions)";
+
+      const { stat: fstat } = await import("node:fs/promises");
+      const { join: pjoin } = await import("node:path");
+      const { homedir: hd } = await import("node:os");
+      const { listSessions: listIndexed } = await import("../state/index.js");
+      const { buildSessionTree, flattenSessionTree, limitSessionTree, renderSessionTree } =
+        await import("../state/session-tree.js");
+
+      const sessDir = pjoin(hd(), ".dirgha", "sessions");
+      const withMtime = await Promise.all(
+        ids.map(async (id) => {
+          try {
+            const s = await fstat(pjoin(sessDir, `${id}.jsonl`));
+            return { id, mtime: s.mtime };
+          } catch {
+            return { id, mtime: new Date(0) };
+          }
+        }),
+      );
+
+      // Start from the state index so parent/child links drive the tree,
+      // then add JSONL sessions the index has never seen as roots so no
+      // saved session disappears from the list.
+      const indexed = await listIndexed(Number.MAX_SAFE_INTEGER);
+      const known = new Set(indexed.map((e) => e.sessionId));
+      const extras = withMtime
+        .filter(({ id }) => !known.has(id))
+        .map(({ id, mtime }) => ({
+          sessionId: id,
+          startedAt: mtime.toISOString(),
+          checkpointIds: [],
+          cronJobIds: [],
+        }));
+
+      const tree = limitSessionTree(
+        buildSessionTree([...indexed, ...extras]),
+        20,
+      );
+      const lines = renderSessionTree(tree);
+      const shown = flattenSessionTree(tree).length;
+      if (shown < ids.length) {
+        lines.push(
+          `  (showing ${shown} of ${ids.length} sessions as a tree — use /session load <full-id> to restore)`,
+        );
+      }
+      return lines.join("\n");
     },
     async loadSession(id: string): Promise<string> {
       const next = await a.opts.sessions.open(id);
@@ -593,7 +810,11 @@ function buildSlashCtx(a: SlashCtxArgs): SlashContext {
       return "(skills system is wired; run `dirgha skills` for full detail.)";
     },
     showCost(): string {
-      return `tokens in=${a.totals.inputTokens} out=${a.totals.outputTokens} cached=${a.totals.cachedTokens} cost=$${a.totals.costUsd.toFixed(4)}`;
+      const unknown =
+        a.stepStats.unknownCostSteps > 0
+          ? ` unknownPricingSteps=${a.stepStats.unknownCostSteps}`
+          : "";
+      return `tokens in=${a.totals.inputTokens} out=${a.totals.outputTokens} cached=${a.totals.cachedTokens} cost=$${a.totals.costUsd.toFixed(4)} steps=${a.stepStats.steps}${unknown}`;
     },
     exit(code = 0): void {
       a.exit();
@@ -635,8 +856,26 @@ function buildSlashCtx(a: SlashCtxArgs): SlashContext {
     getProvider(): Provider {
       return a.providerForCurrent();
     },
+    getProviderForModel(model: string): Provider {
+      return a.providerForModel(model);
+    },
+    getRoleModels() {
+      return a.roleModels ?? {};
+    },
     getSummaryModel(): string {
       return a.summaryModel;
+    },
+    getLastTurnDiff(): string | null {
+      return a.lastTurnDiff?.() ?? null;
+    },
+    getCwd(): string {
+      return a.opts.cwd;
+    },
+    getApprovalBus(): ApprovalBus {
+      return a.approvalBus;
+    },
+    submitPrompt(prompt: string): void {
+      a.submit(prompt);
     },
     requestKey(keyName: string): void {
       process.stdout.write(

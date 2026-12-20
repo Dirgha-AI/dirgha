@@ -12,10 +12,10 @@
  * so eval tests can substitute a scripted provider and stay offline.
  */
 
-import { randomUUID } from 'node:crypto';
 import { runAgentLoop } from '../../kernel/agent-loop.js';
 import { createEventStream } from '../../kernel/event-stream.js';
-import type { AgentEvent, Message, StopReason } from '../../kernel/types.js';
+import type { AgentEvent, Message, StopReason, ToolExecutor } from '../../kernel/types.js';
+import { createSystemRuntime, type RunRuntime } from '../../kernel/runtime.js';
 import { ProviderRegistry } from '../../providers/index.js';
 import { builtInTools, createToolExecutor, createToolRegistry } from '../../tools/index.js';
 import type { TaskExecution, TaskExecutor } from '../runner.js';
@@ -42,6 +42,10 @@ export interface AgentLoopExecutorOptions {
    * task stops doing work instead of running on in a discarded sandbox.
    */
   signal?: AbortSignal;
+  /** Injectable clock/RNG; defaults to the wall clock. */
+  runtime?: RunRuntime;
+  /** Optional tool executor override (used by deterministic fixture replay). */
+  toolExecutor?: ToolExecutor;
 }
 
 const DEFAULT_MAX_TURNS = 12;
@@ -55,7 +59,7 @@ interface EventRecorder {
   flush(): void;
 }
 
-function createEventRecorder(trajectory: TrajectoryRecord): EventRecorder {
+function createEventRecorder(trajectory: TrajectoryRecord, runtime: RunRuntime): EventRecorder {
   const toolNames = new Map<string, string>();
   let pendingText = '';
   let inputTokens = 0;
@@ -63,7 +67,7 @@ function createEventRecorder(trajectory: TrajectoryRecord): EventRecorder {
 
   const flushText = (): void => {
     if (pendingText.length === 0) return;
-    appendStep(trajectory, { type: 'message', role: 'assistant', content: pendingText });
+    appendStep(trajectory, { type: 'message', role: 'assistant', content: pendingText, at: runtime.iso() });
     pendingText = '';
   };
 
@@ -92,6 +96,7 @@ function createEventRecorder(trajectory: TrajectoryRecord): EventRecorder {
             type: 'tool_call',
             toolName: event.name,
             toolInput: event.input,
+            at: runtime.iso(),
           });
           break;
         case 'tool_exec_end': {
@@ -101,6 +106,7 @@ function createEventRecorder(trajectory: TrajectoryRecord): EventRecorder {
             ...(toolName !== undefined ? { toolName } : {}),
             toolOutput: event.output,
             ok: !event.isError,
+            at: runtime.iso(),
           });
           break;
         }
@@ -113,11 +119,11 @@ function createEventRecorder(trajectory: TrajectoryRecord): EventRecorder {
             costUsd: 0,
           };
           addUsage(trajectory, usage);
-          appendStep(trajectory, { type: 'usage', usage });
+          appendStep(trajectory, { type: 'usage', usage, at: runtime.iso() });
           break;
         }
         case 'error':
-          appendStep(trajectory, { type: 'error', content: event.message });
+          appendStep(trajectory, { type: 'error', content: event.message, at: runtime.iso() });
           break;
         default:
           break;
@@ -128,13 +134,14 @@ function createEventRecorder(trajectory: TrajectoryRecord): EventRecorder {
 
 export function createAgentLoopExecutor(opts: AgentLoopExecutorOptions): TaskExecutor {
   const providers = opts.providers ?? new ProviderRegistry();
+  const runtime = opts.runtime ?? createSystemRuntime();
   return async (task: EvalTask): Promise<TaskExecution> => {
-    const started = Date.now();
+    const started = runtime.now();
     const cwd = opts.cwd ?? process.cwd();
-    const sessionId = randomUUID();
+    const sessionId = runtime.id();
     const events = createEventStream();
     const registry = createToolRegistry(builtInTools);
-    const toolExecutor = createToolExecutor({ registry, cwd, sessionId });
+    const toolExecutor = opts.toolExecutor ?? createToolExecutor({ registry, cwd, sessionId });
     const tools = registry.sanitize({ descriptionLimit: 200 }).definitions;
     const provider = providers.forModel(opts.model);
     const system = task.system ?? opts.system;
@@ -145,13 +152,14 @@ export function createAgentLoopExecutor(opts: AgentLoopExecutorOptions): TaskExe
       suite: TRAJECTORY_SUITE,
       model: opts.model,
       provider: provider.id,
+      startedAt: runtime.iso(),
     });
     if (system !== undefined) {
-      appendStep(trajectory, { type: 'message', role: 'system', content: system });
+      appendStep(trajectory, { type: 'message', role: 'system', content: system, at: runtime.iso() });
     }
-    appendStep(trajectory, { type: 'message', role: 'user', content: task.prompt });
+    appendStep(trajectory, { type: 'message', role: 'user', content: task.prompt, at: runtime.iso() });
 
-    const recorder = createEventRecorder(trajectory);
+    const recorder = createEventRecorder(trajectory, runtime);
     const unsubscribe = events.subscribe((event) => recorder.record(event));
     let stopReason: StopReason | undefined;
     let failure: string | undefined;
@@ -170,6 +178,7 @@ export function createAgentLoopExecutor(opts: AgentLoopExecutorOptions): TaskExe
         provider,
         toolExecutor,
         events,
+        runtime,
         ...(opts.signal !== undefined ? { signal: opts.signal } : {}),
       });
       stopReason = result.stopReason;
@@ -186,14 +195,14 @@ export function createAgentLoopExecutor(opts: AgentLoopExecutorOptions): TaskExe
       failure !== undefined
         ? `agent loop failed: ${failure}`
         : `agent loop stopped: ${stopReason ?? 'unknown'}`;
-    finalizeTrajectory(trajectory, { ok, reason });
+    finalizeTrajectory(trajectory, { ok, reason, endedAt: runtime.iso() });
 
     return {
       result: {
         taskId: task.id,
         ok,
         reason,
-        durationMs: Date.now() - started,
+        durationMs: runtime.now() - started,
         usage: {
           inputTokens: recorder.inputTokens,
           outputTokens: recorder.outputTokens,

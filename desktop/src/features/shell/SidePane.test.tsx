@@ -122,10 +122,14 @@ function Harness({
   runtime,
   issues = [],
   initialTab,
+  fileOpenRequest = null,
+  onFileOpenHandled,
 }: {
   runtime: ClientRuntime;
   issues?: SidePaneIssue[];
   initialTab?: DesktopSidePaneTab;
+  fileOpenRequest?: { path: string; nonce: number } | null;
+  onFileOpenHandled?: () => void;
 }) {
   const [tab, setTab] = useState<DesktopSidePaneTab>(initialTab ?? "overview");
   const [inspectorTab, setInspectorTab] =
@@ -148,6 +152,8 @@ function Harness({
       onTabChange={setTab}
       issues={issues}
       onClose={vi.fn()}
+      fileOpenRequest={fileOpenRequest}
+      onFileOpenHandled={onFileOpenHandled}
     />
   );
 }
@@ -195,6 +201,34 @@ describe("SidePane tabs", () => {
     render(<Harness runtime={runtime} />);
     fireEvent.click(screen.getByRole("tab", { name: "Issues" }));
     expect(await screen.findByText("No issues right now.")).toBeTruthy();
+  });
+});
+
+describe("SidePane palette file open", () => {
+  it("opens a requested file in the workbench and switches to the File tab", async () => {
+    const { runtime, request } = workbenchRuntime();
+    const onFileOpenHandled = vi.fn();
+    render(
+      <Harness
+        runtime={runtime}
+        fileOpenRequest={{ path: "src/App.tsx", nonce: 1 }}
+        onFileOpenHandled={onFileOpenHandled}
+      />,
+    );
+    await waitFor(() =>
+      expect(
+        request.mock.calls.some(
+          ([method, params]) =>
+            method === "file/read" &&
+            (params as { path?: string }).path === "src/App.tsx",
+        ),
+      ).toBe(true),
+    );
+    expect(
+      screen.getByRole("tab", { name: "App.tsx" }).getAttribute("aria-selected"),
+    ).toBe("true");
+    expect(await screen.findByText("line two")).toBeTruthy();
+    expect(onFileOpenHandled).toHaveBeenCalled();
   });
 });
 

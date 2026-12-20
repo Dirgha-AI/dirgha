@@ -27,6 +27,7 @@ not a result from `src/cli/main.ts`.
 | `1` | Refusal or failure — the CLI's default non-zero. Unknown verb, invalid `--sandbox` value, a missing required argument on a top-level path, a startup policy error, a thrown subcommand error, an unbuilt `dist/`, a degraded doctor, an uncaught exception. | Stable as "failed or refused — read stderr for the reason". `1` alone never identifies the cause and is not retryable by default. |
 | `2` | Context-dependent; the meaning is owned by the verb that produced it. Usage error in most subcommands and in `demo`; the `agent inbox --wait` deadline; a one-shot prompt run that ended in `stopReason: "error"`; the top-level fatal catch (including a missing provider API key). | Stable **within** the verb that defines it (see audit table). Never branch on `2` across verbs. |
 | `75` | `EX_TEMPFAIL` (sysexits.h): a one-shot prompt run reached `--max-turns`. Temporary by design — resume the printed session id. | Stable for the prompt path. Retryable via `dirgha --resume <session-id> "<prompt>"`. |
+| `4` | Headless `dirgha run` only: a fail-closed lifecycle hook failed (tool blocked or run aborted). See `docs/CLI-HOOKS-HEADLESS.md`. | Stable for `dirgha run`; not produced by the interactive prompt path. |
 | `78` | `EX_CONFIG` (sysexits.h): **control-plane server only, not a `dirgha` CLI code.** The control plane exits 78 at startup when a required deployment variable is missing or invalid. | Stable for the control-plane process (`packages/control-plane/src/deploy/env.ts`, `docs/deploy/env.md`). The CLI has no 78; CLI configuration-shaped refusals are 1 (bad `--sandbox`, policy errors) or 2 (missing API key fatal). |
 | `130` / `143` | `128 + SIGINT` / `128 + SIGTERM` on the prompt path, after MCP shutdown cleanup. | Source-audited only. |
 | passthrough | Generic subcommands, the hardcoded verbs (`login`, `logout`, `setup`, `auth`, `fleet`, `orchestra`, `submit-paper`), `connect`, and native-host verbs return whatever their target returns. The wrapper preserves the code word-for-word. | The target verb owns its codes; the wrapper's promise is only that it does not remap them. A thrown generic-subcommand error becomes 1. |
@@ -49,6 +50,8 @@ that a deterministic offline test cannot provide hermetically.
 | `--sandbox=<bad>` with a prompt | 1, hard error, nothing runs | `src/cli/main.ts:122-133` | executed — `exit-codes.test.ts` |
 | Bare `--sandbox` (no value) | 1 — the next token is consumed as the value and rejected | `src/cli/main.ts:119-133` | executed during audit (manual probe) |
 | `submit-paper` with no doi | 1, usage on stdout | `src/cli/main.ts:220-224` | executed — `exit-codes.test.ts` |
+| `run` usage errors (missing prompt, bad `--output-format`/`--mode`/`--max-turns`/`--cwd`, unknown flag) | 2, usage on stderr | `src/cli/subcommands/run.ts` | executed — `run-headless.test.ts` (in-process) |
+| `run` success / provider failure / max turns / fail-closed hook | 0 / 3 / 75 / 4 | `src/cli/headless-run.ts` | executed — `run-headless.test.ts` with deterministic mock providers and fixture hooks |
 | `submit-paper --help` | 0 | `src/cli/main.ts:216-219` | executed during audit (manual probe) |
 | `--print` / `--json` with no prompt, empty piped stdin | 1, help on stdout | `src/cli/main.ts:673-677` | executed — `exit-codes.test.ts` |
 | `agent --help` (generic dispatch) | 0, passed through unchanged | `src/cli/main.ts:354-413` (passthrough at `:410`) | executed — `exit-codes.test.ts` |
@@ -89,7 +92,10 @@ that a deterministic offline test cannot provide hermetically.
    (`src/demo/offline-demo.mjs:885-901`); a `--json` prompt run streams
    NDJSON events (`src/cli/main.ts:782-786`) and exits 2 only when the run
    stops with an error (`src/cli/main.ts:1147-1150`). The envelope tells
-   you *why*; the exit code only tells you *that*.
+   you *why*; the exit code only tells you *that*. For
+   `dirgha run --output-format json|stream-json`, the versioned result
+   document / JSONL `run_end` event carries the status and the exit code is
+   the stable class documented in `docs/CLI-HOOKS-HEADLESS.md`.
 3. **Branch on a specific non-zero value only inside the verb that defines
    it.** `2` means "fix your arguments" for `demo` and most subcommands,
    "wait again" for `agent inbox --wait`, and "the run failed" on the

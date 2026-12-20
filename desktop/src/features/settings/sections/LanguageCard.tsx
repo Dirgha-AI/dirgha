@@ -7,12 +7,13 @@
 import { useTranslation } from "react-i18next";
 
 import { LOCALES, setLocale, type Locale } from "../../../app/i18n";
+import { SETTINGS_ANCHORS } from "../settingsAnchors";
 import styles from "../../management/ManagementWorkspace.module.css";
 
 export function LanguageCard() {
   const { t, i18n } = useTranslation();
   return (
-    <section className={styles.formCard}>
+    <section id={SETTINGS_ANCHORS.language} className={styles.formCard}>
       <header>
         <div>
           <h2>{t("settings.language.title", "Language")}</h2>

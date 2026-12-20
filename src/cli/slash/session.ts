@@ -1,14 +1,18 @@
 /**
- * /session — list sessions, load, rename, or branch. Branching is
- * wired through `context/branch.ts`, which takes a provider pointer +
- * a summary model; the SlashContext exposes `getProvider()` +
- * `getSummaryModel()` + `getSession()` + `getSessionStore()` for this.
+ * /session — list sessions, load, rename, branch, or browse the lineage
+ * tree. Branching is wired through `context/branch.ts`; the tree comes
+ * from `context/session-tree.ts` (lineage persisted in each JSONL log).
  */
 
 import { homedir } from 'node:os';
 import { join, basename } from 'node:path';
 import type { SlashCommand } from './types.js';
 import { branchSession } from '../../context/branch.js';
+import {
+  loadSessionForest,
+  renderSessionTree,
+  resolveSessionRef,
+} from '../../context/session-tree.js';
 import { renameSession } from '../../state/index.js';
 import { renameSessionTitle } from '../../context/session-fork.js';
 
@@ -23,6 +27,8 @@ function usage(): string {
   return [
     'Usage:',
     '  /session list                        List saved sessions (20 most recent)',
+    '  /session tree                        Show the session lineage tree',
+    '  /session jump <#n|id>                Load a session from the tree',
     '  /session load <id>                   Resume a session',
     '  /session rename <id> <title>         Give a session a human-readable name',
     '  /session branch <name>               Branch the current session with a summary',
@@ -36,6 +42,28 @@ export const sessionCommand: SlashCommand = {
     const op = args[0];
     if (!op || op === 'list') return ctx.listSessions();
     if (op === 'load' && args[1]) return ctx.loadSession(args[1]);
+
+    if (op === 'tree') {
+      const store = ctx.getSessionStore();
+      if (!store) return 'No session store available in this context.';
+      const forest = await loadSessionForest(store);
+      return renderSessionTree(forest, { currentId: ctx.getSession()?.id });
+    }
+
+    if (op === 'jump') {
+      const ref = args[1];
+      if (!ref) return `Missing session reference.\n${usage()}`;
+      const store = ctx.getSessionStore();
+      if (!store) return 'No session store available in this context.';
+      const forest = await loadSessionForest(store);
+      const resolved = resolveSessionRef(forest, ref);
+      if (!resolved.ok) {
+        return resolved.reason === 'ambiguous'
+          ? `Ambiguous session ref "${ref}": ${resolved.matches.join(', ')}`
+          : `No session matches "${ref}".`;
+      }
+      return ctx.loadSession(resolved.node.id);
+    }
 
     if (op === 'rename') {
       const id = args[1];
