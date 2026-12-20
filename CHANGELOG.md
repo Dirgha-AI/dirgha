@@ -12,6 +12,26 @@
   secrets, receipts, and hash-chained audit entries. See
   `docs/APPSEC-TESTER.md`.
 
+## [Unreleased]
+
+### Added
+
+- **On-call monitor loop (`dirgha monitor`):** deterministic ingestion of JSON
+  log lines, plain text logs, and JS/Python stack traces; PII/secret redaction
+  before any output; root-cause grouping with burst dedupe, occurrence counts,
+  first/last seen and severity inference; rule-based draft fix proposals staged
+  in isolated git worktrees with verification; approval record bound to the
+  proposal id and patch SHA-256; audit JSONL entries; explicit refusal to
+  auto-push with a git command allowlist; honest `no automated fix; diagnosis
+  only` state for unmatched root causes. Docs: `docs/ONCALL-MONITOR.md`.
+  Fixtures: `fixtures/monitor/`.
+
+### Verified
+
+- Targeted monitor module + CLI tests (18 tests), subcommand manifest
+  drift-guard/completion/flags tests (21 tests), and root
+  `tsc --noEmit -p tsconfig.json` pass.
+
 ## [2.2.3] - 2026-12-19
 All notable changes to this project will be documented in this file.
 
