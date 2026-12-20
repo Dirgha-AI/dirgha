@@ -44,10 +44,11 @@ implementation — the package's `fetchImpl` seam exists for exactly this.
 npm test --prefix packages/integrations
 ```
 
-65 `node:test` cases: vault binding/tamper, catalog validation/search,
-policy classes, cumulative mandate windows + four-eyes approval + settlement evidence + SEC-GAP-1 regressions,
-execution against a mock upstream, encrypted-at-rest storage, OAuth
-exchange + refresh, HTTP auth gates, MCP surface and approval gate, CLI.
+Fixture-driven connector/event suites plus vault binding/tamper, catalog
+validation/search, policy classes, cumulative mandate windows + four-eyes
+approval + settlement evidence + SEC-GAP-1 regressions, execution against a
+mock upstream, encrypted-at-rest storage, OAuth exchange + refresh, HTTP auth
+gates, MCP surface and approval gate, CLI.
 New behaviour needs a test that fails before it.
 
 ## Never
@@ -72,5 +73,7 @@ they change what an agent may do without asking.
   use global `fetch` when run outside Dirgha. Under `dirgha integrations`
   the verb injects `safeFetch`. Unify on the injected fetch for the
   standalone paths before calling them hardened.
-- Webhook triggers/syncs and OpenAPI-imported catalog entries are roadmap
-  items in `docs/DESIGN.md`.
+- Connector webhook signature verification + event normalization live in
+  `src/events.mjs` (wired to control-plane Avatar routines via
+  `docs/CONNECTORS.md`); background syncs and OpenAPI-imported catalog entries
+  remain roadmap items in `docs/DESIGN.md`.
