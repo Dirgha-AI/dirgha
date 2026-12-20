@@ -22,12 +22,6 @@ const DatabaseCtor = createRequire(import.meta.url)("better-sqlite3") as new (
   path: string,
 ) => Database;
 
-function memoryMailbox(): Mailbox {
-  const db = new DatabaseCtor(":memory:");
-  ensureMailboxSchema(db);
-  return new Mailbox({ db, log: () => {} });
-}
-
 function explodingDb(): Database {
   return new Proxy({} as Database, {
     get() {

@@ -5,7 +5,7 @@
  * fake `GhRunner` or use `parsePullRequestRecords` on fixture JSON.
  */
 
-import { execCommandRunner, outputLines, type CommandResult, type CommandRunner } from '../git/runner.js';
+import { execCommandRunner, outputLines, type CommandResult } from '../git/runner.js';
 import { StackModelError, type StackPullRequest } from './types.js';
 
 export type GhRunner = (args: string[], options: { cwd: string }) => Promise<CommandResult>;

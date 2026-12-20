@@ -32,7 +32,6 @@ import {
   RECEIPT_SCHEMA,
   type CanonicalReceipt,
   type ReceiptVerification,
-  type VerificationState,
 } from "./schema.js";
 import {
   detectFormat,

@@ -2,12 +2,10 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
-  AUDIT_WORKSPACE_ID_FILE,
   type AuditKeyPair,
   auditKeyPairs,
   auditTrustDirectoryIdentity,
   auditWorkspaceBindingPath,
-  auditWorkspaceId,
   canonicalWorkspace,
   commitAuditWorkspaceBinding,
   comparablePath,
@@ -16,7 +14,6 @@ import {
   fileIdentity,
   hardenedAuditKeyDirs,
   hardenedAuditWorkspaceKeyDirs,
-  normalizeAuditPublicKey,
   pathEntryExists,
   persistAuditTrustAnchor,
   prepareAuditTrustDirectory,

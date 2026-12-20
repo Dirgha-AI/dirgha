@@ -13,7 +13,6 @@ import {
   assertOpenedAuditFile,
   assertNoLinkedSegments,
   auditTrustDirectoryIdentity,
-  auditTrustLocation,
   auditWorkspaceId,
   canonicalWorkspace,
   deleteVerifiedAuditFile,
@@ -25,20 +24,16 @@ import {
   identityWithoutChangeTime,
   normalizeAuditPublicKey,
   pathEntryExists,
-  persistAuditTrustAnchor,
   prepareAuditTrustDirectory,
   readVerifiedAuditFile,
-  restrictAuditPathsSync,
   restrictedAuditFiles,
   restrictPrivateFileOnce,
   syncDirectory,
   workspaceAuditPath,
   writeAllSync,
 } from "./audit-storage.js";
-import { getOrCreateAuditKeyPair, getOrCreateAuditKeyPairUnlocked } from "./audit-keypair.js";
-import { withWorkspaceAuditLockAsync } from "./audit-lock.js";
+import { getOrCreateAuditKeyPairUnlocked } from "./audit-keypair.js";
 import {
-  assertWindowsAuditHandleIdentity,
   windowsAuditAppend,
   windowsAuditTruncate,
 } from "./audit-windows.js";

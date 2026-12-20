@@ -109,7 +109,6 @@ describe("accessibility themes", () => {
   });
 
   it("keeps monochrome achromatic and its ANSI table colour-free", () => {
-    const p = PALETTES.monochrome;
     for (const [, colour] of semanticColours("monochrome")) {
       const r = colour.slice(1, 3);
       const g = colour.slice(3, 5);

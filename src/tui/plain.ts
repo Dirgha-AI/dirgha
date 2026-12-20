@@ -47,7 +47,7 @@ export function isReducedMotion(
 
 /** Strip ANSI escape sequences (CSI/OSC and 2-byte escapes). */
 export function stripAnsi(input: string): string {
-  // eslint-disable-next-line no-control-regex
+   
   return input.replace(/\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\)|[@-Z\\-_])/g, '');
 }
 

@@ -1,7 +1,6 @@
 import { execFileSync } from "node:child_process";
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import {
   AUDIT_LOCK_TIMEOUT_MS,
@@ -12,7 +11,6 @@ import {
   pathEntryExists,
   readVerifiedAuditFile,
   restrictAuditDirectoriesOnce,
-  syncDirectory,
   workspaceAuditPath,
   writeAllSync,
 } from "./audit-storage.js";

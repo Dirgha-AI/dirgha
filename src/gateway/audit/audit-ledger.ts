@@ -28,7 +28,6 @@ import {
   readAuditTip,
   recoverAuditAppendIntent,
 } from "./audit-chain.js";
-import { getOrCreateAuditKeyPair } from "./audit-keypair.js";
 import { redactSecrets } from "../redaction.js";
 
 export type ActivityEntry = {

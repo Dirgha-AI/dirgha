@@ -499,7 +499,6 @@ export function verifySpendExport(
       errors.push(`${label}: unknown reservation ${receipt.reservationId}`);
       continue;
     }
-    const envelope = envelopes.get(reservation.envelopeId);
     if (receipt.envelopeId !== reservation.envelopeId) errors.push(`${label}: envelopeId mismatch`);
     if (receipt.actionId !== reservation.actionId) errors.push(`${label}: actionId mismatch`);
     if (receipt.actionDigest !== reservation.actionDigest) errors.push(`${label}: actionDigest mismatch`);

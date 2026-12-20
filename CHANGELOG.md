@@ -161,6 +161,9 @@
 
 ### Fixed
 
+- **Main-branch lint debt:** removed unused imports, locals and dead helpers
+  flagged by `@typescript-eslint/no-unused-vars` across `src/` so the
+  TypeScript CLI lint job is green again (no behaviour change).
 - **CLI startup: slash commands are registered lazily.** `src/cli/slash/index.ts`
   no longer imports all 46 command modules (a ~270-module graph; `agents` and
   `spawn` alone reach ~160 modules each) just to populate `/help`. A new

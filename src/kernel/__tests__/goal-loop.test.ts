@@ -15,7 +15,6 @@ import type {
   Message,
   Provider,
   StreamRequest,
-  ToolCall,
   ToolExecutor,
   ToolResult,
 } from "../types.js";

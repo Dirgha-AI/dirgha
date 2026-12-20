@@ -5,7 +5,6 @@
 
 import { afterEach, describe, expect, it } from "vitest";
 import {
-  existsSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -39,7 +38,6 @@ import {
   verifyDecisionLogText,
   verifyGuardTrace,
   type GuardCall,
-  type GuardDecision,
   type GuardDecisionLogRecord,
 } from "../index.js";
 
