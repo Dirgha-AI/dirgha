@@ -22,6 +22,7 @@
 
 import type { ApprovalBus } from '../../kernel/types.js';
 import type { ApprovalDecision, ApprovalRequest } from './components/ApprovalPrompt.js';
+import type { NotificationSound } from '../notification-sound.js';
 
 type Listener = (req: ApprovalRequest | null) => void;
 
@@ -38,7 +39,16 @@ export interface InkApprovalBus extends ApprovalBus {
   setApproveAll(enabled: boolean): void;
 }
 
-export function createInkApprovalBus(autoApprove: Set<string> = new Set()): InkApprovalBus {
+export interface InkApprovalBusOptions {
+  /** Optional sound alerts fired when a prompt appears and is answered. */
+  sound?: NotificationSound;
+}
+
+export function createInkApprovalBus(
+  autoApprove: Set<string> = new Set(),
+  opts: InkApprovalBusOptions = {},
+): InkApprovalBus {
+  const sound = opts.sound;
   const resolvers = new Map<string, (d: ApprovalDecision) => void>();
   const listeners = new Set<Listener>();
   let denied = false;
@@ -73,8 +83,14 @@ export function createInkApprovalBus(autoApprove: Set<string> = new Set()): InkA
           // Propagate side-effects of the decision before settling.
           if (decision === 'approve_once') autoApprove.add(req.tool);
           if (decision === 'deny_always') denied = true;
+          sound?.notify(
+            decision === 'approve' || decision === 'approve_once'
+              ? 'approval_granted'
+              : 'approval_denied',
+          );
           resolve(decision);
         });
+        sound?.notify('approval_requested');
         emit(req);
       });
     },

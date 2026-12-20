@@ -1,0 +1,81 @@
+{
+  "row": "CLI-01",
+  "capturedAt": "scripted-clock",
+  "tokenIntervalMs": 120,
+  "tokenCount": 16,
+  "writeCount": 17,
+  "textWriteCount": 16,
+  "maxChunkLength": 10,
+  "fullTextLength": 84,
+  "repaintCount": 0,
+  "writes": [
+    {
+      "at": 120,
+      "chunk": "The "
+    },
+    {
+      "at": 240,
+      "chunk": "quick "
+    },
+    {
+      "at": 360,
+      "chunk": "brown "
+    },
+    {
+      "at": 480,
+      "chunk": "fox "
+    },
+    {
+      "at": 600,
+      "chunk": "jumps "
+    },
+    {
+      "at": 720,
+      "chunk": "over "
+    },
+    {
+      "at": 840,
+      "chunk": "the "
+    },
+    {
+      "at": 960,
+      "chunk": "lazy "
+    },
+    {
+      "at": 1080,
+      "chunk": "dog. "
+    },
+    {
+      "at": 1200,
+      "chunk": "Then "
+    },
+    {
+      "at": 1320,
+      "chunk": "it "
+    },
+    {
+      "at": 1440,
+      "chunk": "keeps "
+    },
+    {
+      "at": 1560,
+      "chunk": "streaming "
+    },
+    {
+      "at": 1680,
+      "chunk": "token "
+    },
+    {
+      "at": 1800,
+      "chunk": "by "
+    },
+    {
+      "at": 1920,
+      "chunk": "token."
+    },
+    {
+      "at": 1920,
+      "chunk": "\n"
+    }
+  ]
+}

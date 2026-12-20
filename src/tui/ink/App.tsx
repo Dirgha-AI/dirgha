@@ -46,6 +46,8 @@ import {
   createInkApprovalBus,
   type InkApprovalBus,
 } from "./ink-approval-bus.js";
+import { createModeAwareApprovalBus } from "../../safety/permission-modes.js";
+import { createNotificationSound } from "../notification-sound.js";
 import {
   ApprovalPrompt,
   type ApprovalDecision,
@@ -275,7 +277,25 @@ export function App(props: AppProps): React.JSX.Element {
   if (!approvalBusRef.current) {
     const autoApproveSet = new Set(props.config.autoApproveTools);
     autoApproveSet.add("rtk"); // RTK is a safe shell wrapper, never needs approval
-    approvalBusRef.current = createInkApprovalBus(autoApproveSet);
+    approvalBusRef.current = createInkApprovalBus(autoApproveSet, {
+      sound: createNotificationSound({ enabled: props.config.soundAlerts === true }),
+    });
+  }
+  // Permission posture layered over the prompt bus. The getMode closure reads
+  // the ref so /mode changes apply to the very next tool call.
+  const modeRef = React.useRef<Mode>(
+    (props.config.mode as Mode | undefined) ?? "act",
+  );
+  const modeApprovalBusRef = React.useRef<ReturnType<
+    typeof createModeAwareApprovalBus
+  > | null>(null);
+  if (!modeApprovalBusRef.current) {
+    modeApprovalBusRef.current = createModeAwareApprovalBus({
+      getMode: () => modeRef.current,
+      override: props.config.permissionMode,
+      inner: approvalBusRef.current,
+      onWarning: (msg) => process.stderr.write(`\n${msg}\n`),
+    });
   }
   const [pendingApproval, setPendingApproval] =
     React.useState<ApprovalRequest | null>(null);
@@ -289,6 +309,12 @@ export function App(props: AppProps): React.JSX.Element {
   const [mode, setMode] = React.useState<Mode>(
     (props.config.mode as Mode | undefined) ?? "act",
   );
+  // Keep the permission posture in sync with the live mode. Entering YOLO
+  // confirms the session flag once and emits the warning.
+  modeRef.current = mode;
+  React.useEffect(() => {
+    if (mode === "yolo") modeApprovalBusRef.current?.setMode("yolo");
+  }, [mode]);
 
   // Adaptive backpressure ref: declared here (before useEventProjection) so
   // the projection can read it from the first render. Updated by the effect
@@ -1017,7 +1043,7 @@ export function App(props: AppProps): React.JSX.Element {
       });
       const sanitized = props.registry.sanitize({ descriptionLimit: 200 });
       const provider = props.providers.forModel(currentModel);
-      const approvalBus = approvalBusRef.current!;
+      const approvalBus = modeApprovalBusRef.current!;
 
       // Context-aware compaction: trigger at 75 % of the active model's
       // window. Same machinery as the readline + one-shot paths so the

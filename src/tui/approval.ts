@@ -7,15 +7,32 @@
 import type { ApprovalBus } from "../kernel/types.js";
 import { style, defaultTheme } from "./theme.js";
 import { createInterface } from "node:readline";
+import type { NotificationSound } from "./notification-sound.js";
+
+export interface TuiApprovalBusOptions {
+  /** Optional sound alerts fired on request/resolution. */
+  sound?: NotificationSound;
+}
 
 export function createTuiApprovalBus(
   autoApproveTools: Set<string> = new Set(),
+  opts: TuiApprovalBusOptions = {},
 ): ApprovalBus {
+  const sound = opts.sound;
+  let denyAll = false;
   return {
     requiresApproval(toolName: string): boolean {
+      // A deny-all decision must still route through request() so the
+      // kernel sees an explicit refusal instead of skipping the gate.
+      if (denyAll) return true;
       return !autoApproveTools.has(toolName);
     },
     async request(req) {
+      if (denyAll) {
+        sound?.notify("approval_denied");
+        return "deny";
+      }
+      sound?.notify("approval_requested");
       const banner = style(
         defaultTheme.warning,
         `\n⚠ Approve ${req.tool}? (y/n/a=always/d=deny-all) [n]`,
@@ -27,12 +44,15 @@ export function createTuiApprovalBus(
         process.stdout.write(`${preview}\n`);
       }
       process.stdout.write("> ");
-      const answer = await readOneChar();
-      switch (answer.toLowerCase()) {
+      const answer = (await readOneChar()).toLowerCase();
+      const granted = answer === "a" || answer === "y";
+      sound?.notify(granted ? "approval_granted" : "approval_denied");
+      switch (answer) {
         case "a":
           autoApproveTools.add(req.tool);
           return "approve_once";
         case "d":
+          denyAll = true;
           return "deny_always";
         case "n":
           return "deny";
