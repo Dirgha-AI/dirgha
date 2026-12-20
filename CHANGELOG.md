@@ -471,6 +471,33 @@ Desktop agentic-IDE parity: per-hunk diff review.
   duplicate-key prior results, exactly-once drain, concurrent drain race and
   TTL cleanup; control-plane typecheck 0.
 
+## [Unreleased] - 2026-12-19
+
+### Added
+
+- Avatars connected devices (AV4): the per-Avatar computer registry now carries
+  device kinds (`laptop`, `workstation`, `server`, `gpu`, `robot` alongside the
+  legacy worktree/local/docker/remote values), canonical states (`online`,
+  `offline`, `busy`, `revoked` plus `takeover`), structured capabilities
+  (`arch`, `gpu`, `tools`), owner scoping, last-seen, leases with TTL/reclaim,
+  human takeover/release and terminal revocation (`/computers/:cid/lease`,
+  `/lease/release`, `/revoke`).
+- SSH config import preview/confirm (`/computers/ssh-import/preview`,
+  `/computers/ssh-import/confirm`): `Host` patterns, quotes, `HostName`,
+  `Port`, `User`, `IdentityFile` path refs and `ProxyJump`; `Include` reported
+  and never followed; command-executing/host-key-weakening options reject the
+  host; explicit `confirm: true` required; private key material rejected and
+  never stored.
+- Remote execution transport adapter (`runner/transport.ts`): `HostTransport`
+  contract, `SshTransport` with strict ssh options, strict host-key checking,
+  bounded output/timeout/abort and command allowlist/deny policy, plus
+  `RemoteCommandExecutor` and `--executor remote` runner CLI flags. Missing
+  `ssh` reports honest `transport_unavailable`; loopback `dirgha-hostd`
+  `host_exec` remains unchanged.
+- Tests for device registry transitions/heartbeat/lease/takeover/revoke, SSH
+  config parser edge cases, fake-ssh loopback-pair transport/executor e2e and
+  security boundaries; OpenAPI SDK types regenerated (198 paths).
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.

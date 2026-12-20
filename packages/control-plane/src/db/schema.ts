@@ -1531,6 +1531,51 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX IF NOT EXISTS durable_outbox_workspace_idx
     ON durable_outbox(workspace_id, status, created_at);
   `,
+  `
+  -- Avatars Wave 4 (connected devices): widen the computer registry into a
+  -- device registry with device kinds, canonical states, structured
+  -- capabilities, owner scoping, leases and sanitized connection references.
+  -- Existing rows are preserved; legacy 'ready' becomes 'online'.
+  CREATE TABLE avatar_computers_v4 (
+    id                 TEXT PRIMARY KEY,
+    workspace_id       TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    avatar_id          TEXT NOT NULL REFERENCES avatars(id) ON DELETE CASCADE,
+    owner_id           TEXT,
+    label              TEXT NOT NULL,
+    kind               TEXT NOT NULL DEFAULT 'worktree'
+      CHECK (kind IN ('worktree','local','docker','remote','laptop','workstation','server','gpu','robot')),
+    status             TEXT NOT NULL DEFAULT 'offline'
+      CHECK (status IN ('offline','online','busy','takeover','revoked')),
+    root_path          TEXT,
+    capabilities_json  TEXT NOT NULL DEFAULT '[]',
+    arch               TEXT,
+    gpu                TEXT,
+    tools_json         TEXT NOT NULL DEFAULT '[]',
+    last_seen_at       TEXT,
+    lease_owner        TEXT,
+    lease_expires_at   TEXT,
+    takeover_by        TEXT,
+    takeover_at        TEXT,
+    revoked_at         TEXT,
+    connection_json    TEXT,
+    created_at         TEXT NOT NULL,
+    updated_at         TEXT NOT NULL
+  );
+  INSERT INTO avatar_computers_v4
+    (id, workspace_id, avatar_id, owner_id, label, kind, status, root_path,
+     capabilities_json, arch, gpu, tools_json, last_seen_at, lease_owner,
+     lease_expires_at, takeover_by, takeover_at, revoked_at, connection_json,
+     created_at, updated_at)
+  SELECT id, workspace_id, avatar_id, NULL, label, kind,
+         CASE status WHEN 'ready' THEN 'online' ELSE status END,
+         root_path, capabilities_json, NULL, NULL, '[]', last_seen_at, NULL,
+         NULL, takeover_by, takeover_at, NULL, NULL, created_at, updated_at
+    FROM avatar_computers;
+  DROP TABLE avatar_computers;
+  ALTER TABLE avatar_computers_v4 RENAME TO avatar_computers;
+  CREATE INDEX IF NOT EXISTS avatar_computers_avatar_idx
+    ON avatar_computers(workspace_id, avatar_id, created_at);
+  `,
 ];
 
 export function migrate(db: DatabaseSync): void {
