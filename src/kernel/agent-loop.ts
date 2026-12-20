@@ -1727,11 +1727,15 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
           }
         : {}),
     });
+    // Read the stop reason as a plain string: cap stops are recorded by the
+    // stop helpers above, which flow analysis cannot see through, so the
+    // narrowed union would otherwise reject the "budget" comparison.
+    const finalStopReason: string = stopReason;
     runSpan?.setStatus(
-      stopReason === "error" || stopReason === "budget"
+      finalStopReason === "error" || finalStopReason === "budget"
         ? "STATUS_CODE_ERROR"
         : "STATUS_CODE_OK",
-      stopReason === "budget" && budgetViolation
+      finalStopReason === "budget" && budgetViolation
         ? budgetViolation.message
         : undefined,
     );
