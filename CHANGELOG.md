@@ -152,6 +152,32 @@
   unified diff parser, and 320px-first accessible run-list, connection-banner
   and diff-review views (`mobile/src/`, `docs/mobile/network-sse-resilience.md`).
 
+## [Unreleased]
+
+### Added
+
+- `/usage` aggregates token usage and cost across saved sessions, and
+  `/cost` now reports per-turn costs from the session log with an injectable
+  price table. `/status` shows model, provider, context-window fill, session
+  id and uptime.
+- Session export supports JSONL (archival, reimportable via
+  `dirgha import-session`) in addition to JSON/HTML/Markdown, with secret
+  redaction on by default (`--no-redact` for a private lossless archive).
+- `src/observability/`: exact pico-USD usage accounting, export/reimport,
+  the opt-in telemetry gate with an injected sender, and runtime-status
+  rendering.
+
+### Changed
+
+- Telemetry sending now goes through the shared opt-in gate; when telemetry
+  is off the sender is never called (zero network activity).
+
+### Verified
+
+- Targeted suites: 226 tests pass across observability, slash commands,
+  telemetry, bug-regression, JSON envelope, lazy manifest, intelligence cost,
+  web cost and sandbox. Root `tsc --noEmit` clean.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.
