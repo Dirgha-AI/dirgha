@@ -21,7 +21,7 @@
     },
     {
       "path": "core/config.py, core/application/settings_service.py",
-      "reason": "Add the opt-in editor.inlineCompletions settings block (default off) to the config model and validated settings projection for the desktop ghost-text feature."
+      "reason": "Add the opt-in editor settings root (editor.inlineCompletions and editor.nextEdit, default off) with validated defaults and settings projection for the desktop editor features."
     }
   ]
 }

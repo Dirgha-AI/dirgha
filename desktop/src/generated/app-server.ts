@@ -219,6 +219,9 @@ export interface MethodParams {
   "editor/complete": EditorCompleteParams;
   "savvy/status": EmptyParams;
   "savvy/set-enabled": SavvySetEnabledParams;
+  "git/worktree/list": GitWorktreeListParams;
+  "telemetry/consent/get": EmptyParams;
+  "telemetry/consent/set": TelemetryConsentSetParams;
 }
 export interface InitializeParams {
   protocolVersion: "1.0";
@@ -906,6 +909,19 @@ export interface EditorCompleteParams {
 export interface SavvySetEnabledParams {
   enabled: boolean;
 }
+export interface GitWorktreeListParams {
+  workspacePath?: string;
+  workspaceRoot?: string;
+  root?: string;
+  path?: string;
+  threadId?: string;
+  projectId?: string;
+  baseBranch?: string;
+}
+export interface TelemetryConsentSetParams {
+  enabled: boolean;
+  payloadVersion?: string;
+}
 export interface MethodResults {
   initialize: InitializeResult;
   shutdown: {
@@ -1189,6 +1205,9 @@ export interface MethodResults {
   "editor/complete": EditorCompleteResult;
   "savvy/status": SavvyStatusResult;
   "savvy/set-enabled": SavvyStatusResult;
+  "git/worktree/list": GitWorktreeListResult;
+  "telemetry/consent/get": TelemetryConsentResult;
+  "telemetry/consent/set": TelemetryConsentResult;
 }
 export interface InitializeResult {
   protocolVersion: "1.0";
@@ -1366,12 +1385,19 @@ export interface SettingsSnapshot {
    * Security settings the project's config file asks for but cannot set: Full access, or the sandbox off.
    */
   ignoredProjectSecurity: ("accessPreset" | "sandbox")[];
-  editor?: {
+  /**
+   * Desktop editor preferences, default off.
+   */
+  editor: {
     inlineCompletions: {
       enabled: boolean;
       debounceMs: number;
       latencyBudgetMs: number;
       maxTokens: number;
+    };
+    nextEdit: {
+      enabled: boolean;
+      latencyBudgetMs: number;
     };
   };
   providers: SettingsProvider[];
@@ -2760,6 +2786,35 @@ export interface SavvyStatusResult {
   configPath: string;
   hint: null | string;
   warning: null | string;
+}
+export interface GitWorktreeListResult {
+  worktrees: GitWorktreeInfo[];
+}
+export interface GitWorktreeInfo {
+  path: string;
+  branch: null | string;
+  base: null | string;
+  baseBranch: null | string;
+  ahead: number;
+  behind: number;
+  detached: boolean;
+  dirty: boolean;
+}
+export interface TelemetryConsentResult {
+  version: number;
+  enabled: boolean;
+  payloadVersion: string;
+  timestamp: null | string;
+  consent: TelemetryConsentRecord;
+}
+/**
+ * Versioned machine-local telemetry consent record; default OFF. The desktop owns any sender.
+ */
+export interface TelemetryConsentRecord {
+  version: number;
+  enabled: boolean;
+  payloadVersion: string;
+  timestamp: null | string;
 }
 export interface Notifications {
   "thread.updated": Event;

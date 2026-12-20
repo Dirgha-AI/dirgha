@@ -45,8 +45,11 @@ LOCAL_METHODS: tuple[str, ...] = (
     "git/branch/list",
     "git/pull-request/files",
     "git/pull-request/list",
+    "git/worktree/list",
     "savvy/status",
     "savvy/set-enabled",
+    "telemetry/consent/get",
+    "telemetry/consent/set",
     "workflow/start",
 )
 
