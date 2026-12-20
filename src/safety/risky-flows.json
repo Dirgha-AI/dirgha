@@ -150,6 +150,16 @@
       }
     },
     {
+      "file": "src/cli/subcommands/spend.ts",
+      "category": "spend",
+      "entryPoint": "dirgha spend: capped envelope + reserve/commit/release ledger (dry-run by default; --apply writes)",
+      "dryRun": {
+        "mode": "supported",
+        "guard": "assertRealDispatchAllowed",
+        "test": "src/spend/__tests__/spend-cli.test.ts"
+      }
+    },
+    {
       "file": "src/tools/github.ts",
       "category": "git-write",
       "entryPoint": "github tool: pr_create / issue_create",

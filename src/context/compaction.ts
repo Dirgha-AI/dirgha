@@ -203,7 +203,7 @@ export async function maybeCompact(
   session?: Session,
 ): Promise<CompactionResult> {
   const trigger: CompactionTrigger = cfg.force
-    ? "manual"
+    ? (cfg.mode ?? "manual")
     : (cfg.mode ?? "threshold");
   const toolSchemaDigest = digestToolSchema(cfg.tools);
   const tokensBefore = messages.reduce(
@@ -644,9 +644,15 @@ export function createCompactionTransform(opts: {
   /** Tool definitions passed to the provider; digested for accounting. */
   tools?: ToolDefinition[];
   mode?: CompactionTrigger;
-}): (messages: Message[]) => Promise<Message[]> {
+}): (
+  messages: Message[],
+  callOpts?: { force?: boolean },
+) => Promise<Message[]> {
   const triggerTokens = Math.floor(opts.contextWindow * 0.75);
-  return async (messages: Message[]): Promise<Message[]> => {
+  return async (
+    messages: Message[],
+    callOpts?: { force?: boolean },
+  ): Promise<Message[]> => {
     const ledger = opts.getLedger ? opts.getLedger() : opts.ledger;
     const result = await maybeCompact(
       messages,
@@ -659,6 +665,10 @@ export function createCompactionTransform(opts: {
         ...(ledger ? { ledger } : {}),
         ...(opts.tools ? { tools: opts.tools } : {}),
         ...(opts.mode ? { mode: opts.mode } : {}),
+        // A forced call comes from the post-400 overflow path: the provider
+        // already rejected the request, so ignore the token estimate and
+        // label the trigger honestly.
+        ...(callOpts?.force ? { force: true, mode: "overflow" as const } : {}),
       },
       opts.session,
     );

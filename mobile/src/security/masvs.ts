@@ -15,7 +15,7 @@ import {
   SENSITIVE_STORAGE_KEY_PATTERN,
 } from "../security/secure-storage";
 import {
-  validateNavigationPolicy,
+  summarizeNavigationPolicy,
   type NavigationPolicy,
 } from "../security/webview-navigation";
 import type { IosCapabilityGate } from "../platform/ios-capability-gate";
@@ -273,18 +273,23 @@ export function runMasvsChecks(evidence: MasvsEvidence): MasvsReport {
     ),
   );
 
-  const navigationValidation = validateNavigationPolicy(config.navigation);
+  // An empty allowlist denies every remote origin in the WebView (Capacitor
+  // opens unlisted hosts in the system browser), which is stricter than
+  // allowlisting the app's own origin, so it satisfies the control.
+  const navigationPolicy = summarizeNavigationPolicy(config.navigation);
   findings.push(
     finding(
       "MASVS-NETWORK-2",
       "NETWORK",
       "WebView navigation allowlist",
-      navigationValidation.valid ? "pass" : "fail",
+      navigationPolicy.valid ? "pass" : "fail",
       true,
-      navigationValidation.valid
-        ? `${config.navigation.allowedOrigins.length} origin(s) allowlisted`
-        : navigationValidation.errors.join("; "),
-      "Allowlist explicit HTTPS origins; no wildcards, no cleartext",
+      !navigationPolicy.valid
+        ? navigationPolicy.errors.join("; ")
+        : navigationPolicy.allowsRemoteNavigation
+          ? `${config.navigation.allowedOrigins.length} origin(s) allowlisted`
+          : "No remote origin allowlisted: in-WebView navigation is denied and external links open in the system browser",
+      "Keep the allowlist empty or list explicit HTTPS origins; no wildcards, no cleartext",
     ),
   );
 

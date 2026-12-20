@@ -16,13 +16,14 @@ import { canonicalizePath } from "../utils/fs.js";
 import {
   BUILTIN_PERMISSION_RULES,
   DEFAULT_DENY_REASON,
-  evaluatePermissionRules,
+  evaluatePermissionRulesDetailed,
   isAuditCredentialTarget,
   normalizePermissionRule,
   type PermissionAction,
   type PermissionConditions,
   type LoadedPermissionRules,
   type PermissionRule,
+  type RuleEvaluationStep,
   type RuleLoadError,
   type RuleSource,
 } from "./permission-rules.js";
@@ -139,6 +140,18 @@ export interface PolicyEngineOptions {
 
 export interface PolicyEngine {
   evaluate(req: PermissionCheck): PermissionDecision;
+  /**
+   * Same decision as `evaluate`, plus the per-rule trace when the canonical
+   * rule engine ran. The trace is empty when the audit-key guard or WASM gate
+   * decided before any rule matched; callers must treat an empty trace as
+   * "no rule granted this", never as "allowed".
+   */
+  evaluateWithTrace(req: PermissionCheck): PolicyEvaluation;
+}
+
+export interface PolicyEvaluation {
+  decision: PermissionDecision;
+  steps: RuleEvaluationStep[];
 }
 
 export const DEFAULT_RULES: PolicyRule[] = [
@@ -267,13 +280,16 @@ export function createPolicyEngine(opts: PolicyEngineOptions): PolicyEngine {
     }
   }
 
-  const evaluate = (req: PermissionCheck): PermissionDecision => {
+  const evaluateWithTrace = (req: PermissionCheck): PolicyEvaluation => {
     if (isAuditCredentialTarget(req, cwd)) {
       return {
-        allowed: false,
-        requiresApproval: false,
-        reason:
-          "audit-credential-protected: Gateway signing keys are inaccessible to tool calls",
+        decision: {
+          allowed: false,
+          requiresApproval: false,
+          reason:
+            "audit-credential-protected: Gateway signing keys are inaccessible to tool calls",
+        },
+        steps: [],
       };
     }
     // The WASM capability firewall is mandatory unless the explicit local-development opt-out is set.
@@ -282,31 +298,49 @@ export function createPolicyEngine(opts: PolicyEngineOptions): PolicyEngine {
     const isS2Critical =
       req.critical ?? (req.action === "delete" || req.action === "exec");
     const gate = evaluateLokahiGateSync(req.target, isS2Critical);
-    if (!gate.allowed && gate.reason !== "lokahi_gate_denied") {
-      return { allowed: false, reason: gate.reason, requiresApproval: false };
-    }
     if (!gate.allowed) {
       return {
-        allowed: false,
-        reason: "lokahi-gate-wasm: blocked by the WebAssembly safety gate",
-        requiresApproval: false,
+        decision: {
+          allowed: false,
+          requiresApproval: false,
+          reason:
+            gate.reason !== "lokahi_gate_denied"
+              ? gate.reason
+              : "lokahi-gate-wasm: blocked by the WebAssembly safety gate",
+        },
+        steps: [],
       };
     }
-    const decision = evaluatePermissionRules(rules, req, { cwd, errors });
-    if (decision.reason === DEFAULT_DENY_REASON) {
+    const detailed = evaluatePermissionRulesDetailed(rules, req, {
+      cwd,
+      errors,
+    });
+    const ruleDecision = detailed.decision;
+    if (ruleDecision.reason === DEFAULT_DENY_REASON) {
       return {
-        allowed: false,
-        requiresApproval: false,
-        reason: DEFAULT_DENY_REASON,
+        decision: {
+          allowed: false,
+          requiresApproval: false,
+          reason: DEFAULT_DENY_REASON,
+        },
+        steps: detailed.steps,
       };
     }
     return {
-      allowed: decision.allowed,
-      requiresApproval: decision.requiresApproval,
-      reason: decision.reason,
-      ...(decision.ruleIds.length > 0 ? { ruleIds: decision.ruleIds } : {}),
+      decision: {
+        allowed: ruleDecision.allowed,
+        requiresApproval: ruleDecision.requiresApproval,
+        reason: ruleDecision.reason,
+        ...(ruleDecision.ruleIds.length > 0
+          ? { ruleIds: ruleDecision.ruleIds }
+          : {}),
+      },
+      steps: detailed.steps,
     };
   };
 
-  return { evaluate };
+  const evaluate = (req: PermissionCheck): PermissionDecision =>
+    evaluateWithTrace(req).decision;
+
+  return { evaluate, evaluateWithTrace };
 }

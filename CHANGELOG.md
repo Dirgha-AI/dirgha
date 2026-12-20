@@ -168,6 +168,64 @@
 
 ### Fixed
 
+- **CLI-23 compaction is verified end-to-end and overflow recovery is
+  bounded:** the REPL now prints a `[context compacted]` notice when the
+  75 %-threshold transform fires, keeps its mutable history on the compacted
+  view (so the next turn is not re-summarised), and the agent loop retries a
+  context-length 400 exactly once after a forced compaction before surfacing
+  an honest error (previously a second 400 could retry forever). The forced
+  path is labelled `overflow`, not `manual`. `src/cli/interactive.ts`,
+  `src/kernel/agent-loop.ts`, `src/context/compaction.ts`; REPL-level e2e in
+  `src/cli/__tests__/repl-compaction.test.ts` and recovery tests in
+  `src/kernel/__tests__/context-overflow-recovery.test.ts`.
+- **AppSec loopback probes are authorized again:** `authorizeProbeTarget`
+  treated the generic builtin `network-default` ask as outranking the
+  tool-scoped `appsec-loopback-*` allow (SOURCE_RANK prefers builtins), so every
+  loopback probe run was refused with
+  `policy_requires_approval_for_loopback`. The policy engine now exposes a rule
+  trace (`PolicyEngine.evaluateWithTrace`), and loopback authorization is an
+  explicit local-allow decision: deny-wins still runs first (an explicit deny is
+  never overridden), and without a matching tool-scoped allow the ask still
+  stands. The reported `policyReason` names the `appsec-loopback` rule, and
+  non-local targets keep the normal ask + allowlist + approval path.
+  `src/appsec/target-policy.ts`, `src/safety/policy.ts`.
+- **Mobile MASVS sweep: deny-all WebView allowlist no longer reports as a
+  failure.** `runMasvsChecks` treated an empty `server.allowNavigation` as an
+  unsafe policy ("at least one allowed origin is required"), so the shipped
+  deny-all configuration failed MASVS-NETWORK-2. An empty allowlist is the
+  strictest posture: Capacitor sends unlisted hosts to the system browser, so
+  no remote origin can load in the WebView that carries the native bridge.
+  `summarizeNavigationPolicy` in `mobile/src/security/webview-navigation.ts`
+  now classifies deny-all as valid while wildcards, cleartext and credentialed
+  origins still fail. `docs/SECURITY-HARDENING.md` said the shell allowlisted
+  `dirgha.ai`, contradicting `scripts/verify-config.test.mjs`, the README and
+  `NATIVE-DEEPLINKS.md`; the doc now matches the shipped `[]`.
+  The two `node:test`-style runner families are also separated: `mobile`
+  vitest now excludes `src/{a11y,approvals,observability,push}/**` (those
+  files import `node:test`, which Vite cannot bundle), and `npm run test:vitest`
+  runs the vitest half explicitly. 20 previously-erroring files now resolve to
+  their proper runner.
+- **Spend CLI honours the global dry-run switch:** `dirgha spend` was already
+  dry-run by default, but `--apply` bypassed `DRY_RUN`. Live ledger writes now
+  go through `assertRealDispatchAllowed("spend", { override: true })` before the
+  ledger (or its key file) is opened, so `DRY_RUN=1` refuses with
+  `DRY-RUN-REFUSED` unless the operator also sets `DRY_RUN_OVERRIDE=spend`.
+  `src/cli/subcommands/spend.ts` is registered in the risky-flow inventory as a
+  dry-run-covered spend flow, with a test proving the refusal writes nothing and
+  the two-key override works.
+- **Cost property tests on fast-check 5:** `src/intelligence/__tests__/cost.properties.test.ts`
+  and `src/web/__tests__/cost.properties.test.ts` now import the named
+  `fast-check` exports (`import * as fc`) and await `fc.sample()`, which is
+  async in fast-check 5 and has no default export. Both files failed at
+  collection on main.
+- **Main-branch lab typecheck:** every `packages/lab-*` `tsconfig.json` now
+  declares `"types": ["node"]`. TypeScript 6 no longer auto-includes the
+  workspace-root `@types/node`, so `npm run typecheck:lab` failed on `node:`
+  imports, `Buffer`, `URL` and `structuredClone` in all 20 lab packages.
+- **Main-branch docs-freeze gates:** `docs/lab/PROTOCOLS.md` and
+  `docs/architecture/GOAL-LOOPS.md` carry evidence markers for their
+  support/round-trip claims, and `docs/EVIDENCE-INDEX.md` is regenerated
+  (orphans back under the ratchet budget), so `npm run docs:gates` passes.
 - **Main-branch lint debt:** removed unused imports, locals and dead helpers
   flagged by `@typescript-eslint/no-unused-vars` across `src/` so the
   TypeScript CLI lint job is green again (no behaviour change).

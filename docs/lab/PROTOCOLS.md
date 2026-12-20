@@ -155,7 +155,7 @@ minimal fixture adapters:
 These adapters are intentionally minimal fixture mappings behind one interface.
 They do **not** implement, vendor, or claim conformance to any external schema
 or restricted standard text; adapters are optional and replaceable. Both
-round-trip `dirgha.lab.protocol/1` documents losslessly for the supported
+round-trip `dirgha.lab.protocol/1` documents losslessly for the supported <!-- evidence: packages/lab-protocols/tests/interchange.test.ts -->
 fields and fail closed with named errors (`MALFORMED_XML`, `MALFORMED_JSON`,
 `UNSUPPORTED_FORMAT_VERSION`, `INVALID_STRUCTURE`, `INVALID_PROTOCOL`).
 

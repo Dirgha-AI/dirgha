@@ -8,9 +8,12 @@
  *      network action. Loopback origins match an explicit local allow rule;
  *      everything else falls through to the default network rule (approval
  *      required) and still passes through the WASM safety gate.
- *   3. Loopback targets are allowed by default. Non-local targets require BOTH
- *      an explicit opt-in allowlist entry AND a valid approval record bound to
- *      the exact target origin and probe plan digest.
+ *   3. Loopback targets are allowed when a tool-scoped local allow matched.
+ *      The engine's deny-wins pass still runs first, so an explicit deny is
+ *      never overridden; if no allow rule is present the generic network ask
+ *      still applies (loopback is not allowed by fiat). Non-local targets
+ *      require BOTH an explicit opt-in allowlist entry AND a valid approval
+ *      record bound to the exact target origin and probe plan digest.
  *
  * Licensed under the Apache License, Version 2.0.
  */
@@ -53,6 +56,12 @@ export interface AuthorizeTargetOptions {
   approval?: ProbeApprovalRecord | null;
   cwd?: string;
   now?: Date;
+  /**
+   * Rule set evaluated by the policy engine. Defaults to
+   * `LOOPBACK_POLICY_RULES`; replace it to tighten or extend local policy.
+   * Built-in denies (and any caller-supplied deny) always win over allows.
+   */
+  policyRules?: readonly PolicyRule[];
 }
 
 export type TargetAuthorizationResult =
@@ -191,15 +200,18 @@ export function authorizeProbeTarget(opts: AuthorizeTargetOptions): TargetAuthor
     return { allowed: false, reason: "no_probes_selected", origin: parsed.origin, loopback: parsed.loopback };
   }
 
+  const localRules = opts.policyRules ?? LOOPBACK_POLICY_RULES;
   const engine = createPolicyEngine({
     cwd: opts.cwd ?? process.cwd(),
-    rules: LOOPBACK_POLICY_RULES,
+    rules: [...localRules],
   });
-  const decision = engine.evaluate({
+  const { decision, steps } = engine.evaluateWithTrace({
     tool: APPSEC_PROBE_TOOL,
     action: "network",
     target: parsed.origin,
   });
+  // Deny-wins is absolute: the engine runs before any loopback relief, so a
+  // builtin or caller-supplied deny (and the WASM gate) still refuses here.
   if (!decision.allowed) {
     return {
       allowed: false,
@@ -210,7 +222,17 @@ export function authorizeProbeTarget(opts: AuthorizeTargetOptions): TargetAuthor
   }
 
   if (parsed.loopback) {
-    if (decision.requiresApproval) {
+    // The builtin `network-default` ask is a fallback for targets without a
+    // more specific grant. A tool-scoped allow for `appsec_probe` is exactly
+    // that grant, and SOURCE_RANK must not let the generic builtin ask
+    // outrank it. Without such an allow the ask still stands (fail closed).
+    const matchedAllow = steps.find(
+      (step) =>
+        step.matched &&
+        step.rule.effect === "allow" &&
+        step.rule.tools?.includes(APPSEC_PROBE_TOOL) === true,
+    );
+    if (matchedAllow === undefined && decision.requiresApproval) {
       return {
         allowed: false,
         reason: `policy_requires_approval_for_loopback:${decision.reason}`,
@@ -222,7 +244,10 @@ export function authorizeProbeTarget(opts: AuthorizeTargetOptions): TargetAuthor
       allowed: true,
       origin: parsed.origin,
       loopback: true,
-      policyReason: decision.reason,
+      policyReason:
+        matchedAllow !== undefined
+          ? `${matchedAllow.rule.id}: ${matchedAllow.rule.reason}`
+          : decision.reason,
     };
   }
 

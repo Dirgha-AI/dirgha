@@ -132,7 +132,7 @@ describe("MASVS-oriented checklist", () => {
     }
   });
 
-  it("fails on cleartext, mixed content, debug WebView and missing allowlist", () => {
+  it("fails on cleartext, mixed content, debug WebView and an unsafe allowlist", () => {
     expect(statusOf(goodEvidence({ config: goodConfig({ cleartext: true }) }), "MASVS-NETWORK-1")).toBe("fail");
     expect(
       statusOf(goodEvidence({ config: goodConfig({ mixedContent: true }) }), "MASVS-NETWORK-1"),
@@ -208,6 +208,27 @@ describe("MASVS-oriented checklist", () => {
     );
   });
 
+  it("passes MASVS-NETWORK-2 on a deny-all allowlist and still fails wildcards and cleartext", () => {
+    expect(
+      statusOf(
+        goodEvidence({ config: goodConfig({ navigation: { allowedOrigins: [] } }) }),
+        "MASVS-NETWORK-2",
+      ),
+    ).toBe("pass");
+    for (const allowedOrigins of [
+      ["https://*.dirgha.ai"],
+      ["http://dirgha.ai"],
+      ["https://user:pass@dirgha.ai"],
+    ]) {
+      expect(
+        statusOf(
+          goodEvidence({ config: goodConfig({ navigation: { allowedOrigins } }) }),
+          "MASVS-NETWORK-2",
+        ),
+      ).toBe("fail");
+    }
+  });
+
   it("marks remote-content architecture manual instead of silently passing it", () => {
     const report = runMasvsChecks(
       goodEvidence({ config: goodConfig({ remoteServerUrl: "https://dirgha.ai/app" }) }),
@@ -236,8 +257,12 @@ describe("shipped Capacitor configuration hardening", () => {
     expect(snapshot.cleartextEnabled).toBe(false);
     expect(snapshot.mixedContentEnabled).toBe(false);
     expect(snapshot.androidScheme).toBe("https");
-    expect(snapshot.allowedHosts).toEqual(["dirgha.ai"]);
-    expect(hostsToOrigins(snapshot.allowedHosts)).toEqual(["https://dirgha.ai"]);
+    // The shipped shell bundles the console and allowlists no remote origin,
+    // which is the deny-all posture asserted by scripts/verify-config.test.mjs.
+    expect(snapshot.allowedHosts).toEqual([]);
+    expect(hostsToOrigins(snapshot.allowedHosts)).toEqual([]);
+    // The helper still maps a bare host to an HTTPS origin when one is listed.
+    expect(hostsToOrigins(["dirgha.ai"])).toEqual(["https://dirgha.ai"]);
   });
 
   it("defaults missing or unknown fields to unsafe values", () => {
@@ -250,7 +275,7 @@ describe("shipped Capacitor configuration hardening", () => {
     expect(readCapacitorHardening(null).allowedHosts).toEqual([]);
   });
 
-  it("passes the automated config checks against the real shipped config while flagging remote content as manual", () => {
+  it("passes the automated config checks against the real shipped config with no remote server URL", () => {
     const snapshot = readCapacitorHardening(capacitorConfig);
     const report = runMasvsChecks(
       goodEvidence({
@@ -265,7 +290,9 @@ describe("shipped Capacitor configuration hardening", () => {
     );
     expect(statusOf({ ...goodEvidence(), config: goodConfig() }, "MASVS-CODE-1")).toBe("pass");
     expect(report.automatedFailed).toBe(0);
-    expect(report.findings.find((entry) => entry.id === "MASVS-PLATFORM-1")?.status).toBe("manual");
+    // No server.url in the shipped config, so the WebView is a bundled build
+    // and PLATFORM-1 is a real pass (the remote-content case is manual).
+    expect(report.findings.find((entry) => entry.id === "MASVS-PLATFORM-1")?.status).toBe("pass");
     expect(report.gate).toBe("manual-review");
   });
 });

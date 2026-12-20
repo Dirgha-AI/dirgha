@@ -14,7 +14,7 @@
  * on the awkward inputs rather than the tidy ones.
  */
 import { describe, it, expect } from 'vitest';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { aggregateCost, type CostAuditEntry, type CostSummary, type ModelTotal } from '../cost.js';
 
 const MODEL_KEYS = [
@@ -208,8 +208,9 @@ describe('aggregateCost - properties (T-09)', () => {
     );
   });
 
-  it('the generators draw the awkward rows, so the properties above are not vacuous', () => {
-    const entries = fc.sample(entryArb, { numRuns: 3000 });
+  it('the generators draw the awkward rows, so the properties above are not vacuous', async () => {
+    // fast-check 5 returns a promise from sample().
+    const entries = await fc.sample(entryArb, { numRuns: 3000 });
     expect(entries.some((e) => e.kind === 'turn-end')).toBe(true);
     expect(entries.some((e) => e.kind !== 'turn-end')).toBe(true);
     expect(entries.some((e) => e.ts === '')).toBe(true);

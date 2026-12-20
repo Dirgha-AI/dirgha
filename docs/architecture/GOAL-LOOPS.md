@@ -1,5 +1,8 @@
 # Goal Loops, Loop Detection, Caps, and Stall Escalation
 
+<!-- evidence: src/kernel/__tests__/goal-loop.test.ts -->
+<!-- evidence: src/subagents/__tests__/loop-guard.test.ts -->
+
 The kernel runs long-horizon work through `runAgentLoop` (`src/kernel/agent-loop.ts`)
 and the goal-oriented wrapper `runGoalLoop` (`src/kernel/goal-loop.ts`).
 Together they provide bounded execution: a loop that repeats itself, stops
