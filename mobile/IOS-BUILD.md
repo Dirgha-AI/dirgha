@@ -105,11 +105,13 @@ output, rotor order and focus behavior on device are manual checklist items.
 ### Same bundle contract (`bundle-contract.ts`)
 
 `checkBundleContract` enforces one Capacitor config for both platforms: no
-platform-specific config blocks, one `webDir`, one entry document for iOS and
-Android, and no platform branching (`getPlatform()`, `Platform.OS`,
-`platform === "ios"`) in shared business logic. Platform identity is allowed
-only in the capability adapters (`mobile/src/ios/`). The test runs this against
-the real `mobile/capacitor.config.json` and `mobile/src`.
+platform-specific config block may override the shared web bundle (`webDir` or
+`server`; native WebView hardening keys are allowed), one `webDir`, one entry
+document for iOS and Android, and no platform branching (`getPlatform()`,
+`Platform.OS`, `platform === "ios"`) in shared business logic. Platform
+identity is allowed only in the capability adapters (`mobile/src/ios/` and
+`mobile/src/platform/`). The test runs this against the real
+`mobile/capacitor.config.json` and `mobile/src`.
 
 ### Push round-trip latency (`push-latency.ts`)
 

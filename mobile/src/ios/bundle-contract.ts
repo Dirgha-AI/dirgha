@@ -4,14 +4,18 @@
  * iOS ships the same web bundle and entry as Android: one Capacitor config,
  * one `webDir`, one entry document, and no platform-divergent business logic.
  * Platform identity is allowed only inside the capability adapters
- * (`mobile/src/ios/` by default), never in shared business logic.
+ * (`mobile/src/ios/` and `mobile/src/platform/` by default), never in shared
+ * business logic.
  */
 
 export interface CapacitorConfigShape {
   appId: string;
   webDir: string;
   server?: { url?: string };
-  /** Platform-specific blocks would fork the shell; they are not allowed. */
+  /**
+   * Platform blocks are allowed for native WebView hardening, but must never
+   * override the shared bundle (`webDir` / `server`).
+   */
   ios?: Record<string, unknown>;
   android?: Record<string, unknown>;
 }
@@ -46,15 +50,32 @@ function allowlisted(path: string, allowlist: string[]): boolean {
   return allowlist.some((prefix) => normalized.startsWith(normalize(prefix)));
 }
 
+/**
+ * Keys that can fork the shared web bundle when set in a platform block:
+ * `webDir` changes which assets the WebView loads and `server` can change the
+ * origin it loads from. Other platform keys (WebView hardening, native chrome)
+ * do not fork the bundle.
+ */
+const BUNDLE_FORK_KEYS = ["webDir", "server"] as const;
+
+function forksSharedBundle(block: Record<string, unknown> | undefined): boolean {
+  return block !== undefined && BUNDLE_FORK_KEYS.some((key) => key in block);
+}
+
 export function checkBundleContract(input: BundleContractInput): BundleContractResult {
   const violations: string[] = [];
   const { capacitorConfig, entry } = input;
-  const allowlist = input.platformAllowlist ?? ["mobile/src/ios/", "src/ios/"];
+  const allowlist = input.platformAllowlist ?? [
+    "mobile/src/ios/",
+    "src/ios/",
+    "mobile/src/platform/",
+    "src/platform/",
+  ];
 
   if (!capacitorConfig.appId.trim()) violations.push("empty-app-id");
   if (!capacitorConfig.webDir.trim()) violations.push("empty-web-dir");
-  if (capacitorConfig.ios) violations.push("platform-override:ios");
-  if (capacitorConfig.android) violations.push("platform-override:android");
+  if (forksSharedBundle(capacitorConfig.ios)) violations.push("platform-override:ios");
+  if (forksSharedBundle(capacitorConfig.android)) violations.push("platform-override:android");
 
   if (normalize(entry.android) !== normalize(entry.ios)) {
     violations.push(`entry-divergent:${normalize(entry.android)}!=${normalize(entry.ios)}`);
