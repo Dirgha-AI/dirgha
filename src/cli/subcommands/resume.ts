@@ -168,14 +168,23 @@ export const resumeSubcommand: Subcommand = {
       events,
       session,
       progressLedger,
-      contextTransform: async msgs => (await maybeCompact(msgs, {
-        triggerTokens: Math.floor(contextWindowFor(model) * 0.75),
-        preserveLastTurns: config.compaction.preserveLastTurns,
-        summarizer: plannerProvider,
-        summaryModel: plannerResolution.model,
-        ledger: progressLedger.snapshot(),
-        tools: sanitized.definitions,
-      }, session)).messages,
+      contextTransform: async (msgs, callOpts) => {
+        const result = await maybeCompact(msgs, {
+          triggerTokens: Math.floor(contextWindowFor(model) * 0.75),
+          preserveLastTurns: config.compaction.preserveLastTurns,
+          summarizer: plannerProvider,
+          summaryModel: plannerResolution.model,
+          ledger: progressLedger.snapshot(),
+          tools: sanitized.definitions,
+          // Post-400 overflow recovery: the provider rejected the request,
+          // so compact regardless of the token estimate.
+          ...(callOpts?.force ? { force: true, mode: 'overflow' as const } : {}),
+        }, session);
+        // Report the replacement so the loop adopts it for later turns.
+        return result.compacted
+          ? { messages: result.messages, compacted: true }
+          : result.messages;
+      },
     });
 
     // Persist the new turn's outputs (everything past the prior history).

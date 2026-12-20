@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **Docs freeze gate: refresh `docs/EVIDENCE-INDEX.md`.** The index was two test
+  files behind the tree (938 scanned vs 941 present), so `docs:evidence:check`
+  failed on `main` before any other docs gate ran. Regenerated with
+  `node scripts/evidence-index.mjs --write`; no other numbers moved.
+
 ### Added
 
 - **CLI parity: OS sandbox, vim editing mode, MCP event channels (CLI-07/18/36).**
@@ -175,6 +182,38 @@
   `BOOLEAN_FLAGS`; a bare `--step` before another flag (as `dirgha pr review
   --step --diff=...` uses) still degrades to `true` through the value-flag
   branch. `src/cli/flags.ts`; tests in `src/cli/__tests__/flags.test.ts`.
+
+- **CLI tests are deterministic across CI runners and match the shipped
+  contracts:** `commit.test.ts` sets a repo-local git identity (CI runners have
+  no global one); `curator.test.ts` opts in with `DIRGHA_MEMORY_WRITES=1` for
+  its `--apply` case because memory writes are fail-closed by default;
+  `integrations.test.ts` expects the shipped 19-provider catalog (matching
+  `packages/integrations` tests); and `adapter-conformance.test.ts` /
+  `materialize.test.ts` canonicalize temp dirs so macOS `/var` →
+  `/private/var` matches the documented canonical-path contract.
+
+- **Hard tool-call budget caps now record a violation and audit entry for
+  non-sandbox tools:** `executeToolCalls` only ran the post-tool
+  `budget.check("post_tool")` inside the `if (sandboxCall)` branch, so a plain
+  `fs_read` crossing `maxToolCalls` fell through to the loop-level budget stop
+  with `stopReason: "budget"` but no `budgetExceeded` object and no escalation
+  audit entry. The check now runs for every tool; sandbox timing is still
+  recorded only for sandbox calls. `src/kernel/agent-loop.ts`; covered by
+  `src/observability/__tests__/budget-caps.test.ts`.
+
+- **The agent loop adopts the compacted history:** a `contextTransform` that
+  compacts can now report the replacement view (`compacted` outcome), and
+  `runAgentLoop` adopts it as its working history for every later turn of the
+  same run instead of resending and re-summarising the pre-compaction prefix
+  during a long tool run. The adopted history is snapshotted into the session
+  store so replay continues from the same view; plain `Message[]` transforms
+  keep their old contract, and the `{ force }` overflow path stays bounded to
+  one compaction. `src/kernel/context-transform.ts`,
+  `src/kernel/agent-loop.ts`, `src/context/compaction.ts`,
+  `src/cli/interactive.ts`, `src/cli/main.ts`,
+  `src/cli/subcommands/resume.ts`; tests in
+  `src/kernel/__tests__/context-transform-adoption.test.ts`.
+
 - **CLI-23 compaction is verified end-to-end and overflow recovery is
   bounded:** the REPL now prints a `[context compacted]` notice when the
   75 %-threshold transform fires, keeps its mutable history on the compacted
