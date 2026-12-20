@@ -87,6 +87,15 @@
   offline queue, drains on `online` reconnect with bounded backoff, dedupes
   client ids and renders pending/failed items with edit, cancel and retry
   controls plus live status regions. Tests: 17 integration/adapter tests.
+- **Desktop zh-CN coverage for new feature surfaces:** added Simplified
+  Chinese strings for the scope selector, identity and device sessions, SSO
+  sign-in (including error codes), extensions manager and permission prompt,
+  worktree lanes, nested session tree, automations, repo wiki, telemetry
+  consent/preview, local handoff, and the notification center/settings.
+  `desktop/src/app/i18n.test.ts` compares the zh-CN dictionary against the
+  English source defaults for these surfaces: identical key sets, placeholder
+  parity, no empty values, and no untranslated copies outside a documented
+  proper-noun allowlist.
 - **Desktop next-edit suggestions:** opt-in inline next-edit prediction on
   top of the editor workbench. A pure deterministic ranker scores candidate
   locations from recent diff hunks (identifier matches, renames, import ->
