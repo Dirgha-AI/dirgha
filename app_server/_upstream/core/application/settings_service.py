@@ -33,8 +33,15 @@ from app_server._upstream.core.domain.project import TrustState
 from app_server._upstream.core.providers.catalog import known_model_ids, resolve_model_info
 from app_server._upstream.core.providers.registry import PROVIDERS
 
-_ALLOWED_ROOTS = {"agents", "providers", "security", "goal"}
+_ALLOWED_ROOTS = {"agents", "providers", "security", "goal", "editor"}
 _GOAL_FIELDS = {"completionVerifier", "maxRejections"}
+_EDITOR_FIELDS = {"inlineCompletions"}
+_INLINE_COMPLETION_FIELDS = {
+    "enabled",
+    "debounceMs",
+    "latencyBudgetMs",
+    "maxTokens",
+}
 _AGENT_SECTIONS = {"defaults", "planning", "implementation"}
 _AGENT_FIELDS = {
     "connection",
@@ -233,6 +240,7 @@ class SettingsService:
             "agents": config.agents.model_dump(by_alias=True),
             "security": config.security.model_dump(by_alias=True),
             "goal": config.goal.model_dump(by_alias=True),
+            "editor": config.editor.model_dump(by_alias=True),
             "permissionModeExplicit": "permission_mode" in security_fields,
             "userAccessPreset": user_access_preset,
             "projectAccessPreset": project_access_preset,
@@ -273,6 +281,16 @@ class SettingsService:
         goal = patch.get("goal")
         if goal is not None:
             _require_fields(goal, _GOAL_FIELDS, "goal")
+        editor = patch.get("editor")
+        if editor is not None:
+            _require_fields(editor, _EDITOR_FIELDS, "editor")
+            inline = editor.get("inlineCompletions")
+            if inline is not None:
+                _require_fields(
+                    inline,
+                    _INLINE_COMPLETION_FIELDS,
+                    "editor.inlineCompletions",
+                )
         security = patch.get("security")
         if security is not None:
             _require_fields(security, _SECURITY_FIELDS, "security")

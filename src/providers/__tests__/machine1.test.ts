@@ -154,7 +154,7 @@ describe("Machine1Provider", () => {
     expect(prompt).toContain("Be terse.");
     expect(prompt).toContain("<|im_start|>user\nWhat is a CNC machine?<|im_end|>");
     expect(prompt.endsWith("<|im_start|>assistant\n")).toBe(true);
-    expect(prompt).not.toContain("Codex Context");
+    expect(prompt).not.toContain("Dirgha Context");
   });
 
   it("injects ranked Qdrant codex context when a collection exists", async () => {
@@ -191,11 +191,11 @@ describe("Machine1Provider", () => {
       messages: [{ role: "user", content: "industrial CNC lathe cutting metal" }],
     });
     const prompt = promptOf();
-    expect(prompt).toContain("--- Dirgha Codex Context (top matches) ---");
-    expect(prompt).toContain("[Codex: CNC lathe]");
+    expect(prompt).toContain("--- Dirgha Context (top matches) ---");
+    expect(prompt).toContain("[Context: CNC lathe]");
     expect(prompt).toContain("A CNC machine cuts metal.");
-    expect(prompt).not.toContain("[Codex: Pump]");
-    expect(prompt).toContain("--- End Codex Context ---");
+    expect(prompt).not.toContain("[Context: Pump]");
+    expect(prompt).toContain("--- End Context ---");
   });
 
   it("skips retrieval when no keyword is long enough", async () => {
@@ -212,7 +212,7 @@ describe("Machine1Provider", () => {
 
     await collect({ model: "machine1", messages: [{ role: "user", content: "a b c" }] });
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(promptOf()).not.toContain("Codex Context");
+    expect(promptOf()).not.toContain("Dirgha Context");
   });
 
   it("skips tool_result-free roles it cannot express and folds text parts", async () => {

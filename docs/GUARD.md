@@ -1,0 +1,247 @@
+# Dirgha Guard — canonical policy surface
+
+Dirgha Guard (Lokahi) is the one policy-engine surface every Dirgha module
+calls. It evaluates the canonical deny-wins permission rule model, returns a
+deterministic decision with a hashed explain trace, and records decisions in
+a versioned, append-only, hash-chained decision log that is forwarded to the
+existing permission-decision audit writer.
+
+Implementation: `src/safety/guard/` (types, masking, explain, engine,
+decision-log, adapters). CLI: `dirgha guard <check|explain|verify-log>`.
+
+## 1. Canonical decision model
+
+```ts
+import { createGuard } from "./safety/guard/index.js";
+
+const guard = createGuard({ cwd: process.cwd() });
+const decision = guard.check({
+  tool: "shell",
+  action: "exec",
+  target: "rm -rf build",
+  inputs: { command: "rm -rf build" },
+});
+```
+
+### Call shape (`GuardCall`)
+
+| Field | Meaning |
+| --- | --- |
+| `id?` | Optional call id; copied to the log record's `callId`. Excluded from the trace inputs so equivalent calls hash identically. |
+| `tool` | Tool or action name (non-empty string). |
+| `action` | One of `read`, `write`, `edit`, `delete`, `exec`, `network`, `spend`. Unknown values fail closed. |
+| `target` | Security-relevant target: canonical path, command, URL/domain, spend target or tool target (non-empty string). |
+| `inputs?` | Original tool arguments. Masked before entering a trace or log. |
+| `actor?` | Optional principal. Masked in traces and logs. |
+| `metadata?` | Optional call metadata (`critical`, `jurisdiction`, `estimatedSpendUsd`). Masked in traces and logs. |
+
+### Decision shape (`GuardDecision`)
+
+```json
+{
+  "schemaVersion": "dirgha.guard.decision.v1",
+  "effect": "ask",
+  "allowed": true,
+  "requiresApproval": true,
+  "ruleIds": ["exec-danger-force", "exec-default"],
+  "reason": "exec-danger-force, exec-default: potentially destructive command requires explicit approval",
+  "policyVersion": "permission-rules.v1+<16-hex-digest>",
+  "trace": { "schemaVersion": "dirgha.guard.explain.v1", "...": "..." }
+}
+```
+
+- `effect` is `allow | ask | deny`; `allowed` is `effect !== "deny"`;
+  `requiresApproval` is `effect === "ask"`.
+- Precedence is deny-wins and order-independent: any matching `deny` wins,
+  else any matching `ask`, else any matching `allow`, else default-deny.
+  Rule order only chooses which matching rule's reason is displayed.
+- `policyVersion` is a snapshot token: a SHA-256 digest of the canonical rule
+  set (id, action, resource, effect, reason, source, tools, priority,
+  conditions, fail-closed flag). Override with `policyVersion` for golden
+  vectors.
+- Malformed calls, invalid rule files, evaluation errors and audit/log
+  failures fail closed.
+
+### Frozen rule ids
+
+Built-in rule ids (see `BUILTIN_PERMISSION_RULES` in
+`src/safety/permission-rules.ts`):
+
+- `audit-credential-protected`
+- `read-inside-cwd`, `read-outside-cwd`
+- `write-inside-cwd`, `write-outside-cwd`
+- `edit-inside-cwd`, `edit-outside-cwd`
+- `delete`
+- `exec-danger-force`, `exec-default`
+- `network-default`
+
+Synthetic fail-closed ids emitted by Guard:
+
+| Rule id | When |
+| --- | --- |
+| `invalid_permission_rule` | Rule file/rule validation failed; the rule set is fail-closed. |
+| `guard.default_deny` | No rule matched (default-deny). |
+| `guard.invalid_call` | `GuardCall` is missing tool/action/target or has an unknown action. |
+| `guard.evaluation_error` | The engine threw while evaluating. |
+| `guard.audit_unavailable` | Decision-log or decision-audit write failed for an allow/ask decision. |
+
+`GUARD_FROZEN_RULE_IDS` pins this list; changing an id is a schema change.
+
+## 2. Explain contract
+
+`guard.check(call, { explain: "notes" | "fails" | "full" })` (default
+`fails`), or `guard.explain(call, level)`.
+
+| Level | Steps included | Step detail |
+| --- | --- | --- |
+| `notes` | Every evaluated rule (matched + unmatched) plus synthetic steps | Compact: `ruleId`, `action`, `effect`, `matched`, `source` |
+| `fails` | Matched deny/ask steps and synthetic fail-closed steps | Compact |
+| `full` | Every evaluated rule plus synthetic steps | Adds `index`, `resource`, `reason`, masked `inputs` and `observed` call values |
+
+Trace schema (`dirgha.guard.explain.v1`):
+
+| Field | Meaning |
+| --- | --- |
+| `schemaVersion` | `dirgha.guard.explain.v1` |
+| `level` | Requested explain level |
+| `decisiveRuleId` | Deterministic decisive rule id (priority, source rank, rule index, rule id) |
+| `ruleIds` | Sorted winning rule ids (same set as `decision.ruleIds`) |
+| `inputs` | Masked, key-sorted canonical call inputs: `tool`, `action`, `target`, optional `actor`, `input`, `metadata` |
+| `inputsDigest` | `sha256(JCS(inputs))` |
+| `masking` | `{ applied: boolean, redactions: number }` — counts only, never raw values |
+| `steps` | Ordered steps filtered by level |
+| `traceHash` | `sha256(JCS(trace without traceHash and traceId))` |
+| `traceId` | `"sha256:" + sha256(JCS(trace with traceHash))` |
+
+Determinism: no timestamps, no random ids, RFC 8785 canonical JSON (JCS),
+sorted rule ids and inputs. Recomputing `inputsDigest`, `traceHash` and
+`traceId` with `verifyGuardTrace(trace)` must match byte-for-byte; tampering
+returns `inputs_digest_mismatch`, `trace_hash_mismatch` or
+`trace_id_mismatch`.
+
+Masking labels: `[MASKED]` (credential-shaped keys / assignments / bearer),
+`[SECRET]` (credential token shapes), `[EMAIL]`, `[PHONE]`, `[CARD]`
+(Luhn-valid 13–19 digits), `[AADHAAR]`, `[PAN]`, `[OTP]`. Masking is
+recursive, cycle-safe (`[CIRCULAR]`), non-mutating, depth/item capped and
+idempotent.
+
+## 3. Decision-log schema
+
+Schema `dirgha.guard.decision-log.v1`, one JSON object per line, append-only.
+
+| Field | Meaning |
+| --- | --- |
+| `schema` | `dirgha.guard.decision-log.v1` |
+| `v` | `1` |
+| `seq` | Consecutive 0-based line number |
+| `prevHash` | Previous record's `hash`, or `GENESIS` for `seq: 0` |
+| `hash` | `sha256(JCS(record without hash))` |
+| `ts` | ISO-8601 timestamp (injectable clock) |
+| `decisionId` | Decision identifier (injectable for replay/golden tests) |
+| `policyVersion` | Snapshot token from the decision |
+| `module` | Calling module/adapter name |
+| `tool`, `action`, `resource` | Masked call fields |
+| `effect` | `allow | ask | deny` |
+| `ruleIds` | Sorted winning rule ids |
+| `reason` | Masked decision reason |
+| `inputs` | Masked canonical trace inputs |
+| `traceId`, `traceHash` | Link to the explain trace |
+| `masking` | `{ applied, redactions }` — counts only |
+| `sessionId?`, `callId?`, `actor?` | Optional context (actor masked) |
+
+Behaviour (`createGuardDecisionLog`):
+
+- Default file: `DIRGHA_GUARD_LOG` or
+  `~/.dirgha/audit/guard-decisions.jsonl`.
+- Opening an existing file validates the whole chain first; a malformed or
+  tampered log throws `guard_decision_log_invalid` instead of being extended.
+  A valid log resumes at `last.seq + 1` and `prevHash = last.hash`.
+- Each append also writes one `permission_decision` entry through the existing
+  decision-audit writer (`src/safety/decision-audit.ts`), carrying a `guard`
+  link (`schema`, `seq`, `hash`, `prevHash`, `traceId`, `traceHash`,
+  `masking`) so `dirgha audit` sees Guard decisions.
+- Adapters fail closed: if the log or audit write fails, allow/ask decisions
+  downgrade to deny with `guard.audit_unavailable`; deny decisions stay deny.
+- `verifyDecisionLogFile` / `verifyDecisionLogText` /
+  `verifyDecisionLogRecords` check schema, version, contiguous `seq`,
+  `prevHash` linkage, `hash` recomputation, and optional `expectedHead` /
+  `expectedCount`.
+
+Honest limits: the chain is unsigned. A bare hash chain detects edits,
+deletions in the middle, reordering and malformed lines, but any prefix is
+itself a valid chain — pin `expectedHead`/`expectedCount` (or later sign the
+head with the existing Ed25519 trace primitives) to detect tail truncation.
+
+## 4. Adapter guide
+
+Every module uses the same contract (`GuardAdapter<TCall>`):
+
+```ts
+interface GuardAdapter<TCall> {
+  readonly module: string;
+  toGuardCall(call: TCall): GuardCall;
+  check(call: TCall, opts?): GuardDecision;
+  enforce(call: TCall, opts?): Promise<{
+    decision: GuardDecision;
+    logged: boolean;
+    logRecord?: GuardDecisionLogRecord;
+    auditError?: string;
+  }>;
+}
+```
+
+Use `createGuardAdapter({ module, guard, log?, translate })` for a module's
+own call shape, or the in-repo concrete adapters:
+
+| Module | Adapter | Call shape → Guard mapping | Status |
+| --- | --- | --- | --- |
+| Dirgha CLI / runner | `createToolCallGuardAdapter({ guard, log, cwd })` | `ToolCall` → `extractToolIntent` → `GuardCall` (`shell` → `exec`, read/write tools → path actions, `browser`/`gpu_compute` → `network`, `git` → `exec`, Savvy tools handled too) | Concrete, in-repo, tested |
+| Savvy gate | `createSavvyGuardAdapter({ guard, log, cwd })` | MCP `{name, arguments}` for `savvy_*` tools → `ToolCall` → `extractToolIntent` (`savvy_observe/decide/plan/stop` read; `savvy_act/replay` exec) | Concrete, in-repo, tested |
+| MCP tool calls | `createMcpGuardAdapter({ guard, log, cwd })` | MCP `{name, arguments}` → `ToolCall` → `extractToolIntent` | Concrete, in-repo, tested |
+| Machine Mail CaMeL/policy | `createGuardAdapter({ module: "machine-mail", translate, guard })` | Translate send/read/delete intents to `tool: "mail_*"`, `action: "network" | "read" | "delete"`, `target`: recipient/URL/message id, `inputs`: masked headers/body; add CaMeL/policy rules as `createGuard({ rules })` | Contract documented; wiring lives in the Mail module |
+| Sancho safety rules | `createGuardAdapter({ module: "sancho", translate, guard })` | Translate safety screen/approval intents to `tool: "sancho_safety"`, `action: "read" | "write"`, `target`: rule/resource (e.g. `prescription`), `inputs`: masked patient fields; add safety rules as `createGuard({ rules })` (deny-wins) | Contract documented; wiring lives in the Sancho module |
+
+Module-specific rules are ordinary canonical rules passed as `rules` to
+`createGuard`; they merge with built-ins, user and project rules under the
+same deny-wins precedence. Built-in denies cannot be weakened by module rules.
+
+`enforce()` records through the decision log when configured; `check()` is a
+pure, deterministic evaluation.
+
+## 5. CLI
+
+```bash
+dirgha guard check --tool=fs_read --action=read --target=src/index.ts --json
+dirgha guard explain --tool=shell --action=exec --target="rm -rf build" \
+  --input='{"command":"rm -rf build"}' --explain=full --json
+dirgha guard check ... --log=guard-decisions.jsonl
+dirgha guard verify-log guard-decisions.jsonl [--expected-head=<hash>] [--json]
+```
+
+Exit codes:
+
+| Command | 0 | 1 | 2 |
+| --- | --- | --- | --- |
+| `check` / `explain` | `allow` | `ask` or `deny` (including fail-closed log failure) | usage error, invalid `--explain`, invalid `--input` JSON |
+| `verify-log` | valid chain | tampered/invalid chain | missing/unreadable file, bad `--expected-count` |
+
+`check`/`explain` evaluate the canonical permission-rule engine only (built-ins
++ `~/.dirgha/permissions.json` + `.dirgha/permissions.json`); WASM/manifest
+gates stay in the runtime permission engine when a profile enables them.
+With `--log=<file>`, the record is appended to that file and a
+`permission_decision` audit entry is written through the existing audit
+writer; a write failure fails closed.
+
+## 6. Verification
+
+```bash
+npx vitest run src/safety/guard/__tests__/guard.test.ts \
+  src/cli/subcommands/__tests__/guard.test.ts
+npx tsc --noEmit -p tsconfig.json
+```
+
+Covered: deny-wins matrix (including order/source independence, built-in
+denies, invalid rules, malformed calls, default-deny), explain golden vector
+and tamper rejection, masking idempotence/cycle safety, decision-log chain
+resume/tamper rejection, audit handoff, and adapter round-trips (Dirgha CLI,
+MCP, Savvy, module rule contract, fail-closed log/audit failure).

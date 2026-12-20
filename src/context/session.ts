@@ -10,13 +10,24 @@ import { join } from "node:path";
 import { homedir } from "node:os";
 import { createReadStream } from "node:fs";
 import type { Message, UsageTotal } from "../kernel/types.js";
+import type { ProgressLedger } from "./progress-ledger.js";
 import { dbOpenSession, dbAppendMessage, dbCloseSession, dbReadSnapshot } from "../state/db.js";
 
 export type SessionEntry =
   | { type: "message"; ts: string; message: Message }
   | { type: "usage"; ts: string; usage: UsageTotal }
   | { type: "model_change"; ts: string; from: string; to: string }
-  | { type: "compaction"; ts: string; keptFrom: string; summary: string }
+  | {
+      type: "compaction";
+      ts: string;
+      keptFrom: string;
+      summary: string;
+      trigger?: "threshold" | "overflow" | "manual";
+      tokensBefore?: number;
+      tokensAfter?: number;
+      toolSchemaDigest?: string;
+      ledger?: ProgressLedger;
+    }
   | { type: "branch"; ts: string; parentId: string; name: string }
   // Session label used in the terminal title (OSC 0), the future
   // `/sessions` list, and the JSONL filename's display name. The
@@ -51,6 +62,11 @@ export class SessionStore {
   constructor(
     private readonly dir: string = join(homedir(), ".dirgha", "sessions"),
   ) {}
+
+  /** Directory backing this store (one `<id>.jsonl` per session). */
+  get directory(): string {
+    return this.dir;
+  }
 
   async create(id: string): Promise<Session> {
     await this.ensure();
@@ -198,6 +214,25 @@ export function createSessionStore(
   opts: SessionStoreOptions = {},
 ): SessionStore {
   return new SessionStore(opts.directory);
+}
+
+/**
+ * Parse JSONL session content into entries. Invalid lines (including a
+ * partial trailing line left by a crash) are skipped, mirroring replay().
+ * Used by the tree/export readers so they agree with the session replay
+ * semantics on what counts as an entry.
+ */
+export function parseSessionEntries(content: string): SessionEntry[] {
+  const entries: SessionEntry[] = [];
+  for (const line of content.split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      entries.push(JSON.parse(line) as SessionEntry);
+    } catch {
+      continue;
+    }
+  }
+  return entries;
 }
 
 export async function streamJsonl(

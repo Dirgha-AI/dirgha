@@ -54,6 +54,8 @@ export interface TeamDto {
   description: string;
   leadAvatarId: string | null;
   memberCount: number;
+  budgetCents: number;
+  spentCents: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -164,6 +166,8 @@ function toTeamDto(row: Row): TeamDto {
     description: str(row.description),
     leadAvatarId: nullableStr(row.lead_avatar_id),
     memberCount: num(row.member_count),
+    budgetCents: num(row.budget_cents),
+    spentCents: num(row.spent_cents),
     createdAt: str(row.created_at),
     updatedAt: str(row.updated_at),
   };
@@ -189,6 +193,7 @@ export interface CreateTeamInput {
   name: string;
   description: string;
   leadAvatarId: string | null;
+  budgetCents?: number;
   createdBy: string;
   nowIso: string;
 }
@@ -197,8 +202,8 @@ export function createTeam(repo: Repository, input: CreateTeamInput): TeamDto {
   return repo.transaction(() => {
     repo.db
       .prepare(
-        `INSERT INTO avatar_teams (id, workspace_id, name, description, lead_avatar_id, created_by, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO avatar_teams (id, workspace_id, name, description, lead_avatar_id, budget_cents, created_by, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         input.id,
@@ -206,6 +211,7 @@ export function createTeam(repo: Repository, input: CreateTeamInput): TeamDto {
         input.name,
         input.description,
         input.leadAvatarId,
+        input.budgetCents ?? 0,
         input.createdBy,
         input.nowIso,
         input.nowIso,
@@ -227,6 +233,7 @@ export interface UpdateTeamPatch {
   name?: string;
   description?: string;
   leadAvatarId?: string | null;
+  budgetCents?: number;
 }
 
 export function updateTeam(
@@ -237,7 +244,7 @@ export function updateTeam(
   updatedAt: string,
 ): TeamDto | undefined {
   const sets: string[] = ["updated_at = ?"];
-  const params: Array<string | null> = [updatedAt];
+  const params: Array<string | number | null> = [updatedAt];
   if (patch.name !== undefined) {
     sets.push("name = ?");
     params.push(patch.name);
@@ -249,6 +256,10 @@ export function updateTeam(
   if (patch.leadAvatarId !== undefined) {
     sets.push("lead_avatar_id = ?");
     params.push(patch.leadAvatarId);
+  }
+  if (patch.budgetCents !== undefined) {
+    sets.push("budget_cents = ?");
+    params.push(patch.budgetCents);
   }
   params.push(teamId, workspaceId);
   db.prepare(`UPDATE avatar_teams SET ${sets.join(", ")} WHERE id = ? AND workspace_id = ?`).run(...params);
@@ -343,6 +354,51 @@ export function deleteTeamMember(
     .prepare("DELETE FROM avatar_team_members WHERE team_id = ? AND workspace_id = ? AND avatar_id = ?")
     .run(teamId, workspaceId, avatarId);
   return Number(result.changes) > 0;
+}
+
+export interface TeamBudgetRow {
+  id: string;
+  budgetCents: number;
+  spentCents: number;
+}
+
+/** Teams the avatar belongs to that carry a positive spend budget. */
+export function listTeamBudgetsForAvatar(
+  db: DatabaseSync,
+  workspaceId: string,
+  avatarId: string,
+): TeamBudgetRow[] {
+  const rows = db
+    .prepare(
+      `SELECT t.id, t.budget_cents, t.spent_cents
+         FROM avatar_team_members m
+         JOIN avatar_teams t ON t.id = m.team_id AND t.workspace_id = m.workspace_id
+        WHERE m.workspace_id = ? AND m.avatar_id = ? AND t.budget_cents > 0
+        ORDER BY t.created_at ASC, t.rowid ASC`,
+    )
+    .all(workspaceId, avatarId) as Row[];
+  return rows.map((row) => ({
+    id: str(row.id),
+    budgetCents: num(row.budget_cents),
+    spentCents: num(row.spent_cents),
+  }));
+}
+
+export function applyTeamUsage(
+  repo: Repository,
+  workspaceId: string,
+  teamId: string,
+  cents: number,
+  nowIso: string,
+): boolean {
+  const result = repo.db
+    .prepare(
+      `UPDATE avatar_teams
+          SET spent_cents = spent_cents + ?, updated_at = ?
+        WHERE id = ? AND workspace_id = ?`,
+    )
+    .run(cents, nowIso, teamId, workspaceId);
+  return Number(result.changes) === 1;
 }
 
 // ── mentions ────────────────────────────────────────────────────────────────

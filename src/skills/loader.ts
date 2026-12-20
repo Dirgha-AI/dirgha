@@ -18,6 +18,7 @@ import { readFile, readdir, stat } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
+import { isCleanMode } from '../cli/clean-mode.js';
 
 export type SkillPlatform = 'cli' | 'daemon' | 'gateway' | 'acp';
 
@@ -47,6 +48,11 @@ export interface LoadSkillsOptions {
    * which keeps callers that need a strictly empty sandbox deterministic.
    */
   includeBuiltin?: boolean;
+  /**
+   * Clean mode: skip every skill root (user, project, package, builtin).
+   * Defaults to the `DIRGHA_CLEAN` environment flag.
+   */
+  clean?: boolean;
 }
 
 /**
@@ -69,6 +75,7 @@ function resolveBuiltinSkillsRoot(): string | undefined {
 }
 
 export async function loadSkills(opts: LoadSkillsOptions = {}): Promise<Skill[]> {
+  if (opts.clean ?? isCleanMode()) return [];
   const cwd = opts.cwd ?? process.cwd();
   const home = opts.userHome ?? homedir();
   const packageRoots = opts.packageRoots ?? [];

@@ -11,22 +11,42 @@ import { writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { stdout, stderr } from 'node:process';
 import { createSessionStore, type SessionEntry } from '../../context/session.js';
+import {
+  exportSessionHtml,
+  exportSessionJsonl,
+} from '../../observability/session-export.js';
 import { style, defaultTheme } from '../../tui/theme.js';
 import type { Subcommand } from './index.js';
 import type { Message } from '../../kernel/types.js';
 
+const USAGE =
+  'usage: dirgha export-session <id> [path|-] [--format json|jsonl|html] [--no-redact]\n';
+
 export const exportSessionSubcommand: Subcommand = {
   name: 'export-session',
   aliases: ['export'],
-  description: 'Dump a session JSONL to a JSON file (or stdout via -)',
+  description: 'Dump a session to JSON, JSONL or HTML (or stdout via -)',
   async run(argv, ctx): Promise<number> {
     if (argv.includes('--help') || argv.includes('-h') || argv[0] === 'help') {
-      stdout.write('usage: dirgha export-session <id> [path|-]\n');
+      stdout.write(USAGE);
       return 0;
     }
-    const [id, pathArg] = argv;
+    const formatFlag = argv.find((a) => a.startsWith('--format='));
+    const formatIdx = argv.indexOf('--format');
+    const format =
+      formatFlag?.slice('--format='.length) ??
+      (formatIdx >= 0 ? argv[formatIdx + 1] : undefined) ??
+      'json';
+    if (!['json', 'jsonl', 'html'].includes(format)) {
+      stderr.write(`unknown format "${format}"\n${USAGE}`);
+      return 1;
+    }
+    const positional = argv.filter(
+      (a, i) => !a.startsWith('--') && argv[i - 1] !== '--format',
+    );
+    const [id, pathArg] = positional;
     if (!id) {
-      stderr.write('usage: dirgha export-session <id> [path|-]\n');
+      stderr.write(USAGE);
       return 1;
     }
 
@@ -41,13 +61,20 @@ export const exportSessionSubcommand: Subcommand = {
       if (entry.type === 'message') messages.push(entry.message);
     }
 
+    const exportedAt = new Date().toISOString();
     const payload = {
       id,
-      exportedAt: new Date().toISOString(),
+      exportedAt,
       entries,
       messages,
     };
-    const serialized = JSON.stringify(payload, null, 2) + '\n';
+    const redact = !argv.includes('--no-redact');
+    const serialized =
+      format === 'jsonl'
+        ? exportSessionJsonl(entries, { redact })
+        : format === 'html'
+          ? exportSessionHtml(entries, { sessionId: id, exportedAt })
+          : JSON.stringify(payload, null, 2) + '\n';
 
     if (!pathArg || pathArg === '-') {
       stdout.write(serialized);

@@ -27,17 +27,24 @@ Every command prints JSON and exits nonzero on failure.
 
 ## Keys
 
-- Fleet release sealing and verification read `DIRGHA_FLEET_HMAC_KEY` from the
-  environment. Never write the key to a file, argument list, report or repository.
-- Campaign evidence supports HMAC and Ed25519 through the TypeScript API. Use
-  separate signing and verification custody in production.
+- Fleet release sealing and verification use Ed25519 by default. Provide keys via
+  `--private-key` / `--public-key` / `--trust-store` flags or
+  `DIRGHA_FLEET_PRIVATE_KEY(_FILE)`, `DIRGHA_FLEET_PUBLIC_KEY(_FILE)` and
+  `DIRGHA_FLEET_TRUST_STORE`. Never write private keys to reports or repositories.
+- Legacy shared-key HMAC for fleet releases requires explicit
+  `--allow-legacy-hmac` / `allowLegacyHmac: true` and is development-only.
+- Campaign evidence defaults to Ed25519 through the TypeScript API and CLI;
+  unsigned `unsigned-dev` requires explicit opt-in. Use separate signing and
+  verification custody in production and rotate keys through the trust store.
 
 ## Evidence
 
 - Store campaign bundles, conformance reports and certification records in an
   access-controlled artifact store.
-- Verify before trusting: `dirgha lab verify <evidence.json>`.
-- Unsigned development evidence is for development only.
+- Verify before trusting: `dirgha lab verify <evidence.json> --public-key <pem>`
+  (or `--trust-store <file>`), or `dirgha-lab-verify auto <artifact>`.
+- Unsigned development evidence is rejected unless `--allow-unsigned` /
+  `allowUnsigned: true` is explicitly supplied; it is for development only.
 
 ## Update and rollback
 
@@ -66,8 +73,8 @@ No command in this runbook contacts real hardware or the network.
 | `lab` command missing | Installed version too old; upgrade. |
 | SDK not built in a source checkout | `npm run build:lab-sdk`. |
 | SBOM check fails after adding a package | `npm run lab:sbom` then check. |
-| Fleet seal refuses | `DIRGHA_FLEET_HMAC_KEY` is unset. |
-| Evidence verification fails | Bundle was tampered with or is signed with a different key. |
+| Fleet seal refuses | Ed25519 private key env/flag is unset or invalid (legacy HMAC also needs `--allow-legacy-hmac`). |
+| Evidence verification fails | Bundle was tampered with, unsigned without opt-in, or signed with a different/revoked key. |
 
 ## Support boundary
 
