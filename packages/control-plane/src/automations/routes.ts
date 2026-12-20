@@ -17,6 +17,7 @@ import { requireCsrf, requireIdentity, requireWorkspaceRole, safeEqualHex } from
 import type { Router } from "../http/router.ts";
 import { decryptSecret, encryptSecret, newId, randomToken, sha256Hex } from "../lib/crypto.ts";
 import { avatarById } from "../avatars/store.ts";
+import { publishWorkspaceEvent } from "../shared-projects/events.ts";
 import { ROLE_RANK } from "../types.ts";
 import { commitRelayLegSpendForRun, releaseRelayLegSpendForRun } from "../avatars/relay-store.ts";
 import { nextRunAt, validateSchedule, type AutomationTriggerType } from "./schedule.ts";
@@ -460,7 +461,9 @@ export function registerAutomationRoutes(router: Router, _ctx: AppContext): void
 
     if (!idempotencyKey) {
       const run = request.repo.transaction(createRows);
-      return { status: 202, body: { run: automationRunDto(run) } };
+      const dto = automationRunDto(run);
+      publishWorkspaceEvent(request, "run.updated", workspaceId, dto);
+      return { status: 202, body: { run: dto } };
     }
 
     const result = durable(() =>
@@ -475,10 +478,14 @@ export function registerAutomationRoutes(router: Router, _ctx: AppContext): void
     );
     const run = automationRunByIdInWorkspace(request.repo, workspaceId, result.result.runId);
     if (!run) throw notFound("Automation run not found");
+    const dto = automationRunDto(run);
+    if (!result.replayed) {
+      publishWorkspaceEvent(request, "run.updated", workspaceId, dto);
+    }
     return {
       status: result.replayed ? 200 : 202,
       ...(result.replayed ? { headers: { "idempotent-replay": "true" } } : {}),
-      body: { run: automationRunDto(run) },
+      body: { run: dto },
     };
   });
 
@@ -519,7 +526,9 @@ export function registerAutomationRoutes(router: Router, _ctx: AppContext): void
       });
     if (!idempotencyKey) {
       const run = createHookRun();
-      return { status: 202, body: { run: automationRunDto(run) } };
+      const dto = automationRunDto(run);
+      publishWorkspaceEvent(request, "run.updated", automation.workspaceId, dto);
+      return { status: 202, body: { run: dto } };
     }
     const result = durable(() =>
       runIdempotentSync(request.repo, {
@@ -533,6 +542,9 @@ export function registerAutomationRoutes(router: Router, _ctx: AppContext): void
     );
     const run = automationRunByIdInWorkspace(request.repo, automation.workspaceId, result.result.runId);
     if (!run) throw notFound("Automation run not found");
+    if (!result.replayed) {
+      publishWorkspaceEvent(request, "run.updated", automation.workspaceId, automationRunDto(run));
+    }
     return {
       status: result.replayed ? 200 : 202,
       ...(result.replayed ? { headers: { "idempotent-replay": "true" } } : {}),
@@ -825,7 +837,9 @@ export function registerAutomationRoutes(router: Router, _ctx: AppContext): void
       }),
     );
     if (!result) return { body: { run: null } };
-    return { body: { run: automationRunDto(result.run), leaseToken: result.leaseToken } };
+    const dto = automationRunDto(result.run);
+    publishWorkspaceEvent(request, "run.updated", workspaceId, dto);
+    return { body: { run: dto, leaseToken: result.leaseToken } };
   });
 
   router.post("/api/v1/workspaces/:wid/automation-runs/:rid/heartbeat", async (request) => {
@@ -922,7 +936,9 @@ export function registerAutomationRoutes(router: Router, _ctx: AppContext): void
         );
       }
     }
-    return { body: { run: automationRunDto(run) } };
+    const dto = automationRunDto(run);
+    publishWorkspaceEvent(request, "run.updated", workspaceId, dto);
+    return { body: { run: dto } };
   });
 
   // Idempotent step memoization: a duplicate Idempotency-Key returns the prior
@@ -948,6 +964,10 @@ export function registerAutomationRoutes(router: Router, _ctx: AppContext): void
         nowIso: request.now().toISOString(),
       }),
     );
+    const run = automationRunByIdInWorkspace(request.repo, workspaceId, request.params.rid as string);
+    if (run) {
+      publishWorkspaceEvent(request, "run.updated", workspaceId, automationRunDto(run));
+    }
     return {
       status: 200,
       ...(outcome.replayed ? { headers: { "idempotent-replay": "true" } } : {}),

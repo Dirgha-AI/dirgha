@@ -1160,6 +1160,15 @@ Permission-rule and mode-enforcement hardening slice.
 
 ### Added
 
+- Shared projects / multiplayer for Avatars: workspace-scoped shared project
+  snapshot (members and roles, active runs with Avatar/relay labels, pending
+  approvals, recent comments, active presence), threaded comments on runs and
+  steps with author edit/delete rules, queued steer messages for active
+  Avatar/relay runs with a delivery acknowledgement hook, and presence
+  heartbeats with TTL expiry. Mutations publish `comment.created`,
+  `steer.queued`, `presence.updated` and `run.updated` to the existing durable
+  event journal and SSE stream with `Last-Event-ID` replay, and write to an
+  append-only audit log. Documented in `docs/SHARED-PROJECTS.md`.
 - Lab operations console report viewer: `/api/report` artifact adapter for
   campaign evidence bundles, protocols and generic artifacts; evidence report
   with receipt summary, attached artifacts and ordered campaign/run timeline;
