@@ -1464,6 +1464,19 @@ and sound alerts. Evidence artifacts live in `docs/validation/evidence/cli/`
   manifest/completion drift tests, and root `tsc --noEmit -p tsconfig.json`
   pass.
 
+## [Unreleased]
+
+### Added
+
+- **Swarm observability & spend:** `GET /api/v1/workspaces/:wid/avatar-observability`
+  snapshot and admin-only `/export?format=json|csv` cost ledger/audit export,
+  with per-swarm/team/Avatar/step cost, budget status (cap/used/remaining/
+  exceeded), stop reasons (budget, target, max legs), latency/SLA summary,
+  exact ledger reconciliation, and recursive secret redaction. See
+  `docs/SWARM-OBSERVABILITY.md`.
+- Targeted tests for ledger reconciliation, budget math, stop reasons,
+  JSON/CSV export, redaction/no secret leakage, RBAC and workspace scoping.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.
