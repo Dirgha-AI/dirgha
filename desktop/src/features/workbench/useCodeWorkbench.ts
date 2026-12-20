@@ -18,6 +18,16 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+export interface EditorTab {
+  path: string;
+  file: FileContent;
+  draft: string;
+}
+
+export function isTabDirty(tab: EditorTab): boolean {
+  return tab.draft !== tab.file.content;
+}
+
 interface CodeWorkbenchState {
   entries: FileEntry[];
   entriesTruncated: boolean;
@@ -25,8 +35,8 @@ interface CodeWorkbenchState {
   diffs: FileDiff[];
   tests: TestCommand[];
   lastTestRun: MethodResults["test/run"] | null;
-  file: FileContent | null;
-  draft: string;
+  tabs: EditorTab[];
+  activePath: string | null;
   loading: boolean;
   error: string | null;
   gitError: string | null;
@@ -34,9 +44,16 @@ interface CodeWorkbenchState {
 }
 
 export interface CodeWorkbenchController extends CodeWorkbenchState {
+  /** The active tab's file and draft, kept for single-editor consumers. */
+  file: FileContent | null;
+  draft: string;
+  activeTab: EditorTab | null;
   refresh(): Promise<void>;
   openFile(path: string): Promise<void>;
+  selectTab(path: string): void;
+  closeTab(path: string): void;
   setDraft(value: string): void;
+  revertDraft(): void;
   saveFile(): Promise<void>;
   runTest(turnId: string, commandId: string): Promise<void>;
   discardChange(file: FileDiff): Promise<void>;
@@ -51,8 +68,8 @@ const initialState: CodeWorkbenchState = {
   diffs: [],
   tests: [],
   lastTestRun: null,
-  file: null,
-  draft: "",
+  tabs: [],
+  activePath: null,
   loading: false,
   error: null,
   gitError: null,
@@ -68,7 +85,7 @@ export function useCodeWorkbench(
   const workspacePath = thread?.workspacePath ?? null;
   const activeThreadId = useRef<string | null>(threadId);
   const refreshGeneration = useRef(0);
-  const fileGeneration = useRef(0);
+  const workspaceGeneration = useRef(0);
   activeThreadId.current = threadId;
 
   const refresh = useCallback(async () => {
@@ -118,15 +135,19 @@ export function useCodeWorkbench(
   }, [runtime, threadId]);
 
   useEffect(() => {
+    workspaceGeneration.current += 1;
     setState(initialState);
-    fileGeneration.current += 1;
     void refresh();
   }, [refresh, workspacePath]);
 
   const openFile = useCallback(
     async (path: string) => {
       if (!threadId) return;
-      const generation = ++fileGeneration.current;
+      if (state.tabs.some((tab) => tab.path === path)) {
+        setState((current) => ({ ...current, activePath: path, error: null }));
+        return;
+      }
+      const generation = workspaceGeneration.current;
       setState((current) => ({ ...current, loading: true, error: null }));
       try {
         const result = await runtime.request("file/read", {
@@ -135,20 +156,32 @@ export function useCodeWorkbench(
           maxBytes: 128 * 1024,
         });
         if (
-          generation !== fileGeneration.current ||
+          generation !== workspaceGeneration.current ||
           activeThreadId.current !== threadId
         ) {
           return;
         }
-        setState((current) => ({
-          ...current,
-          file: result.file,
-          draft: result.file.content,
-          loading: false,
-        }));
+        setState((current) => {
+          if (current.tabs.some((tab) => tab.path === result.file.path)) {
+            return { ...current, activePath: result.file.path, loading: false };
+          }
+          return {
+            ...current,
+            tabs: [
+              ...current.tabs,
+              {
+                path: result.file.path,
+                file: result.file,
+                draft: result.file.content,
+              },
+            ],
+            activePath: result.file.path,
+            loading: false,
+          };
+        });
       } catch (error) {
         if (
-          generation !== fileGeneration.current ||
+          generation !== workspaceGeneration.current ||
           activeThreadId.current !== threadId
         ) {
           return;
@@ -160,39 +193,99 @@ export function useCodeWorkbench(
         }));
       }
     },
-    [runtime, threadId],
+    [runtime, state.tabs, threadId],
   );
 
+  const selectTab = useCallback((path: string) => {
+    setState((current) =>
+      current.tabs.some((tab) => tab.path === path)
+        ? { ...current, activePath: path, error: null }
+        : current,
+    );
+  }, []);
+
+  const closeTab = useCallback((path: string) => {
+    setState((current) => {
+      const index = current.tabs.findIndex((tab) => tab.path === path);
+      if (index === -1) return current;
+      const tabs = current.tabs.filter((tab) => tab.path !== path);
+      const activePath =
+        current.activePath === path
+          ? (tabs[Math.min(index, tabs.length - 1)]?.path ?? null)
+          : current.activePath;
+      return { ...current, tabs, activePath };
+    });
+  }, []);
+
+  const setDraft = useCallback((value: string) => {
+    setState((current) => {
+      if (!current.activePath) return current;
+      return {
+        ...current,
+        tabs: current.tabs.map((tab) =>
+          tab.path === current.activePath ? { ...tab, draft: value } : tab,
+        ),
+      };
+    });
+  }, []);
+
+  const revertDraft = useCallback(() => {
+    setState((current) => {
+      if (!current.activePath) return current;
+      return {
+        ...current,
+        tabs: current.tabs.map((tab) =>
+          tab.path === current.activePath
+            ? { ...tab, draft: tab.file.content }
+            : tab,
+        ),
+      };
+    });
+  }, []);
+
   const saveFile = useCallback(async () => {
-    if (!threadId || !state.file || state.file.truncated) return;
-    const generation = ++fileGeneration.current;
-    const filePath = state.file.path;
-    const savedDraft = state.draft;
+    if (!threadId) return;
+    const tab = state.tabs.find(
+      (candidate) => candidate.path === state.activePath,
+    );
+    if (!tab || tab.file.truncated) return;
+    const generation = workspaceGeneration.current;
+    const filePath = tab.path;
+    const savedDraft = tab.draft;
     setState((current) => ({ ...current, loading: true, error: null }));
     try {
       const result = await runtime.request("file/write", {
         threadId,
         path: filePath,
         content: savedDraft,
-        expectedSha256: state.file.sha256,
+        expectedSha256: tab.file.sha256,
       });
       if (
-        generation !== fileGeneration.current ||
+        generation !== workspaceGeneration.current ||
         activeThreadId.current !== threadId
       ) {
         return;
       }
       setState((current) => ({
         ...current,
-        file: result.file,
-        draft:
-          current.draft === savedDraft ? result.file.content : current.draft,
         loading: false,
+        tabs: current.tabs.map((candidate) =>
+          candidate.path === filePath
+            ? {
+                ...candidate,
+                file: result.file,
+                draft:
+                  candidate.draft === savedDraft
+                    ? result.file.content
+                    : candidate.draft,
+              }
+            : candidate,
+        ),
       }));
       await refresh();
     } catch (error) {
       if (
-        generation !== fileGeneration.current ||
+        generation !== workspaceGeneration.current ||
         activeThreadId.current !== threadId
       ) {
         return;
@@ -203,7 +296,7 @@ export function useCodeWorkbench(
         error: errorMessage(error),
       }));
     }
-  }, [refresh, runtime, state.draft, state.file, threadId]);
+  }, [refresh, runtime, state.activePath, state.tabs, threadId]);
 
   const runTest = useCallback(
     async (turnId: string, commandId: string) => {
@@ -305,12 +398,21 @@ export function useCodeWorkbench(
     [refresh, runtime, threadId],
   );
 
+  const activeTab =
+    state.tabs.find((tab) => tab.path === state.activePath) ?? null;
+
   return useMemo(
     () => ({
       ...state,
+      file: activeTab?.file ?? null,
+      draft: activeTab?.draft ?? "",
+      activeTab,
       refresh,
       openFile,
-      setDraft: (draft: string) => setState((current) => ({ ...current, draft })),
+      selectTab,
+      closeTab,
+      setDraft,
+      revertDraft,
       saveFile,
       runTest,
       discardChange,
@@ -318,13 +420,18 @@ export function useCodeWorkbench(
       resolveWorktree,
     }),
     [
+      activeTab,
+      closeTab,
       createWorktree,
       discardChange,
       openFile,
       refresh,
       resolveWorktree,
+      revertDraft,
       runTest,
       saveFile,
+      selectTab,
+      setDraft,
       state,
     ],
   );

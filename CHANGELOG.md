@@ -124,6 +124,21 @@
   (`src/__tests__/tui-render-perf.test.ts`,
   `src/__tests__/markdown-incremental.test.ts`).
 
+## [Unreleased] - 2026-12-19
+
+### Added
+
+- Desktop editor workbench v2: multi-tab Monaco editor with per-tab dirty
+  indicators, confirm-on-close for unsaved tabs, tab switching and reopen from
+  the Inspector file tree, breadcrumb path, explicit Save/Discard backed by
+  `file/write`, and a read-only banner that disables edits for untrusted
+  folders. Monaco stays lazy-loaded.
+
+### Verified
+
+- Targeted desktop tests for the workbench hook, Inspector, FilesPanel and
+  SidePane pass (22 tests); `npx tsc --noEmit` passes.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.
