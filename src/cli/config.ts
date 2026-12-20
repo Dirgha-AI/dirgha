@@ -11,6 +11,10 @@ import { createInterface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
 import { migrateDeprecatedModel } from "../intelligence/prices.js";
 import {
+  sanitizeRoleModels,
+  type RoleModelMap,
+} from "../intelligence/role-models.js";
+import {
   DEFAULT_MODULES_CONFIG,
   isValidLokahiMode,
   isValidProfile,
@@ -18,6 +22,7 @@ import {
   type ModulesConfig,
 } from "../safety/modules-config.js";
 import type { HooksConfig } from "../hooks/lifecycle.js";
+import type { PermissionRule } from "../safety/permission-rules.js";
 
 export interface DirghaConfig {
   /** Config schema version. Bumped on breaking changes. Current: 1. */
@@ -25,6 +30,13 @@ export interface DirghaConfig {
   model: string;
   cheapModel: string;
   summaryModel: string;
+  /**
+   * Optional per-role model overrides. Supported roles: planner, writer,
+   * reviewer. Any role without an entry falls back to `model`. The agent loop
+   * runs the writer role, compaction summaries use planner, and `/review`
+   * uses reviewer. See docs/architecture/AVATARS-RELAYS.md for honest limits.
+   */
+  roleModels?: RoleModelMap;
   maxTurns: number;
   temperature?: number;
   thinking?: "off" | "low" | "medium" | "high";
@@ -40,6 +52,12 @@ export interface DirghaConfig {
    * stock experience is unchanged.
    */
   vimMode?: boolean;
+  /**
+   * Decorative TUI animations (spinner cycling, pulsing indicators).
+   * Defaults to true. Set false (or DIRGHA_REDUCE_MOTION=1) to render a
+   * static spinner and disable motion while streaming.
+   */
+  animations?: boolean;
   /**
    * TUI colour palette. Defaults to 'readable'. Users switch via /theme at
    * runtime; the preference is persisted to ~/.dirgha/config.json.
@@ -204,6 +222,17 @@ export interface DirghaConfig {
    * `src/mcp/savvy-mcp.ts` rather than the merged project config.
    */
   savvy?: { enabled?: boolean };
+  /**
+   * Permission posture. `rules` are canonical action/resource/effect rules
+   * (deny-wins; built-in denies cannot be weakened). `writableRoots` narrows
+   * filesystem writes; an empty list means the session cwd. `autoAccept`
+   * is a session-only convenience and is never persisted by slash commands.
+   */
+  permissions?: {
+    rules?: PermissionRule[];
+    writableRoots?: string[];
+    autoAccept?: boolean;
+  };
 }
 
 const CURRENT_SCHEMA = 1;
@@ -221,11 +250,13 @@ export const DEFAULT_CONFIG: DirghaConfig = {
   compaction: { triggerTokens: 120_000, preserveLastTurns: 6 },
   telemetry: { enabled: false },
   kbAutoInject: true,
+  animations: true,
   alternateBuffer: false,
   sandbox: "off",
   sandboxNetworkAllowed: false,
   profile: "developer",
   modules: structuredClone(DEFAULT_MODULES_CONFIG),
+  permissions: { rules: [], writableRoots: [], autoAccept: false },
 };
 
 // ── Trust store for project-level config ──────────────────────────────
@@ -406,6 +437,31 @@ function readEnvOverrides(): Partial<DirghaConfig> {
   if (process.env.DIRGHA_MAX_TURNS)
     out.maxTurns = Number.parseInt(process.env.DIRGHA_MAX_TURNS, 10);
   if (process.env.DIRGHA_SHOW_THINKING === "1") out.showThinking = true;
+  const animationsEnv = process.env.DIRGHA_ANIMATIONS?.trim().toLowerCase();
+  if (
+    animationsEnv === "0" ||
+    animationsEnv === "false" ||
+    animationsEnv === "off" ||
+    animationsEnv === "no"
+  ) {
+    out.animations = false;
+  } else if (
+    animationsEnv === "1" ||
+    animationsEnv === "true" ||
+    animationsEnv === "on" ||
+    animationsEnv === "yes"
+  ) {
+    out.animations = true;
+  }
+  const reduceMotionEnv = process.env.DIRGHA_REDUCE_MOTION?.trim().toLowerCase();
+  if (
+    reduceMotionEnv === "1" ||
+    reduceMotionEnv === "true" ||
+    reduceMotionEnv === "on" ||
+    reduceMotionEnv === "yes"
+  ) {
+    out.animations = false;
+  }
   const modeEnv = process.env.DIRGHA_MODE;
   if (
     modeEnv &&
@@ -553,6 +609,22 @@ function validate(cfg: DirghaConfig): void {
   }
   if (typeof cfg.sandboxNetworkAllowed !== "boolean") {
     cfg.sandboxNetworkAllowed = false;
+  }
+  if (cfg.roleModels !== undefined) {
+    cfg.roleModels = sanitizeRoleModels(cfg.roleModels, (message) => {
+      process.stderr.write(`[dirgha] warn: ${message}\n`);
+    });
+  }
+  if (!cfg.permissions || typeof cfg.permissions !== "object") {
+    cfg.permissions = { rules: [], writableRoots: [], autoAccept: false };
+  } else {
+    if (!Array.isArray(cfg.permissions.rules)) cfg.permissions.rules = [];
+    if (!Array.isArray(cfg.permissions.writableRoots)) {
+      cfg.permissions.writableRoots = [];
+    }
+    if (typeof cfg.permissions.autoAccept !== "boolean") {
+      cfg.permissions.autoAccept = false;
+    }
   }
 }
 

@@ -13,7 +13,7 @@ import type { ToolCall } from '../kernel/types.js';
 
 export interface PermissionCheck {
   tool: string;
-  action: 'read' | 'write' | 'exec' | 'delete' | 'network';
+  action: 'read' | 'write' | 'edit' | 'exec' | 'delete' | 'network';
   target: string;
   /**
    * Caller-supplied S2 criticality, when it already extracted the real intent
@@ -27,6 +27,8 @@ export interface PermissionDecision {
   allowed: boolean;
   reason: string;
   requiresApproval: boolean;
+  /** Matching rule ids from the canonical deny-wins engine, when available. */
+  ruleIds?: string[];
 }
 
 export interface PermissionEngine {
@@ -46,9 +48,10 @@ export class DefaultPermissionEngine implements PermissionEngine {
           ? { allowed: true, reason: 'read inside cwd', requiresApproval: false }
           : { allowed: true, reason: 'read outside cwd', requiresApproval: true };
       case 'write':
+      case 'edit':
         return insideCwd
-          ? { allowed: true, reason: 'write inside cwd', requiresApproval: true }
-          : { allowed: true, reason: 'write outside cwd', requiresApproval: true };
+          ? { allowed: true, reason: `${req.action} inside cwd`, requiresApproval: true }
+          : { allowed: true, reason: `${req.action} outside cwd`, requiresApproval: true };
       case 'delete':
         return { allowed: true, reason: 'delete', requiresApproval: true };
       case 'exec':

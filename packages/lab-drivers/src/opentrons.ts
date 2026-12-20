@@ -22,9 +22,19 @@ import {
   sanitizeMetadata,
   type HttpJsonTransport,
 } from "./transport.js";
+import {
+  cloneDescriptors,
+  type DriverCapabilityDescriptor,
+  type DriverConnectionState,
+  type DriverConnectionStatus,
+  type DriverStatus,
+  type LabDriverAdapter,
+} from "./adapter.js";
 
 export const OPENTRONS_INSTRUMENT_ID = "opentrons-flex";
 export const SHADOW_MODE_NO_ACTUATION = "SHADOW_MODE_NO_ACTUATION";
+/** Named refusal until protocol execution receives a separate safety review. */
+export const OPENTRONS_RUN_PROTOCOL_REFUSAL = "RUN_PROTOCOL_UNSUPPORTED";
 
 export type OpentronsMode = Extract<DriverMode, "shadow" | "supervised">;
 
@@ -100,8 +110,9 @@ function capability(model: "Opentrons Flex" | "OT-2", instrumentId: string): Lab
   };
 }
 
-export class OpentronsDriver implements LabDriver {
+export class OpentronsDriver implements LabDriverAdapter {
   readonly name = "opentrons";
+  readonly adapter = "opentrons";
   readonly mode: OpentronsMode;
   readonly instrumentId: string;
   readonly runId?: string;
@@ -110,6 +121,8 @@ export class OpentronsDriver implements LabDriver {
   private readonly transport: HttpJsonTransport;
   private readonly configuredCalibration?: CalibrationRecord;
   private stoppedLocally = false;
+  private connectionState: DriverConnectionState = "disconnected";
+  private connectionMessage = "not connected";
 
   constructor(options: OpentronsDriverOptions) {
     const url = assertSafeHttpUrl(options.base_url);
@@ -126,6 +139,61 @@ export class OpentronsDriver implements LabDriver {
       if (options.calibration.instrument_id !== this.instrumentId) throw new TypeError("Calibration instrument_id does not match driver");
       this.configuredCalibration = structuredClone(options.calibration);
     }
+  }
+
+  private connectionStatus(): DriverConnectionStatus {
+    return {
+      state: this.connectionState,
+      adapter: this.adapter,
+      mode: this.mode,
+      instrument_id: this.instrumentId,
+      kind: "opentrons",
+      message: this.connectionMessage,
+      shadow: this.mode === "shadow",
+      checked_at: new Date().toISOString(),
+    };
+  }
+
+  async connect(): Promise<DriverConnectionStatus> {
+    if (this.mode === "shadow") {
+      this.connectionState = "connected";
+      this.connectionMessage = "shadow mode: no transport contacted";
+      return this.connectionStatus();
+    }
+    try {
+      await this.identify();
+      await this.health();
+      this.connectionState = "connected";
+      this.connectionMessage = "Opentrons API connected";
+    } catch (error) {
+      this.connectionState = "unavailable";
+      this.connectionMessage = String(sanitizeMetadata(error instanceof Error ? error.message : "Opentrons API unavailable"));
+    }
+    return this.connectionStatus();
+  }
+
+  async status(): Promise<DriverStatus> {
+    const capabilityHealth = this.mode === "shadow"
+      ? "healthy"
+      : this.connectionState === "connected"
+        ? "healthy"
+        : this.connectionState === "unavailable"
+          ? "unavailable"
+          : "unknown";
+    return {
+      ...this.connectionStatus(),
+      capability_health: capabilityHealth,
+      action_count: this.capabilities().actions.length,
+    };
+  }
+
+  async disconnect(): Promise<void> {
+    this.connectionState = "disconnected";
+    this.connectionMessage = "disconnected";
+  }
+
+  descriptors(): readonly DriverCapabilityDescriptor[] {
+    return cloneDescriptors(this.capabilities().actions);
   }
 
   async identify(): Promise<OpentronsIdentity> {
@@ -225,7 +293,7 @@ export class OpentronsDriver implements LabDriver {
       return this.failure(SHADOW_MODE_NO_ACTUATION, "Shadow mode never actuates hardware; no request was sent.");
     }
     if (action.capability === "run_protocol") {
-      return this.failure("RUN_PROTOCOL_UNSUPPORTED", "run_protocol is not supported for execution in supervised MVP.");
+      return this.failure(OPENTRONS_RUN_PROTOCOL_REFUSAL, "run_protocol is refused until separately reviewed; no request was sent.");
     }
     if (action.capability !== "safety_stop") {
       return this.failure("UNSUPPORTED_CAPABILITY", `Supervised execution supports only safety_stop, not ${action.capability}.`);

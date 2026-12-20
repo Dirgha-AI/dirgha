@@ -31,7 +31,7 @@ describe('cli', () => {
 
     const providers = await runCli(['providers'], { file });
     assert.equal(providers.status, 0, providers.stderr);
-    assert.equal(JSON.parse(providers.stdout).length, 15);
+    assert.equal(JSON.parse(providers.stdout).length, 19);
 
     const search = await runCli(['search', 'send', 'email'], { file });
     assert.equal(search.status, 0, search.stderr);

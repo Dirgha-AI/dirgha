@@ -17,10 +17,11 @@ Build the TypeScript once, then start the console against an artifact root:
 
 ```sh
 npx tsc -p packages/lab-console/tsconfig.json
-node packages/lab-console/dist/packages/lab-console/src/cli.js D:/lab-artifacts
+node packages/lab-console/dist/packages/lab-console/src/cli.js D:/lab-artifacts --public-key ./public.pem
 
-# optional: a fixed port or the IPv6 loopback
-node packages/lab-console/dist/packages/lab-console/src/cli.js D:/lab-artifacts --port 7317 --host ::1
+# optional: a fixed port, IPv6 loopback, trust store, or development-only unsigned opt-in
+node packages/lab-console/dist/packages/lab-console/src/cli.js D:/lab-artifacts --port 7317 --host ::1 --trust-store ./trust-store.json
+node packages/lab-console/dist/packages/lab-console/src/cli.js D:/lab-artifacts --allow-unsigned
 ```
 
 The CLI prints the URL it is listening on. `--port 0` (the default) asks the
@@ -31,7 +32,12 @@ Programmatic use:
 ```ts
 import { createConsoleServer } from "@dirgha/lab-console";
 
-const console = await createConsoleServer({ root: "D:/lab-artifacts", port: 0 });
+const console = await createConsoleServer({
+  root: "D:/lab-artifacts",
+  port: 0,
+  publicKey, // or trustStore
+  // allowUnsigned: true, // explicit development-only opt-in
+});
 console.log(console.url); // http://127.0.0.1:<port>
 // ...
 await console.close();
@@ -68,9 +74,12 @@ Unknown routes return a JSON `404`. Error bodies share one shape:
 
 `/api/evidence` uses the same path rules, then returns `404` unless the path is
 a scanned artifact whose schema is `dirgha.lab.campaign-bundle/1`. Bundles are
-verified with `verifyCampaignBundle(bundle, { allowUnsigned: true })`. A
-tampered bundle still returns HTTP `200`; the envelope `ok` reports that the
-request succeeded, while `verified` reports the verification decision:
+verified with Ed25519 using the configured `publicKey` or `trustStore`.
+Unsigned `unsigned-dev` bundles are rejected by default; pass
+`allowUnsigned: true` (CLI `--allow-unsigned`) only for explicit
+development-only acceptance. A tampered bundle still returns HTTP `200`; the
+envelope `ok` reports that the request succeeded, while `verified` reports the
+verification decision:
 
 ```json
 {
@@ -93,7 +102,7 @@ emoji or external assets.
 - **Artifact inventory** renders the scanned artifacts in a table with path,
   category, schema, size and an evidence column. Rows in the
   `campaign-bundle` category call `/api/evidence` and display the verification
-  status (`verified (unsigned-dev)`, `failed (n errors)` or `unavailable`).
+  status (`verified (ed25519-v1)`, `verified (unsigned-dev, development-only)`, `failed (n errors)` or `unavailable`).
 - A path filter and a category filter narrow the table without another scan
   request; evidence results are cached per path for the session.
 
@@ -144,6 +153,9 @@ and are validated at startup.
   file access.
 - **No secrets handling.** The console does not redact artifact contents. Point
   it only at directories that are safe to display.
+- **Evidence trust policy.** Unsigned evidence is rejected unless the operator
+  explicitly passes `allowUnsigned: true` / `--allow-unsigned`; signed evidence
+  requires a configured Ed25519 public key or trust store.
 
 ## What it deliberately does not do
 
