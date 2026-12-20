@@ -36,6 +36,8 @@ export interface CampaignReceipt {
     readonly scheme: CampaignSignatureScheme;
     readonly signature: string | null;
     readonly issued_at: string;
+    /** Optional trust-store key identifier bound into the signature. */
+    readonly key_id?: string;
 }
 export interface CampaignEvidenceBundle {
     readonly schema: typeof CAMPAIGN_BUNDLE_SCHEMA;

@@ -33,7 +33,7 @@ export function GeneralSection(props: SettingsSectionProps) {
       />
       <LanguageCard />
       <AppearanceSettings />
-      <SavvySettings />
+      <SavvySettings runtime={runtime} />
       <ServiceCard runtime={runtime} />
       <UpdatesCard runtime={runtime} />
       <DiagnosticsCard runtime={runtime} project={project} />

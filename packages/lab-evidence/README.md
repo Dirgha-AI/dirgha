@@ -19,13 +19,13 @@ evidence.attachArtifact({
   uri: "file:///offline/raw.bin",
   media_type: "application/octet-stream",
 });
-evidence.seal({ scheme: "hmac-sha256-dev", key: process.env.LAB_HMAC_KEY! });
+evidence.seal({ scheme: "ed25519-v1", key: process.env.LAB_ED25519_PRIVATE_KEY_PEM!, keyId: "2026-q4" });
 
 const bundle = evidence.toBundle();
 const result = verifyCampaignBundle(bundle, {
-  hmacKey: process.env.LAB_HMAC_KEY!,
+  publicKey: process.env.LAB_ED25519_PUBLIC_KEY_PEM!,
 });
-// { ok: true, trust: "hmac-sha256-dev", errors: [] }
+// { ok: true, trust: "ed25519-v1", errors: [] }
 ```
 
 `append` and `attachArtifact` throw after sealing. `seal` is single-use, and
@@ -37,18 +37,27 @@ silently coerced.
 
 | Scheme | Signing key | Verification key |
 |---|---|---|
-| `unsigned-dev` | none | none; requires `allowUnsigned: true` |
-| `hmac-sha256-dev` | non-empty string or `Uint8Array` | same key type |
-| `ed25519-v1` | private `CryptoKey` or PKCS#8 PEM | public `CryptoKey` or SPKI PEM |
+| `ed25519-v1` (default) | private `CryptoKey`, PKCS#8 PEM or KeyObject | public `CryptoKey`, SPKI PEM or KeyObject; or `trustStore` |
+| `hmac-sha256-dev` (legacy dev) | non-empty string or `Uint8Array` | same key type |
+| `unsigned-dev` (explicit dev opt-in) | none | none; requires `allowUnsigned: true` |
 
-HMAC signatures are lowercase hexadecimal SHA-256. Ed25519 signatures are
-canonical base64 for exactly 64 bytes. Missing, empty, wrong-role, wrong-type,
-and invalid keys fail closed. Unsigned opt-in never substitutes for a signature
-on a signed scheme.
+`seal()` defaults to `ed25519-v1` and refuses to seal when no valid private key
+is supplied. Passing `{ scheme: "unsigned-dev" }` is an explicit
+development-only opt-in. HMAC signatures are lowercase hexadecimal SHA-256;
+Ed25519 signatures are canonical base64 for exactly 64 bytes. Missing, empty,
+wrong-role, wrong-type, and invalid keys fail closed. Unsigned opt-in never
+substitutes for a signature on a signed scheme.
+
+Verification accepts `publicKey` or a `trustStore` (`dirgha.lab.trust-store/1`)
+with `key_id`, `status` (`active`/`retired`/`revoked`) and optional validity
+windows for key rotation and revocation. See
+`docs/lab/TRUST-AND-VERIFICATION.md`.
 
 `verifyCampaignBundle(bundle, options)` returns
 `{ ok, trust, errors }`. `trust` is the verified scheme on success and `null` on
-failure. Verification does not throw for malformed bundle input.
+failure; `unsigned-dev` is always reported as development-only trust.
+Verification does not throw for malformed bundle input. `unsigned-dev` is
+rejected by default and requires explicit `allowUnsigned: true`.
 
 ## Hashing and binding
 
