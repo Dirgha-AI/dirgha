@@ -43,6 +43,77 @@
   separation.
 - Documentation: `docs/lab/TRUST-AND-VERIFICATION.md` and updated Lab
   READMEs/operations guides.
+Permission-rule and mode-enforcement hardening slice.
+
+### Added
+
+- Canonical deny-wins permission rule model (`src/safety/permission-rules.ts`):
+  action/resource/effect rules with canonical symlink-safe path matching,
+  `**`/`*`/`?`/`{a,b}` globs, command and URL/domain matchers, built-in,
+  user (`~/.dirgha/permissions.json`), project (`.dirgha/permissions.json`),
+  and session loaders, and fail-closed validation (`invalid_permission_rule`).
+- Permission decision audit (`src/safety/decision-audit.ts`): one redacted,
+  length-capped JSONL entry per executor decision via the strict audit writer,
+  with fail-closed `audit_unavailable` handling for allow/ask and preserved
+  deny on audit failure.
+- `permissions` config block (`rules`, `writableRoots`, `autoAccept`) with
+  validation defaults.
+
+### Changed
+
+- `createPolicyEngine` now adapts `PolicyRule` callers onto the deny-wins
+  engine; `pathMatches` is implemented and rule order can no longer let an
+  allow override a deny. Built-in audit-key and outside-cwd write denies
+  cannot be weakened by user/project/session rules.
+- Runtime permission engine and tool executor accept `executionMode`; plan,
+  verify, and ask modes hard-deny mutating tool calls in the permission path
+  for direct executor/SDK/CLI callers, not only in agent-loop hooks.
+- Shared mutating tool set now includes `transactional_write` and other
+  side-effecting tools (browser/GitHub/GPU mutations, host exec, task and
+  media generation), with read-only actions still allowed.
+- Approval buses unify on `approve_once`/`approve_session`/`deny_once`/
+  `deny_always`: `approve_once` is never sticky, `approve_session` is
+  session-only, deny wins over later session allows, and timeout/abort/EOF/
+  unrecognised input resolves deny. The Ink approval prompt defaults to deny
+  and its bus adds a bounded timeout.
+
+### Tests
+
+- Added `tests/permissions/{rule-matrix,deny-wins,audit-log,approval-bus,
+  plan-mode.integration}.test.ts`; updated legacy approval-bus and TUI prompt
+  tests for the new decision semantics.
+## [Unreleased]
+
+### Security
+
+- **Mobile shell loads the console locally instead of remote content at the
+  app origin.** `mobile/capacitor.config.json` no longer sets `server.url`
+  (it previously loaded `https://dirgha.ai/app` in the WebView); `allowNavigation`
+  is empty and `androidScheme` stays `https`. Capacitor packages are pinned at
+  or above the patched `7.6.9` release (GHSA-rvm3-566m-v7fv / CVE-2026-103922
+  covers `7.0.0`–`7.6.8`): `@capacitor/core|android|ios|cli` `^7.6.9`,
+  `@capacitor/splash-screen` `^7.0.5`, `@capacitor/status-bar` `^7.0.6`.
+- `mobile/scripts/sync-web.mjs` (`npm run sync:web`) bundles a built
+  `dirgha-web` dist (tag `v0.1.24` or later) into `mobile/www`, refusing an
+  app shell that loads remote scripts or styles; generated files are
+  git-ignored. `mobile/scripts/verify-config.test.mjs` (`npm run verify:config`)
+  guards the no-remote-URL, empty-allowNavigation, no-cleartext and patched-
+  version contract. `mobile/README.md` documents the local-bundle build.
+### Fixed
+
+- Desktop Settings Savvy card now reads and writes the CLI's real
+  `savvy.enabled` preference in `~/.dirgha/config.json` through two new local
+  app-server RPC methods (`savvy/status`, `savvy/set-enabled`), instead of a
+  disconnected localStorage value. The sidecar runs its vendored upstream with
+  an isolated home, so the bridge targets the CLI config directly using the
+  same rules as `dirgha savvy status|enable|disable` (default off, exact
+  `true` only, `SAVVY_BIN` authoritative, PATH scan without executing
+  anything, atomic private write preserving other keys). The card shows the
+  config path, detected executable, install hint and malformed-config
+  warning, never claims a live connection, and falls back to localStorage
+  with an explicit message only when the sidecar is unreachable. Protocol
+  schema + generated types updated; inventory counts 117 declared / 82 called
+  / 17 implemented.
 
 ## [2.2.3] - 2026-12-19
 
