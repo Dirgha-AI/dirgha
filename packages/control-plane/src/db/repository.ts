@@ -54,6 +54,8 @@ import type {
   OAuthTokenRow,
   OidcLogoutEventRow,
   OidcRoleGrantRow,
+  PairedDeviceRow,
+  PairingCodeRow,
   PolicyRow,
   PublishedArtifactRow,
   Role,
@@ -752,6 +754,35 @@ function toDevice(row: Row): DeviceRow {
     branch: nullableStr(row.branch),
     modelsJson: str(row.models_json),
     lastSeenAt: str(row.last_seen_at),
+  };
+}
+
+function toPairingCode(row: Row): PairingCodeRow {
+  return {
+    id: str(row.id),
+    codeHash: str(row.code_hash),
+    userId: str(row.user_id),
+    deviceName: str(row.device_name),
+    platform: nullableStr(row.platform),
+    createdAt: str(row.created_at),
+    expiresAt: str(row.expires_at),
+    redeemedAt: nullableStr(row.redeemed_at),
+    redeemedSessionId: nullableStr(row.redeemed_session_id),
+    failedAttempts: num(row.failed_attempts),
+  };
+}
+
+function toPairedDevice(row: Row): PairedDeviceRow {
+  return {
+    id: str(row.id),
+    userId: str(row.user_id),
+    name: str(row.name),
+    platform: nullableStr(row.platform),
+    sessionId: nullableStr(row.session_id),
+    pushToken: nullableStr(row.push_token),
+    createdAt: str(row.created_at),
+    lastSeenAt: str(row.last_seen_at),
+    revokedAt: nullableStr(row.revoked_at),
   };
 }
 
@@ -3734,5 +3765,134 @@ export class Repository {
       policies: count("SELECT COUNT(*) AS total FROM policies WHERE workspace_id = ?", workspaceId),
       approvals: count("SELECT COUNT(*) AS total FROM approvals WHERE workspace_id = ?", workspaceId),
     };
+  }
+
+  // ── mobile pairing & device management ──────────────────────────────────
+  createPairingCode(input: {
+    id: string;
+    codeHash: string;
+    userId: string;
+    deviceName: string;
+    platform?: string | null;
+    createdAt: string;
+    expiresAt: string;
+  }): PairingCodeRow {
+    this.db
+      .prepare(
+        `INSERT INTO pairing_codes (id, code_hash, user_id, device_name, platform, created_at, expires_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        input.id,
+        input.codeHash,
+        input.userId,
+        input.deviceName,
+        input.platform ?? null,
+        input.createdAt,
+        input.expiresAt,
+      );
+    return this.pairingCodeById(input.id) as PairingCodeRow;
+  }
+
+  pairingCodeById(id: string): PairingCodeRow | undefined {
+    const row = this.db.prepare("SELECT * FROM pairing_codes WHERE id = ?").get(id) as Row | undefined;
+    return row ? toPairingCode(row) : undefined;
+  }
+
+  /**
+   * Atomically spend a pairing code. Returns false when the code was already
+   * redeemed (or does not exist), so two racing redeems cannot both win.
+   */
+  redeemPairingCode(input: { id: string; redeemedAt: string; sessionId: string }): boolean {
+    const result = this.db
+      .prepare(
+        `UPDATE pairing_codes SET redeemed_at = ?, redeemed_session_id = ?
+         WHERE id = ? AND redeemed_at IS NULL`,
+      )
+      .run(input.redeemedAt, input.sessionId, input.id);
+    return Number(result.changes) > 0;
+  }
+
+  /** Record a wrong-secret attempt; returns the new total so the caller can lock the code. */
+  recordPairingFailure(id: string): number {
+    this.db.prepare("UPDATE pairing_codes SET failed_attempts = failed_attempts + 1 WHERE id = ?").run(id);
+    const row = this.db.prepare("SELECT failed_attempts FROM pairing_codes WHERE id = ?").get(id) as
+      | Row
+      | undefined;
+    return num(row?.failed_attempts);
+  }
+
+  createPairedDevice(input: {
+    id: string;
+    userId: string;
+    name: string;
+    platform?: string | null;
+    sessionId: string;
+    pushToken?: string | null;
+    createdAt: string;
+    lastSeenAt: string;
+  }): PairedDeviceRow {
+    this.db
+      .prepare(
+        `INSERT INTO paired_devices (id, user_id, name, platform, session_id, push_token, created_at, last_seen_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        input.id,
+        input.userId,
+        input.name,
+        input.platform ?? null,
+        input.sessionId,
+        input.pushToken ?? null,
+        input.createdAt,
+        input.lastSeenAt,
+      );
+    return this.pairedDeviceById(input.id) as PairedDeviceRow;
+  }
+
+  pairedDeviceById(id: string): PairedDeviceRow | undefined {
+    const row = this.db.prepare("SELECT * FROM paired_devices WHERE id = ?").get(id) as Row | undefined;
+    return row ? toPairedDevice(row) : undefined;
+  }
+
+  pairedDeviceBySessionId(sessionId: string): PairedDeviceRow | undefined {
+    const row = this.db.prepare("SELECT * FROM paired_devices WHERE session_id = ?").get(sessionId) as
+      | Row
+      | undefined;
+    return row ? toPairedDevice(row) : undefined;
+  }
+
+  /** Live devices for one user, newest first. Revoked rows stay for the audit trail. */
+  listPairedDevices(userId: string): PairedDeviceRow[] {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM paired_devices WHERE user_id = ? AND revoked_at IS NULL
+         ORDER BY created_at DESC, rowid DESC`,
+      )
+      .all(userId) as Row[];
+    return rows.map(toPairedDevice);
+  }
+
+  renamePairedDevice(input: { id: string; userId: string; name: string; at: string }): PairedDeviceRow | undefined {
+    const result = this.db
+      .prepare("UPDATE paired_devices SET name = ?, last_seen_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL")
+      .run(input.name, input.at, input.id, input.userId);
+    if (Number(result.changes) === 0) return undefined;
+    return this.pairedDeviceById(input.id);
+  }
+
+  revokePairedDevice(input: { id: string; userId: string; at: string }): PairedDeviceRow | undefined {
+    const result = this.db
+      .prepare(
+        "UPDATE paired_devices SET revoked_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL",
+      )
+      .run(input.at, input.id, input.userId);
+    if (Number(result.changes) === 0) return undefined;
+    return this.pairedDeviceById(input.id);
+  }
+
+  /** Drop a push token once the device is revoked and the sender has been told. */
+  clearPairedDevicePushToken(id: string): void {
+    this.db.prepare("UPDATE paired_devices SET push_token = NULL WHERE id = ?").run(id);
   }
 }
