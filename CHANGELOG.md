@@ -13,6 +13,21 @@
   are computed from a previous digest baseline. Includes an opt-in interval
   schedule hook (off by default; `dirgha digest schedule status|enable|disable`)
   and `docs/CHIEF-OF-STAFF.md`.
+### Fixed
+
+- Desktop Settings Savvy card now reads and writes the CLI's real
+  `savvy.enabled` preference in `~/.dirgha/config.json` through two new local
+  app-server RPC methods (`savvy/status`, `savvy/set-enabled`), instead of a
+  disconnected localStorage value. The sidecar runs its vendored upstream with
+  an isolated home, so the bridge targets the CLI config directly using the
+  same rules as `dirgha savvy status|enable|disable` (default off, exact
+  `true` only, `SAVVY_BIN` authoritative, PATH scan without executing
+  anything, atomic private write preserving other keys). The card shows the
+  config path, detected executable, install hint and malformed-config
+  warning, never claims a live connection, and falls back to localStorage
+  with an explicit message only when the sidecar is unreachable. Protocol
+  schema + generated types updated; inventory counts 117 declared / 82 called
+  / 17 implemented.
 
 ## [2.2.3] - 2026-12-19
 
