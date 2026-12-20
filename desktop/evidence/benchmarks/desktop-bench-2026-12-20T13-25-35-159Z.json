@@ -1,0 +1,279 @@
+{
+  "schema_version": 1,
+  "generated_by": "node scripts/bench-desktop.mjs",
+  "runs": 5,
+  "host": {
+    "platform": "win32",
+    "arch": "x64",
+    "os": "Windows_NT 10.0.19045",
+    "os_label": "Windows 10 Pro",
+    "cpu_model": "Intel(R) Core(TM) i5-4200U CPU @ 1.60GHz",
+    "cpu_count": 4,
+    "total_mem_mb": 8122,
+    "free_mem_mb": 3597,
+    "node": "v24.12.0",
+    "powershell": "7.7.1",
+    "measured_at": "2026-12-20T13:25:35.159Z",
+    "load_hint": "free_mem_mb=3593 (unpinned host, no CPU affinity)"
+  },
+  "desktop": {
+    "metric": "desktop",
+    "label": "Desktop shell (web bundle in headless Chromium)",
+    "unit": "ms",
+    "command": "npx vite preview --port <free> --strictPort; Chromium -> http://127.0.0.1:9927/",
+    "selector": "main[data-inspector]",
+    "samples": [
+      {
+        "shellMs": 781.9000000003725,
+        "method": "selector",
+        "loadMs": 163.80000000074506,
+        "dclMs": 93.30000000074506,
+        "rss": {
+          "method": "CIM Win32_Process subtree of the benchmark node process",
+          "process_count": 4,
+          "working_set_mb": 245.7,
+          "peak_sum_mb": 0.2,
+          "note": "peak_sum_mb sums per-process kernel peaks (an upper bound, not a simultaneous peak)"
+        },
+        "errors": []
+      },
+      {
+        "shellMs": 834.2999999988824,
+        "method": "selector",
+        "loadMs": 156,
+        "dclMs": 59.5,
+        "rss": {
+          "method": "CIM Win32_Process subtree of the benchmark node process",
+          "process_count": 5,
+          "working_set_mb": 398.1,
+          "peak_sum_mb": 0.4,
+          "note": "peak_sum_mb sums per-process kernel peaks (an upper bound, not a simultaneous peak)"
+        },
+        "errors": []
+      },
+      {
+        "shellMs": 854,
+        "method": "selector",
+        "loadMs": 154.40000000037253,
+        "dclMs": 61.70000000111759,
+        "rss": {
+          "method": "CIM Win32_Process subtree of the benchmark node process",
+          "process_count": 5,
+          "working_set_mb": 354.4,
+          "peak_sum_mb": 0.4,
+          "note": "peak_sum_mb sums per-process kernel peaks (an upper bound, not a simultaneous peak)"
+        },
+        "errors": []
+      },
+      {
+        "shellMs": 966.5999999996275,
+        "method": "selector",
+        "loadMs": 138.2999999988824,
+        "dclMs": 65.09999999962747,
+        "rss": {
+          "method": "CIM Win32_Process subtree of the benchmark node process",
+          "process_count": 4,
+          "working_set_mb": 262.9,
+          "peak_sum_mb": 0.3,
+          "note": "peak_sum_mb sums per-process kernel peaks (an upper bound, not a simultaneous peak)"
+        },
+        "errors": []
+      },
+      {
+        "shellMs": 1084.5999999996275,
+        "method": "selector",
+        "loadMs": 178.59999999962747,
+        "dclMs": 59.19999999925494,
+        "rss": {
+          "method": "CIM Win32_Process subtree of the benchmark node process",
+          "process_count": 5,
+          "working_set_mb": 296.7,
+          "peak_sum_mb": 0.4,
+          "note": "peak_sum_mb sums per-process kernel peaks (an upper bound, not a simultaneous peak)"
+        },
+        "errors": []
+      }
+    ],
+    "shell_ready_ms": {
+      "runs": [
+        781.9,
+        834.3,
+        854,
+        966.6,
+        1084.6
+      ],
+      "n": 5,
+      "median": 854,
+      "min": 781.9,
+      "max": 1084.6
+    },
+    "browser_launch_ms": 241.1,
+    "chromium_version": "159.0.8154.6",
+    "chromium_executable": "C:\\Users\\ABC\\AppData\\Local\\ms-playwright\\chromium-1217\\chrome-win64\\chrome.exe",
+    "working_set_mb": {
+      "runs": [
+        245.7,
+        398.1,
+        354.4,
+        262.9,
+        296.7
+      ],
+      "n": 5,
+      "median": 296.7,
+      "min": 245.7,
+      "max": 398.1
+    },
+    "peak_sum_mb": {
+      "runs": [
+        0.2,
+        0.4,
+        0.4,
+        0.3,
+        0.4
+      ],
+      "n": 5,
+      "median": 0.4,
+      "min": 0.2,
+      "max": 0.4
+    },
+    "page_errors": [],
+    "notes": [
+      "dist was reused as-is (dist/ already present)",
+      "each sample uses a fresh browser context (fresh renderer, empty cache)",
+      "browser launch is timed once and reported separately, not per sample"
+    ]
+  },
+  "peer": {
+    "metric": "peer",
+    "label": "OpenCode CLI process start (--version)",
+    "unit": "ms",
+    "command": "opencode --version",
+    "version": "opencode v2.5.1",
+    "samples": [
+      {
+        "wallMs": 4364.1351,
+        "exit_code": 0,
+        "output": "opencode v2.5.1",
+        "stderr": "",
+        "rss": {
+          "peak_mb": 111.5,
+          "samples": 52,
+          "tracked_pids": 2
+        }
+      },
+      {
+        "wallMs": 4964.318,
+        "exit_code": 0,
+        "output": "opencode v2.5.1",
+        "stderr": "",
+        "rss": {
+          "peak_mb": 109.9,
+          "samples": 64,
+          "tracked_pids": 2
+        }
+      },
+      {
+        "wallMs": 3297.1829,
+        "exit_code": 0,
+        "output": "opencode v2.5.1",
+        "stderr": "",
+        "rss": {
+          "peak_mb": 110.8,
+          "samples": 38,
+          "tracked_pids": 2
+        }
+      },
+      {
+        "wallMs": 2816.4753,
+        "exit_code": 0,
+        "output": "opencode v2.5.1",
+        "stderr": "",
+        "rss": {
+          "peak_mb": 112.9,
+          "samples": 36,
+          "tracked_pids": 2
+        }
+      },
+      {
+        "wallMs": 2006.2062,
+        "exit_code": 0,
+        "output": "opencode v2.5.1",
+        "stderr": "",
+        "rss": {
+          "peak_mb": 113.2,
+          "samples": 33,
+          "tracked_pids": 2
+        }
+      }
+    ],
+    "startup_ms": {
+      "runs": [
+        4364.1,
+        4964.3,
+        3297.2,
+        2816.5,
+        2006.2
+      ],
+      "n": 5,
+      "median": 3297.2,
+      "min": 2006.2,
+      "max": 4964.3
+    },
+    "peak_mb": {
+      "runs": [
+        111.5,
+        109.9,
+        110.8,
+        112.9,
+        113.2
+      ],
+      "n": 5,
+      "median": 111.5,
+      "min": 109.9,
+      "max": 113.2
+    },
+    "rss_method": "one pre-warmed PowerShell sampler polls PeakWorkingSet64 of the spawned tree (cmd shim + children) every 15 ms until exit",
+    "notes": [
+      "wall time includes the cmd.exe shim, exactly as a user invokes the CLI on Windows",
+      "this is a CLI process start, not a GUI"
+    ]
+  },
+  "bundle": {
+    "metric": "bundle",
+    "label": "Desktop web bundle (gzip)",
+    "source": "bundle-budget.json",
+    "build_mode": "desktop",
+    "generated_by": "node scripts/check-bundle-budget.mjs measure",
+    "total_gz_mb": 1.48,
+    "total_gz_bytes": 1552032,
+    "js_css_gz_mb": 1.39,
+    "js_css_gz_bytes": 1455749,
+    "file_count": 49,
+    "method": "zlib.gzipSync(file, { level: 9 }).length over every file under desktop/dist; js_css_gz covers *.js/*.mjs/*.cjs/*.css; assets aggregate by Vite-hash-stripped logical name",
+    "notes": [
+      "compressed transfer size, not runtime cost; it is not comparable to either timing metric",
+      "recorded bundle, not re-measured by this script (run check-bundle-budget.mjs measure to refresh)"
+    ]
+  },
+  "selector": "main[data-inspector]",
+  "settle_ms": 400,
+  "commands": [
+    "cd desktop",
+    "npx vite build                                      # only when dist/ is missing; dist/ was reused for this run if sampled",
+    "npx vite preview --port <free> --strictPort --bypass-lock --host 127.0.0.1",
+    "chromium (Playwright, headless) -> http://127.0.0.1:<port>/",
+    "opencode --version                                      # peer, via cmd.exe shim, 5x",
+    "node scripts/check-bundle-budget.mjs measure         # refreshes bundle-budget.json (not run here)"
+  ],
+  "caveats": [
+    "**Not apples to apples.** The desktop number is a GUI shell mount (HTML parse, module evaluation, React render, styles) in a browser; the peer number is a CLI process start that prints a version string. Neither is a superset of the other, so the two must not be read as \"X is N times faster\".",
+    "**jsdom is not involved anywhere here.** Both metrics are real processes; nothing in this report comes from the vitest/jsdom environment, so these numbers are not comparable to unit-test timings.",
+    "**The native Tauri build would be faster than the numbers reported for desktop.** This measures the web bundle served over HTTP by `vite preview` and loaded by headless Chromium. A packaged Tauri app serves assets from the local protocol in a native WebView2 window, avoiding HTTP, browser chrome start-up and Playwright's automation overhead. No native build was measured, so no native number is claimed.",
+    "**Chromium start-up is excluded from the desktop samples.** The browser is launched once, timed separately, and reused; each sample is a fresh context (fresh renderer, empty HTTP cache) navigating to the same origin. A cold-machine \"double-click to visible window\" number would be larger and is not reported.",
+    "**Memory is working set, not PSS.** Working sets double-count shared pages, so summing a process tree overstates unique memory. Desktop reports the simultaneous total after the shell settles; the peer reports a sampled peak of a short-lived tree, which can understate by at most one 25 ms polling interval. The two figures are collected by different samplers and are only order-of-magnitude comparable.",
+    "**`tasklist` was not used for sub-second sampling.** A filtered `tasklist` call costs ~2 s and a full one 3-8 s on this host, which cannot sample a 1.7 s process; `PeakWorkingSetSize` from a single long-lived PowerShell sampler was used instead. Peak values therefore come from the kernel high-water mark, not from `tasklist`.",
+    "**The bundle figure is a transfer size, not a runtime cost.** It is read from `bundle-budget.json`, not re-measured, and it is not comparable to either timing metric.",
+    "**Unpinned, loaded host.** 4 vCPU / 8 GB, no CPU affinity, no isolation; medians of the requested run count are reported with min/max so the spread is visible. Numbers are only meaningful relative to this host at this time."
+  ],
+  "markdown": "# Desktop shell benchmark vs. the OpenCode CLI peer\n\nGenerated by `desktop/scripts/bench-desktop.mjs` at 2026-12-20T13:25:35.159Z.\n\n## Host\n\n| Field | Value |\n|---|---|\n| CPU | Intel(R) Core(TM) i5-4200U CPU @ 1.60GHz (4 logical) |\n| RAM | 8122 MB total, 3597 MB free at start |\n| OS | Windows_NT 10.0.19045 |\n| Node | v24.12.0 |\n| PowerShell | 7.7.1 |\n| Runs per metric | 5 |\n\n## Results\n\n| Metric | Value | Unit | n | median | min | max | Note |\n|---|---:|---|---:|---:|---:|---:|---|\n| Desktop shell ready | 854 | ms | 5 | 854 | 781.9 | 1084.6 | navigation start -> `main[data-inspector]` |\n| Desktop browser launch | 241.1 | ms | 1 | 241.1 | 241.1 | 241.1 | Chromium start-up, timed once |\n| Desktop Chromium working set | 296.7 | MB | 5 | 296.7 | 245.7 | 398.1 | sum over the Chromium process tree, after shell ready |\n| Peer CLI start | 3297.2 | ms | 5 | 3297.2 | 2006.2 | 4964.3 | `opencode --version` wall time |\n| Peer CLI peak working set | 111.5 | MB | 5 | 111.5 | 109.9 | 113.2 | sampled peak of the spawned tree |\n| Desktop bundle (total gz) | 1.48 | MB | - | - | - | - | from bundle-budget.json |\n\n### Desktop samples (ms)\n\n```\nrun 1: 781.9 ms via selector\nrun 2: 834.3 ms via selector\nrun 3: 854 ms via selector\nrun 4: 966.6 ms via selector\nrun 5: 1084.6 ms via selector\n```\n\n### Peer samples (ms)\n\n```\nrun 1: 4364.1 ms, peak 111.5 MB\nrun 2: 4964.3 ms, peak 109.9 MB\nrun 3: 3297.2 ms, peak 110.8 MB\nrun 4: 2816.5 ms, peak 112.9 MB\nrun 5: 2006.2 ms, peak 113.2 MB\n```\n\n## Exact commands\n\n```bash\ncd desktop\nnpx vite build                                      # only when dist/ is missing; dist/ was reused for this run if sampled\nnpx vite preview --port <free> --strictPort --bypass-lock --host 127.0.0.1\nchromium (Playwright, headless) -> http://127.0.0.1:<port>/\nopencode --version                                      # peer, via cmd.exe shim, 5x\nnode scripts/check-bundle-budget.mjs measure         # refreshes bundle-budget.json (not run here)\n```\n\n## Method\n\n- **Desktop shell ready** — `main[data-inspector]` is checked from inside the page; the reported value is `performance.now()` at the first frame the marker exists, i.e. milliseconds from that document's navigation start. If the marker never appears the script falls back to `networkidle` and labels the sample `networkidle-fallback`; no fallback occurred if every sample says `selector`.\n- **Desktop memory** — one `Get-CimInstance Win32_Process` snapshot after a 400 ms settle, reduced to the Chromium images under this script's own process subtree.\n- **Peer start** — wall time of `opencode --version` through the Windows `cmd.exe` shim, median of 5.\n- **Peer memory** — PowerShell sampler polling `PeakWorkingSet64` across the spawned tree every 25 ms until exit.\n- **Medians** — reported with n, min and max; a single sample list per metric is included above.\n\n## CAVEATS\n\n- **Not apples to apples.** The desktop number is a GUI shell mount (HTML parse, module evaluation, React render, styles) in a browser; the peer number is a CLI process start that prints a version string. Neither is a superset of the other, so the two must not be read as \"X is N times faster\".\n- **jsdom is not involved anywhere here.** Both metrics are real processes; nothing in this report comes from the vitest/jsdom environment, so these numbers are not comparable to unit-test timings.\n- **The native Tauri build would be faster than the numbers reported for desktop.** This measures the web bundle served over HTTP by `vite preview` and loaded by headless Chromium. A packaged Tauri app serves assets from the local protocol in a native WebView2 window, avoiding HTTP, browser chrome start-up and Playwright's automation overhead. No native build was measured, so no native number is claimed.\n- **Chromium start-up is excluded from the desktop samples.** The browser is launched once, timed separately, and reused; each sample is a fresh context (fresh renderer, empty HTTP cache) navigating to the same origin. A cold-machine \"double-click to visible window\" number would be larger and is not reported.\n- **Memory is working set, not PSS.** Working sets double-count shared pages, so summing a process tree overstates unique memory. Desktop reports the simultaneous total after the shell settles; the peer reports a sampled peak of a short-lived tree, which can understate by at most one 25 ms polling interval. The two figures are collected by different samplers and are only order-of-magnitude comparable.\n- **`tasklist` was not used for sub-second sampling.** A filtered `tasklist` call costs ~2 s and a full one 3-8 s on this host, which cannot sample a 1.7 s process; `PeakWorkingSetSize` from a single long-lived PowerShell sampler was used instead. Peak values therefore come from the kernel high-water mark, not from `tasklist`.\n- **The bundle figure is a transfer size, not a runtime cost.** It is read from `bundle-budget.json`, not re-measured, and it is not comparable to either timing metric.\n- **Unpinned, loaded host.** 4 vCPU / 8 GB, no CPU affinity, no isolation; medians of the requested run count are reported with min/max so the spread is visible. Numbers are only meaningful relative to this host at this time.\n\n## Reproduce\n\n```bash\ncd desktop\nnode scripts/bench-desktop.mjs --runs 5\n```\n\nAdd `--json` to print the machine-readable report to stdout, `--skip-peer` to\nmeasure only the desktop shell, and `--runs N` (1-25) to change the sample count.\n"
+}
