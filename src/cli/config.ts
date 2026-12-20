@@ -233,6 +233,12 @@ export interface DirghaConfig {
    */
   savvy?: { enabled?: boolean };
   /**
+   * Long-term memory policy. Writes are opt-in (default false) and
+   * secret/PII redaction is on by default. Override via
+   * DIRGHA_MEMORY_WRITES=1 / DIRGHA_MEMORY_REDACT=0.
+   */
+  memory?: { writes?: boolean; redact?: boolean };
+  /**
    * Opt-in language-server integration (default OFF). When enabled, the
    * manager launches configured servers on demand and surfaces bounded
    * diagnostics into context plus navigation/code-action tools.
@@ -275,6 +281,7 @@ export const DEFAULT_CONFIG: DirghaConfig = {
   sandboxNetworkAllowed: false,
   profile: "developer",
   modules: structuredClone(DEFAULT_MODULES_CONFIG),
+  memory: { writes: false, redact: true },
   lsp: { enabled: false },
   permissions: { rules: [], writableRoots: [], autoAccept: false },
 };

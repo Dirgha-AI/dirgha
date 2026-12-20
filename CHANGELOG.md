@@ -1052,6 +1052,24 @@ Permission-rule and mode-enforcement hardening slice.
   runs are isolated in git worktrees; each run enforces its definition's tool
   policy through a scoped registry.
 
+## [Unreleased] - 2026-12-19
+
+### Added
+
+- **Deterministic replay + fixture evals:** injectable clock/RNG runtime in
+  the agent loop and eval executor (`src/kernel/runtime.ts`); run-trace
+  fixtures record provider requests/events, tool results and timestamps and
+  replay byte-identically offline (`src/eval/run-fixture.ts`, named
+  `ReplayDriftError`/`ReplayFixtureError`); fixture eval suite over the
+  existing runner with deterministic JSON report and optional gate policy
+  (`src/eval/fixture-suite.ts`, `dirgha eval fixtures`).
+- **Memory write policy:** long-term memory writes are opt-in by default
+  (`memory.writes` / `DIRGHA_MEMORY_WRITES=1`) with secret and PII redaction
+  on write (`src/context/memory-policy.ts`, CLI and slash memory commands);
+  `MemoryWriteBlockedError` names blocked writes and redaction can be
+  explicitly disabled.
+- Docs: `docs/REPLAY-EVALS-MEMORY.md`.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.
