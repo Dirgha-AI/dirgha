@@ -22,6 +22,7 @@ import type {
   RunWaitDto,
 } from "../src/runner/types.ts";
 import { DurableRunner, HttpRunnerApi, LeaseConflictError } from "../src/runner/worker.ts";
+import { CommandExecutor } from "../src/runner/executors.ts";
 
 type CompleteBody = Parameters<RunnerApi["complete"]>[2];
 
@@ -532,6 +533,87 @@ describe("DurableRunner.runOnce", () => {
     const outcome2 = await makeRunner(api2, executor, { signal: alreadyAborted.signal }).runOnce();
     assert.deepEqual(outcome2, { outcome: "idle" });
     assert.equal(api2.claimCalls, 0);
+  });
+
+  it("aborts a runaway executor at its deadline and completes max_runtime_exceeded", async () => {
+    const api = new FakeApi();
+    api.run = makeRun({
+      attempt: 1,
+      maxAttempts: 3,
+      heartbeatAt: "2026-12-18T00:00:01.000Z",
+      deadlineAt: "2026-12-18T00:00:01.040Z",
+    });
+    let aborted = false;
+    const executor = new FakeExecutor(
+      (input) =>
+        new Promise<ExecutorResult>((resolve) => {
+          // A ref'd keepalive mimics a real in-flight workload so the test
+          // event loop stays alive until the unref'd deadline timer fires.
+          const keepAlive = setTimeout(() => {}, 60_000);
+          input.signal?.addEventListener("abort", () => {
+            clearTimeout(keepAlive);
+            aborted = true;
+            resolve({ status: "failed", error: "aborted", errorClass: "aborted", retryable: false });
+          });
+        }),
+    );
+    const runner = makeRunner(api, executor);
+
+    const outcome = await runner.runOnce();
+
+    assert.equal(aborted, true);
+    assert.deepEqual(outcome, {
+      outcome: "retried",
+      runId: "arun_1",
+      attempt: 1,
+      error: "max_runtime_exceeded",
+      errorClass: "max_runtime_exceeded",
+    });
+    assert.equal(api.completes.length, 1);
+    assert.deepEqual(api.completes[0].body, {
+      status: "failed",
+      error: "max_runtime_exceeded",
+      errorClass: "max_runtime_exceeded",
+      retryable: true,
+    });
+    const lastCheckpoint = api.checkpoints[api.checkpoints.length - 1];
+    assert.equal((lastCheckpoint?.state as { phase?: string }).phase, "deadline_exceeded");
+
+    const api2 = new FakeApi();
+    api2.run = makeRun({ attempt: 3, maxAttempts: 3, maxRuntimeMs: 30 });
+    const terminal = await makeRunner(api2, executor).runOnce();
+    assert.deepEqual(terminal, {
+      outcome: "failed",
+      runId: "arun_1",
+      attempt: 3,
+      error: "max_runtime_exceeded",
+      errorClass: "max_runtime_exceeded",
+    });
+    assert.equal(api2.completes[0].body.retryable, true);
+  });
+
+  it("kills a real runaway child process when the max-runtime deadline expires", async () => {
+    const api = new FakeApi();
+    api.run = makeRun({ attempt: 1, maxAttempts: 3, maxRuntimeMs: 150 });
+    const executor = new CommandExecutor({
+      command: process.execPath,
+      args: ["-e", "setTimeout(() => {}, 60000)"],
+      timeoutMs: 60_000,
+    });
+    const runner = makeRunner(api, executor);
+    const started = Date.now();
+
+    const outcome = await runner.runOnce();
+
+    assert.equal(outcome.outcome, "retried");
+    assert.equal(outcome.errorClass, "max_runtime_exceeded");
+    assert.ok(Date.now() - started < 3000, "deadline should kill the child promptly");
+    assert.deepEqual(api.completes[0].body, {
+      status: "failed",
+      error: "max_runtime_exceeded",
+      errorClass: "max_runtime_exceeded",
+      retryable: true,
+    });
   });
 });
 

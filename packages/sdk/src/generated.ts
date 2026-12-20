@@ -2118,6 +2118,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{wid}/automation-timers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_api_v1_workspaces_wid_automation_timers"];
+        put?: never;
+        post: operations["post_api_v1_workspaces_wid_automation_timers"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{wid}/automation-timers/fire": {
     "/api/v1/workspaces/{wid}/automation-runs/{rid}/side-effects": {
         parameters: {
             query?: never;
@@ -2127,6 +2144,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        post: operations["post_api_v1_workspaces_wid_automation_timers_fire"];
         post: operations["post_api_v1_workspaces_wid_automation_runs_rid_side_effects"];
         delete?: never;
         options?: never;
@@ -2134,6 +2152,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{wid}/automation-timers/{tid}/cancel": {
     "/api/v1/workspaces/{wid}/automation-runs/{rid}/signal": {
         parameters: {
             query?: never;
@@ -2143,6 +2162,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        post: operations["post_api_v1_workspaces_wid_automation_timers_tid_cancel"];
         post: operations["post_api_v1_workspaces_wid_automation_runs_rid_signal"];
         delete?: never;
         options?: never;
@@ -2150,6 +2170,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{wid}/automation-timers/{tid}/fire": {
     "/api/v1/workspaces/{wid}/automation-runs/{rid}/step-cost": {
         parameters: {
             query?: never;
@@ -2159,6 +2180,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        post: operations["post_api_v1_workspaces_wid_automation_timers_tid_fire"];
         post: operations["post_api_v1_workspaces_wid_automation_runs_rid_step_cost"];
         delete?: never;
         options?: never;
@@ -11691,6 +11713,7 @@ export interface operations {
             };
         };
     };
+    get_api_v1_workspaces_wid_automation_timers: {
     post_api_v1_workspaces_wid_automation_runs_rid_side_effects: {
         parameters: {
             query?: never;
@@ -11748,6 +11771,7 @@ export interface operations {
             };
         };
     };
+    post_api_v1_workspaces_wid_automation_timers: {
     post_api_v1_workspaces_wid_automation_runs_rid_signal: {
         parameters: {
             query?: never;
@@ -11805,6 +11829,7 @@ export interface operations {
             };
         };
     };
+    post_api_v1_workspaces_wid_automation_timers_fire: {
     post_api_v1_workspaces_wid_automation_runs_rid_step_cost: {
         parameters: {
             query?: never;
@@ -11862,6 +11887,7 @@ export interface operations {
             };
         };
     };
+    post_api_v1_workspaces_wid_automation_timers_tid_cancel: {
     post_api_v1_workspaces_wid_automation_runs_rid_steps: {
         parameters: {
             query?: never;
@@ -11919,6 +11945,7 @@ export interface operations {
             };
         };
     };
+    post_api_v1_workspaces_wid_automation_timers_tid_fire: {
     post_api_v1_workspaces_wid_automation_runs_rid_wait: {
         parameters: {
             query?: never;
