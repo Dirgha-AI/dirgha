@@ -136,6 +136,12 @@ export interface PolicyEngineOptions {
   rules?: PolicyRule[];
   /** Canonical loaded rule set (builtins + user/project/session). */
   loadedRules?: LoadedPermissionRules;
+  /**
+   * Append the builtin permission rules (default true). Pass false to evaluate
+   * exactly the supplied rules, e.g. a signed demo manifest that carries its
+   * own complete policy.
+   */
+  includeBuiltins?: boolean;
 }
 
 export interface PolicyEngine {
@@ -275,8 +281,10 @@ export function createPolicyEngine(opts: PolicyEngineOptions): PolicyEngine {
         });
       }
     }
-    for (const builtin of BUILTIN_PERMISSION_RULES) {
-      rules.push({ ...builtin });
+    if (opts.includeBuiltins !== false) {
+      for (const builtin of BUILTIN_PERMISSION_RULES) {
+        rules.push({ ...builtin });
+      }
     }
   }
 

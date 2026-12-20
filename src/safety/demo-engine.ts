@@ -316,7 +316,11 @@ function evaluateScenario(opts: {
     ...(opts.usedNonces ? { usedNonces: opts.usedNonces } : {}),
     now: opts.now,
   });
-  const policy = createPolicyEngine({ cwd: opts.workspace, rules: DEMO_POLICY_RULES }).evaluate({
+  const policy = createPolicyEngine({
+    cwd: opts.workspace,
+    rules: DEMO_POLICY_RULES,
+    includeBuiltins: false,
+  }).evaluate({
     ...intent.check,
     critical: intent.isS2Critical,
   });
