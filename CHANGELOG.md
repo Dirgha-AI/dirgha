@@ -1815,3 +1815,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - README, quickstart, architecture, plugs, devices, browser, receipts, evaluation, benchmarks,
   testing, packaging, prior art, contributing, security, roadmap, release and changelog.
+
+## [Unreleased]
+
+### Added
+
+- **Release provenance and neutral-name gates:** `scripts/release/check-provenance.mjs`
+  reads npm lockfiles, Cargo locks and Python manifests/locks offline, classifies
+  permissive vs reference-only vs unknown licences, fails closed unless a
+  rationale-bearing entry is present in `scripts/release/licence-allowlist.json`,
+  and emits a deterministic CycloneDX-ish SBOM plus Markdown inventory.
+  `scripts/release/check-competitor-names.mjs` scans tracked files for an internal
+  local denylist (`scripts/release/names.denylist.txt`), reports `file:line`, and
+  fails on hits in shipped paths. Includes unit tests, generated
+  `docs/release/PROVENANCE.md`, and `docs/release/RELEASE-NOTES.md` for this
+  cycle. Real-tree findings (blocked LGPL/unknown licences and shipped-path name
+  hits) are reported rather than allowlisted away.
