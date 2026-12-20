@@ -36,7 +36,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EventEmitter } from "node:events";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { accessSync } from "node:fs";
 import type { SandboxAdapter, SandboxExecOptions, SandboxResult } from "../iface.js";
@@ -48,7 +48,7 @@ import { WindowsSandbox } from "../windows.js";
 
 vi.mock("node:child_process", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:child_process")>();
-  return { ...actual, spawn: vi.fn() };
+  return { ...actual, spawn: vi.fn(), spawnSync: vi.fn() };
 });
 
 vi.mock("node:fs", async (importOriginal) => {
@@ -57,6 +57,7 @@ vi.mock("node:fs", async (importOriginal) => {
 });
 
 const spawnMock = vi.mocked(spawn);
+const spawnSyncMock = vi.mocked(spawnSync);
 const accessMock = vi.mocked(accessSync);
 
 const BWRAP = "/usr/bin/bwrap";
@@ -129,6 +130,11 @@ function stubAvailable(paths: readonly string[]): void {
   }) as unknown as typeof accessSync);
 }
 
+/** Deterministic bwrap adapter: injected probe, no host cgroup side effects. */
+function bwrap(): BwrapSandbox {
+  return new BwrapSandbox({ resourceLimits: null, probe: () => ({ ok: true }) });
+}
+
 function baseOpts(overrides: Partial<SandboxExecOptions> = {}): SandboxExecOptions {
   return {
     command: ["/bin/sh", "-c", "echo hi"],
@@ -178,6 +184,8 @@ function stubProcessPlatform(value: string): void {
 
 beforeEach(() => {
   spawns.length = 0;
+  spawnSyncMock.mockReset();
+  spawnSyncMock.mockReturnValue({ status: 0, stdout: "", stderr: "" } as never);
   stubAvailable([]); // deterministic: nothing installed by default
   accessMock.mockClear();
   spawnMock.mockReset();
@@ -321,12 +329,12 @@ describe("NoopSandbox (explicitly-accepted no-isolation fallback)", () => {
 describe("BwrapSandbox (Linux bubblewrap)", () => {
   it("reports availability straight from an X_OK probe of /usr/bin/bwrap", async () => {
     stubAvailable([BWRAP]);
-    await expect(new BwrapSandbox().available()).resolves.toBe(true);
+    await expect(bwrap().available()).resolves.toBe(true);
     expect(accessMock).toHaveBeenCalledWith(BWRAP, expect.any(Number));
   });
 
   it("reports unavailable when bwrap is missing", async () => {
-    await expect(new BwrapSandbox().available()).resolves.toBe(false);
+    await expect(bwrap().available()).resolves.toBe(false);
     expect(accessMock).toHaveBeenCalledWith(BWRAP, expect.any(Number));
   });
 
@@ -336,30 +344,40 @@ describe("BwrapSandbox (Linux bubblewrap)", () => {
       writablePaths: ["/data/rw", "/cache"],
       command: ["/bin/sh", "-c", "make"],
     });
-    const result = await runAndSettle(new BwrapSandbox(), opts, { exitCode: 0 });
+    const result = await runAndSettle(bwrap(), opts, { exitCode: 0 });
     const rec = lastSpawn();
     expect(rec.file).toBe(BWRAP);
     expect(rec.args).toEqual([
       "--die-with-parent",
       "--new-session",
+      "--cap-drop", "ALL",
+      // Empty root with only a minimal read-only runtime; host paths outside
+      // these are absent (never mounted), and proc/dev/tmp are private.
+      "--tmpfs", "/",
+      "--ro-bind", "/usr", "/usr",
+      "--ro-bind-try", "/bin", "/bin",
+      "--ro-bind-try", "/lib", "/lib",
+      "--ro-bind-try", "/lib64", "/lib64",
+      "--dir", "/etc",
+      "--ro-bind-try", "/etc/ld.so.cache", "/etc/ld.so.cache",
+      "--ro-bind-try", "/etc/alternatives", "/etc/alternatives",
       "--proc", "/proc",
       "--dev", "/dev",
       "--tmpfs", "/tmp",
-      "--ro-bind", "/usr", "/usr",
-      "--ro-bind", "/etc", "/etc",
-      "--ro-bind", "/lib", "/lib",
-      "--ro-bind", "/lib64", "/lib64",
       // cwd is present for --chdir but READ-ONLY: writablePaths did not name it.
       "--ro-bind", "/ws/proj", "/ws/proj",
       "--chdir", "/ws/proj",
       "--ro-bind", "/data/ro", "/data/ro",
       "--bind", "/data/rw", "/data/rw",
       "--bind", "/cache", "/cache",
+      "--remount-ro", "/",
       "--unshare-net",
       "--unshare-ipc",
       "--unshare-pid",
       "--unshare-uts",
       "--unshare-cgroup-try",
+      // seccomp-BPF filter passed on inherited fd 3.
+      "--seccomp", "3",
       // `--` ends bubblewrap's option parsing so a payload element that begins
       // with `--` cannot be read as a bwrap flag (e.g. --dev-bind / /).
       "--",
@@ -368,18 +386,19 @@ describe("BwrapSandbox (Linux bubblewrap)", () => {
     // Spawn options pass the caller's cwd/env through unchanged.
     expect(rec.options.cwd).toBe("/ws/proj");
     expect(rec.options.env).toEqual(opts.env);
-    expect(rec.options.stdio).toEqual(["ignore", "pipe", "pipe"]);
+    expect(rec.options.stdio.slice(0, 3)).toEqual(["ignore", "pipe", "pipe"]);
+    expect(typeof rec.options.stdio[3]).toBe("number");
     expect(result.platform).toBe("linux-bwrap");
     expect(result.exitCode).toBe(0);
   });
 
   it("unshares the network namespace exactly when networkAllowed is false", async () => {
-    await runAndSettle(new BwrapSandbox(), baseOpts({ networkAllowed: false }), {});
+    await runAndSettle(bwrap(), baseOpts({ networkAllowed: false }), {});
     expect(lastSpawn().args).toContain("--unshare-net");
 
     spawnMock.mockClear();
     spawns.length = 0;
-    await runAndSettle(new BwrapSandbox(), baseOpts({ networkAllowed: true }), {});
+    await runAndSettle(bwrap(), baseOpts({ networkAllowed: true }), {});
     expect(lastSpawn().args).not.toContain("--unshare-net");
     // The other namespaces are unshared regardless.
     expect(lastSpawn().args).toContain("--unshare-pid");
@@ -387,7 +406,7 @@ describe("BwrapSandbox (Linux bubblewrap)", () => {
 
   it("grants read-only paths as --ro-bind and writable paths as --bind — never swapped", async () => {
     await runAndSettle(
-      new BwrapSandbox(),
+      bwrap(),
       baseOpts({ readOnlyPaths: ["/data/ro"], writablePaths: ["/data/rw"] }),
       {},
     );
@@ -404,7 +423,7 @@ describe("BwrapSandbox (Linux bubblewrap)", () => {
     // The cwd must be present for --chdir, but a policy that did not ask for a
     // writable cwd must not get one. It used to be bound read-write
     // unconditionally, granting more write surface than the policy asked for.
-    await runAndSettle(new BwrapSandbox(), baseOpts({ writablePaths: [] }), {});
+    await runAndSettle(bwrap(), baseOpts({ writablePaths: [] }), {});
     const args = lastSpawn().args;
     expect(flagSources(args, "--ro-bind")).toContain("/ws/proj");
     expect(flagSources(args, "--bind")).not.toContain("/ws/proj");
@@ -412,7 +431,7 @@ describe("BwrapSandbox (Linux bubblewrap)", () => {
   });
 
   it("binds the cwd read-write only when writablePaths names it (shell.ts's shape)", async () => {
-    await runAndSettle(new BwrapSandbox(), baseOpts({ writablePaths: ["/ws/proj"] }), {});
+    await runAndSettle(bwrap(), baseOpts({ writablePaths: ["/ws/proj"] }), {});
     const args = lastSpawn().args;
     expect(flagSources(args, "--bind")).toContain("/ws/proj");
     expect(flagSources(args, "--ro-bind")).not.toContain("/ws/proj");
@@ -425,7 +444,7 @@ describe("BwrapSandbox (Linux bubblewrap)", () => {
 
   it("mounts the cwd exactly once even when it is also listed read-only", async () => {
     await runAndSettle(
-      new BwrapSandbox(),
+      bwrap(),
       baseOpts({ writablePaths: [], readOnlyPaths: ["/ws/proj"] }),
       {},
     );
@@ -441,7 +460,7 @@ describe("BwrapSandbox (Linux bubblewrap)", () => {
     // own options there. A payload element such as `--dev-bind /dev /dev` is
     // therefore an argument, not a bwrap flag that could remount host paths.
     await runAndSettle(
-      new BwrapSandbox(),
+      bwrap(),
       baseOpts({ command: ["--dev-bind", "/dev", "/dev", "/bin/sh"] }),
       {},
     );
@@ -458,7 +477,7 @@ describe("BwrapSandbox (Linux bubblewrap)", () => {
     const controller = new AbortController();
     controller.abort();
     await expect(
-      new BwrapSandbox().exec(baseOpts({ signal: controller.signal })),
+      bwrap().exec(baseOpts({ signal: controller.signal })),
     ).rejects.toThrow(/already set/);
     expect(spawnMock).not.toHaveBeenCalled();
   });
@@ -477,7 +496,11 @@ describe("LandlockSandbox (Linux Landlock — v1 delegates to bwrap)", () => {
   it("delegates to bwrap when bwrap is installed", async () => {
     stubAvailable([BWRAP]);
     const result = await runAndSettle(new LandlockSandbox(), baseOpts(), { exitCode: 0 });
-    expect(lastSpawn().file).toBe(BWRAP);
+    const rec = lastSpawn();
+    // When a writable cgroup v2 hierarchy exists, bwrap is launched through a
+    // tiny shell trampoline that moves the process into the capped cgroup
+    // before exec; otherwise bwrap is spawned directly.
+    expect(rec.file === BWRAP || (rec.file === "/bin/sh" && rec.args.includes(BWRAP))).toBe(true);
     expect(result.platform).toBe("linux-bwrap");
   });
 

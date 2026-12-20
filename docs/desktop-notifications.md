@@ -1,0 +1,104 @@
+# Desktop notifications, tray and background sessions
+
+The desktop shell raises local notifications for approval requests, finished
+runs and errors, keeps an in-app notification center as the honest fallback,
+and lets the native tray coordinate background work. Everything here is
+machine-local: notification text never leaves the machine and is never sent to
+the App Server or another workspace.
+
+## Two outlets, decided independently
+
+Every signal has two possible outlets:
+
+1. **In-app center** (`desktop/src/features/notifications/notificationCenter.ts`)
+   — a bounded, newest-first list with unread counts per category, mark-read,
+   dismiss and clear. It always records the signal first.
+2. **OS notification** through the `OsNotifier` port
+   (`desktop/src/features/notifications/types.ts`) — attempted only when the
+   category is enabled and quiet hours allow it.
+
+A notification is a courtesy, never a gate: an approval still blocks the gated
+action until it is decided, whether or not a signal was seen.
+
+### Adapters behind `OsNotifier`
+
+| Host | Adapter | Behaviour |
+| --- | --- | --- |
+| Web / Tauri webview | `createBrowserNotifier` | Standard `Notification` API. Never prompts implicitly from a background event; `default` permission is reported as undelivered. |
+| Native desktop shell | `createDesktopNotifier` | Uses the bridge the shell injects at `window.__DIRGHA_DESKTOP__.notifications` (permission, show, activation). Absent bridge = `unsupported`. |
+| Tests / previews | `createMemoryNotifier` | Records requests and lets a test activate one. |
+
+`resolveOsNotifier()` picks the injected desktop bridge when present and the
+browser adapter otherwise.
+
+## Approval flow
+
+1. The App Server emits an approval event; the workspace reducer stores it in
+   `state.approvals`.
+2. `useApprovalNotifications` sees a pending approval it has not announced,
+   records one center entry (id `approval:<approvalId>`, so a repeat replaces)
+   and calls `deliverApprovalNotification`.
+3. The OS attempt carries the exact target: thread, turn, item and approval.
+4. A click on the OS notification returns that target. `resolveDeepLink`
+   checks it against the loaded threads and `applyDeepLink` navigates to
+   Threads (unless already there), selects the thread, focuses the item and
+   opens the approval in the review pane.
+5. A target whose thread no longer exists resolves to `thread-missing` and
+   does nothing rather than guessing a nearby thread.
+
+## Permission states
+
+The center states all of these plainly; none of them crash or hide the list.
+
+| State | Meaning | What the user sees |
+| --- | --- | --- |
+| `granted` | OS alerts allowed | OS notification attempted |
+| `denied` | OS alerts blocked by the user/host | "Desktop alerts are blocked. Notifications stay in this list." |
+| `default` | Not asked yet | "Desktop alerts are off until you allow them." with an Enable action (asks on that gesture); entries stay in the list |
+| `unsupported` | Host has no notification API/bridge | "This host has no desktop alerts. Notifications stay in this list." |
+
+Delivery outcomes (`shown`, `denied`, `unsupported`, `failed`, `suppressed`)
+are normalized by the adapter; a throwing bridge becomes `failed`.
+
+## Preferences and quiet hours
+
+`desktop/src/features/notifications/prefs.ts` persists `{ approvals,
+taskComplete, errors, sound, quietHours }` under
+`dirgha.notificationPrefs.v1` (machine-local, corrupt values fall back to
+defaults). Categories map to the settings switches: approvals → Approval
+requests, run finished → Run finished, errors → Errors.
+
+Quiet hours:
+- Local `HH:MM` start/end; an overnight window (start later than end) wraps
+  midnight; start equal to end is no window; invalid times never silence.
+- Quiet hours suppress **OS delivery only**; the in-app center still records
+  the entry.
+- A disabled category is reported as `category-disabled`, which takes
+  precedence over quiet hours as the reason.
+
+## Tray and background sessions
+
+`desktop/src/features/notifications/tray.ts` owns the menu model and the
+dispatch:
+
+- Menu: **Show Dirgha** (enabled while the window is hidden), **New Session**
+  (enabled when a project can create one), **Quit Dirgha** (always).
+- The badge is the unread count; the tooltip names running sessions and unread
+  items.
+- Hiding the window never stops a Session: runs belong to the App Server, not
+  the webview. `shouldKeepRunning` is true for running/queued/waiting-approval
+  sessions while hidden, and false once quitting.
+
+The native tray is a host capability. The desktop shell injects a `TrayHost`
+at `window.__DIRGHA_DESKTOP__.tray`; the web build resolves to a no-op host,
+and tests use `createFakeTrayHost()`. The shell, not this bundle, creates the
+tray icon and window.
+
+## Verification
+
+From `desktop/`:
+
+```bash
+npx vitest run src/features/notifications src/features/settings/sections/NotificationsSection.test.tsx
+npx tsc --noEmit -p tsconfig.json
+```

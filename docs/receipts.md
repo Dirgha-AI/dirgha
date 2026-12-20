@@ -1,0 +1,206 @@
+# Dirgha Receipts
+
+One canonical receipt/ledger format shared by every Dirgha module:
+`dirgha.receipt/v1`. It is versioned, canonicalized with RFC 8785 JCS,
+signed with Ed25519, hash-chained in ledgers, committed to with RFC 6962
+Merkle checkpoints, and verifiable offline. No runtime dependency beyond
+Node.js built-ins.
+
+## Canonical receipt (`dirgha.receipt/v1`)
+
+```json
+{
+  "schema": "dirgha.receipt/v1",
+  "kind": "decision",
+  "key_id": "canonical-2026-01",
+  "algorithm": "Ed25519",
+  "payload": { "action_id": "act-1", "decision": "ALLOW" },
+  "payload_sha256": "<sha256 hex of JCS(payload)>",
+  "issued_at": "2026-12-19T00:00:00Z",
+  "nonce": "<>=16 chars, unique>",
+  "signature": "<base64 Ed25519 over JCS(record without signature)>"
+}
+```
+
+* Exact field set; additional members (including an embedded `public_key`)
+  are rejected.
+* `payload_sha256` is SHA-256 over the RFC 8785 canonical JSON of `payload`.
+* The signature covers the canonical JSON of every member except `signature`.
+* `key_id` names a trust-store entry; the receipt never embeds a public key.
+* `kind` matches `^[a-z][a-z0-9._-]*$` (`decision`, `audit`, `run-record`, ...).
+* `issued_at` is a non-empty timestamp string; `nonce` is at least 16 chars.
+
+Schemas are committed under `src/receipts/schema/`:
+`dirgha.receipt.v1.schema.json`, `dirgha.receipt-checkpoint.v1.schema.json`,
+and `dirgha.trust-store.v1.schema.json`.
+
+### Emit and verify
+
+```ts
+import { signReceipt, verifyReceipt, TrustStore } from "./receipts/index.js";
+
+const receipt = signReceipt(payload, privateKey, {
+  keyId: "canonical-2026-01",
+  kind: "decision",
+});
+
+const result = verifyReceipt(receipt, { keyResolver: trustStore.resolver() });
+// { ok: true, reason: "ok", format: "canonical", trust: "ed25519-verified",
+//   state: "verified", key_id, algorithm, payload, receipt_sha256 }
+```
+
+`verifyReceipt` never throws on malformed input. Failures return `ok: false`
+with a named reason: `malformed_receipt`, `payload_hash_mismatch`,
+`signature_invalid`, `unknown_key_id`, `key_revoked`, `key_id_mismatch`,
+`unsupported_algorithm`, `trust_store_required`, `expected_mismatch`,
+`replay_detected`, `unsupported_schema`, `unknown_format`.
+
+Options: `keyResolver`, `publicKey` (pinned), `keyId` (expected id),
+`profile` (`default` | `ingest`), `expected` (payload field binding),
+`allowUnsigned`, `hmacKey`, `trustEmbeddedKey`, `replayGuard`,
+`signatureVerifier`.
+
+### Trust-store / Dirgha ID hook
+
+Verification takes a callback, not a hard dependency on the identity module:
+
+```ts
+interface ReceiptKeyRecord {
+  keyId: string;
+  publicKey: string | KeyObject | Uint8Array; // PEM, KeyObject, or raw 32 bytes
+  algorithm?: "Ed25519";
+  status?: "active" | "revoked";
+  revokedAt?: string | null;
+  notBefore?: string | null;
+}
+
+interface ReceiptKeyResolver {
+  (keyId: string): ReceiptKeyRecord | null | undefined;
+  findByPublicKey?(raw: Uint8Array): ReceiptKeyRecord | null | undefined;
+  list?(): ReceiptKeyRecord[];
+}
+```
+
+Dirgha ID (UN2) plugs in with `keyResolverFromLookup(lookup, extras)` or by
+passing its lookup object directly. A small reference `TrustStore` matching
+`dirgha.trust-store/v1` ships for offline verification and frozen vectors;
+revoked keys fail closed with `key_revoked`.
+
+The strict `ingest` profile (`verifyForIngest(receipt, resolver)`) accepts only
+Ed25519 receipts whose `key_id` resolves to an active trusted key. HMAC-only,
+unsigned/chain-only and embedded-key-only legacy records are rejected.
+
+## Ledger, hash chain and Merkle checkpoints
+
+A ledger entry wraps one canonical receipt:
+
+```json
+{
+  "schema": "dirgha.receipt-chain-entry/v1",
+  "seq": 0,
+  "prev_hash": null,
+  "receipt": { "...": "dirgha.receipt/v1" },
+  "entry_hash": "<sha256 hex of JCS({schema, seq, prev_hash, receipt})>"
+}
+```
+
+`prev_hash` is `null` at sequence 0 and the previous `entry_hash` afterwards.
+Verification checks sequence continuity, `prev_hash`, `entry_hash`, and every
+embedded receipt signature. Tampering, deletion and reordering fail closed.
+
+`dirgha.receipt-checkpoint/v1` is a signed epoch head:
+
+```json
+{
+  "schema": "dirgha.receipt-checkpoint/v1",
+  "epoch": 1,
+  "tree_size": 3,
+  "merkle_root": "<RFC 6962 root hex>",
+  "issued_at": "2026-12-19T00:00:00Z",
+  "previous_checkpoint_sha256": null,
+  "key_id": "canonical-2026-01",
+  "algorithm": "Ed25519",
+  "anchor": { "scheme": "witness", "reference": "anchor-1" },
+  "signature": "<base64 Ed25519 over JCS(checkpoint without signature)>"
+}
+```
+
+* Merkle leaves are the canonical JSON bytes of chain entries.
+  `leaf_hash = SHA256(0x00 || leaf)`; `node_hash = SHA256(0x01 || left || right)`;
+  empty root is `SHA256("")`; split at the largest power of two below `n`.
+* `merkle_root` commits the first `tree_size` entries. A shorter ledger fails
+  with `truncated: checkpoint covers N entries but only M are present`; a
+  longer ledger is treated as a crash-window tail and the covered prefix must
+  still match.
+* `previous_checkpoint_sha256` links epochs; `verifyCheckpointChain` checks
+  signatures, digests, increasing epochs and non-shrinking tree sizes.
+* `anchor` is optional and covered by the signature. `publishCheckpointAnchor`
+  runs an `AnchorHook` callback for Dirgha Witness anchors; `verifyLedger`
+  accepts an optional `anchorVerifier`.
+
+Proof helpers: `buildInclusionProof`, `verifyInclusionProofBundle`,
+`buildConsistencyProof`, `verifyConsistencyProofBundle`, plus the RFC 6962
+primitives in `src/receipts/merkle.ts`.
+
+## Adapters for existing Dirgha records
+
+`src/receipts/adapters.ts` maps existing records without rewriting history:
+
+* **Decision receipts** (`dirgha.decision-receipt/1`):
+  `emitFromDecisionReceipt` wraps the lossless source record in a canonical
+  payload and re-signs; `decisionReceiptFromCanonical` recovers it exactly.
+  `verifyLegacyDecisionReceipt` verifies the legacy Ed25519 signature when a
+  pinned key or resolver key is available.
+* **Audit log entries** (`src/safety/audit-log.ts`): `emitFromAuditEntry` /
+  `auditEntryFromCanonical`; `verifyLegacyAuditEntry` and
+  `verifyLegacyAuditChain` check the legacy hash chain.
+* **Evidence bundles** (`dirgha.evidence-bundle/1`):
+  `verifyLegacyEvidenceBundle` uses the pinned-key bundle verifier when a key
+  is supplied, or resolves each receipt and the legacy checkpoint through a
+  resolver.
+* **Legacy receipt dialects** (embedded-key lab records, evidence-map records
+  and core `ed25519-v1` / `hmac-sha256-dev` / `unsigned-dev` records):
+  `verifyReceipt` detects and verifies them with the same trust-store rules;
+  `verifyForIngest` rejects non-Ed25519 and untrusted embedded-key forms.
+
+### Honest `legacy-unchecked` state
+
+Verification results carry `state`:
+
+* `verified` — signature/trust checks passed (canonical or keyed legacy).
+* `failed` — integrity, signature, key or shape check failed.
+* `legacy-unchecked` — the legacy hash chain is intact but the record has no
+  verifiable signature or no key was supplied (for example an unsigned audit
+  entry, or a decision receipt without `--key` / `--trust-store`). `ok` is
+  `false` and `legacy_unchecked` is `true`; no success is claimed.
+
+## CLI
+
+```bash
+dirgha receipt verify --in receipt.json --trust-store trust-store.json
+dirgha receipt verify --in ledger.jsonl --checkpoint checkpoint.json --trust-store trust-store.json
+dirgha receipt verify --in audit.ndjson --format jsonl
+dirgha receipt verify --in bundle.json --key public.pem
+```
+
+Output is always JSON. Exit codes: `0` verified, `1` failed or
+`legacy-unchecked`, `2` usage error.
+
+## Conformance vectors
+
+`src/receipts/vectors/receipts-v1.json` contains frozen cross-format vectors:
+strict-JCS canonical receipts (including tampered, revoked-key and forged-key
+cases), embedded-key/evidence-map/core legacy dialects, and Dirgha-style
+evidence/audit records with their canonical emissions. Tests assert every
+frozen ingest expectation, deterministic re-emission from a fixed test seed,
+default-profile HMAC/unsigned behaviour, adapter round-trips and CLI output.
+
+## Limitations
+
+* Offline only: anchoring is a hook/metadata field; no network publishing is
+  performed here.
+* Strict RFC 8785 JCS serializes integral numbers as integers (`1.0` -> `1`);
+  legacy artifacts authored with non-JCS float formatting must be re-emitted
+  through an adapter rather than verified byte-for-byte as canonical.
+* A valid signature proves integrity and authorship, not that the recorded
+  statement is true or that an action was permitted.
