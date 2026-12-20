@@ -1,0 +1,8 @@
+{
+  "feature": {
+    "display_name": "Missing identifiers",
+    "commands": [
+      { "parameters": [{ "value": 1 }] }
+    ]
+  }
+}

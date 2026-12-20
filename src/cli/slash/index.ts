@@ -19,6 +19,7 @@ import { spawnCommand } from "./spawn.js";
 import { fsCommand } from "./fs.js";
 import { helpCommand, registerHelpSource } from "./help.js";
 import { historyCommand } from "./history.js";
+import { hunksCommand } from "./hunks.js";
 import { initCommand } from "./init.js";
 import { keysCommand } from "./keys.js";
 import { loginCommand } from "./login.js";
@@ -32,11 +33,13 @@ import { modelsCommand } from "./models.js";
 import { pasteCommand } from "./paste.js";
 import { providerCommand } from "./provider.js";
 import { resumeCommand } from "./resume.js";
+import { reviewCommand } from "./review.js";
 import { sandboxCommand } from "./sandbox.js";
 import { sessionCommand } from "./session.js";
 import { setupCommand } from "./setup.js";
 import { statusCommand } from "./status.js";
 import { themeCommand } from "./theme.js";
+import { usageCommand } from "./usage.js";
 import { updateCommand } from "./update.js";
 import { upgradeCommand } from "./upgrade.js";
 
@@ -54,10 +57,13 @@ export const builtinSlashCommands: SlashCommand[] = [
   curatorCommand,
   compactCommand,
   costCommand,
+  usageCommand,
   modeCommand,
   exitCommand,
   historyCommand,
+  hunksCommand,
   resumeCommand,
+  reviewCommand,
   sandboxCommand,
   sessionCommand,
   themeCommand,
@@ -91,6 +97,7 @@ export {
   fsCommand,
   helpCommand,
   historyCommand,
+  hunksCommand,
   initCommand,
   keysCommand,
   loginCommand,
@@ -102,6 +109,7 @@ export {
   modelsCommand,
   providerCommand,
   resumeCommand,
+  reviewCommand,
   sandboxCommand,
   sessionCommand,
   setupCommand,
@@ -110,4 +118,5 @@ export {
   themeCommand,
   updateCommand,
   upgradeCommand,
+  usageCommand,
 };

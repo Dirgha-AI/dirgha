@@ -36,6 +36,12 @@ import { join } from "node:path";
 import type { Database } from "better-sqlite3";
 import { openDb } from "./db.js";
 import { MAILBOX_SCHEMA } from "./mailbox-schema.js";
+import {
+  assertRealDispatchAllowed,
+  makeDryRunPlan,
+  renderDryRunPlan,
+  type DryRunPlan,
+} from "../safety/dry-run.js";
 
 /** Codes are part of the CLI contract; a caller greps the first token. */
 export const MAILBOX_DUPLICATE_CODE = "MAILBOX-DUPLICATE";
@@ -93,6 +99,17 @@ export interface MailboxSendInput {
   body: string;
   /** Caller-supplied idempotency key. Generated when absent. */
   id?: string;
+}
+
+/** The plan a dry-run send prints. It carries no database handle. */
+export interface MailboxSendPlan {
+  readonly dryRun: true;
+  readonly action: "mailbox.send";
+  readonly from: string;
+  readonly to: string;
+  readonly id: string;
+  readonly bytes: number;
+  readonly plan: DryRunPlan;
 }
 
 export type MailboxLogEventKind =
@@ -201,6 +218,68 @@ function assertSession(label: string, value: string): string {
   return id;
 }
 
+interface ValidatedSend {
+  from: string;
+  to: string;
+  body: string;
+  bytes: number;
+  id: string;
+}
+
+/** Pure validation shared by `send` and the dry-run planner. Touches no database. */
+function validateSendInput(
+  input: MailboxSendInput,
+  maxBodyBytes: number,
+): ValidatedSend {
+  const from = assertSession("from", input.from);
+  const to = assertSession("to", input.to);
+  const body = typeof input.body === "string" ? input.body : "";
+  if (body.length === 0) {
+    throw new MailboxError(MAILBOX_BAD_REQUEST_CODE, "a message body is required");
+  }
+  const bytes = Buffer.byteLength(body, "utf8");
+  if (bytes > maxBodyBytes) {
+    throw new MailboxError(
+      MAILBOX_BODY_TOO_LARGE_CODE,
+      `body is ${bytes} bytes; the cap is ${maxBodyBytes}`,
+    );
+  }
+  const id = (input.id ?? randomUUID()).trim();
+  if (!id || id.length > 128) {
+    throw new MailboxError(
+      MAILBOX_BAD_REQUEST_CODE,
+      "a message id is 1-128 characters",
+    );
+  }
+  return { from, to, body, bytes, id };
+}
+
+/**
+ * Plan a send without opening a mailbox or touching a database. This is the
+ * dry-run for the mail-send flow: same validation as `send`, zero writes, no
+ * audit event.
+ */
+export function planMailboxSend(
+  input: MailboxSendInput,
+  options: { maxBodyBytes?: number } = {},
+): MailboxSendPlan {
+  const maxBodyBytes = Math.max(1, options.maxBodyBytes ?? MAX_MAILBOX_BODY_BYTES);
+  const { from, to, bytes, id } = validateSendInput(input, maxBodyBytes);
+  const plan = makeDryRunPlan("mail-send", `deliver one message ${id} from ${from} to ${to}`, [
+    `validate sender and recipient session ids`,
+    `validate body (${bytes} bytes, cap ${maxBodyBytes})`,
+    `insert agent_mail row ${id} (delivered_at NULL, attempt 0)`,
+    `append agent-mail.sent audit event`,
+    `return the stored message id`,
+  ]);
+  return { dryRun: true, action: "mailbox.send", from, to, id, bytes, plan };
+}
+
+/** Render a send plan exactly as the CLI prints it. */
+export function renderMailboxSendPlan(plan: MailboxSendPlan): string {
+  return renderDryRunPlan(plan.plan);
+}
+
 function isConstraintViolation(error: unknown): boolean {
   const code = (error as { code?: unknown })?.code;
   return typeof code === "string" && code.startsWith("SQLITE_CONSTRAINT");
@@ -254,28 +333,16 @@ export class Mailbox {
     this.maxBodyBytes = Math.max(1, options.maxBodyBytes ?? MAX_MAILBOX_BODY_BYTES);
   }
 
+  /** Plan a send without touching the database. */
+  planSend(input: MailboxSendInput): MailboxSendPlan {
+    return planMailboxSend(input, { maxBodyBytes: this.maxBodyBytes });
+  }
+
   /** Write one message. A repeated id is refused, not overwritten. */
   send(input: MailboxSendInput): MailboxMessage {
-    const from = assertSession("from", input.from);
-    const to = assertSession("to", input.to);
-    const body = typeof input.body === "string" ? input.body : "";
-    if (body.length === 0) {
-      throw new MailboxError(MAILBOX_BAD_REQUEST_CODE, "a message body is required");
-    }
-    const bytes = Buffer.byteLength(body, "utf8");
-    if (bytes > this.maxBodyBytes) {
-      throw new MailboxError(
-        MAILBOX_BODY_TOO_LARGE_CODE,
-        `body is ${bytes} bytes; the cap is ${this.maxBodyBytes}`,
-      );
-    }
-    const id = (input.id ?? randomUUID()).trim();
-    if (!id || id.length > 128) {
-      throw new MailboxError(
-        MAILBOX_BAD_REQUEST_CODE,
-        "a message id is 1-128 characters",
-      );
-    }
+    const { from, to, body, bytes, id } = validateSendInput(input, this.maxBodyBytes);
+    // Last line before the write: a dry-run can never reach this adapter.
+    assertRealDispatchAllowed("mail-send");
     const createdAt = this.now();
 
     const write = this.db.transaction((): MailboxMessage => {
