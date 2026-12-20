@@ -1791,6 +1791,29 @@ and sound alerts. Evidence artifacts live in `docs/validation/evidence/cli/`
 
 - `cd mobile && npm test` -> 67/67 pass; `npm run typecheck` -> 0 errors.
 
+## [Unreleased] - 2026-12-19
+
+### Added
+
+- Desktop Settings search and navigation: cross-section index over section
+  labels, card descriptions, keywords, and setting keys with grouped
+  combobox/listbox results, arrow/Enter navigation, explicit empty state,
+  breadcrumbs, and `#settings/<section>[/<anchor>]` deep links. `Ctrl/Cmd+,`
+  opens Settings from anywhere and `/` focuses search unless typing in a
+  control. Searching `savvy` lands on and highlights the Savvy card in
+  General; searching `policy` lands on the Policy section's honest
+  "Not available yet" placeholder.
+- Desktop settings search unit and component tests covering the index,
+  deep-link parsing, keyboard shortcuts, ARIA roles, empty state, and
+  Savvy/Policy navigation.
+
+### Verified
+
+- Targeted desktop vitest suites for Settings search, keyboard helpers,
+  Settings dialog, Savvy settings, and the App-level Settings shortcut
+  pass; `cd desktop && npx tsc --noEmit` passes.
+- Settings search responsive screenshots at 320 / 768 / 1440 widths remain
+  for the evidence pass.
 ## [Unreleased]
 
 Mobile pairing and device management (M8): a QR/deep-link pairing flow with a

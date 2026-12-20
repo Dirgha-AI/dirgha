@@ -16,6 +16,7 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { SETTINGS_ANCHORS } from "../settingsAnchors";
 import {
   loadNotificationPrefs,
   saveNotificationPrefs,
@@ -68,7 +69,7 @@ export function NotificationsSection() {
     }));
 
   return (
-    <section className={styles.formCard}>
+    <section id={SETTINGS_ANCHORS.notifications} className={styles.formCard}>
       <header>
         <div>
           <h2>{t("settings.notifications.title", "Notifications")}</h2>
