@@ -28,6 +28,11 @@ Subcommands:
                                       rotation/revocation, attestation hook
   models <list|default|info> ...      Model catalogue + default
   memory <list|show|add|remove> ...   Long-term memory in ~/.dirgha/memory
+                                      (project subcommands use .dirgha/memory)
+  wiki build [--json]                 Static repo wiki in .dirgha/wiki
+  knowledge <validate|list|search|attach>
+                                      Project knowledge cards in .dirgha/knowledge
+  rules <validate|list|resolve>       Scoped rules in .dirgha/rules
   avatar <list|create|show|...>       Local Avatars: versioned instructions,
                                       role templates, portable export/import
   digest [--json] [--fixture|--file]  Engineering Chief of Staff digest: PRs,
