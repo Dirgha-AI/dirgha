@@ -54,8 +54,8 @@ Full tables are in `SECURITY-REVIEW.md` section 3. In one paragraph: Lab
 executes protocol-driven actions against simulated or real instruments, driven
 by model output that is not trusted. Protocols, workcells, packs and fleet
 manifests are untrusted JSON. Instrument HTTP responses are untrusted device
-data. Evidence bundles carry integrity claims that may be signed with HMAC or
-Ed25519 keys injected at runtime. Fleet releases are sealed with a shared HMAC
+data. Evidence bundles carry integrity claims signed with Ed25519 by default
+(legacy HMAC or unsigned-dev require explicit development-only opt-in). Fleet releases are sealed with Ed25519
 key and recorded in local state files. The console serves artifacts over a
 loopback-only HTTP socket. The npm package set is part of the shipped product.
 
@@ -67,7 +67,7 @@ The seven primary boundaries:
 | B2 | JSON input → validators/compiler | A malicious protocol, pack or manifest |
 | B3 | Driver ↔ instrument HTTP | A hostile or buggy device on the network |
 | B4 | Evidence ↔ signing keys | Someone who can rewrite a bundle |
-| B5 | Fleet release/state | Someone with the HMAC key or local file access |
+| B5 | Fleet release/state | Someone with the signing private key or local file access |
 | B6 | Console HTTP | Any local process or a malicious web page |
 | B7 | Package supply chain | A compromised dependency or registry |
 | B8 | Principal/tenant (extension) | A caller with a forged or cross-tenant identity |
@@ -114,7 +114,7 @@ tracked at the base commit and can be retrieved with
 
 | Path | Commit | What it shows |
 |---|---|---|
-| `packages/lab-evidence/src/index.ts` | 48d6360 | HMAC/Ed25519 sealing and verification, chain checks |
+| `packages/lab-evidence/src/index.ts` | LB4 | Ed25519-default sealing and verification, trust store, chain checks |
 | `packages/lab-evidence/src/canonical.ts` | 48d6360 | Strict canonical JSON, SHA-256 helpers |
 | `packages/lab-evidence/tests/evidence.test.ts` | 48d6360 | Tamper and signature tests |
 | `docs/lab/QUICKSTART.md` | 48d6360 | Key custody guidance for deployments |
@@ -123,7 +123,7 @@ tracked at the base commit and can be retrieved with
 
 | Path | Commit | What it shows |
 |---|---|---|
-| `packages/lab-fleet/src/release.ts` | 48d6360 | HMAC sealing, constant-time verification |
+| `packages/lab-fleet/src/release.ts` | LB4 | Ed25519 sealing, trust store verification, legacy HMAC explicit opt-in |
 | `packages/lab-fleet/src/state.ts` | 48d6360 | Atomic save/load/restore |
 | `packages/lab-fleet/src/update.ts` | 48d6360 | Fail-closed apply, downgrade refusal |
 | `packages/lab-fleet/src/rollback.ts` | 48d6360 | Semver-gated rollback planning |
@@ -228,14 +228,13 @@ Fleet sealing and verification with a throwaway test key (never use a real
 key here; the key below is deliberately fake):
 
 ```bash
-# bash
-DIRGHA_FLEET_HMAC_KEY=dev-only-not-a-secret node bin/dirgha.mjs lab fleet seal <release.json> > sealed.json
-DIRGHA_FLEET_HMAC_KEY=dev-only-not-a-secret node bin/dirgha.mjs lab fleet verify sealed.json
+# bash (Ed25519; generate a throwaway key pair first)
+DIRGHA_FLEET_PRIVATE_KEY_FILE=./dev-private.pem node bin/dirgha.mjs lab fleet seal <release.json> > sealed.json
+DIRGHA_FLEET_PUBLIC_KEY_FILE=./dev-public.pem node bin/dirgha.mjs lab fleet verify sealed.json
 
-# PowerShell
-$env:DIRGHA_FLEET_HMAC_KEY = "dev-only-not-a-secret"
-node bin/dirgha.mjs lab fleet seal <release.json> > sealed.json
-node bin/dirgha.mjs lab fleet verify sealed.json
+# Legacy development-only HMAC requires explicit opt-in
+DIRGHA_FLEET_HMAC_KEY=dev-only-not-a-secret node bin/dirgha.mjs lab fleet seal <release.json> --allow-legacy-hmac > sealed.json
+DIRGHA_FLEET_HMAC_KEY=dev-only-not-a-secret node bin/dirgha.mjs lab fleet verify sealed.json --allow-legacy-hmac
 ```
 
 Console (loopback, read-only):
@@ -266,8 +265,9 @@ These are inherited from the self-audit and should shape expectations:
   parsers, browser testing of the console, or load testing was performed.
 - **Windows host.** POSIX-specific behavior (file modes, path casing,
   symlinks) is not covered by the recorded runs.
-- **Dev-grade cryptography is intentional but weak.** `hmac-sha256-dev` and
-  `unsigned-dev` are development schemes, not production identity.
+- **Dev-grade opt-ins remain weak.** `hmac-sha256-dev` and `unsigned-dev`
+  require explicit opt-in and are development schemes, not production identity;
+  Ed25519 is the default for evidence, fleet releases and audit exports.
 - **The console is unauthenticated by design.** Its safety rests entirely on
   the loopback bind and a single-user host.
 - **Authorization libraries are not wired into execution paths yet.**

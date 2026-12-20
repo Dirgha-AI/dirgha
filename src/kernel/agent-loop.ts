@@ -25,9 +25,11 @@ import type {
   ToolExecutor,
   ToolPermissionDecision,
   ApprovalBus,
+  ApprovalDecision,
   ErrorClassifier,
   AgentHooks,
 } from "./types.js";
+import { isApprovalGrant } from "./types.js";
 import type { EventStream } from "./event-stream.js";
 import type { Session } from "../context/session.js";
 import { assembleTurn, extractToolUses, appendToolResults } from "./message.js";
@@ -1209,7 +1211,7 @@ async function executeToolCalls(
     let permissionApproved = cfg.autoApprove === true;
     if (approvalRequired && !permissionApproved) {
       const removeApprovalAbort: { fn: (() => void) | null } = { fn: null };
-      let decision: "approve" | "deny" | "approve_once" | "deny_always" = "deny";
+      let decision: ApprovalDecision = "deny";
       if (cfg.approvalBus) {
         try {
           decision = cfg.signal
@@ -1241,7 +1243,7 @@ async function executeToolCalls(
         }
       }
       removeApprovalAbort.fn?.();
-      if (decision !== "approve" && decision !== "approve_once") {
+      if (!isApprovalGrant(decision)) {
         const result: ToolResult = {
           content: `[MODE BLOCK] Tool call ${call.name} denied by user.`,
           isError: true,

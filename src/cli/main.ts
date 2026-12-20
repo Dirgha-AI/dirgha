@@ -953,11 +953,29 @@ async function main(): Promise<void> {
     sessionId,
     agentVersion: PKG_VERSION,
   });
+  // Resolve execution mode before building the executor so plan/verify/ask
+  // enforcement lives inside the permission path (not only in hooks).
+  let mode = await resolveMode();
+  // CLI-level overrides for one-off mode flips. `--yolo` is the most
+  // surface-level form of "skip every approval", more discoverable
+  // than `DIRGHA_MODE=yolo`.
+  if (flags.yolo === true) mode = "yolo" as Mode;
+  if (
+    typeof flags.mode === "string" &&
+    (["plan", "act", "yolo", "verify", "ask"] as const).includes(
+      flags.mode as Mode,
+    )
+  ) {
+    mode = flags.mode as Mode;
+  }
+  const autoApprove = isAutoApprove(mode);
   const executor = createToolExecutor({
     registry,
     cwd: cwd(),
     sessionId,
     permission: permissionEngine,
+    executionMode: mode,
+    approvalMode: autoApprove ? "yolo" : "ask",
     // Config already folded the env layer (DIRGHA_SANDBOX_MODE /
     // DIRGHA_SANDBOX_NETWORK, which the --sandbox* flags above also set),
     // so resolve with an empty env: config is the top layer here.
@@ -980,20 +998,6 @@ async function main(): Promise<void> {
   // CLAUDE.md, capped at 8 KB) + caller's --system text. Without
   // this, the agent has zero project awareness — it's the parity
   // matrix's #1 gap to close.
-  let mode = await resolveMode();
-  // CLI-level overrides for one-off mode flips. `--yolo` is the most
-  // surface-level form of "skip every approval", more discoverable
-  // than `DIRGHA_MODE=yolo`.
-  if (flags.yolo === true) mode = "yolo" as Mode;
-  if (
-    typeof flags.mode === "string" &&
-    (["plan", "act", "yolo", "verify", "ask"] as const).includes(
-      flags.mode as Mode,
-    )
-  ) {
-    mode = flags.mode as Mode;
-  }
-  const autoApprove = isAutoApprove(mode);
   // Audit: record session start so `dirgha audit search <model>` /
   // `audit list` can surface every dirgha invocation, not just turns.
   // Lives after mode-resolve so we can include it in the entry.

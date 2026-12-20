@@ -22,7 +22,15 @@ import { WorkcellSimulator } from "../../lab-sim/src/index.js";
 import { ShadowWorkcell, type ShadowCampaignInput, type ShadowCampaignReport } from "../../lab-shadow/src/index.js";
 import { SupervisedWorkcell, type SupervisedAssayInput, type SupervisedAssayReport } from "../../lab-supervised/src/index.js";
 import { runCampaign, type CampaignRunResult } from "../../lab-campaign/src/index.js";
-import { verifyCampaignBundle, type CampaignSealOptions, type CampaignVerificationOptions, type CampaignVerificationResult } from "../../lab-evidence/src/index.js";
+import {
+  verifyCampaignBundle,
+  type CampaignSealOptions,
+  type CampaignVerificationOptions,
+  type CampaignVerificationResult,
+  type LabTrustStore,
+  type TrustStoreKey,
+  type TrustKeyStatus,
+} from "../../lab-evidence/src/index.js";
 import { InventoryStore, ResourceScheduler, WorkcellRegistry } from "../../lab-ops/src/index.js";
 import { OfflineDriver } from "./offline-driver.js";
 import { LabSdkError, readJsonFile } from "./io.js";
@@ -36,6 +44,7 @@ import {
 } from "./templates.js";
 
 export { runCli, type CliOutput } from "./cli.js";
+export { runVerifierCli, type VerifierCliOutput } from "./verifier-cli.js";
 export {
   LAB_DEMO_SCHEMA,
   runOfflineDemo,
@@ -129,6 +138,8 @@ export {
   type ConsoleServerOptions,
 } from "../../lab-console/src/index.js";
 export {
+  AUDIT_EXPORT_SCHEMES,
+  AUDIT_EXPORT_SIGNATURE_DOMAIN,
   LAB_PERMISSIONS,
   LAB_ROLES,
   LAB_ROLE_PERMISSIONS,
@@ -138,7 +149,13 @@ export {
   permissionsFor,
   StaticEntitlementProvider,
   verifyAuditExport,
+  type AuditAnchor,
+  type AuditAnchorHook,
+  type AuditAnchorInput,
   type AuditExportManifest,
+  type AuditExportOptions,
+  type AuditExportScheme,
+  type AuditExportVerifyOptions,
   type EntitlementProvider,
   type LabPermission,
   type LabRole,
@@ -146,6 +163,15 @@ export {
   type SiteRecord,
   type TenantRecord,
 } from "../../lab-ops/src/index.js";
+export {
+  TRUST_KEY_STATUSES,
+  TRUST_STORE_SCHEMA,
+  resolveTrustedEd25519Keys,
+  validateTrustStore,
+  type LabTrustStore,
+  type TrustKeyStatus,
+  type TrustStoreKey,
+} from "../../lab-evidence/src/index.js";
 export {
   ASSAY_FAMILIES,
   REFERENCE_PROTOCOL_CATALOG,
@@ -164,7 +190,9 @@ export {
   FLEET_REGISTRY_SCHEMA,
   FLEET_HEALTH_SCHEMA,
   FLEET_CALIBRATION_SCHEMA,
+  FLEET_RELEASE_LEGACY_HMAC_SCHEME,
   FLEET_RELEASE_SCHEMA,
+  FLEET_RELEASE_SIGNATURE_SCHEME,
   FLEET_ROLLBACK_SCHEMA,
   addFleetMember,
   aggregateFleetHealth,
@@ -191,11 +219,15 @@ export {
   validateFleetUpdateState,
   validateFleetRollbackPlan,
   type FleetCalibrationReport,
+  type FleetEd25519Key,
   type FleetHealthReport,
   type FleetMember,
   type FleetRegistry,
   type FleetReleaseManifest,
+  type FleetReleaseScheme,
+  type FleetReleaseSealOptions,
   type FleetReleaseVerification,
+  type FleetReleaseVerifyOptions,
   type FleetRollbackPlan,
   type FleetUpdateAgentReport,
   type FleetUpdateReport,
@@ -239,7 +271,7 @@ export async function loadProtocol(path: string): Promise<LabProtocol> {
 
 export async function verifyEvidenceFile(
   path: string,
-  options: CampaignVerificationOptions = { allowUnsigned: true },
+  options: CampaignVerificationOptions = {},
 ): Promise<CampaignVerificationResult> {
   const bundle = await readJsonFile(path);
   return verifyCampaignBundle(bundle as CampaignEvidenceBundle, options);

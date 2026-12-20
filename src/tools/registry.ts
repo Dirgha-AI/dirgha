@@ -39,6 +39,8 @@ export interface ToolContext {
    *  fs-* tools relax the workspace-path check when this is true AND
    *  sandboxMode is 'off'. */
   autoApprove?: boolean;
+  /** Effective writable roots for filesystem tools (canonical paths). */
+  writableRoots?: string[];
   log?: (
     level: "debug" | "info" | "warn" | "error",
     msg: string,
