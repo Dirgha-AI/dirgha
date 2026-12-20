@@ -17,6 +17,7 @@ import {
   type DirghaProfile,
   type ModulesConfig,
 } from "../safety/modules-config.js";
+import type { PermissionRule } from "../safety/permission-rules.js";
 
 export interface DirghaConfig {
   /** Config schema version. Bumped on breaking changes. Current: 1. */
@@ -204,6 +205,17 @@ export interface DirghaConfig {
    * `src/mcp/savvy-mcp.ts` rather than the merged project config.
    */
   savvy?: { enabled?: boolean };
+  /**
+   * Permission posture. `rules` are canonical action/resource/effect rules
+   * (deny-wins; built-in denies cannot be weakened). `writableRoots` narrows
+   * filesystem writes; an empty list means the session cwd. `autoAccept`
+   * is a session-only convenience and is never persisted by slash commands.
+   */
+  permissions?: {
+    rules?: PermissionRule[];
+    writableRoots?: string[];
+    autoAccept?: boolean;
+  };
 }
 
 const CURRENT_SCHEMA = 1;
@@ -226,6 +238,7 @@ export const DEFAULT_CONFIG: DirghaConfig = {
   sandboxNetworkAllowed: false,
   profile: "developer",
   modules: structuredClone(DEFAULT_MODULES_CONFIG),
+  permissions: { rules: [], writableRoots: [], autoAccept: false },
 };
 
 // ── Trust store for project-level config ──────────────────────────────
@@ -553,6 +566,17 @@ function validate(cfg: DirghaConfig): void {
   }
   if (typeof cfg.sandboxNetworkAllowed !== "boolean") {
     cfg.sandboxNetworkAllowed = false;
+  }
+  if (!cfg.permissions || typeof cfg.permissions !== "object") {
+    cfg.permissions = { rules: [], writableRoots: [], autoAccept: false };
+  } else {
+    if (!Array.isArray(cfg.permissions.rules)) cfg.permissions.rules = [];
+    if (!Array.isArray(cfg.permissions.writableRoots)) {
+      cfg.permissions.writableRoots = [];
+    }
+    if (typeof cfg.permissions.autoAccept !== "boolean") {
+      cfg.permissions.autoAccept = false;
+    }
   }
 }
 
