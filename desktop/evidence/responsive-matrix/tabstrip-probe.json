@@ -1,0 +1,429 @@
+{
+  "status": "measured",
+  "question": "Are the off-screen `artifacts` tab buttons clipped/unreachable, or inside a horizontally scrollable strip?",
+  "method": "Walk the 'git' tab's ancestor chain reading computed overflow-x and scrollWidth/clientWidth, then scroll the nearest scrollable ancestor fully right and re-measure the tab's viewport box.",
+  "scene": "artifacts",
+  "theme": "light",
+  "results": [
+    {
+      "width": 320,
+      "height": 800,
+      "found": true,
+      "viewport": {
+        "width": 320,
+        "height": 800
+      },
+      "tabCount": 17,
+      "tabLabels": [
+        "Add desktop screenshot e",
+        "Overview",
+        "Issues",
+        "File",
+        "changes",
+        "files",
+        "verify",
+        "artifacts 1",
+        "browser",
+        "computer",
+        "tests",
+        "checkpoints",
+        "terminal",
+        "details",
+        "git",
+        "Render",
+        "Source"
+      ],
+      "gitTab": {
+        "left": 230,
+        "right": 265,
+        "overflowRight": 0
+      },
+      "reachable": true,
+      "reachability": "reachable by scrolling the strip",
+      "nearestScrollableAncestor": "div._tabs_18gql_12[role=tablist]",
+      "ancestors": [
+        {
+          "selector": "div._tabs_18gql_12[role=tablist]",
+          "overflowX": "auto",
+          "scrollable": true,
+          "clientWidth": 246,
+          "scrollWidth": 747,
+          "scrollsHorizontally": true,
+          "left": 65,
+          "right": 311,
+          "width": 246
+        },
+        {
+          "selector": "aside._inspector_18gql_1",
+          "overflowX": "hidden",
+          "scrollable": false,
+          "clientWidth": 246,
+          "scrollWidth": 246,
+          "scrollsHorizontally": false,
+          "left": 65,
+          "right": 311,
+          "width": 246
+        },
+        {
+          "selector": "div._fill_xmn4s_75[role=tabpanel]",
+          "overflowX": "visible",
+          "scrollable": false,
+          "clientWidth": 246,
+          "scrollWidth": 246,
+          "scrollsHorizontally": false,
+          "left": 65,
+          "right": 311,
+          "width": 246
+        },
+        {
+          "selector": "div._panel_xmn4s_68",
+          "overflowX": "hidden",
+          "scrollable": false,
+          "clientWidth": 246,
+          "scrollWidth": 246,
+          "scrollsHorizontally": false,
+          "left": 65,
+          "right": 311,
+          "width": 246
+        },
+        {
+          "selector": "aside._pane_xmn4s_6",
+          "overflowX": "hidden",
+          "scrollable": false,
+          "clientWidth": 246,
+          "scrollWidth": 246,
+          "scrollsHorizontally": false,
+          "left": 65,
+          "right": 311,
+          "width": 246
+        },
+        {
+          "selector": "section#review-panel._reviewPane_1nflc_187",
+          "overflowX": "hidden",
+          "scrollable": false,
+          "clientWidth": 246,
+          "scrollWidth": 246,
+          "scrollsHorizontally": false,
+          "left": 64,
+          "right": 312,
+          "width": 248
+        },
+        {
+          "selector": "main._shell_1nflc_1",
+          "overflowX": "hidden",
+          "scrollable": false,
+          "clientWidth": 320,
+          "scrollWidth": 320,
+          "scrollsHorizontally": false,
+          "left": 0,
+          "right": 320,
+          "width": 320
+        },
+        {
+          "selector": "div#root",
+          "overflowX": "visible",
+          "scrollable": false,
+          "clientWidth": 320,
+          "scrollWidth": 320,
+          "scrollsHorizontally": false,
+          "left": 0,
+          "right": 320,
+          "width": 320
+        },
+        {
+          "selector": "body",
+          "overflowX": "hidden",
+          "scrollable": false,
+          "clientWidth": 320,
+          "scrollWidth": 320,
+          "scrollsHorizontally": false,
+          "left": 0,
+          "right": 320,
+          "width": 320
+        }
+      ],
+      "documentScrollWidth": 320,
+      "innerWidth": 320
+    },
+    {
+      "width": 768,
+      "height": 1024,
+      "found": true,
+      "viewport": {
+        "width": 768,
+        "height": 1024
+      },
+      "tabCount": 17,
+      "tabLabels": [
+        "Add desktop screenshot e",
+        "Overview",
+        "Issues",
+        "File",
+        "changes",
+        "files",
+        "verify",
+        "artifacts 1",
+        "browser",
+        "computer",
+        "tests",
+        "checkpoints",
+        "terminal",
+        "details",
+        "git",
+        "Render",
+        "Source"
+      ],
+      "gitTab": {
+        "left": 678,
+        "right": 713,
+        "overflowRight": 0
+      },
+      "reachable": true,
+      "reachability": "reachable by scrolling the strip",
+      "nearestScrollableAncestor": "div._tabs_18gql_12[role=tablist]",
+      "ancestors": [
+        {
+          "selector": "div._tabs_18gql_12[role=tablist]",
+          "overflowX": "auto",
+          "scrollable": true,
+          "clientWidth": 428,
+          "scrollWidth": 747,
+          "scrollsHorizontally": true,
+          "left": 331,
+          "right": 759,
+          "width": 428
+        },
+        {
+          "selector": "aside._inspector_18gql_1",
+          "overflowX": "hidden",
+          "scrollable": false,
+          "clientWidth": 428,
+          "scrollWidth": 428,
+          "scrollsHorizontally": false,
+          "left": 331,
+          "right": 759,
+          "width": 428
+        },
+        {
+          "selector": "div._fill_xmn4s_75[role=tabpanel]",
+          "overflowX": "visible",
+          "scrollable": false,
+          "clientWidth": 428,
+          "scrollWidth": 428,
+          "scrollsHorizontally": false,
+          "left": 331,
+          "right": 759,
+          "width": 428
+        },
+        {
+          "selector": "div._panel_xmn4s_68",
+          "overflowX": "hidden",
+          "scrollable": false,
+          "clientWidth": 428,
+          "scrollWidth": 428,
+          "scrollsHorizontally": false,
+          "left": 331,
+          "right": 759,
+          "width": 428
+        },
+        {
+          "selector": "aside._pane_xmn4s_6",
+          "overflowX": "hidden",
+          "scrollable": false,
+          "clientWidth": 428,
+          "scrollWidth": 428,
+          "scrollsHorizontally": false,
+          "left": 331,
+          "right": 759,
+          "width": 428
+        },
+        {
+          "selector": "section#review-panel._reviewPane_1nflc_187",
+          "overflowX": "hidden",
+          "scrollable": false,
+          "clientWidth": 428,
+          "scrollWidth": 428,
+          "scrollsHorizontally": false,
+          "left": 330,
+          "right": 760,
+          "width": 430
+        },
+        {
+          "selector": "main._shell_1nflc_1",
+          "overflowX": "hidden",
+          "scrollable": false,
+          "clientWidth": 768,
+          "scrollWidth": 768,
+          "scrollsHorizontally": false,
+          "left": 0,
+          "right": 768,
+          "width": 768
+        },
+        {
+          "selector": "div#root",
+          "overflowX": "visible",
+          "scrollable": false,
+          "clientWidth": 768,
+          "scrollWidth": 768,
+          "scrollsHorizontally": false,
+          "left": 0,
+          "right": 768,
+          "width": 768
+        },
+        {
+          "selector": "body",
+          "overflowX": "hidden",
+          "scrollable": false,
+          "clientWidth": 768,
+          "scrollWidth": 768,
+          "scrollsHorizontally": false,
+          "left": 0,
+          "right": 768,
+          "width": 768
+        }
+      ],
+      "documentScrollWidth": 768,
+      "innerWidth": 768
+    },
+    {
+      "width": 1440,
+      "height": 900,
+      "found": true,
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "tabCount": 17,
+      "tabLabels": [
+        "Add desktop screenshot e",
+        "Overview",
+        "Issues",
+        "File",
+        "changes",
+        "files",
+        "verify",
+        "artifacts 1",
+        "browser",
+        "computer",
+        "tests",
+        "checkpoints",
+        "terminal",
+        "details",
+        "git",
+        "Render",
+        "Source"
+      ],
+      "gitTab": {
+        "left": 1350,
+        "right": 1385,
+        "overflowRight": 0
+      },
+      "reachable": true,
+      "reachability": "reachable by scrolling the strip",
+      "nearestScrollableAncestor": "div._tabs_18gql_12[role=tablist]",
+      "ancestors": [
+        {
+          "selector": "div._tabs_18gql_12[role=tablist]",
+          "overflowX": "auto",
+          "scrollable": true,
+          "clientWidth": 410,
+          "scrollWidth": 747,
+          "scrollsHorizontally": true,
+          "left": 1021,
+          "right": 1431,
+          "width": 410
+        },
+        {
+          "selector": "aside._inspector_18gql_1",
+          "overflowX": "hidden",
+          "scrollable": false,
+          "clientWidth": 410,
+          "scrollWidth": 410,
+          "scrollsHorizontally": false,
+          "left": 1021,
+          "right": 1431,
+          "width": 410
+        },
+        {
+          "selector": "div._fill_xmn4s_75[role=tabpanel]",
+          "overflowX": "visible",
+          "scrollable": false,
+          "clientWidth": 410,
+          "scrollWidth": 410,
+          "scrollsHorizontally": false,
+          "left": 1021,
+          "right": 1431,
+          "width": 410
+        },
+        {
+          "selector": "div._panel_xmn4s_68",
+          "overflowX": "hidden",
+          "scrollable": false,
+          "clientWidth": 410,
+          "scrollWidth": 410,
+          "scrollsHorizontally": false,
+          "left": 1021,
+          "right": 1431,
+          "width": 410
+        },
+        {
+          "selector": "aside._pane_xmn4s_6",
+          "overflowX": "hidden",
+          "scrollable": false,
+          "clientWidth": 410,
+          "scrollWidth": 410,
+          "scrollsHorizontally": false,
+          "left": 1021,
+          "right": 1431,
+          "width": 410
+        },
+        {
+          "selector": "section#review-panel._reviewPane_1nflc_187",
+          "overflowX": "hidden",
+          "scrollable": false,
+          "clientWidth": 410,
+          "scrollWidth": 410,
+          "scrollsHorizontally": false,
+          "left": 1020,
+          "right": 1432,
+          "width": 412
+        },
+        {
+          "selector": "main._shell_1nflc_1",
+          "overflowX": "hidden",
+          "scrollable": false,
+          "clientWidth": 1440,
+          "scrollWidth": 1440,
+          "scrollsHorizontally": false,
+          "left": 0,
+          "right": 1440,
+          "width": 1440
+        },
+        {
+          "selector": "div#root",
+          "overflowX": "visible",
+          "scrollable": false,
+          "clientWidth": 1440,
+          "scrollWidth": 1440,
+          "scrollsHorizontally": false,
+          "left": 0,
+          "right": 1440,
+          "width": 1440
+        },
+        {
+          "selector": "body",
+          "overflowX": "hidden",
+          "scrollable": false,
+          "clientWidth": 1440,
+          "scrollWidth": 1440,
+          "scrollsHorizontally": false,
+          "left": 0,
+          "right": 1440,
+          "width": 1440
+        }
+      ],
+      "documentScrollWidth": 1440,
+      "innerWidth": 1440
+    }
+  ]
+}

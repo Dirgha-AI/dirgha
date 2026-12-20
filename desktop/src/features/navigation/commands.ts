@@ -13,10 +13,12 @@ import type { ThemePreference } from "../../app/appearance";
 import { effectiveKeybinding } from "../../app/settings/keybindings";
 import { projectCanExecute } from "../../app/projectPresentation";
 import type { TranscriptMode } from "../thread/transcriptMode";
+// Metadata only: this module must never reach a settings *component*, or the
+// palette drags every Settings page into the eager startup chunk.
 import {
-  SETTINGS_SECTIONS,
+  SETTINGS_SECTION_META,
   type SettingsSectionId,
-} from "../settings/settingsSections";
+} from "../settings/settingsSectionMeta";
 
 export type CommandGroup =
   | "actions"
@@ -271,7 +273,7 @@ const DESTINATION_COMMANDS: CommandDefinition[] = DESTINATIONS.map(
   }),
 );
 
-const SETTINGS_COMMANDS: CommandDefinition[] = SETTINGS_SECTIONS.map(
+const SETTINGS_COMMANDS: CommandDefinition[] = SETTINGS_SECTION_META.map(
   (section) => ({
     id: `settings.${section.id}`,
     title: section.label,

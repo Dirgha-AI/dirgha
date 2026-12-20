@@ -1,0 +1,10 @@
+﻿{
+    "command":  "cargo build --release --manifest-path src-tauri/Cargo.toml",
+    "workingDir":  "D:\\Programs\\Capy\\workspace\\worktrees\\avatars-w3-integration\\desktop",
+    "cargoJobs":  "2",
+    "startedAtUtc":  "2026-12-20T17:10:17.6998899Z",
+    "endedAtUtc":  "2026-12-20T18:10:10.0340665Z",
+    "durationSec":  3592.3,
+    "durationHuman":  "0h 59m 52.3s",
+    "exitCode":  0
+}

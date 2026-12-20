@@ -6,7 +6,7 @@ import { MarkdownContent } from "./MarkdownContent";
 describe("MarkdownContent", () => {
   afterEach(cleanup);
 
-  it("renders GFM, safe external links, and highlighted code blocks", () => {
+  it("renders GFM, safe external links, and highlighted code blocks", async () => {
     const view = render(
       <MarkdownContent>
         {[
@@ -27,7 +27,9 @@ describe("MarkdownContent", () => {
       </MarkdownContent>,
     );
 
-    expect(screen.getByRole("heading", { name: "Result" })).toBeTruthy();
+    expect(
+      await screen.findByRole("heading", { name: "Result" }, { timeout: 15000 }),
+    ).toBeTruthy();
     expect(screen.getByRole("table")).toBeTruthy();
     expect(screen.getByRole("checkbox")).toBeTruthy();
     const link = screen.getByRole("link", { name: "documentation" });
@@ -40,14 +42,16 @@ describe("MarkdownContent", () => {
     expect(view.container.querySelector("script")).toBeNull();
   });
 
-  it("does not render raw HTML from an Agent response", () => {
+  it("does not render raw HTML from an Agent response", async () => {
     const view = render(
       <MarkdownContent>
         {'Safe text\n\n<script>window.location = "https://example.com"</script>'}
       </MarkdownContent>,
     );
 
-    expect(screen.getByText("Safe text")).toBeTruthy();
+    expect(
+      await screen.findByText("Safe text", {}, { timeout: 15000 }),
+    ).toBeTruthy();
     expect(view.container.querySelector("script")).toBeNull();
     expect(screen.queryByText(/window\.location/)).toBeNull();
   });

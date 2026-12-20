@@ -2,20 +2,19 @@
  * Settings section registry — the dialog shell renders whatever is listed
  * here and owns no section knowledge of its own (the dsh composition rule,
  * sized for a single desktop app: an array, not a plugin slot system).
- * Adding a section is one entry + one component; the shell never changes.
+ * Adding a section is one metadata entry + one component; the shell never
+ * changes.
  *
- * T-238 maps Capy's flat list onto Dirgha's three-group IA:
- *   Agent        — Instructions, Skills, Plugins, Sessions, Git & PRs
- *   Review       — Repositories, Agent config
- *   Organization — General, Identity & access, Policy, Members, Billing,
- *                  Usage, Activity, Audit log
- * Plugins is Capy-specific and stays under Agent so the working settings
- * embedding is not lost. Every section is either backed by a real page
- * (`availability: "available"`) or renders the honest unavailable state
- * from `UnavailableSection` — never a dead button. The pre-T-238 ids
- * "models" and "agent-presets" keep working through
- * `normalizeSettingsSectionId` so existing deep links land on the same
- * pages under their new names.
+ * Metadata (id, group, rail order, labels, availability) lives in
+ * `settingsSectionMeta.ts` so the command palette can build its settings rows
+ * without importing any section component — that is what keeps these pages out
+ * of the eager startup chunk. This module attaches the components and icons,
+ * and is reached only through the lazy `SettingsDialog` chunk, so the pages
+ * load when Settings actually renders them.
+ *
+ * Every section is either backed by a real page (`availability: "available"`)
+ * or renders the honest unavailable state from `UnavailableSection` — never a
+ * dead button.
  */
 
 import type { ComponentType } from "react";
@@ -60,47 +59,25 @@ import { KeybindingsSection } from "./sections/KeybindingsSection";
 import { SkillsSection } from "./sections/SkillsSection";
 import { unavailableSettingsSection } from "./sections/UnavailableSection";
 import { UsageSection } from "./sections/UsageSection";
+import {
+  SETTINGS_SECTION_META,
+  type SettingsGroupId,
+  type SettingsSectionId,
+  type SettingsSectionMeta,
+} from "./settingsSectionMeta";
 
-export type SettingsSectionId =
-  | "instructions"
-  | "skills"
-  | "plugins"
-  | "sessions"
-  | "git-prs"
-  | "repositories"
-  | "agent-config"
-  | "general"
-  | "identity-access"
-  | "policy"
-  | "members"
-  | "billing"
-  | "usage"
-  | "activity"
-  | "audit-log"
-  | "notifications"
-  | "keybindings";
-
-export type SettingsGroupId = "agent" | "review" | "organization";
-
-export interface SettingsGroup {
-  id: SettingsGroupId;
-  /** i18n key; `label` is the English source of truth (the defaultValue). */
-  labelKey: string;
-  label: string;
-}
-
-export const SETTINGS_GROUPS: readonly SettingsGroup[] = [
-  { id: "agent", labelKey: "settings.group.agent", label: "Agent" },
-  { id: "review", labelKey: "settings.group.review", label: "Review" },
-  {
-    id: "organization",
-    labelKey: "settings.group.organization",
-    label: "Organization",
-  },
-];
-
-/** The section Settings lands on when opened without a target section. */
-export const DEFAULT_SETTINGS_SECTION_ID: SettingsSectionId = "general";
+// Metadata and the id/group vocabulary stay owned by settingsSectionMeta.ts;
+// re-exported here so every existing import site keeps working unchanged.
+export {
+  DEFAULT_SETTINGS_SECTION_ID,
+  SETTINGS_GROUPS,
+  SETTINGS_SECTION_META,
+  normalizeSettingsSectionId,
+  type SettingsGroup,
+  type SettingsGroupId,
+  type SettingsSectionId,
+  type SettingsSectionMeta,
+} from "./settingsSectionMeta";
 
 /** Everything a section may need; each uses the subset it cares about. */
 export interface SettingsSectionProps {
@@ -124,20 +101,9 @@ export interface SettingsSectionProps {
   ): Promise<boolean>;
 }
 
-export interface SettingsSection {
-  id: SettingsSectionId;
-  group: SettingsGroupId;
-  order: number;
-  /** i18n key; `label` is the English source of truth (the defaultValue). */
-  labelKey: string;
-  label: string;
+export interface SettingsSection extends SettingsSectionMeta {
   icon: LucideIcon;
   component: ComponentType<SettingsSectionProps>;
-  /**
-   * "available" sections render their real page; "unavailable" sections
-   * have no backing feature yet and render only the honest placeholder.
-   */
-  availability: "available" | "unavailable";
 }
 
 const gitPrsUnavailable = unavailableSettingsSection(
@@ -177,208 +143,48 @@ const auditUnavailable = unavailableSettingsSection(
   "Audit log review and export is not available in Desktop settings yet. Local diagnostics remain in General.",
 );
 
-const SECTIONS: readonly SettingsSection[] = [
+/**
+ * The renderable half of each section. Keyed by id so the metadata list stays
+ * the single source of truth for order, labels and availability; the
+ * `satisfies Record<SettingsSectionId, ...>` makes a missing or misspelled id
+ * a type error rather than a section that silently disappears from the rail.
+ */
+const SECTION_RENDERERS = {
+  instructions: { icon: ScrollText, component: InstructionsSection },
+  skills: { icon: Puzzle, component: SkillsSection },
+  plugins: { icon: SlidersHorizontal, component: PluginsSection },
+  sessions: { icon: History, component: SessionsSection },
+  "git-prs": { icon: GitBranch, component: gitPrsUnavailable },
+  repositories: { icon: Folder, component: RepositoriesSection },
+  "agent-config": { icon: Bot, component: ModelsSection },
+  general: { icon: SettingsIcon, component: GeneralSection },
+  notifications: { icon: Bell, component: NotificationsSection },
+  keybindings: { icon: Keyboard, component: KeybindingsSection },
+  "identity-access": { icon: KeyRound, component: IdentitySection },
+  policy: { icon: ShieldCheck, component: policyUnavailable },
+  members: { icon: Users, component: membersUnavailable },
+  billing: { icon: CreditCard, component: billingUnavailable },
+  usage: { icon: Gauge, component: UsageSection },
+  activity: { icon: Activity, component: activityUnavailable },
+  "audit-log": { icon: ListChecks, component: auditUnavailable },
+} satisfies Record<
+  SettingsSectionId,
   {
-    id: "instructions",
-    group: "agent",
-    order: 0,
-    labelKey: "settings.section.instructions",
-    label: "Instructions",
-    icon: ScrollText,
-    component: InstructionsSection,
-    availability: "available",
-  },
-  {
-    id: "skills",
-    group: "agent",
-    order: 10,
-    labelKey: "settings.section.skills",
-    label: "Skills",
-    icon: Puzzle,
-    component: SkillsSection,
-    availability: "available",
-  },
-  {
-    id: "plugins",
-    group: "agent",
-    order: 15,
-    labelKey: "settings.section.plugins",
-    label: "Plugins",
-    icon: SlidersHorizontal,
-    component: PluginsSection,
-    availability: "available",
-  },
-  {
-    id: "sessions",
-    group: "agent",
-    order: 20,
-    labelKey: "settings.section.sessions",
-    label: "Sessions",
-    icon: History,
-    component: SessionsSection,
-    availability: "available",
-  },
-  {
-    id: "git-prs",
-    group: "agent",
-    order: 30,
-    labelKey: "settings.section.gitPrs",
-    label: "Git & PRs",
-    icon: GitBranch,
-    component: gitPrsUnavailable,
-    availability: "unavailable",
-  },
-  {
-    id: "repositories",
-    group: "review",
-    order: 40,
-    labelKey: "settings.section.repositories",
-    label: "Repositories",
-    icon: Folder,
-    component: RepositoriesSection,
-    availability: "available",
-  },
-  {
-    id: "agent-config",
-    group: "review",
-    order: 50,
-    labelKey: "settings.section.agentConfig",
-    label: "Agent config",
-    icon: Bot,
-    component: ModelsSection,
-    availability: "available",
-  },
-  {
-    id: "general",
-    group: "organization",
-    order: 60,
-    labelKey: "settings.section.general",
-    label: "General",
-    icon: SettingsIcon,
-    component: GeneralSection,
-    availability: "available",
-  },
-  {
-    id: "notifications",
-    group: "organization",
-    order: 65,
-    labelKey: "settings.section.notifications",
-    label: "Notifications",
-    icon: Bell,
-    component: NotificationsSection,
-    availability: "available",
-  },
-  {
-    id: "keybindings",
-    group: "organization",
-    order: 66,
-    labelKey: "settings.section.keybindings",
-    label: "Keyboard shortcuts",
-    icon: Keyboard,
-    component: KeybindingsSection,
-    availability: "available",
-  },
-  {
-    id: "identity-access",
-    group: "organization",
-    order: 70,
-    labelKey: "settings.section.identityAccess",
-    label: "Identity & access",
-    icon: KeyRound,
-    component: IdentitySection,
-    availability: "available",
-  },
-  {
-    id: "policy",
-    group: "organization",
-    order: 80,
-    labelKey: "settings.section.policy",
-    label: "Policy",
-    icon: ShieldCheck,
-    component: policyUnavailable,
-    availability: "unavailable",
-  },
-  {
-    id: "members",
-    group: "organization",
-    order: 90,
-    labelKey: "settings.section.members",
-    label: "Members",
-    icon: Users,
-    component: membersUnavailable,
-    availability: "unavailable",
-  },
-  {
-    id: "billing",
-    group: "organization",
-    order: 100,
-    labelKey: "settings.section.billing",
-    label: "Billing",
-    icon: CreditCard,
-    component: billingUnavailable,
-    availability: "unavailable",
-  },
-  {
-    id: "usage",
-    group: "organization",
-    order: 110,
-    labelKey: "settings.section.usage",
-    label: "Usage",
-    icon: Gauge,
-    component: UsageSection,
-    availability: "available",
-  },
-  {
-    id: "activity",
-    group: "organization",
-    order: 120,
-    labelKey: "settings.section.activity",
-    label: "Activity",
-    icon: Activity,
-    component: activityUnavailable,
-    availability: "unavailable",
-  },
-  {
-    id: "audit-log",
-    group: "organization",
-    order: 130,
-    labelKey: "settings.section.auditLog",
-    label: "Audit log",
-    icon: ListChecks,
-    component: auditUnavailable,
-    availability: "unavailable",
-  },
-];
+    icon: LucideIcon;
+    component: ComponentType<SettingsSectionProps>;
+  }
+>;
 
-export const SETTINGS_SECTIONS: readonly SettingsSection[] = [...SECTIONS].sort(
-  (left, right) => left.order - right.order,
-);
+export const SETTINGS_SECTIONS: readonly SettingsSection[] =
+  SETTINGS_SECTION_META.map((meta) => ({
+    ...meta,
+    icon: SECTION_RENDERERS[meta.id].icon,
+    component: SECTION_RENDERERS[meta.id].component,
+  }));
 
 /** Sections of one group, in rail order. */
 export function settingsSectionsForGroup(
   group: SettingsGroupId,
 ): readonly SettingsSection[] {
   return SETTINGS_SECTIONS.filter((section) => section.group === group);
-}
-
-const LEGACY_SECTION_IDS: Record<string, SettingsSectionId> = {
-  // Pre-T-238 ids, still accepted so older deep links keep landing right.
-  models: "agent-config",
-  "agent-presets": "instructions",
-};
-
-/**
- * Resolve a section id — current or legacy — to a current one. Unknown
- * values fall back to the default landing section instead of stranding
- * the dialog on a section that does not exist.
- */
-export function normalizeSettingsSectionId(
-  sectionId: string | undefined,
-): SettingsSectionId {
-  if (!sectionId) return DEFAULT_SETTINGS_SECTION_ID;
-  const legacy = LEGACY_SECTION_IDS[sectionId];
-  if (legacy) return legacy;
-  return SETTINGS_SECTIONS.some((section) => section.id === sectionId)
-    ? (sectionId as SettingsSectionId)
-    : DEFAULT_SETTINGS_SECTION_ID;
 }

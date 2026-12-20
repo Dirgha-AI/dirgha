@@ -1,0 +1,34 @@
+{
+  "dirgha-desktop.exe": {
+    "exists": true,
+    "raw_bytes": 8771072,
+    "raw_mib": 8.365,
+    "gzip9_bytes": 3638505,
+    "gzip9_mib": 3.47,
+    "sha256": "a26703dbf06d4ab9f8b64d8840f749cc521d146e218941559f565945e18bf4ae"
+  },
+  "dirgha_desktop_lib.dll": {
+    "exists": true,
+    "raw_bytes": 15963136,
+    "raw_mib": 15.224,
+    "gzip9_bytes": 5921629,
+    "gzip9_mib": 5.647,
+    "sha256": "4947ed65982945434abe972db8d95612e2b5012b8c98c2c2fe51b072d473478d"
+  },
+  "libdirgha_desktop_lib.a": {
+    "exists": true,
+    "raw_bytes": 132563788,
+    "raw_mib": 126.423,
+    "gzip9_bytes": 38033062,
+    "gzip9_mib": 36.271,
+    "sha256": "f003e919ee3024b041d368513dd3459c3ffaece587b6085c2099dd1e2b6304d8"
+  },
+  "libdirgha_desktop_lib.rlib": {
+    "exists": true,
+    "raw_bytes": 31614130,
+    "raw_mib": 30.15,
+    "gzip9_bytes": 7674949,
+    "gzip9_mib": 7.319,
+    "sha256": "5256505016dffe35dcfda635b2f9130d6ba461358d73aaea4c72d1caa1ec70b0"
+  }
+}

@@ -62,8 +62,8 @@ describe("persistence", () => {
     expect(restored.theme).toBe("dark");
   });
 
-  it("round-trips a normalized imported palette", () => {
-    const importedTheme = parseVsCodeTheme(
+  it("round-trips a normalized imported palette", async () => {
+    const importedTheme = await parseVsCodeTheme(
       '{"name":"Stored","colors":{"editor.background":"#123456"}}',
       "stored.json",
     );
@@ -111,8 +111,8 @@ describe("applyAppearance", () => {
     expect(root().hasAttribute("data-theme")).toBe(false);
   });
 
-  it("applies an imported palette through the theme attribute", () => {
-    const importedTheme = parseVsCodeTheme(
+  it("applies an imported palette through the theme attribute", async () => {
+    const importedTheme = await parseVsCodeTheme(
       '{"colors":{"editor.background":"#123456"}}',
       "imported.json",
     );

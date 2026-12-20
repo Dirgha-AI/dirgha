@@ -107,7 +107,7 @@ export function AppearanceSettings() {
           ),
         );
       }
-      const importedTheme = parseVsCodeTheme(await file.text(), file.name);
+      const importedTheme = await parseVsCodeTheme(await file.text(), file.name);
       update({ importedTheme, theme: "imported" });
     } catch (cause) {
       setImportError(

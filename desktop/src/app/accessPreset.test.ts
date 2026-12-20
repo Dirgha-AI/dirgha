@@ -13,7 +13,7 @@ import {
   turnExecutionAccessLabel,
   turnExecutionAccessState,
 } from "./accessPreset";
-import { initI18n } from "./i18n";
+import { __setLocaleForTests, initI18n } from "./i18n";
 
 const i18n = initI18n();
 const t = i18n.getFixedT("en");
@@ -148,7 +148,8 @@ describe("access preset presentation", () => {
     expect(turnExecutionAccessState(turn())).toBe("unknown");
   });
 
-  it("names legacy and unknown access in the interface language", () => {
+  it("names legacy and unknown access in the interface language", async () => {
+    await __setLocaleForTests("zh-CN");
     const zh = i18n.getFixedT("zh-CN");
     const legacy = settings(
       profile({ accessPreset: null, permissionMode: "full_auto" }),
@@ -157,5 +158,6 @@ describe("access preset presentation", () => {
     expect(settingsDefaultAccessLabel(legacy, zh)).toBe("旧版自动（沙箱开启）");
     expect(settingsDefaultAccessLabel(null, zh)).toBe("加载中…");
     expect(turnExecutionAccessLabel(turn(), zh)).toBe("权限信息不可用");
+    await __setLocaleForTests("en");
   });
 });
