@@ -1,5 +1,42 @@
 # Dirgha CLI - Changelog
 
+## [Unreleased] - 2026-12-19
+
+### Added
+
+- Dirgha Design token source of truth: `design/tokens.json` v1.1.0 now carries
+  the shared semantic set (light/dark + optional palettes with surface, text,
+  border, status, focus ring and elevation; typography stacks/type scale/
+  weights/tracking; spacing scale; radius; motion; focus ring geometry;
+  layout) while keeping the existing CLI warm-mono roles and `mono-dark` /
+  `mono-light` themes working.
+- Generator now emits `desktop/src/styles/generated-tokens.css` alongside
+  `src/tui/mono-theme.generated.ts`, with a `--check` drift gate over both
+  outputs.
+- `scripts/design-conformance.mjs` gate and
+  `src/tui/__tests__/design-conformance.test.ts`: validates token shape,
+  generated-file drift, WCAG AA contrast (4.5:1 text, 3:1 UI/focus) across all
+  palettes and CLI mono themes, and scans desktop/CLI sources for raw colours
+  with documented exceptions.
+- `docs/DESIGN.md` documents the single source, how CLI/desktop consume it,
+  and the adapter contract for the web console, Dirgha Mail and Dirgha Health.
+
+### Changed
+
+- Desktop `tokens.css` now imports generated tokens and keeps only base
+  element styles; palette/type/spacing/radius/motion/focus/elevation values
+  come from `design/tokens.json`.
+- Replaced remaining raw colours in desktop shared styles (`webShell`,
+  `App`, `SettingsDialog`, `Inspector`, `ConfirmDialog`, `SessionRow`) with
+  semantic tokens.
+
+### Verified
+
+- `node scripts/build-design-tokens.mjs --check` green.
+- `node scripts/design-conformance.mjs --check` green (7 palettes, 518
+  contrast pairs, 305 source files scanned, 5 documented exceptions).
+- Targeted CLI design/mono-theme tests and desktop token/shell-state tests
+  green; root `tsc --noEmit -p tsconfig.json` clean.
 ## [Unreleased]
 
 ### Added
