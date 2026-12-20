@@ -4,6 +4,20 @@
 
 ### Added
 
+- **Desktop notification inbox:** a standalone Notifications destination lists
+  the local notification records with kind, read/unread state, timestamp and
+  body preview, plus filters (all, unread, approvals, run finished, errors),
+  search, mark read/unread, dismiss one, and clear-all behind a confirmation.
+  The view reads and mutates through an injectable `NotificationInboxClient`;
+  the app adapter wraps the existing notifications controller, and the
+  durable store validates each record on read (corrupt entries are dropped and
+  counted), caps the persisted list at 50 entries dropping the oldest read
+  entries first, and reports an honest offline state when storage is
+  unavailable. Rows are keyboard navigable (arrows, Home/End, Enter opens,
+  Delete dismisses) and deep-link to the related session or file when the
+  payload carries one. New modules under
+  `desktop/src/features/notifications/inbox/`.
+
 - **Desktop telemetry consent (DESK-31):** the shell can report a closed,
   anonymous event list — off by default, opt-in only, and revocable at any
   time. A first-run dialog and a Settings → General "Usage data" card list

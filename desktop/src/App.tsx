@@ -31,6 +31,8 @@ import type { CommandContext } from "./features/navigation/commands";
 import { PaneControls } from "./features/shell/PaneControls";
 import { NotificationCenter } from "./features/notifications/NotificationCenter";
 import { applyDeepLink, resolveDeepLink } from "./features/notifications/deepLink";
+import { createRuntimeNotificationInboxClient } from "./features/notifications/inbox/inboxClient";
+import type { InboxDeepLink } from "./features/notifications/inbox/inboxTypes";
 import { resolveTrayHost } from "./features/notifications/tray";
 import { useApprovalNotifications } from "./features/notifications/useApprovalNotifications";
 import { useDesktopTray } from "./features/notifications/useDesktopTray";
@@ -82,6 +84,13 @@ const LanesPage = lazy(() =>
   import("./features/lanes/LanesPage").then((module) => ({
     default: module.LanesPage,
   })),
+);
+const NotificationInboxPage = lazy(() =>
+  import("./features/notifications/inbox/NotificationInboxPage").then(
+    (module) => ({
+      default: module.NotificationInboxPage,
+    }),
+  ),
 );
 const SettingsDialog = lazy(() =>
   import("./features/settings/SettingsDialog").then((module) => ({
@@ -311,6 +320,52 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
       });
     },
   });
+  const inboxClient = useMemo(
+    () => createRuntimeNotificationInboxClient(notifications),
+    [notifications],
+  );
+  const openInboxLink = (link: InboxDeepLink) => {
+    const root = selectedThread?.workspacePath ?? selectedProject?.canonicalPath;
+    if (link.kind === "session") {
+      const plan = resolveDeepLink(
+        {
+          threadId: link.threadId,
+          approvalId: link.approvalId,
+          turnId: link.turnId,
+          itemId: link.itemId,
+        },
+        {
+          threads: state.threads,
+          selectedThreadId: state.selectedThreadId,
+          destination: ui.destination,
+        },
+      );
+      void (async () => {
+        const outcome = await applyDeepLink(plan, {
+          navigateToThreads: () => ui.navigateTo("threads"),
+          focusThread: (threadId) => controller.selectThread(threadId),
+          focusItem: (itemId) => controller.selectItem(itemId),
+          openApproval: () => ui.openInspector("details"),
+        });
+        if (outcome !== "focused" || !link.filePath) return;
+        const thread = state.threads.find(
+          (candidate) => candidate.id === link.threadId,
+        );
+        const fileRoot = thread?.workspacePath ?? root;
+        if (fileRoot) {
+          await runtime
+            .openPath(resolveSourcePath(fileRoot, link.filePath))
+            .catch(() => undefined);
+        }
+      })();
+      return;
+    }
+    if (root) {
+      void runtime
+        .openPath(resolveSourcePath(root, link.filePath))
+        .catch(() => undefined);
+    }
+  };
   const trayHost = useMemo(() => resolveTrayHost(), []);
   useDesktopTray({
     host: trayHost,
@@ -869,6 +924,11 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
                     }
                   })();
                 }}
+              />
+            ) : ui.destination === "notifications" ? (
+              <NotificationInboxPage
+                client={inboxClient}
+                onOpen={(_entry, link) => openInboxLink(link)}
               />
             ) : ui.destination === "issues" ? (
               <IssuesPage />
