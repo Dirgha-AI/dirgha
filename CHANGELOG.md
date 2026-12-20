@@ -137,6 +137,24 @@
   takes an injectable fix proposer and approval gate, applies accepted
   patches via `git apply`, re-reviews after accept, never pushes, and records
   bounded outcomes. Builds on the injectable git/forge helpers in `src/git/`.
+- **Mobile deep links, share sheet and offline message queue:** the Capacitor
+  web shell under `mobile/www/` gains three framework-free modules and tests.
+  `deep-links.ts` validates `dirgha://session/<id>` and
+  `dirgha://file/<path>?workspace=<id>` links (rejecting traversal and encoded
+  traversal, unknown schemes/hosts, credentials, ports and malformed params),
+  defers cold-start links until the shell is ready, navigates warm links
+  immediately, dedupes repeated deliveries and renders an accessible "Link not
+  recognized" alert without echoing the raw link. `share-sheet.ts` builds a
+  redacted payload from a session or artifact (secrets and sensitive URL
+  parameters removed, artifact content omitted unless explicitly included),
+  shares through Web Share when available, falls back to the clipboard only
+  when Web Share is unavailable, and treats cancellation as a no-op.
+  `offline-queue.ts` queues messages with client-generated ids in a versioned,
+  size-capped localStorage schema, records sent ids to prevent duplicate
+  delivery, retries on reconnect with bounded exponential backoff, supports
+  edit/cancel/retry, fails closed on corrupt/unsupported/over-cap storage, and
+  exposes pending/failed state with accessible controls. Tests: 50.
+
 - **Desktop identity and device-session panel (DESK-01):** Settings →
   Identity & access now reads the signed-in account, organization memberships,
   paired devices and access tokens through an injectable `IdentityClient`,
