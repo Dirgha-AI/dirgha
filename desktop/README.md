@@ -14,6 +14,7 @@ Desktop is a visual client that connects directly to the Dirgha daemon and nativ
 
 * **Interactive Coding & Chat:** Run agents in one-shot, iterative chat, or fleet worktree mode.
 * **Monaco Editor Integration:** In-window code inspection, diffing, and editing powered by Monaco Editor (`@monaco-editor/react`).
+* **Editor LSP Navigation:** Go-to-definition (`F12` / `Cmd`-click), references (`Shift+F12`) and document/workspace symbol quick pick (`Ctrl/Cmd+Shift+O`) over an argv-only language-server manager; see `docs/DESKTOP-LSP.md` for the process-adapter requirement.
 * **Streaming Terminal:** Embedded xterm emulator (`@xterm/xterm`) for command execution and live agent output.
 * **Lokahi Gate & Human Approvals:** Visual popups for human-in-the-loop `S2` approval tickets and irreversible action confirmations from one configured trusted approver.
 * **Provider Switcher:** Switch between supported LLM providers, BYOK endpoints, or local Ollama / GGUF models.

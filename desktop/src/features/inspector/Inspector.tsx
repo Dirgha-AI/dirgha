@@ -9,6 +9,8 @@ import type {
   Turn,
   WorkflowRun,
 } from "../../generated/app-server";
+import type { ProcessAdapter } from "../lsp/processAdapter";
+import type { LspServerRegistry } from "../lsp/registry";
 import type { ClientRuntime } from "../../rpc/contracts";
 import type { DesktopInspectorTab } from "../../app/useDesktopUi";
 import { confirmAction } from "../../platform/confirmAction";
@@ -40,6 +42,10 @@ export interface InspectorProps {
   onTabChange(tab: DesktopInspectorTab): void;
   onDirtyChange(dirty: boolean): void;
   onClose(): void;
+  /** Optional LSP injection; defaults resolve to explicit unavailable. */
+  workspaceRoot?: string | null;
+  lspAdapter?: ProcessAdapter;
+  lspRegistry?: LspServerRegistry;
 }
 
 // Verify is deliberately third: it is the tab a reviewer reaches for after
@@ -85,6 +91,9 @@ export function InspectorView({
   onTabChange,
   onDirtyChange,
   onClose,
+  workspaceRoot,
+  lspAdapter,
+  lspRegistry,
   workbench,
   showClose = true,
 }: InspectorViewProps) {
@@ -217,6 +226,9 @@ export function InspectorView({
             hasActiveTurn={hasActiveTurn}
             workbench={workbench}
             onOpenFile={openFile}
+            workspaceRoot={workspaceRoot ?? thread?.workspacePath ?? null}
+            lspAdapter={lspAdapter}
+            lspRegistry={lspRegistry}
           />
         ) : null}
         {/* Mounted while hidden, like the terminal: a pasted bundle is worth

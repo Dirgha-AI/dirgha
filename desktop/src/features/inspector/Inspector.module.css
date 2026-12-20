@@ -359,10 +359,16 @@
 
 .fileEditor {
   position: relative;
-  display: grid;
+  display: flex;
   min-height: 0;
-  grid-template-rows: minmax(44px, auto) minmax(0, 1fr);
+  flex-direction: column;
   background: var(--surface-raised);
+}
+
+.editorHost {
+  position: relative;
+  min-height: 0;
+  flex: 1 1 auto;
 }
 
 .fileEditor > header {
@@ -412,6 +418,23 @@
   background: color-mix(in srgb, var(--surface-raised) 92%, transparent);
   color: var(--text-tertiary);
   font: var(--text-2xs) var(--font-ui);
+}
+
+.lspStatus,
+.lspError {
+  position: relative;
+  z-index: 2;
+  margin: 0;
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--text-tertiary);
+  font: var(--text-2xs)/1.45 var(--font-ui);
+}
+
+.lspError {
+  border-left: 2px solid var(--danger);
+  background: var(--danger-soft);
+  color: var(--danger);
 }
 
 .runStatus {
