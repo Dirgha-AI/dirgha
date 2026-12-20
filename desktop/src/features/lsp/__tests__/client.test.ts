@@ -22,11 +22,11 @@ async function connect(
   server: FakeLspServer,
   workspaceRoot = "/repo/ws",
 ): Promise<{ client: LspClient; process: FakeServerProcess }> {
-  const process = server.spawn({
+  const process = (await server.spawn({
     command: "fake-lsp",
     args: ["--stdio"],
     cwd: workspaceRoot,
-  }) as FakeServerProcess;
+  })) as FakeServerProcess;
   const client = new LspClient(createProcessTransport(process), {
     workspaceRoot,
     requestTimeoutMs: 5_000,

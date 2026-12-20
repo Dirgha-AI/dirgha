@@ -68,7 +68,7 @@ export class FakeServerProcess implements SpawnedProcess {
     this.handlers = handlers;
   }
 
-  write(data: string): void {
+  async write(data: string): Promise<void> {
     if (this.exited) throw new Error("fake server process has exited");
     this.rawSent.push(data);
     for (const message of this.parser.push(data)) {
@@ -91,7 +91,7 @@ export class FakeServerProcess implements SpawnedProcess {
     return () => this.errorListeners.delete(listener);
   }
 
-  kill(): void {
+  async kill(): Promise<void> {
     this.killed = true;
     this.exit({ code: null, signal: "SIGTERM" });
   }
@@ -205,7 +205,7 @@ export class FakeLspServer implements ProcessAdapter {
     return process;
   }
 
-  spawn(spec: SpawnSpec): SpawnedProcess {
+  async spawn(spec: SpawnSpec): Promise<SpawnedProcess> {
     this.specs.push(spec);
     if (this.options.spawnError) throw this.options.spawnError;
     const process = new FakeServerProcess(spec, this.handlers);

@@ -1,12 +1,24 @@
 /**
- * Process adapter boundary. The desktop webview cannot spawn processes
- * directly, so the server manager receives a `ProcessAdapter`; tests inject
- * an in-memory fake LSP server, and the host can wire a real bridge later.
- * The default adapter fails closed with an explicit "LSP unavailable" reason.
+ * LSP process adapter boundary.
+ *
+ * The desktop webview cannot spawn processes directly, so the editor and the
+ * server manager receive a `ProcessAdapter`; the native bridge
+ * (`desktop/src-tauri/src/lsp.rs`, reached through `desktopProcessAdapter.ts`)
+ * is the production implementation, tests inject an in-memory fake LSP
+ * server. Because a real process launch is asynchronous, `spawn` and
+ * `write`/`kill` return promises — unlike an in-process host, the child is
+ * not available until the OS has forked it.
+ *
+ * The default adapter fails closed with an explicit "LSP unavailable" reason,
+ * never a fabricated server.
+ *
+ * Licensed under the Apache License, Version 2.0.
  */
 
 import type { LspTransport } from "./jsonRpc";
 import { LspUnavailableError } from "./protocol";
+
+export { LspUnavailableError } from "./protocol";
 
 export interface SpawnSpec {
   readonly command: string;
@@ -20,25 +32,23 @@ export interface ProcessExit {
   signal: string | null;
 }
 
+/** A running language server, observed and driven through stdio. */
 export interface SpawnedProcess {
-  write(data: string): void;
+  write(data: string): Promise<void>;
   onData(listener: (chunk: string) => void): () => void;
   onExit(listener: (info: ProcessExit) => void): () => void;
   onError(listener: (error: Error) => void): () => void;
-  kill(): void;
+  kill(): Promise<void>;
 }
 
 export interface ProcessAdapter {
-  spawn(spec: SpawnSpec): SpawnedProcess;
+  spawn(spec: SpawnSpec): Promise<SpawnedProcess>;
 }
 
-/**
- * Default adapter for builds without a process host. It never fabricates a
- * server: the reason reaches the UI as an explicit unavailable state.
- */
+/** Adapter for builds with no process host. `spawn` never fabricates a server. */
 export function createUnavailableProcessAdapter(reason: string): ProcessAdapter {
   return {
-    spawn(): SpawnedProcess {
+    async spawn(): Promise<SpawnedProcess> {
       throw new LspUnavailableError(reason);
     },
   };
@@ -78,7 +88,17 @@ export function createProcessTransport(proc: SpawnedProcess): LspTransport {
   return {
     send(data: string): void {
       if (closedReason !== null) throw new LspUnavailableError(closedReason);
-      proc.write(data);
+      try {
+        void Promise.resolve(proc.write(data)).catch((error: unknown) =>
+          emitClose(
+            `LSP server error: ${error instanceof Error ? error.message : String(error)}`,
+          ),
+        );
+      } catch (error) {
+        emitClose(
+          `LSP server error: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
     },
     onData(listener: (chunk: string) => void): () => void {
       dataListeners.add(listener);
@@ -96,7 +116,7 @@ export function createProcessTransport(proc: SpawnedProcess): LspTransport {
     close(): void {
       if (closedReason !== null) return;
       try {
-        proc.kill();
+        void Promise.resolve(proc.kill()).catch(() => undefined);
       } catch {
         /* Process already gone. */
       }

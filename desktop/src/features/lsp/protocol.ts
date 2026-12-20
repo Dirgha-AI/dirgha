@@ -68,6 +68,7 @@ export class LspCancelledError extends LspError {
 
 /** The language server is not usable (unconfigured, crashed, no host). */
 export class LspUnavailableError extends Error {
+  readonly code = "lsp_unavailable";
   constructor(message: string) {
     super(message);
     this.name = "LspUnavailableError";
