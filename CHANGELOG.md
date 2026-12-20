@@ -175,6 +175,14 @@
 
 ### Fixed
 
+- **`dirgha release execute --step <id>` parses the step id again:** `step` was
+  listed in both `BOOLEAN_FLAGS` and `VALUE_FLAGS`, and the boolean branch wins,
+  so `--step tag` set `step: true`, left `tag` as an unexpected positional and
+  exited 2 instead of reaching the approval gate (exit 3). Removed it from
+  `BOOLEAN_FLAGS`; a bare `--step` before another flag (as `dirgha pr review
+  --step --diff=...` uses) still degrades to `true` through the value-flag
+  branch. `src/cli/flags.ts`; tests in `src/cli/__tests__/flags.test.ts`.
+
 - **CLI tests are deterministic across CI runners and match the shipped
   contracts:** `commit.test.ts` sets a repo-local git identity (CI runners have
   no global one); `curator.test.ts` opts in with `DIRGHA_MEMORY_WRITES=1` for
