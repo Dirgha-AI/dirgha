@@ -16,7 +16,15 @@
 # not fall back to unsigned.
 #
 # Releases are always drafts. Promotion to a published release is a manual
-# human step (see desktop/README.md); no job publishes a final desktop release.
+# human step (see desktop/README.md and docs/desktop/RELEASE.md); no job
+# publishes a final desktop release.
+#
+# Signing and notarization (macOS APPLE_* Developer ID + notarization, Windows
+# WINDOWS_CERTIFICATE PFX, Linux GPG/AppImage signing, Tauri updater key) are
+# required for every production build. A manual `dry_run: true` dispatch runs
+# only `scripts/desktop-release-dry-run.mjs` offline and never needs
+# secrets; if a production run reaches the validator without them it fails
+# immediately and names every missing secret.
 
 name: Release Dirgha Desktop (Tauri v2)
 
@@ -39,6 +47,11 @@ on:
         required: false
         default: false
         type: boolean
+      dry_run:
+        description: "Validate release config, manifest schema and workflow locally without building, signing or publishing (no secrets required)"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -52,8 +65,33 @@ env:
   RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
+  # Local, offline validation of packaging config, release manifest schema and
+  # this workflow. Never requires signing secrets; reports clearly whether they
+  # are present so a human can see what a production run still needs.
+  dry-run:
+    name: Release dry-run (offline)
+    if: ${{ inputs.dry_run == true }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Validate config, manifest schema and workflow
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_UPDATER_PUBLIC_KEY: ${{ secrets.TAURI_UPDATER_PUBLIC_KEY || vars.TAURI_UPDATER_PUBLIC_KEY }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+        run: node scripts/desktop-release-dry-run.mjs
+
   create-release:
     name: Create draft release
+    if: ${{ inputs.dry_run != true }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -73,6 +111,7 @@ jobs:
 
   build:
     name: Build ${{ matrix.label }}
+    if: ${{ inputs.dry_run != true }}
     needs: [create-release]
     strategy:
       fail-fast: false
@@ -351,12 +390,22 @@ jobs:
           if-no-files-found: error
 
   checksums:
-    name: Publish SHA256SUMS.txt
+    name: Publish SHA256SUMS.txt and SBOM
     needs: [build]
+    if: ${{ inputs.dry_run != true }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Use npm 11 (the lock files are written by npm 11)
+        run: npm install -g npm@11
+
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: installers
@@ -370,6 +419,17 @@ jobs:
             while IFS= read -r file; do sha256sum "$file"; done > ../SHA256SUMS.txt
           cat ../SHA256SUMS.txt
 
+      # SBOM covers the locked desktop frontend dependencies (npm) and the
+      # desktop lockfile package graph; Rust crate SBOM remains a documented
+      # gap because cargo-cyclonedx is not installed on the runner.
+      - name: Generate desktop dependency SBOMs (CycloneDX + SPDX)
+        run: |
+          set -euo pipefail
+          cd desktop
+          npm sbom --sbom-format cyclonedx --package-lock-only > ../sbom-desktop.cdx.json
+          npm sbom --sbom-format spdx --package-lock-only > ../sbom-desktop.spdx.json
+          ls -la ../sbom-desktop.*.json
+
       # This job only attaches checksums to the draft. If the release was
       # already promoted by a human, refuse to mutate it.
       - name: Refuse to finalize a non-draft release
@@ -382,11 +442,12 @@ jobs:
             exit 1
           fi
 
-      - name: Attach checksums to the draft release
+      - name: Attach checksums and SBOMs to the draft release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release upload "$RELEASE_TAG" SHA256SUMS.txt \
+          gh release upload "$RELEASE_TAG" \
+            SHA256SUMS.txt sbom-desktop.cdx.json sbom-desktop.spdx.json \
             --repo "$GITHUB_REPOSITORY" --clobber
 
       - name: Manual promotion note

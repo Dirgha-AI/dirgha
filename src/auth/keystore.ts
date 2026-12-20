@@ -13,6 +13,7 @@ import { homedir } from "node:os";
 import { join, dirname } from "node:path";
 import { randomBytes } from "node:crypto";
 import { restrictFilePermissions } from "../utils/fs.js";
+import { isCleanMode } from "../cli/clean-mode.js";
 
 export interface KeyStore {
   [envVar: string]: string;
@@ -43,6 +44,7 @@ export async function hydrateEnvFromKeyStore(
   env: NodeJS.ProcessEnv = process.env,
   path: string = keyStorePath(),
 ): Promise<string[]> {
+  if (isCleanMode() || isCleanMode(env)) return [];
   const store = await readKeyStore(path);
   const hydrated: string[] = [];
   for (const [name, value] of Object.entries(store)) {

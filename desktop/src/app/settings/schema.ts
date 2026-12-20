@@ -28,6 +28,7 @@ import { sanitizeImportedTheme, type ImportedTheme } from "../importedTheme";
 import {
   booleanValue,
   clampInteger,
+  clockTime,
   freeText,
   oneOf,
   stringMap,
@@ -352,6 +353,52 @@ export const DESKTOP_SETTINGS: readonly DesktopSettingDeclaration[] = [
     ],
   },
   {
+    key: "notifications.quietHours.enabled",
+    type: "boolean",
+    section: "notifications",
+    label: "Quiet hours",
+    description:
+      "Silence desktop alerts between the times below; the in-app list keeps them.",
+    default: false,
+    validate: (value) => booleanValue(value, false),
+    legacy: [
+      {
+        key: "dirgha.notificationPrefs.v1",
+        pick: (payload) => notificationQuietHoursField(payload, "enabled"),
+      },
+    ],
+  },
+  {
+    key: "notifications.quietHours.start",
+    type: "text",
+    section: "notifications",
+    label: "Quiet hours start",
+    description: 'Local wall-clock "HH:MM" when quiet hours begin.',
+    default: "22:00",
+    validate: (value) => clockTime(value, "22:00"),
+    legacy: [
+      {
+        key: "dirgha.notificationPrefs.v1",
+        pick: (payload) => notificationQuietHoursField(payload, "start"),
+      },
+    ],
+  },
+  {
+    key: "notifications.quietHours.end",
+    type: "text",
+    section: "notifications",
+    label: "Quiet hours end",
+    description: 'Local wall-clock "HH:MM" when quiet hours end.',
+    default: "07:00",
+    validate: (value) => clockTime(value, "07:00"),
+    legacy: [
+      {
+        key: "dirgha.notificationPrefs.v1",
+        pick: (payload) => notificationQuietHoursField(payload, "end"),
+      },
+    ],
+  },
+  {
     key: "keybindings.map",
     type: "json",
     section: "keybindings",
@@ -369,6 +416,13 @@ function notificationField(payload: unknown, field: string): unknown {
   return typeof payload === "object" && payload !== null
     ? (payload as Record<string, unknown>)[field]
     : undefined;
+}
+
+function notificationQuietHoursField(payload: unknown, field: string): unknown {
+  if (typeof payload !== "object" || payload === null) return undefined;
+  const quietHours = (payload as Record<string, unknown>).quietHours;
+  if (typeof quietHours !== "object" || quietHours === null) return undefined;
+  return (quietHours as Record<string, unknown>)[field];
 }
 
 const BY_KEY = new Map(DESKTOP_SETTINGS.map((setting) => [setting.key, setting]));

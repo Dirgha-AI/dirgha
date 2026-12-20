@@ -5,12 +5,24 @@ import { useTranslation } from "react-i18next";
 import type {
   Artifact,
   Item,
+  SettingsSnapshot,
   Thread,
   Turn,
   WorkflowRun,
 } from "../../generated/app-server";
 import type { ClientRuntime } from "../../rpc/contracts";
 import type { DesktopInspectorTab } from "../../app/useDesktopUi";
+import { confirmAction } from "../../platform/confirmAction";
+import {
+  createRuntimeCompletionEndpoint,
+  inlineCompletionAvailability,
+  readInlineCompletionSettings,
+} from "../workbench/ghostText";
+import type { NextEditConfig } from "../nextEdit/useNextEdit";
+import { BrowserUsePanel } from "../browser/BrowserUsePanel";
+import { ComputerUsePanel } from "../computer/ComputerUsePanel";
+import { createSavvyBrowserBridge } from "../computer/savvyBrowserAdapter";
+import type { SavvyTaskClient } from "../computer/savvyClient";
 import type {
   CodeWorkbenchController,
 } from "../workbench/useCodeWorkbench";
@@ -23,6 +35,7 @@ import { DetailsPanel } from "./DetailsPanel";
 import { FilesPanel } from "./FilesPanel";
 import { TestsPanel } from "./TestsPanel";
 import { VerifyPanel } from "./VerifyPanel";
+import { GitPanel, useGitPanelClient } from "../gitprs/GitPanel";
 import styles from "./Inspector.module.css";
 
 export interface InspectorProps {
@@ -33,12 +46,16 @@ export interface InspectorProps {
   items: Item[];
   workflows: WorkflowRun[];
   artifacts: Artifact[];
+  settings?: SettingsSnapshot | null;
+  nextEdit?: NextEditConfig | null;
   selectedItemId: string | null;
   tab: DesktopInspectorTab;
   onSelectItem(itemId: string): void;
   onTabChange(tab: DesktopInspectorTab): void;
   onDirtyChange(dirty: boolean): void;
   onClose(): void;
+  /** Optional Savvy bridge client; enables the Savvy-backed panels. */
+  savvyClient?: SavvyTaskClient | null;
 }
 
 // Verify is deliberately third: it is the tab a reviewer reaches for after
@@ -48,10 +65,13 @@ const tabs: DesktopInspectorTab[] = [
   "files",
   "verify",
   "artifacts",
+  "browser",
+  "computer",
   "tests",
   "checkpoints",
   "terminal",
   "details",
+  "git",
 ];
 
 export function Inspector(props: InspectorProps) {
@@ -78,6 +98,8 @@ export function InspectorView({
   items,
   workflows,
   artifacts,
+  settings,
+  nextEdit,
   selectedItemId,
   tab,
   onSelectItem,
@@ -86,8 +108,29 @@ export function InspectorView({
   onClose,
   workbench,
   showClose = true,
+  savvyClient = null,
 }: InspectorViewProps) {
   const { t } = useTranslation();
+  const completionEndpoint = useMemo(
+    () => createRuntimeCompletionEndpoint(runtime),
+    [runtime],
+  );
+  const ghostText = useMemo(
+    () => ({
+      settings: readInlineCompletionSettings(settings),
+      availability: inlineCompletionAvailability(settings),
+      endpoint: completionEndpoint,
+      workspacePath: thread?.workspacePath ?? undefined,
+    }),
+    [completionEndpoint, settings, thread?.workspacePath],
+  );
+  // One adapter per client so the browser panel's effects do not re-subscribe
+  // on every render; when no Savvy client is attached the webbuild iframe
+  // renderer stays in charge.
+  const savvyBrowserBridge = useMemo(
+    () => (savvyClient ? createSavvyBrowserBridge(savvyClient) : undefined),
+    [savvyClient],
+  );
   const selected = items.find((item) => item.id === selectedItemId) ?? null;
   const dirty = workbench.tabs.some(isTabDirty);
   const latestTurn = useMemo(
@@ -109,6 +152,7 @@ export function InspectorView({
   const hasActiveTurn = turns.some((turn) =>
     ["queued", "running", "waiting_approval"].includes(turn.status),
   );
+  const gitClient = useGitPanelClient(runtime, thread?.id ?? null);
 
   useEffect(() => {
     if (!dirty) return;
@@ -147,10 +191,13 @@ export function InspectorView({
     files: t("inspector.tab.files", "files"),
     verify: t("inspector.tab.verify", "verify"),
     artifacts: t("inspector.tab.artifacts", "artifacts"),
+    browser: t("inspector.tab.browser", "browser"),
+    computer: t("inspector.tab.computer", "computer"),
     tests: t("inspector.tab.tests", "tests"),
     checkpoints: t("inspector.tab.checkpoints", "checkpoints"),
     terminal: t("inspector.tab.terminal", "terminal"),
     details: t("inspector.tab.details", "details"),
+    git: t("inspector.tab.git", "git"),
   };
 
   return (
@@ -193,10 +240,16 @@ export function InspectorView({
         ) : null}
         {tab === "files" ? (
           <FilesPanel
+            runtime={runtime}
+            projectId={thread?.projectId ?? null}
+            workspacePath={thread?.workspacePath ?? null}
             onDownload={runtime.downloadFile && thread ? (path) => runtime.downloadFile!(thread.id, path) : undefined}
             trusted={trusted}
             hasActiveTurn={hasActiveTurn}
             workbench={workbench}
+            ghostText={ghostText}
+            settings={settings}
+            nextEdit={nextEdit}
             onOpenFile={openFile}
           />
         ) : null}
@@ -207,10 +260,15 @@ export function InspectorView({
           <ArtifactsPanel
             key={`artifacts:${thread?.id ?? "no-thread"}`}
             runtime={runtime}
+            threadId={thread?.id ?? null}
+            turns={turns}
             workflow={latestWorkflow}
             artifacts={artifacts}
           />
         ) : null}
+        {tab === "browser" ? <BrowserUsePanel bridge={savvyBrowserBridge} /> : null}
+        {tab === "computer" ? <ComputerUsePanel client={savvyClient} /> : null}
+        {tab === "browser" ? <BrowserUsePanel /> : null}
         {tab === "tests" ? (
           <TestsPanel
             trusted={trusted}
@@ -238,6 +296,9 @@ export function InspectorView({
             folder={thread?.workspacePath ?? null}
             onSelectItem={onSelectItem}
           />
+        ) : null}
+        {tab === "git" ? (
+          <GitPanel client={gitClient} workspaceKey={thread?.id ?? null} />
         ) : null}
       </div>
     </aside>

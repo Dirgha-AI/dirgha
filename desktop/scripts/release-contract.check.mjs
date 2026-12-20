@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const workflow = readFileSync(
-  resolve(repoRoot, ".github", "workflows", "release-desktop.yml"),
+  resolve(repoRoot, ".github", "workflows", "desktop-release.yml"),
   "utf8",
 );
 
@@ -24,7 +24,7 @@ function indexOfAfter(fragment, afterIndex) {
   return index;
 }
 
-describe("release-desktop.yml contract", () => {
+describe("desktop-release.yml contract", () => {
   it("requires an explicit unsigned opt-in input", () => {
     indexOf("allow_unsigned_draft:");
     indexOf('type: boolean');

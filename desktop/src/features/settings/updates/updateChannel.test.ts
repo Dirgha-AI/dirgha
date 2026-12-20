@@ -4,6 +4,7 @@ import {
   type ReleaseEntry,
   channelAccepts,
   checkForUpdate,
+  checkForUpdateFromManifest,
   classifyUpdateError,
   downloadPercent,
   installUpdate,
@@ -220,5 +221,153 @@ describe("update channel", () => {
       kind: "error",
       message: "plain object",
     });
+  });
+});
+
+function manifestBody(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    schemaVersion: 1,
+    version: "1.3.0",
+    channel: "stable",
+    minSupportedVersion: "1.0.0",
+    notesUrl: "https://dirgha.ai/releases/desktop-v1.3.0",
+    platforms: {
+      "linux-x64": {
+        url: "https://downloads.dirgha.ai/1.3.0/Dirgha_1.3.0_amd64.AppImage",
+        sha256: "b".repeat(64),
+        size: 4_096,
+        signature: "c2lnbmF0dXJlLXRlc3QtMTIzNDU2Nzg5MA==",
+      },
+    },
+    ...overrides,
+  };
+}
+
+describe("manifest-backed update check", () => {
+  it("offers a valid manifest release through the channel policy", async () => {
+    const result = await checkForUpdateFromManifest({
+      currentVersion: "1.2.3",
+      channel: "stable",
+      installId: "install-1",
+      fetchManifest: async () => ({ kind: "ok", body: manifestBody() }),
+    });
+    expect(result.kind).toBe("available");
+    if (result.kind === "available") {
+      expect(result.release.version).toBe("1.3.0");
+      expect(result.release.manifest?.platforms["linux-x64"]?.sha256).toBe(
+        "b".repeat(64),
+      );
+    }
+  });
+
+  it("reports up to date when the manifest is not newer", async () => {
+    const result = await checkForUpdateFromManifest({
+      currentVersion: "1.3.0",
+      channel: "stable",
+      installId: "install-1",
+      fetchManifest: async () => ({ kind: "ok", body: manifestBody() }),
+    });
+    expect(result.kind).toBe("up-to-date");
+  });
+
+  it("refuses invalid manifests without offering a release", async () => {
+    const missingHash = manifestBody({
+      platforms: {
+        "linux-x64": {
+          url: "https://downloads.dirgha.ai/1.3.0/Dirgha_1.3.0_amd64.AppImage",
+          size: 4_096,
+          signature: "c2lnbmF0dXJlLXRlc3QtMTIzNDU2Nzg5MA==",
+        },
+      },
+    });
+    const result = await checkForUpdateFromManifest({
+      currentVersion: "1.2.3",
+      channel: "stable",
+      installId: "install-1",
+      fetchManifest: async () => ({ kind: "ok", body: missingHash }),
+    });
+    expect(result.kind).toBe("error");
+    if (result.kind === "error") expect(result.message).toMatch(/sha256/i);
+  });
+
+  it("refuses a manifest version older than the installation", async () => {
+    const result = await checkForUpdateFromManifest({
+      currentVersion: "1.4.0",
+      channel: "stable",
+      installId: "install-1",
+      fetchManifest: async () =>
+        ({ kind: "ok", body: manifestBody({ version: "1.3.0" }) }),
+    });
+    expect(result.kind).toBe("error");
+    if (result.kind === "error") expect(result.message).toMatch(/older/i);
+  });
+
+  it("refuses a beta manifest on a stable installation but allows beta to see stable", async () => {
+    const betaManifest = manifestBody({ channel: "beta" });
+    const stable = await checkForUpdateFromManifest({
+      currentVersion: "1.2.3",
+      channel: "stable",
+      installId: "install-1",
+      fetchManifest: async () => ({ kind: "ok", body: betaManifest }),
+    });
+    expect(stable.kind).toBe("error");
+    if (stable.kind === "error") expect(stable.message).toMatch(/channel/i);
+
+    const beta = await checkForUpdateFromManifest({
+      currentVersion: "1.2.3",
+      channel: "beta",
+      installId: "install-1",
+      fetchManifest: async () => ({ kind: "ok", body: betaManifest }),
+    });
+    expect(beta.kind).toBe("available");
+
+    const betaOnStable = await checkForUpdateFromManifest({
+      currentVersion: "1.2.3",
+      channel: "beta",
+      installId: "install-1",
+      fetchManifest: async () => ({ kind: "ok", body: manifestBody() }),
+    });
+    expect(betaOnStable.kind).toBe("available");
+  });
+
+  it("surfaces offline and transport failures honestly", async () => {
+    const offline = await checkForUpdateFromManifest({
+      currentVersion: "1.2.3",
+      channel: "stable",
+      installId: "install-1",
+      fetchManifest: async () => ({ kind: "offline" }),
+    });
+    expect(offline.kind).toBe("offline");
+
+    const thrown = await checkForUpdateFromManifest({
+      currentVersion: "1.2.3",
+      channel: "stable",
+      installId: "install-1",
+      fetchManifest: async () => {
+        throw new Error("feed unavailable");
+      },
+    });
+    expect(thrown.kind).toBe("error");
+    if (thrown.kind === "error") expect(thrown.message).toBe("feed unavailable");
+  });
+
+  it("still requires explicit consent before installing a manifest release", async () => {
+    const checked = await checkForUpdateFromManifest({
+      currentVersion: "1.2.3",
+      channel: "stable",
+      installId: "install-1",
+      fetchManifest: async () => ({ kind: "ok", body: manifestBody() }),
+    });
+    expect(checked.kind).toBe("available");
+    if (checked.kind !== "available") return;
+    const install = vi.fn(async () => undefined);
+    expect(
+      await installUpdate({ release: checked.release, consent: "pending" }, install),
+    ).toBe("declined");
+    expect(install).not.toHaveBeenCalled();
+    expect(
+      await installUpdate({ release: checked.release, consent: "accepted" }, install),
+    ).toBe("installed");
+    expect(install).toHaveBeenCalledWith(checked.release);
   });
 });

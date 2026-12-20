@@ -25,8 +25,9 @@ describe("desktop settings schema", () => {
     const keys = DESKTOP_SETTINGS.map((setting) => setting.key);
     expect(new Set(keys).size).toBe(keys.length);
     for (const key of keys) {
-      // `locale` is the one top-level preference; the rest are grouped.
-      expect(key).toMatch(/^[a-z]+(\.[a-zA-Z]+)?$/);
+      // `locale` is the one top-level preference; the rest are grouped, and
+      // nested groups (quiet hours) add a second dot.
+      expect(key).toMatch(/^[a-z]+(\.[a-zA-Z]+)*$/);
     }
   });
 
@@ -128,8 +129,20 @@ describe("desktop settings schema", () => {
 
   it("exposes the notification rows as schema entries", () => {
     const rows = settingsForSection("notifications");
-    expect(rows).toHaveLength(4);
-    expect(rows.every((row) => row.type === "boolean")).toBe(true);
+    const toggles = rows.filter(
+      (row) => !row.key.startsWith("notifications.quietHours."),
+    );
+    expect(toggles).toHaveLength(4);
+    expect(toggles.every((row) => row.type === "boolean")).toBe(true);
+    const quiet = rows.filter((row) =>
+      row.key.startsWith("notifications.quietHours."),
+    );
+    expect(quiet.map((row) => row.key)).toEqual([
+      "notifications.quietHours.enabled",
+      "notifications.quietHours.start",
+      "notifications.quietHours.end",
+    ]);
+    expect(settingDeclaration("notifications.quietHours.enabled").validate(true)).toBe(true);
   });
 
   it("refuses to resolve an undeclared key", () => {

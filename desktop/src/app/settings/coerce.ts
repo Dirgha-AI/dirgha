@@ -36,6 +36,17 @@ export function booleanValue(value: unknown, fallback: boolean): boolean {
   return typeof value === "boolean" ? value : fallback;
 }
 
+/** "HH:MM" on a 24-hour clock, or the fallback when the text is not a time. */
+export function clockTime(value: unknown, fallback: string): string {
+  if (typeof value !== "string") return fallback;
+  const match = /^(\d{1,2}):(\d{2})$/.exec(value.trim());
+  if (!match) return fallback;
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  if (hours < 0 || hours > 23 || minutes < 0 || minutes > 59) return fallback;
+  return value.trim();
+}
+
 /** A string→string map with bounded keys and values (keybinding overrides). */
 export function stringMap(value: unknown, maxEntries = 200): Record<string, string> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return {};

@@ -48,6 +48,7 @@ import type {
   SkillInfo,
 } from "../../generated/app-server";
 import type { ClientRuntime } from "../../rpc/contracts";
+import { IdentitySection } from "../identity/IdentitySection";
 import { GeneralSection } from "./sections/GeneralSection";
 import { InstructionsSection } from "./sections/InstructionsSection";
 import { ModelsSection } from "./sections/ModelsSection";
@@ -144,12 +145,6 @@ const gitPrsUnavailable = unavailableSettingsSection(
   "Git & PRs",
   "settings.unavailable.gitPrs",
   "Git and pull-request settings are not connected to Desktop yet. Repository changes are reviewed in the workspace inspector, not from Settings.",
-);
-const identityUnavailable = unavailableSettingsSection(
-  "settings.section.identityAccess",
-  "Identity & access",
-  "settings.unavailable.identityAccess",
-  "Sign-in, single sign-on, and identity-provider settings are not available in Desktop settings yet.",
 );
 const policyUnavailable = unavailableSettingsSection(
   "settings.section.policy",
@@ -290,8 +285,8 @@ const SECTIONS: readonly SettingsSection[] = [
     labelKey: "settings.section.identityAccess",
     label: "Identity & access",
     icon: KeyRound,
-    component: identityUnavailable,
-    availability: "unavailable",
+    component: IdentitySection,
+    availability: "available",
   },
   {
     id: "policy",

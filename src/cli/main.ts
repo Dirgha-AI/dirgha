@@ -59,14 +59,17 @@ async function main(): Promise<void> {
   // `dirgha --modules` is a convenience alias for the `modules` subcommand.
   if (rawArgs[0] === "--modules") rawArgs[0] = "modules";
   const isBareInvocation = rawArgs.length === 0;
+  // If offline mode is already requested through the environment, install
+  // the fetch guard before any startup probe or first-run detection.
+  if (process.env["DIRGHA_OFFLINE"]) {
+    const { isOfflineMode, installOfflineFetchGuard } =
+      await import("../providers/offline.js");
+    if (isOfflineMode()) installOfflineFetchGuard();
+  }
   if (isBareInvocation) {
-    const { checkFirstRun, showWelcomeWizard } =
-      await import("./first-run.js");
-    if (checkFirstRun()) {
-      const outcome = await showWelcomeWizard();
-      if (outcome === "exit" || outcome === "demo") exit(0);
-      if (outcome === "desktop") argv.push("desktop");
-    }
+    const { runOnboarding } = await import("./onboarding.js");
+    const result = await runOnboarding();
+    if (result.outcome === "exit" || result.outcome === "skip") exit(0);
   }
 
   const { flags, positionals, unknownFlags } = parseFlags(argv.slice(2));
@@ -108,6 +111,17 @@ async function main(): Promise<void> {
     exit(0);
   }
 
+  // Safe mode and offline mode switches. Clean mode isolates HOME before any
+  // config/key/extension/memory read; offline mode installs the fetch guard
+  // before any provider or startup network path can run.
+  if (flags.clean === true) {
+    const { enableCleanMode } = await import("./clean-mode.js");
+    enableCleanMode({ isolate: true });
+  }
+  if (flags.offline === true) {
+    const { enableOfflineMode } = await import("../providers/offline.js");
+    enableOfflineMode();
+  }
 
   // Sandbox policy flags: `--sandbox=<off|auto|strict>` plus the network
   // opt-in/out switches `--sandbox-allow-network` /
@@ -143,6 +157,10 @@ async function main(): Promise<void> {
     // direction for a network policy.
     process.env["DIRGHA_SANDBOX_NETWORK"] = "deny";
   }
+if (flags.otel === true) {
+    // Opt-in local span export (offline file exporter by default).
+    process.env["DIRGHA_OBSERVABILITY"] = "1";
+  }
   if (flags["no-animations"] === true) {
     process.env["DIRGHA_ANIMATIONS"] = "0";
   } else if (flags["animations"] === true) {
@@ -171,19 +189,24 @@ async function main(): Promise<void> {
     const { createExtensionAPI, loadExtensions } =
       await import("../extensions/api.js");
 
+    const { isCleanMode } = await import("./clean-mode.js");
+    const clean = isCleanMode();
+
     // BYOK hydration: run both in parallel — pool first (highest-priority
     // non-exhausted entry wins), then the legacy single-slot keystore for
     // backwards compat. Real env vars beat both, so a shell-exported override
     // still wins. Parallelised so a slow key-pool response doesn't block the
-    // keystore read (or vice versa).
-    await Promise.all([
-      hydrateEnvFromPool(),
-      hydrateEnvFromKeyStore(),
-    ]);
+    // keystore read (or vice versa). Clean mode ignores stored keys entirely.
+    if (!clean) {
+      await Promise.all([
+        hydrateEnvFromPool(),
+        hydrateEnvFromKeyStore(),
+      ]);
+    }
 
     // Fire-and-forget startup update check — doesn't block launch. Gated by
     // DIRGHA_NO_UPDATE_CHECK=1 (and re-checked inside checkStartupUpdate).
-    if (!isUpdateCheckDisabled()) {
+    if (!clean && !isUpdateCheckDisabled()) {
       checkStartupUpdate(PKG_VERSION).catch(() => {});
     }
 
@@ -197,19 +220,21 @@ async function main(): Promise<void> {
     // extension (e.g. one that pulls in heavy dependencies) must never block
     // the TUI from mounting. Failed extensions are reported via callback.
     const { api: extAPI, registry: extRegistry } = createExtensionAPI();
-    void (async () => {
-      const { join: pathJoin } = await import("node:path");
-      const { homedir: hd } = await import("node:os");
-      const extResult = await loadExtensions({
-        rootDir: pathJoin(hd(), ".dirgha", "extensions"),
-        api: extAPI,
-      });
-      for (const f of extResult.failed) {
-        process.stderr.write(
-          `[extensions] ${f.name} failed to load: ${f.error.message}\n`,
-        );
-      }
-    })();
+    if (!clean) {
+      void (async () => {
+        const { join: pathJoin } = await import("node:path");
+        const { homedir: hd } = await import("node:os");
+        const extResult = await loadExtensions({
+          rootDir: pathJoin(hd(), ".dirgha", "extensions"),
+          api: extAPI,
+        });
+        for (const f of extResult.failed) {
+          process.stderr.write(
+            `[extensions] ${f.name} failed to load: ${f.error.message}\n`,
+          );
+        }
+      })();
+    }
     // Fire-and-forget: let extension loading race with TUI mount.
     // The TUI's slash/tool registries are updated lazily when extensions
     // finish loading.
@@ -499,6 +524,8 @@ async function main(): Promise<void> {
   const { routeModel } = await import("../providers/dispatch.js");
   const { loadProjectPrimer, composeSystemPrompt } =
     await import("../context/primer.js");
+  const { loadAutoMemoryContext, makeTurnMemoryNote, recordAutoMemory } =
+    await import("../context/auto-memory.js");
   const { loadSoul } = await import("../context/soul.js");
   const { ledgerScope, renderLedgerContext } =
     await import("../context/ledger.js");
@@ -509,8 +536,14 @@ async function main(): Promise<void> {
   const { loadSkills } = await import("../skills/loader.js");
   const { matchSkills } = await import("../skills/matcher.js");
   const { injectSkills } = await import("../skills/runtime.js");
+  const { createTracerFromEnv, defaultCostLedgerPath } =
+    await import("../observability/config.js");
+  const { createCostLedger } = await import("../observability/ledger.js");
 
   const config = await loadConfig(cwd());
+  if (config.localBaseUrl && !process.env["LLAMACPP_URL"]) {
+    process.env["LLAMACPP_URL"] = config.localBaseUrl;
+  }
 
   // Resolve optional stack modules (Lokahi, Arniko, Ahimsa, GPU Cloud Market)
   // and enforce Enterprise Org Policy Lock (/etc/dirgha/policy.json) if present.
@@ -530,6 +563,22 @@ async function main(): Promise<void> {
   }
   config.profile = moduleRes.profile;
   config.modules = moduleRes.modules;
+
+  // Opt-in LSP: --lsp / --no-lsp override config; manager is disabled unless
+  // config.lsp.enabled is true. Notices are printed at most once per server.
+  if (flags.lsp === true) {
+    config.lsp = { ...(config.lsp ?? {}), enabled: true };
+  }
+  if (flags["no-lsp"] === true) {
+    config.lsp = { ...(config.lsp ?? {}), enabled: false };
+  }
+  const { configureLsp, renderLspContext, getLspManager } = await import(
+    "../lsp/index.js"
+  );
+  configureLsp(config.lsp, {
+    cwd: cwd(),
+    onNotice: (msg) => process.stderr.write(`${msg}\n`),
+  });
 
   const permissionEngine = createRuntimePermissionEngine({
     cwd: cwd(),
@@ -586,6 +635,25 @@ async function main(): Promise<void> {
     typeof flags["max-turns"] === "string"
       ? Number.parseInt(flags["max-turns"], 10)
       : config.maxTurns;
+  const numericFlag = (name: string): number | undefined => {
+    const raw = flags[name];
+    if (typeof raw !== "string") return undefined;
+    const n = Number(raw);
+    return Number.isFinite(n) && n >= 0 ? n : undefined;
+  };
+  const maxTokens = numericFlag("max-tokens");
+  const maxToolCalls = numericFlag("max-tool-calls");
+  const maxCostUsd = numericFlag("max-cost-usd");
+  const maxSandboxCalls = numericFlag("max-sandbox-calls");
+  const maxSandboxMs = numericFlag("max-sandbox-ms");
+  const budgetCaps = {
+    ...(maxTokens !== undefined ? { maxTokens } : {}),
+    ...(maxToolCalls !== undefined ? { maxToolCalls } : {}),
+    ...(maxCostUsd !== undefined ? { maxCostUsd } : {}),
+    ...(maxSandboxCalls !== undefined ? { maxSandboxCalls } : {}),
+    ...(maxSandboxMs !== undefined ? { maxSandboxMs } : {}),
+  };
+  const hasBudgetCaps = Object.keys(budgetCaps).length > 0;
 
   const providers = new ProviderRegistry();
   const sessions = createSessionStore();
@@ -606,6 +674,8 @@ async function main(): Promise<void> {
     if (mcpLazyLoaded) return;
     mcpLazyLoaded = true;
     try {
+      const { isCleanMode } = await import("./clean-mode.js");
+      if (isCleanMode()) return;
       const { loadMcpConfig, loadProjectMcpServers } = await import("../mcp/mcp-config.js");
       const persistedEntries = await loadMcpConfig();
       const persistedSpecs: Record<string, import("../mcp/loader.js").McpServerSpec> = {};
@@ -739,7 +809,8 @@ async function main(): Promise<void> {
     // First-run wizard: if the user has no BYOK keys saved AND no
     // hosted token, auto-launch the three-step setup flow. The wizard
     // itself prints CI-safe help when stdin is non-TTY.
-    if (stdin.isTTY && (await isFirstRun())) {
+    const { isCleanMode } = await import("./clean-mode.js");
+    if (stdin.isTTY && !isCleanMode() && (await isFirstRun())) {
       const { runWizard } = await import("./flows/wizard.js");
       const code = await runWizard([]);
       // If they completed setup, fall through into the REPL so they
@@ -802,6 +873,11 @@ async function main(): Promise<void> {
       const inkLedgerPromise = renderLedgerContext(ledgerScope("default"))
         .then((ctx) => ctx ?? undefined)
         .catch(() => undefined);
+      const inkLspPromise = renderLspContext(cwd(), {
+        ...(config.lsp?.maxFiles !== undefined
+          ? { maxFiles: config.lsp.maxFiles }
+          : {}),
+      }).catch(() => "");
       // Fire Ink mount immediately with a pending ledger promise.
       // runInkTUI resolves it inline before composing the system prompt.
       const { runInkTUI } = await import("../tui/ink/index.js");
@@ -814,8 +890,13 @@ async function main(): Promise<void> {
         systemPrompt: system,
         slashCommands,
         ledgerContext: inkLedgerPromise,
+        lspContext: inkLspPromise,
       });
       await inkPromise;
+      await Promise.race([
+        getLspManager().shutdown(),
+        new Promise((r) => setTimeout(r, 1500)),
+      ]).catch(() => {});
     } else {
       taskDelegatorRef.current = new SubagentDelegator({
         registry,
@@ -833,6 +914,10 @@ async function main(): Promise<void> {
         systemPrompt: system,
         taskDelegatorRef,
       });
+      await Promise.race([
+        getLspManager().shutdown(),
+        new Promise((r) => setTimeout(r, 1500)),
+      ]).catch(() => {});
     }
     return;
   }
@@ -1030,11 +1115,22 @@ async function main(): Promise<void> {
   // the user's prompt. Interactive sessions still inject it because
   // the conversation context anchors the model on the actual goal.
   const ledgerCtx = await renderLedgerContext(ledgerScope("default"));
+  const lspCtx = await renderLspContext(cwd(), {
+    ...(config.lsp?.maxFiles !== undefined
+      ? { maxFiles: config.lsp.maxFiles }
+      : {}),
+  }).catch(() => "");
+  const autoMemoryCtx = await loadAutoMemoryContext({
+    enabled: config.autoMemory === true,
+    cwd: cwd(),
+  });
   const composedSystem = composeSystemPrompt({
     soul: soul.text,
     modePreamble: modePreamble(mode),
     primer: primer.primer,
+    autoMemoryContext: autoMemoryCtx,
     ledgerContext: ledgerCtx,
+    lspContext: lspCtx,
     userSystem: system,
   });
 
@@ -1158,6 +1254,8 @@ async function main(): Promise<void> {
   const userHooks = buildAgentHooksFromConfig(config);
   const composedHooks = composeHooks(enforceMode(mode), userHooks);
   const errorClassifier = createErrorClassifier();
+  const tracer = createTracerFromEnv();
+  const ledger = createCostLedger({ path: defaultCostLedgerPath() });
   const agentRun = runAgentLoop({
     sessionId,
     model: activeModel,
@@ -1177,6 +1275,10 @@ async function main(): Promise<void> {
     autoApprove,
     session,
     progressLedger,
+    ...(hasBudgetCaps ? { budget: budgetCaps } : {}),
+    ...(tracer !== null ? { tracer } : {}),
+    ledger,
+    runId: sessionId,
     ...(composedHooks !== undefined ? { hooks: composedHooks } : {}),
   });
   // Governance cleanup covers success, provider errors, thrown failures and
@@ -1209,6 +1311,16 @@ async function main(): Promise<void> {
       /* swallow */
     }
   }
+  if (result.stopReason !== "error") {
+    try {
+      await recordAutoMemory(
+        { enabled: config.autoMemory === true, cwd: cwd() },
+        makeTurnMemoryNote(prompt, result.stopReason),
+      );
+    } catch {
+      /* auto-memory write failures must not break the turn */
+    }
+  }
   try {
     session.close();
     // Awaited, bounded teardown — then return and let the event loop drain.
@@ -1223,6 +1335,10 @@ async function main(): Promise<void> {
       mcpShutdown(),
       new Promise((r) => setTimeout(r, 2000)),
     ]);
+    await Promise.race([
+      getLspManager().shutdown(),
+      new Promise((r) => setTimeout(r, 1500)),
+    ]);
   } catch {
     /* best-effort */
   }
@@ -1234,6 +1350,13 @@ async function main(): Promise<void> {
   if (result.stopReason === "max_turns") {
     process.stderr.write(
       `\n[max-turns] Limit reached after ${result.turnCount} turns · resume: dirgha --resume ${sessionId} "<prompt>"\n`,
+    );
+    process.exitCode = 75;
+    return;
+  }
+  if (result.stopReason === "budget") {
+    process.stderr.write(
+      `\n[budget] ${result.budgetExceeded?.message ?? "Run budget cap exceeded"} · checkpoint saved: dirgha --resume ${sessionId} "<prompt>"\n`,
     );
     process.exitCode = 75;
     return;

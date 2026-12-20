@@ -18,6 +18,7 @@ from . import savvy
 from .browser_proof import list_proofs, read_proof
 from .errors import UNSUPPORTED_METHOD_CODE, RpcError
 from .git_hunk import apply_hunk
+from . import git_panel
 from .kernel import KernelClient
 from .plugins import PluginCatalog
 from .store import ArtifactStore
@@ -329,6 +330,73 @@ class AppServer:
             "file": written_file,
         }
 
+    # -- git panel handlers ---------------------------------------------
+
+    @staticmethod
+    def _require_thread(params: dict[str, Any], method: str) -> str:
+        thread_id = params.get("threadId")
+        if not isinstance(thread_id, str) or not thread_id.strip():
+            raise RpcError(-32602, f"{method} requires threadId")
+        return thread_id
+
+    def _git_root(self, thread_id: str) -> str:
+        """The repository root for a thread, or a typed Git-unavailable error."""
+        status = self._runtime().dispatch("git/status", {"threadId": thread_id})
+        root = status.get("status", {}).get("repositoryRoot")
+        if not isinstance(root, str) or not root:
+            raise self._typed_error("GIT_UNAVAILABLE", "Git repository unavailable")
+        return root
+
+    def _git_panel(self, params: dict[str, Any], method: str) -> dict[str, Any]:
+        thread_id = self._require_thread(params, method)
+        from ._upstream.core.application.errors import ApplicationError
+
+        try:
+            return self._git_panel_inner(method, thread_id, params)
+        except git_panel.GitPanelError as exc:
+            code = "INVALID_REQUEST" if method.endswith("/checkout") else "GIT_UNAVAILABLE"
+            raise self._typed_error(code, str(exc)) from exc
+        except ApplicationError as exc:
+            raise RpcError(
+                -32000,
+                exc.user_message,
+                {"code": exc.code, "retryable": exc.retryable, "details": exc.details},
+            ) from exc
+
+    def _git_panel_inner(
+        self, method: str, thread_id: str, params: dict[str, Any]
+    ) -> dict[str, Any]:
+        if method == "git/branch/list":
+            return {"branches": git_panel.list_branches(self._git_root(thread_id))}
+        if method == "git/branch/checkout":
+            branch = params.get("branch")
+            if not isinstance(branch, str) or not branch.strip():
+                raise self._typed_error(
+                    "INVALID_REQUEST", "git/branch/checkout requires branch", -32602
+                )
+            self._require_trusted(thread_id)
+            return git_panel.checkout_branch(self._git_root(thread_id), branch)
+        if method == "git/pull-request/list":
+            return git_panel.list_pull_requests(self._git_root(thread_id))
+        if method == "git/pull-request/files":
+            number = params.get("number")
+            if isinstance(number, bool) or not isinstance(number, int) or number <= 0:
+                raise self._typed_error(
+                    "INVALID_REQUEST",
+                    "git/pull-request/files requires a positive number",
+                    -32602,
+                )
+            return git_panel.list_pull_request_files(
+                self._git_root(thread_id), number
+            )
+        raise self._typed_error("INVALID_REQUEST", f"unknown git method {method}")
+
+    def _require_trusted(self, thread_id: str) -> None:
+        runtime = self._runtime()
+        runtime._load()
+        application = runtime._application
+        application.workspaces.resolve(thread_id, require_trusted=True)
+
     # -- dispatch ---------------------------------------------------------
 
     def handle_request(self, request: dict[str, Any]) -> dict[str, Any] | None:
@@ -381,6 +449,23 @@ class AppServer:
             }
         if method == "shutdown":
             return {"ok": True}
+        if method == "editor/complete":
+            if not self._enable_upstream:
+                raise RpcError(
+                    -32603,
+                    "editor/complete requires the upstream runtime",
+                    {
+                        "code": "EDITOR_COMPLETION_UNAVAILABLE",
+                        "retryable": False,
+                        "correlationId": "editor-complete",
+                    },
+                )
+            # Ensure DEEPCODE_HOME is set by the upstream runtime before the
+            # completion service resolves config and credentials.
+            self._runtime()
+            from .editor_completion import complete_editor
+
+            return complete_editor(params)
         if method == "savvy/status":
             return savvy.get_savvy_status()
         if method == "savvy/set-enabled":
@@ -441,6 +526,14 @@ class AppServer:
             return delete_checkpoint(params["id"])
         if method == "git/apply-hunk":
             return self._apply_hunk(params)
+        if method == "git/branch/list":
+            return self._git_panel(params, method)
+        if method == "git/branch/checkout":
+            return self._git_panel(params, method)
+        if method == "git/pull-request/list":
+            return self._git_panel(params, method)
+        if method == "git/pull-request/files":
+            return self._git_panel(params, method)
         if isinstance(method, str) and (
             method in UPSTREAM_METHODS or method in UNSUPPORTED_METHODS
         ):

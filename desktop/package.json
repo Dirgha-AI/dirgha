@@ -1,7 +1,7 @@
 {
   "name": "@dirgha/desktop",
   "private": true,
-  "version": "2.1.3",
+  "version": "2.2.3",
   "description": "Dirgha 2.0 Desktop execution workbench",
   "type": "module",
   "scripts": {
@@ -50,7 +50,7 @@
     "jsdom": "^31.0.1",
     "json-schema-to-typescript": "^16.0.0",
     "typescript": "^6.0.3",
-    "vite": "^8.1.4",
+    "vite": "^8.3.8",
     "vitest": "5.1.2"
   },
   "overrides": {

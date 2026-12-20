@@ -1820,6 +1820,118 @@ export const MIGRATIONS: string[] = [
     SELECT RAISE(ABORT, 'approval audit is append-only');
   END;
   `,
+  `
+  -- Shared projects / multiplayer (AV14): presence with expiry, threaded
+  -- comments on Avatar/relay runs and steps, queued steer messages and an
+  -- append-only audit log. Every row is workspace-scoped. Additive and
+  -- forward-only.
+  CREATE TABLE IF NOT EXISTS shared_project_comments (
+    id             TEXT PRIMARY KEY,
+    workspace_id   TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    run_id         TEXT NOT NULL REFERENCES automation_runs(id) ON DELETE CASCADE,
+    target_kind    TEXT NOT NULL CHECK (target_kind IN ('run','step')),
+    step_id        TEXT,
+    reply_to       TEXT,
+    body           TEXT NOT NULL,
+    author_user_id TEXT NOT NULL,
+    created_at     TEXT NOT NULL,
+    updated_at     TEXT,
+    edited_at      TEXT,
+    deleted_at     TEXT,
+    deleted_by     TEXT
+  );
+  CREATE INDEX IF NOT EXISTS shared_project_comments_workspace_idx
+    ON shared_project_comments(workspace_id, created_at DESC);
+  CREATE INDEX IF NOT EXISTS shared_project_comments_run_idx
+    ON shared_project_comments(run_id, created_at ASC);
+
+  CREATE TABLE IF NOT EXISTS shared_project_steers (
+    id             TEXT PRIMARY KEY,
+    workspace_id   TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    run_id         TEXT NOT NULL REFERENCES automation_runs(id) ON DELETE CASCADE,
+    body           TEXT NOT NULL,
+    author_user_id TEXT NOT NULL,
+    status         TEXT NOT NULL DEFAULT 'queued'
+      CHECK (status IN ('queued','delivered','cancelled')),
+    created_at     TEXT NOT NULL,
+    delivered_at   TEXT,
+    delivered_by   TEXT,
+    cancelled_at   TEXT
+  );
+  CREATE INDEX IF NOT EXISTS shared_project_steers_run_idx
+    ON shared_project_steers(workspace_id, run_id, created_at ASC);
+
+  CREATE TABLE IF NOT EXISTS shared_project_presence (
+    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    user_id      TEXT NOT NULL,
+    surface      TEXT NOT NULL CHECK (surface IN ('desktop','web','cli','mobile')),
+    target_kind  TEXT NOT NULL CHECK (target_kind IN ('project','run')),
+    target_id    TEXT NOT NULL DEFAULT '',
+    last_seen_at TEXT NOT NULL,
+    expires_at   TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, user_id, surface, target_kind, target_id)
+  );
+  CREATE INDEX IF NOT EXISTS shared_project_presence_workspace_idx
+    ON shared_project_presence(workspace_id, expires_at);
+
+  CREATE TABLE IF NOT EXISTS shared_project_audit (
+    id             TEXT PRIMARY KEY,
+    workspace_id   TEXT NOT NULL,
+    actor_user_id  TEXT,
+    actor_email    TEXT,
+    action         TEXT NOT NULL,
+    target_kind    TEXT NOT NULL,
+    target_id      TEXT,
+    data_json      TEXT NOT NULL DEFAULT '{}',
+    created_at     TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS shared_project_audit_workspace_idx
+    ON shared_project_audit(workspace_id, created_at DESC);
+  CREATE TRIGGER IF NOT EXISTS shared_project_audit_append_only_update
+  BEFORE UPDATE ON shared_project_audit
+  BEGIN
+    SELECT RAISE(ABORT, 'shared project audit is append-only');
+  END;
+  CREATE TRIGGER IF NOT EXISTS shared_project_audit_append_only_delete
+  BEFORE DELETE ON shared_project_audit
+  BEGIN
+    SELECT RAISE(ABORT, 'shared project audit is append-only');
+  END;
+  `,
+  `
+  -- Durable timers, run deadlines/max-runtime and explicit cron catch-up.
+  -- Timers are one-shot rows persisted in SQLite so a restart cannot lose a
+  -- pending fire; a duplicate tick or idempotency key fires exactly once.
+  -- Additive and forward-only.
+  ALTER TABLE automations ADD COLUMN catch_up_policy TEXT NOT NULL DEFAULT 'once';
+  ALTER TABLE automation_runs ADD COLUMN max_runtime_ms INTEGER NOT NULL DEFAULT 900000;
+  ALTER TABLE automation_runs ADD COLUMN deadline_at TEXT;
+  ALTER TABLE automation_runs ADD COLUMN scheduled_for TEXT;
+  CREATE INDEX IF NOT EXISTS automation_runs_deadline_idx
+    ON automation_runs(status, deadline_at);
+  CREATE UNIQUE INDEX IF NOT EXISTS automation_runs_scheduled_idx
+    ON automation_runs(automation_id, scheduled_for) WHERE scheduled_for IS NOT NULL;
+
+  CREATE TABLE IF NOT EXISTS automation_timers (
+    id              TEXT PRIMARY KEY,
+    workspace_id    TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    automation_id   TEXT NOT NULL REFERENCES automations(id) ON DELETE CASCADE,
+    fire_at         TEXT NOT NULL,
+    status          TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','fired','cancelled')),
+    fired_at        TEXT,
+    payload_json    TEXT NOT NULL DEFAULT '{}',
+    idempotency_key TEXT,
+    created_by      TEXT,
+    created_at      TEXT NOT NULL,
+    updated_at      TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS automation_timers_due_idx
+    ON automation_timers(status, fire_at);
+  CREATE INDEX IF NOT EXISTS automation_timers_workspace_idx
+    ON automation_timers(workspace_id, created_at DESC);
+  CREATE UNIQUE INDEX IF NOT EXISTS automation_timers_idempotency_idx
+    ON automation_timers(workspace_id, idempotency_key) WHERE idempotency_key IS NOT NULL;
+  `,
 ];
 
 export function migrate(db: DatabaseSync): void {

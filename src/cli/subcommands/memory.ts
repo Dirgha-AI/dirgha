@@ -9,6 +9,12 @@
 
 import { stdout, stderr } from 'node:process';
 import { createMemoryStore, type MemoryType } from '../../context/memory.js';
+import { MemoryWriteBlockedError, resolveMemoryPolicy } from '../../context/memory-policy.js';
+import { loadConfig } from '../config.js';
+import {
+  locateProjectMemoryFile,
+  readProjectMemory,
+} from '../../context/project-memory.js';
 import { style, defaultTheme } from '../../tui/theme.js';
 import { emitJson, fail, ok } from '../json.js';
 import {
@@ -28,11 +34,15 @@ const HELP = [
   '  dirgha memory add <id> <description>   Add a note',
   '  dirgha memory remove <id>              Delete a memory',
   '  dirgha memory type <id> <type>         Set type (user|feedback|project|reference)',
-  '',
+'',
   'Project memory (.dirgha/memory/project-memory.jsonl, bounded, path-scoped):',
   '  dirgha memory project list [--path <p>] [--limit <n>] [--json]',
   '  dirgha memory project add <text...> [--path <p>] [--tag <t>] [--json]',
   '  dirgha memory project clear [--json]',
+  '',
+  'Project primer file (DIRGHA.md/CLAUDE.md/AGENTS.md, nearest wins):',
+  '  dirgha memory project show [<path>]        Dump the project primer file',
+  '  dirgha memory project path                 Print the project primer file path',
 ].join('\n');
 
 interface ProjectArgs {
@@ -70,6 +80,23 @@ async function runProjectMemory(args: string[], cwd: string): Promise<number> {
   const parsed = parseProjectArgs(args.slice(1));
   const store = createProjectMemoryStore({ cwd });
   try {
+    // Project primer file (DIRGHA.md/CLAUDE.md/AGENTS.md) inspection.
+    if (op === 'path') {
+      const loc = locateProjectMemoryFile(cwd);
+      stdout.write((loc ? loc.path : '(no project memory file)') + '\n');
+      return 0;
+    }
+    if (op === 'show') {
+      const startDir = parsed.positionals[0] ?? cwd;
+      const found = await readProjectMemory(startDir);
+      if (!found) {
+        stdout.write('(no project memory file)\n');
+        return 1;
+      }
+      stdout.write(`# ${found.path}\n\n${found.content.trimEnd()}\n`);
+      return 0;
+    }
+
     if (op === 'list' || op === 'read') {
       const entries = await store.read({
         path: parsed.paths[0],
@@ -130,6 +157,8 @@ export const memorySubcommand: Subcommand = {
   name: 'memory',
   description: 'Inspect or edit long-term memory',
   async run(argv, ctx): Promise<number> {
+    const config = await loadConfig(ctx.cwd);
+    const policy = resolveMemoryPolicy({ config, env: process.env });
     const op = argv[0] ?? 'list';
 
     if (op === 'help' || op === '-h' || op === '--help') {
@@ -141,7 +170,7 @@ export const memorySubcommand: Subcommand = {
       return runProjectMemory(argv.slice(1), ctx.cwd);
     }
 
-    const store = createMemoryStore();
+    const store = createMemoryStore({ policy });
 
     if (op === 'list') {
       const all = await store.list();
@@ -192,15 +221,20 @@ export const memorySubcommand: Subcommand = {
         let slug = id.toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60);
         if (!slug) slug = `memory-${Date.now()}`;
         const wasSlugified = slug !== id;
-        await store.upsert({
-          id: slug,
-          type: 'user',
-          name: slug,
-          description: id,
-          body: '',
-          createdAt: now,
-          updatedAt: now,
-        });
+        try {
+          await store.upsert({
+            id: slug,
+            type: 'user',
+            name: slug,
+            description: id,
+            body: '',
+            createdAt: now,
+            updatedAt: now,
+          });
+        } catch (error) {
+          if (error instanceof MemoryWriteBlockedError) { stderr.write(`${error.message}\n`); return 1; }
+          throw error;
+        }
         stdout.write(style(defaultTheme.success, `✓ added memory "${slug}"\n`));
         if (wasSlugified) {
           stdout.write(style(defaultTheme.muted, `  (slugified from "${id}")\n`));
@@ -210,15 +244,20 @@ export const memorySubcommand: Subcommand = {
       }
 
       // Two-arg form: <id> <description>
-      await store.upsert({
-        id,
-        type: 'user',
-        name: id,
-        description: descParts.join(' ') || '(no description)',
-        body: '',
-        createdAt: now,
-        updatedAt: now,
-      });
+      try {
+        await store.upsert({
+          id,
+          type: 'user',
+          name: id,
+          description: descParts.join(' ') || '(no description)',
+          body: '',
+          createdAt: now,
+          updatedAt: now,
+        });
+      } catch (error) {
+        if (error instanceof MemoryWriteBlockedError) { stderr.write(`${error.message}\n`); return 1; }
+        throw error;
+      }
       stdout.write(style(defaultTheme.success, `✓ added memory "${id}"\n`));
       stdout.write(style(defaultTheme.muted, `  edit ~/.dirgha/memory/${id}.md to fill the body\n`));
       return 0;
@@ -229,7 +268,12 @@ export const memorySubcommand: Subcommand = {
       if (!id) { stderr.write(`Missing id.\n${HELP}\n`); return 2; }
       const existing = await store.get(id);
       if (!existing) { stderr.write(`Memory "${id}" not found.\n`); return 1; }
-      await store.remove(id);
+      try {
+        await store.remove(id);
+      } catch (error) {
+        if (error instanceof MemoryWriteBlockedError) { stderr.write(`${error.message}\n`); return 1; }
+        throw error;
+      }
       stdout.write(style(defaultTheme.success, `✓ removed "${id}"\n`));
       return 0;
     }
@@ -243,7 +287,12 @@ export const memorySubcommand: Subcommand = {
       }
       const entry = await store.get(id);
       if (!entry) { stderr.write(`Memory "${id}" not found.\n`); return 1; }
-      await store.upsert({ ...entry, type: typeArg as MemoryType });
+      try {
+        await store.upsert({ ...entry, type: typeArg as MemoryType });
+      } catch (error) {
+        if (error instanceof MemoryWriteBlockedError) { stderr.write(`${error.message}\n`); return 1; }
+        throw error;
+      }
       stdout.write(style(defaultTheme.success, `✓ "${id}" now has type ${typeArg}\n`));
       return 0;
     }

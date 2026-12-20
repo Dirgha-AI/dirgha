@@ -8,9 +8,13 @@
 import type { SlashCommand } from "./types.js";
 
 import { accountCommand } from "./account.js";
+import { agentCommand, agentsCommand } from "./agents.js";
 import { clearCommand } from "./clear.js";
+import { commandsCommand } from "./commands.js";
 import { compactCommand } from "./compact.js";
+import { computerSlashCommand } from "./computer.js";
 import { configCommand } from "./config.js";
+import { connectCommand } from "./connect.js";
 import { costCommand } from "./cost.js";
 import { exitCommand } from "./exit.js";
 import { exportCommand } from "./export.js";
@@ -26,6 +30,8 @@ import { loginCommand } from "./login.js";
 import { mcpCommand } from "./mcp.js";
 import { voiceSlashCommand } from "./voice.js";
 import { memoryCommand } from "./memory.js";
+import { learnCommand } from "./learn.js";
+import { curatorCommand } from "./curator.js";
 import { modeCommand } from "./mode.js";
 import { modelsCommand } from "./models.js";
 import { pasteCommand } from "./paste.js";
@@ -47,10 +53,15 @@ export const builtinSlashCommands: SlashCommand[] = [
   modelsCommand,
   helpCommand,
   clearCommand,
+  agentCommand,
+  agentsCommand,
+  commandsCommand,
   loginCommand,
   setupCommand,
   statusCommand,
   memoryCommand,
+  learnCommand,
+  curatorCommand,
   compactCommand,
   costCommand,
   usageCommand,
@@ -71,10 +82,12 @@ export const builtinSlashCommands: SlashCommand[] = [
   updateCommand,
   upgradeCommand,
   configCommand,
+  connectCommand,
   exportCommand,
   fsCommand,
   mcpCommand,
   voiceSlashCommand,
+  computerSlashCommand,
 ];
 
 // Wire /help so it can introspect the full list without a circular import.
@@ -83,9 +96,14 @@ registerHelpSource(builtinSlashCommands);
 export type { SlashCommand } from "./types.js";
 export {
   accountCommand,
+  agentCommand,
+  agentsCommand,
   clearCommand,
+  commandsCommand,
   compactCommand,
+  computerSlashCommand,
   configCommand,
+  connectCommand,
   costCommand,
   exitCommand,
   exportCommand,
@@ -99,6 +117,8 @@ export {
   loginCommand,
   mcpCommand,
   memoryCommand,
+  learnCommand,
+  curatorCommand,
   modeCommand,
   modelsCommand,
   providerCommand,

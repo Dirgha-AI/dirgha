@@ -170,7 +170,11 @@ describe("migration from the pre-schema keys", () => {
     );
     window.localStorage.setItem(
       "dirgha.notificationPrefs.v1",
-      JSON.stringify({ sound: true, approvals: false }),
+      JSON.stringify({
+        sound: true,
+        approvals: false,
+        quietHours: { enabled: true, start: "21:30", end: "06:45" },
+      }),
     );
     window.localStorage.setItem("deepcode.desktop.locale.v1", "zh-CN");
   });
@@ -185,6 +189,9 @@ describe("migration from the pre-schema keys", () => {
     expect(values["agents.refreshInterval"]).toBe(60_000);
     expect(values["notifications.sound"]).toBe(true);
     expect(values["notifications.approvals"]).toBe(false);
+    expect(values["notifications.quietHours.enabled"]).toBe(true);
+    expect(values["notifications.quietHours.start"]).toBe("21:30");
+    expect(values["notifications.quietHours.end"]).toBe("06:45");
     expect(values["locale"]).toBe("zh-CN");
   });
 
@@ -230,7 +237,7 @@ describe("grouped reads", () => {
 
   it("snapshots one settings section with its declarations", () => {
     const rows = settingsSnapshotForSection("notifications");
-    expect(rows).toHaveLength(4);
+    expect(rows).toHaveLength(7);
     for (const row of rows) {
       expect(row.declaration.section).toBe("notifications");
       expect(row.value).toBe(settingDefault(row.declaration.key));

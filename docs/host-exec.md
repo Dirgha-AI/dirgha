@@ -22,17 +22,17 @@ surfaces, and this slice is the out-of-process action target they can eventually
 
 ## The contract
 
-Dirgha did not invent this protocol. It is the action/observation shape OpenHands proved in
+Dirgha did not invent this protocol. It is the action/observation shape a prior open-source agent-runtime proved in
 production, adapted and attributed:
 
-- **Action** — OpenHands' runtime client sends `{"action": "run", "args": {"command": ...}}` to an
+- **Action** — the runtime's client sends `{"action": "run", "args": {"command": ...}}` to an
   Action Execution Server co-located with the target
   (`openhands/runtime/client/runtime.py`,
   `openhands/runtime/impl/action_execution/action_execution_client.py`).
 - **Observation** — the server answers over REST with the command's output, exit status and
   metadata.
 
-Dirgha keeps that split and adds three things OpenHands leaves to the transport:
+Dirgha keeps that split and adds three things that runtime leaves to the transport:
 
 1. **A signature on the envelope.** `ActionEnvelope` covers the action id, target host id, verb,
    command, timeout and issue time with Ed25519. `hostd` refuses to run anything signed by a key
