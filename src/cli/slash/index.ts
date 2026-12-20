@@ -39,6 +39,9 @@ import { modelsCommand } from "./models.js";
 import { pasteCommand } from "./paste.js";
 import { providerCommand } from "./provider.js";
 import { resumeCommand } from "./resume.js";
+import { rewindCommand } from "./rewind.js";
+import { forkCommand, cloneCommand } from "./fork.js";
+import { renameCommand } from "./rename.js";
 import { reviewCommand } from "./review.js";
 import { sandboxCommand } from "./sandbox.js";
 import { sessionCommand } from "./session.js";
@@ -73,6 +76,10 @@ export const builtinSlashCommands: SlashCommand[] = [
   historyCommand,
   hunksCommand,
   resumeCommand,
+  rewindCommand,
+  forkCommand,
+  cloneCommand,
+  renameCommand,
   reviewCommand,
   sandboxCommand,
   sessionCommand,
@@ -129,6 +136,10 @@ export {
   modelsCommand,
   providerCommand,
   resumeCommand,
+  rewindCommand,
+  forkCommand,
+  cloneCommand,
+  renameCommand,
   reviewCommand,
   sandboxCommand,
   sessionCommand,

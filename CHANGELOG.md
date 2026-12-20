@@ -1975,6 +1975,30 @@ Mobile observability and Android GA gates (M11).
 
 - `cd mobile && npm test` -> 61/61 pass; `npm run typecheck` -> 0 errors.
 
+## [Unreleased] - 2026-12-19
+
+### Added
+
+- **Turn checkpoints and `/rewind`:** each interactive turn snapshots the
+  workspace (files, directories, symlinks, modes and mtimes) under
+  `~/.dirgha/checkpoints/workspace/` and records a `checkpoint` entry in the
+  session JSONL. `/rewind [turn|id]` restores the workspace byte-for-byte,
+  removes files added after the checkpoint, and truncates the transcript back
+  to that turn boundary (original log kept as `<session>.rewind.bak`).
+- **Resume picker and session naming:** `dirgha resume` with no id and
+  `/resume` with no id list sessions by updated time, name and id; `/rename`
+  (and `/session rename`) persist a session title in the JSONL log.
+- **`/fork` and `/clone`:** create a child session from the current transcript
+  without modifying the parent log; forks record a `branch` link to the parent.
+- **Crash-safe JSONL appends:** session writes are single-write + `fsync` and
+  repair a truncated trailing line before appending the next entry, so a
+  process killed mid-turn resumes cleanly.
+
+### Verified
+
+- Targeted tests: byte-identical workspace restore, truncated-JSONL crash
+  resume, fork parent-intact, resume picker/naming, slash command suite.
+- Root `tsc --noEmit -p tsconfig.json` clean.
 ## [Unreleased]
 
 ### Added

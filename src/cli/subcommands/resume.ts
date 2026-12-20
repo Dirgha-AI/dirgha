@@ -15,8 +15,9 @@ import type { Message } from '../../kernel/types.js';
 import { ProviderRegistry } from '../../providers/index.js';
 import { builtInTools, createToolExecutor, createToolRegistry } from '../../tools/index.js';
 import { renderStreamingEvents } from '../../tui/renderer.js';
-import { createSessionStore } from '../../context/session.js';
-import { contextWindowFor, resolveModelAlias } from '../../intelligence/prices.js';
+import { createSessionStore, formatSessionPicker } from '../../context/session.js';
+import { contextWindowFor, findPrice, resolveModelAlias } from '../../intelligence/prices.js';
+import { routeModel } from '../../providers/dispatch.js';
 import { resolveRoleModel } from '../../intelligence/role-models.js';
 import { appendStepCost } from '../../intelligence/cost-ledger.js';
 import { lastSessionModel } from '../../context/model-switch.js';
@@ -34,15 +35,24 @@ export const resumeSubcommand: Subcommand = {
   async run(argv): Promise<number> {
     const { flags, positionals } = parseFlags(argv);
     if (flags.help === true || flags.h === true) {
-      stdout.write('usage: dirgha resume <session-id> [new prompt]\n');
-      stdout.write('  Find ids via `dirgha stats` (counts) or `ls ~/.dirgha/sessions/`.\n');
+      stdout.write('usage: dirgha resume [<session-id>] [new prompt]\n');
+      stdout.write('  With no id, prints a resume picker (updated / name / id).\n');
       return 0;
     }
     const sessionId = positionals[0];
     if (!sessionId) {
-      stderr.write('usage: dirgha resume <session-id> [new prompt]\n');
-      stderr.write('  Find ids via `dirgha stats` (counts) or `ls ~/.dirgha/sessions/`.\n');
-      return 2;
+      const store = createSessionStore();
+      const summaries = await store.listSummaries();
+      if (flags.json === true) {
+        stdout.write(`${JSON.stringify({ sessions: summaries })}\n`);
+      } else {
+        stdout.write('Resume picker (updated / name / id):\n');
+        stdout.write(`${formatSessionPicker(summaries, 20)}\n`);
+        if (summaries.length > 0) {
+          stdout.write('\nContinue with: dirgha resume <session-id> [prompt]\n');
+        }
+      }
+      return 0;
     }
     const newPrompt = positionals.slice(1).join(' ').trim();
     const json = flags.json === true;
