@@ -33,6 +33,19 @@ export interface RequestApprovalInput {
   hostDigest: string;
   ruleId?: string;
   ttlSeconds?: number;
+  kind?: string;
+  riskLevel?: string;
+  resourceSummary?: string;
+  diffRef?: string | null;
+  contextRef?: string | null;
+  requesterKind?: string;
+  requesterLabel?: string | null;
+  stepUp?: boolean | { required?: boolean; methods?: string[] };
+}
+
+export interface DecideOptions {
+  idempotencyKey?: string;
+  stepUp?: { method: string; proof: string } | null;
 }
 
 export class ApprovalClient {
@@ -51,20 +64,85 @@ export class ApprovalClient {
     return body.approval;
   }
 
-  async approve(approvalId: string, note?: string): Promise<ApprovalDto> {
-    return this.decide(approvalId, "approve", note);
+  async get(approvalId: string): Promise<ApprovalDto> {
+    const body = await this.getJson<{ approval: ApprovalDto }>(`/api/v1/approvals/${encodeURIComponent(approvalId)}`);
+    return body.approval;
   }
 
-  async refuse(approvalId: string, note?: string): Promise<ApprovalDto> {
-    return this.decide(approvalId, "refuse", note);
+  async list(workspaceId: string, status?: string): Promise<ApprovalDto[]> {
+    const params = new URLSearchParams({ workspaceId });
+    if (status) params.set("status", status);
+    const body = await this.getJson<{ approvals: ApprovalDto[] }>(`/api/v1/approvals?${params.toString()}`);
+    return body.approvals;
   }
 
-  async decide(approvalId: string, decision: "approve" | "refuse", note?: string): Promise<ApprovalDto> {
+  async verify(workspaceId: string): Promise<{ valid: boolean; [key: string]: unknown }> {
+    const params = new URLSearchParams({ workspaceId });
+    return this.getJson<{ valid: boolean; [key: string]: unknown }>(`/api/v1/approvals/verify?${params.toString()}`);
+  }
+
+  async approve(approvalId: string, note?: string, options: DecideOptions = {}): Promise<ApprovalDto> {
+    return this.decide(approvalId, "approve", note, options);
+  }
+
+  async refuse(approvalId: string, note?: string, options: DecideOptions = {}): Promise<ApprovalDto> {
+    return this.decide(approvalId, "refuse", note, options);
+  }
+
+  async deny(approvalId: string, note?: string, options: DecideOptions = {}): Promise<ApprovalDto> {
+    return this.decide(approvalId, "deny", note, options);
+  }
+
+  async decide(
+    approvalId: string,
+    decision: "approve" | "refuse" | "deny",
+    note?: string,
+    options: DecideOptions = {},
+  ): Promise<ApprovalDto> {
+    const payload: Record<string, unknown> = { decision };
+    if (note !== undefined) {
+      payload.note = note;
+      payload.reason = note;
+    }
+    if (options.idempotencyKey) payload.idempotencyKey = options.idempotencyKey;
+    if (options.stepUp) payload.stepUp = options.stepUp;
     const body = await this.post<{ approval: ApprovalDto }>(
       `/api/v1/approvals/${encodeURIComponent(approvalId)}/decide`,
-      note === undefined ? { decision } : { decision, note },
+      payload,
     );
     return body.approval;
+  }
+
+  async cancel(approvalId: string, reason?: string, idempotencyKey?: string): Promise<ApprovalDto> {
+    const payload: Record<string, unknown> = {};
+    if (reason !== undefined) payload.reason = reason;
+    if (idempotencyKey !== undefined) payload.idempotencyKey = idempotencyKey;
+    const body = await this.post<{ approval: ApprovalDto }>(
+      `/api/v1/approvals/${encodeURIComponent(approvalId)}/cancel`,
+      payload,
+    );
+    return body.approval;
+  }
+
+  private async getJson<T>(path: string): Promise<T> {
+    const response = await this.fetchImpl(`${this.baseUrl}${path}`, {
+      method: "GET",
+      headers: {
+        accept: "application/json",
+        authorization: `Bearer ${this.token}`,
+      },
+    });
+    const text = await response.text();
+    const parsed = text.length > 0 ? (JSON.parse(text) as unknown) : undefined;
+    if (!response.ok) {
+      const error = (parsed as { error?: { code?: string; message?: string } } | undefined)?.error;
+      throw new ApprovalClientError(
+        response.status,
+        error?.code ?? "http_error",
+        error?.message ?? `Request failed with ${response.status}`,
+      );
+    }
+    return parsed as T;
   }
 
   private async post<T>(path: string, payload: unknown): Promise<T> {

@@ -18,6 +18,12 @@ import { App, VERSION } from "./App.js";
 import { renderLogoString } from "./components/Logo.js";
 import { minFlushMs } from "./is-small-terminal.js";
 import {
+  createStartupTimer,
+  formatStartupTiming,
+  isStartupTimingEnabled,
+  recordStartupTiming,
+} from "../startup-timing.js";
+import {
   createDefaultSlashRegistry,
   registerBuiltinSlashCommands,
 } from "../../cli/slash.js";
@@ -75,6 +81,7 @@ export interface RunInkTUIOptions {
 }
 
 export async function runInkTUI(opts: RunInkTUIOptions): Promise<void> {
+  const startupTimer = createStartupTimer();
   const events = createEventStream();
   const slashRegistry = createDefaultSlashRegistry();
   await registerBuiltinSlashCommands(slashRegistry);
@@ -96,6 +103,7 @@ export async function runInkTUI(opts: RunInkTUIOptions): Promise<void> {
   if (process.stdout.isTTY) {
     const cols = process.stdout.columns ?? 80;
     process.stdout.write(renderLogoString(opts.config.theme, VERSION, cols));
+    startupTimer.mark("logo");
     // OSC 0: set both window title and icon name. Updated to include
     // the session title once the model emits one (see App.tsx).
     process.stdout.write("\x1b]0;Dirgha\x07");
@@ -184,8 +192,25 @@ export async function runInkTUI(opts: RunInkTUIOptions): Promise<void> {
       ? { lspContext: resolvedLspContext }
       : {}),
   });
+  startupTimer.mark("mount");
+  let firstDrawRecorded = false;
   const instance = render(element, {
     exitOnCtrlC: false,
+    onRender: (metrics) => {
+      if (firstDrawRecorded) return;
+      firstDrawRecorded = true;
+      startupTimer.setFirstRenderTime(metrics.renderTime);
+      startupTimer.mark("firstDraw");
+      const snapshot = startupTimer.snapshot();
+      recordStartupTiming(snapshot);
+      if (isStartupTimingEnabled()) {
+        try {
+          process.stderr.write(`${formatStartupTiming(snapshot)}\n`);
+        } catch {
+          /* timing diagnostics are best-effort */
+        }
+      }
+    },
   });
   try {
     await instance.waitUntilExit();

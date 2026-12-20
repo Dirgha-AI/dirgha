@@ -12,12 +12,18 @@ import { stdin, stdout } from "node:process";
 import { migrateDeprecatedModel } from "../intelligence/prices.js";
 import type { LspConfig } from "../lsp/config.js";
 import {
+  sanitizeRoleModels,
+  type RoleModelMap,
+} from "../intelligence/role-models.js";
+import {
   DEFAULT_MODULES_CONFIG,
   isValidLokahiMode,
   isValidProfile,
   type DirghaProfile,
   type ModulesConfig,
 } from "../safety/modules-config.js";
+import type { HooksConfig } from "../hooks/lifecycle.js";
+import type { PermissionRule } from "../safety/permission-rules.js";
 
 export interface DirghaConfig {
   /** Config schema version. Bumped on breaking changes. Current: 1. */
@@ -25,6 +31,13 @@ export interface DirghaConfig {
   model: string;
   cheapModel: string;
   summaryModel: string;
+  /**
+   * Optional per-role model overrides. Supported roles: planner, writer,
+   * reviewer. Any role without an entry falls back to `model`. The agent loop
+   * runs the writer role, compaction summaries use planner, and `/review`
+   * uses reviewer. See docs/architecture/AVATARS-RELAYS.md for honest limits.
+   */
+  roleModels?: RoleModelMap;
   maxTurns: number;
   temperature?: number;
   thinking?: "off" | "low" | "medium" | "high";
@@ -40,6 +53,12 @@ export interface DirghaConfig {
    * stock experience is unchanged.
    */
   vimMode?: boolean;
+  /**
+   * Decorative TUI animations (spinner cycling, pulsing indicators).
+   * Defaults to true. Set false (or DIRGHA_REDUCE_MOTION=1) to render a
+   * static spinner and disable motion while streaming.
+   */
+  animations?: boolean;
   /**
    * TUI colour palette. Defaults to 'readable'. Users switch via /theme at
    * runtime; the preference is persisted to ~/.dirgha/config.json.
@@ -114,6 +133,15 @@ export interface DirghaConfig {
    */
   kbAutoInject?: boolean;
   /**
+   * Opt-in cross-session auto-memory. Default false: when off, no
+   * auto-memory directory or file is created and no notes are loaded.
+   * When true, completed turns append a compact note under
+   * ~/.dirgha/auto-memory/ and fresh sessions in the same project load
+   * those notes into the system prompt. Override with
+   * DIRGHA_AUTO_MEMORY=1|0.
+   */
+  autoMemory?: boolean;
+  /**
    * Optional MCP servers to spawn on startup. Each entry runs as a
    * subprocess; its tools are bridged into the local tool registry
    * with a `${name}_` prefix. Standard `mcpServers` block shape so
@@ -139,25 +167,24 @@ export interface DirghaConfig {
       }
   >;
   /**
-   * Lifecycle hooks fired by the agent loop. Each entry is a shell
-   * command run when the named event occurs; non-zero exit on a
-   * `before*` hook aborts/blocks the action. Stdout/stderr are
-   * forwarded to dirgha's stderr. JSON payload is piped to stdin.
+   * Lifecycle hooks fired at session/turn/tool boundaries. Each entry is a
+   * command (split on whitespace, no shell) invoked with a JSON payload on
+   * stdin and a bounded timeout (`timeout` / `timeoutMs`, default 10s).
+   * Failure handling is deterministic via `failurePolicy` / per-hook
+   * `onFailure`: `fail_closed` blocks the gated action, `warn` logs and
+   * continues, `ignore` audits only. Strict profiles (`safe-dev`, `team`,
+   * `enterprise`, `robotics`) always fail closed.
    *
    *   "hooks": {
-   *     "before_tool_call": [{ "command": "./scripts/audit.sh" }],
-   *     "after_turn":      [{ "command": "echo 'turn done' >> /tmp/turns.log" }]
+   *     "pre_tool": [{ "command": "./scripts/audit.sh", "timeout": 2000 }],
+   *     "turn_end": [{ "command": "echo 'turn done' >> /tmp/turns.log" }]
    *   }
    *
-   * Recognised events: before_turn · after_turn · before_tool_call ·
-   * after_tool_call.
+   * Canonical events: session_start · session_end · turn_end · pre_tool ·
+   * post_tool. Legacy aliases `before_turn`, `after_turn`,
+   * `before_tool_call`, `after_tool_call` are still accepted.
    */
-  hooks?: {
-    before_turn?: Array<{ command: string }>;
-    after_turn?: Array<{ command: string }>;
-    before_tool_call?: Array<{ command: string; matcher?: string }>;
-    after_tool_call?: Array<{ command: string; matcher?: string }>;
-  };
+  hooks?: HooksConfig;
   /**
    * Ordered list of fallback models for autonomous sessions. When the
    * primary model returns a "model not found" or "deprecated" error,
@@ -213,6 +240,17 @@ export interface DirghaConfig {
    *   "lsp": { "enabled": true, "servers": { "typescript": { "command": "..." } } }
    */
   lsp?: LspConfig;
+  /**
+   * Permission posture. `rules` are canonical action/resource/effect rules
+   * (deny-wins; built-in denies cannot be weakened). `writableRoots` narrows
+   * filesystem writes; an empty list means the session cwd. `autoAccept`
+   * is a session-only convenience and is never persisted by slash commands.
+   */
+  permissions?: {
+    rules?: PermissionRule[];
+    writableRoots?: string[];
+    autoAccept?: boolean;
+  };
 }
 
 const CURRENT_SCHEMA = 1;
@@ -230,12 +268,15 @@ export const DEFAULT_CONFIG: DirghaConfig = {
   compaction: { triggerTokens: 120_000, preserveLastTurns: 6 },
   telemetry: { enabled: false },
   kbAutoInject: true,
+  autoMemory: false,
+  animations: true,
   alternateBuffer: false,
   sandbox: "off",
   sandboxNetworkAllowed: false,
   profile: "developer",
   modules: structuredClone(DEFAULT_MODULES_CONFIG),
   lsp: { enabled: false },
+  permissions: { rules: [], writableRoots: [], autoAccept: false },
 };
 
 // ── Trust store for project-level config ──────────────────────────────
@@ -416,6 +457,31 @@ function readEnvOverrides(): Partial<DirghaConfig> {
   if (process.env.DIRGHA_MAX_TURNS)
     out.maxTurns = Number.parseInt(process.env.DIRGHA_MAX_TURNS, 10);
   if (process.env.DIRGHA_SHOW_THINKING === "1") out.showThinking = true;
+  const animationsEnv = process.env.DIRGHA_ANIMATIONS?.trim().toLowerCase();
+  if (
+    animationsEnv === "0" ||
+    animationsEnv === "false" ||
+    animationsEnv === "off" ||
+    animationsEnv === "no"
+  ) {
+    out.animations = false;
+  } else if (
+    animationsEnv === "1" ||
+    animationsEnv === "true" ||
+    animationsEnv === "on" ||
+    animationsEnv === "yes"
+  ) {
+    out.animations = true;
+  }
+  const reduceMotionEnv = process.env.DIRGHA_REDUCE_MOTION?.trim().toLowerCase();
+  if (
+    reduceMotionEnv === "1" ||
+    reduceMotionEnv === "true" ||
+    reduceMotionEnv === "on" ||
+    reduceMotionEnv === "yes"
+  ) {
+    out.animations = false;
+  }
   const modeEnv = process.env.DIRGHA_MODE;
   if (
     modeEnv &&
@@ -450,6 +516,22 @@ function readEnvOverrides(): Partial<DirghaConfig> {
     sandboxNetEnv === "no"
   ) {
     out.sandboxNetworkAllowed = false;
+  }
+  const autoMemoryEnv = process.env.DIRGHA_AUTO_MEMORY?.trim().toLowerCase();
+  if (
+    autoMemoryEnv === "1" ||
+    autoMemoryEnv === "true" ||
+    autoMemoryEnv === "yes" ||
+    autoMemoryEnv === "on"
+  ) {
+    out.autoMemory = true;
+  } else if (
+    autoMemoryEnv === "0" ||
+    autoMemoryEnv === "false" ||
+    autoMemoryEnv === "no" ||
+    autoMemoryEnv === "off"
+  ) {
+    out.autoMemory = false;
   }
   if (process.env.DIRGHA_EMBEDDINGS_ENDPOINT) {
     out.embeddingsEndpoint = process.env.DIRGHA_EMBEDDINGS_ENDPOINT;
@@ -569,6 +651,25 @@ function validate(cfg: DirghaConfig): void {
   }
   if (typeof cfg.sandboxNetworkAllowed !== "boolean") {
     cfg.sandboxNetworkAllowed = false;
+  }
+if (typeof cfg.autoMemory !== "boolean") {
+    cfg.autoMemory = false;
+  }
+  if (cfg.roleModels !== undefined) {
+    cfg.roleModels = sanitizeRoleModels(cfg.roleModels, (message) => {
+      process.stderr.write(`[dirgha] warn: ${message}\n`);
+    });
+  }
+  if (!cfg.permissions || typeof cfg.permissions !== "object") {
+    cfg.permissions = { rules: [], writableRoots: [], autoAccept: false };
+  } else {
+    if (!Array.isArray(cfg.permissions.rules)) cfg.permissions.rules = [];
+    if (!Array.isArray(cfg.permissions.writableRoots)) {
+      cfg.permissions.writableRoots = [];
+    }
+    if (typeof cfg.permissions.autoAccept !== "boolean") {
+      cfg.permissions.autoAccept = false;
+    }
   }
 }
 

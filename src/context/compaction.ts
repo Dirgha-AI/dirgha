@@ -1,18 +1,38 @@
 /**
- * Context compaction.
+ * Context compaction v2 (MO2).
  *
  * When the total token estimate of the running history crosses a
- * threshold, summarise the older portion via a provider call and return
- * a trimmed history that contains the system prompt, a synthetic user
- * summary, and the last N preserved turns. A compaction log entry is
- * written to the session so the operation is auditable.
+ * threshold (or overflows, or the user runs `/compact`), summarise the
+ * older portion via a provider call and return a trimmed history that
+ * preserves:
+ *   - every system prompt message (verbatim),
+ *   - the tool schema digest (tool definitions are never mutated here),
+ *   - an anchored structured progress ledger (goal, constraints,
+ *     decisions, artifacts, next step, open questions) rendered as
+ *     deterministic XML-ish state, and
+ *   - the last N preserved turns.
+ *
+ * The ledger is never prose-only: even when the summariser fails, a
+ * deterministic ledger block is injected so a fresh agent can resume
+ * from summary + ledger alone. Token accounting (`tokensBefore`,
+ * `tokensAfter`, `tokensSaved`) and the compaction trigger are recorded
+ * in the result and session log.
  */
 
-import type { Provider, Message } from "../kernel/types.js";
+import { createHash } from "node:crypto";
+import type { Provider, Message, ToolDefinition } from "../kernel/types.js";
 import { estimateTokens, normaliseContent } from "../kernel/message.js";
 import { resolveModelForDispatch } from "../providers/dispatch.js";
 import type { Session } from "./session.js";
 import type { HookRegistry } from "../hooks/registry.js";
+import {
+  applyTurnObservation,
+  createProgressLedger,
+  messageText,
+  renderProgressLedger,
+  type ObservedToolCall,
+  type ProgressLedger,
+} from "./progress-ledger.js";
 
 const COMPRESSION_SYSTEM_PROMPT = `You are a specialized system component responsible for distilling chat history into a structured XML <state_snapshot>.
 
@@ -52,6 +72,8 @@ The structure MUST be:
     </task_state>
 </state_snapshot>`;
 
+export type CompactionTrigger = "threshold" | "overflow" | "manual";
+
 export interface CompactionConfig {
   triggerTokens: number;
   preserveLastTurns: number;
@@ -60,6 +82,14 @@ export interface CompactionConfig {
   maxSummaryTokens?: number;
   /** Optional hook registry; if present, fires compaction_before/_after. */
   hooks?: HookRegistry;
+  /** Tool definitions kept by the caller; only digested here, never mutated. */
+  tools?: ToolDefinition[];
+  /** Anchored progress ledger to embed in the compacted state. */
+  ledger?: ProgressLedger;
+  /** Force compaction regardless of threshold (manual /compact). */
+  force?: boolean;
+  /** Trigger label for accounting; defaults to "threshold". */
+  mode?: CompactionTrigger;
 }
 
 export interface CompactionResult {
@@ -68,6 +98,103 @@ export interface CompactionResult {
   summary?: string;
   tokensBefore: number;
   tokensAfter: number;
+  tokensSaved: number;
+  trigger: CompactionTrigger;
+  ledger?: ProgressLedger;
+  toolSchemaDigest?: string;
+}
+
+const LEDGER_EPOCH = "1970-01-01T00:00:00.000Z";
+
+/** Stable JSON stringify for deterministic tool-schema digests. */
+function stableStringify(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableStringify).join(",")}]`;
+  if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    return `{${Object.keys(record)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${stableStringify(record[k])}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
+/** Digest of the tool schema passed to the provider (unchanged by compaction). */
+export function digestToolSchema(tools?: ToolDefinition[]): string | undefined {
+  if (!tools) return undefined;
+  const canonical = tools.map((t) => ({
+    name: t.name,
+    description: t.description,
+    inputSchema: t.inputSchema,
+  }));
+  return createHash("sha256").update(stableStringify(canonical)).digest("hex");
+}
+
+/** Deterministically derive a ledger from messages when caller supplied none. */
+export function deriveLedgerFromMessages(messages: Message[]): ProgressLedger {
+  let ledger = createProgressLedger("session", {}, LEDGER_EPOCH);
+  // Map tool_use ids to names/inputs so tool_result parts become artifacts.
+  const toolIndex = new Map<string, { name: string; input: unknown }>();
+  messages.forEach((msg, idx) => {
+    if (msg.role === "user") {
+      const text = messageText(msg);
+      if (text.trim()) {
+        ledger = applyTurnObservation(ledger, { turn: idx, userText: text }, LEDGER_EPOCH);
+      }
+      // Attach tool_result observations if this user message carries them.
+      if (Array.isArray(msg.content)) {
+        const toolCalls: ObservedToolCall[] = [];
+        for (const part of msg.content) {
+          if (part.type !== "tool_result") continue;
+          const meta = toolIndex.get(part.toolUseId);
+          if (!meta) continue;
+          toolCalls.push({
+            name: meta.name,
+            input: meta.input,
+            isError: part.isError === true,
+            content: part.content,
+          });
+        }
+        if (toolCalls.length > 0) {
+          ledger = applyTurnObservation(
+            ledger,
+            { turn: idx, toolCalls },
+            LEDGER_EPOCH,
+          );
+        }
+      }
+    } else if (msg.role === "assistant") {
+      const text = messageText(msg);
+      const toolCalls: ObservedToolCall[] = [];
+      if (Array.isArray(msg.content)) {
+        for (const part of msg.content) {
+          if (part.type === "tool_use") {
+            toolIndex.set(part.id, { name: part.name, input: part.input });
+            toolCalls.push({ name: part.name, input: part.input });
+          }
+        }
+      }
+      ledger = applyTurnObservation(
+        ledger,
+        { turn: idx, assistantText: text, toolCalls },
+        LEDGER_EPOCH,
+      );
+    }
+  });
+  return ledger;
+}
+
+export function renderCompactedSummaryMessage(
+  summary: string,
+  ledger: ProgressLedger,
+): string {
+  return [
+    "[Compacted summary of earlier turns]",
+    summary,
+    "[Anchored progress ledger]",
+    renderProgressLedger(ledger),
+    "[End compacted summary]",
+  ].join("\n");
 }
 
 export async function maybeCompact(
@@ -75,16 +202,23 @@ export async function maybeCompact(
   cfg: CompactionConfig,
   session?: Session,
 ): Promise<CompactionResult> {
+  const trigger: CompactionTrigger = cfg.force
+    ? "manual"
+    : (cfg.mode ?? "threshold");
+  const toolSchemaDigest = digestToolSchema(cfg.tools);
   const tokensBefore = messages.reduce(
     (acc, m) => acc + estimateTokens(flatten(m)),
     0,
   );
-  if (tokensBefore < cfg.triggerTokens) {
+  if (!cfg.force && tokensBefore < cfg.triggerTokens) {
     return {
       messages,
       compacted: false,
       tokensBefore,
       tokensAfter: tokensBefore,
+      tokensSaved: 0,
+      trigger,
+      ...(toolSchemaDigest ? { toolSchemaDigest } : {}),
     };
   }
 
@@ -99,6 +233,9 @@ export async function maybeCompact(
       compacted: false,
       tokensBefore,
       tokensAfter: tokensBefore,
+      tokensSaved: 0,
+      trigger,
+      ...(toolSchemaDigest ? { toolSchemaDigest } : {}),
     };
   }
 
@@ -107,6 +244,7 @@ export async function maybeCompact(
       const veto = await cfg.hooks.emit("compaction_before", {
         tokensBefore,
         historicalCount: historical.length,
+        trigger,
       });
       if (veto?.block) {
         return {
@@ -114,6 +252,9 @@ export async function maybeCompact(
           compacted: false,
           tokensBefore,
           tokensAfter: tokensBefore,
+          tokensSaved: 0,
+          trigger,
+          ...(toolSchemaDigest ? { toolSchemaDigest } : {}),
         };
       }
     } catch {
@@ -142,13 +283,24 @@ export async function maybeCompact(
     cleanPreserved.push(msg);
   }
 
-  const finalSummary = await summarise(cfg, historical);
+  const ledger = cfg.ledger ?? deriveLedgerFromMessages(messages);
+  const finalSummary = await summarise(cfg, historical, ledger);
 
   let trimmed: Message[];
   if (!finalSummary) {
-    // Fallback: truncate large tool outputs in historical portion, keep preserved intact
+    // Fallback: truncate large tool outputs in historical portion, keep
+    // preserved intact, and inject the anchored ledger so the context is
+    // never a prose-only or unstructured state.
     const truncated = truncateLargeToolOutputs(historical);
-    trimmed = [...systems, ...truncated, ...cleanPreserved];
+    trimmed = [
+      ...systems,
+      {
+        role: "user" as const,
+        content: `[Compaction summary unavailable — anchored progress ledger]\n${renderProgressLedger(ledger)}`,
+      },
+      ...truncated,
+      ...cleanPreserved,
+    ];
     const tokensAfterFallback = trimmed.reduce(
       (acc, m) => acc + estimateTokens(flatten(m)),
       0,
@@ -174,7 +326,7 @@ export async function maybeCompact(
           type: "system",
           ts: new Date().toISOString(),
           event: "compaction_failed",
-          data: { reason: "summarizer_empty" },
+          data: { reason: "summarizer_empty", ledgerRevision: ledger.revision },
         });
       } catch {
         /* session append failure should not crash compaction */
@@ -187,6 +339,10 @@ export async function maybeCompact(
       summary: undefined,
       tokensBefore,
       tokensAfter: tokensAfterFallback,
+      tokensSaved: Math.max(0, tokensBefore - tokensAfterFallback),
+      trigger,
+      ledger,
+      ...(toolSchemaDigest ? { toolSchemaDigest } : {}),
     };
   }
 
@@ -194,11 +350,11 @@ export async function maybeCompact(
     ...systems,
     {
       role: "user" as const,
-      content: `[Compacted summary of earlier turns]\n${finalSummary}\n[End compacted summary]`,
+      content: renderCompactedSummaryMessage(finalSummary, ledger),
     },
     {
       role: "assistant" as const,
-      content: "Got it. I have the context from the compacted summary.",
+      content: "Got it. I have the context from the compacted summary and progress ledger.",
     },
     ...cleanPreserved,
   ];
@@ -206,6 +362,7 @@ export async function maybeCompact(
     (acc, m) => acc + estimateTokens(flatten(m)),
     0,
   );
+  const tokensSaved = Math.max(0, tokensBefore - tokensAfter);
 
   const summary = finalSummary;
   if (session) {
@@ -214,6 +371,11 @@ export async function maybeCompact(
       ts: new Date().toISOString(),
       keptFrom: `last-${preserveCount}-messages`,
       summary,
+      trigger,
+      tokensBefore,
+      tokensAfter,
+      ...(toolSchemaDigest ? { toolSchemaDigest } : {}),
+      ledger,
     });
   }
 
@@ -222,7 +384,10 @@ export async function maybeCompact(
       await cfg.hooks.emit("compaction_after", {
         tokensBefore,
         tokensAfter,
+        tokensSaved,
+        trigger,
         summary,
+        ledger,
       });
     } catch {
       /* hook failure should not block post-compaction steps */
@@ -235,6 +400,55 @@ export async function maybeCompact(
     summary,
     tokensBefore,
     tokensAfter,
+    tokensSaved,
+    trigger,
+    ledger,
+    ...(toolSchemaDigest ? { toolSchemaDigest } : {}),
+  };
+}
+
+/**
+ * Manual `/compact` path — same contract as automatic threshold/overflow
+ * compaction, but forced regardless of current token estimate.
+ */
+export async function manualCompact(
+  messages: Message[],
+  cfg: Omit<CompactionConfig, "force" | "mode">,
+  session?: Session,
+): Promise<CompactionResult> {
+  return maybeCompact(
+    messages,
+    { ...cfg, force: true, mode: "manual" },
+    session,
+  );
+}
+
+/**
+ * Build a fresh-agent resume context from a summary + anchored ledger
+ * alone (plus the system prompt and tool schema). Used by resume paths
+ * and tests to prove the compacted state is self-sufficient.
+ */
+export function buildResumeContext(input: {
+  systemPrompt: string;
+  summary: string;
+  ledger: ProgressLedger;
+  tools?: ToolDefinition[];
+}): { messages: Message[]; toolSchemaDigest?: string } {
+  const toolSchemaDigest = digestToolSchema(input.tools);
+  return {
+    messages: [
+      { role: "system", content: input.systemPrompt },
+      {
+        role: "user",
+        content: renderCompactedSummaryMessage(input.summary, input.ledger),
+      },
+      {
+        role: "assistant",
+        content:
+          "Got it. I have the context from the compacted summary and progress ledger.",
+      },
+    ],
+    ...(toolSchemaDigest ? { toolSchemaDigest } : {}),
   };
 }
 
@@ -274,6 +488,7 @@ function truncateLargeToolOutputs(messages: Message[]): Message[] {
 async function summarise(
   cfg: CompactionConfig,
   historical: Message[],
+  ledger: ProgressLedger,
 ): Promise<string> {
   const transcript = historical
     .map((m) => renderForSummary(m, 1000))
@@ -283,11 +498,12 @@ async function summarise(
     role: "system",
     content: COMPRESSION_SYSTEM_PROMPT,
   };
+  const ledgerBlock = renderProgressLedger(ledger);
   const messages: Message[] = [
     systemMsg,
     {
       role: "user",
-      content: `Distill the following transcript into a structured <state_snapshot> XML. Produce the snapshot under ${cfg.maxSummaryTokens ?? 1200} tokens.\n\n${transcript}`,
+      content: `Distill the following transcript into a structured <state_snapshot> XML. Produce the snapshot under ${cfg.maxSummaryTokens ?? 1200} tokens. Preserve the anchored progress ledger state below (goal, constraints, decisions, artifacts, next step, open questions).\n\n${ledgerBlock}\n\nTranscript:\n${transcript}`,
     },
   ];
 
@@ -409,9 +625,9 @@ function truncate(s: string, max: number): string {
  * config. Each turn, the transform measures the running history and —
  * when its token estimate crosses 75% of the model's context window —
  * runs maybeCompact to summarise older turns and replace them with a
- * single synthetic user message. The compacted history is then
- * persisted back into the caller's `history` mutable ref so subsequent
- * turns build on the trimmed view, not the original.
+ * structured summary + anchored progress ledger. The compacted history
+ * is then persisted back into the caller's `history` mutable ref so
+ * subsequent turns build on the trimmed view, not the original.
  */
 export function createCompactionTransform(opts: {
   contextWindow: number;
@@ -422,9 +638,16 @@ export function createCompactionTransform(opts: {
   hooks?: HookRegistry;
   history: Message[]; // mutable ref shared with caller
   onCompact?: (result: CompactionResult) => void;
+  /** Static ledger or a getter (e.g. tracker.snapshot). */
+  ledger?: ProgressLedger;
+  getLedger?: () => ProgressLedger | undefined;
+  /** Tool definitions passed to the provider; digested for accounting. */
+  tools?: ToolDefinition[];
+  mode?: CompactionTrigger;
 }): (messages: Message[]) => Promise<Message[]> {
   const triggerTokens = Math.floor(opts.contextWindow * 0.75);
   return async (messages: Message[]): Promise<Message[]> => {
+    const ledger = opts.getLedger ? opts.getLedger() : opts.ledger;
     const result = await maybeCompact(
       messages,
       {
@@ -433,6 +656,9 @@ export function createCompactionTransform(opts: {
         summarizer: opts.summarizer,
         summaryModel: opts.summaryModel,
         hooks: opts.hooks,
+        ...(ledger ? { ledger } : {}),
+        ...(opts.tools ? { tools: opts.tools } : {}),
+        ...(opts.mode ? { mode: opts.mode } : {}),
       },
       opts.session,
     );
