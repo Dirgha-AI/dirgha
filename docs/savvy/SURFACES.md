@@ -19,13 +19,14 @@ the engine is absent.
    ┌─────────▼─────────┐      ┌──────────▼──────────┐      ┌─────────▼─────────┐
    │ SavvyProcessAdapter│      │  SavvyHttpAdapter   │      │ FakeSavvyTaskClient│
    │ argv-only spawn    │      │ loopback-only JSON  │      │ tests/offline demo │
-   │ shell:false        │      │ /health /v1/tasks   │      │ no I/O             │
+   │ shell:false        │      │ /task/* + SSE       │      │ no I/O             │
    └─────────┬─────────┘      └──────────┬──────────┘      └────────────────────┘
-             │ savvy CLI                  │ local API
+             │ savvy task CLI             │ local task API
              ▼                            ▼
    ┌──────────────────────────────────────────────────────────────┐
-   │ Savvy engine (separate repo, external; alpha ships doctor /  │
-   │ demo / mcp — see "Honesty" below)                            │
+   │ Savvy engine (separate repo) — `savvy doctor`, `savvy task  │
+   │ start|status|pause|resume|stop|inject|respond|events|...`    │
+   │ plus the loopback `/task/...` HTTP + SSE server (PR #21)     │
    └──────────────────────────────────────────────────────────────┘
 
 Surfaces (all over the same contract):
@@ -50,15 +51,30 @@ Surfaces (all over the same contract):
 | `pause(taskId)` | take over / pause | no (safety) |
 | `stop(taskId)` | stop the task | no (safety) |
 | `inject({taskId,text})` | add guidance mid-task | **yes** |
-| `respond({taskId,approvalId,decision})` | answer an engine approval request | **approve** yes, **deny** no |
+| `respond({taskId,approvalId,decision})` | answer a pending input request | **approve** yes, **deny** no |
 | `status(taskId)` | task snapshot | no |
 | `events(taskId,{after?})` | redacted event log | no |
-| `screenshots(taskId)` | decoded screenshot bytes | no |
+| `screenshots(taskId)` | screenshot artifact references (bytes only when a transport carries them) | no |
 
-Every failure is a `SavvyBridgeError` with a machine-readable code
-(`engine_unavailable`, `invalid_endpoint`, `invalid_response`,
-`command_failed`, `timeout`, `http_error`, `not_found`, `approval_denied`,
-`approval_required`, `unsupported`) and a visible reason.
+`respond` answers an engine **input request**: the surface's `approve`/`deny`
+is sent as the `/task/respond` message bound to the request id. Engine
+approval ids are a separate capability — minted with `POST /task/approval`
+(`SavvyHttpAdapter.issueApproval`) and consumed by `POST /task/action`
+(`submitAction`) — so a surface must not treat an `ap-…` id as an input
+request id.
+
+Every failure is a `SavvyBridgeError` with a machine-readable code and a
+visible reason. Engine codes are passed through verbatim: `unauthorized`,
+`invalid_token_file`, `task_not_found`, `task_exists`, `invalid_transition`,
+`invalid_action`, `invalid_request`, `invalid_json`, `invalid_body`,
+`payload_too_large`, `length_required`, `unsupported_transfer_encoding`,
+`approval_required`, `approval_denied`, `gate_block`, `unknown_request`,
+`request_already_answered`, `unsupported_action`, `screenshot_unsupported`,
+`not_found`, `method_not_allowed`, `cancelled`, `internal_error`. Bridge-local
+codes remain `engine_unavailable`, `invalid_endpoint`, `invalid_response`,
+`command_failed`, `timeout`, `http_error`, `conflict`, `unsupported`. The list
+lives once in `src/savvy/contract.ts` and is pinned to the engine's documented
+list by `src/savvy/__tests__/contract.test.ts`.
 
 ## Transports
 
@@ -69,29 +85,51 @@ Every failure is a `SavvyBridgeError` with a machine-readable code
   and every call has a timeout.
 - Health and capability probes use the engine's real CLI:
   `savvy doctor --json`, `savvy task --help`, `savvy task screenshots --help`.
-- Task verbs spoken (argv contract):
-  - `savvy task start --json --intent <text> [--target <surface>] [--task-id <id>]`
-  - `savvy task status|pause|stop --json --task <id>`
-  - `savvy task inject --json --task <id> --text <text>`
-  - `savvy task respond --json --task <id> --approval <id> --decision approve|deny`
-  - `savvy task events --json --task <id> [--after <seq>]` → `{ "events": [...] }`
-  - `savvy task screenshots --json --task <id>` → `{ "screenshots": [...] }`
+- Task verbs spoken (argv contract from `task_cli.py`; the CLI prints JSON on
+  stdout and has no `--json` flag):
+  - `savvy task start --goal <text> [--task-id <id>]`
+  - `savvy task status|pause|stop --task-id <id>`
+  - `savvy task inject --task-id <id> --message <text>`
+  - `savvy task respond --task-id <id> --request-id <id> --message <text>`
+  - `savvy task events --task-id <id> [--after <seq>] [--limit <n>]` → `{ task_id, events }`
+  - `savvy task screenshots --task-id <id>` → `{ task_id, screenshots }`
+- `--target` is a **surface** concept: the engine stores a `goal` only, so the
+  target is validated locally and never guessed into an argv flag.
 - A missing executable returns `health().available = false` with the spawn
-  error; a non-zero exit is `command_failed` with the redacted stderr.
+  error. A non-zero exit carrying `{"error","code"}` on stderr becomes that
+  engine code (`task_not_found`, `invalid_transition`, …); unparseable stderr
+  stays `command_failed` with the redacted text.
 
 ### HTTP adapter (`src/savvy/httpAdapter.ts`)
 
-- Loopback only (`localhost`, `127.0.0.1`, `::1`). A non-local base URL is
-  refused with `invalid_endpoint` unless `allowNonLocalEndpoints: true`
-  (CLI env: `DIRGHA_SAVVY_ALLOW_REMOTE=1`). URL credentials are always
-  refused; an optional bearer token is never written into error reasons.
-- Endpoints: `GET /health`, `GET /capabilities`,
-  `POST /v1/tasks`, `GET /v1/tasks/:id`,
-  `POST /v1/tasks/:id/{pause,stop,inject,respond}`,
-  `GET /v1/tasks/:id/events?after=<n>`,
-  `GET /v1/tasks/:id/screenshots`.
+- Loopback only (`localhost`, `127.0.0.1`, `::1`). Any other host — including
+  `0.0.0.0` and LAN addresses — is refused with `invalid_endpoint` before a
+  request is made, matching the engine's own bind rule unless
+  `allowNonLocalEndpoints: true` (CLI env: `DIRGHA_SAVVY_ALLOW_REMOTE=1`).
+  URL credentials are always refused.
+- **Auth.** Bearer token from `token` (tests/embedding) or a regular,
+  non-symlink **0600** `tokenFile` (`DIRGHA_SAVVY_TOKEN_FILE` /
+  `SAVVY_TASK_TOKEN_FILE`). The file is validated at construction and re-read
+  on every request, so rotation/deletion fails closed with
+  `invalid_token_file`. Contents are never logged or included in an error
+  reason.
+- **Routes** (exact engine table, also served under `/v1/task/...`):
+  `POST /task/start`, `GET|POST /task/status`, `POST /task/pause`,
+  `POST /task/resume`, `POST /task/stop`, `POST /task/inject`,
+  `POST /task/respond`, `POST /task/request-input`, `GET|POST /task/events`,
+  `GET /task/events/stream` (SSE), `GET|POST /task/screenshots`,
+  `POST /task/action`, `POST /task/approval`. The table is exported as
+  `SAVVY_HTTP_ROUTES`/`SAVVY_HTTP_ROUTE_TABLE`.
+- **Bodies** are strict on write (documented snake_case fields only, unknown
+  action fields refused as `invalid_action`); replies tolerate unknown fields.
+  Errors are `{"error","code"}` mapped onto the typed codes; HTTP status is
+  preserved and the engine code in `engineCode`.
+- **SSE.** `streamEvents()` reads the `id:`/`event:`/`data:` framing, ignores
+  `: keepalive` comments, reassembles frames split across chunks, supports
+  `Last-Event-ID`, and fails closed if the `event:` field disagrees with the
+  payload `kind`.
 - Unreachable engine → `health()` reports unavailable; task calls throw
-  `engine_unavailable`. Non-2xx replies carry status + redacted body.
+  `engine_unavailable`; a hung request throws `timeout`.
 
 ### Fake adapter (`src/savvy/fakeAdapter.ts`)
 
@@ -117,15 +155,39 @@ to exercise honest offline states. No process, socket, or engine runs.
 
 ## Honesty: what works today vs what is contract
 
-- **Works today against the real engine repo:** `health()` via
-  `savvy doctor --json` and capability probing via `savvy task --help`.
-- **Contract, not yet shipped by the engine alpha:** the Savvy repo at this
-  revision exposes `doctor`, `demo` and the dry-run stdio `mcp` server; it
-  does **not** yet ship the `savvy task ...` CLI verbs or a local HTTP
-  daemon. The process and HTTP adapters implement the documented contract
-  above and are fully exercised against fake runners/fetch. Against an
-  engine without task verbs, capabilities report `taskControl: false` and
-  task calls fail closed with `command_failed` / `engine_unavailable`.
+- **Shipped by the engine now (PR Dirgha-AI/savvy#21):** the local task API is
+  real — `savvy task start|status|pause|resume|stop|inject|respond|events|
+  screenshots` over a `TaskService`, plus the loopback `/task/...` HTTP + SSE
+  server (`savvy task serve`) with 0600 token auth. The process and HTTP
+  adapters speak that surface; `src/savvy/__tests__/contract.test.ts` pins the
+  TS route table to a fixture copied from `docs/task-api.md`, so engine drift
+  fails loudly.
+- **The engine still has no live screen control in core.** Its default
+  adapter is dry-run: actions are gated and receipted but not dispatched, and
+  screenshot capture fails closed with `screenshot_unsupported` (HTTP 501).
+  `savvy task screenshots` therefore lists receipt-referenced artifact
+  metadata only — no pixel bytes and no dimensions. The HTTP adapter maps
+  that honestly (`data` is empty, `width`/`height` are 0, `sha256`/
+  `artifactSize`/`receiptHash` are populated), and `dirgha computer
+  screenshot --out` refuses with `screenshot_unsupported` instead of writing
+  an empty file. Only the fake adapter (tests/offline demos) carries bytes.
+- **`target` is not an engine concept.** The engine stores a `goal`; the
+  bridge validates `desktop|browser|terminal|phone` locally and does not send
+  a `--target` flag the engine would reject.
+- **`respond` ≠ engine approvals.** The surface `respond` maps onto the
+  engine's input-request reply (`/task/respond` with `request_id` + `message`).
+  Engine approval ids (`ap-…`) are minted by `POST /task/approval` and
+  consumed by `POST /task/action`; those two verbs are implemented on
+  `SavvyHttpAdapter` (`issueApproval`, `submitAction`) but not yet exposed as
+  CLI verbs, so the CLI's approval-bus flow stays local.
+- **Capabilities are inferred, not queried.** The task API has no
+  `/capabilities` route; the HTTP adapter reports `taskControl: true` after an
+  authenticated `GET /task/status` (even a `task_not_found` proves the API is
+  up), and `screenshots` only when the embedding caller declares
+  `screenshotsSupported`.
+- **Approvals are process-local in the engine.** Restarting `savvy task serve`
+  drops issued approval ids; flows that need multi-request approvals must use
+  the running server mode.
 - **Desktop:** the computer-use panel, browser-panel Savvy adapter and
   offline state are wired and tested with fakes; the live app-server RPC
   that would hand the desktop a process/HTTP client is not part of this

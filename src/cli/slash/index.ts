@@ -14,7 +14,9 @@ import { commandsCommand } from "./commands.js";
 import { compactCommand } from "./compact.js";
 import { computerSlashCommand } from "./computer.js";
 import { configCommand } from "./config.js";
+import { connectCommand } from "./connect.js";
 import { costCommand } from "./cost.js";
+import { diffCommand } from "./diff.js";
 import { exitCommand } from "./exit.js";
 import { exportCommand } from "./export.js";
 import { fleetCommand } from "./fleet.js";
@@ -26,6 +28,7 @@ import { hunksCommand } from "./hunks.js";
 import { initCommand } from "./init.js";
 import { keysCommand } from "./keys.js";
 import { loginCommand } from "./login.js";
+import { loopCommand } from "./loop.js";
 import { mcpCommand } from "./mcp.js";
 import { voiceSlashCommand } from "./voice.js";
 import { memoryCommand } from "./memory.js";
@@ -63,6 +66,7 @@ export const builtinSlashCommands: SlashCommand[] = [
   curatorCommand,
   compactCommand,
   costCommand,
+  diffCommand,
   usageCommand,
   modeCommand,
   exitCommand,
@@ -81,9 +85,11 @@ export const builtinSlashCommands: SlashCommand[] = [
   updateCommand,
   upgradeCommand,
   configCommand,
+  connectCommand,
   exportCommand,
   fsCommand,
   mcpCommand,
+  loopCommand,
   voiceSlashCommand,
   computerSlashCommand,
 ];
@@ -101,7 +107,9 @@ export {
   compactCommand,
   computerSlashCommand,
   configCommand,
+  connectCommand,
   costCommand,
+  diffCommand,
   exitCommand,
   exportCommand,
   fleetCommand,
@@ -112,6 +120,7 @@ export {
   initCommand,
   keysCommand,
   loginCommand,
+  loopCommand,
   mcpCommand,
   memoryCommand,
   learnCommand,

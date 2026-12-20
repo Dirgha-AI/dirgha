@@ -34,6 +34,7 @@ import { App } from "./App";
 import { useWorkspaceController } from "./app/useWorkspaceController";
 import { __resetComposerBehaviorForTests } from "./app/composerBehavior";
 import { __resetEscapeLayersForTests } from "./app/escapeLayer";
+import { writeSetting } from "./app/settings/store";
 import { __setLocaleForTests } from "./app/i18n";
 import type {
   AnyRpcNotification,
@@ -1866,6 +1867,126 @@ describe("desktop command center", () => {
     );
   });
 
+  it("mounts the first-run checklist with persisted skip and keeps the main UI usable", async () => {
+    const runtime = new TestRuntime();
+    runtime.settingsState = {
+      ...runtime.settingsState,
+      providers: runtime.settingsState.providers.map((provider) => ({
+        ...provider,
+        configured: false,
+      })),
+      models: [],
+    };
+    const { unmount } = render(<App runtime={runtime} />);
+
+    expect(await screen.findByText("Get to your first Turn")).toBeTruthy();
+    expect(screen.getByText("0 of 3")).toBeTruthy();
+    // The checklist is not a modal: the launchpad behind it stays in the DOM.
+    expect(
+      await screen.findByRole("heading", {
+        name: "Connect a model or Ollama to begin.",
+      }),
+    ).toBeTruthy();
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Configure provider: Connect a model provider",
+      }),
+    );
+    const dialog = await screen.findByRole(
+      "dialog",
+      { name: "Settings" },
+      { timeout: 5_000 },
+    );
+    expect(
+      within(dialog)
+        .getByRole("button", { name: "Agent config" })
+        .getAttribute("data-active"),
+    ).toBe("true");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close settings" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Skip for now" }));
+    await waitFor(() =>
+      expect(screen.queryByText("Get to your first Turn")).toBeNull(),
+    );
+    expect(
+      JSON.parse(
+        localStorage.getItem("dirgha.desktop.onboarding.v1") ?? "{}",
+      ).skipped,
+    ).toBe(true);
+    unmount();
+
+    render(<App runtime={runtime} />);
+    await waitFor(() =>
+      expect(screen.queryByText("Get to your first Turn")).toBeNull(),
+    );
+  });
+
+  it("completes checklist steps from live signals and focuses the composer", async () => {
+    const runtime = new TestRuntime([project], [thread], []);
+    render(<App runtime={runtime} />);
+
+    expect(await screen.findByText("2 of 3")).toBeTruthy();
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Write a message: Send your first message",
+      }),
+    );
+    await waitFor(() =>
+      expect(document.activeElement?.id).toBe("turn-prompt"),
+    );
+  });
+
+  it("hides the checklist once every step is done and persists completion", async () => {
+    const runtime = new TestRuntime([project], [thread], recoveryEvents);
+    const { unmount } = render(<App runtime={runtime} />);
+
+    await waitFor(() =>
+      expect(
+        JSON.parse(
+          localStorage.getItem("dirgha.desktop.onboarding.v1") ?? "{}",
+        ).completed,
+      ).toEqual(["provider-key", "workspace", "first-message"]),
+    );
+    expect(screen.queryByText("Get to your first Turn")).toBeNull();
+    unmount();
+
+    render(<App runtime={runtime} />);
+    await waitFor(() =>
+      expect(screen.queryByText("Get to your first Turn")).toBeNull(),
+    );
+  });
+
+  it("reaches the updates card from the App shell settings dialog", async () => {
+    const available: DesktopUpdateInfo = {
+      currentVersion: "2.2.3",
+      version: "2.2.4",
+      date: "2026-12-20T00:00:00Z",
+      body: "Desktop polish and stability fixes.",
+    };
+    const runtime = new TestRuntime([project], [thread], [], [], available);
+    render(<App runtime={runtime} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    const dialog = await screen.findByRole(
+      "dialog",
+      { name: "Settings" },
+      { timeout: 5_000 },
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "General" }));
+    expect(
+      await within(dialog).findByRole("heading", {
+        name: "Application updates",
+      }),
+    ).toBeTruthy();
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Check for updates" }),
+    );
+    const install = await within(dialog).findByRole("button", {
+      name: "Install 2.2.4",
+    });
+    fireEvent.click(install);
+    await waitFor(() => expect(runtime.updateInstallCount).toBe(1));
+  });
+
   it("lets an untrusted project be trusted from the inline callout", async () => {
     const untrusted = { ...project, trustState: "untrusted" as const };
     const runtime = new TestRuntime([untrusted], [thread], []);
@@ -2425,10 +2546,9 @@ describe("desktop command center", () => {
   });
 
   it("lets plain Enter queue while busy when the preference says queue", async () => {
-    localStorage.setItem(
-      "deepcode.desktop.composer.v1",
-      JSON.stringify({ busyEnter: "queue" }),
-    );
+    // The preference lives in the unified desktop settings envelope now; the
+    // migration from the old composer key is covered by the store tests.
+    writeSetting("composer.busyEnter", "queue");
     __resetComposerBehaviorForTests();
     const runningThread = { ...thread, status: "running" as const };
     const runtime = new TestRuntime([project], [runningThread], runningEvents);
@@ -2492,6 +2612,7 @@ describe("desktop command center", () => {
       "智能体配置",
       "通用",
       "通知",
+      "键盘快捷键",
       "身份与访问",
       "策略",
       "成员",
@@ -2614,6 +2735,7 @@ describe("desktop command center", () => {
       "Agent config",
       "General",
       "Notifications",
+      "Keyboard shortcuts",
       "Identity & access",
       "Policy",
       "Members",
@@ -2641,6 +2763,25 @@ describe("desktop command center", () => {
     expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull();
   });
 
+  it(
+    "opens Settings with Ctrl+,",
+    async () => {
+      const runtime = new TestRuntime([project], [thread], []);
+      render(<App runtime={runtime} />);
+
+      await screen.findByRole("heading", { name: "Recovered task" });
+      fireEvent.keyDown(window, { key: ",", ctrlKey: true });
+      const dialog = await screen.findByRole(
+        "dialog",
+        { name: "Settings" },
+        { timeout: 30_000 },
+      );
+      expect(
+        within(dialog).getByRole("combobox", { name: "Search settings" }),
+      ).toBeTruthy();
+    },
+    60_000,
+  );
   it("opens the command palette over Settings and switches sections", async () => {
     const runtime = new TestRuntime([project], [thread], []);
     render(<App runtime={runtime} />);

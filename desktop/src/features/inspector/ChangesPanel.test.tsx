@@ -1,4 +1,11 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { DiffHunk, DiffLine, FileContent, FileDiff } from "../../generated/app-server";
@@ -126,9 +133,9 @@ function workbench(
     lastTestRun: null,
     tabs: [],
     activePath: null,
+    activeTab: null,
     file: null,
     draft: "",
-    activeTab: null,
     loading: false,
     error: null,
     gitError: null,
@@ -137,8 +144,8 @@ function workbench(
     openFile: vi.fn(async () => undefined),
     selectTab: vi.fn(),
     closeTab: vi.fn(),
-    setDraft: vi.fn(),
     revertDraft: vi.fn(),
+    setDraft: vi.fn(),
     saveFile: vi.fn(async () => undefined),
     runTest: vi.fn(async () => undefined),
     discardChange: vi.fn(async () => undefined),
@@ -170,6 +177,14 @@ function renderPanel(
   return { ...view, controller, onOpenFile };
 }
 
+function sectionFor(path: string): HTMLElement {
+  const section = document.querySelector<HTMLElement>(
+    `[data-file-path="${path}"]`,
+  );
+  if (!section) throw new Error(`missing section ${path}`);
+  return section;
+}
+
 beforeEach(() => {
   localStorage.clear();
   window.innerWidth = 1024;
@@ -180,26 +195,54 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-describe("ChangesPanel hunk review", () => {
-  it("shows a changed-file list with selection and per-hunk actions", async () => {
+describe("ChangesPanel unified review surface", () => {
+  it("renders every changed file in one scrollable multibuffer with sticky headers", () => {
+    renderPanel();
+    const region = screen.getByRole("region", { name: "Diff review" });
+    expect(region.querySelectorAll("[data-file-path]")).toHaveLength(2);
+    expect(within(region).getByText("src/a.ts")).toBeTruthy();
+    expect(within(region).getByText("src/b.ts")).toBeTruthy();
+    expect(
+      sectionFor("src/a.ts").querySelector("[data-sticky-file-header]"),
+    ).toBeTruthy();
+    expect(
+      sectionFor("src/b.ts").querySelector("[data-sticky-file-header]"),
+    ).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: /Accept hunk/ })).toHaveLength(3);
+  });
+
+  it("collapses and expands a file section from its header", () => {
+    renderPanel();
+    const headerA = within(sectionFor("src/a.ts")).getByRole("button", {
+      name: /src\/a\.ts/,
+    });
+    expect(headerA.getAttribute("aria-expanded")).toBe("true");
+    expect(
+      within(sectionFor("src/a.ts")).getAllByRole("button", { name: /hunk/ }),
+    ).toHaveLength(4);
+
+    fireEvent.click(headerA);
+    expect(headerA.getAttribute("aria-expanded")).toBe("false");
+    expect(
+      within(sectionFor("src/a.ts")).queryAllByRole("button", { name: /hunk/ }),
+    ).toHaveLength(0);
+    expect(
+      within(sectionFor("src/b.ts")).getAllByRole("button", { name: /hunk/ }),
+    ).toHaveLength(2);
+
+    fireEvent.click(headerA);
+    expect(headerA.getAttribute("aria-expanded")).toBe("true");
+    expect(
+      within(sectionFor("src/a.ts")).getAllByRole("button", { name: /hunk/ }),
+    ).toHaveLength(4);
+  });
+
+  it("runs per-hunk accept and reject through the unified tab", async () => {
     const controller = workbench();
     renderPanel(controller);
-
-    expect(screen.getByRole("button", { name: /src\/a\.ts/ }).getAttribute("aria-current")).toBe(
-      "true",
-    );
-    expect(screen.getAllByText("+2").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("−2").length).toBeGreaterThan(0);
-
-    fireEvent.click(screen.getByRole("button", { name: /src\/b\.ts/ }));
-    expect(screen.getByRole("button", { name: /src\/b\.ts/ }).getAttribute("aria-current")).toBe(
-      "true",
-    );
-    expect(screen.queryByRole("button", { name: /src\/a\.ts/ })?.getAttribute("aria-current")).toBeNull();
-
-    fireEvent.click(screen.getByRole("button", { name: /src\/a\.ts/ }));
+    const sectionA = sectionFor("src/a.ts");
     fireEvent.click(
-      screen
+      within(sectionA)
         .getAllByRole("button", { name: /Accept hunk/ })
         .find((button) => button.getAttribute("data-hunk-index") === "1")!,
     );
@@ -207,12 +250,19 @@ describe("ChangesPanel hunk review", () => {
       expect(controller.applyHunk).toHaveBeenCalledWith(fileA, 1, "accept"),
     );
     fireEvent.click(
-      screen
+      within(sectionA)
         .getAllByRole("button", { name: /Reject hunk/ })
         .find((button) => button.getAttribute("data-hunk-index") === "0")!,
     );
     await waitFor(() =>
       expect(controller.applyHunk).toHaveBeenCalledWith(fileA, 0, "reject"),
+    );
+    const sectionB = sectionFor("src/b.ts");
+    fireEvent.click(
+      within(sectionB).getByRole("button", { name: /Accept hunk/ }),
+    );
+    await waitFor(() =>
+      expect(controller.applyHunk).toHaveBeenCalledWith(fileB, 0, "accept"),
     );
   });
 
@@ -274,42 +324,140 @@ describe("ChangesPanel hunk review", () => {
     );
   });
 
-  it("defaults to unified in a narrow container", () => {
-    window.innerWidth = 500;
-    renderPanel();
-    expect(screen.getByRole("button", { name: "Unified" }).getAttribute("aria-pressed")).toBe(
-      "true",
-    );
+  it("defaults to unified in a narrow container and adapts across 320/768/1440 widths", () => {
+    for (const width of [320, 768, 1440]) {
+      window.innerWidth = width;
+      localStorage.clear();
+      const view = renderPanel();
+      const split = screen.getByRole("button", { name: "Split" });
+      const unified = screen.getByRole("button", { name: "Unified" });
+      expect(split.getAttribute("aria-pressed")).toBe(width >= 620 ? "true" : "false");
+      expect(unified.getAttribute("aria-pressed")).toBe(width >= 620 ? "false" : "true");
+      expect(screen.getByRole("region", { name: "Diff review" })).toBeTruthy();
+      expect(sectionFor("src/a.ts")).toBeTruthy();
+      expect(sectionFor("src/b.ts")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Next change" })).toBeTruthy();
+      view.unmount();
+    }
   });
 
-  it("supports j/k/a/r and [/] keyboard navigation", async () => {
+  it("navigates changes globally with Next/Previous and n/p/j/k", async () => {
+    const { unmount } = renderPanel();
+    fireEvent.click(screen.getByRole("button", { name: "Next change" }));
+    await waitFor(() =>
+      expect(document.activeElement?.getAttribute("data-hunk-key")).toBe(
+        "src/a.ts:0",
+      ),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Next change" }));
+    await waitFor(() =>
+      expect(document.activeElement?.getAttribute("data-hunk-key")).toBe(
+        "src/a.ts:1",
+      ),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Next change" }));
+    await waitFor(() =>
+      expect(document.activeElement?.getAttribute("data-hunk-key")).toBe(
+        "src/b.ts:0",
+      ),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Previous change" }));
+    await waitFor(() =>
+      expect(document.activeElement?.getAttribute("data-hunk-key")).toBe(
+        "src/a.ts:1",
+      ),
+    );
+
+    fireEvent.keyDown(window, { key: "n" });
+    await waitFor(() =>
+      expect(document.activeElement?.getAttribute("data-hunk-key")).toBe(
+        "src/b.ts:0",
+      ),
+    );
+    fireEvent.keyDown(window, { key: "p" });
+    await waitFor(() =>
+      expect(document.activeElement?.getAttribute("data-hunk-key")).toBe(
+        "src/a.ts:1",
+      ),
+    );
+
+    // Navigating into a collapsed file expands it before focusing.
+    fireEvent.click(
+      within(sectionFor("src/b.ts")).getByRole("button", { name: /src\/b\.ts/ }),
+    );
+    fireEvent.keyDown(window, { key: "n" });
+    await waitFor(() =>
+      expect(document.activeElement?.getAttribute("data-hunk-key")).toBe(
+        "src/b.ts:0",
+      ),
+    );
+    expect(
+      within(sectionFor("src/b.ts")).getByRole("button", { name: /src\/b\.ts/ }).getAttribute(
+        "aria-expanded",
+      ),
+    ).toBe("true");
+    unmount();
+  });
+
+  it("supports j/k/a/r and [/] keyboard navigation across files", async () => {
     const controller = workbench();
     renderPanel(controller);
 
     fireEvent.keyDown(window, { key: "j" });
-    expect(document.activeElement?.getAttribute("data-hunk-widget")).toBe("0");
+    await waitFor(() =>
+      expect(document.activeElement?.getAttribute("data-hunk-widget")).toBe("0"),
+    );
     fireEvent.keyDown(window, { key: "j" });
-    expect(document.activeElement?.getAttribute("data-hunk-widget")).toBe("1");
+    await waitFor(() =>
+      expect(document.activeElement?.getAttribute("data-hunk-widget")).toBe("1"),
+    );
     fireEvent.keyDown(window, { key: "k" });
-    expect(document.activeElement?.getAttribute("data-hunk-widget")).toBe("0");
+    await waitFor(() =>
+      expect(document.activeElement?.getAttribute("data-hunk-widget")).toBe("0"),
+    );
 
     fireEvent.keyDown(window, { key: "a" });
     await waitFor(() =>
       expect(controller.applyHunk).toHaveBeenCalledWith(fileA, 0, "accept"),
     );
     fireEvent.keyDown(window, { key: "j" });
+    await waitFor(() =>
+      expect(document.activeElement?.getAttribute("data-hunk-widget")).toBe("1"),
+    );
     fireEvent.keyDown(window, { key: "r" });
     await waitFor(() =>
       expect(controller.applyHunk).toHaveBeenCalledWith(fileA, 1, "reject"),
     );
 
     fireEvent.keyDown(window, { key: "]" });
-    expect(screen.getByRole("button", { name: /src\/b\.ts/ }).getAttribute("aria-current")).toBe(
-      "true",
+    expect(document.activeElement?.getAttribute("data-file-header")).toBe(
+      "src/b.ts",
     );
     fireEvent.keyDown(window, { key: "[" });
-    expect(screen.getByRole("button", { name: /src\/a\.ts/ }).getAttribute("aria-current")).toBe(
-      "true",
+    expect(document.activeElement?.getAttribute("data-file-header")).toBe(
+      "src/a.ts",
+    );
+  });
+
+  it("toggles collapse with c and restores focus on Escape", async () => {
+    renderPanel();
+    fireEvent.keyDown(window, { key: "j" });
+    await waitFor(() =>
+      expect(document.activeElement?.getAttribute("data-hunk-key")).toBe(
+        "src/a.ts:0",
+      ),
+    );
+    fireEvent.keyDown(window, { key: "c" });
+    await waitFor(() =>
+      expect(
+        within(sectionFor("src/a.ts")).getByRole("button", { name: /src\/a\.ts/ }).getAttribute(
+          "aria-expanded",
+        ),
+      ).toBe("false"),
+    );
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(document.activeElement?.getAttribute("data-file-header")).toBe(
+      "src/a.ts",
     );
   });
 
@@ -334,7 +482,10 @@ describe("ChangesPanel hunk review", () => {
   it("expands context through file/read and reports truncated reads", async () => {
     const controller = workbench();
     const { unmount } = renderPanel(controller);
-    fireEvent.click(screen.getByRole("button", { name: "Show more context" }));
+    const sectionA = sectionFor("src/a.ts");
+    fireEvent.click(
+      within(sectionA).getByRole("button", { name: "Show more context" }),
+    );
     await waitFor(() =>
       expect(controller.readFileForContext).toHaveBeenCalledWith("src/a.ts"),
     );
@@ -344,19 +495,24 @@ describe("ChangesPanel hunk review", () => {
       ),
     );
     expect(screen.getAllByText("line 5").length).toBeGreaterThan(0);
-    expect(screen.getAllByRole("button", { name: /Accept hunk/ })).toHaveLength(2);
+    expect(screen.getAllByRole("button", { name: /Accept hunk/ })).toHaveLength(3);
     unmount();
 
     const truncated = workbench({
       readFileForContext: vi.fn(async (path: string) => fileContent(path, true)),
     });
     renderPanel(truncated);
-    fireEvent.click(screen.getByRole("button", { name: "Show more context" }));
+    const truncatedA = sectionFor("src/a.ts");
+    fireEvent.click(
+      within(truncatedA).getByRole("button", { name: "Show more context" }),
+    );
     await waitFor(() =>
       expect(screen.getByRole("alert").textContent).toContain("too large"),
     );
     expect(
-      (screen.getByRole("button", { name: "Show more context" }) as HTMLButtonElement).disabled,
+      (within(truncatedA).getByRole("button", {
+        name: "Show more context",
+      }) as HTMLButtonElement).disabled,
     ).toBe(true);
   });
 
@@ -364,7 +520,7 @@ describe("ChangesPanel hunk review", () => {
     const controller = workbench();
     const { rerender } = renderPanel(controller);
     fireEvent.click(
-      screen
+      within(sectionFor("src/a.ts"))
         .getAllByRole("button", { name: /Accept hunk/ })
         .find((button) => button.getAttribute("data-hunk-index") === "0")!,
     );
@@ -392,12 +548,14 @@ describe("ChangesPanel hunk review", () => {
     const controller = workbench();
     vi.mocked(confirmAction).mockResolvedValueOnce(false);
     renderPanel(controller);
-    fireEvent.click(screen.getByRole("button", { name: "Discard file" }));
+    const discardA = () =>
+      within(sectionFor("src/a.ts")).getByRole("button", { name: "Discard file" });
+    fireEvent.click(discardA());
     await waitFor(() => expect(confirmAction).toHaveBeenCalledTimes(1));
     expect(controller.discardChange).not.toHaveBeenCalled();
 
     vi.mocked(confirmAction).mockResolvedValueOnce(true);
-    fireEvent.click(screen.getByRole("button", { name: "Discard file" }));
+    fireEvent.click(discardA());
     await waitFor(() =>
       expect(controller.discardChange).toHaveBeenCalledWith(fileA),
     );

@@ -1,7 +1,10 @@
 # docs/desktop
 
-Purpose: desktop-specific operator docs.
+Purpose: desktop operator/evidence docs.
 
+- `VISUAL-EVIDENCE.md` — rendered screenshot matrix (320/768/1440), how to
+  regenerate via `desktop/scripts/desktop-screenshots.mjs`, and the
+  real-shell vs fixture-data honesty note.
 - `RELEASE.md` — downloadable release runbook: local offline validation
   commands, required signing/notarization secrets, release manifest/update
   feed format, proven-vs-unproven matrix and honest gap list.

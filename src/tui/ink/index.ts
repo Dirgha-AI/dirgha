@@ -17,6 +17,7 @@ import type { DirghaConfig } from "../../cli/config.js";
 import { App, VERSION } from "./App.js";
 import { renderLogoString } from "./components/Logo.js";
 import { minFlushMs } from "./is-small-terminal.js";
+import { isPlainMode } from "../plain.js";
 import {
   createStartupTimer,
   formatStartupTiming,
@@ -41,6 +42,8 @@ export {
   type HelpSlashCommand,
 } from "./components/HelpOverlay.js";
 export { AtFileComplete } from "./components/AtFileComplete.js";
+export { DiffView, type DiffViewProps } from "./components/DiffView.js";
+export { useTerminalSize } from "./use-terminal-size.js";
 export { PasteCollapseView, detectPaste } from "./components/PasteCollapse.js";
 export {
   applyVimKey,
@@ -86,7 +89,9 @@ export async function runInkTUI(opts: RunInkTUIOptions): Promise<void> {
   const slashRegistry = createDefaultSlashRegistry();
   await registerBuiltinSlashCommands(slashRegistry);
 
-  const useAltBuffer = opts.config.alternateBuffer !== false;
+  const plain = isPlainMode(opts.config);
+  // Plain/screen-reader mode never enters the alternate screen.
+  const useAltBuffer = !plain && opts.config.alternateBuffer !== false;
 
   if (useAltBuffer) {
     process.stdout.write("\x1b[?1049h");
@@ -100,7 +105,7 @@ export async function runInkTUI(opts: RunInkTUIOptions): Promise<void> {
   // node_modules/ink/build/ink.js:118-125. The logo now sits in
   // terminal scrollback (or alt buffer scrollback) and Ink never
   // touches it.
-  if (process.stdout.isTTY) {
+  if (process.stdout.isTTY && !plain) {
     const cols = process.stdout.columns ?? 80;
     process.stdout.write(renderLogoString(opts.config.theme, VERSION, cols));
     startupTimer.mark("logo");

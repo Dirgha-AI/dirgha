@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { ClientRuntime } from "../../../rpc/contracts";
 import { confirmAction } from "../../../platform/confirmAction";
+import { SETTINGS_ANCHORS } from "../settingsAnchors";
 import styles from "../../management/ManagementWorkspace.module.css";
 
 type Activity = {
@@ -70,7 +71,7 @@ export function ServiceCard({ runtime }: { runtime: ClientRuntime }) {
     }
   };
   return (
-    <section className={styles.section}>
+    <section id={SETTINGS_ANCHORS.service} className={styles.section}>
       <header className={styles.sectionHeader}>
         <h2>{t("service.title", "Background service")}</h2>
         <button

@@ -3,13 +3,20 @@
  * taxonomy's reference-only "Notifications settings" row). Toggles apply
  * immediately and persist on this machine only, like Language; they steer
  * which in-app/desktop signals the shell may raise, and never reach the
- * server or another workspace. Corrupt stored values fall back to the
- * defaults instead of breaking the settings dialog.
+ * server or another workspace.
+ *
+ * Each preference is a declared row in the desktop settings schema
+ * (`settingsForSection("notifications")`); this component reads and writes
+ * through `notifications/prefs` — the same adapter the approval flow uses — so
+ * the toggles here, the quiet-hours window, and the approval-flow's
+ * `shouldDeliver` all observe one envelope. The label, default, validation and
+ * legacy key therefore live in the schema, not here.
  */
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { SETTINGS_ANCHORS } from "../settingsAnchors";
 import {
   loadNotificationPrefs,
   saveNotificationPrefs,
@@ -62,7 +69,7 @@ export function NotificationsSection() {
     }));
 
   return (
-    <section className={styles.formCard}>
+    <section id={SETTINGS_ANCHORS.notifications} className={styles.formCard}>
       <header>
         <div>
           <h2>{t("settings.notifications.title", "Notifications")}</h2>

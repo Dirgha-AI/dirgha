@@ -445,6 +445,38 @@ class GoalConfig(_Base):
     max_rejections: int = Field(default=3, ge=1)
 
 
+class EditorInlineCompletionsConfig(_Base):
+    """Opt-in editor inline ghost-text completions.
+
+    Disabled by default. When enabled, the desktop editor may request a short
+    continuation from the configured Agent model. No editor content is logged
+    or telemetered.
+    """
+
+    enabled: bool = Field(default=False, strict=True)
+    debounce_ms: int = Field(default=120, strict=True, ge=0, le=2000)
+    latency_budget_ms: int = Field(default=800, strict=True, ge=100, le=5000)
+    max_tokens: int = Field(default=64, strict=True, ge=1, le=512)
+
+
+class EditorNextEditConfig(_Base):
+    """Opt-in editor next-edit suggestions (disabled by default)."""
+
+    enabled: bool = Field(default=False, strict=True)
+    latency_budget_ms: int = Field(default=800, strict=True, ge=100, le=5000)
+
+
+class EditorConfig(_Base):
+    """Desktop editor preferences, persisted in the user config."""
+
+    inline_completions: EditorInlineCompletionsConfig = Field(
+        default_factory=EditorInlineCompletionsConfig
+    )
+    next_edit: EditorNextEditConfig = Field(
+        default_factory=EditorNextEditConfig
+    )
+
+
 class DictationConfig(_Base):
     """Voice input for the prompt box, transcribed by a Parakeet-style server.
 
@@ -608,6 +640,7 @@ class DeepCodeConfig(BaseSettings):
     security: SecurityConfig = Field(default_factory=SecurityConfig)
     workspace: WorkspaceConfig = Field(default_factory=WorkspaceConfig)
     goal: GoalConfig = Field(default_factory=GoalConfig)
+    editor: EditorConfig = Field(default_factory=EditorConfig)
     # Absent means "voice input is off"; present means the user picked an
     # endpoint for it. A default *instance* could not tell those apart, and a
     # disabled microphone that still ships an endpoint would be a config that

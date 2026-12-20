@@ -5,3 +5,5 @@
 import "./check-provenance.test.mjs";
 import "./check-competitor-names.test.mjs";
 import "./licence-evidence.test.mjs";
+import "./neutralise-vendored-names.test.mjs";
+import "./licence-evidence.test.mjs";

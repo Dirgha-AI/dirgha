@@ -173,15 +173,32 @@ export function createBrowserDeepLinkAdapter(
   };
 }
 
+function asCapacitorAppPlugin(
+  value: unknown,
+): CapacitorAppPluginLike | null {
+  if (!value || (typeof value !== "object" && typeof value !== "function")) {
+    return null;
+  }
+  const candidate = value as {
+    getLaunchUrl?: unknown;
+    addListener?: unknown;
+  };
+  if (
+    typeof candidate.getLaunchUrl === "function" ||
+    typeof candidate.addListener === "function"
+  ) {
+    return candidate as CapacitorAppPluginLike;
+  }
+  return null;
+}
+
 /** Uses Capacitor's App plugin when it is on the bridge, else the browser. */
 export function detectDeepLinkAppAdapter(
   win: BrowserWindowLike | undefined = defaultWindow(),
 ): DeepLinkAppAdapter {
   try {
-    const plugin = win?.Capacitor?.Plugins?.App;
-    if (plugin && (typeof plugin === "object" || typeof plugin === "function")) {
-      return createCapacitorDeepLinkAdapter(plugin as CapacitorAppPluginLike);
-    }
+    const plugin = asCapacitorAppPlugin(win?.Capacitor?.Plugins?.App);
+    if (plugin) return createCapacitorDeepLinkAdapter(plugin);
   } catch {
     /* fall through to the browser adapter */
   }

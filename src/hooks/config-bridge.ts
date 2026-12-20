@@ -16,6 +16,8 @@
 
 import type { AgentHooks, ToolCall, ToolResult } from "../kernel/types.js";
 import type { DirghaConfig } from "../cli/config.js";
+import { safeEnvironment } from "../utils/env.js";
+import { isCleanMode } from "../cli/clean-mode.js";
 import type { DirghaProfile } from "../safety/modules-config.js";
 import { appendAudit } from "../audit/writer.js";
 import {
@@ -57,6 +59,7 @@ export function buildAgentHooksFromConfig(
   config: DirghaConfig,
   opts: BuildAgentHooksOptions = {},
 ): AgentHooks | undefined {
+  if (isCleanMode()) return undefined;
   const cfg = config.hooks;
   if (!cfg) return undefined;
   const runner = opts.runner ?? createHooksRunnerFromConfig(config, opts);

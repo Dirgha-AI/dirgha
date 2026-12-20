@@ -76,13 +76,18 @@ export function loadDenylist(file) {
   return [...new Set(terms)];
 }
 
-function escapeRegExp(text) {
+export function escapeRegExp(text) {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function termRegex(term) {
+// Whole-word / whole-phrase, case-sensitive match. `.` is included in the
+// leading boundary so a qualified member access such as `sqlite3.Cursor` (the
+// stdlib database-cursor type, not the product) is not mistaken for the bare
+// name; competitor product names appear as standalone words, never as a
+// `.Name` member of some other identifier.
+export function termRegex(term) {
   const body = escapeRegExp(term).replace(/\s+/g, "\\s+");
-  return new RegExp(`(?<![A-Za-z0-9_])${body}(?![A-Za-z0-9_])`);
+  return new RegExp(`(?<![A-Za-z0-9_.])${body}(?![A-Za-z0-9_])`);
 }
 
 function walkFiles(root) {
