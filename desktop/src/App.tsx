@@ -14,7 +14,10 @@ import { useFocusHandoff } from "./app/useFocusHandoff";
 import { useMediaQuery } from "./app/useMediaQuery";
 import { useNavigationDrawer } from "./app/useNavigationDrawer";
 import { useComposerCommands } from "./app/useComposerCommands";
+import { useCommandKeybindings } from "./app/useCommandKeybindings";
 import { useWorkspaceController } from "./app/useWorkspaceController";
+import { useOpenInNewWindow } from "./features/windows/useOpenInNewWindow";
+import { useWindowTargetHydration } from "./features/windows/useWindowTargetHydration";
 import { RuntimeNotice } from "./components/RuntimeNotice";
 import {
   Composer,
@@ -25,7 +28,6 @@ import { DesktopSidebar } from "./features/navigation/DesktopSidebar";
 import { createRuntimeLanesClient } from "./features/lanes/lanesClient";
 import {
   CommandPalette,
-  isCommandPaletteShortcut,
 } from "./features/navigation/CommandPalette";
 import { RenameThreadDialog } from "./features/navigation/RenameThreadDialog";
 import type { CommandContext } from "./features/navigation/commands";
@@ -36,6 +38,8 @@ import {
 import { PaneControls } from "./features/shell/PaneControls";
 import { NotificationCenter } from "./features/notifications/NotificationCenter";
 import { applyDeepLink, resolveDeepLink } from "./features/notifications/deepLink";
+import { createRuntimeNotificationInboxClient } from "./features/notifications/inbox/inboxClient";
+import type { InboxDeepLink } from "./features/notifications/inbox/inboxTypes";
 import { resolveTrayHost } from "./features/notifications/tray";
 import { useApprovalNotifications } from "./features/notifications/useApprovalNotifications";
 import { useDesktopTray } from "./features/notifications/useDesktopTray";
@@ -46,10 +50,10 @@ import { ConversationSplitter } from "./features/thread/ConversationSplitter";
 import { ThreadConversation } from "./features/thread/ThreadConversation";
 import { ThreadHeader } from "./features/thread/ThreadHeader";
 import { TrustFolderDialog } from "./features/thread/TrustFolderDialog";
+import { OnboardingChecklist } from "./features/onboarding/OnboardingChecklist";
 import { OnboardingLaunchpad } from "./features/onboarding/OnboardingLaunchpad";
 import { useTranscriptMode } from "./features/thread/transcriptMode";
 import { useRecommendations } from "./features/recommendations/useRecommendations";
-import { useOpenInNewWindow } from "./features/windows/useOpenInNewWindow";
 import { SessionFolderContext } from "./features/thread/sessionFolder";
 import type { SkillInfo, ThreadMode } from "./generated/app-server";
 import type { ClientRuntime } from "./rpc/contracts";
@@ -90,6 +94,13 @@ const LanesPage = lazy(() =>
   import("./features/lanes/LanesPage").then((module) => ({
     default: module.LanesPage,
   })),
+);
+const NotificationInboxPage = lazy(() =>
+  import("./features/notifications/inbox/NotificationInboxPage").then(
+    (module) => ({
+      default: module.NotificationInboxPage,
+    }),
+  ),
 );
 const SettingsDialog = lazy(() =>
   import("./features/settings/SettingsDialog").then((module) => ({
@@ -136,6 +147,19 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
   // and exposed so appearance commands in the palette share the same store.
   const appearance = useAppearance();
   const ui = useDesktopUi();
+  const openInNewWindow = useOpenInNewWindow();
+  const windowTarget = useWindowTargetHydration({
+    controller,
+    ui,
+    verifyFile: async (path, threadId) => {
+      try {
+        await runtime.request("file/read", { threadId, path, maxBytes: 1 });
+        return true;
+      } catch {
+        return false;
+      }
+    },
+  });
   // One lanes client per runtime: a changed host is a new source, not a
   // re-created client on every render.
   const lanesClient = useMemo(
@@ -151,7 +175,6 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
   } = useNavigationDrawer(NAVIGATION_ID);
   const floatingReviewWidth = useMediaQuery(FLOATING_REVIEW);
   const transcript = useTranscriptMode();
-  const openInNewWindow = useOpenInNewWindow();
   const runComposerCommand = useComposerCommands(controller, ui);
   const [composerIntent, setComposerIntent] =
     useState<ComposerLaunchIntent | null>(null);
@@ -162,15 +185,6 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
   } | null>(null);
   const [handoffOpen, setHandoffOpen] = useState(false);
   const [renameTarget, setRenameTarget] = useState<{ id: string; title: string } | null>(null);
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (!isCommandPaletteShortcut(event)) return;
-      event.preventDefault();
-      setCommandPaletteOpen((open) => !open);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
   // Shared by the Skills destination and Settings > Agent > Skills: both
   // start a Session that authors the Skill through the composer intent.
   const createSkillThread = async (skill: SkillInfo) => {
@@ -356,6 +370,52 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
       });
     },
   });
+  const inboxClient = useMemo(
+    () => createRuntimeNotificationInboxClient(notifications),
+    [notifications],
+  );
+  const openInboxLink = (link: InboxDeepLink) => {
+    const root = selectedThread?.workspacePath ?? selectedProject?.canonicalPath;
+    if (link.kind === "session") {
+      const plan = resolveDeepLink(
+        {
+          threadId: link.threadId,
+          approvalId: link.approvalId,
+          turnId: link.turnId,
+          itemId: link.itemId,
+        },
+        {
+          threads: state.threads,
+          selectedThreadId: state.selectedThreadId,
+          destination: ui.destination,
+        },
+      );
+      void (async () => {
+        const outcome = await applyDeepLink(plan, {
+          navigateToThreads: () => ui.navigateTo("threads"),
+          focusThread: (threadId) => controller.selectThread(threadId),
+          focusItem: (itemId) => controller.selectItem(itemId),
+          openApproval: () => ui.openInspector("details"),
+        });
+        if (outcome !== "focused" || !link.filePath) return;
+        const thread = state.threads.find(
+          (candidate) => candidate.id === link.threadId,
+        );
+        const fileRoot = thread?.workspacePath ?? root;
+        if (fileRoot) {
+          await runtime
+            .openPath(resolveSourcePath(fileRoot, link.filePath))
+            .catch(() => undefined);
+        }
+      })();
+      return;
+    }
+    if (root) {
+      void runtime
+        .openPath(resolveSourcePath(root, link.filePath))
+        .catch(() => undefined);
+    }
+  };
   const trayHost = useMemo(() => resolveTrayHost(), []);
   useDesktopTray({
     host: trayHost,
@@ -394,6 +454,7 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
       closeNavigation();
       void ui.navigateTo(destination);
     },
+    openCommandPalette: () => setCommandPaletteOpen((open) => !open),
     openSettings: (section) => {
       closeNavigation();
       ui.openSettings(section);
@@ -514,9 +575,71 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
       void openInNewWindow.openSession(selectedThread.id);
     },
   };
+  // Shell-level chords, resolved through the keybinding settings on every
+  // press. Commands with their own listener (new thread in the sidebar,
+  // transcript cycling) are absent here on purpose — nothing runs twice.
+  useCommandKeybindings({
+    "nav.command-palette": () =>
+      setCommandPaletteOpen((open) => !open),
+    "nav.settings": () => ui.openSettings(),
+    // Same availability rules as the palette rows these chords stand for.
+    "action.open-project": () => {
+      if (!state.busy) commandContext.openProject();
+    },
+    "view.toggle-sidebar": ui.toggleSidebar,
+    "view.toggle-inspector": () => {
+      if (selectedThread) void ui.toggleInspector();
+    },
+  });
   const recentThreads = [...state.threads]
     .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
     .slice(0, 5);
+  // First-run checklist signals come from live app state, so opening a
+  // workspace or sending a Turn completes a step without a second click.
+  // Settings being null means we have not read the provider list yet: never
+  // count that as a configured provider.
+  const onboardingSignals = useMemo(
+    () => ({
+      "provider-key": state.settings !== null && hasConfiguredModel,
+      workspace: Boolean(selectedProject),
+      "first-message": state.turns.some(
+        (turn) => turn.prompt.trim().length > 0,
+      ),
+    }),
+    [hasConfiguredModel, selectedProject, state.settings, state.turns],
+  );
+  const focusComposer = () => {
+    const input = document.getElementById("turn-prompt");
+    if (input instanceof HTMLTextAreaElement) {
+      input.focus();
+      input.scrollIntoView?.({ block: "nearest" });
+    }
+  };
+  const composeFirstMessage = () => {
+    if (document.getElementById("turn-prompt")) {
+      focusComposer();
+      return;
+    }
+    if (!selectedProject || !projectCanExecute(selectedProject)) return;
+    void (async () => {
+      if (!(await ui.confirmDiscardInspectorDraft())) return;
+      const created = await controller.createThread();
+      if (!created) return;
+      window.requestAnimationFrame(() => focusComposer());
+    })();
+  };
+  const openWorkspaceFromChecklist = () => {
+    closeNavigation();
+    void (async () => {
+      if (await ui.confirmDiscardInspectorDraft()) {
+        await controller.openProject();
+      }
+    })();
+  };
+  const configureProviderFromChecklist = () => {
+    closeNavigation();
+    ui.openSettings("agent-config");
+  };
   // On a narrower window the review panel floats over the page: it holds the
   // keyboard and Escape until it is closed, like a dialog. Its Escape layer
   // exists while the panel is open, so a dialog opened later stays above it
@@ -703,6 +826,22 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
             />
 
             <section className={styles.threadViewport}>
+              {!startupConnecting && state.runtime.phase === "ready" ? (
+                <div className={styles.onboardingDock}>
+                  <OnboardingChecklist
+                    signals={onboardingSignals}
+                    onConfigureProvider={configureProviderFromChecklist}
+                    onChooseWorkspace={openWorkspaceFromChecklist}
+                    onComposeFirstMessage={
+                      selectedThread ||
+                      (selectedProject && projectCanExecute(selectedProject))
+                        ? composeFirstMessage
+                        : undefined
+                    }
+                  />
+                </div>
+              ) : null}
+              <div className={styles.threadViewportBody}>
               {!selectedProject ? (
                 <OnboardingLaunchpad
                   hasConfiguredModel={hasConfiguredModel}
@@ -803,6 +942,7 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
                   />
                 </SessionFolderContext.Provider>
               )}
+              </div>
             </section>
 
             {selectedProject && selectedProject.trustState !== "trusted" ? (
@@ -933,6 +1073,11 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
                   })();
                 }}
               />
+            ) : ui.destination === "notifications" ? (
+              <NotificationInboxPage
+                client={inboxClient}
+                onOpen={(_entry, link) => openInboxLink(link)}
+              />
             ) : ui.destination === "issues" ? (
               <IssuesPage />
             ) : (
@@ -940,6 +1085,7 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
                 destination={ui.destination}
                 runtime={runtime}
                 project={selectedProject}
+                projects={state.projects}
                 threadId={selectedThread?.id ?? null}
                 onThreadCreated={controller.registerThread}
                 onOpenThread={(threadId) => {
@@ -1014,6 +1160,12 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
               onClose={() => void ui.closeInspector()}
               fileOpenRequest={fileOpenRequest}
               onFileOpenHandled={() => setFileOpenRequest(null)}
+              initialFile={windowTarget.launchFile}
+              onActiveFileChange={windowTarget.recognizeActiveFile}
+              onOpenInNewWindow={(path) =>
+                openInNewWindow.open({ kind: "file", path })
+              }
+              openInNewWindowReason={openInNewWindow.disabledReason}
             />
           </Suspense>
         </section>

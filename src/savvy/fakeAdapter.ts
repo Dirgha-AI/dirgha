@@ -241,13 +241,20 @@ export class FakeSavvyTaskClient implements SavvyTaskClient {
     return { ...this.task(assertIdentifier(taskId, "taskId")) };
   }
 
-  async events(taskId: string, options: { after?: number } = {}): Promise<TaskEvent[]> {
+  async events(taskId: string, options: { after?: number; limit?: number } = {}): Promise<TaskEvent[]> {
     this.calls.push("events");
     this.requireAvailable();
     const id = assertIdentifier(taskId, "taskId");
     this.task(id);
     const after = options.after ?? -Infinity;
-    const list = (this.logs.get(id) ?? []).filter((event) => event.seq > after);
+    let list = (this.logs.get(id) ?? []).filter((event) => event.seq > after);
+    if (
+      typeof options.limit === "number" &&
+      Number.isFinite(options.limit) &&
+      options.limit >= 0
+    ) {
+      list = list.slice(0, Math.trunc(options.limit));
+    }
     return redactTaskEvents(list.map((event) => ({ ...event })));
   }
 

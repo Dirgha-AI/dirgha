@@ -1,4 +1,5 @@
 import {
+  Bell,
   Blocks,
   ChevronRight,
   Cable,
@@ -8,6 +9,7 @@ import {
   Folder,
   FolderClock,
   FolderOpen,
+  ClipboardList,
   FileJson,
   GitBranch,
   Inbox,
@@ -31,6 +33,7 @@ import {
 } from "../../app/projectPresentation";
 import type { Project, Thread } from "../../generated/app-server";
 import type { DesktopDestination } from "../../app/useDesktopUi";
+import { matchesKeybinding } from "../../app/settings/keybindings";
 import type { SidecarStatus } from "../../rpc/contracts";
 import { modKey } from "../../platform/modKey";
 import { runtimePhaseLabel } from "./runtimePhaseLabel";
@@ -220,10 +223,11 @@ export function DesktopSidebar({
 
   useEffect(() => {
     const handleShortcut = (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
       // Behind a panel that holds the keyboard, the sidebar takes no shortcut.
       if (inert) return;
-      if (event.key.toLocaleLowerCase() === "k") {
+      // Both chords come from the keybinding settings, so remapping the
+      // command palette or New thread moves the drawer's copy too.
+      if (matchesKeybinding(event, "nav.command-palette")) {
         event.preventDefault();
         if (drawer === "closed") {
           searchWhenOpen.current = true;
@@ -232,9 +236,10 @@ export function DesktopSidebar({
         }
         searchRef.current?.focus();
         searchRef.current?.select();
+        return;
       }
       if (
-        event.key.toLocaleLowerCase() === "n" &&
+        matchesKeybinding(event, "action.new-thread") &&
         canCreateThread &&
         !busy
       ) {
@@ -380,6 +385,14 @@ export function DesktopSidebar({
           {t("sidebar.agents", "Agent inbox")}
         </button>
         <button
+            type="button"
+          data-active={destination === "tasks"}
+          onClick={() => onDestination("tasks")}
+        >
+          <ClipboardList size={16} />
+          {t("sidebar.tasks", "Task manager")}
+        </button>
+        <button
           type="button"
           data-active={destination === "wiki"}
           onClick={() => onDestination("wiki")}
@@ -426,6 +439,14 @@ export function DesktopSidebar({
         >
           <ListChecks size={16} />
           {t("sidebar.issues", "Issues")}
+        </button>
+        <button
+          type="button"
+          data-active={destination === "notifications"}
+          onClick={() => onDestination("notifications")}
+        >
+          <Bell size={16} />
+          {t("sidebar.notifications", "Notifications")}
         </button>
         <button
           type="button"

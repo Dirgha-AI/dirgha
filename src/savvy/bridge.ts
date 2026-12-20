@@ -21,7 +21,20 @@ import {
   type SavvyTaskClient,
 } from "./contract.js";
 import { SAVVY_INSTALL_HINT, detectSavvy } from "../mcp/savvy-mcp.js";
-import { SavvyHttpAdapter, type FetchLike } from "./httpAdapter.js";
+import {
+  SavvyHttpAdapter,
+  SAVVY_HTTP_ROUTES,
+  SAVVY_HTTP_ROUTE_TABLE,
+  loadSavvyTokenFile,
+  parseSseText,
+  SseParser,
+  validateActionInput,
+  type FetchLike,
+  type FetchResponseLike,
+  type HttpAdapterOptions,
+  type SavvyHttpRouteName,
+  type SseFrame,
+} from "./httpAdapter.js";
 import { SavvyProcessAdapter, type CommandRunner } from "./processAdapter.js";
 
 export * from "./contract.js";
@@ -29,9 +42,19 @@ export { createApprovedSavvyClient, type ApprovedSavvyOptions } from "./approval
 export { redactText, redactTaskEvent, redactTaskEvents } from "./redact.js";
 export {
   SavvyHttpAdapter,
+  SAVVY_HTTP_ROUTES,
+  SAVVY_HTTP_ROUTE_TABLE,
+  loadSavvyTokenFile,
+  parseSseText,
+  SseParser,
+  validateActionInput,
   resolveSavvyEndpoint,
   type FetchLike,
+  type FetchResponseLike,
   type HttpAdapterOptions,
+  type SavvyHttpMethod,
+  type SavvyHttpRouteName,
+  type SseFrame,
 } from "./httpAdapter.js";
 export {
   SavvyProcessAdapter,
@@ -102,6 +125,8 @@ export interface SavvyBridgeConfig {
   binary?: string;
   baseUrl?: string;
   token?: string;
+  /** Path to a 0600 bearer token file (env: DIRGHA_SAVVY_TOKEN_FILE). */
+  tokenFile?: string;
   allowNonLocalEndpoints?: boolean;
   env?: Record<string, string | undefined>;
   runner?: CommandRunner;
@@ -133,9 +158,14 @@ export function createSavvyClient(config: SavvyBridgeConfig = {}): SavvyTaskClie
         "HTTP mode requires a base URL (set DIRGHA_SAVVY_URL or pass baseUrl)",
       );
     }
+    const tokenFile =
+      config.tokenFile ??
+      env["DIRGHA_SAVVY_TOKEN_FILE"] ??
+      env["SAVVY_TASK_TOKEN_FILE"];
     return new SavvyHttpAdapter({
       baseUrl,
       token: config.token ?? env["DIRGHA_SAVVY_TOKEN"],
+      ...(tokenFile ? { tokenFile } : {}),
       allowNonLocalEndpoints:
         config.allowNonLocalEndpoints ?? env["DIRGHA_SAVVY_ALLOW_REMOTE"] === "1",
       fetchFn: config.fetchFn,

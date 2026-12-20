@@ -11,6 +11,7 @@ import { useEffect, useSyncExternalStore } from "react";
 
 import { WindowLifecycle } from "../../app/window/lifecycle";
 import type { WindowLayoutView } from "../../app/window/lifecycle";
+import type { WindowPlatform } from "../../app/window/platform";
 import { createWindowPlatform } from "../../app/window/tauriPlatform";
 import type { StateStore } from "../../app/window/types";
 
@@ -40,11 +41,25 @@ function browserStore(): StateStore {
 }
 
 let shared: WindowLifecycle | null = null;
+let sharedPlatform: WindowPlatform | null = null;
+let sharedStore: StateStore | null = null;
+
+/** The host adapter for this window, shared with target hydration. */
+export function windowPlatform(): WindowPlatform {
+  if (!sharedPlatform) sharedPlatform = createWindowPlatform();
+  return sharedPlatform;
+}
+
+/** Durable storage for this window, shared with target hydration. */
+export function windowStore(): StateStore {
+  if (!sharedStore) sharedStore = browserStore();
+  return sharedStore;
+}
 
 /** The manager shared by every surface in this window. */
 export function windowLifecycle(): WindowLifecycle {
   if (!shared) {
-    shared = new WindowLifecycle(createWindowPlatform(), browserStore());
+    shared = new WindowLifecycle(windowPlatform(), windowStore());
   }
   return shared;
 }

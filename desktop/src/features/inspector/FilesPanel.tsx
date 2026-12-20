@@ -8,6 +8,7 @@ import {
 } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
+import { ExternalLink } from "lucide-react";
 import type { editor as monacoEditor } from "monaco-editor";
 
 import { useSystemDarkMode } from "../../app/useSystemDarkMode";
@@ -63,6 +64,11 @@ interface FilesPanelProps {
   hasActiveTurn: boolean;
   workbench: CodeWorkbenchController;
   onOpenFile(path: string): Promise<void>;
+  /** Open a file-tree entry in its own window; defaults to the shared
+   * window lifecycle manager. */
+  onOpenInNewWindow?(path: string): void | Promise<unknown>;
+  /** Stated reason the host cannot open a second window (web build). */
+  openInNewWindowReason?: string | null;
   onDownload?: (path: string) => Promise<void>;
   settings?: SettingsSnapshot | null;
   nextEdit?: NextEditConfig | null;
@@ -103,6 +109,8 @@ export function FilesPanel({
   hasActiveTurn,
   workbench,
   onOpenFile,
+  onOpenInNewWindow,
+  openInNewWindowReason = null,
   onDownload,
   settings,
   nextEdit,
@@ -318,6 +326,20 @@ export function FilesPanel({
     }
   };
 
+  const openInNewWindow = async (path: string) => {
+    try {
+      if (onOpenInNewWindow) {
+        await onOpenInNewWindow(path);
+        return;
+      }
+      const { windowLifecycle } = await import("../windows/useWindowLifecycle");
+      await windowLifecycle().open({ kind: "file", path });
+    } catch {
+      // The window host refused or storage is unavailable; the file stays
+      // open in this window and the host reports its own error.
+    }
+  };
+
   const requestClose = async (tab: EditorTab) => {
     if (isTabDirty(tab)) {
       const confirmed = await confirmAction(
@@ -362,19 +384,36 @@ export function FilesPanel({
         aria-label={t("inspector.files.label", "Workspace files")}
       >
         {workbench.entries.map((entry) => (
-          <button
-            key={entry.path}
-            type="button"
-            disabled={entry.kind !== "file"}
-            onClick={() => void onOpenFile(entry.path)}
-            data-active={
-              workbench.activePath === entry.path ? "true" : undefined
-            }
-            style={{ paddingLeft: `${10 + (entry.path.split("/").length - 1) * 10}px` }}
-          >
-            <span aria-hidden="true">{entry.kind === "directory" ? "▾" : "·"}</span>
-            {entry.name}
-          </button>
+          <div key={entry.path} className={styles.treeRow}>
+            <button
+              type="button"
+              className={styles.treeEntry}
+              disabled={entry.kind !== "file"}
+              onClick={() => void onOpenFile(entry.path)}
+              data-active={
+                workbench.activePath === entry.path ? "true" : undefined
+              }
+              style={{ paddingLeft: `${10 + (entry.path.split("/").length - 1) * 10}px` }}
+            >
+              <span aria-hidden="true">{entry.kind === "directory" ? "▾" : "·"}</span>
+              {entry.name}
+            </button>
+            {entry.kind === "file" ? (
+              <button
+                type="button"
+                className={styles.treeWindowAction}
+                aria-label={`${t("inspector.files.openInNewWindow", "Open in new window")}: ${entry.path}`}
+                title={
+                  openInNewWindowReason ??
+                  t("inspector.files.openInNewWindow", "Open in new window")
+                }
+                disabled={Boolean(openInNewWindowReason)}
+                onClick={() => void openInNewWindow(entry.path)}
+              >
+                <ExternalLink size={12} aria-hidden="true" />
+              </button>
+            ) : null}
+          </div>
         ))}
         {workbench.entriesTruncated ? (
           <p className={styles.treeNotice}>

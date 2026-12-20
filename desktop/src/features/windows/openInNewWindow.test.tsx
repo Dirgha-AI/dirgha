@@ -120,6 +120,7 @@ const NOOPS = {
   closeSettings: noop,
   createThread: noop,
   forkThread: noop,
+  openHandoff: noop,
   renameThread: noop,
   archiveThread: noop,
   deleteThread: noop,

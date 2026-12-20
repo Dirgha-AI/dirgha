@@ -195,6 +195,7 @@ export interface MethodParams {
   "git/pull-request/files": GitPullRequestFilesParams;
   "git/worktree/create": ThreadReadParams;
   "git/worktree/remove": WorktreeRemoveParams;
+  "git/worktree/list": GitWorktreeListParams;
   "terminal/list": TerminalListParams;
   "terminal/read": TerminalReadParams;
   "terminal/create": TerminalCreateParams;
@@ -219,6 +220,8 @@ export interface MethodParams {
   "editor/complete": EditorCompleteParams;
   "savvy/status": EmptyParams;
   "savvy/set-enabled": SavvySetEnabledParams;
+  "telemetry/consent/get": EmptyParams;
+  "telemetry/consent/set": TelemetryConsentSetParams;
 }
 export interface InitializeParams {
   protocolVersion: "1.0";
@@ -823,6 +826,15 @@ export interface WorktreeRemoveParams {
   force?: boolean;
   deleteBranch?: boolean;
 }
+export interface GitWorktreeListParams {
+  workspacePath?: string;
+  workspaceRoot?: string;
+  root?: string;
+  path?: string;
+  threadId?: string;
+  projectId?: string;
+  baseBranch?: string;
+}
 export interface TerminalListParams {
   threadId: string;
 }
@@ -905,6 +917,10 @@ export interface EditorCompleteParams {
 }
 export interface SavvySetEnabledParams {
   enabled: boolean;
+}
+export interface TelemetryConsentSetParams {
+  enabled: boolean;
+  payloadVersion?: string;
 }
 export interface MethodResults {
   initialize: InitializeResult;
@@ -1144,6 +1160,7 @@ export interface MethodResults {
   };
   "git/worktree/create": WorktreeResult;
   "git/worktree/remove": WorktreeResult;
+  "git/worktree/list": GitWorktreeListResult;
   "terminal/list": TerminalListResult;
   "terminal/read": TerminalReadResult;
   "terminal/create": {
@@ -1189,6 +1206,8 @@ export interface MethodResults {
   "editor/complete": EditorCompleteResult;
   "savvy/status": SavvyStatusResult;
   "savvy/set-enabled": SavvyStatusResult;
+  "telemetry/consent/get": TelemetryConsentResult;
+  "telemetry/consent/set": TelemetryConsentResult;
 }
 export interface InitializeResult {
   protocolVersion: "1.0";
@@ -2672,6 +2691,19 @@ export interface WorktreeResult {
   disposition: "cleaned" | "created" | "kept" | "reclaimed";
   dirty: boolean;
 }
+export interface GitWorktreeListResult {
+  worktrees: GitWorktreeInfo[];
+}
+export interface GitWorktreeInfo {
+  path: string;
+  branch: null | string;
+  base: null | string;
+  baseBranch: null | string;
+  ahead: number;
+  behind: number;
+  detached: boolean;
+  dirty: boolean;
+}
 export interface TerminalListResult {
   terminals: {
     terminal: TerminalInfo;
@@ -2760,6 +2792,22 @@ export interface SavvyStatusResult {
   configPath: string;
   hint: null | string;
   warning: null | string;
+}
+export interface TelemetryConsentResult {
+  version: number;
+  enabled: boolean;
+  payloadVersion: string;
+  timestamp: null | string;
+  consent: TelemetryConsentRecord;
+}
+/**
+ * Versioned machine-local telemetry consent record; default OFF. The desktop owns any sender.
+ */
+export interface TelemetryConsentRecord {
+  version: number;
+  enabled: boolean;
+  payloadVersion: string;
+  timestamp: null | string;
 }
 export interface Notifications {
   "thread.updated": Event;

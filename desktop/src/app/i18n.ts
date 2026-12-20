@@ -12,7 +12,7 @@
 import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
 
-const STORAGE_KEY = "deepcode.desktop.locale.v1";
+import { readStoredSetting, writeSetting } from "./settings/store";
 
 export const LOCALES = [
   { value: "en", label: "English" },
@@ -93,6 +93,29 @@ export const ZH_CN: Record<string, string> = {
   "settings.section.activity": "活动",
   "settings.section.auditLog": "审计日志",
   "settings.section.notifications": "通知",
+  "settings.section.keybindings": "键盘快捷键",
+  // Keyboard shortcuts page
+  "settings.keybindings.title": "键盘快捷键",
+  "settings.keybindings.intro":
+    "快捷键改动后立即在此窗口生效。已被占用或由操作系统保留的组合会被拒绝，而不会存储。",
+  "settings.keybindings.resetAll": "全部重置",
+  "settings.keybindings.search": "搜索命令",
+  "settings.keybindings.searchPlaceholder": "命令、操作或快捷键",
+  "settings.keybindings.empty": "没有与“{{query}}”匹配的命令。",
+  "settings.keybindings.press": "请按下组合键… Esc 取消",
+  "settings.keybindings.change": "更改",
+  "settings.keybindings.cancel": "取消",
+  "settings.keybindings.reset": "重置",
+  "settings.keybindings.saved": "{{chord}} 现在执行 {{command}}。",
+  "settings.keybindings.defaultWas": "默认 {{chord}}",
+  "settings.keybindings.changeFor": "更改 {{command}} 的快捷键",
+  "settings.keybindings.cancelFor": "取消更改 {{command}}",
+  "settings.keybindings.resetFor": "将 {{command}} 重置为默认快捷键",
+  "settings.keybindings.footnote":
+    "默认值覆盖外壳已接收的快捷键，共 {{count}} 个命令。快捷键只保存在这台机器上。",
+  "settings.keybindings.group.navigation": "导航",
+  "settings.keybindings.group.sessions": "会话",
+  "settings.keybindings.group.view": "视图",
   "settings.unavailable.title": "尚未提供",
   "settings.contextMeter.title": "上下文用量表",
   "settings.usage.model": "模型",
@@ -102,6 +125,15 @@ export const ZH_CN: Record<string, string> = {
   "settings.writeTo": "写入到",
   "settings.openConfig": "打开配置文件",
   "settings.close": "关闭设置",
+  "settings.search.label": "搜索设置",
+  "settings.search.placeholder": "搜索设置…",
+  "settings.search.clear": "清除搜索",
+  "settings.search.empty": "没有与“{{query}}”匹配的设置。",
+  "settings.search.results": "设置搜索结果",
+  "settings.breadcrumbs": "面包屑导航",
+  "settings.savvy.title": "Savvy",
+  "settings.savvy.toggleLabel": "启用 Savvy 计算机操作（实验性）",
+  "settings.savvy.statusDisabled": "Savvy 已禁用。",
   // General rows
   "settings.preset.title": "智能体预设",
   "settings.preset.label": "新会话默认使用",
@@ -189,6 +221,8 @@ export const ZH_CN: Record<string, string> = {
   "sidebar.plugins": "插件",
   "sidebar.mcp": "MCP",
   "sidebar.issues": "问题",
+  "sidebar.notifications": "通知",
+  "sidebar.tasks": "任务管理器",
   "sidebar.wiki": "仓库 Wiki",
   "sidebar.settings": "设置",
   "sidebar.projects": "项目",
@@ -1154,6 +1188,7 @@ export const ZH_CN: Record<string, string> = {
   "session.saveName": "保存会话名称",
   "session.cancelRename": "取消重命名会话",
   "session.open": "打开会话 {{title}}",
+  "session.openInNewWindow": "在新窗口中打开",
   "session.actionsFor": "{{title}} 的会话操作",
   "session.actions": "{{title}} 的操作",
   "session.status.idle": "空闲",
@@ -1736,6 +1771,44 @@ export const ZH_CN: Record<string, string> = {
   "notifications.dismiss": "忽略 {{title}}",
   "notifications.dismissShort": "忽略",
   "notifications.empty": "暂无待处理项。审批和运行更新会显示在这里。",
+  "notifications.inbox.actionError": "无法更新通知。",
+  "notifications.inbox.cancel": "取消",
+  "notifications.inbox.clearAll": "全部清除",
+  "notifications.inbox.clearConfirm": "全部清除",
+  "notifications.inbox.clearConfirmBody": "要清除本机记录的全部 {{count}} 条通知吗？此操作无法撤销。",
+  "notifications.inbox.clearConfirmTitle": "清除全部通知？",
+  "notifications.inbox.clearSearch": "清除搜索",
+  "notifications.inbox.description": "审批、已完成的运行和错误都记录在本机。所有内容都保留在本地。",
+  "notifications.inbox.droppedMany": "读取存储时丢弃了 {{count}} 条损坏的通知记录。",
+  "notifications.inbox.droppedOne": "读取存储时丢弃了 1 条损坏的通知记录。",
+  "notifications.inbox.empty": "本机记录的审批、已完成的运行和错误会显示在这里。",
+  "notifications.inbox.emptyTitle": "暂无通知",
+  "notifications.inbox.error": "无法从本地存储读取通知。",
+  "notifications.inbox.errorTitle": "无法读取通知",
+  "notifications.inbox.filters": "筛选通知",
+  "notifications.inbox.link.file": "文件",
+  "notifications.inbox.link.fileLower": "文件",
+  "notifications.inbox.link.session": "会话",
+  "notifications.inbox.link.sessionLower": "会话",
+  "notifications.inbox.loading": "正在读取通知…",
+  "notifications.inbox.markAllRead": "全部标为已读",
+  "notifications.inbox.markRead": "标为已读",
+  "notifications.inbox.markReadFor": "标为已读：{{title}}",
+  "notifications.inbox.markUnread": "标为未读",
+  "notifications.inbox.markUnreadFor": "标为未读：{{title}}",
+  "notifications.inbox.noMatches": "请尝试其他筛选条件或搜索词。",
+  "notifications.inbox.noMatchesTitle": "没有匹配的通知",
+  "notifications.inbox.offline": "目前无法读取本地通知存储。",
+  "notifications.inbox.offlineTitle": "通知处于离线状态",
+  "notifications.inbox.openLink": "打开{{kind}}：{{title}}",
+  "notifications.inbox.refresh": "刷新",
+  "notifications.inbox.refreshing": "正在读取…",
+  "notifications.inbox.resetFilters": "清除筛选",
+  "notifications.inbox.retry": "重试",
+  "notifications.inbox.search": "搜索通知",
+  "notifications.inbox.searchPlaceholder": "搜索通知",
+  "notifications.inbox.title": "通知",
+  "notifications.inbox.unreadCount": "{{count}} 条未读",
   "notifications.list": "通知列表",
   "notifications.markAllRead": "全部标为已读",
   "notifications.open": "打开 {{title}}",
@@ -1898,7 +1971,9 @@ export const ZH_CN: Record<string, string> = {
 
 function readLocale(): Locale {
   try {
-    const stored = localStorage.getItem(STORAGE_KEY);
+    // "Unset" follows the OS; "set" is whatever the user picked, validated
+    // by the desktop settings schema.
+    const stored = readStoredSetting<string>("locale");
     if (stored && LOCALES.some((locale) => locale.value === stored)) {
       return stored as Locale;
     }
@@ -1913,7 +1988,7 @@ function readLocale(): Locale {
 
 export function setLocale(locale: Locale): void {
   try {
-    localStorage.setItem(STORAGE_KEY, locale);
+    writeSetting("locale", locale);
   } catch {
     // The session still honours the choice.
   }

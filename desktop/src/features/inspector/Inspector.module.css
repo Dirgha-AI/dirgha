@@ -327,6 +327,13 @@
   background: var(--surface-sidebar);
 }
 
+.treeRow {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+}
+
+.fileTree .treeRow > .treeEntry,
 .fileTree button {
   display: flex;
   width: 100%;
@@ -338,6 +345,20 @@
   color: var(--text-secondary);
   font: var(--text-xs) var(--font-ui);
   text-align: left;
+}
+
+.fileTree .treeRow > .treeEntry {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.fileTree .treeWindowAction {
+  width: 28px;
+  min-width: 28px;
+  flex: 0 0 auto;
+  justify-content: center;
+  padding: 0;
+  color: var(--text-tertiary);
 }
 
 .fileTree button:hover:not(:disabled) {

@@ -212,7 +212,7 @@ export class LspServerManager {
 
     let proc: SpawnedProcess;
     try {
-      proc = this.options.adapter.spawn({
+      proc = await this.options.adapter.spawn({
         command: config.command,
         args: [...config.args],
         cwd: this.options.workspaceRoot,

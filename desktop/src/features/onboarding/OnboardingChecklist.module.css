@@ -169,6 +169,10 @@
     flex-wrap: wrap;
   }
 
+  .copy {
+    flex: 1 1 calc(100% - 34px);
+  }
+
   .action {
     margin-left: 32px;
   }

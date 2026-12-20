@@ -27,6 +27,7 @@ import { type Draft, emptyDraft, connectionMutation } from "./connectionDraft";
 import { ProtocolSettings } from "./ProtocolSettings";
 import { ConnectionProbe } from "./ConnectionProbe";
 import { ProviderLogin } from "./ProviderLogin";
+import { SETTINGS_ANCHORS } from "./settingsAnchors";
 import styles from "./ConnectionSettings.module.css";
 
 interface ConnectionSettingsProps {
@@ -279,7 +280,7 @@ export function ConnectionSettings({
   };
 
   return (
-    <section className={styles.section} aria-labelledby="connections-title">
+    <section id={SETTINGS_ANCHORS.providers} className={styles.section} aria-labelledby="connections-title">
       <header className={styles.heading}>
         <div>
           <p>{t("settings.connections.step", "Step 1 · Connect a provider")}</p>

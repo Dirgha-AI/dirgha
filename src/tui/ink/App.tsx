@@ -20,6 +20,7 @@ import { randomUUID } from "node:crypto";
 import { Static } from "ink";
 import type { Message } from "../../kernel/types.js";
 import type { EventStream } from "../../kernel/event-stream.js";
+import { TurnDiffTracker } from "../../diff/last-turn.js";
 import { appendAudit } from "../../audit/writer.js";
 import { maybeCompact } from "../../context/compaction.js";
 import { contextWindowFor, resolveModelAlias } from "../../intelligence/prices.js";
@@ -213,6 +214,7 @@ export function App(props: AppProps): React.JSX.Element {
   const interruptMsgRef = React.useRef<string | null>(null);
   const pendingModelRef = React.useRef<string | null>(null);
   const sessionRef = React.useRef<Session | null>(null);
+  const turnDiffTrackerRef = React.useRef(new TurnDiffTracker());
   const loopDetectorRef = React.useRef<LoopDetector>(new LoopDetector());
   // Tracks whether the model has produced its first response in this
   // session. The system prompt includes a one-line `[session-title]`
@@ -666,6 +668,7 @@ export function App(props: AppProps): React.JSX.Element {
   React.useEffect(() => {
     const unsub = props.events.subscribe((ev) => {
       if (ev.type === "agent_start") {
+        turnDiffTrackerRef.current.beginTurn();
         turnStartRef.current = Date.now();
         turnUsageRef.current = null;
         lastRequestUsageRef.current = null;
@@ -673,6 +676,8 @@ export function App(props: AppProps): React.JSX.Element {
         setLiveOutputTokens(0);
         setLiveDurationMs(0);
         setThinkingStreaming(false);
+      } else if (ev.type === "tool_exec_end") {
+        turnDiffTrackerRef.current.record(ev.metadata);
       } else if (ev.type === "thinking_start") {
         setThinkingStreaming(true);
       } else if (ev.type === "thinking_end") {
@@ -699,6 +704,7 @@ export function App(props: AppProps): React.JSX.Element {
           outputTokens: ev.outputTokens ?? 0,
         };
       } else if (ev.type === "agent_end") {
+        turnDiffTrackerRef.current.endTurn();
         // Commit a per-turn usage footer into the transcript. Usage is only
         // reported when a provider actually emitted a `usage` event; when it
         // did not, formatTurnFooter renders explicit unknowns instead of 0.
@@ -1119,6 +1125,8 @@ export function App(props: AppProps): React.JSX.Element {
           getProviderForModel: (m: string) => props.providers.forModel(m),
           getRoleModels: () => props.config.roleModels ?? {},
           getSummaryModel: () => props.config.summaryModel,
+          getLastTurnDiff: () => turnDiffTrackerRef.current.getLastTurn(),
+          getCwd: () => props.cwd,
           submitPrompt: (prompt: string) => setInput(prompt),
         };
         void (async () => {

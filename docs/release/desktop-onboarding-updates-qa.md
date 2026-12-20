@@ -1,9 +1,10 @@
 # Desktop onboarding, updates and QA matrix (D15)
 
-Status: implemented as DOM-level feature modules and tests. PNG screenshots
-are **not** produced in this environment, because there is no browser or
-Electron/Tauri harness here and jsdom has no renderer. The matrix records
-DOM results as JUnit/JSON instead and says so in its report.
+Status: implemented as DOM-level feature modules and tests, with the
+checklist mounted in the App shell. Rendered PNG screenshots are produced by
+`desktop/scripts/desktop-screenshots.mjs` (real `App` shell + fake runtime in
+headless Chromium) at 320x800, 768x1024 and 1440x900; see
+`docs/desktop/VISUAL-EVIDENCE.md` and `docs/validation/screenshots/desktop/`.
 
 ## Onboarding checklist
 
@@ -31,8 +32,10 @@ The fresh-profile-to-first-turn journey is exercised end to end in
 `desktop/src/e2e/desktopJourneys.test.tsx` with a fake first-run backend that
 refuses a Turn until a provider and workspace exist.
 
-Mounting the checklist in the App shell is a separate layout change; the
-component is self-contained and takes injectable storage and callbacks.
+The checklist is mounted in `desktop/src/App.tsx` as an in-flow dock above
+the thread viewport (never a modal), with live signals for provider,
+workspace and first-turn completion and persisted skip/progress in
+`localStorage`. App-shell mounting tests live in `desktop/src/App.test.tsx`.
 
 ## Update channel
 
@@ -93,14 +96,14 @@ CI: `.github/workflows/desktop-qa-matrix.yml` runs the typecheck, the DOM e2e
 journeys and the matrix on every desktop pull request, and uploads the
 JUnit/JSON report.
 
-### What the matrix does not prove
+### What the DOM matrix does not prove
 
-jsdom has no layout engine, so it cannot prove pixel overflow, clipping,
-stacking or visual regressions. The report records
-`visualEvidence.screenshots: false` with the reason. A full PNG matrix at
-320/768/1440 needs a real browser (Playwright) or Electron harness on a host
-that has one; `desktop/playwright.config.ts` already defines the browser and
-native projects when that harness is available.
+jsdom has no layout engine, so the JUnit/JSON DOM matrix alone cannot prove
+pixel overflow, clipping, stacking or visual regressions. The rendered PNG
+matrix at 320/768/1440 is produced separately by
+`desktop/scripts/desktop-screenshots.mjs` in headless Chromium and lives in
+`docs/validation/screenshots/desktop/` with the honesty note in
+`docs/desktop/VISUAL-EVIDENCE.md`.
 
 ## Desktop DOM e2e suite
 

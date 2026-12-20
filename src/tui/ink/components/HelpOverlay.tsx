@@ -44,7 +44,7 @@ function inferGroup(name: string): string {
   if (['session', 'resume', 'history', 'compact', 'memory'].includes(name)) return 'session';
   if (['fleet', 'mode'].includes(name)) return 'fleet';
   if (['model', 'models', 'theme', 'config', 'status', 'init'].includes(name)) return 'config';
-  if (['skills', 'cost'].includes(name)) return 'tools';
+  if (['skills', 'cost', 'diff'].includes(name)) return 'tools';
   return 'other';
 }
 

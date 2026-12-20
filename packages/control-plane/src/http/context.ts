@@ -9,6 +9,7 @@ import type { AlertEvaluator } from "../observability/alerts.ts";
 import type { MetricsRegistry } from "../observability/metrics.ts";
 import type { PushTokenStore } from "../push/store.ts";
 import type { Router } from "./router.ts";
+import type { PairingDeps } from "../pairing/service.ts";
 
 export interface AppContext {
   config: AppConfig;
@@ -16,6 +17,8 @@ export interface AppContext {
   events: EventBus;
   router: Router;
   now(): Date;
+  /** Mobile-pairing overrides (store, session port, push adapter, logger). */
+  pairing?: PairingDeps;
   /**
    * Device push-token registry. Defaults to a process-local in-memory store
    * when a deployment does not inject a durable one.

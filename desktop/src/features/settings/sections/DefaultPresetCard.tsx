@@ -9,6 +9,7 @@ import { useEffect, useState } from "react";
 
 import type { AgentPresetEntry, SettingsSnapshot } from "../../../generated/app-server";
 import type { SettingsSectionProps } from "../settingsSections";
+import { SETTINGS_ANCHORS } from "../settingsAnchors";
 import { useTranslation } from "react-i18next";
 import styles from "../../management/ManagementWorkspace.module.css";
 import { presetTrustLabel } from "../../presets/presetPresentation";
@@ -70,7 +71,7 @@ export function DefaultPresetCard({
   };
 
   return (
-    <section className={styles.formCard}>
+    <section id={SETTINGS_ANCHORS.defaultPreset} className={styles.formCard}>
       <header>
         <div>
           <h2>{t("settings.preset.title", "Agent preset")}</h2>

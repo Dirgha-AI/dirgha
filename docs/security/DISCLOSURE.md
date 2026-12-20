@@ -25,7 +25,7 @@
 
 | Version line | Status (per this repository) |
 |---|---|
-| Current release (see `CHANGELOG.md`: `2.1.15`, 2026-12-16) | **Supported.** Security fixes ship here. Release artefacts are the npm package, cross-platform native-host binaries and the WASM gate, each with SHA-256 checksums, SBOMs and keyless signatures (`.github/workflows/publish.yml`). |
+| Current release (see `CHANGELOG.md`: `2.2.3`, 2026-12-19) <!-- claim: version=2.2.3 --> | **Supported.** Security fixes ship here. Release artefacts are the npm package, cross-platform native-host binaries and the WASM gate, each with SHA-256 checksums, SBOMs and keyless signatures (`.github/workflows/publish.yml`). |
 | Older `2.1.x` releases (see `CHANGELOG.md`) | **No separate support window is published in this tree.** The repository documents fixes on the current release and does not promise backports to older releases. If you cannot upgrade, say so in the report and state the exact version you are on; maintainers will confirm whether your build is affected. |
 | Source builds (`npm ci && npm run build` from a checkout instead of the npm release) | Supported **only** at a tagged release commit. Builds from untagged commits are not covered by the release verification (checksum / SBOM / signature pipeline) and should be treated as unsupported for security purposes. (`README.md` "Install".) |
 | Anything outside this repository (forks, unofficial mirrors) | Not covered by this policy. |

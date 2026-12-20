@@ -20,6 +20,38 @@
   instead of `"unknown"`, staying honestly unknown when usage is not reported.
   `requestStreamUsage` / `DIRGHA_GATEWAY_REQUEST_STREAM_USAGE` optionally asks
   OpenAI streaming upstreams for usage.
+- **Desktop app-server additions for merged desktop features:** local
+  `git/worktree/list` lists every registered worktree of a workspace (path,
+  branch, base branch, ahead/behind, dirty flag), including worktrees without
+  sessions; git runs argv-only with `safe_git_options`, timeouts, workspace
+  root validation and typed errors. The `editor` settings root now accepts and
+  persists `editor.inlineCompletions` (enabled, debounceMs, latencyBudgetMs,
+  maxTokens) and `editor.nextEdit` (enabled, latencyBudgetMs), default off,
+  with strict schema validation and clear unknown-key errors. Local
+  `telemetry/consent/get` and `telemetry/consent/set` persist a versioned
+  machine-local telemetry consent record (enabled, payloadVersion, timestamp),
+  default off and fail-closed on malformed or stale records; the app server
+  sends no telemetry (the desktop owns the sender). Protocol schema and
+  generated types, method inventory, and `docs/PROTOCOL.md` updated.
+- Desktop App shell now mounts the first-run onboarding checklist as an
+  in-flow, non-blocking dock with persisted progress/skip driven by live
+  provider, workspace and first-turn signals; the Updates card stays reachable
+  through the Settings dialog with an App-shell test.
+- Desktop rendered screenshot harness (`desktop/scripts/desktop-screenshots.mjs`)
+  mounts the real `App` against a deterministic fake runtime in headless
+  Chromium via Playwright and writes 24 PNGs at 320x800, 768x1024 and 1440x900
+  under `docs/validation/screenshots/desktop/` (onboarding, chat/thread, plan
+  review, artifacts, notifications settings, settings/updates, control plane,
+  offline evidence), plus `docs/desktop/VISUAL-EVIDENCE.md` and a PNG
+  validation test. The script skips cleanly when Chromium is missing.
+
+- **Desktop task/agent manager (DESK-14):** a Task manager destination lists
+  agent tasks across all open workspace roots, grouped by root, with status,
+  target worktree/branch, model, token total and last activity; spawn, stop and
+  attach run through an injectable runner over the existing agent CLI transport,
+  and per-task state persists locally (`dirgha.desktop.taskManager.v1`).
+- **Desktop 3-width manager DOM tests:** task manager coverage at 320, 768 and
+  1440 px.
 
 - Gateway observability (`src/gateway/observability/`): per-tenant rate limits
   and token/USD budgets (fixed window with cleanup, injectable clock, fail
@@ -33,9 +65,33 @@
   via options or `DIRGHA_TENANT_BUDGETS` / `DIRGHA_MODEL_PRICES`; the proxy
   records usage for completed non-streaming responses and metering-only entries
   (unknown token counts) for streaming.
+- **Desktop shell integration journeys:** added five end-to-end jsdom journeys
+  under `desktop/src/e2e/` that drive the real `<App>` shell and routing over
+  fake app-server/control-plane/native-host clients: scope → identity → local
+  sign-out, extension manifest install → capability prompt → enable/disable,
+  worktree lanes → session switch → nested session tree, automation create/run
+  → repo wiki read, and telemetry opt-in/preview/opt-out → handoff export/import
+  → continuation Session. Widths vary across 320/768/1440px. The SSO journey is
+  left out until its sign-in panel is mounted in the shell.
 
 ### Changed
 
+- Aligned the Savvy surface bridge (`src/savvy/`) with the engine's real local
+  task API (Dirgha-AI/savvy#21, `docs/task-api.md`). The HTTP adapter now
+  speaks the documented `/task/...` routes (`start`, `status`, `pause`,
+  `resume`, `stop`, `inject`, `respond`, `request-input`, `events`,
+  `events/stream`, `screenshots`, `action`, `approval`) with strict
+  snake_case request bodies, tolerant reads, 0600 token-file auth re-read per
+  request, loopback-only binding, `Last-Event-ID` SSE resume and typed engine
+  error codes (`unauthorized`, `invalid_token_file`, `task_not_found`,
+  `task_exists`, `invalid_transition`, `approval_required`, `gate_block`,
+  `screenshot_unsupported`, …). The process adapter uses the real CLI flags
+  (`task start --goal`, `--task-id`, `--message`, `--request-id`) and maps
+  the engine's JSON stderr codes. `src/savvy/__tests__/contract.test.ts` pins
+  the TS route table and error-code union to a fixture copied from
+  `docs/task-api.md`, and `docs/savvy/SURFACES.md` now states the honest
+  limits (dry-run default, metadata-only screenshots, process-local
+  approvals, `target` validated locally).
 - Neutralised competitor names in shipped Dirgha-authored paths to satisfy the
   neutral-name release gate (`scripts/release/check-competitor-names.mjs`):
   rewrote product references in Rust doc comments (`crates/dirgha-core/src/host.rs`,
@@ -82,6 +138,14 @@
 
 ### Fixed
 
+- **Desktop version alignment (DESK-33):** `desktop/package.json`,
+  `desktop/package-lock.json` and the desktop README now report 2.2.3 to match
+  the root package, with a consistency test that fails on drift.
+- **E2E harness env cleanup (DESK-34):** harness-owned variables migrated to the
+  current `DIRGHA_*` prefix with a TypeScript/Node/Python compatibility shim
+  that still accepts the legacy `DEEPCODE_*` names; the upstream app-server
+  runtime home contract variables are unchanged and covered by tests.
+
 - Desktop Session resume: the conversation transcript and its deciding Turn's
   `Goal complete` outcome now render synchronously with the restored Session
   instead of waiting behind a lazy-loaded Suspense fallback. The Goal rail
@@ -99,6 +163,30 @@
 
 ### Added
 
+- **Capacitor App plugin and native deep-link config:** declared `@capacitor/app`
+  `^7.1.2` (MIT) alongside the pinned Capacitor 7 core packages, tightened
+  `mobile/www/adapters.ts` so a detected Capacitor App plugin must expose
+  `getLaunchUrl`/`addListener` (otherwise the browser adapter is used without
+  throwing), and added tests for fake-plugin listener registration/removal plus
+  malformed/throwing bridges. Added `docs/mobile/NATIVE-DEEPLINKS.md` with the
+  exact Android `VIEW` intent-filter and iOS `CFBundleURLTypes` snippets for
+  the `dirgha://` scheme (native projects are generated, not committed) and
+  extended `mobile/scripts/verify-config.test.mjs` to validate the app id,
+  https-only server config, `@capacitor/app` pin and deep-link docs. Native
+  builds and on-device link delivery remain unverified in this repository.
+- **Desktop notification inbox:** a standalone Notifications destination lists
+  the local notification records with kind, read/unread state, timestamp and
+  body preview, plus filters (all, unread, approvals, run finished, errors),
+  search, mark read/unread, dismiss one, and clear-all behind a confirmation.
+  The view reads and mutates through an injectable `NotificationInboxClient`;
+  the app adapter wraps the existing notifications controller, and the
+  durable store validates each record on read (corrupt entries are dropped and
+  counted), caps the persisted list at 50 entries dropping the oldest read
+  entries first, and reports an honest offline state when storage is
+  unavailable. Rows are keyboard navigable (arrows, Home/End, Enter opens,
+  Delete dismisses) and deep-link to the related session or file when the
+  payload carries one. New modules under
+  `desktop/src/features/notifications/inbox/`.
 - **Desktop editor LSP client:** go-to-definition (F12 / Cmd-click),
   references panel (Shift+F12) and document/workspace symbol quick pick
   (Ctrl/Cmd+Shift+O) in the desktop Files editor. JSON-RPC 2.0 client over an
@@ -148,6 +236,18 @@
   English source defaults for these surfaces: identical key sets, placeholder
   parity, no empty values, and no untranslated copies outside a documented
   proper-noun allowlist.
+- **Desktop window target hydration (DESK-27 follow-up):** a newly opened
+  native window now reads the target persisted for its host label from the
+  window-layout snapshot and hydrates the shell on launch — a Session becomes
+  the active Session and a file opens in the inspector workbench, while a
+  missing, corrupt or unopenable target falls back to home without disturbing
+  the existing recentring logic. Switching Session or file inside the window
+  writes the new target back so the next launch reopens the last thing shown.
+  The file tree gains a per-file "Open in new window" action wired to the
+  existing open-in-new-window hook (`open({ kind: "file", path })`) with
+  focus dedupe and the single-window disabled reason. `WindowPlatform` adds an
+  optional `currentWindowLabel()` seam implemented by both the Tauri and
+  single-window web adapters; no new runtime dependencies.
 - **Desktop next-edit suggestions:** opt-in inline next-edit prediction on
   top of the editor workbench. A pure deterministic ranker scores candidate
   locations from recent diff hunks (identifier matches, renames, import ->
@@ -414,6 +514,18 @@
   schedule hook (off by default; `dirgha digest schedule status|enable|disable`)
   and `docs/CHIEF-OF-STAFF.md`.
 
+- **Desktop keyboard shortcuts and one settings schema.** Settings now has a
+  Keyboard shortcuts page: a searchable command list, the chord currently in
+  force, key capture (press the combination rather than typing it), duplicate
+  detection that warns and refuses to store, an explicit refusal of chords the
+  operating system owns, and per-command and global reset. Remaps are honoured
+  by the palette, the sidebar, transcript cycling and the new shell dispatcher.
+  Every desktop preference (appearance, locale, composer, transcript, agent
+  polling, notifications including quiet hours, keybindings) is now declared
+  once in `desktop/src/app/settings/schema.ts` — key, type, default,
+  validation, section and legacy key — and is persisted through one validated
+  envelope; pre-schema storage keys are migrated on first read.
+
 - **Desktop SSO (DESK-28):** an OpenID Connect authorization-code flow with
   PKCE, state and nonce validation, a single-use loopback redirect listener
   behind an injectable platform adapter, token exchange and JWKS signature
@@ -424,6 +536,23 @@
   tokens), so the flow is proven without a live provider or credentials.
   `desktop/src/features/auth/`, docs in `docs/release/desktop-sso-oidc.md`.
 
+- **Native Tauri bridges for LSP, extensions and SSO:** the desktop features
+  that previously failed closed now have their three native commands wired.
+  The **LSP bridge** (`lsp.rs`) spawns, writes and kills a language server by
+  argv only — no shell — against a Rust-side allowlist of server commands by
+  language, confines the working directory, streams stdout/stderr/exits to the
+  renderer with bounded stderr, and group-kills on window close; the renderer
+  cannot run an arbitrary binary. The **extension registry bridge**
+  (`extensions.rs`) backs the `extension_registry` command with list / install
+  / enable / disable / update / remove over a local directory under the app
+  data dir: manifests are validated, capabilities are diffed before an enable,
+  writes are atomic, and every path is jailed under the registry. The **SSO
+  bridge** (`sso.rs`) opens the authorization URL in the OS browser (`http(s)`
+  only) and binds a single-use loopback listener on `127.0.0.1` that returns
+  the callback once, refuses a replay, and honours a time budget and cancel.
+  Thin desktop adapters wire `SsoPlatform` (`desktopSsoPlatform.ts`) and the
+  LSP `ProcessAdapter` (`desktop/src/features/lsp/`), each failing closed with
+  a reason when no Tauri host is present.
 - Desktop follow-up cards: after a Turn finishes, the composer offers two to
   four contextual prompts ("Add tests", "Explain the diff", "Open changed
   file", "Diagnose the failure") generated by an injectable
@@ -1640,6 +1769,283 @@ and sound alerts. Evidence artifacts live in `docs/validation/evidence/cli/`
 
 - Targeted vitest suites for offline, onboarding, clean mode, and `/connect`
   plus root `tsc --noEmit` pass.
+
+## [Unreleased]
+
+### Added
+
+- CLI diff review surface: `/diff [working|branch|last-turn]` with automatic
+  split/unified layout (split only at >= 100 columns), file tree with per-file
+  hunks, word wrap (`--wrap` / `--no-wrap`), viewport-aware truncation, and
+  honest empty states. Collection is strictly read-only (argv-based git calls
+  with `--no-optional-locks`, no file writes or git mutations).
+- Last-turn diff tracking from file-edit tool metadata (`TurnDiffTracker`),
+  surfaced by `/diff last-turn` and honestly empty when no edits were recorded.
+- Resize-safe Ink `DiffView` component reading live terminal dimensions during
+  render; deterministic plain-text renderer with ANSI/control stripping.
+- Documentation in `docs/CLI-DIFF.md`.
+
+### Verified
+
+- Golden snapshots for the diff renderer at 80x24 (unified) and 120x40
+  (split); layout fallback, word wrap, clean/empty/error states, large-diff
+  truncation, and ANSI sanitization covered by targeted tests.
+- Resize-storm tests assert complete, correctly-sized frames with no torn,
+  blank-content, or stale-layout renders; read-only test asserts the repository
+  tree, `.git/index`, and `git status` are byte-for-byte unchanged after
+  running all scopes.
+- Targeted vitest suites and root `tsc --noEmit` pass.
+- CLI accessibility and themes: named `default`, `high-contrast-light`,
+  `high-contrast-dark`, `colorblind-safe` and `monochrome` themes with
+  semantic colour tokens, selectable via `--theme`, `DIRGHA_THEME` or the
+  `theme` config key; `NO_COLOR` and `TERM=dumb` suppress ANSI colour.
+- Plain / screen-reader mode (`--plain`, `screenReaderMode`,
+  `DIRGHA_PLAIN`, `DIRGHA_SCREEN_READER`, `TERM=dumb`): linear ASCII
+  output with no ANSI escapes, spinner frames, box drawing or alternate
+  screen, and canonical line input for assistive technology.
+- Reduced motion (`reducedMotion`, `DIRGHA_REDUCED_MOTION`) stops spinner
+  frame animation; keyboard hints in interactive mode and `--help`.
+
+### Verified
+
+- WCAG contrast-ratio tests for every named accessibility theme (AAA for
+  high-contrast, AA elsewhere), colour-suppression tests for
+  `NO_COLOR` / `TERM=dumb` / plain mode, and plain-renderer tests asserting
+  no ANSI, braille spinner frames, box drawing or alternate-screen codes.
+
+### Docs
+
+- `docs/CLI-A11Y-THEMES.md` documents themes, colour suppression, plain
+  mode, reduced motion and the keyboard reference.
+
+## [Unreleased] - 2026-12-19
+
+### Added
+
+- Mobile approval push round-trip (M7) in `mobile/src/approvals/`: allowlisted
+  deep-link parsing and routing to the approval sheet (unknown scheme/host,
+  malformed ids and credential-bearing links rejected); accessible 320px-first
+  sheet markup with a live region, described hint and two-step confirm for
+  approve and deny; injectable biometric step-up boundary that is required for
+  approve and reports an honest unavailable state; idempotent decide that
+  reuses one key across double taps, 401 re-auth, retries and offline replay,
+  with 409 refresh, 410/expiry handling, optimistic state and rollback; SSE ack
+  tracking with incremental frame parsing, event de-duplication and timeout
+  refresh; offline outbox with TTL, backoff and conflict handling.
+- Docs: `docs/mobile-approvals.md`; 320px sheet evidence at
+  `mobile/evidence/approval-sheet-320.png` rendered by
+  `mobile/scripts/render-approval-sheet.mjs`.
+
+### Verified
+
+- `cd mobile && npm test` -> 67/67 pass; `npm run typecheck` -> 0 errors.
+
+## [Unreleased] - 2026-12-19
+
+### Added
+
+- Desktop Settings search and navigation: cross-section index over section
+  labels, card descriptions, keywords, and setting keys with grouped
+  combobox/listbox results, arrow/Enter navigation, explicit empty state,
+  breadcrumbs, and `#settings/<section>[/<anchor>]` deep links. `Ctrl/Cmd+,`
+  opens Settings from anywhere and `/` focuses search unless typing in a
+  control. Searching `savvy` lands on and highlights the Savvy card in
+  General; searching `policy` lands on the Policy section's honest
+  "Not available yet" placeholder.
+- Desktop settings search unit and component tests covering the index,
+  deep-link parsing, keyboard shortcuts, ARIA roles, empty state, and
+  Savvy/Policy navigation.
+
+### Verified
+
+- Targeted desktop vitest suites for Settings search, keyboard helpers,
+  Settings dialog, Savvy settings, and the App-level Settings shortcut
+  pass; `cd desktop && npx tsc --noEmit` passes.
+- Settings search responsive screenshots at 320 / 768 / 1440 widths remain
+  for the evidence pass.
+## [Unreleased]
+
+Mobile pairing and device management (M8): a QR/deep-link pairing flow with a
+single-use, TTL-bound server-side code, trusted-device naming, and revoke that
+ends the device session and its push registration.
+
+### Added
+
+- Control plane `src/pairing`: `POST /api/v1/pairing/codes` (authenticated,
+  CSRF-protected) mints a 120-second single-use code and returns the deep link
+  once; `POST /api/v1/pairing/redeem` spends it into a session and a paired
+  device; `GET/PATCH/DELETE /api/v1/mobile/devices` list, rename and revoke.
+  Only the SHA-256 of the code's secret half is stored, the secret is compared
+  in constant time, replays and races are rejected, and redeem is rate-limited
+  per client with a per-code attempt lock.
+- `PairingStore` and `PushRegistrationPort` interfaces (`RepositoryPairingStore`
+  is the shipped store, push defaults to an honest no-op until the push slice
+  lands `unregister`), with a SQLite migration for `pairing_codes` and
+  `paired_devices`.
+- Mobile `src/pairing`: deep-link protocol, QR-display port, injectable
+  barcode-scanner flow with instrumentation that never carries the code,
+  redeem/list/rename/revoke client with failure mapping, secure-session vault
+  port, and trusted-device naming.
+- Docs: `docs/architecture/MOBILE-PAIRING.md`.
+
+## [Unreleased] - 2026-12-19
+
+Mobile hardening and iOS PWA capability gate.
+
+### Added
+
+- Certificate pinning policy with primary + backup pins, release fail-closed on
+  zero or single pins, and an automated rotation drill (`mobile/src/security/cert-pinning.ts`).
+- Privacy-screen controller (blur on inactive/background, screenshot-protection
+  boundary for sensitive screens) with honest unavailable state when no native
+  adapter is installed (`mobile/src/security/privacy-screen.ts`).
+- Secure-storage boundary that rejects plaintext backends and reports
+  unavailable when no Keychain/Keystore backend is installed
+  (`mobile/src/security/secure-storage.ts`).
+- WebView navigation allowlist (HTTPS only, no wildcards, no credentials) and a
+  Capacitor configuration reader for hardening checks.
+- MASVS-oriented checklist with automated secret-in-log/localStorage scanning,
+  config checks and explicit manual items (`mobile/src/security/masvs.ts`).
+- iOS PWA capability gate for Home Screen Web Push (16.4+), Declarative Web
+  Push (18.4+), passkeys, install guidance and inbox fallback
+  (`mobile/src/platform/ios-capability-gate.ts`).
+- Crash-free session metric with 99.5% gate, fixture normalization and an
+  injectable crash reporter adapter (`mobile/src/observability/crash-free.ts`).
+- `docs/SECURITY-HARDENING.md` with rotation runbook, MASVS checklist and the
+  manual iOS device gate.
+
+### Changed
+
+- `mobile/capacitor.config.json` disables cleartext, mixed content and WebView
+  debugging and restricts navigation to `dirgha.ai`; adds `mobile/tsconfig.json`
+  and `mobile/vitest.config.ts`.
+
+### Verified
+
+- `cd mobile && vitest run --config vitest.config.ts` — 7 files, 59 tests pass.
+- `tsc -p mobile/tsconfig.json --noEmit` — 0 errors.
+
+## [Unreleased]
+
+iOS native track (M12, gated optional): the same web bundle as Android, with
+native capabilities behind injectable adapters that report an honest
+unavailable state. No Xcode build is included; TestFlight and store steps are a
+manual checklist.
+
+### Added
+
+- Mobile `src/ios/capability-gate.ts`: pure gate over iOS detection, Home
+  Screen install, Web Push and passkey support plus the M10 evidence facts
+  (approval round-trip p95 < 10s, offline replay >= 99%, biometric step-up
+  verified, measured native need, App Store pre-check). A closed gate returns
+  one honest message per reason and falls back to the approvals inbox.
+- Mobile `src/ios/apns.ts`: APNs registration state machine with denied
+  permission, malformed token rejection, `410-unregistered` /
+  `bad-device-token` / TTL expiry handling, re-registration guidance and
+  token redaction.
+- Mobile `src/ios/biometrics.ts`: Face ID / Touch ID step-up with required,
+  unavailable, retryable lockout/denial and policy-gated device-passcode
+  fallback; it never approves without a successful authentication.
+- Mobile `src/ios/qr-pairing.ts`: pairing payload parser (`dirgha://` and
+  https links), injectable camera port with manual-entry fallback, single
+  camera stop on every exit path, and instrumentation that never carries the
+  code.
+- Mobile `src/ios/voiceover.ts`: accessibility trees and focus order for the
+  approval sheet, inbox, pairing and push-permission flows, with an audit for
+  labels, roles, hints, live regions and document-order focus.
+- Mobile `src/ios/bundle-contract.ts`: asserts one Capacitor config, one
+  `webDir`, one entry document and no platform branching outside the
+  capability adapters.
+- Mobile `src/ios/push-latency.ts`: nearest-rank p50/p95/max from recorded
+  push round-trip samples with the strict p95 < 10s gate and pass/fail
+  fixtures.
+- `mobile/IOS-BUILD.md`: gate logic, adapter contracts, VoiceOver pass and the
+  TestFlight / App Store smoke checklist with what is not automatable.
+- `mobile/tsconfig.json` and mobile `test` / `typecheck` scripts; 61 tests in
+  `mobile/test/` run on Node's built-in test runner with type stripping.
+
+## [Unreleased]
+
+Mobile observability and Android GA gates (M11).
+
+### Added
+
+- `mobile/src/observability`: injectable crash/error reporter with explicit
+  consent, recursive PII redaction (e-mail, phone, bearer/API tokens, JWTs,
+  home paths, credential-named keys), bounded breadcrumbs with capped payloads,
+  a per-session event budget and an honest unavailable sink by default.
+- Activation funnel counters over a fixed stage list with opaque session ids
+  and PII-free snapshots.
+- Release gates over session fixtures: crash-free >= 99.5% and ANR < 0.5%
+  (fail-closed on insufficient evidence), push delivery -> ack p95 SLO, and
+  Play staged-rollout decisions that advance through percentage stages, hold on
+  missing evidence or push latency, and latch a halt on a crash/ANR breach.
+- `mobile/src/a11y`: accessible label/role model and audit (missing or
+  ambiguous names, unknown roles, sub-48dp targets, non-announcing status,
+  mislabeled decorative images) with TalkBack/Switch Access expectations as
+  unit tests.
+- Docs: `docs/GA-CHECKLIST.md` (release gates, staged rollout, data safety,
+  privacy, accessibility, device pass).
+
+### Verified
+
+- `cd mobile && npm test` -> 61/61 pass; `npm run typecheck` -> 0 errors.
+
+## [Unreleased]
+
+### Added
+
+- `/loop` schedules a prompt in the current session on an interval or a
+  five-field cron expression, with `list` / `stop <id|all>`, bounded
+  iterations (`--max`, default 100, hard cap 1000), queueing while a turn is
+  busy, and an injectable clock for deterministic tests.
+- Notification boundary (`src/tui/notifications.ts`) with terminal OSC 777 and
+  opt-in desktop sinks, `notifications` config switches and event filters,
+  credential/secret redaction, and approval/agent-end/error bridges.
+- Session tab state machine (`src/tui/session-tabs.ts`): open/switch/close/
+  rename with unique names, active-tab fallback, atomic persistence to
+  `~/.dirgha/session-tabs.json`, and versioned snapshot restore.
+- Declarative plugin manifests (`src/extensions/manifest.ts`) with strict
+  validation, local-manifest install/disable/uninstall, permission gating,
+  and `dirgha plugin <install|list|enable|disable|uninstall|tools>`.
+- MCP server mode (`src/mcp/server.ts`, `dirgha mcp serve`) exposing Dirgha
+  tools over stdio JSON-RPC with tools and resources support, plus client
+  `resources/list` / `resources/read`.
+- Docs: `docs/agent-features.md`.
+
+### Verified
+
+- Agent-feature suites green (loops, notifications, session tabs, plugin
+  manifest/CLI, MCP server fixture and CLI serving); `tsc --noEmit` clean.
+
+## [Unreleased]
+
+### Added
+
+- Freeze-gate tooling (UN11): `scripts/docs-truth.mjs` checks version
+  mentions, local links, tag claims and qualitative claims against the repo
+  (claim/evidence markers plus `docs/claims-allowlist.json`);
+  `scripts/evidence-index.mjs` generates `docs/EVIDENCE-INDEX.md` mapping
+  each doc to its tests and last commit, with an orphan list;
+  `scripts/module-manifest-check.mjs` verifies every module in
+  `profiles/modules.json` has docs and tests or is gated; `docs/FREEZE.md`
+  records the gates and the open owner actions.
+
+### Fixed
+
+- Stale version claims removed: the enterprise stack status line, the GPU
+  market and robotics scope notes no longer pin an old release, and the
+  security disclosure now names the current release (checked by a claim
+  marker).
+- Two tutorial links pointed at `architecture.md` instead of
+  `ARCHITECTURE.md` on case-sensitive filesystems.
+
+### Verified
+
+- `node --test scripts/docs-truth.test.mjs scripts/evidence-index.test.mjs scripts/module-manifest-check.test.mjs`
+  (16 tests), `node scripts/docs-truth.mjs`, `node scripts/evidence-index.mjs --check`,
+  `node scripts/module-manifest-check.mjs` and
+  `npx tsc --noEmit -p tsconfig.json`.
 
 ## [2.2.3] - 2026-12-19
 

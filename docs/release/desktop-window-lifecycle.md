@@ -41,7 +41,19 @@ The decision half lives in `desktop/src/app/window/`, the settings surface in
   quit. The web adapter reports one window and degrades; the Tauri adapter
   lazily imports the window/monitor/process APIs, so a browser import loads
   nothing native. The factory chooses by the shell's IPC globals, the same
-  test `main.tsx` uses.
+  test `main.tsx` uses. `currentWindowLabel()` is an optional seam; the web
+  adapter returns `main` and the Tauri adapter reads the current webview
+  label.
+- **Window target hydration** (`targetHydration.ts`,
+  `features/windows/useWindowTargetHydration.ts`). On launch a window reads
+  only its label's persisted target from the layout snapshot (strict parse,
+  home fallback when missing/corrupt/unknown) and hydrates the shell: a
+  Session becomes active or a file opens in the inspector workbench after a
+  readability check. Switching Session or file inside the window writes the
+  label's target back without rewriting other windows' geometry. The file
+  tree offers a per-file "Open in new window" action over
+  `useOpenInNewWindow` / `WindowLifecycle.open({ kind: "file", path })` with
+  focus dedupe and the web single-window disabled reason.
 - **Settings surface** (`features/windows/WindowsCard.tsx`). Settings >
   General shows the open windows (label, target kind, active/unsaved), Focus
   and Close actions, "Open a new window", and the last-window setting with a
@@ -75,13 +87,12 @@ card at 320/768/1440 plus open/focus/close/last-window flows.
   treats construction as the point of no return, and `quit` uses the process
   plugin's `exit(0)`. A real second window, a real mixed-DPI move and a real
   native quit remain to be smoke-tested in the native harness.
-- The Settings card opens a home window; the sidebar Session menu and the
-  command palette command now call the same manager for per-Session windows
-  (with focus dedupe, the 12-window ceiling and web disabled reasons). The
-  new window's shell does not yet hydrate its selected Session/file from the
-  persisted window target on launch, and the file tree has no "open in new
-  window" entry point yet; both can use `WindowLifecycle.open` next without
-  changing this module.
+- The Settings card opens a home window; the sidebar Session menu, command
+  palette and file tree call the same manager for per-Session/file windows
+  (with focus dedupe, the 12-window ceiling and web disabled reasons). A
+  launched window hydrates its label's persisted Session/file target and
+  persists switches back; file targets reuse the window's existing Session
+  context, so a file target with no selected Session falls back to home.
 - Monitor work areas come from monitor position/size divided by the monitor
   scale factor; a mixed-DPI virtual desktop may need host correction.
 - `recovery.ts` (crash snapshot of windows + roots) and this layout snapshot

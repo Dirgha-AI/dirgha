@@ -10,6 +10,8 @@ export interface McpClient {
   initialize(): Promise<InitializeResult>;
   listTools(): Promise<McpTool[]>;
   callTool(name: string, arguments_: unknown): Promise<McpToolCallResult>;
+  listResources(): Promise<McpResource[]>;
+  readResource(uri: string): Promise<McpResourceContents[]>;
   close(): Promise<void>;
 }
 
@@ -28,6 +30,22 @@ export interface McpTool {
 export interface McpToolCallResult {
   content: Array<{ type: string; text?: string }>;
   isError?: boolean;
+}
+
+/** A resource advertised by an MCP server (resources/list). */
+export interface McpResource {
+  uri: string;
+  name?: string;
+  description?: string;
+  mimeType?: string;
+}
+
+/** One entry of a resources/read reply. */
+export interface McpResourceContents {
+  uri: string;
+  mimeType?: string;
+  text?: string;
+  blob?: string;
 }
 
 /** Default per-request JSON-RPC timeout: 30 s. */
@@ -116,6 +134,21 @@ export class DefaultMcpClient implements McpClient {
       name,
       arguments: arguments_,
     });
+  }
+
+  async listResources(): Promise<McpResource[]> {
+    const result = await this.request<{ resources: McpResource[] }>(
+      "resources/list",
+    );
+    return result.resources ?? [];
+  }
+
+  async readResource(uri: string): Promise<McpResourceContents[]> {
+    const result = await this.request<{ contents: McpResourceContents[] }>(
+      "resources/read",
+      { uri },
+    );
+    return result.contents ?? [];
   }
 
   async close(): Promise<void> {

@@ -82,9 +82,17 @@ const initialState: CodeWorkbenchState = {
   testError: null,
 };
 
+export interface CodeWorkbenchOptions {
+  /** A file to open once the Session is ready (window target hydration). */
+  initialFile?: string | null;
+  /** Called when the active editor file changes, including closing a tab. */
+  onActiveFileChange?: (path: string | null) => void;
+}
+
 export function useCodeWorkbench(
   runtime: ClientRuntime,
   thread: Thread | null,
+  options: CodeWorkbenchOptions = {},
 ): CodeWorkbenchController {
   const [state, setState] = useState(initialState);
   const threadId = thread?.id ?? null;
@@ -92,6 +100,9 @@ export function useCodeWorkbench(
   const activeThreadId = useRef<string | null>(threadId);
   const refreshGeneration = useRef(0);
   const workspaceGeneration = useRef(0);
+  const openedInitialRef = useRef<string | null>(null);
+  const onActiveFileChangeRef = useRef(options.onActiveFileChange);
+  onActiveFileChangeRef.current = options.onActiveFileChange;
   activeThreadId.current = threadId;
 
   const refresh = useCallback(async () => {
@@ -201,6 +212,22 @@ export function useCodeWorkbench(
     },
     [runtime, state.tabs, threadId],
   );
+
+  const initialFile = options.initialFile ?? null;
+  useEffect(() => {
+    if (!initialFile || !threadId) return;
+    const key = `${threadId}\0${initialFile}`;
+    if (openedInitialRef.current === key) return;
+    openedInitialRef.current = key;
+    void openFile(initialFile);
+  }, [initialFile, openFile, threadId]);
+
+  const lastNotifiedPathRef = useRef(state.activePath);
+  useEffect(() => {
+    if (lastNotifiedPathRef.current === state.activePath) return;
+    lastNotifiedPathRef.current = state.activePath;
+    onActiveFileChangeRef.current?.(state.activePath);
+  }, [state.activePath]);
 
   const selectTab = useCallback((path: string) => {
     setState((current) =>
@@ -380,17 +407,19 @@ export function useCodeWorkbench(
         setState((current) => ({
           ...current,
           loading: false,
-          tabs: current.tabs.map((tab) =>
-tab.path === result.file.path && tab.path === current.activePath
+          // The multi-tab workbench keeps per-tab state: update the tab that
+          // holds this path and leave an unsaved draft in the user's hands.
+          tabs: current.tabs.map((candidate) =>
+            candidate.path === result.file.path
               ? {
-                  ...tab,
+                  ...candidate,
                   file: result.file,
                   draft:
-                    tab.draft === tab.file.content
+                    candidate.draft === candidate.file.content
                       ? result.file.content
-                      : tab.draft,
+                      : candidate.draft,
                 }
-              : tab,
+              : candidate,
           ),
         }));
         await refresh();
