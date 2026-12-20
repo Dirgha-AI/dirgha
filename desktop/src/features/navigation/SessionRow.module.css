@@ -218,6 +218,13 @@
   color: var(--danger);
 }
 
+.menuNote {
+  margin: 0;
+  padding: 2px 10px 6px;
+  color: var(--text-tertiary);
+  font: var(--text-2xs)/1.45 var(--font-ui);
+}
+
 .confirmation {
   width: 248px;
   padding: 14px;

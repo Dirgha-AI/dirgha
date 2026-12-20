@@ -14,7 +14,9 @@ import { commandsCommand } from "./commands.js";
 import { compactCommand } from "./compact.js";
 import { computerSlashCommand } from "./computer.js";
 import { configCommand } from "./config.js";
+import { connectCommand } from "./connect.js";
 import { costCommand } from "./cost.js";
+import { diffCommand } from "./diff.js";
 import { exitCommand } from "./exit.js";
 import { exportCommand } from "./export.js";
 import { fleetCommand } from "./fleet.js";
@@ -63,6 +65,7 @@ export const builtinSlashCommands: SlashCommand[] = [
   curatorCommand,
   compactCommand,
   costCommand,
+  diffCommand,
   usageCommand,
   modeCommand,
   exitCommand,
@@ -81,6 +84,7 @@ export const builtinSlashCommands: SlashCommand[] = [
   updateCommand,
   upgradeCommand,
   configCommand,
+  connectCommand,
   exportCommand,
   fsCommand,
   mcpCommand,
@@ -101,7 +105,9 @@ export {
   compactCommand,
   computerSlashCommand,
   configCommand,
+  connectCommand,
   costCommand,
+  diffCommand,
   exitCommand,
   exportCommand,
   fleetCommand,

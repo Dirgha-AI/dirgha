@@ -10,9 +10,16 @@ import type {
   Turn,
   WorkflowRun,
 } from "../../generated/app-server";
+import type { ProcessAdapter } from "../lsp/processAdapter";
+import type { LspServerRegistry } from "../lsp/registry";
 import type { ClientRuntime } from "../../rpc/contracts";
 import type { DesktopInspectorTab } from "../../app/useDesktopUi";
 import { confirmAction } from "../../platform/confirmAction";
+import {
+  createRuntimeCompletionEndpoint,
+  inlineCompletionAvailability,
+  readInlineCompletionSettings,
+} from "../workbench/ghostText";
 import type { NextEditConfig } from "../nextEdit/useNextEdit";
 import { BrowserUsePanel } from "../browser/BrowserUsePanel";
 import { ComputerUsePanel } from "../computer/ComputerUsePanel";
@@ -49,6 +56,10 @@ export interface InspectorProps {
   onTabChange(tab: DesktopInspectorTab): void;
   onDirtyChange(dirty: boolean): void;
   onClose(): void;
+  /** Optional LSP injection; defaults resolve to explicit unavailable. */
+  workspaceRoot?: string | null;
+  lspAdapter?: ProcessAdapter;
+  lspRegistry?: LspServerRegistry;
   /** Optional Savvy bridge client; enables the Savvy-backed panels. */
   savvyClient?: SavvyTaskClient | null;
 }
@@ -101,11 +112,27 @@ export function InspectorView({
   onTabChange,
   onDirtyChange,
   onClose,
+  workspaceRoot,
+  lspAdapter,
+  lspRegistry,
   workbench,
   showClose = true,
   savvyClient = null,
 }: InspectorViewProps) {
   const { t } = useTranslation();
+  const completionEndpoint = useMemo(
+    () => createRuntimeCompletionEndpoint(runtime),
+    [runtime],
+  );
+  const ghostText = useMemo(
+    () => ({
+      settings: readInlineCompletionSettings(settings),
+      availability: inlineCompletionAvailability(settings),
+      endpoint: completionEndpoint,
+      workspacePath: thread?.workspacePath ?? undefined,
+    }),
+    [completionEndpoint, settings, thread?.workspacePath],
+  );
   // One adapter per client so the browser panel's effects do not re-subscribe
   // on every render; when no Savvy client is attached the webbuild iframe
   // renderer stays in charge.
@@ -229,9 +256,13 @@ export function InspectorView({
             trusted={trusted}
             hasActiveTurn={hasActiveTurn}
             workbench={workbench}
+            ghostText={ghostText}
             settings={settings}
             nextEdit={nextEdit}
             onOpenFile={openFile}
+            workspaceRoot={workspaceRoot ?? thread?.workspacePath ?? null}
+            lspAdapter={lspAdapter}
+            lspRegistry={lspRegistry}
           />
         ) : null}
         {/* Mounted while hidden, like the terminal: a pasted bundle is worth

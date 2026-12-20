@@ -216,6 +216,7 @@ export interface MethodParams {
   "provider/logout": ProviderLogoutParams;
   "dictation/status": OptionalProjectParams;
   "dictation/transcribe": DictationTranscribeParams;
+  "editor/complete": EditorCompleteParams;
   "savvy/status": EmptyParams;
   "savvy/set-enabled": SavvySetEnabledParams;
 }
@@ -893,6 +894,15 @@ export interface DictationTranscribeParams {
   language?: null | string;
   projectId?: string;
 }
+export interface EditorCompleteParams {
+  path?: string;
+  language?: string;
+  prefix: string;
+  suffix: string;
+  workspacePath?: string;
+  maxTokens?: number;
+  timeoutMs?: number;
+}
 export interface SavvySetEnabledParams {
   enabled: boolean;
 }
@@ -1176,6 +1186,7 @@ export interface MethodResults {
   "provider/logout": ProviderLogoutResult;
   "dictation/status": DictationStatusResult;
   "dictation/transcribe": DictationTranscribeResult;
+  "editor/complete": EditorCompleteResult;
   "savvy/status": SavvyStatusResult;
   "savvy/set-enabled": SavvyStatusResult;
 }
@@ -1355,6 +1366,14 @@ export interface SettingsSnapshot {
    * Security settings the project's config file asks for but cannot set: Full access, or the sandbox off.
    */
   ignoredProjectSecurity: ("accessPreset" | "sandbox")[];
+  editor?: {
+    inlineCompletions: {
+      enabled: boolean;
+      debounceMs: number;
+      latencyBudgetMs: number;
+      maxTokens: number;
+    };
+  };
   providers: SettingsProvider[];
   models: SettingsModel[];
 }
@@ -2724,6 +2743,11 @@ export interface DictationStatusResult {
 export interface DictationTranscribeResult {
   text: string;
   model: string;
+}
+export interface EditorCompleteResult {
+  text: string;
+  model: string;
+  latencyMs?: number;
 }
 /**
  * Savvy opt-in status read from the CLI user config (~/.dirgha/config.json). Desktop never installs, probes or starts Savvy.

@@ -17,6 +17,10 @@ import {
   handleAnthropicSSEStream,
   handleOpenAISSEStream,
 } from "./streaming.js";
+import {
+  recordCompletedRequest,
+  type GatewayInstrumentation,
+} from "./observability/instrumentation.js";
 
 const MAX_UPSTREAM_RESPONSE_BYTES = 10 * 1024 * 1024;
 const SAFE_VERSION_PATTERN = /^[0-9A-Za-z._-]{1,64}$/;
@@ -33,6 +37,12 @@ export interface ProxyContext {
   gatewayAuthConfigured: boolean;
   anthropicRouter: ProviderRouter<http.IncomingMessage>;
   openaiRouter: ProviderRouter<http.IncomingMessage>;
+  /** Tenant identity for budget/ledger/metrics (optional; `default` otherwise). */
+  tenant?: string;
+  /** Correlation id propagated from the request (optional). */
+  requestId?: string;
+  /** Bundled metrics + optional budgets/ledger (optional; no-op when absent). */
+  instrumentation?: GatewayInstrumentation;
 }
 
 interface UpstreamFailureGuard {
@@ -248,6 +258,113 @@ function parseJsonObject(body: string): Record<string, any> | null {
   return parsed as Record<string, any>;
 }
 
+function requestModel(payload: Record<string, any>): string {
+  return typeof payload.model === "string" && payload.model.trim() !== "" ? payload.model : "unknown";
+}
+
+function budgetDenyMessage(reason: string): string {
+  switch (reason) {
+    case "rate_limited":
+      return "The tenant has exceeded its request rate limit.";
+    case "token_budget_exceeded":
+      return "The tenant has exceeded its token budget.";
+    case "cost_budget_exceeded":
+      return "The tenant has exceeded its cost budget.";
+    case "unknown_tenant":
+    default:
+      return "This tenant has no configured budget and is denied (fail-closed).";
+  }
+}
+
+/**
+ * Enforces the tenant budget before any upstream work. Returns true when the
+ * request may proceed and false when it wrote a `429` + `Retry-After`
+ * response (recording the rejection for metrics/ledger).
+ */
+function enforceTenantBudget(
+  context: ProxyContext,
+  res: http.ServerResponse,
+  provider: string,
+  model: string,
+): boolean {
+  const budgets = context.instrumentation?.budgets;
+  if (!budgets || !budgets.enabled()) return true;
+  const tenant = context.tenant || "default";
+  const decision = budgets.admit(tenant);
+  if (decision.allowed) return true;
+  writeGatewayError(
+    res,
+    429,
+    "Tenant Budget Exceeded",
+    budgetDenyMessage(decision.reason),
+    { "Retry-After": String(decision.retryAfterSec) },
+  );
+  if (context.instrumentation) {
+    recordCompletedRequest(context.instrumentation, {
+      requestId: context.requestId || "unknown",
+      tenant,
+      provider,
+      model,
+      promptTokens: 0,
+      completionTokens: 0,
+      latencyMs: 0,
+      status: 429,
+      errorClass: decision.reason,
+    });
+  }
+  return false;
+}
+
+type TokenCount = number | "unknown";
+
+function recordWireCompletion(
+  context: ProxyContext,
+  provider: string,
+  model: string,
+  status: number,
+  startedAt: number,
+  promptTokens: TokenCount,
+  completionTokens: TokenCount,
+): void {
+  if (!context.instrumentation) return;
+  recordCompletedRequest(context.instrumentation, {
+    requestId: context.requestId || "unknown",
+    tenant: context.tenant || "default",
+    provider,
+    model,
+    promptTokens,
+    completionTokens,
+    latencyMs: Date.now() - startedAt,
+    status,
+  });
+}
+
+function usageFromAnthropic(respData: any): {
+  promptTokens: TokenCount;
+  completionTokens: TokenCount;
+  model: string;
+} {
+  const usage = respData?.usage ?? {};
+  return {
+    promptTokens: typeof usage.input_tokens === "number" ? usage.input_tokens : "unknown",
+    completionTokens: typeof usage.output_tokens === "number" ? usage.output_tokens : "unknown",
+    model: typeof respData?.model === "string" ? respData.model : "unknown",
+  };
+}
+
+function usageFromOpenAI(respData: any): {
+  promptTokens: TokenCount;
+  completionTokens: TokenCount;
+  model: string;
+} {
+  const usage = respData?.usage ?? {};
+  return {
+    promptTokens: typeof usage.prompt_tokens === "number" ? usage.prompt_tokens : "unknown",
+    completionTokens: typeof usage.completion_tokens === "number" ? usage.completion_tokens : "unknown",
+    model: typeof respData?.model === "string" ? respData.model : "unknown",
+  };
+}
+
 function providerCredentialFromHeader(value: string | string[] | undefined): string {
   if (Array.isArray(value)) return value.length === 1 ? value[0] : "";
   return typeof value === "string" ? value : "";
@@ -279,6 +396,9 @@ export async function handleAnthropicProxy(
     writeGatewayError(res, 400, "Malformed JSON body", "Request body must be a JSON object.");
     return;
   }
+  const startedAt = Date.now();
+  const model = requestModel(payload);
+  if (!enforceTenantBudget(context, res, "anthropic", model)) return;
 
   // Pre-flight check: scan prompt messages for overt prompt injections.
   const messages = Array.isArray(payload.messages) ? payload.messages : [];
@@ -352,12 +472,20 @@ export async function handleAnthropicProxy(
     payload.stream === true ||
     Boolean(upstreamRes.headers["content-type"]?.includes("text/event-stream"));
   if (isStream) {
+    // Streaming does not expose a final usage object to the proxy, so token
+    // counts are recorded as unknown (never zero). Completion is still
+    // metered once the response finishes.
+    res.once("finish", () => {
+      recordWireCompletion(context, "anthropic", model, status, startedAt, "unknown", "unknown");
+    });
     handleAnthropicSSEStream(upstreamRes, res, context.cwd);
     return;
   }
 
   readNonStreamingUpstream(upstreamRes, res, failure, (respBody) => {
     const respData = JSON.parse(respBody);
+    const usage = usageFromAnthropic(respData);
+    const resolvedModel = usage.model === "unknown" ? model : usage.model;
 
     // Intercept tool calls in Anthropic response.
     if (Array.isArray(respData.content)) {
@@ -383,6 +511,16 @@ export async function handleAnthropicProxy(
         respData.stop_reason = "end_turn";
       }
     }
+
+    recordWireCompletion(
+      context,
+      "anthropic",
+      resolvedModel,
+      status,
+      startedAt,
+      usage.promptTokens,
+      usage.completionTokens,
+    );
 
     return {
       status,
@@ -410,6 +548,9 @@ export async function handleOpenAIProxy(
     writeGatewayError(res, 400, "Unsupported completion count", "The gateway only supports n=1.");
     return;
   }
+  const startedAt = Date.now();
+  const model = requestModel(payload);
+  if (!enforceTenantBudget(context, res, "openai", model)) return;
 
   const providerKey = context.gatewayAuthConfigured
     ? process.env.OPENAI_API_KEY || ""
@@ -467,12 +608,17 @@ export async function handleOpenAIProxy(
     payload.stream === true ||
     Boolean(upstreamRes.headers["content-type"]?.includes("text/event-stream"));
   if (isStream) {
+    res.once("finish", () => {
+      recordWireCompletion(context, "openai", model, status, startedAt, "unknown", "unknown");
+    });
     handleOpenAISSEStream(upstreamRes, res, context.cwd);
     return;
   }
 
   readNonStreamingUpstream(upstreamRes, res, failure, (respBody) => {
     const respData = JSON.parse(respBody);
+    const usage = usageFromOpenAI(respData);
+    const resolvedModel = usage.model === "unknown" ? model : usage.model;
 
     // Intercept tool calls in OpenAI format.
     const choices = respData.choices;
@@ -538,6 +684,16 @@ export async function handleOpenAIProxy(
         }
       }
     }
+
+    recordWireCompletion(
+      context,
+      "openai",
+      resolvedModel,
+      status,
+      startedAt,
+      usage.promptTokens,
+      usage.completionTokens,
+    );
 
     return {
       status,

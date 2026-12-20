@@ -16,10 +16,13 @@ export type NotificationCategory = "approval" | "runFinished" | "error";
  * turn, item and approval so a click can land on the request itself.
  */
 export interface NotificationTarget {
-  threadId: string;
+  /** The related session, when the notification points at one. */
+  threadId?: string;
   approvalId?: string;
   turnId?: string;
   itemId?: string;
+  /** Optional repo-relative file the notification points at. */
+  filePath?: string;
 }
 
 export type OsNotificationPermission =

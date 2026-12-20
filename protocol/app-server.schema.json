@@ -822,6 +822,9 @@
         "dictation/transcribe": {
           "$ref": "#/definitions/DictationTranscribeParams"
         },
+"editor/complete": {
+          "$ref": "#/definitions/EditorCompleteParams"
+        },
         "savvy/status": {
           "$ref": "#/definitions/EmptyParams"
         },
@@ -849,6 +852,7 @@
         "dictation/status",
         "dictation/transcribe",
         "directory/list",
+        "editor/complete",
         "event/replay",
         "file/list",
         "file/read",
@@ -4174,6 +4178,54 @@
         "mimeType"
       ]
     },
+    "EditorCompleteParams": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "language": {
+          "type": "string"
+        },
+        "prefix": {
+          "type": "string"
+        },
+        "suffix": {
+          "type": "string"
+        },
+        "workspacePath": {
+          "type": "string"
+        },
+        "maxTokens": {
+          "type": "number"
+        },
+        "timeoutMs": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "prefix",
+        "suffix"
+      ]
+    },
+    "EditorCompleteResult": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "latencyMs": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "text",
+        "model"
+      ]
+    },
     "MethodResults": {
       "type": "object",
       "properties": {
@@ -5246,6 +5298,9 @@
         "dictation/transcribe": {
           "$ref": "#/definitions/DictationTranscribeResult"
         },
+"editor/complete": {
+          "$ref": "#/definitions/EditorCompleteResult"
+        },
         "savvy/status": {
           "$ref": "#/definitions/SavvyStatusResult"
         },
@@ -5273,6 +5328,7 @@
         "dictation/status",
         "dictation/transcribe",
         "directory/list",
+        "editor/complete",
         "event/replay",
         "file/list",
         "file/read",
@@ -6239,6 +6295,37 @@
             ],
             "type": "string"
           }
+        },
+        "editor": {
+          "type": "object",
+          "properties": {
+            "inlineCompletions": {
+              "type": "object",
+              "properties": {
+                "enabled": {
+                  "type": "boolean"
+                },
+                "debounceMs": {
+                  "type": "number"
+                },
+                "latencyBudgetMs": {
+                  "type": "number"
+                },
+                "maxTokens": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "debounceMs",
+                "enabled",
+                "latencyBudgetMs",
+                "maxTokens"
+              ]
+            }
+          },
+          "required": [
+            "inlineCompletions"
+          ]
         },
         "providers": {
           "type": "array",

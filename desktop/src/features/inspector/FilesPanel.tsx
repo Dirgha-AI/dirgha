@@ -14,6 +14,16 @@ import { useSystemDarkMode } from "../../app/useSystemDarkMode";
 import type { SettingsSnapshot } from "../../generated/app-server";
 import { confirmAction } from "../../platform/confirmAction";
 import type { ClientRuntime } from "../../rpc/contracts";
+import { formatLocationSuffix, workspacePathFromUri } from "../lsp/locations";
+import { LspResultsPanel } from "../lsp/LspResultsPanel";
+import { LspSymbolPicker } from "../lsp/LspSymbolPicker";
+import {
+  unavailableLspProcessAdapter,
+  type ProcessAdapter,
+} from "../lsp/processAdapter";
+import { languageIdForPath, type LspServerRegistry } from "../lsp/registry";
+import { useLspNavigation } from "../lsp/useLspNavigation";
+import { useLspWorkbench } from "../lsp/useLspWorkbench";
 import { applySuggestedEdit } from "../nextEdit/applyEdit";
 import { NextEditGhost } from "../nextEdit/NextEditGhost";
 import {
@@ -30,6 +40,7 @@ import type {
   EditorTab,
 } from "../workbench/useCodeWorkbench";
 import { isTabDirty } from "../workbench/useCodeWorkbench";
+import type { GhostTextConfig } from "../workbench/ghostText";
 import {
   InlineChatHost,
   type InlineChatSurface,
@@ -58,6 +69,32 @@ interface FilesPanelProps {
   /** Inline chat runs one ephemeral Session under this project. */
   projectId?: string | null;
   workspacePath?: string | null;
+  /** Absolute workspace root; LSP needs it to resolve file URIs. */
+  workspaceRoot?: string | null;
+  /** Injected process host for language servers (tests use a fake server). */
+  lspAdapter?: ProcessAdapter;
+  lspRegistry?: LspServerRegistry;
+  ghostText?: GhostTextConfig;
+}
+
+function ghostTextNotice(ghostText: GhostTextConfig | undefined, t: ReturnType<typeof useTranslation>["t"]): string | null {
+  if (!ghostText?.settings.enabled) return null;
+  if (ghostText.availability.available && ghostText.endpoint) {
+    return t(
+      "inspector.files.ghostTextOn",
+      "Ghost text on · Tab accepts · Esc dismisses",
+    );
+  }
+  if (ghostText.availability.reason === "no_model") {
+    return t(
+      "inspector.files.ghostTextNoModel",
+      "Ghost text is on, but no Agent model is selected. Pick a model in Settings.",
+    );
+  }
+  return t(
+    "inspector.files.ghostTextNoProvider",
+    "Ghost text is on, but no model provider is configured. Connect a provider in Settings.",
+  );
 }
 
 export function FilesPanel({
@@ -71,6 +108,10 @@ export function FilesPanel({
   nextEdit,
   projectId = null,
   workspacePath = null,
+  workspaceRoot = null,
+  lspAdapter,
+  lspRegistry,
+  ghostText,
 }: FilesPanelProps) {
   const { t } = useTranslation();
   const [downloadError, setDownloadError] = useState<string | null>(null);
@@ -81,6 +122,38 @@ export function FilesPanel({
   const dirty = activeTab ? isTabDirty(activeTab) : false;
   const readOnly =
     !trusted || hasActiveTurn || Boolean(workbench.file?.truncated);
+
+  const filePath = workbench.file?.path ?? null;
+  const languageId = filePath ? languageIdForPath(filePath) : null;
+
+  const lsp = useLspWorkbench({
+    workspaceRoot,
+    adapter: lspAdapter ?? unavailableLspProcessAdapter,
+    registry: lspRegistry,
+    document:
+      filePath && languageId
+        ? { path: filePath, languageId, text: workbench.draft }
+        : null,
+  });
+  const navigation = useLspNavigation({
+    lsp,
+    workspaceRoot,
+    activeFilePath: filePath,
+    openFile: onOpenFile,
+  });
+
+  const lspStatus =
+    lsp.state.status === "unavailable"
+      ? t("inspector.lsp.unavailable", "LSP unavailable: {{reason}}", {
+          reason: lsp.state.reason ?? "",
+        })
+      : lsp.state.status === "restarting"
+        ? t("inspector.lsp.restarting", "LSP server restarting…")
+        : lsp.state.status === "starting"
+          ? t("inspector.lsp.starting", "LSP server starting…")
+          : null;
+
+  const ghostNotice = ghostTextNotice(ghostText, t);
 
   const inlineSurface = useMemo<InlineChatSurface>(
     () => ({
@@ -451,6 +524,33 @@ export function FilesPanel({
             </p>
           ) : null}
           {downloadError && <p role="alert">{downloadError}</p>}
+          {lspStatus ? (
+            <p className={styles.lspStatus} role="status">
+              {lspStatus}
+            </p>
+          ) : null}
+          {navigation.definitionEmpty ? (
+            <p className={styles.lspStatus} role="status">
+              {t("inspector.lsp.noDefinition", "No definition found.")}
+            </p>
+          ) : null}
+          {navigation.definitionError ? (
+            <p className={styles.lspError} role="alert">
+              {navigation.definitionError}
+            </p>
+          ) : null}
+          {ghostNotice ? (
+            <p
+              className={styles.editorNotice}
+              data-ghost-text-status={
+                ghostText?.availability.available && ghostText.endpoint
+                  ? "available"
+                  : ghostText?.availability.reason ?? "disabled"
+              }
+            >
+              {ghostNotice}
+            </p>
+          ) : null}
           <div
             className={styles.editorBody}
             data-next-edit-enabled={nextEditEnabled ? "true" : "false"}
@@ -488,6 +588,16 @@ export function FilesPanel({
                   onMount={(editor) => {
                     editorRef.current = editor;
                   }}
+                  modelPath={workbench.file.path}
+                  revealTarget={navigation.revealTarget}
+                  onGoToDefinition={(position) => {
+                    void navigation.goToDefinition(position);
+                  }}
+                  onFindReferences={(position) => {
+                    void navigation.findReferences(position);
+                  }}
+                  onOpenSymbols={() => navigation.openSymbols()}
+                  ghostText={ghostText}
                   theme={darkMode ? "vs-dark" : "vs-light"}
                   options={{
                     minimap: { enabled: false },
@@ -519,6 +629,33 @@ export function FilesPanel({
               </p>
             ) : null}
           </div>
+          {navigation.references ? (
+            <LspResultsPanel
+              title={t("inspector.lsp.referencesTitle", "References")}
+              items={navigation.references.items}
+              loading={navigation.references.loading}
+              error={navigation.references.error}
+              emptyMessage={t(
+                "inspector.lsp.noReferences",
+                "No references found.",
+              )}
+              onSelect={navigation.selectReference}
+              onClose={navigation.closeReferences}
+            />
+          ) : null}
+          {navigation.symbolsOpen ? (
+            <LspSymbolPicker
+              documentSymbols={() => navigation.loadDocumentSymbols()}
+              workspaceSymbols={(query) =>
+                navigation.loadWorkspaceSymbols(query)
+              }
+              locationLabel={(symbol) =>
+                `${workspacePathFromUri(symbol.uri, workspaceRoot ?? "")}:${formatLocationSuffix(symbol.selectionRange)}`
+              }
+              onSelect={navigation.selectSymbol}
+              onClose={navigation.closeSymbols}
+            />
+          ) : null}
         </div>
       ) : (
         <InspectorEmpty

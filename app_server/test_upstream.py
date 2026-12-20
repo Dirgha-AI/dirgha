@@ -210,6 +210,27 @@ def test_catalog_project_provider_and_extension_domains(server, tmp_path):
     rpc(server, "mcp/remove", {"scope": "user", "name": "fixture-mcp"})
     rpc_error(server, "mcp/probe", {"name": "missing-mcp"})
 
+    editor = rpc(
+        server,
+        "settings/update",
+        {
+            "patch": {
+                "editor": {
+                    "inlineCompletions": {
+                        "enabled": True,
+                        "debounceMs": 50,
+                        "latencyBudgetMs": 400,
+                        "maxTokens": 32,
+                    }
+                }
+            }
+        },
+    )["settings"]["editor"]
+    assert editor["inlineCompletions"]["enabled"] is True
+    assert editor["inlineCompletions"]["debounceMs"] == 50
+    assert editor["inlineCompletions"]["latencyBudgetMs"] == 400
+    assert editor["inlineCompletions"]["maxTokens"] == 32
+
     assert "diagnostics" in rpc(server, "diagnostics/read")
     assert rpc(server, "dictation/status")["available"] is False
     rpc_error(
@@ -476,6 +497,33 @@ def test_two_app_servers_keep_session_stores_and_databases_distinct(tmp_path, mo
             second.close()
         first.close()
     assert os.environ["DEEPCODE_HOME"] == original_home
+
+
+def test_editor_inline_completions_are_opt_in_and_fail_closed_without_model(server):
+    settings = rpc(server, "settings/read")["settings"]
+    assert settings["editor"]["inlineCompletions"]["enabled"] is False
+
+    disabled = rpc_error(
+        server,
+        "editor/complete",
+        {"path": "a.py", "language": "python", "prefix": "x = ", "suffix": ""},
+    )
+    assert disabled["data"]["code"] == "EDITOR_COMPLETIONS_DISABLED"
+
+    rpc(
+        server,
+        "settings/update",
+        {
+            "patch": {"editor": {"inlineCompletions": {"enabled": True}}},
+            "expectedRevision": settings["configRevision"],
+        },
+    )
+    unavailable = rpc_error(
+        server,
+        "editor/complete",
+        {"path": "a.py", "language": "python", "prefix": "x = ", "suffix": ""},
+    )
+    assert unavailable["data"]["code"] == "EDITOR_COMPLETION_UNAVAILABLE"
 
 
 def _file_diff(server, thread_id: str, path: str) -> dict:

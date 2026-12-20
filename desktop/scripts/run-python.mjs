@@ -1,13 +1,15 @@
 import { spawnSync } from "node:child_process";
 import process from "node:process";
 
+import { readHarnessEnv } from "./harness-env.mjs";
+
 const [, , script, ...scriptArgs] = process.argv;
 if (!script) {
   console.error("usage: node scripts/run-python.mjs <script.py> [args...]");
   process.exit(2);
 }
 
-const configured = process.env.DEEPCODE_PYTHON?.trim();
+const configured = readHarnessEnv("DIRGHA_PYTHON")?.trim();
 const candidates = configured
   ? [{ command: configured, prefix: [] }]
   : process.platform === "win32"
@@ -43,6 +45,6 @@ for (const candidate of candidates) {
 }
 
 console.error(
-  "No usable Python interpreter was found. Set DEEPCODE_PYTHON to an executable path.",
+  "No usable Python interpreter was found. Set DIRGHA_PYTHON to an executable path.",
 );
 process.exit(1);

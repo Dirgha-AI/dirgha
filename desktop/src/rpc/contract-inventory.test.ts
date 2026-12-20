@@ -37,6 +37,7 @@ const EXPECTED_DECLARED: readonly string[] = [
   "dictation/status",
   "dictation/transcribe",
   "directory/list",
+  "editor/complete",
   "event/replay",
   "file/list",
   "file/read",
