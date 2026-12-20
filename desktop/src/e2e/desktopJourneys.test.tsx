@@ -225,7 +225,7 @@ function composerProps(
     onPickContextFiles: vi.fn(async () => []),
     onCommand: vi.fn(async () => true),
     onSend: vi.fn(async () => null),
-    onQueue: vi.fn(async () => true),
+    steerSupported: true,
     onInterrupt: vi.fn(),
     launchIntent: null,
     onLaunchIntentConsumed: vi.fn(),
@@ -414,19 +414,37 @@ describe("desktop e2e journeys", () => {
   });
 
   scenario("chat: a running Turn switches to guidance and queueing", async () => {
-    const onQueue = vi.fn(async () => true);
-    render(
-      <Composer
-        {...composerProps({ executingTurn: runningTurn, onQueue })}
-      />,
-    );
+    const onSend = vi.fn(async () => "steered" as const);
+    render(<Composer {...composerProps({ executingTurn: runningTurn, onSend })} />);
     fireEvent.change(screen.getByLabelText("Task instruction"), {
       target: { value: "Also cover the edge case" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Queue next" }));
-    await waitFor(() =>
-      expect(onQueue).toHaveBeenCalledWith("Also cover the edge case", []),
-    );
+    // Queuing is optimistic and local: the message appears in the pending
+    // list at once and nothing is delivered while the Turn runs.
+    expect(await screen.findByText("Also cover the edge case")).toBeTruthy();
+    expect(
+      screen.getByRole("list", { name: "Queued messages" }),
+    ).toBeTruthy();
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  scenario("chat: a queued message offers steer into the running Turn", () => {
+    render(<Composer {...composerProps({ executingTurn: runningTurn })} />);
+    fireEvent.change(screen.getByLabelText("Task instruction"), {
+      target: { value: "Prefer the smaller fix" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Queue next" }));
+    expect(
+      screen.getByRole("list", { name: "Queued messages" }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("button", {
+        name: "Steer message 1 into the running Turn",
+      }),
+    ).toBeTruthy();
+    // Delivery itself is covered by the queue hook tests, which can drive the
+    // Turn's end without this journey harness.
   });
 
   scenario("chat: Stop turn interrupts the running Turn", () => {
@@ -539,7 +557,7 @@ describe("desktop e2e journeys", () => {
   });
 
   scenario("artifacts: text falls back to the source view", async () => {
-    const preview = artifact({ name: "notes.md", mediaType: "text/markdown" });
+    const preview = artifact({ name: "notes.txt", mediaType: "text/plain" });
     const runtime = {
       request: vi.fn(async () => ({
         artifact: preview,

@@ -61,6 +61,12 @@ export interface CommandContext {
   setFontSize(size: number): void;
   copyText(text: string): void;
   openConfigFile(): void;
+  /** Opens the "Continue on another device" handoff dialog. */
+  openHandoff(): void;
+  canOpenInNewWindow: boolean;
+  /** Stated reason the action is unavailable (web single-window build). */
+  openInNewWindowReason: string | null;
+  openCurrentSessionInNewWindow(): void;
 }
 
 export interface CommandDefinition {
@@ -101,10 +107,14 @@ const DESTINATIONS: readonly {
   { id: "automations", labelKey: "sidebar.automations", label: "Automations", keywords: ["routines", "schedules"] },
   { id: "skills", labelKey: "sidebar.skills", label: "Skills", keywords: ["capabilities"] },
   { id: "plugins", labelKey: "sidebar.plugins", label: "Plugins", keywords: ["extensions"] },
+  { id: "extensions", labelKey: "sidebar.extensions", label: "Extensions", keywords: ["install", "permissions", "capabilities"] },
   { id: "mcp", labelKey: "sidebar.mcp", label: "MCP", keywords: ["servers", "tools"] },
   { id: "agents", labelKey: "sidebar.agents", label: "Agents", keywords: ["avatars", "teams", "inbox"] },
+  { id: "tasks", labelKey: "sidebar.tasks", label: "Task manager", keywords: ["agents", "roots", "spawn", "stop"] },
+  { id: "wiki", labelKey: "sidebar.wiki", label: "Repo wiki", keywords: ["docs", "documentation", "modules"] },
   { id: "science", labelKey: "sidebar.science", label: "Science", keywords: ["workbench", "runs"] },
   { id: "control-plane", labelKey: "sidebar.controlPlane", label: "Control Plane", keywords: ["workspace", "api"] },
+  { id: "enterprise", labelKey: "sidebar.enterprise", label: "Enterprise", keywords: ["identity", "policy", "members", "billing", "audit"] },
   { id: "evidence", labelKey: "sidebar.evidence", label: "Evidence", keywords: ["receipts", "bundles"] },
   { id: "issues", labelKey: "sidebar.issues", label: "Issues", keywords: ["findings"] },
 ];
@@ -173,6 +183,23 @@ function canActOnThread(context: CommandContext): boolean {
 }
 
 function threadActionReason(context: CommandContext): string {
+  if (context.busy) return busyReason();
+  return sessionReason();
+}
+
+function canOpenSessionWindow(context: CommandContext): boolean {
+  return Boolean(
+    context.thread && context.canOpenInNewWindow && !context.busy,
+  );
+}
+
+function openSessionWindowReason(context: CommandContext): string {
+  if (!context.canOpenInNewWindow) {
+    return (
+      context.openInNewWindowReason ??
+      "This build manages a single window."
+    );
+  }
   if (context.busy) return busyReason();
   return sessionReason();
 }
@@ -320,6 +347,15 @@ export const COMMANDS: readonly CommandDefinition[] = [
     disabledReason: createThreadReason,
   },
   {
+    id: "action.open-session-window",
+    title: "Open current session in new window",
+    group: "actions",
+    keywords: ["window", "new window", "detach", "session"],
+    run: (context) => context.openCurrentSessionInNewWindow(),
+    when: canOpenSessionWindow,
+    disabledReason: openSessionWindowReason,
+  },
+  {
     id: "action.fork-thread",
     title: "Fork current Session",
     group: "actions",
@@ -411,6 +447,16 @@ export const COMMANDS: readonly CommandDefinition[] = [
     },
     when: canCopySession,
     disabledReason: copySessionReason,
+  },
+  {
+    id: "action.handoff-session",
+    title: "Continue on another device",
+    group: "actions",
+    keywords: ["handoff", "another device", "export", "import", "transfer"],
+    run: (context) => context.openHandoff(),
+    when: (context) => Boolean(context.thread && !context.busy),
+    disabledReason: (context) =>
+      context.busy ? busyReason() : sessionReason(),
   },
   {
     id: "action.copy-workspace-path",

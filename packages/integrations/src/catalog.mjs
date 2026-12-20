@@ -62,6 +62,9 @@ export function validateCatalog(catalog) {
       if (!String(tool.path ?? '').startsWith('/')) {
         throw new CatalogError(`${provider.id}.${tool.id}: path must start with /`);
       }
+      if (tool.access === 'write' && !/requires approval/i.test(tool.description)) {
+        throw new CatalogError(`${provider.id}.${tool.id}: write tools must flag that they require approval`);
+      }
     }
   }
   return catalog;

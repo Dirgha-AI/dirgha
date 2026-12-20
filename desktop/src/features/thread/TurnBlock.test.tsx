@@ -6,7 +6,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { initI18n } from "../../app/i18n";
 import type { TurnPlanState } from "../../app/workspaceState";
-import type { GoalOutcome, Item, Turn } from "../../generated/app-server";
+import type {
+  Approval,
+  ApprovalDecision,
+  GoalOutcome,
+  Item,
+  Turn,
+} from "../../generated/app-server";
 import type { StepGovernance } from "../governance/verdict";
 import { buildConversationTurns } from "./conversationModel";
 import type { TranscriptMode } from "./transcriptMode";
@@ -85,6 +91,9 @@ interface TurnView {
   goalOutcome?: GoalOutcome | null;
   plan?: TurnPlanState | null;
   planGovernance?: StepGovernance | null;
+  permissionMode?: Turn["executionPermissionMode"];
+  approvalsByItem?: Map<string, Approval>;
+  onRespondToApproval?: (approvalId: string, decision: ApprovalDecision) => void;
   onSelectItem?: (itemId: string) => void;
   onOpenInspector?: (tab?: string) => void;
   onConfigureModel?: () => void;
@@ -99,6 +108,7 @@ function turnBlock(items: Item[], view: TurnView = {}) {
         errorMessage: view.errorMessage ?? turn.errorMessage,
         errorCode: view.errorCode ?? turn.errorCode,
         stopReason: view.stopReason ?? turn.stopReason,
+        executionPermissionMode: view.permissionMode ?? turn.executionPermissionMode,
       },
     ],
     items,
@@ -106,7 +116,7 @@ function turnBlock(items: Item[], view: TurnView = {}) {
   return (
     <TurnBlock
       group={group}
-      approvalsByItem={new Map()}
+      approvalsByItem={view.approvalsByItem ?? new Map()}
       selectedItemId={view.selectedItemId ?? null}
       transcriptMode={view.transcriptMode ?? "normal"}
       following={view.following ?? true}
@@ -114,7 +124,7 @@ function turnBlock(items: Item[], view: TurnView = {}) {
       busy={false}
       onSelectItem={view.onSelectItem ?? vi.fn()}
       onOpenInspector={view.onOpenInspector ?? vi.fn()}
-      onRespondToApproval={vi.fn()}
+      onRespondToApproval={view.onRespondToApproval ?? vi.fn()}
       onRetryTurn={vi.fn()}
       onCancelQueuedTurn={vi.fn()}
       onConfigureModel={view.onConfigureModel}
@@ -400,6 +410,22 @@ describe("TurnBlock", () => {
     fireEvent.click(screen.getByRole("button", { name: /npm test failed/ }));
     expect(onSelectItem).toHaveBeenCalledWith("test");
     expect(onOpenInspector).toHaveBeenCalledWith("details");
+  });
+
+  it("shows a completed Goal's outcome on its deciding Turn with complete status", () => {
+    const complete: GoalOutcome = {
+      status: "complete",
+      reason: "Focused tests pass.",
+      source: "agent",
+      decidedByTurnId: turn.id,
+      decidedAt: "2026-07-23T01:10:00Z",
+      evidenceRefs: [],
+    };
+    renderTurn([run("test", 1, "npm test")], { goalOutcome: complete });
+
+    const card = screen.getByRole("region", { name: "Goal complete" });
+    expect(card.dataset.status).toBe("complete");
+    expect(card.textContent).toContain("Focused tests pass.");
   });
 
   it("does not repeat a failed Turn's error as the outcome's reason", () => {
@@ -831,6 +857,76 @@ describe("TurnBlock", () => {
         .closest("[data-state]")
         ?.getAttribute("data-state"),
     ).toBe("recorded");
+  });
+
+  it("holds a write approval behind the plan review in plan mode", () => {
+    const approvalItem = item("approval-item", 1, "approval_request", "Run the command", {});
+    const approval: Approval = {
+      id: "apr-1",
+      threadId: turn.threadId,
+      turnId: turn.id,
+      itemId: approvalItem.id,
+      category: "command",
+      status: "pending",
+      request: { toolName: "shell" },
+      decision: null,
+      requestedAt: "2026-07-23T01:00:03Z",
+      resolvedAt: null,
+    };
+    const onRespondToApproval = vi.fn(
+      (_approvalId: string, _decision: ApprovalDecision) => undefined,
+    );
+    const plan: TurnPlanState = {
+      turnId: turn.id,
+      explanation: null,
+      updatedAt: "2026-07-23T01:00:00Z",
+      steps: [{ step: "Run the command", status: "pending" }],
+    };
+    renderTurn([approvalItem], {
+      permissionMode: "plan",
+      plan,
+      approvalsByItem: new Map([[approvalItem.id, approval]]),
+      onRespondToApproval,
+    });
+
+    expect(screen.getByRole("region", { name: "Plan review" })).toBeTruthy();
+    const allow = screen.getByRole("button", { name: "Allow once" }) as HTMLButtonElement;
+    expect(allow.disabled).toBe(true);
+    fireEvent.click(allow);
+    expect(onRespondToApproval).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Deny" }));
+    expect(onRespondToApproval).toHaveBeenCalledWith("apr-1", "denied");
+  });
+
+  it("leaves a read-only approval open in plan mode", () => {
+    const approvalItem = item("approval-item", 1, "approval_request", "Read the file", {});
+    const approval: Approval = {
+      id: "apr-2",
+      threadId: turn.threadId,
+      turnId: turn.id,
+      itemId: approvalItem.id,
+      category: "external_tool",
+      status: "pending",
+      request: { toolName: "read_file" },
+      decision: null,
+      requestedAt: "2026-07-23T01:00:03Z",
+      resolvedAt: null,
+    };
+    const plan: TurnPlanState = {
+      turnId: turn.id,
+      explanation: null,
+      updatedAt: "2026-07-23T01:00:00Z",
+      steps: [{ step: "Read the file", status: "pending" }],
+    };
+    renderTurn([approvalItem], {
+      permissionMode: "plan",
+      plan,
+      approvalsByItem: new Map([[approvalItem.id, approval]]),
+    });
+
+    const allow = screen.getByRole("button", { name: "Allow once" }) as HTMLButtonElement;
+    expect(allow.disabled).toBe(false);
   });
 
   it("offers Configure model action when a turn fails from a missing API key", () => {

@@ -39,6 +39,11 @@ import { modePreamble, type Mode } from "../../context/mode.js";
 import type { Subcommand } from "./index.js";
 import { loadSoul } from "../../context/soul.js";
 import { loadProjectPrimer, composeSystemPrompt } from "../../context/primer.js";
+import {
+  loadAutoMemoryContext,
+  makeTurnMemoryNote,
+  recordAutoMemory,
+} from "../../context/auto-memory.js";
 import { ledgerScope, renderLedgerContext } from "../../context/ledger.js";
 import { queryKb } from "../../context/kb-query.js";
 import { probeGitState, renderGitState } from "../../context/git-state.js";
@@ -50,11 +55,17 @@ async function buildAskSystem(opts: {
   mode: Mode;
   userSystem?: string;
   firstTurn?: string;
+  lspContext?: string;
+  autoMemory?: boolean;
 }): Promise<string> {
-  const [soulLoaded, primerLoaded, ledgerCtx] = await Promise.all([
+  const [soulLoaded, primerLoaded, ledgerCtx, autoMemoryCtx] = await Promise.all([
     Promise.resolve(loadSoul()),
     Promise.resolve(loadProjectPrimer(opts.cwd)),
     renderLedgerContext(ledgerScope("default")).catch(() => ""),
+    loadAutoMemoryContext({
+      enabled: opts.autoMemory === true,
+      cwd: opts.cwd,
+    }).catch(() => ""),
   ]);
 
   let kbCtx: string | undefined;
@@ -66,8 +77,10 @@ async function buildAskSystem(opts: {
     soul: soulLoaded.text,
     modePreamble: modePreamble(opts.mode),
     primer: primerLoaded.primer,
+    autoMemoryContext: autoMemoryCtx,
     ledgerContext: ledgerCtx,
     kbContext: kbCtx,
+    lspContext: opts.lspContext,
     gitState: renderGitState(probeGitState(opts.cwd)),
     userSystem: opts.userSystem,
   });
@@ -99,6 +112,19 @@ export const askSubcommand: Subcommand = {
       return 1;
     }
     const config = await loadConfig(cwd);
+    if (flags.lsp === true) {
+      config.lsp = { ...(config.lsp ?? {}), enabled: true };
+    }
+    if (flags["no-lsp"] === true) {
+      config.lsp = { ...(config.lsp ?? {}), enabled: false };
+    }
+    const { configureLsp, renderLspContext, getLspManager } = await import(
+      "../../lsp/index.js"
+    );
+    configureLsp(config.lsp, {
+      cwd,
+      onNotice: (msg) => stderr.write(`${msg}\n`),
+    });
     const { resolveModelAlias } = await import("../../intelligence/prices.js");
     const rawModel =
       typeof flags.model === "string"
@@ -120,11 +146,18 @@ export const askSubcommand: Subcommand = {
     const json = flags.json === true;
     const resolvedMode = (typeof flags.mode === "string" ? flags.mode : "act") as Mode;
     const modeHooks = enforceMode(resolvedMode);
+    const lspContext = await renderLspContext(cwd, {
+      ...(config.lsp?.maxFiles !== undefined
+        ? { maxFiles: config.lsp.maxFiles }
+        : {}),
+    }).catch(() => "");
     const system = await buildAskSystem({
       cwd,
       mode: resolvedMode,
       userSystem,
       firstTurn: prompt,
+      lspContext,
+      autoMemory: config.autoMemory === true,
     });
 
     const providers = new ProviderRegistry();
@@ -199,6 +232,20 @@ export const askSubcommand: Subcommand = {
       ...(modeHooks !== undefined ? { hooks: modeHooks } : {}),
     });
 
+await Promise.race([
+      getLspManager().shutdown(),
+      new Promise((r) => setTimeout(r, 1500)),
+    ]).catch(() => {});
+    if (result.stopReason !== "error") {
+      try {
+        await recordAutoMemory(
+          { enabled: config.autoMemory === true, cwd },
+          makeTurnMemoryNote(prompt, result.stopReason),
+        );
+      } catch {
+        /* auto-memory write failures must not break the command */
+      }
+    }
     if (!json) stdout.write("\n");
     return result.stopReason === "error" ? 2 : 0;
   },

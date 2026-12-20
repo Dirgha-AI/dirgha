@@ -27,9 +27,16 @@ import {
   unlink,
 } from "node:fs/promises";
 import { join } from "node:path";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
+import { isCleanMode } from "../cli/clean-mode.js";
 import { openFtsIndex, fallbackSearch } from "./_fts.js";
 import type { FtsIndex } from "./_fts.js";
+import {
+  assertMemoryWritesAllowed,
+  redactMemoryText,
+  resolveMemoryPolicy,
+  type MemoryPolicy,
+} from "./memory-policy.js";
 
 export type MemoryType = "user" | "feedback" | "project" | "reference";
 
@@ -82,6 +89,12 @@ export interface FileMemoryStoreOptions {
   directory?: string;
   /** Set to false to skip opening the FTS5 index (tests, read-only envs). */
   useFtsIndex?: boolean;
+  /** Explicit policy; overrides writesEnabled/redact and the default resolver. */
+  policy?: MemoryPolicy;
+  /** Shorthand opt-in for writes. Default: false (resolveMemoryPolicy). */
+  writesEnabled?: boolean;
+  /** Shorthand redaction toggle. Default: true. */
+  redact?: boolean;
 }
 
 /** Legacy factory — returns the structured-record API used by existing callers. */
@@ -103,8 +116,24 @@ export function createKeyedMemoryStore(
 }
 
 function buildStore(opts: FileMemoryStoreOptions): FileMemoryStore {
-  const dir = opts.directory ?? join(homedir(), ".dirgha", "memory");
-  return new FileMemoryStore(dir, opts.useFtsIndex !== false);
+  const dir =
+    opts.directory ??
+    (isCleanMode()
+      ? join(tmpdir(), `dirgha-clean-memory-${process.pid}`)
+      : join(homedir(), ".dirgha", "memory"));
+  const policy = resolveStorePolicy(opts);
+  return new FileMemoryStore(dir, opts.useFtsIndex !== false, policy);
+}
+
+function resolveStorePolicy(opts: FileMemoryStoreOptions): MemoryPolicy {
+  if (opts.policy !== undefined) return { ...opts.policy };
+  if (opts.writesEnabled !== undefined || opts.redact !== undefined) {
+    return {
+      writes: opts.writesEnabled === true,
+      redact: opts.redact !== false,
+    };
+  }
+  return resolveMemoryPolicy();
 }
 
 export class FileMemoryStore implements MemoryStore {
@@ -113,6 +142,7 @@ export class FileMemoryStore implements MemoryStore {
   constructor(
     readonly dir: string,
     readonly ftsEnabled: boolean,
+    readonly policy: MemoryPolicy = resolveMemoryPolicy(),
   ) {}
 
   async list(): Promise<MemoryEntry[]> {
@@ -139,10 +169,15 @@ export class FileMemoryStore implements MemoryStore {
 
   async upsert(entry: MemoryEntry): Promise<void> {
     assertValidKey(entry.id);
+    assertMemoryWritesAllowed(this.policy);
     await this.ensure();
     const now = new Date().toISOString();
+    const redact = this.policy.redact ? redactMemoryText : (value: string): string => value;
     const complete: MemoryEntry = {
       ...entry,
+      name: redact(entry.name),
+      description: redact(entry.description),
+      body: redact(entry.body),
       createdAt: entry.createdAt || now,
       updatedAt: now,
     };
@@ -153,6 +188,7 @@ export class FileMemoryStore implements MemoryStore {
 
   async remove(id: string): Promise<void> {
     assertValidKey(id);
+    assertMemoryWritesAllowed(this.policy);
     await unlink(this.pathFor(id)).catch(() => undefined);
     await this.writeIndex();
     const fts = await this.fts();

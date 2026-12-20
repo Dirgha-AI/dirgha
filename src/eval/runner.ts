@@ -46,6 +46,8 @@ export interface RunEvalOptions {
    * "no timeout".
    */
   taskTimeoutMs?: number;
+  /** Injectable clock for report timestamps and timeout accounting. */
+  now?: () => number;
 }
 
 export interface RunEvalOutcome {
@@ -55,7 +57,8 @@ export interface RunEvalOutcome {
 }
 
 export async function runEvalSuite(opts: RunEvalOptions): Promise<RunEvalOutcome> {
-  const runAt = new Date().toISOString();
+  const now = opts.now ?? Date.now;
+  const runAt = new Date(now()).toISOString();
   const budget = new BudgetTracker(opts.budget);
   const results: EvalResult[] = [];
   const trajectories: TrajectoryRecord[] = [];
@@ -71,7 +74,7 @@ export async function runEvalSuite(opts: RunEvalOptions): Promise<RunEvalOutcome
       break;
     }
 
-    const execution = await executeTask(task, opts.execute, opts.taskTimeoutMs);
+    const execution = await executeTask(task, opts.execute, opts.taskTimeoutMs, now);
     const { result } = execution;
     results.push(result);
     if (execution.trajectory !== undefined) trajectories.push(execution.trajectory);
@@ -106,9 +109,10 @@ const TASK_TIMEOUT = Symbol('task-timeout');
 async function executeTask(
   task: EvalTask,
   execute: TaskExecutor,
-  taskTimeoutMs?: number,
+  taskTimeoutMs: number | undefined,
+  now: () => number,
 ): Promise<TaskExecution> {
-  const startedAt = Date.now();
+  const startedAt = now();
   const pending = Promise.resolve().then(() => execute(task));
   const timeoutMs = timeoutLimit(taskTimeoutMs);
 
@@ -116,7 +120,7 @@ async function executeTask(
     try {
       return await pending;
     } catch (error) {
-      return failedExecution(task.id, startedAt, `executor error: ${errorMessage(error)}`);
+      return failedExecution(task.id, startedAt, `executor error: ${errorMessage(error)}`, now);
     }
   }
 
@@ -131,11 +135,11 @@ async function executeTask(
       // be stopped. Attach a handler so a late rejection is not reported as
       // unhandled, and drop the eventual result.
       void pending.catch(() => {});
-      return failedExecution(task.id, startedAt, `task timeout after ${timeoutMs}ms`);
+      return failedExecution(task.id, startedAt, `task timeout after ${timeoutMs}ms`, now);
     }
     return outcome;
   } catch (error) {
-    return failedExecution(task.id, startedAt, `executor error: ${errorMessage(error)}`);
+    return failedExecution(task.id, startedAt, `executor error: ${errorMessage(error)}`, now);
   } finally {
     if (timer !== undefined) clearTimeout(timer);
   }
@@ -146,13 +150,18 @@ function timeoutLimit(value: number | undefined): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined;
 }
 
-function failedExecution(taskId: string, startedAt: number, reason: string): TaskExecution {
+function failedExecution(
+  taskId: string,
+  startedAt: number,
+  reason: string,
+  now: () => number,
+): TaskExecution {
   return {
     result: {
       taskId,
       ok: false,
       reason,
-      durationMs: Date.now() - startedAt,
+      durationMs: now() - startedAt,
     },
   };
 }

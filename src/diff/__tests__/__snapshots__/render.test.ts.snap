@@ -1,0 +1,45 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`diff renderer golden snapshots > 80x24 uses unified layout (golden) 1`] = `
+"Diff · working · unified · 2 files · +2 · -2
+Files (2)
+├─ src/
+│  └─ app.ts  M  +1 -1
+└─ README.md  M  +1 -1
+
+── README.md  modified  +1 -1 ──
+@@ -1,3 +1,3 @@
+  # Demo
+- old tagline
++ new tagline
+
+
+── src/app.ts  modified  +1 -1 ──
+@@ -10,3 +10,3 @@ export function main() {
+  export function main() {
+-   const greeting = "hello";
++   const greeting = "hello, world — this is a deliberately long line to
+  exercise word wrap";
+    return greeting;"
+`;
+
+exports[`diff renderer golden snapshots > 120x40 uses split layout (golden) 1`] = `
+"Diff · working · split · 2 files · +2 · -2
+Files (2)
+├─ src/
+│  └─ app.ts  M  +1 -1
+└─ README.md  M  +1 -1
+
+── README.md  modified  +1 -1 ──
+@@ -1,3 +1,3 @@
+  # Demo                                                   │   # Demo
+- old tagline                                              │ + new tagline
+                                                           │
+
+── src/app.ts  modified  +1 -1 ──
+@@ -10,3 +10,3 @@ export function main() {
+  export function main() {                                 │   export function main() {
+-   const greeting = "hello";                              │ +   const greeting = "hello, world — this is a
+                                                           │   deliberately long line to exercise word wrap";
+    return greeting;                                       │     return greeting;"
+`;

@@ -1,0 +1,424 @@
+.panel {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  height: 100%;
+  min-width: 0;
+  padding: 14px;
+  overflow-y: auto;
+  background: var(--surface-raised);
+}
+
+.heading h2 {
+  margin: 2px 0 0;
+  font: var(--weight-display) var(--text-lg) var(--font-display);
+  letter-spacing: var(--tracking-tight);
+  color: var(--text-primary);
+}
+
+.eyebrow {
+  margin: 0;
+  color: var(--text-tertiary);
+  font: var(--text-micro) var(--font-mono);
+  letter-spacing: var(--tracking-caps);
+  text-transform: uppercase;
+}
+
+.addressBar {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+}
+
+.addressBar input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  border: var(--hairline) solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-inset);
+  color: var(--text-primary);
+  font: var(--text-sm) var(--font-mono);
+}
+
+.addressBar input:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 1px;
+}
+
+.addressBar button,
+.actions button,
+.controlActions button {
+  flex: 0 0 auto;
+  height: 32px;
+  padding: 0 12px;
+  border: var(--hairline) solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-selected);
+  color: var(--text-primary);
+  font: var(--weight-medium) var(--text-sm) var(--font-ui);
+}
+
+.addressBar button:hover:not(:disabled),
+.actions button:hover:not(:disabled),
+.controlActions button:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--surface-hover);
+}
+
+.addressBar button:disabled,
+.actions button:disabled {
+  opacity: 0.5;
+}
+
+.originNote {
+  margin: -4px 0 0;
+  color: var(--text-tertiary);
+  font: var(--text-2xs) var(--font-ui);
+}
+
+.blocked,
+.error {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  font: var(--text-sm) var(--font-ui);
+}
+
+.blocked {
+  border: var(--hairline) solid var(--border-strong);
+  background: var(--attention-soft);
+  color: var(--attention);
+}
+
+.error {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.stage {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-width: 0;
+  border: var(--hairline) solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-inset);
+  overflow: hidden;
+}
+
+.stageBar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 7px 10px;
+  border-bottom: var(--hairline) solid var(--border-subtle);
+  background: color-mix(in srgb, var(--surface-sidebar) 70%, var(--surface-raised));
+}
+
+.dot {
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-pill);
+  background: var(--text-tertiary);
+}
+
+.dot[data-live="true"] {
+  background: var(--success);
+}
+
+.stageUrl {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font: var(--text-2xs) var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stageTitle {
+  margin-left: auto;
+  overflow: hidden;
+  color: var(--text-tertiary);
+  font: var(--text-2xs) var(--font-ui);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stageBody {
+  position: relative;
+  display: grid;
+  min-height: 240px;
+  place-items: center;
+  overflow: hidden;
+}
+
+.stageBody[data-agent-driving="true"] {
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--signal) 55%, transparent);
+}
+
+.frame {
+  width: 100%;
+  height: 100%;
+  min-height: 240px;
+  border: 0;
+  background: #ffffff;
+}
+
+.control {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border: var(--hairline) solid var(--signal);
+  border-radius: var(--radius-sm);
+  background: var(--signal-faint);
+}
+
+.controlText {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
+.controlText strong {
+  color: var(--text-primary);
+  font: var(--weight-semibold) var(--text-sm) var(--font-ui);
+}
+
+.controlText span,
+.controlText small {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font: var(--text-2xs) var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.controlActions {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 6px;
+}
+
+.controlActions .stop {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.notice {
+  margin: 0;
+  color: var(--text-secondary);
+  font: var(--text-xs) var(--font-ui);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.stepCount {
+  color: var(--text-tertiary);
+  font: var(--text-2xs) var(--font-mono);
+}
+
+.console,
+.artifacts {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.console header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.console h3,
+.artifacts h3 {
+  margin: 0;
+  color: var(--text-primary);
+  font: var(--weight-semibold) var(--text-sm) var(--font-ui);
+}
+
+.console header span {
+  color: var(--text-tertiary);
+  font: var(--text-2xs) var(--font-mono);
+}
+
+.console ol {
+  display: grid;
+  gap: 2px;
+  max-height: 180px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.console li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  padding: 4px 8px;
+  border-left: 2px solid var(--border-subtle);
+  background: var(--surface-code);
+  border-radius: var(--radius-2xs);
+}
+
+.console li[data-level="error"] {
+  border-left-color: var(--danger);
+}
+
+.console li[data-level="warn"] {
+  border-left-color: var(--attention);
+}
+
+.console li code {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--text-primary);
+  font: var(--text-2xs) var(--font-mono);
+}
+
+.console li small {
+  flex: 0 0 auto;
+  color: var(--text-tertiary);
+  font: var(--text-micro) var(--font-mono);
+}
+
+.level {
+  flex: 0 0 auto;
+  color: var(--text-tertiary);
+  font: var(--text-micro) var(--font-mono);
+  text-transform: uppercase;
+}
+
+.console li[data-level="error"] .level {
+  color: var(--danger);
+}
+
+.console li[data-level="warn"] .level {
+  color: var(--attention);
+}
+
+.muted {
+  margin: 0;
+  color: var(--text-tertiary);
+  font: var(--text-xs) var(--font-ui);
+}
+
+.artifact {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border: var(--hairline) solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-inset);
+}
+
+.artifact header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.artifact header strong {
+  overflow: hidden;
+  color: var(--text-primary);
+  font: var(--weight-medium) var(--text-sm) var(--font-ui);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.artifact header span {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-selected);
+  color: var(--text-secondary);
+  font: var(--text-micro) var(--font-mono);
+  text-transform: uppercase;
+}
+
+.artifact img {
+  width: 100%;
+  max-height: 180px;
+  border: var(--hairline) solid var(--border-subtle);
+  border-radius: var(--radius-xs);
+  object-fit: contain;
+  object-position: top left;
+  background: var(--surface-code);
+}
+
+.artifact dl {
+  display: grid;
+  gap: 3px;
+  margin: 0;
+}
+
+.artifact dl > div {
+  display: grid;
+  grid-template-columns: minmax(90px, 130px) minmax(0, 1fr);
+  gap: 8px;
+}
+
+.artifact dt {
+  color: var(--text-tertiary);
+  font: var(--text-micro) var(--font-ui);
+  text-transform: uppercase;
+  letter-spacing: var(--tracking-wide);
+}
+
+.artifact dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: var(--text-secondary);
+  font: var(--text-2xs) var(--font-mono);
+}
+
+.lastError {
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: var(--radius-xs);
+  background: var(--danger-soft);
+  color: var(--danger);
+  font: var(--text-2xs) var(--font-mono);
+}
+
+/* Narrow inspector pane: stack the banner's controls under its text. */
+.panel[data-layout="narrow"] .control {
+  align-items: stretch;
+  flex-direction: column;
+}
+
+.panel[data-layout="narrow"] .controlActions {
+  justify-content: flex-end;
+}
+
+.panel[data-layout="narrow"] .stageBody,
+.panel[data-layout="narrow"] .frame {
+  min-height: 180px;
+}
+
+/* Wide pane: keep the console readable rather than one long thin column. */
+.panel[data-layout="wide"] .console ol {
+  max-height: 260px;
+}
+
+.panel[data-layout="wide"] .artifact img {
+  max-height: 240px;
+}

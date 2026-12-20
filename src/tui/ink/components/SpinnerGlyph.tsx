@@ -17,6 +17,8 @@ import * as React from "react";
 import { Text } from "ink";
 import { SPINNER_FRAMES } from "../spinner-context.js";
 import { spinnerIntervalMs } from "../is-small-terminal.js";
+import { isPlainMode, isReducedMotion } from "../../plain.js";
+import { useAnimations } from "../motion-context.js";
 
 let _globalFrame = 0;
 let _globalInterval: ReturnType<typeof setInterval> | null = null;
@@ -59,12 +61,13 @@ export function SpinnerGlyph({
   bold,
 }: SpinnerGlyphProps): React.JSX.Element {
   const [, setTick] = React.useState(0);
+  const plain = isPlainMode();
+  const reducedMotion = isReducedMotion();
+  const animations = useAnimations();
 
   React.useEffect(() => {
-    if (!isActive) {
-      _subscribers.delete(notify);
-      return;
-    }
+    // Reduced motion / plain mode / disabled animations: never start the timer.
+    if (plain || reducedMotion || !isActive || !animations) return;
     function notify() {
       setTick((n) => n + 1);
     }
@@ -74,9 +77,17 @@ export function SpinnerGlyph({
       _subscribers.delete(notify);
       if (_subscribers.size === 0) stopGlobalInterval();
     };
-  }, [isActive]);
+  }, [isActive, animations]);
 
-  const frame = _globalFrame;
+  // Reduced motion: freeze on the first frame and keep zero timers alive.
+  const frame = animations ? _globalFrame : 0;
+
+  // Plain mode: no spinner glyph at all (linear text only). Reduced
+  // motion: a static ASCII ellipsis, no frame animation.
+  if (plain) return <Text> </Text>;
+  if (reducedMotion) {
+    return <Text color={color} bold={bold}>{isActive ? "..." : " "}</Text>;
+  }
 
   return (
     <Text color={color} bold={bold}>
@@ -85,4 +96,9 @@ export function SpinnerGlyph({
         : SPINNER_FRAMES[0]}
     </Text>
   );
+}
+
+/** Test-only: number of active spinner subscribers (0 when reduced motion). */
+export function _spinnerSubscriberCountForTests(): number {
+  return _subscribers.size;
 }

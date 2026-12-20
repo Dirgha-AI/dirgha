@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import type { Thread } from "../../generated/app-server";
 import { confirmAction } from "../../platform/confirmAction";
 import type { CodeWorkbenchController } from "../workbench/useCodeWorkbench";
+import { HunkReview } from "./HunkReview";
 import { InspectorEmpty } from "./InspectorEmpty";
 import styles from "./Inspector.module.css";
 
@@ -117,65 +118,14 @@ export function ChangesPanel({
       {workbench.gitError ? (
         <InspectorEmpty label={workbench.gitError} compact />
       ) : workbench.diffs.length ? (
-        <div className={styles.diffList}>
-          {workbench.diffs.map((file) => (
-            <section key={file.path} className={styles.fileDiff}>
-              <header>
-                <strong>{file.path}</strong>
-                <span>
-                  <b>+{file.additions}</b> <i>−{file.deletions}</i>
-                </span>
-              </header>
-              <div className={styles.diffActions}>
-                <button
-                  type="button"
-                  disabled={file.binary || file.status === "deleted"}
-                  onClick={() => onOpenFile(file.path)}
-                >
-                  {t("inspector.changes.openInEditor", "Open in editor")}
-                </button>
-                <button
-                  type="button"
-                  disabled={!trusted || hasActiveTurn || workbench.loading}
-                  onClick={() => void discardFile(file.path, file.revision)}
-                >
-                  {t("inspector.changes.discardFile", "Discard file")}
-                </button>
-              </div>
-              {file.binary ? (
-                <p className={styles.binaryNotice}>
-                  {t("inspector.changes.binary", "Binary file changed")}
-                </p>
-              ) : (
-                file.hunks.map((hunk, hunkIndex) => (
-                  <div className={styles.diffHunk} key={`${file.path}-${hunkIndex}`}>
-                    <div className={styles.hunkHeader}>
-                      −{hunk.oldStart},{hunk.oldLines} +{hunk.newStart},{hunk.newLines}
-                    </div>
-                    {hunk.lines.map((line, lineIndex) => (
-                      <div
-                        className={styles.diffLine}
-                        data-kind={line.kind}
-                        key={`${line.kind}-${lineIndex}`}
-                      >
-                        <span>{line.oldLine ?? ""}</span>
-                        <span>{line.newLine ?? ""}</span>
-                        <code>
-                          {line.kind === "addition"
-                            ? "+"
-                            : line.kind === "deletion"
-                              ? "−"
-                              : " "}
-                          {line.text}
-                        </code>
-                      </div>
-                    ))}
-                  </div>
-                ))
-              )}
-            </section>
-          ))}
-        </div>
+        <HunkReview
+          thread={thread}
+          trusted={trusted}
+          hasActiveTurn={hasActiveTurn}
+          workbench={workbench}
+          onOpenFile={onOpenFile}
+          onDiscardFile={discardFile}
+        />
       ) : (
         <InspectorEmpty
           label={t("inspector.changes.clean", "Working tree is clean.")}

@@ -15,6 +15,14 @@ The shell carries only native identity and chrome:
 replaces `www/` with the built web console (`dirgha-web` tag `v0.1.24` or
 later).
 
+## Approval round-trip
+
+`src/approvals/` implements the deep link → approval sheet → biometric step-up
+→ idempotent decide → SSE ack flow, with an offline outbox and honest
+unavailable states. It is platform-free: Capacitor capabilities are injected
+adapters. See `docs/mobile-approvals.md`; run `npm test` and
+`npm run typecheck`.
+
 ## Build the local web bundle first
 
 ```bash
@@ -68,6 +76,34 @@ npm run open:ios
 
 Signing material stays in Android Studio / Xcode (or your CI secrets); nothing
 is committed here.
+
+## Voice, share and files
+
+`src/` holds the mobile capability layer as framework-free TypeScript with
+injectable native adapters (no runtime dependency is added by this code):
+
+- `voice/` — hold-to-talk dictation over a speech adapter (native plugin, Web
+  Speech, or honest unavailable), with permission/denied/offline states,
+  one-shot transcript delivery, cancel, composer insertion and an accessible
+  mic control. The keyboard microphone stays the zero-permission baseline.
+- `share/` — share-out validation (text, http(s) URL, files up to 20 MiB) with
+  Web Share / Capacitor adapters, plus the inbound Android share-intent
+  boundary that validates text/url/file payloads before they reach the
+  composer.
+- `files/` — attachment validation (20 MiB, accepted types) and an injectable
+  picker/read flow with progress and abort, backed by `<input type="file">`
+  or a native picker plugin.
+
+Native plugins are passed in at the edge when they are added to
+`package.json`; nothing is imported at module load. See
+`../docs/mobile/voice-share-files.md` for the contracts and privacy notes.
+
+Run the mobile checks from the repository root:
+
+```bash
+npx vitest run --config mobile/vitest.config.ts
+npx tsc -p mobile/tsconfig.json --noEmit
+```
 
 ## Notes
 

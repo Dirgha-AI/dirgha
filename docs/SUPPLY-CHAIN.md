@@ -9,7 +9,7 @@ was installed), **needs-a-credential** (signing identity/key not present),
 
 | # | Control | State | Artefact / evidence |
 |---|---------|-------|---------------------|
-| 1 | npm lockfile-only installs | done | `package-lock.json` committed; every workflow installs with `npm ci` (`.github/workflows/ci.yml`, `nightly-e2e.yml`, `publish.yml`, `release-desktop.yml`). `desktop/` has its own committed lockfile. |
+| 1 | npm lockfile-only installs | done | `package-lock.json` committed; every workflow installs with `npm ci` (`.github/workflows/ci.yml`, `nightly-e2e.yml`, `publish.yml`, `desktop-release.yml`). `desktop/` has its own committed lockfile. |
 | 2 | npm `ignore-scripts` | documented-exemption | `.npmrc` sets `ignore-scripts=false` with the reasoning in the file: the offline suite requires the native `better-sqlite3` binding at import time, and that binding is built by its install script, so a blanket `ignore-scripts=true` breaks a clean-checkout `npm ci` → test run. Hardened environments that never run tests or native bindings can opt in per invocation: `npm ci --ignore-scripts`. Residual gap: dependency lifecycle scripts still run during normal dev/CI installs. |
 | 3 | Update cooldown — Renovate | done (config) | `renovate.json`: `"minimumReleaseAge": "7 days"` (global, all managers). Forge-agnostic. Takes effect once Renovate is onboarded on the forge; no runner evidence here. |
 | 4 | Update cooldown — Dependabot | done (config) | `.github/dependabot.yml`: `cooldown` on the npm, cargo and github-actions entries — `default-days: 7`, `semver-major-days: 14`, `semver-minor-days: 7`, `semver-patch-days: 7`. GitHub-only; Renovate covers other forges. |

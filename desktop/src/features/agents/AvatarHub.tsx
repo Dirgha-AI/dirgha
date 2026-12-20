@@ -34,6 +34,8 @@ const COMPUTER_STATUS_LABEL: Record<AvatarComputerStatus, string> = {
   ready: "Ready",
   busy: "Busy",
   takeover: "Takeover",
+  online: "Online",
+  revoked: "Revoked",
 };
 
 const COMPUTER_KIND_LABEL: Record<AvatarComputerKind, string> = {
@@ -41,6 +43,11 @@ const COMPUTER_KIND_LABEL: Record<AvatarComputerKind, string> = {
   local: "Local",
   docker: "Docker",
   remote: "Remote",
+  laptop: "Laptop",
+  workstation: "Workstation",
+  server: "Server",
+  gpu: "GPU",
+  robot: "Robot",
 };
 
 function errorMessage(error: unknown): string {

@@ -336,7 +336,43 @@ impl GgufReader {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Cursor;
+    use std::io::{self, Read, Seek, SeekFrom};
+
+    /// Minimal in-memory `Read + Seek` reader over a byte slice, for GGUF test inputs.
+    struct ByteReader<'a> {
+        data: &'a [u8],
+        pos: usize,
+    }
+
+    impl<'a> ByteReader<'a> {
+        fn new(data: &'a [u8]) -> Self {
+            Self { data, pos: 0 }
+        }
+    }
+
+    impl Read for ByteReader<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let n = (self.data.len() - self.pos).min(buf.len());
+            buf[..n].copy_from_slice(&self.data[self.pos..self.pos + n]);
+            self.pos += n;
+            Ok(n)
+        }
+    }
+
+    impl Seek for ByteReader<'_> {
+        fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
+            let base = match pos {
+                SeekFrom::Start(n) => n as i64,
+                SeekFrom::End(n) => self.data.len() as i64 + n,
+                SeekFrom::Current(n) => self.pos as i64 + n,
+            };
+            if base < 0 {
+                return Err(io::Error::new(io::ErrorKind::InvalidInput, "negative seek"));
+            }
+            self.pos = (base as usize).min(self.data.len());
+            Ok(self.pos as u64)
+        }
+    }
 
     fn build_synthetic_gguf() -> Vec<u8> {
         let mut buf = Vec::new();
@@ -399,9 +435,9 @@ mod tests {
     #[test]
     fn test_gguf_summary_parsing() {
         let raw = build_synthetic_gguf();
-        let mut cursor = Cursor::new(raw);
+        let mut reader = ByteReader::new(&raw);
 
-        let summary = GgufReader::parse_summary(&mut cursor).expect("GGUF summary parse must succeed");
+        let summary = GgufReader::parse_summary(&mut reader).expect("GGUF summary parse must succeed");
         assert_eq!(summary.version, 3);
         assert_eq!(summary.architecture, "llama");
         assert_eq!(summary.layer_count, 32);
@@ -419,7 +455,7 @@ mod tests {
     fn test_invalid_magic_rejected() {
         let mut raw = build_synthetic_gguf();
         raw[0] = 0xFF; // corrupt magic
-        let mut cursor = Cursor::new(raw);
-        assert!(matches!(GgufReader::parse_summary(&mut cursor), Err(GgufError::InvalidMagic(_))));
+        let mut reader = ByteReader::new(&raw);
+        assert!(matches!(GgufReader::parse_summary(&mut reader), Err(GgufError::InvalidMagic(_))));
     }
 }

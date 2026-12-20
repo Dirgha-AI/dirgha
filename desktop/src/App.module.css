@@ -319,3 +319,46 @@
   align-items: flex-start;
   flex-direction: column;
 }
+
+/* Open-in-new-window outcomes: a non-blocking status toast above the status
+   bar, with no backdrop and no focus trap so work in the shell keeps going. */
+.windowNotice {
+  position: fixed;
+  right: 16px;
+  bottom: 52px;
+  z-index: 60;
+  display: flex;
+  max-width: min(420px, calc(100vw - 32px));
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-menu);
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+  line-height: 1.45;
+}
+
+.windowNotice span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.windowNotice button {
+  flex: none;
+  display: grid;
+  width: 24px;
+  height: 24px;
+  place-items: center;
+  border-radius: var(--radius-xs);
+  color: var(--text-secondary);
+  font-size: var(--text-md);
+  line-height: 1;
+}
+
+.windowNotice button:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}

@@ -115,9 +115,14 @@ calls). Cross-workspace ids return `404`; stale leases or scored legs `409`.
 Leg context: `runId`, `relayId`, `legId`, `legNumber`, `slotIndex`, `tier`,
 `mode`, `slotCount`, `goalPrompt`, `direction`, `targetScore`, `baseScore`,
 `baseArtifact` (`filename`, `content`, `sha256`) or `null`, `avatarId`,
-`artifactPath`, plus a bound Avatar's current `instructions` and `model` (P0
-reads them when the brief is served; P1 freezes instructions version and hash
-at creation).
+`artifactPath`, plus a bound Avatar's current `instructions`, `model` and
+`roleModels` map (P0 reads them when the brief is served; P1 freezes
+instructions version and hash at creation). `HttpExecutor` resolves the leg's
+`writer` role model before falling back to the leg/Avatar model; response token
+usage is reported to the per-step cost ledger with honest unknown pricing. The
+host evaluator is a subprocess and does not invoke a model, so `reviewer` is
+stored for reviewer-role call sites but not yet run as a model-based relay
+review pass.
 
 ## Leg brief contract
 
