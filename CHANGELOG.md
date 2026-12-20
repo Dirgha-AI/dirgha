@@ -19,7 +19,6 @@
 
 ### Added
 
-<<<<<<< HEAD
 - Ordered provider fallback router (`src/gateway/router.ts`) with injectable
   transport/clock/sleep, health cooldown, bounded retry/backoff on 429/5xx and
   network errors, and no retry on 4xx auth/validation errors; wired into the
