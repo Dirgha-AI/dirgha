@@ -20,6 +20,7 @@ import {
   Composer,
   type ComposerLaunchIntent,
 } from "./features/execution/Composer";
+import { runtimeAdvertisesSteer } from "./features/execution/queue/queueModel";
 import { DesktopSidebar } from "./features/navigation/DesktopSidebar";
 import { createRuntimeLanesClient } from "./features/lanes/lanesClient";
 import {
@@ -194,6 +195,9 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
     }
   }, [state.runtime.phase]);
   const activeTurn = latestExecutingTurn(state.turns, selectedThread?.id);
+  // Steering a queued message is only offered when the app server says it
+  // takes mid-Turn input; the queue explains the disabled state otherwise.
+  const steerSupported = runtimeAdvertisesSteer(state.runtime.serverInfo);
   const queuedTurns = state.turns
     .filter(
       (turn) =>
@@ -843,7 +847,7 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
                   onPickContextFiles={controller.pickContextFiles}
                   onCommand={runComposerCommand}
                   onSend={controller.sendTurn}
-                  onQueue={controller.queueTurn}
+                  steerSupported={steerSupported}
                   onInterrupt={() => void controller.interrupt()}
                   launchIntent={composerIntent}
                   onLaunchIntentConsumed={() => setComposerIntent(null)}

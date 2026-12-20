@@ -60,6 +60,8 @@ import { useDictation } from "./useDictation";
 import { usePromptDraft } from "./usePromptDraft";
 import { ModelPicker } from "./ModelPicker";
 import { TranscriptModePicker } from "./TranscriptModePicker";
+import { PendingQueue } from "./queue/PendingQueue";
+import { useComposerQueue } from "./queue/useComposerQueue";
 
 interface ComposerProps {
   editable: boolean;
@@ -100,8 +102,10 @@ interface ComposerProps {
   onSend(
     prompt: string,
     skillIds?: string[],
+    messageId?: string,
   ): Promise<InteractiveDelivery | null>;
-  onQueue(prompt: string, skillIds?: string[]): Promise<boolean>;
+  /** The runtime advertises mid-Turn input (`turn/steer`). */
+  steerSupported: boolean;
   onInterrupt(): void;
   launchIntent: ComposerLaunchIntent | null;
   onLaunchIntentConsumed(): void;
@@ -144,7 +148,7 @@ export function Composer({
   onPickContextFiles,
   onCommand,
   onSend,
-  onQueue,
+  steerSupported,
   onInterrupt,
   launchIntent,
   onLaunchIntentConsumed,
@@ -192,6 +196,17 @@ export function Composer({
     project?.id ?? null,
     thread?.id ?? null,
   );
+  // Messages queued while this Turn runs. The queue is local to the
+  // composer and per Session; a delivery the runtime accepts hands the
+  // message over to the service and removes it from the pending list.
+  const queue = useComposerQueue({
+    threadId: thread?.id ?? "unselected",
+    runningTurnId: executingTurn?.id ?? null,
+    canExecute,
+    busy,
+    steerAdvertised: steerSupported,
+    send: onSend,
+  });
   const availableSkills = useMemo(() => {
     const query = skillQuery.trim().toLocaleLowerCase();
     return skillCatalog.activeSkills.filter(
@@ -350,9 +365,10 @@ export function Composer({
     const selectedIds = selectedSkillIds.filter((skillId) =>
       selectable.has(skillId),
     );
-    if (!(await onQueue(executionPrompt, selectedIds))) return;
+    // Queuing is optimistic and local: the message appears in the pending
+    // list at once and is only handed to the service when its turn comes.
     record(value);
-    setDeliveryNotice(t("composer.notice.queued", "Queued for the next Turn."));
+    if (!queue.enqueue(executionPrompt, selectedIds)) return;
     setPrompt("");
     clearAttachments();
     setSelectedSkillIds([]);
@@ -450,6 +466,19 @@ export function Composer({
         onConfirmChecks={onConfirmGoalChecks}
         onDismissChecks={onDismissGoalChecks}
         onSelectEvidence={onSelectGoalEvidence}
+      />
+      <PendingQueue
+        items={queue.items}
+        running={active}
+        availability={queue.availability}
+        busy={busy}
+        disabledReason={canExecute ? null : disabledReason}
+        onEdit={queue.edit}
+        onRemove={queue.remove}
+        onMove={queue.move}
+        onSteer={queue.steer}
+        onSendNow={queue.sendNow}
+        onRetry={queue.retry}
       />
       <div className={styles.composer}>
         <label className={styles.promptLabel} htmlFor="turn-prompt">
@@ -858,6 +887,7 @@ export function Composer({
         {commandError ??
           contextError ??
           dictation.error ??
+          queue.notice?.text ??
           deliveryNotice ??
           dictationStatus ??
           disabledReason ??

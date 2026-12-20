@@ -17,6 +17,15 @@ export const NARROW_LAYOUT = `(max-width: ${NARROW_MAX_WIDTH}px)`;
 
 export const FLOATING_REVIEW = `(max-width: ${FLOATING_REVIEW_MAX_WIDTH}px)`;
 
+/**
+ * Below this the composer's pending queue stacks its actions under the
+ * message instead of beside it, so a 320px window keeps the text readable
+ * and every action reachable.
+ */
+export const COMPOSER_QUEUE_COMPACT_MAX_WIDTH = 560;
+
+export const COMPOSER_QUEUE_COMPACT = `(max-width: ${COMPOSER_QUEUE_COMPACT_MAX_WIDTH}px)`;
+
 export interface ShellLayout {
   narrow: boolean;
   floatingReview: boolean;
