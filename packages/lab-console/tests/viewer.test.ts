@@ -242,7 +242,7 @@ describe("report artifact adapter", () => {
 
 describe("report endpoint", () => {
   it("reports unsigned bundles as unsigned (never verified) and tampered bundles as failed", async () => {
-    const server = await startServer({ root: fixtureRoot() });
+    const server = await startServer({ root: fixtureRoot(), allowUnsigned: true });
     const unsigned = await getJson(`${server.url}/api/report?path=evidence/unsigned.json`);
     expect(unsigned.status).toBe(200);
     expect(unsigned.body.report.kind).toBe("evidence");
@@ -278,7 +278,7 @@ describe("report endpoint", () => {
 
     const withKeys = await startServer({
       root,
-      verificationKeys: { hmacKey: HMAC_KEY, publicKey: PUBLIC_PEM },
+      hmacKey: HMAC_KEY, publicKey: PUBLIC_PEM,
     });
     const hmac = await getJson(`${withKeys.url}/api/report?path=evidence/hmac.json`);
     expect(hmac.body.report.badge).toMatchObject({ status: "verified", tone: "good" });
@@ -288,7 +288,7 @@ describe("report endpoint", () => {
     const evidence = await getJson(`${withKeys.url}/api/evidence?path=evidence/ed25519.json`);
     expect(evidence.body).toMatchObject({ verified: true, trust: "ed25519-v1", errors: [] });
 
-    const wrongKey = await startServer({ root, verificationKeys: { publicKey: OTHER_PUBLIC_PEM } });
+    const wrongKey = await startServer({ root, publicKey: OTHER_PUBLIC_PEM });
     const wrong = await getJson(`${wrongKey.url}/api/report?path=evidence/ed25519.json`);
     expect(wrong.body.report.badge.status).toBe("failed");
     expect(wrong.body.report.badge.tone).toBe("bad");
@@ -310,7 +310,7 @@ describe("read-only invariant and auth exposure", () => {
   it("rejects every write verb and exposes no auth surface or cookies", async () => {
     const server = await startServer({
       root: fixtureRoot(),
-      verificationKeys: { hmacKey: HMAC_KEY, publicKey: PUBLIC_PEM },
+      hmacKey: HMAC_KEY, publicKey: PUBLIC_PEM, allowUnsigned: true,
     });
     for (const path of ["/api/report?path=evidence/unsigned.json", "/api/artifacts", "/api/evidence?path=evidence/unsigned.json", "/"]) {
       for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
@@ -354,7 +354,7 @@ describe("read-only invariant and auth exposure", () => {
         return entry;
       }
     });
-    const server = await startServer({ root, verificationKeys: { hmacKey: HMAC_KEY, publicKey: PUBLIC_PEM } });
+    const server = await startServer({ root, hmacKey: HMAC_KEY, publicKey: PUBLIC_PEM });
     const responses = await Promise.all([
       fetch(`${server.url}/api/health`).then((response) => response.text()),
       fetch(`${server.url}/api/artifacts`).then((response) => response.text()),
@@ -383,7 +383,7 @@ describe("console UI in jsdom", () => {
   it("renders badges, timeline and protocol viewer and supports keyboard navigation", async () => {
     const server = await startServer({
       root: fixtureRoot(),
-      verificationKeys: { hmacKey: HMAC_KEY, publicKey: PUBLIC_PEM },
+      hmacKey: HMAC_KEY, publicKey: PUBLIC_PEM, allowUnsigned: true,
     });
     const html = await fetch(`${server.url}/`).then((response) => response.text());
     const requests: string[] = [];

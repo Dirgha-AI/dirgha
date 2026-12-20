@@ -18,6 +18,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { stdout, stderr } from 'node:process';
 import { style, defaultTheme } from '../../tui/theme.js';
+import { exportAuditLog, writeAuditExport } from '../../audit/export.js';
 import type { Subcommand } from './index.js';
 
 interface AuditEntry {
@@ -73,9 +74,22 @@ function usage(): string {
     '  dirgha audit tail [-n N] [--no-follow]  Follow the log (default 20, auto-exit on non-TTY)',
     '  dirgha audit search <q>              Entries containing q',
     '  dirgha audit kinds                   Tally entries by kind',
+    '  dirgha audit export [--out <path>] [--format=ndjson|json] [--since=<iso>]',
+    '                                       Offline export of the local audit log',
     '  dirgha audit ... --filter=<kind>     Restrict to one kind (turn-end, tool, error, failover, …)',
     '  dirgha audit ... --json              JSON output',
   ].join('\n');
+}
+
+function flagValue(argv: string[], name: string): string | undefined {
+  const prefix = `--${name}=`;
+  const eq = argv.find(a => a.startsWith(prefix));
+  if (eq) return eq.slice(prefix.length);
+  const idx = argv.indexOf(`--${name}`);
+  if (idx >= 0 && idx + 1 < argv.length && !argv[idx + 1]!.startsWith('--')) {
+    return argv[idx + 1];
+  }
+  return undefined;
 }
 
 async function runTail(json: boolean, last: number, follow: boolean, matchKind: (e: AuditEntry) => boolean = () => true): Promise<number> {
@@ -122,6 +136,28 @@ export const auditSubcommand: Subcommand = {
     const json = argv.includes('--json');
     const noFollow = argv.includes('--no-follow');
     const filterFlag = argv.find(a => a.startsWith('--filter='))?.split('=')[1];
+
+    if (argv[0] === 'export') {
+      const formatRaw = flagValue(argv, 'format') ?? (json ? 'json' : 'ndjson');
+      if (formatRaw !== 'json' && formatRaw !== 'ndjson') {
+        stderr.write(`invalid --format "${formatRaw}" (expected ndjson or json)\n${usage()}\n`);
+        return 1;
+      }
+      const since = flagValue(argv, 'since');
+      const outPath = flagValue(argv, 'out');
+      const result = exportAuditLog({
+        format: formatRaw,
+        ...(since ? { since } : {}),
+        ...(filterFlag ? { kinds: [filterFlag] } : {}),
+      });
+      if (outPath) {
+        writeAuditExport(outPath, result.content);
+        if (!json) stdout.write(`exported ${result.count} audit entr${result.count === 1 ? 'y' : 'ies'} to ${outPath}\n`);
+      } else {
+        stdout.write(result.content);
+      }
+      return 0;
+    }
 
     // Parse -n N or --last N (default 20)
     let lastNum = 20;

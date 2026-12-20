@@ -1,11 +1,14 @@
 import {
+  Blocks,
   ChevronRight,
   Cable,
+  Building2,
   FlaskConical,
   Folder,
   FolderClock,
   FolderOpen,
   FileJson,
+  GitBranch,
   Inbox,
   ListChecks,
   MessageSquare,
@@ -32,6 +35,7 @@ import { modKey } from "../../platform/modKey";
 import { runtimePhaseLabel } from "./runtimePhaseLabel";
 import { SessionRow } from "./SessionRow";
 import { useProjectDisclosure } from "./useProjectDisclosure";
+import { ScopeSelector } from "../scope/ScopeSelector";
 import { useTranslation } from "react-i18next";
 
 import styles from "./DesktopSidebar.module.css";
@@ -287,6 +291,12 @@ export function DesktopSidebar({
         </>
       ) : null}
 
+      <ScopeSelector
+        projects={projects}
+        selectedProjectId={selectedProjectId}
+        onSelectProject={onSelectProject}
+      />
+
       <nav className={styles.destinations} aria-label={t("sidebar.destinations", "Dirgha destinations")}>
         <button
           type="button"
@@ -322,6 +332,14 @@ export function DesktopSidebar({
         </button>
         <button
           type="button"
+          data-active={destination === "extensions"}
+          onClick={() => onDestination("extensions")}
+        >
+          <Blocks size={16} />
+          {t("sidebar.extensions", "Extensions")}
+        </button>
+        <button
+          type="button"
           data-active={destination === "mcp"}
           onClick={() => onDestination("mcp")}
         >
@@ -354,6 +372,14 @@ export function DesktopSidebar({
         </button>
         <button
           type="button"
+          data-active={destination === "enterprise"}
+          onClick={() => onDestination("enterprise")}
+        >
+          <Building2 size={16} />
+          {t("sidebar.enterprise", "Enterprise")}
+        </button>
+        <button
+          type="button"
           data-active={destination === "evidence"}
           onClick={() => onDestination("evidence")}
         >
@@ -367,6 +393,14 @@ export function DesktopSidebar({
         >
           <ListChecks size={16} />
           {t("sidebar.issues", "Issues")}
+        </button>
+        <button
+          type="button"
+          data-active={destination === "lanes"}
+          onClick={() => onDestination("lanes")}
+        >
+          <GitBranch size={16} />
+          {t("sidebar.lanes", "Worktree lanes")}
         </button>
         {onOpenCommandPalette ? (
           <button

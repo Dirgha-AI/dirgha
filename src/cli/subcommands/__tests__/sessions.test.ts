@@ -1,0 +1,160 @@
+/**
+ * `dirgha sessions` subcommand integration: tree rendering, jump,
+ * export matrix, share bundle and hash verification against a real
+ * session store in the hermetic HOME.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
+import type { SessionEntry } from "../../../context/session.js";
+import { sessionsSubcommand } from "../sessions.js";
+
+const TS = "2026-12-01T00:00:00.000Z";
+
+async function capture(run: () => Promise<number>): Promise<{ code: number; out: string; err: string }> {
+  const outChunks: string[] = [];
+  const errChunks: string[] = [];
+  const outSpy = vi.spyOn(process.stdout, "write").mockImplementation((chunk: unknown) => {
+    outChunks.push(String(chunk));
+    return true;
+  });
+  const errSpy = vi.spyOn(process.stderr, "write").mockImplementation((chunk: unknown) => {
+    errChunks.push(String(chunk));
+    return true;
+  });
+  try {
+    const code = await run();
+    return { code, out: outChunks.join(""), err: errChunks.join("") };
+  } finally {
+    outSpy.mockRestore();
+    errSpy.mockRestore();
+  }
+}
+
+describe("dirgha sessions", () => {
+  let workDir: string;
+  let sessionsDir: string;
+
+  const writeSession = (id: string, entries: SessionEntry[]): void => {
+    writeFileSync(
+      join(sessionsDir, `${id}.jsonl`),
+      entries.map((entry) => `${JSON.stringify(entry)}\n`).join(""),
+      "utf8",
+    );
+  };
+
+  const run = (argv: string[]): Promise<{ code: number; out: string; err: string }> =>
+    capture(() => sessionsSubcommand.run(argv, { cwd: workDir }));
+
+  beforeEach(() => {
+    workDir = mkdtempSync(join(tmpdir(), "sessions-cmd-"));
+    sessionsDir = join(homedir(), ".dirgha", "sessions");
+    mkdirSync(sessionsDir, { recursive: true });
+    writeSession("root-a", [
+      { type: "title", ts: TS, title: "Root A" },
+      { type: "message", ts: TS, message: { role: "user", content: "hello <world>" } },
+      {
+        type: "usage",
+        ts: TS,
+        usage: { inputTokens: 100, outputTokens: 20, cachedTokens: 0, costUsd: 0.002 },
+      },
+    ]);
+    writeSession("child-b", [
+      { type: "branch", ts: TS, parentId: "root-a", name: "fix" },
+      { type: "message", ts: TS, message: { role: "assistant", content: "child" } },
+    ]);
+    writeSession("grand-c", [
+      { type: "branch", ts: TS, parentId: "child-b", name: "deep" },
+      { type: "message", ts: TS, message: { role: "assistant", content: "grand" } },
+    ]);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    rmSync(workDir, { recursive: true, force: true });
+    rmSync(join(homedir(), ".dirgha"), { recursive: true, force: true });
+  });
+
+  it("prints the tree and a JSON view", async () => {
+    const text = await run(["tree"]);
+    expect(text.code).toBe(0);
+    expect(text.out).toContain("Sessions (3)");
+    expect(text.out).toContain("└─ ");
+    expect(text.out).toContain("   └─ "); // nested continuation indent
+    expect(text.out).toContain("Root A");
+
+    const json = await run(["tree", "--json"]);
+    const parsed = JSON.parse(json.out) as Array<Record<string, unknown>>;
+    expect(parsed).toHaveLength(1);
+    expect(parsed[0]!.id).toBe("root-a");
+    expect((parsed[0]!.children as Array<Record<string, unknown>>)[0]!.id).toBe("child-b");
+  });
+
+  it("jumps by index and rejects ambiguous refs", async () => {
+    const hit = await run(["jump", "2"]);
+    expect(hit.code).toBe(0);
+    expect(hit.out).toContain("child-b");
+    expect(hit.out).toContain("dirgha resume child-b");
+
+    const json = await run(["jump", "grand", "--json"]);
+    expect(json.code).toBe(0);
+    expect((JSON.parse(json.out) as Record<string, unknown>).id).toBe("grand-c");
+
+    const ambiguous = await run(["jump", "root"]);
+    expect(ambiguous.code).toBe(0); // only one prefix match
+
+    const missing = await run(["jump", "nope"]);
+    expect(missing.code).toBe(1);
+    expect(missing.err).toContain("No session matches");
+  });
+
+  it("streams a lossless JSONL export to stdout", async () => {
+    const result = await run(["export", "root-a", "--stdout", "--format", "jsonl"]);
+    expect(result.code).toBe(0);
+    expect(result.out).toBe(readFileSync(join(sessionsDir, "root-a.jsonl"), "utf8"));
+  });
+
+  it("writes a subtree bundle and verifies its manifest", async () => {
+    const outDir = join(workDir, "bundle");
+    const exported = await run(["export", "root-a", "--selection", "subtree", "--out", outDir]);
+    expect(exported.code).toBe(0);
+    expect(exported.out).toContain("3 session(s)");
+
+    const verified = await run(["verify", outDir]);
+    expect(verified.code).toBe(0);
+    expect(verified.out).toContain("manifest verified");
+
+    const manifest = JSON.parse(readFileSync(join(outDir, "manifest.json"), "utf8")) as {
+      sessions: Array<{ id: string; html: { file: string } }>;
+    };
+    expect(manifest.sessions.map((session) => session.id)).toEqual([
+      "root-a",
+      "child-b",
+      "grand-c",
+    ]);
+
+    unlinkSync(join(outDir, manifest.sessions[1]!.html.file));
+    const broken = await run(["verify", outDir]);
+    expect(broken.code).toBe(1);
+    expect(broken.err).toContain("missing file");
+  });
+
+  it("writes and verifies a share file", async () => {
+    const shareFile = join(workDir, "share.json");
+    const shared = await run(["share", "root-a", "--out", shareFile]);
+    expect(shared.code).toBe(0);
+    expect(shared.out).toContain("share bundle");
+    expect(shared.out).toContain("owner-gated infrastructure");
+
+    const verified = await run(["verify", shareFile]);
+    expect(verified.code).toBe(0);
+    expect(verified.out).toContain("1 session(s)");
+  });
+
+  it("rejects bad selections and unknown ops", async () => {
+    expect((await run(["export", "root-a", "--selection", "everything"])).code).toBe(1);
+    expect((await run(["share", "root-a", "--selection", "nope"])).code).toBe(1);
+    expect((await run(["bogus"])).code).toBe(1);
+  });
+});

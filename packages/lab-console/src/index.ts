@@ -47,6 +47,5 @@ export {
   createConsoleServer,
   type ConsoleServer,
   type ConsoleServerOptions,
-  type ConsoleVerificationKeys,
 } from "./server.js";
 export { CLI_USAGE, main, parseCliArgs, type CliOptions } from "./cli.js";

@@ -18,10 +18,11 @@ Build the TypeScript once, then start the console against an artifact root:
 
 ```sh
 npx tsc -p packages/lab-console/tsconfig.json
-node packages/lab-console/dist/packages/lab-console/src/cli.js D:/lab-artifacts
+node packages/lab-console/dist/packages/lab-console/src/cli.js D:/lab-artifacts --public-key ./public.pem
 
-# optional: a fixed port or the IPv6 loopback
-node packages/lab-console/dist/packages/lab-console/src/cli.js D:/lab-artifacts --port 7317 --host ::1
+# optional: a fixed port, IPv6 loopback, trust store, or development-only unsigned opt-in
+node packages/lab-console/dist/packages/lab-console/src/cli.js D:/lab-artifacts --port 7317 --host ::1 --trust-store ./trust-store.json
+node packages/lab-console/dist/packages/lab-console/src/cli.js D:/lab-artifacts --allow-unsigned
 ```
 
 The CLI prints the URL it is listening on. `--port 0` (the default) asks the
@@ -32,7 +33,12 @@ Programmatic use:
 ```ts
 import { createConsoleServer } from "@dirgha/lab-console";
 
-const console = await createConsoleServer({ root: "D:/lab-artifacts", port: 0 });
+const console = await createConsoleServer({
+  root: "D:/lab-artifacts",
+  port: 0,
+  publicKey, // or trustStore
+  // allowUnsigned: true, // explicit development-only opt-in
+});
 console.log(console.url); // http://127.0.0.1:<port>
 // ...
 await console.close();
@@ -84,11 +90,14 @@ cases:
 | Absolute, drive-qualified, or containing a `..` segment (plain or percent-decoded) | `403` (`forbidden_path`) |
 | Not a scanned, recognized artifact inside the root | `404` (`not_found`) |
 
-`/api/evidence` returns `404` unless the path is a scanned artifact whose
-schema is `dirgha.lab.campaign-bundle/1`. Bundles are verified with
-`verifyCampaignBundle(bundle, { allowUnsigned: true, ...keys })`. A tampered
-bundle still returns HTTP `200`; the envelope `ok` reports that the request
-succeeded, while `verified` reports the verification decision:
+`/api/evidence` uses the same path rules, then returns `404` unless the path is
+a scanned artifact whose schema is `dirgha.lab.campaign-bundle/1`. Bundles are
+verified with Ed25519 using the configured `publicKey` or `trustStore`, or with
+HMAC using a configured `hmacKey`. Unsigned `unsigned-dev` bundles are rejected
+by default; pass `allowUnsigned: true` (CLI `--allow-unsigned`) only for
+explicit development-only acceptance. A tampered bundle still returns HTTP
+`200`; the envelope `ok` reports that the request succeeded, while `verified`
+reports the verification decision:
 
 ```json
 {
@@ -141,6 +150,8 @@ status regions, alert error regions, and no emoji or external assets.
   the `campaign-bundle` category call `/api/evidence` and display the badge
   (`verified (<scheme>)`, `unsigned (unsigned-dev)`, `failed (n errors)` or
   `unavailable`). Non-evidence rows show `n/a`.
+- A path filter and a category filter narrow the table without another scan
+  request; evidence results are cached per path for the session.
 - **Report viewer** loads `/api/report` for the selected row. Evidence bundles
   show the evidence report, receipt, attached artifacts and campaign/run
   timeline; protocols show the protocol viewer; other artifacts show a JSON
@@ -234,6 +245,9 @@ and are validated at startup.
 - **No secrets handling.** The console does not redact artifact contents. Point
   it only at directories that are safe to display. Verification keys are never
   included in responses or logs.
+- **Evidence trust policy.** Unsigned evidence is rejected unless the operator
+  explicitly passes `allowUnsigned: true` / `--allow-unsigned`; signed evidence
+  requires a configured Ed25519 public key or trust store.
 
 ## What it deliberately does not do
 

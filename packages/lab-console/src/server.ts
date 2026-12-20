@@ -11,7 +11,13 @@
 import { readFileSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { isAbsolute, relative, resolve } from "node:path";
-import { verifyCampaignBundle, type CampaignVerificationResult } from "../../lab-evidence/src/index.js";
+import {
+  verifyCampaignBundle,
+  type CampaignVerificationOptions,
+  type Ed25519Key,
+  type HmacKey,
+  type LabTrustStore,
+} from "../../lab-evidence/src/index.js";
 import { renderConsolePage } from "./page.js";
 import { resolveArtifactPath, type PathResolution } from "./paths.js";
 import { buildReportView } from "./report.js";
@@ -21,13 +27,6 @@ import { CONSOLE_NAME, CONSOLE_VERSION } from "./version.js";
 const LOOPBACK_HOSTS = ["127.0.0.1", "::1"] as const;
 type LoopbackHost = (typeof LOOPBACK_HOSTS)[number];
 
-export interface ConsoleVerificationKeys {
-  /** Optional HMAC key for verifying hmac-sha256-dev campaign evidence. */
-  readonly hmacKey?: string;
-  /** Optional Ed25519 public key (PEM or CryptoKey) for ed25519-v1 evidence. */
-  readonly publicKey?: string;
-}
-
 export interface ConsoleServerOptions extends ScanLimits {
   /** Directory of Lab JSON artifacts to serve. */
   readonly root: string;
@@ -35,11 +34,14 @@ export interface ConsoleServerOptions extends ScanLimits {
   readonly port?: number;
   /** Bind address. Only 127.0.0.1 (default) and ::1 are accepted. */
   readonly host?: string;
-  /**
-   * Optional verification keys used to check signed evidence bundles. Keys
-   * are held in memory only and are never sent to clients or logged.
-   */
-  readonly verificationKeys?: ConsoleVerificationKeys;
+  /** Ed25519 public key used to verify signed evidence bundles. */
+  readonly publicKey?: Ed25519Key;
+  /** Ed25519 trust store used to verify signed evidence bundles. */
+  readonly trustStore?: LabTrustStore;
+  /** Optional HMAC key for verifying hmac-sha256-dev campaign evidence. */
+  readonly hmacKey?: HmacKey;
+  /** Explicit development-only opt-in to accept unsigned-dev evidence. Default: false. */
+  readonly allowUnsigned?: boolean;
 }
 
 export interface ConsoleServer {
@@ -51,7 +53,7 @@ export interface ConsoleServer {
 interface HandlerContext {
   readonly root: string;
   readonly limits: ScanLimits;
-  readonly verificationKeys: ConsoleVerificationKeys;
+  readonly verification: CampaignVerificationOptions;
 }
 
 interface ErrorPayload {
@@ -182,14 +184,6 @@ function respondArtifact(response: ServerResponse, url: URL, context: HandlerCon
   sendJson(response, 200, read.value);
 }
 
-function verifyBundle(value: unknown, context: HandlerContext): CampaignVerificationResult {
-  return verifyCampaignBundle(value, {
-    allowUnsigned: true,
-    ...(context.verificationKeys.hmacKey !== undefined ? { hmacKey: context.verificationKeys.hmacKey } : {}),
-    ...(context.verificationKeys.publicKey !== undefined ? { publicKey: context.verificationKeys.publicKey } : {}),
-  });
-}
-
 function respondEvidence(response: ServerResponse, url: URL, context: HandlerContext): void {
   const resolution = resolveArtifactPath(url.searchParams.get("path"));
   if (!resolution.ok) {
@@ -206,7 +200,7 @@ function respondEvidence(response: ServerResponse, url: URL, context: HandlerCon
     sendJson(response, 404, errorPayload("not_found", "The campaign evidence bundle could not be read as JSON."));
     return;
   }
-  const verification = verifyBundle(read.value, context);
+const verification = verifyCampaignBundle(read.value, context.verification);
   sendJson(response, 200, {
     ok: true,
     path: resolution.path,
@@ -232,7 +226,7 @@ function respondReport(response: ServerResponse, url: URL, context: HandlerConte
     sendJson(response, 404, errorPayload("not_found", "The artifact could not be read as JSON."));
     return;
   }
-  const verification = artifact.category === "campaign-bundle" ? verifyBundle(read.value, context) : null;
+  const verification = artifact.category === "campaign-bundle" ? verifyCampaignBundle(read.value, context.verification) : null;
   const report = buildReportView(artifact, read.value, verification);
   sendJson(response, 200, {
     ok: true,
@@ -334,20 +328,18 @@ export async function createConsoleServer(options: ConsoleServerOptions): Promis
   // Validate limits eagerly so a bad value fails at startup, not on first request.
   resolveScanLimits({ maxDepth: options.maxDepth, maxFileBytes: options.maxFileBytes });
 
-  const verificationKeys = options.verificationKeys ?? {};
-  if (typeof verificationKeys !== "object" || verificationKeys === null) {
-    throw new TypeError("verificationKeys must be an object");
+if (options.allowUnsigned !== undefined && typeof options.allowUnsigned !== "boolean") {
+    throw new TypeError("allowUnsigned must be a boolean");
   }
-  for (const [name, value] of [["hmacKey", verificationKeys.hmacKey], ["publicKey", verificationKeys.publicKey]] as const) {
-    if (value !== undefined && (typeof value !== "string" || value.trim() === "")) {
-      throw new TypeError(`verificationKeys.${name} must be a non-empty string`);
-    }
-  }
-
   const context: HandlerContext = {
     root,
     limits: { maxDepth: options.maxDepth, maxFileBytes: options.maxFileBytes },
-    verificationKeys: { ...verificationKeys },
+    verification: {
+      ...(options.publicKey === undefined ? {} : { publicKey: options.publicKey }),
+      ...(options.trustStore === undefined ? {} : { trustStore: options.trustStore }),
+      ...(options.hmacKey === undefined ? {} : { hmacKey: options.hmacKey }),
+      allowUnsigned: options.allowUnsigned === true,
+    },
   };
   const server = createServer((request, response) => {
     try {

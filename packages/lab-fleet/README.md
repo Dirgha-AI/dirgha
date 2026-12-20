@@ -2,7 +2,7 @@
 
 Deterministic, offline fleet operations for Dirgha Lab: an immutable registry
 of workcell members, member-level health aggregation, calibration expiry
-sweeps, HMAC-sealed release manifests, semver-gated rollback planning, and a
+sweeps, Ed25519-sealed release manifests, semver-gated rollback planning, and a
 file-backed update channel with a health-checked update agent.
 
 The package imports the frozen types and validators in `../lab-contracts` and
@@ -48,22 +48,27 @@ unprovable records are expired. Entries are sorted by member then instrument.
 ## Releases and rollback
 
 ```ts
-const sealed = sealFleetRelease(manifest, { hmacKey });
-const { ok, errors } = verifyFleetRelease(sealed, { hmacKey });
+const sealed = sealFleetRelease(manifest, { privateKey, keyId: "2026-q4" });
+const { ok, errors } = verifyFleetRelease(sealed, { publicKey });
+// or: verifyFleetRelease(sealed, { trustStore, keyId: "2026-q4" })
 const plan = planRollback(currentRelease, previousRelease);
 ```
 
-Sealing uses HMAC-SHA256 over domain-separated canonical JSON. Verification is
-fail-closed and never throws. A rollback plan is refused unless the previous
-release version is strictly semver-lower and both releases describe exactly the
-same members and workcells. See `docs/lab/FLEET-OPERATIONS.md` for the full
-policy and key-custody guidance.
+Sealing uses Ed25519 over domain-separated canonical JSON and is the default
+and required scheme. Verification accepts a public key or an offline trust
+store (`dirgha.lab.trust-store/1`) with key rotation/revocation, is fail-closed
+and never throws. Legacy `hmac-sha256-dev` releases require explicit
+`allowLegacyHmac: true` and are development-only. A rollback plan is refused
+unless the previous release version is strictly semver-lower and both releases
+describe exactly the same members and workcells. See
+`docs/lab/FLEET-OPERATIONS.md` and `docs/lab/TRUST-AND-VERIFICATION.md` for the
+full policy and key-custody guidance.
 
 ## Update channel and agent
 
 ```ts
 const channel = new FileUpdateChannel({ directory: "/srv/fleet-channel" });
-const agent = new FleetUpdateAgent({ channel, hmacKey, statePath, healthCheck });
+const agent = new FleetUpdateAgent({ channel, publicKey, statePath, healthCheck });
 const report = await agent.poll();
 // { action: "noop" | "applied" | "rolled_back" | "refused", ... }
 ```
@@ -72,6 +77,6 @@ const report = await agent.poll();
 directory: the index is validated (schema, unique release IDs, relative paths
 that stay inside the directory) and releases are listed semver-descending.
 `FleetUpdateAgent` selects the highest release, no-ops when it is already
-applied, verifies the HMAC and manifest before touching state, and rolls back
+applied, verifies the Ed25519 signature and manifest before touching state, and rolls back
 to a saved backup when the optional health check fails or throws. The channel
 is file-backed transport only - there is no network access and no OTA.
