@@ -126,6 +126,17 @@
 
 ### Added
 
+- **Capacitor App plugin and native deep-link config:** declared `@capacitor/app`
+  `^7.1.2` (MIT) alongside the pinned Capacitor 7 core packages, tightened
+  `mobile/www/adapters.ts` so a detected Capacitor App plugin must expose
+  `getLaunchUrl`/`addListener` (otherwise the browser adapter is used without
+  throwing), and added tests for fake-plugin listener registration/removal plus
+  malformed/throwing bridges. Added `docs/mobile/NATIVE-DEEPLINKS.md` with the
+  exact Android `VIEW` intent-filter and iOS `CFBundleURLTypes` snippets for
+  the `dirgha://` scheme (native projects are generated, not committed) and
+  extended `mobile/scripts/verify-config.test.mjs` to validate the app id,
+  https-only server config, `@capacitor/app` pin and deep-link docs. Native
+  builds and on-device link delivery remain unverified in this repository.
 - **Desktop notification inbox:** a standalone Notifications destination lists
   the local notification records with kind, read/unread state, timestamp and
   body preview, plus filters (all, unread, approvals, run finished, errors),

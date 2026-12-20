@@ -60,6 +60,55 @@ describe("deep-link adapters", () => {
     expect(() => unsubscribe()).not.toThrow();
   });
 
+  it("prefers a detected fake Capacitor App plugin and removes its listener", async () => {
+    let handler: ((event: { url?: string }) => void) | undefined;
+    const remove = vi.fn();
+    const plugin: CapacitorAppPluginLike = {
+      getLaunchUrl: vi.fn(async () => ({ url: "dirgha://session/cold" })),
+      addListener: vi.fn((_event, listener) => {
+        handler = listener;
+        return { remove };
+      }),
+    };
+    const win = Object.assign(new EventTarget(), {
+      location: { href: "https://dirgha.ai/app" },
+      Capacitor: { Plugins: { App: plugin } },
+    }) as unknown as BrowserWindowLike;
+    const adapter = detectDeepLinkAppAdapter(win);
+    expect(await adapter.getLaunchUrl()).toBe("dirgha://session/cold");
+
+    const seen: string[] = [];
+    const unsubscribe = adapter.subscribe((url) => seen.push(url));
+    expect(plugin.addListener).toHaveBeenCalledWith("appUrlOpen", expect.any(Function));
+    handler?.({ url: "dirgha://session/warm" });
+    unsubscribe();
+    expect(remove).toHaveBeenCalledTimes(1);
+    handler?.({ url: "dirgha://session/ignored" });
+    expect(seen).toEqual(["dirgha://session/warm"]);
+  });
+
+  it("falls back to browser events when the bridge plugin is unusable", async () => {
+    const browserWin = Object.assign(new EventTarget(), {
+      location: { href: "dirgha://session/browser" },
+      Capacitor: { Plugins: { App: {} } },
+    }) as unknown as BrowserWindowLike & EventTarget;
+    const adapter = detectDeepLinkAppAdapter(browserWin);
+    expect(await adapter.getLaunchUrl()).toBe("dirgha://session/browser");
+    const seen: string[] = [];
+    const unsubscribe = adapter.subscribe((url) => seen.push(url));
+    browserWin.dispatchEvent(new CustomEvent(APP_URL_OPEN_EVENT, { detail: "dirgha://session/two" }));
+    unsubscribe();
+    expect(seen).toEqual(["dirgha://session/two"]);
+
+    const throwingWin = {
+      location: { href: "https://dirgha.ai/app" },
+      get Capacitor(): { Plugins: { App?: unknown } } {
+        throw new Error("bridge unavailable");
+      },
+    } as unknown as BrowserWindowLike;
+    expect(await detectDeepLinkAppAdapter(throwingWin).getLaunchUrl()).toBeNull();
+  });
+
   it("reads a browser launch URL and resumes from the custom event", async () => {
     const win = Object.assign(new EventTarget(), {
       location: { href: "dirgha://file/docs/a.md?workspace=ws" },
