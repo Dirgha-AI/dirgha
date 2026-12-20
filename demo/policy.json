@@ -3,7 +3,7 @@
   "description": "Bundled policy pin for the offline demo. Enforcement lives in the pinned Lokahi gate module; this file supplies the module digest and the verdicts the demo must reproduce. It is not a policy engine.",
   "gate": {
     "module": "extensions/firefox-mv3/lokahi_gate.wasm",
-    "sha256": "f2f33592f55c9b84556d8817433ddde23c08579264c9789bd756121a34ed86c6",
+    "sha256": "eaf7715b905d6cf7362bfe880930749b7606772df754f0bc4f2f4ceaaf3e5a43",
     "rules": "Lokahi-18 (rules 1-18 compiled into the module)"
   },
   "expected": {

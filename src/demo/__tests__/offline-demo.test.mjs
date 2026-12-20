@@ -14,8 +14,8 @@ const cliPath = join(repoRoot, "bin", "dirgha.mjs");
  * receipt entry changes, this test fails until the documented digest is
  * updated. That is intentional - the docs promise a stranger they can compare.
  */
-const EXPECTED_DIGEST = "ed0c6ba2a15910cca7575c0dc192565ad18f3220efebe0336283b47cc521fdc8";
-const EXPECTED_CHAIN_HEAD = "60ea807d099952cd8eef570bca9431c960b823fc0f034219c47132955eb14cad";
+const EXPECTED_DIGEST = "522f91801b0041c4af4a237182fff35a7974172b8fe892e1b3c4f99022d0f0c5";
+const EXPECTED_CHAIN_HEAD = "b6b3a7c48d855724b84f63d57e0d5306bf7d88c4f5e181d5fd80fa005e473d6e";
 
 function runDemo(args, env = {}) {
   const result = spawnSync(process.execPath, [cliPath, "demo", ...args], {
