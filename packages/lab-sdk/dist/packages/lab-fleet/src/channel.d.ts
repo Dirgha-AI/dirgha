@@ -4,7 +4,7 @@
  *
  * This is transport only. It reads local files and never contacts a network,
  * a member or a hardware target. Releases returned here are still untrusted:
- * the fleet update agent verifies the HMAC and manifest before applying one.
+ * the fleet update agent verifies the Ed25519 signature and manifest before applying one.
  */
 import { type SealedFleetRelease } from "./release.js";
 export declare const FLEET_UPDATE_CHANNEL_SCHEMA: "dirgha.lab.fleet-update-channel/1";

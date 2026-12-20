@@ -188,6 +188,7 @@ export interface MethodParams {
   "git/status": ThreadReadParams;
   "git/diff": GitDiffParams;
   "git/discard": GitDiscardParams;
+  "git/apply-hunk": GitApplyHunkParams;
   "git/worktree/create": ThreadReadParams;
   "git/worktree/remove": WorktreeRemoveParams;
   "terminal/list": TerminalListParams;
@@ -211,6 +212,8 @@ export interface MethodParams {
   "provider/logout": ProviderLogoutParams;
   "dictation/status": OptionalProjectParams;
   "dictation/transcribe": DictationTranscribeParams;
+  "savvy/status": EmptyParams;
+  "savvy/set-enabled": SavvySetEnabledParams;
 }
 export interface InitializeParams {
   protocolVersion: "1.0";
@@ -794,6 +797,13 @@ export interface GitDiscardParams {
   path: string;
   expectedRevision: string;
 }
+export interface GitApplyHunkParams {
+  threadId: string;
+  path: string;
+  expectedRevision: string;
+  hunkIndex: number;
+  action: "accept" | "reject";
+}
 export interface WorktreeRemoveParams {
   threadId: string;
   disposition: "clean" | "keep";
@@ -870,6 +880,9 @@ export interface DictationTranscribeParams {
   mimeType: string;
   language?: null | string;
   projectId?: string;
+}
+export interface SavvySetEnabledParams {
+  enabled: boolean;
 }
 export interface MethodResults {
   initialize: InitializeResult;
@@ -1098,6 +1111,7 @@ export interface MethodResults {
     discarded: boolean;
     path: string;
   };
+  "git/apply-hunk": GitApplyHunkResult;
   "git/worktree/create": WorktreeResult;
   "git/worktree/remove": WorktreeResult;
   "terminal/list": TerminalListResult;
@@ -1142,6 +1156,8 @@ export interface MethodResults {
   "provider/logout": ProviderLogoutResult;
   "dictation/status": DictationStatusResult;
   "dictation/transcribe": DictationTranscribeResult;
+  "savvy/status": SavvyStatusResult;
+  "savvy/set-enabled": SavvyStatusResult;
 }
 export interface InitializeResult {
   protocolVersion: "1.0";
@@ -2561,6 +2577,12 @@ export interface DiffLine {
   oldLine: null | number;
   newLine: null | number;
 }
+export interface GitApplyHunkResult {
+  applied: boolean;
+  changed: boolean;
+  path: string;
+  file: FileContent;
+}
 export interface WorktreeResult {
   thread: Thread;
   path: string;
@@ -2639,6 +2661,18 @@ export interface DictationStatusResult {
 export interface DictationTranscribeResult {
   text: string;
   model: string;
+}
+/**
+ * Savvy opt-in status read from the CLI user config (~/.dirgha/config.json). Desktop never installs, probes or starts Savvy.
+ */
+export interface SavvyStatusResult {
+  enabled: boolean;
+  installed: boolean;
+  command: null | string;
+  source: ("env" | "path") | null;
+  configPath: string;
+  hint: null | string;
+  warning: null | string;
 }
 export interface Notifications {
   "thread.updated": Event;

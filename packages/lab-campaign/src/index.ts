@@ -16,7 +16,7 @@ import {
   type OptimizationReport,
   type ReproducibilityManifest,
 } from "../../lab-contracts/src/index.js";
-import { CampaignEvidence, verifyCampaignBundle, type CampaignSealOptions } from "../../lab-evidence/src/index.js";
+import { CampaignEvidence, verificationKeyForSeal, verifyCampaignBundle, type CampaignSealOptions } from "../../lab-evidence/src/index.js";
 import { createOptimizer } from "../../lab-optimize/src/index.js";
 
 export type CampaignInstrument = (proposal: ExperimentProposal) => Promise<ExperimentResult> | ExperimentResult;
@@ -171,13 +171,14 @@ export async function runCampaign(input: CampaignInput): Promise<CampaignRunResu
   evidence.append("campaign_completed", { best_value: report.best_value, total_cost_cents: totalCost, stopped_reason: stoppedReason });
   evidence.attachArtifact({ sha256: digest(report), media_type: "application/json" });
   evidence.attachArtifact({ sha256: digest(reproducibility), media_type: "application/json" });
-  const seal = input.seal ?? { scheme: "unsigned-dev" as const };
+  const seal = input.seal ?? { scheme: "ed25519-v1" as const };
   evidence.seal(seal);
   const bundle = evidence.toBundle();
+  const verificationKey = verificationKeyForSeal(seal);
   const verification = verifyCampaignBundle(bundle, {
     allowUnsigned: seal.scheme === "unsigned-dev",
     ...(seal.scheme === "hmac-sha256-dev" ? { hmacKey: seal.key as string | Uint8Array } : {}),
-    ...(seal.scheme === "ed25519-v1" ? { publicKey: seal.key as string } : {}),
+    ...(seal.scheme === "ed25519-v1" && verificationKey !== undefined ? { publicKey: verificationKey } : {}),
   });
   if (!verification.ok) errors.push(...verification.errors.map((error) => `evidence: ${error}`));
   return { ok: errors.length === 0, report, evidence: bundle, reproducibility, verification, errors };

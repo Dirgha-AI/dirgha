@@ -47,3 +47,13 @@ Dirgha v2 builds upon and interoperates with the following open-source software 
    - **License:** SIL Open Font License, Version 1.1 (`https://openfontlicense.org`; upstream `github.com/googlefonts/googlesans-flex`, `github.com/googlefonts/googlesans-code`)
    - **Usage in Dirgha v2:** Self-hosted UI and code typefaces in the desktop app (`desktop/src/assets/fonts/`) and the web console (`public/fonts/`). The fonts are redistributed unmodified as bundled assets under their original names; the full OFL 1.1 licence texts ship alongside them (`OFL-Google-Sans-Flex.txt`, `OFL-Google-Sans-Code.txt`) and are installed with the desktop app under `licenses/`.
 
+10. **`react-diff-view` (`3.3.3`)**
+    - **Author:** Gray Zhang and contributors
+    - **License:** MIT License (`https://github.com/otakustay/react-diff-view`)
+    - **Usage in Dirgha v2:** Unmodified desktop runtime dependency (`desktop/package.json`) rendering unified and split diff hunks in the Changes review surface. Provenance is recorded in `desktop/PROVENANCE.json`; the upstream licence ships in `desktop/node_modules/react-diff-view/LICENSE`.
+
+11. **`diff` (jsdiff, `8.0.4`)**
+    - **Author:** Kevin Decker and contributors
+    - **License:** BSD-3-Clause (`https://github.com/kpdecker/jsdiff`)
+    - **Usage in Dirgha v2:** Unmodified desktop runtime dependency (`desktop/package.json`) computing expanded diff context for the Changes review surface via `structuredPatch`. Provenance is recorded in `desktop/PROVENANCE.json`; the upstream licence ships in `desktop/node_modules/diff/LICENSE`.
+

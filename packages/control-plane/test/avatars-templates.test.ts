@@ -28,17 +28,35 @@ function expectBuildFailure(templateId: string, overrides: unknown, pattern: Reg
   );
 }
 
-test("template registry exposes five unique, complete, warm-coloured templates", () => {
+test("template registry exposes seventeen unique, complete, warm-coloured templates", () => {
   assert.deepEqual([...AVATAR_COLOR_TOKENS], ["terracotta", "plum", "warm-olive", "amber"]);
   assert.deepEqual(
     [...AVATAR_TEMPLATE_IDS],
-    ["engineer", "security-reviewer", "release-captain", "health-tech-engineer", "research-ops"],
+    [
+      "engineer",
+      "security-reviewer",
+      "release-captain",
+      "health-tech-engineer",
+      "research-ops",
+      "code-review-lead",
+      "verification-engineer",
+      "ci-triage-engineer",
+      "performance-engineer",
+      "data-infra-engineer",
+      "platform-optimizer",
+      "supply-chain-reviewer",
+      "appsec-tester",
+      "browser-qa-engineer",
+      "oncall-monitor",
+      "migration-captain",
+      "chief-of-staff",
+    ],
   );
   assert.equal(new Set(AVATAR_TEMPLATE_IDS).size, AVATAR_TEMPLATE_IDS.length, "template ids are unique");
   assert.equal(new Set(AVATAR_COLOR_TOKENS).size, AVATAR_COLOR_TOKENS.length, "colour tokens are unique");
 
   const templates = listAvatarTemplates();
-  assert.equal(templates.length, 5);
+  assert.equal(templates.length, 17);
   assert.deepEqual(
     templates.map((template) => template.id),
     [...AVATAR_TEMPLATE_IDS],
@@ -85,6 +103,102 @@ test("template registry exposes five unique, complete, warm-coloured templates",
       capabilities: ["web_research", "workspace_memory", "write_brief"],
       avatarColor: "plum",
     },
+    "code-review-lead": {
+      name: "Code Review Lead",
+      thinkingLevel: "high",
+      policyProfile: "standard",
+      memoryScope: "workspace",
+      capabilities: ["read_code", "review_diff", "request_approval", "workspace_memory"],
+      avatarColor: "terracotta",
+    },
+    "verification-engineer": {
+      name: "Verification Engineer",
+      thinkingLevel: "high",
+      policyProfile: "strict",
+      memoryScope: "workspace",
+      capabilities: ["read_code", "run_tests", "review_diff", "request_approval", "workspace_memory"],
+      avatarColor: "warm-olive",
+    },
+    "ci-triage-engineer": {
+      name: "CI Triage Engineer",
+      thinkingLevel: "medium",
+      policyProfile: "standard",
+      memoryScope: "workspace",
+      capabilities: ["read_code", "edit_code", "run_tests", "review_diff", "request_approval", "workspace_memory"],
+      avatarColor: "amber",
+    },
+    "performance-engineer": {
+      name: "Performance Engineer",
+      thinkingLevel: "high",
+      policyProfile: "standard",
+      memoryScope: "workspace",
+      capabilities: ["read_code", "edit_code", "run_tests", "workspace_memory"],
+      avatarColor: "terracotta",
+    },
+    "data-infra-engineer": {
+      name: "Data & Infra Engineer",
+      thinkingLevel: "high",
+      policyProfile: "standard",
+      memoryScope: "workspace",
+      capabilities: ["read_code", "edit_code", "run_tests", "review_diff", "workspace_memory"],
+      avatarColor: "plum",
+    },
+    "platform-optimizer": {
+      name: "Platform Optimizer",
+      thinkingLevel: "medium",
+      policyProfile: "standard",
+      memoryScope: "workspace",
+      capabilities: ["read_code", "edit_code", "review_diff", "request_approval", "workspace_memory"],
+      avatarColor: "warm-olive",
+    },
+    "supply-chain-reviewer": {
+      name: "Supply Chain Reviewer",
+      thinkingLevel: "high",
+      policyProfile: "strict",
+      memoryScope: "workspace",
+      capabilities: ["read_code", "scan_dependencies", "review_diff", "request_approval", "workspace_memory"],
+      avatarColor: "plum",
+    },
+    "appsec-tester": {
+      name: "AppSec Tester",
+      thinkingLevel: "high",
+      policyProfile: "strict",
+      memoryScope: "workspace",
+      capabilities: ["read_code", "run_tests", "scan_dependencies", "review_diff", "request_approval", "workspace_memory"],
+      avatarColor: "amber",
+    },
+    "browser-qa-engineer": {
+      name: "Browser QA Engineer",
+      thinkingLevel: "medium",
+      policyProfile: "standard",
+      memoryScope: "workspace",
+      capabilities: ["read_code", "edit_code", "run_tests", "request_approval", "workspace_memory"],
+      avatarColor: "terracotta",
+    },
+    "oncall-monitor": {
+      name: "On-Call Monitor",
+      thinkingLevel: "high",
+      policyProfile: "strict",
+      memoryScope: "workspace",
+      capabilities: ["read_code", "review_diff", "request_approval", "workspace_memory"],
+      avatarColor: "warm-olive",
+    },
+    "migration-captain": {
+      name: "Migration Captain",
+      thinkingLevel: "high",
+      policyProfile: "strict",
+      memoryScope: "workspace",
+      capabilities: ["read_code", "edit_code", "run_tests", "review_diff", "request_approval", "workspace_memory"],
+      avatarColor: "amber",
+    },
+    "chief-of-staff": {
+      name: "Chief of Staff",
+      thinkingLevel: "medium",
+      policyProfile: "standard",
+      memoryScope: "workspace",
+      capabilities: ["review_diff", "write_brief", "workspace_memory"],
+      avatarColor: "plum",
+    },
   } as const;
 
   for (const template of templates) {
@@ -120,7 +234,7 @@ test("listAvatarTemplates and getAvatarTemplate return defensive copies", () => 
   firstList.pop();
 
   const secondList = listAvatarTemplates();
-  assert.equal(secondList.length, 5);
+  assert.equal(secondList.length, 17);
   assert.equal(secondList[0].id, "engineer");
   assert.equal(secondList[0].name, "Dirgha Engineer");
   assert.deepEqual(secondList[0].capabilities, ["read_code", "edit_code", "run_tests", "workspace_memory"]);
@@ -338,6 +452,9 @@ test("template source uses only warm colours, no hex colours, and no competitor 
     ["chat", "gpt"],
     ["love", "able"],
     ["ai", "der"],
+    ["per", "plexity"],
+    ["open", "ai"],
+    ["ant", "hropic"],
   ];
   for (const fragments of competitorFragments) {
     const name = fragments.join("");
@@ -349,8 +466,81 @@ test("template source uses only warm colours, no hex colours, and no competitor 
     assert.ok(source.includes(`'${token}'`), `source defines warm token ${token}`);
   }
   const templateCount = listAvatarTemplates().length;
-  assert.ok(templateCount === 5);
+  assert.ok(templateCount === 17);
   for (const template of listAvatarTemplates() as AvatarTemplate[]) {
     assert.ok(template.instructions.length <= 1200);
   }
+});
+
+
+test("engineering template registry is consistent, uses the capability vocabulary, and keeps approval discipline", () => {
+  const templates = listAvatarTemplates();
+  assert.ok(templates.length >= 17, "at least 17 templates are registered");
+  assert.equal(new Set(templates.map((template) => template.id)).size, templates.length, "ids are unique");
+  assert.deepEqual(
+    templates.map((template) => template.id),
+    [...AVATAR_TEMPLATE_IDS],
+    "registry order matches the exported id list",
+  );
+
+  const allowedCapabilities = new Set([
+    "read_code",
+    "edit_code",
+    "run_tests",
+    "scan_dependencies",
+    "review_diff",
+    "request_approval",
+    "workspace_memory",
+    "web_research",
+    "write_brief",
+  ]);
+  const allowedPolicies = new Set(["standard", "strict", "regulated"]);
+  const engineeringIds = [
+    "code-review-lead",
+    "verification-engineer",
+    "ci-triage-engineer",
+    "performance-engineer",
+    "data-infra-engineer",
+    "platform-optimizer",
+    "supply-chain-reviewer",
+    "appsec-tester",
+    "browser-qa-engineer",
+    "oncall-monitor",
+    "migration-captain",
+    "chief-of-staff",
+  ];
+  const placeholderPattern = /\b(TODO|TBD|FIXME|WIP)\b|lorem ipsum|\[insert|your company/i;
+
+  for (const template of templates) {
+    assert.deepEqual(validateAvatarTemplateFields(template), [], `${template.id} validates`);
+    assert.ok(template.name.trim().length > 0 && template.name.length <= 120, `${template.id} name bounds`);
+    assert.ok(template.role.trim().length > 0 && template.role.length <= 80, `${template.id} role bounds`);
+    assert.ok(template.description.trim().length > 0 && template.description.length <= 400, `${template.id} description bounds`);
+    assert.ok(template.instructions.length >= 200 && template.instructions.length <= 1200, `${template.id} instruction bounds`);
+    assert.ok(allowedPolicies.has(template.policyProfile), `${template.id} policy profile is known`);
+    assert.ok(template.capabilities.length > 0, `${template.id} declares capabilities`);
+    assert.equal(new Set(template.capabilities).size, template.capabilities.length, `${template.id} capabilities are unique`);
+    for (const capability of template.capabilities) {
+      assert.ok(allowedCapabilities.has(capability), `${template.id} capability ${capability} is in the vocabulary`);
+    }
+    for (const field of [template.name, template.role, template.description, template.instructions] as const) {
+      assert.ok(!placeholderPattern.test(field), `${template.id} contains no placeholder wording`);
+    }
+  }
+
+  for (const id of engineeringIds) {
+    const template = getAvatarTemplate(id);
+    assert.ok(template, `engineering template ${id} exists`);
+    assert.ok(template.policyProfile === "standard" || template.policyProfile === "strict", `${id} uses standard or strict policy`);
+    assert.match(template.instructions, /approval/i, `${id} requires approval before consequential actions`);
+    assert.match(template.instructions, /verif/i, `${id} requires verification before claiming results`);
+  }
+
+  const verification = getAvatarTemplate("verification-engineer");
+  assert.ok(verification);
+  assert.match(verification.instructions, /toolchain.*unavailable|unavailable/i);
+  const appsec = getAvatarTemplate("appsec-tester");
+  assert.ok(appsec);
+  assert.match(appsec.instructions, /staging/i);
+  assert.match(appsec.instructions, /production/i);
 });
