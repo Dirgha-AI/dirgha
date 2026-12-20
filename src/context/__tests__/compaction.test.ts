@@ -2,6 +2,10 @@ import { describe, it, expect, vi } from "vitest";
 import {
   maybeCompact,
   createCompactionTransform,
+  planCompaction,
+  formatCompactionPlan,
+  pinFirstUserTurn,
+  resolveCompactionTrigger,
 } from "../compaction.js";
 import type { Message, Provider } from "../../kernel/types.js";
 import type { Session } from "../session.js";
@@ -238,5 +242,124 @@ describe("createCompactionTransform", () => {
     const before = [...ref];
     expect(await transform([...ref])).toEqual(before);
     expect(provider.calls).toBe(0);
+  });
+});
+
+describe("threshold boundary", () => {
+  // 5 one-token messages (4 chars each).
+  const oneToken = (role: Message["role"], text: string): Message => ({ role, content: text });
+  const boundaryHistory = (): Message[] => [
+    oneToken("user", "aaaa"),
+    oneToken("assistant", "bbbb"),
+    oneToken("user", "cccc"),
+    oneToken("assistant", "dddd"),
+    oneToken("user", "eeee"),
+  ];
+
+  it("compacts exactly at the trigger and not one token below", async () => {
+    const atBoundary = await maybeCompact(boundaryHistory(), {
+      ...config(fakeProvider(SNAPSHOT)),
+      triggerTokens: 5,
+      preserveLastTurns: 1,
+    });
+    expect(atBoundary.tokensBefore).toBe(5);
+    expect(atBoundary.compacted).toBe(true);
+
+    const below = await maybeCompact(boundaryHistory(), {
+      ...config(fakeProvider(SNAPSHOT)),
+      triggerTokens: 6,
+      preserveLastTurns: 1,
+    });
+    expect(below.compacted).toBe(false);
+    expect(below.tokensAfter).toBe(5);
+  });
+
+  it("plans the same boundary deterministically", () => {
+    const planAt = planCompaction(boundaryHistory(), {
+      preserveLastTurns: 1,
+      triggerTokens: 5,
+    });
+    const planBelow = planCompaction(boundaryHistory(), {
+      preserveLastTurns: 1,
+      triggerTokens: 6,
+    });
+    expect(planAt.willCompact).toBe(true);
+    expect(planBelow.willCompact).toBe(false);
+    expect(planAt.drop).toHaveLength(4);
+    expect(planAt.keep).toHaveLength(1);
+    expect(planAt.drop.map((item) => item.index)).toEqual([0, 1, 2, 3]);
+  });
+});
+
+describe("pinned items", () => {
+  it("keeps pinned messages verbatim across compaction", async () => {
+    const messages = history(6);
+    const result = await maybeCompact(messages, {
+      ...config(fakeProvider(SNAPSHOT)),
+      pinned: (msg) => msg.content === "question 0 ".repeat(12),
+    });
+    expect(result.compacted).toBe(true);
+    expect(result.messages.map((m) => m.content)).toContain("question 0 ".repeat(12));
+    expect(result.messages.some((m) => String(m.content).includes(SNAPSHOT))).toBe(true);
+  });
+
+  it("preview lists pinned items under Kept", () => {
+    const messages = history(6);
+    const plan = planCompaction(messages, {
+      preserveLastTurns: 2,
+      pinned: (msg) => msg.content === "question 0 ".repeat(12),
+    });
+    const pinned = plan.keep.filter((item) => item.reason === "pinned");
+    expect(pinned).toHaveLength(1);
+    expect(pinned[0].message.content).toBe("question 0 ".repeat(12));
+    const text = formatCompactionPlan(plan);
+    expect(text).toContain("pinned 1");
+    expect(text).toContain("question 0");
+    expect(text).toContain("Dropped:");
+  });
+
+  it("pinFirstUserTurn pins the first user message", () => {
+    const messages = history(3);
+    const pinned = pinFirstUserTurn(messages);
+    expect(pinned(messages[1], 1)).toBe(true);
+    expect(pinned(messages[3], 3)).toBe(false);
+  });
+});
+
+describe("resolveCompactionTrigger", () => {
+  it("caps at 75% of the window by default", () => {
+    expect(resolveCompactionTrigger(128_000)).toBe(96_000);
+    expect(resolveCompactionTrigger(32_000)).toBe(24_000);
+  });
+
+  it("honours a lower configured cap but never exceeds 75% of the window", () => {
+    expect(resolveCompactionTrigger(128_000, 50_000)).toBe(50_000);
+    expect(resolveCompactionTrigger(1_000_000, 120_000)).toBe(120_000);
+    expect(resolveCompactionTrigger(32_000, 120_000)).toBe(24_000);
+    expect(resolveCompactionTrigger(128_000, 0)).toBe(96_000);
+  });
+});
+
+describe("manual instructions", () => {
+  it("folds instructions into the summariser request", async () => {
+    const seen: Message[][] = [];
+    const provider = {
+      id: "capture",
+      supportsTools: () => true,
+      supportsThinking: () => false,
+      async *stream(req: { messages: Message[] }) {
+        seen.push(req.messages);
+        yield { type: "text_delta", delta: SNAPSHOT } as never;
+      },
+    } as unknown as Provider;
+
+    await maybeCompact(history(4), {
+      ...config(provider),
+      instructions: "focus on the parser bug",
+    });
+
+    expect(seen[0]!.map((m) => String(m.content)).join("\n")).toContain(
+      "focus on the parser bug"
+    );
   });
 });

@@ -17,7 +17,11 @@ export interface SlashContext {
   sessionId: string;
   setModel(model: string): void;
   showHelp(): string;
-  compact(): Promise<string>;
+  /**
+   * Manual compaction. With no args (or `preview`) it returns a preview of
+   * what would be kept/dropped; `run [instructions]` applies it.
+   */
+  compact(args?: string[]): Promise<string>;
   clear(): void;
   listSessions(): Promise<string>;
   loadSession(id: string): Promise<string>;

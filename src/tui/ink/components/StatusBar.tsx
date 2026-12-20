@@ -17,6 +17,8 @@ export interface StatusBarProps {
   mode?: "act" | "plan" | "verify" | "ask" | "yolo";
   /** Model's context window in tokens — drives the context meter. */
   contextWindow?: number;
+  /** Tokens currently in the active history (falls back to cumulative). */
+  contextTokens?: number;
   /** Output tokens from the in-progress turn. Drives the tok/s readout. */
   liveOutputTokens?: number;
   /** Wall-clock ms since the in-progress turn started. */
@@ -91,9 +93,12 @@ export const StatusBar = React.memo(function StatusBar(
     return s.length > 28 ? `${s.slice(0, 27)}…` : s;
   })();
   // Context meter: "12k/128k" — only renders when both ends are known.
+  // Prefer the measured active-history size over cumulative usage: after
+  // compaction the history shrinks and the meter must follow it.
+  const usedTokens = props.contextTokens ?? totalTokens;
   const contextMeter =
-    props.contextWindow && props.contextWindow > 0 && totalTokens > 0
-      ? `${formatTokens(totalTokens)}/${formatTokens(props.contextWindow)}`
+    props.contextWindow && props.contextWindow > 0 && usedTokens > 0
+      ? `${formatTokens(usedTokens)}/${formatTokens(props.contextWindow)}`
       : "";
   // tok/s readout — only meaningful while a turn is streaming AND we
   // have at least one token + non-zero elapsed time. Below 250ms we'd

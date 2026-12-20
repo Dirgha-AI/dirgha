@@ -437,6 +437,7 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
   let turnCount = 0;
   let retriesForTurn = 0;
   let _compactedThisTurn = false; // guards against infinite compact→retry→compact loops
+  let _overflowRecoveryUsed = false; // one context-length recovery per turn, then surface
   let _lastCompactionTurnIndex = -Infinity;
   let _historyRepairLevel = 0;   // 0=clean, 1=sanitized, 2=tool-stripped, 3=truncated
   let _fallbackIndex = 0;        // index into cfg.fallbackModels for autonomous failover
@@ -708,32 +709,35 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
 
         // ── Auto-compaction on context-length errors ──────────────────────
         // When the provider says the conversation exceeds the model's context
-        // window, we compact the history (summarise older turns) and retry
-        // transparently. No prompt, no failover — the user never sees it.
-        // If compaction was already attempted this turn, fall through to failover.
+        // window, compact the history (summarise older turns) and retry once.
+        // The retry is bounded: a second context-length error in the same turn
+        // is surfaced to the user instead of looping forever.
         const contextLenRe =
           /context.?length|too long|maximum.*length|max.*tokens|token.?limit|context_length_exceeded|Message too long|string too long/i;
         if (contextLenRe.test(errMsg)) {
-          if (cfg.contextTransform && !_compactedThisTurn) {
-            _compactedThisTurn = true;
+          if (cfg.contextTransform && !_overflowRecoveryUsed) {
+            _overflowRecoveryUsed = true;
             try {
+              const tokensBefore = history.reduce(
+                (acc, m) => acc + estimateMessageTokens(m),
+                0,
+              );
               const compacted = await cfg.contextTransform(history);
-              // Mutate history in-place — const prevents reassignment
-              history.length = 0;
-              history.push(...compacted);
-              turnIndex--;
-              continue;
+              const tokensAfter = compacted.reduce(
+                (acc, m) => acc + estimateMessageTokens(m),
+                0,
+              );
+              if (compacted.length > 0 && tokensAfter < tokensBefore) {
+                history.length = 0;
+                history.push(...compacted);
+                turnIndex--;
+                continue;
+              }
             } catch {
-              // Compaction itself failed — fall through to normal error path
+              // Compaction itself failed — fall through and surface the error.
             }
           }
-          // Eager retry flag: suppress the failover prompt and just retry
-          // with the compacted history one more time
-          if (_compactedThisTurn) {
-            await new Promise((r) => setTimeout(r, 1000));
-            turnIndex--;
-            continue;
-          }
+          // No recovery left: fall through to the normal error path.
         }
 
         // ── Structural 400 recovery — progressive history repair ─────────────
@@ -914,6 +918,7 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
       recordHealthSuccess(cfg.provider.id, cfg.model, 0);
       retriesForTurn = 0;
       _historyRepairLevel = 0; // reset repair level after a clean successful turn
+      _overflowRecoveryUsed = false; // re-arm overflow recovery for the next turn
       if (cfg.costCalculator) {
         totals.costUsd += cfg.costCalculator(
           assembled.inputTokens,

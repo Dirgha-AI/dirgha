@@ -140,7 +140,7 @@ path, not a scale-out plan; anything larger needs a design pass first.
 | Policy gate, approvals, traces, demo engine | `src/safety/` |
 | Tools registry and built-in tools | `src/tools/` |
 | MCP client and transports | `src/mcp/` |
-| Sessions, memory, compaction, projection | `src/context/`, `src/state/` |
+| Sessions, memory, compaction, token accounting, projection | `src/context/`, `src/state/` |
 | Audit log writer and reader | `src/audit/` |
 | Receipts, bundles, checkpoints, DSSE | `src/evidence/` |
 | Skills, extensions, hooks | `src/skills/`, `src/extensions/`, `src/hooks/` |

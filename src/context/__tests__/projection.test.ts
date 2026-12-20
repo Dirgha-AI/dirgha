@@ -127,4 +127,37 @@ describe('ConversationProjection', () => {
     expect(proj.rawMessageCount()).toBe(3); // m1, m2, m3 (pre-compaction included)
     expect(proj.visibleMessageCount()).toBe(1); // only m3
   });
+
+  it('compaction_snapshot_replaces_prefix — a compaction entry carrying messages becomes the new base', () => {
+    const proj = new ConversationProjection();
+    proj.apply(makeMsg('t1', 'user', 'old question'));
+    proj.apply(makeMsg('t2', 'assistant', 'old answer'));
+    proj.apply({
+      type: 'compaction',
+      ts: 't3',
+      keptFrom: 't3',
+      summary: 'summary',
+      messages: [
+        { role: 'user', content: '[Compacted summary of earlier turns]' },
+        { role: 'user', content: 'recent turn' },
+      ],
+    });
+    proj.apply(makeMsg('t4', 'user', 'after'));
+
+    expect(proj.getMessages().map((m) => m.content)).toEqual([
+      '[Compacted summary of earlier turns]',
+      'recent turn',
+      'after',
+    ]);
+    // Raw count still tracks the message entries (including "after");
+    // the snapshot is a view, not a new message entry.
+    expect(proj.rawMessageCount()).toBe(3);
+  });
+
+  it('legacy_compaction_marker_ignored — last-N-messages does not hide the transcript', () => {
+    const proj = new ConversationProjection();
+    proj.apply(makeMsg('t1', 'user', 'm1'));
+    proj.apply(makeCompaction('t2', 'last-6-messages'));
+    expect(proj.getMessages().map((m) => m.content)).toEqual(['m1']);
+  });
 });

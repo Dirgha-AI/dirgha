@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SessionStore } from '../session.js';
+import type { Message } from '../../kernel/types.js';
 
 describe('SessionImpl', () => {
   let tmpDir: string;
@@ -176,6 +177,64 @@ describe('SessionImpl', () => {
       // writeSnapshot is a no-op and messages() falls back to full
       // replay — the tail entry will still be present.
       expect(msgs.some((m) => m.content === 'after snapshot')).toBe(true);
+    });
+  });
+
+  describe('T08 compaction_snapshot_survives_resume', () => {
+    it('replays the compacted view plus messages appended after it', async () => {
+      const sess = await store.create(sessionId);
+      await sess.append({
+        type: 'message',
+        ts: '2026-01-01T00:00:00.000Z',
+        message: { role: 'user', content: 'pre-compaction question' },
+      });
+      const compactedView: Message[] = [
+        { role: 'user', content: '[Compacted summary of earlier turns]\n<state_snapshot/>' },
+        { role: 'assistant', content: 'Got it.' },
+        { role: 'user', content: 'recent kept turn' },
+      ];
+      await sess.append({
+        type: 'compaction',
+        ts: '2026-01-02T00:00:00.000Z',
+        keptFrom: '2026-01-02T00:00:00.000Z',
+        summary: 'snapshot',
+        messages: compactedView,
+        tokensBefore: 900,
+        tokensAfter: 120,
+      });
+      await sess.append({
+        type: 'message',
+        ts: '2026-01-03T00:00:00.000Z',
+        message: { role: 'user', content: 'after compaction' },
+      });
+
+      const reopened = await store.open(sessionId);
+      expect(reopened).toBeDefined();
+      const msgs = await reopened!.messages();
+      expect(msgs.map((m) => m.content)).toEqual([
+        ...compactedView.map((m) => m.content),
+        'after compaction',
+      ]);
+    });
+
+    it('ignores legacy non-timestamp keptFrom markers', async () => {
+      const sess = await store.create(sessionId);
+      await sess.append({
+        type: 'message',
+        ts: '2026-01-01T00:00:00.000Z',
+        message: { role: 'user', content: 'first' },
+      });
+      await sess.append({
+        type: 'compaction',
+        ts: '2026-01-02T00:00:00.000Z',
+        keptFrom: 'last-6-messages',
+        summary: 'legacy marker',
+      });
+      const reopened = await store.open(sessionId);
+      const msgs = await reopened!.messages();
+      // The legacy marker is not a timestamp, so it must not filter
+      // everything out (the old behaviour dropped the whole transcript).
+      expect(msgs.map((m) => m.content)).toEqual(['first']);
     });
   });
 });

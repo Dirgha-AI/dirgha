@@ -16,23 +16,18 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { stdout, stderr } from 'node:process';
 import { createSessionStore, type SessionEntry } from '../../context/session.js';
+import { createTokenEstimator } from '../../context/token-budget.js';
 import type { Message, ContentPart } from '../../kernel/types.js';
 import { style, defaultTheme } from '../../tui/theme.js';
 import type { Subcommand } from './index.js';
 
+const tokenEstimator = createTokenEstimator();
+
 function estimateTokens(entry: SessionEntry): number {
   if (entry.type !== 'message') return 0;
-  const text = typeof entry.message.content === 'string'
-    ? entry.message.content
-    : entry.message.content.map(partText).join('');
-  return Math.ceil(text.length / 4);
+  return tokenEstimator.countMessage(entry.message);
 }
 
-function partText(part: ContentPart): string {
-  if (part.type === 'text' || part.type === 'thinking') return part.text;
-  if (part.type === 'tool_result') return part.content;
-  return JSON.stringify(part);
-}
 
 function compactMessage(message: Message, olderThanIdx: number, myIdx: number): Message {
   // Strip verbose tool_result/thinking content from older messages.
@@ -97,11 +92,24 @@ export const compactSubcommand: Subcommand = {
     }
 
     const saved = Math.max(0, beforeTokens - afterTokens);
+    // keptFrom must be the timestamp of the first surviving message so a
+    // replay can filter the prefix; a bare index is not a timestamp.
+    const firstKept = entries.slice(keepFrom).find((entry) => entry.type === 'message');
+    const keptFromTs = firstKept?.ts ?? new Date().toISOString();
+    // Persist the pruned view as the compaction snapshot: the JSONL is
+    // append-only and keeps the original entries, while resume replays this
+    // reduced view plus anything appended later.
+    const compactedMessages = entries
+      .filter((entry): entry is Extract<SessionEntry, { type: 'message' }> => entry.type === 'message')
+      .map((entry) => entry.message);
     await session.append({
       type: 'compaction',
       ts: new Date().toISOString(),
-      keptFrom: String(keepFrom),
+      keptFrom: keptFromTs,
       summary: `offline compact: ${saved} tokens elided`,
+      messages: compactedMessages,
+      tokensBefore: beforeTokens,
+      tokensAfter: afterTokens,
     });
 
     stdout.write(`${style(defaultTheme.success, '✓')} compacted ${sessionId}\n`);

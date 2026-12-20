@@ -16,7 +16,20 @@ export type SessionEntry =
   | { type: "message"; ts: string; message: Message }
   | { type: "usage"; ts: string; usage: UsageTotal }
   | { type: "model_change"; ts: string; from: string; to: string }
-  | { type: "compaction"; ts: string; keptFrom: string; summary: string }
+  | {
+      type: "compaction";
+      ts: string;
+      keptFrom: string;
+      summary: string;
+      /**
+       * Compacted view at the moment of compaction (summary marker, pinned
+       * messages, recent tail). When present, replay resumes from this
+       * snapshot instead of re-deriving a timestamp boundary.
+       */
+      messages?: Message[];
+      tokensBefore?: number;
+      tokensAfter?: number;
+    }
   | { type: "branch"; ts: string; parentId: string; name: string }
   // Session label used in the terminal title (OSC 0), the future
   // `/sessions` list, and the JSONL filename's display name. The
@@ -131,12 +144,26 @@ class SessionImpl implements Session {
   }
 
   async messages(): Promise<Message[]> {
-    // Snapshot fast-load: if SQLite has a snapshot for this session, use it
-    // as the base and only replay JSONL entries with ts > snapshot.ts.
+    // Two possible bases: the SQLite snapshot (fast load) and the latest
+    // JSONL compaction entry carrying its compacted view. Whichever is
+    // newer wins; messages appended after it are replayed on top.
     const snapshot = dbReadSnapshot(this.id);
-    if (snapshot) {
+    const entries = await this.replayAll();
+    let base: { ts: string; messages: Message[] } | null = null;
+    let threshold: string | null = null;
+    for (const entry of entries) {
+      if (entry.type !== 'compaction') continue;
+      if (entry.messages) {
+        base = { ts: entry.ts, messages: entry.messages };
+        threshold = null;
+      } else {
+        threshold = isUsableThreshold(entry.keptFrom) ? entry.keptFrom : null;
+      }
+    }
+
+    if (snapshot && (!base || base.ts <= snapshot.ts)) {
       const tail: Message[] = [];
-      for await (const entry of this.replay()) {
+      for (const entry of entries) {
         if (entry.type !== 'message') continue;
         if (entry.ts <= snapshot.ts) continue;
         tail.push(entry.message);
@@ -144,13 +171,18 @@ class SessionImpl implements Session {
       return [...snapshot.messages, ...tail];
     }
 
-    // No snapshot: fall back to compaction-aware full replay. Two passes:
-    // 1) find the latest compaction threshold, 2) yield messages with
-    // ts >= threshold.
-    const threshold = await this.getCompactionThreshold();
-    const out: Message[] = [];
-    for await (const entry of this.replay()) {
+    // Replay the JSONL. A compaction entry that carries its compacted view
+    // is authoritative for everything before it; later messages are
+    // appended on top. Legacy compaction entries (no snapshot) fall back to
+    // the timestamp threshold, except for the old `last-N-messages` /
+    // bare-index markers which were never timestamps.
+    const out: Message[] = base ? [...base.messages] : [];
+    for (const entry of entries) {
       if (entry.type !== 'message') continue;
+      if (base) {
+        if (entry.ts > base.ts) out.push(entry.message);
+        continue;
+      }
       if (threshold && entry.ts < threshold) continue;
       out.push(entry.message);
     }
@@ -192,6 +224,15 @@ class SessionImpl implements Session {
     }
     return results;
   }
+}
+
+/** True when a legacy `keptFrom` can actually be compared against entry ts. */
+function isUsableThreshold(value: string): boolean {
+  // Older writers stored `last-N-messages` or a bare entry index instead of
+  // a timestamp; those must not filter the whole transcript away.
+  if (/^last-\d+-messages$/.test(value)) return false;
+  if (/^\d+$/.test(value)) return false;
+  return value.length > 0;
 }
 
 export function createSessionStore(

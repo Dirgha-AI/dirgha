@@ -1,5 +1,28 @@
 # Dirgha CLI - Changelog
 
+## [Unreleased]
+
+### Added
+
+- Context compaction for the CLI/TUI: injectable token accounting
+  (`src/context/token-budget.ts`) covering messages, tool inputs/outputs and
+  file references; automatic compaction at 75% of the active model's window
+  with the first user turn pinned; a visible
+  `[Compacted summary of earlier turns]` marker; and a status line that shows
+  the measured context.
+- `/compact [instructions]` previews what will be kept/dropped; `/compact run
+  [instructions]` applies it. Shared by the readline REPL and the Ink TUI.
+
+### Fixed
+
+- Context-length provider errors now compact and retry exactly once, then
+  surface the error instead of retrying forever.
+- Resume replays the compacted snapshot stored in the session log (plus later
+  messages) instead of dropping the summary or the whole transcript; legacy
+  `last-N-messages` markers are ignored as thresholds.
+- `dirgha compact` records a real timestamp as `keptFrom` rather than a bare
+  entry index.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.

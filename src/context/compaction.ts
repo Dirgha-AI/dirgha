@@ -9,10 +9,15 @@
  */
 
 import type { Provider, Message } from "../kernel/types.js";
-import { estimateTokens, normaliseContent } from "../kernel/message.js";
+import { normaliseContent } from "../kernel/message.js";
 import { resolveModelForDispatch } from "../providers/dispatch.js";
 import type { Session } from "./session.js";
 import type { HookRegistry } from "../hooks/registry.js";
+import {
+  createTokenEstimator,
+  formatTokenCount,
+  type TokenEstimator,
+} from "./token-budget.js";
 
 const COMPRESSION_SYSTEM_PROMPT = `You are a specialized system component responsible for distilling chat history into a structured XML <state_snapshot>.
 
@@ -60,6 +65,16 @@ export interface CompactionConfig {
   maxSummaryTokens?: number;
   /** Optional hook registry; if present, fires compaction_before/_after. */
   hooks?: HookRegistry;
+  /** Token estimator; defaults to the kernel heuristic (~4 chars/token). */
+  estimator?: TokenEstimator;
+  /**
+   * Messages matching this predicate are kept verbatim (in addition to
+   * system messages and the last `preserveLastTurns` turns). Use it for the
+   * original task statement or anything the user pinned.
+   */
+  pinned?: (message: Message, index: number) => boolean;
+  /** Extra instructions folded into the summariser prompt. */
+  instructions?: string;
 }
 
 export interface CompactionResult {
@@ -68,6 +83,208 @@ export interface CompactionResult {
   summary?: string;
   tokensBefore: number;
   tokensAfter: number;
+  /** Number of messages replaced by the summary (0 when nothing ran). */
+  droppedCount?: number;
+  /** Number of messages kept verbatim (system + pinned + recent). */
+  keptCount?: number;
+}
+
+export interface CompactionPlanItem {
+  index: number;
+  message: Message;
+  tokens: number;
+  reason: "system" | "pinned" | "recent" | "drop";
+}
+
+export interface CompactionPlan {
+  /** True when there is something to drop and the trigger (if any) is met. */
+  willCompact: boolean;
+  tokensBefore: number;
+  /** Keep-list plus the summary marker and acknowledgement estimates. */
+  tokensAfterEstimate: number;
+  keep: CompactionPlanItem[];
+  drop: CompactionPlanItem[];
+  summaryTokensEstimate: number;
+}
+
+export interface CompactionPlanOptions {
+  preserveLastTurns: number;
+  pinned?: (message: Message, index: number) => boolean;
+  estimator?: TokenEstimator;
+  /** When set, `willCompact` is only true at or above this token count. */
+  triggerTokens?: number;
+  summaryTokensEstimate?: number;
+}
+
+const SUMMARY_PREFIX = "[Compacted summary of earlier turns]";
+const SUMMARY_SUFFIX = "[End compacted summary]";
+const SUMMARY_ACK = "Got it. I have the context from the compacted summary.";
+const DEFAULT_SUMMARY_TOKENS = 600;
+
+/**
+ * Decide what a compaction pass would keep and drop without calling a
+ * model or mutating anything. Shared by `maybeCompact` and the manual
+ * `/compact` preview so both always agree.
+ */
+export function planCompaction(
+  messages: Message[],
+  opts: CompactionPlanOptions,
+): CompactionPlan {
+  const estimator = opts.estimator ?? createTokenEstimator();
+  const tokensBefore = estimator.countMessages(messages);
+
+  const nonSystem: Array<{ index: number; message: Message }> = [];
+  messages.forEach((message, index) => {
+    if (message.role !== "system") nonSystem.push({ index, message });
+  });
+
+  const preserveCount = countPreservedMessages(
+    nonSystem.map((entry) => entry.message),
+    opts.preserveLastTurns,
+  );
+  const preservedIndices = new Set(
+    nonSystem.slice(nonSystem.length - preserveCount).map((entry) => entry.index),
+  );
+
+  const keep: CompactionPlanItem[] = [];
+  const drop: CompactionPlanItem[] = [];
+  messages.forEach((message, index) => {
+    const item = {
+      index,
+      message,
+      tokens: estimator.countMessage(message),
+    };
+    if (message.role === "system") {
+      keep.push({ ...item, reason: "system" });
+    } else if (preservedIndices.has(index)) {
+      keep.push({ ...item, reason: "recent" });
+    } else if (opts.pinned?.(message, index)) {
+      keep.push({ ...item, reason: "pinned" });
+    } else {
+      drop.push({ ...item, reason: "drop" });
+    }
+  });
+
+  const summaryTokensEstimate = opts.summaryTokensEstimate ?? DEFAULT_SUMMARY_TOKENS;
+  const keptTokens = keep.reduce((sum, item) => sum + item.tokens, 0);
+  const tokensAfterEstimate =
+    keptTokens +
+    (drop.length > 0
+      ? summaryTokensEstimate +
+        estimator.count(`${SUMMARY_PREFIX}\n${SUMMARY_SUFFIX}`) +
+        estimator.count(SUMMARY_ACK)
+      : 0);
+
+  return {
+    willCompact:
+      drop.length > 0 &&
+      (opts.triggerTokens === undefined || tokensBefore >= opts.triggerTokens),
+    tokensBefore,
+    tokensAfterEstimate,
+    keep,
+    drop,
+    summaryTokensEstimate,
+  };
+}
+
+function planMessageLabel(item: CompactionPlanItem): string {
+  const body =
+    typeof item.message.content === "string"
+      ? item.message.content
+      : item.message.content
+          .map((part) =>
+            part.type === "text" || part.type === "thinking"
+              ? part.text
+              : part.type === "tool_use"
+                ? `${part.name}(${JSON.stringify(part.input).slice(0, 60)})`
+                : `tool_result ${part.toolUseId}`,
+          )
+          .join(" ");
+  const flat = body.replace(/\s+/g, " ").trim();
+  const snippet = flat.length > 64 ? `${flat.slice(0, 63)}…` : flat;
+  return `#${item.index} ${item.reason.padEnd(6)} ${item.message.role.padEnd(9)} ~${formatTokenCount(item.tokens)}  ${snippet}`;
+}
+
+/**
+ * Render a compaction plan for the `/compact` preview. Lists what will be
+ * kept and dropped (truncated once the list gets long) plus token estimates.
+ */
+export function formatCompactionPlan(
+  plan: CompactionPlan,
+  opts: { contextWindow?: number; maxItems?: number } = {},
+): string {
+  const maxItems = opts.maxItems ?? 12;
+  const window =
+    opts.contextWindow && opts.contextWindow > 0
+      ? ` / ${formatTokenCount(opts.contextWindow)} (${Math.min(
+          100,
+          Math.round((plan.tokensBefore / opts.contextWindow) * 100),
+        )}%)`
+      : "";
+  const counts = {
+    system: plan.keep.filter((item) => item.reason === "system").length,
+    pinned: plan.keep.filter((item) => item.reason === "pinned").length,
+    recent: plan.keep.filter((item) => item.reason === "recent").length,
+  };
+  const lines = [
+    `Context compaction ${plan.willCompact ? "preview" : "(nothing to compact)"}`,
+    `  before  ~${formatTokenCount(plan.tokensBefore)} tokens${window}`,
+    `  keep    ${plan.keep.length} message(s)  (system ${counts.system}, pinned ${counts.pinned}, recent ${counts.recent})`,
+    `  drop    ${plan.drop.length} message(s)  ~${formatTokenCount(
+      plan.drop.reduce((sum, item) => sum + item.tokens, 0),
+    )} tokens`,
+    `  after   ~${formatTokenCount(plan.tokensAfterEstimate)} tokens (estimate, includes summary)`,
+  ];
+
+  const kept = plan.keep.slice(0, maxItems);
+  if (kept.length > 0) {
+    lines.push("Kept:");
+    for (const item of kept) lines.push(`  ${planMessageLabel(item)}`);
+    if (plan.keep.length > kept.length) {
+      lines.push(`  … and ${plan.keep.length - kept.length} more`);
+    }
+  }
+  const dropped = plan.drop.slice(0, maxItems);
+  if (dropped.length > 0) {
+    lines.push("Dropped:");
+    for (const item of dropped) lines.push(`  ${planMessageLabel(item)}`);
+    if (plan.drop.length > dropped.length) {
+      lines.push(`  … and ${plan.drop.length - dropped.length} more`);
+    }
+  }
+  return lines.join("\n");
+}
+
+/**
+ * Pinned predicate that keeps the first user message of the list (the
+ * original task statement) across every compaction.
+ */
+export function pinFirstUserTurn(
+  messages: Message[],
+): (message: Message, index: number) => boolean {
+  const firstUser = messages.findIndex((message) => message.role === "user");
+  return (_message: Message, index: number): boolean => index === firstUser;
+}
+
+/**
+ * Effective auto-compaction trigger: the smaller of `ratio` of the model
+ * window and the configured cap, so a small-window model never overflows
+ * while a large-window model still honours a lower user setting.
+ */
+export function resolveCompactionTrigger(
+  contextWindow: number,
+  configuredTriggerTokens?: number,
+  ratio = 0.75,
+): number {
+  const windowTrigger = Math.floor(contextWindow * ratio);
+  if (
+    configuredTriggerTokens === undefined ||
+    !Number.isFinite(configuredTriggerTokens) ||
+    configuredTriggerTokens <= 0
+  ) {
+    return windowTrigger;
+  }
+  return Math.min(windowTrigger, Math.floor(configuredTriggerTokens));
 }
 
 export async function maybeCompact(
@@ -75,10 +292,8 @@ export async function maybeCompact(
   cfg: CompactionConfig,
   session?: Session,
 ): Promise<CompactionResult> {
-  const tokensBefore = messages.reduce(
-    (acc, m) => acc + estimateTokens(flatten(m)),
-    0,
-  );
+  const estimator = cfg.estimator ?? createTokenEstimator();
+  const tokensBefore = estimator.countMessages(messages);
   if (tokensBefore < cfg.triggerTokens) {
     return {
       messages,
@@ -88,12 +303,12 @@ export async function maybeCompact(
     };
   }
 
-  const { systems, rest } = splitSystems(messages);
-  const preserveCount = countPreservedMessages(rest, cfg.preserveLastTurns);
-  const historical = rest.slice(0, rest.length - preserveCount);
-  const preserved = rest.slice(rest.length - preserveCount);
-
-  if (historical.length === 0) {
+  const plan = planCompaction(messages, {
+    preserveLastTurns: cfg.preserveLastTurns,
+    pinned: cfg.pinned,
+    estimator,
+  });
+  if (plan.drop.length === 0) {
     return {
       messages,
       compacted: false,
@@ -101,6 +316,17 @@ export async function maybeCompact(
       tokensAfter: tokensBefore,
     };
   }
+
+  const historical = plan.drop.map((item) => item.message);
+  const systems = plan.keep
+    .filter((item) => item.reason === "system")
+    .map((item) => item.message);
+  const pinnedKept = plan.keep
+    .filter((item) => item.reason === "pinned")
+    .map((item) => item.message);
+  const preserved = plan.keep
+    .filter((item) => item.reason === "recent")
+    .map((item) => item.message);
 
   if (cfg.hooks) {
     try {
@@ -148,11 +374,8 @@ export async function maybeCompact(
   if (!finalSummary) {
     // Fallback: truncate large tool outputs in historical portion, keep preserved intact
     const truncated = truncateLargeToolOutputs(historical);
-    trimmed = [...systems, ...truncated, ...cleanPreserved];
-    const tokensAfterFallback = trimmed.reduce(
-      (acc, m) => acc + estimateTokens(flatten(m)),
-      0,
-    );
+    trimmed = [...systems, ...pinnedKept, ...truncated, ...cleanPreserved];
+    const tokensAfterFallback = estimator.countMessages(trimmed);
 
     // Notify hooks that compaction failed
     if (cfg.hooks) {
@@ -187,33 +410,40 @@ export async function maybeCompact(
       summary: undefined,
       tokensBefore,
       tokensAfter: tokensAfterFallback,
+      droppedCount: plan.drop.length,
+      keptCount: plan.keep.length,
     };
   }
 
   trimmed = [
     ...systems,
+    ...pinnedKept,
     {
       role: "user" as const,
-      content: `[Compacted summary of earlier turns]\n${finalSummary}\n[End compacted summary]`,
+      content: `${SUMMARY_PREFIX}\n${finalSummary}\n${SUMMARY_SUFFIX}`,
     },
     {
       role: "assistant" as const,
-      content: "Got it. I have the context from the compacted summary.",
+      content: SUMMARY_ACK,
     },
     ...cleanPreserved,
   ];
-  const tokensAfter = trimmed.reduce(
-    (acc, m) => acc + estimateTokens(flatten(m)),
-    0,
-  );
+  const tokensAfter = estimator.countMessages(trimmed);
 
   const summary = finalSummary;
+  const now = new Date().toISOString();
   if (session) {
     await session.append({
       type: "compaction",
-      ts: new Date().toISOString(),
-      keptFrom: `last-${preserveCount}-messages`,
+      ts: now,
+      keptFrom: now,
       summary,
+      // Snapshot of the compacted view: resume replays this instead of
+      // re-deriving a boundary from timestamps, so the summary marker and
+      // pinned messages survive a restart exactly as the model saw them.
+      messages: trimmed,
+      tokensBefore,
+      tokensAfter,
     });
   }
 
@@ -235,6 +465,8 @@ export async function maybeCompact(
     summary,
     tokensBefore,
     tokensAfter,
+    droppedCount: plan.drop.length,
+    keptCount: plan.keep.length,
   };
 }
 
@@ -287,7 +519,11 @@ async function summarise(
     systemMsg,
     {
       role: "user",
-      content: `Distill the following transcript into a structured <state_snapshot> XML. Produce the snapshot under ${cfg.maxSummaryTokens ?? 1200} tokens.\n\n${transcript}`,
+      content: `Distill the following transcript into a structured <state_snapshot> XML. Produce the snapshot under ${cfg.maxSummaryTokens ?? 1200} tokens.${
+        cfg.instructions
+          ? `\n\nAdditional instructions for this compaction: ${cfg.instructions}`
+          : ""
+      }\n\n${transcript}`,
     },
   ];
 
@@ -357,32 +593,6 @@ function renderForSummary(msg: Message, thinkingChars: number): string {
   return `### ${msg.role}\n${body}`;
 }
 
-function flatten(msg: Message): string {
-  if (typeof msg.content === "string") return msg.content;
-  return msg.content
-    .map((p) => {
-      if (p.type === "text") return p.text;
-      if (p.type === "thinking") return p.text;
-      if (p.type === "tool_use") return JSON.stringify(p.input);
-      if (p.type === "tool_result") return p.content;
-      return "";
-    })
-    .join(" ");
-}
-
-function splitSystems(messages: Message[]): {
-  systems: Message[];
-  rest: Message[];
-} {
-  const systems: Message[] = [];
-  const rest: Message[] = [];
-  for (const m of messages) {
-    if (m.role === "system") systems.push(m);
-    else rest.push(m);
-  }
-  return { systems, rest };
-}
-
 function countPreservedMessages(
   rest: Message[],
   preserveLastTurns: number,
@@ -422,8 +632,15 @@ export function createCompactionTransform(opts: {
   hooks?: HookRegistry;
   history: Message[]; // mutable ref shared with caller
   onCompact?: (result: CompactionResult) => void;
+  /** Fraction of the window that triggers compaction. Default 0.75. */
+  triggerRatio?: number;
+  estimator?: TokenEstimator;
+  pinned?: (message: Message, index: number) => boolean;
+  instructions?: string;
 }): (messages: Message[]) => Promise<Message[]> {
-  const triggerTokens = Math.floor(opts.contextWindow * 0.75);
+  const triggerTokens = Math.floor(
+    opts.contextWindow * (opts.triggerRatio ?? 0.75),
+  );
   return async (messages: Message[]): Promise<Message[]> => {
     const result = await maybeCompact(
       messages,
@@ -433,6 +650,9 @@ export function createCompactionTransform(opts: {
         summarizer: opts.summarizer,
         summaryModel: opts.summaryModel,
         hooks: opts.hooks,
+        estimator: opts.estimator,
+        pinned: opts.pinned,
+        instructions: opts.instructions,
       },
       opts.session,
     );

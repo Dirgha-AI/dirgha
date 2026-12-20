@@ -18,7 +18,7 @@ import { renderStreamingEvents } from '../../tui/renderer.js';
 import { createSessionStore } from '../../context/session.js';
 import { contextWindowFor, findPrice, resolveModelAlias } from '../../intelligence/prices.js';
 import { routeModel } from '../../providers/dispatch.js';
-import { maybeCompact } from '../../context/compaction.js';
+import { maybeCompact, resolveCompactionTrigger } from '../../context/compaction.js';
 import { appendAudit } from '../../audit/writer.js';
 import { loadConfig } from '../config.js';
 import { parseFlags } from '../flags.js';
@@ -130,7 +130,7 @@ export const resumeSubcommand: Subcommand = {
       toolExecutor: executor,
       events,
       contextTransform: async msgs => (await maybeCompact(msgs, {
-        triggerTokens: Math.floor(contextWindowFor(model) * 0.75),
+        triggerTokens: resolveCompactionTrigger(contextWindowFor(model), config.compaction.triggerTokens),
         preserveLastTurns: config.compaction.preserveLastTurns,
         summarizer: provider,
         summaryModel: config.summaryModel,

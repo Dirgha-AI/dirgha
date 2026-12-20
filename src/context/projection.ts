@@ -31,6 +31,8 @@ import type { SessionEntry } from './session.js';
 
 export class ConversationProjection {
   private _messages: Array<{ ts: string; message: Message }> = [];
+  /** Every message ever applied, before compaction filtering. */
+  private _rawMessages: Array<{ ts: string; message: Message }> = [];
   private _title: string | null = null;
   private _usage: UsageTotal = { inputTokens: 0, outputTokens: 0, cachedTokens: 0, costUsd: 0 };
   private _compactionThreshold: string | null = null;
@@ -42,9 +44,18 @@ export class ConversationProjection {
     switch (entry.type) {
       case 'message':
         this._messages.push({ ts: entry.ts, message: entry.message });
+        this._rawMessages.push({ ts: entry.ts, message: entry.message });
         break;
       case 'compaction':
         this._compactionThreshold = entry.keptFrom;
+        if (entry.messages) {
+          // Authoritative compacted view: everything before this entry is
+          // superseded, including messages we already projected.
+          this._messages = entry.messages.map((message) => ({
+            ts: entry.ts,
+            message,
+          }));
+        }
         break;
       case 'title':
         this._title = entry.title;
@@ -74,8 +85,12 @@ export class ConversationProjection {
   /** Get all visible messages — those with ts >= compactionThreshold. */
   getMessages(): Message[] {
     const t = this._compactionThreshold;
+    // Legacy compaction entries stored `last-N-messages` or a bare index;
+    // those are not timestamps and must not filter every message out.
+    const useThreshold =
+      t !== null && !/^last-\d+-messages$/.test(t) && !/^\d+$/.test(t);
     return this._messages
-      .filter((m) => !t || m.ts >= t)
+      .filter((m) => !useThreshold || m.ts >= t)
       .map((m) => m.message);
   }
 
@@ -98,7 +113,7 @@ export class ConversationProjection {
 
   /** Total message count including pre-compaction entries (audit/debug). */
   rawMessageCount(): number {
-    return this._messages.length;
+    return this._rawMessages.length;
   }
 
   /** Visible message count (post-compaction filter). */

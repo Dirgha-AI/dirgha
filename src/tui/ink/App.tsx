@@ -21,7 +21,9 @@ import { Static } from "ink";
 import type { Message } from "../../kernel/types.js";
 import type { EventStream } from "../../kernel/event-stream.js";
 import { appendAudit } from "../../audit/writer.js";
-import { maybeCompact } from "../../context/compaction.js";
+import { maybeCompact, pinFirstUserTurn, resolveCompactionTrigger } from "../../context/compaction.js";
+import { runManualCompaction } from "../../context/manual-compaction.js";
+import { measureContext } from "../../context/token-budget.js";
 import { contextWindowFor, resolveModelAlias } from "../../intelligence/prices.js";
 import { buildAgentHooksFromConfig } from "../../hooks/config-bridge.js";
 import { enforceMode, composeHooks } from "../../context/mode-enforcement.js";
@@ -170,6 +172,11 @@ export function App(props: AppProps): React.JSX.Element {
   const { exit } = useApp();
   const sessionIdRef = React.useRef<string>(randomUUID());
   const historyRef = React.useRef<Message[]>(initialHistory(props));
+  // Estimated tokens in the active history — drives the StatusBar context
+  // meter. Refreshed after every turn and after manual compaction.
+  const [contextTokens, setContextTokens] = React.useState<number>(() =>
+    measureContext(historyRef.current).total,
+  );
   const abortRef = React.useRef<AbortController | null>(null);
   // Stores the user-facing cancellation message so the finally block can
   // inject it via appendLiveSync (avoids the React state-updater race
@@ -810,9 +817,27 @@ export function App(props: AppProps): React.JSX.Element {
           },
           setModel: (m: string) => setCurrentModel(m),
           showHelp: () => "",
-          compact: async () => "(compaction is automatic)",
+          compact: async (args: string[] = []) => {
+            const messages = historyRef.current;
+            const outcome = await runManualCompaction({
+              messages,
+              args,
+              preserveLastTurns: props.config.compaction?.preserveLastTurns ?? 6,
+              summarizer: props.providers.forModel(currentModel),
+              summaryModel: props.config.summaryModel ?? currentModel,
+              session: sessionRef.current ?? undefined,
+              pinned: pinFirstUserTurn(messages),
+              contextWindow: contextWindowFor(currentModel),
+            });
+            if (outcome.mode === "applied") {
+              historyRef.current = outcome.messages;
+              setContextTokens(measureContext(outcome.messages).total);
+            }
+            return outcome.output;
+          },
           clear: () => {
             historyRef.current = initialHistory(props);
+            setContextTokens(measureContext(historyRef.current).total);
             setTranscript([]);
             projection.clear();
           },
@@ -1021,16 +1046,32 @@ export function App(props: AppProps): React.JSX.Element {
 
       // Context-aware compaction: trigger at 75 % of the active model's
       // window. Same machinery as the readline + one-shot paths so the
-      // Ink TUI doesn't 400-overflow on long sessions.
-      const compactionTransform = async (msgs: Message[]): Promise<Message[]> =>
-        (
-          await maybeCompact(msgs, {
-            triggerTokens: Math.floor(contextWindowFor(currentModel) * 0.75),
-            preserveLastTurns: props.config.compaction?.preserveLastTurns ?? 6,
-            summarizer: provider,
-            summaryModel: props.config.summaryModel ?? currentModel,
-          })
-        ).messages;
+      // Ink TUI doesn't 400-overflow on long sessions. The first user turn
+      // is pinned so the original task survives every compaction.
+      const compactionTransform = async (msgs: Message[]): Promise<Message[]> => {
+        const result = await maybeCompact(msgs, {
+          triggerTokens: resolveCompactionTrigger(
+            contextWindowFor(currentModel),
+            props.config.compaction?.triggerTokens,
+          ),
+          preserveLastTurns: props.config.compaction?.preserveLastTurns ?? 6,
+          summarizer: provider,
+          summaryModel: props.config.summaryModel ?? currentModel,
+          pinned: pinFirstUserTurn(msgs),
+        }, sessionRef.current ?? undefined);
+        if (result.compacted) {
+          setContextTokens(measureContext(result.messages).total);
+          setTranscript((prev) => [
+            ...prev,
+            {
+              kind: "notice",
+              id: randomUUID(),
+              text: `[compacted ~${result.tokensBefore} → ~${result.tokensAfter} tokens · summary marker kept in transcript]`,
+            },
+          ]);
+        }
+        return result.messages;
+      };
 
       const userHooks = buildAgentHooksFromConfig(props.config);
       const composedHooks = composeHooks(enforceMode(mode), userHooks);
@@ -1056,6 +1097,7 @@ export function App(props: AppProps): React.JSX.Element {
         ...(composedHooks !== undefined ? { hooks: composedHooks } : {}),
       });
       historyRef.current = result.messages;
+      setContextTokens(measureContext(result.messages).total);
       for (const msg of result.messages.slice(prevHistoryLen)) {
         const session = sessionRef.current;
         if (!session) continue;
@@ -1783,6 +1825,7 @@ export function App(props: AppProps): React.JSX.Element {
             busy={busy}
             mode={mode}
             contextWindow={contextWindowFor(currentModel)}
+            contextTokens={contextTokens}
             liveOutputTokens={liveOutputTokens}
             liveDurationMs={liveDurationMs}
             overflowDetected={flicker.overflowDetected}

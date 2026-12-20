@@ -21,7 +21,13 @@ import { renderStreamingEvents } from "../tui/renderer.js";
 import { getTheme, style, type Theme, type ThemeName } from "../tui/theme.js";
 import { createTuiApprovalBus } from "../tui/approval.js";
 import type { SessionStore, Session } from "../context/session.js";
-import { maybeCompact } from "../context/compaction.js";
+import { maybeCompact, pinFirstUserTurn, resolveCompactionTrigger, type CompactionResult } from "../context/compaction.js";
+import { runManualCompaction } from "../context/manual-compaction.js";
+import {
+  createTokenEstimator,
+  measureContext,
+  renderContextStatus,
+} from "../context/token-budget.js";
 import { contextWindowFor, findPrice } from "../intelligence/prices.js";
 import { routeModel } from "../providers/dispatch.js";
 import { buildAgentHooksFromConfig } from "../hooks/config-bridge.js";
@@ -293,6 +299,7 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
             },
           },
           totals,
+          history,
           clearHistory: () => {
             history.length = 0;
             history.push(...initial);
@@ -406,6 +413,8 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
       // immediately and sigintHandler (the abort) never has a chance to run.
       process.removeListener("SIGINT", gracefulShutdown);
       process.once("SIGINT", sigintHandler);
+      const tokenEstimator = createTokenEstimator();
+      const compactionRef: { last: CompactionResult | null } = { last: null };
       try {
         const result = await runAgentLoop({
           sessionId,
@@ -425,34 +434,61 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
           ...(composedHooks !== undefined ? { hooks: composedHooks } : {}),
           // Per-model compaction trigger: 75 % of the model's actual
           // context window beats a static 120k cap (which over-compacts
-          // big-window models and under-compacts 32k ones).
-          contextTransform: async (msgs) =>
-            (
-              await maybeCompact(
-                msgs,
-                {
-                  triggerTokens: Math.floor(
-                    contextWindowFor(currentModel) * 0.75,
-                  ),
-                  preserveLastTurns: opts.config.compaction.preserveLastTurns,
-                  summarizer: provider,
-                  summaryModel: opts.config.summaryModel,
-                },
-                session,
-              )
-            ).messages,
+          // big-window models and under-compacts 32k ones). The first user
+          // turn is pinned so the original task survives every compaction.
+          contextTransform: async (msgs) => {
+            const compacted = await maybeCompact(
+              msgs,
+              {
+                triggerTokens: resolveCompactionTrigger(
+                  contextWindowFor(currentModel),
+                  opts.config.compaction.triggerTokens,
+                ),
+                preserveLastTurns: opts.config.compaction.preserveLastTurns,
+                summarizer: provider,
+                summaryModel: opts.config.summaryModel,
+                estimator: tokenEstimator,
+                pinned: pinFirstUserTurn(msgs),
+              },
+              session,
+            );
+            if (compacted.compacted) compactionRef.last = compacted;
+            return compacted.messages;
+          },
         });
         // Persist only the non-system portion so /mode changes don't
         // calcify a stale preamble into the history.
         history.length = 0;
         history.push(...result.messages.filter((m) => m.role !== "system"));
-        for (const msg of result.messages.slice(initialCount)) {
-          await session.append({
-            type: "message",
-            ts: new Date().toISOString(),
-            message: msg,
-          });
+        // After a compaction the session already holds the compacted
+        // snapshot; re-appending the result tail would duplicate it.
+        if (!compactionRef.last) {
+          for (const msg of result.messages.slice(initialCount)) {
+            await session.append({
+              type: "message",
+              ts: new Date().toISOString(),
+              message: msg,
+            });
+          }
         }
+        const auto = compactionRef.last;
+        if (auto) {
+          process.stdout.write(
+            style(
+              currentTheme.muted,
+              `  [compacted ~${auto.tokensBefore} → ~${auto.tokensAfter} tokens · summary marker kept in transcript]\n`,
+            ),
+          );
+        }
+        process.stdout.write(
+          style(
+            currentTheme.muted,
+            `  ${renderContextStatus(
+              measureContext([{ role: "system", content: system }, ...history]),
+              contextWindowFor(currentModel),
+            )}\n`,
+          ),
+        );
       } catch (err) {
         process.stdout.write(
           style(
@@ -483,6 +519,8 @@ interface SlashCtxArgs {
   opts: InteractiveOptions;
   modelRef: { model: string };
   totals: UsageTotal;
+  /** Live conversation history (same array the REPL mutates). */
+  history: Message[];
   clearHistory: () => void;
   exit: () => void;
   tokenRef: { token: Token | null };
@@ -519,7 +557,8 @@ function buildSlashCtx(a: SlashCtxArgs): SlashContext {
         "  /model [id]        Show or switch model",
         "  /mode [plan|act|verify]  Change execution mode",
         "  /theme [dark|light|none]  Change TUI theme",
-        "  /compact           Manually compact history",
+        "  /compact           Preview context compaction",
+        "  /compact run [instructions]  Apply compaction",
         "  /clear             Clear transcript (keeps session on disk)",
         "  /session list      List saved sessions",
         "  /session load <id> Load a session",
@@ -532,8 +571,22 @@ function buildSlashCtx(a: SlashCtxArgs): SlashContext {
         "  /exit, /quit       Exit",
       ].join("\n");
     },
-    async compact(): Promise<string> {
-      return "(compact runs automatically each turn; use /cost to inspect usage.)";
+    async compact(args: string[] = []): Promise<string> {
+      const outcome = await runManualCompaction({
+        messages: a.history,
+        args,
+        preserveLastTurns: a.opts.config.compaction.preserveLastTurns,
+        summarizer: a.providerForCurrent(),
+        summaryModel: a.summaryModel,
+        session: a.session,
+        pinned: pinFirstUserTurn(a.history),
+        contextWindow: contextWindowFor(a.modelRef.model),
+      });
+      if (outcome.mode === "applied") {
+        a.history.length = 0;
+        a.history.push(...outcome.messages);
+      }
+      return outcome.output;
     },
     clear(): void {
       a.clearHistory();
