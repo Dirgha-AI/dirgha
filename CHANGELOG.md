@@ -51,6 +51,42 @@
     applying never pushes, tags, or publishes.
   - Docs: `docs/OPTIMIZER-LOOPS.md`.
 
+## [Unreleased] - 2026-12-19
+
+Desktop agentic-IDE parity: per-hunk diff review.
+
+### Added
+
+- Desktop Changes tab now has a changed-file list, split/unified diff view
+  (persisted per browser/profile), per-hunk Accept/Reject actions, file-level
+  discard kept, context expansion (3 → 10 → 50 lines), keyboard navigation
+  (`j`/`k` hunks, `a`/`r` accept/reject, `[`/`]` files, Escape to file list),
+  and polite live status for actions and errors.
+- Local app-server RPC `git/apply-hunk` (schema + generated types + inventory):
+  a revision-guarded, state-detecting single-hunk patcher that uses upstream
+  `git/diff`, `file/read`, and `file/write`, enforces workspace trust and the
+  active-Turn lock, and leaves unrelated hunks and files untouched.
+- Pure hunk patcher in `app_server/git_hunk.py` with unit tests covering
+  forward accept, reverse reject, no-op sides, accept→reject byte identity,
+  CRLF/no-final-newline, new/empty files, meta lines, and stale content;
+  integration coverage in `app_server/test_upstream.py`.
+- Desktop review dependencies: `react-diff-view@3.3.3` (MIT) and
+  `diff@8.0.4` (BSD-3-Clause), recorded in `desktop/PROVENANCE.json` and
+  `THIRD_PARTY_NOTICES.md`.
+
+### Changed
+
+- `docs/PROTOCOL.md` inventory updated to declared 116, called 81,
+  implemented 16, upstream_delegated 70, declared_not_called 35.
+
+### Verified
+
+- `node desktop/scripts/generate-protocol.mjs --check`; `python3
+  app_server/inventory_methods.py --check`; `pytest app_server/test_git_hunk.py
+  app_server/test_upstream.py`; desktop `npx tsc --noEmit`; targeted vitest
+  (`src/features/inspector src/features/workbench
+  src/rpc/contract-inventory.test.ts`).
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.
