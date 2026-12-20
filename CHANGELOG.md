@@ -168,6 +168,14 @@
 
 ### Fixed
 
+- **Main-branch lab typecheck:** every `packages/lab-*` `tsconfig.json` now
+  declares `"types": ["node"]`. TypeScript 6 no longer auto-includes the
+  workspace-root `@types/node`, so `npm run typecheck:lab` failed on `node:`
+  imports, `Buffer`, `URL` and `structuredClone` in all 20 lab packages.
+- **Main-branch docs-freeze gates:** `docs/lab/PROTOCOLS.md` and
+  `docs/architecture/GOAL-LOOPS.md` carry evidence markers for their
+  support/round-trip claims, and `docs/EVIDENCE-INDEX.md` is regenerated
+  (orphans back under the ratchet budget), so `npm run docs:gates` passes.
 - **Main-branch lint debt:** removed unused imports, locals and dead helpers
   flagged by `@typescript-eslint/no-unused-vars` across `src/` so the
   TypeScript CLI lint job is green again (no behaviour change).
