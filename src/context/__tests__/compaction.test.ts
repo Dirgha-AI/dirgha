@@ -222,7 +222,10 @@ describe("createCompactionTransform", () => {
 
     expect(provider.calls).toBeGreaterThan(0);
     expect(onCompact).toHaveBeenCalledOnce();
-    expect(ref.length).toBe(out.length);
+    // A compaction reports the replacement view so the loop can adopt it.
+    expect(Array.isArray(out)).toBe(false);
+    const view = Array.isArray(out) ? out : out.messages;
+    expect(ref.length).toBe(view.length);
     expect(String(ref[1].content)).toContain(SNAPSHOT);
   });
 

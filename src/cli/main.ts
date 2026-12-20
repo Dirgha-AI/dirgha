@@ -14,6 +14,10 @@ import { statSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import type { Message } from "../kernel/types.js";
+import type {
+  ContextTransformOptions,
+  ContextTransformResult,
+} from "../kernel/context-transform.js";
 import { parseFlags } from "./flags.js";
 import { CLI_HELP } from "./help-text.js";
 import type { Mode } from "../context/mode.js";
@@ -1286,11 +1290,22 @@ if (flags.otel === true) {
     },
   });
   // Compose: compact first, then inject skills before the live user
-  // message. Skill content is per-turn — does not survive compaction.
-  const compactionTransform =
+  // message. Skill content is per-turn — it stays in the call view and is
+  // never adopted into the loop's working history.
+  const compactionTransform: (
+    msgs: Message[],
+    callOpts?: ContextTransformOptions,
+  ) => Promise<ContextTransformResult> =
     matched.length > 0
-      ? async (msgs: Message[]): Promise<Message[]> =>
-          injectSkills(await baseCompactionTransform(msgs), matched)
+      ? async (msgs, callOpts) => {
+          const base = await baseCompactionTransform(msgs, callOpts);
+          if (Array.isArray(base)) return injectSkills(base, matched);
+          return {
+            ...base,
+            messages: injectSkills(base.messages, matched),
+            history: base.history ?? base.messages,
+          };
+        }
       : baseCompactionTransform;
 
   // Hooks: compose mode enforcement (plan/verify block writes) with

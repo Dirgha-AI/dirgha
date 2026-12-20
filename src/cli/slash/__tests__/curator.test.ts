@@ -81,7 +81,11 @@ async function seedMemoryStore(): Promise<void> {
   );
 }
 
+const savedMemoryWrites = process.env.DIRGHA_MEMORY_WRITES;
+
 afterEach(async () => {
+  if (savedMemoryWrites === undefined) delete process.env.DIRGHA_MEMORY_WRITES;
+  else process.env.DIRGHA_MEMORY_WRITES = savedMemoryWrites;
   await rm(join(homedir(), ".dirgha"), { recursive: true, force: true });
 });
 
@@ -135,6 +139,8 @@ describe("/curator slash command", () => {
   });
 
   it("applies prune/merge only with --apply", async () => {
+    // Memory writes are fail-closed by default; --apply requires the opt-in.
+    process.env.DIRGHA_MEMORY_WRITES = "1";
     const output =
       (await curatorCommand.execute(["--apply", "--scope", "store"], {} as never)) ?? "";
     expect(output).toContain("Curator apply");

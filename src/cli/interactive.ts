@@ -688,6 +688,9 @@ let activeSessionId: string = sessionId;
                   ),
                 ),
               );
+              // Also report the replacement so the loop adopts it as its
+              // working history for the remaining turns of this run.
+              return { messages: result.messages, compacted: true };
             }
             return result.messages;
           },
