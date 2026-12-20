@@ -6,7 +6,7 @@ import { DEFAULT_CATALOG } from '../src/runtime.mjs';
 describe('catalog', () => {
   test('tier-0 catalog loads and validates', async () => {
     const catalog = createCatalogIndex(await loadCatalog(DEFAULT_CATALOG));
-    assert.equal(catalog.providers.length, 15);
+    assert.equal(catalog.providers.length, 19);
     assert.ok(catalog.toolCount() >= 50, `expected >=50 tools, got ${catalog.toolCount()}`);
   });
 

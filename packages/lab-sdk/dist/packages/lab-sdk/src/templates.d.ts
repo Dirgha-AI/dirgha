@@ -11,6 +11,9 @@ export declare function shadowRequestTemplate(): {
     campaign_id: string;
     protocol: LabProtocol;
     workcell: LabWorkcell;
+    seal: {
+        scheme: string;
+    };
 };
 export declare function supervisedRequestTemplate(): {
     campaign_id: string;
@@ -24,4 +27,7 @@ export declare function supervisedRequestTemplate(): {
         observed: string;
         passed: boolean;
     }[];
+    seal: {
+        scheme: string;
+    };
 };

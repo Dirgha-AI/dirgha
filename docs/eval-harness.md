@@ -61,6 +61,8 @@ split keeps the runner testable with fake executors and lets
 | `trajectory-io.ts` | `writeTrajectoriesJsonl`, `readTrajectoriesJsonl` | Redacted JSON Lines persistence for trajectory records. |
 | `schema.ts` | `JsonSchema`, `EVAL_SUITE_SCHEMA`, `EVAL_REPORT_SCHEMA`, `TRAJECTORY_SCHEMA`, `validateAgainstSchema` | Dependency-free JSON Schema subset and the eval suite/report/trajectory schemas. |
 | `replay.ts` | `UNFINALIZED_REASON`, `replayTrajectory`, `replayTrajectories` | Rebuild a report from stored trajectories without a model. |
+| `run-fixture.ts` | `RunTraceFixture`, `ReplayDriftError`, `ReplayFixtureError`, `recordRunFixture`, `replayRunFixture`, `loadRunFixture`, `saveRunFixture` | Record provider/tool traces and replay them through the loop with an injected clock/RNG; named drift errors. See `docs/REPLAY-EVALS-MEMORY.md`. |
+| `fixture-suite.ts` | `FixtureEvalOptions`, `FixtureEvalOutcome`, `runFixtureEvalSuite` | Offline eval gate over recorded run-trace fixtures with deterministic JSON report and optional gate policy. |
 | `compare.ts` | `CompareInput`, `CompareOutcome`, `compareReports` | Diff, gate decision and Markdown comparison in one call. |
 | `verifier.ts` | `ArtifactCheck`, `VerifyResult`, `CommandVerifyResult`, `verifyArtifact`, `verifyCommand` | Non-throwing artifact and acceptance-command checks. |
 | `gate.ts` | `GatePolicy`, `GateInput`, `GateDecision`, `evaluateGate` | Baseline-vs-candidate ship decision. |

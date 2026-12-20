@@ -1,0 +1,215 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-12-19T23:10:04.398Z",
+  "generated_by": "node scripts/efficiency.mjs measure",
+  "host": {
+    "platform": "linux",
+    "arch": "x64",
+    "kernel": "6.8.0-151-generic",
+    "cpu_model": "AMD EPYC 9354P 32-Core Processor",
+    "cpu_count": 2,
+    "total_mem_mb": 7941,
+    "node": "v22.23.5",
+    "load_avg": [
+      6.47,
+      7.36,
+      7.72
+    ]
+  },
+  "thresholds": {
+    "cli_startup": {
+      "warnPct": 5,
+      "failPct": 10
+    },
+    "cli_rss": {
+      "warnPct": 5,
+      "failPct": 10
+    },
+    "test_runtime": {
+      "warnPct": 7.5,
+      "failPct": 15
+    },
+    "bundle_size": {
+      "warnPct": 5,
+      "failPct": 10
+    },
+    "package_size": {
+      "warnPct": null,
+      "failPct": null
+    }
+  },
+  "metrics": {
+    "cli_startup": {
+      "gate": {
+        "warnPct": 5,
+        "failPct": 10
+      },
+      "host": {
+        "platform": "linux",
+        "arch": "x64",
+        "cpu_count": 2,
+        "total_mem_mb": 7941,
+        "node": "v22.23.5",
+        "load_avg_1m": 5.83
+      },
+      "measured_at": "2026-12-19T23:09:58.588Z",
+      "value": 0.33,
+      "unit": "s",
+      "command": "node bin/dirgha.mjs --version",
+      "runs": [
+        0.35,
+        0.27,
+        0.28,
+        0.37,
+        0.33
+      ]
+    },
+    "cli_rss": {
+      "gate": {
+        "warnPct": 5,
+        "failPct": 10
+      },
+      "host": {
+        "platform": "linux",
+        "arch": "x64",
+        "cpu_count": 2,
+        "total_mem_mb": 7941,
+        "node": "v22.23.5",
+        "load_avg_1m": 5.83
+      },
+      "measured_at": "2026-12-19T23:09:58.589Z",
+      "value": 47616,
+      "unit": "KB",
+      "command": "node bin/dirgha.mjs --version",
+      "runs": [
+        47616,
+        47616,
+        47616,
+        47444,
+        47360
+      ],
+      "max": 47616
+    },
+    "test_runtime": {
+      "gate": {
+        "warnPct": 7.5,
+        "failPct": 15
+      },
+      "host": {
+        "platform": "linux",
+        "arch": "x64",
+        "cpu_count": 2,
+        "total_mem_mb": 7941,
+        "node": "v22.23.5",
+        "load_avg_1m": 6.47
+      },
+      "measured_at": "2026-12-19T23:10:04.292Z",
+      "value": 1.77,
+      "unit": "s",
+      "command": "node --test scripts/orch-schedule.test.mjs",
+      "runs": [
+        1.77,
+        1.73,
+        2.14
+      ]
+    },
+    "bundle_size": {
+      "gate": {
+        "warnPct": 5,
+        "failPct": 10
+      },
+      "host": {
+        "platform": "linux",
+        "arch": "x64",
+        "cpu_count": 2,
+        "total_mem_mb": 7941,
+        "node": "v22.23.5",
+        "load_avg_1m": 6.47
+      },
+      "measured_at": "2026-12-19T23:10:04.292Z",
+      "unit": "KB gz",
+      "command": "node: sum of zlib.gzipSync(file, { level: 9 }) over every file under dist/",
+      "value": null,
+      "skipped": "dist/ not present - run `npm run build` first"
+    },
+    "package_size": {
+      "gate": {
+        "warnPct": null,
+        "failPct": null
+      },
+      "host": {
+        "platform": "linux",
+        "arch": "x64",
+        "cpu_count": 2,
+        "total_mem_mb": 7941,
+        "node": "v22.23.5",
+        "load_avg_1m": 6.47
+      },
+      "measured_at": "2026-12-19T23:10:04.313Z",
+      "unit": "KB",
+      "value": 8860,
+      "command": "du -sk AGENTS.md CHANGELOG.md CONTRIBUTING.md CONTRIBUTORS.md CREDITS.md LICENSE NOTICE README.md SECURITY.md THIRD_PARTY_NOTICES.md bin/build-native.mjs bin/dirgha.mjs demo docs examples/lab-driver-template examples/lab-protocol-pack examples/lab-workcell examples/lab-workcell-second extensions/firefox-mv3/background.js extensions/firefox-mv3/content-agent-dom.js extensions/firefox-mv3/lokahi_gate.wasm extensions/firefox-mv3/manifest.json include/dirgha_kernel.h llms.txt packages/integrations/README.md packages/integrations/catalog packages/integrations/package.json packages/integrations/src packages/lab-assay packages/lab-bench packages/lab-campaign packages/lab-compiler packages/lab-conformance packages/lab-console packages/lab-contracts packages/lab-drivers packages/lab-evidence packages/lab-fleet packages/lab-ops packages/lab-optimize packages/lab-packs packages/lab-protocols packages/lab-runtime packages/lab-sdk packages/lab-shadow packages/lab-sim packages/lab-supervised packages/science-kit plugins/dsh-plugin-dirgha plugins/robotics-physical-ai/mujoco_eval_sidecar.py plugins/robotics-physical-ai/plugin.toml plugins/robotics-skills-pack/plugin.toml profiles scaffold-templates skills specs/GPU_PROVIDER_SCHEMA.json src/connect/bridge.mjs src/demo/offline-demo.mjs vendor",
+      "paths": [
+        "AGENTS.md",
+        "CHANGELOG.md",
+        "CONTRIBUTING.md",
+        "CONTRIBUTORS.md",
+        "CREDITS.md",
+        "LICENSE",
+        "NOTICE",
+        "README.md",
+        "SECURITY.md",
+        "THIRD_PARTY_NOTICES.md",
+        "bin/build-native.mjs",
+        "bin/dirgha.mjs",
+        "demo",
+        "docs",
+        "examples/lab-driver-template",
+        "examples/lab-protocol-pack",
+        "examples/lab-workcell",
+        "examples/lab-workcell-second",
+        "extensions/firefox-mv3/background.js",
+        "extensions/firefox-mv3/content-agent-dom.js",
+        "extensions/firefox-mv3/lokahi_gate.wasm",
+        "extensions/firefox-mv3/manifest.json",
+        "include/dirgha_kernel.h",
+        "llms.txt",
+        "packages/integrations/README.md",
+        "packages/integrations/catalog",
+        "packages/integrations/package.json",
+        "packages/integrations/src",
+        "packages/lab-assay",
+        "packages/lab-bench",
+        "packages/lab-campaign",
+        "packages/lab-compiler",
+        "packages/lab-conformance",
+        "packages/lab-console",
+        "packages/lab-contracts",
+        "packages/lab-drivers",
+        "packages/lab-evidence",
+        "packages/lab-fleet",
+        "packages/lab-ops",
+        "packages/lab-optimize",
+        "packages/lab-packs",
+        "packages/lab-protocols",
+        "packages/lab-runtime",
+        "packages/lab-sdk",
+        "packages/lab-shadow",
+        "packages/lab-sim",
+        "packages/lab-supervised",
+        "packages/science-kit",
+        "plugins/dsh-plugin-dirgha",
+        "plugins/robotics-physical-ai/mujoco_eval_sidecar.py",
+        "plugins/robotics-physical-ai/plugin.toml",
+        "plugins/robotics-skills-pack/plugin.toml",
+        "profiles",
+        "scaffold-templates",
+        "skills",
+        "specs/GPU_PROVIDER_SCHEMA.json",
+        "src/connect/bridge.mjs",
+        "src/demo/offline-demo.mjs",
+        "vendor"
+      ]
+    }
+  }
+}

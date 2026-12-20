@@ -1,0 +1,21 @@
+{"timestamp":"2026-12-19T10:00:00Z","level":"error","service":"checkout-api","message":"TypeError: Cannot read properties of undefined (reading 'delayMs')","stack":"TypeError: Cannot read properties of undefined (reading 'delayMs')\n    at loadRetryConfig (/srv/app/src/retry.js:4:27)\n    at handler (node:internal/process/task_queues:95:5)","detail":"contact oncall.engineer@example.com from 10.42.7.19 Authorization: Bearer sk-live-canary-abcdef123456","request_id":"123e4567-e89b-12d3-a456-426614174000","account_id":"9876543210987","token":"ghp_CanaryToken1234567890abcdef"}
+{"timestamp":"2026-12-19T10:00:05Z","level":"error","service":"checkout-api","message":"TypeError: Cannot read properties of undefined (reading 'delayMs')","stack":"TypeError: Cannot read properties of undefined (reading 'delayMs')\n    at loadRetryConfig (/srv/app/src/retry.js:4:27)","request_id":"123e4567-e89b-12d3-a456-426614174000"}
+{"timestamp":"2026-12-19T10:00:10Z","level":"error","service":"checkout-api","message":"TypeError: Cannot read properties of undefined (reading 'delayMs')","stack":"TypeError: Cannot read properties of undefined (reading 'delayMs')\n    at loadRetryConfig (/srv/app/src/retry.js:4:27)"}
+{"timestamp":"2026-12-19T10:00:15Z","level":"error","service":"checkout-api","message":"TypeError: Cannot read properties of undefined (reading 'delayMs')","stack":"TypeError: Cannot read properties of undefined (reading 'delayMs')\n    at loadRetryConfig (/srv/app/src/retry.js:4:27)"}
+{"timestamp":"2026-12-19T10:00:25Z","level":"error","service":"checkout-api","message":"TypeError: Cannot read properties of undefined (reading 'delayMs')","stack":"TypeError: Cannot read properties of undefined (reading 'delayMs')\n    at loadRetryConfig (/srv/app/src/retry.js:4:27)"}
+{"timestamp":"2026-12-19T10:05:00Z","level":"error","service":"checkout-api","message":"TypeError: Cannot read properties of undefined (reading 'delayMs')","stack":"TypeError: Cannot read properties of undefined (reading 'delayMs')\n    at loadRetryConfig (/srv/app/src/retry.js:4:27)"}
+{"timestamp":"2026-12-19T10:05:10Z","level":"error","service":"checkout-api","message":"TypeError: Cannot read properties of undefined (reading 'delayMs')","stack":"TypeError: Cannot read properties of undefined (reading 'delayMs')\n    at loadRetryConfig (/srv/app/src/retry.js:4:27)"}
+{"timestamp":"2026-12-19T10:01:00Z","level":"error","service":"edge-proxy","message":"TypeError: Cannot read properties of null (reading 'trim')","stack":"TypeError: Cannot read properties of null (reading 'trim')\n    at parseBody (/srv/app/src/client.js:4:21)","customer":"customer-1234567890"}
+{"timestamp":"2026-12-19T10:06:00Z","level":"error","service":"edge-proxy","message":"TypeError: Cannot read properties of null (reading 'trim')","stack":"TypeError: Cannot read properties of null (reading 'trim')\n    at parseBody (/srv/app/src/client.js:4:21)"}
+2026-12-19T10:00:30Z WARN retry latency high for oncall.engineer@example.com from 10.42.7.19
+2026-12-19T10:00:35Z WARN retry latency high for oncall.engineer@example.com from 10.42.7.19
+2026-12-19T10:02:00Z ERROR RangeError: Maximum call stack size exceeded
+    at recurse (/srv/app/src/tree.js:9:3)
+    at recurse (/srv/app/src/tree.js:9:3)
+2026-12-19T10:03:00Z ERROR Request failed for oncall.engineer@example.com Authorization: Bearer sk-live-canary-abcdef123456 token=ghp_CanaryToken1234567890abcdef
+2026-12-19T10:04:00Z INFO worker heartbeat ok
+Traceback (most recent call last):
+  File "/srv/app/app/settings.py", line 4, in database_url
+    return os.environ["DATABASE_URL"]
+KeyError: 'DATABASE_URL'
+{not valid json user=leak@example.com

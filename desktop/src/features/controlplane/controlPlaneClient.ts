@@ -15,6 +15,10 @@ import type {
   ApprovalRecord,
   AutomationDto,
   AutomationList,
+  AutomationRunDto,
+  CreateAutomationRequest,
+  CreateAutomationResult,
+  UpdateAutomationRequest,
   AvatarComputerDto,
   AvatarComputerList,
   AvatarDetail,
@@ -33,6 +37,8 @@ import type {
   CaptainActResult,
   CaptainFleetList,
   CaptainListFleetRequest,
+  ControlPlaneApiToken,
+  ControlPlaneDevice,
   ControlPlaneEvent,
   ControlPlaneIdentity,
   CreateAvatarComputerRequest,
@@ -67,14 +73,17 @@ import type {
   UpdateAvatarTeamPatch,
 } from "./controlPlaneContract";
 import {
+  asApiToken,
   asApproval,
   asAutomationDto,
+  asAutomationRunDto,
   asAvatarComputerDto,
   asAvatarDto,
   asAvatarMemoryDto,
   asAvatarTemplateDto,
   asAvatarVersionDto,
   asCaptainActResult,
+  asDevice,
   asEvidenceBundleDetail,
   asEvidenceBundleSummary,
   asFleetAvatarDto,
@@ -318,6 +327,58 @@ export class ControlPlaneClient {
       throw new ControlPlaneError("invalid_response", "The session response has no workspaces.");
     }
     return body;
+  }
+
+  /**
+   * End the cookie session on the server. Bearer callers have no server-side
+   * session to end; the identity surface clears only its local credential.
+   */
+  async logout(signal?: AbortSignal): Promise<void> {
+    await this.request<unknown>("/api/v1/auth/logout", { method: "POST", signal });
+  }
+
+  /** Paired devices for an organization (viewer role or above). */
+  async devices(workspaceId: string, signal?: AbortSignal): Promise<ControlPlaneDevice[]> {
+    const body = await this.request<unknown>(
+      `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/devices`,
+      { signal },
+    );
+    if (!isRecord(body) || !Array.isArray(body.devices)) {
+      throw new ControlPlaneError("invalid_response", "The device list has no devices array.");
+    }
+    const devices = body.devices.map(asDevice);
+    if (devices.some((device) => device === null)) {
+      throw new ControlPlaneError("invalid_response", "The device list has a malformed entry.");
+    }
+    return devices as ControlPlaneDevice[];
+  }
+
+  /** Active API tokens for an organization (admin role). */
+  async apiTokens(workspaceId: string, signal?: AbortSignal): Promise<ControlPlaneApiToken[]> {
+    const body = await this.request<unknown>(
+      `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/tokens`,
+      { signal },
+    );
+    if (!isRecord(body) || !Array.isArray(body.tokens)) {
+      throw new ControlPlaneError("invalid_response", "The token list has no tokens array.");
+    }
+    const tokens = body.tokens.map(asApiToken);
+    if (tokens.some((token) => token === null)) {
+      throw new ControlPlaneError("invalid_response", "The token list has a malformed entry.");
+    }
+    return tokens as ControlPlaneApiToken[];
+  }
+
+  /** Revoke one API token; the server answers 204 and the token never returns. */
+  async revokeApiToken(
+    workspaceId: string,
+    tokenId: string,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    await this.request<unknown>(
+      `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/tokens/${encodeURIComponent(tokenId)}`,
+      { method: "DELETE", signal },
+    );
   }
 
   async chatQuota(workspaceId: string, signal?: AbortSignal): Promise<ChatQuota> {
@@ -1274,6 +1335,87 @@ export class ControlPlaneClient {
         .map(asAutomationDto)
         .filter((automation): automation is AutomationDto => automation !== null),
     };
+  }
+
+  /**
+   * Create a workspace automation. A webhook trigger returns its one-time
+   * hook token here and nowhere else.
+   */
+  async createAutomation(
+    workspaceId: string,
+    body: CreateAutomationRequest,
+    signal?: AbortSignal,
+  ): Promise<CreateAutomationResult> {
+    const response = await this.request<unknown>(this.workspacePath(workspaceId, "/automations"), {
+      method: "POST",
+      body,
+      signal,
+    });
+    const automation = isRecord(response) ? asAutomationDto(response.automation) : null;
+    if (!automation) {
+      throw new ControlPlaneError(
+        "invalid_response",
+        "The automation create response is unreadable.",
+      );
+    }
+    return {
+      automation,
+      hookToken:
+        isRecord(response) && typeof response.hookToken === "string" && response.hookToken.length > 0
+          ? response.hookToken
+          : null,
+    };
+  }
+
+  async updateAutomation(
+    workspaceId: string,
+    automationId: string,
+    patch: UpdateAutomationRequest,
+    signal?: AbortSignal,
+  ): Promise<AutomationDto> {
+    const response = await this.request<unknown>(
+      `${this.workspacePath(workspaceId, "/automations")}/${encodeURIComponent(automationId)}`,
+      { method: "PATCH", body: patch, signal },
+    );
+    const automation = isRecord(response) ? asAutomationDto(response.automation) : null;
+    if (!automation) {
+      throw new ControlPlaneError(
+        "invalid_response",
+        "The automation update response is unreadable.",
+      );
+    }
+    return automation;
+  }
+
+  async deleteAutomation(
+    workspaceId: string,
+    automationId: string,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    await this.request<unknown>(
+      `${this.workspacePath(workspaceId, "/automations")}/${encodeURIComponent(automationId)}`,
+      { method: "DELETE", signal },
+    );
+  }
+
+  /** Queue one durable run row. The control plane executes; the renderer never does. */
+  async runAutomation(
+    workspaceId: string,
+    automationId: string,
+    signal?: AbortSignal,
+  ): Promise<AutomationRunDto> {
+    const response = await this.request<unknown>(
+      `${this.workspacePath(workspaceId, "/automations")}/${encodeURIComponent(automationId)}/run`,
+      { method: "POST", body: {}, signal },
+    );
+    const run = isRecord(response) ? asAutomationRunDto(response.run) : null;
+    if (!run) {
+      throw new ControlPlaneError(
+        "invalid_response",
+        "The automation run response is unreadable.",
+      );
+    }
+    return run;
   }
 
   /** Subscribe to `/api/v1/events`; the returned function stops it. */

@@ -5,82 +5,17 @@
  * network. Validation and action refusal are deliberately fail-closed.
  * Licensed under the Apache License, Version 2.0.
  */
-import { createHash } from "node:crypto";
 import { validateCapability, validateCompiledProtocol, validateWorkcell, } from "../../lab-contracts/src/index.js";
+import { canonicalJson, clone, isCanonicalJson, isNonEmptyString, isNonNegativeNumber, isRecord, sha256Hex, } from "./canonical.js";
+export { canonicalJson } from "./canonical.js";
+export * from "./twin.js";
 export const SIMULATION_FAULT_TYPES = [
     "timeout",
     "unavailable",
     "parameter_out_of_range",
 ];
-function isRecord(value) {
-    return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-function isNonEmptyString(value) {
-    return typeof value === "string" && value.trim().length > 0;
-}
-function isNonNegativeNumber(value) {
-    return typeof value === "number" && Number.isFinite(value) && value >= 0;
-}
-/** JSON-compatible, acyclic data with finite numbers and no undefined values. */
-function isCanonicalJson(value, ancestors = new Set()) {
-    if (value === null || typeof value === "string" || typeof value === "boolean")
-        return true;
-    if (typeof value === "number")
-        return Number.isFinite(value);
-    if (typeof value !== "object" || ancestors.has(value))
-        return false;
-    ancestors.add(value);
-    const record = value;
-    const valid = Array.isArray(value)
-        ? value.every((entry) => isCanonicalJson(entry, ancestors))
-        : Object.keys(record).every((key) => record[key] !== undefined && isCanonicalJson(record[key], ancestors));
-    ancestors.delete(value);
-    return valid;
-}
-/** Recursively sort object keys; arrays retain their protocol order. */
-export function canonicalJson(value) {
-    if (!isCanonicalJson(value))
-        throw new TypeError("value must be finite, acyclic JSON data");
-    function normalize(entry) {
-        if (entry === null || typeof entry !== "object")
-            return entry;
-        if (Array.isArray(entry))
-            return entry.map(normalize);
-        const record = entry;
-        return Object.fromEntries(Object.keys(record)
-            .sort()
-            .map((key) => [key, normalize(record[key])]));
-    }
-    return JSON.stringify(normalize(value));
-}
-function sha256(value) {
-    return createHash("sha256").update(value, "utf8").digest("hex");
-}
 function eventDigest(event) {
-    return sha256(canonicalJson(event));
-}
-function clone(value, seen = new WeakMap()) {
-    // Snapshot without throwing on malformed runtime inputs. Validation rejects
-    // non-JSON values before they can reach the event trace or report.
-    if (value === null || typeof value !== "object")
-        return value;
-    if (seen.has(value))
-        return seen.get(value);
-    if (Array.isArray(value)) {
-        const copy = [];
-        seen.set(value, copy);
-        for (const entry of value)
-            copy.push(clone(entry, seen));
-        return copy;
-    }
-    const copy = {};
-    seen.set(value, copy);
-    for (const [key, entry] of Object.entries(value)) {
-        Object.defineProperty(copy, key, {
-            value: clone(entry, seen), enumerable: true, configurable: true, writable: true,
-        });
-    }
-    return copy;
+    return sha256Hex(canonicalJson(event));
 }
 /** Verify both the embedded hashes and the previous-hash links of a trace. */
 export function verifyEventTrace(events) {

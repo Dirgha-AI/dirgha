@@ -21,7 +21,7 @@ import {
 
 const AGENTS: readonly ImportAgent[] = ['claude-code', 'codex', 'opencode'];
 
-/** `claude` and `claude-code` both name Claude Code; `opencode` keeps its own name. */
+/** `claude` and `claude-code` both normalise to the same import agent; `opencode` keeps its own name. */
 function normaliseAgent(value: string): ImportAgent | null {
   const key = value.trim().toLowerCase();
   if (key === 'claude' || key === 'claude-code' || key === 'claude_code') return 'claude-code';
