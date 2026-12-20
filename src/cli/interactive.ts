@@ -21,7 +21,8 @@ import { renderStreamingEvents } from "../tui/renderer.js";
 import { getTheme, style, type Theme, type ThemeName } from "../tui/theme.js";
 import { createTuiApprovalBus } from "../tui/approval.js";
 import type { SessionStore, Session } from "../context/session.js";
-import { maybeCompact } from "../context/compaction.js";
+import { maybeCompact, manualCompact } from "../context/compaction.js";
+import { ProgressLedgerTracker } from "../context/progress-ledger.js";
 import { contextWindowFor, findPrice } from "../intelligence/prices.js";
 import { routeModel } from "../providers/dispatch.js";
 import { buildAgentHooksFromConfig } from "../hooks/config-bridge.js";
@@ -63,6 +64,7 @@ export interface InteractiveOptions {
 export async function runInteractive(opts: InteractiveOptions): Promise<void> {
   const sessionId = randomUUID();
   const session = await opts.sessions.create(sessionId);
+  const progressLedger = await ProgressLedgerTracker.open({ sessionId });
   // Register in unified state index (fire-and-forget, never blocks).
   void registerSession(sessionId, opts.config.model);
   if (opts.taskDelegatorRef) {
@@ -128,6 +130,32 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
   const initial: Message[] = [...(opts.initialMessages ?? [])];
   // System prompt is rebuilt per turn below so mode changes apply live.
   const history: Message[] = [...initial];
+
+  // Manual `/compact` path: same contract as automatic compaction
+  // (system prompt + tool schema digest + anchored progress ledger).
+  const compactHistory = async (): Promise<string> => {
+    if (history.length === 0) return "Nothing to compact.";
+    const provider = opts.providers.forModel(currentModel);
+    const sanitized = opts.registry.sanitize({ descriptionLimit: 200 });
+    const result = await manualCompact(
+      history,
+      {
+        triggerTokens: Math.floor(contextWindowFor(currentModel) * 0.75),
+        preserveLastTurns: opts.config.compaction.preserveLastTurns,
+        summarizer: provider,
+        summaryModel: opts.config.summaryModel,
+        ledger: progressLedger.snapshot(),
+        tools: sanitized.definitions,
+      },
+      session,
+    );
+    if (!result.compacted) {
+      return "Nothing to compact (history is already within the preserved tail).";
+    }
+    history.length = 0;
+    history.push(...result.messages);
+    return `compacted ${result.tokensBefore} → ${result.tokensAfter} tokens (saved ~${result.tokensSaved})`;
+  };
   const totals: UsageTotal = {
     inputTokens: 0,
     outputTokens: 0,
@@ -335,6 +363,7 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
           },
           providerForCurrent: () => opts.providers.forModel(currentModel),
           summaryModel: opts.config.summaryModel,
+          compactHistory,
         });
         try {
           const result = await slash.dispatch(line, ctx);
@@ -425,6 +454,7 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
           errorClassifier: createErrorClassifier(),
           loopDetector,
           session,
+          progressLedger,
           ...(composedHooks !== undefined ? { hooks: composedHooks } : {}),
           // Per-model compaction trigger: 75 % of the model's actual
           // context window beats a static 120k cap (which over-compacts
@@ -440,6 +470,8 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
                   preserveLastTurns: opts.config.compaction.preserveLastTurns,
                   summarizer: provider,
                   summaryModel: opts.config.summaryModel,
+                  ledger: progressLedger.snapshot(),
+                  tools: sanitized.definitions,
                 },
                 session,
               )
@@ -495,6 +527,7 @@ interface SlashCtxArgs {
   sandboxRef: { mode: "off" | "auto" | "strict" };
   providerForCurrent: () => Provider;
   summaryModel: string;
+  compactHistory: () => Promise<string>;
 }
 
 function buildSlashCtx(a: SlashCtxArgs): SlashContext {
@@ -536,7 +569,7 @@ function buildSlashCtx(a: SlashCtxArgs): SlashContext {
       ].join("\n");
     },
     async compact(): Promise<string> {
-      return "(compact runs automatically each turn; use /cost to inspect usage.)";
+      return a.compactHistory();
     },
     clear(): void {
       a.clearHistory();

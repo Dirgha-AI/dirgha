@@ -49,6 +49,11 @@ import { loadToken } from "../integrations/device-auth.js";
 import { raceSignals } from "./abort-utils.js";
 import { isJsonParseFailure } from "../utils/json-repair.js";
 import { StableLoopGuard } from '../subagents/loop-guard.js';
+import {
+  messageText,
+  type ProgressLedgerTracker,
+  type TurnObservation,
+} from "../context/progress-ledger.js";
 
 export interface AgentLoopConfig {
   sessionId: string;
@@ -118,6 +123,13 @@ export interface AgentLoopConfig {
    * caller to flush everything at the end of runAgentLoop.
    */
   session?: Session;
+  /**
+   * Optional anchored progress ledger tracker. When provided, the loop
+   * deterministically records goal/constraints from user messages,
+   * decisions/next-step/open-questions from assistant text, and file
+   * artifacts from tool results into `progress.json`.
+   */
+  progressLedger?: ProgressLedgerTracker;
 }
 
 // ── History repair helpers ────────────────────────────────────────────────────
@@ -468,6 +480,18 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
     model: cfg.model,
   });
 
+  if (cfg.progressLedger) {
+    const lastUser = [...history]
+      .reverse()
+      .find((m) => m.role === "user" && messageText(m).trim().length > 0);
+    if (lastUser) {
+      await observeProgress(cfg, {
+        turn: 0,
+        userText: messageText(lastUser),
+      });
+    }
+  }
+
   try {
     for (let turnIndex = 0; turnIndex < maxTurns; turnIndex++) {
       if (signal.aborted) {
@@ -606,6 +630,8 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
               ts: keptFrom,
               keptFrom,
               summary: `auto-compaction at turn ${turnIndex}: dropped ${droppedCount} message(s)`,
+              trigger: 'overflow',
+              ledger: cfg.progressLedger?.snapshot(),
             });
             // Snapshot the post-compaction history so future session opens
             // can fast-load without scanning the full JSONL.
@@ -953,6 +979,11 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
         break;
       }
       if (toolUses.length === 0) {
+        await observeProgress(cfg, {
+          turn: turnIndex,
+          assistantText: messageText(assembled.message),
+          toolCalls: [],
+        });
         if (turnIndex >= maxTurns - 1) stopReason = "max_turns";
         events.emit({ type: "turn_end", turnId, stopReason: "end_turn" });
         try {
@@ -967,6 +998,16 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
         cfg,
         events,
       );
+      await observeProgress(cfg, {
+        turn: turnIndex,
+        assistantText: messageText(assembled.message),
+        toolCalls: toolResults.map((tr) => ({
+          name: tr.call.name,
+          input: tr.call.input,
+          isError: tr.result.isError,
+          content: tr.result.content,
+        })),
+      });
       for (const tr of toolResults) {
         _localLoopGuard.observe(tr.call, tr.result);
       }
@@ -1051,6 +1092,18 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
     turnCount,
     sessionId: cfg.sessionId,
   };
+}
+
+async function observeProgress(
+  cfg: AgentLoopConfig,
+  obs: TurnObservation,
+): Promise<void> {
+  if (!cfg.progressLedger) return;
+  try {
+    await cfg.progressLedger.observeTurn(obs);
+  } catch {
+    /* progress ledger persistence must not crash the agent loop */
+  }
 }
 
 async function executeToolCalls(
