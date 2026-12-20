@@ -10,6 +10,7 @@ import { homedir } from "node:os";
 import { createInterface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
 import { migrateDeprecatedModel } from "../intelligence/prices.js";
+import { isCleanMode } from "./clean-mode.js";
 import type { LspConfig } from "../lsp/config.js";
 import {
   sanitizeRoleModels,
@@ -247,6 +248,12 @@ export interface DirghaConfig {
    */
   savvy?: { enabled?: boolean };
   /**
+   * Optional OpenAI-compatible base URL for a local server (for example an
+   * LM Studio instance on :1234). Applied to the llama.cpp provider when
+   * `LLAMACPP_URL` is not already set.
+   */
+  localBaseUrl?: string;
+  /**
    * Long-term memory policy. Writes are opt-in (default false) and
    * secret/PII redaction is on by default. Override via
    * DIRGHA_MEMORY_WRITES=1 / DIRGHA_MEMORY_REDACT=0.
@@ -403,14 +410,15 @@ export async function loadConfig(
 ): Promise<DirghaConfig> {
   const userPath = join(homedir(), ".dirgha", "config.json");
   const projectPath = join(cwd, ".dirgha", "config.json");
+  const clean = isCleanMode();
 
-  const userPartial = await readJson(userPath);
-  let projectPartial = await readJson(projectPath);
+  const userPartial = clean ? {} : await readJson(userPath);
+  let projectPartial = clean ? {} : await readJson(projectPath);
   const envPartial = readEnvOverrides();
 
   // Gate project-level dangerous keys behind trust
   const dangers = hasDangerousKeys(projectPartial);
-  if (dangers.dangerous) {
+  if (!clean && dangers.dangerous) {
     const projectRoot = await resolveProjectRoot(cwd);
     const trusted = readTrustStore();
     if (trusted.has(projectRoot)) {
@@ -437,6 +445,13 @@ export async function loadConfig(
   }
 
   const merged = merge(DEFAULT_CONFIG, userPartial, projectPartial, envPartial);
+  if (clean) {
+    // Safe mode: never inherit hooks, MCP servers, or skills from user state.
+    delete merged.hooks;
+    delete merged.mcpServers;
+    merged.skills = { enabled: false };
+    merged.savvy = { enabled: false };
+  }
   validate(merged);
   migrateConfigSchema(merged);
   // Check for deprecated-model IDs (models a specific provider has

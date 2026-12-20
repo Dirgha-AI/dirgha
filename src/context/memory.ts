@@ -27,7 +27,8 @@ import {
   unlink,
 } from "node:fs/promises";
 import { join } from "node:path";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
+import { isCleanMode } from "../cli/clean-mode.js";
 import { openFtsIndex, fallbackSearch } from "./_fts.js";
 import type { FtsIndex } from "./_fts.js";
 import {
@@ -115,7 +116,11 @@ export function createKeyedMemoryStore(
 }
 
 function buildStore(opts: FileMemoryStoreOptions): FileMemoryStore {
-  const dir = opts.directory ?? join(homedir(), ".dirgha", "memory");
+  const dir =
+    opts.directory ??
+    (isCleanMode()
+      ? join(tmpdir(), `dirgha-clean-memory-${process.pid}`)
+      : join(homedir(), ".dirgha", "memory"));
   const policy = resolveStorePolicy(opts);
   return new FileMemoryStore(dir, opts.useFtsIndex !== false, policy);
 }

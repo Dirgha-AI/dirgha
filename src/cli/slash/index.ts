@@ -14,6 +14,7 @@ import { commandsCommand } from "./commands.js";
 import { compactCommand } from "./compact.js";
 import { computerSlashCommand } from "./computer.js";
 import { configCommand } from "./config.js";
+import { connectCommand } from "./connect.js";
 import { costCommand } from "./cost.js";
 import { exitCommand } from "./exit.js";
 import { exportCommand } from "./export.js";
@@ -81,6 +82,7 @@ export const builtinSlashCommands: SlashCommand[] = [
   updateCommand,
   upgradeCommand,
   configCommand,
+  connectCommand,
   exportCommand,
   fsCommand,
   mcpCommand,
@@ -101,6 +103,7 @@ export {
   compactCommand,
   computerSlashCommand,
   configCommand,
+  connectCommand,
   costCommand,
   exitCommand,
   exportCommand,
