@@ -23,20 +23,38 @@ Subcommands:
   audit [list|tail|search <q>]        Local audit log
   init [path] [--force]               Scaffold DIRGHA.md
   keys <list|set|get|clear> ...       BYOK key store (~/.dirgha/keys.json)
+  identity <show|list|create|import|export|verify|rotate|revoke|attest>
+                                      Dirgha ID: did:key identity, trust store,
+                                      rotation/revocation, attestation hook
   models <list|default|info> ...      Model catalogue + default
+  modules [list|show <id>] [--json]   Dirgha module map, versions, licences
+                                      and local presence (alias: --modules)
   memory <list|show|add|remove> ...   Long-term memory in ~/.dirgha/memory
+                                      (project subcommands use .dirgha/memory)
+  wiki build [--json]                 Static repo wiki in .dirgha/wiki
+  knowledge <validate|list|search|attach>
+                                      Project knowledge cards in .dirgha/knowledge
+  rules <validate|list|resolve>       Scoped rules in .dirgha/rules
   avatar <list|create|show|...>       Local Avatars: versioned instructions,
                                       role templates, portable export/import
+  digest [--json] [--fixture|--file]  Engineering Chief of Staff digest: PRs,
+                                      runs, approvals, budgets, open questions
   skills <list|show|where|install>    Loadable skill packs + security scan
   desktop [--port=<n>] [--dev]        Desktop workbench (aliases: ui, workbench)
   history [query]                     Browse + search local chat history
+  hunks [patch-file]                  Review a diff hunk by hunk, apply a subset
   undo [n] [--session <id>]           Roll back the last N turns of a session
   cost [today|week|all] [--json]      Token spend from the audit log
+  spend <status|authorize|commit|release|verify|...>
+                                      Shared spend ledger (dry-run default)
   orchestra <up|list|attach|kill>     Multi-agent task orchestration
   cluster <init|join|status|run>      P2P distributed inference / VRAM pooling
   fleet <launch|list|merge|...> ...   Parallel agents in git worktrees
+  triage ci <log> [--json] [--stage] Analyze CI failures; stage approval-gated fixups
   agent <send|inbox|read> ...        Durable messages between local sessions
   verify "<goal>" --accept "<cmd>"    Run goal then gate on shell exit 0
+  receipt verify --in <file> [--key <pem>] [--trust-store <json>]
+                                      Offline-verify canonical receipts/ledgers
   eval <run|gate|report|replay>      Evaluate suites, gate reports, replay trajectories
   compact [sessionId]                 Force-compact a session on disk
   export-session <id> [path|-]        Dump session JSON
@@ -46,6 +64,9 @@ Subcommands:
   update [--check] [--yes]            Check for + install latest @dirgha/code
   telemetry <status|enable|...>      Anonymous usage opt-in (default: OFF)
   savvy <status|enable|disable>      Opt-in Savvy computer-use MCP (default: OFF)
+  monitor <triage|propose|approve|apply>
+                                      On-call log triage, PII redaction,
+                                      root-cause grouping, approval-gated fixes
   submit-paper <doi>                  Fetch Crossref metadata, emit JSON
   scaffold "<prompt>" [--serve]      Spin up a new project from a prompt
   gpu <list|providers|submit|certify|budget|jobs>
@@ -54,6 +75,8 @@ Subcommands:
   policy <keygen|init|sign|verify|approve|evidence>
                                       Sign, verify and approve Lokahi/Ahimsa
                                       policy manifests; run 'dirgha policy --help'
+  guard <check|explain|verify-log>    Dirgha Guard deny-wins policy check,
+                                      explain trace and decision-log verify
   demo [--keep] [--json]              Zero-key proof: signed Lokahi manifest,
                                       real policy verdicts, verified trace
   web [--port=<n>] [--json]           Read-only localhost dashboard (audit /
@@ -77,12 +100,15 @@ Options:
       --sandbox-allow-network         Opt sandboxed commands into network access
                                       (auto mode only; denied by default)
       --sandbox-deny-network          Explicitly deny sandboxed network (wins over allow)
+      --animations / --no-animations  Enable/disable decorative TUI motion
+      --debug-timing                  Print startup/first-draw timing to stderr
       --print                         Non-interactive; text output
       --json                          NDJSON event output
   -h, --help                          This help
 
 Environment:
   DIRGHA_MODEL, DIRGHA_MAX_TURNS, DIRGHA_SHOW_THINKING
+  DIRGHA_ANIMATIONS (1|0), DIRGHA_REDUCE_MOTION (1), DIRGHA_DEBUG_TIMING (1)
   DIRGHA_PROFILE, DIRGHA_LOKAHI_MODE, DIRGHA_LOKAHI_MANIFEST, DIRGHA_ARNIKO,
   DIRGHA_GPU_MARKET, DIRGHA_ORG_POLICY, DIRGHA_SANDBOX_MODE,
   DIRGHA_SANDBOX_NETWORK (allow|deny)

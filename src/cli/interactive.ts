@@ -21,8 +21,12 @@ import { renderStreamingEvents } from "../tui/renderer.js";
 import { getTheme, style, type Theme, type ThemeName } from "../tui/theme.js";
 import { createTuiApprovalBus } from "../tui/approval.js";
 import type { SessionStore, Session } from "../context/session.js";
-import { maybeCompact } from "../context/compaction.js";
+import { maybeCompact, manualCompact } from "../context/compaction.js";
+import { ProgressLedgerTracker } from "../context/progress-ledger.js";
 import { contextWindowFor, findPrice } from "../intelligence/prices.js";
+import { resolveRoleModel } from "../intelligence/role-models.js";
+import { appendStepCost } from "../intelligence/cost-ledger.js";
+import { persistModelSwitch } from "../context/model-switch.js";
 import { routeModel } from "../providers/dispatch.js";
 import { buildAgentHooksFromConfig } from "../hooks/config-bridge.js";
 import { enforceMode, composeHooks } from "../context/mode-enforcement.js";
@@ -63,6 +67,7 @@ export interface InteractiveOptions {
 export async function runInteractive(opts: InteractiveOptions): Promise<void> {
   const sessionId = randomUUID();
   const session = await opts.sessions.create(sessionId);
+  const progressLedger = await ProgressLedgerTracker.open({ sessionId });
   // Register in unified state index (fire-and-forget, never blocks).
   void registerSession(sessionId, opts.config.model);
   if (opts.taskDelegatorRef) {
@@ -128,29 +133,51 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
   const initial: Message[] = [...(opts.initialMessages ?? [])];
   // System prompt is rebuilt per turn below so mode changes apply live.
   const history: Message[] = [...initial];
+
+  // Manual `/compact` path: same contract as automatic compaction
+  // (system prompt + tool schema digest + anchored progress ledger).
+  const compactHistory = async (): Promise<string> => {
+    if (history.length === 0) return "Nothing to compact.";
+    const provider = opts.providers.forModel(currentModel);
+    const sanitized = opts.registry.sanitize({ descriptionLimit: 200 });
+    const result = await manualCompact(
+      history,
+      {
+        triggerTokens: Math.floor(contextWindowFor(currentModel) * 0.75),
+        preserveLastTurns: opts.config.compaction.preserveLastTurns,
+        summarizer: provider,
+        summaryModel: opts.config.summaryModel,
+        ledger: progressLedger.snapshot(),
+        tools: sanitized.definitions,
+      },
+      session,
+    );
+    if (!result.compacted) {
+      return "Nothing to compact (history is already within the preserved tail).";
+    }
+    history.length = 0;
+    history.push(...result.messages);
+    return `compacted ${result.tokensBefore} → ${result.tokensAfter} tokens (saved ~${result.tokensSaved})`;
+  };
   const totals: UsageTotal = {
     inputTokens: 0,
     outputTokens: 0,
     cachedTokens: 0,
     costUsd: 0,
   };
-  // Cost lookup follows whichever model is current at usage-event time.
-  // The provider id is resolved via the dispatch router so the price
-  // table query matches the actual provider that served the call.
+  const stepStats = { steps: 0, unknownCostSteps: 0 };
+  // Per-step cost ledger: the agent loop emits `step_cost` with the actual
+  // provider/model (including role-model overrides), token usage, and honest
+  // pricing status. Session usage entries are written from the same event so
+  // totals and ledger reconcile.
   events.subscribe(async (ev) => {
-    if (ev.type === "usage") {
-      const cached = ev.cachedTokens ?? 0;
-      const providerId = routeModel(currentModel);
-      const price = findPrice(providerId, currentModel);
-      const turnCost = price
-        ? (ev.inputTokens / 1_000_000) * price.inputPerM +
-          (ev.outputTokens / 1_000_000) * price.outputPerM +
-          (cached / 1_000_000) * (price.cachedInputPerM ?? 0)
-        : 0;
+    if (ev.type === "step_cost") {
+      stepStats.steps += 1;
+      if (ev.costUsd === null) stepStats.unknownCostSteps += 1;
       totals.inputTokens += ev.inputTokens;
       totals.outputTokens += ev.outputTokens;
-      totals.cachedTokens += cached;
-      totals.costUsd += turnCost;
+      totals.cachedTokens += ev.cachedTokens;
+      totals.costUsd += ev.costUsd ?? 0;
       try {
         await session.append({
           type: "usage",
@@ -158,12 +185,29 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
           usage: {
             inputTokens: ev.inputTokens,
             outputTokens: ev.outputTokens,
-            cachedTokens: cached,
-            costUsd: turnCost,
+            cachedTokens: ev.cachedTokens,
+            costUsd: ev.costUsd ?? 0,
           },
         });
       } catch {
         /* swallow */
+      }
+      try {
+        await appendStepCost({
+          sessionId,
+          threadId: sessionId,
+          step: ev.turnIndex,
+          role: ev.role,
+          provider: ev.provider,
+          model: ev.model,
+          inputTokens: ev.inputTokens,
+          outputTokens: ev.outputTokens,
+          cachedTokens: ev.cachedTokens,
+          costUsd: ev.costUsd,
+          pricing: ev.pricing,
+        });
+      } catch {
+        /* ledger persistence must not break the turn */
       }
     }
   });
@@ -334,7 +378,11 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
             },
           },
           providerForCurrent: () => opts.providers.forModel(currentModel),
+          providerForModel: (model: string) => opts.providers.forModel(model),
+          roleModels: opts.config.roleModels,
+          stepStats,
           summaryModel: opts.config.summaryModel,
+          compactHistory,
         });
         try {
           const result = await slash.dispatch(line, ctx);
@@ -367,6 +415,7 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
       const permission = createRuntimePermissionEngine({
         cwd: opts.cwd,
         modules: opts.config.modules,
+        executionMode: currentMode,
         onAdvisory: (msg) => {
           process.stderr.write(`${msg}\n`);
         },
@@ -376,6 +425,8 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
         cwd: opts.cwd,
         sessionId,
         permission,
+        executionMode: currentMode,
+        approvalMode: isAutoApprove(currentMode) ? "yolo" : "ask",
         // Mode may have been toggled live via /sandbox; the network
         // opt-in stays at its config/CLI value for the session.
         sandboxPolicy: resolveSandboxPolicy({
@@ -386,6 +437,15 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
       });
       const sanitized = opts.registry.sanitize({ descriptionLimit: 200 });
       const provider = opts.providers.forModel(currentModel);
+      const plannerResolution = resolveRoleModel(
+        opts.config.roleModels,
+        currentModel,
+        "planner",
+      );
+      const plannerProvider =
+        plannerResolution.source === "role"
+          ? opts.providers.forModel(plannerResolution.model)
+          : provider;
 
       const userHooks = buildAgentHooksFromConfig(opts.config);
       const composedHooks = composeHooks(enforceMode(currentMode), userHooks);
@@ -422,6 +482,10 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
           errorClassifier: createErrorClassifier(),
           loopDetector,
           session,
+          roleModels: opts.config.roleModels,
+          role: "writer",
+          providerFactory: (modelId: string) => opts.providers.forModel(modelId),
+          progressLedger,
           ...(composedHooks !== undefined ? { hooks: composedHooks } : {}),
           // Per-model compaction trigger: 75 % of the model's actual
           // context window beats a static 120k cap (which over-compacts
@@ -435,8 +499,10 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
                     contextWindowFor(currentModel) * 0.75,
                   ),
                   preserveLastTurns: opts.config.compaction.preserveLastTurns,
-                  summarizer: provider,
-                  summaryModel: opts.config.summaryModel,
+                  summarizer: plannerProvider,
+                  summaryModel: plannerResolution.model,
+                  ledger: progressLedger.snapshot(),
+                  tools: sanitized.definitions,
                 },
                 session,
               )
@@ -491,7 +557,11 @@ interface SlashCtxArgs {
   themeRef: { name: ThemeName };
   sandboxRef: { mode: "off" | "auto" | "strict" };
   providerForCurrent: () => Provider;
+  providerForModel: (model: string) => Provider;
+  roleModels?: import("../intelligence/role-models.js").RoleModelMap;
+  stepStats: { steps: number; unknownCostSteps: number };
   summaryModel: string;
+  compactHistory: () => Promise<string>;
 }
 
 function buildSlashCtx(a: SlashCtxArgs): SlashContext {
@@ -510,7 +580,9 @@ function buildSlashCtx(a: SlashCtxArgs): SlashContext {
       return a.session.id;
     },
     setModel(value: string) {
+      const from = a.modelRef.model;
       a.modelRef.model = value;
+      void persistModelSwitch(a.session, from, value).catch(() => undefined);
     },
     showHelp(): string {
       return [
@@ -533,7 +605,7 @@ function buildSlashCtx(a: SlashCtxArgs): SlashContext {
       ].join("\n");
     },
     async compact(): Promise<string> {
-      return "(compact runs automatically each turn; use /cost to inspect usage.)";
+      return a.compactHistory();
     },
     clear(): void {
       a.clearHistory();
@@ -551,6 +623,9 @@ function buildSlashCtx(a: SlashCtxArgs): SlashContext {
       const { stat: fstat } = await import("node:fs/promises");
       const { join: pjoin } = await import("node:path");
       const { homedir: hd } = await import("node:os");
+      const { listSessions: listIndexed } = await import("../state/index.js");
+      const { buildSessionTree, flattenSessionTree, limitSessionTree, renderSessionTree } =
+        await import("../state/session-tree.js");
 
       const sessDir = pjoin(hd(), ".dirgha", "sessions");
       const withMtime = await Promise.all(
@@ -564,17 +639,29 @@ function buildSlashCtx(a: SlashCtxArgs): SlashContext {
         }),
       );
 
-      withMtime.sort((x, y) => y.mtime.getTime() - x.mtime.getTime());
-      const shown = withMtime.slice(0, 20);
+      // Start from the state index so parent/child links drive the tree,
+      // then add JSONL sessions the index has never seen as roots so no
+      // saved session disappears from the list.
+      const indexed = await listIndexed(Number.MAX_SAFE_INTEGER);
+      const known = new Set(indexed.map((e) => e.sessionId));
+      const extras = withMtime
+        .filter(({ id }) => !known.has(id))
+        .map(({ id, mtime }) => ({
+          sessionId: id,
+          startedAt: mtime.toISOString(),
+          checkpointIds: [],
+          cronJobIds: [],
+        }));
 
-      const lines = shown.map(({ id, mtime }) => {
-        const d = mtime.toISOString().slice(0, 16).replace("T", " ");
-        return `  ${d}  ${id.slice(0, 8)}…`;
-      });
-
-      if (ids.length > 20) {
+      const tree = limitSessionTree(
+        buildSessionTree([...indexed, ...extras]),
+        20,
+      );
+      const lines = renderSessionTree(tree);
+      const shown = flattenSessionTree(tree).length;
+      if (shown < ids.length) {
         lines.push(
-          `  (showing 20 of ${ids.length} — use /session load <full-id> to restore)`,
+          `  (showing ${shown} of ${ids.length} sessions as a tree — use /session load <full-id> to restore)`,
         );
       }
       return lines.join("\n");
@@ -588,7 +675,11 @@ function buildSlashCtx(a: SlashCtxArgs): SlashContext {
       return "(skills system is wired; run `dirgha skills` for full detail.)";
     },
     showCost(): string {
-      return `tokens in=${a.totals.inputTokens} out=${a.totals.outputTokens} cached=${a.totals.cachedTokens} cost=$${a.totals.costUsd.toFixed(4)}`;
+      const unknown =
+        a.stepStats.unknownCostSteps > 0
+          ? ` unknownPricingSteps=${a.stepStats.unknownCostSteps}`
+          : "";
+      return `tokens in=${a.totals.inputTokens} out=${a.totals.outputTokens} cached=${a.totals.cachedTokens} cost=$${a.totals.costUsd.toFixed(4)} steps=${a.stepStats.steps}${unknown}`;
     },
     exit(code = 0): void {
       a.exit();
@@ -629,6 +720,12 @@ function buildSlashCtx(a: SlashCtxArgs): SlashContext {
     },
     getProvider(): Provider {
       return a.providerForCurrent();
+    },
+    getProviderForModel(model: string): Provider {
+      return a.providerForModel(model);
+    },
+    getRoleModels() {
+      return a.roleModels ?? {};
     },
     getSummaryModel(): string {
       return a.summaryModel;

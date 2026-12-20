@@ -52,6 +52,9 @@ const BOOLEAN_FLAGS = new Set<string>([
   "require-revocation-list",
   "open-pr",
   "keep-pack",
+  "animations",
+  "no-animations",
+  "debug-timing",
 ]);
 
 /**
@@ -60,7 +63,16 @@ const BOOLEAN_FLAGS = new Set<string>([
  */
 const VALUE_FLAGS = new Set<string>([
   "accept",
+  "approval",
+  "audit-file",
+  "burst-window-ms",
+  "decision",
+  "note",
+  "proposal",
+  "repo",
+  "worktree-root",
   "accept-timeout",
+  "action",
   "actor",
   "amount",
   "api-base",
@@ -75,6 +87,9 @@ const VALUE_FLAGS = new Set<string>([
   "days",
   "email",
   "endpoint",
+  "expected-count",
+  "expected-head",
+  "explain",
   "file",
   "from",
   "gate",
@@ -87,6 +102,7 @@ const VALUE_FLAGS = new Set<string>([
   "jurisdiction",
   "jurisdictions",
   "key",
+  "log",
   "lokahi-mode",
   "manifest-path",
   "max-attempts",
@@ -118,6 +134,7 @@ const VALUE_FLAGS = new Set<string>([
   "session",
   "skill",
   "system",
+  "target",
   "temperature",
   "token",
   "tool",
