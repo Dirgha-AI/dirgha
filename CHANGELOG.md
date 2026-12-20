@@ -1,5 +1,19 @@
 # Dirgha CLI - Changelog
 
+## [Unreleased]
+
+### Added
+
+- Desktop inline editor chat (`Ctrl/Cmd+K`, configurable): a popover anchored
+  to the editor selection or cursor takes an instruction, streams a proposed
+  edit through an injectable adapter, and previews it as a line diff with
+  Accept / Retry / Reject / Cancel. The document is untouched until Accept;
+  Escape and outside presses dismiss without side effects and the editor
+  selection survives the flow. Ships a runtime adapter over an ephemeral
+  read-only Session and a Monaco-backed editor surface, with the full flow
+  covered by DOM tests at 320/768/1440 widths and a fake streaming adapter.
+  Docs: `docs/desktop-inline-chat.md`.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.

@@ -207,6 +207,22 @@ describe("Inspector", () => {
     expect(screen.getAllByText(artifactsEmpty)).toHaveLength(1);
   });
 
+  it("opens inline chat from the file editor and dismisses it with Escape", async () => {
+    const { runtime } = workbenchRuntime();
+    render(<TestInspector runtime={runtime} />);
+    fireEvent.click(await screen.findByRole("button", { name: /main\.ts/ }));
+    const editor = await screen.findByLabelText("File editor");
+    editor.focus();
+    fireEvent.keyDown(editor, { key: "k", ctrlKey: true });
+    expect(
+      await screen.findByRole("dialog", { name: "Inline chat" }),
+    ).toBeTruthy();
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Inline chat" })).toBeNull(),
+    );
+  });
+
   it("puts Verify third, after changes and files", async () => {
     const { runtime } = workbenchRuntime();
     render(<TestInspector runtime={runtime} />);
