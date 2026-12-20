@@ -10,6 +10,10 @@ import type {
   DesktopUpdateProgress,
 } from "../../../rpc/contracts";
 import styles from "../../management/ManagementWorkspace.module.css";
+import {
+  classifyUpdateError,
+  downloadPercent,
+} from "../updates/updateChannel";
 
 type UpdateState = "idle" | "checking" | "current" | "available" | "installing";
 
@@ -36,7 +40,7 @@ export function UpdatesCard({ runtime }: { runtime: ClientRuntime }) {
       setUpdateState(update ? "available" : "current");
     } catch (cause) {
       setUpdateState("idle");
-      setUpdateError(cause instanceof Error ? cause.message : String(cause));
+      setUpdateError(classifyUpdateError(cause).message);
     }
   };
 
@@ -48,7 +52,7 @@ export function UpdatesCard({ runtime }: { runtime: ClientRuntime }) {
       await runtime.installUpdate(setUpdateProgress);
     } catch (cause) {
       setUpdateState("available");
-      setUpdateError(cause instanceof Error ? cause.message : String(cause));
+      setUpdateError(classifyUpdateError(cause).message);
     }
   };
 
@@ -98,11 +102,8 @@ function updateProgressLabel(
 ): string {
   if (!progress || progress.phase === "started") return t("settings.updates.preparing", "Preparing…");
   if (progress.phase === "finished") return t("settings.updates.installing", "Installing…");
-  if (!progress.totalBytes) return t("settings.updates.downloading", "Downloading…");
-  const percentage = Math.min(
-    100,
-    Math.round((progress.downloadedBytes / progress.totalBytes) * 100),
-  );
+  const percentage = downloadPercent(progress);
+  if (percentage === null) return t("settings.updates.downloading", "Downloading…");
   return `${t("settings.updates.downloading", "Downloading…").replace("…", "")} ${percentage}%`;
 }
 

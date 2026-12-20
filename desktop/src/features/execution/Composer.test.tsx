@@ -94,7 +94,7 @@ function renderComposer(executing: Turn | null) {
       onPickContextFiles={vi.fn(async () => [])}
       onCommand={vi.fn(async () => true)}
       onSend={vi.fn(async () => null)}
-      onQueue={vi.fn(async () => true)}
+      steerSupported
       onInterrupt={vi.fn()}
       launchIntent={null}
       onLaunchIntentConsumed={vi.fn()}

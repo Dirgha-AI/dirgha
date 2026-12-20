@@ -738,6 +738,21 @@
         "git/discard": {
           "$ref": "#/definitions/GitDiscardParams"
         },
+        "git/apply-hunk": {
+          "$ref": "#/definitions/GitApplyHunkParams"
+        },
+        "git/branch/list": {
+          "$ref": "#/definitions/ThreadReadParams"
+        },
+        "git/branch/checkout": {
+          "$ref": "#/definitions/GitBranchCheckoutParams"
+        },
+        "git/pull-request/list": {
+          "$ref": "#/definitions/ThreadReadParams"
+        },
+        "git/pull-request/files": {
+          "$ref": "#/definitions/GitPullRequestFilesParams"
+        },
         "git/worktree/create": {
           "$ref": "#/definitions/ThreadReadParams"
         },
@@ -806,6 +821,12 @@
         },
         "dictation/transcribe": {
           "$ref": "#/definitions/DictationTranscribeParams"
+        },
+        "savvy/status": {
+          "$ref": "#/definitions/EmptyParams"
+        },
+        "savvy/set-enabled": {
+          "$ref": "#/definitions/SavvySetEnabledParams"
         }
       },
       "required": [
@@ -832,8 +853,13 @@
         "file/list",
         "file/read",
         "file/write",
+        "git/apply-hunk",
+        "git/branch/checkout",
+        "git/branch/list",
         "git/diff",
         "git/discard",
+        "git/pull-request/files",
+        "git/pull-request/list",
         "git/status",
         "git/worktree/create",
         "git/worktree/remove",
@@ -873,6 +899,8 @@
         "provider/remove",
         "provider/test",
         "provider/upsert",
+        "savvy/set-enabled",
+        "savvy/status",
         "settings/read",
         "settings/update",
         "shutdown",
@@ -1067,6 +1095,73 @@
       },
       "required": [
         "patch"
+      ]
+    },
+    "SavvySetEnabledParams": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "enabled"
+      ]
+    },
+    "SavvyStatusResult": {
+      "description": "Savvy opt-in status read from the CLI user config (~/.dirgha/config.json). Desktop never installs, probes or starts Savvy.",
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "installed": {
+          "type": "boolean"
+        },
+        "command": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "source": {
+          "anyOf": [
+            {
+              "enum": [
+                "env",
+                "path"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "configPath": {
+          "type": "string"
+        },
+        "hint": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "warning": {
+          "type": [
+            "null",
+            "string"
+          ]
+        }
+      },
+      "required": [
+        "command",
+        "configPath",
+        "enabled",
+        "hint",
+        "installed",
+        "source",
+        "warning"
       ]
     },
     "ProviderUpsertParams": {
@@ -3524,6 +3619,61 @@
         "threadId"
       ]
     },
+    "GitApplyHunkParams": {
+      "type": "object",
+      "properties": {
+        "threadId": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "expectedRevision": {
+          "type": "string"
+        },
+        "hunkIndex": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "action": {
+          "enum": [
+            "accept",
+            "reject"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "threadId",
+        "path",
+        "expectedRevision",
+        "hunkIndex",
+        "action"
+      ]
+    },
+    "GitApplyHunkResult": {
+      "type": "object",
+      "properties": {
+        "applied": {
+          "type": "boolean"
+        },
+        "changed": {
+          "type": "boolean"
+        },
+        "path": {
+          "type": "string"
+        },
+        "file": {
+          "$ref": "#/definitions/FileContent"
+        }
+      },
+      "required": [
+        "applied",
+        "changed",
+        "path",
+        "file"
+      ]
+    },
     "WorktreeRemoveParams": {
       "type": "object",
       "properties": {
@@ -3547,6 +3697,218 @@
       "required": [
         "disposition",
         "threadId"
+      ]
+    },
+    "GitBranchCheckoutParams": {
+      "type": "object",
+      "properties": {
+        "threadId": {
+          "type": "string"
+        },
+        "branch": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "threadId",
+        "branch"
+      ]
+    },
+    "GitPullRequestFilesParams": {
+      "type": "object",
+      "properties": {
+        "threadId": {
+          "type": "string"
+        },
+        "number": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "threadId",
+        "number"
+      ]
+    },
+    "GitBranch": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "current": {
+          "type": "boolean"
+        },
+        "remote": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "current",
+        "remote"
+      ]
+    },
+    "GitBranchCheckoutResult": {
+      "type": "object",
+      "properties": {
+        "branch": {
+          "type": "string"
+        },
+        "changed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "branch",
+        "changed"
+      ]
+    },
+    "GitPullRequestChecks": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string"
+        },
+        "conclusion": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "total": {
+          "type": "integer"
+        },
+        "succeeded": {
+          "type": "integer"
+        },
+        "failed": {
+          "type": "integer"
+        },
+        "pending": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "status",
+        "conclusion",
+        "total",
+        "succeeded",
+        "failed",
+        "pending"
+      ]
+    },
+    "GitPullRequestSummary": {
+      "type": "object",
+      "properties": {
+        "number": {
+          "type": "integer"
+        },
+        "title": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "htmlUrl": {
+          "type": "string"
+        },
+        "headRef": {
+          "type": "string"
+        },
+        "baseRef": {
+          "type": "string"
+        },
+        "author": {
+          "type": "string"
+        },
+        "additions": {
+          "type": "integer"
+        },
+        "deletions": {
+          "type": "integer"
+        },
+        "updatedAt": {
+          "type": "string"
+        },
+        "checks": {
+          "$ref": "#/definitions/GitPullRequestChecks"
+        },
+        "reviewState": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "number",
+        "title",
+        "state",
+        "htmlUrl",
+        "headRef",
+        "baseRef",
+        "author",
+        "additions",
+        "deletions",
+        "updatedAt",
+        "checks",
+        "reviewState"
+      ]
+    },
+    "GitPullRequestListResult": {
+      "type": "object",
+      "properties": {
+        "available": {
+          "type": "boolean"
+        },
+        "source": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pullRequests": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/GitPullRequestSummary"
+          }
+        }
+      },
+      "required": [
+        "available",
+        "source",
+        "reason",
+        "pullRequests"
+      ]
+    },
+    "GitPullRequestFile": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "additions": {
+          "type": "integer"
+        },
+        "deletions": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "path",
+        "status",
+        "additions",
+        "deletions"
       ]
     },
     "TerminalListParams": {
@@ -4688,6 +5050,43 @@
             "path"
           ]
         },
+        "git/apply-hunk": {
+          "$ref": "#/definitions/GitApplyHunkResult"
+        },
+        "git/branch/list": {
+          "type": "object",
+          "properties": {
+            "branches": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/GitBranch"
+              }
+            }
+          },
+          "required": [
+            "branches"
+          ]
+        },
+        "git/branch/checkout": {
+          "$ref": "#/definitions/GitBranchCheckoutResult"
+        },
+        "git/pull-request/list": {
+          "$ref": "#/definitions/GitPullRequestListResult"
+        },
+        "git/pull-request/files": {
+          "type": "object",
+          "properties": {
+            "files": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/GitPullRequestFile"
+              }
+            }
+          },
+          "required": [
+            "files"
+          ]
+        },
         "git/worktree/create": {
           "$ref": "#/definitions/WorktreeResult"
         },
@@ -4846,6 +5245,12 @@
         },
         "dictation/transcribe": {
           "$ref": "#/definitions/DictationTranscribeResult"
+        },
+        "savvy/status": {
+          "$ref": "#/definitions/SavvyStatusResult"
+        },
+        "savvy/set-enabled": {
+          "$ref": "#/definitions/SavvyStatusResult"
         }
       },
       "required": [
@@ -4872,8 +5277,13 @@
         "file/list",
         "file/read",
         "file/write",
+        "git/apply-hunk",
+        "git/branch/checkout",
+        "git/branch/list",
         "git/diff",
         "git/discard",
+        "git/pull-request/files",
+        "git/pull-request/list",
         "git/status",
         "git/worktree/create",
         "git/worktree/remove",
@@ -4913,6 +5323,8 @@
         "provider/remove",
         "provider/test",
         "provider/upsert",
+        "savvy/set-enabled",
+        "savvy/status",
         "settings/read",
         "settings/update",
         "shutdown",

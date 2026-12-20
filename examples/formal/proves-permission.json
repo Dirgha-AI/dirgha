@@ -1,0 +1,15 @@
+{
+  "kind": "dirgha.formal-task.v1",
+  "id": "permission-reflexive",
+  "title": "Permission grant implies allowed (reflexive fixture)",
+  "property": {
+    "kind": "permission",
+    "name": "grant_implies_allowed",
+    "description": "A granted principal is always allowed by the policy"
+  },
+  "lean": {
+    "imports": ["Init"],
+    "proposition": "∀ (Principal : Type) (allowed : Principal → Prop) (granted : Principal → Prop), (∀ p, granted p → allowed p) → ∀ p, granted p → allowed p",
+    "proof": "intro Principal allowed granted h p hp\n  exact h p hp"
+  }
+}

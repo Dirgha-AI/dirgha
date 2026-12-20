@@ -1,0 +1,139 @@
+{
+  "row": "CLI-15",
+  "matrix": [
+    {
+      "env": {
+        "TERM": "xterm-256color",
+        "COLORFGBG": "15;0"
+      },
+      "tty": true,
+      "caps": {
+        "tty": true,
+        "colorDepth": 8,
+        "background": "dark",
+        "noColor": false,
+        "reason": "8-bit colour, dark background"
+      },
+      "theme": "dark"
+    },
+    {
+      "env": {
+        "TERM": "xterm-256color",
+        "COLORFGBG": "0;15"
+      },
+      "tty": true,
+      "caps": {
+        "tty": true,
+        "colorDepth": 8,
+        "background": "light",
+        "noColor": false,
+        "reason": "8-bit colour, light background"
+      },
+      "theme": "light"
+    },
+    {
+      "env": {
+        "TERM": "xterm-256color",
+        "COLORFGBG": "0;8"
+      },
+      "tty": true,
+      "caps": {
+        "tty": true,
+        "colorDepth": 8,
+        "background": "dark",
+        "noColor": false,
+        "reason": "8-bit colour, dark background"
+      },
+      "theme": "dark"
+    },
+    {
+      "env": {
+        "TERM": "screen",
+        "COLORTERM": "truecolor",
+        "COLORFGBG": "0;15"
+      },
+      "tty": true,
+      "caps": {
+        "tty": true,
+        "colorDepth": 24,
+        "background": "light",
+        "noColor": false,
+        "reason": "24-bit colour, light background"
+      },
+      "theme": "light"
+    },
+    {
+      "env": {
+        "TERM": "xterm-color"
+      },
+      "tty": true,
+      "caps": {
+        "tty": true,
+        "colorDepth": 4,
+        "background": "dark",
+        "noColor": false,
+        "reason": "4-bit colour, dark background"
+      },
+      "theme": "dark"
+    },
+    {
+      "env": {
+        "TERM": "dumb"
+      },
+      "tty": true,
+      "caps": {
+        "tty": true,
+        "colorDepth": 1,
+        "background": "dark",
+        "noColor": true,
+        "reason": "terminal does not support colour"
+      },
+      "theme": "none"
+    },
+    {
+      "env": {
+        "TERM": "xterm-256color",
+        "NO_COLOR": "1"
+      },
+      "tty": true,
+      "caps": {
+        "tty": true,
+        "colorDepth": 8,
+        "background": "dark",
+        "noColor": true,
+        "reason": "NO_COLOR is set"
+      },
+      "theme": "none"
+    },
+    {
+      "env": {
+        "TERM": "xterm-256color",
+        "COLORFGBG": "0;15"
+      },
+      "tty": false,
+      "caps": {
+        "tty": false,
+        "colorDepth": 8,
+        "background": "light",
+        "noColor": true,
+        "reason": "stdout is not a TTY"
+      },
+      "theme": "none"
+    },
+    {
+      "env": {
+        "TERM": "xterm",
+        "TERM_BACKGROUND": "light"
+      },
+      "tty": true,
+      "caps": {
+        "tty": true,
+        "colorDepth": 4,
+        "background": "light",
+        "noColor": false,
+        "reason": "4-bit colour, light background"
+      },
+      "theme": "light"
+    }
+  ]
+}
