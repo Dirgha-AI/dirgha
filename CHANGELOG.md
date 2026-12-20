@@ -2201,7 +2201,21 @@ Mobile observability and Android GA gates (M11).
   - Docs: `docs/lab/PROTOCOLS.md`.
 
 
-## [2.2.4] - 2026-12-20
+## [2.2.5] - 2026-12-20
+
+Supersedes `v2.2.4`, which was tagged but not published: its release workflow
+failed the Lokahi WASM reproducibility pin (the in-tree pin predated a lockfile
+drift). The pin, `demo/policy.json` and the demo digest are now the reproduced
+build (`eaf7715b...`, rebuilt on Linux with rustc 1.100.1), demo PASS 7/7.
+
+### Fixed (release line)
+- One `Ed25519Key` definition shared by `lab-evidence` `signing.ts` and
+  `crypto.ts`; the parsers accept a `KeyObject` directly.
+- Two lab tests passed the missing Ed25519 seal to shadow and opted-in driver
+  runs.
+- TypeScript pinned to 5.9.3 and `@types/node` to 22 (the Node 22 deploy
+  target); 56 unused-import lint errors removed across 40 files.
+
 
 Release merging the parity-program wave into `main` plus the desktop closure waves.
 

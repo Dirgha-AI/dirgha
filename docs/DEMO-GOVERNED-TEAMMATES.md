@@ -50,7 +50,7 @@ dirgha hero demo — governed AI teammates (UN10)
 fresh temp HOME + temp git repo · offline · deterministic scripted provider · no API keys
 
 [PASS] offline-demo       Offline `dirgha demo` proof
-       status=PASS checks=7/7 receipt=ed0c6ba2a159 tamper-refused=yes
+       status=PASS checks=7/7 receipt=522f9180 tamper-refused=yes
 [PASS] init-project       Init/open fresh temp git project
        git repo ready (2 commits), DIRGHA.md 476 bytes, working tree clean
 [PASS] avatar-team        Create Avatar team from engineering templates
