@@ -29,7 +29,7 @@ reviewed runtime.
 | --- | --- |
 | `@dirgha/lab-contracts` | Versioned protocol, experiment, observation, outcome, capability, compiler, runtime, evidence, driver, assay and campaign contracts plus validators. |
 | `@dirgha/lab-compiler` | Deterministic protocol-to-capability compilation with parameter and safety checks. |
-| `@dirgha/lab-sim` | Sequential workcell simulation, fault injection and hash-chained event traces. |
+| `@dirgha/lab-sim` | Sequential workcell simulation, deterministic workcell twin (plate maps, volumes, timing, temperature, injected clock/RNG, fault matrix, trace replay) and hash-chained event traces. See [TWIN.md](TWIN.md). |
 | `@dirgha/lab-runtime` | Vendor-neutral runtime contract and deterministic mock runtime with approval gating and audit. |
 | `@dirgha/lab-evidence` | Append-only campaign manifests, hash-chained events, artifact sealing, Ed25519-default offline verification, trust store/key rotation and explicit development-only unsigned opt-in. |
 | `@dirgha/lab-drivers` | Guarded JSON HTTP transport, Opentrons adapter and deterministic simulated drivers. |
@@ -156,6 +156,7 @@ Rules for evidence:
 
 | Document | Use it for |
 | --- | --- |
+| [TWIN.md](TWIN.md) | Deterministic workcell twin: plate maps, volumes, timing/temperature, injected clock/RNG, fault matrix and trace replay. |
 | [QUICKSTART.md](QUICKSTART.md) | Install, build, run the reference pack, verify evidence, deployment notes. |
 | [FOUNDATION.md](FOUNDATION.md) | Branch history: what each wave added and the non-goals. |
 | [TUTORIAL-DRIVER-AUTHOR.md](TUTORIAL-DRIVER-AUTHOR.md) | Write a driver, run conformance, certify it and register it. |
