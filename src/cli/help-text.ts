@@ -69,6 +69,8 @@ Subcommands:
   update [--check] [--yes]            Check for + install latest @dirgha/code
   telemetry <status|enable|...>      Anonymous usage opt-in (default: OFF)
   savvy <status|enable|disable>      Opt-in Savvy computer-use MCP (default: OFF)
+  lsp <status|diagnostics|definition|references|code-actions|enable|disable>
+                                      Opt-in language-server diagnostics and navigation
   monitor <triage|propose|approve|apply>
                                       On-call log triage, PII redaction,
                                       root-cause grouping, approval-gated fixes
@@ -101,6 +103,7 @@ Options:
       --lokahi-mode <mode>            Lokahi mode: off | advisory | enforce
       --arniko / --no-arniko          Enable/disable Arniko security scanner
       --no-gpu                        Disable GPU Cloud Market tools for this run
+      --lsp / --no-lsp                Enable/disable opt-in language servers (default off)
       --sandbox <mode>                Tool sandbox: off | auto | strict (default off).
                                       Enabled modes confine shell/git to the cwd via the
                                       OS sandbox and fail closed where none is available.
@@ -118,7 +121,7 @@ Environment:
   DIRGHA_MODEL, DIRGHA_MAX_TURNS, DIRGHA_SHOW_THINKING
   DIRGHA_ANIMATIONS (1|0), DIRGHA_REDUCE_MOTION (1), DIRGHA_DEBUG_TIMING (1)
   DIRGHA_PROFILE, DIRGHA_LOKAHI_MODE, DIRGHA_LOKAHI_MANIFEST, DIRGHA_ARNIKO,
-  DIRGHA_GPU_MARKET, DIRGHA_ORG_POLICY, DIRGHA_SANDBOX_MODE,
+  DIRGHA_GPU_MARKET, DIRGHA_ORG_POLICY, DIRGHA_SANDBOX_MODE, DIRGHA_LSP,
   DIRGHA_SANDBOX_NETWORK (allow|deny)
   NVIDIA_API_KEY, OPENROUTER_API_KEY, ANTHROPIC_API_KEY, OPENAI_API_KEY,
   GEMINI_API_KEY / GOOGLE_API_KEY

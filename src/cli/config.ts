@@ -10,6 +10,7 @@ import { homedir } from "node:os";
 import { createInterface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
 import { migrateDeprecatedModel } from "../intelligence/prices.js";
+import type { LspConfig } from "../lsp/config.js";
 import {
   sanitizeRoleModels,
   type RoleModelMap,
@@ -232,6 +233,14 @@ export interface DirghaConfig {
    */
   savvy?: { enabled?: boolean };
   /**
+   * Opt-in language-server integration (default OFF). When enabled, the
+   * manager launches configured servers on demand and surfaces bounded
+   * diagnostics into context plus navigation/code-action tools.
+   *
+   *   "lsp": { "enabled": true, "servers": { "typescript": { "command": "..." } } }
+   */
+  lsp?: LspConfig;
+  /**
    * Permission posture. `rules` are canonical action/resource/effect rules
    * (deny-wins; built-in denies cannot be weakened). `writableRoots` narrows
    * filesystem writes; an empty list means the session cwd. `autoAccept`
@@ -266,6 +275,7 @@ export const DEFAULT_CONFIG: DirghaConfig = {
   sandboxNetworkAllowed: false,
   profile: "developer",
   modules: structuredClone(DEFAULT_MODULES_CONFIG),
+  lsp: { enabled: false },
   permissions: { rules: [], writableRoots: [], autoAccept: false },
 };
 
@@ -551,6 +561,12 @@ function readEnvOverrides(): Partial<DirghaConfig> {
   }
   if (Object.keys(modOverrides).length > 0) {
     out.modules = modOverrides as ModulesConfig;
+  }
+  const lspEnv = process.env.DIRGHA_LSP?.trim().toLowerCase();
+  if (lspEnv === "1" || lspEnv === "true" || lspEnv === "yes") {
+    out.lsp = { enabled: true };
+  } else if (lspEnv === "0" || lspEnv === "false" || lspEnv === "no") {
+    out.lsp = { enabled: false };
   }
   return out;
 }

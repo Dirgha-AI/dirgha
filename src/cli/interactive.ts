@@ -43,6 +43,7 @@ import {
 } from "../integrations/device-auth.js";
 import { resolveMode, type Mode } from "../context/mode.js";
 import { loadProjectPrimer, composeSystemPrompt } from "../context/primer.js";
+import { renderLspContext } from "../lsp/index.js";
 import {
   loadAutoMemoryContext,
   makeTurnMemoryNote,
@@ -313,6 +314,14 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
       opts.config.kbAutoInject !== false && userTurn
         ? await queryKb(userTurn)
         : undefined;
+    const lspCtx =
+      opts.config.lsp?.enabled === true
+        ? await renderLspContext(opts.cwd, {
+            ...(opts.config.lsp.maxFiles !== undefined
+              ? { maxFiles: opts.config.lsp.maxFiles }
+              : {}),
+          }).catch(() => "")
+        : "";
     return composeSystemPrompt({
       soul: soulLoaded.text,
       modePreamble: modePreamble(currentMode),
@@ -320,6 +329,7 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
       autoMemoryContext: autoMemoryCtx,
       ledgerContext: ledgerCtx,
       kbContext: kbCtx,
+      lspContext: lspCtx,
       gitState: renderGitState(probeGitState(opts.cwd)),
       userSystem: opts.systemPrompt,
     });

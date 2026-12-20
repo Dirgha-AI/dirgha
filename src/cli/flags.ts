@@ -52,6 +52,8 @@ const BOOLEAN_FLAGS = new Set<string>([
   "require-revocation-list",
   "open-pr",
   "keep-pack",
+  "lsp",
+  "no-lsp",
   "animations",
   "no-animations",
   "debug-timing",

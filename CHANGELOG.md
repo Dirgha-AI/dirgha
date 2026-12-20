@@ -806,6 +806,25 @@ Permission-rule and mode-enforcement hardening slice.
 
 ### Added
 
+- **Opt-in language-server integration (C9):** config-driven language-server
+  manager (default off; `--lsp` / `lsp.enabled` / `DIRGHA_LSP=1`) with
+  TypeScript and Python defaults and injectable launcher/transport. Stdio
+  JSON-RPC client with Content-Length framing, initialize/initialized,
+  didOpen/didChange, bounded request/startup/shutdown timeouts, restart cap,
+  and capability capture.
+- Diagnostics collected into agent context as bounded, deduped
+  `file:line:severity:message` lines inside `<lsp_diagnostics>`.
+- New read-only tools `lsp_diagnostics` and `code_actions` alongside the
+  existing definition/references/hover/symbol tools, plus `dirgha lsp`
+  subcommands (`status`, `diagnostics`, `definition`, `references`,
+  `code-actions`, `enable`, `disable`).
+- Missing-server path degrades in under 1s with a single honest unavailable
+  notice and no repeated stderr output; server stderr is captured, not
+  forwarded.
+- `docs/CLI-LSP.md` documenting configuration, lifecycle, tools and commands.
+- Tests with an in-repo fake stdio LSP fixture covering TypeScript/Python
+  diagnostics, timeouts, crash restarts/cap, missing-server degradation and
+  bounded context formatting.
 - Desktop browser-use panel in the inspector: an embedded preview with an
   injectable renderer, agent-control banner (target + current step) with
   Stop and Take over / Resume, page console capture, and screenshot
