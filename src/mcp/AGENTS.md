@@ -15,6 +15,11 @@ Purpose: speak JSON-RPC 2.0 MCP over stdio or streamable-HTTP, both as a client
   into a live session, bounded queue with backpressure (drops oldest, counts it),
   `BufferedEventSink` for a render-tick inbox. `ingest()` accepts either a raw
   frame or the parsed `{ method, params }` the client emits.
+- `session-events.ts` — `McpSessionConsumer`: the production consumer. Subscribes
+  a live `Session`, appends each notification as a `system`/`mcp.notification`
+  entry (and a single counted `mcp.notification.dropped` entry when its own
+  bounded queue overflows), calls `onNotice` after the durable append, and
+  unsubscribes on `close()`. `/mcp connect` wires it when a session exists.
 
 ## Invariants
 
