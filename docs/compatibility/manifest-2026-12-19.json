@@ -4,7 +4,7 @@
   "dirgha": {
     "version": "2.2.5",
     "tag": "v2.2.5",
-    "lokahiGateWasmSha256": "f2f33592f55c9b84556d8817433ddde23c08579264c9789bd756121a34ed86c6",
+    "lokahiGateWasmSha256": "eaf7715b905d6cf7362bfe880930749b7606772df754f0bc4f2f4ceaaf3e5a43",
     "nativeDesktopE2E": "linux-pass",
     "web": "0.1.24"
   },
