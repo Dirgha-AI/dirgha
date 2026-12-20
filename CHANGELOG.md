@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **Docs freeze gate: refresh `docs/EVIDENCE-INDEX.md`.** The index was two test
+  files behind the tree (938 scanned vs 941 present), so `docs:evidence:check`
+  failed on `main` before any other docs gate ran. Regenerated with
+  `node scripts/evidence-index.mjs --write`; no other numbers moved.
+
 ### Added
 
 - **CLI parity: OS sandbox, vim editing mode, MCP event channels (CLI-07/18/36).**
