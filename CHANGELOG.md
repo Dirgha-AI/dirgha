@@ -168,6 +168,11 @@
 
 ### Fixed
 
+- **Cost property tests on fast-check 5:** `src/intelligence/__tests__/cost.properties.test.ts`
+  and `src/web/__tests__/cost.properties.test.ts` now import the named
+  `fast-check` exports (`import * as fc`) and await `fc.sample()`, which is
+  async in fast-check 5 and has no default export. Both files failed at
+  collection on main.
 - **Main-branch lab typecheck:** every `packages/lab-*` `tsconfig.json` now
   declares `"types": ["node"]`. TypeScript 6 no longer auto-includes the
   workspace-root `@types/node`, so `npm run typecheck:lab` failed on `node:`
