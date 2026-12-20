@@ -297,6 +297,17 @@ See [docs/git-ide-bridge.md](docs/git-ide-bridge.md).
   cycles of a representative dry-run pipeline checked for determinism,
   temp-file/handle/heap leaks and growing state.
 
+## [Unreleased]
+
+### Added
+
+- Desktop plan mode: a Turn's plan is a review artifact with per-step comments
+  (add / edit / delete), approve or reject, and a continue action once the
+  current revision is approved. A fail-closed gate pauses write and exec tool
+  calls until the plan is approved (read-only calls are unaffected), and each
+  Turn's review is persisted locally across reloads. See
+  `docs/desktop-plan-mode.md`.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.
