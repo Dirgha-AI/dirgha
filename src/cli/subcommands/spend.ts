@@ -14,6 +14,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { stdout, stderr } from "node:process";
+import { assertRealDispatchAllowed } from "../../safety/dry-run.js";
 import type { Subcommand } from "./index.js";
 import {
   SpendLedger,
@@ -213,6 +214,11 @@ async function openLedger(
   dbPath: string,
   apply: boolean,
 ): Promise<{ ledger: SpendLedger; key: SpendKeyFile | null }> {
+  // Fail closed: a live ledger write is a spend dispatch. DRY_RUN must suppress
+  // it (and the key file it may create) unless the operator explicitly allows
+  // the spend kind with DRY_RUN_OVERRIDE. `--apply` is the call-site half of
+  // that two-key override.
+  if (apply) assertRealDispatchAllowed("spend", { override: true });
   const { signer, key } = await resolveSignerForCommand(parsed, dbPath, apply);
   const ledger = SpendLedger.open({
     path: dbPath,

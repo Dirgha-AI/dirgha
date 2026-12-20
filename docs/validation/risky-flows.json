@@ -15,11 +15,11 @@
     "src/daemon"
   ],
   "counts": {
-    "scannedFiles": 200,
-    "riskyFlows": 104,
-    "dryRunCovered": 8,
-    "acceptedRisk": 96,
-    "acceptedRiskFromDefaults": 78,
+    "scannedFiles": 232,
+    "riskyFlows": 119,
+    "dryRunCovered": 9,
+    "acceptedRisk": 110,
+    "acceptedRiskFromDefaults": 92,
     "unclassified": 0
   },
   "flows": [
@@ -78,12 +78,38 @@
       "classificationSource": "root-default"
     },
     {
+      "id": "cli:browser-qa",
+      "file": "src/cli/subcommands/browser-qa.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "browser-qa.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
       "id": "cli:cluster",
       "file": "src/cli/subcommands/cluster.ts",
       "riskCategories": [
         "mutation"
       ],
       "entryPoint": "cluster.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:computer",
+      "file": "src/cli/subcommands/computer.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "computer.ts module",
       "dryRun": {
         "mode": "accepted-risk",
         "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
@@ -110,6 +136,19 @@
         "mutation"
       ],
       "entryPoint": "desktop.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:digest",
+      "file": "src/cli/subcommands/digest.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "digest.ts module",
       "dryRun": {
         "mode": "accepted-risk",
         "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
@@ -182,12 +221,51 @@
       "classificationSource": "root-default"
     },
     {
+      "id": "cli:formal",
+      "file": "src/cli/subcommands/formal.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "formal.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
       "id": "cli:gpu",
       "file": "src/cli/subcommands/gpu.ts",
       "riskCategories": [
         "mutation"
       ],
       "entryPoint": "gpu.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:guard",
+      "file": "src/cli/subcommands/guard.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "guard.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:identity",
+      "file": "src/cli/subcommands/identity.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "identity.ts module",
       "dryRun": {
         "mode": "accepted-risk",
         "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
@@ -299,12 +377,38 @@
       "classificationSource": "root-default"
     },
     {
+      "id": "cli:lsp",
+      "file": "src/cli/subcommands/lsp.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "lsp.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
       "id": "cli:models",
       "file": "src/cli/subcommands/models.ts",
       "riskCategories": [
         "mutation"
       ],
       "entryPoint": "models.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:monitor",
+      "file": "src/cli/subcommands/monitor.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "monitor.ts module",
       "dryRun": {
         "mode": "accepted-risk",
         "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
@@ -338,12 +442,38 @@
       "classificationSource": "root-default"
     },
     {
+      "id": "cli:pr",
+      "file": "src/cli/subcommands/pr.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "pr.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
       "id": "cli:register",
       "file": "src/cli/subcommands/register.ts",
       "riskCategories": [
         "mutation"
       ],
       "entryPoint": "register.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:release",
+      "file": "src/cli/subcommands/release.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "release.ts module",
       "dryRun": {
         "mode": "accepted-risk",
         "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
@@ -401,6 +531,21 @@
         "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
       },
       "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:spend",
+      "file": "src/cli/subcommands/spend.ts",
+      "riskCategories": [
+        "git-write",
+        "spend"
+      ],
+      "entryPoint": "dirgha spend: capped envelope + reserve/commit/release ledger (dry-run by default; --apply writes)",
+      "dryRun": {
+        "mode": "supported",
+        "guard": "assertRealDispatchAllowed",
+        "test": "src/spend/__tests__/spend-cli.test.ts"
+      },
+      "classificationSource": "registry-entry"
     },
     {
       "id": "cli:stack",
@@ -463,6 +608,19 @@
         "mutation"
       ],
       "entryPoint": "teleop.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:triage",
+      "file": "src/cli/subcommands/triage.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "triage.ts module",
       "dryRun": {
         "mode": "accepted-risk",
         "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
@@ -1126,6 +1284,45 @@
       "dryRun": {
         "mode": "accepted-risk",
         "reason": "Local SQLite state only; the mail send path is guarded."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "subagent:arena",
+      "file": "src/subagents/arena.ts",
+      "riskCategories": [
+        "dispatch"
+      ],
+      "entryPoint": "arena.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Subagent delegation bounded by pool caps and the parent's sandbox/approval context."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "subagent:isolation",
+      "file": "src/subagents/isolation.ts",
+      "riskCategories": [
+        "dispatch"
+      ],
+      "entryPoint": "isolation.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Subagent delegation bounded by pool caps and the parent's sandbox/approval context."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "subagent:workspace",
+      "file": "src/subagents/workspace.ts",
+      "riskCategories": [
+        "dispatch"
+      ],
+      "entryPoint": "workspace.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Subagent delegation bounded by pool caps and the parent's sandbox/approval context."
       },
       "classificationSource": "root-default"
     },

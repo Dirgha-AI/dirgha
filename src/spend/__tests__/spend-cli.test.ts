@@ -16,8 +16,15 @@ import { sha256Hex } from "../../evidence/canonical.js";
 let directory: string;
 let stdoutSpy: ReturnType<typeof vi.spyOn>;
 let stderrSpy: ReturnType<typeof vi.spyOn>;
+let savedDryRun: string | undefined;
+let savedDryRunOverride: string | undefined;
 
 beforeEach(async () => {
+  // The global dry-run switch changes real behaviour; keep every test hermetic.
+  savedDryRun = process.env.DRY_RUN;
+  savedDryRunOverride = process.env.DRY_RUN_OVERRIDE;
+  delete process.env.DRY_RUN;
+  delete process.env.DRY_RUN_OVERRIDE;
   directory = await mkdtemp(join(tmpdir(), "dirgha-spend-cli-"));
   stdoutSpy = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
   stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
@@ -25,6 +32,10 @@ beforeEach(async () => {
 
 afterEach(async () => {
   vi.restoreAllMocks();
+  if (savedDryRun === undefined) delete process.env.DRY_RUN;
+  else process.env.DRY_RUN = savedDryRun;
+  if (savedDryRunOverride === undefined) delete process.env.DRY_RUN_OVERRIDE;
+  else process.env.DRY_RUN_OVERRIDE = savedDryRunOverride;
   await rm(directory, { recursive: true, force: true });
 });
 
@@ -406,6 +417,45 @@ describe("dirgha spend CLI", () => {
     const tamperedJson = tampered.json as { ok: boolean; errors: string[] };
     expect(tamperedJson.ok).toBe(false);
     expect(tamperedJson.errors.length).toBeGreaterThan(0);
+  });
+
+  it("refuses --apply under DRY_RUN and allows it with the spend override", async () => {
+    const dbPath = join(directory, "guarded.db");
+    const envelopeArgs = [
+      "create-envelope",
+      "--db",
+      dbPath,
+      "--apply",
+      "--workspace",
+      "ws_guard",
+      "--scope-kind",
+      "team",
+      "--scope-id",
+      "team_guard",
+      "--currency",
+      "usd_cents",
+      "--per-tx",
+      "100",
+      "--day",
+      "200",
+      "--lifetime",
+      "500",
+      "--cumulative",
+      "800",
+      "--json",
+    ];
+
+    process.env.DRY_RUN = "1";
+    const refused = await runSpend(envelopeArgs);
+    expect(refused.code).toBe(2);
+    expect((refused.json as { error: { message: string } }).error.message).toContain("DRY-RUN-REFUSED");
+    expect(existsSync(dbPath)).toBe(false);
+    expect(existsSync(`${dbPath}.key.json`)).toBe(false);
+
+    process.env.DRY_RUN_OVERRIDE = "spend";
+    const allowed = await runSpend(envelopeArgs);
+    expect(allowed.code).toBe(0);
+    expect(existsSync(dbPath)).toBe(true);
   });
 
   it("reports JSON errors for bad flags and missing verify inputs", async () => {
