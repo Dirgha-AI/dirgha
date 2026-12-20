@@ -2,7 +2,7 @@
 
 `packages/lab-fleet` (`@dirgha/lab-fleet`) provides deterministic, offline
 operations for a fleet of Lab workcells: a validated member registry, health
-aggregation, calibration expiry sweeps, HMAC-sealed release manifests,
+aggregation, calibration expiry sweeps, Ed25519-sealed release manifests,
 semver-gated rollback planning, and a durable update state with local
 apply/rollback/restore bookkeeping.
 
@@ -124,21 +124,25 @@ interface FleetReleaseManifest {
 }
 ```
 
-`sealFleetRelease(manifest, { hmacKey })` validates the manifest and returns:
+`sealFleetRelease(manifest, { privateKey, keyId? })` validates the manifest and returns:
 
 ```ts
-{ manifest, scheme: "hmac-sha256-dev", signature } // signature is lowercase sha256 hex
+{ manifest, scheme: "ed25519-v1", key_id?, signature } // signature is canonical base64 for 64 bytes
 ```
 
-The signature is HMAC-SHA256 over domain-separated canonical JSON
-(`dirgha.lab.fleet-release-signature/1` plus the manifest), using `node:crypto`.
-Object-key order and whitespace cannot change the signature.
+The signature is Ed25519 over domain-separated canonical JSON
+(`dirgha.lab.fleet-release-signature/2`, scheme, optional key id and the
+manifest), using `node:crypto`. Object-key order and whitespace cannot change
+the signature. Legacy `hmac-sha256-dev` sealing is accepted only with explicit
+`allowLegacyHmac: true` and a `hmacKey` (development-only migration path).
 
-`verifyFleetRelease(sealed, { hmacKey })` returns `{ ok, errors }` and never
-throws. It checks the envelope scheme and signature shape, the complete
-manifest structure and the HMAC in constant time. Mutating any manifest field,
-the scheme or the signature fails verification. A missing or empty key fails
-closed.
+`verifyFleetRelease(sealed, { publicKey | trustStore, keyId?, now? })` returns
+`{ ok, errors }` and never throws. It checks the envelope scheme and signature
+shape, the complete manifest structure and the Ed25519 signature against the
+public key or offline trust store (supporting active/retired/revoked keys and
+validity windows). Mutating any manifest field, the key id, the scheme or the
+signature fails verification. A missing key/trust store fails closed. Legacy
+HMAC verification requires `allowLegacyHmac: true`.
 
 ## Rollback policy
 
@@ -202,10 +206,10 @@ can never destroy the only good copy.
 
 ## Local apply and rollback
 
-`applyFleetRelease(sealed, { hmacKey, state, appliedAt })`:
+`applyFleetRelease(sealed, { publicKey | trustStore, state, appliedAt })`:
 
 1. validates the state and the injected `appliedAt` timestamp;
-2. verifies the HMAC signature first and validates the manifest - a bad seal
+2. verifies the Ed25519 signature first and validates the manifest - a bad seal
    throws `FleetError` with code `INVALID_RELEASE`;
 3. refuses a member whose state entry has a different `workcell_id`, or whose
    `to_version` is semver-lower than the version already recorded (downgrades
@@ -277,15 +281,15 @@ that are relative and stay inside the directory. `list()` returns entries
 sorted by semver descending (release ID breaks ties), with `published_at`
 taken from each sealed manifest's `created_at`. `fetch()` refuses unknown IDs,
 unreadable files, malformed envelopes, and a sealed manifest whose release ID
-or version disagrees with the index. It does not verify the HMAC - that is the
-agent's job.
+or version disagrees with the index. It validates the Ed25519 signature shape
+but does not verify the signature cryptographically - that is the agent's job.
 
 `FleetUpdateAgent` ties a channel to the durable update state:
 
 ```ts
 const agent = new FleetUpdateAgent({
   channel: new FileUpdateChannel({ directory: "/srv/fleet-channel" }),
-  hmacKey,
+  publicKey, // or trustStore + optional keyId
   statePath: "/srv/fleet-state/fleet-state.json",
   healthCheck: async (state) => probeFleet(state), // optional
   now: () => new Date(),                           // optional
@@ -312,7 +316,7 @@ One poll:
 1. lists the channel and selects the highest semver release;
 2. is a `noop` when every member of that release already records its target
    version (idempotent re-poll);
-3. fetches the release and verifies the HMAC and manifest; a tampered
+3. fetches the release and verifies the Ed25519 signature and manifest; a tampered
    envelope, a mismatched index entry or a release that would downgrade a
    member is `refused` before the state is touched;
 4. backs the previous state up to `<statePath>.backup`, applies the release,
@@ -328,15 +332,15 @@ removes the file it created.
 
 ## Key custody warning
 
-The `hmac-sha256-dev` scheme is a **development-grade integrity check**, not a
-publisher identity. Anyone holding the shared key can produce a valid seal.
-
-- Keep the HMAC key out of repositories, release manifests, logs, member
-  records and chat.
-- Inject the key at runtime from an operator-controlled secret store.
-- HMAC verifies integrity and key possession only. For public provenance,
-  use an asymmetric scheme (Ed25519) as `packages/lab-evidence` does.
-- Rotate the key if a seal or key is ever exposed, and re-seal releases.
+Ed25519 is the default. Keep private keys out of repositories, release
+manifests, logs, member records and chat; inject them at runtime from an
+operator-controlled secret store or local key file. Distribute only the SPKI
+public key and rotate keys through the offline trust store
+(`dirgha.lab.trust-store/1`): mark old keys `retired` while existing releases
+remain verifiable, and `revoked` on compromise. The legacy `hmac-sha256-dev`
+scheme is a **development-grade integrity check**, not a publisher identity:
+anyone holding the shared key can produce a valid seal, and it requires
+explicit `allowLegacyHmac: true`. Rotate and re-seal if exposed.
 
 ## No OTA to real hardware, no network
 

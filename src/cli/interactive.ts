@@ -367,6 +367,7 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
       const permission = createRuntimePermissionEngine({
         cwd: opts.cwd,
         modules: opts.config.modules,
+        executionMode: currentMode,
         onAdvisory: (msg) => {
           process.stderr.write(`${msg}\n`);
         },
@@ -376,6 +377,8 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
         cwd: opts.cwd,
         sessionId,
         permission,
+        executionMode: currentMode,
+        approvalMode: isAutoApprove(currentMode) ? "yolo" : "ask",
         // Mode may have been toggled live via /sandbox; the network
         // opt-in stays at its config/CLI value for the session.
         sandboxPolicy: resolveSandboxPolicy({

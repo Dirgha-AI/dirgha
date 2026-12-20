@@ -31,7 +31,7 @@ reviewed runtime.
 | `@dirgha/lab-compiler` | Deterministic protocol-to-capability compilation with parameter and safety checks. |
 | `@dirgha/lab-sim` | Sequential workcell simulation, fault injection and hash-chained event traces. |
 | `@dirgha/lab-runtime` | Vendor-neutral runtime contract and deterministic mock runtime with approval gating and audit. |
-| `@dirgha/lab-evidence` | Append-only campaign manifests, hash-chained events, artifact sealing and offline verification (unsigned, HMAC, Ed25519). |
+| `@dirgha/lab-evidence` | Append-only campaign manifests, hash-chained events, artifact sealing, Ed25519-default offline verification, trust store/key rotation and explicit development-only unsigned opt-in. |
 | `@dirgha/lab-drivers` | Guarded JSON HTTP transport, Opentrons adapter and deterministic simulated drivers. |
 | `@dirgha/lab-ops` | Calibration store, resource scheduler, inventory, workcell registry, tenancy, RBAC, entitlements and audit export. |
 | `@dirgha/lab-shadow` | Shadow-mode workcell runner: compile, simulate, readiness, reserve, seal evidence, release, no actuation. |
