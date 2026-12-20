@@ -38,7 +38,7 @@ describe("dirgha integrations subcommand", () => {
       expect(code).toBe(0);
       const parsed = JSON.parse(out.text()) as { providers: Array<{ id: string }>; tools: number };
       expect(parsed.providers.map((p) => p.id)).toContain("github");
-      expect(parsed.providers.length).toBe(15);
+      expect(parsed.providers.length).toBe(19);
       expect(parsed.tools).toBeGreaterThanOrEqual(50);
     } finally {
       if (saved !== undefined) process.env.DIRGHA_INTEGRATIONS_KEY = saved;
