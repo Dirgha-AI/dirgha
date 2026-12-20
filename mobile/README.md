@@ -15,6 +15,14 @@ The shell carries only native identity and chrome:
 replaces `www/` with the built web console (`dirgha-web` tag `v0.1.24` or
 later).
 
+## Approval round-trip
+
+`src/approvals/` implements the deep link → approval sheet → biometric step-up
+→ idempotent decide → SSE ack flow, with an offline outbox and honest
+unavailable states. It is platform-free: Capacitor capabilities are injected
+adapters. See `docs/mobile-approvals.md`; run `npm test` and
+`npm run typecheck`.
+
 ## Build the local web bundle first
 
 ```bash

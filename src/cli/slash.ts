@@ -70,7 +70,14 @@ export interface SlashContext {
   /** Model used for background summaries (e.g. branch summarisation). */
   getSummaryModel(): string;
 
-/**
+  /** Unified diff patch of file edits recorded in the previous turn
+   *  (null/undefined when no edits were recorded). Used by /diff last-turn. */
+  getLastTurnDiff?(): string | null | undefined;
+
+  /** Working directory of the interactive session. Used by /diff. */
+  getCwd?(): string;
+
+  /**
    * Approval bus for slash commands that dispatch mutating actions
    * (e.g. /computer start). Optional: commands must fail closed when
    * absent instead of auto-approving.

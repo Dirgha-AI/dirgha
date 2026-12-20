@@ -10,6 +10,7 @@ import { registerSession, closeSession } from "../state/index.js";
 import { createInterface, emitKeypressEvents } from "node:readline";
 import type { Message, UsageTotal, Provider, ApprovalBus } from "../kernel/types.js";
 import { createEventStream } from "../kernel/event-stream.js";
+import { TurnDiffTracker } from "../diff/last-turn.js";
 import { appendAudit } from "../audit/writer.js";
 import { runAgentLoop } from "../kernel/agent-loop.js";
 import type { ProviderRegistry } from "../providers/index.js";
@@ -18,10 +19,11 @@ import { createToolExecutor } from "../tools/exec.js";
 import { createRuntimePermissionEngine } from "../safety/lokahi-runtime.js";
 import { resolveSandboxPolicy } from "../safety/sandbox/policy.js";
 import { renderStreamingEvents } from "../tui/renderer.js";
+import { createPlainRenderer, isPlainMode, PLAIN_KEYBOARD_HINTS } from "../tui/plain.js";
 import { renderStatusBar } from "../tui/status-bar.js";
 import { createUsageMeter } from "../tui/usage-meter.js";
 import { createNotificationSound } from "../tui/notification-sound.js";
-import { getTheme, style, type Theme, type ThemeName } from "../tui/theme.js";
+import { getTheme, noColour, style, type Theme, type ThemeName } from "../tui/theme.js";
 import { createTuiApprovalBus } from "../tui/approval.js";
 import { createModeAwareApprovalBus } from "../safety/permission-modes.js";
 import type { SessionStore, Session } from "../context/session.js";
@@ -93,7 +95,7 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
   const events = createEventStream();
   const slash = createDefaultSlashRegistry();
   await registerBuiltinSlashCommands(slash);
-  const approvalBus = createModeAwareApprovalBus({
+const approvalBus = createModeAwareApprovalBus({
     getMode: () => currentMode,
     override: opts.config.permissionMode,
     inner: createTuiApprovalBus(new Set(opts.config.autoApproveTools), {
@@ -117,11 +119,23 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
       });
     },
   });
-  const render = renderStreamingEvents({
-    showThinking: opts.config.showThinking,
-  });
+  const plain = isPlainMode(opts.config);
+  const render = plain
+    ? createPlainRenderer({ showThinking: opts.config.showThinking })
+    : renderStreamingEvents({ showThinking: opts.config.showThinking });
 
   events.subscribe(render);
+
+  const turnDiffTracker = new TurnDiffTracker();
+  events.subscribe((ev) => {
+    if (ev.type === "agent_start") {
+      turnDiffTracker.beginTurn();
+    } else if (ev.type === "tool_exec_end") {
+      turnDiffTracker.record(ev.metadata);
+    } else if (ev.type === "agent_end") {
+      turnDiffTracker.endTurn();
+    }
+  });
 
   let currentModel = opts.config.model;
   let isProcessing = false;
@@ -162,7 +176,7 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
   if (currentMode === "yolo") approvalBus.controller.confirmYolo();
   let currentThemeName: ThemeName =
     (opts.config.theme as ThemeName | undefined) ?? "readable";
-  let currentTheme: Theme = getTheme(currentThemeName);
+  let currentTheme: Theme = plain ? noColour() : getTheme(currentThemeName);
   let currentSandboxMode: "off" | "auto" | "strict" = opts.config.sandbox ?? "off";
 
   const initial: Message[] = [...(opts.initialMessages ?? [])];
@@ -252,34 +266,43 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
   await migrateLegacyAuth().catch(() => undefined);
   let currentToken: Token | null = await loadToken();
 
+  const promptText = (): string =>
+    plain ? "> " : style(currentTheme.userPrompt, "❯ ");
+
   process.stdout.write(
-    style(
-      currentTheme.accent,
-      "\ndirgha-cli interactive mode.  /help for commands.\n\n",
-    ),
+    plain
+      ? `\ndirgha-cli interactive mode. /help for commands.\n${PLAIN_KEYBOARD_HINTS}\n\n`
+      : style(
+          currentTheme.accent,
+          "\ndirgha-cli interactive mode.  /help for commands.\n\n",
+        ),
   );
 
   const rl = createInterface({
     input: process.stdin,
     output: process.stdout,
     terminal: true,
-    prompt: style(currentTheme.userPrompt, "❯ "),
+    prompt: promptText(),
   });
   rl.prompt();
 
   // ESC key handling in readline mode: abort in-flight turn or clear input.
+  // Plain/screen-reader mode keeps canonical line input (no raw mode or
+  // keypress interception) so assistive tech receives normal lines.
   const abortRef: { current: AbortController | null } = { current: null };
-  emitKeypressEvents(process.stdin);
-  if (process.stdin.isTTY) process.stdin.setRawMode(true);
-  process.stdin.on("keypress", (_str, key) => {
-    if (key.name !== "escape") return;
-    if (isProcessing && abortRef.current !== null) {
-      abortRef.current.abort();
-      process.stdout.write(style(currentTheme.muted, "\n[Interrupted]\n"));
-    } else if ((rl.line?.length ?? 0) > 0) {
-      rl.write(null, { ctrl: true, name: "u" });
-    }
-  });
+  if (!plain) {
+    emitKeypressEvents(process.stdin);
+    if (process.stdin.isTTY) process.stdin.setRawMode(true);
+    process.stdin.on("keypress", (_str, key) => {
+      if (key.name !== "escape") return;
+      if (isProcessing && abortRef.current !== null) {
+        abortRef.current.abort();
+        process.stdout.write(style(currentTheme.muted, "\n[Interrupted]\n"));
+      } else if ((rl.line?.length ?? 0) > 0) {
+        rl.write(null, { ctrl: true, name: "u" });
+      }
+    });
+  }
 
   rl.on("line", (line) => {
     if (isProcessing) return;
@@ -416,8 +439,8 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
             },
             set name(v) {
               currentThemeName = v;
-              currentTheme = getTheme(v);
-              rl.setPrompt(style(currentTheme.userPrompt, "❯ "));
+              currentTheme = plain ? noColour() : getTheme(v);
+              rl.setPrompt(promptText());
             },
           },
           sandboxRef: {
@@ -433,6 +456,7 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
           roleModels: opts.config.roleModels,
           stepStats,
           summaryModel: opts.config.summaryModel,
+          lastTurnDiff: () => turnDiffTracker.getLastTurn(),
           submit: (prompt: string) => {
             // Queue as the next turn instead of recursing into handleLine
             // while this dispatch is still on the stack.
@@ -656,6 +680,7 @@ interface SlashCtxArgs {
   roleModels?: import("../intelligence/role-models.js").RoleModelMap;
   stepStats: { steps: number; unknownCostSteps: number };
   summaryModel: string;
+  lastTurnDiff?: () => string | null;
   submit: (prompt: string) => void;
   compactHistory: () => Promise<string>;
 }
@@ -808,6 +833,12 @@ function buildSlashCtx(a: SlashCtxArgs): SlashContext {
     },
     getSummaryModel(): string {
       return a.summaryModel;
+    },
+    getLastTurnDiff(): string | null {
+      return a.lastTurnDiff?.() ?? null;
+    },
+    getCwd(): string {
+      return a.opts.cwd;
     },
     getApprovalBus(): ApprovalBus {
       return a.approvalBus;

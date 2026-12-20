@@ -171,6 +171,21 @@ if (flags.otel === true) {
     process.env["DIRGHA_DEBUG_TIMING"] = "1";
   }
 
+  // Accessibility flags: propagate through the environment so subcommand
+  // and interactive paths inherit them before config is loaded.
+  if (flags.plain === true) {
+    process.env["DIRGHA_PLAIN"] = "1";
+  }
+  if (flags.theme === true) {
+    process.stderr.write(
+      "dirgha: --theme requires a value (e.g. --theme high-contrast-dark)\n",
+    );
+    exit(1);
+  }
+  if (typeof flags.theme === "string") {
+    process.env["DIRGHA_THEME"] = flags.theme;
+  }
+
   // Stage 1 (startup services): BYOK hydration, update check, extension
   // loading. Since T-395 this runs lazily via `ensureStage1()` at the point
   // of real dispatch below — NOT unconditionally after the help/version
@@ -545,6 +560,30 @@ if (flags.otel === true) {
     process.env["LLAMACPP_URL"] = config.localBaseUrl;
   }
 
+  // Accessibility & theme resolution. `--theme` is validated here so a
+  // typo fails loudly instead of silently falling back to dark. Plain and
+  // reduced-motion config keys are mirrored into env vars for modules that
+  // only read the environment (style(), SpinnerGlyph, renderers).
+  {
+    const { listThemes } = await import("../tui/theme.js");
+    if (typeof flags.theme === "string") {
+      const available = listThemes();
+      if (!available.includes(flags.theme as (typeof available)[number])) {
+        process.stderr.write(
+          `dirgha: unknown --theme "${flags.theme}". Valid: ${available.join(", ")}\n`,
+        );
+        exit(1);
+      }
+      config.theme = flags.theme as import("./config.js").DirghaConfig["theme"];
+    }
+    if (config.screenReaderMode === true) {
+      process.env["DIRGHA_PLAIN"] = "1";
+    }
+    if (config.reducedMotion === true) {
+      process.env["DIRGHA_REDUCED_MOTION"] = "1";
+    }
+  }
+
   // Resolve optional stack modules (Lokahi, Arniko, Ahimsa, GPU Cloud Market)
   // and enforce Enterprise Org Policy Lock (/etc/dirgha/policy.json) if present.
   const moduleRes = resolveModulesConfig({
@@ -826,6 +865,8 @@ if (flags.otel === true) {
     //      TERM_PROGRAM=vscode and only use ink when one is present.
     //      Override with DIRGHA_FORCE_INK=1 if the user knows their
     //      console actually works.
+    const { isPlainMode } = await import("../tui/plain.js");
+    const plain = isPlainMode(config);
     const explicitNoInk = process.env["DIRGHA_NO_INK"] === "1";
     const explicitForceInk = process.env["DIRGHA_FORCE_INK"] === "1";
     const onWindowsLegacy =
@@ -834,8 +875,10 @@ if (flags.otel === true) {
       process.env["ConEmuANSI"] !== "ON" &&
       process.env["TERM_PROGRAM"] !== "vscode";
     const autoFallbackToReadline = onWindowsLegacy && !explicitForceInk;
-    const useInk = !explicitNoInk && !autoFallbackToReadline && stdin.isTTY;
-    if (autoFallbackToReadline && !explicitNoInk) {
+    // Plain/screen-reader mode always uses the linear readline path: Ink
+    // repaints frames and would break screen-reader line flow.
+    const useInk = !plain && !explicitNoInk && !autoFallbackToReadline && stdin.isTTY;
+    if (autoFallbackToReadline && !explicitNoInk && !plain) {
       // Surface the swap so the user knows why the UI looks different.
       stdout.write(
         "\x1b[33mNote:\x1b[0m Windows legacy console detected — using readline mode.\n" +
@@ -930,8 +973,11 @@ if (flags.otel === true) {
       stdout.write(`${JSON.stringify(ev)}\n`);
     });
   } else {
+    const { createPlainRenderer, isPlainMode } = await import("../tui/plain.js");
     events.subscribe(
-      renderStreamingEvents({ showThinking: config.showThinking }),
+      isPlainMode(config)
+        ? createPlainRenderer({ showThinking: config.showThinking })
+        : renderStreamingEvents({ showThinking: config.showThinking }),
     );
   }
 

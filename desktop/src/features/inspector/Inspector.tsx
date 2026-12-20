@@ -10,6 +10,8 @@ import type {
   Turn,
   WorkflowRun,
 } from "../../generated/app-server";
+import type { ProcessAdapter } from "../lsp/processAdapter";
+import type { LspServerRegistry } from "../lsp/registry";
 import type { ClientRuntime } from "../../rpc/contracts";
 import type { DesktopInspectorTab } from "../../app/useDesktopUi";
 import { confirmAction } from "../../platform/confirmAction";
@@ -54,6 +56,10 @@ export interface InspectorProps {
   onTabChange(tab: DesktopInspectorTab): void;
   onDirtyChange(dirty: boolean): void;
   onClose(): void;
+  /** Optional LSP injection; defaults resolve to explicit unavailable. */
+  workspaceRoot?: string | null;
+  lspAdapter?: ProcessAdapter;
+  lspRegistry?: LspServerRegistry;
   /** Optional Savvy bridge client; enables the Savvy-backed panels. */
   savvyClient?: SavvyTaskClient | null;
 }
@@ -106,6 +112,9 @@ export function InspectorView({
   onTabChange,
   onDirtyChange,
   onClose,
+  workspaceRoot,
+  lspAdapter,
+  lspRegistry,
   workbench,
   showClose = true,
   savvyClient = null,
@@ -251,6 +260,9 @@ export function InspectorView({
             settings={settings}
             nextEdit={nextEdit}
             onOpenFile={openFile}
+            workspaceRoot={workspaceRoot ?? thread?.workspacePath ?? null}
+            lspAdapter={lspAdapter}
+            lspRegistry={lspRegistry}
           />
         ) : null}
         {/* Mounted while hidden, like the terminal: a pasted bundle is worth

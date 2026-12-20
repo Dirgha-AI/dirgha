@@ -52,7 +52,9 @@ const BOOLEAN_FLAGS = new Set<string>([
   "require-revocation-list",
   "open-pr",
   "keep-pack",
-// Onboarding / safe-mode switches (C11).
+  // Accessibility switches: plain/screen-reader output is a boolean.
+  "plain",
+  // Onboarding / safe-mode switches (C11).
   "clean",
   "offline",
   "fixture",
@@ -183,6 +185,7 @@ const VALUE_FLAGS = new Set<string>([
   "system",
   "target",
   "temperature",
+  "theme",
   "timeout-ms",
   "token",
   "tool",

@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+### Added
+
+- Gateway observability (`src/gateway/observability/`): per-tenant rate limits
+  and token/USD budgets (fixed window with cleanup, injectable clock, fail
+  closed on unconfigured tenants, `429` + `Retry-After`, `usage()` snapshots); a
+  hash-chained, bounded and rotatable usage ledger (one record per completed
+  request through an injectable sink, unknown-model cost recorded as `"unknown"`
+  and never guessed as zero); and redacted structured metrics (counters and
+  histograms for requests, errors by class, latency, tokens and cost per
+  tenant/model) exposed on a `/metrics` Prometheus endpoint plus a propagated
+  `X-Request-Id` correlation id. Budgets and the persisted ledger are opt-in
+  via options or `DIRGHA_TENANT_BUDGETS` / `DIRGHA_MODEL_PRICES`; the proxy
+  records usage for completed non-streaming responses and metering-only entries
+  (unknown token counts) for streaming.
+
 ### Changed
 
 - Neutralised competitor names in shipped Dirgha-authored paths to satisfy the
@@ -80,6 +95,14 @@
   Delete dismisses) and deep-link to the related session or file when the
   payload carries one. New modules under
   `desktop/src/features/notifications/inbox/`.
+- **Desktop editor LSP client:** go-to-definition (F12 / Cmd-click),
+  references panel (Shift+F12) and document/workspace symbol quick pick
+  (Ctrl/Cmd+Shift+O) in the desktop Files editor. JSON-RPC 2.0 client over an
+  injectable transport with initialize/capabilities handshake, didOpen/
+  didChange/didClose, request timeout + `$/cancelRequest` cancellation, and an
+  argv-only server manager with bounded crash-restart backoff and an explicit
+  `LSP unavailable` state for unconfigured languages or missing process host.
+  Docs: `docs/DESKTOP-LSP.md`; tests: `desktop/src/features/lsp/__tests__/`.
 - **Desktop unified review surface:** the Changes tab is now a single
   scrollable multibuffer listing every changed file with sticky file headers,
   per-file collapse/expand, persisted split/unified diff view, per-hunk
@@ -1613,6 +1636,76 @@ and sound alerts. Evidence artifacts live in `docs/validation/evidence/cli/`
 
 - Targeted vitest suites for offline, onboarding, clean mode, and `/connect`
   plus root `tsc --noEmit` pass.
+
+## [Unreleased]
+
+### Added
+
+- CLI diff review surface: `/diff [working|branch|last-turn]` with automatic
+  split/unified layout (split only at >= 100 columns), file tree with per-file
+  hunks, word wrap (`--wrap` / `--no-wrap`), viewport-aware truncation, and
+  honest empty states. Collection is strictly read-only (argv-based git calls
+  with `--no-optional-locks`, no file writes or git mutations).
+- Last-turn diff tracking from file-edit tool metadata (`TurnDiffTracker`),
+  surfaced by `/diff last-turn` and honestly empty when no edits were recorded.
+- Resize-safe Ink `DiffView` component reading live terminal dimensions during
+  render; deterministic plain-text renderer with ANSI/control stripping.
+- Documentation in `docs/CLI-DIFF.md`.
+
+### Verified
+
+- Golden snapshots for the diff renderer at 80x24 (unified) and 120x40
+  (split); layout fallback, word wrap, clean/empty/error states, large-diff
+  truncation, and ANSI sanitization covered by targeted tests.
+- Resize-storm tests assert complete, correctly-sized frames with no torn,
+  blank-content, or stale-layout renders; read-only test asserts the repository
+  tree, `.git/index`, and `git status` are byte-for-byte unchanged after
+  running all scopes.
+- Targeted vitest suites and root `tsc --noEmit` pass.
+- CLI accessibility and themes: named `default`, `high-contrast-light`,
+  `high-contrast-dark`, `colorblind-safe` and `monochrome` themes with
+  semantic colour tokens, selectable via `--theme`, `DIRGHA_THEME` or the
+  `theme` config key; `NO_COLOR` and `TERM=dumb` suppress ANSI colour.
+- Plain / screen-reader mode (`--plain`, `screenReaderMode`,
+  `DIRGHA_PLAIN`, `DIRGHA_SCREEN_READER`, `TERM=dumb`): linear ASCII
+  output with no ANSI escapes, spinner frames, box drawing or alternate
+  screen, and canonical line input for assistive technology.
+- Reduced motion (`reducedMotion`, `DIRGHA_REDUCED_MOTION`) stops spinner
+  frame animation; keyboard hints in interactive mode and `--help`.
+
+### Verified
+
+- WCAG contrast-ratio tests for every named accessibility theme (AAA for
+  high-contrast, AA elsewhere), colour-suppression tests for
+  `NO_COLOR` / `TERM=dumb` / plain mode, and plain-renderer tests asserting
+  no ANSI, braille spinner frames, box drawing or alternate-screen codes.
+
+### Docs
+
+- `docs/CLI-A11Y-THEMES.md` documents themes, colour suppression, plain
+  mode, reduced motion and the keyboard reference.
+
+## [Unreleased] - 2026-12-19
+
+### Added
+
+- Mobile approval push round-trip (M7) in `mobile/src/approvals/`: allowlisted
+  deep-link parsing and routing to the approval sheet (unknown scheme/host,
+  malformed ids and credential-bearing links rejected); accessible 320px-first
+  sheet markup with a live region, described hint and two-step confirm for
+  approve and deny; injectable biometric step-up boundary that is required for
+  approve and reports an honest unavailable state; idempotent decide that
+  reuses one key across double taps, 401 re-auth, retries and offline replay,
+  with 409 refresh, 410/expiry handling, optimistic state and rollback; SSE ack
+  tracking with incremental frame parsing, event de-duplication and timeout
+  refresh; offline outbox with TTL, backoff and conflict handling.
+- Docs: `docs/mobile-approvals.md`; 320px sheet evidence at
+  `mobile/evidence/approval-sheet-320.png` rendered by
+  `mobile/scripts/render-approval-sheet.mjs`.
+
+### Verified
+
+- `cd mobile && npm test` -> 67/67 pass; `npm run typecheck` -> 0 errors.
 
 ## [2.2.3] - 2026-12-19
 
