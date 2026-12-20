@@ -19,12 +19,16 @@ certification.
 | iOS PWA / Web Push / passkey gate | `mobile/src/platform/ios-capability-gate.ts` | `ios-capability-gate.test.ts` |
 | Crash-free gate | `mobile/src/observability/crash-free.ts` | `crash-free.test.ts` |
 
-Shipped configuration: `mobile/capacitor.config.json` now sets
+Shipped configuration: `mobile/capacitor.config.json` sets
 `server.cleartext=false`, `server.androidScheme="https"`,
-`server.allowNavigation=["dirgha.ai"]`, `android.allowMixedContent=false` and
-`android.webContentsDebuggingEnabled=false`. The MASVS checks read these real
-fields through `readCapacitorHardening`; missing fields default to the unsafe
-value where applicable.
+`server.allowNavigation=[]`, `android.allowMixedContent=false` and
+`android.webContentsDebuggingEnabled=false`. The empty allowlist is the
+deny-all posture: Capacitor opens any host that is not listed in the system
+browser, so no remote origin can load inside the WebView that carries the
+native bridge, and `scripts/verify-config.test.mjs` fails the build if an
+origin is added. The MASVS checks read these real fields through
+`readCapacitorHardening`; missing fields default to the unsafe value where
+applicable.
 
 ## Certificate pinning and rotation runbook
 

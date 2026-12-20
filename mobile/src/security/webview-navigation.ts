@@ -83,6 +83,40 @@ export function validateNavigationPolicy(
   return { valid: errors.length === 0, errors };
 }
 
+export interface NavigationPolicySummary {
+  /** True when at least one remote origin may load inside the WebView. */
+  readonly allowsRemoteNavigation: boolean;
+  readonly valid: boolean;
+  readonly errors: readonly string[];
+}
+
+/**
+ * Classifies a policy for the security checklist.
+ *
+ * An empty allowlist is a deny-all policy, not a misconfiguration: Capacitor
+ * sends any host that is not listed to the system browser, so the WebView can
+ * never reach a remote origin that carries the native bridge. Deny-all is the
+ * strictest posture, so it validates. `validateNavigationPolicy` stays strict
+ * because a policy used to *evaluate* a URL needs an origin to match against.
+ */
+export function summarizeNavigationPolicy(
+  policy: NavigationPolicy,
+): NavigationPolicySummary {
+  if (policy.allowedOrigins.length === 0) {
+    return {
+      allowsRemoteNavigation: false,
+      valid: true,
+      errors: [],
+    };
+  }
+  const validation = validateNavigationPolicy(policy);
+  return {
+    allowsRemoteNavigation: true,
+    valid: validation.valid,
+    errors: validation.errors,
+  };
+}
+
 function originAllowed(
   target: URL,
   policy: NavigationPolicy,

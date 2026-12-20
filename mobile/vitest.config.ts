@@ -8,6 +8,15 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     include: ["src/**/*.test.ts"],
+    // The a11y/approvals/observability/push suites import `node:test`, which
+    // Vite cannot bundle; they run under `npm test` (node --test) instead.
+    exclude: [
+      "src/a11y/**",
+      "src/approvals/**",
+      "src/observability/**",
+      "src/push/**",
+      "test/**",
+    ],
     globals: false,
     restoreMocks: true,
     clearMocks: true,
