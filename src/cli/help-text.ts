@@ -40,6 +40,8 @@ Subcommands:
   fleet <launch|list|merge|...> ...   Parallel agents in git worktrees
   agent <send|inbox|read> ...        Durable messages between local sessions
   verify "<goal>" --accept "<cmd>"    Run goal then gate on shell exit 0
+  receipt verify --in <file> [--key <pem>] [--trust-store <json>]
+                                      Offline-verify canonical receipts/ledgers
   eval <run|gate|report|replay>      Evaluate suites, gate reports, replay trajectories
   compact [sessionId]                 Force-compact a session on disk
   export-session <id> [path|-]        Dump session JSON
