@@ -116,7 +116,7 @@ function fileContent(path: string, truncated = false): FileContent {
 function workbench(
   overrides: Partial<CodeWorkbenchController> = {},
 ): CodeWorkbenchController {
-  return {
+  const controller: CodeWorkbenchController = {
     entries: [],
     entriesTruncated: false,
     git: {
@@ -153,8 +153,8 @@ function workbench(
     readFileForContext: vi.fn(async (path: string) => fileContent(path)),
     createWorktree: vi.fn(async () => undefined),
     resolveWorktree: vi.fn(async () => undefined),
-    ...overrides,
   };
+  return Object.assign(controller, overrides);
 }
 
 function renderPanel(

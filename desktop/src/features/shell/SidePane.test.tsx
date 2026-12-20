@@ -15,11 +15,16 @@ import type {
 } from "../../app/useDesktopUi";
 import type { Approval, Item, Thread } from "../../generated/app-server";
 import type { ClientRuntime } from "../../rpc/contracts";
+import { confirmAction } from "../../platform/confirmAction";
 import { FileViewer } from "./FileViewer";
 import { PathZoomBar, pathSegments } from "./PathZoomBar";
 import { SidePane, childEntriesOf } from "./SidePane";
 import type { SidePaneIssue } from "./sidePaneIssues";
 import { deriveSidePaneIssues } from "./sidePaneIssues";
+
+vi.mock("../../platform/confirmAction", () => ({
+  confirmAction: vi.fn(async () => true),
+}));
 
 vi.mock("../workbench/LocalMonacoEditor", () => ({
   default: ({
@@ -229,6 +234,59 @@ describe("SidePane palette file open", () => {
     ).toBe("true");
     expect(await screen.findByText("line two")).toBeTruthy();
     expect(onFileOpenHandled).toHaveBeenCalled();
+  });
+});
+
+describe("SidePane unsaved draft guard", () => {
+  it("asks before opening another file over a dirty draft", async () => {
+    const { runtime, request } = workbenchRuntime();
+    const viewerText = (path: string) =>
+      document.querySelector(`[data-file-viewer="${path}"]`)?.textContent ?? "";
+    const { rerender } = render(
+      <Harness
+        runtime={runtime}
+        fileOpenRequest={{ path: "src/App.tsx", nonce: 1 }}
+      />,
+    );
+    expect(await screen.findByText("line two")).toBeTruthy();
+
+    // The Overview editor shares the workbench draft, so typing there leaves
+    // the draft dirty for every other way of opening a file.
+    fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
+    fireEvent.click(screen.getByRole("tab", { name: /^files/ }));
+    const editor = await screen.findByLabelText("File editor");
+    fireEvent.change(editor, { target: { value: "unsaved change" } });
+    expect((editor as HTMLTextAreaElement).value).toBe("unsaved change");
+
+    vi.mocked(confirmAction).mockResolvedValueOnce(false);
+    rerender(
+      <Harness
+        runtime={runtime}
+        fileOpenRequest={{ path: "README.md", nonce: 2 }}
+      />,
+    );
+    await waitFor(() => expect(confirmAction).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole("tab", { name: "App.tsx" }));
+    expect(
+      request.mock.calls.some(
+        ([method, params]) =>
+          method === "file/read" &&
+          (params as { path?: string }).path === "README.md",
+      ),
+    ).toBe(false);
+    expect(viewerText("src/App.tsx")).toContain("unsaved change");
+
+    vi.mocked(confirmAction).mockResolvedValueOnce(true);
+    rerender(
+      <Harness
+        runtime={runtime}
+        fileOpenRequest={{ path: "README.md", nonce: 3 }}
+      />,
+    );
+    await waitFor(() =>
+      expect(viewerText("README.md")).toContain("content of README.md"),
+    );
+    expect(confirmAction).toHaveBeenCalledTimes(2);
   });
 });
 
