@@ -21,6 +21,11 @@
 
 import { createHash } from "node:crypto";
 import type { Provider, Message, ToolDefinition } from "../kernel/types.js";
+import {
+  replaceHistory,
+  type ContextTransformOptions,
+  type ContextTransformResult,
+} from "../kernel/context-transform.js";
 import { estimateTokens, normaliseContent } from "../kernel/message.js";
 import { resolveModelForDispatch } from "../providers/dispatch.js";
 import type { Session } from "./session.js";
@@ -626,8 +631,9 @@ function truncate(s: string, max: number): string {
  * when its token estimate crosses 75% of the model's context window —
  * runs maybeCompact to summarise older turns and replace them with a
  * structured summary + anchored progress ledger. The compacted history
- * is then persisted back into the caller's `history` mutable ref so
- * subsequent turns build on the trimmed view, not the original.
+ * is persisted back into the caller's `history` mutable ref and reported
+ * to the loop as a `compacted` outcome, so subsequent turns of the same
+ * run build on the trimmed view, not the original.
  */
 export function createCompactionTransform(opts: {
   contextWindow: number;
@@ -646,13 +652,13 @@ export function createCompactionTransform(opts: {
   mode?: CompactionTrigger;
 }): (
   messages: Message[],
-  callOpts?: { force?: boolean },
-) => Promise<Message[]> {
+  callOpts?: ContextTransformOptions,
+) => Promise<ContextTransformResult> {
   const triggerTokens = Math.floor(opts.contextWindow * 0.75);
   return async (
     messages: Message[],
-    callOpts?: { force?: boolean },
-  ): Promise<Message[]> => {
+    callOpts?: ContextTransformOptions,
+  ): Promise<ContextTransformResult> => {
     const ledger = opts.getLedger ? opts.getLedger() : opts.ledger;
     const result = await maybeCompact(
       messages,
@@ -675,9 +681,11 @@ export function createCompactionTransform(opts: {
     if (result.compacted) {
       // Replace the caller's mutable history in-place so post-turn
       // appends don't reintroduce the old un-compacted prefix.
-      opts.history.length = 0;
-      opts.history.push(...result.messages);
+      replaceHistory(opts.history, result.messages);
       opts.onCompact?.(result);
+      // Report the replacement so the agent loop adopts it as its working
+      // history instead of re-summarising the same prefix next turn.
+      return { messages: result.messages, compacted: true };
     }
     return result.messages;
   };

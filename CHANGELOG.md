@@ -168,6 +168,19 @@
 
 ### Fixed
 
+- **The agent loop adopts the compacted history:** a `contextTransform` that
+  compacts can now report the replacement view (`compacted` outcome), and
+  `runAgentLoop` adopts it as its working history for every later turn of the
+  same run instead of resending and re-summarising the pre-compaction prefix
+  during a long tool run. The adopted history is snapshotted into the session
+  store so replay continues from the same view; plain `Message[]` transforms
+  keep their old contract, and the `{ force }` overflow path stays bounded to
+  one compaction. `src/kernel/context-transform.ts`,
+  `src/kernel/agent-loop.ts`, `src/context/compaction.ts`,
+  `src/cli/interactive.ts`, `src/cli/main.ts`,
+  `src/cli/subcommands/resume.ts`; tests in
+  `src/kernel/__tests__/context-transform-adoption.test.ts`.
+
 - **CLI-23 compaction is verified end-to-end and overflow recovery is
   bounded:** the REPL now prints a `[context compacted]` notice when the
   75 %-threshold transform fires, keeps its mutable history on the compacted
