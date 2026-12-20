@@ -13,6 +13,7 @@ Desktop is a visual client that connects directly to the Dirgha daemon and nativ
 ## Capabilities
 
 * **Interactive Coding & Chat:** Run agents in one-shot, iterative chat, or fleet worktree mode.
+* **Opt-in Editor Ghost Text:** Settings → General → Editor ghost text enables a Monaco `InlineCompletionsProvider` backed by the app-server `editor/complete` endpoint and your configured Agent model (BYOK or local). Off by default; debounced, cancellation-safe, bounded to an 800 ms latency budget, persisted via `settings/update`, and sends no telemetry. Tab accepts a suggestion, Esc dismisses it.
 * **Artifacts & Media Browser:** Workflow outputs grouped by the turn that produced them (newest first, collapsible, refreshable in place) with dedicated renderers for Markdown, images, PDF, video and sandboxed HTML, plus per-artifact download and copy-path actions.
 * **Monaco Editor Integration:** Lazy-loaded Monaco workbench with multi-tab editing (per-tab dirty dots and confirm-on-close), a breadcrumb path, an Inspector file tree, Save/Discard via `file/write`, and a read-only banner that disables edits for untrusted folders.
 * **Streaming Terminal:** Embedded xterm emulator (`@xterm/xterm`) for command execution and live agent output.
@@ -20,7 +21,8 @@ Desktop is a visual client that connects directly to the Dirgha daemon and nativ
 * **Notifications & Tray:** Local notification center for approvals, finished runs and errors, with per-category switches, quiet hours and deep links back to the exact thread; the native tray coordinates background Sessions while the window is hidden.
 * **Provider Switcher:** Switch between supported LLM providers, BYOK endpoints, or local Ollama / GGUF models.
 * **Browser-use preview:** Inspect a localhost page in the inspector, watch the agent drive it step by step, take over or stop, and keep the console log and a screenshot artifact.
-* **Command Palette:** `Ctrl/Cmd+K` searches actions, destinations, settings and recent Sessions with keybinding hints; backed by a typed command registry with explicit disabled reasons.
+* **Command Palette:** `Ctrl/Cmd+K` searches actions, destinations, settings, workspace files and Sessions with keybinding hints; backed by a typed command registry with explicit disabled reasons, plus debounced, ranked file and Session providers (bounded results; selecting a file opens it in the workbench, selecting a Session switches to it).
+* **Unified Review Surface:** the Changes tab renders every changed file in one scrollable multibuffer with sticky file headers, collapsible sections, persisted split/unified diff view, per-hunk Accept/Reject, context expansion, and Next/Previous change navigation with full keyboard support.
 
 ---
 
@@ -89,8 +91,11 @@ npm run tauri:build   # Build standalone native installer (.msi / .exe)
 
 ## Release builds (Tauri)
 
-Releases are cut from a `desktop-v*` tag by `.github/workflows/release-desktop.yml`.
+Releases are cut from a `desktop-v*` tag by `.github/workflows/desktop-release.yml`.
 The pipeline **fails closed**: a tag build never produces an unsigned installer.
+The full runbook (manifest/update-feed format, exact offline dry-run commands,
+secrets, proven-vs-unproven matrix and gap list) is in
+[`docs/desktop/RELEASE.md`](../docs/desktop/RELEASE.md).
 
 ### Production prerequisites (exact secrets)
 
@@ -139,3 +144,13 @@ gh release edit "$RELEASE_TAG" --draft=false
 ```
 
 No workflow publishes a final desktop release automatically.
+
+## Editor next-edit suggestions
+
+The file editor supports opt-in next-edit suggestions: after an edit, a pure
+deterministic ranker scores likely next locations (renames, symbol matches,
+import -> usage, test <-> implementation pairs) and shows a ghost diff that
+applies only on Tab/Accept. The shared
+`editor.inlineCompletions.enabled` setting gates it alongside inline ghost
+text, and every prediction is aborted after the latency budget (800 ms
+default). See `docs/desktop-next-edit.md` for what works and what remains.

@@ -6,9 +6,9 @@
  * focus restoration. Commands come from the central registry in `commands.ts`;
  * this component only renders groups, keybinding hints and recent items.
  */
-import { Command } from "cmdk";
+import { Command, defaultFilter } from "cmdk";
 import { Search } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Dialog } from "../../components/Dialog";
@@ -21,6 +21,12 @@ import {
   type CommandGroup,
   type ResolvedCommand,
 } from "./commands";
+import type {
+  PaletteFileResult,
+  PaletteSearchProvider,
+  PaletteSessionResult,
+} from "./paletteProviders";
+import { useDebouncedValue } from "./useDebouncedValue";
 import styles from "./CommandPalette.module.css";
 
 export function isCommandPaletteShortcut(
@@ -64,6 +70,11 @@ export interface CommandPaletteProps {
   /** Recently active Sessions shown in the Recent group when search is empty. */
   recentThreads?: readonly Thread[];
   onSelectThread?(threadId: string): void;
+  /** Ranked workspace file search; selecting a result opens it in the workbench. */
+  fileProvider?: PaletteSearchProvider<PaletteFileResult>;
+  onSelectFile?(path: string): void;
+  /** Ranked Session search across titles, ids and workspace paths. */
+  sessionProvider?: PaletteSearchProvider<PaletteSessionResult>;
 }
 
 export function CommandPalette({
@@ -72,12 +83,23 @@ export function CommandPalette({
   context,
   recentThreads = [],
   onSelectThread,
+  fileProvider,
+  onSelectFile,
+  sessionProvider,
 }: CommandPaletteProps) {
   const { t } = useTranslation();
   const [query, setQuery] = useState("");
   const [recentIds, setRecentIds] = useState<string[]>(() =>
     readRecentCommandIds(),
   );
+  const [fileResults, setFileResults] = useState<PaletteFileResult[]>([]);
+  const [sessionResults, setSessionResults] = useState<PaletteSessionResult[]>(
+    [],
+  );
+  const [fileLoading, setFileLoading] = useState(false);
+  const [fileError, setFileError] = useState<string | null>(null);
+  const [selectedValue, setSelectedValue] = useState("");
+  const debouncedQuery = useDebouncedValue(query, 120);
   const commands = useMemo(() => resolveCommands(context), [context]);
   const byId = useMemo(
     () => new Map(commands.map((command) => [command.id, command])),
@@ -88,7 +110,90 @@ export function CommandPalette({
     if (!open) return;
     setQuery("");
     setRecentIds(readRecentCommandIds());
+    setFileResults([]);
+    setSessionResults([]);
+    setFileLoading(false);
+    setFileError(null);
+    setSelectedValue("");
   }, [open]);
+
+  // A new query starts with no stale selection; once ranked provider results
+  // land, select the top result so Enter opens it and arrows walk the list.
+  useEffect(() => {
+    setSelectedValue("");
+  }, [query]);
+
+  useEffect(() => {
+    if (!open || query.trim() === "") {
+      if (!open) setSelectedValue("");
+      return;
+    }
+    if (fileResults.length > 0) {
+      setSelectedValue(`palette-file:${fileResults[0].path}`);
+      return;
+    }
+    if (sessionResults.length > 0) {
+      setSelectedValue(`palette-session:${sessionResults[0].thread.id}`);
+    }
+  }, [fileResults, open, query, sessionResults]);
+
+  useEffect(() => {
+    if (!open) return;
+    const trimmed = debouncedQuery.trim();
+    if (!trimmed) {
+      setFileResults([]);
+      setSessionResults([]);
+      setFileLoading(false);
+      setFileError(null);
+      return;
+    }
+    let cancelled = false;
+    setFileError(null);
+    setFileLoading(Boolean(fileProvider));
+    const fileTask = fileProvider
+      ? Promise.resolve(fileProvider.search(trimmed))
+      : Promise.resolve([]);
+    const sessionTask = sessionProvider
+      ? Promise.resolve(sessionProvider.search(trimmed))
+      : Promise.resolve([]);
+    sessionTask
+      .then((results) => {
+        if (!cancelled) setSessionResults(results);
+      })
+      .catch(() => {
+        if (!cancelled) setSessionResults([]);
+      });
+    fileTask
+      .then((results) => {
+        if (cancelled) return;
+        setFileResults(results);
+        setFileLoading(false);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setFileResults([]);
+        setFileLoading(false);
+        setFileError(
+          t("commandPalette.fileUnavailable", "File index is unavailable."),
+        );
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, debouncedQuery, fileProvider, sessionProvider, t]);
+
+  // Provider rows are already filtered and ranked; keep their order stable
+  // while cmdk still fuzzy-filters the command registry as before.
+  const providerReady = debouncedQuery.trim() === query.trim();
+
+  const paletteFilter = useCallback(
+    (value: string, search: string, keywords?: string[]) => {
+      if (value.startsWith("palette-file:")) return 0.99;
+      if (value.startsWith("palette-session:")) return 0.98;
+      return defaultFilter(value, search, keywords);
+    },
+    [],
+  );
 
   if (!open) return null;
 
@@ -143,7 +248,13 @@ export function CommandPalette({
       closeOnBackdrop
       onClose={onClose}
     >
-      <Command className={styles.command} label={t("commandPalette.label", "Command palette")}>
+      <Command
+        className={styles.command}
+        label={t("commandPalette.label", "Command palette")}
+        filter={paletteFilter}
+        value={selectedValue}
+        onValueChange={setSelectedValue}
+      >
         <div className={styles.searchRow}>
           <Search size={16} aria-hidden="true" />
           <Command.Input
@@ -153,7 +264,7 @@ export function CommandPalette({
             className={styles.input}
             placeholder={t(
               "commandPalette.placeholder",
-              "Search actions, destinations and settings…",
+              "Search actions, files, Sessions and settings…",
             )}
             aria-label={t("commandPalette.search", "Search commands")}
           />
@@ -168,6 +279,70 @@ export function CommandPalette({
               )}
             </small>
           </Command.Empty>
+
+          {query.trim() !== "" && providerReady && fileProvider ? (
+            <Command.Group
+              heading={t("commandPalette.group.files", "Files")}
+              className={styles.group}
+              forceMount
+            >
+              {fileLoading ? (
+                <p className={styles.providerStatus} role="status">
+                  {t("commandPalette.filesLoading", "Searching files…")}
+                </p>
+              ) : null}
+              {fileError ? (
+                <p className={styles.providerStatus} role="status">
+                  {fileError}
+                </p>
+              ) : null}
+              {fileResults.map((result) => (
+                <Command.Item
+                  key={`file-${result.path}`}
+                  value={`palette-file:${result.path}`}
+                  forceMount
+                  className={styles.item}
+                  data-provider="file"
+                  onSelect={() => {
+                    onSelectFile?.(result.path);
+                    onClose();
+                  }}
+                >
+                  <span className={styles.itemTitle}>{result.path}</span>
+                  <span className={styles.hint}>
+                    {t("commandPalette.fileHint", "File")}
+                  </span>
+                </Command.Item>
+              ))}
+            </Command.Group>
+          ) : null}
+
+          {query.trim() !== "" && providerReady && sessionProvider ? (
+            <Command.Group
+              heading={t("commandPalette.group.sessions", "Sessions")}
+              className={styles.group}
+              forceMount
+            >
+              {sessionResults.map(({ thread }) => (
+                <Command.Item
+                  key={`session-${thread.id}`}
+                  value={`palette-session:${thread.id}`}
+                  forceMount
+                  className={styles.item}
+                  data-provider="session"
+                  onSelect={() => {
+                    onSelectThread?.(thread.id);
+                    onClose();
+                  }}
+                >
+                  <span className={styles.itemTitle}>{thread.title}</span>
+                  <span className={styles.hint}>
+                    {t("commandPalette.sessionHint", "Session")}
+                  </span>
+                </Command.Item>
+              ))}
+            </Command.Group>
+          ) : null}
 
           {showRecent ? (
             <Command.Group

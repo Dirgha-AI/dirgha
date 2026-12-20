@@ -37,6 +37,7 @@ const EXPECTED_DECLARED: readonly string[] = [
   "dictation/status",
   "dictation/transcribe",
   "directory/list",
+  "editor/complete",
   "event/replay",
   "file/list",
   "file/read",
@@ -44,6 +45,10 @@ const EXPECTED_DECLARED: readonly string[] = [
   "git/diff",
   "git/discard",
   "git/apply-hunk",
+  "git/branch/checkout",
+  "git/branch/list",
+  "git/pull-request/files",
+  "git/pull-request/list",
   "git/status",
   "git/worktree/create",
   "git/worktree/remove",
@@ -140,9 +145,12 @@ const EXPECTED_DECLARED: readonly string[] = [
 
 /** Declared methods the desktop UI does not call yet (sorted). */
 const EXPECTED_UNCALLED: readonly string[] = [
-  "artifact/list",
   "browser/proof/list",
   "browser/proof/read",
+  "git/branch/checkout",
+  "git/branch/list",
+  "git/pull-request/files",
+  "git/pull-request/list",
   "git/worktree/create",
   "git/worktree/remove",
   "hooks/approve",

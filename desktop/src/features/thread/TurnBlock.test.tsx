@@ -412,6 +412,22 @@ describe("TurnBlock", () => {
     expect(onOpenInspector).toHaveBeenCalledWith("details");
   });
 
+  it("shows a completed Goal's outcome on its deciding Turn with complete status", () => {
+    const complete: GoalOutcome = {
+      status: "complete",
+      reason: "Focused tests pass.",
+      source: "agent",
+      decidedByTurnId: turn.id,
+      decidedAt: "2026-07-23T01:10:00Z",
+      evidenceRefs: [],
+    };
+    renderTurn([run("test", 1, "npm test")], { goalOutcome: complete });
+
+    const card = screen.getByRole("region", { name: "Goal complete" });
+    expect(card.dataset.status).toBe("complete");
+    expect(card.textContent).toContain("Focused tests pass.");
+  });
+
   it("does not repeat a failed Turn's error as the outcome's reason", () => {
     // The stored reason is the error trimmed and bounded, so not always equal.
     renderTurn([run("test", 1, "npm test")], {

@@ -77,6 +77,9 @@ cost [today|week|all|ledger] [--json] Token spend from the audit log; ledger
   update [--check] [--yes]            Check for + install latest @dirgha/code
   telemetry <status|enable|...>      Anonymous usage opt-in (default: OFF)
   savvy <status|enable|disable>      Opt-in Savvy computer-use MCP (default: OFF)
+  browser-qa <run|approve|apply|push>
+                                      Real-browser journey QA, evidence,
+                                      regression tests, approval-gated fixes
   lsp <status|diagnostics|definition|references|code-actions|enable|disable>
                                       Opt-in language-server diagnostics and navigation
   monitor <triage|propose|approve|apply>
@@ -129,14 +132,19 @@ Options:
       --debug-timing                  Print startup/first-draw timing to stderr
       --print                         Non-interactive; text output
       --json                          NDJSON event output
+      --clean                         Safe mode: ignore user config, keys,
+                                      memory, hooks, skills; isolated home
+      --offline                       Refuse all network calls (same as
+                                      DIRGHA_OFFLINE=1)
   -h, --help                          This help
 
 Environment:
   DIRGHA_MODEL, DIRGHA_MAX_TURNS, DIRGHA_SHOW_THINKING
   DIRGHA_ANIMATIONS (1|0), DIRGHA_REDUCE_MOTION (1), DIRGHA_DEBUG_TIMING (1)
   DIRGHA_PROFILE, DIRGHA_LOKAHI_MODE, DIRGHA_LOKAHI_MANIFEST, DIRGHA_ARNIKO,
-  DIRGHA_GPU_MARKET, DIRGHA_ORG_POLICY, DIRGHA_SANDBOX_MODE, DIRGHA_LSP,
-  DIRGHA_SANDBOX_NETWORK (allow|deny), DIRGHA_OBSERVABILITY (1 = local spans),
+DIRGHA_GPU_MARKET, DIRGHA_ORG_POLICY, DIRGHA_SANDBOX_MODE,
+  DIRGHA_SANDBOX_NETWORK (allow|deny), DIRGHA_OFFLINE, DIRGHA_CLEAN,
+  DIRGHA_LSP, DIRGHA_OBSERVABILITY (1 = local spans),
   DIRGHA_OTEL_EXPORTER (file|console), DIRGHA_OTEL_SPANS_FILE
   NVIDIA_API_KEY, OPENROUTER_API_KEY, ANTHROPIC_API_KEY, OPENAI_API_KEY,
   GEMINI_API_KEY / GOOGLE_API_KEY

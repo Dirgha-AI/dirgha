@@ -12,7 +12,9 @@ import { agentCommand, agentsCommand } from "./agents.js";
 import { clearCommand } from "./clear.js";
 import { commandsCommand } from "./commands.js";
 import { compactCommand } from "./compact.js";
+import { computerSlashCommand } from "./computer.js";
 import { configCommand } from "./config.js";
+import { connectCommand } from "./connect.js";
 import { costCommand } from "./cost.js";
 import { exitCommand } from "./exit.js";
 import { exportCommand } from "./export.js";
@@ -80,10 +82,12 @@ export const builtinSlashCommands: SlashCommand[] = [
   updateCommand,
   upgradeCommand,
   configCommand,
+  connectCommand,
   exportCommand,
   fsCommand,
   mcpCommand,
   voiceSlashCommand,
+  computerSlashCommand,
 ];
 
 // Wire /help so it can introspect the full list without a circular import.
@@ -97,7 +101,9 @@ export {
   clearCommand,
   commandsCommand,
   compactCommand,
+  computerSlashCommand,
   configCommand,
+  connectCommand,
   costCommand,
   exitCommand,
   exportCommand,

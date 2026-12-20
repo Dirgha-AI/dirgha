@@ -139,6 +139,13 @@
   color: var(--text-tertiary);
 }
 
+.providerStatus {
+  margin: 0;
+  padding: 6px 10px;
+  color: var(--text-tertiary);
+  font: var(--text-2xs) var(--font-mono);
+}
+
 .empty {
   display: flex;
   flex-direction: column;

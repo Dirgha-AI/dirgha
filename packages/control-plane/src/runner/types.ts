@@ -25,6 +25,9 @@ export interface AutomationRunDto {
   nextAttemptAt: string | null;
   checkpointSeq: number;
   checkpoint: unknown;
+  maxRuntimeMs?: number;
+  deadlineAt?: string | null;
+  scheduledFor?: string | null;
   updatedAt: string | null;
   waitResult?: unknown;
 }
@@ -179,6 +182,7 @@ export interface RunnerApi {
   claim(req: {
     owner: string;
     leaseMs: number;
+    maxRuntimeMs?: number;
     capabilities?: string[];
     runnerId?: string;
   }): Promise<{ run: AutomationRunDto | null; leaseToken?: string }>;
@@ -240,6 +244,8 @@ export interface RunnerConfig {
   leaseMs?: number;
   heartbeatIntervalMs?: number;
   pollIntervalMs?: number;
+  /** Requested per-run max runtime budget in ms; server default applies if omitted. */
+  maxRuntimeMs?: number;
   autoRegister?: boolean;
   signal?: AbortSignal;
   /** Capabilities this runner declares for registration and claim matching (default `["automations"]`). */

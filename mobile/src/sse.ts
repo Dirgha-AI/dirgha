@@ -99,7 +99,7 @@ function payloadCursor(data: string): string | null {
   return null;
 }
 
-/** Cursor for Last-Event-ID: event id, then explicit cursor, then payload. */
+/** Resume cursor for Last-Event-ID: event id, then explicit cursor, then payload. */
 export function sseEventCursor(event: SseEvent): string | null {
   if (typeof event.id === "string" && event.id.length > 0) return event.id;
   if (typeof event.cursor === "string" && event.cursor.length > 0) return event.cursor;

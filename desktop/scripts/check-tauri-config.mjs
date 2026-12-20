@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { access, readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
@@ -46,13 +46,181 @@ for (let index = 2; index < process.argv.length; index += 1) {
   }
 }
 
-const [baseConfig, capability, ...overlayConfigs] = await Promise.all([
+const [
+  baseConfig,
+  packageJson,
+  cargoManifest,
+  capability,
+  macosConfig,
+  linuxConfig,
+  windowsConfig,
+  ...overlayConfigs
+] = await Promise.all([
   readJson(resolve(tauriRoot, "tauri.conf.json")),
+  readJson(resolve(desktopRoot, "package.json")),
+  readFile(resolve(tauriRoot, "Cargo.toml"), "utf8"),
   readJson(resolve(tauriRoot, "capabilities", "main.json")),
+  readJson(resolve(tauriRoot, "tauri.macos.conf.json")),
+  readJson(resolve(tauriRoot, "tauri.linux.conf.json")),
+  readJson(resolve(tauriRoot, "tauri.windows.conf.json")),
   ...overlays.map(readJson),
 ]);
-const config = overlayConfigs.reduce(mergeConfig, baseConfig);
 
+// --- Identity and version alignment ---------------------------------------
+if (baseConfig.productName !== "Dirgha") {
+  fail(`productName must be "Dirgha", got ${JSON.stringify(baseConfig.productName)}`);
+}
+if (baseConfig.identifier !== "ai.dirgha.desktop") {
+  fail(`identifier must be "ai.dirgha.desktop", got ${JSON.stringify(baseConfig.identifier)}`);
+}
+const cargoVersion = cargoManifest.match(/^\s*version\s*=\s*"([^"]+)"\s*$/m)?.[1];
+if (!packageJson.version || baseConfig.version !== packageJson.version) {
+  fail(
+    `tauri.conf.json version (${baseConfig.version}) must match desktop/package.json (${packageJson.version})`,
+  );
+}
+if (cargoVersion !== packageJson.version) {
+  fail(
+    `desktop/src-tauri/Cargo.toml version (${cargoVersion ?? "missing"}) must match desktop/package.json (${packageJson.version})`,
+  );
+}
+
+// --- Icons ----------------------------------------------------------------
+const icons = baseConfig.bundle?.icon;
+if (!Array.isArray(icons) || icons.length === 0) {
+  fail("bundle.icon must list the packaged application icons");
+}
+for (const requiredIcon of [
+  "icons/32x32.png",
+  "icons/128x128.png",
+  "icons/128x128@2x.png",
+  "icons/icon.icns",
+  "icons/icon.ico",
+]) {
+  if (!icons.includes(requiredIcon)) {
+    fail(`bundle.icon is missing ${requiredIcon}`);
+  }
+}
+for (const icon of icons) {
+  if (typeof icon !== "string" || icon.includes("..")) {
+    fail(`bundle.icon entries must be relative paths inside src-tauri: ${icon}`);
+  }
+  try {
+    await access(resolve(tauriRoot, icon));
+  } catch {
+    fail(`bundle.icon file does not exist: ${icon}`);
+  }
+}
+
+// --- Per-platform bundle targets ------------------------------------------
+const platformTargets = [
+  ["macos", macosConfig, ["dmg"], ["dmg", "app"]],
+  ["linux", linuxConfig, ["appimage"], ["appimage", "deb", "rpm"]],
+  ["windows", windowsConfig, ["nsis"], ["msi", "nsis"]],
+];
+for (const [platform, config, required, allowed] of platformTargets) {
+  const targets = config?.bundle?.targets;
+  if (!Array.isArray(targets) || targets.length === 0) {
+    fail(`tauri.${platform}.conf.json must declare bundle.targets`);
+  }
+  for (const target of targets) {
+    if (!allowed.includes(target)) {
+      fail(`tauri.${platform}.conf.json has unsupported target ${target}`);
+    }
+  }
+  for (const target of required) {
+    if (!targets.includes(target)) {
+      fail(`tauri.${platform}.conf.json must include target ${target}`);
+    }
+  }
+}
+
+// --- Webview CSP ----------------------------------------------------------
+const security = baseConfig.app?.security;
+if (!isRecord(security)) fail("app.security must be an object");
+if (
+  !Array.isArray(security.capabilities) ||
+  security.capabilities.length !== 1 ||
+  security.capabilities[0] !== "main"
+) {
+  fail('app.security.capabilities must be exactly ["main"]');
+}
+for (const field of ["csp", "devCsp"]) {
+  const csp = security[field];
+  if (typeof csp !== "string" || csp.trim() === "") {
+    fail(`app.security.${field} must be a non-empty CSP string`);
+  }
+  for (const directive of [
+    "default-src 'self'",
+    "script-src 'self'",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "frame-ancestors 'none'",
+    "form-action 'self'",
+  ]) {
+    if (!csp.includes(directive)) {
+      fail(`app.security.${field} is missing directive: ${directive}`);
+    }
+  }
+  if (/unsafe-eval/.test(csp)) {
+    fail(`app.security.${field} must not allow 'unsafe-eval'`);
+  }
+}
+
+// --- Capabilities least privilege -----------------------------------------
+if (capability.identifier !== "main") {
+  fail(`main capability identifier must be "main"`);
+}
+if (
+  !Array.isArray(capability.windows) ||
+  capability.windows.length !== 1 ||
+  capability.windows[0] !== "main"
+) {
+  fail('main capability must target exactly the ["main"] window');
+}
+const allowedPermissions = new Set([
+  "core:default",
+  "dialog:allow-open",
+  "dialog:allow-confirm",
+  "process:allow-restart",
+  "updater:allow-check",
+  "updater:allow-download-and-install",
+]);
+const permissions = new Set(capability.permissions ?? []);
+for (const required of [
+  "dialog:allow-open",
+  "dialog:allow-confirm",
+  "process:allow-restart",
+  "updater:allow-check",
+  "updater:allow-download-and-install",
+]) {
+  if (!permissions.has(required)) {
+    fail(`main capability is missing ${required}`);
+  }
+}
+for (const permission of permissions) {
+  if (!allowedPermissions.has(permission)) {
+    fail(`main capability permission is not in the least-privilege allowlist: ${permission}`);
+  }
+}
+
+// --- Updater configuration ------------------------------------------------
+const baseUpdater = baseConfig.plugins?.updater;
+if (!isRecord(baseUpdater)) {
+  fail(
+    "plugins.updater must be an object; the updater plugin panics at startup when it receives null",
+  );
+}
+// The checked-in config is a placeholder only: release builds overlay a real
+// pubkey and endpoint via create-release-config.py. No fake URL may live here.
+if (typeof baseUpdater.pubkey !== "string" || baseUpdater.pubkey !== "") {
+  fail("checked-in plugins.updater.pubkey must be an empty placeholder");
+}
+if (!Array.isArray(baseUpdater.endpoints) || baseUpdater.endpoints.length !== 0) {
+  fail("checked-in plugins.updater.endpoints must be empty; release config supplies it");
+}
+
+const config = overlayConfigs.reduce(mergeConfig, baseConfig);
 const updater = config.plugins?.updater;
 if (!isRecord(updater)) {
   fail(
@@ -98,17 +266,6 @@ for (const unsafeFlag of [
 ]) {
   if (updater[unsafeFlag] === true) {
     fail(`plugins.updater.${unsafeFlag} must not be enabled`);
-  }
-}
-
-const permissions = new Set(capability.permissions ?? []);
-for (const required of [
-  "updater:allow-check",
-  "updater:allow-download-and-install",
-  "process:allow-restart",
-]) {
-  if (!permissions.has(required)) {
-    fail(`main capability is missing ${required}`);
   }
 }
 

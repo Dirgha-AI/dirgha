@@ -8,7 +8,7 @@
 import { randomUUID } from "node:crypto";
 import { registerSession, closeSession } from "../state/index.js";
 import { createInterface, emitKeypressEvents } from "node:readline";
-import type { Message, UsageTotal, Provider } from "../kernel/types.js";
+import type { Message, UsageTotal, Provider, ApprovalBus } from "../kernel/types.js";
 import { createEventStream } from "../kernel/event-stream.js";
 import { appendAudit } from "../audit/writer.js";
 import { runAgentLoop } from "../kernel/agent-loop.js";
@@ -18,8 +18,12 @@ import { createToolExecutor } from "../tools/exec.js";
 import { createRuntimePermissionEngine } from "../safety/lokahi-runtime.js";
 import { resolveSandboxPolicy } from "../safety/sandbox/policy.js";
 import { renderStreamingEvents } from "../tui/renderer.js";
+import { renderStatusBar } from "../tui/status-bar.js";
+import { createUsageMeter } from "../tui/usage-meter.js";
+import { createNotificationSound } from "../tui/notification-sound.js";
 import { getTheme, style, type Theme, type ThemeName } from "../tui/theme.js";
 import { createTuiApprovalBus } from "../tui/approval.js";
+import { createModeAwareApprovalBus } from "../safety/permission-modes.js";
 import type { SessionStore, Session } from "../context/session.js";
 import { maybeCompact, manualCompact } from "../context/compaction.js";
 import { ProgressLedgerTracker } from "../context/progress-ledger.js";
@@ -35,6 +39,7 @@ import {
   registerBuiltinSlashCommands,
   type SlashContext,
 } from "./slash.js";
+import { renderCoreReplHelp } from "./slash/core-help.js";
 import type { DirghaConfig } from "./config.js";
 import {
   loadToken,
@@ -88,9 +93,30 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
   const events = createEventStream();
   const slash = createDefaultSlashRegistry();
   await registerBuiltinSlashCommands(slash);
-  const approvalBus = createTuiApprovalBus(
-    new Set(opts.config.autoApproveTools),
-  );
+  const approvalBus = createModeAwareApprovalBus({
+    getMode: () => currentMode,
+    override: opts.config.permissionMode,
+    inner: createTuiApprovalBus(new Set(opts.config.autoApproveTools), {
+      sound: createNotificationSound({ enabled: opts.config.soundAlerts === true }),
+    }),
+    cwd: opts.cwd,
+    onWarning: (msg) => process.stderr.write(`\n${msg}\n`),
+    audit: (entry) => {
+      void appendAudit({
+        kind: entry.kind,
+        actor: sessionId,
+        summary: `${entry.mode} ${entry.tool} ${entry.decision} (${entry.ruleClass})`,
+        mode: entry.mode,
+        tool: entry.tool,
+        action: entry.action,
+        target: entry.target,
+        ruleClass: entry.ruleClass,
+        decision: entry.decision,
+        reason: entry.reason,
+        ts: entry.ts,
+      });
+    },
+  });
   const render = renderStreamingEvents({
     showThinking: opts.config.showThinking,
   });
@@ -131,6 +157,9 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
     }
   });
   let currentMode: Mode = await resolveMode();
+  // A persisted YOLO mode counts as the session opt-in: confirm it once so
+  // the permission controller allows calls, and surface the warning.
+  if (currentMode === "yolo") approvalBus.controller.confirmYolo();
   let currentThemeName: ThemeName =
     (opts.config.theme as ThemeName | undefined) ?? "readable";
   let currentTheme: Theme = getTheme(currentThemeName);
@@ -348,6 +377,7 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
         const ctx = buildSlashCtx({
           session,
           opts,
+          approvalBus,
           modelRef: {
             get model() {
               return currentModel;
@@ -377,6 +407,7 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
             },
             set mode(v) {
               currentMode = v;
+              approvalBus.setMode(v);
             },
           },
           themeRef: {
@@ -493,6 +524,12 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
       // immediately and sigintHandler (the abort) never has a chance to run.
       process.removeListener("SIGINT", gracefulShutdown);
       process.once("SIGINT", sigintHandler);
+      // Per-turn usage meter: TPS and context-% are measured from the
+      // same event stream the renderer consumes, with a real clock.
+      const turnMeter = createUsageMeter({
+        contextWindow: contextWindowFor(currentModel),
+      });
+      const unsubscribeMeter = events.subscribe((ev) => turnMeter.observe(ev));
       try {
         const result = await runAgentLoop({
           sessionId,
@@ -556,6 +593,25 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
             message: msg,
           });
         }
+        const turnUsage = turnMeter.lastTurn();
+        if (turnUsage) {
+          process.stdout.write(
+            renderStatusBar(
+              {
+                model: currentModel,
+                sessionId,
+                turn: turnUsage.turn,
+                usage: totals,
+                turnMetrics: {
+                  outputTokens: turnUsage.outputTokens,
+                  tokensPerSecond: turnUsage.tokensPerSecond,
+                  contextPercent: turnUsage.contextPercent,
+                },
+              },
+              process.stdout.columns ?? 80,
+            ) + "\n",
+          );
+        }
       } catch (err) {
         process.stdout.write(
           style(
@@ -564,6 +620,7 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
           ),
         );
       } finally {
+        unsubscribeMeter();
         // Remove sigintHandler if the turn finished before the user pressed
         // Ctrl+C (if SIGINT fired it already removed itself via `once`).
         process.removeListener("SIGINT", sigintHandler);
@@ -584,6 +641,7 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
 interface SlashCtxArgs {
   session: Session;
   opts: InteractiveOptions;
+  approvalBus: ApprovalBus;
   modelRef: { model: string };
   totals: UsageTotal;
   clearHistory: () => void;
@@ -623,28 +681,7 @@ function buildSlashCtx(a: SlashCtxArgs): SlashContext {
       void persistModelSwitch(a.session, from, value).catch(() => undefined);
     },
     showHelp(): string {
-      return [
-        "Slash commands:",
-        "  /help              Show this message",
-        "  /model [id]        Show or switch model",
-        "  /mode [plan|act|verify]  Change execution mode",
-        "  /theme [dark|light|none]  Change TUI theme",
-        "  /compact           Manually compact history",
-        "  /clear             Clear transcript (keeps session on disk)",
-        "  /session list      List saved sessions",
-        "  /session tree      Show the session lineage tree",
-        "  /session jump <n|id>  Load a session from the tree",
-        "  /session load <id> Load a session",
-        "  /session branch <name>  Branch current session with a summary",
-        "  /skills            List skills available for this turn",
-        "  /learn             Distill a reusable skill from this session",
-        "  /curator           Prune/merge memory entries (dry-run preview)",
-        "  /cost              Show cumulative usage",
-        "  /login             Sign in via device-code flow",
-        "  /account           Show billing tier, balance, limits",
-        "  /upgrade           Upgrade to a paid tier",
-        "  /exit, /quit       Exit",
-      ].join("\n");
+      return renderCoreReplHelp();
     },
     async compact(): Promise<string> {
       return a.compactHistory();
@@ -771,6 +808,9 @@ function buildSlashCtx(a: SlashCtxArgs): SlashContext {
     },
     getSummaryModel(): string {
       return a.summaryModel;
+    },
+    getApprovalBus(): ApprovalBus {
+      return a.approvalBus;
     },
     submitPrompt(prompt: string): void {
       a.submit(prompt);
