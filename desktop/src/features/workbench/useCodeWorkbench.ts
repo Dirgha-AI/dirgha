@@ -377,18 +377,22 @@ export function useCodeWorkbench(
           action,
         });
         if (activeThreadId.current !== threadId) return;
-        setState((current) => {
-          const matchesOpenFile = current.file?.path === result.file.path;
-          return {
-            ...current,
-            loading: false,
-            file: matchesOpenFile ? result.file : current.file,
-            draft:
-              matchesOpenFile && current.draft === current.file?.content
-                ? result.file.content
-                : current.draft,
-          };
-        });
+        setState((current) => ({
+          ...current,
+          loading: false,
+          tabs: current.tabs.map((tab) =>
+            tab.path === result.file.path
+              ? {
+                  ...tab,
+                  file: result.file,
+                  draft:
+                    tab.draft === tab.file.content
+                      ? result.file.content
+                      : tab.draft,
+                }
+              : tab,
+          ),
+        }));
         await refresh();
       } catch (error) {
         if (activeThreadId.current !== threadId) return;

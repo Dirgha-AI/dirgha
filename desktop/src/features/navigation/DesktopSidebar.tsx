@@ -3,6 +3,7 @@ import {
   ChevronRight,
   Cable,
   Building2,
+  BookOpen,
   FlaskConical,
   Folder,
   FolderClock,
@@ -353,6 +354,14 @@ export function DesktopSidebar({
         >
           <Inbox size={16} />
           {t("sidebar.agents", "Agent inbox")}
+        </button>
+        <button
+          type="button"
+          data-active={destination === "wiki"}
+          onClick={() => onDestination("wiki")}
+        >
+          <BookOpen size={16} />
+          {t("sidebar.wiki", "Repo wiki")}
         </button>
         <button
           type="button"

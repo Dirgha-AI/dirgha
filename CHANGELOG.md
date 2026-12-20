@@ -4,6 +4,33 @@
 
 ### Added
 
+- Desktop composer pending queue with steering (peer parity with the terminal
+  prompt queue): while a Turn runs, further messages are kept in a pending
+  list above the composer instead of being dropped or interleaved, with
+  edit, reorder (buttons or Alt+Arrow), cancel, and "try again" after a
+  failed delivery. Steering delivers one queued message into the running
+  Turn through `turn/steer` and is offered only when the app server's
+  `initialize` capabilities advertise mid-Turn input; otherwise the action is
+  disabled with the reason written next to it. The queue is per Session,
+  survives reloads, is optimistic, and only leaves the list once the runtime
+  accepted the message, so a failed send keeps the text and its idempotency
+  key. A restored queue stays parked until the next Turn ends or the user
+  sends explicitly.
+
+- **Desktop multi-window lifecycle (DESK-27):** `WindowLifecycle` opens one
+  window per Session/file and focuses the window already showing that target
+  instead of duplicating it, confirms unsaved state before closing, and
+  quits or keeps Dirgha running when the last window closes (setting,
+  default keep). Window layout — target, bounds, maximized, display, active
+  window — is persisted as one versioned snapshot and restored against the
+  current displays, falling back to a fresh home window on missing or corrupt
+  state. OS/window/dialog/quit operations sit behind an injected
+  `WindowPlatform`: a Tauri v2 adapter with lazy imports and a single-window
+  web adapter that degrades with an explicit reason. Settings > General
+  gains a Windows card (open/focus/close, new window, last-window behavior)
+  tested at 320/768/1440. No new runtime dependencies; details in
+  `docs/release/desktop-window-lifecycle.md`.
+
 - **Desktop telemetry consent (DESK-31):** the shell can report a closed,
   anonymous event list — off by default, opt-in only, and revocable at any
   time. A first-run dialog and a Settings → General "Usage data" card list
@@ -62,6 +89,19 @@
   shows the reason and disables the controls. The renderer never installs,
   imports or executes extension code.
 
+- Desktop Repo Wiki panel: a new "Repo wiki" destination renders the
+  documentation written by `dirgha wiki build` (`.dirgha/wiki/wiki.json`,
+  schema version 1) as a navigable tree of pages, directories and headings,
+  with search over pages/headings/source paths, sanitized markdown
+  (`react-markdown` with `skipHtml`, no raw HTML, unsafe URL schemes and remote
+  images dropped) and source-file links that open through the platform file
+  opener. The panel reads the artifact through the existing `file/read`
+  app-server method via an injectable `WikiClient`; it fails closed with an
+  honest `missing` state when no wiki exists and an `offline` state (with
+  reason, code and retry) when the artifact is unreadable, oversized or from an
+  unsupported schema. Checked at 320/768/1440 px. Contract and limits in
+  `docs/release/desktop-repo-wiki-panel.md`.
+
 - CLI project knowledge surfaces under `<repo>/.dirgha/`:
   - `dirgha wiki build [--json]` writes a deterministic `.dirgha/wiki/`
     module map, architecture summary (entry points + static import edges),
@@ -110,6 +150,12 @@
   `desktop/src/features/auth/`, docs in `docs/release/desktop-sso-oidc.md`.
 
 ### Fixed
+
+- Green baseline: aligned root `typescript` to `^6.0.3` (lockfile updated) so
+  `typescript-eslint@8.76.0`'s `<6.1.0` peer range resolves and `npm ci`
+  succeeds in CLI CI, and fixed the desktop TypeScript baseline (complete
+  Avatar computer label maps, tab-aware hunk updates in `useCodeWorkbench`,
+  and complete `CodeWorkbenchController` test mock).
 
 - Desktop Settings Savvy card now reads and writes the CLI's real
   `savvy.enabled` preference in `~/.dirgha/config.json` through two new local
@@ -1116,6 +1162,44 @@ Permission-rule and mode-enforcement hardening slice.
   keyboard/a11y and screenshot-width checks.
 - Root and package TypeScript checks pass; capture script reports zero axe
   violations (0 serious/critical) and no horizontal overflow at all widths.
+
+## [Unreleased]
+
+CLI evidence hardening: automated proof for streaming render, approval
+prompts, permission modes, slash discovery, usage meters, terminal themes
+and sound alerts. Evidence artifacts live in `docs/validation/evidence/cli/`
+(see `docs/validation/cli-evidence.md`).
+
+### Added
+
+- Permission postures beyond the execution mode: `auto-accept` (reads and
+  in-workspace writes run; shell/network/outside-workspace still ask) and
+  `classifier` (rule-class based, destructive commands refused), alongside
+  `default`, `plan` and `yolo`. Selectable with `permissionMode` in config or
+  `DIRGHA_PERMISSION_MODE`. YOLO keeps a session confirmation flag and emits a
+  warning when confirmed. Decisions are mirrored to the audit log.
+- Per-turn usage meter (`src/tui/usage-meter.ts`) measuring output tokens,
+  tokens/second with an injectable clock, and context-window percentage; the
+  status bar renders `+N tok · N tok/s · ctx N%` after each turn.
+- Terminal-derived theming (`src/tui/terminal-theme.ts`): colour depth and
+  light/dark background from the environment, plus a theme-file watcher with
+  injectable watch factory/loader for live reload.
+- Notification sound alerts (`src/tui/notification-sound.ts`) behind an
+  injectable audio sink, a host-audio probe and an opt-in `soundAlerts`
+  setting (`DIRGHA_SOUND=on|off`); approval prompts and resolutions can ring
+  the terminal bell.
+
+### Fixed
+
+- The readline approval prompt's advertised `d = deny-all` now persists for
+  the session instead of only denying the current request.
+- The REPL core help block is generated from `src/cli/slash/core-help.ts`,
+  so it can no longer drift from the slash registry.
+
+### Verified
+
+- CLI evidence suites (7 files, 34 tests) and the existing TUI suites
+  (approval, theme, render, jitter, smoke) pass; `tsc --noEmit` is clean.
 
 ## [2.2.3] - 2026-12-19
 

@@ -20,6 +20,7 @@ import { ServiceCard } from "./ServiceCard";
 import { UpdatesCard } from "./UpdatesCard";
 import styles from "../../management/ManagementWorkspace.module.css";
 import { TelemetrySettingsCard } from "../../telemetry/TelemetrySettingsCard";
+import { WindowsCard } from "../../windows/WindowsCard";
 
 export function GeneralSection(props: SettingsSectionProps) {
   const { runtime, project, settings, busy, scope, onUpdate } = props;
@@ -36,6 +37,7 @@ export function GeneralSection(props: SettingsSectionProps) {
       <AppearanceSettings />
       <SavvySettings runtime={runtime} />
       <ServiceCard runtime={runtime} />
+      <WindowsCard />
       <UpdatesCard runtime={runtime} />
       <TelemetrySettingsCard />
       <DiagnosticsCard runtime={runtime} project={project} />

@@ -127,6 +127,20 @@ export interface DirghaConfig {
    */
   mode?: "plan" | "act" | "yolo" | "verify" | "ask";
   /**
+   * Permission posture layered on top of the execution mode (not used
+   * when the mode is plan or yolo, which have their own posture).
+   *   default      read-only actions run, everything else asks.
+   *   auto-accept  reads + in-workspace writes run; shell/network ask.
+   *   classifier   rule-class based (destructive commands are refused).
+   * Set via config or DIRGHA_PERMISSION_MODE.
+   */
+  permissionMode?: "default" | "auto-accept" | "classifier";
+  /**
+   * Play a terminal bell when an approval prompt appears or is answered.
+   * Off by default; also silent on hosts without audio output.
+   */
+  soundAlerts?: boolean;
+  /**
    * When true (default), the top-K most relevant KB articles from
    * ~/.dirgha/knowledge/ are injected into the system prompt on each
    * turn based on the user's input. Set to false to opt out.
@@ -279,6 +293,8 @@ export const DEFAULT_CONFIG: DirghaConfig = {
   alternateBuffer: false,
   sandbox: "off",
   sandboxNetworkAllowed: false,
+  permissionMode: "default",
+  soundAlerts: false,
   profile: "developer",
   modules: structuredClone(DEFAULT_MODULES_CONFIG),
   memory: { writes: false, redact: true },
@@ -506,6 +522,16 @@ function readEnvOverrides(): Partial<DirghaConfig> {
   ) {
     out.sandbox = sandboxEnv;
   }
+  const permissionEnv = process.env.DIRGHA_PERMISSION_MODE;
+  if (
+    permissionEnv === "default" ||
+    permissionEnv === "auto-accept" ||
+    permissionEnv === "classifier"
+  ) {
+    out.permissionMode = permissionEnv;
+  }
+  if (process.env.DIRGHA_SOUND === "on") out.soundAlerts = true;
+  if (process.env.DIRGHA_SOUND === "off") out.soundAlerts = false;
   // DIRGHA_SANDBOX_NETWORK: allow|deny (plus true/false/1/0). Anything
   // unrecognised leaves the field unset so resolution defaults to deny.
   const sandboxNetEnv = process.env.DIRGHA_SANDBOX_NETWORK?.trim().toLowerCase();
