@@ -9,6 +9,7 @@ export type DesktopDestination =
   | "automations"
   | "skills"
   | "plugins"
+  | "extensions"
   | "mcp"
   | "agents"
   | "science"

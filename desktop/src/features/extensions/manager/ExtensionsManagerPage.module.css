@@ -1,0 +1,235 @@
+/* Extensions manager — installed rows, the enable toggle and the install form.
+ * Page chrome comes from ManagementWorkspace.module.css; this file only owns
+ * what is specific to the list. */
+
+.list {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 18px;
+  padding: 16px 18px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+}
+
+.row[data-failed="true"] {
+  border-color: color-mix(in srgb, var(--danger) 28%, var(--border-subtle));
+}
+
+/* A narrow window stacks the actions under the description so nothing is
+ * clipped when the shell is 320px wide. */
+.row[data-narrow="true"] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.rowMain {
+  display: grid;
+  min-width: 0;
+  gap: 7px;
+}
+
+.rowMain > p {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.rowTitle {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.rowTitle strong {
+  color: var(--text-primary);
+  font-size: var(--text-base);
+  font-weight: var(--weight-semibold);
+  overflow-wrap: anywhere;
+}
+
+.version {
+  color: var(--text-tertiary);
+  font: var(--text-xs) var(--font-mono);
+}
+
+.updateBadge {
+  padding: 2px 8px;
+  border: 1px solid color-mix(in srgb, var(--attention) 30%, var(--border-subtle));
+  border-radius: var(--radius-pill);
+  background: var(--attention-soft);
+  color: var(--attention);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-medium);
+}
+
+.capabilities {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.capabilities li {
+  padding: 2px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  color: var(--text-tertiary);
+  font-size: var(--text-2xs);
+}
+
+.noCapabilities {
+  margin: 0;
+  color: var(--text-tertiary);
+  font-size: var(--text-2xs);
+}
+
+.rowActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.rowActions button {
+  display: inline-flex;
+  min-height: 32px;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 11px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-xs);
+  background: var(--surface-raised);
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+}
+
+.rowActions button:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.rowActions button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.dangerButton {
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--border-strong)) !important;
+  color: var(--danger) !important;
+}
+
+/* The toggle is a switch: role="switch" in the DOM, a track and knob here. */
+.toggle {
+  gap: 8px;
+  border-color: transparent !important;
+  background: transparent !important;
+}
+
+.toggleTrack {
+  position: relative;
+  display: inline-block;
+  width: 34px;
+  height: 19px;
+  flex: none;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background: var(--surface-sunken, var(--surface-raised));
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.toggleTrack::after {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: var(--text-tertiary);
+  content: "";
+  transition: transform 120ms ease, background 120ms ease;
+}
+
+.toggle[data-on="true"] .toggleTrack {
+  border-color: var(--signal);
+  background: color-mix(in srgb, var(--signal) 22%, transparent);
+}
+
+.toggle[data-on="true"] .toggleTrack::after {
+  background: var(--signal);
+  transform: translateX(15px);
+}
+
+.toggleText {
+  color: var(--text-tertiary);
+  font-size: var(--text-2xs);
+}
+
+.fileField,
+.manifestField {
+  display: grid;
+  gap: 6px;
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+}
+
+.fileField input {
+  min-height: 34px;
+  padding: 6px 8px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+}
+
+.manifestField textarea {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-code);
+  color: var(--text-primary);
+  font: var(--text-xs)/1.6 var(--font-mono);
+  resize: vertical;
+}
+
+.manifestField textarea:focus,
+.fileField input:focus {
+  border-color: var(--border-emphasis);
+  outline: none;
+}
+
+@media (max-width: 720px) {
+  .row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .rowActions {
+    justify-content: flex-start;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toggleTrack,
+  .toggleTrack::after {
+    transition: none;
+  }
+}
