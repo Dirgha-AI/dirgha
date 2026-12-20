@@ -158,6 +158,29 @@ export interface ControlPlaneIdentity {
   workspaces: ControlPlaneWorkspace[];
 }
 
+/** One paired device from `GET /api/v1/workspaces/:id/devices`. */
+export interface ControlPlaneDevice {
+  id: string;
+  workspaceId: string;
+  hostname: string;
+  platform: string;
+  repo: string | null;
+  branch: string | null;
+  lastSeenAt: string | null;
+}
+
+/** One API token from `GET /api/v1/workspaces/:id/tokens`; never the hash. */
+export interface ControlPlaneApiToken {
+  id: string;
+  workspaceId: string;
+  name: string;
+  tokenPrefix: string;
+  role: string;
+  createdAt: string;
+  lastUsedAt: string | null;
+  revokedAt: string | null;
+}
+
 export interface HealthResponse {
   status: string;
   service: string;
@@ -1247,5 +1270,37 @@ export function asAutomationDto(value: unknown): AutomationDto | null {
       typeof value.lastRunAt === "string" && value.lastRunAt.length > 0 ? value.lastRunAt : null,
     nextRunAt:
       typeof value.nextRunAt === "string" && value.nextRunAt.length > 0 ? value.nextRunAt : null,
+  };
+}
+
+export function asDevice(value: unknown): ControlPlaneDevice | null {
+  if (!isRecord(value)) return null;
+  if (typeof value.id !== "string" || value.id.length === 0) return null;
+  if (typeof value.hostname !== "string" || value.hostname.length === 0) return null;
+  return {
+    id: value.id,
+    workspaceId: asString(value.workspaceId),
+    hostname: value.hostname,
+    platform: asString(value.platform),
+    repo: typeof value.repo === "string" ? value.repo : null,
+    branch: typeof value.branch === "string" ? value.branch : null,
+    lastSeenAt: typeof value.lastSeenAt === "string" ? value.lastSeenAt : null,
+  };
+}
+
+export function asApiToken(value: unknown): ControlPlaneApiToken | null {
+  if (!isRecord(value)) return null;
+  if (typeof value.id !== "string" || value.id.length === 0) return null;
+  if (typeof value.name !== "string" || value.name.length === 0) return null;
+  if (typeof value.tokenPrefix !== "string" || value.tokenPrefix.length === 0) return null;
+  return {
+    id: value.id,
+    workspaceId: asString(value.workspaceId),
+    name: value.name,
+    tokenPrefix: value.tokenPrefix,
+    role: asString(value.role),
+    createdAt: asString(value.createdAt),
+    lastUsedAt: typeof value.lastUsedAt === "string" ? value.lastUsedAt : null,
+    revokedAt: typeof value.revokedAt === "string" ? value.revokedAt : null,
   };
 }
