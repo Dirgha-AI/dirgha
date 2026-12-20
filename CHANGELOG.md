@@ -27,6 +27,22 @@
 
 ### Changed
 
+- Aligned the Savvy surface bridge (`src/savvy/`) with the engine's real local
+  task API (Dirgha-AI/savvy#21, `docs/task-api.md`). The HTTP adapter now
+  speaks the documented `/task/...` routes (`start`, `status`, `pause`,
+  `resume`, `stop`, `inject`, `respond`, `request-input`, `events`,
+  `events/stream`, `screenshots`, `action`, `approval`) with strict
+  snake_case request bodies, tolerant reads, 0600 token-file auth re-read per
+  request, loopback-only binding, `Last-Event-ID` SSE resume and typed engine
+  error codes (`unauthorized`, `invalid_token_file`, `task_not_found`,
+  `task_exists`, `invalid_transition`, `approval_required`, `gate_block`,
+  `screenshot_unsupported`, …). The process adapter uses the real CLI flags
+  (`task start --goal`, `--task-id`, `--message`, `--request-id`) and maps
+  the engine's JSON stderr codes. `src/savvy/__tests__/contract.test.ts` pins
+  the TS route table and error-code union to a fixture copied from
+  `docs/task-api.md`, and `docs/savvy/SURFACES.md` now states the honest
+  limits (dry-run default, metadata-only screenshots, process-local
+  approvals, `target` validated locally).
 - Neutralised competitor names in shipped Dirgha-authored paths to satisfy the
   neutral-name release gate (`scripts/release/check-competitor-names.mjs`):
   rewrote product references in Rust doc comments (`crates/dirgha-core/src/host.rs`,
