@@ -17,6 +17,13 @@ import {
   extractRelayHttpArtifact,
   type RelayBriefLeg,
 } from "../avatars/relay-brief.ts";
+import {
+  resolveRunnerSandboxPolicy,
+  selectRunnerSandbox,
+  type RunnerSandboxAdapter,
+  type RunnerSandboxMode,
+  type RunnerSandboxPolicy,
+} from "./sandbox.ts";
 
 export interface CheckpointCallback {
   (state: unknown): Promise<void>;
@@ -195,6 +202,8 @@ function relayBriefFrom(relay: RelayLegContext): RelayBriefLeg {
     baseScore: relay.baseScore,
     baseArtifact: relay.baseArtifact,
     artifactPath: relay.artifactPath,
+    ...(relay.slotIndex !== undefined ? { slotIndex: relay.slotIndex } : {}),
+    ...(relay.tier !== undefined ? { tier: relay.tier } : {}),
   };
 }
 
@@ -224,17 +233,63 @@ export interface CommandExecutorOptions {
   timeoutMs?: number;
   promptVia?: "stdin" | "arg";
   maxOutputChars?: number;
+  /** Sandbox policy mode ("off" default, "auto", "strict") or full policy. */
+  sandbox?: RunnerSandboxMode | RunnerSandboxPolicy;
+  /** Resolved sandbox policy; takes precedence over `sandbox`. */
+  sandboxPolicy?: RunnerSandboxPolicy;
+  /** Injectable sandbox adapter (tests); defaults to platform selection. */
+  sandboxAdapter?: RunnerSandboxAdapter;
+  /** Optional DIRGHA_SANDBOX-style adapter name override. */
+  sandboxName?: string;
+}
+
+function sandboxRefusalMessage(
+  policy: RunnerSandboxPolicy,
+  adapterName: string,
+  reason: string,
+): string {
+  const lead =
+    policy.mode === "strict"
+      ? "Strict sandbox mode refused execution"
+      : "Sandbox mode refused execution";
+  return (
+    `${lead}: sandbox mode "${policy.mode}" is enabled but no usable OS sandbox ` +
+    `is available (adapter: ${adapterName}, reason: ${reason}). The command was NOT run ` +
+    `uncontained. Install bubblewrap (Linux) or switch sandbox mode to "off".`
+  );
 }
 
 /** Runs a headless CLI (for example `dirgha --print`) as a child process. */
 export class CommandExecutor implements RunnerExecutor {
   private options: CommandExecutorOptions;
+  private readonly sandboxPolicy: RunnerSandboxPolicy;
+  private sandboxAdapterPromise: Promise<RunnerSandboxAdapter> | null = null;
 
   constructor(options: CommandExecutorOptions) {
     this.options = options;
+    const sandboxOption = options.sandbox;
+    const explicitMode =
+      options.sandboxPolicy?.mode ??
+      (typeof sandboxOption === "string" ? sandboxOption : sandboxOption?.mode);
+    const explicitNetwork =
+      options.sandboxPolicy?.networkAllowed ??
+      (typeof sandboxOption === "object" ? sandboxOption.networkAllowed : undefined);
+    this.sandboxPolicy = resolveRunnerSandboxPolicy({
+      mode: explicitMode,
+      networkAllowed: explicitNetwork,
+      env: process.env,
+    });
   }
 
-  execute(input: ExecutorInput): Promise<ExecutorResult> {
+  private getSandboxAdapter(): Promise<RunnerSandboxAdapter> {
+    if (this.options.sandboxAdapter) return Promise.resolve(this.options.sandboxAdapter);
+    if (!this.sandboxAdapterPromise) {
+      this.sandboxAdapterPromise = selectRunnerSandbox(this.options.sandboxName);
+    }
+    return this.sandboxAdapterPromise;
+  }
+
+  async execute(input: ExecutorInput): Promise<ExecutorResult> {
     const relay = input.relay ?? null;
     const relayInstructions = relay
       ? relay.instructions ?? input.avatar?.instructions ?? null
@@ -242,15 +297,15 @@ export class CommandExecutor implements RunnerExecutor {
     const prompt = relay
       ? buildCommandBrief(relayBriefFrom(relay), relayInstructions)
       : commandPromptFrom(input);
-    if (prompt === null) return Promise.resolve(noAutomationResult());
+    if (prompt === null) return noAutomationResult();
 
     if (input.signal?.aborted) {
-      return Promise.resolve({
+      return {
         status: "failed",
         error: "aborted",
         errorClass: "aborted",
         retryable: false,
-      });
+      };
     }
 
     const timeoutMs = this.options.timeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS;
@@ -267,6 +322,105 @@ export class CommandExecutor implements RunnerExecutor {
           ...(this.options.env ?? {}),
         };
 
+    const sanitizeError = (text: string): string =>
+      truncateOutput(redact(text, prompt), ERROR_MAX_CHARS);
+
+    if (this.sandboxPolicy.mode !== "off") {
+      let adapter: RunnerSandboxAdapter;
+      try {
+        adapter = await this.getSandboxAdapter();
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        return {
+          status: "failed",
+          error: sanitizeError(
+            sandboxRefusalMessage(this.sandboxPolicy, "unknown", message),
+          ),
+          errorClass: "sandbox_unavailable",
+          retryable: false,
+        };
+      }
+      let availability: { available: boolean; reason: string };
+      try {
+        availability = await adapter.availability();
+      } catch (err) {
+        availability = {
+          available: false,
+          reason: `availability probe threw: ${err instanceof Error ? err.message : String(err)}`,
+        };
+      }
+      if (!availability.available) {
+        return {
+          status: "failed",
+          error: sanitizeError(
+            sandboxRefusalMessage(this.sandboxPolicy, adapter.name, availability.reason),
+          ),
+          errorClass: "sandbox_unavailable",
+          retryable: false,
+        };
+      }
+      // Sandboxed commands get a clean environment (no ambient runner
+      // tokens/keys) plus explicit operator-provided options.env entries.
+      const sandboxCwd = cwd ?? process.cwd();
+      const sandboxEnv = buildRelayEnv(
+        relay ? input.workspaceDir ?? sandboxCwd : sandboxCwd,
+        this.options.env,
+      ) as Record<string, string>;
+      try {
+        const result = await adapter.exec({
+          command: [this.options.command, ...args],
+          cwd: sandboxCwd,
+          env: sandboxEnv,
+          writablePaths: [sandboxCwd],
+          networkAllowed: this.sandboxPolicy.networkAllowed,
+          timeoutMs,
+          signal: input.signal,
+          ...(promptVia === "stdin" ? { stdin: prompt } : {}),
+        });
+        if (result.aborted || input.signal?.aborted) {
+          return {
+            status: "failed",
+            error: "aborted",
+            errorClass: "aborted",
+            retryable: false,
+          };
+        }
+        const output = truncateOutput(result.stdout, maxOutputChars);
+        if (result.timedOut) {
+          return {
+            status: "failed",
+            error: "timeout",
+            errorClass: "timeout",
+            retryable: true,
+            output,
+          };
+        }
+        if (result.exitCode === 0) {
+          if (relay && input.workspaceDir) {
+            const artifact = readRelayWorkspaceArtifact(input.workspaceDir, relay);
+            if (artifact) return { status: "succeeded", output, artifact };
+          }
+          return { status: "succeeded", output };
+        }
+        const detail = result.stderr.trim() || result.stdout.trim() || "command_exit";
+        return {
+          status: "failed",
+          error: sanitizeError(detail),
+          errorClass: "command_exit",
+          retryable: false,
+          output,
+        };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        return {
+          status: "failed",
+          error: sanitizeError(message) || "sandbox_error",
+          errorClass: "sandbox_error",
+          retryable: false,
+        };
+      }
+    }
+
     return new Promise<ExecutorResult>((resolve) => {
       let settled = false;
       let stdout = "";
@@ -281,9 +435,6 @@ export class CommandExecutor implements RunnerExecutor {
         }
         if (input.signal) input.signal.removeEventListener("abort", onAbort);
       };
-
-      const sanitizeError = (text: string): string =>
-        truncateOutput(redact(text, prompt), ERROR_MAX_CHARS);
 
       const killChild = (child: ReturnType<typeof spawn>) => {
         try {

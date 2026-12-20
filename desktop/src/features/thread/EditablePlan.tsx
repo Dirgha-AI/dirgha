@@ -13,6 +13,8 @@ import { useTranslation } from "react-i18next";
 
 import type { TurnPlanState } from "../../app/workspaceState";
 import type { PlanStepStatus } from "../../generated/app-server";
+import { PlanReview } from "../plan/PlanReview";
+import type { PlanReviewController } from "../plan/usePlanReview";
 import { ReceiptBadge, VerdictBadge } from "../governance/VerdictBadge";
 import {
   MISSING_RECEIPT,
@@ -75,6 +77,8 @@ interface EditablePlanProps {
   plan: TurnPlanState;
   /** The gate decision for this plan's Turn, from `turnGovernance`. */
   governance?: StepGovernance | null;
+  /** Plan-mode review of this plan, when the Turn runs in plan mode. */
+  review?: PlanReviewController | null;
 }
 
 /**
@@ -85,7 +89,7 @@ interface EditablePlanProps {
  * untouched it follows live plan updates; once edited, local edits win and
  * are never silently overwritten by the next update.
  */
-export function EditablePlan({ plan, governance = null }: EditablePlanProps) {
+export function EditablePlan({ plan, governance = null, review = null }: EditablePlanProps) {
   const { t } = useTranslation();
   const rootRef = useRef<HTMLElement | null>(null);
   const nextIdRef = useRef(plan.steps.length);
@@ -251,6 +255,17 @@ export function EditablePlan({ plan, governance = null }: EditablePlanProps) {
         <Plus size={14} aria-hidden="true" />
         {t("thread.plan.addStep", "Add step")}
       </button>
+      {review ? (
+        <PlanReview
+          review={review.review}
+          canExecute={review.canExecute}
+          onAddComment={review.addComment}
+          onEditComment={review.editComment}
+          onDeleteComment={review.deleteComment}
+          onApprove={review.approve}
+          onReject={review.reject}
+        />
+      ) : null}
     </section>
   );
 }

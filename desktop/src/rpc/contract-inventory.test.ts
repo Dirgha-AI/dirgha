@@ -82,6 +82,8 @@ const EXPECTED_DECLARED: readonly string[] = [
   "provider/remove",
   "provider/test",
   "provider/upsert",
+  "savvy/set-enabled",
+  "savvy/status",
   "settings/read",
   "settings/update",
   "skill/read",

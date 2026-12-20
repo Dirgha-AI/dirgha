@@ -809,6 +809,12 @@
         },
         "dictation/transcribe": {
           "$ref": "#/definitions/DictationTranscribeParams"
+        },
+        "savvy/status": {
+          "$ref": "#/definitions/EmptyParams"
+        },
+        "savvy/set-enabled": {
+          "$ref": "#/definitions/SavvySetEnabledParams"
         }
       },
       "required": [
@@ -877,6 +883,8 @@
         "provider/remove",
         "provider/test",
         "provider/upsert",
+        "savvy/set-enabled",
+        "savvy/status",
         "settings/read",
         "settings/update",
         "shutdown",
@@ -1071,6 +1079,73 @@
       },
       "required": [
         "patch"
+      ]
+    },
+    "SavvySetEnabledParams": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "enabled"
+      ]
+    },
+    "SavvyStatusResult": {
+      "description": "Savvy opt-in status read from the CLI user config (~/.dirgha/config.json). Desktop never installs, probes or starts Savvy.",
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "installed": {
+          "type": "boolean"
+        },
+        "command": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "source": {
+          "anyOf": [
+            {
+              "enum": [
+                "env",
+                "path"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "configPath": {
+          "type": "string"
+        },
+        "hint": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "warning": {
+          "type": [
+            "null",
+            "string"
+          ]
+        }
+      },
+      "required": [
+        "command",
+        "configPath",
+        "enabled",
+        "hint",
+        "installed",
+        "source",
+        "warning"
       ]
     },
     "ProviderUpsertParams": {
@@ -4908,6 +4983,12 @@
         },
         "dictation/transcribe": {
           "$ref": "#/definitions/DictationTranscribeResult"
+        },
+        "savvy/status": {
+          "$ref": "#/definitions/SavvyStatusResult"
+        },
+        "savvy/set-enabled": {
+          "$ref": "#/definitions/SavvyStatusResult"
         }
       },
       "required": [
@@ -4976,6 +5057,8 @@
         "provider/remove",
         "provider/test",
         "provider/upsert",
+        "savvy/set-enabled",
+        "savvy/status",
         "settings/read",
         "settings/update",
         "shutdown",

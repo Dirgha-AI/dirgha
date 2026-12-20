@@ -14,6 +14,7 @@ from .checkpoints import (
     read_checkpoint,
     restore_checkpoint,
 )
+from . import savvy
 from .browser_proof import list_proofs, read_proof
 from .errors import UNSUPPORTED_METHOD_CODE, RpcError
 from .git_hunk import apply_hunk
@@ -380,6 +381,15 @@ class AppServer:
             }
         if method == "shutdown":
             return {"ok": True}
+        if method == "savvy/status":
+            return savvy.get_savvy_status()
+        if method == "savvy/set-enabled":
+            enabled = params.get("enabled")
+            if not isinstance(enabled, bool):
+                raise RpcError(
+                    -32602, "savvy/set-enabled requires a boolean enabled"
+                )
+            return savvy.set_savvy_enabled(enabled)
         if method == "workflow/start":
             return self._workflow(params)
         if method == "artifact/list":

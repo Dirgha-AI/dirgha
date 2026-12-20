@@ -300,7 +300,7 @@
 
 .diffLine > span {
   padding-right: 4px;
-  border-right: 1px solid rgb(23 23 22 / 6%);
+  border-right: 1px solid var(--border-subtle);
   color: var(--text-tertiary);
   text-align: right;
   user-select: none;
@@ -359,14 +359,80 @@
 
 .fileEditor {
   position: relative;
-  display: grid;
+  display: flex;
   min-height: 0;
-  grid-template-rows: minmax(44px, auto) minmax(0, 1fr);
+  flex-direction: column;
   background: var(--surface-raised);
+}
+
+.editorTabs {
+  display: flex;
+  flex: 0 0 auto;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--surface-sidebar);
+  scrollbar-width: thin;
+}
+
+.editorTab {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  border-right: 1px solid var(--border-subtle);
+}
+
+.editorTab > button[role="tab"] {
+  display: flex;
+  min-height: 32px;
+  align-items: center;
+  gap: 5px;
+  padding: 0 4px 0 10px;
+  color: var(--text-tertiary);
+  font: var(--text-2xs) var(--font-ui);
+}
+
+.editorTab > button[role="tab"]:hover {
+  color: var(--text-primary);
+}
+
+.editorTab > button[role="tab"][aria-selected="true"] {
+  background: var(--surface-raised);
+  color: var(--text-primary);
+}
+
+.tabName {
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dirtyDot {
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--attention);
+}
+
+.tabClose {
+  display: grid;
+  width: 24px;
+  min-height: 32px;
+  place-items: center;
+  border-radius: var(--radius-xs);
+  color: var(--text-tertiary);
+  font-size: 14px;
+}
+
+.tabClose:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
 }
 
 .fileEditor > header {
   display: flex;
+  flex: 0 0 auto;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
@@ -375,10 +441,48 @@
   font: var(--text-2xs) var(--font-mono);
 }
 
-.fileEditor > header > span {
+.breadcrumbs {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.crumb {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+}
+
+.crumb:last-child {
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
+}
+
+.crumbSep {
+  padding: 0 4px;
+  color: var(--text-tertiary);
+}
+
+.crumb [aria-current="location"] {
+  color: var(--text-primary);
+}
+
+.readOnlyBanner {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 6px 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--attention) 30%, var(--border-subtle));
+  background: var(--attention-soft);
+  color: var(--text-secondary);
+  font: var(--text-2xs)/1.4 var(--font-ui);
+}
+
+.editorBody {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 .fileEditor > header > div {
@@ -395,6 +499,7 @@
 
 .editorLoading {
   display: grid;
+  height: 100%;
   place-items: center;
   color: var(--text-tertiary);
   font: var(--text-xs) var(--font-ui);

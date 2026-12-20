@@ -73,6 +73,8 @@ export function shadowRequestTemplate() {
         campaign_id: "shadow-campaign-1",
         protocol: protocolTemplate(),
         workcell: workcellTemplate(),
+        // Explicit development-only opt-in; replace with an Ed25519 signing key for signed evidence.
+        seal: { scheme: "unsigned-dev" },
     };
 }
 export function supervisedRequestTemplate() {
@@ -85,5 +87,7 @@ export function supervisedRequestTemplate() {
         controls: [
             { control_id: "control-1", expected: "pass", observed: "pass", passed: true },
         ],
+        // Explicit development-only opt-in; replace with an Ed25519 signing key for signed evidence.
+        seal: { scheme: "unsigned-dev" },
     };
 }
