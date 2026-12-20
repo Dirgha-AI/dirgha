@@ -236,7 +236,7 @@ describe("REPL compaction end-to-end", () => {
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), "dirgha-repl-compact-"));
-    sessions = createSessionStore(join(dir, "sessions"));
+    sessions = createSessionStore({ directory: join(dir, "sessions") });
     providerState = { requests: [], agentRequests: [], summaryCalls: 0 };
   });
 

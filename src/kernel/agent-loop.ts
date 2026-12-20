@@ -38,6 +38,12 @@ import type {
 import { isApprovalGrant } from "./types.js";
 import type { EventStream } from "./event-stream.js";
 import type { Session } from "../context/session.js";
+import {
+  normaliseContextTransformResult,
+  replaceHistory,
+  type ContextTransformOptions,
+  type ContextTransformResult,
+} from "./context-transform.js";
 import { assembleTurn, extractToolUses, appendToolResults } from "./message.js";
 import { resolveModelForDispatch } from "../providers/dispatch.js";
 import {
@@ -87,8 +93,8 @@ export interface AgentLoopConfig {
   hooks?: AgentHooks;
   contextTransform?: (
     messages: Message[],
-    opts?: { force?: boolean },
-  ) => Promise<Message[]>;
+    opts?: ContextTransformOptions,
+  ) => Promise<ContextTransformResult>;
   toolConcurrency?: "serial" | "parallel";
   signal?: AbortSignal;
   /**
@@ -501,6 +507,22 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
   const events = cfg.events;
   const runtime = cfg.runtime ?? createSystemRuntime();
   const history: Message[] = [...cfg.messages];
+  // The loop and its callers share `history` by reference (it is never
+  // reassigned). When a context transform compacts, the replacement view is
+  // adopted here so every later turn of this run starts from the summary
+  // instead of re-summarising the same prefix.
+  const snapshotHistory = async (): Promise<void> => {
+    if (!cfg.session || typeof cfg.session.writeSnapshot !== "function") return;
+    try {
+      await cfg.session.writeSnapshot(history);
+    } catch {
+      /* the snapshot is best-effort; the adopted view still applies */
+    }
+  };
+  const adoptCompactedHistory = async (next: Message[]): Promise<void> => {
+    replaceHistory(history, next);
+    await snapshotHistory();
+  };
   const totals: UsageTotal = {
     inputTokens: 0,
     outputTokens: 0,
@@ -937,9 +959,18 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
 
       let messagesForCall: Message[];
       try {
-        messagesForCall = cfg.contextTransform
+        const transformed = cfg.contextTransform
           ? await cfg.contextTransform(history)
           : history;
+        const outcome = normaliseContextTransformResult(transformed);
+        messagesForCall = outcome.messages;
+        if (outcome.compacted) {
+          // The transform replaced older turns with a summary: keep the
+          // loop's working history on that view for the rest of the run and
+          // skip the proactive pass for this turn (it would compact again).
+          _compactedThisTurn = true;
+          await adoptCompactedHistory(outcome.history);
+        }
       } catch (err) {
         stopReason = "error";
         events.emit({
@@ -1007,53 +1038,60 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
       ) {
         _compactedThisTurn = true;
         try {
-          const compacted = await cfg.contextTransform(history);
-          // Persist a compaction marker so future replays can skip pre-compaction
-          // messages. keptFrom is the timestamp of the first message that
-          // SURVIVED compaction (or now() if the compacted history is empty).
-          // Best-effort: don't block compaction on session write.
-          if (cfg.session) {
-            const keptFrom = runtime.iso();
-            const droppedCount = history.length - compacted.length;
-            void cfg.session.append({
-              type: 'compaction',
-              ts: keptFrom,
-              keptFrom,
-              summary: `auto-compaction at turn ${turnIndex}: dropped ${droppedCount} message(s)`,
-              trigger: 'overflow',
-              ledger: cfg.progressLedger?.snapshot(),
-            });
-            // Snapshot the post-compaction history so future session opens
-            // can fast-load without scanning the full JSONL.
-            void cfg.session.writeSnapshot(compacted);
-          }
-          history.length = 0;
-          history.push(...compacted);
-          messagesForCall = await cfg.contextTransform(history);
-          messagesForCall = _stripOrphanedToolResults(messagesForCall);
-          messagesForCall = _sanitizeHistory(messagesForCall);
-          if (messagesForCall.length === 0) {
-            messagesForCall = _recoverMinimalContext(history);
-          }
-          const _systemCount2 = messagesForCall.filter(m => m.role === 'system').length;
-          if (messagesForCall.length === 0 || messagesForCall.length === _systemCount2) {
-            events.emit({
-              type: "error",
-              message: "Conversation context was lost and could not be recovered. Use /resume <sessionId> or start a new turn.",
-              reason: "context_unrecoverable",
-              retryable: false,
-            });
-            stopReason = "error";
-            events.emit({ type: "turn_end", turnId, stopReason });
-            break;
-          }
-          // Compute post-compaction tokens to decide cooldown
-          const newHistoryTokens = history.reduce((acc, m) => acc + estimateMessageTokens(m), 0);
-          if (newHistoryTokens >= historyTokens) {
-            // Tokens did not decrease — longer cooldown
-            _lastCompactionTurnIndex = turnIndex + 7;
-          } else {
-            _lastCompactionTurnIndex = turnIndex;
+          const outcome = normaliseContextTransformResult(
+            await cfg.contextTransform(history),
+          );
+          if (outcome.compacted) {
+            // Persist a compaction marker so future replays can skip pre-compaction
+            // messages. keptFrom is the timestamp of the first message that
+            // SURVIVED compaction (or now() if the compacted history is empty).
+            // Best-effort: don't block compaction on session write.
+            if (cfg.session) {
+              const keptFrom = runtime.iso();
+              const droppedCount = history.length - outcome.history.length;
+              void cfg.session.append({
+                type: 'compaction',
+                ts: keptFrom,
+                keptFrom,
+                summary: `auto-compaction at turn ${turnIndex}: dropped ${droppedCount} message(s)`,
+                trigger: 'overflow',
+                ledger: cfg.progressLedger?.snapshot(),
+              });
+            }
+            // Adopt the compacted view and snapshot it so a later replay
+            // continues from the same history the loop now uses.
+            await adoptCompactedHistory(outcome.history);
+            // Re-run the transform so per-turn injections (skills) apply to
+            // the adopted view; the second call cannot compact again because
+            // the history just shrank.
+            messagesForCall = normaliseContextTransformResult(
+              await cfg.contextTransform(history),
+            ).messages;
+            messagesForCall = _stripOrphanedToolResults(messagesForCall);
+            messagesForCall = _sanitizeHistory(messagesForCall);
+            if (messagesForCall.length === 0) {
+              messagesForCall = _recoverMinimalContext(history);
+            }
+            const _systemCount2 = messagesForCall.filter(m => m.role === 'system').length;
+            if (messagesForCall.length === 0 || messagesForCall.length === _systemCount2) {
+              events.emit({
+                type: "error",
+                message: "Conversation context was lost and could not be recovered. Use /resume <sessionId> or start a new turn.",
+                reason: "context_unrecoverable",
+                retryable: false,
+              });
+              stopReason = "error";
+              events.emit({ type: "turn_end", turnId, stopReason });
+              break;
+            }
+            // Compute post-compaction tokens to decide cooldown
+            const newHistoryTokens = history.reduce((acc, m) => acc + estimateMessageTokens(m), 0);
+            if (newHistoryTokens >= historyTokens) {
+              // Tokens did not decrease — longer cooldown
+              _lastCompactionTurnIndex = turnIndex + 7;
+            } else {
+              _lastCompactionTurnIndex = turnIndex;
+            }
           }
         } catch {
           // Compaction failed — continue with original messages
@@ -1182,12 +1220,15 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
           try {
             // force: the provider's 400 proves the token estimate was low,
             // so compact even if the threshold check says we are under it.
-            const compacted = await cfg.contextTransform(history, {
-              force: true,
-            });
+            const outcome = normaliseContextTransformResult(
+              await cfg.contextTransform(history, { force: true }),
+            );
             // Mutate history in-place — const prevents reassignment.
-            history.length = 0;
-            history.push(...compacted);
+            if (outcome.compacted) {
+              await adoptCompactedHistory(outcome.history);
+            } else {
+              replaceHistory(history, outcome.messages);
+            }
             turnIndex--;
             continue;
           } catch {
