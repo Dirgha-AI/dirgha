@@ -16,6 +16,28 @@
 
 ### Added
 
+- **Avatar relay AV2 multi-slot swarms:** relay loops now support `mode: "swarm"`
+  with 2–8 parallel lanes (`slotCount`, `maxConcurrentLegs`), lane rows in
+  `avatar_relay_slots` (schema migration with forward-only status widening),
+  tiered targets/directions (`tight`/`medium`/`bold`, round-robin), lane-scoped
+  clean runner workspaces and lane checkpoint metadata, deterministic fan-in
+  selection (score, then lower slot index, then artifact hash, then leg id) with
+  `relay_swarm_fanin` events, shared budget/stop handling across lanes, and
+  swarm-aware cancellation and promotion.
+- **Relay approvals and inspection routes:** approval-gated start
+  (`requireStartApproval` on create, `avatar.relay` `start`), approval-gated
+  apply (`POST /avatar-relays/:id/apply`, writes the best artifact once into a
+  local/worktree computer root or approved root path, journals `best_applied`),
+  approved raise-budget resuming idle swarm lanes, and `GET
+  /avatar-relays/:id/lanes`, `/lanes/:slotIndex`, `/slots`, `/events` routes.
+- SDK types regenerated from the live OpenAPI route table (198 paths, API 2.2.3).
+
+### Tests
+
+- New `relay-swarm.test.ts`: 3-lane isolated-workspace runner run, deterministic
+  fan-in in normal and reversed completion order, budget stop and approved
+  raise-budget resume, start/apply approval gates and replays, cancellation and
+  workspace/RBAC/CSRF scope checks. Existing relay P0/P1/runner tests stay green.
 - UN10 hero wedge demo (`npm run hero-demo`, `scripts/hero-demo.mjs`): runs
   offline from a fresh temporary HOME and temporary git repository with a
   deterministic scripted provider — offline `dirgha demo` proof, `dirgha init`,
