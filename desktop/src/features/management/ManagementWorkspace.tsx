@@ -9,11 +9,15 @@ import { AgentPanelPage } from "../agents/AgentPanelPage";
 import { SciencePanelPage } from "../science/SciencePanelPage";
 import { ControlPlanePage } from "../controlplane/ControlPlanePage";
 import { EvidencePage } from "../evidence/EvidencePage";
+import { TaskManagerPage } from "../tasks/TaskManagerPage";
+import { taskRootsFromProjects } from "../tasks/taskManagerModel";
 
 interface ManagementWorkspaceProps {
   destination: DesktopDestination;
   runtime: ClientRuntime;
   project: Project | null;
+  /** Every open workspace root; the task manager groups tasks by these. */
+  projects: Project[];
   onThreadCreated(thread: Thread): void;
   onOpenThread(threadId: string): void;
   onOpenReview?(): void;
@@ -24,6 +28,7 @@ export function ManagementWorkspace({
   destination,
   runtime,
   project,
+  projects,
   onThreadCreated,
   onOpenThread,
   onOpenReview,
@@ -54,6 +59,9 @@ export function ManagementWorkspace({
   }
   if (destination === "agents") {
     return <AgentPanelPage onOpenReview={onOpenReview} />;
+  }
+  if (destination === "tasks") {
+    return <TaskManagerPage roots={taskRootsFromProjects(projects)} />;
   }
   if (destination === "science") {
     return <SciencePanelPage />;

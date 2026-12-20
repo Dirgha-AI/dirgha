@@ -11,6 +11,7 @@ export type DesktopDestination =
   | "plugins"
   | "mcp"
   | "agents"
+  | "tasks"
   | "science"
   | "control-plane"
   | "evidence"

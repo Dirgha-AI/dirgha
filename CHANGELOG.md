@@ -1,5 +1,27 @@
 # Dirgha CLI - Changelog
 
+## [Unreleased]
+
+### Added
+
+- **Desktop task/agent manager (DESK-14):** a Task manager destination lists
+  agent tasks across all open workspace roots, grouped by root, with status,
+  target worktree/branch, model, token total and last activity; spawn, stop and
+  attach run through an injectable runner over the existing agent CLI transport,
+  and per-task state persists locally (`dirgha.desktop.taskManager.v1`).
+- **Desktop 3-width manager DOM tests:** task manager coverage at 320, 768 and
+  1440 px.
+
+### Fixed
+
+- **Desktop version alignment (DESK-33):** `desktop/package.json`,
+  `desktop/package-lock.json` and the desktop README now report 2.2.3 to match
+  the root package, with a consistency test that fails on drift.
+- **E2E harness env cleanup (DESK-34):** harness-owned variables migrated to the
+  current `DIRGHA_*` prefix with a TypeScript/Node/Python compatibility shim
+  that still accepts the legacy `DEEPCODE_*` names; the upstream app-server
+  runtime home contract variables are unchanged and covered by tests.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.

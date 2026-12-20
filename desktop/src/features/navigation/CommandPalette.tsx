@@ -33,6 +33,7 @@ const DESTINATIONS: readonly DestinationEntry[] = [
   { id: "plugins", labelKey: "sidebar.plugins", label: "Plugins", hint: "Extensions" },
   { id: "mcp", labelKey: "sidebar.mcp", label: "MCP", hint: "Servers & tools" },
   { id: "agents", labelKey: "sidebar.agents", label: "Agents", hint: "Avatars & teams" },
+  { id: "tasks", labelKey: "sidebar.tasks", label: "Task manager", hint: "Agents across roots" },
   { id: "science", labelKey: "sidebar.science", label: "Science", hint: "Workbench" },
   { id: "control-plane", labelKey: "sidebar.controlPlane", label: "Control Plane", hint: "Workspace API" },
   { id: "evidence", labelKey: "sidebar.evidence", label: "Evidence", hint: "Receipts & bundles" },

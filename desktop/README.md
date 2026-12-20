@@ -1,4 +1,4 @@
-# Dirgha Desktop (v2.1.2)
+# Dirgha Desktop (v2.2.3)
 
 Dirgha Desktop is the native **Tauri v2 workbench** for Dirgha. It provides an interactive visual client for Dirgha agents, sessions, models, skills, git review, terminal execution, and Lokahi capability gate approvals.
 
@@ -13,6 +13,9 @@ Desktop is a visual client that connects directly to the Dirgha daemon and nativ
 ## Capabilities
 
 * **Interactive Coding & Chat:** Run agents in one-shot, iterative chat, or fleet worktree mode.
+* **Task/agent manager:** One grouped view across every open workspace root with
+  task status, worktree/branch, model, tokens, last activity, spawn/stop/attach
+  over an injectable runner, and per-task local persistence.
 * **Monaco Editor Integration:** In-window code inspection, diffing, and editing powered by Monaco Editor (`@monaco-editor/react`).
 * **Streaming Terminal:** Embedded xterm emulator (`@xterm/xterm`) for command execution and live agent output.
 * **Lokahi Gate & Human Approvals:** Visual popups for human-in-the-loop `S2` approval tickets and irreversible action confirmations from one configured trusted approver.
