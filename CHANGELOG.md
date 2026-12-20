@@ -177,6 +177,16 @@
   tests; the desktop surface (`desktop/src/features/gitprs/`) consumes an
   injectable `GitWorkspaceClient` and fails closed.
 
+- Desktop Sessions sidebar now renders the Session lineage as a tree:
+  parent Sessions own collapsible child Sessions (subagents), each row
+  carries a running/idle/failed/waiting badge, an unread mark derived from
+  the last recorded visit, and search keeps the ancestors of a matching
+  child so a hit is never hidden under a closed parent. Collapsed branches
+  persist locally, and Up/Down/Home/End/Left/Right/Enter drive the tree
+  from the keyboard. Missing parents, self-parents and loops are indexed
+  before the forest is built, so a bad `parentThreadId` renders that
+  Session once as a detached root instead of recursing forever.
+
 - CLI project knowledge surfaces under `<repo>/.dirgha/`:
   - `dirgha wiki build [--json]` writes a deterministic `.dirgha/wiki/`
     module map, architecture summary (entry points + static import edges),
