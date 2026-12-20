@@ -80,13 +80,14 @@ afterEach(() => {
 });
 
 describe("capability matrix", () => {
-  it("exposes exactly the five v2 tiers with declared capability ceilings", () => {
+  it("exposes every v2 tier including the container fallback", () => {
     expect([...SANDBOX_TIERS]).toEqual([
       "off",
       "bwrap",
       "seatbelt",
       "landlock-stub",
       "windows-unavailable",
+      "container",
     ]);
     expect(SANDBOX_CAPABILITY_MATRIX.off).toEqual({
       fsIsolation: false,

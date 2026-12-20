@@ -60,7 +60,7 @@ export class NoopSandbox implements SandboxAdapter {
 
 export async function runDirect(
   opts: SandboxExecOptions & RunDirectExtras,
-  platform: "noop" | "macos" | "linux" | "linux-bwrap" | "windows",
+  platform: "noop" | "macos" | "linux" | "linux-bwrap" | "windows" | "container",
 ): Promise<SandboxResult> {
   // Cancellation requested before we start must not spawn a child at all.
   // AbortSignal never fires 'abort' retroactively, so an already-aborted signal

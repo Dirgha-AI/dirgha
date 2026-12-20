@@ -10,8 +10,9 @@ import { SeatbeltSandbox } from './seatbelt.js';
 import { BwrapSandbox } from './bwrap.js';
 import { LandlockSandbox } from './landlock.js';
 import { WindowsSandbox } from './windows.js';
+import { ContainerSandbox } from './container.js';
 
-export const SANDBOX_NAMES = ['noop', 'seatbelt', 'landlock', 'bwrap', 'windows'] as const;
+export const SANDBOX_NAMES = ['noop', 'seatbelt', 'landlock', 'bwrap', 'windows', 'container'] as const;
 
 export async function selectSandbox(override?: string): Promise<SandboxAdapter> {
   const choice = (override ?? process.env.DIRGHA_SANDBOX ?? '').trim();
@@ -39,6 +40,7 @@ export async function selectSandbox(override?: string): Promise<SandboxAdapter> 
       }
       case 'bwrap': return new BwrapSandbox();
       case 'windows': return new WindowsSandbox();
+      case 'container': return new ContainerSandbox();
       default:
         // An unrecognised name used to fall through to auto-detection and, on a
         // host where nothing is usable, quietly to noop - so an operator who
@@ -64,5 +66,8 @@ export async function selectSandbox(override?: string): Promise<SandboxAdapter> 
   if (current === 'win32') {
     return new WindowsSandbox();
   }
+  // Container is never auto-selected: it needs an image configured and a
+  // runtime answering, and silently switching to it would surprise operators.
+  // It is reachable only through the explicit DIRGHA_SANDBOX=container override.
   return new NoopSandbox();
 }
