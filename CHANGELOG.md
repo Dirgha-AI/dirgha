@@ -4,6 +4,15 @@
 
 ### Added
 
+- CLI stacked pull requests and guided review (`dirgha pr`): derive PR stacks
+  oldest -> newest from base refs, show `stack status`, and dry-run or
+  `--apply` `stack restack` onto updated parents (refuses dirty worktrees,
+  aborts and stops on conflict). Guided `pr review [--step]` walks the diff
+  hunk by hunk, validates annotations, and emits deterministic JSON +
+  Markdown artifacts. Library-only bounded autofix loop (`runAutofixLoop`)
+  takes an injectable fix proposer and approval gate, applies accepted
+  patches via `git apply`, re-reviews after accept, never pushes, and records
+  bounded outcomes. Builds on the injectable git/forge helpers in `src/git/`.
 - **Desktop identity and device-session panel (DESK-01):** Settings →
   Identity & access now reads the signed-in account, organization memberships,
   paired devices and access tokens through an injectable `IdentityClient`,
