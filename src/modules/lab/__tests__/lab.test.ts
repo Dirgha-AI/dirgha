@@ -278,22 +278,27 @@ describe("Lab afterAction evidence", () => {
 });
 
 describe("Lab campaign evidence verification", () => {
-  it("verifies schema, campaign, sequence, and the SHA-256 hash chain", async () => {
+  it("rejects unsigned-dev evidence by default", async () => {
     const result = await createLabModule().verifyEvidence!(campaignBundle());
+    expect(result).toMatchObject({ valid: false, reasonCode: "LAB_UNSIGNED_EVIDENCE_REJECTED" });
+  });
+
+  it("verifies schema, campaign, sequence, and the SHA-256 hash chain with explicit unsigned opt-in", async () => {
+    const result = await createLabModule({ allowUnsigned: true }).verifyEvidence!(campaignBundle());
     expect(result.valid).toBe(true);
     expect(result.reasonCode).toBe("LAB_EVIDENCE_VERIFIED");
     expect(result.checks).toContainEqual({ check: "event_hash_chain", passed: true });
   });
 
   it("rejects a wrong bundle schema", async () => {
-    const result = await createLabModule().verifyEvidence!({ ...campaignBundle(), schema: "other/1" });
+    const result = await createLabModule({ allowUnsigned: true }).verifyEvidence!({ ...campaignBundle(), schema: "other/1" });
     expect(result).toMatchObject({ valid: false, reasonCode: "LAB_BUNDLE_SCHEMA_INVALID" });
   });
 
   it("rejects manifest/receipt campaign mismatches", async () => {
     const bundle = campaignBundle();
     (bundle.receipt as Record<string, unknown>).campaign_id = "campaign-2";
-    expect(await createLabModule().verifyEvidence!(bundle))
+    expect(await createLabModule({ allowUnsigned: true }).verifyEvidence!(bundle))
       .toMatchObject({ valid: false, reasonCode: "LAB_CAMPAIGN_MISMATCH" });
   });
 
@@ -301,7 +306,7 @@ describe("Lab campaign evidence verification", () => {
     for (const seq of [2, 0, -1]) {
       const bundle = campaignBundle();
       (bundle.events[1] as Record<string, unknown>).seq = seq;
-      expect(await createLabModule().verifyEvidence!(bundle))
+      expect(await createLabModule({ allowUnsigned: true }).verifyEvidence!(bundle))
         .toMatchObject({ valid: false, reasonCode: "LAB_EVENT_CHAIN_INVALID" });
     }
   });
@@ -309,26 +314,26 @@ describe("Lab campaign evidence verification", () => {
   it("rejects a tampered previous-hash link", async () => {
     const bundle = campaignBundle();
     (bundle.events[1] as Record<string, unknown>).prev_hash = "0".repeat(64);
-    expect(await createLabModule().verifyEvidence!(bundle))
+    expect(await createLabModule({ allowUnsigned: true }).verifyEvidence!(bundle))
       .toMatchObject({ valid: false, reasonCode: "LAB_EVENT_CHAIN_INVALID" });
   });
 
   it("rejects a tampered event payload", async () => {
     const bundle = campaignBundle();
     ((bundle.events[0] as Record<string, unknown>).payload as Record<string, unknown>).workcell_id = "cell-2";
-    expect(await createLabModule().verifyEvidence!(bundle))
+    expect(await createLabModule({ allowUnsigned: true }).verifyEvidence!(bundle))
       .toMatchObject({ valid: false, reasonCode: "LAB_EVENT_HASH_MISMATCH" });
   });
 
   it("rejects manifest and receipt-chain tampering", async () => {
     const manifestTamper = campaignBundle();
     (manifestTamper.manifest as Record<string, unknown>).agent = "someone-else";
-    expect(await createLabModule().verifyEvidence!(manifestTamper))
+    expect(await createLabModule({ allowUnsigned: true }).verifyEvidence!(manifestTamper))
       .toMatchObject({ valid: false, reasonCode: "LAB_MANIFEST_HASH_MISMATCH" });
 
     const receiptTamper = campaignBundle();
     (receiptTamper.receipt as Record<string, unknown>).head_hash = "0".repeat(64);
-    expect(await createLabModule().verifyEvidence!(receiptTamper))
+    expect(await createLabModule({ allowUnsigned: true }).verifyEvidence!(receiptTamper))
       .toMatchObject({ valid: false, reasonCode: "LAB_RECEIPT_CHAIN_MISMATCH" });
   });
 
@@ -336,7 +341,7 @@ describe("Lab campaign evidence verification", () => {
     const cyclic: Record<string, unknown> = {};
     cyclic.self = cyclic;
     for (const bundle of [null, undefined, [], {}, { schema: LAB_CAMPAIGN_BUNDLE_SCHEMA }, cyclic]) {
-      const result = await createLabModule().verifyEvidence!(bundle as unknown as EvidenceBundle);
+      const result = await createLabModule({ allowUnsigned: true }).verifyEvidence!(bundle as unknown as EvidenceBundle);
       expect(result.valid).toBe(false);
     }
   });

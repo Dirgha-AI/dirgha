@@ -3,6 +3,14 @@
 Vendor-neutral instrument driver boundary for Dirgha Lab. The Opentrons Flex / OT-2
 adapter is **shadow by default**. This MVP performs no protocol execution.
 
+## Adapter boundary
+
+`LabDriverAdapter` extends the frozen `LabDriver` contract with `connect()`,
+`descriptors()`, `status()`, and `disconnect()`. All adapters default to shadow
+mode and perform no actuation or transport calls there. See
+`docs/lab/DRIVERS.md` for the full boundary, the clean-room SiLA 2 adapter, the
+optional PyLabRobot Python probe, and supervised physical opt-in rules.
+
 ## Safety model
 
 - `shadow` (default): `execute()` always returns `SHADOW_MODE_NO_ACTUATION` without

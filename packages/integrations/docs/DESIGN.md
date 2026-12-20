@@ -92,8 +92,10 @@ refresh if expired → request built (path params, query, JSON or form body)
 
 - **Single-node JSON store.** The store interface is the seam for
   SQLite/Postgres. Multi-replica deployments need that swap first.
-- **No webhooks, triggers, or syncs yet.** Execution is request/response.
-  Trigger delivery needs signed webhook verification per provider.
+- **No background syncs yet.** Execution is request/response; inbound
+  provider webhooks are signature-verified, normalized and deduped in
+  `src/events.mjs` and wired to control-plane Avatar routines (see
+  `docs/CONNECTORS.md`). Periodic sync/polling remains future work.
 - **OAuth client is generic.** PKCE and provider-specific quirks (notably
   Google's `access_type=offline` for refresh tokens) are the connecting
   client's responsibility; the catalog carries the URLs and scopes.

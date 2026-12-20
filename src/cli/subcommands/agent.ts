@@ -2,7 +2,7 @@
  * `dirgha agent` — the local inter-session mailbox (M14) plus Agent Card and
  * task lifecycle over it (M19).
  *
- *   dirgha agent send <session> "<message>" [--from <session>] [--id <id>] [--json]
+ *   dirgha agent send <session> "<message>" [--from <session>] [--id <id>] [--dry-run] [--json]
  *   dirgha agent inbox [<session>] [--wait <seconds>] [--all] [--json]
  *   dirgha agent read <id> [--session <session>] [--json]
  *   dirgha agent card [--session <s>] [--file <path>] [--json]
@@ -33,6 +33,8 @@ import { parseFlags, type ParsedFlags } from "../flags.js";
 import {
   Mailbox,
   MailboxError,
+  planMailboxSend,
+  renderMailboxSendPlan,
   type MailboxMessage,
   openMailbox,
 } from "../../state/mailbox.js";
@@ -205,7 +207,7 @@ function printHelp(): void {
     `dirgha agent — durable messages between sessions (local only)
 
 Usage:
-  dirgha agent send <session> "<message>"   Send one message
+  dirgha agent send <session> "<message>"   Send one message (--dry-run: print the plan)
   dirgha agent inbox [<session>]            List undelivered messages
   dirgha agent read <id>                    Read one message and mark it read
   dirgha agent card [--file <path>]         Emit this session's Agent Card JSON
@@ -230,6 +232,7 @@ Options:
   --reason "<text>"     Reason recorded on a task transition
   --file <path>         Write the card/bundle to a file instead of stdout
   --all                 Include delivered messages (inbox)
+  --dry-run             Print the send plan; write nothing
   --json                Machine-readable output
 
 Exit codes: 0 ok, 1 refused/usage, 2 --wait timed out.
@@ -293,6 +296,17 @@ function send(argv: string[]): number {
   const id = typeof flags.id === "string" ? flags.id : randomUUID();
 
   try {
+    if (flags["dry-run"] === true) {
+      // Pure plan: no mailbox is opened, so no database file is created and
+      // no audit row is appended.
+      const plan = planMailboxSend({ from, to, body, id });
+      if (flags.json === true) {
+        stdout.write(`${JSON.stringify(plan, null, 2)}\n`);
+      } else {
+        stdout.write(`${renderMailboxSendPlan(plan)}\n`);
+      }
+      return EXIT_OK;
+    }
     const mailbox = openMailbox();
     const message = mailbox.send({ from, to, body, id });
     if (flags.json === true) {

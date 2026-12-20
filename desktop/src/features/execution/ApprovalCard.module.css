@@ -66,6 +66,24 @@
   background: color-mix(in srgb, var(--surface-raised) 55%, transparent);
 }
 
+/* Plan mode holds a write until the plan is approved: the card says why the
+   allow actions are unavailable, and a deny is still offered. */
+.planGate {
+  margin-top: 10px;
+  padding: 7px 10px;
+  border-left: 2px solid var(--attention);
+  border-radius: 0 var(--radius-xs) var(--radius-xs) 0;
+  background: var(--attention-soft);
+  color: var(--attention) !important;
+  font-size: var(--text-2xs) !important;
+}
+
+.planGate[data-plan-gate="block"] {
+  border-left-color: var(--danger);
+  background: var(--danger-soft);
+  color: var(--danger) !important;
+}
+
 .arguments summary {
   padding: 8px 10px;
   color: var(--text-secondary);

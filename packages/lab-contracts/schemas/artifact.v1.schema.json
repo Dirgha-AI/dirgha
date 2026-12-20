@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dirgha.dev/schemas/lab/artifact/v1.json",
+  "title": "Dirgha Lab Artifact",
+  "description": "Content-addressed artifact record for a local Lab store. artifact_id equals sha256 of the stored bytes.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "artifact_id", "kind", "media_type", "sha256", "bytes", "created_at", "producer"],
+  "properties": {
+    "schema": { "const": "dirgha.lab.artifact/1" },
+    "artifact_id": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "kind": { "type": "string", "minLength": 1 },
+    "media_type": { "type": "string", "minLength": 1 },
+    "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "bytes": { "type": "integer", "minimum": 0 },
+    "created_at": { "type": "string", "format": "date-time" },
+    "producer": { "type": "string", "minLength": 1 },
+    "metadata": { "type": "object" }
+  }
+}

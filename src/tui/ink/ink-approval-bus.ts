@@ -12,25 +12,32 @@
  *
  * This bus is purely in-memory: callers `await bus.request({...})` and
  * the React tree subscribes via `bus.subscribe()` to render an
- * `<ApprovalPrompt>` component. The user's `[y|n|a|d]` keypress goes
- * through `useInput` (no raw-mode contention); the component calls
+ * `<ApprovalPrompt>` component. The user's keypress goes through
+ * `useInput` (no raw-mode contention); the component calls
  * `bus.resolve(id, decision)` to settle the awaited promise.
  *
- * `autoApproveTools` works the same as the legacy bus — names in this
- * set bypass the prompt entirely.
+ * Session semantics: `approve_once` grants one call only and NEVER adds
+ * the tool to the session allowlist; `approve_session` adds it for the
+ * in-memory session only; `deny_once` denies one call; `deny_always`
+ * denies the tool for the session. Requests time out to deny.
  */
 
-import type { ApprovalBus } from '../../kernel/types.js';
-import type { ApprovalDecision, ApprovalRequest } from './components/ApprovalPrompt.js';
+import type { ApprovalBus, ApprovalDecision } from '../../kernel/types.js';
+import type { ApprovalRequest } from './components/ApprovalPrompt.js';
 
 type Listener = (req: ApprovalRequest | null) => void;
+
+export interface InkApprovalBusOptions {
+  /** Bounded wait for a UI decision; resolves deny on timeout. */
+  timeoutMs?: number;
+}
 
 export interface InkApprovalBus extends ApprovalBus {
   /** Subscribe to incoming requests. Returns an unsubscribe fn. */
   subscribe(listener: Listener): () => void;
   /** Resolve a pending request from the UI side. */
   resolve(id: string, decision: ApprovalDecision): void;
-  /** Add a tool name to the always-approve allowlist. */
+  /** Add a tool name to the session allowlist. */
   alwaysApprove(toolName: string): void;
   /** Mark deny-all so future requests resolve as deny without prompting. */
   denyAll(): void;
@@ -38,7 +45,11 @@ export interface InkApprovalBus extends ApprovalBus {
   setApproveAll(enabled: boolean): void;
 }
 
-export function createInkApprovalBus(autoApprove: Set<string> = new Set()): InkApprovalBus {
+export function createInkApprovalBus(
+  autoApprove: Set<string> = new Set(),
+  opts: InkApprovalBusOptions = {},
+): InkApprovalBus {
+  const timeoutMs = opts.timeoutMs ?? 45_000;
   const resolvers = new Map<string, (d: ApprovalDecision) => void>();
   const listeners = new Set<Listener>();
   let denied = false;
@@ -48,33 +59,58 @@ export function createInkApprovalBus(autoApprove: Set<string> = new Set()): InkA
     for (const l of listeners) l(req);
   };
 
+  const settle = (id: string, req: ApprovalRequest, decision: ApprovalDecision): void => {
+    if (decision === 'approve_session') {
+      // Session-only allowlist; never persisted.
+      autoApprove.add(req.tool);
+    } else if (decision === 'deny_always') {
+      denied = true;
+    }
+    // approve_once / approve / deny_once / deny have no sticky side effect.
+  };
+
   return {
     requiresApproval(toolName: string): boolean {
+      // Deny-all always wins, even over a later approve-all/YOLO toggle.
+      // Return true so the kernel calls request(), which returns 'deny'.
+      // Returning false would skip the approval gate entirely and let the
+      // tool execute unconditionally.
+      if (denied) return true;
       // When approveAll is set, skip approval gate entirely.
       if (approveAll) return false;
-      // When denyAll() was called, return true so the kernel calls request(),
-      // which returns 'deny'. Returning false would skip the approval gate
-      // entirely and let the tool execute unconditionally.
-      if (denied) return true;
       return !autoApprove.has(toolName);
     },
 
     async request(req): Promise<ApprovalDecision> {
+      // Honor deny-all without prompting (deny wins over approve-all).
+      if (denied) return 'deny';
       // Honor approve-all without prompting (mid-turn YOLO toggle).
       if (approveAll) return 'approve';
-      // Honor deny-all without prompting.
-      if (denied) return 'deny';
-      // Defensive: if the tool was added to autoApprove between
-      // requiresApproval and request, just approve.
+      // Defensive: if the tool was added to the session allowlist between
+      // requiresApproval and request, approve.
       if (autoApprove.has(req.tool)) return 'approve';
 
       return new Promise<ApprovalDecision>((resolve) => {
-        resolvers.set(req.id, (decision: ApprovalDecision) => {
-          // Propagate side-effects of the decision before settling.
-          if (decision === 'approve_once') autoApprove.add(req.tool);
-          if (decision === 'deny_always') denied = true;
+        let settled = false;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const finish = (decision: ApprovalDecision): void => {
+          if (settled) return;
+          settled = true;
+          if (timer !== undefined) clearTimeout(timer);
+          resolvers.delete(req.id);
+          settle(req.id, req, decision);
           resolve(decision);
-        });
+        };
+        resolvers.set(req.id, finish);
+        if (timeoutMs > 0) {
+          timer = setTimeout(() => {
+            if (settled) return;
+            settled = true;
+            resolvers.delete(req.id);
+            emit(null);
+            resolve('deny');
+          }, timeoutMs);
+        }
         emit(req);
       });
     },
@@ -105,9 +141,9 @@ export function createInkApprovalBus(autoApprove: Set<string> = new Set()): InkA
     denyAll(): void {
       denied = true;
       // Settle any pending requests as 'deny'.
-      for (const [id, resolver] of resolvers) {
-        resolver('deny');
+      for (const [id, resolver] of [...resolvers]) {
         resolvers.delete(id);
+        resolver('deny');
       }
       emit(null);
     },
