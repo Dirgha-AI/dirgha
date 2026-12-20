@@ -1,0 +1,24 @@
+{
+  "row": "CLI-15",
+  "events": [
+    "start",
+    "reload:initial",
+    "reload:duplicate",
+    "reload:changed",
+    "reload:malformed",
+    "reload:missing",
+    "stop"
+  ],
+  "changes": [
+    {
+      "accent": "\u001b[35m"
+    },
+    {
+      "accent": "\u001b[36m"
+    }
+  ],
+  "errorCount": 2,
+  "closedWatchers": [
+    0
+  ]
+}

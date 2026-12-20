@@ -17,6 +17,13 @@ import type { DirghaConfig } from "../../cli/config.js";
 import { App, VERSION } from "./App.js";
 import { renderLogoString } from "./components/Logo.js";
 import { minFlushMs } from "./is-small-terminal.js";
+import { isPlainMode } from "../plain.js";
+import {
+  createStartupTimer,
+  formatStartupTiming,
+  isStartupTimingEnabled,
+  recordStartupTiming,
+} from "../startup-timing.js";
 import {
   createDefaultSlashRegistry,
   registerBuiltinSlashCommands,
@@ -68,16 +75,21 @@ export interface RunInkTUIOptions {
    *  When a promise is passed, runInkTUI resolves it before rendering
    *  the first frame so the system prompt always includes ledger context. */
   ledgerContext?: string | Promise<string | undefined>;
+  /** LSP diagnostics context string, or a promise that resolves to one. */
+  lspContext?: string | Promise<string | undefined>;
   /** Mutable ref — App writes the active session here so runInkTUI can flush on exit. */
   sessionHandle?: { session: Session | null };
 }
 
 export async function runInkTUI(opts: RunInkTUIOptions): Promise<void> {
+  const startupTimer = createStartupTimer();
   const events = createEventStream();
   const slashRegistry = createDefaultSlashRegistry();
   await registerBuiltinSlashCommands(slashRegistry);
 
-  const useAltBuffer = opts.config.alternateBuffer !== false;
+  const plain = isPlainMode(opts.config);
+  // Plain/screen-reader mode never enters the alternate screen.
+  const useAltBuffer = !plain && opts.config.alternateBuffer !== false;
 
   if (useAltBuffer) {
     process.stdout.write("\x1b[?1049h");
@@ -91,9 +103,10 @@ export async function runInkTUI(opts: RunInkTUIOptions): Promise<void> {
   // node_modules/ink/build/ink.js:118-125. The logo now sits in
   // terminal scrollback (or alt buffer scrollback) and Ink never
   // touches it.
-  if (process.stdout.isTTY) {
+  if (process.stdout.isTTY && !plain) {
     const cols = process.stdout.columns ?? 80;
     process.stdout.write(renderLogoString(opts.config.theme, VERSION, cols));
+    startupTimer.mark("logo");
     // OSC 0: set both window title and icon name. Updated to include
     // the session title once the model emits one (see App.tsx).
     process.stdout.write("\x1b]0;Dirgha\x07");
@@ -138,6 +151,9 @@ export async function runInkTUI(opts: RunInkTUIOptions): Promise<void> {
   const resolvedLedgerContext = opts.ledgerContext instanceof Promise
     ? await opts.ledgerContext
     : opts.ledgerContext;
+  const resolvedLspContext = opts.lspContext instanceof Promise
+    ? await opts.lspContext
+    : opts.lspContext;
 
   // Debounce resize events so phone rotation doesn't trigger immediate full
   // repaints. The shim is installed just before render() and restored in the
@@ -175,9 +191,29 @@ export async function runInkTUI(opts: RunInkTUIOptions): Promise<void> {
     ...(resolvedLedgerContext !== undefined
       ? { ledgerContext: resolvedLedgerContext }
       : {}),
+    ...(resolvedLspContext !== undefined
+      ? { lspContext: resolvedLspContext }
+      : {}),
   });
+  startupTimer.mark("mount");
+  let firstDrawRecorded = false;
   const instance = render(element, {
     exitOnCtrlC: false,
+    onRender: (metrics) => {
+      if (firstDrawRecorded) return;
+      firstDrawRecorded = true;
+      startupTimer.setFirstRenderTime(metrics.renderTime);
+      startupTimer.mark("firstDraw");
+      const snapshot = startupTimer.snapshot();
+      recordStartupTiming(snapshot);
+      if (isStartupTimingEnabled()) {
+        try {
+          process.stderr.write(`${formatStartupTiming(snapshot)}\n`);
+        } catch {
+          /* timing diagnostics are best-effort */
+        }
+      }
+    },
   });
   try {
     await instance.waitUntilExit();

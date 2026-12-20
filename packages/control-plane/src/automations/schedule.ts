@@ -14,11 +14,15 @@
  */
 
 export type AutomationTriggerType = "interval" | "cron" | "webhook";
+export type CatchUpPolicy = "once" | "skip";
 
 export const INTERVAL_MIN_MINUTES = 5;
 export const INTERVAL_MAX_MINUTES = 10080;
 /** The bounded cron search: a match that cannot happen within a year is null. */
 export const CRON_SEARCH_LIMIT_DAYS = 366;
+/** Small clock skew / tick jitter is treated as on time, not as a missed batch. */
+export const CATCH_UP_GRACE_MS = 60_000;
+export const CATCH_UP_POLICIES: readonly CatchUpPolicy[] = ["once", "skip"];
 
 interface CronFieldSpec {
   name: string;
@@ -141,6 +145,20 @@ export function validateSchedule(triggerType: string, schedule: string | null | 
     return;
   }
   throw new Error(`Unknown trigger type "${triggerType}"`);
+}
+
+/**
+ * Validate a catch-up policy for an automation. `once` queues a single run for
+ * any overdue occurrence and jumps straight to the next future occurrence;
+ * `skip` drops a missed batch (more than one overdue occurrence beyond the
+ * grace window) and resumes at the next future occurrence.
+ */
+export function validateCatchUpPolicy(value: unknown): CatchUpPolicy {
+  if (value === undefined || value === null) return "once";
+  if (typeof value !== "string" || !(CATCH_UP_POLICIES as readonly string[]).includes(value)) {
+    throw new Error(`Catch-up policy must be one of ${CATCH_UP_POLICIES.join(", ")}`);
+  }
+  return value as CatchUpPolicy;
 }
 
 function dayMatches(cron: ParsedCronSchedule, day: Date): boolean {

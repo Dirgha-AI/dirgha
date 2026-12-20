@@ -11,11 +11,21 @@
  */
 
 import type { AppContext } from "../http/context.ts";
-import { isRecord } from "../http/context.ts";
-import { badRequest, conflict, notFound } from "../http/errors.ts";
+import { isRecord, requireString } from "../http/context.ts";
+import { ApiError, badRequest, conflict, notFound } from "../http/errors.ts";
 import { requireCsrf, requireIdentity, requireWorkspaceRole } from "../http/guards.ts";
 import type { Router } from "../http/router.ts";
-import { newId } from "../lib/crypto.ts";
+import { canonicalizeJcs, newId, sha256Hex } from "../lib/crypto.ts";
+import { createApproval, publishApprovalEvent, toApprovalDto } from "../approvals/service.ts";
+import {
+  AVATAR_BUDGET_APPROVAL_RULE_ID,
+  AVATAR_BUDGET_APPROVAL_TOOL,
+} from "../spend/apply.ts";
+import {
+  recordAvatarUsageWithSpend,
+  scopeForAvatar,
+  syncScopeEnvelopeCaps,
+} from "../spend/service.ts";
 import {
   AVATAR_STATUSES,
   MEMORY_SCOPES,
@@ -40,6 +50,18 @@ import {
   listAvatarTemplates,
   type AvatarTemplateOverrides,
 } from "./templates.ts";
+import { validateRoleModels, type RoleModelMap } from "./role-models.ts";
+import {
+  COST_LEDGER_ROLES,
+  COST_PRICING_STATUSES,
+  costLedgerDto,
+  insertCostLedgerStep,
+  listCostLedgerRows,
+  summarizeCostLedgerRows,
+  type CostLedgerRole,
+  type CostPricingStatus,
+} from "./cost-ledger.ts";
+import { automationRunByIdInWorkspace } from "../automations/store.ts";
 
 const MAX_NAME_LENGTH = 120;
 const MAX_ROLE_LENGTH = 80;
@@ -98,6 +120,12 @@ function readModel(value: unknown): string {
     throw badRequest(`Field "model" exceeds ${MAX_MODEL_LENGTH} characters`);
   }
   return trimmed;
+}
+
+function readRoleModels(value: unknown): RoleModelMap {
+  const result = validateRoleModels(value);
+  if (!result.ok) throw badRequest(result.errors.join("; "));
+  return result.roleModels;
 }
 
 function readThinkingLevel(value: unknown, fallback?: ThinkingLevel): ThinkingLevel {
@@ -204,6 +232,35 @@ function readUsageNote(value: unknown): void {
   }
 }
 
+function readUsageIdempotencyKey(ctx: { body: unknown; req: { headers: Record<string, string | string[] | undefined> } }): string {
+  const body = bodyRecord(ctx.body);
+  const header = ctx.req.headers["idempotency-key"];
+  const headerValue = Array.isArray(header) ? header[0] : header;
+  const raw = body.idempotencyKey !== undefined ? body.idempotencyKey : headerValue;
+  if (raw === undefined) return `usage_${newId("idem")}`;
+  if (typeof raw !== "string" || raw.trim().length === 0) {
+    throw badRequest('Field "idempotencyKey" must be a non-empty string');
+  }
+  const trimmed = raw.trim();
+  if (trimmed.length > 200) {
+    throw badRequest('Field "idempotencyKey" exceeds 200 characters');
+  }
+  return trimmed;
+}
+
+function readDryRun(value: unknown): boolean {
+  if (value === undefined) return false;
+  if (typeof value !== "boolean") {
+    throw badRequest('Field "dryRun" must be a boolean');
+  }
+  return value;
+}
+
+function readUsageNoteText(value: unknown): string | null {
+  readUsageNote(value);
+  return typeof value === "string" ? value : null;
+}
+
 function readChangeNote(value: unknown): string | null {
   if (value === undefined || value === null) return null;
   if (typeof value !== "string") {
@@ -217,7 +274,7 @@ function readChangeNote(value: unknown): string | null {
   return trimmed;
 }
 
-export function registerAvatarRoutes(router: Router, _ctx: AppContext): void {
+export function registerAvatarRoutes(router: Router, ctx: AppContext): void {
   // ── built-in templates (read-only catalogue) ──────────────────────────────
   router.get("/api/v1/workspaces/:wid/avatar-templates", async (ctx) => {
     const identity = requireIdentity(ctx);
@@ -271,6 +328,7 @@ export function registerAvatarRoutes(router: Router, _ctx: AppContext): void {
         role: fields.role,
         instructions: fields.instructions,
         model: fields.model,
+        roleModels: readRoleModels(body.roleModels),
         thinkingLevel: fields.thinkingLevel,
         status: "idle",
         avatarColor: fields.avatarColor,
@@ -293,6 +351,7 @@ export function registerAvatarRoutes(router: Router, _ctx: AppContext): void {
     const rawInstructions = body.instructions !== undefined ? body.instructions : body.systemPrompt;
     const instructions = readInstructions(rawInstructions);
     const model = readModel(body.model);
+    const roleModels = readRoleModels(body.roleModels);
     const thinkingLevel = readThinkingLevel(body.thinkingLevel, "medium");
     const avatarColor = readBoundedString(body.avatarColor, "avatarColor", MAX_AVATAR_COLOR_LENGTH, "terracotta");
     const policyProfile = readBoundedString(body.policyProfile, "policyProfile", MAX_POLICY_PROFILE_LENGTH, "standard");
@@ -306,6 +365,7 @@ export function registerAvatarRoutes(router: Router, _ctx: AppContext): void {
       role,
       instructions,
       model,
+      roleModels,
       thinkingLevel,
       status: "idle",
       avatarColor,
@@ -358,6 +418,7 @@ export function registerAvatarRoutes(router: Router, _ctx: AppContext): void {
     if (body.name !== undefined) patch.name = readName(body.name);
     if (body.role !== undefined) patch.role = readRole(body.role);
     if (body.model !== undefined) patch.model = readModel(body.model);
+    if (body.roleModels !== undefined) patch.roleModels = readRoleModels(body.roleModels);
     if (body.thinkingLevel !== undefined) patch.thinkingLevel = readThinkingLevel(body.thinkingLevel);
     if (body.status !== undefined) patch.status = readStatus(body.status);
     if (body.avatarColor !== undefined) {
@@ -372,7 +433,58 @@ export function registerAvatarRoutes(router: Router, _ctx: AppContext): void {
       );
     }
     if (body.memoryScope !== undefined) patch.memoryScope = readMemoryScope(body.memoryScope);
-    if (body.budgetCents !== undefined) patch.budgetCents = readBudgetCents(body.budgetCents, existing.budgetCents);
+    if (body.budgetCents !== undefined) {
+      const nextBudget = readBudgetCents(body.budgetCents, existing.budgetCents);
+      if (existing.budgetCents > 0 && nextBudget > existing.budgetCents) {
+        const approvalInput = {
+          avatarId,
+          additionalCents: nextBudget - existing.budgetCents,
+        };
+        const hostDigest = sha256Hex(canonicalizeJcs(approvalInput));
+        const now = ctx.now();
+        const row = createApproval(
+          ctx.repo,
+          ctx.config,
+          {
+            workspaceId,
+            tool: AVATAR_BUDGET_APPROVAL_TOOL,
+            action: "raise_budget",
+            target: avatarId,
+            input: approvalInput,
+            hostDigest,
+            ruleId: AVATAR_BUDGET_APPROVAL_RULE_ID,
+            requestedBy: identity.userId,
+          },
+          now,
+        );
+        const approval = toApprovalDto(row, now);
+        publishApprovalEvent(ctx, "approval.requested", workspaceId, approval);
+        return {
+          status: 202,
+          body: { status: "pending_approval", approvalId: row.id, approval },
+        };
+      }
+      if (nextBudget !== existing.budgetCents) {
+        const synced = syncScopeEnvelopeCaps({
+          repo: ctx.repo,
+          config: ctx.config,
+          workspaceId,
+          scope: scopeForAvatar(avatarId),
+          budgetCents: nextBudget,
+          reason: "avatar.budget.set",
+          now: ctx.now(),
+        });
+        if (!synced.ok) {
+          throw new ApiError(
+            409,
+            "conflict",
+            `Avatar budget update rejected: ${synced.reasonCode ?? "cap_update_failed"}`,
+            { reasonCode: synced.reasonCode, detail: synced.detail },
+          );
+        }
+        patch.budgetCents = nextBudget;
+      }
+    }
     if (body.capabilities !== undefined) patch.capabilities = readCapabilities(body.capabilities, existing.capabilities);
     const changeNote = body.changeNote !== undefined ? readChangeNote(body.changeNote) : null;
     if (body.instructions !== undefined) {
@@ -398,14 +510,132 @@ export function registerAvatarRoutes(router: Router, _ctx: AppContext): void {
     if (!existing) throw notFound("Avatar not found");
     const body = bodyRecord(ctx.body);
     const cents = readUsageCents(body.cents);
-    readUsageNote(body.note);
-    const nowIso = ctx.now().toISOString();
-    const result = recordAvatarUsage(ctx.repo, workspaceId, avatarId, cents, nowIso);
+    const note = readUsageNoteText(body.note);
+    const idempotencyKey = readUsageIdempotencyKey(ctx);
+    const dryRun = readDryRun(body.dryRun);
+    const now = ctx.now();
+    const result = recordAvatarUsageWithSpend({
+      repo: ctx.repo,
+      config: ctx.config,
+      workspaceId,
+      avatar: existing,
+      cents,
+      note,
+      idempotencyKey,
+      dryRun,
+      now,
+    });
     if (!result.ok) {
-      if (result.reason === "not_found") throw notFound("Avatar not found");
-      throw conflict("Avatar budget exceeded");
+      throw new ApiError(409, "conflict", result.message, {
+        reasonCode: result.reasonCode,
+        scope: result.scope,
+        scopeId: result.scopeId,
+        envelopeId: result.envelopeId,
+        remaining: result.remaining,
+        ...(result.detail === undefined ? {} : { detail: result.detail }),
+      });
     }
-    return { body: { avatar: avatarDto(result.avatar) } };
+    return {
+      body: {
+        avatar: avatarDto(result.avatar),
+        ...(result.spend === null ? {} : { spend: result.spend }),
+        ...(result.dryRun ? { dryRun: true } : {}),
+      },
+    };
+  });
+
+  // ── per-step cost ledger (AV3) ───────────────────────────────────────────
+  router.post("/api/v1/workspaces/:wid/automation-runs/:rid/step-cost", async (ctx) => {
+    const identity = requireIdentity(ctx);
+    requireCsrf(ctx, identity);
+    const workspaceId = ctx.params.wid as string;
+    requireWorkspaceRole(ctx, identity, workspaceId, "approver");
+    requireString(ctx.body, "leaseToken", { maxLength: 512 });
+    const runId = ctx.params.rid as string;
+    const run = automationRunByIdInWorkspace(ctx.repo, workspaceId, runId);
+    if (!run) throw notFound("Automation run not found");
+    const body = bodyRecord(ctx.body);
+    const rawUsage = body.usage;
+    if (!isRecord(rawUsage)) throw badRequest('Field "usage" is required');
+    const role = rawUsage.role;
+    if (typeof role !== "string" || !(COST_LEDGER_ROLES as readonly string[]).includes(role)) {
+      throw badRequest(`usage.role must be one of ${COST_LEDGER_ROLES.join(", ")}`);
+    }
+    const model = typeof rawUsage.model === "string" ? rawUsage.model.trim() : "";
+    if (!model || model.length > MAX_MODEL_LENGTH) {
+      throw badRequest(`usage.model must be a non-empty string of at most ${MAX_MODEL_LENGTH} characters`);
+    }
+    const provider = typeof rawUsage.provider === "string" ? rawUsage.provider.trim() : "";
+    if (!provider || provider.length > MAX_MODEL_LENGTH) {
+      throw badRequest(`usage.provider must be a non-empty string of at most ${MAX_MODEL_LENGTH} characters`);
+    }
+    const tokenField = (name: string): number => {
+      const value = rawUsage[name];
+      if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || !Number.isInteger(value)) {
+        throw badRequest(`usage.${name} must be a non-negative integer`);
+      }
+      return value;
+    };
+    const inputTokens = tokenField("inputTokens");
+    const outputTokens = tokenField("outputTokens");
+    const cachedTokens = rawUsage.cachedTokens === undefined ? 0 : tokenField("cachedTokens");
+    const pricingRaw = rawUsage.pricing;
+    if (typeof pricingRaw !== "string" || !(COST_PRICING_STATUSES as readonly string[]).includes(pricingRaw)) {
+      throw badRequest(`usage.pricing must be one of ${COST_PRICING_STATUSES.join(", ")}`);
+    }
+    const pricing = pricingRaw as CostPricingStatus;
+    let costUsd: number | null = null;
+    if (rawUsage.costUsd !== null && rawUsage.costUsd !== undefined) {
+      if (typeof rawUsage.costUsd !== "number" || !Number.isFinite(rawUsage.costUsd) || rawUsage.costUsd < 0) {
+        throw badRequest("usage.costUsd must be a non-negative number or null");
+      }
+      costUsd = rawUsage.costUsd;
+    }
+    let avatarId: string | null = null;
+    if (body.avatarId !== undefined && body.avatarId !== null) {
+      if (typeof body.avatarId !== "string" || body.avatarId.trim().length === 0) {
+        throw badRequest('Field "avatarId" must be a non-empty string');
+      }
+      avatarId = body.avatarId.trim();
+    }
+    const sessionId = typeof body.sessionId === "string" && body.sessionId.trim().length > 0
+      ? body.sessionId.trim()
+      : null;
+    const row = insertCostLedgerStep(
+      ctx.repo,
+      workspaceId,
+      {
+        avatarId,
+        runId,
+        sessionId,
+        role: role as CostLedgerRole,
+        model,
+        provider,
+        inputTokens,
+        outputTokens,
+        cachedTokens,
+        costUsd,
+        pricing,
+      },
+      ctx.now().toISOString(),
+    );
+    return { status: 201, body: { step: costLedgerDto(row) } };
+  });
+
+  router.get("/api/v1/workspaces/:wid/cost-ledger", async (ctx) => {
+    const identity = requireIdentity(ctx);
+    const workspaceId = ctx.params.wid as string;
+    requireWorkspaceRole(ctx, identity, workspaceId, "viewer");
+    const avatarId = ctx.query.avatarId?.trim() || undefined;
+    const runId = ctx.query.runId?.trim() || undefined;
+    const sessionId = ctx.query.sessionId?.trim() || undefined;
+    const rows = listCostLedgerRows(ctx.repo, workspaceId, { avatarId, runId, sessionId });
+    return {
+      body: {
+        summary: summarizeCostLedgerRows(rows),
+        steps: rows.map(costLedgerDto),
+      },
+    };
   });
 
   // ── delete ────────────────────────────────────────────────────────────────

@@ -1,0 +1,90 @@
+/*
+ * The tree sits inside a project group. Its left rule is the group's session
+ * list edge, and each level's indentation is set inline by sessionTreeIndent
+ * so a deep branch cannot eat a narrow sidebar.
+ */
+
+.wrap {
+  position: relative;
+  margin: 0 0 5px 21px;
+  padding: 1px 0 2px 7px;
+  border-left: 1px solid color-mix(in srgb, var(--border-strong) 62%, transparent);
+}
+
+.tree {
+  display: grid;
+  gap: 1px;
+}
+
+.row {
+  display: grid;
+  width: 100%;
+  grid-template-columns: 14px minmax(0, 1fr);
+  align-items: center;
+  border-radius: var(--radius-sm);
+}
+
+.row:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: -2px;
+}
+
+.row[data-detached] {
+  /* A Session whose parent is gone is still readable, never promoted. */
+  opacity: 0.92;
+}
+
+.disclosure {
+  display: grid;
+  width: 14px;
+  height: 100%;
+  min-height: 26px;
+  place-items: center;
+  border-radius: var(--radius-xs);
+  color: var(--text-tertiary);
+}
+
+.disclosure:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.disclosure svg {
+  transition: transform 140ms ease;
+}
+
+.disclosure[data-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .disclosure svg {
+    transition: none;
+  }
+}
+
+.disclosureSpacer {
+  width: 14px;
+}
+
+.empty {
+  margin: 0;
+  padding: 8px 9px;
+  color: var(--text-tertiary);
+  font-size: var(--text-2xs);
+}
+
+.showMore {
+  width: 100%;
+  min-height: 28px;
+  padding: 0 9px;
+  border-radius: var(--radius-xs);
+  color: var(--text-tertiary);
+  font-size: var(--text-2xs);
+  text-align: left;
+}
+
+.showMore:hover {
+  background: color-mix(in srgb, var(--surface-raised) 48%, transparent);
+  color: var(--text-secondary);
+}

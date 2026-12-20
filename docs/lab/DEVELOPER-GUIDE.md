@@ -29,9 +29,9 @@ reviewed runtime.
 | --- | --- |
 | `@dirgha/lab-contracts` | Versioned protocol, experiment, observation, outcome, capability, compiler, runtime, evidence, driver, assay and campaign contracts plus validators. |
 | `@dirgha/lab-compiler` | Deterministic protocol-to-capability compilation with parameter and safety checks. |
-| `@dirgha/lab-sim` | Sequential workcell simulation, fault injection and hash-chained event traces. |
+| `@dirgha/lab-sim` | Sequential workcell simulation, deterministic workcell twin (plate maps, volumes, timing, temperature, injected clock/RNG, fault matrix, trace replay) and hash-chained event traces. See [TWIN.md](TWIN.md). |
 | `@dirgha/lab-runtime` | Vendor-neutral runtime contract and deterministic mock runtime with approval gating and audit. |
-| `@dirgha/lab-evidence` | Append-only campaign manifests, hash-chained events, artifact sealing and offline verification (unsigned, HMAC, Ed25519). |
+| `@dirgha/lab-evidence` | Append-only campaign manifests, hash-chained events, artifact sealing, Ed25519-default offline verification, trust store/key rotation and explicit development-only unsigned opt-in. |
 | `@dirgha/lab-drivers` | Guarded JSON HTTP transport, Opentrons adapter and deterministic simulated drivers. |
 | `@dirgha/lab-ops` | Calibration store, resource scheduler, inventory, workcell registry, tenancy, RBAC, entitlements and audit export. |
 | `@dirgha/lab-shadow` | Shadow-mode workcell runner: compile, simulate, readiness, reserve, seal evidence, release, no actuation. |
@@ -42,6 +42,7 @@ reviewed runtime.
 | `@dirgha/lab-campaign` | Budgeted propose → execute → record → optimize orchestration with signed evidence and reproducibility manifests. |
 | `@dirgha/lab-conformance` | Reusable fail-closed driver conformance suite, certification records and driver registries. |
 | `@dirgha/lab-packs` | Protocol-pack manifests, deterministic review reports and local submission bundles. |
+| `@dirgha/lab-eln` | Versioned ELN/LIMS records, approval states, e-signature ceremony, sample custody, audit export/verify and `.eln`/RO-Crate export. Supports controls; not validated/GxP. |
 | `@dirgha/lab-protocols` | Versioned protocol catalog, capability requirements and workcell compilation. |
 | `@dirgha/lab-fleet` | Fleet registry, health aggregation, calibration sweeps, sealed releases, rollback planning and update state. |
 | `@dirgha/lab-sdk` | High-level TypeScript API and JSON-only CLI over the packages above. |
@@ -156,6 +157,7 @@ Rules for evidence:
 
 | Document | Use it for |
 | --- | --- |
+| [TWIN.md](TWIN.md) | Deterministic workcell twin: plate maps, volumes, timing/temperature, injected clock/RNG, fault matrix and trace replay. |
 | [QUICKSTART.md](QUICKSTART.md) | Install, build, run the reference pack, verify evidence, deployment notes. |
 | [FOUNDATION.md](FOUNDATION.md) | Branch history: what each wave added and the non-goals. |
 | [TUTORIAL-DRIVER-AUTHOR.md](TUTORIAL-DRIVER-AUTHOR.md) | Write a driver, run conformance, certify it and register it. |

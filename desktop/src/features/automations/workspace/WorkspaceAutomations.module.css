@@ -1,0 +1,22 @@
+/* Only what the shared management styles do not already cover: the editor's
+   one-column state at phone width, inline validation notes, and the UTC
+   preview line. Every colour is a semantic token. */
+
+.form[data-columns="1"] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* The wide-field prompt keeps its own line at both column counts. */
+.form[data-columns="1"] label {
+  grid-column: 1 / -1;
+}
+
+.form label > .issue {
+  color: var(--danger);
+  font: var(--text-micro)/1.45 var(--font-ui);
+}
+
+.form label > .preview {
+  color: var(--text-tertiary);
+  font: var(--text-micro)/1.45 var(--font-mono);
+}

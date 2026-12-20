@@ -1,6 +1,6 @@
 //! `dirgha-hostd` — the Action Execution Server for one Dirgha host.
 //!
-//! Loopback only. It speaks the action/observation shape Dirgha assimilated from OpenHands'
+//! Loopback only. It speaks the action/observation shape Dirgha assimilated from a prior agent-runtime's
 //! runtime contract (see `crates/dirgha-core/src/host.rs` for the attribution): a `POST
 //! /v1/action` carries a signed [`ActionEnvelope`], the host verifies it against the key it
 //! registered, runs the single non-destructive verb `run`, and answers with an [`Observation`]

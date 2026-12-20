@@ -142,7 +142,7 @@ Legend: "Control" is what exists today; "Gap" references findings in section 5.
 | STRIDE | Threat scenario | Existing control | Gap |
 |---|---|---|---|
 | Spoofing | Attacker with the HMAC key seals a malicious release | Key comes only from `DIRGHA_FLEET_HMAC_KEY`, never the repo | Symmetric scheme authenticates possession, not publisher identity (F-07) |
-| Tampering | Edit a sealed manifest or the update state | HMAC over canonical manifest; full manifest validation; state validation; apply verifies first | The update state file itself is not authenticated (F-08) |
+| Tampering | Edit a sealed manifest or the update state | Ed25519 over canonical manifest; full manifest validation; state validation; apply verifies first | The update state file itself is not authenticated (F-08) |
 | Repudiation | Operator denies applying a release | Deterministic update report with applied/refused members | Report is not signed or timestamped by an authority |
 | Information disclosure | Key in logs, argv or manifests | Key is read from the environment; errors do not embed it; nothing stores it | Same-user processes can read the environment (accepted) |
 | Denial of service | Crash during apply | Temp file + fsync + rename; fail-closed (no partial write); restore validates the backup first | None found |
@@ -201,7 +201,7 @@ compliant with any standard.
 | V10 Resource limits | Transport timeout/size, console size/depth, recursion | Timeout and caps exist; response cap is post-buffer | F-05, F-12 |
 
 Cross-cutting: no Lab source spawns processes, evaluates strings as code, or
-reads any environment variable other than `DIRGHA_FLEET_HMAC_KEY` (and
+reads any environment variable other than the fleet key variables (and
 `SOURCE_DATE_EPOCH` in the SBOM script). Lab packages declare no external
 dependencies.
 
@@ -221,7 +221,7 @@ Status values: **accepted** (documented and owned), **open** (needs work),
 | F-04 | Low | Resource limits | Console rescans the root per request without rate limiting | Accepted |
 | F-05 | Medium | Resource limits | Instrument response size is capped only after full buffering | Open |
 | F-06 | Medium | Evidence | Unsigned campaign evidence is accepted by default in CLI and console | Accepted |
-| F-07 | Medium | Crypto | Fleet release seal is shared-key HMAC with no publisher identity | Accepted |
+| F-07 | Medium | Crypto | Fleet release seal was shared-key HMAC with no publisher identity | Fixed in LB4: Ed25519 default with trust store/rotation; legacy HMAC requires explicit opt-in |
 | F-08 | Low | Integrity | Fleet update state is unauthenticated local JSON | Accepted |
 | F-09 | Medium | Authorization | RBAC, tenancy and entitlements are not enforced at execution entry points | Open |
 | F-10 | Medium | Authorization | `approval_ref` is an unverified opaque string | Open |
@@ -282,7 +282,7 @@ maintainer.
 
 **F-06 - Unsigned campaign evidence is accepted by default in CLI and console** (Medium, accepted)
 Evidence: `packages/lab-sdk/src/cli.ts` (`verify` uses
-`allowUnsigned: true`), `packages/lab-console/src/server.ts` (working tree,
+`allowUnsigned: true` only via explicit opt-in), `packages/lab-console/src/server.ts` (default rejects unsigned;
 `/api/evidence`), `docs/lab/QUICKSTART.md` (signed evidence requires the TS
 API).
 The hash chain is unkeyed for `unsigned-dev` evidence, so anyone who can
@@ -291,7 +291,7 @@ scheme, and docs say this is schema/hash consistency only. Production
 acceptance must require `ed25519-v1` with a pinned public key. Owner:
 evidence maintainer.
 
-**F-07 - Fleet release seal is shared-key HMAC with no publisher identity** (Medium, accepted)
+**F-07 - Fleet release seal was shared-key HMAC with no publisher identity** (Medium, fixed in LB4)
 Evidence: `packages/lab-fleet/src/release.ts`,
 `docs/lab/FLEET-OPERATIONS.md` ("Key custody warning").
 `hmac-sha256-dev` proves integrity and key possession only. A proper
