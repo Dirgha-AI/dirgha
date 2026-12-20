@@ -168,6 +168,16 @@
   key. A restored queue stays parked until the next Turn ends or the user
   sends explicitly.
 
+- **Desktop open Session in new window (DESK-27 follow-up):** the sidebar
+  Session menu gains "Open in new window" and the command palette gains
+  "Open current session in new window", both routing the exact Session target
+  through `WindowLifecycle.open` so opening the same Session twice focuses
+  the existing window and the 12-window ceiling is enforced. Refusals
+  (ceiling, invalid target, host failure) appear as a dismissible
+  non-blocking status notice; on the single-window web build both actions are
+  disabled with the stated reason. Covered at 320/768/1440 over a fake window
+  platform.
+
 - **Desktop multi-window lifecycle (DESK-27):** `WindowLifecycle` opens one
   window per Session/file and focuses the window already showing that target
   instead of duplicating it, confirms unsaved state before closing, and

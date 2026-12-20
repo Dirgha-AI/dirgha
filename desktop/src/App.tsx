@@ -49,6 +49,7 @@ import { TrustFolderDialog } from "./features/thread/TrustFolderDialog";
 import { OnboardingLaunchpad } from "./features/onboarding/OnboardingLaunchpad";
 import { useTranscriptMode } from "./features/thread/transcriptMode";
 import { useRecommendations } from "./features/recommendations/useRecommendations";
+import { useOpenInNewWindow } from "./features/windows/useOpenInNewWindow";
 import { SessionFolderContext } from "./features/thread/sessionFolder";
 import type { SkillInfo, ThreadMode } from "./generated/app-server";
 import type { ClientRuntime } from "./rpc/contracts";
@@ -150,6 +151,7 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
   } = useNavigationDrawer(NAVIGATION_ID);
   const floatingReviewWidth = useMediaQuery(FLOATING_REVIEW);
   const transcript = useTranscriptMode();
+  const openInNewWindow = useOpenInNewWindow();
   const runComposerCommand = useComposerCommands(controller, ui);
   const [composerIntent, setComposerIntent] =
     useState<ComposerLaunchIntent | null>(null);
@@ -505,6 +507,12 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
       setCommandPaletteOpen(false);
       setHandoffOpen(true);
     },
+    canOpenInNewWindow: openInNewWindow.multiWindow,
+    openInNewWindowReason: openInNewWindow.disabledReason,
+    openCurrentSessionInNewWindow: () => {
+      if (!selectedThread) return;
+      void openInNewWindow.openSession(selectedThread.id);
+    },
   };
   const recentThreads = [...state.threads]
     .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
@@ -611,6 +619,10 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
           }
           await controller.deleteThread(threadId);
         }}
+        onOpenInNewWindow={(threadId) => {
+          void openInNewWindow.openSession(threadId);
+        }}
+        openInNewWindowReason={openInNewWindow.disabledReason}
         />
       )}
 
@@ -1038,6 +1050,24 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
         onSelectFile={selectedThread ? openFileFromPalette : undefined}
         sessionProvider={paletteSessionProvider}
       />
+
+      {openInNewWindow.notice ? (
+        <div
+          className={styles.windowNotice}
+          role="status"
+          aria-live="polite"
+          data-window-notice
+        >
+          <span>{openInNewWindow.notice}</span>
+          <button
+            type="button"
+            onClick={openInNewWindow.dismiss}
+            aria-label={t("windows.dismissNotice", "Dismiss window message")}
+          >
+            ×
+          </button>
+        </div>
+      ) : null}
 
       {renameTarget ? (
         <RenameThreadDialog

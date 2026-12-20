@@ -56,6 +56,8 @@ export interface SessionTreeProps {
   onRenameThread(threadId: string, title: string): Promise<void>;
   onArchiveThread(threadId: string): Promise<void>;
   onDeleteThread(threadId: string): Promise<void>;
+  onOpenInNewWindow?(threadId: string): void;
+  openInNewWindowReason?: string | null;
 }
 
 /**
@@ -78,6 +80,8 @@ export function SessionTree({
   onRenameThread,
   onArchiveThread,
   onDeleteThread,
+  onOpenInNewWindow,
+  openInNewWindowReason,
 }: SessionTreeProps) {
   const { t } = useTranslation();
   const state = useSessionTreeState();
@@ -292,6 +296,8 @@ export function SessionTree({
                 onRename={onRenameThread}
                 onArchive={onArchiveThread}
                 onDelete={onDeleteThread}
+                onOpenInNewWindow={onOpenInNewWindow}
+                openInNewWindowReason={openInNewWindowReason}
               />
             </div>
           );

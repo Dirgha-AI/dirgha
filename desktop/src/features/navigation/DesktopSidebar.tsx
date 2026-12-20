@@ -71,6 +71,8 @@ interface DesktopSidebarProps {
   onRenameThread(threadId: string, title: string): Promise<void>;
   onArchiveThread(threadId: string): Promise<void>;
   onDeleteThread(threadId: string): Promise<void>;
+  onOpenInNewWindow?(threadId: string): void;
+  openInNewWindowReason?: string | null;
 }
 
 interface SidebarProjectGroup {
@@ -122,6 +124,8 @@ export function DesktopSidebar({
   onRenameThread,
   onArchiveThread,
   onDeleteThread,
+  onOpenInNewWindow,
+  openInNewWindowReason,
   id,
   drawer,
   inert,
@@ -543,6 +547,8 @@ export function DesktopSidebar({
                   onRenameThread={onRenameThread}
                   onArchiveThread={onArchiveThread}
                   onDeleteThread={onDeleteThread}
+                  onOpenInNewWindow={onOpenInNewWindow}
+                  openInNewWindowReason={openInNewWindowReason}
                 />
               </section>
             );
@@ -575,6 +581,8 @@ interface ProjectSessionsProps {
   onRenameThread(threadId: string, title: string): Promise<void>;
   onArchiveThread(threadId: string): Promise<void>;
   onDeleteThread(threadId: string): Promise<void>;
+  onOpenInNewWindow?(threadId: string): void;
+  openInNewWindowReason?: string | null;
 }
 
 /** A project's Sessions as a lineage tree; a collapsed project renders none. */
@@ -589,6 +597,8 @@ function ProjectSessions({
   onRenameThread,
   onArchiveThread,
   onDeleteThread,
+  onOpenInNewWindow,
+  openInNewWindowReason,
 }: ProjectSessionsProps) {
   if (!expanded) return null;
   return (
@@ -603,6 +613,8 @@ function ProjectSessions({
       onRenameThread={onRenameThread}
       onArchiveThread={onArchiveThread}
       onDeleteThread={onDeleteThread}
+      onOpenInNewWindow={onOpenInNewWindow}
+      openInNewWindowReason={openInNewWindowReason}
     />
   );
 }
