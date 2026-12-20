@@ -24,6 +24,11 @@ export function isAutoApprove(mode: Mode | undefined): boolean {
   return mode !== undefined && AUTO_APPROVE_MODES.has(mode);
 }
 
+/** Read-only execution modes: mutating tools are hard-denied in these. */
+export function isReadOnlyMode(mode: Mode | undefined): boolean {
+  return mode === "plan" || mode === "verify" || mode === "ask";
+}
+
 const MODE_PREAMBLES: Record<Mode, string> = {
   plan: [
     "Mode: PLAN.",

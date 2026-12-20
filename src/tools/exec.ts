@@ -20,6 +20,8 @@ import type {
 } from "./registry.js";
 import type { SandboxAdapter } from "../safety/sandbox/iface.js";
 import { resolveSandboxPolicy } from "../safety/sandbox/policy.js";
+import type { Runner } from "../runner/iface.js";
+import { durableRunnerEnabled, getAgentRunner } from "../runner/agent-bridge.js";
 import type { PermissionDecision, PermissionEngine } from "./permission.js";
 import { safeEnvironment } from "../utils/env.js";
 import { selectSandbox } from "../safety/sandbox/select.js";
@@ -27,6 +29,14 @@ import {
   createRuntimePermissionEngine,
   extractToolIntent,
 } from "../safety/lokahi-runtime.js";
+import { isReadOnlyMode, type Mode } from "../context/mode.js";
+import { isMutatingToolCall } from "../context/mode-enforcement.js";
+import {
+  createDecisionAudit,
+  recordFailClosed,
+  type DecisionAudit,
+  type DecisionAuditResolution,
+} from "../safety/decision-audit.js";
 import { resolveModulesConfig } from "../safety/modules-config.js";
 import { canonicalizeJcs, sha256Hex } from "../safety/lokahi-crypto.js";
 import { wrapLegacyResult, internalError } from './result-wrappers.js';
@@ -49,6 +59,15 @@ export interface ToolExecutorOptions {
   log?: ToolContext["log"];
   onProgress?: (toolId: string, message: string) => void;
   permission?: PermissionEngine;
+  /** Execution mode; plan/verify/ask hard-deny mutating calls in the
+   *  executor itself (defense in depth for direct executor callers). */
+  executionMode?: Mode;
+  /** Approval posture recorded in decision audit entries. */
+  approvalMode?: "ask" | "auto-accept" | "yolo";
+  /** Injectable permission-decision audit (defaults to events.jsonl). */
+  decisionAudit?: DecisionAudit;
+  /** Effective writable roots stamped onto tool contexts. */
+  writableRoots?: string[];
   /** User-selected sandbox mode (config + /sandbox slash command).
    *  Defaults to "off" when omitted (backwards compatible). */
   autoApprove?: boolean;
@@ -60,6 +79,10 @@ export interface ToolExecutorOptions {
    *  ("auto"/"strict"), spawning tools fail closed if no real platform
    *  sandbox is available — see src/safety/sandbox/policy.ts. */
   sandboxPolicy?: SandboxPolicy;
+  /** Optional durable runner (UN7). When omitted and
+   *  DIRGHA_DURABLE_RUNNER=1, the executor lazily creates the shared
+   *  journal-backed runner; otherwise the existing path is unchanged. */
+  runner?: Runner;
   /**
    * Optional promise that, when pending, defers the "not registered" error
    * until after it resolves. Used for lazy-loaded MCP servers: the first
@@ -149,7 +172,23 @@ export function createToolExecutor(opts: ToolExecutorOptions): ToolExecutor {
     }
   }
 
+  const executionMode = opts.executionMode;
+  const decisionAudit = opts.decisionAudit ?? createDecisionAudit();
+  const writableRoots = opts.writableRoots ?? [opts.cwd];
+  const approvalMode =
+    opts.approvalMode ?? (opts.autoApprove === true ? "yolo" : "ask");
+
+  const planBlocked = (call: ToolCall): PermissionDecision => ({
+    allowed: false,
+    requiresApproval: false,
+    reason: `plan_mode: Mode is ${String(executionMode).toUpperCase()} — '${call.name}' is a write tool and is blocked. Switch to ACT mode to execute (slash: /mode act).`,
+    ruleIds: [`mode-${String(executionMode)}`],
+  });
+
   const checkPermission = (call: ToolCall): PermissionDecision => {
+    if (executionMode && isReadOnlyMode(executionMode) && isMutatingToolCall(call)) {
+      return planBlocked(call);
+    }
     if (!permission) {
       return { allowed: true, reason: "no permission engine configured", requiresApproval: false };
     }
@@ -173,7 +212,57 @@ export function createToolExecutor(opts: ToolExecutorOptions): ToolExecutor {
         const suggestions = closestMatches(call.name, available, 3);
         return toolError('tool_not_found', `Tool "${call.name}" is not registered. ${available.length} tools available. ${suggestions.length > 0 ? 'Did you mean: ' + suggestions.join(', ') + '?' : 'Use the tool registry list to see what is callable.'}`);
       }
+      const startedDecisionAt = Date.now();
       const decision = checkPermission(call);
+      const intent = extractToolIntent(call, opts.cwd);
+      const planDenied =
+        decision.ruleIds?.some((id) => id.startsWith("mode-")) === true ||
+        decision.reason.startsWith("plan_mode:");
+      const approvedViaBypass =
+        decision.requiresApproval &&
+        (opts.autoApprove === true || approval?.permissionApproved === true);
+      const auditDecision: "allow" | "ask" | "deny" = !decision.allowed
+        ? "deny"
+        : decision.requiresApproval && !approvedViaBypass
+          ? "ask"
+          : "allow";
+      const resolution: DecisionAuditResolution = planDenied
+        ? "plan_mode"
+        : !decision.allowed
+          ? "hard_deny"
+          : approvedViaBypass
+            ? opts.autoApprove === true
+              ? approvalMode === "yolo"
+                ? "yolo"
+                : "auto_accept"
+              : "prompt"
+            : "policy";
+      const auditResult = await recordFailClosed(decisionAudit, {
+        kind: "permission_decision",
+        sessionId: opts.sessionId,
+        callId: call.id,
+        tool: call.name,
+        action: intent.check.action,
+        resource: intent.check.target,
+        decision: auditDecision,
+        resolution,
+        ruleIds: decision.ruleIds ?? [],
+        mode: executionMode ?? "act",
+        approvalMode,
+        sandbox: {
+          mode: sandboxPolicy.mode,
+          networkAllowed: sandboxPolicy.networkAllowed,
+        },
+        writableRoots,
+        latencyMs: Date.now() - startedDecisionAt,
+        reason: decision.reason,
+      });
+      if (!auditResult.ok && decision.allowed) {
+        return toolError(
+          'permission',
+          `Permission denied: audit_unavailable: ${auditResult.error ?? "audit write failed"}`,
+        );
+      }
       if (!decision.allowed) {
         return toolError('permission', `Permission denied: ${decision.reason}`);
       }
@@ -181,6 +270,11 @@ export function createToolExecutor(opts: ToolExecutorOptions): ToolExecutor {
         return toolError('permission', `Approval required: ${decision.reason}`);
       }
       const sandbox = await sandboxPromise;
+      const runner =
+        opts.runner ??
+        (durableRunnerEnabled()
+          ? await getAgentRunner({ workspaceRoot: opts.cwd })
+          : undefined);
       const ctx: ToolContext = {
         cwd: opts.cwd,
         env,
@@ -189,7 +283,9 @@ export function createToolExecutor(opts: ToolExecutorOptions): ToolExecutor {
         sandbox,
         sandboxMode: sandboxPolicy.mode,
         sandboxPolicy,
+        ...(runner ? { runner } : {}),
         autoApprove: opts.autoApprove,
+        writableRoots,
         log: opts.log,
         onProgress: opts.onProgress
           ? (msg: string) => opts.onProgress!(call.id, msg)

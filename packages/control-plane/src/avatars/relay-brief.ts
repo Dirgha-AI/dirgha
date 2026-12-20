@@ -23,6 +23,9 @@ export interface RelayBriefLeg {
   baseScore: number | null;
   baseArtifact: RelayBriefArtifact | null;
   artifactPath: string;
+  /** Swarm lane metadata; omitted for single-slot P0 legs. */
+  slotIndex?: number;
+  tier?: string | null;
 }
 
 export interface RelayHttpMessages {
@@ -43,7 +46,7 @@ function targetPhrase(targetScore: number | null): string {
 
 /** Static envelope frozen for the loop: objective, current score, one target. */
 export function buildRelayEnvelope(leg: RelayBriefLeg): string {
-  return [
+  const lines = [
     "You are improving a candidate artifact against a numeric score.",
     "A host evaluator scores the candidate; you cannot see the evaluator or how it works.",
     "Return the complete improved artifact only. Do not add commentary outside the artifact.",
@@ -51,7 +54,11 @@ export function buildRelayEnvelope(leg: RelayBriefLeg): string {
     `Current best score: ${leg.baseScore === null ? "unknown" : String(leg.baseScore)}.`,
     `Target score: ${targetPhrase(leg.targetScore)}.`,
     `Artifact path: ${leg.artifactPath}.`,
-  ].join("\n");
+  ];
+  if (leg.tier || (leg.slotIndex ?? 0) > 0) {
+    lines.push(`Lane: slot ${leg.slotIndex ?? 0}${leg.tier ? ` (${leg.tier})` : ""}.`);
+  }
+  return lines.join("\n");
 }
 
 function artifactBlock(leg: RelayBriefLeg): string {

@@ -188,6 +188,11 @@ export interface MethodParams {
   "git/status": ThreadReadParams;
   "git/diff": GitDiffParams;
   "git/discard": GitDiscardParams;
+  "git/apply-hunk": GitApplyHunkParams;
+  "git/branch/list": ThreadReadParams;
+  "git/branch/checkout": GitBranchCheckoutParams;
+  "git/pull-request/list": ThreadReadParams;
+  "git/pull-request/files": GitPullRequestFilesParams;
   "git/worktree/create": ThreadReadParams;
   "git/worktree/remove": WorktreeRemoveParams;
   "terminal/list": TerminalListParams;
@@ -211,6 +216,8 @@ export interface MethodParams {
   "provider/logout": ProviderLogoutParams;
   "dictation/status": OptionalProjectParams;
   "dictation/transcribe": DictationTranscribeParams;
+  "savvy/status": EmptyParams;
+  "savvy/set-enabled": SavvySetEnabledParams;
 }
 export interface InitializeParams {
   protocolVersion: "1.0";
@@ -794,6 +801,21 @@ export interface GitDiscardParams {
   path: string;
   expectedRevision: string;
 }
+export interface GitApplyHunkParams {
+  threadId: string;
+  path: string;
+  expectedRevision: string;
+  hunkIndex: number;
+  action: "accept" | "reject";
+}
+export interface GitBranchCheckoutParams {
+  threadId: string;
+  branch: string;
+}
+export interface GitPullRequestFilesParams {
+  threadId: string;
+  number: number;
+}
 export interface WorktreeRemoveParams {
   threadId: string;
   disposition: "clean" | "keep";
@@ -870,6 +892,9 @@ export interface DictationTranscribeParams {
   mimeType: string;
   language?: null | string;
   projectId?: string;
+}
+export interface SavvySetEnabledParams {
+  enabled: boolean;
 }
 export interface MethodResults {
   initialize: InitializeResult;
@@ -1098,6 +1123,15 @@ export interface MethodResults {
     discarded: boolean;
     path: string;
   };
+  "git/apply-hunk": GitApplyHunkResult;
+  "git/branch/list": {
+    branches: GitBranch[];
+  };
+  "git/branch/checkout": GitBranchCheckoutResult;
+  "git/pull-request/list": GitPullRequestListResult;
+  "git/pull-request/files": {
+    files: GitPullRequestFile[];
+  };
   "git/worktree/create": WorktreeResult;
   "git/worktree/remove": WorktreeResult;
   "terminal/list": TerminalListResult;
@@ -1142,6 +1176,8 @@ export interface MethodResults {
   "provider/logout": ProviderLogoutResult;
   "dictation/status": DictationStatusResult;
   "dictation/transcribe": DictationTranscribeResult;
+  "savvy/status": SavvyStatusResult;
+  "savvy/set-enabled": SavvyStatusResult;
 }
 export interface InitializeResult {
   protocolVersion: "1.0";
@@ -2561,6 +2597,55 @@ export interface DiffLine {
   oldLine: null | number;
   newLine: null | number;
 }
+export interface GitApplyHunkResult {
+  applied: boolean;
+  changed: boolean;
+  path: string;
+  file: FileContent;
+}
+export interface GitBranch {
+  name: string;
+  current: boolean;
+  remote: boolean;
+}
+export interface GitBranchCheckoutResult {
+  branch: string;
+  changed: boolean;
+}
+export interface GitPullRequestListResult {
+  available: boolean;
+  source: string | null;
+  reason: string | null;
+  pullRequests: GitPullRequestSummary[];
+}
+export interface GitPullRequestSummary {
+  number: number;
+  title: string;
+  state: string;
+  htmlUrl: string;
+  headRef: string;
+  baseRef: string;
+  author: string;
+  additions: number;
+  deletions: number;
+  updatedAt: string;
+  checks: GitPullRequestChecks;
+  reviewState: string | null;
+}
+export interface GitPullRequestChecks {
+  status: string;
+  conclusion: string | null;
+  total: number;
+  succeeded: number;
+  failed: number;
+  pending: number;
+}
+export interface GitPullRequestFile {
+  path: string;
+  status: string;
+  additions: number;
+  deletions: number;
+}
 export interface WorktreeResult {
   thread: Thread;
   path: string;
@@ -2639,6 +2724,18 @@ export interface DictationStatusResult {
 export interface DictationTranscribeResult {
   text: string;
   model: string;
+}
+/**
+ * Savvy opt-in status read from the CLI user config (~/.dirgha/config.json). Desktop never installs, probes or starts Savvy.
+ */
+export interface SavvyStatusResult {
+  enabled: boolean;
+  installed: boolean;
+  command: null | string;
+  source: ("env" | "path") | null;
+  configPath: string;
+  hint: null | string;
+  warning: null | string;
 }
 export interface Notifications {
   "thread.updated": Event;

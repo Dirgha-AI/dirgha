@@ -22,7 +22,15 @@ import { WorkcellSimulator } from "../../lab-sim/src/index.js";
 import { ShadowWorkcell, type ShadowCampaignInput, type ShadowCampaignReport } from "../../lab-shadow/src/index.js";
 import { SupervisedWorkcell, type SupervisedAssayInput, type SupervisedAssayReport } from "../../lab-supervised/src/index.js";
 import { runCampaign, type CampaignRunResult } from "../../lab-campaign/src/index.js";
-import { verifyCampaignBundle, type CampaignSealOptions, type CampaignVerificationOptions, type CampaignVerificationResult } from "../../lab-evidence/src/index.js";
+import {
+  verifyCampaignBundle,
+  type CampaignSealOptions,
+  type CampaignVerificationOptions,
+  type CampaignVerificationResult,
+  type LabTrustStore,
+  type TrustStoreKey,
+  type TrustKeyStatus,
+} from "../../lab-evidence/src/index.js";
 import { InventoryStore, ResourceScheduler, WorkcellRegistry } from "../../lab-ops/src/index.js";
 import { OfflineDriver } from "./offline-driver.js";
 import { LabSdkError, readJsonFile } from "./io.js";
@@ -36,6 +44,7 @@ import {
 } from "./templates.js";
 
 export { runCli, type CliOutput } from "./cli.js";
+export { runVerifierCli, type VerifierCliOutput } from "./verifier-cli.js";
 export {
   LAB_DEMO_SCHEMA,
   runOfflineDemo,
@@ -91,6 +100,48 @@ export {
   type ProtocolPackSubmission,
 } from "../../lab-packs/src/index.js";
 export {
+  ELN_ROLES,
+  ELN_PERMISSIONS,
+  ELN_ROLE_PERMISSIONS,
+  ELN_SIGNATURE_MEANINGS,
+  ELN_MEANING_ROLE,
+  ELN_MEANING_PERMISSION,
+  ELN_SIGNATURE_SCHEMA,
+  ELN_SAMPLE_SCHEMA,
+  ELN_AUDIT_EVENT_SCHEMA,
+  ELN_AUDIT_GENESIS_SHA256,
+  ELN_MIMETYPE,
+  ELN_ARCHIVE_MEDIA_TYPE,
+  RO_CRATE_CONTEXT,
+  RO_CRATE_PROFILE,
+  ElnError,
+  ElnStore,
+  roleGrantsEln,
+  permissionsForEln,
+  roleCanSignMeaning,
+  verifyElnSignature,
+  verifyElnRecordSnapshot,
+  verifyElnSample,
+  verifyElnAuditTrail,
+  exportElnAudit,
+  verifyElnAuditExport,
+  buildElnArchive,
+  validateElnArchive,
+  createZip,
+  readZipEntries,
+  type ElnActor,
+  type ElnRole,
+  type ElnPermission,
+  type ElnSignatureMeaning,
+  type ElnErrorCode,
+  type ElnRecordSnapshot,
+  type ElnSignature,
+  type ElnSampleSnapshot,
+  type ElnAuditEvent,
+  type ElnArchiveOptions,
+  type ElnArchiveValidation,
+} from "../../lab-eln/src/index.js";
+export {
   buildFluorescenceTemplate,
   buildThermostabilityTemplate,
   getAssayTemplate,
@@ -129,6 +180,8 @@ export {
   type ConsoleServerOptions,
 } from "../../lab-console/src/index.js";
 export {
+  AUDIT_EXPORT_SCHEMES,
+  AUDIT_EXPORT_SIGNATURE_DOMAIN,
   LAB_PERMISSIONS,
   LAB_ROLES,
   LAB_ROLE_PERMISSIONS,
@@ -138,7 +191,13 @@ export {
   permissionsFor,
   StaticEntitlementProvider,
   verifyAuditExport,
+  type AuditAnchor,
+  type AuditAnchorHook,
+  type AuditAnchorInput,
   type AuditExportManifest,
+  type AuditExportOptions,
+  type AuditExportScheme,
+  type AuditExportVerifyOptions,
   type EntitlementProvider,
   type LabPermission,
   type LabRole,
@@ -146,6 +205,15 @@ export {
   type SiteRecord,
   type TenantRecord,
 } from "../../lab-ops/src/index.js";
+export {
+  TRUST_KEY_STATUSES,
+  TRUST_STORE_SCHEMA,
+  resolveTrustedEd25519Keys,
+  validateTrustStore,
+  type LabTrustStore,
+  type TrustKeyStatus,
+  type TrustStoreKey,
+} from "../../lab-evidence/src/index.js";
 export {
   ASSAY_FAMILIES,
   REFERENCE_PROTOCOL_CATALOG,
@@ -164,7 +232,9 @@ export {
   FLEET_REGISTRY_SCHEMA,
   FLEET_HEALTH_SCHEMA,
   FLEET_CALIBRATION_SCHEMA,
+  FLEET_RELEASE_LEGACY_HMAC_SCHEME,
   FLEET_RELEASE_SCHEMA,
+  FLEET_RELEASE_SIGNATURE_SCHEME,
   FLEET_ROLLBACK_SCHEMA,
   addFleetMember,
   aggregateFleetHealth,
@@ -191,11 +261,15 @@ export {
   validateFleetUpdateState,
   validateFleetRollbackPlan,
   type FleetCalibrationReport,
+  type FleetEd25519Key,
   type FleetHealthReport,
   type FleetMember,
   type FleetRegistry,
   type FleetReleaseManifest,
+  type FleetReleaseScheme,
+  type FleetReleaseSealOptions,
   type FleetReleaseVerification,
+  type FleetReleaseVerifyOptions,
   type FleetRollbackPlan,
   type FleetUpdateAgentReport,
   type FleetUpdateReport,
@@ -239,7 +313,7 @@ export async function loadProtocol(path: string): Promise<LabProtocol> {
 
 export async function verifyEvidenceFile(
   path: string,
-  options: CampaignVerificationOptions = { allowUnsigned: true },
+  options: CampaignVerificationOptions = {},
 ): Promise<CampaignVerificationResult> {
   const bundle = await readJsonFile(path);
   return verifyCampaignBundle(bundle as CampaignEvidenceBundle, options);
@@ -350,4 +424,164 @@ export async function runOptimizationCampaign(request: OptimizationCampaignReque
     agent: "dirgha-lab-sdk",
   });
 }
+
+// Stable surface re-exports (LB8). These are the key APIs of each composed Lab
+// package; names are unique within this module and covered by the public
+// surface check (`scripts/lab-sdk-surface.mjs`). Add names here, never remove
+// one without a deprecation note in docs/lab/SDK-SURFACE.md.
+
+export {
+  SIMULATION_FAULT_TYPES,
+  WorkcellSimulator,
+  canonicalJson,
+  simulateCompiledProtocol,
+  verifyEventTrace,
+  type SimulationActionStatus,
+  type SimulationEvent,
+  type SimulationFault,
+  type SimulationFaultType,
+  type SimulationInstrumentState,
+  type SimulationOptions,
+  type SimulationReport,
+  type SimulationState,
+  type SimulationStatus,
+} from "../../lab-sim/src/index.js";
+
+export {
+  AUDIT_EXPORT_SCHEMA,
+  AUDIT_GENESIS_SHA256,
+  CalibrationStore,
+  InventoryStore,
+  LAB_FEATURES,
+  LabOpsError,
+  ResourceScheduler,
+  WorkcellRegistry,
+  isLabPermission,
+  isLabRole,
+  roleGrants,
+  validateSiteRecord,
+  validateTenantRecord,
+  type AuditChainLink,
+  type AuditEntry,
+  type AuditExport,
+  type AuditExportVerification,
+  type AuditJsonValue,
+  type CalibrationInput,
+  type EntitlementContext,
+  type InstrumentAssignment,
+  type InventoryKind,
+  type InventoryRecord,
+  type InventoryReservation,
+  type LabFeature,
+  type LabOpsErrorCode,
+  type ReserveResourceInput,
+  type SampleRegistration,
+  type StaticEntitlementOptions,
+  type StockRegistration,
+  type WorkcellReady,
+} from "../../lab-ops/src/index.js";
+
+export {
+  DEFAULT_FLEET_REGISTRY_UPDATED_AT,
+  DEFAULT_FLEET_UPDATE_STATE_UPDATED_AT,
+  FLEET_UPDATE_AGENT_SCHEMA,
+  FLEET_UPDATE_CHANNEL_SCHEMA,
+  FLEET_UPDATE_REPORT_SCHEMA,
+  FLEET_UPDATE_STATE_SCHEMA,
+  FleetError,
+  validateFleetUpdateChannelIndex,
+  type FileUpdateChannelIndex,
+  type FileUpdateChannelIndexRelease,
+  type FileUpdateChannelOptions,
+  type FleetApplyReleaseOptions,
+  type FleetCalibrationBucket,
+  type FleetCalibrationEntry,
+  type FleetErrorCode,
+  type FleetHealthState,
+  type FleetHealthSummary,
+  type FleetHmacKey,
+  type FleetInstrumentHealth,
+  type FleetMemberDriver,
+  type FleetMemberHealth,
+  type FleetRegistryOptions,
+  type FleetReleaseMember,
+  type FleetRollbackMember,
+  type FleetRollbackReleaseOptions,
+  type FleetUpdateAction,
+  type FleetUpdateAgentAction,
+  type FleetUpdateAgentHealthCheck,
+  type FleetUpdateAgentOptions,
+  type FleetUpdateApplied,
+  type FleetUpdateRefused,
+  type FleetUpdateStateMember,
+  type FleetUpdateStateOptions,
+  type Semver,
+} from "../../lab-fleet/src/index.js";
+
+export {
+  runCampaign,
+  type CampaignInput,
+  type CampaignInstrument,
+  type CampaignRunResult,
+} from "../../lab-campaign/src/index.js";
+
+export {
+  ARTIFACT_CATEGORIES,
+  CLI_USAGE,
+  CONSOLE_PAGE_TITLE,
+  DEFAULT_MAX_DEPTH,
+  DEFAULT_MAX_FILE_BYTES,
+  SCHEMA_CATEGORIES,
+  SKIPPED_DIRECTORIES,
+  classifySchema,
+  main as runConsoleCli,
+  parseCliArgs,
+  resolveArtifactPath,
+  resolveScanLimits,
+  type ArtifactCategory,
+  type ArtifactCounts,
+  type ArtifactInventory,
+  type CliOptions,
+  type PathRejectionReason,
+  type PathResolution,
+  type ResolvedScanLimits,
+  type ScanLimits,
+  type ScannedArtifact,
+} from "../../lab-console/src/index.js";
+
+export {
+  LocalArtifactStore,
+  type ArtifactPutInput,
+  type ArtifactVerification,
+  type StoredArtifact,
+} from "./artifacts.js";
+export { LAB_ARTIFACT_INDEX_SCHEMA, LAB_ARTIFACT_SCHEMA } from "../../lab-contracts/src/index.js";
+export {
+  ELN_ENTRY_KINDS,
+  ELN_RECORD_SCHEMA,
+  ELN_SEAL_SCHEMA,
+  appendElnEntry,
+  createElnRecord,
+  exportElnRecord,
+  sealElnRecord,
+  validateElnEntry,
+  validateElnRecord,
+  type CreateElnRecordInput,
+  type ElnEntry,
+  type ElnEntryKind,
+  type ElnRecord,
+  type ElnSeal,
+} from "./eln.js";
+export {
+  STANDARDS_FORMATS,
+  STANDARDS_IMPORT_SCHEMA,
+  importLadsFixture,
+  importOpcUaFixture,
+  importSila2Fixture,
+  type ProtocolDraft,
+  type StandardsConformance,
+  type StandardsFormat,
+  type StandardsImportResult,
+  type StandardsImportSource,
+} from "./standards/index.js";
 

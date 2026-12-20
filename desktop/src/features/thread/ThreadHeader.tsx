@@ -1,4 +1,5 @@
 import {
+  ArrowRightLeft,
   Files,
   FolderX,
   GitFork,
@@ -26,6 +27,8 @@ interface ThreadHeaderProps {
   onForkThread(): void;
   onCreatePaperThread(): void;
   onToggleInspector(): void;
+  /** Opens the "Continue on another device" handoff dialog. */
+  onHandoff?(): void;
   /** Focus returns here when the floating review panel closes. */
   reviewButtonId?: string;
 }
@@ -49,6 +52,7 @@ export function ThreadHeader({
   onForkThread,
   onCreatePaperThread,
   onToggleInspector,
+  onHandoff,
   reviewButtonId,
 }: ThreadHeaderProps) {
   const { t } = useTranslation();
@@ -135,6 +139,20 @@ export function ThreadHeader({
               {t("thread.fork", "Fork")}
             </button>
           </>
+        ) : null}
+
+        {thread && onHandoff ? (
+          <button
+            type="button"
+            onClick={onHandoff}
+            title={t(
+              "thread.handoffTooltip",
+              "Continue this Session on another device",
+            )}
+          >
+            <ArrowRightLeft size={16} />
+            {t("thread.handoff", "Handoff")}
+          </button>
         ) : null}
 
         {thread ? (

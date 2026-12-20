@@ -47,6 +47,7 @@ import { registerMcpRoutes } from "./mcp/routes.ts";
 import { registerPilotRoutes } from "./pilot/routes.ts";
 import { registerScimRoutes } from "./auth/scim-routes.ts";
 import { registerObservabilityRoutes } from "./observability/routes.ts";
+import { registerSharedProjectRoutes } from "./shared-projects/routes.ts";
 
 export function registerRoutes(router: Router, ctx: AppContext): void {
   registerHealthRoutes(router, ctx);
@@ -91,4 +92,5 @@ export function registerRoutes(router: Router, ctx: AppContext): void {
   registerMcpRoutes(router, ctx);
   registerPilotRoutes(router, ctx);
   registerScimRoutes(router, ctx);
+  registerSharedProjectRoutes(router, ctx);
 }

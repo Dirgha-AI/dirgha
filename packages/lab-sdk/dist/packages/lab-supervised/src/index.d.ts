@@ -9,6 +9,8 @@ export interface SupervisedAssayInput {
     readonly approval_ref: string;
     readonly protocol: LabProtocol;
     readonly workcell: LabWorkcell;
+    /** Explicit opt-in required before physical actions run on real drivers. */
+    readonly allow_physical_execution?: boolean;
     readonly controls?: readonly ThermostabilityControlInput[];
     readonly agent?: string;
     readonly seal?: CampaignSealOptions;

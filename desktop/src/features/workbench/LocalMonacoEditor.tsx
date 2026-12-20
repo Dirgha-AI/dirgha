@@ -24,6 +24,39 @@ const workerEnvironment: monaco.Environment = {
 
 loader.config({ monaco });
 
-export default function LocalMonacoEditor(props: EditorProps) {
-  return <Editor {...props} />;
+export interface EditorCursor {
+  line: number;
+  column: number;
+}
+
+export interface LocalMonacoEditorProps extends EditorProps {
+  onCursorChange?(cursor: EditorCursor): void;
+}
+
+export default function LocalMonacoEditor({
+  onCursorChange,
+  onMount,
+  ...props
+}: LocalMonacoEditorProps) {
+  return (
+    <Editor
+      {...props}
+      onMount={(editor, monacoApi) => {
+        const position = editor.getPosition();
+        if (position) {
+          onCursorChange?.({
+            line: position.lineNumber,
+            column: position.column,
+          });
+        }
+        editor.onDidChangeCursorPosition((event) => {
+          onCursorChange?.({
+            line: event.position.lineNumber,
+            column: event.position.column,
+          });
+        });
+        onMount?.(editor, monacoApi);
+      }}
+    />
+  );
 }
