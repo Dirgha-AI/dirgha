@@ -168,6 +168,10 @@
 
 ### Fixed
 
+- **Docs evidence index is current again:** `docs/EVIDENCE-INDEX.md` listed
+  938 scanned test files while `origin/main` has 941 after the CLI-18/36 test
+  additions, so the Docs truth and freeze gate failed on `--check`. Regenerated
+  with `node scripts/evidence-index.mjs --write`; no claims or budgets changed.
 - **CLI-23 compaction is verified end-to-end and overflow recovery is
   bounded:** the REPL now prints a `[context compacted]` notice when the
   75 %-threshold transform fires, keeps its mutable history on the compacted
