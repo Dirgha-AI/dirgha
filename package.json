@@ -23,6 +23,7 @@
   "files": [
     "bin/dirgha.mjs",
     "bin/build-native.mjs",
+    "scripts/install-completions.sh",
     "src/connect/bridge.mjs",
     "src/demo/offline-demo.mjs",
     "demo/",

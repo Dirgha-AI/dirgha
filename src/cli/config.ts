@@ -21,6 +21,7 @@ import {
   type DirghaProfile,
   type ModulesConfig,
 } from "../safety/modules-config.js";
+import type { HooksConfig } from "../hooks/lifecycle.js";
 import type { PermissionRule } from "../safety/permission-rules.js";
 
 export interface DirghaConfig {
@@ -156,25 +157,24 @@ export interface DirghaConfig {
       }
   >;
   /**
-   * Lifecycle hooks fired by the agent loop. Each entry is a shell
-   * command run when the named event occurs; non-zero exit on a
-   * `before*` hook aborts/blocks the action. Stdout/stderr are
-   * forwarded to dirgha's stderr. JSON payload is piped to stdin.
+   * Lifecycle hooks fired at session/turn/tool boundaries. Each entry is a
+   * command (split on whitespace, no shell) invoked with a JSON payload on
+   * stdin and a bounded timeout (`timeout` / `timeoutMs`, default 10s).
+   * Failure handling is deterministic via `failurePolicy` / per-hook
+   * `onFailure`: `fail_closed` blocks the gated action, `warn` logs and
+   * continues, `ignore` audits only. Strict profiles (`safe-dev`, `team`,
+   * `enterprise`, `robotics`) always fail closed.
    *
    *   "hooks": {
-   *     "before_tool_call": [{ "command": "./scripts/audit.sh" }],
-   *     "after_turn":      [{ "command": "echo 'turn done' >> /tmp/turns.log" }]
+   *     "pre_tool": [{ "command": "./scripts/audit.sh", "timeout": 2000 }],
+   *     "turn_end": [{ "command": "echo 'turn done' >> /tmp/turns.log" }]
    *   }
    *
-   * Recognised events: before_turn · after_turn · before_tool_call ·
-   * after_tool_call.
+   * Canonical events: session_start · session_end · turn_end · pre_tool ·
+   * post_tool. Legacy aliases `before_turn`, `after_turn`,
+   * `before_tool_call`, `after_tool_call` are still accepted.
    */
-  hooks?: {
-    before_turn?: Array<{ command: string }>;
-    after_turn?: Array<{ command: string }>;
-    before_tool_call?: Array<{ command: string; matcher?: string }>;
-    after_tool_call?: Array<{ command: string; matcher?: string }>;
-  };
+  hooks?: HooksConfig;
   /**
    * Ordered list of fallback models for autonomous sessions. When the
    * primary model returns a "model not found" or "deprecated" error,

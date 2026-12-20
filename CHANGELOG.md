@@ -743,6 +743,27 @@ Permission-rule and mode-enforcement hardening slice.
   list|show|request|approve|deny|cancel|verify` subcommand with `--json` and
   remote control-plane mode; docs in `docs/APPROVALS.md`.
 
+## [Unreleased]
+
+### Added
+
+- **Lifecycle hooks:** config-driven `session_start`, `session_end`,
+  `turn_end`, `pre_tool`, and `post_tool` hooks with per-hook timeout
+  (`timeout` / `timeoutMs`), tool matchers, deterministic failure policy
+  (`fail_closed` / `warn` / `ignore`, strict profiles always fail closed),
+  JSON stdin payloads, and `kind: "hook"` audit entries. Legacy
+  `before_turn`/`after_turn`/`before_tool_call`/`after_tool_call` keys remain
+  accepted.
+- **Headless `dirgha run`:** `--output-format text|json|stream-json` with a
+  versioned, schema-validated JSONL event stream (`src/cli/run-stream.ts`),
+  validated single-document JSON results, and stable exit codes (`0` ok,
+  `2` usage, `3` run failure, `4` fail-closed hook blocked, `75` max turns).
+- **Shell completion installer:** `scripts/install-completions.sh` installs
+  bash, zsh, and fish completions to standard user paths with `--home` and
+  `--bin` overrides.
+- Docs: `docs/CLI-HOOKS-HEADLESS.md`; `docs/EXIT-CODES.md` updated for the
+  `run` contract.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.
