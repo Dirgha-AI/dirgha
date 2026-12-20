@@ -1,0 +1,31 @@
+{
+  "endpoint": "opc.tcp://offline-fixture.invalid:4840",
+  "endpoint_name": "PlateReader",
+  "namespace_uri": "urn:dirgha:lab:fixture:plate-reader",
+  "variables": [
+    {
+      "node_id": "ns=2;s=PlateReader.Temperature",
+      "browse_name": "Temperature",
+      "data_type": "Double",
+      "engineering_unit": "°C",
+      "value": 25.5,
+      "status_code": "Good"
+    },
+    {
+      "node_id": "ns=2;s=PlateReader.ShutterClosed",
+      "browse_name": "ShutterClosed",
+      "data_type": "Boolean",
+      "value": true
+    }
+  ],
+  "methods": [
+    {
+      "node_id": "ns=2;s=PlateReader.ReadAbsorbance",
+      "browse_name": "ReadAbsorbance",
+      "input_arguments": [
+        { "name": "Well", "data_type": "String", "value": "A1" },
+        { "name": "Wavelength", "data_type": "Double", "value": 600 }
+      ]
+    }
+  ]
+}

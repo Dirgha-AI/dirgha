@@ -43,6 +43,7 @@ const EXPECTED_DECLARED: readonly string[] = [
   "file/write",
   "git/diff",
   "git/discard",
+  "git/apply-hunk",
   "git/status",
   "git/worktree/create",
   "git/worktree/remove",

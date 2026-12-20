@@ -1,7 +1,7 @@
 /** Budgeted closed-loop campaign orchestration with offline-verifiable evidence. */
 import { createHash } from "node:crypto";
 import { CAMPAIGN_MANIFEST_SCHEMA, validateCampaignObjective, validateExperimentResult, validateOptimizationReport, validateReproducibilityManifest, } from "../../lab-contracts/src/index.js";
-import { CampaignEvidence, verifyCampaignBundle } from "../../lab-evidence/src/index.js";
+import { CampaignEvidence, verificationKeyForSeal, verifyCampaignBundle } from "../../lab-evidence/src/index.js";
 import { createOptimizer } from "../../lab-optimize/src/index.js";
 function canonicalJson(value) {
     if (value === null || typeof value !== "object")
@@ -133,13 +133,14 @@ export async function runCampaign(input) {
     evidence.append("campaign_completed", { best_value: report.best_value, total_cost_cents: totalCost, stopped_reason: stoppedReason });
     evidence.attachArtifact({ sha256: digest(report), media_type: "application/json" });
     evidence.attachArtifact({ sha256: digest(reproducibility), media_type: "application/json" });
-    const seal = input.seal ?? { scheme: "unsigned-dev" };
+    const seal = input.seal ?? { scheme: "ed25519-v1" };
     evidence.seal(seal);
     const bundle = evidence.toBundle();
+    const verificationKey = verificationKeyForSeal(seal);
     const verification = verifyCampaignBundle(bundle, {
         allowUnsigned: seal.scheme === "unsigned-dev",
         ...(seal.scheme === "hmac-sha256-dev" ? { hmacKey: seal.key } : {}),
-        ...(seal.scheme === "ed25519-v1" ? { publicKey: seal.key } : {}),
+        ...(seal.scheme === "ed25519-v1" && verificationKey !== undefined ? { publicKey: verificationKey } : {}),
     });
     if (!verification.ok)
         errors.push(...verification.errors.map((error) => `evidence: ${error}`));

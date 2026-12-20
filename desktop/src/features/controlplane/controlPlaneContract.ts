@@ -82,6 +82,15 @@ export interface ApprovalRecord {
   decisionSignature: string | null;
   /** Computed by the server at read time; still re-derived against a synced clock. */
   secondsRemaining: number;
+  /** Canonical UN4 fields, present when the control plane exposes them. */
+  kind?: string;
+  riskLevel?: string;
+  canonicalStatus?: "pending" | "approved" | "denied" | "expired" | "cancelled";
+  resource?: { summary: string; diffRef: string | null; contextRef: string | null };
+  requester?: { id: string; kind: string; label?: string };
+  stepUp?: { required: boolean; methods: string[] };
+  auditRef?: string | null;
+  receiptRef?: string | null;
 }
 
 export interface ApprovalQueue {
@@ -147,6 +156,29 @@ export interface ControlPlaneWorkspace {
 export interface ControlPlaneIdentity {
   user: ControlPlaneUser;
   workspaces: ControlPlaneWorkspace[];
+}
+
+/** One paired device from `GET /api/v1/workspaces/:id/devices`. */
+export interface ControlPlaneDevice {
+  id: string;
+  workspaceId: string;
+  hostname: string;
+  platform: string;
+  repo: string | null;
+  branch: string | null;
+  lastSeenAt: string | null;
+}
+
+/** One API token from `GET /api/v1/workspaces/:id/tokens`; never the hash. */
+export interface ControlPlaneApiToken {
+  id: string;
+  workspaceId: string;
+  name: string;
+  tokenPrefix: string;
+  role: string;
+  createdAt: string;
+  lastUsedAt: string | null;
+  revokedAt: string | null;
 }
 
 export interface HealthResponse {
@@ -235,6 +267,41 @@ export function asApproval(value: unknown): ApprovalRecord | null {
       typeof value.decisionSignature === "string" ? value.decisionSignature : null,
     secondsRemaining:
       typeof value.secondsRemaining === "number" ? value.secondsRemaining : 0,
+    ...(typeof value.kind === "string" ? { kind: value.kind } : {}),
+    ...(typeof value.riskLevel === "string" ? { riskLevel: value.riskLevel } : {}),
+    ...(typeof value.canonicalStatus === "string"
+      ? { canonicalStatus: value.canonicalStatus as NonNullable<ApprovalRecord["canonicalStatus"]> }
+      : {}),
+    ...(isRecord(value.resource)
+      ? {
+          resource: {
+            summary: asString(value.resource.summary),
+            diffRef: typeof value.resource.diffRef === "string" ? value.resource.diffRef : null,
+            contextRef: typeof value.resource.contextRef === "string" ? value.resource.contextRef : null,
+          },
+        }
+      : {}),
+    ...(isRecord(value.requester)
+      ? {
+          requester: {
+            id: asString(value.requester.id),
+            kind: asString(value.requester.kind),
+            ...(typeof value.requester.label === "string" ? { label: value.requester.label } : {}),
+          },
+        }
+      : {}),
+    ...(isRecord(value.stepUp)
+      ? {
+          stepUp: {
+            required: value.stepUp.required === true,
+            methods: Array.isArray(value.stepUp.methods)
+              ? value.stepUp.methods.filter((m): m is string => typeof m === "string")
+              : [],
+          },
+        }
+      : {}),
+    ...(typeof value.auditRef === "string" ? { auditRef: value.auditRef } : {}),
+    ...(typeof value.receiptRef === "string" ? { receiptRef: value.receiptRef } : {}),
   };
 }
 
@@ -713,13 +780,30 @@ export type AvatarTaskStatus = (typeof AVATAR_TASK_STATUSES)[number];
 export const AVATAR_MEMORY_CATEGORIES = ["fact", "decision", "preference", "constraint"] as const;
 export type AvatarMemoryCategory = (typeof AVATAR_MEMORY_CATEGORIES)[number];
 
-export const AVATAR_COMPUTER_KINDS = ["worktree", "local", "docker", "remote"] as const;
+export const AVATAR_COMPUTER_KINDS = [
+  "worktree",
+  "local",
+  "docker",
+  "remote",
+  "laptop",
+  "workstation",
+  "server",
+  "gpu",
+  "robot",
+] as const;
 export type AvatarComputerKind = (typeof AVATAR_COMPUTER_KINDS)[number];
 
-export const AVATAR_COMPUTER_STATUSES = ["offline", "ready", "busy", "takeover"] as const;
+export const AVATAR_COMPUTER_STATUSES = [
+  "offline",
+  "ready",
+  "busy",
+  "takeover",
+  "online",
+  "revoked",
+] as const;
 export type AvatarComputerStatus = (typeof AVATAR_COMPUTER_STATUSES)[number];
 
-export const AVATAR_COMPUTER_HEARTBEAT_STATUSES = ["ready", "busy", "offline"] as const;
+export const AVATAR_COMPUTER_HEARTBEAT_STATUSES = ["online", "ready", "busy", "offline"] as const;
 export type AvatarComputerHeartbeatStatus =
   (typeof AVATAR_COMPUTER_HEARTBEAT_STATUSES)[number];
 
@@ -921,14 +1005,22 @@ export interface AvatarComputerDto {
   id: string;
   workspaceId: string;
   avatarId: string;
+  ownerId?: string | null;
   label: string;
   kind: AvatarComputerKind;
   status: AvatarComputerStatus;
   rootPath: string | null;
   capabilities: string[];
+  arch?: string | null;
+  gpu?: string | null;
+  tools?: string[];
   lastSeenAt: string | null;
+  leaseOwner?: string | null;
+  leaseExpiresAt?: string | null;
   takeoverBy: string | null;
   takeoverAt: string | null;
+  revokedAt?: string | null;
+  connection?: Record<string, unknown> | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -942,7 +1034,11 @@ export interface CreateAvatarComputerRequest {
   label: string;
   kind?: AvatarComputerKind;
   rootPath?: string | null;
-  capabilities?: string[];
+  capabilities?: string[] | { arch?: string | null; gpu?: string | null; tools?: string[] };
+  arch?: string | null;
+  gpu?: string | null;
+  tools?: string[];
+  connection?: Record<string, unknown> | null;
 }
 
 export interface HeartbeatAvatarComputerRequest {
@@ -1174,5 +1270,37 @@ export function asAutomationDto(value: unknown): AutomationDto | null {
       typeof value.lastRunAt === "string" && value.lastRunAt.length > 0 ? value.lastRunAt : null,
     nextRunAt:
       typeof value.nextRunAt === "string" && value.nextRunAt.length > 0 ? value.nextRunAt : null,
+  };
+}
+
+export function asDevice(value: unknown): ControlPlaneDevice | null {
+  if (!isRecord(value)) return null;
+  if (typeof value.id !== "string" || value.id.length === 0) return null;
+  if (typeof value.hostname !== "string" || value.hostname.length === 0) return null;
+  return {
+    id: value.id,
+    workspaceId: asString(value.workspaceId),
+    hostname: value.hostname,
+    platform: asString(value.platform),
+    repo: typeof value.repo === "string" ? value.repo : null,
+    branch: typeof value.branch === "string" ? value.branch : null,
+    lastSeenAt: typeof value.lastSeenAt === "string" ? value.lastSeenAt : null,
+  };
+}
+
+export function asApiToken(value: unknown): ControlPlaneApiToken | null {
+  if (!isRecord(value)) return null;
+  if (typeof value.id !== "string" || value.id.length === 0) return null;
+  if (typeof value.name !== "string" || value.name.length === 0) return null;
+  if (typeof value.tokenPrefix !== "string" || value.tokenPrefix.length === 0) return null;
+  return {
+    id: value.id,
+    workspaceId: asString(value.workspaceId),
+    name: value.name,
+    tokenPrefix: value.tokenPrefix,
+    role: asString(value.role),
+    createdAt: asString(value.createdAt),
+    lastUsedAt: typeof value.lastUsedAt === "string" ? value.lastUsedAt : null,
+    revokedAt: typeof value.revokedAt === "string" ? value.revokedAt : null,
   };
 }
