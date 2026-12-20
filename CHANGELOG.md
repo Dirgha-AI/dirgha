@@ -4,6 +4,19 @@
 
 ### Added
 
+- Desktop composer pending queue with steering (peer parity with the terminal
+  prompt queue): while a Turn runs, further messages are kept in a pending
+  list above the composer instead of being dropped or interleaved, with
+  edit, reorder (buttons or Alt+Arrow), cancel, and "try again" after a
+  failed delivery. Steering delivers one queued message into the running
+  Turn through `turn/steer` and is offered only when the app server's
+  `initialize` capabilities advertise mid-Turn input; otherwise the action is
+  disabled with the reason written next to it. The queue is per Session,
+  survives reloads, is optimistic, and only leaves the list once the runtime
+  accepted the message, so a failed send keeps the text and its idempotency
+  key. A restored queue stays parked until the next Turn ends or the user
+  sends explicitly.
+
 - **Desktop multi-window lifecycle (DESK-27):** `WindowLifecycle` opens one
   window per Session/file and focuses the window already showing that target
   instead of duplicating it, confirms unsaved state before closing, and
