@@ -13,10 +13,11 @@ import {
   KeyObject,
   sign,
   verify,
-  type webcrypto,
 } from "node:crypto";
 
-export type Ed25519Key = string | webcrypto.CryptoKey;
+import type { Ed25519Key } from "./crypto.js";
+
+export type { Ed25519Key };
 
 export function parsePrivateEd25519Key(key: Ed25519Key | undefined): KeyObject | null {
   try {
