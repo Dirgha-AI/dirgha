@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+### Added
+
+- Mobile offline read cache, i18n, themes and safe areas (M2, MOB-09/MOB-29):
+  injectable storage abstraction (memory fake, localStorage and injected
+  Capacitor Preferences adapters), schema-versioned/TTL/size-bounded cache for
+  the last successful runs and approvals lists with allowlisted secret-free
+  fields, network-first fallback with an explicit
+  `Offline - showing saved data from <time>` banner and unavailable reasons,
+  minimal `en` + `es` catalog with `t()` fallback/missing-key warnings and
+  locale-aware Intl date/number formatting, warm-mono tokens mirroring
+  `design/tokens.json` with `prefers-color-scheme` and explicit theme toggles,
+  `viewport-fit=cover` + `env(safe-area-inset-*)` shell padding, 320px layout
+  DOM, Vitest jsdom suites and `docs/mobile/offline-cache-i18n.md`. Read cache
+  only: no offline write queue in this change.
+
 ### Fixed
 
 - Desktop Settings Savvy card now reads and writes the CLI's real

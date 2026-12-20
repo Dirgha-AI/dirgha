@@ -12,7 +12,13 @@ The shell carries only native identity and chrome:
 - Splash and status bar in the locked warm-parchment `#F5F2EB`
 - Dark status-bar icons (`style: "LIGHT"`) so they read on that light ground
 
-`www/index.html` is a connectivity fallback; it is not the app.
+`www/` now also carries a local offline-capable shell (`www/index.html`,
+`www/styles.css`, `www/app.js`) with an offline read cache for runs/approvals,
+`en`/`es` i18n catalog, warm-mono themes and safe-area padding. It is served
+when a local web bundle is synced or loaded; the remote `server.url` config in
+this branch still loads the hosted PWA, so native shell usage of the local
+offline surface awaits the local-bundle hardening change. See
+`docs/mobile/offline-cache-i18n.md`.
 
 ## Two commands to scaffold
 
@@ -48,9 +54,19 @@ npm run open:ios
 Signing material stays in Android Studio / Xcode (or your CI secrets); nothing
 is committed here.
 
+## Tests
+
+```bash
+cd mobile
+npm test          # vitest jsdom: cache, offline banner, i18n, theme/safe areas, 320px DOM
+npm run typecheck # tsc --noEmit (checkJs over www/, strict over test/)
+```
+
 ## Notes
 
-- The WebView needs network access at launch because it loads the hosted PWA.
-  Point `server.url` at a local dev server if you need an offline build.
-- The palette here mirrors `desktop/src/styles/tokens.css` and the desktop
-  Tauri config so the native shells and the PWA read as one product.
+- The WebView needs network access at launch while `server.url` points at the
+  hosted PWA. The local shell in `www/` provides offline read fallback once the
+  bundle is loaded locally; there is no offline write queue in this change.
+- The palette here mirrors `design/tokens.json` and
+  `desktop/src/styles/tokens.css` so the native shells and the PWA read as one
+  product.
