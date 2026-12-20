@@ -4,6 +4,49 @@
 
 ### Added
 
+- Sandbox adapter v2 capability matrix with five tiers (`off`, `bwrap`,
+  `seatbelt`, `landlock-stub`, `windows-unavailable`), per-tier capabilities
+  (FS isolation, network deny, pids/memory caps, seccomp, snapshot), and honest
+  runtime `available` + `reason` via `describe()` / `getSandboxCapabilityMatrix()`.
+  Unknown adapter names, platforms and tiers fail closed.
+- Hardened Linux bwrap adapter: read-only host FS (`--ro-bind / /`), writable
+  workdir only (refuses host root), private `/tmp`/`/proc`/`/dev`,
+  `--unshare-net` by default, seccomp-BPF filter (x86_64/aarch64), and cgroup v2
+  `pids.max`/`memory.max` caps with a `--block-fd` attach gate where available.
+  Availability probes both the binary and a real namespace round-trip.
+- Durable runner `CommandExecutor` sandbox wiring: `--sandbox-mode` /
+  `DIRGHA_SANDBOX_MODE` (`off` default, `auto`, `strict`), network denied by
+  default, clean environment for sandboxed runs, and `sandbox_unavailable`
+  fail-closed result when no usable adapter exists (never silently unsandboxed).
+- Sandbox security red-team suite (`src/safety/sandbox/__tests__/sandbox-redteam.test.ts`)
+  and machine-readable report (`docs/security/sandbox-redteam-report.json`):
+  host FS read/write isolation, metadata/external/loopback egress denial,
+  `/proc`/`/sys` restrictions, ambient secret/env exfiltration denial, seccomp
+  syscall blocking, bounded cgroup fork/memory caps, crash/timeout/abort orphan
+  cleanup, and unknown/strict-unavailable fail-closed checks. Real-process cases
+  skip honestly with the adapter's unavailable reason.
+
+### Changed
+
+- Runner `CommandExecutor` in `auto`/`strict` mode runs commands through the
+  bwrap sandbox adapter instead of a host spawn; `off` remains the direct-spawn
+  developer profile.
+- Hardened bwrap (CLI and runner) to start from an empty tmpfs root with only a
+  minimal read-only runtime instead of `--ro-bind / /`, so host paths such as
+  `/etc/passwd`, `/root`, `/sys` and host `/tmp` are absent; root is remounted
+  read-only, capabilities are dropped, and cgroup caps are applied through a
+  shell trampoline that enters the capped cgroup before bwrap forks (fixing a
+  post-spawn race that let children escape pids/memory limits). Memory caps
+  also disable swap for the cgroup.
+- `docs/safety.md` documents per-tier sandbox guarantees and limits honestly
+  (bwrap is process-level, not VM-grade; VM-tier evidence is separate).
+
+### Verified
+
+- Targeted sandbox tests: capability matrix, unknown-adapter fail-closed,
+  bwrap hardening/seccomp/cgroup lease, bwrap integration (FS/network/seccomp),
+  DI9 red-team suite (11 cases), runner sandbox policy/wiring, secret/env
+  hygiene, and root tsc.
 - Context compaction v2 (`src/context/compaction.ts`): threshold, overflow,
   and manual `/compact` share one contract that preserves the system prompt,
   a SHA-256 tool-schema digest, and an anchored structured progress ledger;

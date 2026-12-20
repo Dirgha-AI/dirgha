@@ -122,6 +122,17 @@ instructions, and `MockExecutor` is for tests. The CLI entrypoint
 (`packages/control-plane/src/runner/cli.ts`) selects the executor with
 `--executor command|http` or `DIRGHA_RUNNER_EXECUTOR`.
 
+`CommandExecutor` honours a sandbox policy resolved from `--sandbox-mode`
+(`DIRGHA_SANDBOX_MODE`: `off` default, `auto`, `strict`) and
+`DIRGHA_SANDBOX_NETWORK` (network denied by default; `strict` always denies).
+In `auto`/`strict` it runs through the bwrap adapter with the working directory
+as the only writable path, read-only host FS, seccomp and cgroup caps where
+available, and a clean environment (ambient runner secrets are stripped;
+explicit executor `env` entries are kept). If no usable adapter is available
+or the adapter name is unknown, the run fails with `sandbox_unavailable` and
+the command is never spawned uncontained. `off` keeps the previous direct-spawn
+developer profile. See `docs/safety.md` for the capability matrix and limits.
+
 ## Relay and swarm mode
 
 Relay mode is a separate improvement loop built on the same durable runner.
