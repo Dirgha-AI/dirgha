@@ -12,10 +12,13 @@ import { parseCookies } from "./http/cookies.ts";
 import type { AppContext, RequestContext } from "./http/context.ts";
 import type { AppConfig } from "./config.ts";
 import type { Repository } from "./db/repository.ts";
+import type { PushTokenStore } from "./push/store.ts";
+import { InMemoryPushTokenStore } from "./push/store.ts";
 import { EventBus } from "./events/bus.ts";
 import { AlertEvaluator } from "./observability/alerts.ts";
 import { MetricsRegistry } from "./observability/metrics.ts";
 import { emitOtelSpan } from "./observability/otel.ts";
+import type { PairingDeps } from "./pairing/service.ts";
 import { registerRoutes } from "./routes.ts";
 import { registerDesktopEvidenceRoutes } from "./desktop-evidence/routes.ts";
 import { registerDiscoveryRoutes } from "./discovery/routes.ts";
@@ -31,6 +34,10 @@ export interface CreateAppOptions {
   /** Observability state; a fresh pair is created when not supplied. */
   metrics?: MetricsRegistry;
   alerts?: AlertEvaluator;
+/** Mobile-pairing overrides used by tests and embedders; production uses defaults. */
+  pairing?: PairingDeps;
+  /** Push-token registry; defaults to a process-local in-memory store. */
+  pushTokens?: PushTokenStore;
 }
 
 export interface ControlPlaneApp {
@@ -91,7 +98,17 @@ export function createApp(options: CreateAppOptions): ControlPlaneApp {
   const router = new Router();
   const metrics = options.metrics ?? new MetricsRegistry();
   const alerts = options.alerts ?? new AlertEvaluator();
-  const ctx: AppContext = { config: options.config, repo: options.repo, events, router, now, metrics, alerts };
+const ctx: AppContext = {
+    config: options.config,
+    repo: options.repo,
+    events,
+    router,
+    now,
+    metrics,
+    alerts,
+    pairing: options.pairing,
+    pushTokens: options.pushTokens ?? new InMemoryPushTokenStore(),
+  };
   const staticFiles = options.config.staticDir ? createStaticHandler(options.config.staticDir) : null;
   registerRoutes(router, ctx);
   registerDesktopEvidenceRoutes(router, ctx);

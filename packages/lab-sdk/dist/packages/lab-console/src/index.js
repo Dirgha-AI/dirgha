@@ -9,5 +9,6 @@ export { ARTIFACT_CATEGORIES, SCHEMA_CATEGORIES, classifySchema, } from "./schem
 export { DEFAULT_MAX_DEPTH, DEFAULT_MAX_FILE_BYTES, SKIPPED_DIRECTORIES, buildInventory, resolveScanLimits, scanArtifacts, } from "./scan.js";
 export { resolveArtifactPath } from "./paths.js";
 export { CONSOLE_PAGE_TITLE, renderConsolePage } from "./page.js";
-export { createConsoleServer } from "./server.js";
+export { buildReportView, classifyEvidenceBadge, } from "./report.js";
+export { createConsoleServer, } from "./server.js";
 export { CLI_USAGE, main, parseCliArgs } from "./cli.js";

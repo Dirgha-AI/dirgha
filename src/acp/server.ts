@@ -3,12 +3,14 @@
  *
  * Thin bridge between the ACP wire format and the daemon protocol. ACP
  * lets IDEs embed dirgha as their agent backend with a reduced, stable
- * method surface. Implements the minimum viable methods: initialize,
- * newSession, prompt, and cancel. Runs over stdio JSON-RPC.
+ * method surface. Framing, handshake, timeouts and disconnect handling live
+ * in `AcpBridge`; this class supplies the Dirgha agent loop behind
+ * `session/prompt`.
  */
 
 import { randomUUID } from 'node:crypto';
 import { stdin, stdout } from 'node:process';
+import type { Readable, Writable } from 'node:stream';
 import type { Message, UsageTotal } from '../kernel/types.js';
 import { createEventStream } from '../kernel/event-stream.js';
 import { runAgentLoop } from '../kernel/agent-loop.js';
@@ -20,20 +22,10 @@ import { createRuntimePermissionEngine } from '../safety/lokahi-runtime.js';
 import { resolveSandboxPolicy } from '../safety/sandbox/policy.js';
 import type { SessionStore } from '../context/session.js';
 import type { DirghaConfig } from '../cli/config.js';
+import { AcpBridge, AcpError, type AcpPromptRequest, type AcpPromptResult } from './bridge.js';
 
-interface AcpRequest {
-  jsonrpc: '2.0';
-  id: number | string;
-  method: string;
-  params?: Record<string, unknown>;
-}
-
-interface AcpResponse {
-  jsonrpc: '2.0';
-  id: number | string;
-  result?: unknown;
-  error?: { code: number; message: string };
-}
+/** Protocol-facing agent identity; the CLI package version owns the release. */
+export const ACP_AGENT_VERSION = '2.2.3';
 
 export interface AcpServerOptions {
   registry: ToolRegistry;
@@ -41,75 +33,53 @@ export interface AcpServerOptions {
   sessions: SessionStore;
   config: DirghaConfig;
   cwd: string;
+  /** Transport override for embedding and tests. Default: stdin/stdout. */
+  input?: Readable;
+  output?: Writable;
+  /** Per-prompt deadline forwarded to the bridge. */
+  requestTimeoutMs?: number;
 }
 
 export class AcpServer {
   private sessionsByAcpId = new Map<string, { sessionId: string; history: Message[] }>();
   private usage: UsageTotal = { inputTokens: 0, outputTokens: 0, cachedTokens: 0, costUsd: 0 };
+  private bridge: AcpBridge | null = null;
 
   constructor(private opts: AcpServerOptions) {}
 
-  start(): void {
-    let buffer = '';
-    stdin.setEncoding('utf8');
-    stdin.on('data', chunk => {
-      buffer += chunk;
-      let idx: number;
-      while ((idx = buffer.indexOf('\n')) >= 0) {
-        const line = buffer.slice(0, idx);
-        buffer = buffer.slice(idx + 1);
-        if (!line.trim()) continue;
-        try { void this.handle(JSON.parse(line) as AcpRequest); } catch { /* skip */ }
-      }
+  /** Start the JSON-RPC bridge over the configured transport. */
+  start(): AcpBridge {
+    this.bridge = new AcpBridge({
+      transport: { input: this.opts.input ?? stdin, output: this.opts.output ?? stdout },
+      agentInfo: { name: 'dirgha', version: ACP_AGENT_VERSION },
+      requestTimeoutMs: this.opts.requestTimeoutMs,
+      newSessionId: () => randomUUID(),
+      onSessionNew: async (acpSessionId) => {
+        const storeSession = await this.opts.sessions.create(acpSessionId);
+        this.sessionsByAcpId.set(acpSessionId, { sessionId: storeSession.id, history: [] });
+      },
+      promptHandler: (request) => this.handlePrompt(request),
     });
+    return this.bridge.start();
   }
 
-  private async handle(req: AcpRequest): Promise<void> {
-    try {
-      switch (req.method) {
-        case 'initialize':
-          this.reply(req.id, {
-            protocolVersion: 1,
-            agentCapabilities: { streaming: true, tools: true },
-            authMethods: [],
-          });
-          return;
-        case 'session/new': {
-          const acpSessionId = randomUUID();
-          const storeSession = await this.opts.sessions.create(acpSessionId);
-          this.sessionsByAcpId.set(acpSessionId, { sessionId: storeSession.id, history: [] });
-          this.reply(req.id, { sessionId: acpSessionId });
-          return;
-        }
-        case 'session/prompt':
-          await this.handlePrompt(req);
-          return;
-        case 'session/cancel':
-          this.reply(req.id, { ok: true });
-          return;
-        default:
-          this.replyError(req.id, -32601, `Method not found: ${req.method}`);
-      }
-    } catch (err) {
-      this.replyError(req.id, -32000, err instanceof Error ? err.message : String(err));
-    }
+  /** Gracefully stop the bridge (aborts an in-flight turn). */
+  async close(): Promise<void> {
+    await this.bridge?.close();
   }
 
-  private async handlePrompt(req: AcpRequest): Promise<void> {
-    const params = req.params ?? {};
-    const acpSessionId = params.sessionId as string;
-    const promptBlocks = (params.prompt as Array<{ type: string; text?: string }> | undefined) ?? [];
-    const prompt = promptBlocks.map(b => b.text ?? '').join('');
+  private async handlePrompt(request: AcpPromptRequest): Promise<AcpPromptResult> {
+    const { sessionId: acpSessionId, prompt, signal, sendUpdate } = request;
     const active = this.sessionsByAcpId.get(acpSessionId);
-    if (!active) { this.replyError(req.id, -32602, `Unknown session: ${acpSessionId}`); return; }
+    if (!active) throw new AcpError(-32602, `Unknown session: ${acpSessionId}`);
 
     active.history.push({ role: 'user', content: prompt });
     const events = createEventStream();
-    events.subscribe(event => {
+    events.subscribe((event) => {
       if (event.type === 'text_delta') {
-        this.notify('session/update', {
-          sessionId: acpSessionId,
-          update: { kind: 'agent_message_chunk', content: { type: 'text', text: event.delta } },
+        sendUpdate({
+          kind: 'agent_message_chunk',
+          content: { type: 'text', text: event.delta },
         });
       } else if (event.type === 'usage') {
         this.usage.inputTokens += event.inputTokens;
@@ -135,40 +105,23 @@ export class AcpServer {
     });
     const sanitized = this.opts.registry.sanitize({ descriptionLimit: 200 });
 
-    try {
-      const result = await runAgentLoop({
-        sessionId: active.sessionId,
-        model: this.opts.config.model,
-        messages: active.history,
-        tools: sanitized.definitions,
-        maxTurns: this.opts.config.maxTurns,
-        provider,
-        toolExecutor: executor,
-        events,
-      });
-      active.history.length = 0;
-      active.history.push(...result.messages);
-      const lastAssistant = [...result.messages].reverse().find(m => m.role === 'assistant');
-      this.reply(req.id, {
-        stopReason: result.stopReason,
-        lastMessage: lastAssistant ? extractText(lastAssistant) : '',
-      });
-    } catch (err) {
-      this.replyError(req.id, -32000, err instanceof Error ? err.message : String(err));
-    }
-  }
-
-  private reply(id: AcpRequest['id'], result: unknown): void {
-    const out: AcpResponse = { jsonrpc: '2.0', id, result };
-    stdout.write(`${JSON.stringify(out)}\n`);
-  }
-
-  private replyError(id: AcpRequest['id'], code: number, message: string): void {
-    const out: AcpResponse = { jsonrpc: '2.0', id, error: { code, message } };
-    stdout.write(`${JSON.stringify(out)}\n`);
-  }
-
-  private notify(method: string, params: unknown): void {
-    stdout.write(`${JSON.stringify({ jsonrpc: '2.0', method, params })}\n`);
+    const result = await runAgentLoop({
+      sessionId: active.sessionId,
+      model: this.opts.config.model,
+      messages: active.history,
+      tools: sanitized.definitions,
+      maxTurns: this.opts.config.maxTurns,
+      provider,
+      toolExecutor: executor,
+      events,
+      signal,
+    });
+    active.history.length = 0;
+    active.history.push(...result.messages);
+    const lastAssistant = [...result.messages].reverse().find((message) => message.role === 'assistant');
+    return {
+      stopReason: result.stopReason,
+      lastMessage: lastAssistant ? extractText(lastAssistant) : '',
+    };
   }
 }

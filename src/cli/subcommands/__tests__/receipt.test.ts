@@ -1,0 +1,283 @@
+/**
+ * Offline tests for `dirgha receipt verify`.
+ *
+ * Licensed under the Apache License, Version 2.0.
+ */
+
+import { readFileSync } from "node:fs";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { receiptSubcommand } from "../receipt.js";
+import {
+  TrustStore,
+  auditEntryHash,
+  canonicalizeJcs,
+  createReceiptChain,
+  createSignedCheckpoint,
+  publicKeyRawBytes,
+  signReceipt,
+  toPrivateKeyObject,
+  toPublicKeyObject,
+  type CanonicalReceipt,
+} from "../../../receipts/index.js";
+import {
+  createDecisionReceipt,
+  createEvidenceBundle,
+  signReceipt as signDecisionReceipt,
+} from "../../../evidence/decision-receipt.js";
+
+const KEY_SEED = Buffer.alloc(32, 0x11);
+const privateKey = toPrivateKeyObject(KEY_SEED);
+const publicKey = toPublicKeyObject(privateKey);
+const issuedAt = "2026-12-19T00:00:00Z";
+
+let directory: string;
+let stdout: ReturnType<typeof vi.spyOn>;
+let stderr: ReturnType<typeof vi.spyOn>;
+
+beforeEach(async () => {
+  directory = await mkdtemp(join(tmpdir(), "dirgha-receipt-cli-"));
+  stdout = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+  stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+});
+
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await rm(directory, { recursive: true, force: true });
+});
+
+function stdoutText(): string {
+  return stdout.mock.calls.map(([chunk]) => String(chunk)).join("");
+}
+
+function stderrText(): string {
+  return stderr.mock.calls.map(([chunk]) => String(chunk)).join("");
+}
+
+function receipt(index = 0): CanonicalReceipt {
+  return signReceipt(
+    { action_id: `act-${index}`, decision: "ALLOW" },
+    privateKey,
+    {
+      keyId: "canonical-2026-01",
+      kind: "decision",
+      nonce: `nonce-${String(index).padStart(12, "0")}`,
+      issuedAt,
+    },
+  );
+}
+
+async function writeTrustStore(): Promise<string> {
+  const store = new TrustStore();
+  store.addKey("canonical-2026-01", publicKeyRawBytes(publicKey));
+  const path = join(directory, "trust-store.json");
+  await writeFile(path, JSON.stringify(store.toDict()), "utf8");
+  return path;
+}
+
+describe("dirgha receipt command", () => {
+  it("registers the receipt verb and shows inert help", async () => {
+    expect(receiptSubcommand.name).toBe("receipt");
+    expect(await receiptSubcommand.run(["--help"], { cwd: directory })).toBe(0);
+    expect(stdoutText()).toContain("Usage: dirgha receipt");
+  });
+
+  it("rejects usage errors without touching files", async () => {
+    expect(await receiptSubcommand.run(["verify"], { cwd: directory })).toBe(2);
+    expect(await receiptSubcommand.run(["unknown"], { cwd: directory })).toBe(2);
+    expect(
+      await receiptSubcommand.run(["verify", "--in", "x", "--bogus"], { cwd: directory }),
+    ).toBe(2);
+    expect(stderrText().length).toBeGreaterThan(0);
+  });
+
+  it("verifies a canonical receipt JSON with JSON output", async () => {
+    const path = join(directory, "receipt.json");
+    await writeFile(path, JSON.stringify(receipt()), "utf8");
+    const trust = await writeTrustStore();
+
+    expect(
+      await receiptSubcommand.run(["verify", "--in", path, "--trust-store", trust], {
+        cwd: directory,
+      }),
+    ).toBe(0);
+    const output = JSON.parse(stdoutText()) as {
+      ok: boolean;
+      state: string;
+      format: string;
+      reason: string;
+      key_id: string;
+    };
+    expect(output).toMatchObject({
+      ok: true,
+      state: "verified",
+      format: "canonical",
+      reason: "ok",
+      key_id: "canonical-2026-01",
+    });
+
+    const tampered = { ...receipt(), payload: { action_id: "act-0", decision: "DENY" } };
+    await writeFile(path, JSON.stringify(tampered), "utf8");
+    stdout.mockClear();
+    expect(
+      await receiptSubcommand.run(["verify", "--in", path, "--trust-store", trust], {
+        cwd: directory,
+      }),
+    ).toBe(1);
+    expect(JSON.parse(stdoutText())).toMatchObject({
+      ok: false,
+      state: "failed",
+      reason: "payload_hash_mismatch",
+    });
+  });
+
+  it("verifies a hash-chained ledger JSONL with a signed checkpoint and detects truncation", async () => {
+    const entries = createReceiptChain([receipt(0), receipt(1), receipt(2)]);
+    const checkpoint = createSignedCheckpoint(entries, privateKey, {
+      keyId: "canonical-2026-01",
+      epoch: 1,
+      issuedAt,
+    });
+    const ledgerPath = join(directory, "ledger.jsonl");
+    const checkpointPath = join(directory, "checkpoint.json");
+    const trust = await writeTrustStore();
+    await writeFile(
+      ledgerPath,
+      `${entries.map((entry) => canonicalizeJcs(entry)).join("\n")}\n`,
+      "utf8",
+    );
+    await writeFile(checkpointPath, JSON.stringify(checkpoint), "utf8");
+
+    expect(
+      await receiptSubcommand.run(
+        [
+          "verify",
+          "--in",
+          ledgerPath,
+          "--checkpoint",
+          checkpointPath,
+          "--trust-store",
+          trust,
+          "--json",
+        ],
+        { cwd: directory },
+      ),
+    ).toBe(0);
+    const output = JSON.parse(stdoutText()) as {
+      ok: boolean;
+      state: string;
+      verified: number;
+      truncated: boolean;
+    };
+    expect(output).toMatchObject({
+      ok: true,
+      state: "verified",
+      verified: 3,
+      truncated: false,
+    });
+
+    await writeFile(
+      ledgerPath,
+      `${entries.slice(0, 2).map((entry) => canonicalizeJcs(entry)).join("\n")}\n`,
+      "utf8",
+    );
+    stdout.mockClear();
+    expect(
+      await receiptSubcommand.run(
+        ["verify", "--in", ledgerPath, "--checkpoint", checkpointPath, "--trust-store", trust],
+        { cwd: directory },
+      ),
+    ).toBe(1);
+    const truncated = JSON.parse(stdoutText()) as {
+      ok: boolean;
+      truncated: boolean;
+      errors: string[];
+    };
+    expect(truncated.ok).toBe(false);
+    expect(truncated.truncated).toBe(true);
+    expect(truncated.errors.join(" ")).toContain("truncated: checkpoint covers 3 entries");
+  });
+
+  it("reports legacy audit chains as honest legacy-unchecked", async () => {
+    const base: Record<string, unknown> = {
+      id: "audit-1",
+      ts: "2026-12-19T00:00:00.000Z",
+      kind: "policy_decision",
+      payload: { actionId: "act-1" },
+      prevHash: "GENESIS",
+    };
+    const entry = { ...base, hash: auditEntryHash(base) };
+    const path = join(directory, "audit.ndjson");
+    await writeFile(path, `${JSON.stringify(entry)}\n`, "utf8");
+
+    expect(
+      await receiptSubcommand.run(["verify", "--in", path, "--format", "jsonl"], {
+        cwd: directory,
+      }),
+    ).toBe(1);
+    expect(JSON.parse(stdoutText())).toMatchObject({
+      ok: false,
+      state: "legacy-unchecked",
+      legacy_unchecked: true,
+      reason: "unsigned_audit_chain",
+      integrity_ok: true,
+    });
+  });
+
+  it("verifies legacy evidence bundles with a pinned PEM key", async () => {
+    const decision = signDecisionReceipt(
+      createDecisionReceipt({
+        receiptId: "dr_cli_1",
+        actionId: "act-cli-1",
+        actionDigest: `sha256:${"a".repeat(64)}`,
+        decision: "ALLOW",
+        reasonCode: "policy_allow",
+        policy: { pack: "test/1" },
+        issuedAt: "2026-12-19T00:00:00.000Z",
+      }),
+      privateKey,
+      "canonical-2026-01",
+    );
+    const bundle = createEvidenceBundle([decision]);
+    const bundlePath = join(directory, "bundle.json");
+    const keyPath = join(directory, "public.pem");
+    await writeFile(bundlePath, JSON.stringify(bundle), "utf8");
+    await writeFile(
+      keyPath,
+      publicKey.export({ type: "spki", format: "pem" }).toString(),
+      "utf8",
+    );
+
+    expect(
+      await receiptSubcommand.run(["verify", "--in", bundlePath, "--key", keyPath], {
+        cwd: directory,
+      }),
+    ).toBe(0);
+    expect(JSON.parse(stdoutText())).toMatchObject({
+      ok: true,
+      state: "verified",
+      format: "legacy-evidence-bundle",
+      verified: 1,
+    });
+  });
+
+  it("verifies the committed canonical vector through the CLI", async () => {
+    const vectorsPath = resolve(process.cwd(), "src/receipts/vectors/receipts-v1.json");
+    const vectors = JSON.parse(readFileSync(vectorsPath, "utf8")) as {
+      trust_store: unknown;
+      receipts: { canonical_ok: CanonicalReceipt };
+    };
+    const receiptPath = join(directory, "vector.json");
+    const trustPath = join(directory, "trust.json");
+    await writeFile(receiptPath, JSON.stringify(vectors.receipts.canonical_ok), "utf8");
+    await writeFile(trustPath, JSON.stringify(vectors.trust_store), "utf8");
+    expect(
+      await receiptSubcommand.run(["verify", "--in", receiptPath, "--trust-store", trustPath], {
+        cwd: directory,
+      }),
+    ).toBe(0);
+    expect(JSON.parse(stdoutText())).toMatchObject({ ok: true, state: "verified" });
+  });
+});

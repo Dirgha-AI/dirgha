@@ -27,5 +27,25 @@ export {
 } from "./scan.js";
 export { resolveArtifactPath, type PathRejectionReason, type PathResolution } from "./paths.js";
 export { CONSOLE_PAGE_TITLE, renderConsolePage } from "./page.js";
-export { createConsoleServer, type ConsoleServer, type ConsoleServerOptions } from "./server.js";
+export {
+  buildReportView,
+  classifyEvidenceBadge,
+  type EvidenceBadge,
+  type EvidenceBadgeStatus,
+  type EvidenceBadgeTone,
+  type EvidenceReceiptView,
+  type EvidenceReportView,
+  type EvidenceVerificationLike,
+  type GenericReportView,
+  type ProtocolReportView,
+  type ProtocolStepView,
+  type ReportArtifactRef,
+  type ReportEvent,
+  type ReportView,
+} from "./report.js";
+export {
+  createConsoleServer,
+  type ConsoleServer,
+  type ConsoleServerOptions,
+} from "./server.js";
 export { CLI_USAGE, main, parseCliArgs, type CliOptions } from "./cli.js";

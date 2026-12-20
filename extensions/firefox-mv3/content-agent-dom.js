@@ -1,5 +1,5 @@
 // Dirgha v2 — Generation-Bound Compact Agent-DOM & Lokahi Rule 14 Approval Ribbon
-// Harvests Traycer's monotonic `generation` snapshot contract + Xiryn's `<untrusted>` & origin-bound vault check.
+// Harvests a browser-agent's monotonic `generation` snapshot contract + Xiryn's `<untrusted>` & origin-bound vault check.
 
 (() => {
   let domGeneration = 0;

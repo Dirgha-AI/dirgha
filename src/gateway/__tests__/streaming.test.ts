@@ -437,6 +437,26 @@ describe("gateway SSE streaming", () => {
       expect(chunks.join("")).toContain('"text":"split"');
     });
 
+    it("reassembles a multibyte UTF-8 character split across chunks", async () => {
+      const up = upstream();
+      const { res, chunks, done } = fakeResponse();
+      handleAnthropicSSEStream(up, res, "/repo");
+
+      const event = Buffer.from(anthropicEvent("content_block_delta", {
+        type: "content_block_delta",
+        index: 0,
+        delta: { type: "text_delta", text: "héllo 🌍" },
+      }) + "\n\n", "utf8");
+      const emojiStart = event.indexOf(Buffer.from("🌍", "utf8"));
+      expect(emojiStart).toBeGreaterThan(0);
+      up.push(event.subarray(0, emojiStart + 1));
+      up.push(event.subarray(emojiStart + 1));
+      up.push(null);
+      await done;
+
+      expect(chunks.join("")).toContain('"text":"héllo 🌍"');
+    });
+
     it("reassembles CRLF-delimited events", async () => {
       const up = upstream();
       const { res, chunks, done } = fakeResponse();
@@ -795,6 +815,27 @@ describe("gateway SSE streaming", () => {
       expect(chunks.join("")).not.toContain('"tool_calls"');
       expect(chunks.join("")).not.toContain('"name":"bash"');
       expect(chunks.join("")).not.toContain('"name":"write_file"');
+    });
+
+    it("reassembles a multibyte UTF-8 character split across chunks", async () => {
+      const up = upstream();
+      const { res, chunks, done } = fakeResponse();
+      handleOpenAISSEStream(up, res, "/repo");
+
+      const chunk = Buffer.from(
+        `data: ${JSON.stringify({ choices: [{ delta: { content: "héllo 🌍" }, finish_reason: null }] })}\n\n`,
+        "utf8",
+      );
+      const emojiStart = chunk.indexOf(Buffer.from("🌍", "utf8"));
+      expect(emojiStart).toBeGreaterThan(0);
+      up.push(chunk.subarray(0, emojiStart + 2));
+      up.push(chunk.subarray(emojiStart + 2));
+      up.push(Buffer.from("data: [DONE]\n\n"));
+      up.push(null);
+      await done;
+
+      expect(chunks.join("")).toContain('"content":"héllo 🌍"');
+      expect(chunks.join("")).toContain("data: [DONE]");
     });
 
     it("reassembles CRLF-delimited chunks", async () => {

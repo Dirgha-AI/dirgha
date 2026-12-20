@@ -18,18 +18,19 @@ import { resolve, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { crossComponentRules } from "./cssLeaks";
+import { harnessEnv } from "./harnessEnv";
 
 const repository = fileURLToPath(new URL("../../", import.meta.url));
 const python =
-  process.env.DEEPCODE_TEST_PYTHON ??
+  harnessEnv("DIRGHA_TEST_PYTHON") ??
   join(
     repository,
     ".venv",
     process.platform === "win32" ? "Scripts/python.exe" : "bin/python",
   );
-const live = process.env.DEEPCODE_WEB_LIVE === "1";
-const installed = process.env.DEEPCODE_WEB_PACKAGE_DIR;
-const standalone = process.env.DEEPCODE_WEB_BINARY;
+const live = harnessEnv("DIRGHA_WEB_LIVE") === "1";
+const installed = harnessEnv("DIRGHA_WEB_PACKAGE_DIR");
+const standalone = harnessEnv("DIRGHA_WEB_BINARY");
 let root: string,
   workspace: string,
   environment: NodeJS.ProcessEnv,
@@ -100,6 +101,7 @@ test.beforeAll(async () => {
     );
   environment = {
     ...process.env,
+    // App-server runtime home contract (upstream names), not harness config.
     DEEPCODE_HOME: join(root, "home"),
     DEEPCODE_SESSIONS_DIR: join(root, "home", "sessions"),
     ...(installed ? { PYTHONPATH: installed } : {}),

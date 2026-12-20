@@ -3,7 +3,7 @@
 Status: **schema live; desktop RPC delegated to a pinned runtime**. The JSON
 Schema is committed and `desktop/src/generated/app-server.ts` is generated from
 it (2026-12-16), guarded byte-for-byte by `npm run protocol:check` in CI. Of the
-80 methods the desktop calls, 15 remain in the local Python server and 70
+83 methods the desktop calls, 18 remain in the local Python server and 70
 delegate to the pinned upstream app-server. `initialize` and `shutdown` also
 delegate in production. No called method relies on an explicit unsupported
 response.
@@ -16,7 +16,7 @@ response.
 | Generator | `desktop/scripts/generate-protocol.mjs` | **Live.** Compiles the schema to `desktop/src/generated/app-server.ts` with `json-schema-to-typescript`; `--check` fails on byte drift |
 | Generator dependency | `json-schema-to-typescript` (16.x) | Declared in `desktop/package.json` devDependencies |
 | Desktop contract types | `desktop/src/generated/app-server.ts` | **Auto-generated** from the schema (`AUTO-GENERATED` banner). Consumed by `desktop/src/rpc/contracts.ts` (`MethodParams`, `MethodResults`, `Notifications`). Never hand-edit; edit the schema and regenerate |
-| Local server | `app_server/server.py` | **In-tree.** `AppServer._dispatch` implements the 15 Dirgha-local methods and delegates the 70 `UPSTREAM_METHODS` plus lifecycle calls when upstream is enabled |
+| Local server | `app_server/server.py` | **In-tree.** `AppServer._dispatch` implements the 18 Dirgha-local methods and delegates the 70 `UPSTREAM_METHODS` plus lifecycle calls when upstream is enabled |
 | Pinned upstream runtime | `app_server/_upstream/` | **Vendored.** Pinned MIT runtime at commit `54f8a5d97aac1a9bd59ec8e3560adca80788cb9e`; provenance and local patches are recorded in `app_server/_upstream/PROVENANCE.json` |
 | Runtime bridge | `app_server/upstream.py` | **In-tree.** Owns one upstream application, an explicit per-instance `SessionStore`, the service host, and peer integration |
 | Drift guards | `protocol:check` in the desktop CI job, `desktop/src/rpc/contract-inventory.test.ts`, and `app_server/inventory_methods.py --check` | **Live.** The first two guard schema/declared/called drift; the Python guard fails on missing, undeclared, or overlapping method dispositions |
@@ -42,6 +42,16 @@ plugin policy, checkpoints, and workflow behavior do not change:
 - `browser/proof/list`, `browser/proof/read`
 - `plugins/list`, `plugins/add`, `plugins/set-enabled`, `plugins/remove`
 - `checkpoint/list`, `checkpoint/read`, `checkpoint/restore`, `checkpoint/delete`
+- `git/apply-hunk` (single-hunk review; uses upstream `git/diff`, `file/read`, `file/write`)
+- `git/branch/list`, `git/branch/checkout` — local branch listing and switch,
+  run with `safe_git` hardening; checkout requires a trusted workspace.
+- `git/pull-request/list`, `git/pull-request/files` — pull requests and their
+  changed files, read from the repository's GitHub `origin` remote. A missing
+  remote or a refused read returns `available: false` (never fabricated data).
+- `savvy/status`, `savvy/set-enabled` — read and write the CLI's
+  `savvy.enabled` preference in `~/.dirgha/config.json` (the sidecar's
+  isolated upstream home does not hold it). Detection is read-only; Desktop
+  never installs, probes, or starts Savvy.
 - `workflow/start`
 
 With `enable_upstream=False`, the same server keeps its legacy local fallback:
@@ -63,7 +73,7 @@ To change the contract: edit `protocol/app-server.schema.json`, run
 `npm run protocol:generate`, and commit schema and regenerated file together.
 There is no hand-maintenance path anymore; if `protocol:check` fails, regenerate.
 
-## Inventory (measured 2026-12-17)
+## Inventory (measured 2026-12-19)
 
 The executable source of truth is
 [`app_server/inventory_methods.py`](../app_server/inventory_methods.py). Run it
@@ -76,13 +86,13 @@ the declared inventory; or when dispositions overlap.
 
 | Set | Count |
 |---|---:|
-| `declared` | 115 |
-| `called` | 80 |
-| `implemented` | 15 |
+| `declared` | 123 |
+| `called` | 85 |
+| `implemented` | 23 |
 | `upstream_delegated` | 70 |
 | `explicitly_unsupported` | 0 |
 | `called_not_implemented` | 0 |
-| `declared_not_called` | 35 |
+| `declared_not_called` | 38 |
 | `implemented_not_declared` | 2 |
 | `upstream_not_declared` | 0 |
 | `unsupported_not_declared` | 0 |
@@ -98,17 +108,19 @@ method assigned to more than one disposition.
 **Scope note:** the existing drift guard counts quoted top-level keys only.
 `initialize` and `shutdown` are unquoted top-level keys in both generated
 interfaces, so they are declared by the TypeScript contract but fall outside
-the guard's 115-method quoted-key inventory. The script preserves that exact
+the guard's 123-method quoted-key inventory. The script preserves that exact
 guard scope and therefore reports those two lifecycle methods in
 `implemented_not_declared`. Tests verify that both keys exist in both generated
 interfaces; `--check` exempts exactly those two lifecycle keys from the
 undeclared-disposition gate.
 
-**implemented (15):** `artifact/list`, `artifact/read`,
+**implemented (23):** `artifact/list`, `artifact/read`,
 `browser/proof/list`, `browser/proof/read`, `checkpoint/delete`,
-`checkpoint/list`, `checkpoint/read`, `checkpoint/restore`, `initialize`,
+`checkpoint/list`, `checkpoint/read`, `checkpoint/restore`, `editor/complete`,
+`git/apply-hunk`, `git/branch/checkout`, `git/branch/list`,
+`git/pull-request/files`, `git/pull-request/list`, `initialize`,
 `plugins/add`, `plugins/list`, `plugins/remove`, `plugins/set-enabled`,
-`shutdown`, `workflow/start`.
+`savvy/set-enabled`, `savvy/status`, `shutdown`, `workflow/start`.
 
 **upstream_delegated (70):** `approval/respond`, `automation/create`,
 `automation/list`, `automation/remove`, `automation/run`, `automation/runs`,

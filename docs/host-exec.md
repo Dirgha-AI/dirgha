@@ -22,17 +22,17 @@ surfaces, and this slice is the out-of-process action target they can eventually
 
 ## The contract
 
-Dirgha did not invent this protocol. It is the action/observation shape OpenHands proved in
+Dirgha did not invent this protocol. It is the action/observation shape a prior open-source agent-runtime proved in
 production, adapted and attributed:
 
-- **Action** — OpenHands' runtime client sends `{"action": "run", "args": {"command": ...}}` to an
+- **Action** — the runtime's client sends `{"action": "run", "args": {"command": ...}}` to an
   Action Execution Server co-located with the target
   (`openhands/runtime/client/runtime.py`,
   `openhands/runtime/impl/action_execution/action_execution_client.py`).
 - **Observation** — the server answers over REST with the command's output, exit status and
   metadata.
 
-Dirgha keeps that split and adds three things OpenHands leaves to the transport:
+Dirgha keeps that split and adds three things that runtime leaves to the transport:
 
 1. **A signature on the envelope.** `ActionEnvelope` covers the action id, target host id, verb,
    command, timeout and issue time with Ed25519. `hostd` refuses to run anything signed by a key
@@ -171,6 +171,36 @@ RECEIPT_APPEND_FAILED` instead of answering. A new `appendAuditStrict` export gi
 TypeScript side the same option behind an explicit call, without changing the behaviour of
 existing callers.
 
+## Remote SSH adapter (connected devices)
+
+The loopback `dirgha-hostd` path above is unchanged: `hostd` still binds `127.0.0.1` only and
+speaks the signed envelope/receipt contract. Remote device execution for the durable runner is a
+separate transport adapter in `packages/control-plane/src/runner/transport.ts`:
+
+- **Adapter interface.** `HostTransport.run({ target, command, stdin, timeoutMs, maxOutputChars,
+  signal })` returns a bounded `RemoteCommandResult` (`status`, `stdout`, `stderr`, `timedOut`,
+  `truncated`, `durationMs`, optional `errorClass`).
+- **SSH implementation.** `SshTransport` spawns the local OpenSSH client with `shell: false`,
+  bypasses the user's `ssh_config` (`-F /dev/null` or `NUL`), forces `BatchMode=yes`,
+  `PasswordAuthentication=no`, `KbdInteractiveAuthentication=no`,
+  `PreferredAuthentications=publickey`, `StrictHostKeyChecking=yes` (or explicit `accept-new`),
+  `ForwardAgent=no`, `ClearAllForwardings=yes` and `PermitLocalCommand=no`. Optional identity file
+  and known-hosts paths are passed as `-i` / `UserKnownHostsFile=` references only; key material
+  is never read or stored. Output is bounded, and timeout/abort terminate the child (`SIGTERM`
+  then `SIGKILL`).
+- **Policy.** `checkRemoteCommand` enforces an optional first-token allowlist, deny patterns and
+  a maximum command length before spawning.
+- **Honest unavailable state.** A missing `ssh` binary returns `errorClass: "ssh_unavailable"`;
+  `RemoteCommandExecutor` maps it to `transport_unavailable` (non-retryable) instead of
+  pretending a run happened.
+- **Runner dispatch.** `--executor remote` (with `--remote-host`, `--remote-port`,
+  `--remote-user`, `--remote-identity-file`, `--remote-proxy-jump`, `--remote-command`,
+  `--remote-allow`, `--ssh-binary`) builds `RemoteCommandExecutor`; the prompt is sent on stdin.
+  The tests drive a fake `ssh` binary in-repo as a loopback pair.
+
+Remote relay artifact retrieval, remote host-key onboarding UI, and key rotation are not part of
+this slice.
+
 ## Deliberately absent
 
 - **No mesh.** One host, one loopback address, one connection. No discovery, peer registry, NAT
@@ -180,8 +210,9 @@ existing callers.
 - **No key rotation and no revocation.** K1 and K2 have no rotation path and no expiry, and the
   manifest's authorized-signer list has no revocation record. Adding a second K2 today means
   editing the manifest by hand and restarting the daemon.
-- **No remote host.** Any address other than `127.0.0.1` would need TLS and real remote
-  authentication; neither exists here.
+- **No remote host in `hostd`.** Any address other than `127.0.0.1` would need TLS and real
+  remote authentication; `hostd` does not serve remote addresses. Remote runner execution uses
+  the separate SSH adapter described above and does not weaken the loopback daemon.
 - **No containment.** `containment: "none"` is the truth: the command runs as the daemon's user,
   with the daemon's privileges, no sandbox, no cgroup, no allowlist. The field exists so that a
   buyer can see that, and so a future tier cannot appear silently.
