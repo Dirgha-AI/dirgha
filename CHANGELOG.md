@@ -2,6 +2,35 @@
 
 ## [Unreleased]
 
+### Security
+
+- Hardened the local Agent Gateway (`src/gateway/`): constant-time gateway
+  token comparison with conflicting-credential rejection; raw-header framing
+  validation rejecting duplicate/conflicting `Content-Length`,
+  `Content-Length` + `Transfer-Encoding`, non-chunked/duplicate
+  `Transfer-Encoding`, duplicate security headers, and CR/LF/NUL header values;
+  upstream SSRF validation (HTTPS except loopback, no userinfo/query/fragment,
+  private/reserved IP and DNS-answer rejection with pinned lookup, no request
+  header host influence); pre-buffering body limits, slowloris/request/idle
+  timeouts, upstream response cap and 504 timeout; sanitized upstream 4xx/5xx
+  responses that never reflect upstream bodies; secret redaction in logs,
+  errors, and signed audit entries; explicit loopback/Origin/CORS negative
+  coverage.
+
+### Added
+
+- Ordered provider fallback router (`src/gateway/router.ts`) with injectable
+  transport/clock/sleep, health cooldown, bounded retry/backoff on 429/5xx and
+  network errors, and no retry on 4xx auth/validation errors; wired into the
+  gateway via `*BaseUrls` options and `DIRGHA_*_FALLBACK_URLS`.
+- Extracted the gateway audit ledger from `src/gateway/interceptor.ts` into
+  bounded modules under `src/gateway/audit/` with module `AGENTS.md` files.
+- Gateway documentation: `docs/gateway/ARCHITECTURE.md`,
+  `docs/gateway/SECURITY-REVIEW.md`, and `docs/gateway/VERIFICATION.md`.
+- Hardening tests for framing/smuggling, auth, Host/Origin/CORS, SSRF, body
+  limits, split UTF-8 SSE chunks, upstream 429/5xx/timeout, provider fallback,
+  concurrency, client-disconnect cleanup, and audit redaction.
+
 ### Fixed
 
 - Desktop Settings Savvy card now reads and writes the CLI's real
