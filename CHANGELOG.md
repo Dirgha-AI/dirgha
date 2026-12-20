@@ -853,6 +853,30 @@ Permission-rule and mode-enforcement hardening slice.
 - Desktop: targeted vitest for the artifacts browser, preview, media helpers
   and inspector suites green; `tsc --noEmit` clean.
 
+## [Unreleased]
+
+### Added
+
+- Desktop notification service behind an injectable `OsNotifier` port:
+  browser Notification API, an injected native desktop bridge, and an
+  in-memory adapter for tests and previews.
+- In-app notification center with unread counts, mark-read, dismiss and
+  clear; it records every signal even when the OS refuses to show one.
+- Approval notifications that deep-link back to the exact thread, turn, item
+  and approval request, with an honest `thread-missing` outcome instead of a
+  guess. Denied and unsupported OS permission states are reported in the UI.
+- Notification preferences for approvals, finished runs and errors, plus
+  quiet hours (overnight windows supported), persisted on the machine only.
+- Tray menu model (show, new Session, quit) and background-session
+  coordination, tested against an in-memory tray host; hiding the window
+  never stops a running Session.
+- `docs/desktop-notifications.md` describing the host contracts and limits.
+
+### Verified
+
+- Desktop targeted suites: notifications feature + notification settings
+  tests green; `npx tsc --noEmit -p desktop/tsconfig.json` reports 0 errors.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.

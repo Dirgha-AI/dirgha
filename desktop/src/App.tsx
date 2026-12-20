@@ -1,5 +1,5 @@
 import { Menu, MessageSquarePlus, RotateCw } from "lucide-react";
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { modKey } from "./platform/modKey";
@@ -28,6 +28,11 @@ import {
 import { RenameThreadDialog } from "./features/navigation/RenameThreadDialog";
 import type { CommandContext } from "./features/navigation/commands";
 import { PaneControls } from "./features/shell/PaneControls";
+import { NotificationCenter } from "./features/notifications/NotificationCenter";
+import { applyDeepLink, resolveDeepLink } from "./features/notifications/deepLink";
+import { resolveTrayHost } from "./features/notifications/tray";
+import { useApprovalNotifications } from "./features/notifications/useApprovalNotifications";
+import { useDesktopTray } from "./features/notifications/useDesktopTray";
 import { deriveSidePaneIssues } from "./features/shell/sidePaneIssues";
 import { StatusBar } from "./features/shell/StatusBar";
 import { TabStrip } from "./features/shell/TabStrip";
@@ -273,6 +278,36 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
       }
     })();
   };
+  // Notifications (D12): an approval raises one in-app entry and one OS
+  // attempt; a click resolves back to its exact thread/approval. Tray and
+  // background-session state ride the same shell state.
+  const notifications = useApprovalNotifications({
+    approvals: state.approvals,
+    threads: state.threads,
+    onOpen: async (target) => {
+      const plan = resolveDeepLink(target, {
+        threads: state.threads,
+        selectedThreadId: state.selectedThreadId,
+        destination: ui.destination,
+      });
+      await applyDeepLink(plan, {
+        navigateToThreads: () => ui.navigateTo("threads"),
+        focusThread: (threadId) => controller.selectThread(threadId),
+        focusItem: (itemId) => controller.selectItem(itemId),
+        openApproval: () => ui.openInspector("details"),
+      });
+    },
+  });
+  const trayHost = useMemo(() => resolveTrayHost(), []);
+  useDesktopTray({
+    host: trayHost,
+    activeSessions: activeTurnCount,
+    unread: notifications.unread,
+    canCreateSession: Boolean(selectedProject) && !state.busy,
+    onShowWindow: () => window.focus(),
+    onNewSession: createThreadWithGuard,
+    onQuit: () => window.close(),
+  });
   const selectThreadFromPalette = (threadId: string) => {
     closeNavigation();
     if (threadId === state.selectedThreadId && ui.destination === "threads") return;
@@ -891,6 +926,18 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
         thread={selectedThread}
         activeTurns={activeTurnCount}
         queuedTurns={queuedTurns.length}
+        trailing={
+          <NotificationCenter
+            center={notifications.center}
+            permission={notifications.permission}
+            onMarkRead={notifications.markRead}
+            onMarkAllRead={notifications.markAllRead}
+            onDismiss={notifications.dismiss}
+            onClear={notifications.clear}
+            onOpen={notifications.open}
+            onRequestPermission={notifications.requestPermission}
+          />
+        }
       />
 
       <CommandPalette
