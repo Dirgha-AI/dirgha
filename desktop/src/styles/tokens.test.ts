@@ -29,7 +29,7 @@ function projectFile(relative: string): string {
 // Comments are stripped first: the declaration regex below is not a CSS parser,
 // so a `word:` inside prose swallows everything up to the next real semicolon —
 // and with it the declaration that followed.
-const CSS = readFileSync(projectFile("src/styles/tokens.css"), "utf8").replace(
+const CSS = readFileSync(projectFile("src/styles/generated-tokens.css"), "utf8").replace(
   /\/\*[\s\S]*?\*\//g,
   "",
 );
@@ -136,7 +136,7 @@ describe("imported palette contract", () => {
     expect([...IMPORTED_THEME_TOKEN_NAMES].sort()).toEqual(reference.sort());
   });
 
-  it("keeps both fallback bases synchronized with tokens.css", () => {
+  it("keeps both fallback bases synchronized with generated tokens", () => {
     for (const token of IMPORTED_THEME_TOKEN_NAMES) {
       expect(LIGHT_IMPORTED_THEME_BASE[token]).toBe(rootDeclarations.get(token));
       expect(DARK_IMPORTED_THEME_BASE[token]).toBe(darkDeclarations.get(token));

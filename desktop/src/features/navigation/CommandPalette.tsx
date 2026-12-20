@@ -1,22 +1,33 @@
 /**
  * Desktop command palette (⌘K / Ctrl+K).
  *
- * Uses cmdk (MIT) for filtering + keyboard listbox behaviour and the app's
- * existing Dialog primitive for focus trap, Escape-stack handling and focus
- * restoration. cmdk stays unstyled; the visuals consume the shared desktop
- * warm-mono tokens.
+ * Uses cmdk (MIT) for fuzzy filtering + keyboard listbox behaviour and the
+ * app's existing Dialog primitive for focus trap, Escape-stack handling and
+ * focus restoration. Commands come from the central registry in `commands.ts`;
+ * this component only renders groups, keybinding hints and recent items.
  */
-import { Command } from "cmdk";
+import { Command, defaultFilter } from "cmdk";
 import { Search } from "lucide-react";
-import { useMemo } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import type { DesktopDestination } from "../../app/useDesktopUi";
 import { Dialog } from "../../components/Dialog";
+import type { DesktopDestination } from "../../app/useDesktopUi";
+import type { Thread } from "../../generated/app-server";
 import {
-  SETTINGS_SECTIONS,
-  type SettingsSectionId,
-} from "../settings/settingsSections";
+  readRecentCommandIds,
+  rememberRecentCommand,
+  resolveCommands,
+  type CommandContext,
+  type CommandGroup,
+  type ResolvedCommand,
+} from "./commands";
+import type {
+  PaletteFileResult,
+  PaletteSearchProvider,
+  PaletteSessionResult,
+} from "./paletteProviders";
+import { useDebouncedValue } from "./useDebouncedValue";
 import styles from "./CommandPalette.module.css";
 
 interface DestinationEntry {
@@ -33,6 +44,7 @@ const DESTINATIONS: readonly DestinationEntry[] = [
   { id: "plugins", labelKey: "sidebar.plugins", label: "Plugins", hint: "Extensions" },
   { id: "mcp", labelKey: "sidebar.mcp", label: "MCP", hint: "Servers & tools" },
   { id: "agents", labelKey: "sidebar.agents", label: "Agents", hint: "Avatars & teams" },
+  { id: "tasks", labelKey: "sidebar.tasks", label: "Task manager", hint: "Agents across roots" },
   { id: "science", labelKey: "sidebar.science", label: "Science", hint: "Workbench" },
   { id: "control-plane", labelKey: "sidebar.controlPlane", label: "Control Plane", hint: "Workspace API" },
   { id: "evidence", labelKey: "sidebar.evidence", label: "Evidence", hint: "Receipts & bundles" },
@@ -49,27 +61,206 @@ export function isCommandPaletteShortcut(
   );
 }
 
+const GROUP_HINTS: Record<CommandGroup, string> = {
+  actions: "Action",
+  navigate: "Go",
+  settings: "Settings",
+  appearance: "Appearance",
+  view: "View",
+};
+
+const GROUP_HEADINGS: Record<CommandGroup, { key: string; label: string }> = {
+  actions: { key: "commandPalette.group.actions", label: "Actions" },
+  navigate: { key: "commandPalette.group.navigate", label: "Navigate" },
+  settings: { key: "commandPalette.group.settings", label: "Settings" },
+  appearance: { key: "commandPalette.group.appearance", label: "Appearance" },
+  view: { key: "commandPalette.group.view", label: "View" },
+};
+
+const GROUP_ORDER: readonly CommandGroup[] = [
+  "actions",
+  "navigate",
+  "settings",
+  "appearance",
+  "view",
+];
+
 export interface CommandPaletteProps {
   open: boolean;
   onClose(): void;
-  onNavigate(destination: DesktopDestination): void;
-  onOpenSettings(section?: SettingsSectionId): void;
-  onCreateThread?(): void;
+  context: CommandContext;
+  /** Recently active Sessions shown in the Recent group when search is empty. */
+  recentThreads?: readonly Thread[];
+  onSelectThread?(threadId: string): void;
+  /** Ranked workspace file search; selecting a result opens it in the workbench. */
+  fileProvider?: PaletteSearchProvider<PaletteFileResult>;
+  onSelectFile?(path: string): void;
+  /** Ranked Session search across titles, ids and workspace paths. */
+  sessionProvider?: PaletteSearchProvider<PaletteSessionResult>;
 }
 
 export function CommandPalette({
   open,
   onClose,
-  onNavigate,
-  onOpenSettings,
-  onCreateThread,
+  context,
+  recentThreads = [],
+  onSelectThread,
+  fileProvider,
+  onSelectFile,
+  sessionProvider,
 }: CommandPaletteProps) {
   const { t } = useTranslation();
-  const settingsItems = useMemo(
-    () => SETTINGS_SECTIONS.filter((section) => section.availability === "available"),
+  const [query, setQuery] = useState("");
+  const [recentIds, setRecentIds] = useState<string[]>(() =>
+    readRecentCommandIds(),
+  );
+  const [fileResults, setFileResults] = useState<PaletteFileResult[]>([]);
+  const [sessionResults, setSessionResults] = useState<PaletteSessionResult[]>(
     [],
   );
+  const [fileLoading, setFileLoading] = useState(false);
+  const [fileError, setFileError] = useState<string | null>(null);
+  const [selectedValue, setSelectedValue] = useState("");
+  const debouncedQuery = useDebouncedValue(query, 120);
+  const commands = useMemo(() => resolveCommands(context), [context]);
+  const byId = useMemo(
+    () => new Map(commands.map((command) => [command.id, command])),
+    [commands],
+  );
+
+  useEffect(() => {
+    if (!open) return;
+    setQuery("");
+    setRecentIds(readRecentCommandIds());
+    setFileResults([]);
+    setSessionResults([]);
+    setFileLoading(false);
+    setFileError(null);
+    setSelectedValue("");
+  }, [open]);
+
+  // A new query starts with no stale selection; once ranked provider results
+  // land, select the top result so Enter opens it and arrows walk the list.
+  useEffect(() => {
+    setSelectedValue("");
+  }, [query]);
+
+  useEffect(() => {
+    if (!open || query.trim() === "") {
+      if (!open) setSelectedValue("");
+      return;
+    }
+    if (fileResults.length > 0) {
+      setSelectedValue(`palette-file:${fileResults[0].path}`);
+      return;
+    }
+    if (sessionResults.length > 0) {
+      setSelectedValue(`palette-session:${sessionResults[0].thread.id}`);
+    }
+  }, [fileResults, open, query, sessionResults]);
+
+  useEffect(() => {
+    if (!open) return;
+    const trimmed = debouncedQuery.trim();
+    if (!trimmed) {
+      setFileResults([]);
+      setSessionResults([]);
+      setFileLoading(false);
+      setFileError(null);
+      return;
+    }
+    let cancelled = false;
+    setFileError(null);
+    setFileLoading(Boolean(fileProvider));
+    const fileTask = fileProvider
+      ? Promise.resolve(fileProvider.search(trimmed))
+      : Promise.resolve([]);
+    const sessionTask = sessionProvider
+      ? Promise.resolve(sessionProvider.search(trimmed))
+      : Promise.resolve([]);
+    sessionTask
+      .then((results) => {
+        if (!cancelled) setSessionResults(results);
+      })
+      .catch(() => {
+        if (!cancelled) setSessionResults([]);
+      });
+    fileTask
+      .then((results) => {
+        if (cancelled) return;
+        setFileResults(results);
+        setFileLoading(false);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setFileResults([]);
+        setFileLoading(false);
+        setFileError(
+          t("commandPalette.fileUnavailable", "File index is unavailable."),
+        );
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, debouncedQuery, fileProvider, sessionProvider, t]);
+
+  // Provider rows are already filtered and ranked; keep their order stable
+  // while cmdk still fuzzy-filters the command registry as before.
+  const providerReady = debouncedQuery.trim() === query.trim();
+
+  const paletteFilter = useCallback(
+    (value: string, search: string, keywords?: string[]) => {
+      if (value.startsWith("palette-file:")) return 0.99;
+      if (value.startsWith("palette-session:")) return 0.98;
+      return defaultFilter(value, search, keywords);
+    },
+    [],
+  );
+
   if (!open) return null;
+
+  const labelFor = (command: ResolvedCommand) =>
+    command.titleKey ? t(command.titleKey, command.title) : command.title;
+
+  const valueFor = (command: ResolvedCommand) =>
+    `${labelFor(command)} ${command.keywords.join(" ")} ${command.group}`;
+
+  const runCommand = (command: ResolvedCommand) => {
+    if (!command.available) return;
+    setRecentIds(rememberRecentCommand(command.id, recentIds));
+    void command.run();
+    onClose();
+  };
+
+  const recentCommands = recentIds
+    .map((id) => byId.get(id))
+    .filter((command): command is ResolvedCommand => Boolean(command));
+  const showRecent =
+    query.trim() === "" &&
+    (recentCommands.length > 0 ||
+      (recentThreads.length > 0 && Boolean(onSelectThread)));
+
+  const renderCommand = (command: ResolvedCommand, keyPrefix: string) => {
+    const label = labelFor(command);
+    return (
+      <Command.Item
+        key={`${keyPrefix}-${command.id}`}
+        value={valueFor(command)}
+        disabled={!command.available}
+        className={styles.item}
+        onSelect={() => runCommand(command)}
+      >
+        <span className={styles.itemTitle}>{label}</span>
+        {!command.available ? (
+          <span className={styles.reason}>{command.disabledReason}</span>
+        ) : command.keybinding ? (
+          <kbd className={styles.kbd}>{command.keybinding}</kbd>
+        ) : (
+          <span className={styles.hint}>{GROUP_HINTS[command.group]}</span>
+        )}
+      </Command.Item>
+    );
+  };
 
   return (
     <Dialog
@@ -79,82 +270,145 @@ export function CommandPalette({
       closeOnBackdrop
       onClose={onClose}
     >
-      <Command className={styles.command} label={t("commandPalette.label", "Command palette")}>
+      <Command
+        className={styles.command}
+        label={t("commandPalette.label", "Command palette")}
+        filter={paletteFilter}
+        value={selectedValue}
+        onValueChange={setSelectedValue}
+      >
         <div className={styles.searchRow}>
           <Search size={16} aria-hidden="true" />
           <Command.Input
             autoFocus
+            value={query}
+            onValueChange={setQuery}
             className={styles.input}
             placeholder={t(
               "commandPalette.placeholder",
-              "Jump to a destination or setting…",
+              "Search actions, files, Sessions and settings…",
             )}
             aria-label={t("commandPalette.search", "Search commands")}
           />
         </div>
         <Command.List className={styles.list}>
           <Command.Empty className={styles.empty}>
-            {t("commandPalette.empty", "No matching commands.")}
+            <strong>{t("commandPalette.empty", "No matching commands.")}</strong>
+            <small>
+              {t(
+                "commandPalette.emptyHint",
+                "Try “new thread”, a destination, or a setting.",
+              )}
+            </small>
           </Command.Empty>
 
-          <Command.Group
-            heading={t("commandPalette.group.navigate", "Navigate")}
-            className={styles.group}
-          >
-            {DESTINATIONS.map((destination) => (
-              <Command.Item
-                key={destination.id}
-                value={`${t(destination.labelKey, destination.label)} ${destination.hint}`}
-                className={styles.item}
-                onSelect={() => {
-                  onNavigate(destination.id);
-                  onClose();
-                }}
-              >
-                <span>{t(destination.labelKey, destination.label)}</span>
-                <span className={styles.hint}>{destination.hint}</span>
-              </Command.Item>
-            ))}
-          </Command.Group>
-
-          <Command.Group
-            heading={t("commandPalette.group.settings", "Settings")}
-            className={styles.group}
-          >
-            {settingsItems.map((section) => (
-              <Command.Item
-                key={section.id}
-                value={`${t(section.labelKey, section.label)} settings`}
-                className={styles.item}
-                onSelect={() => {
-                  onOpenSettings(section.id);
-                  onClose();
-                }}
-              >
-                <span>{t(section.labelKey, section.label)}</span>
-                <span className={styles.hint}>{t("commandPalette.settingsHint", "Settings")}</span>
-              </Command.Item>
-            ))}
-          </Command.Group>
-
-          {onCreateThread ? (
+          {query.trim() !== "" && providerReady && fileProvider ? (
             <Command.Group
-              heading={t("commandPalette.group.actions", "Actions")}
+              heading={t("commandPalette.group.files", "Files")}
               className={styles.group}
+              forceMount
             >
-              <Command.Item
-                value={`${t("commandPalette.newThread", "New thread")} create session`}
-                className={styles.item}
-                onSelect={() => {
-                  onCreateThread();
-                  onClose();
-                }}
-              >
-                <span>{t("commandPalette.newThread", "New thread")}</span>
-                <span className={styles.hint}>{t("commandPalette.actionHint", "Action")}</span>
-              </Command.Item>
+              {fileLoading ? (
+                <p className={styles.providerStatus} role="status">
+                  {t("commandPalette.filesLoading", "Searching files…")}
+                </p>
+              ) : null}
+              {fileError ? (
+                <p className={styles.providerStatus} role="status">
+                  {fileError}
+                </p>
+              ) : null}
+              {fileResults.map((result) => (
+                <Command.Item
+                  key={`file-${result.path}`}
+                  value={`palette-file:${result.path}`}
+                  forceMount
+                  className={styles.item}
+                  data-provider="file"
+                  onSelect={() => {
+                    onSelectFile?.(result.path);
+                    onClose();
+                  }}
+                >
+                  <span className={styles.itemTitle}>{result.path}</span>
+                  <span className={styles.hint}>
+                    {t("commandPalette.fileHint", "File")}
+                  </span>
+                </Command.Item>
+              ))}
             </Command.Group>
           ) : null}
+
+          {query.trim() !== "" && providerReady && sessionProvider ? (
+            <Command.Group
+              heading={t("commandPalette.group.sessions", "Sessions")}
+              className={styles.group}
+              forceMount
+            >
+              {sessionResults.map(({ thread }) => (
+                <Command.Item
+                  key={`session-${thread.id}`}
+                  value={`palette-session:${thread.id}`}
+                  forceMount
+                  className={styles.item}
+                  data-provider="session"
+                  onSelect={() => {
+                    onSelectThread?.(thread.id);
+                    onClose();
+                  }}
+                >
+                  <span className={styles.itemTitle}>{thread.title}</span>
+                  <span className={styles.hint}>
+                    {t("commandPalette.sessionHint", "Session")}
+                  </span>
+                </Command.Item>
+              ))}
+            </Command.Group>
+          ) : null}
+
+          {showRecent ? (
+            <Command.Group
+              heading={t("commandPalette.group.recent", "Recent")}
+              className={styles.group}
+            >
+              {recentCommands.map((command) =>
+                renderCommand(command, "recent"),
+              )}
+              {onSelectThread
+                ? recentThreads.map((thread) => (
+                    <Command.Item
+                      key={`recent-thread-${thread.id}`}
+                      value={`${thread.title} ${thread.workspacePath} session recent`}
+                      className={styles.item}
+                      onSelect={() => {
+                        onSelectThread(thread.id);
+                        onClose();
+                      }}
+                    >
+                      <span className={styles.itemTitle}>{thread.title}</span>
+                      <span className={styles.hint}>
+                        {t("commandPalette.sessionHint", "Session")}
+                      </span>
+                    </Command.Item>
+                  ))
+                : null}
+            </Command.Group>
+          ) : null}
+
+          {GROUP_ORDER.map((group) => {
+            const items = commands.filter((command) => command.group === group);
+            if (items.length === 0) return null;
+            const heading = GROUP_HEADINGS[group];
+            return (
+              <Command.Group
+                key={group}
+                heading={t(heading.key, heading.label)}
+                className={styles.group}
+              >
+                {items.map((command) => renderCommand(command, group))}
+              </Command.Group>
+            );
+          })}
         </Command.List>
         <div className={styles.footer}>
           <span>↑↓ navigate</span>

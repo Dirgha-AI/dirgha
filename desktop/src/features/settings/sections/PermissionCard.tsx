@@ -18,6 +18,7 @@ import {
 } from "../../../app/accessPreset";
 import { confirmAction } from "../../../platform/confirmAction";
 import { useTranslation } from "react-i18next";
+import { SETTINGS_ANCHORS } from "../settingsAnchors";
 import styles from "../../management/ManagementWorkspace.module.css";
 
 interface PermissionCardProps {
@@ -84,7 +85,7 @@ export function PermissionCard({
   };
 
   return (
-    <section className={styles.formCard}>
+    <section id={SETTINGS_ANCHORS.permissions} className={styles.formCard}>
       <header>
         <div>
           <h2>{t("settings.permissions.title", "Permissions")}</h2>

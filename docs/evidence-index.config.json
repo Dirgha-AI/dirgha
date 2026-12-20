@@ -1,0 +1,9 @@
+{
+  "exclude": [
+    { "glob": "docs/adr/**", "reason": "architecture decision records, not feature docs" },
+    { "glob": "docs/release/**", "reason": "release records and one-off diagnosis notes" },
+    { "glob": "docs/privacy/**", "reason": "policies, not shipped features" },
+    { "glob": "docs/community/**", "reason": "community process docs" },
+    { "glob": "docs/tutorials/**", "reason": "tutorials; the features they describe own the tests" }
+  ]
+}

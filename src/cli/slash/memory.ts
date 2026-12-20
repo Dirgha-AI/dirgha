@@ -6,6 +6,13 @@
  */
 
 import { createMemoryStore, type MemoryType } from '../../context/memory.js';
+import { MemoryWriteBlockedError, resolveMemoryPolicy } from '../../context/memory-policy.js';
+import { loadConfig } from '../config.js';
+import {
+  appendProjectMemory,
+  locateProjectMemoryFile,
+  readProjectMemory,
+} from '../../context/project-memory.js';
 import type { SlashCommand } from './types.js';
 
 const VALID_TYPES: MemoryType[] = ['user', 'feedback', 'project', 'reference'];
@@ -20,6 +27,7 @@ function usage(): string {
     '  /memory add <id> <description>          Add a note (body = stdin later; for now, empty)',
     '  /memory remove <id>                     Delete a memory',
     '  /memory type <id> <type>                Set type (user|feedback|project|reference)',
+    '  /memory project [show|path|append <text>]  Read/append AGENTS.md/CLAUDE.md project memory',
   ].join('\n');
 }
 
@@ -27,8 +35,31 @@ export const memoryCommand: SlashCommand = {
   name: 'memory',
   description: 'Inspect or edit long-term memory in ~/.dirgha/memory',
   async execute(args) {
-    const store = createMemoryStore();
+    const config = await loadConfig(process.cwd());
+    const policy = resolveMemoryPolicy({ config, env: process.env });
     const op = args[0] ?? 'list';
+
+    if (op === 'project') {
+      const sub = args[1] ?? 'show';
+      if (sub === 'path') {
+        const loc = locateProjectMemoryFile(process.cwd());
+        return loc ? loc.path : 'No project memory file found (DIRGHA.md, CLAUDE.md or AGENTS.md).';
+      }
+      if (sub === 'show') {
+        const found = await readProjectMemory(process.cwd());
+        if (!found) return 'No project memory file found (DIRGHA.md, CLAUDE.md or AGENTS.md).';
+        return `# ${found.path}\n\n${found.content.trimEnd()}`;
+      }
+      if (sub === 'append') {
+        const text = args.slice(2).join(' ').trim();
+        if (!text) return `Missing text to append.\n${usage()}`;
+        const result = await appendProjectMemory(process.cwd(), text, { createFile: 'AGENTS.md' });
+        return `${result.created ? 'Created' : 'Appended to'} ${result.path}.`;
+      }
+      return `Unknown project subcommand "${sub}".\n${usage()}`;
+    }
+
+    const store = createMemoryStore({ policy });
 
     if (op === 'list') {
       const all = await store.list();
@@ -64,15 +95,20 @@ export const memoryCommand: SlashCommand = {
       const [, id, ...descParts] = args;
       if (!id) return `Missing id.\n${usage()}`;
       const now = new Date().toISOString();
-      await store.upsert({
-        id,
-        type: 'user',
-        name: id,
-        description: descParts.join(' ') || '(no description)',
-        body: '',
-        createdAt: now,
-        updatedAt: now,
-      });
+      try {
+        await store.upsert({
+          id,
+          type: 'user',
+          name: id,
+          description: descParts.join(' ') || '(no description)',
+          body: '',
+          createdAt: now,
+          updatedAt: now,
+        });
+      } catch (error) {
+        if (error instanceof MemoryWriteBlockedError) return error.message;
+        throw error;
+      }
       return `Added memory "${id}". Edit ~/.dirgha/memory/${id}.md to fill the body.`;
     }
 
@@ -81,7 +117,12 @@ export const memoryCommand: SlashCommand = {
       if (!id) return `Missing id.\n${usage()}`;
       const existing = await store.get(id);
       if (!existing) return `Memory "${id}" not found.`;
-      await store.remove(id);
+      try {
+        await store.remove(id);
+      } catch (error) {
+        if (error instanceof MemoryWriteBlockedError) return error.message;
+        throw error;
+      }
       return `Removed "${id}".`;
     }
 
@@ -93,7 +134,12 @@ export const memoryCommand: SlashCommand = {
       }
       const entry = await store.get(id);
       if (!entry) return `Memory "${id}" not found.`;
-      await store.upsert({ ...entry, type: typeArg as MemoryType });
+      try {
+        await store.upsert({ ...entry, type: typeArg as MemoryType });
+      } catch (error) {
+        if (error instanceof MemoryWriteBlockedError) return error.message;
+        throw error;
+      }
       return `Memory "${id}" now has type ${typeArg}.`;
     }
 

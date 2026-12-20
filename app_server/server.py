@@ -14,8 +14,11 @@ from .checkpoints import (
     read_checkpoint,
     restore_checkpoint,
 )
+from . import savvy, telemetry_consent, worktree_list
 from .browser_proof import list_proofs, read_proof
 from .errors import UNSUPPORTED_METHOD_CODE, RpcError
+from .git_hunk import apply_hunk
+from . import git_panel
 from .kernel import KernelClient
 from .plugins import PluginCatalog
 from .store import ArtifactStore
@@ -176,6 +179,334 @@ class AppServer:
             raise RpcError(-32602, "workflow/start requires threadId")
         return self._runner.start(params, notify or self._notify())
 
+    @staticmethod
+    def _typed_error(code: str, message: str, numeric: int = -32000) -> RpcError:
+        return RpcError(
+            numeric,
+            message,
+            {"code": code, "retryable": False},
+        )
+
+    def _apply_hunk(self, params: dict[str, Any]) -> dict[str, Any]:
+        thread_id = params.get("threadId")
+        path = params.get("path")
+        expected_revision = params.get("expectedRevision")
+        hunk_index = params.get("hunkIndex")
+        action = params.get("action")
+        if not isinstance(thread_id, str) or not thread_id.strip():
+            raise self._typed_error(
+                "INVALID_REQUEST", "git/apply-hunk requires threadId", -32602
+            )
+        if not isinstance(path, str) or not path.strip():
+            raise self._typed_error(
+                "INVALID_REQUEST", "git/apply-hunk requires path", -32602
+            )
+        if not isinstance(expected_revision, str) or not expected_revision:
+            raise self._typed_error(
+                "INVALID_REQUEST",
+                "git/apply-hunk requires expectedRevision",
+                -32602,
+            )
+        if (
+            isinstance(hunk_index, bool)
+            or not isinstance(hunk_index, int)
+            or hunk_index < 0
+        ):
+            raise self._typed_error(
+                "INVALID_REQUEST",
+                "hunkIndex must be a non-negative integer",
+                -32602,
+            )
+        if action not in ("accept", "reject"):
+            raise self._typed_error(
+                "INVALID_REQUEST", "action must be accept or reject", -32602
+            )
+
+        runtime = self._runtime()
+        runtime._load()
+        application = runtime._application
+        from ._upstream.core.application.errors import (
+            ApplicationError,
+            ConflictError,
+        )
+
+        try:
+            application.workspaces.resolve(thread_id, require_trusted=True)
+            if application.turns.active_for_thread(thread_id) is not None:
+                raise ConflictError(
+                    "cannot apply a hunk while the thread Turn is active"
+                )
+        except ApplicationError as exc:
+            raise RpcError(
+                -32000,
+                exc.user_message,
+                {
+                    "code": exc.code,
+                    "retryable": exc.retryable,
+                    "details": exc.details,
+                },
+            ) from exc
+
+        diff_result = runtime.dispatch(
+            "git/diff",
+            {"threadId": thread_id, "path": path, "scope": "all"},
+        )
+        files = diff_result.get("files") if isinstance(diff_result, dict) else None
+        if not isinstance(files, list) or len(files) != 1:
+            raise self._typed_error(
+                "FILE_CHANGED", "the selected change no longer exists"
+            )
+        file_diff = files[0]
+        if file_diff.get("revision") != expected_revision:
+            raise RpcError(
+                -32000,
+                "the selected change changed since it was reviewed",
+                {
+                    "code": "FILE_CHANGED",
+                    "retryable": False,
+                    "details": {
+                        "expected": expected_revision,
+                        "actual": file_diff.get("revision"),
+                    },
+                },
+            )
+        if file_diff.get("binary"):
+            raise self._typed_error(
+                "INVALID_REQUEST", "binary files cannot be patched by hunk"
+            )
+        if file_diff.get("status") in {"deleted", "conflicted"}:
+            raise self._typed_error(
+                "INVALID_REQUEST",
+                f"cannot apply a hunk to a {file_diff.get('status')} file",
+            )
+        hunks = file_diff.get("hunks")
+        if not isinstance(hunks, list) or hunk_index >= len(hunks):
+            raise self._typed_error("INVALID_REQUEST", "unknown hunk index")
+
+        read_result = runtime.dispatch(
+            "file/read",
+            {"threadId": thread_id, "path": path, "maxBytes": 131072},
+        )
+        current = read_result.get("file") if isinstance(read_result, dict) else None
+        if not isinstance(current, dict):
+            raise self._typed_error("INVALID_REQUEST", "file could not be read")
+        if current.get("truncated"):
+            raise self._typed_error(
+                "INVALID_REQUEST",
+                "file is too large to patch by hunk",
+            )
+        try:
+            new_content, changed = apply_hunk(
+                str(current.get("content", "")),
+                hunks[hunk_index],
+                str(action),
+            )
+        except ValueError as exc:
+            raise self._typed_error("INVALID_REQUEST", str(exc)) from exc
+
+        if not changed:
+            return {
+                "applied": True,
+                "changed": False,
+                "path": path,
+                "file": current,
+            }
+        written = runtime.dispatch(
+            "file/write",
+            {
+                "threadId": thread_id,
+                "path": path,
+                "content": new_content,
+                "expectedSha256": current.get("sha256"),
+            },
+        )
+        written_file = written.get("file") if isinstance(written, dict) else None
+        if not isinstance(written_file, dict):
+            raise self._typed_error("INVALID_REQUEST", "file write failed")
+        return {
+            "applied": True,
+            "changed": True,
+            "path": path,
+            "file": written_file,
+        }
+
+    # -- local desktop handlers ------------------------------------------
+
+    def _worktree_list(self, params: dict[str, Any]) -> dict[str, Any]:
+        workspace: Any = params.get("workspacePath")
+        if workspace is None:
+            workspace = params.get("workspaceRoot")
+        if workspace is None:
+            workspace = params.get("root")
+        if workspace is None:
+            workspace = params.get("path")
+        if workspace is None:
+            thread_id = params.get("threadId")
+            project_id = params.get("projectId")
+            if thread_id is not None or project_id is not None:
+                if not self._enable_upstream:
+                    raise self._typed_error(
+                        "INVALID_REQUEST",
+                        "git/worktree/list requires workspacePath when upstream is disabled",
+                        -32602,
+                    )
+                runtime = self._runtime()
+                runtime._load()
+                application = runtime._application
+                from ._upstream.core.application.errors import ApplicationError
+
+                try:
+                    if thread_id is not None:
+                        if not isinstance(thread_id, str) or not thread_id.strip():
+                            raise self._typed_error(
+                                "INVALID_REQUEST",
+                                "threadId must be a non-empty string",
+                                -32602,
+                            )
+                        workspace = str(
+                            application.workspaces.resolve(thread_id).root
+                        )
+                    else:
+                        if not isinstance(project_id, str) or not project_id.strip():
+                            raise self._typed_error(
+                                "INVALID_REQUEST",
+                                "projectId must be a non-empty string",
+                                -32602,
+                            )
+                        workspace = str(
+                            application.projects.read(project_id).canonical_path
+                        )
+                except ApplicationError as exc:
+                    raise RpcError(
+                        -32000,
+                        exc.user_message,
+                        {
+                            "code": exc.code,
+                            "retryable": exc.retryable,
+                            "details": exc.details,
+                        },
+                    ) from exc
+            else:
+                raise self._typed_error(
+                    "INVALID_REQUEST",
+                    "git/worktree/list requires workspacePath, threadId or projectId",
+                    -32602,
+                )
+        if not isinstance(workspace, str) or not workspace.strip():
+            raise self._typed_error(
+                "INVALID_REQUEST",
+                "workspacePath must be a non-empty string",
+                -32602,
+            )
+        return worktree_list.worktree_list_result(
+            workspace, base_branch=params.get("baseBranch")
+        )
+
+    def _telemetry_consent_get(self, _params: dict[str, Any]) -> dict[str, Any]:
+        return telemetry_consent.get_telemetry_consent(root=self._state_dir)
+
+    def _telemetry_consent_set(self, params: dict[str, Any]) -> dict[str, Any]:
+        unknown = set(params) - {"enabled", "payloadVersion"}
+        if unknown:
+            raise self._typed_error(
+                "INVALID_REQUEST",
+                "unsupported telemetry/consent/set field(s): "
+                + ", ".join(sorted(unknown)),
+                -32602,
+            )
+        enabled = params.get("enabled")
+        if not isinstance(enabled, bool):
+            raise self._typed_error(
+                "INVALID_REQUEST",
+                "telemetry/consent/set requires a boolean enabled",
+                -32602,
+            )
+        payload_version = params.get("payloadVersion")
+        if payload_version is not None and (
+            not isinstance(payload_version, str) or not payload_version.strip()
+        ):
+            raise self._typed_error(
+                "INVALID_REQUEST",
+                "payloadVersion must be a non-empty string",
+                -32602,
+            )
+        try:
+            return telemetry_consent.set_telemetry_consent(
+                enabled,
+                payload_version=payload_version,
+                root=self._state_dir,
+            )
+        except RpcError as exc:
+            if exc.data is None:
+                exc.data = {"code": "INVALID_REQUEST", "retryable": False}
+            raise
+    # -- git panel handlers ---------------------------------------------
+
+    @staticmethod
+    def _require_thread(params: dict[str, Any], method: str) -> str:
+        thread_id = params.get("threadId")
+        if not isinstance(thread_id, str) or not thread_id.strip():
+            raise RpcError(-32602, f"{method} requires threadId")
+        return thread_id
+
+    def _git_root(self, thread_id: str) -> str:
+        """The repository root for a thread, or a typed Git-unavailable error."""
+        status = self._runtime().dispatch("git/status", {"threadId": thread_id})
+        root = status.get("status", {}).get("repositoryRoot")
+        if not isinstance(root, str) or not root:
+            raise self._typed_error("GIT_UNAVAILABLE", "Git repository unavailable")
+        return root
+
+    def _git_panel(self, params: dict[str, Any], method: str) -> dict[str, Any]:
+        thread_id = self._require_thread(params, method)
+        from ._upstream.core.application.errors import ApplicationError
+
+        try:
+            return self._git_panel_inner(method, thread_id, params)
+        except git_panel.GitPanelError as exc:
+            code = "INVALID_REQUEST" if method.endswith("/checkout") else "GIT_UNAVAILABLE"
+            raise self._typed_error(code, str(exc)) from exc
+        except ApplicationError as exc:
+            raise RpcError(
+                -32000,
+                exc.user_message,
+                {"code": exc.code, "retryable": exc.retryable, "details": exc.details},
+            ) from exc
+
+    def _git_panel_inner(
+        self, method: str, thread_id: str, params: dict[str, Any]
+    ) -> dict[str, Any]:
+        if method == "git/branch/list":
+            return {"branches": git_panel.list_branches(self._git_root(thread_id))}
+        if method == "git/branch/checkout":
+            branch = params.get("branch")
+            if not isinstance(branch, str) or not branch.strip():
+                raise self._typed_error(
+                    "INVALID_REQUEST", "git/branch/checkout requires branch", -32602
+                )
+            self._require_trusted(thread_id)
+            return git_panel.checkout_branch(self._git_root(thread_id), branch)
+        if method == "git/pull-request/list":
+            return git_panel.list_pull_requests(self._git_root(thread_id))
+        if method == "git/pull-request/files":
+            number = params.get("number")
+            if isinstance(number, bool) or not isinstance(number, int) or number <= 0:
+                raise self._typed_error(
+                    "INVALID_REQUEST",
+                    "git/pull-request/files requires a positive number",
+                    -32602,
+                )
+            return git_panel.list_pull_request_files(
+                self._git_root(thread_id), number
+            )
+        raise self._typed_error("INVALID_REQUEST", f"unknown git method {method}")
+
+    def _require_trusted(self, thread_id: str) -> None:
+        runtime = self._runtime()
+        runtime._load()
+        application = runtime._application
+        application.workspaces.resolve(thread_id, require_trusted=True)
+
     # -- dispatch ---------------------------------------------------------
 
     def handle_request(self, request: dict[str, Any]) -> dict[str, Any] | None:
@@ -228,6 +559,32 @@ class AppServer:
             }
         if method == "shutdown":
             return {"ok": True}
+        if method == "editor/complete":
+            if not self._enable_upstream:
+                raise RpcError(
+                    -32603,
+                    "editor/complete requires the upstream runtime",
+                    {
+                        "code": "EDITOR_COMPLETION_UNAVAILABLE",
+                        "retryable": False,
+                        "correlationId": "editor-complete",
+                    },
+                )
+            # Ensure DEEPCODE_HOME is set by the upstream runtime before the
+            # completion service resolves config and credentials.
+            self._runtime()
+            from .editor_completion import complete_editor
+
+            return complete_editor(params)
+        if method == "savvy/status":
+            return savvy.get_savvy_status()
+        if method == "savvy/set-enabled":
+            enabled = params.get("enabled")
+            if not isinstance(enabled, bool):
+                raise RpcError(
+                    -32602, "savvy/set-enabled requires a boolean enabled"
+                )
+            return savvy.set_savvy_enabled(enabled)
         if method == "workflow/start":
             return self._workflow(params)
         if method == "artifact/list":
@@ -277,6 +634,22 @@ class AppServer:
             if not isinstance(params.get("id"), str):
                 raise RpcError(-32602, "checkpoint/delete requires id")
             return delete_checkpoint(params["id"])
+        if method == "git/apply-hunk":
+            return self._apply_hunk(params)
+        if method == "git/worktree/list":
+            return self._worktree_list(params)
+        if method == "telemetry/consent/get":
+            return self._telemetry_consent_get(params)
+        if method == "telemetry/consent/set":
+            return self._telemetry_consent_set(params)
+        if method == "git/branch/list":
+            return self._git_panel(params, method)
+        if method == "git/branch/checkout":
+            return self._git_panel(params, method)
+        if method == "git/pull-request/list":
+            return self._git_panel(params, method)
+        if method == "git/pull-request/files":
+            return self._git_panel(params, method)
         if isinstance(method, str) and (
             method in UPSTREAM_METHODS or method in UNSUPPORTED_METHODS
         ):

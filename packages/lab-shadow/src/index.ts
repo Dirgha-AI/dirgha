@@ -14,7 +14,7 @@ import {
   type LabWorkcell,
 } from "../../lab-contracts/src/index.js";
 import { compileProtocol } from "../../lab-compiler/src/index.js";
-import { CampaignEvidence, verifyCampaignBundle, type CampaignSealOptions } from "../../lab-evidence/src/index.js";
+import { CampaignEvidence, verificationKeyForSeal, verifyCampaignBundle, type CampaignSealOptions } from "../../lab-evidence/src/index.js";
 import { ResourceScheduler, WorkcellRegistry, type WorkcellReady } from "../../lab-ops/src/index.js";
 import { simulateCompiledProtocol, type SimulationOptions, type SimulationReport } from "../../lab-sim/src/index.js";
 
@@ -136,13 +136,14 @@ export class ShadowWorkcell {
         evidence.append("resource_reserved", { reservation_id: reservationId });
       }
       evidence.attachArtifact({ sha256: digest(simulation), media_type: "application/json" });
-      const seal = input.seal ?? { scheme: "unsigned-dev" as CampaignSignatureScheme };
+      const seal = input.seal ?? { scheme: "ed25519-v1" as CampaignSignatureScheme };
       evidence.seal(seal);
       const bundle = evidence.toBundle();
+      const verificationKey = verificationKeyForSeal(seal);
       const verification = verifyCampaignBundle(bundle, {
         allowUnsigned: seal.scheme === "unsigned-dev",
         ...(seal.scheme === "hmac-sha256-dev" ? { hmacKey: seal.key as string | Uint8Array } : {}),
-        ...(seal.scheme === "ed25519-v1" ? { publicKey: seal.key as string } : {}),
+        ...(seal.scheme === "ed25519-v1" && verificationKey !== undefined ? { publicKey: verificationKey } : {}),
       });
       if (!verification.ok) {
         errors.push(...verification.errors.map((error) => `evidence: ${error}`));

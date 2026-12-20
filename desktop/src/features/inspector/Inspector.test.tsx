@@ -4,6 +4,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -151,7 +152,7 @@ function gatedStep(payload: Item["payload"]): Item {
 }
 
 describe("Inspector", () => {
-  it("keeps an unsaved draft when a change is opened in the editor", async () => {
+  it("keeps an unsaved draft in its own tab when another change opens", async () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     const { request, runtime } = workbenchRuntime();
     render(<TestInspector runtime={runtime} />);
@@ -163,10 +164,10 @@ describe("Inspector", () => {
     await waitFor(() => expect(editor.value).toBe("saved main.ts"));
     fireEvent.change(editor, { target: { value: "my edit" } });
 
-    // The open file itself: back to its draft, nothing to confirm.
+    // The open file itself: back to its tab and draft.
     fireEvent.click(screen.getByRole("tab", { name: /changes/ }));
     fireEvent.click(
-      (await screen.findAllByRole("button", { name: "Open in editor" }))[0],
+      await screen.findByRole("button", { name: "Open in editor" }),
     );
     expect(
       ((await screen.findByLabelText("File editor")) as HTMLTextAreaElement)
@@ -174,19 +175,28 @@ describe("Inspector", () => {
     ).toBe("my edit");
     expect(confirm).not.toHaveBeenCalled();
 
-    // Another file asks first, and declining keeps the draft.
+    // Another file opens its own tab and leaves the first draft intact.
     fireEvent.click(screen.getByRole("tab", { name: /changes/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /other\.ts/ }));
     fireEvent.click(
-      (await screen.findAllByRole("button", { name: "Open in editor" }))[1],
+      await screen.findByRole("button", { name: "Open in editor" }),
     );
-    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(
+        ((screen.getByLabelText("File editor")) as HTMLTextAreaElement).value,
+      ).toBe("saved other.ts"),
+    );
+    expect(confirm).not.toHaveBeenCalled();
+    const editorTabs = screen.getByRole("tablist", { name: "Open files" });
+    expect(within(editorTabs).getAllByRole("tab")).toHaveLength(2);
+    fireEvent.click(within(editorTabs).getByRole("tab", { name: /main\.ts/ }));
     expect(
       ((await screen.findByLabelText("File editor")) as HTMLTextAreaElement)
         .value,
     ).toBe("my edit");
     expect(
       request.mock.calls.filter(([method]) => method === "file/read"),
-    ).toHaveLength(1);
+    ).toHaveLength(2);
   });
 
   it("shows only the selected tab after leaving Artifacts", async () => {
@@ -205,6 +215,22 @@ describe("Inspector", () => {
 
     fireEvent.click(screen.getByRole("tab", { name: /^artifacts/ }));
     expect(screen.getAllByText(artifactsEmpty)).toHaveLength(1);
+  });
+
+  it("opens inline chat from the file editor and dismisses it with Escape", async () => {
+    const { runtime } = workbenchRuntime();
+    render(<TestInspector runtime={runtime} />);
+    fireEvent.click(await screen.findByRole("button", { name: /main\.ts/ }));
+    const editor = await screen.findByLabelText("File editor");
+    editor.focus();
+    fireEvent.keyDown(editor, { key: "k", ctrlKey: true });
+    expect(
+      await screen.findByRole("dialog", { name: "Inline chat" }),
+    ).toBeTruthy();
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Inline chat" })).toBeNull(),
+    );
   });
 
   it("puts Verify third, after changes and files", async () => {

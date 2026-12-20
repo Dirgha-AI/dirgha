@@ -18,11 +18,16 @@ import {
 await initWorkcell("./my-workcell");
 const workcell = await loadWorkcell("./my-workcell/workcell.json");
 const protocol = await loadProtocol("./my-workcell/protocol.json");
-const shadow = await runShadowRequest({ campaign_id: "shadow-1", workcell, protocol });
-const verification = await verifyEvidenceFile("./evidence.json"); // accepts unsigned-dev by default
+const shadow = await runShadowRequest({
+  campaign_id: "shadow-1",
+  workcell,
+  protocol,
+  seal: { scheme: "ed25519-v1", key: privateKeyPem, keyId: "2026-q4" },
+});
+const verification = await verifyEvidenceFile("./evidence.json", { publicKey: publicKeyPem });
 ```
 
-`loadWorkcell` and `loadProtocol` validate their files and throw `LabSdkError` for missing files, malformed JSON, or contract violations. `verifyEvidenceFile(path, options?)` forwards `allowUnsigned`, `hmacKey`, and `publicKey` to `verifyCampaignBundle`. Pass `{ allowUnsigned: false }` when unsigned evidence must be refused.
+`loadWorkcell` and `loadProtocol` validate their files and throw `LabSdkError` for missing files, malformed JSON, or contract violations. `verifyEvidenceFile(path, options?)` forwards `allowUnsigned`, `hmacKey`, `publicKey`, `trustStore`, and `keyId` to `verifyCampaignBundle`. Unsigned `unsigned-dev` evidence is rejected by default; pass `{ allowUnsigned: true }` only for explicit development use. Campaign, shadow and supervised runs default to Ed25519 and require a signing key unless `{ scheme: "unsigned-dev" }` is explicitly supplied.
 
 `runShadowRequest(request)` compiles, simulates, checks offline readiness, reserves resources, and seals evidence without executing an action. `runSupervisedRequest(request)` performs the same checks and then executes through deterministic offline drivers. Supervised requests with `workcell.provenance: "real"` are refused: this SDK cannot actuate hardware.
 
@@ -113,11 +118,16 @@ Step IDs must be unique. `parameters`, `hazards`, and non-empty `stop_conditions
     "faults": [{ "type": "timeout", "action_id": "measure-1", "duration_s": 0.5 }]
   },
   "agent": "optional-agent-name",
-  "seal": { "scheme": "unsigned-dev" }
+  "seal": { "scheme": "ed25519-v1", "key": "-----BEGIN PRIVATE KEY-----\n...", "keyId": "2026-q4" }
 }
 ```
 
-`campaign_id`, `workcell`, and `protocol` are required. `seal.scheme` is `unsigned-dev`, `hmac-sha256-dev`, or `ed25519-v1`; the latter two require `seal.key`. Simulation fault types are `timeout`, `unavailable`, and `parameter_out_of_range`, targeting exactly one `action_id` or `instrument_id`.
+`campaign_id`, `workcell`, and `protocol` are required. Sealing defaults to
+`ed25519-v1` and requires `seal.key` (PKCS#8 private key PEM or Web Crypto
+CryptoKey). `unsigned-dev` is an explicit development-only opt-in and
+`hmac-sha256-dev` is legacy dev-only; both require `seal.key` for HMAC. The
+generated starter templates use explicit `unsigned-dev` so the local quickstart
+works without keys; replace them with Ed25519 keys for signed evidence. Simulation fault types are `timeout`, `unavailable`, and `parameter_out_of_range`, targeting exactly one `action_id` or `instrument_id`.
 
 ### `supervised-request.json`
 
@@ -134,7 +144,7 @@ Step IDs must be unique. `parameters`, `hazards`, and non-empty `stop_conditions
     { "control_id": "control-1", "expected": "pass", "observed": "pass", "passed": true }
   ],
   "agent": "optional-agent-name",
-  "seal": { "scheme": "unsigned-dev" }
+  "seal": { "scheme": "ed25519-v1", "key": "-----BEGIN PRIVATE KEY-----\n...", "keyId": "2026-q4" }
 }
 ```
 
@@ -175,15 +185,17 @@ The `assay` command accepts a `ThermostabilityInput` object directly:
   },
   "policy": "grid",
   "seed": 42,
-  "seal": { "scheme": "unsigned-dev" }
+  "seal": { "scheme": "ed25519-v1", "key": "-----BEGIN PRIVATE KEY-----\n...", "keyId": "2026-q4" }
 }
 ```
 
-`campaign_id`, `objective`, and `policy` are required. Policies are `random`, `grid`, and `kernel-ucb`; `seed` is a non-negative 32-bit integer and defaults to `0`. Objective fields are `metric`, `direction` (`minimize` or `maximize`), non-empty numeric `bounds`, positive integer `max_experiments`, and optional finite `target`, non-negative `max_cost_cents`, and positive `max_duration_s`.
+`campaign_id`, `objective`, and `policy` are required. Campaign sealing defaults
+to Ed25519 and requires a signing key; use `"seal": { "scheme": "unsigned-dev" }`
+only for explicit development-only evidence. Policies are `random`, `grid`, and `kernel-ucb`; `seed` is a non-negative 32-bit integer and defaults to `0`. Objective fields are `metric`, `direction` (`minimize` or `maximize`), non-empty numeric `bounds`, positive integer `max_experiments`, and optional finite `target`, non-negative `max_cost_cents`, and positive `max_duration_s`.
 
 ### `evidence.json`
 
-An evidence file is a complete `CampaignEvidenceBundle` returned by shadow, supervised, or campaign execution. It contains `schema`, `manifest`, append-only `events`, a sealed `receipt`, and `artifacts`. Verification checks the canonical manifest hash, every event hash/link, receipt head/cursor, artifact metadata, and signature policy.
+An evidence file is a complete `CampaignEvidenceBundle` returned by shadow, supervised, or campaign execution. It contains `schema`, `manifest`, append-only `events`, a sealed `receipt`, and `artifacts`. Verification checks the canonical manifest hash, every event hash/link, receipt head/cursor, artifact metadata, and signature policy. Ed25519 is the default; `unsigned-dev` is rejected unless explicitly accepted as development-only. The fleet CLI reads `DIRGHA_FLEET_PRIVATE_KEY` / `DIRGHA_FLEET_PUBLIC_KEY` / `DIRGHA_FLEET_TRUST_STORE` (or explicit flags).
 
 ## Build and verification
 

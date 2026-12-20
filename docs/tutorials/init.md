@@ -89,4 +89,4 @@ Dirgha reads `DIRGHA.md` for project conventions. If you use another agent that 
 
 - See [fleet tutorial](./fleet.md) for parallel agents
 - See [subagents tutorial](./subagents.md) for nested delegation
-- Read about [primer loading](../architecture.md#primer-loading) for multi-file conventions
+- Read about [primer loading](../ARCHITECTURE.md#primer-loading) for multi-file conventions

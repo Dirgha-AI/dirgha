@@ -39,6 +39,17 @@ LOCAL_METHODS: tuple[str, ...] = (
     "checkpoint/read",
     "checkpoint/restore",
     "checkpoint/delete",
+    "editor/complete",
+    "git/apply-hunk",
+    "git/worktree/list",
+    "git/branch/checkout",
+    "git/branch/list",
+    "git/pull-request/files",
+    "git/pull-request/list",
+    "savvy/status",
+    "savvy/set-enabled",
+    "telemetry/consent/get",
+    "telemetry/consent/set",
     "workflow/start",
 )
 

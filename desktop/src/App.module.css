@@ -61,8 +61,37 @@
 }
 
 .threadViewport {
+  display: flex;
+  min-width: 0;
   min-height: 0;
+  flex-direction: column;
   overflow: hidden;
+}
+
+/* First-run checklist sits in flow above the viewport content so it never
+   covers the launchpad or conversation, and unmounts itself once skipped or
+   done (an empty wrapper takes no space). */
+.onboardingDock {
+  display: flex;
+  flex: none;
+  justify-content: center;
+  max-height: 72%;
+  /* The thread header overlays the top of the viewport (58px tall), so the
+     dock starts below it instead of sliding under the header controls. */
+  padding: 70px 12px 0;
+  overflow-y: auto;
+}
+
+.onboardingDock:empty {
+  display: none;
+}
+
+.threadViewportBody {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
 .loadingSurface {
@@ -139,7 +168,7 @@
   color: var(--text-inverse);
   font-size: var(--text-sm);
   font-weight: var(--weight-bold);
-  box-shadow: 0 6px 16px rgb(27 34 30 / 12%);
+  box-shadow: var(--shadow-soft);
   transition:
     transform 150ms ease,
     opacity 150ms ease;
@@ -289,4 +318,47 @@
 .shell[data-layout="narrow"] .startActions {
   align-items: flex-start;
   flex-direction: column;
+}
+
+/* Open-in-new-window outcomes: a non-blocking status toast above the status
+   bar, with no backdrop and no focus trap so work in the shell keeps going. */
+.windowNotice {
+  position: fixed;
+  right: 16px;
+  bottom: 52px;
+  z-index: 60;
+  display: flex;
+  max-width: min(420px, calc(100vw - 32px));
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-menu);
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+  line-height: 1.45;
+}
+
+.windowNotice span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.windowNotice button {
+  flex: none;
+  display: grid;
+  width: 24px;
+  height: 24px;
+  place-items: center;
+  border-radius: var(--radius-xs);
+  color: var(--text-secondary);
+  font-size: var(--text-md);
+  line-height: 1;
+}
+
+.windowNotice button:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
 }

@@ -17,6 +17,7 @@ export type {
   ParameterBound,
 } from "../../lab-contracts/src/index.js";
 export * from "./schedule.js";
+export * from "./multi-objective.js";
 
 export interface OptimizationContext {
   /** Optional caller-supplied ID. It must be unique on this optimizer instance. */

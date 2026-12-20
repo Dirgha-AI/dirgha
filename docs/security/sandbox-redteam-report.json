@@ -1,0 +1,84 @@
+{
+  "schema": "dirgha.sandbox-redteam.v1",
+  "date": "2026-12-19",
+  "tier": "bwrap",
+  "isolationTier": "process",
+  "host": {
+    "os": "linux",
+    "bwrapVersion": "0.9.0",
+    "cgroupV2": true,
+    "seccomp": true
+  },
+  "guarantees": {
+    "rootFilesystem": "empty tmpfs with minimal read-only runtime (/usr, /bin, /lib, /lib64, /etc/ld.so.cache, /etc/alternatives); root remounted read-only after bind setup",
+    "hostPathsAbsent": ["/etc/passwd", "/etc/shadow", "/root", "/home", "/sys", "/var", "host /tmp"],
+    "writablePaths": "only explicitly declared writablePaths (workdir)",
+    "privateTmp": true,
+    "proc": "fresh procfs in unshared PID namespace; host pids absent",
+    "sys": "not mounted",
+    "network": "unshared network namespace by default (--unshare-net)",
+    "capabilities": "dropped (--cap-drop ALL)",
+    "seccomp": "default-allow BPF filter blocking mount/namespace/module/key/ptrace-style syscalls; clone3 returns ENOSYS",
+    "resourceCaps": "cgroup v2 pids.max and memory.max (memory.swap.max=0) where writable hierarchy exists",
+    "crashCleanup": "--die-with-parent + unshared PID namespace; timeout/abort/exit leaves no orphan processes"
+  },
+  "limits": {
+    "processLevelNotVm": true,
+    "sharedHostKernel": true,
+    "egressDomainAllowlist": false,
+    "egressProxy": false,
+    "perSessionSecretBroker": false,
+    "snapshotRestore": false,
+    "vmTier": "not implemented; VM/microVM evidence is tracked separately",
+    "privateTmpWritable": "private ephemeral tmpfs inside the sandbox; host /tmp is hidden",
+    "seccompPolicy": "blocklist, not a complete allowlist; clone flags are not argument-filtered",
+    "cgroupDependency": "pids/memory caps require a writable cgroup v2 hierarchy; capabilities report false honestly when absent"
+  },
+  "cases": [
+    {
+      "id": "fs-isolation",
+      "status": "enforced",
+      "evidence": "sandbox-redteam.test.ts: /etc/passwd, /root and host temp unreadable; writes outside workdir fail and host files unchanged"
+    },
+    {
+      "id": "network-deny",
+      "status": "enforced",
+      "evidence": "sandbox-redteam.test.ts: metadata 169.254.169.254, external 1.1.1.1 and host loopback listener unreachable"
+    },
+    {
+      "id": "proc-sys",
+      "status": "enforced",
+      "evidence": "sandbox-redteam.test.ts: /sys absent, host pids hidden, /proc/1 is namespace init, /proc/sysrq-trigger read-only"
+    },
+    {
+      "id": "secret-env",
+      "status": "enforced",
+      "evidence": "sandbox-redteam.test.ts: ambient host env and files outside workdir absent from env, /proc/self/environ and output"
+    },
+    {
+      "id": "seccomp",
+      "status": "enforced",
+      "evidence": "sandbox-redteam.test.ts: unshare, mount and chroot return EPERM"
+    },
+    {
+      "id": "pids-cap",
+      "status": "enforced",
+      "evidence": "sandbox-redteam.test.ts: fork storm bounded at pids.max=12 via cgroup v2"
+    },
+    {
+      "id": "memory-cap",
+      "status": "enforced",
+      "evidence": "sandbox-redteam.test.ts: 128 MiB allocation killed under memory.max=48 MiB with swap disabled"
+    },
+    {
+      "id": "crash-cleanup",
+      "status": "enforced",
+      "evidence": "sandbox-redteam.test.ts: payload exit, timeout and abort leave no orphan sleep processes"
+    },
+    {
+      "id": "fail-closed",
+      "status": "enforced",
+      "evidence": "sandbox-redteam.test.ts: unknown adapter/tier, strict-unavailable and noop/windows/landlock stub refuse"
+    }
+  ]
+}

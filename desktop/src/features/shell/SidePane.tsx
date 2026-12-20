@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -6,6 +6,7 @@ import type {
   Artifact,
   FileEntry,
   Item,
+  SettingsSnapshot,
   Thread,
   Turn,
   WorkflowRun,
@@ -14,9 +15,10 @@ import type {
   DesktopInspectorTab,
   DesktopSidePaneTab,
 } from "../../app/useDesktopUi";
-import { confirmAction } from "../../platform/confirmAction";
 import type { ClientRuntime } from "../../rpc/contracts";
+import { confirmAction } from "../../platform/confirmAction";
 import { InspectorView } from "../inspector/Inspector";
+import type { NextEditConfig } from "../nextEdit/useNextEdit";
 import { useCodeWorkbench } from "../workbench/useCodeWorkbench";
 import { FileViewer } from "./FileViewer";
 import { PathZoomBar, basenameOfPath } from "./PathZoomBar";
@@ -75,6 +77,8 @@ interface SidePaneProps {
   items: Item[];
   workflows: WorkflowRun[];
   artifacts: Artifact[];
+  settings?: SettingsSnapshot | null;
+  nextEdit?: NextEditConfig | null;
   selectedItemId: string | null;
   inspectorTab: DesktopInspectorTab;
   onSelectItem(itemId: string): void;
@@ -84,6 +88,17 @@ interface SidePaneProps {
   onTabChange(tab: DesktopSidePaneTab): void;
   issues: readonly SidePaneIssue[];
   onClose(): void;
+  /** Palette file selection: open this path in the pane's workbench. */
+  fileOpenRequest?: { path: string; nonce: number } | null;
+  onFileOpenHandled?(): void;
+  /** File target hydrated at launch. */
+  initialFile?: string | null;
+  /** Notify the shell when the active editor file changes. */
+  onActiveFileChange?(path: string | null): void;
+  /** Open a file-tree entry in a separate window. */
+  onOpenInNewWindow?(path: string): void | Promise<unknown>;
+  /** Stated reason the host cannot open a second window (web build). */
+  openInNewWindowReason?: string | null;
 }
 
 const TABS: DesktopSidePaneTab[] = ["overview", "issues", "file"];
@@ -103,6 +118,8 @@ export function SidePane({
   items,
   workflows,
   artifacts,
+  settings,
+  nextEdit,
   selectedItemId,
   inspectorTab,
   onSelectItem,
@@ -112,14 +129,23 @@ export function SidePane({
   onTabChange,
   issues,
   onClose,
+  fileOpenRequest = null,
+  onFileOpenHandled,
+  initialFile = null,
+  onActiveFileChange,
+  onOpenInNewWindow,
+  openInNewWindowReason = null,
 }: SidePaneProps) {
   const { t } = useTranslation();
-  const workbench = useCodeWorkbench(runtime, thread);
+  const workbench = useCodeWorkbench(runtime, thread, {
+    initialFile,
+    onActiveFileChange,
+  });
   const [zoomPath, setZoomPath] = useState("");
+  const filePath = workbench.file?.path ?? null;
   const dirty = Boolean(
     workbench.file && workbench.draft !== workbench.file.content,
   );
-  const filePath = workbench.file?.path ?? null;
 
   // A new Session starts browsing at its workspace root; opening a file
   // anywhere (inspector, changes, zoom bar) zooms the breadcrumb to it.
@@ -135,10 +161,10 @@ export function SidePane({
     [workbench.entries, zoomPath],
   );
 
-  const openFile = async (path: string) => {
+  const openFile = async (path: string): Promise<boolean> => {
+    if (dirty && workbench.file?.path === path) return true;
     if (
       dirty &&
-      workbench.file?.path !== path &&
       !(await confirmAction(
         t(
           "confirm.discardDraft.openFile",
@@ -149,10 +175,25 @@ export function SidePane({
         },
       ))
     ) {
-      return;
+      return false;
     }
     await workbench.openFile(path);
+    return true;
   };
+
+  const handledFileRequestRef = useRef(0);
+  useEffect(() => {
+    const request = fileOpenRequest;
+    if (!request || request.nonce === handledFileRequestRef.current) return;
+    handledFileRequestRef.current = request.nonce;
+    void (async () => {
+      const opened = await openFile(request.path);
+      if (opened) onTabChange("file");
+      onFileOpenHandled?.();
+    })();
+    // openFile and onFileOpenHandled are intentionally read at request time.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fileOpenRequest]);
 
   const TAB_LABELS: Record<DesktopSidePaneTab, string> = {
     overview: t("shell.sidePane.overview", "Overview"),
@@ -217,12 +258,16 @@ export function SidePane({
             items={items}
             workflows={workflows}
             artifacts={artifacts}
+            settings={settings}
+            nextEdit={nextEdit}
             selectedItemId={selectedItemId}
             tab={inspectorTab}
             onSelectItem={onSelectItem}
             onTabChange={onInspectorTabChange}
             onDirtyChange={onDirtyChange}
             onClose={onClose}
+            onOpenInNewWindow={onOpenInNewWindow}
+            openInNewWindowReason={openInNewWindowReason}
             workbench={workbench}
             showClose={false}
           />
