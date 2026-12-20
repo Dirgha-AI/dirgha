@@ -2,6 +2,9 @@
  * Approval prompt. Synchronously reads a single-char response from
  * stdin; falls back to a line-based prompt when stdin is not a TTY
  * (e.g., piped invocations).
+ *
+ * Keys: y approve once · a approve for this session · n deny once ·
+ * d deny all. Default (empty, EOF, unrecognised, timeout, abort) is deny.
  */
 
 import type { ApprovalBus } from "../kernel/types.js";
@@ -9,15 +12,18 @@ import { style, defaultTheme } from "./theme.js";
 import { createInterface } from "node:readline";
 import type { NotificationSound } from "./notification-sound.js";
 
-export interface TuiApprovalBusOptions {
+export interface TuiApprovalOptions {
+  /** Bounded wait for a keypress; resolves deny on timeout. */
+  timeoutMs?: number;
   /** Optional sound alerts fired on request/resolution. */
   sound?: NotificationSound;
 }
 
 export function createTuiApprovalBus(
   autoApproveTools: Set<string> = new Set(),
-  opts: TuiApprovalBusOptions = {},
+  opts: TuiApprovalOptions = {},
 ): ApprovalBus {
+  const timeoutMs = opts.timeoutMs ?? 45_000;
   const sound = opts.sound;
   let denyAll = false;
   return {
@@ -35,7 +41,7 @@ export function createTuiApprovalBus(
       sound?.notify("approval_requested");
       const banner = style(
         defaultTheme.warning,
-        `\n⚠ Approve ${req.tool}? (y/n/a=always/d=deny-all) [n]`,
+        `\n⚠ Approve ${req.tool}? (y=once/a=session/n=deny/d=deny-all) [n]`,
       );
       process.stdout.write(`${banner}\n`);
       process.stdout.write(style(defaultTheme.muted, `  ${req.summary}\n`));
@@ -44,18 +50,25 @@ export function createTuiApprovalBus(
         process.stdout.write(`${preview}\n`);
       }
       process.stdout.write("> ");
-      const answer = (await readOneChar()).toLowerCase();
-      const granted = answer === "a" || answer === "y";
+      let answer: string;
+      try {
+        answer = await readOneChar(timeoutMs);
+      } catch {
+        return "deny";
+      }
+      const trimmed = answer.trim().toLowerCase();
+      const granted = trimmed === "a" || trimmed === "y";
       sound?.notify(granted ? "approval_granted" : "approval_denied");
-      switch (answer) {
+      switch (trimmed) {
         case "a":
+          // Session-only allowlist; never persisted.
           autoApproveTools.add(req.tool);
-          return "approve_once";
+          return "approve_session";
         case "d":
           denyAll = true;
           return "deny_always";
         case "n":
-          return "deny";
+          return "deny_once";
         case "y":
           return "approve_once";
         default:
@@ -65,8 +78,17 @@ export function createTuiApprovalBus(
   };
 }
 
-function readOneChar(): Promise<string> {
+function readOneChar(timeoutMs: number): Promise<string> {
   return new Promise((resolve, reject) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const armTimer = (onTimeout: () => void): void => {
+      if (timeoutMs <= 0) return;
+      timer = setTimeout(onTimeout, timeoutMs);
+    };
+    const clearTimer = (): void => {
+      if (timer !== undefined) clearTimeout(timer);
+    };
+
     if (!process.stdin.isTTY) {
       const rl = createInterface({
         input: process.stdin,
@@ -74,23 +96,41 @@ function readOneChar(): Promise<string> {
       });
 
       let rlSettled = false;
-
-      // Resolve with empty string if the readline interface closes before a response.
-      rl.once("close", () => {
-        if (!rlSettled) { rlSettled = true; resolve(""); }
+      const settle = (value: string): void => {
+        if (rlSettled) return;
+        rlSettled = true;
+        clearTimer();
+        resolve(value);
+      };
+      armTimer(() => {
+        try { rl.close(); } catch { /* ignore */ }
+        settle("");
       });
 
+      // Resolve with empty string if the readline interface closes before a response.
+      rl.once("close", () => settle(""));
+
       rl.once("error", (err: Error) => {
-        if (!rlSettled) { rlSettled = true; rl.close(); reject(err); }
+        if (rlSettled) return;
+        rlSettled = true;
+        clearTimer();
+        rl.close();
+        reject(err);
       });
 
       rl.question("", (ans) => {
-        if (!rlSettled) { rlSettled = true; rl.close(); resolve(ans.trim()); }
+        if (!rlSettled) {
+          rlSettled = true;
+          clearTimer();
+          rl.close();
+          resolve(ans.trim());
+        }
       });
       return;
     }
     let settled = false;
     const cleanup = (): void => {
+      clearTimer();
       process.stdin.off("data", onData);
       process.stdin.off("error", onError);
       process.stdin.off("end", onEnd);
@@ -125,6 +165,12 @@ function readOneChar(): Promise<string> {
       cleanup();
       reject(err);
     };
+    armTimer(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve("");
+    });
     process.stdin.setRawMode(true);
     process.stdin.resume();
     process.stdin.once("data", onData);

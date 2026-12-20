@@ -48,7 +48,7 @@ The offline lab gate is `npm run test:lab`; the type gate is `npm run typecheck:
 
 ## Evidence and physical policy
 
-- `packages/lab-evidence`: append-only campaign manifests, hash-chained events, artifact sealing, HMAC/Ed25519/unsigned receipts and offline verification.
+- `packages/lab-evidence`: append-only campaign manifests, hash-chained events, artifact sealing, Ed25519-default receipts (legacy HMAC and explicit development-only unsigned opt-in), offline trust store with key rotation/revocation and offline verification.
 - `src/modules/lab`: fail-closed physical-action policy, stop/estop priority, outcome evidence and campaign-bundle verification.
 - The lab module is opt-in through `DIRGHA_LAB_MODULE=1`; it is never registered by default.
 
@@ -72,7 +72,7 @@ The offline lab gate is `npm run test:lab`; the type gate is `npm run typecheck:
 
 ## Public surface
 
-- `packages/lab-sdk`: high-level TypeScript API and JSON-only CLI for init, check, compile, simulate, shadow, supervise, assay, campaign and verify.
+- `packages/lab-sdk`: high-level TypeScript API, JSON-only CLI for init, check, compile, simulate, shadow, supervise, assay, campaign and verify, and the offline `dirgha-lab-verify` CLI for evidence, fleet and signed audit exports.
 - `dirgha lab` / `dirgha wetlab`: root CLI entry point backed by the SDK.
 - `examples/lab-workcell`: complete offline reference pack with workcell, protocol, requests, samples, campaign and integration tests.
 - `docs/lab/QUICKSTART.md`: install, build, run, verify and deployment guidance.
@@ -100,7 +100,7 @@ The offline lab gate is `npm run test:lab`; the type gate is `npm run typecheck:
 - Second workcell image with a different instrument mix, executing shadow, supervised and scheduling paths through the same compiler and offline drivers.
 - `lab schedule`: deterministic per-instrument reservations with explicit conflict reporting.
 - SDK/CLI protocol listing and fleet health, calibration, seal, verify and rollback commands.
-- Fleet release signing uses HMAC-SHA256 with the key supplied only through `DIRGHA_FLEET_HMAC_KEY`; no key is stored in the repository.
+- Fleet release signing uses Ed25519 by default (trust store/key rotation supported; legacy HMAC only with explicit opt-in). Keys come from local files, flags or environment variables; no key is stored in the repository.
 
 ## One-command demo
 

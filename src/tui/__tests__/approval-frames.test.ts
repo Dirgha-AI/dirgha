@@ -48,8 +48,8 @@ const SCENARIOS = [
 
 const ANSWERS = [
   { key: "y", expected: "approve_once" },
-  { key: "n", expected: "deny" },
-  { key: "a", expected: "approve_once" },
+  { key: "n", expected: "deny_once" },
+  { key: "a", expected: "approve_session" },
   { key: "d", expected: "deny_always" },
 ] as const;
 
@@ -195,8 +195,8 @@ describe("CLI-05 approval prompt frame evidence", () => {
     const frames = out.frames.join("").replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "");
     expect(frames).toContain("Approve fs_write?");
     expect(frames).toContain("write src/app.tsx");
-    expect(frames).toContain("[y]es (default)");
-    expect(resolved).toBe("approve");
+    expect(frames).toContain("[y]es once");
+    expect(resolved).toBe("approve_once");
     ink.unmount();
   });
 });

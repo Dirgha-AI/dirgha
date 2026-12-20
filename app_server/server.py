@@ -14,8 +14,10 @@ from .checkpoints import (
     read_checkpoint,
     restore_checkpoint,
 )
+from . import savvy
 from .browser_proof import list_proofs, read_proof
 from .errors import UNSUPPORTED_METHOD_CODE, RpcError
+from .git_hunk import apply_hunk
 from .kernel import KernelClient
 from .plugins import PluginCatalog
 from .store import ArtifactStore
@@ -176,6 +178,157 @@ class AppServer:
             raise RpcError(-32602, "workflow/start requires threadId")
         return self._runner.start(params, notify or self._notify())
 
+    @staticmethod
+    def _typed_error(code: str, message: str, numeric: int = -32000) -> RpcError:
+        return RpcError(
+            numeric,
+            message,
+            {"code": code, "retryable": False},
+        )
+
+    def _apply_hunk(self, params: dict[str, Any]) -> dict[str, Any]:
+        thread_id = params.get("threadId")
+        path = params.get("path")
+        expected_revision = params.get("expectedRevision")
+        hunk_index = params.get("hunkIndex")
+        action = params.get("action")
+        if not isinstance(thread_id, str) or not thread_id.strip():
+            raise self._typed_error(
+                "INVALID_REQUEST", "git/apply-hunk requires threadId", -32602
+            )
+        if not isinstance(path, str) or not path.strip():
+            raise self._typed_error(
+                "INVALID_REQUEST", "git/apply-hunk requires path", -32602
+            )
+        if not isinstance(expected_revision, str) or not expected_revision:
+            raise self._typed_error(
+                "INVALID_REQUEST",
+                "git/apply-hunk requires expectedRevision",
+                -32602,
+            )
+        if (
+            isinstance(hunk_index, bool)
+            or not isinstance(hunk_index, int)
+            or hunk_index < 0
+        ):
+            raise self._typed_error(
+                "INVALID_REQUEST",
+                "hunkIndex must be a non-negative integer",
+                -32602,
+            )
+        if action not in ("accept", "reject"):
+            raise self._typed_error(
+                "INVALID_REQUEST", "action must be accept or reject", -32602
+            )
+
+        runtime = self._runtime()
+        runtime._load()
+        application = runtime._application
+        from ._upstream.core.application.errors import (
+            ApplicationError,
+            ConflictError,
+        )
+
+        try:
+            application.workspaces.resolve(thread_id, require_trusted=True)
+            if application.turns.active_for_thread(thread_id) is not None:
+                raise ConflictError(
+                    "cannot apply a hunk while the thread Turn is active"
+                )
+        except ApplicationError as exc:
+            raise RpcError(
+                -32000,
+                exc.user_message,
+                {
+                    "code": exc.code,
+                    "retryable": exc.retryable,
+                    "details": exc.details,
+                },
+            ) from exc
+
+        diff_result = runtime.dispatch(
+            "git/diff",
+            {"threadId": thread_id, "path": path, "scope": "all"},
+        )
+        files = diff_result.get("files") if isinstance(diff_result, dict) else None
+        if not isinstance(files, list) or len(files) != 1:
+            raise self._typed_error(
+                "FILE_CHANGED", "the selected change no longer exists"
+            )
+        file_diff = files[0]
+        if file_diff.get("revision") != expected_revision:
+            raise RpcError(
+                -32000,
+                "the selected change changed since it was reviewed",
+                {
+                    "code": "FILE_CHANGED",
+                    "retryable": False,
+                    "details": {
+                        "expected": expected_revision,
+                        "actual": file_diff.get("revision"),
+                    },
+                },
+            )
+        if file_diff.get("binary"):
+            raise self._typed_error(
+                "INVALID_REQUEST", "binary files cannot be patched by hunk"
+            )
+        if file_diff.get("status") in {"deleted", "conflicted"}:
+            raise self._typed_error(
+                "INVALID_REQUEST",
+                f"cannot apply a hunk to a {file_diff.get('status')} file",
+            )
+        hunks = file_diff.get("hunks")
+        if not isinstance(hunks, list) or hunk_index >= len(hunks):
+            raise self._typed_error("INVALID_REQUEST", "unknown hunk index")
+
+        read_result = runtime.dispatch(
+            "file/read",
+            {"threadId": thread_id, "path": path, "maxBytes": 131072},
+        )
+        current = read_result.get("file") if isinstance(read_result, dict) else None
+        if not isinstance(current, dict):
+            raise self._typed_error("INVALID_REQUEST", "file could not be read")
+        if current.get("truncated"):
+            raise self._typed_error(
+                "INVALID_REQUEST",
+                "file is too large to patch by hunk",
+            )
+        try:
+            new_content, changed = apply_hunk(
+                str(current.get("content", "")),
+                hunks[hunk_index],
+                str(action),
+            )
+        except ValueError as exc:
+            raise self._typed_error("INVALID_REQUEST", str(exc)) from exc
+
+        if not changed:
+            return {
+                "applied": True,
+                "changed": False,
+                "path": path,
+                "file": current,
+            }
+        written = runtime.dispatch(
+            "file/write",
+            {
+                "threadId": thread_id,
+                "path": path,
+                "content": new_content,
+                "expectedSha256": current.get("sha256"),
+            },
+        )
+        written_file = written.get("file") if isinstance(written, dict) else None
+        if not isinstance(written_file, dict):
+            raise self._typed_error("INVALID_REQUEST", "file write failed")
+        return {
+            "applied": True,
+            "changed": True,
+            "path": path,
+            "file": written_file,
+        }
+
     # -- dispatch ---------------------------------------------------------
 
     def handle_request(self, request: dict[str, Any]) -> dict[str, Any] | None:
@@ -228,6 +381,15 @@ class AppServer:
             }
         if method == "shutdown":
             return {"ok": True}
+        if method == "savvy/status":
+            return savvy.get_savvy_status()
+        if method == "savvy/set-enabled":
+            enabled = params.get("enabled")
+            if not isinstance(enabled, bool):
+                raise RpcError(
+                    -32602, "savvy/set-enabled requires a boolean enabled"
+                )
+            return savvy.set_savvy_enabled(enabled)
         if method == "workflow/start":
             return self._workflow(params)
         if method == "artifact/list":
@@ -277,6 +439,8 @@ class AppServer:
             if not isinstance(params.get("id"), str):
                 raise RpcError(-32602, "checkpoint/delete requires id")
             return delete_checkpoint(params["id"])
+        if method == "git/apply-hunk":
+            return self._apply_hunk(params)
         if isinstance(method, str) and (
             method in UPSTREAM_METHODS or method in UNSUPPORTED_METHODS
         ):

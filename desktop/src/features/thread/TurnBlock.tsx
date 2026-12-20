@@ -47,6 +47,12 @@ import {
 } from "../governance/verdict";
 import { GoalOutcomeView } from "../goal/GoalOutcomeView";
 import {
+  evaluatePlanGate,
+  isPlanModeTurn,
+  type PlanGateDecision,
+} from "../plan/planReview";
+import { usePlanReview } from "../plan/usePlanReview";
+import {
   activityLabel,
   approvalCategoryLabel,
   approvalOutcome,
@@ -249,6 +255,7 @@ function ActivityItem({
   transcriptMode,
   runtime,
   artifacts,
+  planGateFor,
 }: {
   item: Item;
   approval: Approval | undefined;
@@ -260,6 +267,8 @@ function ActivityItem({
   transcriptMode: TranscriptMode;
   runtime?: ClientRuntime;
   artifacts?: Artifact[];
+  /** Plan-mode gate for an approval's tool call, when the Turn has one. */
+  planGateFor?: (approval: Approval) => PlanGateDecision;
 }) {
   const { t } = useTranslation();
   const folder = useSessionFolder();
@@ -290,6 +299,7 @@ function ActivityItem({
             approval={approval}
             busy={busy}
             onRespond={onRespondToApproval}
+            planGate={planGateFor?.(approval) ?? null}
           />
         ) : null}
       </section>
@@ -928,6 +938,25 @@ export function TurnBlock({
 
   const live = activeTurnStatuses.has(group.turn?.status ?? "");
   const goalOutcomeHeading = useId();
+  // Plan mode: the plan is a review artifact and every write or exec call of
+  // the Turn passes the gate first. Read-only calls are unaffected.
+  const planMode = isPlanModeTurn(group.turn);
+  const planReview = usePlanReview({ plan: plan ?? null, enabled: planMode });
+  const planGateFor = planMode
+    ? (approval: Approval): PlanGateDecision =>
+        evaluatePlanGate({
+          planMode: true,
+          turnId: approval.turnId,
+          review: planReview?.review ?? null,
+          call: {
+            name:
+              typeof approval.request.toolName === "string"
+                ? approval.request.toolName
+                : "",
+            input: approval.request.arguments,
+          },
+        })
+    : undefined;
   const renderActivity = (item: Item) => (
     <ActivityItem
       key={item.id}
@@ -941,6 +970,7 @@ export function TurnBlock({
       transcriptMode={transcriptMode}
       runtime={runtime}
       artifacts={artifacts}
+      planGateFor={planGateFor}
     />
   );
   const renderItem = (item: Item) => {
@@ -1060,6 +1090,7 @@ export function TurnBlock({
           key={plan.turnId}
           plan={plan}
           governance={planGovernance ?? null}
+          review={planReview}
         />
       ) : null}
 
