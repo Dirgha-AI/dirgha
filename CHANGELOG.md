@@ -1,5 +1,16 @@
 # Dirgha CLI - Changelog
 
+## [Unreleased]
+
+### Added
+
+- `dirgha hunks` / `/hunks`: hunk-level diff review with accept, reject and
+  partial apply. Hunks are addressed by a stable `${index}:${hash}` id, the
+  keyboard review takes an injectable key stream (`--keys` for scripted
+  runs), and application is all-or-nothing: conflicting, ambiguous or
+  malformed patches are refused before any file is touched. Selections,
+  `--list`, `--dry-run` and `--json` are available for non-interactive use.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.
