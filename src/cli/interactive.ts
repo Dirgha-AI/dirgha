@@ -65,6 +65,15 @@ import { isAutoApprove } from "../context/mode.js";
 import { createErrorClassifier } from "../intelligence/error-classifier.js";
 import { SubagentDelegator } from "../subagents/delegator.js";
 import { LoopDetector } from "../subagents/loop-detector.js";
+import { LoopScheduler } from "./loop.js";
+import {
+  collectNotificationSecrets,
+  createDesktopNotificationSink,
+  createNotificationService,
+  createTerminalNotificationSink,
+  notifyApprovalBus,
+  notifyOnAgentEvents,
+} from "../tui/notifications.js";
 
 export interface InteractiveOptions {
   registry: ToolRegistry;
@@ -95,12 +104,28 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
   const events = createEventStream();
   const slash = createDefaultSlashRegistry();
   await registerBuiltinSlashCommands(slash);
-const approvalBus = createModeAwareApprovalBus({
+  const notificationService = createNotificationService({
+    config: opts.config.notifications,
+    secrets: collectNotificationSecrets(),
+    sinks: [
+      createTerminalNotificationSink({
+        write: (chunk) => {
+          process.stdout.write(chunk);
+        },
+        isTTY: process.stdout.isTTY === true,
+      }),
+      createDesktopNotificationSink(),
+    ],
+  });
+  const approvalBus = createModeAwareApprovalBus({
     getMode: () => currentMode,
     override: opts.config.permissionMode,
-    inner: createTuiApprovalBus(new Set(opts.config.autoApproveTools), {
-      sound: createNotificationSound({ enabled: opts.config.soundAlerts === true }),
-    }),
+    inner: notifyApprovalBus(
+      createTuiApprovalBus(new Set(opts.config.autoApproveTools), {
+        sound: createNotificationSound({ enabled: opts.config.soundAlerts === true }),
+      }),
+      notificationService,
+    ),
     cwd: opts.cwd,
     onWarning: (msg) => process.stderr.write(`\n${msg}\n`),
     audit: (entry) => {
@@ -119,6 +144,7 @@ const approvalBus = createModeAwareApprovalBus({
       });
     },
   });
+  notifyOnAgentEvents(events, notificationService);
   const plain = isPlainMode(opts.config);
   const render = plain
     ? createPlainRenderer({ showThinking: opts.config.showThinking })
@@ -178,6 +204,10 @@ const approvalBus = createModeAwareApprovalBus({
     (opts.config.theme as ThemeName | undefined) ?? "readable";
   let currentTheme: Theme = plain ? noColour() : getTheme(currentThemeName);
   let currentSandboxMode: "off" | "auto" | "strict" = opts.config.sandbox ?? "off";
+  // /loop scheduler is created after handleLine is defined (it re-enters the
+  // REPL); prompts that arrive mid-turn are queued and drained in the finally.
+  let loopScheduler: LoopScheduler | null = null;
+  const pendingLoopPrompts: string[] = [];
 
   const initial: Message[] = [...(opts.initialMessages ?? [])];
   // System prompt is rebuilt per turn below so mode changes apply live.
@@ -309,6 +339,7 @@ const approvalBus = createModeAwareApprovalBus({
     void handleLine(line);
   });
   rl.on("close", () => {
+    loopScheduler?.dispose();
     session.close();
     void closeSession(sessionId);
     process.exit(0);
@@ -325,6 +356,7 @@ const approvalBus = createModeAwareApprovalBus({
 
   const gracefulShutdown = (): void => {
     restoreTerminal();
+    loopScheduler?.dispose();
     try {
       session.close();
       void closeSession(sessionId);
@@ -456,6 +488,7 @@ const approvalBus = createModeAwareApprovalBus({
           roleModels: opts.config.roleModels,
           stepStats,
           summaryModel: opts.config.summaryModel,
+          loopScheduler: () => loopScheduler,
           lastTurnDiff: () => turnDiffTracker.getLastTurn(),
           submit: (prompt: string) => {
             // Queue as the next turn instead of recursing into handleLine
@@ -658,8 +691,21 @@ const approvalBus = createModeAwareApprovalBus({
       rl.prompt();
     } finally {
       isProcessing = false;
+      const queued = pendingLoopPrompts.shift();
+      if (queued !== undefined) void handleLine(queued);
     }
   };
+
+  loopScheduler = new LoopScheduler({
+    onFire: (entry) => {
+      if (isProcessing) {
+        pendingLoopPrompts.push(entry.prompt);
+        emitStatus(`loop ${entry.id}: queued (session busy)`);
+        return;
+      }
+      void handleLine(entry.prompt);
+    },
+  });
 }
 
 interface SlashCtxArgs {
@@ -680,6 +726,7 @@ interface SlashCtxArgs {
   roleModels?: import("../intelligence/role-models.js").RoleModelMap;
   stepStats: { steps: number; unknownCostSteps: number };
   summaryModel: string;
+  loopScheduler: () => LoopScheduler | null;
   lastTurnDiff?: () => string | null;
   submit: (prompt: string) => void;
   compactHistory: () => Promise<string>;
@@ -833,6 +880,9 @@ function buildSlashCtx(a: SlashCtxArgs): SlashContext {
     },
     getSummaryModel(): string {
       return a.summaryModel;
+    },
+getLoopScheduler(): LoopScheduler | null {
+      return a.loopScheduler();
     },
     getLastTurnDiff(): string | null {
       return a.lastTurnDiff?.() ?? null;

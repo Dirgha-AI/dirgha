@@ -218,6 +218,22 @@ export interface DirghaConfig {
    */
   hooks?: HooksConfig;
   /**
+   * Desktop/terminal notifications for long-running work.
+   *
+   *   "notifications": { "desktop": true, "events": ["approval_needed"] }
+   *
+   * `enabled` defaults to whether stdout is a TTY; `desktop` is opt-in
+   * (spawns a platform helper), `terminal` defaults on when enabled.
+   * Titles/bodies are always sanitised and credential-redacted before
+   * leaving the process.
+   */
+  notifications?: {
+    enabled?: boolean;
+    desktop?: boolean;
+    terminal?: boolean;
+    events?: Array<"task_complete" | "approval_needed" | "error">;
+  };
+  /**
    * Ordered list of fallback models for autonomous sessions. When the
    * primary model returns a "model not found" or "deprecated" error,
    * the agent loop advances through this list — building a new provider
