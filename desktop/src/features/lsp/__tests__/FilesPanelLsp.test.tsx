@@ -87,6 +87,9 @@ function workbenchFor(
     diffs: [],
     tests: [],
     lastTestRun: null,
+    tabs: [],
+    activePath: null,
+    activeTab: null,
     file: {
       path,
       content,
@@ -102,14 +105,26 @@ function workbenchFor(
     testError: null,
     refresh: vi.fn(async () => undefined),
     openFile: vi.fn(async () => undefined),
+    selectTab: vi.fn(),
+    closeTab: vi.fn(),
     setDraft: vi.fn(),
+    revertDraft: vi.fn(),
     saveFile: vi.fn(async () => undefined),
     runTest: vi.fn(async () => undefined),
     discardChange: vi.fn(async () => undefined),
+    applyHunk: vi.fn(async () => undefined),
+    readFileForContext: vi.fn(async () => ({
+      path,
+      content,
+      byteSize: content.length,
+      sha256: "sha",
+      lineCount: content.split("\n").length,
+      truncated: false,
+    })),
     createWorktree: vi.fn(async () => undefined),
     resolveWorktree: vi.fn(async () => undefined),
     ...overrides,
-  };
+  } as CodeWorkbenchController;
 }
 
 function Harness({
@@ -139,6 +154,7 @@ function Harness({
   return (
     <div style={width ? { width: `${width}px` } : undefined}>
       <FilesPanel
+        runtime={{} as never}
         trusted
         hasActiveTurn={false}
         workbench={workbench}

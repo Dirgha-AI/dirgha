@@ -12,6 +12,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Dialog } from "../../components/Dialog";
+import type { DesktopDestination } from "../../app/useDesktopUi";
 import type { Thread } from "../../generated/app-server";
 import {
   readRecentCommandIds,

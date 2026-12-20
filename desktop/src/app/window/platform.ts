@@ -39,6 +39,9 @@ export interface WindowCapabilities {
 /** Everything the lifecycle manager needs from its host. */
 export interface WindowPlatform {
   capabilities(): WindowCapabilities;
+  /** Host label of the window running this code; null when the host has no
+   * label. Optional so existing adapters and tests keep working. */
+  currentWindowLabel?(): Promise<string | null>;
   listDisplays(): Promise<readonly DisplayInfo[]>;
   openWindow(spec: WindowOpenSpec): Promise<WindowOpenOutcome>;
   focusWindow(label: string): Promise<boolean>;
@@ -90,6 +93,7 @@ function browserDisplay(): DisplayInfo {
 export function createWebWindowPlatform(): WindowPlatform {
   return {
     capabilities: () => ({ multiWindow: false, reason: WEB_SINGLE_WINDOW_REASON }),
+    currentWindowLabel: async () => "main",
     listDisplays: async () => [browserDisplay()],
     openWindow: async (spec) => ({
       label: spec.label,

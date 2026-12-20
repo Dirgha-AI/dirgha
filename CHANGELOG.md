@@ -199,6 +199,18 @@
   English source defaults for these surfaces: identical key sets, placeholder
   parity, no empty values, and no untranslated copies outside a documented
   proper-noun allowlist.
+- **Desktop window target hydration (DESK-27 follow-up):** a newly opened
+  native window now reads the target persisted for its host label from the
+  window-layout snapshot and hydrates the shell on launch — a Session becomes
+  the active Session and a file opens in the inspector workbench, while a
+  missing, corrupt or unopenable target falls back to home without disturbing
+  the existing recentring logic. Switching Session or file inside the window
+  writes the new target back so the next launch reopens the last thing shown.
+  The file tree gains a per-file "Open in new window" action wired to the
+  existing open-in-new-window hook (`open({ kind: "file", path })`) with
+  focus dedupe and the single-window disabled reason. `WindowPlatform` adds an
+  optional `currentWindowLabel()` seam implemented by both the Tauri and
+  single-window web adapters; no new runtime dependencies.
 - **Desktop next-edit suggestions:** opt-in inline next-edit prediction on
   top of the editor workbench. A pure deterministic ranker scores candidate
   locations from recent diff hunks (identifier matches, renames, import ->
