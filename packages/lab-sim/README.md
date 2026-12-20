@@ -66,6 +66,30 @@ Events contain sequence number, type, action/instrument IDs, status, simulated t
 
 `verifyEventTrace(events)` checks sequence numbers, previous-hash links, hash shape, and recomputed content hashes. Reports and observations are defensive snapshots.
 
+## Deterministic workcell twin
+
+The package also exports a deterministic workcell twin (`runWorkcellTwin`,
+`WorkcellTwin`, `replayWorkcellTwin`, `verifyWorkcellTwinTrace`,
+`serializeTwinTrace`, `DeterministicClock`, `SeededRng`) that models plate maps,
+well volumes, simulated timing, synthetic temperature evolution, injected
+clock/RNG, a four-type fault matrix (`pipette_failure`, `temperature_drift`,
+`missed_step`, `volume_short`) and replayable hash-chained traces. Reports
+always carry `simulated: true`. The twin is a synthetic bookkeeping model, not a
+physics-validated model; see `docs/lab/TWIN.md`.
+
+```ts
+import { replayWorkcellTwin, runWorkcellTwin, serializeTwinTrace } from "@dirgha/lab-sim";
+
+const trace = runWorkcellTwin(protocol, workcell, {
+  plates: [{ plate_id: "plate-1", rows: 2, columns: 3 }],
+  sample_wells: { "sample-a": { plate_id: "plate-1", well_id: "A1" } },
+}, { seed: 7, start_time_s: 100 });
+
+const bytes = serializeTwinTrace(trace);
+const replay = replayWorkcellTwin(protocol, workcell, config, trace);
+if (!replay.ok) console.error(replay.errors);
+```
+
 ## Verification
 
 From the repository root:

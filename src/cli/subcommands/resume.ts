@@ -21,6 +21,7 @@ import { resolveRoleModel } from '../../intelligence/role-models.js';
 import { appendStepCost } from '../../intelligence/cost-ledger.js';
 import { lastSessionModel } from '../../context/model-switch.js';
 import { maybeCompact } from '../../context/compaction.js';
+import { ProgressLedgerTracker, messageText } from '../../context/progress-ledger.js';
 import { appendAudit } from '../../audit/writer.js';
 import { loadConfig } from '../config.js';
 import { parseFlags } from '../flags.js';
@@ -137,6 +138,12 @@ export const resumeSubcommand: Subcommand = {
     await session.append({ type: 'message', ts: new Date().toISOString(), message: { role: 'user', content: newPrompt } });
     history.push({ role: 'user', content: newPrompt });
 
+    const firstUser = history.find(m => m.role === 'user' && messageText(m).trim().length > 0);
+    const progressLedger = await ProgressLedgerTracker.open({
+      sessionId,
+      seed: firstUser ? { goal: messageText(firstUser).trim().slice(0, 400) } : {},
+    });
+
     const messages: Message[] = [...history];
     const result = await runAgentLoop({
       sessionId,
@@ -150,11 +157,15 @@ export const resumeSubcommand: Subcommand = {
       providerFactory: (modelId: string) => providers.forModel(modelId),
       toolExecutor: executor,
       events,
+      session,
+      progressLedger,
       contextTransform: async msgs => (await maybeCompact(msgs, {
         triggerTokens: Math.floor(contextWindowFor(model) * 0.75),
         preserveLastTurns: config.compaction.preserveLastTurns,
         summarizer: plannerProvider,
         summaryModel: plannerResolution.model,
+        ledger: progressLedger.snapshot(),
+        tools: sanitized.definitions,
       }, session)).messages,
     });
 

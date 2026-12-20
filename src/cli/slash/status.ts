@@ -1,38 +1,41 @@
 /**
- * /status — compact summary of the current REPL session: session id,
- * model, cumulative token usage, and a quick project-profile readout
- * pulled from DIRGHA.md if present.
+ * /status — runtime snapshot for the current REPL session: model,
+ * provider, context-window fill, session id and uptime. Context usage and
+ * start time come from the session JSONL log when one is attached;
+ * otherwise the process start time is used.
  */
 
-import { readFile, stat } from 'node:fs/promises';
-import { join } from 'node:path';
+import { contextWindowFor } from '../../intelligence/prices.js';
+import { renderRuntimeStatus } from '../../observability/status.js';
 import type { SlashCommand } from './types.js';
-
-async function dirghaSummary(cwd: string): Promise<string | undefined> {
-  const path = join(cwd, 'DIRGHA.md');
-  const info = await stat(path).catch(() => undefined);
-  if (!info) return undefined;
-  const text = await readFile(path, 'utf8').catch(() => '');
-  const firstPara = text.split(/\n\s*\n/, 2)[1] ?? text.split('\n', 3).slice(1).join(' ');
-  return firstPara.trim().slice(0, 240);
-}
 
 export const statusCommand: SlashCommand = {
   name: 'status',
-  description: 'Session summary: model, token usage, project profile',
+  description: 'Runtime status: model, provider, context %, session, uptime',
   async execute(_args, ctx) {
-    const lines = [
-      'Session status',
-      `  session id : ${ctx.sessionId}`,
-      `  model      : ${ctx.model}`,
-      `  usage      : ${ctx.showCost()}`,
-    ];
-    const summary = await dirghaSummary(process.cwd());
-    if (summary) {
-      lines.push('', 'DIRGHA.md:', '  ' + summary.replace(/\n/g, '\n  '));
-    } else {
-      lines.push('', 'DIRGHA.md: not found (run /init to create one)');
+    const session = ctx.getSession();
+    let startedAtMs = Date.now() - process.uptime() * 1000;
+    let contextTokens: number | undefined;
+    let model = ctx.model;
+
+    if (session) {
+      for await (const entry of session.replay()) {
+        const ts = Date.parse(entry.ts);
+        if (Number.isFinite(ts) && ts < startedAtMs) startedAtMs = ts;
+        if (entry.type === 'model_change') model = entry.to;
+        if (entry.type === 'usage') {
+          contextTokens = entry.usage.inputTokens + entry.usage.outputTokens;
+        }
+      }
     }
-    return lines.join('\n');
+
+    return renderRuntimeStatus({
+      model,
+      provider: ctx.getProvider()?.id,
+      sessionId: ctx.sessionId,
+      startedAtMs,
+      contextTokens,
+      contextWindow: contextWindowFor(model),
+    });
   },
 };

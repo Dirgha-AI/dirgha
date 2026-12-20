@@ -52,6 +52,11 @@ import {
 } from "./types.js";
 import { getTemplate, listTemplateNames } from "./templates.js";
 import { createSessionStore } from "../context/session.js";
+import {
+  assertRealDispatchAllowed,
+  makeDryRunPlan,
+  shouldPlanDispatch,
+} from "../safety/dry-run.js";
 
 const DECOMPOSE_SYSTEM = `You are a task decomposer. Given a user goal, split it into 2-5 INDEPENDENT subtasks that can run in PARALLEL without conflicting with each other (no shared-file edits).
 
@@ -83,6 +88,49 @@ Rules:
 export async function runFleet(config: FleetConfig): Promise<FleetResult> {
   const started = Date.now();
   const cwd = config.cwd ?? process.cwd();
+
+  if (shouldPlanDispatch(config.dryRun, "fleet-dispatch")) {
+    // Zero side effects: no repo probe, no scratchpad, no worktrees, no model
+    // call, no ledger write, no events.
+    const planned =
+      config.subtasks && config.subtasks.length > 0
+        ? config.subtasks.map(normalizeSubtask)
+        : config.template
+          ? expandTemplate(config.template, config.goal)
+          : [];
+    const plan = makeDryRunPlan(
+      "fleet-dispatch",
+      `run fleet for "${config.goal}"`,
+      [
+        `concurrency: ${config.concurrency ?? 3}`,
+        `model: ${config.model ?? defaultModel()}`,
+        ...(planned.length > 0
+          ? planned.map((s) => `subtask ${s.id} (${s.type}): ${s.title}`)
+          : [`would decompose the goal into 2-5 subtasks with the planner model`]),
+        planned.length > 0
+          ? `would create ${planned.length} worktree(s)`
+          : `would create one worktree per decomposed subtask`,
+        `would spawn the fleet agents and stream their events`,
+        `would write fleet state and the spend ledger`,
+      ],
+    );
+    return {
+      goal: config.goal,
+      agents: [],
+      worktrees: [],
+      successCount: 0,
+      failCount: 0,
+      durationMs: 0,
+      totalTokens: { inputTokens: 0, outputTokens: 0, cachedTokens: 0, costUsd: 0 },
+      failed: [],
+      dryRun: true,
+      plan,
+    };
+  }
+
+  // Dispatch boundary: refuses while DRY_RUN is set without an override.
+  assertRealDispatchAllowed("fleet-dispatch");
+
   const repoRoot = await getRepoRoot(cwd);
   const model = config.model ?? defaultModel();
   const plannerModel = config.plannerModel ?? model;

@@ -141,6 +141,15 @@ async function main(): Promise<void> {
     // direction for a network policy.
     process.env["DIRGHA_SANDBOX_NETWORK"] = "deny";
   }
+  if (flags["no-animations"] === true) {
+    process.env["DIRGHA_ANIMATIONS"] = "0";
+  } else if (flags["animations"] === true) {
+    process.env["DIRGHA_ANIMATIONS"] = "1";
+    delete process.env["DIRGHA_REDUCE_MOTION"];
+  }
+  if (flags["debug-timing"] === true) {
+    process.env["DIRGHA_DEBUG_TIMING"] = "1";
+  }
 
   // Stage 1 (startup services): BYOK hydration, update check, extension
   // loading. Since T-395 this runs lazily via `ensureStage1()` at the point
@@ -483,6 +492,9 @@ async function main(): Promise<void> {
     await import("../intelligence/error-classifier.js");
   const { createCompactionTransform } =
     await import("../context/compaction.js");
+  const { ProgressLedgerTracker } =
+    await import("../context/progress-ledger.js");
+  const { routeModel } = await import("../providers/dispatch.js");
   const { loadProjectPrimer, composeSystemPrompt } =
     await import("../context/primer.js");
   const { loadSoul } = await import("../context/soul.js");
@@ -953,11 +965,29 @@ async function main(): Promise<void> {
     sessionId,
     agentVersion: PKG_VERSION,
   });
+  // Resolve execution mode before building the executor so plan/verify/ask
+  // enforcement lives inside the permission path (not only in hooks).
+  let mode = await resolveMode();
+  // CLI-level overrides for one-off mode flips. `--yolo` is the most
+  // surface-level form of "skip every approval", more discoverable
+  // than `DIRGHA_MODE=yolo`.
+  if (flags.yolo === true) mode = "yolo" as Mode;
+  if (
+    typeof flags.mode === "string" &&
+    (["plan", "act", "yolo", "verify", "ask"] as const).includes(
+      flags.mode as Mode,
+    )
+  ) {
+    mode = flags.mode as Mode;
+  }
+  const autoApprove = isAutoApprove(mode);
   const executor = createToolExecutor({
     registry,
     cwd: cwd(),
     sessionId,
     permission: permissionEngine,
+    executionMode: mode,
+    approvalMode: autoApprove ? "yolo" : "ask",
     // Config already folded the env layer (DIRGHA_SANDBOX_MODE /
     // DIRGHA_SANDBOX_NETWORK, which the --sandbox* flags above also set),
     // so resolve with an empty env: config is the top layer here.
@@ -980,20 +1010,6 @@ async function main(): Promise<void> {
   // CLAUDE.md, capped at 8 KB) + caller's --system text. Without
   // this, the agent has zero project awareness — it's the parity
   // matrix's #1 gap to close.
-  let mode = await resolveMode();
-  // CLI-level overrides for one-off mode flips. `--yolo` is the most
-  // surface-level form of "skip every approval", more discoverable
-  // than `DIRGHA_MODE=yolo`.
-  if (flags.yolo === true) mode = "yolo" as Mode;
-  if (
-    typeof flags.mode === "string" &&
-    (["plan", "act", "yolo", "verify", "ask"] as const).includes(
-      flags.mode as Mode,
-    )
-  ) {
-    mode = flags.mode as Mode;
-  }
-  const autoApprove = isAutoApprove(mode);
   // Audit: record session start so `dirgha audit search <model>` /
   // `audit list` can surface every dirgha invocation, not just turns.
   // Lives after mode-resolve so we can include it in the entry.
@@ -1094,16 +1110,22 @@ async function main(): Promise<void> {
     cwd: cwd(),
     parentSessionId: sessionId,
   });
+  // Anchored progress ledger persisted at
+  // ~/.dirgha/progress/<sessionId>/progress.json. Survives restart and is
+  // embedded in every compacted summary.
+  const progressLedger = await ProgressLedgerTracker.open({ sessionId });
   // Context-aware compaction: at 75% of the model's context window we
   // summarise older history via the same provider and replace the
-  // prefix with a synthetic user message. Keeps long sessions runnable
-  // without 400-context-overflow errors.
+  // prefix with a structured summary + anchored progress ledger. Keeps
+  // long sessions runnable without 400-context-overflow errors.
   const baseCompactionTransform = createCompactionTransform({
     contextWindow: contextWindowFor(activeModel),
     summarizer: plannerProvider,
     summaryModel: plannerResolution.model,
     session,
     history: messages,
+    getLedger: () => progressLedger.snapshot(),
+    tools: sanitized.definitions,
     onCompact: (r): void => {
       const before = r.tokensBefore.toLocaleString();
       const after = r.tokensAfter.toLocaleString();
@@ -1152,6 +1174,7 @@ async function main(): Promise<void> {
     errorClassifier,
     autoApprove,
     session,
+    progressLedger,
     ...(composedHooks !== undefined ? { hooks: composedHooks } : {}),
   });
   // Governance cleanup covers success, provider errors, thrown failures and

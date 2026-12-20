@@ -24,6 +24,12 @@ import {
   totalGPUSpend,
 } from "../gpu/jobs.js";
 import { resolveModulesConfig } from "../safety/modules-config.js";
+import {
+  assertRealDispatchAllowed,
+  makeDryRunPlan,
+  renderDryRunPlan,
+  shouldPlanDispatch,
+} from "../safety/dry-run.js";
 
 interface GpuComputeInput {
   action: "list" | "providers" | "estimate" | "provision" | "status" | "stop" | "budget";
@@ -35,6 +41,8 @@ interface GpuComputeInput {
   containerDiskGb?: number;
   instanceId?: string;
   jobId?: string;
+  /** Print the plan for provision/stop instead of spending or destroying. */
+  dryRun?: boolean;
 }
 
 export const gpuComputeTool: Tool = {
@@ -82,6 +90,11 @@ export const gpuComputeTool: Tool = {
       jobId: {
         type: "string",
         description: "Local Dirgha GPU job ID to mark cancelled when stopping.",
+      },
+      dryRun: {
+        type: "boolean",
+        description:
+          "Print the plan for provision/stop and perform no spend, network call or state write.",
       },
     },
     required: ["action"],
@@ -228,6 +241,32 @@ export const gpuComputeTool: Tool = {
             isError: true,
           };
         }
+        if (shouldPlanDispatch(input.dryRun, "spend")) {
+          // Zero side effects: no estimate request, no provision call, no job write.
+          const cap = modules.gpuMarket.budgetUsd ?? getBudget();
+          const plan = makeDryRunPlan(
+            "spend",
+            `provision ${input.gpuType} on ${targetProvider.name} for ${hours}h`,
+            [
+              `provider: ${targetProvider.name}`,
+              `gpu: ${input.gpuType}`,
+              `hours: ${hours}`,
+              `image: ${input.imageName ?? "nvidia/cuda:12.4.0-base"}`,
+              `disk: ${input.containerDiskGb ?? 40} GB`,
+              `would estimate cost and enforce the budget cap (${cap > 0 ? `$${cap}` : "none"})`,
+              `would call ${targetProvider.name}.provision(...) (real spend)`,
+              `would register a local GPU job entry`,
+            ],
+          );
+          return {
+            content: renderDryRunPlan(plan),
+            isError: false,
+            data: { dryRun: true, plan },
+          };
+        }
+        // The adapter boundary guard: even an explicit dryRun:false cannot
+        // spend while DRY_RUN is set without the operator override.
+        assertRealDispatchAllowed("spend");
         const estCost = await targetProvider.estimateCost(input.gpuType, hours).catch(() => 0);
         const costPerHr = hours > 0 && estCost > 0 ? estCost / hours : 0.5;
         const budgetErr = await checkBudget(costPerHr, hours);
@@ -283,6 +322,24 @@ export const gpuComputeTool: Tool = {
         if (!target) {
           return { content: `Unknown GPU provider: ${input.provider}`, isError: true };
         }
+        if (shouldPlanDispatch(input.dryRun, "spend")) {
+          const plan = makeDryRunPlan(
+            "spend",
+            `stop ${input.provider} instance ${input.instanceId}`,
+            [
+              `provider: ${input.provider}`,
+              `instance: ${input.instanceId}`,
+              `would call ${input.provider}.destroy(${input.instanceId})`,
+              ...(input.jobId ? [`would mark local job ${input.jobId} cancelled`] : []),
+            ],
+          );
+          return {
+            content: renderDryRunPlan(plan),
+            isError: false,
+            data: { dryRun: true, plan },
+          };
+        }
+        assertRealDispatchAllowed("spend");
         await target.destroy(input.instanceId);
         if (input.jobId) {
           await completeGPUJob(input.jobId, "cancelled");

@@ -41,6 +41,8 @@ export interface CampaignReceipt {
   readonly scheme: CampaignSignatureScheme;
   readonly signature: string | null;
   readonly issued_at: string;
+  /** Optional trust-store key identifier bound into the signature. */
+  readonly key_id?: string;
 }
 
 export interface CampaignEvidenceBundle {
@@ -100,6 +102,7 @@ export function validateCampaignReceipt(raw: unknown): string[] {
   if (raw.scheme !== "unsigned-dev" && raw.signature === null) errors.push("signed schemes require a signature");
   if (raw.scheme === "unsigned-dev" && raw.signature !== null) errors.push("unsigned-dev signature must be null");
   if (!isTimestamp(raw.issued_at)) errors.push("issued_at must be an ISO timestamp");
+  if (raw.key_id !== undefined && !isNonEmptyString(raw.key_id)) errors.push("key_id must be a non-empty string");
   return errors;
 }
 

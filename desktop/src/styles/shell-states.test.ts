@@ -205,7 +205,7 @@ const REQUIRED_TOKENS = [
 ];
 
 describe("shell state token contract", () => {
-  const tokenCss = readCss("src/styles/tokens.css");
+  const tokenCss = readCss("src/styles/generated-tokens.css");
   const declaredTokens = new Set(
     [...tokenCss.matchAll(/(--[\w-]+)\s*:/g)].map(([, token]) => token),
   );

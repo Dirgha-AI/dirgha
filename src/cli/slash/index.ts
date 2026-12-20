@@ -19,6 +19,7 @@ import { spawnCommand } from "./spawn.js";
 import { fsCommand } from "./fs.js";
 import { helpCommand, registerHelpSource } from "./help.js";
 import { historyCommand } from "./history.js";
+import { hunksCommand } from "./hunks.js";
 import { initCommand } from "./init.js";
 import { keysCommand } from "./keys.js";
 import { loginCommand } from "./login.js";
@@ -36,6 +37,7 @@ import { sessionCommand } from "./session.js";
 import { setupCommand } from "./setup.js";
 import { statusCommand } from "./status.js";
 import { themeCommand } from "./theme.js";
+import { usageCommand } from "./usage.js";
 import { updateCommand } from "./update.js";
 import { upgradeCommand } from "./upgrade.js";
 
@@ -51,9 +53,11 @@ export const builtinSlashCommands: SlashCommand[] = [
   memoryCommand,
   compactCommand,
   costCommand,
+  usageCommand,
   modeCommand,
   exitCommand,
   historyCommand,
+  hunksCommand,
   resumeCommand,
   reviewCommand,
   sandboxCommand,
@@ -89,6 +93,7 @@ export {
   fsCommand,
   helpCommand,
   historyCommand,
+  hunksCommand,
   initCommand,
   keysCommand,
   loginCommand,
@@ -107,4 +112,5 @@ export {
   themeCommand,
   updateCommand,
   upgradeCommand,
+  usageCommand,
 };

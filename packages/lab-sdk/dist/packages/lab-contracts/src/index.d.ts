@@ -8,6 +8,7 @@
  *
  * Licensed under the Apache License, Version 2.0.
  */
+export * from "./artifact.js";
 export * from "./compiler.js";
 export * from "./runtime.js";
 export * from "./evidence.js";

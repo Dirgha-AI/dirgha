@@ -1,0 +1,1395 @@
+{
+  "schema": "dirgha.risky-flows.inventory.v1",
+  "generatedBy": "node scripts/risky-flow-inventory.mjs",
+  "registry": "src/safety/risky-flows.json",
+  "roots": [
+    "src/tools",
+    "src/cli/subcommands",
+    "src/fleet",
+    "src/gpu",
+    "src/integrations",
+    "src/state",
+    "src/modules",
+    "src/providers",
+    "src/subagents",
+    "src/daemon"
+  ],
+  "counts": {
+    "scannedFiles": 200,
+    "riskyFlows": 104,
+    "dryRunCovered": 8,
+    "acceptedRisk": 96,
+    "acceptedRiskFromDefaults": 78,
+    "unclassified": 0
+  },
+  "flows": [
+    {
+      "id": "cli:agent",
+      "file": "src/cli/subcommands/agent.ts",
+      "riskCategories": [
+        "send"
+      ],
+      "entryPoint": "dirgha agent send --dry-run",
+      "dryRun": {
+        "mode": "supported",
+        "flag": "dry-run",
+        "guard": "planMailboxSend",
+        "test": "src/state/__tests__/mailbox-dry-run.test.ts"
+      },
+      "classificationSource": "registry-entry"
+    },
+    {
+      "id": "cli:audit-codebase",
+      "file": "src/cli/subcommands/audit-codebase.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "audit-codebase.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:audit",
+      "file": "src/cli/subcommands/audit.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "audit.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:avatar",
+      "file": "src/cli/subcommands/avatar.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "avatar.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:cluster",
+      "file": "src/cli/subcommands/cluster.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "cluster.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:cost",
+      "file": "src/cli/subcommands/cost.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "cost.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:desktop",
+      "file": "src/cli/subcommands/desktop.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "desktop.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:doctor",
+      "file": "src/cli/subcommands/doctor.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "doctor.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:eval",
+      "file": "src/cli/subcommands/eval.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "eval.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:evidence",
+      "file": "src/cli/subcommands/evidence.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "evidence.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:export-session",
+      "file": "src/cli/subcommands/export-session.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "export-session.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:feature-setup",
+      "file": "src/cli/subcommands/feature-setup.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "feature-setup.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:gpu",
+      "file": "src/cli/subcommands/gpu.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "gpu.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:import-agent",
+      "file": "src/cli/subcommands/import-agent.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "import-agent.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:index",
+      "file": "src/cli/subcommands/index.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "index.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:init",
+      "file": "src/cli/subcommands/init.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "init.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:integrations",
+      "file": "src/cli/subcommands/integrations.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "integrations.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:kb",
+      "file": "src/cli/subcommands/kb.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "kb.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:keys",
+      "file": "src/cli/subcommands/keys.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "keys.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:login",
+      "file": "src/cli/subcommands/login.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "login.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:logout",
+      "file": "src/cli/subcommands/logout.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "logout.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:models",
+      "file": "src/cli/subcommands/models.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "models.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:node",
+      "file": "src/cli/subcommands/node.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "node.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:policy",
+      "file": "src/cli/subcommands/policy.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "policy.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:register",
+      "file": "src/cli/subcommands/register.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "register.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:savvy",
+      "file": "src/cli/subcommands/savvy.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "savvy.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:scaffold",
+      "file": "src/cli/subcommands/scaffold.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "scaffold.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:science",
+      "file": "src/cli/subcommands/science.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "science.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:skills",
+      "file": "src/cli/subcommands/skills.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "skills.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:stack",
+      "file": "src/cli/subcommands/stack.ts",
+      "riskCategories": [
+        "deploy"
+      ],
+      "entryPoint": "dirgha stack up --dry-run",
+      "dryRun": {
+        "mode": "supported",
+        "flag": "dry-run",
+        "guard": "dryRunPlan",
+        "test": "src/cli/subcommands/__tests__/stack.test.ts"
+      },
+      "classificationSource": "registry-entry"
+    },
+    {
+      "id": "cli:status",
+      "file": "src/cli/subcommands/status.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "status.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:support",
+      "file": "src/cli/subcommands/support.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "support.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:telemetry",
+      "file": "src/cli/subcommands/telemetry.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "telemetry.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:teleop",
+      "file": "src/cli/subcommands/teleop.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "teleop.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:undo",
+      "file": "src/cli/subcommands/undo.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "undo.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:update",
+      "file": "src/cli/subcommands/update.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "update.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:verify",
+      "file": "src/cli/subcommands/verify.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "verify.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:voice",
+      "file": "src/cli/subcommands/voice.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "voice.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "fleet:apply-back",
+      "file": "src/fleet/apply-back.ts",
+      "riskCategories": [
+        "git-write"
+      ],
+      "entryPoint": "applyBack (commit + 3way/merge/cherry-pick)",
+      "dryRun": {
+        "mode": "supported",
+        "flag": "dryRun",
+        "guard": "assertRealDispatchAllowed",
+        "test": "src/fleet/__tests__/apply-back-dry-run.test.ts"
+      },
+      "classificationSource": "registry-entry"
+    },
+    {
+      "id": "fleet:cli-command",
+      "file": "src/fleet/cli-command.ts",
+      "riskCategories": [
+        "dispatch"
+      ],
+      "entryPoint": "dirgha fleet CLI front-end",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Front-end for runFleet and the mailbox; both adapters guard themselves, so the CLI cannot dispatch under DRY_RUN."
+      },
+      "classificationSource": "registry-entry"
+    },
+    {
+      "id": "fleet:dag",
+      "file": "src/fleet/dag.ts",
+      "riskCategories": [
+        "send"
+      ],
+      "entryPoint": "fleet DAG step notifications",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Notifications go through Mailbox.send, which refuses under DRY_RUN; no external transport."
+      },
+      "classificationSource": "registry-entry"
+    },
+    {
+      "id": "fleet:host-session",
+      "file": "src/fleet/host-session.ts",
+      "riskCategories": [
+        "dispatch",
+        "send"
+      ],
+      "entryPoint": "authenticated host session",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "The session enforces replay guards, bounded queues and channel pinning; there is no spend/send/deploy transport to plan."
+      },
+      "classificationSource": "registry-entry"
+    },
+    {
+      "id": "fleet:runner",
+      "file": "src/fleet/runner.ts",
+      "riskCategories": [
+        "dispatch"
+      ],
+      "entryPoint": "runFleet",
+      "dryRun": {
+        "mode": "supported",
+        "flag": "dryRun",
+        "guard": "assertRealDispatchAllowed",
+        "test": "src/fleet/__tests__/runner-dry-run.test.ts"
+      },
+      "classificationSource": "registry-entry"
+    },
+    {
+      "id": "fleet:scratchpad",
+      "file": "src/fleet/scratchpad.ts",
+      "riskCategories": [
+        "dispatch"
+      ],
+      "entryPoint": "scratchpad.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Fleet internals; dispatch and apply-back are guarded at their adapters."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "fleet:state",
+      "file": "src/fleet/state.ts",
+      "riskCategories": [
+        "dispatch"
+      ],
+      "entryPoint": "state.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Fleet internals; dispatch and apply-back are guarded at their adapters."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "fleet:tripleshot",
+      "file": "src/fleet/tripleshot.ts",
+      "riskCategories": [
+        "dispatch"
+      ],
+      "entryPoint": "runTripleshot (three fleet variants)",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Runs through runFleet, which refuses under DRY_RUN; the variant loop adds no separate transport."
+      },
+      "classificationSource": "registry-entry"
+    },
+    {
+      "id": "fleet:types",
+      "file": "src/fleet/types.ts",
+      "riskCategories": [
+        "dispatch"
+      ],
+      "entryPoint": "types.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Exempt: Type declarations only."
+      },
+      "classificationSource": "exemption"
+    },
+    {
+      "id": "fleet:worktree",
+      "file": "src/fleet/worktree.ts",
+      "riskCategories": [
+        "dispatch"
+      ],
+      "entryPoint": "worktree.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Fleet internals; dispatch and apply-back are guarded at their adapters."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "gpu:akash",
+      "file": "src/gpu/akash.ts",
+      "riskCategories": [
+        "spend"
+      ],
+      "entryPoint": "Akash provider adapter",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Remote provider adapter reachable only through gpu_compute provision/stop, which plan under DRY_RUN and guard before spend."
+      },
+      "classificationSource": "registry-entry"
+    },
+    {
+      "id": "gpu:cost-ledger",
+      "file": "src/gpu/cost-ledger.ts",
+      "riskCategories": [
+        "spend"
+      ],
+      "entryPoint": "cost-ledger.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "GPU provider adapter, reachable only through the guarded provision/stop paths."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "gpu:job-spec",
+      "file": "src/gpu/job-spec.ts",
+      "riskCategories": [
+        "spend"
+      ],
+      "entryPoint": "job-spec.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "GPU provider adapter, reachable only through the guarded provision/stop paths."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "gpu:jobs",
+      "file": "src/gpu/jobs.ts",
+      "riskCategories": [
+        "spend"
+      ],
+      "entryPoint": "registerGPUJob (spend ledger write)",
+      "dryRun": {
+        "mode": "supported",
+        "guard": "assertRealDispatchAllowed",
+        "test": "src/safety/__tests__/dry-run.test.ts"
+      },
+      "classificationSource": "registry-entry"
+    },
+    {
+      "id": "gpu:provider-port",
+      "file": "src/gpu/provider-port.ts",
+      "riskCategories": [
+        "spend"
+      ],
+      "entryPoint": "provider-port.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "GPU provider adapter, reachable only through the guarded provision/stop paths."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "gpu:provider-spec",
+      "file": "src/gpu/provider-spec.ts",
+      "riskCategories": [
+        "spend"
+      ],
+      "entryPoint": "GPU provider manifests/certification",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Manifest validation and registry persistence; certification probes are explicit admin actions."
+      },
+      "classificationSource": "registry-entry"
+    },
+    {
+      "id": "gpu:providers",
+      "file": "src/gpu/providers.ts",
+      "riskCategories": [
+        "spend"
+      ],
+      "entryPoint": "GPU provider registry",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Selects provider adapters; no transport of its own."
+      },
+      "classificationSource": "registry-entry"
+    },
+    {
+      "id": "gpu:router",
+      "file": "src/gpu/router.ts",
+      "riskCategories": [
+        "spend"
+      ],
+      "entryPoint": "router.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "GPU provider adapter, reachable only through the guarded provision/stop paths."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "gpu:routing",
+      "file": "src/gpu/routing.ts",
+      "riskCategories": [
+        "spend"
+      ],
+      "entryPoint": "routing.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "GPU provider adapter, reachable only through the guarded provision/stop paths."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "gpu:runpod",
+      "file": "src/gpu/runpod.ts",
+      "riskCategories": [
+        "spend"
+      ],
+      "entryPoint": "RunPod provider adapter",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Remote provider adapter reachable only through gpu_compute provision/stop, which plan under DRY_RUN and guard before spend."
+      },
+      "classificationSource": "registry-entry"
+    },
+    {
+      "id": "gpu:spheron",
+      "file": "src/gpu/spheron.ts",
+      "riskCategories": [
+        "spend"
+      ],
+      "entryPoint": "Spheron provider adapter",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Remote provider adapter reachable only through gpu_compute provision/stop, which plan under DRY_RUN and guard before spend."
+      },
+      "classificationSource": "registry-entry"
+    },
+    {
+      "id": "gpu:vast",
+      "file": "src/gpu/vast.ts",
+      "riskCategories": [
+        "spend"
+      ],
+      "entryPoint": "Vast.ai provider adapter",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Remote provider adapter reachable only through gpu_compute provision/stop, which plan under DRY_RUN and guard before spend."
+      },
+      "classificationSource": "registry-entry"
+    },
+    {
+      "id": "integration:arniko-client",
+      "file": "src/integrations/arniko-client.ts",
+      "riskCategories": [
+        "network"
+      ],
+      "entryPoint": "arniko-client.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Integration client dialling through SSRF-safe fetch; mutating deploy calls are guarded."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "integration:billing",
+      "file": "src/integrations/billing.ts",
+      "riskCategories": [
+        "network"
+      ],
+      "entryPoint": "billing.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Integration client dialling through SSRF-safe fetch; mutating deploy calls are guarded."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "integration:deploy-client",
+      "file": "src/integrations/deploy-client.ts",
+      "riskCategories": [
+        "deploy"
+      ],
+      "entryPoint": "createDeployClient: mutating project/deployment/upload calls",
+      "dryRun": {
+        "mode": "supported",
+        "flag": "dryRun",
+        "guard": "assertRealDispatchAllowed",
+        "test": "src/integrations/__tests__/deploy-client-dry-run.test.ts"
+      },
+      "classificationSource": "registry-entry"
+    },
+    {
+      "id": "integration:device-auth",
+      "file": "src/integrations/device-auth.ts",
+      "riskCategories": [
+        "network"
+      ],
+      "entryPoint": "device-auth.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Integration client dialling through SSRF-safe fetch; mutating deploy calls are guarded."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "integration:entitlements",
+      "file": "src/integrations/entitlements.ts",
+      "riskCategories": [
+        "network"
+      ],
+      "entryPoint": "entitlements.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Integration client dialling through SSRF-safe fetch; mutating deploy calls are guarded."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "integration:http",
+      "file": "src/integrations/http.ts",
+      "riskCategories": [
+        "network"
+      ],
+      "entryPoint": "http.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Integration client dialling through SSRF-safe fetch; mutating deploy calls are guarded."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "integration:index",
+      "file": "src/integrations/index.ts",
+      "riskCategories": [
+        "network"
+      ],
+      "entryPoint": "index.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Integration client dialling through SSRF-safe fetch; mutating deploy calls are guarded."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "module:index",
+      "file": "src/modules/abundance/index.ts",
+      "riskCategories": [
+        "spend"
+      ],
+      "entryPoint": "Abundance spend evaluation",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "This module evaluates mandates through an injected backend; it never signs, holds funds or executes a payment. The backend is authoritative for caps and approvals."
+      },
+      "classificationSource": "registry-entry"
+    },
+    {
+      "id": "module:types",
+      "file": "src/modules/abundance/types.ts",
+      "riskCategories": [
+        "spend"
+      ],
+      "entryPoint": "types.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Exempt: Type declarations only."
+      },
+      "classificationSource": "exemption"
+    },
+    {
+      "id": "module:index",
+      "file": "src/modules/arniko/index.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "index.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "In-process module host; no transport of its own."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "module:local-scan",
+      "file": "src/modules/arniko/local-scan.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "local-scan.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "In-process module host; no transport of its own."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "module:contracts",
+      "file": "src/modules/contracts.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "contracts.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "In-process module host; no transport of its own."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "module:authzen",
+      "file": "src/modules/lokahi/authzen.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "authzen.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "In-process module host; no transport of its own."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "module:index",
+      "file": "src/modules/lokahi/index.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "index.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "In-process module host; no transport of its own."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "module:runtime",
+      "file": "src/modules/runtime.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "runtime.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "In-process module host; no transport of its own."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "provider:http",
+      "file": "src/providers/http.ts",
+      "riskCategories": [
+        "model"
+      ],
+      "entryPoint": "http.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Model provider adapter; calls are user-initiated and metered by the cost ledger."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "provider:machine1",
+      "file": "src/providers/machine1.ts",
+      "riskCategories": [
+        "model"
+      ],
+      "entryPoint": "machine1.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Model provider adapter; calls are user-initiated and metered by the cost ledger."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "state:agent-tasks",
+      "file": "src/state/agent-tasks.ts",
+      "riskCategories": [
+        "send"
+      ],
+      "entryPoint": "agent task lifecycle notifications",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Task notifications go through Mailbox.send, which refuses under DRY_RUN; no external transport."
+      },
+      "classificationSource": "registry-entry"
+    },
+    {
+      "id": "state:db-telemetry",
+      "file": "src/state/db-telemetry.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "db-telemetry.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Local SQLite state only; the mail send path is guarded."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "state:db",
+      "file": "src/state/db.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "db.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Local SQLite state only; the mail send path is guarded."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "state:index",
+      "file": "src/state/index.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "index.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Local SQLite state only; the mail send path is guarded."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "state:mailbox",
+      "file": "src/state/mailbox.ts",
+      "riskCategories": [
+        "send"
+      ],
+      "entryPoint": "Mailbox.send / planMailboxSend",
+      "dryRun": {
+        "mode": "supported",
+        "flag": "planMailboxSend",
+        "guard": "assertRealDispatchAllowed",
+        "test": "src/state/__tests__/mailbox-dry-run.test.ts"
+      },
+      "classificationSource": "registry-entry"
+    },
+    {
+      "id": "state:sync-index",
+      "file": "src/state/sync-index.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "sync-index.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Local SQLite state only; the mail send path is guarded."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "state:transaction",
+      "file": "src/state/transaction.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "transaction.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Local SQLite state only; the mail send path is guarded."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "tool:agent-server",
+      "file": "src/tools/agent-server.ts",
+      "riskCategories": [
+        "exec"
+      ],
+      "entryPoint": "agent-server.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Agent tool behind the per-call approval gate; the sandbox policy bounds filesystem and network effects. Flows that spend, send, deploy or dispatch are classified explicitly."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "tool:browser",
+      "file": "src/tools/browser.ts",
+      "riskCategories": [
+        "exec"
+      ],
+      "entryPoint": "browser.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Agent tool behind the per-call approval gate; the sandbox policy bounds filesystem and network effects. Flows that spend, send, deploy or dispatch are classified explicitly."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "tool:browserProof",
+      "file": "src/tools/browserProof.ts",
+      "riskCategories": [
+        "exec"
+      ],
+      "entryPoint": "browserProof.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Agent tool behind the per-call approval gate; the sandbox policy bounds filesystem and network effects. Flows that spend, send, deploy or dispatch are classified explicitly."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "tool:checkpoint",
+      "file": "src/tools/checkpoint.ts",
+      "riskCategories": [
+        "exec"
+      ],
+      "entryPoint": "checkpoint.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Agent tool behind the per-call approval gate; the sandbox policy bounds filesystem and network effects. Flows that spend, send, deploy or dispatch are classified explicitly."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "tool:cron",
+      "file": "src/tools/cron.ts",
+      "riskCategories": [
+        "exec"
+      ],
+      "entryPoint": "cron.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Agent tool behind the per-call approval gate; the sandbox policy bounds filesystem and network effects. Flows that spend, send, deploy or dispatch are classified explicitly."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "tool:distill",
+      "file": "src/tools/distill.ts",
+      "riskCategories": [
+        "exec"
+      ],
+      "entryPoint": "distill.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Agent tool behind the per-call approval gate; the sandbox policy bounds filesystem and network effects. Flows that spend, send, deploy or dispatch are classified explicitly."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "tool:fs-edit",
+      "file": "src/tools/fs-edit.ts",
+      "riskCategories": [
+        "exec"
+      ],
+      "entryPoint": "fs-edit.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Agent tool behind the per-call approval gate; the sandbox policy bounds filesystem and network effects. Flows that spend, send, deploy or dispatch are classified explicitly."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "tool:fs-ls",
+      "file": "src/tools/fs-ls.ts",
+      "riskCategories": [
+        "exec"
+      ],
+      "entryPoint": "fs-ls.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Agent tool behind the per-call approval gate; the sandbox policy bounds filesystem and network effects. Flows that spend, send, deploy or dispatch are classified explicitly."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "tool:fs-write",
+      "file": "src/tools/fs-write.ts",
+      "riskCategories": [
+        "exec"
+      ],
+      "entryPoint": "fs-write.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Agent tool behind the per-call approval gate; the sandbox policy bounds filesystem and network effects. Flows that spend, send, deploy or dispatch are classified explicitly."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "tool:git",
+      "file": "src/tools/git.ts",
+      "riskCategories": [
+        "exec"
+      ],
+      "entryPoint": "git.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Agent tool behind the per-call approval gate; the sandbox policy bounds filesystem and network effects. Flows that spend, send, deploy or dispatch are classified explicitly."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "tool:github",
+      "file": "src/tools/github.ts",
+      "riskCategories": [
+        "git-write"
+      ],
+      "entryPoint": "github tool: pr_create / issue_create",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Mutating gh actions require the tool approval prompt, which shows the exact command before it runs. A dry-run is tracked as follow-up work, not claimed here."
+      },
+      "classificationSource": "registry-entry"
+    },
+    {
+      "id": "tool:gpu-compute",
+      "file": "src/tools/gpu-compute.ts",
+      "riskCategories": [
+        "spend"
+      ],
+      "entryPoint": "gpu_compute tool: provision/stop actions",
+      "dryRun": {
+        "mode": "supported",
+        "flag": "dryRun",
+        "guard": "assertRealDispatchAllowed",
+        "test": "src/tools/__tests__/gpu-compute-dry-run.test.ts"
+      },
+      "classificationSource": "registry-entry"
+    },
+    {
+      "id": "tool:host-exec",
+      "file": "src/tools/host-exec.ts",
+      "riskCategories": [
+        "dispatch"
+      ],
+      "entryPoint": "host_exec tool: dispatch to a fleet host",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Host dispatch is gated by the fleet host policy and a pinned channel; remote transport is double opt-in. Under DRY_RUN the host session is not suppressed, so this stays accepted risk."
+      },
+      "classificationSource": "registry-entry"
+    },
+    {
+      "id": "tool:multimodal",
+      "file": "src/tools/multimodal.ts",
+      "riskCategories": [
+        "exec"
+      ],
+      "entryPoint": "multimodal.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Agent tool behind the per-call approval gate; the sandbox policy bounds filesystem and network effects. Flows that spend, send, deploy or dispatch are classified explicitly."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "tool:qmd",
+      "file": "src/tools/qmd.ts",
+      "riskCategories": [
+        "exec"
+      ],
+      "entryPoint": "qmd.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Agent tool behind the per-call approval gate; the sandbox policy bounds filesystem and network effects. Flows that spend, send, deploy or dispatch are classified explicitly."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "tool:rtk",
+      "file": "src/tools/rtk.ts",
+      "riskCategories": [
+        "exec"
+      ],
+      "entryPoint": "rtk.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Agent tool behind the per-call approval gate; the sandbox policy bounds filesystem and network effects. Flows that spend, send, deploy or dispatch are classified explicitly."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "tool:search-grep",
+      "file": "src/tools/search-grep.ts",
+      "riskCategories": [
+        "exec"
+      ],
+      "entryPoint": "search-grep.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Agent tool behind the per-call approval gate; the sandbox policy bounds filesystem and network effects. Flows that spend, send, deploy or dispatch are classified explicitly."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "tool:shell",
+      "file": "src/tools/shell.ts",
+      "riskCategories": [
+        "exec"
+      ],
+      "entryPoint": "shell tool: arbitrary command execution",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Every command is approval-gated and routed through the sandbox policy; DRY_RUN does not yet suppress shell execution. The sandbox is the control, not a dry-run."
+      },
+      "classificationSource": "registry-entry"
+    },
+    {
+      "id": "tool:studio",
+      "file": "src/tools/studio.ts",
+      "riskCategories": [
+        "spend"
+      ],
+      "entryPoint": "image/video/audio generation tools",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Generation spends provider credit and requires the approval prompt; no dry-run plan exists yet. Tracked as follow-up."
+      },
+      "classificationSource": "registry-entry"
+    },
+    {
+      "id": "tool:transactional-write",
+      "file": "src/tools/transactional-write.ts",
+      "riskCategories": [
+        "exec"
+      ],
+      "entryPoint": "transactional-write.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Agent tool behind the per-call approval gate; the sandbox policy bounds filesystem and network effects. Flows that spend, send, deploy or dispatch are classified explicitly."
+      },
+      "classificationSource": "root-default"
+    }
+  ]
+}

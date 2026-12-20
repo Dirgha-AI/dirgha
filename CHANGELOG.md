@@ -1,4 +1,521 @@
-# Dirgha CLI - Changelog
+# Changelog
+
+## [Unreleased]
+
+### Added
+
+- CLI project knowledge surfaces under `<repo>/.dirgha/`:
+  - `dirgha wiki build [--json]` writes a deterministic `.dirgha/wiki/`
+    module map, architecture summary (entry points + static import edges),
+    and manifest-based tech stack, with SHA-256 incremental rebuilds that
+    re-parse only changed files and report unknown values honestly.
+  - `dirgha knowledge <validate|list|search|show|attach>` validates and
+    queries `.dirgha/knowledge/*.md` cards (`id`, `scope`, `tags`, `updated`,
+    `source`) and attaches cards by path-scope globs.
+  - `dirgha rules <validate|list|show|resolve>` validates `.dirgha/rules/*.md`
+    (`globs`, `activation: always|manual|model-decided`) and resolves
+    applicable rules for a file path under the activation gate.
+  - `dirgha memory project <add|list|clear>` adds a bounded, path-scoped
+    project-memory JSONL store at `.dirgha/memory/project-memory.jsonl`.
+  - New dependency-free modules in `src/project/` (injected fs, no model
+    calls, no new runtime deps) with targeted tests and docs in
+    `docs/repo-wiki.md`.
+
+- **Engineering Chief of Staff digest:** `dirgha digest` (alias
+  `dirgha chief-of-staff`) builds a deterministic digest of open PRs, agent
+  runs, approvals, Avatar budgets and open questions from structured source
+  adapters or offline fixtures (`--fixture`, `--file`, `--json`, `--since`,
+  `--previous`). Unavailable sources report explicit `unavailable` states with
+  `null` counts instead of invented numbers; empty states are explicit; deltas
+  are computed from a previous digest baseline. Includes an opt-in interval
+  schedule hook (off by default; `dirgha digest schedule status|enable|disable`)
+  and `docs/CHIEF-OF-STAFF.md`.
+### Fixed
+
+- Desktop Settings Savvy card now reads and writes the CLI's real
+  `savvy.enabled` preference in `~/.dirgha/config.json` through two new local
+  app-server RPC methods (`savvy/status`, `savvy/set-enabled`), instead of a
+  disconnected localStorage value. The sidecar runs its vendored upstream with
+  an isolated home, so the bridge targets the CLI config directly using the
+  same rules as `dirgha savvy status|enable|disable` (default off, exact
+  `true` only, `SAVVY_BIN` authoritative, PATH scan without executing
+  anything, atomic private write preserving other keys). The card shows the
+  config path, detected executable, install hint and malformed-config
+  warning, never claims a live connection, and falls back to localStorage
+  with an explicit message only when the sidecar is unreachable. Protocol
+  schema + generated types updated; inventory counts 117 declared / 82 called
+  / 17 implemented.
+
+## [Unreleased]
+
+### Added
+
+- **Optimizer loops (AV10)** — benchmark hill-climb, DB/schema migration audit,
+  and Kubernetes/Terraform right-sizing audit (`src/optimize/`), plus
+  `dirgha optimize` CLI (`perf` alias).
+  - Benchmark runs repetitions, reports median/p50 and MAD, accepts only
+    measured improvements above the noise floor, rejects unverified claims
+    with named reasons (`below_noise_threshold`, `regressed`,
+    `correctness_mismatch`, …), and stages draft patches in isolated git
+    worktrees.
+  - DB audit flags missing indexes, full-table scans, destructive migrations
+    without safety markers, and unbounded writes; emits a deterministic draft
+    migration.
+  - Infra audit flags missing K8s resource limits, `:latest` tags, open
+    `0.0.0.0/0` CIDRs, missing replicas/PDB, public/unencrypted Terraform
+    storage, and oversized instance classes; emits a deterministic draft patch.
+  - All drafts require an explicit approval decision bound to a payload digest;
+    applying never pushes, tags, or publishes.
+  - Docs: `docs/OPTIMIZER-LOOPS.md`.
+
+## [Unreleased]
+
+### Added
+
+- **Lab LB1 driver boundary + SiLA 2 adapter:** `LabDriverAdapter` interface
+  (`connect`, `capabilities`, `descriptors`, `execute`, `status`, `disconnect`)
+  over the frozen `LabDriver` contract; clean-room `Sila2Driver` protocol client
+  over an injectable `Sila2Transport` with a guarded HTTP frame transport;
+  optional `PyLabRobotDriver` backend detection via a local Python probe with
+  honest `unavailable` when absent; fixture-backed SiLA 2 conformance test.
+- `docs/lab/DRIVERS.md` documenting the adapter boundary, shadow no-call rule,
+  supervised physical opt-in, and driver verification commands.
+
+### Changed
+
+- Supervised workcell physical actions on `provenance: "real"` drivers or
+  workcells now fail closed unless `allow_physical_execution: true` is supplied;
+  approved runs pass `approval_ref` through the driver execute context.
+- Opentrons `run_protocol` refusal keeps the named reason
+  `RUN_PROTOCOL_UNSUPPORTED` until separately reviewed.
+
+### Verified
+
+- Targeted offline lab suites (drivers, conformance, shadow, supervised) and
+  root `tsc --noEmit` pass with no hardware or live network.
+
+## [Unreleased]
+
+### Added
+
+- Lab simulation/twin upgrade: deterministic offline workcell twin in
+  `@dirgha/lab-sim` modeling plate maps, well volumes, simulated timing and
+  synthetic temperature evolution with injected clock/RNG, a deterministic
+  fault matrix (`pipette_failure`, `temperature_drift`, `missed_step`,
+  `volume_short`), hash-chained traces, byte-identical golden trace snapshot
+  and offline trace verification/replay. Reports always carry
+  `simulated: true`; documentation explicitly makes no physics-validated twin
+  claim. `@dirgha/lab-runtime` mock runtime accepts injected clock/RNG and
+  records `simulated: true` in its audit trail. See `docs/lab/TWIN.md`.
+
+### Verified
+
+- `npx tsc -p packages/lab-sim/tsconfig.json --noEmit` and
+  `npx tsc -p packages/lab-runtime/tsconfig.json --noEmit` pass.
+- Targeted lab-sim and lab-runtime Vitest suites pass, including golden trace
+  byte-identity, replay verification, tamper rejection, fault matrix
+  determinism and simulated-flag checks.
+
+## [Unreleased]
+
+### Added
+
+- CLI TUI render-performance and replay slice:
+  - Startup/time-to-first-draw instrumentation (`src/tui/startup-timing.ts`,
+    `DIRGHA_DEBUG_TIMING=1`, `--debug-timing`) with a deterministic p95 budget
+    test (`FIRST_DRAW_BUDGET_MS = 750`; measured warm p95 ~125 ms on the shared
+    2-core host).
+  - Per-turn transcript footer with tokens in/out, tok/s and context %,
+    rendering explicit `—` unknowns when usage data is absent
+    (`src/tui/turn-footer.ts`).
+  - Incremental markdown parser that re-parses only the trailing block on
+    append and memoised block rendering so stable blocks are not re-rendered
+    (`src/tui/ink/markdown/parser.ts`, `display.tsx`).
+  - Resize replay in alternate-buffer mode and scrollback-preserving default
+    mode (`src/tui/ink/use-resize-replay.ts`).
+  - Reduced-motion / animations toggle (`animations` config,
+    `DIRGHA_ANIMATIONS`, `DIRGHA_REDUCE_MOTION`, `--no-animations`) that freezes
+    spinner animation with zero timers (`src/tui/motion.ts`,
+    `src/tui/ink/motion-context.tsx`).
+- Render-performance docs (`docs/CLI-RENDER.md`) and tests
+  (`src/__tests__/tui-render-perf.test.ts`,
+  `src/__tests__/markdown-incremental.test.ts`).
+
+## [Unreleased] - 2026-12-19
+
+### Added
+
+- Desktop editor workbench v2: multi-tab Monaco editor with per-tab dirty
+  indicators, confirm-on-close for unsaved tabs, tab switching and reopen from
+  the Inspector file tree, breadcrumb path, explicit Save/Discard backed by
+  `file/write`, and a read-only banner that disables edits for untrusted
+  folders. Monaco stays lazy-loaded.
+
+### Verified
+
+- Targeted desktop tests for the workbench hook, Inspector, FilesPanel and
+  SidePane pass (22 tests); `npx tsc --noEmit` passes.
+
+## [Unreleased]
+
+### Added
+
+- Mobile network/SSE resilience (M4): resumable SSE client with
+  `Last-Event-ID` reconnect, bounded exponential backoff (always under two
+  seconds), duplicate-event suppression across reconnects, and pause/resume on
+  offline, background and manual states. Injectable network and app-lifecycle
+  adapters fall back to `navigator.onLine`/`online`/`offline` and
+  `document.visibilityState`. Adds a run/session store with live status, a
+  unified diff parser, and 320px-first accessible run-list, connection-banner
+  and diff-review views (`mobile/src/`, `docs/mobile/network-sse-resilience.md`).
+
+## [Unreleased]
+
+### Added
+
+- `/usage` aggregates token usage and cost across saved sessions, and
+  `/cost` now reports per-turn costs from the session log with an injectable
+  price table. `/status` shows model, provider, context-window fill, session
+  id and uptime.
+- Session export supports JSONL (archival, reimportable via
+  `dirgha import-session`) in addition to JSON/HTML/Markdown, with secret
+  redaction on by default (`--no-redact` for a private lossless archive).
+- `src/observability/`: exact pico-USD usage accounting, export/reimport,
+  the opt-in telemetry gate with an injected sender, and runtime-status
+  rendering.
+
+### Changed
+
+- Telemetry sending now goes through the shared opt-in gate; when telemetry
+  is off the sender is never called (zero network activity).
+
+### Verified
+
+- Targeted suites: 226 tests pass across observability, slash commands,
+  telemetry, bug-regression, JSON envelope, lazy manifest, intelligence cost,
+  web cost and sandbox. Root `tsc --noEmit` clean.
+
+## [Unreleased]
+
+### Added
+
+- Git task helpers (`src/git/`): isolated worktrees with one checkout per
+  branch, a staged-diff summary plus signed-off commit message drafting, and
+  a branch → pull-request draft with a dry-run default and an injectable
+  forge runner.
+- ACP/IDE bridge (`src/acp/bridge.ts`) over an injectable stdio transport:
+  initialize/session/new/prompt streaming/cancel/shutdown, bounded request
+  timeouts, bounded message size, and graceful disconnect via `AbortSignal`.
+
+### Fixed
+
+- Gateway shared-secret checks now compare tokens in constant time and read
+  repeated `Authorization`/`x-api-key` headers safely; remote binds still
+  refuse to start without a token and loopback binds stay open by default.
+
+### Verified
+
+- Targeted suites for the git helpers, ACP bridge and gateway auth, plus the
+  existing gateway stabilization and fleet worktree suites.
+- Root `npx tsc --noEmit -p tsconfig.json` clean.
+
+See [docs/git-ide-bridge.md](docs/git-ide-bridge.md).
+
+## [Unreleased]
+
+### Added
+
+- **Dirgha Lab LB8 standards/SDK/release surface:** standards-shaped import
+  adapters for SiLA 2 / OPC UA / LADS JSON fixtures (clean-room, fixtures only,
+  conformance explicitly not claimed), versioned artifact and artifact-index
+  JSON schemas with validators, a local content-addressed artifact store and an
+  ELN record model in the Lab SDK, and stable re-exports for the
+  sim/ops/fleet/campaign/console key APIs.
+- Lab public-surface extraction check (`npm run lab:surface`): compares source
+  exports with the committed declaration surface and compiles a consumer
+  against the emitted d.ts.
+- Deterministic Lab SBOM copyleft gate (`npm run lab:sbom:check`, 0 copyleft
+  runtime licenses), CHANGELOG-driven release notes
+  (`npm run lab:release-notes`) and an offline dry-run release planner
+  (`npm run lab:release:dry-run`) that never publishes.
+- Docs: `docs/lab/SDK-SURFACE.md`, `docs/lab/STANDARDS-ADAPTERS.md`,
+  `docs/lab/RELEASE-PROCESS.md`.
+
+## [Unreleased]
+
+### Added
+
+- Mobile voice, share and files (M9) in `mobile/src/`: a hold-to-talk
+  dictation controller over an injectable speech adapter (native Capacitor
+  plugin, Web Speech, or an honest unavailable state) with permission,
+  denied, offline and error handling, one-shot transcript delivery, cancel,
+  and accessible composer insertion; share-out with payload validation and
+  Web Share/Capacitor adapters; an inbound Android share-intent boundary that
+  validates text, URLs and files (http(s) only, 20 MiB cap, mime match,
+  basename-only names) with pending-intent drain, id dedupe and ordered
+  delivery; and an injectable file picker/read flow with 20 MiB validation,
+  monotonic progress and abort. No new runtime dependencies
+  (`docs/mobile/voice-share-files.md`).
+
+## [Unreleased]
+
+### Added
+
+- Mobile offline outbox & queue (M5): durable FIFO queue with idempotency
+  keys, canonical request hashes, per-item TTL, capped exponential backoff,
+  duplicate suppression, 409 conflict resolution (keep/retry/discard view
+  model and accessible card) and permanent-failure surfacing. Storage and
+  connectivity are injectable (in-memory in tests, IndexedDB when available);
+  no new runtime dependencies (`mobile/src/outbox/`,
+  `docs/mobile/offline-outbox.md`).
+
+## [Unreleased]
+
+### Added
+
+- Unified Runner + Sandbox execution contract (`src/runner/`): one
+  `Runner` interface (submit/cancel/status/stream + capability descriptor)
+  with an in-process adapter and an adapter over the existing
+  `src/safety/sandbox` policy/exec path (fail-closed, network denied by
+  default).
+- Durable runner: fsynced append-only journal with monotonic sequence,
+  crash resume from the last checkpoint, idempotent submit by run key,
+  at-least-once events with consumer-side dedupe, durable wait/signal
+  without burning an attempt, outbox for side effects, bounded retries
+  with journaled exponential backoff, cancel, concurrency caps and
+  workspace cleanup.
+- File/worktree materialization with path-traversal and symlink-escape
+  refusal; secret env values are kept out of the journal.
+- Optional agent-path wiring behind `DIRGHA_DURABLE_RUNNER=1` (default
+  off; existing shell/sandbox behavior unchanged).
+- DI1–DI9 gate registry (`src/runner/di-gates.ts`) with per-gate evidence
+  and explicit documented gaps, plus architecture notes in
+  `docs/architecture/RUNNER-SANDBOX.md`.
+
+## [Unreleased]
+
+### Added
+
+- Global dry-run switch and fail-closed dispatch gate
+  (`src/safety/dry-run.ts`): `DRY_RUN=1` makes guarded flows plan instead of
+  dispatching; a real dispatch needs both a call-site override and
+  `DRY_RUN_OVERRIDE`. Adapters that spend, send, deploy, dispatch or commit
+  refuse at their transport boundary.
+- Dry-run for five risky flows: GPU `provision`/`stop` (`dryRun`), mail send
+  (`dirgha agent send --dry-run`, `Mailbox.planSend`), deploy client mutating
+  calls (`createDeployClient({ dryRun: true })`), fleet dispatch
+  (`runFleet({ dryRun: true })`) and git apply-back
+  (`applyBack(worktree, { dryRun: true })`). Each prints a deterministic plan
+  and performs no transport, fs or exec call.
+- Generated risky-flow inventory (`src/safety/risky-flows.json` →
+  `docs/validation/RISKY_FLOWS.md` + `risky-flows.json`) with a `--check`
+  gate: `npm run inventory:risky-flows`.
+- Bounded nightly soak harness (`src/safety/soak.ts`, `npm run soak`): 20
+  cycles of a representative dry-run pipeline checked for determinism,
+  temp-file/handle/heap leaks and growing state.
+
+## [Unreleased]
+
+### Added
+
+- Desktop plan mode: a Turn's plan is a review artifact with per-step comments
+  (add / edit / delete), approve or reject, and a continue action once the
+  current revision is approved. A fail-closed gate pauses write and exec tool
+  calls until the plan is approved (read-only calls are unaffected), and each
+  Turn's review is persisted locally across reloads. See
+  `docs/desktop-plan-mode.md`.
+
+## [Unreleased]
+
+### Added
+
+- Desktop multi-window foundation: single-instance launch handoff (a second
+  launch focuses the running window and forwards deep-link/CLI paths instead
+  of opening a duplicate), window state persistence validated against the
+  current displays with a 360px minimum width, multi-root workspaces (grouped
+  file tree, per-root settings, removing one root keeps the others) and
+  versioned session snapshots that restore windows and roots after a kill,
+  falling back to defaults for corrupt state. See
+  `docs/release/desktop-multiwindow-recovery.md`.
+
+## [Unreleased]
+
+### Added
+
+- Efficiency gate (`scripts/efficiency.mjs`, `npm run efficiency:check`):
+  records a host-stamped baseline for CLI startup, peak RSS, targeted test
+  runtime, bundle size and package size, and fails on regressions past the
+  per-metric bands. Method, thresholds and the baseline live in
+  `docs/validation/`.
+
+## [Unreleased]
+
+### Added
+
+- Desktop first-run onboarding checklist (provider key, workspace, first
+  message) with persisted progress, skip, and a fresh-profile-to-first-turn
+  DOM e2e against fake backends.
+- Desktop update policy: SemVer comparison including prereleases, stable/beta
+  channel selection, deterministic staged rollout, injectable check-for-update
+  abstraction, offline/error states, consent-gated install and a deterministic
+  download-progress fixture.
+- Desktop 3-width QA matrix (`npm run test:widths`) recording JUnit/JSON at
+  320/768/1440, plus a Desktop QA matrix CI workflow, and a 27-scenario DOM e2e
+  journey suite (onboarding, chat, approvals, settings, artifacts, updates,
+  notifications, recovery).
+
+### Notes
+
+- PNG screenshots are not produced in this environment: there is no browser or
+  Electron harness and jsdom cannot render pixels. The matrix report records
+  that gap; see `docs/release/desktop-onboarding-updates-qa.md`.
+
+## [Unreleased]
+
+### Added
+
+- `scripts/merge-train.mjs` - merge-train planner for the owner-gated PR queue:
+  simulates merges in a throwaway clone (never touching real branches or
+  origin), records clean/conflict per branch, derives stacked dependencies
+  from PR notes and commit ancestry, and emits a recommended merge order,
+  per-branch status table and conflict hot spots (`--limit`, `--dry-run`,
+  `--json`). Docs in `docs/release/merge-train.md`; tests in
+  `scripts/merge-train.test.mjs`.
+
+## [Unreleased]
+
+### Added
+
+- `dirgha hunks` / `/hunks`: hunk-level diff review with accept, reject and
+  partial apply. Hunks are addressed by a stable `${index}:${hash}` id, the
+  keyboard review takes an injectable key stream (`--keys` for scripted
+  runs), and application is all-or-nothing: conflicting, ambiguous or
+  malformed patches are refused before any file is touched. Selections,
+  `--list`, `--dry-run` and `--json` are available for non-interactive use.
+
+## [Unreleased]
+
+### Added
+
+- CLI message queue: input typed while a turn runs is queued and shown as
+  pending, then delivered in order. The queue can be reordered, edited,
+  cleared and inspected before delivery (`/queue`, `/queue clear`, `/queue
+  edit|rm|up|down|steer|queue <n>`, `Alt+↑/↓`, `↑` to edit the last item).
+- Steer mode: `Ctrl+T` (or `/queue steer <n>`) marks a message for injection
+  at the running turn's next step boundary instead of after it, delivered
+  through an injectable transport (`src/tui/steer.ts`).
+- Nested session tree: subagent and branch sessions record their parent in
+  the state index and render grouped under it with a tree renderer in
+  `/sessions` and `dirgha state` (`src/state/session-tree.ts`; the model also
+  supports compaction children).
+- Next-step recommendation cards after each turn, computed deterministically
+  from the transcript (run tests, review diff, commit, fix failures) and
+  selectable with Tab/Enter/Esc (`src/tui/recommendations.ts`).
+- Docs: `docs/cli-message-queue.md`.
+
+## [Unreleased] - 2026-12-19
+
+Desktop agentic-IDE parity: per-hunk diff review.
+
+### Added
+
+- Desktop Changes tab now has a changed-file list, split/unified diff view
+  (persisted per browser/profile), per-hunk Accept/Reject actions, file-level
+  discard kept, context expansion (3 → 10 → 50 lines), keyboard navigation
+  (`j`/`k` hunks, `a`/`r` accept/reject, `[`/`]` files, Escape to file list),
+  and polite live status for actions and errors.
+- Local app-server RPC `git/apply-hunk` (schema + generated types + inventory):
+  a revision-guarded, state-detecting single-hunk patcher that uses upstream
+  `git/diff`, `file/read`, and `file/write`, enforces workspace trust and the
+  active-Turn lock, and leaves unrelated hunks and files untouched.
+- Pure hunk patcher in `app_server/git_hunk.py` with unit tests covering
+  forward accept, reverse reject, no-op sides, accept→reject byte identity,
+  CRLF/no-final-newline, new/empty files, meta lines, and stale content;
+  integration coverage in `app_server/test_upstream.py`.
+- Desktop review dependencies: `react-diff-view@3.3.3` (MIT) and
+  `diff@8.0.4` (BSD-3-Clause), recorded in `desktop/PROVENANCE.json` and
+  `THIRD_PARTY_NOTICES.md`.
+
+### Changed
+
+- `docs/PROTOCOL.md` inventory updated to declared 116, called 81,
+  implemented 16, upstream_delegated 70, declared_not_called 35.
+
+### Verified
+
+- `node desktop/scripts/generate-protocol.mjs --check`; `python3
+  app_server/inventory_methods.py --check`; `pytest app_server/test_git_hunk.py
+  app_server/test_upstream.py`; desktop `npx tsc --noEmit`; targeted vitest
+  (`src/features/inspector src/features/workbench
+  src/rpc/contract-inventory.test.ts`).
+
+## [Unreleased]
+
+### Added
+
+- Durable outbox (`durable_outbox`) with fenced drain leases, retry backoff,
+  result storage and a drain worker (`drainOutbox` / `startOutboxDrainer`);
+  effects replay after a crash between the effect commit and outbox ack
+  without executing twice.
+- Workspace-scoped idempotency keys (`idempotency_keys`) with hashed keys,
+  prior-result replay, lease takeover and TTL cleanup; applied to manual and
+  webhook run creation, run step memoization and side-effect enqueue, plus
+  `Idempotency-Key` support on those APIs.
+- Architecture doc `docs/architecture/OUTBOX-IDEMPOTENCY.md` covering
+  exactly-once semantics, TTL/cleanup policy, drain usage and SQLite/Postgres
+  adapter parity notes.
+
+### Verified
+
+- New targeted control-plane tests for crash/restart replay with a fake clock,
+  duplicate-key prior results, exactly-once drain, concurrent drain race and
+  TTL cleanup; control-plane typecheck 0.
+
+## [Unreleased] - 2026-12-19
+
+### Added
+
+- Avatars connected devices (AV4): the per-Avatar computer registry now carries
+  device kinds (`laptop`, `workstation`, `server`, `gpu`, `robot` alongside the
+  legacy worktree/local/docker/remote values), canonical states (`online`,
+  `offline`, `busy`, `revoked` plus `takeover`), structured capabilities
+  (`arch`, `gpu`, `tools`), owner scoping, last-seen, leases with TTL/reclaim,
+  human takeover/release and terminal revocation (`/computers/:cid/lease`,
+  `/lease/release`, `/revoke`).
+- SSH config import preview/confirm (`/computers/ssh-import/preview`,
+  `/computers/ssh-import/confirm`): `Host` patterns, quotes, `HostName`,
+  `Port`, `User`, `IdentityFile` path refs and `ProxyJump`; `Include` reported
+  and never followed; command-executing/host-key-weakening options reject the
+  host; explicit `confirm: true` required; private key material rejected and
+  never stored.
+- Remote execution transport adapter (`runner/transport.ts`): `HostTransport`
+  contract, `SshTransport` with strict ssh options, strict host-key checking,
+  bounded output/timeout/abort and command allowlist/deny policy, plus
+  `RemoteCommandExecutor` and `--executor remote` runner CLI flags. Missing
+  `ssh` reports honest `transport_unavailable`; loopback `dirgha-hostd`
+  `host_exec` remains unchanged.
+- Tests for device registry transitions/heartbeat/lease/takeover/revoke, SSH
+  config parser edge cases, fake-ssh loopback-pair transport/executor e2e and
+  security boundaries; OpenAPI SDK types regenerated (198 paths).
+
+## [Unreleased] - 2026-12-19
+
+### Added
+
+- Durable wait/signal support for automation runs: `waiting` and `cancelled`
+  run states, `automation_run_waits` and `automation_run_signals` tables
+  (forward-only migration), `POST …/automation-runs/:rid/wait`,
+  `POST …/signal` (idempotent by key), `POST …/cancel` and
+  `GET …/waits`. Waiting clears the lease and never consumes an attempt;
+  resuming keeps the attempt count unchanged.
+- Approval decision wake path: approve resumes the bound run without an attempt
+  burn, refuse terminates it as `approval_refused`, and expiry wakes the run
+  with an expired decision. The runner parks `approval_required` results
+  instead of failing/retrying, and passes the preserved checkpoint plus resume
+  result to the executor.
+- Deterministic fake-clock tests for idempotent/duplicate signals, unknown and
+  expired signals, approval approve/refuse/expiry, cancellation while waiting,
+  and SIGKILL/restart resume with zero duplicate side effects.
 
 ## [Unreleased]
 
@@ -461,1079 +978,113 @@ quality pass across CLI, desktop and control plane.
 
 ### Added
 
-- `dirgha login --server <url> --token <token>` as the primary enterprise /
-  self-hosted control-plane sign-in (`--url` remains as an alias, conflicting
-  values are rejected), with next-step guidance after sign-in.
-- `GET /api/v1/openapi.json` on the control plane: a deterministic OpenAPI
-  3.1 description generated from the live route table, so integrators can
-  generate clients without reading server source.
-- `GET /api/v1/github/issues?repo=owner/name&state=open|closed|all` on the
-  control plane, reusing its existing GitHub token handling (pull requests
-  are filtered out; disconnected state is reported, never an error).
-- Desktop: a Notifications settings section (machine-local toggles for
-  approvals, task completion, errors and sound) and live hosted-message
-  quota in Usage settings when a control plane is connected.
-- Single-VM deployment kit under `deploy/compose/` (one container, named
-  volume, healthcheck) for integrators who do not need a cloud template.
-- Rewritten `docs/ARCHITECTURE.md`, decision records under `docs/adr/`, and
-  `docs/PROTOCOL.md` recording the desktop contract state honestly.
+- AppSec exploit/auth tester loop slice (`src/appsec/`): a `127.0.0.1` fixture
+  API with seeded auth, tenant-boundary, forwarded-header, and weak-token
+  weaknesses; deterministic probes; Lokahi policy/WASM gate enforcement with an
+  explicit allowlist plus plan-bound approval record for non-local targets; and
+  per-finding reproducible `node:test` files, hashed evidence without raw
+  secrets, receipts, and hash-chained audit entries. See
+  `docs/APPSEC-TESTER.md`.
+
+## [Unreleased]
+
+### Added
+
+- **On-call monitor loop (`dirgha monitor`):** deterministic ingestion of JSON
+  log lines, plain text logs, and JS/Python stack traces; PII/secret redaction
+  before any output; root-cause grouping with burst dedupe, occurrence counts,
+  first/last seen and severity inference; rule-based draft fix proposals staged
+  in isolated git worktrees with verification; approval record bound to the
+  proposal id and patch SHA-256; audit JSONL entries; explicit refusal to
+  auto-push with a git command allowlist; honest `no automated fix; diagnosis
+  only` state for unmatched root causes. Docs: `docs/ONCALL-MONITOR.md`.
+  Fixtures: `fixtures/monitor/`.
+
+### Verified
+
+- Targeted monitor module + CLI tests (18 tests), subcommand manifest
+  drift-guard/completion/flags tests (21 tests), and root
+  `tsc --noEmit -p tsconfig.json` pass.
+
+## [2.2.3] - 2026-12-19
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+
+- Desktop executor plug (`savvy.desktop`): `DesktopExecutor` contract
+  (`capabilities`, `observe`, `locate`, `act`, `readback` hook) with honest
+  optional-dependency probes for Windows UIA (`pywinauto`), macOS AX
+  (`pyobjc`), Linux AT-SPI and a `pyautogui` fallback; missing libraries or a
+  missing display report `available=False` with a reason. Includes
+  `AutoDesktopExecutor`, deterministic `FakeDesktopExecutor`, `DesktopRunner`
+  with hash-chained step/task receipts and the dry-run/live action-sequence
+  invariant (`diff_dry_live`), plus a 15-task fixture suite covering click,
+  type, key, scroll, drag, wait, observe, locate and read-back. Registered as
+  `desktop/*` built-ins in the plug registry.
+
+## [0.2.0] - 2026-12-19
+
+### Added
+
+- Python stdlib MCP stdio server (`savvy.mcp_server` / `savvy mcp`) with the same six dry-run
+  tools and JSON-RPC behavior as the Rust CLI; loopback client tests and CLI subcommand.
+- Final paper PDF compiled with Tectonic 0.17 (18 pages); public repository/PyPI wording and
+  arXiv bundle refreshed.
+
+## [0.1.1] - 2026-12-19
 
 ### Changed
 
-- CLI flag parsing is strict about unknown flags: an unrecognised `--flag`
-  no longer consumes the following token (usually the prompt). Known value
-  flags are enumerated from the commands that read them; unknown flags on
-  the prompt path warn on stderr and are ignored.
-- `scaffold`, `science` and `lab` now answer `--help` (every top-level verb
-  does).
+- README: centered Savvy banner, title and description; Research links; SubQ Savant 1.4
+  attribution and verification note.
+- Version metadata aligned across Python, Rust and extension manifests; no functional code
+  changes.
 
-### Fixed
-
-- Release WASM pin: `extensions/firefox-mv3/lokahi_gate.wasm` (and its plugin
-  copy) re-pinned to the reproducible build of current source
-  (`scripts/build-wasm-reproducible.sh`, sha256 `f2f33592…`). The demo policy
-  digest and receipt digest/chain head were re-baselined to match; every
-  demo verdict is unchanged. This blocked the 2.1.11 publish workflow, which
-  is why this patch release exists.
-- Desktop test runner dependencies (`vitest`, `jsdom`) are now declared, and
-  a desktop CI job runs typecheck, tests and the web build.
-
-## [2.1.11] - 2026-12-16
-
-Patch release.
+## [0.1.0] - 2026-12-17
 
 ### Added
 
-- Eval harness (`src/eval/`): strict JSON suite manifests, a sequential
-  runner with token/cost/wall-clock budgets, trajectory records persisted as
-  redacted JSON Lines and revalidated on read, reproducibility fingerprints,
-  report diffing, and a baseline-vs-candidate gate (`smoke`/`release`/`rsi`
-  presets) with exact McNemar statistics. `dirgha eval` exposes `run`,
-  `gate`, `report` and `replay`. Offline SWE-Bench Lite and Terminal-Bench
-  loaders/runners sit behind an injected executor; no benchmark results are
-  claimed. See `docs/eval-harness.md`.
-- Dirgha Lab: foundation contracts for protocols, experiments, observations,
-  outcomes and instrument capabilities; a lab compiler, digital twin and mock
-  runtime with deterministic traces and fault injection; signed campaign
-  evidence (HMAC/Ed25519 receipts) with an opt-in fail-closed physical-lab
-  module (stop/estop priority); an Opentrons shadow driver and a no-actuation
-  shadow workcell runner; simulated liquid-handler/plate-reader drivers,
-  thermostability assay QC and approval-gated supervised assay execution;
-  random/grid/kernel-UCB optimization with deterministic benchmarks and
-  budgeted campaign orchestration; the public `@dirgha/lab-sdk` and
-  `dirgha lab` CLI with an offline reference workcell; a driver conformance
-  kit with shared result validators; protocol-pack review/bundling with
-  SHA-256 reviews and driver certification records verifiable through a
-  local registry.
-- Mock billing provider for local development and CI
-  (`DIRGHA_BILLING_MOCK=1` plus a mock webhook secret): network-free checkout,
-  subscription and webhook flow with HMAC verification and bounded terms.
-  The real Stripe/Razorpay rails are unchanged; mock mode is disabled
-  whenever real provider credentials are configured and is not a payment path.
-- DeepSeek Harness (`dsh` 0.3) plugin refresh
-  (`plugins/dsh-plugin-dirgha`): current bundle manifest and hook contracts,
-  a package-local WASM gate, fail-closed tool decisions, and secret masking
-  in workflow steps without mutating host-owned messages.
-- `DEEPSEEK_BASE_URL` override for self-hosted DeepSeek-compatible gateways;
-  explicit provider configuration still wins.
-
-### Fixed
-
-- `dirgha login --provider=<id>` now resolves every registered provider
-  (including DeepSeek) through the canonical provider registry instead of a
-  stale subset map; provider key aliases store under the canonical name.
-- First-run setup handles closed/EOF input and invalid selections or keys
-  with actionable guidance instead of hanging; one-shot missing-key failures
-  point to `dirgha setup` and the zero-key `dirgha demo`.
-- Linux release blockers: the eval verifier is accounted for in the shell
-  budget with a documented trust boundary, timeout tests treat zombie
-  processes as exited, and supervisor startup verifies service identity
-  after a short stability window.
-- Governed CLI action contexts bind the SHA-256 digest of canonical tool
-  arguments instead of an all-zero placeholder.
-
-### Security & Hardening
-
-- Eval sandbox: git-archive materialization accepts only a full hex commit
-  id and removes symlinks that escape the destination; artifact verification
-  rejects hardlinked and oversized files; acceptance commands run with a
-  minimal environment and a process group that is killed on timeout.
-  Redaction covers additional token shapes, cookie headers, and bounded PEM
-  scans. The gate and statistics share one exact McNemar implementation.
-
-## [2.1.10] - 2026-12-10
-
-Staged candidate (publish pending founder decision). Highlights since 2.1.9:
-- `dirgha demo --offline` pilot pack: governed allow/deny/escalate/timeout
-  beats with canonical signed receipts, offline verification, tamper-by-name,
-  DSSE envelope, and proof-mapped claims (`demo --check`). Default pack goes
-  to a fresh OS temp directory; generated private keys are deleted on exit
-  unless `--keep-pack` is passed.
-- Evidence: truncation-detecting signed checkpoints, field-named tamper
-  errors, durable fsynced ledger appends, DSSE export/verification.
-- Stack: semantic version ranges, artifact content-digest verification,
-  enforced `refuseUnsigned`, real `stack up/status/down` lifecycle, and
-  `doctor --strict` refusal cases.
-- Control Plane `GET /api/v1/stack/health` with honest unknowns; Arniko as a
-  single-profile module adapter with complete scan evidence; support bundle
-  command with redacted diagnostics.
-- Performance: lazy subcommand loading (barrel-exposed verbs 60–90% faster
-  median in local before/after measurements on a loaded host).
-
-### Verified
-- 2.1.8 publish attempt failed in CI on a fresh-checkout test dependency
-  (`marked`); fixed and published as 2.1.9 (all release jobs green).
-- This candidate: Linux full suite and build recorded in the program
-  evidence (see `swarm/2026-12-10-gap-closure/` in the project brain).
-
-## [2.1.7] - 2026-12-05
-
-Bounded auto-refresh for the desktop agent inbox panel: configurable
-polling (5s/15s/60s/off) over the existing CLI transport, visible-only
-and single-flight, exponential backoff on failure, merge-by-id preserving
-scroll and drafts, and a persistent last-successful-refresh timestamp so
-staleness is always visible. Push/SSE remains a named non-goal.
-
-### Verified
-- Clean merge onto the 2.1.6 line (no conflicts); v2.1.6 tag unmoved.
-- Desktop suite 588 passed; root mailbox/DAG/A2A suites green; typecheck and lint 0.
-- Offline demo receipt digest unchanged by the merge (`84f4b287…`).
-
-## [2.1.6] - 2026-12-05
-
-Desktop agent inbox panel: manage the inter-session mailbox and agent tasks
-from the desktop app — inbox listing, task lifecycle states, send and task
-transitions over the existing CLI mailbox (argv-array spawn, no shell), with
-truthful empty/error states when the CLI is missing or its output is malformed.
-
-### Verified
-- Clean merge onto the 2.1.5 line (no conflicts, stop list empty); v2.1.5 tag unmoved.
-- Desktop suite 570 passed; root focused suites (mailbox/dag/a2a) green; cargo check exit 0.
-- Offline demo receipt digest unchanged by the merge (`84f4b287…`).
-
-## [2.1.5] - 2026-12-05
-
-Integration release staging every verified branch onto the 2.1.4 line:
-offline demo proof (`dirgha demo`: gate refusal, signed receipt, tamper
-failure), GPU job routing behind the five-check admission gate with per-job
-receipts and partial receipts on preemption, Tinker fine-tuning recipes
-with receipts (fake provider only — no trainer shipped), teleop provenance
-verifier (unsigned video can never verdict `autonomous`), durable
-inter-session mailbox with DAG ask steps, Agent Card + task lifecycle,
-one cloud image for AWS/Azure/GCP, and the self-contained built-CLI test
-harness.
-
-### Verified
-- Control-plane suite 416/416 from a fresh archive (409 baseline + 7 deploy-env), 0 failures, 0 skips.
-- Full offline suite 1,489 passed; pilot suites green; demo receipt digest unchanged by integration (`84f4b287…`).
-- GPU 16, Tinker 12, teleop 16, mailbox/a2a/DAG suites green; typecheck and lint 0.
-
-## [2.1.4] - 2026-12-05
-
-Pilot OS for the control plane, built as a reviewed chain and merged as one
-branch. `88a66e4` intake, qualification, proposal/SOW, signing handoff,
-onboarding, gated delivery, public status and an admin queue; `a0f259d` intake
-idempotency, rate limits with no PII in the 429, idempotent migration, immutable
-stage audit and cursor pagination; `ae39c80` owner/admin transitions, viewer
-read-only, admin-only JSONL audit export and dry-run-first retention; `2b13d35`
-deterministic escaped SOW render in Markdown and HTML, immutable once sent,
-revisions as new versions with a document hash; `21e8f3c` delivery runs
-(`queued -> running -> review -> closed`, `blocked` explicit) where a start
-needs a signed proposal and an approval record and a close needs an evidence
-bundle and a review note; `1650054` pilot-only metrics with no record leakage,
-pseudonymous lifecycle events, verified backup/restore that refuses a truncated
-or older backup, and `docs/pilot-operations.md`.
-
-### Verified
-- 57 of 57 pilot tests and typecheck 0 on the merged tree; the module contains
-  no send, billing or e-sign call site.
-- The full suite additionally has 13 environment failures (ACP, demo and e2e
-  need a built `dist/safety` CLI) that reproduce on the untouched base.
-
-## [2.1.3] - 2026-12-04
-
-Patch release after independent verification rejected v2.1.2 documentation facts. dirgha-M2-readme fixes the documentation facts the independent verifier rejected: README test total and stale product-version list, a changelog citation absent from the tag history, and a tool-count claim. The previous tag remains in history.
-
-## [2.1.2] - 2026-12-04
-
-One release for the 2026-12-04 integration: hosted Razorpay subscriptions with
-refund-safe entitlements (`9e7c663`), control-plane health and contact intake,
-a CLI that refuses an unbuilt checkout instead of exiting zero silently, and
-upgraded tar/crypto dependencies.
-
-### Fixed
-- CLI no longer exits 0 silently when the checkout is unbuilt.
-### Added
-- Hosted subscription billing with signed webhooks, deduplication and daily
-  provider reconciliation; local grace is cleared when the provider reports an
-  already-ended period.
-- Control-plane health and contact routes.
-
-All notable changes are tracked here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); we use [Semantic Versioning](https://semver.org/).
-
-## [2.0.4] - 2026-12-02
-
-Releases the self-hostable control plane, the Lokahi-gated MCP client and ACP agent hosting, session
-import, and the team layer, on top of 2.0.3's host-scoped execution. The npm package name and scope
-are unchanged (`@dirgha/code`).
-
-### Added
-- **Self-hostable control plane (`packages/control-plane`):** scrypt passwords, cookie sessions with
-  CSRF, workspaces, `drg_live_` API tokens, generic OIDC single sign-on, Lokahi policy manifests,
-  human approvals, a trace ledger with an independent verifier, and Arniko evidence ingest (SARIF,
-  CycloneDX, OpenVEX, CSAF).
-- **MCP client with risk-gated tool calls**, a server registry with sealed environments, and an MCP
-  server allowlist enforced at import time.
-- **ACP agent hosting behind the Lokahi approval gate**, so an external agent's actions are gated and
-  receipted like any other tool call.
-- **Session import** for on-disk Claude Code, Codex and OpenCode sessions (`dirgha import`).
-- **Team layer:** run records, shares, invites, seats (community 5, pilot 10, team 25, enterprise
-  unlimited), approval routing and comments, with a published wire contract and an end-to-end demo.
-- **Desktop control-plane cockpit:** trace verification, a 45-second approval drawer, and side-by-side
-  diffs.
-
-### Security
-- **AES-GCM authentication tags are pinned to 16 bytes**, so a truncated tag is rejected.
-- **`child_process` uses argv spawning instead of a shell** for non-literal commands.
-- **MCP environments are sealed**, approvals are single-use, OIDC state is replay-checked, and file
-  access is RBAC-checked.
-- Trailing-dot secret paths are refused, npm CVEs are patched, and the OpenCode bridge redacts SSE
-  secrets.
-
-### Fixed
-- Removed the phantom unpublished `@dirgha/sdk` placeholder and every reference to it.
-- `arniko-audit` enumerates a held directory handle portably, without rebinding by pathname.
-- Windows private-path ownership accepts the token-owner SID, so an elevated token no longer rejects
-  the files it has just hardened.
-- `dirgha-hostd` tests opt into the documented non-Windows plaintext key posture, so the Rust suite
-  passes on Linux as well as Windows.
-- A missed `/api` route answers 404 JSON, never the SPA shell.
-
-## [2.0.3] - 2026-11-28
-
-Public suite release advancing cleanly past the 2026-11-23 `2.0.2` public changelog note. Adds end-to-end host-scoped execution with Noise XX dial-out transport, per-host anchored ledger segments, strict audit writes, and public-tree hygiene.
-
-### Added
-- **Host identity, `hostd` action server, and offline receipt verification (`crates/dirgha-core`, `crates/dirgha-hostd`, `src/tools/host-exec.ts`, `docs/host-exec.md`):** Hosts are identified by Ed25519 key fingerprint; `hostd` seals K1 via DPAPI on Windows (refusing plaintext off-Windows without explicit `DIRGHA_HOSTD_ALLOW_PLAINTEXT_KEY=1`), records containment tier inside the hashed receipt, and fsyncs receipts before returning observations.
-- **Host-scoped approval domains and single-use grants (`crates/lokahi-gate`):** Generalizes `approval_domain` to `host:<host_id>`, introduces `HostPolicy` (`Any` / `Only([...])`) with default refusal (`HOST-SCOPE-NO-RULE`) and single-use `HostGrant` redemption checked before payload parsing.
-- **Per-host anchored ledger segments:** Each host signs its own segment head; the orchestrator anchors ordered heads so a withheld, relabelled, or reordered segment fails verification (`ANCHORED_SEGMENT_MISSING`).
-- **Host-bound fleet scheduling (`src/fleet/`):** Tasks bound to a host dispatch exclusively through `host_exec` with no local fallback or migration; unreachable hosts go terminal as `lost`.
-- **Dial-out Noise XX transport and opaque relay (`crates/dirgha-channel`, `crates/dirgha-relay`, `docs/host-transport.md`):** `hostd` opens no inbound listening socket, pairs on an out-of-band human-readable four-group fingerprint, refuses unpaired hosts before parsing, and routes ciphertext through a keyless slot relay.
-- **Strict fail-closed audit sink (`src/audit/writer.ts`, `SAL-212`):** `appendAuditStrict` rejects on directory/write failure for callers requiring strict audit persistence.
-
-### Security & Hygiene
-- **Removed private deployment manifests and internal infrastructure configs from the public tree** (folding in PR `#98`): removed `docker-compose.private-stack.yml`, `deploy/k8s/`, `infra/helm/`, `infra/terraform/`, and `results/gateway-latency-benchmark.json`, added them to `.gitignore`, and dropped `deploy/` from the npm package file list.
-- **Local CI alignment:** Updated `.forgejo/workflows/linux-ci.yml` and mirrored to `.gitea/workflows/linux-ci.yml` (`runs-on: ubuntu-latest`) for self-hosted Linux verification.
-
-### Known Limits (Tracked Post-2.0.3)
-- Relay client authentication (`SAL-222`), K1/K2 key rotation, session recording, and concurrent in-flight actions per host remain tracked for upcoming milestones.
-- Cluster `step_forward` remains prototype-only; MuJoCo robotics runs in simulation.
-
-## [2.0.2] - 2026-11-26
-
-Release candidate focused on the local coding agent, approvals, signed audit, scanning, documentation, and installation. Experimental suite tracks are excluded from the supported RC scope.
-
-### Added
-- Plugin catalog and host-owned permission gateway in the app server: `plugins/list`, `plugins/add`, `plugins/set-enabled` and `plugins/remove` now answer from `plugin.toml` manifests; enabled state, linked directories and per-action authorization (`PluginCatalog.authorize` over `triggers` and `safety_mapping` tiers) live server-side in a state file plugins cannot write.
-- Desktop sidecar (`app_server/`): stdio JSON-RPC 2.0 server speaking the desktop contract (`initialize` handshake, `artifact/list`, `artifact/read`) with a versioned artifact store — one version directory per write, per-attempt history, base64 binary reads and 128 KiB truncation (`app_server/server.py`).
-- Progressive artifact streaming: `artifact/read` accepts an offset so the desktop renders large artifacts incrementally.
-- Workflow runs over the sidecar (`app_server/workflow.py`): `workflow/start` walks the paper2code stages, writes the deliverable through the versioned store, and emits `workflow.started`, `workflow.updated`, `artifact.created` and `workflow.completed` notifications as full `Event` envelopes (`eventId`, monotonic `sequence`, `type`, thread id) so the desktop's existing subscription reduces them without desktop changes.
-- Kernel gate verification inside workflow stages: stages call `dirgha_gate_check` against the built Rust kernel binary (`dirgha-native-host`) and record real Lokahi verdicts (with trace ids) in the checkpoint and the deliverable document; runs still complete offline when the binary is absent.
-- Sandboxed artifact preview in the desktop (`desktop/src/features/inspector/ArtifactPreview.tsx`): in-place render with a source toggle, copy and download.
-- Standardized TypeScript gateway routing (`dirgha gateway` and `dirgha proxy` explicitly launch the TypeScript implementation).
-- Graceful rejection of raw experimental Rust gateway proxy with actionable guidance.
-- Clean JSON 413 payload limit enforcement for oversized client requests.
-- Test fixture isolation in `crates/native-host` avoiding state collision with user workspace files.
-- Hardened vault storage with origin binding and approval checks.
-- Durable signed Gateway append intent and external signed high-water checkpoint. An interrupted append can recommit only the exact journaled record and only from its verified base tip; arbitrary or rolled-back ledger prefixes are rejected.
-- Windows verified-handle helper for Gateway audit append, truncate, deletion, ACL restriction, and process-start identity. The helper opens without reparse traversal, verifies final paths, returns volume/file identity, and uses absolute paths.
-- Gateway audit regressions for malformed and stale intents, unjournaled extensions, signing-key substitution, post-helper pathname replacement, process-id reuse, concurrent appenders, torn-prefix recovery, rollback, and workspace relocation.
-- Native cockpit overlapping-client regression covering an authenticated request while another client holds incomplete headers.
-- Scanner and DTrack containment regressions for linked paths, inherited ACEs, attacker-writable ancestors, executable identity, descendant cleanup, ACLs, and handle substitution.
-- Robotics sidecar regressions for replay escaping, script-safe JSON, CSP nonces, bounded evaluation, finite-state validation, and non-overwriting replay output.
-
-### Security & Hardening
-- Supersedes 2.0.1 refusal-event injection: denied, malformed, incomplete, and approval-required tool calls are withheld, and affected streams fail closed instead of forwarding executable refusal payloads.
-- Rejects OpenAI and Anthropic parser differentials, conflicting argument aliases, multiple choices, legacy function calls, and unsupported multi-completion requests; duplicate envelope keys and tool arguments are canonicalized before forwarding.
-- Bounds buffered SSE data and tool arguments, preserves downstream backpressure, and handles upstream errors and premature closes.
-- Revalidates the complete signed Gateway audit chain before every append, rejects legacy or noncanonical ledgers, detects rollback below an external signed checkpoint, and serializes writers across processes.
-- Publishes the normal audit tip before the signed high-water tip; committed-intent recovery republishes both before cleanup.
-- Writes complete cross-process audit locks to a temporary file, flushes them, and publishes with a hard link so a crash cannot expose a zero-byte live lock.
-- Compares lock file device, inode, size, and modification time without relying on Windows change time, which changes during ACL edits.
-- Protects Gateway signing keys from tool access and hardens private files with current-user/SYSTEM-only protected Windows ACLs.
-- Creates private files with exact protected descriptors, verifies the ACL before and after plaintext writes, publishes through `MoveFileEx` with write-through, and verifies the final target.
-- Validates localhost Host headers and browser Origins before injecting provider credentials; every non-loopback Gateway bind requires authentication before request-body consumption.
-- Rejects Lokahi modules without an allocator and refuses `requiresApproval` decisions unless auto-approval is enabled or the agent loop supplies a one-shot grant after approval.
-- Firefox ribbon-only and partial approvals no longer authorize non-GET actions; complete native signed approval fields are forwarded to Rust, which remains authoritative.
-- TUI and agent-loop empty, unrecognized, denied, EOF, and hangup responses fail closed; TTY cleanup restores raw mode and removes listeners; mode-block regressions match execution events by call id.
-- Packaged dsh WASM lookup is module-relative and fails closed for missing, corrupt, incomplete, throwing, invalid-memory, and unknown-verdict inputs.
-- Rust audit V3 binds the tool name, canonical action digest, safety class, approval nonce, verdict, sequence, previous hash, content hash, public key, and signature; external trust anchors, workspace identity, replay rejection, and rollback detection are enforced.
-- DTrack private-key reads are bound to retained file handles, normalized final paths, Windows volume/file identity, handle-relative Unix traversal, and effective-user ownership. Same-user open-handle mutation and post-validation replacement remain known residuals.
-- External scanner resolution requires trusted executable identity, trusted directory ancestry, safe Windows ACL semantics, workspace-confined roots, bounded output, and descendant cleanup through Windows Job Objects or Unix process groups.
-- Native host scans are workspace-confined and bounded; forged DOM certification is disabled; SAT trusted keys must remain outside the workspace; HTTP framing is strict and authenticated before body consumption.
-- Native CSAF/VEX generation requires an existing Ed25519 seed outside the workspace, accepts caller-supplied VEX statements, emits all ten workspace components including `dirgha-cluster`, and makes no default vulnerability claims.
-- Native self-test scope is reported as `focused-native-runtime-self-test` with `cluster_crate_exercised: false`.
-- OpenRouter provider credentials are removed from process arguments and passed through private curl configuration on stdin; control characters are rejected and diagnostics are redacted.
-- Native cockpit uses bounded concurrent connection workers and performs request parsing and response writes outside the shared daemon lock. The native Gateway listener remains sequential.
-
-### Changed
-- Windows audit helper compilation now invokes the installed .NET Framework `csc.exe` directly instead of PowerShell `Add-Type`. This removed the observed 30-second compiler timeout, but the focused Windows audit smoke still took 129.9 seconds because audit ACL/private-file setup continues to launch PowerShell.
-- The Gateway audit test timeout is 300 seconds so the current Windows implementation can complete; it must be reduced after latency remediation.
-- The audit Windows helper validates the caller-supplied canonical ledger path once and reuses that absolute path for helper operations.
-- Temporary audit timing instrumentation has been removed from the test suite.
-
-### Fixed
-- The policy engine now marks `exec` (not only `delete`) as S2-critical when calling the Lokahi gate, matching `src/gateway/interceptor.ts`.
-- Replaced the deprecated `url.parse()` in `src/gateway/server.ts` with the WHATWG `URL` constructor (Node DEP0169).
-- Aligned package, gateway health, crypto, bridge, Cargo, desktop, and dsh plugin metadata to 2.0.2.
-- Fixed Gateway audit high-water validation to treat the tip and high-water files as siblings, preventing `ENOTDIR` failures on Unix.
-- Restored the mandatory allocator in Lokahi verdict test fixtures while preserving fail-closed coverage for modules that omit it.
-- Removed dangling source-map references from packaged JavaScript and repaired packaged documentation links.
-- Stabilized the cluster worker-ring test by binding its listener before spawning the server, removing a Linux `ECONNREFUSED` startup race.
-- Corrected audit-ledger regressions to isolate the missing-file race and verify exact torn-prefix recovery without weakening rollback or tamper checks.
-- Removed unsupported fixed-latency claims and corrected experimental cluster/Kubernetes wording and release metadata.
-- Fixed process timeouts and atomic file locking on Windows NTFS keystore renames.
-- Fixed LSP dynamic module import timeouts by statically resolving built-in tools.
-- Corrected Windows security-descriptor length calculation, protected-DACL application, descriptor allocation ownership, and C# `out` identity returns in the audit handle helper.
-- Corrected audit helper handling of `ERROR_SUCCESS` descriptors and treats error 122 as a fail-closed race rather than a size-query protocol.
-- Binds post-helper bytes to the same `stat` identity object used for comparison, preventing pathname substitution from authorizing another file.
-- Re-queries external process-start identities instead of caching them indefinitely, preventing stale lock ownership after PID reuse; only the current process's immutable start identity is cached.
-- Prevents a stale append intent from recommissioning a rolled-back prefix after a later signed high-water tip has committed.
-- Corrects Windows scanner inheritance flags and separates direct-entry, child-replacement, file, directory, and ancestor mutation masks.
-- Caps robotics replay evaluation, escapes HTML, uses script-safe JSON and per-replay CSP nonces, validates finite-state output, and refuses to overwrite existing replay output.
-
-### Scope
-- Supported RC scope: local coding agent, approvals, signed audit, scanning, documentation, and installation.
-- The RC release gate is Linux-first; Windows TypeScript audit and coverage are not a supported-platform claim.
-- Gateway is loopback-default; non-loopback availability is not a release claim.
-- Firefox native messaging, cluster, GPU market, robotics, desktop packaging, and enterprise deployment remain experimental or outside the supported RC scope.
-- Arniko and Abundance require separate release decisions and evidence.
-
-## [2.0.1] - 2026-11-22
-
-Enterprise Agent Gateway SSE streaming interceptor, Claude Opus-hardened multi-tool isolation, and tamper-evident Ed25519-signed audit ledger.
-
-### Added
-- Enterprise SSE streaming reverse proxy interceptor (`src/gateway/streaming.ts`) supporting OpenAI and Anthropic protocol streams.
-- Streaming passthrough for benign text content with buffered interception of model tool calls.
-- Schema-compliant refusal event injection (`[Lokahi GATE REFUSAL]`) into active client streams on policy violations.
-- Tamper-evident append-only cryptographic audit ledger with Ed25519 signatures and SHA-256 hash chaining.
-- Persistent ledger chain initialization across gateway restarts (`ensureLedgerInitialized`).
-
-### Security & Hardening
-- Claude Opus 5.5 red-team remediation: eliminated parser differential and SSE reassembly bypasses.
-- Multi-tool concurrency isolation: block-indexed `Map<number, ActiveAnthropicToolBlock>` preventing race conditions on interleaved Anthropic streaming tool calls.
-- Strict fail-closed policy: malformed or unparsable JSON tool argument deltas immediately trigger rejection.
-- Shell tokenizer AST hardening against command chaining and flag obfuscation.
-
-## [2.0.0] - 2026-11-20
-
-Dirgha 2.0: one harness for coding agents and robot simulation, now Apache-2.0.
-
-### Added
-- Rust kernel `dirgha-native-host` (about 1 MB) serving 24 MCP tools over stdio, browser native messaging and a local HTTP cockpit.
-- WebAssembly action gate built from `crates/lokahi-gate`; the TypeScript CLI refuses tool calls when the gate is missing or fails.
-- MuJoCo evaluation sidecar with seeded rollouts, failure classification and HTML replay.
-- Firefox MV3 extension that runs the gate in the browser.
-
-### Security
-- Cockpit API requires a bearer token and sends no cross-origin headers.
-- Physical (S2) actions require an Ed25519 signature from a configured approver.
-- Ledger keys are random; verification uses a trusted public key.
-
-### Changed
-- Licence: Apache-2.0 from 2.0 onwards. 1.x releases keep FSL-1.1-MIT.
-- Robotics and hardware tools that do not call real services are labelled `Demo:` and return `"simulated": true`.
-
-### Removed
-- The GPU marketplace and Bucky client.
-
-## [1.42.3] — 2026-04-25
-
-### Bug Fixes
-
-* **tui:** input border flicker on mobile — replaced full `borderStyle="single"` box with thin top-only separator, gated behind `isSmallTerminal()`; removed hard-coded `width={cols}` on InputBox (`src/tui/ink/components/InputBox.tsx`)
-* **tui:** gap between messages and input bar — `flexGrow={1}` on live transcript area anchors InputBox to bottom (`src/tui/ink/App.tsx`)
-* **docs:** agent guidance for long-running shell commands — `nohup` + poll pattern documented at `docs/agents/long-running-commands.md`
-
-## [1.25.0] — 2026-05-11
-
-### Features
-
-* **providers:** DirghaProvider — sign in once with `dirgha login` and use configured OpenRouter models without managing an API key ([source](https://github.com/Dirgha-AI/dirgha/blob/main/src/providers/dirgha.ts))
-* **cli:** cold-start wizard blocks on unconfigured installs and guides user through login or BYOK setup (`first-run.ts`, `wizard.ts`, `setup.ts`)
-
-### Bug Fixes
-
-* **tui:** mobile jitter — `isSmallTerminal()` now re-evaluates on SIGWINCH instead of caching at startup; flush floor auto-adapts to 200ms, spinner to 200ms, statusbar tick to 3s on terminals <80 cols or <30 rows
-* **tui:** SIGWINCH debounced in `index.ts` — phone rotation no longer triggers immediate full Ink repaint, debounced by `minFlushMs()`
-* **tui:** `use-elapsed` interval now uses `statusbarTickMs()` instead of hardcoded 1000ms; restarts on resize
-* **tui:** tool lifecycle events (`toolcall_start/end`, `tool_exec_start/end`) batched through microtask queue — 4 repaints per tool call reduced to 1
-* **tui:** adaptive backpressure — `flushDelay()` raises floor automatically when actual frame render time exceeds `minFlushMs() × 1.5` (EMA smoothed, 500ms cap)
-* **providers:** `deepseek/` prefix routes to native DeepSeek direct API (not NVIDIA NIM) — flash model no longer hangs
-* **providers:** `ring-2.6-1t:free` replaces retired `ling-2.6-1t:free` across fallback chain, E2E tests, and CI judge fleet
-
-## [1.23.0](https://github.com/Dirgha-AI/dirgha-code/compare/v1.22.0...v1.23.0) (2026-05-08)
-
-
-### Features
-
-* 10/10 polish — collapsible thinking, theme consistency, syntax highlighting, stream spinner ([e47e687](https://github.com/Dirgha-AI/dirgha-code/commit/e47e687108959823462e8999796a4178c11c8eee))
-* dirgha-self-test — 9-test regression suite against live API ([eed2b95](https://github.com/Dirgha-AI/dirgha-code/commit/eed2b95845aa4aaca01260ccdb087cd59aa86ec5))
-* dirgha-self-test — comprehensive live API regression suite ([9087b64](https://github.com/Dirgha-AI/dirgha-code/commit/9087b645713aa31e17d3772c911b2945abf85624))
-* **embeddings:** local Xenova + remote HTTP adapters ([#68](https://github.com/Dirgha-AI/dirgha-code/issues/68)) ([9f557c1](https://github.com/Dirgha-AI/dirgha-code/commit/9f557c10459cfe43a8f00c61ebc44e22fd009ddd))
-* fleet --template &lt;name&gt; wires TEAM_TEMPLATES into runFleet() — skip LLM ([6f88fd3](https://github.com/Dirgha-AI/dirgha-code/commit/6f88fd3f3609522d377ba15e261311d16e9bba82))
-* Gemini CLI-style thinking — always visible bubble, summary+body ([8e0c6bc](https://github.com/Dirgha-AI/dirgha-code/commit/8e0c6bc85e744107298ea86a6a9907eb9e369910))
-* github tool + shell PTY streaming ([3f3adf2](https://github.com/Dirgha-AI/dirgha-code/commit/3f3adf27a10a7ba69cea5401c276b9b9fb1b688e))
-* push CLI audit entries to gateway at turn-end ([13e83d4](https://github.com/Dirgha-AI/dirgha-code/commit/13e83d409665188b7db768090a601d0661599208))
-* **safety:** explicit /sandbox mode + Ink picker + 20 regression tests ([6aac42c](https://github.com/Dirgha-AI/dirgha-code/commit/6aac42c1ebda69ed4878a93520dc44a8951cd275))
-* **state:** graph_nodes + graph_edges + graph_neighbors + graph_traverse tools ([#66](https://github.com/Dirgha-AI/dirgha-code/issues/66)) ([59bebba](https://github.com/Dirgha-AI/dirgha-code/commit/59bebba7eb938f4f0fd4a34ec8fa37c16f534762))
-* **state:** markdown memory/KB → SQLite-backed index + db_workspace_info tool ([#69](https://github.com/Dirgha-AI/dirgha-code/issues/69)) ([b35a296](https://github.com/Dirgha-AI/dirgha-code/commit/b35a296be51227dc866711676166a9b16b666e5b))
-* **state:** single-transaction API across relational + FTS + vector + graph ([#67](https://github.com/Dirgha-AI/dirgha-code/issues/67)) ([f098705](https://github.com/Dirgha-AI/dirgha-code/commit/f0987054595179c417ef7390aac9aa9b804d1dea))
-* **state:** sqlite-vec extension + embeddings virtual table + kb_search tool ([#65](https://github.com/Dirgha-AI/dirgha-code/issues/65)) ([4939c35](https://github.com/Dirgha-AI/dirgha-code/commit/4939c351c1639ac4dc018db68953d0b95b7b493c))
-* **tui:** LLM-emitted session title on first response ([bd4906d](https://github.com/Dirgha-AI/dirgha-code/commit/bd4906d6fdbc133442a553d66b280d354beba7f3))
-* v1.20.26 — security hardening + fleet templates + config locking ([6f88fd3](https://github.com/Dirgha-AI/dirgha-code/commit/6f88fd3f3609522d377ba15e261311d16e9bba82))
-
-
-### Bug Fixes
-
-* add git to WRITE_TOOLS, default-block browser without explicit action ([36c482c](https://github.com/Dirgha-AI/dirgha-code/commit/36c482ce79b0d32bb122a667defc69853afa3d61))
-* advisory lockfile around config read+merge+write (10-retry, stale steal). ([6f88fd3](https://github.com/Dirgha-AI/dirgha-code/commit/6f88fd3f3609522d377ba15e261311d16e9bba82))
-* **audit:** tail exits cleanly in non-TTY context ([5f084ff](https://github.com/Dirgha-AI/dirgha-code/commit/5f084ff32508000d16510d161fd0e54beb32c6fd))
-* **ci:** remove vite override to eliminate rolldown native binding failure ([8b7713f](https://github.com/Dirgha-AI/dirgha-code/commit/8b7713f8abe0bd8cb9208a9bccbd243fda1bf425))
-* **cli:** YOLO mode interactive env propagation + jitter stability test harness ([6a5aec0](https://github.com/Dirgha-AI/dirgha-code/commit/6a5aec038e17a5cc9c913a6045a967788f939789))
-* **doctor:** cwd-independent playwright probe + singleton memory probe ([21bc276](https://github.com/Dirgha-AI/dirgha-code/commit/21bc276c753b7bdd6d236a7301a681c258461072))
-* **doctor:** legacy doctor-probe-&lt;ts&gt; sweep + --strict exit gate ([9bc6cf9](https://github.com/Dirgha-AI/dirgha-code/commit/9bc6cf9a88bf6529bac294c5117aea13eea97977))
-* **failover:** demote MiniMax-M2.7 + Llama-4-Maverick from auto-pick ([5c0dc1e](https://github.com/Dirgha-AI/dirgha-code/commit/5c0dc1e9bbdeb3629a46207e9178805998cb9747))
-* **kernel:** race tool.execute against ctx.signal — ESC aborts within ~50ms ([48e512a](https://github.com/Dirgha-AI/dirgha-code/commit/48e512ab94cf46136d10fc91a0ea9568ba73cb4e))
-* **memory:** slugify single-arg `memory add` + fix terminology ([6b5a1d2](https://github.com/Dirgha-AI/dirgha-code/commit/6b5a1d296056a55410cf6a21d2496d4b38394691))
-* **providers:** tighten total request timeout from 5min to 90s ([704d97c](https://github.com/Dirgha-AI/dirgha-code/commit/704d97c1094aceacfb215ff084e24654050c88ac))
-* publish uses NODE_AUTH_TOKEN instead of OIDC trusted publisher ([b69eddc](https://github.com/Dirgha-AI/dirgha-code/commit/b69eddc6db09bfee5fa05b8a82213d768b2d008f))
-* remove unused vars — unblock CI lint gate ([4e6d35f](https://github.com/Dirgha-AI/dirgha-code/commit/4e6d35f2d7590f6cdfd6c76dfff10b901844b059))
-* resolve all 8 CLI offline test failures ([4de18cb](https://github.com/Dirgha-AI/dirgha-code/commit/4de18cbfbeeb437b397ad9cd3ee3101c2e46e777))
-* skip vendor builds gracefully when SHA is PENDING ([5fd2d51](https://github.com/Dirgha-AI/dirgha-code/commit/5fd2d51c0ead562c301597b0b839ed646395a17d))
-* **smoke:** repair nightly Provider Smoke matrix ([a59469f](https://github.com/Dirgha-AI/dirgha-code/commit/a59469f42ca81948cc95803f0d6d1352a187e141))
-* **state:** migrate legacy messages/sessions schema on open ([3b307b7](https://github.com/Dirgha-AI/dirgha-code/commit/3b307b79492cab4c39a681d08078de9b9452a1ca))
-* **state:** use createRequire for better-sqlite3 in ESM context ([01b3652](https://github.com/Dirgha-AI/dirgha-code/commit/01b3652d7f0106e27d629d3889323dd4a2035c06))
-* suppress flicker detector false-positives during TUI startup (first 5 frames) ([634dfd1](https://github.com/Dirgha-AI/dirgha-code/commit/634dfd1f64e6f347a7e4ae55a4e55d6d6ee9469e))
-* sync package.json to v1.20.25 ([49d209c](https://github.com/Dirgha-AI/dirgha-code/commit/49d209c41da659fd5a4a361041b557a00cd74605))
-* ThinkingBlock palette.colors.border type error ([53ba9b6](https://github.com/Dirgha-AI/dirgha-code/commit/53ba9b6f405a900e820312e573333e8e90d5d2a3))
-* **tui+kernel:** logo re-emit flicker + TTFT retry storm ([4dc8448](https://github.com/Dirgha-AI/dirgha-code/commit/4dc8448eb9343baf3e996a0ade05f44e0ec5075a))
-* **tui:** default alt buffer off + emit OSC terminal title ([1f7dbb4](https://github.com/Dirgha-AI/dirgha-code/commit/1f7dbb41ac8eb4fbfad5b0a8ec5f8ab2f0a68336))
-* **tui:** eliminate logo flicker and layout instability ([82d8d8f](https://github.com/Dirgha-AI/dirgha-code/commit/82d8d8f1c8142149117892573dde7ce2629048a0))
-* **tui:** reliable ESC/Ctrl-C abort + reduced tool-progress flicker ([9fb8998](https://github.com/Dirgha-AI/dirgha-code/commit/9fb89982a72fca10852fcf3e362ce1ac53823368))
-* **tui:** stop 1Hz body pulse from idle ToolBox elapsed subscriptions ([c734d97](https://github.com/Dirgha-AI/dirgha-code/commit/c734d976b0cf5953518b19d74148ef19d6fe04de))
-* **tui:** upgrade ink 5→7 + react 18→19 for synchronized output (DECSET 2026) ([cf9eb4f](https://github.com/Dirgha-AI/dirgha-code/commit/cf9eb4f3beb50ac7517c6aa4b10114b3c6b6739c))
-* **tui:** warming-up hint after 5s on slow free-tier first-token ([3670adb](https://github.com/Dirgha-AI/dirgha-code/commit/3670adba78a811f0f0270a88b8cc0e64a4f14db1))
-* unused variable + undefined reference in compaction.ts ([e45d6f1](https://github.com/Dirgha-AI/dirgha-code/commit/e45d6f140f3a8f4827d49af72c88cdce750ec5c2))
-* update bug-regression expectations for mode enforcement ([c032a0e](https://github.com/Dirgha-AI/dirgha-code/commit/c032a0ebe405494925cd6b97028c60aad061f956))
-* UX scorer non-blocking — recording infra broken in CI (0 chars captured) ([aee9678](https://github.com/Dirgha-AI/dirgha-code/commit/aee96780f76fc616ac4cb33aed8601cf968f4d69))
-
-## [1.22.0](https://github.com/Dirgha-AI/dirgha-code/compare/v1.21.0...v1.22.0) (2026-05-08)
-
-
-### Features
-
-* 10/10 polish — collapsible thinking, theme consistency, syntax highlighting, stream spinner ([e47e687](https://github.com/Dirgha-AI/dirgha-code/commit/e47e687108959823462e8999796a4178c11c8eee))
-* dirgha-self-test — 9-test regression suite against live API ([eed2b95](https://github.com/Dirgha-AI/dirgha-code/commit/eed2b95845aa4aaca01260ccdb087cd59aa86ec5))
-* dirgha-self-test — comprehensive live API regression suite ([9087b64](https://github.com/Dirgha-AI/dirgha-code/commit/9087b645713aa31e17d3772c911b2945abf85624))
-* fleet --template &lt;name&gt; wires TEAM_TEMPLATES into runFleet() — skip LLM ([6f88fd3](https://github.com/Dirgha-AI/dirgha-code/commit/6f88fd3f3609522d377ba15e261311d16e9bba82))
-* Gemini CLI-style thinking — always visible bubble, summary+body ([8e0c6bc](https://github.com/Dirgha-AI/dirgha-code/commit/8e0c6bc85e744107298ea86a6a9907eb9e369910))
-* github tool + shell PTY streaming ([3f3adf2](https://github.com/Dirgha-AI/dirgha-code/commit/3f3adf27a10a7ba69cea5401c276b9b9fb1b688e))
-* push CLI audit entries to gateway at turn-end ([13e83d4](https://github.com/Dirgha-AI/dirgha-code/commit/13e83d409665188b7db768090a601d0661599208))
-* Sprint 4-5 — virtualized transcript, flicker detector, render metrics, InputBox cleanup, Date.now fix, compaction thinking, DB telemetry ([b66803d](https://github.com/Dirgha-AI/dirgha-code/commit/b66803db2400506f8b8ffe28b4a64b903506d224))
-* **tui:** LLM-emitted session title on first response ([bd4906d](https://github.com/Dirgha-AI/dirgha-code/commit/bd4906d6fdbc133442a553d66b280d354beba7f3))
-* v1.20.26 — security hardening + fleet templates + config locking ([6f88fd3](https://github.com/Dirgha-AI/dirgha-code/commit/6f88fd3f3609522d377ba15e261311d16e9bba82))
-
-
-### Bug Fixes
-
-* add git to WRITE_TOOLS, default-block browser without explicit action ([36c482c](https://github.com/Dirgha-AI/dirgha-code/commit/36c482ce79b0d32bb122a667defc69853afa3d61))
-* advisory lockfile around config read+merge+write (10-retry, stale steal). ([6f88fd3](https://github.com/Dirgha-AI/dirgha-code/commit/6f88fd3f3609522d377ba15e261311d16e9bba82))
-* **audit:** tail exits cleanly in non-TTY context ([5f084ff](https://github.com/Dirgha-AI/dirgha-code/commit/5f084ff32508000d16510d161fd0e54beb32c6fd))
-* **ci:** remove vite override to eliminate rolldown native binding failure ([8b7713f](https://github.com/Dirgha-AI/dirgha-code/commit/8b7713f8abe0bd8cb9208a9bccbd243fda1bf425))
-* **cli:** YOLO mode interactive env propagation + jitter stability test harness ([6a5aec0](https://github.com/Dirgha-AI/dirgha-code/commit/6a5aec038e17a5cc9c913a6045a967788f939789))
-* **doctor:** cwd-independent playwright probe + singleton memory probe ([21bc276](https://github.com/Dirgha-AI/dirgha-code/commit/21bc276c753b7bdd6d236a7301a681c258461072))
-* **doctor:** legacy doctor-probe-&lt;ts&gt; sweep + --strict exit gate ([9bc6cf9](https://github.com/Dirgha-AI/dirgha-code/commit/9bc6cf9a88bf6529bac294c5117aea13eea97977))
-* **failover:** demote MiniMax-M2.7 + Llama-4-Maverick from auto-pick ([5c0dc1e](https://github.com/Dirgha-AI/dirgha-code/commit/5c0dc1e9bbdeb3629a46207e9178805998cb9747))
-* **memory:** slugify single-arg `memory add` + fix terminology ([6b5a1d2](https://github.com/Dirgha-AI/dirgha-code/commit/6b5a1d296056a55410cf6a21d2496d4b38394691))
-* **providers:** tighten total request timeout from 5min to 90s ([704d97c](https://github.com/Dirgha-AI/dirgha-code/commit/704d97c1094aceacfb215ff084e24654050c88ac))
-* publish uses NODE_AUTH_TOKEN instead of OIDC trusted publisher ([b69eddc](https://github.com/Dirgha-AI/dirgha-code/commit/b69eddc6db09bfee5fa05b8a82213d768b2d008f))
-* remove unused vars — unblock CI lint gate ([4e6d35f](https://github.com/Dirgha-AI/dirgha-code/commit/4e6d35f2d7590f6cdfd6c76dfff10b901844b059))
-* resolve all 8 CLI offline test failures ([4de18cb](https://github.com/Dirgha-AI/dirgha-code/commit/4de18cbfbeeb437b397ad9cd3ee3101c2e46e777))
-* skip vendor builds gracefully when SHA is PENDING ([5fd2d51](https://github.com/Dirgha-AI/dirgha-code/commit/5fd2d51c0ead562c301597b0b839ed646395a17d))
-* smart exponential-backoff health monitor instead of aggressive blacklist ([79647c3](https://github.com/Dirgha-AI/dirgha-code/commit/79647c32648f059528064d810a61d079d333921f))
-* **smoke:** repair nightly Provider Smoke matrix ([a59469f](https://github.com/Dirgha-AI/dirgha-code/commit/a59469f42ca81948cc95803f0d6d1352a187e141))
-* **state:** migrate legacy messages/sessions schema on open ([3b307b7](https://github.com/Dirgha-AI/dirgha-code/commit/3b307b79492cab4c39a681d08078de9b9452a1ca))
-* **state:** use createRequire for better-sqlite3 in ESM context ([01b3652](https://github.com/Dirgha-AI/dirgha-code/commit/01b3652d7f0106e27d629d3889323dd4a2035c06))
-* suppress flicker detector false-positives during TUI startup (first 5 frames) ([634dfd1](https://github.com/Dirgha-AI/dirgha-code/commit/634dfd1f64e6f347a7e4ae55a4e55d6d6ee9469e))
-* sync package.json to v1.20.25 ([49d209c](https://github.com/Dirgha-AI/dirgha-code/commit/49d209c41da659fd5a4a361041b557a00cd74605))
-* ThinkingBlock palette.colors.border type error ([53ba9b6](https://github.com/Dirgha-AI/dirgha-code/commit/53ba9b6f405a900e820312e573333e8e90d5d2a3))
-* **tui+kernel:** logo re-emit flicker + TTFT retry storm ([4dc8448](https://github.com/Dirgha-AI/dirgha-code/commit/4dc8448eb9343baf3e996a0ade05f44e0ec5075a))
-* **tui:** default alt buffer off + emit OSC terminal title ([1f7dbb4](https://github.com/Dirgha-AI/dirgha-code/commit/1f7dbb41ac8eb4fbfad5b0a8ec5f8ab2f0a68336))
-* **tui:** eliminate logo flicker and layout instability ([82d8d8f](https://github.com/Dirgha-AI/dirgha-code/commit/82d8d8f1c8142149117892573dde7ce2629048a0))
-* **tui:** reliable ESC/Ctrl-C abort + reduced tool-progress flicker ([9fb8998](https://github.com/Dirgha-AI/dirgha-code/commit/9fb89982a72fca10852fcf3e362ce1ac53823368))
-* **tui:** stop 1Hz body pulse from idle ToolBox elapsed subscriptions ([c734d97](https://github.com/Dirgha-AI/dirgha-code/commit/c734d976b0cf5953518b19d74148ef19d6fe04de))
-* **tui:** upgrade ink 5→7 + react 18→19 for synchronized output (DECSET 2026) ([cf9eb4f](https://github.com/Dirgha-AI/dirgha-code/commit/cf9eb4f3beb50ac7517c6aa4b10114b3c6b6739c))
-* **tui:** warming-up hint after 5s on slow free-tier first-token ([3670adb](https://github.com/Dirgha-AI/dirgha-code/commit/3670adba78a811f0f0270a88b8cc0e64a4f14db1))
-* unused variable + undefined reference in compaction.ts ([e45d6f1](https://github.com/Dirgha-AI/dirgha-code/commit/e45d6f140f3a8f4827d49af72c88cdce750ec5c2))
-* update bug-regression expectations for mode enforcement ([c032a0e](https://github.com/Dirgha-AI/dirgha-code/commit/c032a0ebe405494925cd6b97028c60aad061f956))
-* UX scorer non-blocking — recording infra broken in CI (0 chars captured) ([aee9678](https://github.com/Dirgha-AI/dirgha-code/commit/aee96780f76fc616ac4cb33aed8601cf968f4d69))
-
-## [1.21.0](https://github.com/Dirgha-AI/dirgha-code/compare/v1.20.39...v1.21.0) (2026-05-08)
-
-
-### Features
-
-* **tui:** LLM-emitted session title on first response ([bd4906d](https://github.com/Dirgha-AI/dirgha-code/commit/bd4906d6fdbc133442a553d66b280d354beba7f3))
-
-## [1.20.39](https://github.com/Dirgha-AI/dirgha-code/compare/v1.20.38...v1.20.39) (2026-05-08)
-
-
-### Bug Fixes
-
-* **tui:** default alt buffer off + emit OSC terminal title ([1f7dbb4](https://github.com/Dirgha-AI/dirgha-code/commit/1f7dbb41ac8eb4fbfad5b0a8ec5f8ab2f0a68336))
-
-## [1.20.38](https://github.com/Dirgha-AI/dirgha-code/compare/v1.20.37...v1.20.38) (2026-05-08)
-
-
-### Bug Fixes
-
-* **tui:** upgrade ink 5→7 + react 18→19 for synchronized output (DECSET 2026) ([cf9eb4f](https://github.com/Dirgha-AI/dirgha-code/commit/cf9eb4f3beb50ac7517c6aa4b10114b3c6b6739c))
-
-## [1.20.37](https://github.com/Dirgha-AI/dirgha-code/compare/v1.20.36...v1.20.37) (2026-05-08)
-
-
-### Bug Fixes
-
-* **tui:** stop 1Hz body pulse from idle ToolBox elapsed subscriptions ([c734d97](https://github.com/Dirgha-AI/dirgha-code/commit/c734d976b0cf5953518b19d74148ef19d6fe04de))
-
-## [1.20.36](https://github.com/Dirgha-AI/dirgha-code/compare/v1.20.35...v1.20.36) (2026-05-08)
-
-
-### Bug Fixes
-
-* **tui+kernel:** logo re-emit flicker + TTFT retry storm ([4dc8448](https://github.com/Dirgha-AI/dirgha-code/commit/4dc8448eb9343baf3e996a0ade05f44e0ec5075a))
-
-## [1.20.35](https://github.com/Dirgha-AI/dirgha-code/compare/v1.20.34...v1.20.35) (2026-05-08)
-
-
-### Bug Fixes
-
-* **cli:** YOLO mode interactive env propagation + jitter stability test harness ([6a5aec0](https://github.com/Dirgha-AI/dirgha-code/commit/6a5aec038e17a5cc9c913a6045a967788f939789))
-* **smoke:** repair nightly Provider Smoke matrix ([a59469f](https://github.com/Dirgha-AI/dirgha-code/commit/a59469f42ca81948cc95803f0d6d1352a187e141))
-
-## [1.20.34] — 2026-05-08
-
-### Fixed
-
-- **5-min total-request timeout was too lenient.** `nvidia.ts`, `openrouter.ts`, and `deepseek.ts` defaulted `timeoutMs` to 300_000. Combined with the 30 s mid-stream stall detector that's effectively the worst-case wait a user can hit on a stuck upstream — verified live: `meta/llama-4-maverick-17b-128e-instruct` on NIM hangs 300 s on tool-call requests before erroring out. Lowered to 90_000 across all three adapters: enough headroom for any single-turn LLM response, but the user now waits ≤90 s on a wedged provider instead of 5 min.
-- **`buildFailoverChain` could auto-pick known-broken free models.** Two free NIM models reliably hung in the 2026-05-08 audit: `minimaxai/minimax-m2.7` (60 s timeout, 0 bytes) and `meta/llama-4-maverick-17b-128e-instruct` (300 s on tool calls). `src/intelligence/failover-chain.ts` now soft-blacklists both from the free-fallback tier so a primary failure doesn't auto-route onto a wedged model. They remain in `dirgha models list` for manual `--model` selection.
-- **`dirgha doctor` cleans up legacy `doctor-probe-<ts>` pollution on first run.** v1.20.33 stopped *creating* timestamped probe entries (singleton id now), but machines upgraded from earlier versions still carried the old pile. `checkMemoryStore` now sweeps any id matching `^doctor-probe-\d+` before writing the singleton, so a single doctor invocation cleans up the backlog.
-- **`dirgha doctor` exit code now gates on local checks only by default.** Pre-fix, an invalid Anthropic key (or any remote-auth failure) caused exit 1, breaking the use of `dirgha doctor` as a CI smoke probe. Now: default exit considers only local checks (`node`, `git`, `dirgha-home`, `terminal`, `lsp`, `cron`, `disk-space`, `session-store`, `memory-store`, `db-errors`); pass `--strict` to restore the union behaviour.
-- **TUI spinner now shows "warming up" hint on slow first-token.** The `GeneratingIndicator` rendered a static `generating…` for the entire duration of the agent turn. On free-tier NIM models with 10-30 s time-to-first-token (Kimi K2.6 routinely) new users assumed the CLI was stuck. The indicator now shows elapsed seconds and, after 5 s of zero output tokens, switches to `warming up · 12s · first token can take 10-30s on free models`. Flips back to `generating · Xs` once tokens flow.
-
-## [1.20.33] — 2026-05-08
-
-### Fixed
-
-- **SQLite was disabled by an ESM/CJS bug.** `src/state/db.ts` called bare `require("better-sqlite3")` from inside an ES Module. At runtime this threw `ReferenceError: require is not defined`, which the `catch` rewrote as `SQLite unavailable (optional feature) — run "dirgha setup --features" to install.`. Every CLI invocation failed to open `~/.dirgha/dirgha.db`, even though the native module is bundled with `@dirgha/code` and the database file already existed and was healthy. On affected machines, message persistence had been silently failing for an unknown number of releases. Replaced with `createRequire(import.meta.url)`. Same fix applied to dormant `require()` calls in `src/cli/slash/paste.ts` and `src/cli/subcommands/feature-setup.ts`.
-- **Spurious "DB writes failing" warning.** `src/state/db-telemetry.ts` armed the stderr warning at `failedWrites >= 10` and persisted that counter across processes, so once an environment crossed the threshold every future run printed the warning forever. The warning also lacked the actual cause. Now the warning includes `telemetry.lastError` (so users see what to fix), and `failedWrites` resets to 0 on the first successful write of the process.
-- **`dirgha audit tail` hung in non-TTY contexts.** The subcommand always installed `fs.watch` and waited for SIGINT, so any pipe / script / CI invocation blocked indefinitely. Added `--no-follow` and `-n N` (`--last N`) flags; default to no-follow when `process.stdout.isTTY` is `false`, matching the `journalctl` / `kubectl logs` pattern. The `(following — Ctrl-C to stop)` hint is now suppressed in non-follow mode.
-- **`dirgha doctor` playwright check was cwd-dependent.** Spawned `node -e "require('playwright')"` whose subprocess inherited `process.cwd()`, so the resolution matched `<cwd>/node_modules/playwright` and gave false negatives anywhere outside the CLI's own checkout. Replaced with an in-process `createRequire(import.meta.url).resolve("playwright")` probe rooted at the CLI's install location.
-- **`dirgha doctor` polluted user memory.** `checkSessionStore` and `checkMemoryStore` wrote a probe entry with id `doctor-probe-${Date.now()}` on every invocation, accumulating in `~/.dirgha/memory/` (one machine had 18 of them, drowning user-authored entries in `dirgha memory list`). Switched to a fixed singleton id `doctor-probe` plus best-effort cleanup; each doctor run now leaves at most one probe entry behind.
-- **`dirgha memory add "<long human string>"` was hard-rejected.** A single positional containing spaces, colons, or other non-id characters failed with `Invalid memory key …` (also the wrong noun: the help and rest of the codebase say `id`). Now: when only one positional is supplied and it isn't a valid id, the CLI auto-slugifies it (lowercase, runs of non-id chars → dash, trim, cap at 60 chars, fallback `memory-<unix-ms>`), uses the slug as id and the original string as description, and prints `(slugified from "...")` so the user sees what happened. The two-arg form is unchanged. Validation error message now says "id" not "key".
-
-## [1.20.10] — 2026-05-03
-
-### Fixed
-
-- YOLO mode tool blocking: `enforceMode()` was only exempting `act` mode from write-tool blocking; YOLO mode incorrectly blocked `shell`, `fs_write`, `git`, etc. with "[MODE BLOCK]" errors. Added `yolo` to the exemption.
-- Logo jitter in TUI: `<Static items={[{ key: "logo" }]}>` created new array/object references on every render, causing Ink's Static component to re-evaluate the Logo output each frame. Memoized with `useMemo`.
-
-## [1.20.9] — 2026-05-03
-
-### Fixed
-
-- DeepSeek multi-turn 400: `reasoning_content` echo-back. The reasoning channel capture was gated behind `includeThinking` which was `false` for `deepseek-v4-flash` (excluded from `THINKING_MODELS`). The API returns `reasoning_content` regardless — dropping it caused HTTP 400 on every subsequent turn. Removed the gate; reasoning content is now always captured and echoed back for multi-turn compliance.
-
-## [1.20.3] — 2026-05-02
-
-### Fixed
-
-- TUI streaming: reverted Static-around-transcript regression introduced in 1.20.2; committed turns now render in a dynamic Box, preventing duplicate frozen snapshots that pushed the live stream off screen.
-- TUI: fixed React key warning on Logo inside Static (`key="logo"` on returned element).
-
-## [1.20.2] — 2026-05-02
-
-### Fixed
-
-- TUI streaming swallow: `commitLive()` now cancels pending flush timers before committing, preventing last-chunk token loss on fast providers.
-- TUI Static key: `committedItems` now carries the transcript snapshot; Static render receives `item.transcript` directly, eliminating stale-closure freeze and React key warning.
-- `dirgha ask --mode plan/verify/ask`: mode enforcement now correctly blocks write tools (shell, fs_write, fs_edit, git) — previously the `--mode` flag was silently ignored.
-
-## [1.20.1] — 2026-05-02
-
-### Fixed
-
-- CI: Windows runner now uses `npm install` to resolve platform-specific rolldown native binding (`@rolldown/binding-win32-x64-msvc`) omitted from Linux-generated lockfile.
-- CI: Browser tool offline test now skips gracefully when Playwright Chromium executable is not installed (instead of failing the suite).
-- Publish: prepublish-guard no longer flags cosign SBOM certificate `.pem` files as secrets; only PEM files containing `PRIVATE KEY` are blocked.
-
-## [1.20.0] — 2026-05-02
-
-### Added
-
-- BYOK multi-key pool: rotate across multiple provider keys, health-aware eviction.
-- `dirgha update` command: self-update CLI to latest npm release.
-- `dirgha cost` command: show token spend per session and cumulative totals.
-- `dirgha undo` command: revert last agent-applied file change.
-- Ask mode: `--ask` flag gates all tool executions behind a confirmation prompt.
-- 34 new model aliases across NVIDIA, OpenRouter, and local Ollama.
-- 41 new unit + integration tests (vitest).
-- MCP OAuth bearer rotation: auto-refresh expired MCP server tokens.
-- StatusBar tok/s display: real-time tokens-per-second in the TUI footer.
-- `git_state` injection: current branch + dirty status appended to system prompt.
-- Compaction telemetry: log context compaction events to crash-log.
-- Ledger ranked search: cost ledger now supports ranked/fuzzy queries.
-- TS extensions API: `dirgha.extensions.register()` for first-party plugin hooks.
-- `audit-codebase` one-liner skill shortcut.
-- Prepublish guard: blocks `npm publish` if dist/ is stale or tests are failing.
-
-### Fixed
-
-- NIM delta.reasoning streaming: correctly buffers partial reasoning_content chunks.
-- Mid-session failover: provider failover no longer drops the current tool result.
-- BYOK env hydration: env-var keys are now loaded before first request, not lazily.
-- Login flag passthrough: `--login` correctly forwarded through the CLI entry point.
-- Task tool wiring: TaskCreate/TaskUpdate/TaskGet now resolve in agent tool loop.
-- ErrorClassifier wiring: classifier applied to all provider errors, not just OpenAI.
-- Skills install URL flag-injection rejection: `dirgha skills install` validates URLs.
-
-## [1.18.0] — Kernel hardening, supply-chain hardening, security audit
-
-### Stability
-
-- EPIPE/EIO crash guards: process stdout/stderr/stdin error handlers prevent crash-log spam on PTY close.
-- Stall detection: HTTP streaming aborts after 30s of no bytes received (prevents 5-min hangs).
-- Crash log rotation: auto-rotates at 10 MB, keeps last 200 entries.
-- Per-tool timeout enforcement: every tool gets a configurable `timeoutMs`; shell defaults to 5 min.
-- Event queue backpressure: queue overflow emits a synthetic `backpressure` error event instead of silent drops; `drain()` API added.
-
-### Daemon
-
-- Graceful shutdown: state-machine (`running → shuttingDown → exited`), AbortController signals all in-flight agents, 10s deadline, session flush.
-
-### Providers
-
-- Failover cascade: `buildFailoverChain()` — 4-tier chain (user → same-family → registry → free), health-aware.
-- DeepSeek-native prefix stripping (`deepseek-native/`).
-- OpenRouter thinking pattern fix for `tencent/hy3` models.
-- OpenAI-compat: synthetic tool call IDs, try/finally around SSE loop, dead `thinkBuffer` removed.
-- Health scoring: 60s TTL compaction prunes stale windows; NaN/latency/cost fixes.
-
-### Security
-
-- Shell injection fix in hooks config-bridge (argv splitting, shell: false).
-- Path traversal bypass fixed in safety policy (relative path resolution).
-- Seatbelt profile injection blocked (reject unsafe chars).
-- PowerShell command injection fixed in /paste.
-
-### Kernel
-
-- Event-stream handler recursion guard (max depth 1).
-- contextTransform errors isolated from provider errors.
-- `toolResultMessage` accepts configurable role.
-- `assembleTurn` handles duplicate tool IDs, unmatched toolcall_end, missing toolcall_start.
-- `maxTurns` clamping (0–1000), validated at config load.
-- `StopReason` union expanded with `max_turns`.
-
-### Tools
-
-- Git cwd separator fix (`startsWith` → `startsWith(cwd + sep)`).
-- Shell `exit` → `close` event for pipe closure handling.
-- Cron atomic writes (temp file + rename), `dirname()` instead of `lastIndexOf('/')`.
-- Browser connection check (`isConnected?.() !== false`).
-- Multimodal path containment check.
-- Tripleshot `handleFor` null-safe return.
-
-### CLI/TUI
-
-- Config schema versioning (`schemaVersion: 1`) with `migrateConfigSchema()`.
-- Silent config loss now warns to stderr.
-- Null config spread guard (`value !== null` check).
-- ThinkingBlock: `useInput({ isActive: false })` fixes Enter-after-paste; text color changed to white.
-- commitLive race condition fixed (liveItemsRef synchronous mirror).
-- Slash dispatch errors caught and surfaced instead of freezing REPL.
-- Fleet stdout monkey-patch scoped and restored.
-- Input approval stdin error handling.
-
-### Fleet
-
-- DAG workflows: `runDag()` chains agents sequentially with cumulative context propagation.
-- `withLock` timeout recovery with atomic write fallback.
-- `ledger-hook` empty array guard.
-
-### Security (second pass — depth audit)
-
-- Path traversal in `/memory` — `assertValidKey()` now enforced in `get`, `upsert`, `remove` (previously only in the adapter's `save`).
-- Path traversal in `/session rename` — `sessionPath()` validates id via `basename()` before building the file path.
-- Path traversal in `scaffold --name` — `deriveName()` rejects names containing path separators.
-- API key leak in TUI — `inputFocus` is now `false` when `KeySetOverlay` or `ApprovalPrompt` is active; keystrokes no longer bleed into the chat input box.
-- `meta/llama-3.3-70b-instruct` was misattributed to `provider: "nvidia"` in `prices.ts` while dispatch routes it via OpenRouter — cost tracking now matches actual routing.
-
-### Reliability (second pass)
-
-- `cost.ts` NaN guard — malformed token counts from providers no longer poison session totals; `safeInt()` sanitizes before accumulation.
-- `lsp/client.ts` timer leak — `setTimeout` handle now `clearTimeout`-ed when response resolves first; accumulation across long sessions prevented.
-- `models-dev-sync.ts` — `getCatalogue()` falls back to stale cache on network failure instead of throwing.
-- `web/server.ts` URL routing — route matching now uses `URL.pathname` so query-string requests (e.g. `?foo=bar`) are handled correctly.
-
-### TUI
-
-- `ThinkingBlock` — `isActive: false` on `useInput` was silently dead; expand/collapse via Enter now works.
-
-### CI / Supply-chain
-
-- `npm audit --audit-level=high --omit=dev` is now a CI gate (blocks PRs with high+ CVEs).
-- SBOM emitted on every release in CycloneDX + SPDX formats; cosign-signed and attached to GitHub Releases.
-- Bundle-size budget updated to 6 MB (vendor/rtk binary included since v1.17).
-- Dependabot weekly PRs (grouped: eslint, ink, types, vitest stack).
-- OpenSSF Scorecard runs weekly + on push to main; result published to scorecard.dev.
-- TypeScript upgraded to `^5.9.3` (required by `@tobilu/qmd` peer dep); Buffer type strictness fixes across 7 files.
-- `react` pinned to `^18.3.1` to satisfy `react-reconciler@0.29.2` peer dep.
-
-### Tests
-
-- 104 tests passing (97 → 104: +4 fleet DAG, +3 TUI render).
-- TypeScript 0 errors, ESLint 0 warnings.
-- All 30+ CLI subcommands smoke-tested.
-- Full codebase depth audit: 14 parallel agents × all subsystems, 25+ bugs identified and fixed.
-
-## [1.13.1](https://github.com/Dirgha-AI/dirgha-code/compare/v1.13.0...v1.13.1) (2026-04-30)
-
-### Bug Fixes
-
-- reasoning_content multi-turn + /up alias ([9920e61](https://github.com/Dirgha-AI/dirgha-code/commit/9920e61a2b2244d7fde4debe2d5b5ff49c77b54b))
-
-## [1.13.0](https://github.com/Dirgha-AI/dirgha-code/compare/v1.12.3...v1.13.0) (2026-04-30)
-
-### Features
-
-- **providers:** add DeepSeek native models + fix NVIDIA NIM routing ([48eb272](https://github.com/Dirgha-AI/dirgha-code/commit/48eb27211157a57d50cbc3e68ebeffb63f345239))
-
-### Bug Fixes
-
-- inline key setup overlay + pack update resilience + Windows update crash ([af259cc](https://github.com/Dirgha-AI/dirgha-code/commit/af259cc4112cd3be0641eeaf6253dd2e8de2f4e5))
-- **tests:** update dispatch tests + add DeepSeek V4/Prover prices ([1d4856f](https://github.com/Dirgha-AI/dirgha-code/commit/1d4856f1d18abca83ad301e3be4969143c136193))
-
-## [1.12.3](https://github.com/Dirgha-AI/dirgha-code/compare/v1.12.2...v1.12.3) (2026-04-28)
-
-### Bug Fixes
-
-- **slash:** /provider list reads from dispatch — adds 8 missing providers ([5a2741e](https://github.com/Dirgha-AI/dirgha-code/commit/5a2741e9177d325731292dd5302841cf6ff16565))
-
-## [1.12.2](https://github.com/Dirgha-AI/dirgha-code/compare/v1.12.1...v1.12.2) (2026-04-28)
-
-### Bug Fixes
-
-- **windows:** cross-platform shell + auto readline-fallback + mount banner ([ecef403](https://github.com/Dirgha-AI/dirgha-code/commit/ecef4038249961fe3da6f73925d9a0851df2c7b0))
-
-## [1.12.1](https://github.com/Dirgha-AI/dirgha-code/compare/v1.12.0...v1.12.1) (2026-04-28)
-
-### Bug Fixes
-
-- **tui:** Ink-native approval prompt — fixes tool-stall on Windows ([2612454](https://github.com/Dirgha-AI/dirgha-code/commit/26124547222fe8d556fec10b294627bdb8c7361e))
-
-## [1.12.0](https://github.com/Dirgha-AI/dirgha-code/compare/v1.11.0...v1.12.0) (2026-04-28)
-
-### Features
-
-- **tui:** two-step provider→model picker + 2026-04-28 OpenRouter top models ([ceaa720](https://github.com/Dirgha-AI/dirgha-code/commit/ceaa720d93d4de00d97717516a06f3154ef510b8))
-
-## [1.11.0](https://github.com/Dirgha-AI/dirgha-code/compare/v1.10.0...v1.11.0) (2026-04-28)
-
-### Features
-
-- **providers:** add 8 native providers + missing-key warning on /models switch ([4b07807](https://github.com/Dirgha-AI/dirgha-code/commit/4b078075c067eb9a0db49484c208f951b789f908))
-
-## [1.10.0](https://github.com/Dirgha-AI/dirgha-code/compare/v1.9.0...v1.10.0) (2026-04-28)
-
-### Features
-
-- model-switch prompt + opencode picker + /provider skill ([587fe72](https://github.com/Dirgha-AI/dirgha-code/commit/587fe72b87a5a7f495386c859df6dff7ab35c23b))
-- **tui:** connected-border tool group + DenseToolMessage (gemini parity) ([72077c7](https://github.com/Dirgha-AI/dirgha-code/commit/72077c72d5c35dd080da5574239748516aa80cbd))
-- **tui:** native markdown rendering + semantic theme tokens + 5 themes ([49130b1](https://github.com/Dirgha-AI/dirgha-code/commit/49130b1ca7191b186fd3d72eb1b0943cccfeee93))
-
-### Bug Fixes
-
-- auto-migrate deprecated model IDs + readable theme + busy-state hint ([50c0c50](https://github.com/Dirgha-AI/dirgha-code/commit/50c0c507a390d2da17c0f8b262ca93b8bb806557))
-- **tui:** busy-hint reads 'ctrl+c clear' instead of 'ctrl+c×2 exit' ([6b0f367](https://github.com/Dirgha-AI/dirgha-code/commit/6b0f367295d3a30ccc1ae8fe7911b69e561d1709))
-
-## [1.9.0](https://github.com/Dirgha-AI/dirgha-code/compare/v1.8.1...v1.9.0) (2026-04-28)
-
-### Features
-
-- **providers,ask:** DeepSeek native provider + dirgha ask --cwd ([ab4351f](https://github.com/Dirgha-AI/dirgha-code/commit/ab4351f8cd9ae76973fc4af1afdfd3b3c0135ce9))
-
-### Bug Fixes
-
-- **audit-codebase,gitignore:** add --help handler + un-ignore dist/ ([76c3c0a](https://github.com/Dirgha-AI/dirgha-code/commit/76c3c0a31dbb9337710f195c24b2e52497d154b7))
-
-## [1.8.1](https://github.com/Dirgha-AI/dirgha-code/compare/v1.8.0...v1.8.1) (2026-04-28)
-
-### Bug Fixes
-
-- **ci:** pin ossf/scorecard-action to correct v2.4.3 SHA ([b92f002](https://github.com/Dirgha-AI/dirgha-code/commit/b92f0022877a531d7b16edc9442b839e25ab518f))
-- **ci:** repin three actions to verified-real SHAs ([491e799](https://github.com/Dirgha-AI/dirgha-code/commit/491e799ba239a60996a3a770052d2792be10d523))
-
-## [1.8.0](https://github.com/Dirgha-AI/dirgha-code/compare/v1.7.15...v1.8.0) (2026-04-28)
-
-### Features
-
-- **scaffold:** dirgha scaffold "&lt;prompt&gt;" — instant Vite/Hono starter ([1ff456b](https://github.com/Dirgha-AI/dirgha-code/commit/1ff456b6defda145881509963b723a69b8e343bb))
-- **tui:** Ctrl+C clears buffer + non-disruptive prompt queue ([12fe781](https://github.com/Dirgha-AI/dirgha-code/commit/12fe7817b16f8710fbf99f8900f3ba6fd9fc6579))
-
-## 1.7.12 — 2026-04-28
-
-**CI-6 — Posthog telemetry endpoint live + minimal-data schema.**
-
-### Added
-
-- `src_v2/telemetry/sender.ts` — Posthog-compatible sender, fires events on subcommand exit (when opt-in).
-- 1s `Promise.race` cap so a slow Posthog never blocks the user.
-
-### Changed
-
-- Telemetry payload tightened to **5 fields** for command events (event, version, command, os, node) — no more `os_release`, `arch`, `duration_ms`. **6 fields** on errors (+ `error_class`).
-- `docs/privacy/CLI-TELEMETRY.md` updated with the exact minimum data table.
-
-## 1.7.11 — 2026-04-28
-
-**CI-3 + CI-4 — multi-agent UX scorer + telemetry scaffold.**
-
-### Added
-
-- `tools/ux-scorer/run.mjs` — N-judge fleet records 5 scripted journeys via tmux, scores against `tools/ux-scorer/rubric.md`. Median ≥ 7.0 release-blocking.
-- Default judge: `inclusionai/ling-2.6-1t:free`. Optional: `tencent/hy3-preview:free`, `deepseek-v4-pro`, `kimi-k2`.
-- `dirgha telemetry <status|enable|disable|endpoint>` subcommand. Default OFF.
-
-### Fixed
-
-- ux-scorer unsets `CI`/`GITHUB_ACTIONS`/`CONTINUOUS_INTEGRATION` before launching `dirgha` inside tmux so Ink doesn't suppress dynamic output (`is-in-ci` detection).
-
-## 1.7.10 — 2026-04-28
-
-**CI-2 — headless Ink overlay tests + StatusBar tok/s.**
-
-### Added
-
-- `scripts/qa-app/ink_unit_test.mjs` extended to 11 assertions — `/help`, `/theme`, `/models` slash overlay journeys.
-- `FakeStdin` upgraded to a Readable-stream mimic (Ink listens on `'readable'`, not `'data'`).
-- StatusBar now actually computes `tok/s` (was a declared-but-unused prop). 4 cases covered: arithmetic, idle, zero-output, sub-250ms warmup.
-
-### Fixed
-
-- `tool_exec_end → done` Ink test regex allows the tool icon glyph between ✓ and "Shell".
-- Ink CI-mode suppressed dynamic output → `debug:true` escape.
-- `kb` test reclassified `needs: 'NETWORK'` (was sneakily network-bound).
-
-## 1.7.9 — 2026-04-28
-
-**CI-1 — production-grade pre-release gates + `/theme` bug fix.**
-
-### Fixed
-
-- `/theme` overlay race condition (1.7.8 regression): SlashComplete `onPick` and InputBox `onSubmit` both fire on Enter; explicit `setActive(null)` was overwriting `openOverlay('theme')`. Removed the explicit clear; the `useEffect` on `slashQuery=null` handles cleanup safely.
-
-### Added
-
-- ESLint flat config + `npm run lint` (max-warnings 25 baseline).
-- `npm run license-check` (fails on GPL/AGPL/LGPL).
-- Cross-OS CI matrix: ubuntu × macos × windows × Node 20/22.
-- Smoke matrix tier1 gained `/theme`, `/update`, and a tool-call cell.
-
-## 1.7.8 — never published
-
-Tagged but pulled when `/theme` overlay race surfaced. Fixed in 1.7.9.
-
-## 1.7.7 — 2026-04-27
-
-### Fixed (P0 — install)
-
-- **`npm i -g @dirgha/code` failed for every user since 1.5.x.** Two compounding issues in the publishes that came from the wrong working tree: `dependencies."@dirgha/pricing": "workspace:*"` was unresolvable outside the monorepo, and `dependencies."cli-markdown": "^1.0.0"` (unused) transitively required `cli-html@1.9.4 → boxen/fieldset@github:horosgrisa/fieldset`, a deleted GitHub repo. Both deps gone. Verified by `scripts/verify-install.sh` which packs the tarball, installs in a clean throwaway dir, and boots `dirgha --version` + `doctor` + `--help`.
-
-### Fixed (TUI dispatch)
-
-- **Ink TUI `handleSubmit` did not dispatch through `SlashRegistry`.** The slash picker showed all 20 commands, but Enter only ran the 5 hardcoded branches (/clear, /help, /model[s], /theme); 15 others (account, compact, config, fleet, history, init, keys, login, memory, mode, resume, session, setup, status, upgrade) were either silently sent to the LLM as user prompts (this tree) or rejected as "Unknown command" (private monorepo tree). Now `App.tsx` builds a `SlashContext` from component state and dispatches via the registry before the user-prompt path. `runInkTUI` constructs the registry via `createDefaultSlashRegistry` + `registerBuiltinSlashCommands`, mirroring `interactive.ts`.
-
-### Added (release safety)
-
-- **`scripts/verify-install.sh`** — pre-publish gate. Packs, installs in `/tmp/dirgha-verify-install-$$`, asserts the binary launches and `doctor` + `--help` print expected sections.
-- **`scripts/prepublish-guard.sh`** — refuses publish if `_legacy_v1/` exists in cwd OR any dep value starts with `workspace:`. Catches the failure mode that put the broken 1.7.0/1.7.1/1.7.6 on npm.
-- **`prepublishOnly` chain** = `prepublish-guard && build && verify-install`. A broken artifact can no longer reach npm.
-- **`.github/workflows/release.yml`** — on `v*.*.*` tag push: tag-vs-package.json version match check, npm ci, all gates above, `npm publish --access public --provenance` (OIDC-signed). Manual laptop publishes are no longer the path.
-
-### Changed
-
-- **Quarantined v1 source tree.** `src/` and `tsconfig.json` (the legacy v1 build config) moved to `_legacy_v1/`. `src_v2/` has been the canonical tree since 1.x; the legacy tree was dead code in the repo. Recoverable via `git checkout`. `dist/` (legacy build output) deleted and gitignored.
-
-### Added (test infrastructure)
-
-- **Vision-loop smoke matrix.** `scripts/vision-loop.sh` (tmux PTY driver + charmbracelet/freeze for ANSI→PNG capture) + `scripts/smoke-matrix.sh` (drives every slash + subcommand, asserts on body content excluding the splash banner). 24/24 PASS.
-- **Picker-flow smoke.** `scripts/qa-app/picker-flow.sh` drives `/models` end-to-end as a human would: open with /models, navigate Down × 5, Enter, then verify the confirmation message + StatusBar update + persistence on reopen. 10/10 assertions across 5 PNG frames.
-- New npm scripts: `test`, `test:tui`, `test:smoke`, `verify-install`, `prepublish-guard`.
-- Vitest added as devDependency.
-
-### Fixed (tests)
-
-- 7 stale `dispatch.test.ts` assertions updated to match `routeModel` intent: prefixed slugs (anthropic/, openai/, google/, minimaxai/, z-ai/, meta/) go via OpenRouter as the catch-all; only NIM-whitelisted exact IDs go to nvidia. Routing implementation unchanged. `npm test` now green.
-
-### Known issues (open, not regressions)
-
-- **Gateway `/api/auth/device/start` returns 404.** `/login` surfaces this clearly; CLI is correct, server-side endpoint missing.
-- **Gateway `/account` and `/upgrade` return 401** against a stale token. CLI handles gracefully.
-
-## 1.6.0 — 2026-04-26
-
-### Added
-
-- **Local model provider** — first-class llama.cpp + Ollama support. New `LlamaCppProvider` at `src_v2/providers/llamacpp.ts` (default `http://localhost:8080/v1`, `LLAMACPP_URL` override). Model ids prefixed `llamacpp/…` route there; `ollama/…` continues to route to the existing Ollama provider.
-- **Setup wizard — Local option.** New "Local (llama.cpp / Ollama)" step in `dirgha setup` (option 2, right after Dirgha hosted). Auto-probes both `localhost:11434` and `localhost:8080`, lists installed models from each (`/api/tags` + `/v1/models`), and falls through with placeholder + install hints when neither server is up.
-- **`dirgha doctor` — Local probes.** Added Ollama (`http://localhost:11434/api/tags`) and llama.cpp (`http://localhost:8080/v1/models`) checks; warn (not fail) when not running, since local servers are optional.
-- **Hardware-aware model recommendation.** New `dirgha hardware` subcommand (alias `sysinfo` / `system`) detects CPU cores, RAM, NVIDIA VRAM, AVX2, then ranks the top 5 GGUF models that fit. The Local step in `dirgha setup` runs the same probe and surfaces top-3 download-able models when neither local server is up. Catalogue: 9 ungated Q4_K_M GGUFs from `bartowski/` and `unsloth/` on HuggingFace, refreshed Apr 2026 (Qwen 3.5, Phi-4, Gemma 4, Mistral Small 3.2). `--json` emits the full profile + recommendations.
-- **Five pillars.** README intro + `package.json` description rewritten to surface the new local-models pillar alongside BYOK, parallel agents, persistent memory, and skills.
-
-## 1.4.0 — 2026-04-25
-
-### Added
-
-- **Soul.** Short Markdown persona shipped at `~/.dirgha/soul.md` (override) or the default that ships with the package. Defines tone, boundaries, end-of-turn norms. 4 KB cap.
-- **Multi-key BYOK pool** with priority + LRU + cooldown + atomic file lock. 17 known providers (anthropic, openai, gemini, openrouter, nvidia, fireworks, deepseek, groq, cerebras, together, deepinfra, mistral, xai, perplexity, cohere, kimi, zai). `dirgha keys pool {add,list,remove,clear}`.
-- **`dirgha login --provider=<id> [--key=…]`** interactive BYOK flow with hidden prompt fallback. Mode 0600.
-- **`dirgha update --check / --self / --packages [--yes]`** — npm registry probing, prompt-gated upgrade, audit-logged.
-- **`dirgha models refresh`** — parallel `/v1/models` fetch across configured providers, 24 h cache.
-- **TypeScript / ESM extensions API** — `~/.dirgha/extensions/<name>/index.mjs` exports a default function that calls `api.registerTool / registerSlash / registerSubcommand / on(event)`. Isolated load failures.
-- **`dirgha undo [N]`** rolls back N user-turns from the most-recent session with a `.bak` snapshot. `--list / --json / --session=<id>` flags.
-- **TF-IDF cosine search over the JSONL ledger** — `dirgha ledger search` defaults to ranked, `--exact` falls back to substring.
-- **MCP HTTP transport** with async `bearerProvider` for OAuth token rotation per request.
-- **StatusBar live tok/s readout** in green when busy ≥ 250 ms with non-zero output.
-- **`dirgha cost {today,day,week,all}`** — reads the audit log, folds USD via the price registry.
-- **`ask` mode** (read-only Q&A) — kernel-hook gate blocks every write tool. Cyan `[ASK]` badge.
-- **34 model aliases** — `kimi`, `opus`, `sonnet`, `haiku`, `gemini`, `flash`, `deepseek`, `llama`, `ling`, `hy3`, … resolved before routing in main + resume + ask + chat + verify + fleet.
-- **Workspace `git_state` injection** — branch + dirty + last 5 commits + staged diff (capped 4 KB) wired into the system prompt for interactive sessions.
-- **Compaction telemetry** — `[compacted] X → Y tokens (-Z%)` banner + `kind:compaction` audit entry.
-- `docs/ARCHITECTURE.md` and public usage, safety, and support documentation.
-
-### Fixed
-
-- **NIM streaming** silently dropped content on `deepseek-v4-flash` because the parser only recognised `delta.reasoning_content`, not `delta.reasoning`. Both keys are now accepted.
-- **NIM + OR per-call timeouts** were 60 s / 120 s — too tight for multi-turn reasoning models. Bumped to 300 s.
-- **Mid-session failover** previously triggered only on turn 0 errors. It now resumes from `result.messages` with `maxTurns − turnCount` budget remaining.
-- **`dirgha keys set <ENV>` never reached providers** because the keystore wasn't hydrated into `process.env` at startup. Fixed; shell env still wins.
-- **Login subcommand flags swallowed** by the top-level parser. Now passed through verbatim.
-- **`task` tool was implemented but never registered** with the runtime tool registry. Wired in main.ts via SubagentDelegator.
-- **ErrorClassifier was implemented but never instantiated.** Now wired into runAgentLoop in all three entry points.
-- **`skills install <url>` flag injection** — defensively reject URLs starting with `-`.
-- **Test paths hardcoded** to absolute prefixes — now portable via `import.meta.url`.
-
-### Test floor
-
-`npm run test:cli:offline` — **38 / 38 green in 16 s**. New suites this release: keypool (19/19), soul (17/17), update (23/23), models-refresh (24/24), extensions (29/29), nim-stream (10/10).
-
-### Dogfood evidence
-
-The 1.4.0 features were built using `dirgha -m hy3` as the implementation worker. The promo video at `changelog/1.4.1-promo.mp4` was authored from a brief and rendered by hyperframes.
-
-## 0.2.0-beta.1 (2026-04-24) — new core + NVIDIA streaming fix
-
-Second-generation CLI core under `src_v2/`, shipped as the `dirgha-v2` binary alongside the existing `dirgha` binary so users can switch on demand during the beta.
-
-### Added (v2 core)
-
-- Layered architecture with strict bottom-up dependency direction.
-- Kernel: agent loop (ReAct + plan-execute hybrid), typed event stream, message assembly.
-- Providers: unified interface + one canonical HTTP helper + adapters for NVIDIA NIM, OpenRouter (including the free-tier Ling 2.6 1T code workhorse), OpenAI, Anthropic (native Messages API), Google Gemini, Ollama, and a deprecated Fireworks shim.
-- Tools: typed registry with per-model sanitisation, permission seam, diff engine, eight built-in tools (fs_read / fs_write / fs_edit / fs_ls / shell / search_grep / search_glob / git).
-- Context: file-backed memory store, append-only JSONL sessions, automatic compaction via the summariser model, session branching.
-- Extensions: skill loader (project / user / npm), MCP stdio client, subagent delegator + pool (with `task` tool), lifecycle hook registry.
-- Surfaces: streaming terminal renderer, readline-based interactive REPL with slash commands, JSON-RPC daemon protocol + server, ACP adapter for IDE embedding.
-- Safety: declarative policy engine, approval bus with pluggable subscribers, sandbox adapters for Seatbelt / Landlock (fallback) / bubblewrap / Windows / noop, hash-chained audit log.
-- Intelligence: smart router (cheap vs. strong), provider-agnostic error classifier with recovery hints, cost tracker with per-session budgets, opt-in telemetry.
-- Parity harness with scripted streaming / tool-call / unicode scenarios and a pluggable mock SSE server.
-- Eval harness scaffold (internal regression runner, SWE-Bench / Terminal-Bench stubs, reporter).
-- Integration clients: device-code auth flow, full Bucky surface (≈19 endpoints), Arniko security scanner with bootstrap helper, Dirgha Deploy projects + deployments + tarball upload + SSE log stream, entitlements check.
-- Full-cycle composition flow (`plan → security scan → register → deploy → logs`).
-
-### Fixed
-
-- **NVIDIA NIM streaming stutter** (structural).
-  Root cause: prior implementation sent `Content-Type: application/json` alongside `Accept: application/json`, breaking NIM's SSE content negotiation and producing truncated chunks. The v2 provider layer owns all HTTP headers in a single module; `Accept: text/event-stream` for streaming responses, `Content-Type: application/json` only when a request body is present, and the `extraHeaders` escape hatch explicitly rejects `accept` and `content-type` overrides. The class of bug cannot recur.
-
-### Policy
-
-- No source file, comment, identifier, or string literal in the v2 tree references any competing coding-agent CLI by name. Design documentation under `docs/dirgha-code/2026-04-23/` is the sole place competitor architectures are discussed, and those documents are internal reference material only.
-
-## 0.1.0 (2026-04-20) — first public release
-
-**Initial ship.** All surface stable; 27 slash command modules active, 85 user-facing slash commands, universal `--json` output, parallel multi-agent fleet.
-
-### Added
-
-- **Fleet** — parallel multi-agent in isolated git worktrees (`src/fleet/`)
-  - `dirgha fleet launch <goal>` — decomposes goal, spawns N agents in parallel worktrees
-  - `dirgha fleet triple <goal>` — 3 variants (conservative/balanced/bold) + judge picks winner
-  - `dirgha fleet merge <agent-id>` — transient-commit 3-way apply-back (maw pattern)
-  - `dirgha fleet list` / `dirgha fleet cleanup`
-  - FleetPanel TUI live dashboard
-- **Hub** — CLI-Anything plugin system (`dirgha hub search|install|list|remove|info|categories`)
-- **Universal `--json`** — every command supports both `dirgha --json <cmd>` and `<cmd> --json`; output envelope is `{data, text, exitCode, command, timestamp, meta: {durationMs}}`
-- **`/side <prompt>`** — Codex-style ephemeral sub-agent fork; doesn't pollute main history
-- **Modal `/help`** — searchable overlay (type to filter, ↑↓ scroll, q/Esc close)
-- **Spinner + elapsed time** on in-flight tool cells
-- **Inline paste-collapse** — long pastes render as `[paste: N lines]` with first-line preview
-- **Paste-burst detector** — Windows/terminal-safe; rapid `\n`-bursts coalesce instead of early-submitting
-- **Fleet indicator** in status bar — `fleet × N` when ≥2 tools run in parallel
-- **Auto-generated SKILL.md** on every `npm run build` (57 commands documented)
-- **`__dump_spec`** — machine-readable commander introspection for tooling
-
-### Fixed
-
-- Tool calls piling up as "running…" — `onToolResult` now wired to agent loop
-- StreamContainer event order — tools + text now interleave chronologically
-- User prompt text-tearing on long pastes — width-constrained Boxes
-- `dirgha hub --help` launched TUI instead of showing help (missing from SUBCOMMANDS)
-- `dirgha ask` 500 — gateway URL was `/api/chat/completions` (broken) → `/api/cli/completions`
-- NVIDIA BYOK model routing — added fallback chains for `minimaxai/minimax-m2.7` → `minimax-m2` → OpenRouter free tier
-- Status bar `holo` phantom text removed
-- Duplicate "⏳ queued" indicators
-- User prompt disappearing on submit — now echoes immediately
-
-### Removed
-
-- 11 broken slash commands disabled (depended on missing `ctx.print` / `ctx.stream.markdown`): `/drop`, `/undo`, `/what`, `/screen`, `/scan`, `/secrets`, and all `/voice*`, `/net*`, `/fs*`, `/team*`, `/consensus*`, `/agent-*` families. Modules kept for future fix. See `docs/TUI_PARITY_ROADMAP.md`.
-- 4 failing/cron GitHub Actions workflows (cost burn)
-
-### Infrastructure
-
-- Auto-SKILL.md regen as `postbuild` step
-- `scripts/gen-skill-md.mjs` introspects commander at runtime
-- `src/agent/output.ts` — shared `emit()` / `writeRaw()` / `installJsonCaptureIfEnabled()` for CLI-Anything JSON compliance
-
-### Known issues
-
-- NVIDIA NIM sometimes returns transient 502 — now handled by fallback chains
-- Quota shows exceeded on local `dirgha status` (dev env) — honest reporting, not a bug
-- TUI needs a real TTY — can't run in CI non-interactive mode (use `dirgha ask` for headless)
-
-### Under the hood — standard terminology lock-in
-
-Adopted industry-standard terms from the multi-agent workspace ecosystem audit (ccpm, claudio, genie, devteam, citadel, maw, agent-worktree):
-
-| Term         | Meaning                                               |
-| ------------ | ----------------------------------------------------- |
-| **worktree** | Isolation unit (git worktree)                         |
-| **fleet**    | Parallel agents on one goal                           |
-| **subtask**  | Parallelizable stream within a fleet                  |
-| **runtime**  | Compute environment (local / worktree / SSH — future) |
-| **skill**    | Reusable capability bundle (CLI-Anything)             |
+**Rust core**
+
+- Zero-dependency `rust/` crate: command grammar and parser, fail-closed policy gate, decider,
+  session state machine, device action mapping, executor interface, perception diffing, provider
+  and voice registries, and SHA-256 hash-chained receipts.
+- Durable hash-chained session log (JSONL, tamper-detecting replay, resume, latest-state lookup)
+  with no serde dependency.
+- `savvy` CLI with `doctor`, `parse`, `bench`, `replay` and `mcp` commands, plus offline
+  `demo parse|gate|receipt|replay`.
+- MCP server over stdio exposing `savvy_observe`, `savvy_plan`, `savvy_act`, `savvy_decide`,
+  `savvy_stop` and `savvy_replay`; every call replies with a dry-run answer.
+
+**Python SDK**
+
+- Voice loop and protocols, with local voice backends as optional extras: lazy faster-whisper
+  STT, openWakeWord, Piper and Phonon 31M TTS (40M NC checkpoints refused unless supplied by
+  the user), barge-in on partials, and Windows microphone capture.
+- Drivers: Windows UIA, macOS AX, Linux AT-SPI, browser DOM (injected transport), iOS WDA and
+  Windows screen capture.
+- Locate fusion across perception channels, a pre-click geometry verifier with a model-scorer
+  wrapper, and a GUI-Actor click verifier that fails closed for write/spend clicks.
+- Planner loop, fail-closed actuator, remote decider plug (strict JSON, calibration, fail-closed)
+  and a fail-closed MCP client.
+- Memory (session store and search), macros (library, routing, replay plan), app map, privacy
+  redaction, conformance checks and SKILL.md discovery and matching.
+- Receipt schema and hash-chained receipt log with offline verification; EnvRisk consequence
+  detectors; argv-only terminal executor with an allowlist and gate-first dispatch.
+
+**Data and research**
+
+- risk-v0 dataset and smoke test: pipeline validation only, not a production training set.
+- risk-v1 plan and pilot: source selection, annotation schema, manifest and annotation queue.
+- Dataset catalog with licence-tagged entries mapped to Savvy phases.
+- Grounding evaluation receipts and a paper draft with evidence.
+
+**Docs**
+
+- README, quickstart, architecture, plugs, devices, browser, receipts, evaluation, benchmarks,
+  testing, packaging, prior art, contributing, security, roadmap, release and changelog.
