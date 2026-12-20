@@ -154,6 +154,13 @@
 
 ### Added
 
+- **CI failure triage loop** (`src/triage/`, `dirgha triage ci`): deterministic
+  offline analyzer for GitHub Actions, compiler, test, lint and build failure
+  logs with grouped diagnoses, bounded redacted excerpts and honest `unknown`
+  states; isolated-worktree fixup staging with rule-based/scripted fixers;
+  approval-record gate bound to fixup id, branch, commit and diff digest; local
+  fast-forward apply only; strict JSONL audit entries; no push/network calls
+  (`docs/CI-TRIAGE.md`).
 - **Avatar relay AV2 multi-slot swarms:** relay loops now support `mode: "swarm"`
   with 2–8 parallel lanes (`slotCount`, `maxConcurrentLegs`), lane rows in
   `avatar_relay_slots` (schema migration with forward-only status widening),

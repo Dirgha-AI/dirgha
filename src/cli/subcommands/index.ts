@@ -103,6 +103,7 @@ export const SUBCOMMAND_MANIFEST: readonly SubcommandManifestEntry[] = [
   entry("integrations", async () => (await import("./integrations.js")).integrationsSubcommand),
   entry("agent", async () => (await import("./agent.js")).agentSubcommand),
   entry("stack", async () => (await import("./stack.js")).stackSubcommand),
+  entry("triage", async () => (await import("./triage.js")).triageSubcommand),
   entry("evidence", async () => (await import("./evidence.js")).evidenceSubcommand),
   entry("receipt", async () => (await import("./receipt.js")).receiptSubcommand),
   entry("eval", async () => (await import("./eval.js")).evalSubcommand),
