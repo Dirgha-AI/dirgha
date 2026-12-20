@@ -23,12 +23,20 @@ import type { EventStream } from "../../kernel/event-stream.js";
 import { appendAudit } from "../../audit/writer.js";
 import { maybeCompact } from "../../context/compaction.js";
 import { contextWindowFor, resolveModelAlias } from "../../intelligence/prices.js";
+import { resolveRoleModel } from "../../intelligence/role-models.js";
+import { appendStepCost } from "../../intelligence/cost-ledger.js";
+import { persistModelSwitch } from "../../context/model-switch.js";
 import { buildAgentHooksFromConfig } from "../../hooks/config-bridge.js";
 import { enforceMode, composeHooks } from "../../context/mode-enforcement.js";
 import {
   loadProjectPrimer,
   composeSystemPrompt,
 } from "../../context/primer.js";
+import {
+  loadAutoMemoryContextSync,
+  makeTurnMemoryNote,
+  recordAutoMemory,
+} from "../../context/auto-memory.js";
 import { queryKb } from "../../context/kb-query.js";
 import { probeGitState, renderGitState } from "../../context/git-state.js";
 import { loadSoul } from "../../context/soul.js";
@@ -66,6 +74,26 @@ import { ToolBox } from "./components/ToolBox.js";
 import { ToolGroup, type ToolItem } from "./components/ToolGroup.js";
 import { InputBox } from "./components/InputBox.js";
 import { PromptQueueIndicator } from "./components/PromptQueueIndicator.js";
+import { RecommendationCards } from "./components/RecommendationCards.js";
+import {
+  applyQueueCommand,
+  drainForRun,
+  enqueuePrompt,
+  lastQueued,
+  moveQueued,
+  parseQueueCommand,
+  removeQueued,
+  type QueuedPrompt,
+} from "../prompt-queue.js";
+import {
+  createHistorySteerTransport,
+  createSteerBoundaryHook,
+} from "../steer.js";
+import {
+  deriveTurnFacts,
+  recommendNextSteps,
+  type Recommendation,
+} from "../recommendations.js";
 // TaskIndicator removed from persistent UI — stale cross-session tasks cluttered bootup
 import { SubagentPanel } from "./components/SubagentPanel.js";
 import { SubagentDashboard } from "./components/SubagentDashboard.js";
@@ -115,6 +143,10 @@ import { useDeclinedVersions } from "./use-declined-versions.js";
 import { useStartupHealth, type HealthResult } from "./use-startup-health.js";
 import { useFlickerDetector } from "./use-flicker-detector.js";
 import { useTranscriptScroll } from "./use-transcript-scroll.js";
+import { useResizeReplay } from "./use-resize-replay.js";
+import { MotionProvider } from "./motion-context.js";
+import { resolveAnimations } from "../motion.js";
+import { formatTurnFooter } from "../turn-footer.js";
 import {
   useRenderMetrics,
   type RenderMetricsGetters,
@@ -162,6 +194,8 @@ export interface AppProps {
   slashRegistry: SlashRegistry;
   /** Cross-session memory/ledger context injected into system prompt. */
   ledgerContext?: string;
+  /** Bounded LSP diagnostics context injected into system prompt. */
+  lspContext?: string;
   /** Mutable ref — write the active session here so runInkTUI can flush on exit. */
   sessionHandle?: { session: Session | null };
 }
@@ -196,9 +230,23 @@ export function App(props: AppProps): React.JSX.Element {
 
   React.useEffect(() => {
     const id = sessionIdRef.current;
+    // Resolves once the session is registered in the state index; the
+    // cleanup waits on it before marking the entry ended so a fast exit
+    // cannot leave a half-written "active" entry behind.
+    let registration: Promise<void> = Promise.resolve();
     void props.sessions.create(id).then((s) => {
       sessionRef.current = s;
       if (props.sessionHandle) props.sessionHandle.session = s;
+      // Register in the unified state index so the session list shows this
+      // conversation and child (subagent/branch) sessions can link to it.
+      registration = (async () => {
+        try {
+          const { registerSession } = await import("../../state/index.js");
+          await registerSession(id, props.config.model);
+        } catch {
+          /* state index is best-effort */
+        }
+      })();
     });
     return () => {
       if (sessionRef.current) {
@@ -209,8 +257,12 @@ export function App(props: AppProps): React.JSX.Element {
         }
         if (props.sessionHandle) props.sessionHandle.session = null;
       }
+      void registration
+        .then(() => import("../../state/index.js"))
+        .then(({ closeSession }) => closeSession(id))
+        .catch(() => {});
     };
-  }, [props.sessions, props.sessionHandle]);
+  }, [props.sessions, props.sessionHandle, props.config.model]);
 
   const [transcript, setTranscript] = React.useState<TranscriptItem[]>([]);
   const [input, setInput] = React.useState("");
@@ -218,14 +270,31 @@ export function App(props: AppProps): React.JSX.Element {
   const [thinkingStreaming, setThinkingStreaming] = React.useState(false);
   // Prompt queue: while a turn is streaming the user can still type and
   // press Enter. Submissions land here instead of being dropped, then
-  // drain FIFO when the turn finishes (see useEffect below).
-  const [promptQueue, setPromptQueue] = React.useState<string[]>([]);
+  // drain FIFO when the turn finishes (see useEffect below). Items marked
+  // steer are injected at the next step boundary instead (see steer.ts).
+  const [promptQueue, setPromptQueue] = React.useState<QueuedPrompt[]>([]);
   // Mirror promptQueue in a ref so callbacks can read the latest value
   // without capturing stale closures and without causing dependency cycles.
-  const promptQueueRef = React.useRef<string[]>([]);
+  const promptQueueRef = React.useRef<QueuedPrompt[]>([]);
   promptQueueRef.current = promptQueue;
+  // Draft delivery mode toggled with Ctrl+T: steer the running turn instead
+  // of waiting for it to finish.
+  const [steerMode, setSteerMode] = React.useState(false);
+  // Deterministic next-step cards shown after a turn ends.
+  const [recommendations, setRecommendations] = React.useState<Recommendation[]>([]);
+  const [recommendationIndex, setRecommendationIndex] = React.useState(0);
   const activeTools = useToolProgress(props.events);
   const [currentModel, setCurrentModel] = React.useState(props.config.model);
+  // Persist mid-session model switches as `model_change` entries; the
+  // transcript/history is untouched so context carries across turns.
+  const persistedModelRef = React.useRef(props.config.model);
+  React.useEffect(() => {
+    const from = persistedModelRef.current;
+    if (from === currentModel) return;
+    persistedModelRef.current = currentModel;
+    const s = sessionRef.current;
+    if (s) void persistModelSwitch(s, from, currentModel).catch(() => undefined);
+  }, [currentModel]);
   // Inline key entry: set when a provider throws "X_API_KEY is required"
   // (either at model-pick time or when a turn fires). Cleared on save/cancel.
   const [pendingKey, setPendingKey] = React.useState<{
@@ -373,6 +442,14 @@ export function App(props: AppProps): React.JSX.Element {
   const [liveDurationMs, setLiveDurationMs] = React.useState(0);
   const turnStartRef = React.useRef<number>(0);
   const liveOutputTokensAccRef = React.useRef<number>(0);
+  const turnUsageRef = React.useRef<{
+    inputTokens: number;
+    outputTokens: number;
+  } | null>(null);
+  const lastRequestUsageRef = React.useRef<{
+    inputTokens: number;
+    outputTokens: number;
+  } | null>(null);
 
   const [updateVersion, setUpdateVersion] = React.useState<string | null>(null);
   const updateShownRef = React.useRef(false);
@@ -408,6 +485,15 @@ export function App(props: AppProps): React.JSX.Element {
   // Uses terminal rows to determine the visible window size. Auto-scrolls
   // to follow new content only when the user is at the bottom.
   const { stdout: scrStdout } = useStdout();
+  const resizeReplay = useResizeReplay(
+    scrStdout as { columns?: number; rows?: number; on?: Function; off?: Function } | undefined,
+    transcript,
+    props.config.alternateBuffer === true,
+  );
+  const animationsEnabled = React.useMemo(
+    () => resolveAnimations(props.config),
+    [props.config],
+  );
   const _termRows = scrStdout?.rows ?? 24;
   const visibleCount = Math.max(4, Math.floor((_termRows - 6) / 1.5));
   const scroll = useTranscriptScroll(
@@ -555,6 +641,8 @@ export function App(props: AppProps): React.JSX.Element {
     const unsub = props.events.subscribe((ev) => {
       if (ev.type === "agent_start") {
         turnStartRef.current = Date.now();
+        turnUsageRef.current = null;
+        lastRequestUsageRef.current = null;
         liveOutputTokensAccRef.current = 0;
         setLiveOutputTokens(0);
         setLiveDurationMs(0);
@@ -572,7 +660,49 @@ export function App(props: AppProps): React.JSX.Element {
         // Only update the accumulator ref — the 1s tick interval reads it.
         // Calling setLiveOutputTokens here would double-render on usage events.
         liveOutputTokensAccRef.current = ev.outputTokens ?? 0;
+        const prevUsage = turnUsageRef.current ?? {
+          inputTokens: 0,
+          outputTokens: 0,
+        };
+        turnUsageRef.current = {
+          inputTokens: prevUsage.inputTokens + (ev.inputTokens ?? 0),
+          outputTokens: prevUsage.outputTokens + (ev.outputTokens ?? 0),
+        };
+        lastRequestUsageRef.current = {
+          inputTokens: ev.inputTokens ?? 0,
+          outputTokens: ev.outputTokens ?? 0,
+        };
       } else if (ev.type === "agent_end") {
+        // Commit a per-turn usage footer into the transcript. Usage is only
+        // reported when a provider actually emitted a `usage` event; when it
+        // did not, formatTurnFooter renders explicit unknowns instead of 0.
+        const hadTurn = turnStartRef.current > 0 || turnUsageRef.current !== null;
+        if (hadTurn) {
+          const turnUsage = turnUsageRef.current;
+          const lastRequest = lastRequestUsageRef.current;
+          const contextTokens = lastRequest
+            ? lastRequest.inputTokens + lastRequest.outputTokens
+            : turnUsage
+              ? turnUsage.inputTokens + turnUsage.outputTokens
+              : undefined;
+          const footerText = formatTurnFooter({
+            inputTokens: turnUsage?.inputTokens,
+            outputTokens: turnUsage?.outputTokens,
+            durationMs:
+              turnStartRef.current > 0
+                ? Date.now() - turnStartRef.current
+                : undefined,
+            contextTokens,
+            contextWindow: contextWindowFor(currentModel),
+          });
+          setTranscript((prev) => [
+            ...prev,
+            { kind: "footer", id: randomUUID(), text: footerText },
+          ]);
+        }
+        turnStartRef.current = 0;
+        turnUsageRef.current = null;
+        lastRequestUsageRef.current = null;
         setLiveDurationMs(0);
         setLiveOutputTokens(0);
         liveOutputTokensAccRef.current = 0;
@@ -591,7 +721,12 @@ export function App(props: AppProps): React.JSX.Element {
               soul: soul.text,
               modePreamble: modePreamble(mode),
               primer: primer.primer,
+              autoMemoryContext: loadAutoMemoryContextSync({
+                enabled: props.config.autoMemory === true,
+                cwd: props.cwd,
+              }),
               ledgerContext: props.ledgerContext,
+              lspContext: props.lspContext,
               gitState: renderGitState(probeGitState(props.cwd)),
               userSystem: props.systemPrompt,
               firstTurn: false,
@@ -605,7 +740,14 @@ export function App(props: AppProps): React.JSX.Element {
       }
     });
     return unsub;
-  }, [props.events, mode, props.cwd, props.ledgerContext, props.systemPrompt]);
+  }, [
+    props.events,
+    mode,
+    currentModel,
+    props.cwd,
+    props.ledgerContext,
+    props.systemPrompt,
+  ]);
 
   // globalSpinnerFrame removed — spinner interval now lives inside
   // SpinnerGlyph so only the glyph subtree re-renders at 80ms, not the
@@ -637,6 +779,33 @@ export function App(props: AppProps): React.JSX.Element {
           isError: ev.isError,
           durationMs: ev.durationMs,
         });
+      } else if (ev.type === "step_cost") {
+        void appendStepCost({
+          sessionId: sessionIdRef.current,
+          threadId: sessionIdRef.current,
+          step: ev.turnIndex,
+          role: ev.role,
+          provider: ev.provider,
+          model: ev.model,
+          inputTokens: ev.inputTokens,
+          outputTokens: ev.outputTokens,
+          cachedTokens: ev.cachedTokens,
+          costUsd: ev.costUsd,
+          pricing: ev.pricing,
+        }).catch(() => undefined);
+        const s = sessionRef.current;
+        if (s) {
+          void s.append({
+            type: "usage",
+            ts: new Date().toISOString(),
+            usage: {
+              inputTokens: ev.inputTokens,
+              outputTokens: ev.outputTokens,
+              cachedTokens: ev.cachedTokens,
+              costUsd: ev.costUsd ?? 0,
+            },
+          }).catch(() => undefined);
+        }
       } else if (ev.type === "agent_end") {
         void appendAudit({
           kind: "turn-end",
@@ -686,16 +855,50 @@ export function App(props: AppProps): React.JSX.Element {
   const handleSubmit = React.useCallback(
     (raw: string): void => {
       const value = raw.trim();
-      if (value.length === 0) return;
-      // Non-disruptive queue: if a turn is still streaming, push the new
-      // prompt onto the queue and clear the input so the user can keep
-      // typing. The drain-effect below submits queued prompts FIFO once
-      // `busy` flips false.
+      if (value.length === 0) {
+        // Enter on an empty input accepts the selected recommendation card.
+        if (!busy && recommendations.length > 0) {
+          const rec = recommendations[recommendationIndex] ?? recommendations[0];
+          if (rec) {
+            setInput(rec.prompt);
+            setRecommendations([]);
+            setRecommendationIndex(0);
+          }
+        }
+        return;
+      }
+      // Non-disruptive queue: if a turn is still streaming, `/queue ...`
+      // control lines edit the pending list and anything else is queued.
+      // The drain-effect below submits queued prompts FIFO once `busy`
+      // flips false; steer items are injected mid-turn by the boundary hook.
       if (busy) {
-        setPromptQueue((q) => [...q, value]);
+        const command = parseQueueCommand(value);
+        if (command) {
+          const outcome = applyQueueCommand(promptQueueRef.current, command);
+          promptQueueRef.current = outcome.queue;
+          setPromptQueue(outcome.queue);
+          setInput("");
+          if (outcome.editText !== undefined) setInput(outcome.editText);
+          if (outcome.output.length > 0) {
+            setTranscript((prev) => [
+              ...prev,
+              { kind: "notice", id: randomUUID(), text: outcome.output },
+            ]);
+          }
+          return;
+        }
+        const next = enqueuePrompt(promptQueueRef.current, {
+          id: randomUUID(),
+          text: value,
+          mode: steerMode ? "steer" : "queue",
+        });
+        promptQueueRef.current = next;
+        setPromptQueue(next);
         setInput("");
         return;
       }
+      setRecommendations([]);
+      setRecommendationIndex(0);
       setInput("");
       // Remember the last user prompt so we can re-submit it after a
       // failover model swap (D2 — auto-prompt model switch on failure).
@@ -747,6 +950,17 @@ export function App(props: AppProps): React.JSX.Element {
                 kind: "notice",
                 id: randomUUID(),
                 text: `Model set to ${suffixMatch.model}`,
+              };
+              setTranscript((prev) => [...prev, note]);
+            } else if (
+              (id.includes("/") || id.includes(":")) &&
+              /^[A-Za-z0-9][A-Za-z0-9._:@/-]*$/.test(id)
+            ) {
+              setCurrentModel(id);
+              const note: TranscriptItem = {
+                kind: "notice",
+                id: randomUUID(),
+                text: `Model set to ${id}\nNote: not in the price catalogue — step costs will be reported as unknown.`,
               };
               setTranscript((prev) => [...prev, note]);
             } else {
@@ -817,21 +1031,14 @@ export function App(props: AppProps): React.JSX.Element {
             projection.clear();
           },
           listSessions: async () => {
-            const { listSessions } = await import("../../state/index.js");
-            const entries = await listSessions(20);
-            if (entries.length === 0) return "(no saved sessions)";
-
-            const lines = entries.map((e) => {
-              const d = e.startedAt.slice(0, 16).replace("T", " ");
-              const title = e.title ? e.title : e.sessionId.slice(0, 12);
-              return `  ${d}  ${title}`;
-            });
-
-            if (entries.length === 20) {
-              lines.push(
-                `  (showing 20 — use /session load <id> to restore)`,
-              );
-            }
+            const { listSessionTree } = await import("../../state/index.js");
+            const { renderSessionTree } = await import("../../state/session-tree.js");
+            const tree = await listSessionTree(20);
+            if (tree.length === 0) return "(no saved sessions)";
+            const lines = renderSessionTree(tree);
+            lines.push(
+              "  (tree: children indent under their parent; use /session load <id> to restore)",
+            );
             return lines.join("\n");
           },
           loadSession: async (id: string) => {
@@ -839,7 +1046,10 @@ export function App(props: AppProps): React.JSX.Element {
             return s ? `Loaded ${id}.` : `Session ${id} not found.`;
           },
           listSkills: async () => "(run `dirgha skills` for the full list)",
-          showCost: () => `model=${currentModel}`,
+          showCost: () => {
+            const t = projection.totals;
+            return `tokens in=${t.inputTokens} out=${t.outputTokens} cached=${t.cachedTokens} cost=$${t.costUsd.toFixed(4)} model=${currentModel}`;
+          },
           exit: (code = 0) => {
             exit();
             process.exit(code);
@@ -877,9 +1087,11 @@ export function App(props: AppProps): React.JSX.Element {
           setSandbox: (next: "off" | "auto" | "strict") => {
             sandboxModeRef.current = next;
           },
-          getSession: () => null,
+          getSession: () => sessionRef.current,
           getSessionStore: () => props.sessions,
           getProvider: () => props.providers.forModel(currentModel),
+          getProviderForModel: (m: string) => props.providers.forModel(m),
+          getRoleModels: () => props.config.roleModels ?? {},
           getSummaryModel: () => props.config.summaryModel,
           submitPrompt: (prompt: string) => setInput(prompt),
         };
@@ -934,6 +1146,9 @@ export function App(props: AppProps): React.JSX.Element {
     },
     [
       busy,
+      recommendations,
+      recommendationIndex,
+      steerMode,
       exit,
       props.registry,
       props.cwd,
@@ -956,6 +1171,8 @@ export function App(props: AppProps): React.JSX.Element {
 
   const runTurn = async (): Promise<void> => {
     setBusy(true);
+    setRecommendations([]);
+    setRecommendationIndex(0);
     const abort = new AbortController();
     abortRef.current = abort;
 
@@ -976,8 +1193,13 @@ export function App(props: AppProps): React.JSX.Element {
                 soul: soul.text,
                 modePreamble: modePreamble(mode),
                 primer: primer.primer,
+                autoMemoryContext: loadAutoMemoryContextSync({
+                  enabled: props.config.autoMemory === true,
+                  cwd: props.cwd,
+                }),
                 ledgerContext: props.ledgerContext,
                 kbContext: kbCtx,
+                lspContext: props.lspContext,
                 gitState: renderGitState(probeGitState(props.cwd)),
                 userSystem: props.systemPrompt,
               });
@@ -997,12 +1219,15 @@ export function App(props: AppProps): React.JSX.Element {
       const permission = createRuntimePermissionEngine({
         cwd: props.cwd,
         modules: props.config.modules,
+        executionMode: mode,
       });
       const executor = createToolExecutor({
         registry: props.registry,
         cwd: props.cwd,
         sessionId: sessionIdRef.current,
         permission,
+        executionMode: mode,
+        approvalMode: isAutoApprove(mode) ? "yolo" : "ask",
         sandboxPolicy: resolveSandboxPolicy({
           mode: sandboxModeRef.current,
           networkAllowed: props.config.sandboxNetworkAllowed,
@@ -1018,6 +1243,15 @@ export function App(props: AppProps): React.JSX.Element {
       });
       const sanitized = props.registry.sanitize({ descriptionLimit: 200 });
       const provider = props.providers.forModel(currentModel);
+      const plannerResolution = resolveRoleModel(
+        props.config.roleModels,
+        currentModel,
+        "planner",
+      );
+      const plannerProvider =
+        plannerResolution.source === "role"
+          ? props.providers.forModel(plannerResolution.model)
+          : provider;
       const approvalBus = approvalBusRef.current!;
 
       // Context-aware compaction: trigger at 75 % of the active model's
@@ -1028,13 +1262,26 @@ export function App(props: AppProps): React.JSX.Element {
           await maybeCompact(msgs, {
             triggerTokens: Math.floor(contextWindowFor(currentModel) * 0.75),
             preserveLastTurns: props.config.compaction?.preserveLastTurns ?? 6,
-            summarizer: provider,
-            summaryModel: props.config.summaryModel ?? currentModel,
+            summarizer: plannerProvider,
+            summaryModel: plannerResolution.model,
           })
         ).messages;
 
       const userHooks = buildAgentHooksFromConfig(props.config);
-      const composedHooks = composeHooks(enforceMode(mode), userHooks);
+      // The steer boundary hook runs first: a steer queued while the model
+      // was streaming is injected into the live history at the next step.
+      const steerHook = createSteerBoundaryHook({
+        readQueue: () => promptQueueRef.current,
+        writeQueue: (next) => {
+          promptQueueRef.current = next;
+          setPromptQueue(next);
+        },
+        createTransport: createHistorySteerTransport,
+      });
+      const composedHooks = composeHooks(
+        composeHooks({ beforeTurn: steerHook }, enforceMode(mode)),
+        userHooks,
+      );
       const autoApprove = isAutoApprove(mode);
       loopDetectorRef.current.reset();
       const prevHistoryLen = historyRef.current.length;
@@ -1045,6 +1292,9 @@ export function App(props: AppProps): React.JSX.Element {
         tools: sanitized.definitions,
         maxTurns: props.config.maxTurns,
         provider,
+        roleModels: props.config.roleModels,
+        role: "writer",
+        providerFactory: (modelId: string) => props.providers.forModel(modelId),
         toolExecutor: executor,
         approvalBus,
         events: props.events,
@@ -1057,6 +1307,11 @@ export function App(props: AppProps): React.JSX.Element {
         ...(composedHooks !== undefined ? { hooks: composedHooks } : {}),
       });
       historyRef.current = result.messages;
+      // Deterministic next-step cards from this turn's transcript.
+      setRecommendations(
+        recommendNextSteps(deriveTurnFacts(result.messages.slice(prevHistoryLen))),
+      );
+      setRecommendationIndex(0);
       for (const msg of result.messages.slice(prevHistoryLen)) {
         const session = sessionRef.current;
         if (!session) continue;
@@ -1068,6 +1323,16 @@ export function App(props: AppProps): React.JSX.Element {
           });
         } catch {
           /* swallow — session write failures must not crash the loop */
+        }
+      }
+      if (result.stopReason !== "error") {
+        try {
+          await recordAutoMemory(
+            { enabled: props.config.autoMemory === true, cwd: props.cwd },
+            makeTurnMemoryNote(lastUserPromptRef.current, result.stopReason),
+          );
+        } catch {
+          /* auto-memory write failures must not crash the loop */
         }
       }
     } catch (err) {
@@ -1122,25 +1387,27 @@ export function App(props: AppProps): React.JSX.Element {
   React.useEffect(() => {
     if (busy) return;
     if (promptQueue.length === 0) return;
-    const queue = promptQueue;
+    const queue = drainForRun(promptQueue);
+    promptQueueRef.current = [];
     setPromptQueue([]);
     // Batch all queued prompts as separate user messages, then run
-    // the agent loop once for the whole batch.
+    // the agent loop once for the whole batch. Steer items that never
+    // reached a step boundary are included here too, so nothing is lost.
     for (const q of queue) {
-      lastUserPromptRef.current = q;
+      lastUserPromptRef.current = q.text;
       setPromptHistory((prev) => {
-        const deduped = prev.filter((p) => p !== q);
-        return [q, ...deduped].slice(0, 100);
+        const deduped = prev.filter((p) => p !== q.text);
+        return [q.text, ...deduped].slice(0, 100);
       });
-      historyRef.current.push({ role: "user", content: q });
+      historyRef.current.push({ role: "user", content: q.text });
       setTranscript((prev) => [
         ...prev,
-        { kind: "user", id: randomUUID(), text: q },
+        { kind: "user", id: randomUUID(), text: q.text },
       ]);
       void sessionRef.current?.append({
         type: "message",
         ts: new Date().toISOString(),
-        message: { role: "user", content: q },
+        message: { role: "user", content: q.text },
       });
     }
     void (async () => {
@@ -1178,12 +1445,28 @@ export function App(props: AppProps): React.JSX.Element {
       overlays.closeOverlay();
       return;
     }
+    // Recommendation cards are the innermost dismissible surface when idle.
+    if (!busy && recommendations.length > 0) {
+      setRecommendations([]);
+      setRecommendationIndex(0);
+      return;
+    }
     if (busy && abortRef.current !== null) {
       interruptMsgRef.current = "Cancelled.";
       abortRef.current.abort();
       return;
     }
     if (input.length > 0 && props.config.vimMode !== true) setInput("");
+  });
+
+  // Tab / Shift+Tab cycles the recommendation cards while the input is empty.
+  // ink-text-input ignores Tab, so this cannot fight the editable field.
+  useInput((_ch, key) => {
+    if (!key.tab) return;
+    if (busy || recommendations.length === 0) return;
+    if (overlays.active !== null || input.length > 0) return;
+    const n = recommendations.length;
+    setRecommendationIndex((i) => (i + (key.shift ? -1 : 1) + n) % n);
   });
 
   // Ctrl-C handler: if a turn is running, abort it and show "[Interrupted]"
@@ -1554,14 +1837,15 @@ export function App(props: AppProps): React.JSX.Element {
   // turn that fills the screen. `use-flicker-detector` already warns
   // when this is about to happen.
   return (
-    <ThemeProvider activeTheme={themeName}>
-      <SpinnerContext.Provider value={spinnerCtx}>
-        <Box flexDirection="column">
+    <MotionProvider animations={animationsEnabled}>
+      <ThemeProvider activeTheme={themeName}>
+        <SpinnerContext.Provider value={spinnerCtx}>
+          <Box flexDirection="column">
           {/* Committed transcript items — rendered in <Static> so they
               land in the terminal scrollback buffer. User can scroll up
               with the mouse without the viewport snapping back on every
               Ink re-render. Only NEW items trigger a Static append. */}
-          <Static items={transcript}>
+          <Static items={resizeReplay.items}>
             {(item) => (
               <Box key={item.id} flexDirection="column">
                 {renderTranscriptItem(item)}
@@ -1596,11 +1880,16 @@ export function App(props: AppProps): React.JSX.Element {
           <SubagentDashboard events={props.events} />
           <GPUJobIndicator />
           <PromptQueueIndicator queued={promptQueue} />
+          <RecommendationCards
+            recommendations={recommendations}
+            selectedIndex={recommendationIndex}
+          />
           <Divider />
           <InputBox
             value={input}
             onChange={setInput}
             onSubmit={handleSubmit}
+            busy={busy}
             vimMode={props.config.vimMode === true}
             onAtQueryChange={overlays.setAtQuery}
             onSlashQueryChange={overlays.setSlashQuery}
@@ -1627,15 +1916,27 @@ export function App(props: AppProps): React.JSX.Element {
             onRequestUpgrade={handleUpgrade}
             inputFocus={inputFocus}
             queueLength={promptQueue.length}
+            steerMode={steerMode}
+            onRequestSteerToggle={(): void => setSteerMode((v) => !v)}
+            onQueueReorder={(delta: number): void => {
+              const q = promptQueueRef.current;
+              const last = lastQueued(q);
+              if (!last) return;
+              const next = moveQueued(q, last.id, delta);
+              promptQueueRef.current = next;
+              setPromptQueue(next);
+            }}
             onDequeueForEdit={(): void => {
               // Read from ref so we get the latest queue without capturing a
               // stale closure. Calling setInput inside a setState updater would
               // violate React's purity requirement for updater functions.
               const q = promptQueueRef.current;
-              if (q.length === 0) return;
-              const last = q[q.length - 1];
-              setInput(last);
-              setPromptQueue((prev) => prev.slice(0, -1));
+              const last = lastQueued(q);
+              if (!last) return;
+              setInput(last.text);
+              const next = removeQueued(q, last.id);
+              promptQueueRef.current = next;
+              setPromptQueue(next);
             }}
           />
           {healthResult !== null && !healthResult.allOk && (
@@ -1791,9 +2092,10 @@ export function App(props: AppProps): React.JSX.Element {
             renderMetrics={renderMetrics}
             activeTool={activeTools[0]}
           />
-        </Box>
-      </SpinnerContext.Provider>
-    </ThemeProvider>
+          </Box>
+        </SpinnerContext.Provider>
+      </ThemeProvider>
+    </MotionProvider>
   );
 }
 
@@ -1937,6 +2239,14 @@ function TranscriptRow({
           <Text color="yellow">{item.text}</Text>
         </Box>
       );
+    case "footer":
+      return (
+        <Box marginBottom={1}>
+          <Text color="gray" dimColor>
+            {item.text}
+          </Text>
+        </Box>
+      );
   }
 }
 
@@ -2008,7 +2318,12 @@ function initialHistory(props: AppProps): Message[] {
     soul: soul.text,
     modePreamble: modePreamble(props.config.mode ?? "act"),
     primer: primer.primer,
+    autoMemoryContext: loadAutoMemoryContextSync({
+      enabled: props.config.autoMemory === true,
+      cwd: props.cwd,
+    }),
     ledgerContext: props.ledgerContext,
+    lspContext: props.lspContext,
     gitState: renderGitState(probeGitState(props.cwd)),
     userSystem: props.systemPrompt,
     firstTurn: isFreshSession,
