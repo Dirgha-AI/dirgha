@@ -6,6 +6,7 @@ import type {
   Artifact,
   FileEntry,
   Item,
+  SettingsSnapshot,
   Thread,
   Turn,
   WorkflowRun,
@@ -17,6 +18,7 @@ import type {
 import { confirmAction } from "../../platform/confirmAction";
 import type { ClientRuntime } from "../../rpc/contracts";
 import { InspectorView } from "../inspector/Inspector";
+import type { NextEditConfig } from "../nextEdit/useNextEdit";
 import { useCodeWorkbench } from "../workbench/useCodeWorkbench";
 import { FileViewer } from "./FileViewer";
 import { PathZoomBar, basenameOfPath } from "./PathZoomBar";
@@ -75,6 +77,8 @@ interface SidePaneProps {
   items: Item[];
   workflows: WorkflowRun[];
   artifacts: Artifact[];
+  settings?: SettingsSnapshot | null;
+  nextEdit?: NextEditConfig | null;
   selectedItemId: string | null;
   inspectorTab: DesktopInspectorTab;
   onSelectItem(itemId: string): void;
@@ -103,6 +107,8 @@ export function SidePane({
   items,
   workflows,
   artifacts,
+  settings,
+  nextEdit,
   selectedItemId,
   inspectorTab,
   onSelectItem,
@@ -217,6 +223,8 @@ export function SidePane({
             items={items}
             workflows={workflows}
             artifacts={artifacts}
+            settings={settings}
+            nextEdit={nextEdit}
             selectedItemId={selectedItemId}
             tab={inspectorTab}
             onSelectItem={onSelectItem}

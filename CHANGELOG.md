@@ -4,6 +4,19 @@
 
 ### Added
 
+- **Desktop next-edit suggestions:** opt-in inline next-edit prediction on
+  top of the editor workbench. A pure deterministic ranker scores candidate
+  locations from recent diff hunks (identifier matches, renames, import ->
+  usage, test <-> implementation pairs), an injectable provider returns a
+  concrete range edit, and an overlay ghost diff applies only on Tab or
+  Accept (Esc/Dismiss clears). The shared
+  `editor.inlineCompletions.enabled` preference gates both inline ghost text
+  and next-edit; every request carries an injectable-clock 800 ms latency
+  budget that aborts slow providers and drops late results. Tests cover
+  ranking determinism, paired changes, accept/dismiss, toggle-off, budget
+  abort, no-apply-without-accept and 320/768/1440 widths; see
+  `docs/desktop-next-edit.md`.
+
 - **Engineering Chief of Staff digest:** `dirgha digest` (alias
   `dirgha chief-of-staff`) builds a deterministic digest of open PRs, agent
   runs, approvals, Avatar budgets and open questions from structured source

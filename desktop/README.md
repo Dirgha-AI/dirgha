@@ -88,3 +88,13 @@ gh release edit "$RELEASE_TAG" --draft=false
 ```
 
 No workflow publishes a final desktop release automatically.
+
+## Editor next-edit suggestions
+
+The file editor supports opt-in next-edit suggestions: after an edit, a pure
+deterministic ranker scores likely next locations (renames, symbol matches,
+import -> usage, test <-> implementation pairs) and shows a ghost diff that
+applies only on Tab/Accept. The shared
+`editor.inlineCompletions.enabled` setting gates it alongside inline ghost
+text, and every prediction is aborted after the latency budget (800 ms
+default). See `docs/desktop-next-edit.md` for what works and what remains.

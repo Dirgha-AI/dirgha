@@ -393,11 +393,32 @@
   font-size: var(--text-micro);
 }
 
+.editorSurface {
+  position: relative;
+  display: grid;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.editorSurface > * {
+  grid-area: 1 / 1;
+}
+
 .editorLoading {
   display: grid;
   place-items: center;
   color: var(--text-tertiary);
   font: var(--text-xs) var(--font-ui);
+}
+
+.nextEditIndicator {
+  padding: 2px 6px;
+  border: 1px solid color-mix(in srgb, var(--signal) 28%, var(--border-subtle));
+  border-radius: var(--radius-xs);
+  color: var(--text-secondary);
+  font-size: var(--text-micro);
+  white-space: nowrap;
 }
 
 .editorNotice {
