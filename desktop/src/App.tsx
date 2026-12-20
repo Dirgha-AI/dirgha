@@ -1000,6 +1000,7 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
                 destination={ui.destination}
                 runtime={runtime}
                 project={selectedProject}
+                projects={state.projects}
                 threadId={selectedThread?.id ?? null}
                 onThreadCreated={controller.registerThread}
                 onOpenThread={(threadId) => {

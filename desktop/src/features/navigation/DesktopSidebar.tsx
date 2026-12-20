@@ -9,6 +9,7 @@ import {
   Folder,
   FolderClock,
   FolderOpen,
+  ClipboardList,
   FileJson,
   GitBranch,
   Inbox,
@@ -379,6 +380,14 @@ export function DesktopSidebar({
         >
           <Inbox size={16} />
           {t("sidebar.agents", "Agent inbox")}
+        </button>
+        <button
+            type="button"
+          data-active={destination === "tasks"}
+          onClick={() => onDestination("tasks")}
+        >
+          <ClipboardList size={16} />
+          {t("sidebar.tasks", "Task manager")}
         </button>
         <button
           type="button"

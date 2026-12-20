@@ -190,6 +190,7 @@ export const ZH_CN: Record<string, string> = {
   "sidebar.mcp": "MCP",
   "sidebar.issues": "问题",
   "sidebar.notifications": "通知",
+  "sidebar.tasks": "任务管理器",
   "sidebar.wiki": "仓库 Wiki",
   "sidebar.settings": "设置",
   "sidebar.projects": "项目",
