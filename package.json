@@ -214,7 +214,7 @@
     "license-checker": "25.0.1",
     "marked": "^18.4.0",
     "playwright": "^1.59.1",
-    "typescript": "^6.0.3",
+    "typescript": "^5.9.3",
     "typescript-eslint": "8.76.0",
     "vitest": "5.1.2"
   },
