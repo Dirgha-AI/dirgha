@@ -42,6 +42,11 @@ import {
   type SlashContext,
 } from "./slash.js";
 import { renderCoreReplHelp } from "./slash/core-help.js";
+import {
+  compactedViewWithoutSystem,
+  formatCompactionNotice,
+  mergeCompactedTurnHistory,
+} from "./repl-context.js";
 import type { DirghaConfig } from "./config.js";
 import {
   loadToken,
@@ -535,8 +540,11 @@ let activeSessionId: string = sessionId;
       const turnHistory: Message[] = system
         ? [{ role: "system", content: system }, ...history]
         : [...history];
-      turnHistory.push({ role: "user", content: line });
-      history.push({ role: "user", content: line });
+      // One object shared by the loop input and the REPL history so the
+      // post-turn merge can locate it by identity after compaction.
+      const userMessage: Message = { role: "user", content: line };
+      turnHistory.push(userMessage);
+      history.push(userMessage);
       try {
         await recordTurnCheckpoint(activeSession, {
           cwd: opts.cwd,
@@ -554,6 +562,11 @@ let activeSessionId: string = sessionId;
       });
 
       const initialCount = history.length;
+      // Set when the automatic 75 %-threshold compaction fires during this
+      // turn. The transform also replaces `history` with the compacted view;
+      // afterwards only the messages the model produced are appended, so the
+      // next turn does not re-summarise the same prefix.
+      const compactedThisTurn = { value: false };
 
       const permission = createRuntimePermissionEngine({
         cwd: opts.cwd,
@@ -639,23 +652,45 @@ let activeSessionId: string = sessionId;
           // Per-model compaction trigger: 75 % of the model's actual
           // context window beats a static 120k cap (which over-compacts
           // big-window models and under-compacts 32k ones).
-          contextTransform: async (msgs) =>
-            (
-              await maybeCompact(
-                msgs,
-                {
-                  triggerTokens: Math.floor(
-                    contextWindowFor(currentModel) * 0.75,
+          contextTransform: async (msgs, callOpts) => {
+            const result = await maybeCompact(
+              msgs,
+              {
+                triggerTokens: Math.floor(
+                  contextWindowFor(currentModel) * 0.75,
+                ),
+                preserveLastTurns: opts.config.compaction.preserveLastTurns,
+                summarizer: plannerProvider,
+                summaryModel: plannerResolution.model,
+                ledger: progressLedger.snapshot(),
+                tools: sanitized.definitions,
+                // Post-400 overflow recovery: the provider rejected the
+                // request, so compact regardless of our token estimate.
+                ...(callOpts?.force
+                  ? { force: true, mode: "overflow" as const }
+                  : {}),
+              },
+              activeSession,
+            );
+            if (result.compacted) {
+              compactedThisTurn.value = true;
+              // Keep the REPL's mutable history on the compacted view so
+              // the next turn starts from the summary, not the full prefix.
+              // System messages are rebuilt per turn; never store them.
+              history.length = 0;
+              history.push(...compactedViewWithoutSystem(result.messages));
+              process.stdout.write(
+                style(
+                  currentTheme.muted,
+                  formatCompactionNotice(
+                    result.tokensBefore,
+                    result.tokensAfter,
                   ),
-                  preserveLastTurns: opts.config.compaction.preserveLastTurns,
-                  summarizer: plannerProvider,
-                  summaryModel: plannerResolution.model,
-                  ledger: progressLedger.snapshot(),
-                  tools: sanitized.definitions,
-                },
-                activeSession,
-              )
-            ).messages,
+                ),
+              );
+            }
+            return result.messages;
+          },
         });
         if (result.stopReason !== "error") {
           try {
@@ -669,8 +704,21 @@ let activeSessionId: string = sessionId;
         }
         // Persist only the non-system portion so /mode changes don't
         // calcify a stale preamble into the history.
-        history.length = 0;
-        history.push(...result.messages.filter((m) => m.role !== "system"));
+        if (compactedThisTurn.value) {
+          // `history` already holds the compacted view written by the
+          // transform; merge back only what the model produced after the
+          // pending user message.
+          const merged = mergeCompactedTurnHistory({
+            compactedView: history,
+            loopMessages: result.messages,
+            pendingUserMessage: userMessage,
+          });
+          history.length = 0;
+          history.push(...merged);
+        } else {
+          history.length = 0;
+          history.push(...result.messages.filter((m) => m.role !== "system"));
+        }
         for (const msg of result.messages.slice(initialCount)) {
           await activeSession.append({
             type: "message",
