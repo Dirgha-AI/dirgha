@@ -24,6 +24,7 @@ export interface NotificationCenterState {
 export type NotificationCenterAction =
   | { type: "add"; entry: NotificationEntry }
   | { type: "mark-read"; id: string }
+  | { type: "mark-unread"; id: string }
   | { type: "mark-all-read" }
   | { type: "dismiss"; id: string }
   | { type: "clear" };
@@ -33,6 +34,36 @@ export const MAX_CENTER_ENTRIES = 50;
 
 export const EMPTY_NOTIFICATION_CENTER: NotificationCenterState = { entries: [] };
 
+/**
+ * Keep the newest `limit` entries, dropping the oldest *read* entries first
+ * and only falling back to the oldest unread entries when read entries run
+ * out. The input order is preserved (newest first). Never mutates its input.
+ */
+export function boundNotificationEntries(
+  entries: readonly NotificationEntry[],
+  limit: number = MAX_CENTER_ENTRIES,
+): NotificationEntry[] {
+  if (limit <= 0) return [];
+  if (entries.length <= limit) return entries.slice();
+  const overflow = entries.length - limit;
+  const indexed = entries.map((entry, index) => ({ entry, index }));
+  const oldestFirst = (
+    left: { entry: NotificationEntry; index: number },
+    right: { entry: NotificationEntry; index: number },
+  ) => {
+    const delta = left.entry.createdAt - right.entry.createdAt;
+    if (delta !== 0) return delta;
+    // In a newest-first list a later index is older for a timestamp tie.
+    return right.index - left.index;
+  };
+  const read = indexed.filter((item) => item.entry.read).sort(oldestFirst);
+  const unread = indexed.filter((item) => !item.entry.read).sort(oldestFirst);
+  const dropped = new Set(
+    [...read, ...unread].slice(0, overflow).map((item) => item.index),
+  );
+  return entries.filter((_, index) => !dropped.has(index));
+}
+
 export function notificationCenterReducer(
   state: NotificationCenterState,
   action: NotificationCenterAction,
@@ -41,13 +72,19 @@ export function notificationCenterReducer(
     case "add": {
       const rest = state.entries.filter((entry) => entry.id !== action.entry.id);
       return {
-        entries: [action.entry, ...rest].slice(0, MAX_CENTER_ENTRIES),
+        entries: boundNotificationEntries([action.entry, ...rest]),
       };
     }
     case "mark-read":
       return {
         entries: state.entries.map((entry) =>
           entry.id === action.id && !entry.read ? { ...entry, read: true } : entry,
+        ),
+      };
+    case "mark-unread":
+      return {
+        entries: state.entries.map((entry) =>
+          entry.id === action.id && entry.read ? { ...entry, read: false } : entry,
         ),
       };
     case "mark-all-read":

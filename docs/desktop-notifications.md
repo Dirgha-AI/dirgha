@@ -46,6 +46,24 @@ browser adapter otherwise.
 5. A target whose thread no longer exists resolves to `thread-missing` and
    does nothing rather than guessing a nearby thread.
 
+## Standalone notification inbox
+
+The Notifications destination (`desktop/src/features/notifications/inbox/`)
+renders the same `NotificationEntry` records as a full-page inbox: filters
+(all, unread, approvals, run finished, errors), search over title/body,
+mark read/unread, dismiss one, clear-all behind a confirmation, and a deep
+link to the related session or file when `target` carries one. The view takes
+an injectable `NotificationInboxClient`; the app passes
+`createRuntimeNotificationInboxClient(controller)` over the shell controller,
+and tests pass a fake.
+
+The shell persists the bounded list under `dirgha.notificationInbox.v1`:
+records are validated field by field on read (corrupt entries are dropped and
+counted, never thrown), and overflow drops the oldest read entries first,
+then the oldest unread entries. Storage failures surface as `offline` rather
+than a fabricated empty list. Keyboard flow: arrows/Home/End move between
+rows, Enter opens, Delete dismisses.
+
 ## Permission states
 
 The center states all of these plainly; none of them crash or hide the list.
