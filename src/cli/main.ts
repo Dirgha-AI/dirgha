@@ -141,6 +141,15 @@ async function main(): Promise<void> {
     // direction for a network policy.
     process.env["DIRGHA_SANDBOX_NETWORK"] = "deny";
   }
+  if (flags["no-animations"] === true) {
+    process.env["DIRGHA_ANIMATIONS"] = "0";
+  } else if (flags["animations"] === true) {
+    process.env["DIRGHA_ANIMATIONS"] = "1";
+    delete process.env["DIRGHA_REDUCE_MOTION"];
+  }
+  if (flags["debug-timing"] === true) {
+    process.env["DIRGHA_DEBUG_TIMING"] = "1";
+  }
 
   // Stage 1 (startup services): BYOK hydration, update check, extension
   // loading. Since T-395 this runs lazily via `ensureStage1()` at the point
@@ -456,8 +465,10 @@ async function main(): Promise<void> {
     await import("../safety/modules-config.js");
   const { createRuntimePermissionEngine } =
     await import("../safety/lokahi-runtime.js");
-  const { contextWindowFor, findPrice, resolveModelAlias } =
+  const { contextWindowFor, resolveModelAlias } =
     await import("../intelligence/prices.js");
+  const { resolveRoleModel } = await import("../intelligence/role-models.js");
+  const { appendStepCost } = await import("../intelligence/cost-ledger.js");
   const { ProviderRegistry } = await import("../providers/index.js");
   const { createSessionStore } = await import("../context/session.js");
   const { builtInTools, createToolExecutor, createToolRegistry } =
@@ -481,6 +492,8 @@ async function main(): Promise<void> {
     await import("../intelligence/error-classifier.js");
   const { createCompactionTransform } =
     await import("../context/compaction.js");
+  const { ProgressLedgerTracker } =
+    await import("../context/progress-ledger.js");
   const { routeModel } = await import("../providers/dispatch.js");
   const { loadProjectPrimer, composeSystemPrompt } =
     await import("../context/primer.js");
@@ -843,35 +856,36 @@ async function main(): Promise<void> {
   // Register in unified state index (fire-and-forget, never blocks).
   void registerSession(sessionId, model);
   const sessionTs = (): string => new Date().toISOString();
-  // Compute USD cost from the price catalogue so persisted usage entries
-  // and `dirgha stats` aren't always $0.00. Provider id is resolved from
-  // the model id via the dispatch router (same routing the agent loop
-  // uses, so the price lookup matches the actual provider).
-  const providerId = routeModel(model);
-  const price = findPrice(providerId, model);
-  const computeCost = (
-    input: number,
-    output: number,
-    cached: number,
-  ): number =>
-    price
-      ? (input / 1_000_000) * price.inputPerM +
-        (output / 1_000_000) * price.outputPerM +
-        (cached / 1_000_000) * (price.cachedInputPerM ?? 0)
-      : 0;
+  let lastStepModel = model;
+  // Per-step ledger: `step_cost` carries the actual provider/model (including
+  // role overrides), token usage, and honest pricing status. Persist one
+  // session usage entry and one ledger row per step so totals reconcile.
   events.subscribe(async (ev) => {
     try {
-      if (ev.type === "usage") {
-        const cached = ev.cachedTokens ?? 0;
+      if (ev.type === "step_cost") {
+        lastStepModel = ev.model;
         await session.append({
           type: "usage",
           ts: sessionTs(),
           usage: {
             inputTokens: ev.inputTokens,
             outputTokens: ev.outputTokens,
-            cachedTokens: cached,
-            costUsd: computeCost(ev.inputTokens, ev.outputTokens, cached),
+            cachedTokens: ev.cachedTokens,
+            costUsd: ev.costUsd ?? 0,
           },
+        });
+        await appendStepCost({
+          sessionId,
+          threadId: sessionId,
+          step: ev.turnIndex,
+          role: ev.role,
+          provider: ev.provider,
+          model: ev.model,
+          inputTokens: ev.inputTokens,
+          outputTokens: ev.outputTokens,
+          cachedTokens: ev.cachedTokens,
+          costUsd: ev.costUsd,
+          pricing: ev.pricing,
         });
       }
     } catch {
@@ -932,8 +946,8 @@ async function main(): Promise<void> {
       void appendAudit({
         kind: "turn-end",
         actor: sessionId,
-        summary: `model=${model} stop=${ev.stopReason} in=${ev.usage.inputTokens} out=${ev.usage.outputTokens}`,
-        model,
+        summary: `model=${lastStepModel} stop=${ev.stopReason} in=${ev.usage.inputTokens} out=${ev.usage.outputTokens}`,
+        model: lastStepModel,
         stopReason: ev.stopReason,
         usage: ev.usage,
       });
@@ -1078,6 +1092,15 @@ async function main(): Promise<void> {
   // implications the user must control.
   const activeModel = model;
   const provider = providers.forModel(model);
+  const plannerResolution = resolveRoleModel(
+    config.roleModels,
+    activeModel,
+    "planner",
+  );
+  const plannerProvider =
+    plannerResolution.source === "role"
+      ? providers.forModel(plannerResolution.model)
+      : provider;
   // Now that provider + activeModel are settled, instantiate the
   // delegator that the `task` tool delegate-shim references.
   taskDelegatorRef.current = new SubagentDelegator({
@@ -1087,16 +1110,22 @@ async function main(): Promise<void> {
     cwd: cwd(),
     parentSessionId: sessionId,
   });
+  // Anchored progress ledger persisted at
+  // ~/.dirgha/progress/<sessionId>/progress.json. Survives restart and is
+  // embedded in every compacted summary.
+  const progressLedger = await ProgressLedgerTracker.open({ sessionId });
   // Context-aware compaction: at 75% of the model's context window we
   // summarise older history via the same provider and replace the
-  // prefix with a synthetic user message. Keeps long sessions runnable
-  // without 400-context-overflow errors.
+  // prefix with a structured summary + anchored progress ledger. Keeps
+  // long sessions runnable without 400-context-overflow errors.
   const baseCompactionTransform = createCompactionTransform({
     contextWindow: contextWindowFor(activeModel),
-    summarizer: provider,
-    summaryModel: activeModel,
+    summarizer: plannerProvider,
+    summaryModel: plannerResolution.model,
     session,
     history: messages,
+    getLedger: () => progressLedger.snapshot(),
+    tools: sanitized.definitions,
     onCompact: (r): void => {
       const before = r.tokensBefore.toLocaleString();
       const after = r.tokensAfter.toLocaleString();
@@ -1136,14 +1165,16 @@ async function main(): Promise<void> {
     provider,
     fallbackModels: config.fallbackModels,
     providerFactory: (fbModel) => providers.forModel(fbModel),
+    roleModels: config.roleModels,
+    role: "writer",
     toolExecutor: executor,
     events,
     contextTransform: compactionTransform,
     contextLimit: contextWindowFor(activeModel),
     errorClassifier,
     autoApprove,
-    costCalculator: computeCost,
     session,
+    progressLedger,
     ...(composedHooks !== undefined ? { hooks: composedHooks } : {}),
   });
   // Governance cleanup covers success, provider errors, thrown failures and

@@ -10,9 +10,11 @@
 
 import { FleetError } from "./errors.js";
 import { compareStrings, isTimestamp, snapshot, toIsoTimestamp } from "./internal.js";
+import type { LabTrustStore } from "../../lab-evidence/src/trust-store.js";
 import {
   validateFleetReleaseManifest,
   verifyFleetRelease,
+  type FleetEd25519Key,
   type FleetHmacKey,
   type SealedFleetRelease,
 } from "./release.js";
@@ -54,7 +56,12 @@ export interface FleetUpdateResult {
 }
 
 export interface FleetApplyReleaseOptions {
-  readonly hmacKey: FleetHmacKey;
+  readonly publicKey?: FleetEd25519Key;
+  readonly trustStore?: LabTrustStore;
+  readonly keyId?: string;
+  readonly now?: Date | string;
+  readonly allowLegacyHmac?: boolean;
+  readonly hmacKey?: FleetHmacKey;
   readonly state: FleetUpdateState;
   readonly appliedAt: string;
 }
@@ -118,7 +125,7 @@ function withMembers(
 /**
  * Verify and apply a sealed release to the update state.
  *
- * The HMAC is verified before the manifest is trusted (a bad seal throws
+ * The signature is verified before the manifest is trusted (a bad seal throws
  * `INVALID_RELEASE`). Per member, an existing state entry must have the same
  * workcell and must not be downgraded (semver). Any refusal fails the whole
  * update closed: the returned state equals the input state.
@@ -127,7 +134,14 @@ export function applyFleetRelease(sealed: SealedFleetRelease, options: FleetAppl
   const state = requireState(options?.state);
   const appliedAt = requireAppliedAt(options?.appliedAt);
 
-  const verification = verifyFleetRelease(sealed, { hmacKey: options?.hmacKey });
+  const verification = verifyFleetRelease(sealed, {
+    ...(options?.publicKey === undefined ? {} : { publicKey: options.publicKey }),
+    ...(options?.trustStore === undefined ? {} : { trustStore: options.trustStore }),
+    ...(options?.keyId === undefined ? {} : { keyId: options.keyId }),
+    ...(options?.now === undefined ? {} : { now: options.now }),
+    ...(options?.allowLegacyHmac === undefined ? {} : { allowLegacyHmac: options.allowLegacyHmac }),
+    ...(options?.hmacKey === undefined ? {} : { hmacKey: options.hmacKey }),
+  });
   if (!verification.ok) {
     throw new FleetError("INVALID_RELEASE", `Sealed fleet release failed verification: ${verification.errors.join("; ")}`, {
       errors: verification.errors,

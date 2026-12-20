@@ -8,7 +8,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type {
   Approval,
@@ -43,6 +43,21 @@ import type {
   RpcMethod,
   SidecarStatus,
 } from "./rpc/contracts";
+
+beforeAll(() => {
+  if (!("ResizeObserver" in globalThis)) {
+    class ResizeObserverStub {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    (globalThis as unknown as { ResizeObserver: typeof ResizeObserverStub }).ResizeObserver =
+      ResizeObserverStub;
+  }
+  if (!Element.prototype.scrollIntoView) {
+    Element.prototype.scrollIntoView = () => {};
+  }
+});
 
 const readyStatus: SidecarStatus = {
   phase: "ready",
@@ -2619,6 +2634,66 @@ describe("desktop command center", () => {
     );
     expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull();
   });
+
+  it("opens the command palette over Settings and switches sections", async () => {
+    const runtime = new TestRuntime([project], [thread], []);
+    render(<App runtime={runtime} />);
+
+    await screen.findByRole("heading", { name: "Recovered task" });
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    const settings = await screen.findByRole(
+      "dialog",
+      { name: "Settings" },
+      { timeout: 10_000 },
+    );
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    const palette = await screen.findByRole(
+      "dialog",
+      { name: "Command palette" },
+      { timeout: 10_000 },
+    );
+    const input = within(palette).getByRole("combobox");
+    expect(document.activeElement).toBe(input);
+    expect(screen.getByRole("dialog", { name: "Settings" })).toBe(settings);
+    fireEvent.change(input, { target: { value: "Agent config" } });
+    await waitFor(
+      () => expect(within(palette).getByText("Agent config")).toBeTruthy(),
+      { timeout: 10_000 },
+    );
+    fireEvent.click(within(palette).getByText("Agent config"));
+    expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull();
+    await within(settings).findByRole(
+      "heading",
+      { name: "AI providers" },
+      { timeout: 10_000 },
+    );
+  }, 30_000);
+
+  it("runs New thread from the command palette while Settings is open", async () => {
+    const runtime = new TestRuntime([project], [thread], []);
+    render(<App runtime={runtime} />);
+
+    await screen.findByRole("heading", { name: "Recovered task" });
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    await screen.findByRole("dialog", { name: "Settings" }, { timeout: 10_000 });
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    const palette = await screen.findByRole(
+      "dialog",
+      { name: "Command palette" },
+      { timeout: 10_000 },
+    );
+    fireEvent.change(within(palette).getByRole("combobox"), {
+      target: { value: "new thread" },
+    });
+    await waitFor(
+      () => expect(within(palette).getByText("New thread")).toBeTruthy(),
+      { timeout: 10_000 },
+    );
+    fireEvent.click(within(palette).getByText("New thread"));
+    await waitFor(() => expect(runtime.calls).toContain("thread/start"), {
+      timeout: 5_000,
+    });
+  }, 30_000);
 
   it("says provider connections ignore the project write scope", async () => {
     const runtime = new TestRuntime([project], [thread], []);

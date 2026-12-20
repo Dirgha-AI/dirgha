@@ -29,7 +29,11 @@
  * value rather than letting it degrade to "off" there.
  */
 
-import type { SandboxAdapter } from "./iface.js";
+import {
+  adapterTier,
+  isKnownSandboxPlatform,
+  type SandboxAdapter,
+} from "./iface.js";
 
 /**
  * User-controlled sandbox mode. `off` runs commands with no containment
@@ -154,8 +158,12 @@ export async function sandboxReady(
   adapter: SandboxAdapter | null | undefined,
 ): Promise<boolean> {
   if (!adapter || adapter.platform === "noop") return false;
+  if (!isKnownSandboxPlatform(adapter.platform)) return false;
   try {
-    return await adapter.available();
+    // Unknown explicit tier throws; treat as not ready (fail closed).
+    const tier = adapterTier(adapter);
+    if (tier === "off") return false;
+    return (await adapter.available()) === true;
   } catch {
     return false;
   }

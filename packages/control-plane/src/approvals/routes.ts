@@ -11,6 +11,12 @@ import type { Router } from "../http/router.ts";
 import { ROLE_RANK, type ApprovalNotify, type ApprovalStatus, type Role } from "../types.ts";
 import { applyApprovedCaptainAction, type CaptainApplyResult } from "../avatars/captain-apply.ts";
 import { applyApprovedRelayAction, RELAY_APPROVAL_TOOL, type RelayApplyResult } from "../avatars/relay-apply.ts";
+import {
+  AVATAR_BUDGET_APPROVAL_TOOL,
+  TEAM_BUDGET_APPROVAL_TOOL,
+  applyApprovedBudgetAction,
+  type BudgetApplyResult,
+} from "../spend/apply.ts";
 import { sendApprovalEmail } from "./notify.ts";
 import {
   assertMayDecide,
@@ -173,7 +179,7 @@ export function registerApprovalRoutes(router: Router, ctx: AppContext): void {
     // Only an approved decision may touch an Avatar or a relay loop. Refusals
     // never call an applier; tools outside the applied families report that
     // they are not actionable here.
-    let applied: CaptainApplyResult | RelayApplyResult;
+    let applied: CaptainApplyResult | RelayApplyResult | BudgetApplyResult;
     if (outcome.approval.status !== "approved") {
       applied = { applied: false, error: "not_approved" };
     } else if (outcome.approval.tool === "avatar.captain") {
@@ -183,7 +189,16 @@ export function registerApprovalRoutes(router: Router, ctx: AppContext): void {
         ...applied,
       });
     } else if (outcome.approval.tool === RELAY_APPROVAL_TOOL) {
-      applied = applyApprovedRelayAction(request.repo, outcome.approval, now.toISOString());
+      applied = applyApprovedRelayAction(request.repo, outcome.approval, now.toISOString(), request.config);
+      publishApprovalEvent(request, "approval.applied", approval.workspaceId, {
+        approvalId: approval.id,
+        ...applied,
+      });
+    } else if (
+      outcome.approval.tool === AVATAR_BUDGET_APPROVAL_TOOL ||
+      outcome.approval.tool === TEAM_BUDGET_APPROVAL_TOOL
+    ) {
+      applied = applyApprovedBudgetAction(request.repo, request.config, outcome.approval, now.toISOString());
       publishApprovalEvent(request, "approval.applied", approval.workspaceId, {
         approvalId: approval.id,
         ...applied,

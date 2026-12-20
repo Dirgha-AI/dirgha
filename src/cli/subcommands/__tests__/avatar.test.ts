@@ -117,10 +117,32 @@ describe("dirgha avatar CLI", () => {
     expect(await findSubcommand("avatar")).toBe(avatarSubcommand);
     expect(avatarSubcommand.name).toBe("avatar");
     expect(avatarStorePath()).toBe(storePath());
+    expect(AVATAR_TEMPLATE_IDS).toHaveLength(17);
+    expect([...AVATAR_TEMPLATE_IDS]).toEqual([
+      "engineer",
+      "security-reviewer",
+      "release-captain",
+      "health-tech-engineer",
+      "research-ops",
+      "code-review-lead",
+      "verification-engineer",
+      "ci-triage-engineer",
+      "performance-engineer",
+      "data-infra-engineer",
+      "platform-optimizer",
+      "supply-chain-reviewer",
+      "appsec-tester",
+      "browser-qa-engineer",
+      "oncall-monitor",
+      "migration-captain",
+      "chief-of-staff",
+    ]);
     const help = await runAvatar(["--help"], cwd);
     expect(help.code).toBe(0);
     expect(help.out).toContain("dirgha avatar list");
     expect(help.out).toContain("dirgha avatar import <file>");
+    expect(help.out).toContain("code-review-lead");
+    expect(help.out).toContain("chief-of-staff");
   });
 
   it("lists an empty store honestly without creating the store file", async () => {

@@ -25,7 +25,18 @@ import {
 
 const NOW = "2026-12-16T00:00:00.000Z";
 const LATER = "2026-12-17T01:02:03.000Z";
-const KEY = "fleet-transport-test-key";
+const PRIVATE_KEY = `-----BEGIN PRIVATE KEY-----
+MC4CAQAwBQYDK2VwBCIEIJz7YxUaUx1Ii6222Q1wZydruuf2HRT6szqY9eZQUK1A
+-----END PRIVATE KEY-----
+`;
+const PUBLIC_KEY = `-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEAAfTpXg0XAsCv4esHYITaxXvTRMHjOFTippcdcOPfDyM=
+-----END PUBLIC KEY-----
+`;
+const OTHER_PUBLIC_KEY = `-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEAJbYeS8E9uqKXmORQmGA/vjs4xWPB1NemFhcir9VTDGc=
+-----END PUBLIC KEY-----
+`;
 
 const tempDirs: string[] = [];
 
@@ -102,7 +113,7 @@ function writeIndex(dir: string, index: unknown): void {
 function publish(dir: string, manifests: FleetReleaseManifest[]): IndexEntry[] {
   const entries = manifests.map((manifest) => {
     const file = `${manifest.release_id}.json`;
-    writeRelease(dir, file, sealFleetRelease(manifest, { hmacKey: KEY }));
+    writeRelease(dir, file, sealFleetRelease(manifest, { privateKey: PRIVATE_KEY, keyId: "fleet-transport-key" }));
     return { release_id: manifest.release_id, version: manifest.version, file };
   });
   writeIndex(dir, indexFor(entries));
@@ -136,7 +147,7 @@ function writeState(dir: string, state: FleetUpdateState): string {
 function createAgent(
   options: Partial<FleetUpdateAgentOptions> & { channel: UpdateChannel; statePath: string },
 ): FleetUpdateAgent {
-  return new FleetUpdateAgent({ hmacKey: KEY, now: () => new Date(LATER), ...options });
+  return new FleetUpdateAgent({ publicKey: PUBLIC_KEY, now: () => new Date(LATER), ...options });
 }
 
 function stubChannel(overrides: Partial<UpdateChannel> = {}): UpdateChannel {
@@ -175,7 +186,7 @@ describe("file update channel", () => {
     const sealed = await new FileUpdateChannel({ directory: dir }).fetch(manifest.release_id);
     expect(sealed.manifest).toEqual(manifest);
     expect(sealed.scheme).toBe(FLEET_RELEASE_SIGNATURE_SCHEME);
-    expect(sealed.signature).toMatch(/^[a-f0-9]{64}$/);
+    expect(sealed.signature).toMatch(/^[A-Za-z0-9+/]{86}==$/);
   });
 
   it("refuses an unknown release ID", async () => {
@@ -209,7 +220,7 @@ describe("file update channel", () => {
   it("refuses a sealed manifest that disagrees with its index entry", async () => {
     const dir = tempDir();
     const manifest = release("1.0.0");
-    writeRelease(dir, "release.json", sealFleetRelease(manifest, { hmacKey: KEY }));
+    writeRelease(dir, "release.json", sealFleetRelease(manifest, { privateKey: PRIVATE_KEY, keyId: "fleet-transport-key" }));
     writeIndex(dir, indexFor([{ release_id: manifest.release_id, version: "1.2.0", file: "release.json" }]));
     const channel = new FileUpdateChannel({ directory: dir });
     await expectRejects(() => channel.fetch(manifest.release_id), "INVALID_UPDATE_CHANNEL");
@@ -353,9 +364,10 @@ describe("fleet update agent", () => {
   it("refuses a tampered signature without changing state", async () => {
     const dir = tempDir();
     const manifest = release("1.2.0");
-    const sealed = sealFleetRelease(manifest, { hmacKey: KEY });
-    const last = sealed.signature.at(-1) === "0" ? "1" : "0";
-    writeRelease(dir, "release.json", { ...sealed, signature: `${sealed.signature.slice(0, -1)}${last}` });
+    const sealed = sealFleetRelease(manifest, { privateKey: PRIVATE_KEY, keyId: "fleet-transport-key" });
+    const chars = sealed.signature.split("");
+    chars[10] = chars[10] === "A" ? "B" : "A";
+    writeRelease(dir, "release.json", { ...sealed, signature: chars.join("") });
     writeIndex(dir, indexFor([{ release_id: manifest.release_id, version: manifest.version, file: "release.json" }]));
 
     const stateDir = tempDir();
@@ -372,7 +384,7 @@ describe("fleet update agent", () => {
   it("refuses a tampered manifest without changing state", async () => {
     const dir = tempDir();
     const manifest = release("1.2.0");
-    const sealed = sealFleetRelease(manifest, { hmacKey: KEY });
+    const sealed = sealFleetRelease(manifest, { privateKey: PRIVATE_KEY, keyId: "fleet-transport-key" });
     const tampered = {
       ...sealed,
       manifest: {
@@ -396,7 +408,7 @@ describe("fleet update agent", () => {
   it("refuses a release sealed with another key", async () => {
     const channel = publishedChannel(tempDir(), ["1.2.0"]);
     const statePath = writeState(tempDir(), baseState("1.1.0"));
-    const report = await createAgent({ channel, statePath, hmacKey: "wrong-key" }).poll();
+    const report = await createAgent({ channel, statePath, publicKey: OTHER_PUBLIC_KEY }).poll();
     expect(report.action).toBe("refused");
     expect(report.reason).toContain("failed verification");
   });
@@ -511,6 +523,7 @@ describe("fleet update agent", () => {
     const channel = publishedChannel(tempDir(), ["1.0.0"]);
     const statePath = join(tempDir(), "fleet-state.json");
     expectFleetError(() => createAgent({ channel, statePath, hmacKey: "" }), "INVALID_INPUT");
+    expectFleetError(() => new FleetUpdateAgent({ channel, statePath }), "INVALID_INPUT");
     expectFleetError(() => createAgent({ channel, statePath: "" }), "INVALID_INPUT");
     expectFleetError(
       () => createAgent({ channel: { channel_id: "", list: async () => [], fetch: async () => { throw new Error("x"); } }, statePath }),
