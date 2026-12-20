@@ -12,9 +12,10 @@
  *   --json           Machine-readable output
  */
 
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { stdout, stderr } from 'node:process';
 import { findPrice } from '../../intelligence/prices.js';
 import { routeModel } from '../../providers/dispatch.js';
@@ -25,6 +26,13 @@ import {
   type StepCostSummary,
 } from '../../intelligence/cost-ledger.js';
 import { style, defaultTheme } from '../../tui/theme.js';
+import {
+  defaultCostLedgerPath,
+} from '../../observability/config.js';
+import {
+  exportLedgerSummary,
+  readCostLedger,
+} from '../../observability/ledger.js';
 import type { Subcommand } from './index.js';
 
 interface AuditEntry {
@@ -131,8 +139,21 @@ function usage(): string {
     '  dirgha cost all              Everything',
     '  dirgha cost steps            Per-step cost ledger summary',
     '  dirgha cost steps [--session <id>] [--run <id>] [--avatar <id>]',
+    '  dirgha cost ledger           Export the per-run/per-session cost ledger summary',
+    '  dirgha cost export [--format=json|csv] [--out <path>]',
     '  dirgha cost ... --json       JSON output',
   ].join('\n');
+}
+
+function flagValue(argv: string[], name: string): string | undefined {
+  const prefix = `--${name}=`;
+  const eq = argv.find(a => a.startsWith(prefix));
+  if (eq) return eq.slice(prefix.length);
+  const idx = argv.indexOf(`--${name}`);
+  if (idx >= 0 && idx + 1 < argv.length && !argv[idx + 1]!.startsWith('--')) {
+    return argv[idx + 1];
+  }
+  return undefined;
 }
 
 function readFlagValue(args: string[], name: string): string | undefined {
@@ -181,7 +202,7 @@ export const costSubcommand: Subcommand = {
     const json = argv.includes('--json');
     const args = argv.filter(a => a !== '--json');
     const op = args[0] ?? 'today';
-    if (op === 'steps' || op === 'ledger') {
+    if (op === 'steps') {
       const filter: StepCostFilter = {};
       const sessionId = readFlagValue(args, '--session');
       const runId = readFlagValue(args, '--run');
@@ -198,6 +219,24 @@ export const costSubcommand: Subcommand = {
           ].filter(Boolean).join(' ')})`
         : 'step ledger (all)';
       emitStepSummary(summary, json, label);
+      return 0;
+    }
+    if (op === 'ledger' || op === 'export') {
+      const formatRaw = flagValue(argv, 'format') ?? (argv.includes('--csv') ? 'csv' : 'json');
+      if (formatRaw !== 'json' && formatRaw !== 'csv') {
+        stderr.write(`invalid --format "${formatRaw}" (expected json or csv)\n${usage()}\n`);
+        return 1;
+      }
+      const outPath = flagValue(argv, 'out');
+      const entries = readCostLedger(defaultCostLedgerPath());
+      const content = exportLedgerSummary(entries, formatRaw);
+      if (outPath) {
+        mkdirSync(dirname(outPath), { recursive: true });
+        writeFileSync(outPath, content, 'utf8');
+        stdout.write(`exported ${entries.length} ledger entr${entries.length === 1 ? 'y' : 'ies'} to ${outPath}\n`);
+      } else {
+        stdout.write(content);
+      }
       return 0;
     }
     const all = await readTurnEnds();
