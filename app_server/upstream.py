@@ -39,6 +39,8 @@ LOCAL_METHODS: tuple[str, ...] = (
     "checkpoint/read",
     "checkpoint/restore",
     "checkpoint/delete",
+    "savvy/status",
+    "savvy/set-enabled",
     "workflow/start",
 )
 
