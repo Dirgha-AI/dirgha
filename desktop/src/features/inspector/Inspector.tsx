@@ -211,6 +211,8 @@ export function InspectorView({
           <ArtifactsPanel
             key={`artifacts:${thread?.id ?? "no-thread"}`}
             runtime={runtime}
+            threadId={thread?.id ?? null}
+            turns={turns}
             workflow={latestWorkflow}
             artifacts={artifacts}
           />

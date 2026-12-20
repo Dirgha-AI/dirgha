@@ -13,6 +13,7 @@ Desktop is a visual client that connects directly to the Dirgha daemon and nativ
 ## Capabilities
 
 * **Interactive Coding & Chat:** Run agents in one-shot, iterative chat, or fleet worktree mode.
+* **Artifacts & Media Browser:** Workflow outputs grouped by the turn that produced them (newest first, collapsible, refreshable in place) with dedicated renderers for Markdown, images, PDF, video and sandboxed HTML, plus per-artifact download and copy-path actions.
 * **Monaco Editor Integration:** Lazy-loaded Monaco workbench with multi-tab editing (per-tab dirty dots and confirm-on-close), a breadcrumb path, an Inspector file tree, Save/Discard via `file/write`, and a read-only banner that disables edits for untrusted folders.
 * **Streaming Terminal:** Embedded xterm emulator (`@xterm/xterm`) for command execution and live agent output.
 * **Lokahi Gate & Human Approvals:** Visual popups for human-in-the-loop `S2` approval tickets and irreversible action confirmations from one configured trusted approver.
@@ -46,6 +47,27 @@ The bridge contract is `BrowserBridge` in
 webview bridge yet, so the tab is preview-only there and says so; the panel's
 control, console and artifact flows are exercised against a fake bridge in
 `src/features/browser/BrowserUsePanel.test.tsx`.
+
+### Artifacts & media browser
+
+The Artifacts inspector tab lists a thread's generated outputs grouped by
+turn (newest group first, each group collapsible). **Refresh** re-reads
+`artifact/list` and merges new rows in place, so scroll position, collapsed
+groups and the open preview survive it; live thread events merge the same way.
+
+Previews are chosen by media type: Markdown renders as Markdown, images as
+`<img>` data URLs, PDF as an `<embed>` with an honest fallback link, video as a
+`<video>` element, and HTML inside an `<iframe sandbox="allow-scripts">`.
+The sandbox deliberately never includes `allow-same-origin` (the combination
+with `allow-scripts` would let the frame remove its own sandbox), so generated
+HTML cannot reach the app's window, node bridge, storage or RPC runtime.
+Unknown types fall back to a notice naming the media type plus their text
+content when there is one, never a blank pane. Reads are bounded at 128 KiB,
+so a huge artifact stops paging instead of being pulled into the renderer.
+
+**Download** produces the artifact's own MIME type with a sanitized filename
+(directory components, control characters and Windows-reserved names are
+neutralised), and **Copy path** puts `storagePath` on the clipboard.
 
 ---
 
