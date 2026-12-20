@@ -32,6 +32,12 @@ import {
 import { verifyManifestEd25519 } from "./lokahi-crypto.js";
 import { evaluateToolArgConstraints } from "./lokahi-conformance.js";
 import { checkArnikoToolGuard } from "../security/arniko-hooks.js";
+import { isReadOnlyMode, type Mode } from "../context/mode.js";
+import { isMutatingToolCall } from "../context/mode-enforcement.js";
+import {
+  loadPermissionRules,
+  type LoadedPermissionRules,
+} from "./permission-rules.js";
 
 export interface ExtractedToolIntent {
   check: PermissionCheck;
@@ -323,6 +329,12 @@ export interface RuntimePermissionEngineOptions {
   onAdvisory?: (message: string) => void;
   /** Injectable WASM loader for deterministic offline unit tests */
   wasmLoader?: LokahiWasmSyncExports | null | (() => LokahiWasmSyncExports | null);
+  /** Execution mode; plan/verify/ask hard-deny mutating tool calls. */
+  executionMode?: Mode;
+  /** Extra programmatic rules merged into the loaded rule set. */
+  rules?: unknown[];
+  /** Pre-loaded canonical rule set (tests / controller). */
+  loadedRules?: LoadedPermissionRules;
 }
 
 export interface RuntimePermissionEngine extends PermissionEngine {
@@ -340,8 +352,22 @@ export function createRuntimePermissionEngine(
 ): RuntimePermissionEngine {
   const modules = opts.modules ?? DEFAULT_MODULES_CONFIG;
   const lokahiMode = modules.lokahi.mode;
+  const executionMode = opts.executionMode;
   const defaultEngine = new DefaultPermissionEngine(opts.cwd);
-  const policyEngine = createPolicyEngine({ cwd: opts.cwd });
+  const loadedRules =
+    opts.loadedRules ??
+    loadPermissionRules({ cwd: opts.cwd, extraRules: opts.rules });
+  const policyEngine = createPolicyEngine({
+    cwd: opts.cwd,
+    loadedRules,
+  });
+
+  const planDeny = (tool: string): PermissionDecision => ({
+    allowed: false,
+    requiresApproval: false,
+    reason: `plan_mode: Mode is ${String(executionMode).toUpperCase()} — '${tool}' is a write tool and is blocked. Switch to ACT mode to execute (slash: /mode act).`,
+    ruleIds: [`mode-${String(executionMode)}`],
+  });
 
   const evaluateCheck = (
     req: PermissionCheck,
@@ -350,8 +376,20 @@ export function createRuntimePermissionEngine(
       jurisdiction?: string;
       estimatedSpendUsd?: number;
       toolInput?: unknown;
+      call?: ToolCall;
     },
   ): PermissionDecision => {
+    // Read-only modes (plan / verify / ask) hard-deny mutating calls inside
+    // the permission path so direct executor paths cannot bypass hooks.
+    if (executionMode && isReadOnlyMode(executionMode)) {
+      const mutating = extra?.call
+        ? isMutatingToolCall(extra.call)
+        : req.action === "write" ||
+          req.action === "edit" ||
+          req.action === "delete" ||
+          req.action === "exec";
+      if (mutating) return planDeny(req.tool);
+    }
     // GPU market governance checks apply whenever GPU tool is called
     if (req.tool === "gpu_compute") {
       if (!modules.gpuMarket.enabled) {
@@ -478,6 +516,7 @@ export function createRuntimePermissionEngine(
         jurisdiction: intent.jurisdiction,
         estimatedSpendUsd: intent.estimatedSpendUsd,
         toolInput: call.input,
+        call,
       });
     },
   };

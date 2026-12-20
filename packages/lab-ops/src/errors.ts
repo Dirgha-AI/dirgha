@@ -27,7 +27,8 @@ export type LabOpsErrorCode =
   | "TENANT_ACCESS_DENIED"
   | "INSTRUMENT_ALREADY_ASSIGNED"
   | "ENTITLEMENT_DENIED"
-  | "AUDIT_EXPORT_INVALID";
+  | "AUDIT_EXPORT_INVALID"
+  | "AUDIT_SIGNING_KEY_REQUIRED";
 
 export class LabOpsError extends Error {
   readonly code: LabOpsErrorCode;
