@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -84,6 +84,9 @@ interface SidePaneProps {
   onTabChange(tab: DesktopSidePaneTab): void;
   issues: readonly SidePaneIssue[];
   onClose(): void;
+  /** Palette file selection: open this path in the pane's workbench. */
+  fileOpenRequest?: { path: string; nonce: number } | null;
+  onFileOpenHandled?(): void;
 }
 
 const TABS: DesktopSidePaneTab[] = ["overview", "issues", "file"];
@@ -112,6 +115,8 @@ export function SidePane({
   onTabChange,
   issues,
   onClose,
+  fileOpenRequest = null,
+  onFileOpenHandled,
 }: SidePaneProps) {
   const { t } = useTranslation();
   const workbench = useCodeWorkbench(runtime, thread);
@@ -135,10 +140,10 @@ export function SidePane({
     [workbench.entries, zoomPath],
   );
 
-  const openFile = async (path: string) => {
+  const openFile = async (path: string): Promise<boolean> => {
+    if (dirty && workbench.file?.path === path) return true;
     if (
       dirty &&
-      workbench.file?.path !== path &&
       !(await confirmAction(
         t(
           "confirm.discardDraft.openFile",
@@ -149,10 +154,25 @@ export function SidePane({
         },
       ))
     ) {
-      return;
+      return false;
     }
     await workbench.openFile(path);
+    return true;
   };
+
+  const handledFileRequestRef = useRef(0);
+  useEffect(() => {
+    const request = fileOpenRequest;
+    if (!request || request.nonce === handledFileRequestRef.current) return;
+    handledFileRequestRef.current = request.nonce;
+    void (async () => {
+      const opened = await openFile(request.path);
+      if (opened) onTabChange("file");
+      onFileOpenHandled?.();
+    })();
+    // openFile and onFileOpenHandled are intentionally read at request time.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fileOpenRequest]);
 
   const TAB_LABELS: Record<DesktopSidePaneTab, string> = {
     overview: t("shell.sidePane.overview", "Overview"),

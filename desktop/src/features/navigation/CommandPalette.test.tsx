@@ -11,7 +11,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { __resetEscapeLayersForTests } from "../../app/escapeLayer";
 import { initI18n } from "../../app/i18n";
 import { __resetDialogsForTests } from "../../components/dialogStack";
-import type { Project, Thread } from "../../generated/app-server";
+import type { FileEntry, Project, Thread } from "../../generated/app-server";
 import { modKey } from "../../platform/modKey";
 import {
   CommandPalette,
@@ -22,6 +22,10 @@ import {
   RECENT_COMMANDS_STORAGE_KEY,
   type CommandContext,
 } from "./commands";
+import {
+  createSessionSearchProvider,
+  searchWorkspaceFiles,
+} from "./paletteProviders";
 
 initI18n();
 
@@ -130,6 +134,11 @@ function renderPalette(overrides: Partial<CommandPaletteProps> = {}) {
   const result = render(<CommandPalette {...props} />);
   return { ...result, props, context };
 }
+
+const waitForProvider = (
+  callback: () => void | Promise<void>,
+  timeout = 5000,
+) => waitFor(callback, { timeout });
 
 describe("CommandPalette", () => {
   it("matches Ctrl+K / Cmd+K and ignores unrelated keys", () => {
@@ -254,4 +263,200 @@ describe("CommandPalette", () => {
     renderPalette({ open: false });
     expect(screen.queryByRole("dialog")).toBeNull();
   });
+
+  it("searches workspace files with fuzzy ranking, debounces, and opens the selection", async () => {
+    const entries: FileEntry[] = [
+      {
+        path: "src/app.tsx",
+        name: "app.tsx",
+        kind: "file",
+        size: 1,
+        modifiedAt: null,
+        hidden: false,
+      },
+      {
+        path: "src/features/app-shell.tsx",
+        name: "app-shell.tsx",
+        kind: "file",
+        size: 1,
+        modifiedAt: null,
+        hidden: false,
+      },
+      {
+        path: "README.md",
+        name: "README.md",
+        kind: "file",
+        size: 1,
+        modifiedAt: null,
+        hidden: false,
+      },
+      {
+        path: "src",
+        name: "src",
+        kind: "directory",
+        size: 1,
+        modifiedAt: null,
+        hidden: false,
+      },
+    ];
+    const search = vi.fn((query: string) =>
+      searchWorkspaceFiles(entries, query),
+    );
+    const onSelectFile = vi.fn();
+    const { props } = renderPalette({
+      fileProvider: { search },
+      onSelectFile,
+    });
+    const input = screen.getByRole("combobox");
+    fireEvent.change(input, { target: { value: "a" } });
+    fireEvent.change(input, { target: { value: "ap" } });
+    fireEvent.change(input, { target: { value: "app" } });
+    expect(search).not.toHaveBeenCalled();
+    await waitForProvider(() => expect(search).toHaveBeenCalledWith("app"));
+    expect(search).toHaveBeenCalledTimes(1);
+    await waitForProvider(() => expect(screen.getByText("Files")).toBeTruthy());
+    const items = Array.from(
+      document.querySelectorAll<HTMLElement>('[data-provider="file"]'),
+    );
+    expect(items.map((item) => item.textContent)).toEqual([
+      "src/app.tsxFile",
+      "src/features/app-shell.tsxFile",
+    ]);
+    fireEvent.click(screen.getByText("src/app.tsx"));
+    expect(onSelectFile).toHaveBeenCalledWith("src/app.tsx");
+    expect(props.onClose).toHaveBeenCalledTimes(1);
+  }, 15_000);
+
+  it("searches Sessions by title and id and switches to the selection", async () => {
+    const secondThread: Thread = {
+      ...thread,
+      id: "thread-2",
+      title: "Deployment checklist",
+      updatedAt: "2026-12-19T03:00:00Z",
+    };
+    const onSelectThread = vi.fn();
+    const { props } = renderPalette({
+      sessionProvider: createSessionSearchProvider([thread, secondThread]),
+      onSelectThread,
+    });
+    const input = screen.getByRole("combobox");
+    fireEvent.change(input, { target: { value: "thread-2" } });
+    await waitForProvider(() => expect(screen.getByText("Sessions")).toBeTruthy());
+    await waitForProvider(() =>
+      expect(screen.getByText("Deployment checklist")).toBeTruthy(),
+    );
+    fireEvent.click(screen.getByText("Deployment checklist"));
+    expect(onSelectThread).toHaveBeenCalledWith("thread-2");
+    expect(props.onClose).toHaveBeenCalledTimes(1);
+
+    cleanup();
+    __resetDialogsForTests();
+    __resetEscapeLayersForTests();
+    const titleSelect = vi.fn();
+    renderPalette({
+      sessionProvider: createSessionSearchProvider([thread, secondThread]),
+      onSelectThread: titleSelect,
+    });
+    fireEvent.change(screen.getByRole("combobox"), {
+      target: { value: "Recovered" },
+    });
+    await waitForProvider(() =>
+      expect(screen.getByText("Recovered task")).toBeTruthy(),
+    );
+    fireEvent.click(screen.getByText("Recovered task"));
+    expect(titleSelect).toHaveBeenCalledWith("thread-1");
+  }, 15_000);
+
+  it("navigates provider results with arrow keys and Enter", async () => {
+    const entries: FileEntry[] = [
+      {
+        path: "src/app.tsx",
+        name: "app.tsx",
+        kind: "file",
+        size: 1,
+        modifiedAt: null,
+        hidden: false,
+      },
+      {
+        path: "src/features/app-shell.tsx",
+        name: "app-shell.tsx",
+        kind: "file",
+        size: 1,
+        modifiedAt: null,
+        hidden: false,
+      },
+    ];
+    const onSelectFile = vi.fn();
+    renderPalette({
+      fileProvider: {
+        search: (query: string) => searchWorkspaceFiles(entries, query),
+      },
+      onSelectFile,
+    });
+    const input = screen.getByRole("combobox");
+    fireEvent.change(input, { target: { value: "app" } });
+    await waitForProvider(() =>
+      expect(screen.getByText("src/app.tsx")).toBeTruthy(),
+    );
+    const first = screen.getByText("src/app.tsx").closest("[cmdk-item]");
+    const second = screen
+      .getByText("src/features/app-shell.tsx")
+      .closest("[cmdk-item]");
+    await waitForProvider(() => expect(first?.getAttribute("aria-selected")).toBe("true"));
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    await waitForProvider(() => expect(second?.getAttribute("aria-selected")).toBe("true"));
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onSelectFile).toHaveBeenCalledWith("src/features/app-shell.tsx");
+  }, 15_000);
+
+  it("shows an explicit status when the file index fails", async () => {
+    renderPalette({
+      fileProvider: {
+        search: async () => {
+          throw new Error("offline");
+        },
+      },
+    });
+    fireEvent.change(screen.getByRole("combobox"), {
+      target: { value: "app" },
+    });
+    await waitForProvider(() =>
+      expect(screen.getByText("File index is unavailable.")).toBeTruthy(),
+    );
+    expect(screen.getByText("Files")).toBeTruthy();
+  }, 15_000);
+
+  it("renders provider search at 320, 768 and 1440 widths", async () => {
+    const entries: FileEntry[] = [
+      {
+        path: "src/app.tsx",
+        name: "app.tsx",
+        kind: "file",
+        size: 1,
+        modifiedAt: null,
+        hidden: false,
+      },
+    ];
+    for (const width of [320, 768, 1440]) {
+      window.innerWidth = width;
+      const view = renderPalette({
+        fileProvider: {
+          search: (query: string) => searchWorkspaceFiles(entries, query),
+        },
+      });
+      fireEvent.change(screen.getByRole("combobox"), {
+        target: { value: "app" },
+      });
+      await waitForProvider(() => expect(screen.getByText("src/app.tsx")).toBeTruthy());
+      expect(
+        screen.getByRole("dialog", { name: "Command palette" }),
+      ).toBeTruthy();
+      expect(screen.getByText("Files")).toBeTruthy();
+      expect(screen.getByText("↑↓ navigate")).toBeTruthy();
+      view.unmount();
+      cleanup();
+      __resetDialogsForTests();
+      __resetEscapeLayersForTests();
+    }
+  }, 15_000);
 });

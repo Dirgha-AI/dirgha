@@ -4,6 +4,36 @@
 
 ### Added
 
+- **Desktop unified review surface:** the Changes tab is now a single
+  scrollable multibuffer listing every changed file with sticky file headers,
+  per-file collapse/expand, persisted split/unified diff view, per-hunk
+  Accept/Reject through the existing `git/apply-hunk` store, context
+  expansion, and Next/Previous change navigation. Keyboard: `j`/`k` or `n`/`p`
+  move across changes (expanding a collapsed file), `a`/`r` accept/reject,
+  `[`/`]` move between file headers, `c` collapses the active file, Escape
+  focuses its header. `HunkReview` is split into `reviewModel.ts`,
+  `HunkWidget.tsx`, `FileReviewSection.tsx` and `HunkReview.module.css`.
+- **Desktop command palette file and Session search:** debounced (120ms)
+  ranked providers for workspace files (`file/list`, lazily cached per
+  Session, bounded to 20 fuzzy-ranked results) and Sessions (title/id/workspace
+  match, recency tie-break, bounded to 12). Selecting a file opens it in the
+  workbench's File tab; selecting a Session switches to it. Provider rows keep
+  stable ranking and keyboard navigation, failures show an explicit
+  "File index is unavailable." state, and the existing 60+ command registry
+  and keybinding hints are unchanged.
+- Docs: `docs/release/desktop-review-palette.md`.
+
+### Verified
+
+- Targeted desktop vitest: `src/features/inspector/ChangesPanel.test.tsx`,
+  `src/features/navigation/CommandPalette.test.tsx`, `paletteProviders.test.ts`,
+  `src/features/shell/SidePane.test.tsx`; desktop `npx tsc --noEmit -p
+  desktop/tsconfig.json`; Python `app_server/inventory_methods.py --check`.
+
+## [Unreleased]
+
+### Added
+
 - **Engineering Chief of Staff digest:** `dirgha digest` (alias
   `dirgha chief-of-staff`) builds a deterministic digest of open PRs, agent
   runs, approvals, Avatar budgets and open questions from structured source
@@ -76,8 +106,9 @@ Desktop agentic-IDE parity: per-hunk diff review.
 
 ### Changed
 
-- `docs/PROTOCOL.md` inventory updated to declared 116, called 81,
-  implemented 16, upstream_delegated 70, declared_not_called 35.
+- `docs/PROTOCOL.md` inventory updated to declared 118, called 83,
+  implemented 18, upstream_delegated 70, declared_not_called 35 (combined with
+  local `savvy/status` and `savvy/set-enabled`).
 
 ### Verified
 
