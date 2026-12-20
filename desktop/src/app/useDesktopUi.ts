@@ -25,6 +25,7 @@ export type DesktopInspectorTab =
   | "verify"
   | "artifacts"
   | "browser"
+  | "computer"
   | "tests"
   | "checkpoints"
   | "terminal"
