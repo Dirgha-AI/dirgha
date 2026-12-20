@@ -55,8 +55,11 @@ Authorization is fail-closed and layered in `src/appsec/target-policy.ts`:
    falls through to the default network rule (approval required) and still
    passes through the WebAssembly safety gate. Gate denials surface as
    `policy_denied:lokahi-gate-wasm: ...`.
-3. Loopback origins (`localhost`, `127.0.0.0/8`, `[::1]`) are allowed by
-   default.
+3. Loopback origins (`localhost`, `127.0.0.0/8`, `[::1]`) are authorized when
+   a tool-scoped local allow rule matched (`appsec-loopback-*`). Deny-wins is
+   evaluated first, so an explicit deny is never overridden, and if no allow
+   rule matches the generic network ask still stands
+   (`policy_requires_approval_for_loopback:...`).
 4. Non-local origins require **both** an exact-origin entry in `allowNonLocal`
    **and** an approval record bound to the target origin and the sorted probe
    plan digest (`computeProbePlanDigest`). Missing or stale records are refused
@@ -68,6 +71,7 @@ Named refusal reasons include:
   `target_credentials_not_allowed`, `target_must_be_origin`
 - `no_probes_selected`, `invalid_probe:<id>`
 - `policy_denied:<policy reason>`
+- `policy_requires_approval_for_loopback:<policy reason>`
 - `non_local_target_not_allowlisted`
 - `non_local_approval_required`, `approval_tool_mismatch`,
   `approval_not_approved`, `approval_malformed`, `approval_target_mismatch`,

@@ -168,6 +168,17 @@
 
 ### Fixed
 
+- **AppSec loopback probes are authorized again:** `authorizeProbeTarget`
+  treated the generic builtin `network-default` ask as outranking the
+  tool-scoped `appsec-loopback-*` allow (SOURCE_RANK prefers builtins), so every
+  loopback probe run was refused with
+  `policy_requires_approval_for_loopback`. The policy engine now exposes a rule
+  trace (`PolicyEngine.evaluateWithTrace`), and loopback authorization is an
+  explicit local-allow decision: deny-wins still runs first (an explicit deny is
+  never overridden), and without a matching tool-scoped allow the ask still
+  stands. The reported `policyReason` names the `appsec-loopback` rule, and
+  non-local targets keep the normal ask + allowlist + approval path.
+  `src/appsec/target-policy.ts`, `src/safety/policy.ts`.
 - **Mobile MASVS sweep: deny-all WebView allowlist no longer reports as a
   failure.** `runMasvsChecks` treated an empty `server.allowNavigation` as an
   unsafe policy ("at least one allowed origin is required"), so the shipped
