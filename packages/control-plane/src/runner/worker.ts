@@ -99,6 +99,10 @@ function narrowRelayLeg(value: unknown): RelayLegContext | null {
     legId: str("legId"),
     legNumber: typeof record.legNumber === "number" && Number.isFinite(record.legNumber) ? record.legNumber : 0,
     slotIndex: typeof record.slotIndex === "number" && Number.isFinite(record.slotIndex) ? record.slotIndex : 0,
+    tier: optionalString("tier"),
+    mode: optionalString("mode") ?? undefined,
+    slotCount:
+      typeof record.slotCount === "number" && Number.isFinite(record.slotCount) ? record.slotCount : undefined,
     goalPrompt: str("goalPrompt"),
     direction: record.direction === "maximize" ? "maximize" : "minimize",
     targetScore: typeof record.targetScore === "number" && Number.isFinite(record.targetScore) ? record.targetScore : null,
@@ -529,7 +533,10 @@ export class DurableRunner {
           const relayRoot = this.config.relayWorkspaceRoot ?? tmpdir();
           mkdirSync(relayRoot, { recursive: true });
           relayWorkspaceDir = mkdtempSync(
-            join(relayRoot, `relay-${relayPathSegment(relay.relayId)}-${relayPathSegment(relay.legId)}-`),
+            join(
+              relayRoot,
+              `relay-${relayPathSegment(relay.relayId)}-s${relay.slotIndex}-${relayPathSegment(relay.legId)}-`,
+            ),
           );
           if (relay.baseArtifact) {
             const target = resolveRelayWorkspaceFile(relayWorkspaceDir, relay.artifactPath);
@@ -556,6 +563,9 @@ export class DurableRunner {
               relayId: relay.relayId,
               legId: relay.legId,
               legNumber: relay.legNumber,
+              slotIndex: relay.slotIndex,
+              tier: relay.tier ?? null,
+              mode: relay.mode ?? "single",
               targetScore: relay.targetScore,
               baseArtifactSha256: relay.baseArtifact?.sha256 ?? null,
             });

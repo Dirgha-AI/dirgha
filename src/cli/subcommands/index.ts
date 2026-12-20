@@ -64,6 +64,7 @@ export const SUBCOMMAND_MANIFEST: readonly SubcommandManifestEntry[] = [
   entry("status", async () => (await import("./status.js")).statusSubcommand),
   entry("init", async () => (await import("./init.js")).initSubcommand),
   entry("keys", async () => (await import("./keys.js")).keysSubcommand),
+  entry("identity", async () => (await import("./identity.js")).identitySubcommand),
   entry("models", async () => (await import("./models.js")).modelsSubcommand),
   entry("memory", async () => (await import("./memory.js")).memorySubcommand),
   entry("ledger", async () => (await import("./ledger.js")).ledgerSubcommand),
@@ -89,6 +90,7 @@ export const SUBCOMMAND_MANIFEST: readonly SubcommandManifestEntry[] = [
   entry("web", async () => (await import("./web.js")).webSubcommand),
   entry("state", async () => (await import("./state.js")).stateSubcommand),
   entry("history", async () => (await import("./history.js")).historySubcommand, ["h"]),
+  entry("hunks", async () => (await import("./hunks.js")).hunksSubcommand, ["hunk"]),
   entry("ping", async () => (await import("./ping.js")).pingSubcommand),
   entry("voice", async () => (await import("./voice.js")).voiceSubcommand),
   entry("register", async () => (await import("./register.js")).registerSubcommand, ["reg"]),
@@ -105,11 +107,16 @@ export const SUBCOMMAND_MANIFEST: readonly SubcommandManifestEntry[] = [
   entry("integrations", async () => (await import("./integrations.js")).integrationsSubcommand),
   entry("agent", async () => (await import("./agent.js")).agentSubcommand),
   entry("stack", async () => (await import("./stack.js")).stackSubcommand),
+  entry("triage", async () => (await import("./triage.js")).triageSubcommand),
   entry("evidence", async () => (await import("./evidence.js")).evidenceSubcommand),
+  entry("receipt", async () => (await import("./receipt.js")).receiptSubcommand),
   entry("eval", async () => (await import("./eval.js")).evalSubcommand),
+  entry("optimize", async () => (await import("./optimize.js")).optimizeSubcommand, ["perf"]),
   entry("support", async () => (await import("./support.js")).supportSubcommand),
   entry("avatar", async () => (await import("./avatar.js")).avatarSubcommand),
+  entry("digest", async () => (await import("./digest.js")).digestSubcommand, ["chief-of-staff"]),
   entry("savvy", async () => (await import("./savvy.js")).savvySubcommand),
+  entry("monitor", async () => (await import("./monitor.js")).monitorSubcommand),
 ];
 
 /** Sync manifest lookup by name or alias. Loads no subcommand module. */

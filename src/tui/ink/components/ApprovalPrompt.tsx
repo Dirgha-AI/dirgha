@@ -11,13 +11,17 @@
  * This component renders inside the React tree like `ModelSwitchPrompt`,
  * so it participates in normal Ink layout. Keys are read via `useInput`
  * (no raw-mode contention) and the answer is reported via `onResolve`.
+ *
+ * Keys: y = approve once, a = approve for this session, n = deny once,
+ * d = deny all. Enter and Escape default to deny (never approve).
  */
 
 import * as React from 'react';
 import { Box, Text, useInput } from 'ink';
 import { useTheme } from '../theme-context.js';
+import type { ApprovalDecision } from '../../../kernel/types.js';
 
-export type ApprovalDecision = 'approve' | 'deny' | 'approve_once' | 'deny_always';
+export type { ApprovalDecision };
 
 export interface ApprovalRequest {
   id: string;
@@ -36,12 +40,11 @@ function ApprovalPromptInner(props: ApprovalPromptProps): React.JSX.Element {
   const { request, onResolve } = props;
 
   useInput((ch, key) => {
-    if (key.return || ch === '\n') { onResolve('approve'); return; }            // default
-    if (ch === 'y' || ch === 'Y') { onResolve('approve'); return; }
-    if (ch === 'n' || ch === 'N') { onResolve('deny'); return; }
-    if (ch === 'a' || ch === 'A') { onResolve('approve_once'); return; }
+    if (ch === 'y' || ch === 'Y') { onResolve('approve_once'); return; }
+    if (ch === 'a' || ch === 'A') { onResolve('approve_session'); return; }
+    if (ch === 'n' || ch === 'N') { onResolve('deny_once'); return; }
     if (ch === 'd' || ch === 'D') { onResolve('deny_always'); return; }
-    if (key.escape) { onResolve('deny'); return; }
+    if (key.return || ch === '\n' || key.escape) { onResolve('deny'); return; }
   }, { isActive: true });
 
   const diffLines = request.diff?.split('\n') ?? [];
@@ -79,9 +82,9 @@ function ApprovalPromptInner(props: ApprovalPromptProps): React.JSX.Element {
       )}
       <Box marginTop={1}>
         <Text color={palette.text.secondary}>
-          {' '}[<Text bold color={palette.status.success}>y</Text>]es (default)
-          {'  '}[<Text bold color={palette.text.secondary}>n</Text>]o
+          {' '}[<Text bold color={palette.status.success}>y</Text>]es once
           {'  '}[<Text bold color={palette.text.accent}>a</Text>]lways for this session
+          {'  '}[<Text bold color={palette.status.error}>n</Text>]o (default)
           {'  '}[<Text bold color={palette.status.error}>d</Text>]eny all
         </Text>
       </Box>
@@ -89,4 +92,3 @@ function ApprovalPromptInner(props: ApprovalPromptProps): React.JSX.Element {
   );
 }
 export const ApprovalPrompt = React.memo(ApprovalPromptInner);
-
