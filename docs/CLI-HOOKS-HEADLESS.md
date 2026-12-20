@@ -1,0 +1,191 @@
+# CLI lifecycle hooks, headless run contract, and shell completions
+
+This document defines three stable CLI surfaces:
+
+1. **Lifecycle hooks** configured in `~/.dirgha/config.json` (or a trusted
+   project `.dirgha/config.json`).
+2. **Headless `dirgha run`** with `text`, `json`, and schema-validated
+   `stream-json` output plus stable exit codes.
+3. **Shell completions** and the install script for bash, zsh, and fish.
+
+## 1. Lifecycle hooks
+
+### Configuration
+
+```json
+{
+  "hooks": {
+    "failurePolicy": "fail_closed",
+    "session_start": [
+      { "command": "node ./hooks/session-start.mjs", "timeout": 5000 }
+    ],
+    "pre_tool": [
+      { "command": "node ./hooks/guard.mjs", "matcher": "^(shell|fs_write)$", "timeout": 2000 }
+    ],
+    "post_tool": [
+      { "command": "node ./hooks/audit-tool.mjs", "onFailure": "warn" }
+    ],
+    "turn_end": [
+      { "command": "node ./hooks/turn-end.mjs", "timeout": 3000 }
+    ],
+    "session_end": [
+      { "command": "node ./hooks/session-end.mjs" }
+    ]
+  }
+}
+```
+
+Each entry supports:
+
+| Field | Meaning |
+|---|---|
+| `command` | Executable and arguments, split on whitespace (no shell interpretation). |
+| `timeout` / `timeoutMs` | Bounded timeout in milliseconds. Default `10000`, capped at `300000`. |
+| `matcher` | Optional regex applied to the tool name for `pre_tool` / `post_tool`. |
+| `onFailure` | Per-hook policy override: `fail_closed` \| `warn` \| `ignore`. |
+
+Canonical events: `session_start`, `session_end`, `turn_end`, `pre_tool`,
+`post_tool`. Legacy keys (`before_turn`, `after_turn`, `before_tool_call`,
+`after_tool_call`) are still accepted and map to the same runner.
+
+### Payloads
+
+Every hook receives one JSON object on stdin. The `event` field matches the
+config key used (`pre_tool`, or legacy `before_tool_call`).
+
+```json
+{ "event": "pre_tool", "hookEvent": "pre_tool", "sessionId": "...", "call": { "id": "...", "name": "shell", "input": { "cmd": "ls" } } }
+```
+
+- `session_start`: `{ event, hookEvent, sessionId, cwd, model, mode, ts }`
+- `session_end`: `{ event, hookEvent, sessionId, stopReason, turns, usage, ts }`
+- `turn_end`: `{ event, hookEvent, turnIndex, usage }`
+- `pre_tool`: `{ event, hookEvent, sessionId, call }`
+- `post_tool`: `{ event, hookEvent, sessionId, call, result: { content, isError } }`
+
+### Failure policy
+
+A hook fails when it exits non-zero, times out (exit `124`), or cannot be
+spawned (exit `127`). Policy is deterministic:
+
+| Policy | Effect |
+|---|---|
+| `fail_closed` | Refuse the gated action / mark the run blocked (`dirgha run` exits `4`). |
+| `warn` | Log to stderr and audit, then continue. |
+| `ignore` | Audit only, then continue. |
+
+Resolution order:
+
+1. Profiles `safe-dev`, `team`, `enterprise`, and `robotics` always fail closed
+   (per-hook/config overrides cannot weaken them).
+2. Per-hook `onFailure`.
+3. Config-level `hooks.failurePolicy`.
+4. Default for `developer`: `fail_closed` for `session_start`, `pre_tool`, and
+   legacy `before_turn`; `warn` for `session_end`, `turn_end`, and `post_tool`.
+
+`pre_tool` failure blocks the tool before execution; the tool result carries
+`[MODE BLOCK] hook pre_tool failed (...)`. `post_tool` fail-closed marks the
+tool result as an error. `session_start` fail-closed aborts the run.
+
+Every invocation (success or failure) is appended to
+`~/.dirgha/audit/events.jsonl` as `kind: "hook"` with `event`, `sourceEvent`,
+`command`, `exitCode`, `timedOut`, `policy`, `outcome`, and `durationMs`.
+
+## 2. Headless `dirgha run`
+
+```bash
+dirgha run "summarise the repo" --output-format stream-json
+dirgha run "list TODOs" --output-format json --max-turns 4
+dirgha run "explain README" --output-format text
+dirgha run "run the tests" --json   # alias for --output-format stream-json
+```
+
+Options: `--output-format <text|json|stream-json>`, `--json`, `-m/--model`,
+`-s/--system`, `--max-turns`, `--mode <plan|act|yolo|verify|ask>`,
+`--cwd <dir>`, `--help`.
+
+`dirgha run` uses the fail-closed headless permission engine and the same
+lifecycle hooks as the interactive CLI (including `session_start` and
+`session_end`).
+
+### `stream-json` event envelope
+
+One JSON object per line:
+
+```json
+{"v":1,"seq":0,"ts":"2026-12-19T00:00:00.000Z","type":"run_start","data":{"sessionId":"...","model":"...","cwd":"/repo","mode":"act","maxTurns":16}}
+{"v":1,"seq":1,"ts":"2026-12-19T00:00:00.010Z","type":"agent_start","data":{"sessionId":"...","model":"..."}}
+{"v":1,"seq":2,"ts":"2026-12-19T00:00:00.020Z","type":"turn_start","data":{"turnId":"t0-...","turnIndex":0}}
+{"v":1,"seq":3,"ts":"2026-12-19T00:00:00.030Z","type":"text_delta","data":{"delta":"Hello"}}
+{"v":1,"seq":4,"ts":"2026-12-19T00:00:00.040Z","type":"text_end","data":{}}
+{"v":1,"seq":5,"ts":"2026-12-19T00:00:00.050Z","type":"usage","data":{"inputTokens":1,"outputTokens":1,"cachedTokens":0}}
+{"v":1,"seq":6,"ts":"2026-12-19T00:00:00.060Z","type":"turn_end","data":{"turnId":"t0-...","stopReason":"end_turn"}}
+{"v":1,"seq":7,"ts":"2026-12-19T00:00:00.070Z","type":"run_end","data":{"sessionId":"...","model":"...","status":"ok","stopReason":"end_turn","turns":1,"usage":{"inputTokens":1,"outputTokens":1,"cachedTokens":0,"costUsd":0},"exitCode":0,"text":"Hello"}}
+```
+
+Stable event types: `run_start`, `agent_start`, `turn_start`, `text_delta`,
+`text_end`, `tool_start`, `tool_end`, `usage`, `turn_end`, `error`, `run_end`.
+`seq` starts at `0` and increments by one. `data` is validated per type by
+`src/cli/run-stream.ts` (`validateRunStreamEvent`, `parseRunStreamLine`,
+`encodeRunStreamEvent`); an event that fails validation is never written. The
+exported `RUN_STREAM_JSON_SCHEMA` documents the envelope for external
+consumers.
+
+### `json` result document
+
+```json
+{"v":1,"ok":true,"sessionId":"...","model":"...","status":"ok","stopReason":"end_turn","turns":1,"usage":{"inputTokens":1,"outputTokens":1,"cachedTokens":0,"costUsd":0},"text":"Hello"}
+```
+
+On failure `ok` is `false` and `error: { code, message }` is present
+(`HOOK_BLOCKED`, `MAX_TURNS`, `RUN_FAILED`). Validated by
+`validateRunResultDocument`.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | Success. |
+| `2` | Usage error (missing prompt, unknown flag, invalid format/mode/max-turns/cwd). |
+| `3` | Agent, provider, config-load, or internal run failure. |
+| `4` | A fail-closed lifecycle hook failed (action blocked or run aborted). |
+| `75` | `EX_TEMPFAIL`: max turns reached. |
+
+Precedence: a fail-closed hook violation yields `4`; max-turns yields `75`;
+provider/run errors yield `3`. `docs/EXIT-CODES.md` records these alongside the
+existing CLI codes.
+
+## 3. Shell completions
+
+`dirgha completion <bash|zsh|fish>` prints a completion script; the verb list
+is generated from the subcommand manifest and top-level help.
+
+Install with the script (no dependencies beyond bash):
+
+```bash
+scripts/install-completions.sh                 # detect $SHELL
+scripts/install-completions.sh bash zsh fish   # install all three
+scripts/install-completions.sh zsh --home /tmp/home --bin ./bin/dirgha.mjs
+```
+
+Install locations:
+
+| Shell | Path |
+|---|---|
+| bash | `${XDG_DATA_HOME:-$HOME/.local/share}/bash-completion/completions/dirgha` |
+| zsh | `$HOME/.zsh/completions/_dirgha` (add to `fpath` if needed) |
+| fish | `${XDG_CONFIG_HOME:-$HOME/.config}/fish/completions/dirgha.fish` |
+
+The script writes atomically, verifies non-empty output, and is safe to
+re-run. Set `DIRGHA_BIN` or pass `--bin` to select the executable.
+
+## Verification
+
+```bash
+npx vitest run \
+  src/hooks/__tests__/lifecycle.test.ts \
+  src/cli/__tests__/run-headless.test.ts \
+  src/cli/subcommands/__tests__/completion-install.test.ts \
+  src/cli/subcommands/__tests__/completion.test.ts
+npx tsc --noEmit -p tsconfig.json
+```

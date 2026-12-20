@@ -77,7 +77,7 @@ async function callNativeKernel(method, params) {
 }
 
 /**
- * Execute an authenticated in-session fetch (`fetch_via_session`, harvested from Traycer `traycer-browser`),
+ * Execute an authenticated in-session fetch (`fetch_via_session`, harvested from a browser-automation extension),
  * gated first by in-browser `lokahi_gate.wasm` and then logged in the Rust micro-kernel `AuditLedger`.
  */
 function nativeApprovalFields(value) {

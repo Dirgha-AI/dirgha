@@ -7,6 +7,8 @@
 import { accessSync, constants } from "node:fs";
 import type {
   SandboxAdapter,
+  SandboxCapabilities,
+  SandboxDescriptor,
   SandboxExecOptions,
   SandboxResult,
 } from "./iface.js";
@@ -14,16 +16,43 @@ import { runDirect } from "./noop.js";
 
 const SANDBOX_EXEC = "/usr/bin/sandbox-exec";
 
+const SEATBELT_CAPABILITIES: SandboxCapabilities = {
+  fsIsolation: true,
+  networkDeny: true,
+  pidsCap: false,
+  memoryCap: false,
+  seccomp: false,
+  snapshot: false,
+};
+
 export class SeatbeltSandbox implements SandboxAdapter {
   readonly platform = "macos" as const;
+  readonly tier = "seatbelt" as const;
 
-  async available(): Promise<boolean> {
+  capabilities(): SandboxCapabilities {
+    return { ...SEATBELT_CAPABILITIES };
+  }
+
+  async describe(): Promise<SandboxDescriptor> {
+    let ok = false;
     try {
       accessSync(SANDBOX_EXEC, constants.X_OK);
-      return true;
+      ok = true;
     } catch {
-      return false;
+      ok = false;
     }
+    return {
+      tier: "seatbelt",
+      available: ok,
+      reason: ok
+        ? "macOS sandbox-exec available (process-level Seatbelt profile)"
+        : `macOS sandbox-exec not found or not executable at ${SANDBOX_EXEC}`,
+      capabilities: this.capabilities(),
+    };
+  }
+
+  async available(): Promise<boolean> {
+    return (await this.describe()).available;
   }
 
   async exec(opts: SandboxExecOptions): Promise<SandboxResult> {

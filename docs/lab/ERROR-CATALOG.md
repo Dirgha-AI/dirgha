@@ -17,6 +17,7 @@ stable; branch on `code`, not on `message`.
 | `FleetError` | `@dirgha/lab-fleet` | `FleetErrorCode` | Yes |
 | `ProtocolCatalogError` | `@dirgha/lab-protocols` | `ProtocolCatalogErrorCode` | Yes |
 | `ProtocolPackLoadError` | `@dirgha/lab-packs` | `ProtocolPackLoadErrorCode` | Yes |
+| `ElnError` | `@dirgha/lab-eln` | `ElnErrorCode` | Yes |
 | `HttpJsonTransportError` | `@dirgha/lab-drivers` | inline union | Yes |
 | `LabSdkError` | `@dirgha/lab-sdk` | `string` | No |
 | `OpentronsValidationError` | `@dirgha/lab-drivers` | no code | n/a |
@@ -109,6 +110,30 @@ contents).
 | `READ_FAILED` | The path exists but cannot be read as a file. | Check permissions and that it is a file, not a directory. |
 | `MALFORMED_JSON` | `JSON.parse` failed. | Fix the JSON; the parser message is in `errors`. |
 | `INVALID_MANIFEST` | Manifest structure or an embedded protocol failed validation. | Fix the indexed diagnostics in `errors`. |
+
+---
+
+## `ElnError` (`@dirgha/lab-eln`)
+
+Exported with its closed code union from `packages/lab-eln/src/errors.ts`.
+Carries `code` and a `details` object.
+
+| Code | Meaning | Remedy |
+| --- | --- | --- |
+| `INVALID_INPUT` | Malformed record, sample, actor, option or argument. | Fix the named field. |
+| `INVALID_JSON` | Record content or metadata is not valid JSON. | Supply plain JSON values. |
+| `INVALID_TIMESTAMP` | Clock or supplied timestamp is not ISO-8601 UTC. | Use `Date#toISOString()` output. |
+| `INVALID_COMPONENTS` | E-signature ceremony did not receive two distinct non-empty components. | Supply two distinct signing components. |
+| `ROLE_DENIED` | Actor lacks the required ELN role or permission, or has an unknown role. | Use a permitted author/reviewer/approver actor. |
+| `SEPARATION_OF_DUTIES` | Author tried to review/approve, or reviewer tried to approve/reject, the same record. | Use a distinct actor for each step. |
+| `RECORD_NOT_FOUND` / `RECORD_EXISTS` | Record id missing or already registered. | Check the record id. |
+| `INVALID_STATE` | Operation not allowed in the current approval state (for example, amending an approved record). | Follow the draft → in_review → approved/rejected flow. |
+| `STALE_VERSION` | Signature targeted a non-head version. | Sign the current head version. |
+| `DUPLICATE_SIGNATURE` | Same actor/meaning already signed that version. | Do not repeat the ceremony. |
+| `SIGNATURE_REPLAY` | Signature or ceremony id already used. | Use a fresh ceremony. |
+| `SAMPLE_NOT_FOUND` / `SAMPLE_EXISTS` | Sample id missing or already registered. | Check the sample id. |
+| `SAMPLE_CLOSED` | Custody transfer attempted after consumed/disposed. | Register a new sample. |
+| `INVALID_EXPORT` | Audit export or ZIP archive is invalid or unsafe. | Validate the underlying events/entries first. |
 
 ---
 

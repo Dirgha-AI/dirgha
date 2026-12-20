@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dirgha.ai/schema/trust-store.v1.schema.json",
+  "title": "Dirgha offline trust store v1",
+  "description": "key_id -> Ed25519 public key records used by the reference offline verifier. Dirgha ID may supply the same lookup through a resolver callback.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "keys"],
+  "properties": {
+    "schema": { "const": "dirgha.trust-store/v1" },
+    "keys": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["key_id", "algorithm", "public_key", "status"],
+        "properties": {
+          "key_id": { "type": "string", "minLength": 1 },
+          "algorithm": { "const": "Ed25519" },
+          "public_key": { "type": "string", "minLength": 44, "maxLength": 44 },
+          "status": { "enum": ["active", "revoked"] },
+          "not_before": { "type": ["string", "null"] },
+          "revoked_at": { "type": ["string", "null"] },
+          "revocation_reason": { "type": ["string", "null"] }
+        }
+      }
+    }
+  }
+}

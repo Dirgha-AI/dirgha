@@ -10,6 +10,7 @@ import styles from "../../management/ManagementWorkspace.module.css";
 import { ComposerBehaviorCard } from "./ComposerBehaviorCard";
 import { DefaultPresetCard } from "./DefaultPresetCard";
 import { GoalCheckingCard } from "./GoalCheckingCard";
+import { InlineChatKeybindingCard } from "./InlineChatKeybindingCard";
 
 export function SessionsSection(props: SettingsSectionProps) {
   const { settings, busy, scope, onUpdate } = props;
@@ -23,6 +24,7 @@ export function SessionsSection(props: SettingsSectionProps) {
         onUpdate={onUpdate}
       />
       <ComposerBehaviorCard />
+      <InlineChatKeybindingCard />
     </div>
   );
 }

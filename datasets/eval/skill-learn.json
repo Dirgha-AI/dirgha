@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "name": "skill-learn",
+  "description": "Offline fixture verifying a /learn-distilled skill directory passes the eval harness.",
+  "tasks": [
+    {
+      "id": "learn-skill-valid",
+      "prompt": "Distill a reusable skill named release-checklist from the session fixture into .dirgha/skills/release-checklist/SKILL.md.",
+      "tags": ["skill", "learn"],
+      "expectedArtifact": {
+        "path": ".dirgha/skills/release-checklist/SKILL.md",
+        "containsAnyOf": ["name: release-checklist", "## Steps"],
+        "excludes": ["TODO", "TBD"]
+      },
+      "timeoutMs": 30000
+    }
+  ]
+}
