@@ -4,6 +4,18 @@
 
 ### Added
 
+- **Desktop identity and device-session panel (DESK-01):** Settings →
+  Identity & access now reads the signed-in account, organization memberships,
+  paired devices and access tokens through an injectable `IdentityClient`,
+  using the control plane's existing `auth/me`, workspace devices, token list
+  and token-revoke routes. Switching the active organization and signing out
+  are real actions; the panel renders explicit loading, not-signed-in,
+  unconfigured and unavailable states, fails closed on malformed responses
+  (`invalid_response`), and keeps credentials out of the panel: it never
+  touches storage itself, and signing out only clears the credential this
+  device already held. With no control plane configured it says so instead of
+  showing sample data. Tests cover the 320/768/1440 widths, every state,
+  switch/revoke/sign-out and keyboard focus.
 - **Desktop worktree lanes:** a read-only parity surface that groups sessions
   by worktree, shows each lane's branch/base/ahead-behind, and renders that
   branch's pull request stack bottom-to-top with state and review state.
