@@ -99,6 +99,7 @@ export const SUBCOMMAND_MANIFEST: readonly SubcommandManifestEntry[] = [
   entry("gpu", async () => (await import("./gpu.js")).gpuSubcommand, ["gpus"]),
   entry("scan", async () => (await import("./scan.js")).scanSubcommand, ["arniko"]),
   entry("policy", async () => (await import("./policy.js")).policySubcommand, ["lokahi"]),
+  entry("guard", async () => (await import("./guard.js")).guardSubcommand),
   entry("demo", async () => (await import("./demo.js")).demoSubcommand),
   entry("teleop", async () => (await import("./teleop.js")).teleopSubcommand),
   entry("desktop", async () => (await import("./desktop.js")).desktopSubcommand, ["ui", "workbench"]),
