@@ -12,7 +12,7 @@ import {
   selectVisibleRoots,
   sessionTreeIndent,
   statusTone,
-} from "./sessionTree";
+} from "./sessionTree.logic";
 
 function makeThread(overrides: Partial<Thread> & { id: string }): Thread {
   return {

@@ -13,7 +13,7 @@ import {
   rejectPlanReview,
   seedPlanReview,
   type PlanReview as PlanReviewArtifact,
-} from "./planReview";
+} from "./planReview.logic";
 import { PlanReview } from "./PlanReview";
 
 const at = "2026-12-19T10:00:00Z";

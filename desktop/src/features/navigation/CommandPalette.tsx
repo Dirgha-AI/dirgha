@@ -11,6 +11,7 @@ import { Search } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import type { DesktopDestination } from "../../app/useDesktopUi";
 import { Dialog } from "../../components/Dialog";
 import type { Thread } from "../../generated/app-server";
 import {

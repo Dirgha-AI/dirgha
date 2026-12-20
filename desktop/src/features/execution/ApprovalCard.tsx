@@ -8,7 +8,7 @@ import {
 import { useTranslation } from "react-i18next";
 
 import type { Approval, ApprovalDecision } from "../../generated/app-server";
-import type { PlanGateDecision } from "../plan/planReview";
+import type { PlanGateDecision } from "../plan/planReview.logic";
 import { approvalCategoryLabel } from "./itemPresentation";
 import { approvalState, canRespond } from "./approvalState";
 import styles from "./ApprovalCard.module.css";

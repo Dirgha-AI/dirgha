@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { initI18n } from "../../app/i18n";
 import type { TurnPlanState } from "../../app/workspaceState";
-import { seedPlanReview } from "../plan/planReview";
+import { seedPlanReview } from "../plan/planReview.logic";
 import type { PlanReviewController } from "../plan/usePlanReview";
 import type { StepGovernance } from "../governance/verdict";
 import { EditablePlan } from "./EditablePlan";

@@ -30,7 +30,7 @@ import {
   type OnboardingStepId,
   type OnboardingStorage,
   parseOnboardingState,
-} from "../features/onboarding/onboardingChecklist";
+} from "../features/onboarding/onboardingChecklist.logic";
 import { ArtifactPreview } from "../features/inspector/ArtifactPreview";
 import { NotificationsSection } from "../features/settings/sections/NotificationsSection";
 import { UpdatesCard } from "../features/settings/sections/UpdatesCard";

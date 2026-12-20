@@ -7,7 +7,7 @@ import {
   deliverApprovalNotification,
 } from "./approvalNotifications";
 import { applyDeepLink, resolveDeepLink } from "./deepLink";
-import type { NotificationEntry } from "./notificationCenter";
+import type { NotificationEntry } from "./notificationCenter.logic";
 import { createMemoryNotifier, type MemoryNotifier } from "./osNotifier";
 import { DEFAULT_NOTIFICATION_PREFS, type NotificationPrefs } from "./prefs";
 import type { OsNotifier } from "./types";

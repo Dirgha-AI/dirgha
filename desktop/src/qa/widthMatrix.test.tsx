@@ -18,7 +18,7 @@ import { useMediaQuery } from "../app/useMediaQuery";
 import { useNavigationDrawer } from "../app/useNavigationDrawer";
 import { OnboardingChecklist } from "../features/onboarding/OnboardingChecklist";
 import { OnboardingLaunchpad } from "../features/onboarding/OnboardingLaunchpad";
-import type { OnboardingStorage } from "../features/onboarding/onboardingChecklist";
+import type { OnboardingStorage } from "../features/onboarding/onboardingChecklist.logic";
 
 export const MATRIX_WIDTHS = [320, 768, 1440] as const;
 

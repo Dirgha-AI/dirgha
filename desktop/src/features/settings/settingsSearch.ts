@@ -162,6 +162,21 @@ const SECTION_SEARCH_META: Record<SettingsSectionId, SectionSearchMeta> = {
     ],
     keys: ["dirgha.notificationPrefs.v1"],
   },
+  keybindings: {
+    description:
+      "Keyboard shortcuts for navigation, Sessions, and view commands; change, reset, or clear each chord.",
+    keywords: [
+      "keybindings",
+      "keyboard shortcuts",
+      "shortcuts",
+      "hotkeys",
+      "chords",
+      "commands",
+      "command palette",
+      "key map",
+    ],
+    keys: ["keybindings.map"],
+  },
   "identity-access": {
     description:
       "Sign-in, single sign-on, and identity-provider settings are not available in Desktop settings yet.",

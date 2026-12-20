@@ -5,7 +5,7 @@ import {
   MAX_CENTER_ENTRIES,
   notificationCenterReducer,
   type NotificationEntry,
-} from "../notificationCenter";
+} from "../notificationCenter.logic";
 import {
   createLocalNotificationInboxClient,
   loadInboxFromStorage,

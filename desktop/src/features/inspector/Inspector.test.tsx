@@ -151,6 +151,24 @@ function gatedStep(payload: Item["payload"]): Item {
   };
 }
 
+/**
+ * The review surface lists one section per changed file, so "Open in editor"
+ * appears once per file: the query must be scoped to the section for the path
+ * under test, or it matches several files' actions.
+ */
+async function clickOpenInEditor(path: string) {
+  const section = await waitFor(() => {
+    const found = document.querySelector<HTMLElement>(
+      `[data-file-path="${path}"]`,
+    );
+    expect(found).not.toBeNull();
+    return found as HTMLElement;
+  });
+  fireEvent.click(
+    within(section).getByRole("button", { name: "Open in editor" }),
+  );
+}
+
 describe("Inspector", () => {
   it("keeps an unsaved draft in its own tab when another change opens", async () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
@@ -166,9 +184,7 @@ describe("Inspector", () => {
 
     // The open file itself: back to its tab and draft.
     fireEvent.click(screen.getByRole("tab", { name: /changes/ }));
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Open in editor" }),
-    );
+    await clickOpenInEditor("main.ts");
     expect(
       ((await screen.findByLabelText("File editor")) as HTMLTextAreaElement)
         .value,
@@ -178,9 +194,7 @@ describe("Inspector", () => {
     // Another file opens its own tab and leaves the first draft intact.
     fireEvent.click(screen.getByRole("tab", { name: /changes/ }));
     fireEvent.click(await screen.findByRole("button", { name: /other\.ts/ }));
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Open in editor" }),
-    );
+    await clickOpenInEditor("other.ts");
     await waitFor(() =>
       expect(
         ((screen.getByLabelText("File editor")) as HTMLTextAreaElement).value,

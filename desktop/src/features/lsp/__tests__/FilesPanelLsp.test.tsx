@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { initI18n } from "../../../app/i18n";
 import { FilesPanel } from "../../inspector/FilesPanel";
+import type { ClientRuntime } from "../../../rpc/contracts";
 import type { CodeWorkbenchController } from "../../workbench/useCodeWorkbench";
 import {
   FakeLspServer,
@@ -66,12 +67,22 @@ const range = (line: number, character: number) => ({
   end: { line, character: character + 4 },
 });
 
+const runtime = {} as ClientRuntime;
+
 function workbenchFor(
   path: string,
   content: string,
   overrides: Partial<CodeWorkbenchController> = {},
 ): CodeWorkbenchController {
-  return {
+  const file = {
+    path,
+    content,
+    byteSize: content.length,
+    sha256: "sha",
+    lineCount: content.split("\n").length,
+    truncated: false,
+  };
+  const base: CodeWorkbenchController = {
     entries: [
       {
         path,
@@ -87,29 +98,30 @@ function workbenchFor(
     diffs: [],
     tests: [],
     lastTestRun: null,
-    file: {
-      path,
-      content,
-      byteSize: content.length,
-      sha256: "sha",
-      lineCount: content.split("\n").length,
-      truncated: false,
-    },
+    tabs: [],
+    activePath: null,
+    file,
     draft: content,
+    activeTab: null,
     loading: false,
     error: null,
     gitError: null,
     testError: null,
     refresh: vi.fn(async () => undefined),
     openFile: vi.fn(async () => undefined),
+    selectTab: vi.fn(),
+    closeTab: vi.fn(),
     setDraft: vi.fn(),
+    revertDraft: vi.fn(),
     saveFile: vi.fn(async () => undefined),
     runTest: vi.fn(async () => undefined),
     discardChange: vi.fn(async () => undefined),
+    applyHunk: vi.fn(async () => undefined),
+    readFileForContext: vi.fn(async () => file),
     createWorktree: vi.fn(async () => undefined),
     resolveWorktree: vi.fn(async () => undefined),
-    ...overrides,
   };
+  return Object.assign(base, overrides);
 }
 
 function Harness({
@@ -139,6 +151,7 @@ function Harness({
   return (
     <div style={width ? { width: `${width}px` } : undefined}>
       <FilesPanel
+        runtime={runtime}
         trusted
         hasActiveTurn={false}
         workbench={workbench}
