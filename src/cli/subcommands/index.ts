@@ -124,6 +124,7 @@ export const SUBCOMMAND_MANIFEST: readonly SubcommandManifestEntry[] = [
   entry("release", async () => (await import("./release.js")).releaseSubcommand),
   entry("digest", async () => (await import("./digest.js")).digestSubcommand, ["chief-of-staff"]),
   entry("savvy", async () => (await import("./savvy.js")).savvySubcommand),
+  entry("computer", async () => (await import("./computer.js")).computerSubcommand),
   entry("pr", async () => (await import("./pr.js")).prSubcommand),
   entry("lsp", async () => (await import("./lsp.js")).lspSubcommand),
   entry("modules", async () => (await import("./modules.js")).modulesSubcommand, ["module"]),

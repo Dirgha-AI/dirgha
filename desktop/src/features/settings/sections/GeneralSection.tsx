@@ -12,6 +12,7 @@ import { useTranslation } from "react-i18next";
 
 import { AppearanceSettings } from "../AppearanceSettings";
 import { InlineCompletionsCard } from "../InlineCompletionsCard";
+import { NextEditSettingsCard } from "../NextEditSettingsCard";
 import { SavvySettings } from "../SavvySettings";
 import type { SettingsSectionProps } from "../settingsSections";
 import { LanguageCard } from "./LanguageCard";
@@ -37,6 +38,12 @@ export function GeneralSection(props: SettingsSectionProps) {
       <LanguageCard />
       <AppearanceSettings />
 <InlineCompletionsCard
+        settings={settings}
+        busy={busy}
+        scope={scope}
+        onUpdate={onUpdate}
+      />
+      <NextEditSettingsCard
         settings={settings}
         busy={busy}
         scope={scope}

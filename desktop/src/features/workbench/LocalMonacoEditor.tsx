@@ -27,12 +27,20 @@ const workerEnvironment: monaco.Environment = {
 
 loader.config({ monaco });
 
+export interface EditorCursor {
+  line: number;
+  column: number;
+}
+
 export interface LocalMonacoEditorProps extends EditorProps {
   ghostText?: GhostTextConfig;
+  onCursorChange?(cursor: EditorCursor): void;
 }
 
 export default function LocalMonacoEditor({
   ghostText,
+  onCursorChange,
+  onMount,
   ...props
 }: LocalMonacoEditorProps) {
   const enabled = Boolean(
@@ -64,5 +72,25 @@ export default function LocalMonacoEditor({
     workspacePath,
   ]);
 
-  return <Editor {...props} />;
+  return (
+    <Editor
+      {...props}
+      onMount={(editor, monacoApi) => {
+        const position = editor.getPosition();
+        if (position) {
+          onCursorChange?.({
+            line: position.lineNumber,
+            column: position.column,
+          });
+        }
+        editor.onDidChangeCursorPosition((event) => {
+          onCursorChange?.({
+            line: event.position.lineNumber,
+            column: event.position.column,
+          });
+        });
+        onMount?.(editor, monacoApi);
+      }}
+    />
+  );
 }

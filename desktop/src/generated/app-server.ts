@@ -189,6 +189,10 @@ export interface MethodParams {
   "git/diff": GitDiffParams;
   "git/discard": GitDiscardParams;
   "git/apply-hunk": GitApplyHunkParams;
+  "git/branch/list": ThreadReadParams;
+  "git/branch/checkout": GitBranchCheckoutParams;
+  "git/pull-request/list": ThreadReadParams;
+  "git/pull-request/files": GitPullRequestFilesParams;
   "git/worktree/create": ThreadReadParams;
   "git/worktree/remove": WorktreeRemoveParams;
   "terminal/list": TerminalListParams;
@@ -805,6 +809,14 @@ export interface GitApplyHunkParams {
   hunkIndex: number;
   action: "accept" | "reject";
 }
+export interface GitBranchCheckoutParams {
+  threadId: string;
+  branch: string;
+}
+export interface GitPullRequestFilesParams {
+  threadId: string;
+  number: number;
+}
 export interface WorktreeRemoveParams {
   threadId: string;
   disposition: "clean" | "keep";
@@ -1122,6 +1134,14 @@ export interface MethodResults {
     path: string;
   };
   "git/apply-hunk": GitApplyHunkResult;
+  "git/branch/list": {
+    branches: GitBranch[];
+  };
+  "git/branch/checkout": GitBranchCheckoutResult;
+  "git/pull-request/list": GitPullRequestListResult;
+  "git/pull-request/files": {
+    files: GitPullRequestFile[];
+  };
   "git/worktree/create": WorktreeResult;
   "git/worktree/remove": WorktreeResult;
   "terminal/list": TerminalListResult;
@@ -2601,6 +2621,49 @@ export interface GitApplyHunkResult {
   changed: boolean;
   path: string;
   file: FileContent;
+}
+export interface GitBranch {
+  name: string;
+  current: boolean;
+  remote: boolean;
+}
+export interface GitBranchCheckoutResult {
+  branch: string;
+  changed: boolean;
+}
+export interface GitPullRequestListResult {
+  available: boolean;
+  source: string | null;
+  reason: string | null;
+  pullRequests: GitPullRequestSummary[];
+}
+export interface GitPullRequestSummary {
+  number: number;
+  title: string;
+  state: string;
+  htmlUrl: string;
+  headRef: string;
+  baseRef: string;
+  author: string;
+  additions: number;
+  deletions: number;
+  updatedAt: string;
+  checks: GitPullRequestChecks;
+  reviewState: string | null;
+}
+export interface GitPullRequestChecks {
+  status: string;
+  conclusion: string | null;
+  total: number;
+  succeeded: number;
+  failed: number;
+  pending: number;
+}
+export interface GitPullRequestFile {
+  path: string;
+  status: string;
+  additions: number;
+  deletions: number;
 }
 export interface WorktreeResult {
   thread: Thread;

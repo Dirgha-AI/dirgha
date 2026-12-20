@@ -4,7 +4,10 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { __setLocaleForTests, initI18n } from "../../app/i18n";
 import type { GhostTextConfig } from "../workbench/ghostText";
 import type { CodeWorkbenchController } from "../workbench/useCodeWorkbench";
+import type { ClientRuntime } from "../../rpc/contracts";
 import { FilesPanel } from "./FilesPanel";
+
+const runtime = {} as ClientRuntime;
 
 vi.mock("../workbench/LocalMonacoEditor", () => ({
   default: ({ ghostText }: { ghostText?: GhostTextConfig }) => (
@@ -67,6 +70,7 @@ describe("FilesPanel ghost text status", () => {
   it("stays silent when ghost text is off", async () => {
     render(
       <FilesPanel
+        runtime={runtime}
         trusted
         hasActiveTurn={false}
         workbench={workbench()}
@@ -90,6 +94,7 @@ describe("FilesPanel ghost text status", () => {
   it("shows the active hint and passes ghost text to the editor", async () => {
     render(
       <FilesPanel
+        runtime={runtime}
         trusted
         hasActiveTurn={false}
         workbench={workbench()}
@@ -115,6 +120,7 @@ describe("FilesPanel ghost text status", () => {
   it("explains honestly when no provider is configured", async () => {
     render(
       <FilesPanel
+        runtime={runtime}
         trusted
         hasActiveTurn={false}
         workbench={workbench()}

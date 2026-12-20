@@ -2,7 +2,81 @@
 
 ## [Unreleased]
 
+### Security
+
+- Hardened the local Agent Gateway (`src/gateway/`): constant-time gateway
+  token comparison with conflicting-credential rejection; raw-header framing
+  validation rejecting duplicate/conflicting `Content-Length`,
+  `Content-Length` + `Transfer-Encoding`, non-chunked/duplicate
+  `Transfer-Encoding`, duplicate security headers, and CR/LF/NUL header values;
+  upstream SSRF validation (HTTPS except loopback, no userinfo/query/fragment,
+  private/reserved IP and DNS-answer rejection with pinned lookup, no request
+  header host influence); pre-buffering body limits, slowloris/request/idle
+  timeouts, upstream response cap and 504 timeout; sanitized upstream 4xx/5xx
+  responses that never reflect upstream bodies; secret redaction in logs,
+  errors, and signed audit entries; explicit loopback/Origin/CORS negative
+  coverage.
+
+### Fixed
+
+- Desktop artifact preview: the e2e journey for plain-text source fallback
+  now exercises a `text/plain` artifact instead of a markdown artifact.
+  Markdown artifacts render as markdown (with a Source tab for the raw text)
+  since the artifacts v2 renderer changelog entry, so the stale markdown
+  fixture was failing even though the plain-text fallback works. Added
+  focused ArtifactPreview tests for both paths.
+
 ### Added
+
+- **Desktop next-edit suggestions:** opt-in inline next-edit prediction on
+  top of the editor workbench. A pure deterministic ranker scores candidate
+  locations from recent diff hunks (identifier matches, renames, import ->
+  usage, test <-> implementation pairs), an injectable provider returns a
+  concrete range edit, and an overlay ghost diff applies only on Tab or
+  Accept (Esc/Dismiss clears). The shared
+  `editor.inlineCompletions.enabled` preference gates both inline ghost text
+  and next-edit; every request carries an injectable-clock 800 ms latency
+  budget that aborts slow providers and drops late results. Tests cover
+  ranking determinism, paired changes, accept/dismiss, toggle-off, budget
+  abort, no-apply-without-accept and 320/768/1440 widths; see
+  `docs/desktop-next-edit.md`.
+- Savvy computer-use surface bridge (`src/savvy/`): one typed
+  `SavvyTaskClient` contract (health, capabilities, startTask, pause, stop,
+  inject, respond, status, events, screenshots) with an argv-only process
+  adapter (`shell: false`), a loopback-only local HTTP adapter (non-local
+  endpoints refused unless explicitly allowed), a fake adapter for tests and
+  an honest unavailable client. Mutating operations (`startTask`, `inject`,
+  approving a request) require the existing approval bus; event logs and
+  approval payloads are redacted; malformed replies and errors fail closed
+  with typed reasons.
+- CLI `dirgha computer` subcommand group (start/status/pause/stop/inject/
+  respond/events/screenshot) with JSON-envelope output for agents and
+  fail-closed approval in non-interactive mode, plus the `/computer` slash
+  command wired to the session approval bus.
+- Desktop computer-use panel (`desktop/src/features/computer/`): desktop
+  tasks with agent-control indicator, stop/take-over, approve/deny for
+  pending destructive actions, redacted event log and screenshots as
+  artifacts at three widths; the D11 browser panel can run on the Savvy
+  bridge through `SavvyBrowserBridge` implementing `BrowserBridge` when a
+  client is supplied (iframe renderer remains the default). Inspector gains
+  a `computer` tab.
+- Mobile computer-use task view (`mobile/www/computer/`): status, events,
+  approve/deny, screenshot list over the same bridge contract with a fake
+  adapter and an honest offline state when no bridge is connected.
+- Docs `docs/savvy/SURFACES.md` with the architecture diagram, CLI/HTTP
+  contracts, security rules and an explicit honesty section.
+
+- Ordered provider fallback router (`src/gateway/router.ts`) with injectable
+  transport/clock/sleep, health cooldown, bounded retry/backoff on 429/5xx and
+  network errors, and no retry on 4xx auth/validation errors; wired into the
+  gateway via `*BaseUrls` options and `DIRGHA_*_FALLBACK_URLS`.
+- Extracted the gateway audit ledger from `src/gateway/interceptor.ts` into
+  bounded modules under `src/gateway/audit/` with module `AGENTS.md` files.
+- Gateway documentation: `docs/gateway/ARCHITECTURE.md`,
+  `docs/gateway/SECURITY-REVIEW.md`, and `docs/gateway/VERIFICATION.md`.
+- Hardening tests for framing/smuggling, auth, Host/Origin/CORS, SSRF, body
+  limits, split UTF-8 SSE chunks, upstream 429/5xx/timeout, provider fallback,
+  concurrency, client-disconnect cleanup, and audit redaction.
 
 - Desktop downloadable release readiness: a fail-closed release manifest
   schema (`desktop/release-manifest.json`) and validator
@@ -63,6 +137,24 @@
   takes an injectable fix proposer and approval gate, applies accepted
   patches via `git apply`, re-reviews after accept, never pushes, and records
   bounded outcomes. Builds on the injectable git/forge helpers in `src/git/`.
+- **Mobile deep links, share sheet and offline message queue:** the Capacitor
+  web shell under `mobile/www/` gains three framework-free modules and tests.
+  `deep-links.ts` validates `dirgha://session/<id>` and
+  `dirgha://file/<path>?workspace=<id>` links (rejecting traversal and encoded
+  traversal, unknown schemes/hosts, credentials, ports and malformed params),
+  defers cold-start links until the shell is ready, navigates warm links
+  immediately, dedupes repeated deliveries and renders an accessible "Link not
+  recognized" alert without echoing the raw link. `share-sheet.ts` builds a
+  redacted payload from a session or artifact (secrets and sensitive URL
+  parameters removed, artifact content omitted unless explicitly included),
+  shares through Web Share when available, falls back to the clipboard only
+  when Web Share is unavailable, and treats cancellation as a no-op.
+  `offline-queue.ts` queues messages with client-generated ids in a versioned,
+  size-capped localStorage schema, records sent ids to prevent duplicate
+  delivery, retries on reconnect with bounded exponential backoff, supports
+  edit/cancel/retry, fails closed on corrupt/unsupported/over-cap storage, and
+  exposes pending/failed state with accessible controls. Tests: 50.
+
 - **Desktop identity and device-session panel (DESK-01):** Settings →
   Identity & access now reads the signed-in account, organization memberships,
   paired devices and access tokens through an injectable `IdentityClient`,
@@ -111,6 +203,29 @@
   unsupported schema. Checked at 320/768/1440 px. Contract and limits in
   `docs/release/desktop-repo-wiki-panel.md`.
 
+- **Desktop Git panel:** a new `gitprs` inspector tab lists branches, working-tree
+  status, and pull requests for the current workspace, with refresh, branch
+  checkout, open-in-browser, and changed-files actions. It is backed by four new
+  local app-server RPC methods — `git/branch/list`, `git/branch/checkout`
+  (run with `safe_git` hardening; checkout requires a trusted workspace),
+  `git/pull-request/list`, and `git/pull-request/files` (read from the
+  repository's GitHub `origin` remote). A repository with no GitHub remote, a
+  missing Git binary, or a disconnected server reports an explicit
+  "Git unavailable" state — never fabricated data. New dependency-free module
+  `app_server/git_panel.py` with an injectable fetch/run seam and targeted
+  tests; the desktop surface (`desktop/src/features/gitprs/`) consumes an
+  injectable `GitWorkspaceClient` and fails closed.
+
+- Desktop Sessions sidebar now renders the Session lineage as a tree:
+  parent Sessions own collapsible child Sessions (subagents), each row
+  carries a running/idle/failed/waiting badge, an unread mark derived from
+  the last recorded visit, and search keeps the ancestors of a matching
+  child so a hit is never hidden under a closed parent. Collapsed branches
+  persist locally, and Up/Down/Home/End/Left/Right/Enter drive the tree
+  from the keyboard. Missing parents, self-parents and loops are indexed
+  before the forest is built, so a bad `parentThreadId` renders that
+  Session once as a detached root instead of recursing forever.
+
 - CLI project knowledge surfaces under `<repo>/.dirgha/`:
   - `dirgha wiki build [--json]` writes a deterministic `.dirgha/wiki/`
     module map, architecture summary (entry points + static import edges),
@@ -157,6 +272,20 @@
   a local fake IdP over real sockets (discovery, PKCE enforcement, RS256 ID
   tokens), so the flow is proven without a live provider or credentials.
   `desktop/src/features/auth/`, docs in `docs/release/desktop-sso-oidc.md`.
+
+- Desktop follow-up cards: after a Turn finishes, the composer offers two to
+  four contextual prompts ("Add tests", "Explain the diff", "Open changed
+  file", "Diagnose the failure") generated by an injectable
+  `RecommendationProvider` whose default is deterministic local rules over the
+  Turn's own transcript — no network, no model call, no file read. Accepting a
+  card inserts its prompt at the draft caret (an existing draft is kept) and
+  focuses the composer; dismissing removes it for that Session; nothing is
+  shown while a Turn streams, and a provider that fails or returns malformed
+  cards renders nothing. The row is keyboard reachable (Tab, arrow keys,
+  Escape with focus handoff), never blocks the composer, and lays out stacked
+  / two-column / inline at 320 / 768 / 1440 px. Code in
+  `desktop/src/features/recommendations/`, docs in
+  `docs/desktop-follow-up-cards.md`.
 
 ### Fixed
 
@@ -1160,6 +1289,15 @@ Permission-rule and mode-enforcement hardening slice.
 
 ### Added
 
+- Shared projects / multiplayer for Avatars: workspace-scoped shared project
+  snapshot (members and roles, active runs with Avatar/relay labels, pending
+  approvals, recent comments, active presence), threaded comments on runs and
+  steps with author edit/delete rules, queued steer messages for active
+  Avatar/relay runs with a delivery acknowledgement hook, and presence
+  heartbeats with TTL expiry. Mutations publish `comment.created`,
+  `steer.queued`, `presence.updated` and `run.updated` to the existing durable
+  event journal and SSE stream with `Last-Event-ID` replay, and write to an
+  append-only audit log. Documented in `docs/SHARED-PROJECTS.md`.
 - Lab operations console report viewer: `/api/report` artifact adapter for
   campaign evidence bundles, protocols and generic artifacts; evidence report
   with receipt summary, attached artifacts and ordered campaign/run timeline;
@@ -1236,6 +1374,20 @@ and sound alerts. Evidence artifacts live in `docs/validation/evidence/cli/`
 - Desktop targeted vitest (ghost text provider, settings card, files panel
   status, RPC contract inventory) and `tsc --noEmit` pass; protocol and
   app-server method inventory drift guards pass.
+
+## [Unreleased]
+
+### Added
+
+- Desktop inline editor chat (`Ctrl/Cmd+K`, configurable): a popover anchored
+  to the editor selection or cursor takes an instruction, streams a proposed
+  edit through an injectable adapter, and previews it as a line diff with
+  Accept / Retry / Reject / Cancel. The document is untouched until Accept;
+  Escape and outside presses dismiss without side effects and the editor
+  selection survives the flow. Ships a runtime adapter over an ephemeral
+  read-only Session and a Monaco-backed editor surface, with the full flow
+  covered by DOM tests at 320/768/1440 widths and a fake streaming adapter.
+  Docs: `docs/desktop-inline-chat.md`.
 
 ## [2.2.3] - 2026-12-19
 
@@ -1784,3 +1936,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - README, quickstart, architecture, plugs, devices, browser, receipts, evaluation, benchmarks,
   testing, packaging, prior art, contributing, security, roadmap, release and changelog.
+
+## [Unreleased]
+
+### Added
+
+- **Release provenance and neutral-name gates:** `scripts/release/check-provenance.mjs`
+  reads npm lockfiles, Cargo locks and Python manifests/locks offline, classifies
+  permissive vs reference-only vs unknown licences, fails closed unless a
+  rationale-bearing entry is present in `scripts/release/licence-allowlist.json`,
+  and emits a deterministic CycloneDX-ish SBOM plus Markdown inventory.
+  `scripts/release/check-competitor-names.mjs` scans tracked files for an internal
+  local denylist (`scripts/release/names.denylist.txt`), reports `file:line`, and
+  fails on hits in shipped paths. Includes unit tests, generated
+  `docs/release/PROVENANCE.md`, and `docs/release/RELEASE-NOTES.md` for this
+  cycle. Real-tree findings (blocked LGPL/unknown licences and shipped-path name
+  hits) are reported rather than allowlisted away.
