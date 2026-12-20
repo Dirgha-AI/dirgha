@@ -10,6 +10,53 @@ cd desktop && node scripts/desktop-screenshots.mjs
 
 | Screen | Theme | Width | Viewport | PNG | Bytes |
 |---|---|---:|---|---|---:|
+| settings-search | light | 320 | 320x800 | [settings-search-320-light.png](settings-search-320-light.png) | 74933 |
+| settings-search | dark | 320 | 320x800 | [settings-search-320-dark.png](settings-search-320-dark.png) | 71586 |
+| settings-search | light | 768 | 768x1024 | [settings-search-768-light.png](settings-search-768-light.png) | 151209 |
+| settings-search | dark | 768 | 768x1024 | [settings-search-768-dark.png](settings-search-768-dark.png) | 147620 |
+| settings-search | light | 1440 | 1440x900 | [settings-search-1440-light.png](settings-search-1440-light.png) | 213299 |
+| settings-search | dark | 1440 | 1440x900 | [settings-search-1440-dark.png](settings-search-1440-dark.png) | 210396 |
+
+The harness renders the real shell and styles; the data is fixture-only.
+See `docs/desktop/VISUAL-EVIDENCE.md` for the screen-by-screen honesty note.
+
+## Settings-search evidence status (lane L2, 2026-12-20)
+
+**These are real Settings search captures.** The `settings-search` scene now
+exists in both scene lists (`desktop/scripts/desktop-screenshots.mjs` `SCENES`
+and `desktop/src/screenshot/sceneData.ts` `SCREENSHOT_SCENES`), and
+`prepareScene` opens the Settings dialog, types `theme` into the
+`Search settings` combobox, and waits for the `Settings search results`
+listbox before capture. Each PNG shows the open search-results state.
+
+Command used:
+
+```powershell
+cd desktop
+node scripts/desktop-screenshots.mjs --scenes=settings-search `
+  --widths=320,768,1440 --themes=light,dark --flat `
+  --label=settings-search --out=evidence/settings-search
+```
+
+Output log: `run-settings-search.log`.
+
+### History note carried forward from lane B6
+
+Lane B6 (2026-12-20) found the harness had no `settings-search` scene and that
+`settings-updates` failed at `desktop/scripts/desktop-screenshots.mjs:252` with
+a strict-mode collision ("General" matched both the section rail and the
+breadcrumb). That lane captured the nearest runnable scene (`notifications`)
+instead and recorded the missing-scene registration points and the minimal
+proposed patch in the README. **That blocker is resolved in lane L2**: the
+scene is registered and the `settings-updates` fallback is scoped to the
+`Settings sections` navigation landmark. The six earlier
+`settings-notifications-*` PNGs remain in this directory as history; their
+table is preserved below.
+
+### Earlier `notifications` captures (lane B6, not search)
+
+| Screen | Theme | Width | Viewport | PNG | Bytes |
+|---|---|---:|---|---|---:|
 | notifications | light | 320 | 320x800 | [settings-notifications-320-light.png](settings-notifications-320-light.png) | 56972 |
 | notifications | dark | 320 | 320x800 | [settings-notifications-320-dark.png](settings-notifications-320-dark.png) | 56954 |
 | notifications | light | 768 | 768x1024 | [settings-notifications-768-light.png](settings-notifications-768-light.png) | 111035 |
@@ -17,31 +64,28 @@ cd desktop && node scripts/desktop-screenshots.mjs
 | notifications | light | 1440 | 1440x900 | [settings-notifications-1440-light.png](settings-notifications-1440-light.png) | 161023 |
 | notifications | dark | 1440 | 1440x900 | [settings-notifications-1440-dark.png](settings-notifications-1440-dark.png) | 162006 |
 
-The harness renders the real shell and styles; the data is fixture-only.
-See `docs/desktop/VISUAL-EVIDENCE.md` for the screen-by-screen honesty note.
+## Independent IHDR verification (lane L2)
 
-## Settings-search evidence status (lane B6, 2026-12-20)
+Signature (`89504e470d0a1a0a`), chunk type (`IHDR`), width/height and byte size
+were read directly from bytes 0-23 of every search PNG, after the run:
 
-**These are not Settings search captures.** The harness has no `settings-search`
-scene (`desktop/scripts/desktop-screenshots.mjs:39-48`), and no supported flag
-can type into the Settings search field. The six PNGs above are the nearest
-existing Settings-dialog scene that runs (`notifications`) captured at
-320/768/1440 in light and dark. `settings-updates` currently fails at
-`desktop/scripts/desktop-screenshots.mjs:252` with a strict-mode collision
-("General" matches both the section rail and the breadcrumb).
+| PNG | Signature | Chunk | IHDR width x height | Bit depth | Colour type | Bytes |
+|---|---|---|---|:--:|:--:|---:|
+| `settings-search-320-light.png` | OK | IHDR | 320x800 | 8 | 2 (truecolour) | 74933 |
+| `settings-search-320-dark.png` | OK | IHDR | 320x800 | 8 | 2 (truecolour) | 71586 |
+| `settings-search-768-light.png` | OK | IHDR | 768x1024 | 8 | 2 (truecolour) | 151209 |
+| `settings-search-768-dark.png` | OK | IHDR | 768x1024 | 8 | 2 (truecolour) | 147620 |
+| `settings-search-1440-light.png` | OK | IHDR | 1440x900 | 8 | 2 (truecolour) | 213299 |
+| `settings-search-1440-dark.png` | OK | IHDR | 1440x900 | 8 | 2 (truecolour) | 210396 |
 
-The missing scene, exact registration points, and the minimal proposed patch
-are documented in [README.md](README.md). Settings search at 320/768/1440
-remains outstanding until that patch is applied and the search scene captured.
+All six IHDR dimensions equal the requested viewport. The harness also asserts
+this itself before writing each file (`desktop/scripts/desktop-screenshots.mjs`),
+and the run reported `wrote 6 screenshots`.
 
-IHDR headers were independently re-verified (signature `89504e470d0a1a0a`,
-chunk `IHDR`, width/height equal to the requested viewport) for all six PNGs.
+### Note on PNG size
 
-| PNG | IHDR width x height | Bytes |
-|---|---:|---:|
-| `settings-notifications-320-light.png` | 320x800 | 56972 |
-| `settings-notifications-320-dark.png` | 320x800 | 56954 |
-| `settings-notifications-768-light.png` | 768x1024 | 111035 |
-| `settings-notifications-768-dark.png` | 768x1024 | 110837 |
-| `settings-notifications-1440-light.png` | 1440x900 | 161023 |
-| `settings-notifications-1440-dark.png` | 1440x900 | 162006 |
+The two 1440 PNGs (213299 and 210396 bytes) exceed the harness `MAX_BYTES`
+budget of 200 KiB. This is a size-only warning, not a capture failure: the
+PNG optimizer step is a Python/Pillow path and no `python3`/`python` is
+available on this host, so the harness logged `PNG optimizer skipped` and kept
+the lossless captures. Dimensions and rendering are unaffected.

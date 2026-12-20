@@ -1,0 +1,42 @@
+
+> @dirgha/desktop@2.2.3 test:dom-e2e
+> vitest run src/e2e/desktopJourneys.test.tsx --reporter=verbose
+
+
+ RUN  v5.1.2 D:/Programs/Capy/workspace/worktrees/avatars-w3-integration/desktop
+
+ Γ£ô src/e2e/desktopJourneys.test.tsx > desktop e2e journeys > onboarding: a fresh profile starts at zero of three 502ms
+ Γ£ô src/e2e/desktopJourneys.test.tsx > desktop e2e journeys > onboarding: progress survives a restart 117ms
+ Γ£ô src/e2e/desktopJourneys.test.tsx > desktop e2e journeys > onboarding: skip is persisted and stays dismissed 221ms
+ Γ£ô src/e2e/desktopJourneys.test.tsx > desktop e2e journeys > onboarding: corrupt stored progress falls back to a fresh checklist 39ms
+ Γ£ô src/e2e/desktopJourneys.test.tsx > desktop e2e journeys > onboarding: fresh profile reaches its first Turn and the checklist retires 690ms
+ Γ£ô src/e2e/desktopJourneys.test.tsx > desktop e2e journeys > chat: a prompt is delivered once to the backend 292ms
+ Γ£ô src/e2e/desktopJourneys.test.tsx > desktop e2e journeys > chat: a running Turn switches to guidance and queueing 458ms
+ Γ£ô src/e2e/desktopJourneys.test.tsx > desktop e2e journeys > chat: a queued message offers steer into the running Turn 375ms
+ Γ£ô src/e2e/desktopJourneys.test.tsx > desktop e2e journeys > chat: Stop turn interrupts the running Turn 218ms
+ Γ£ô src/e2e/desktopJourneys.test.tsx > desktop e2e journeys > chat: an unsent draft survives a remount 360ms
+ Γ£ô src/e2e/desktopJourneys.test.tsx > desktop e2e journeys > approvals: Allow once responds with approved_once 56ms
+ Γ£ô src/e2e/desktopJourneys.test.tsx > desktop e2e journeys > approvals: Deny responds with denied 33ms
+ Γ£ô src/e2e/desktopJourneys.test.tsx > desktop e2e journeys > approvals: the session action names its exact scope 35ms
+ Γ£ô src/e2e/desktopJourneys.test.tsx > desktop e2e journeys > approvals: a busy card cannot decide twice 19ms
+ Γ£ô src/e2e/desktopJourneys.test.tsx > desktop e2e journeys > approvals: a resolved card shows the outcome and no actions 31ms
+ Γ£ô src/e2e/desktopJourneys.test.tsx > desktop e2e journeys > settings: a notification preference persists across a remount 112ms
+ Γ£ô src/e2e/desktopJourneys.test.tsx > desktop e2e journeys > settings: corrupt notification preferences fall back to defaults 35ms
+ Γ£ô src/e2e/desktopJourneys.test.tsx > desktop e2e journeys > artifacts: HTML renders in a sandboxed iframe 162ms
+ Γ£ô src/e2e/desktopJourneys.test.tsx > desktop e2e journeys > artifacts: text falls back to the source view 29ms
+ Γ£ô src/e2e/desktopJourneys.test.tsx > desktop e2e journeys > artifacts: a read failure is shown, not hidden 15ms
+ Γ£ô src/e2e/desktopJourneys.test.tsx > desktop e2e journeys > updates: checking offers a release but installs nothing yet 67ms
+ Γ£ô src/e2e/desktopJourneys.test.tsx > desktop e2e journeys > updates: installation runs only after the user clicks Install 82ms
+ Γ£ô src/e2e/desktopJourneys.test.tsx > desktop e2e journeys > updates: an offline check says so instead of up to date 52ms
+ Γ£ô src/e2e/desktopJourneys.test.tsx > desktop e2e journeys > updates: an unconfigured channel is named honestly 53ms
+ Γ£ô src/e2e/desktopJourneys.test.tsx > desktop e2e journeys > notifications: a crashed runtime announces itself and can restart 19ms
+ Γ£ô src/e2e/desktopJourneys.test.tsx > desktop e2e journeys > notifications: a runtime error can be dismissed 23ms
+ Γ£ô src/e2e/desktopJourneys.test.tsx > desktop e2e journeys > recovery: a healthy runtime shows no notice 5ms
+ Γ£ô src/e2e/desktopJourneys.test.tsx > desktop e2e journeys > recovery: restart is disabled while a restart is in flight 16ms
+ Γ£ô src/e2e/desktopJourneys.test.tsx > desktop e2e journeys > registers at least 20 named scenarios 1ms
+
+ Test Files  1 passed (1)
+      Tests  29 passed (29)
+   Start at  18:40:33
+   Duration  21.04s (environment 49%, import 24%, tests 22%, transform 5%)
+

@@ -1,0 +1,13 @@
+
+=== SidePane-DSkG3W6y.js mappedBytes=222700 fileBytes=229878
+      57084 25.6%  src/features/inspector
+      53015 23.8%  react-diff-view
+      31267 14.0%  src/features/lsp
+      25316 11.4%  src/features/workbench
+      12230 5.5%  src/features/browser
+      10843 4.9%  src/features/computer
+       9614 4.3%  diff
+       8927 4.0%  src/features/gitprs
+       7396 3.3%  src/features/nextEdit
+       6584 3.0%  src/features/shell
+        424 0.2%  lucide-react

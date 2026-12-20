@@ -1,0 +1,8 @@
+
+=== LocalMonacoEditor-CccrJoXT.js mappedBytes=2503594 fileBytes=2522737
+    2487373 99.4%  monaco-editor
+       6158 0.2%  @monaco-editor/react
+       4891 0.2%  @monaco-editor/loader
+       2832 0.1%  state-local
+       2278 0.1%  src/features/workbench
+         62 0.0%  src/features/lsp

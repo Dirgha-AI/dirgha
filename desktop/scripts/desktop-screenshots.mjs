@@ -43,6 +43,7 @@ const SCENES = [
   "artifacts",
   "notifications",
   "settings-updates",
+  "settings-search",
   "enterprise-control-plane",
   "enterprise-evidence",
 ];
@@ -249,7 +250,12 @@ async function prepareScene(page, scene, width) {
   }
   if (scene === "settings-updates") {
     const dialog = await openSettings(page, width);
-    await dialog.getByRole("button", { name: "General", exact: true }).click();
+    // Scope to the section rail: "General" also names the breadcrumb link, so
+    // an unscoped locator is a strict-mode collision.
+    await dialog
+      .getByRole("navigation", { name: "Settings sections" })
+      .getByRole("button", { name: "General", exact: true })
+      .click();
     await dialog
       .getByRole("heading", { name: "Application updates" })
       .waitFor();
@@ -257,6 +263,16 @@ async function prepareScene(page, scene, width) {
     const install = dialog.getByRole("button", { name: "Install 2.2.4" });
     await install.waitFor();
     await install.scrollIntoViewIfNeeded();
+    return;
+  }
+  if (scene === "settings-search") {
+    const dialog = await openSettings(page, width);
+    const search = dialog.getByRole("combobox", { name: "Search settings" });
+    await search.click();
+    await search.fill("theme");
+    await dialog
+      .getByRole("listbox", { name: "Settings search results" })
+      .waitFor();
     return;
   }
   if (scene === "enterprise-control-plane") {

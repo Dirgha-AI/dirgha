@@ -41,7 +41,10 @@ function settings(overrides: Partial<SettingsSnapshot> = {}): SettingsSnapshot {
 }
 
 beforeAll(() => initI18n());
-beforeEach(() => __setLocaleForTests("en"));
+beforeEach(() => {
+  __setLocaleForTests("en");
+  window.localStorage.clear();
+});
 afterEach(() => {
   cleanup();
   window.localStorage.clear();

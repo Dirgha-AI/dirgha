@@ -31,7 +31,10 @@ function settings(overrides: Record<string, unknown> = {}): SettingsSnapshot {
 }
 
 beforeAll(() => initI18n());
-beforeEach(() => __setLocaleForTests("en"));
+beforeEach(() => {
+  __setLocaleForTests("en");
+  window.localStorage.clear();
+});
 afterEach(() => {
   cleanup();
   window.localStorage.clear();

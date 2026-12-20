@@ -1,0 +1,12 @@
+CHANGELOG.md
+desktop/src/App.tsx
+desktop/src/app/useWorkspaceController.ts
+desktop/src/app/workspace/types.ts
+desktop/src/features/notifications/inbox/inboxSignals.test.ts
+desktop/src/features/notifications/inbox/inboxSignals.ts
+desktop/src/features/notifications/inbox/inboxSignalsSubscriber.ts
+desktop/src/features/notifications/inbox/useInboxRunSignals.test.tsx
+desktop/src/features/notifications/inbox/useInboxRunSignals.ts
+desktop/src/features/notifications/prefs.ts
+desktop/src/features/notifications/useApprovalNotifications.ts
+docs/desktop-notifications.md
