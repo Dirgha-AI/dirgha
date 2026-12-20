@@ -18,6 +18,13 @@ import type { ApprovalRow } from "../types.ts";
 import { newId, randomToken, sha256Hex } from "../lib/crypto.ts";
 import { safeEqualHex } from "../http/guards.ts";
 import { nextRunAt, type AutomationTriggerType } from "./schedule.ts";
+import {
+  enqueueOutbox,
+  hashIdempotencyKey,
+  runIdempotentSync,
+  validateIdempotencyKey,
+  type OutboxRow,
+} from "./outbox.ts";
 
 export type AutomationRunStatus =
   | "queued"
@@ -969,6 +976,102 @@ export function completeAutomationRun(
       .run(storedError, input.nowIso, input.nowIso, runId, workspaceId);
     const event = appendRunEvent(repo, runId, workspaceId, "failed", { errorClass }, input.nowIso);
     return { run: automationRunById(repo, runId) as AutomationRunRow, event };
+  });
+}
+
+// ── idempotent run steps and side effects ──────────────────────────────────
+
+export interface RecordAutomationRunStepInput {
+  leaseToken: string;
+  idempotencyKey: string;
+  result: unknown;
+  nowIso: string;
+  ttlMs?: number;
+}
+
+/**
+ * Memoize one step result for a run under the caller's idempotency key. The
+ * first request appends a `step` event and stores the result; a duplicate key
+ * returns the prior result without appending a second event. Scoped to the run
+ * so two runs never share a key space.
+ */
+export function recordAutomationRunStep(
+  repo: Repository,
+  workspaceId: string,
+  runId: string,
+  input: RecordAutomationRunStepInput,
+): { result: unknown; replayed: boolean } {
+  validIsoNow(input.nowIso);
+  validateIdempotencyKey(input.idempotencyKey);
+  const raw = rawRunInWorkspace(repo, workspaceId, runId);
+  if (!raw) throw new AutomationRunNotFoundError();
+  assertActiveLease(raw, input.leaseToken, input.nowIso);
+
+  let requestHash: string;
+  try {
+    requestHash = sha256Hex(JSON.stringify(input.result ?? null) ?? "null");
+  } catch {
+    throw new RunValidationError('Field "result" must be JSON-serializable');
+  }
+
+  return runIdempotentSync(repo, {
+    workspaceId,
+    scope: `run_step:${runId}`,
+    key: input.idempotencyKey,
+    requestFingerprint: requestHash,
+    nowIso: input.nowIso,
+    ttlMs: input.ttlMs,
+    work: () => {
+      appendRunEvent(
+        repo,
+        runId,
+        workspaceId,
+        "step",
+        { keyHash: hashIdempotencyKey(workspaceId, input.idempotencyKey), result: input.result },
+        input.nowIso,
+      );
+      return input.result;
+    },
+  });
+}
+
+export interface EnqueueRunSideEffectInput {
+  leaseToken: string;
+  kind: string;
+  idempotencyKey: string;
+  payload?: unknown;
+  nowIso: string;
+  maxAttempts?: number;
+  availableAt?: string;
+}
+
+/**
+ * Enqueue a durable side effect for a running run. Requires the active fenced
+ * lease; a duplicate idempotency key returns the existing outbox row (and its
+ * prior result once delivered) instead of creating a second effect.
+ */
+export function enqueueAutomationRunSideEffect(
+  repo: Repository,
+  workspaceId: string,
+  runId: string,
+  input: EnqueueRunSideEffectInput,
+): { item: OutboxRow; created: boolean } {
+  validIsoNow(input.nowIso);
+  validateIdempotencyKey(input.idempotencyKey);
+  return repo.transaction(() => {
+    const raw = rawRunInWorkspace(repo, workspaceId, runId);
+    if (!raw) throw new AutomationRunNotFoundError();
+    assertActiveLease(raw, input.leaseToken, input.nowIso);
+    return enqueueOutbox(repo, {
+      workspaceId,
+      runId,
+      kind: input.kind,
+      idempotencyKey: input.idempotencyKey,
+      payload: input.payload ?? {},
+      nowIso: input.nowIso,
+      maxAttempts: input.maxAttempts,
+      availableAt: input.availableAt,
+    });
   });
 }
 

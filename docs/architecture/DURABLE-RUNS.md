@@ -223,6 +223,14 @@ Run DTOs carry `attempt`, `maxAttempts`, `leaseOwner` (null unless running),
 the existing fields. `expiresInMs` on wait is an integer from 1,000 to
 604,800,000 (default 3,600,000).
 
+## Outbox and idempotency keys
+
+Side effects and idempotent run/step creation build on this lease/journal
+contract in [`OUTBOX-IDEMPOTENCY.md`](OUTBOX-IDEMPOTENCY.md): a durable outbox
+with fenced drain leases, workspace-scoped hashed idempotency keys with TTL
+cleanup, and the `Idempotency-Key` routes for manual/webhook runs, run steps
+and side-effect enqueue.
+
 ## Relation to the runner and fleet work
 
 The remote runner claims automation runs through this contract, heartbeats
@@ -234,9 +242,17 @@ the `resume` result and the preserved checkpoint to the executor. Durable
 waits and signals live on the same journal and lease rules; the database schema
 stays forward-only.
 
+The typed workflow/step contract and versioned checkpoint envelope live in
+`src/workflow/` (see `WORKFLOW-CHECKPOINTS.md`); a runner can persist that
+envelope in `checkpoint` without changing the durable-run store or wire shape.
+
 ## Non-goals in this slice
 
-- No workflow DSL, graph execution, scheduling language or conditional steps.
+- No workflow DSL, graph execution, scheduling language or conditional steps
+  in this control-plane slice (the separate `src/workflow/` contract covers
+  typed steps, dependencies and memoization only).
+- No agent execution runtime is wired here; runs are not actually executed.
+- No new run statuses or changes to the existing status CHECK.
 - No event backfill for runs created before this migration.
 - No cross-workspace claiming, no lease stealing before expiry and no
   multi-writer coordination beyond SQLite's single-writer transaction.

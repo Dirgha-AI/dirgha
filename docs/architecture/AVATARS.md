@@ -22,7 +22,7 @@ The control-plane SQLite schema (forward-only migrations) adds:
 | `avatar_team_members` | Team membership and role (`captain` / `specialist`) |
 | `avatar_team_messages` | Shared group chat with parsed `@Name` mentions and task links |
 | `avatar_tasks` | Delegated work items assigned to an Avatar (optionally from a chat message or team) |
-| `avatar_computers` | Registered work locations for an Avatar (`worktree`, `local`, `docker`, `remote`) with liveness heartbeat and human takeover/release |
+| `avatar_computers` | Connected-device registry for an Avatar: kinds `worktree`, `local`, `docker`, `remote`, `laptop`, `workstation`, `server`, `gpu`, `robot`; states `offline`, `online`, `busy`, `takeover`, `revoked`; structured capabilities (`arch`, `gpu`, `tools`); owner id; heartbeat, lease, takeover/release and revocation; sanitized SSH connection reference (no key material) |
 | `automations.avatar_id` | Optional binding of a routine to an Avatar |
 | `runners` | Execution runners registered per workspace with capabilities and last heartbeat |
 
@@ -42,14 +42,44 @@ sessions. Bearer workspace tokens work the same way for automation and runners.
 | `PATCH` | `/avatars/:aid` | Update fields/status; changing `instructions` increments the version and appends a history row |
 | `DELETE` | `/avatars/:aid` | Delete an Avatar |
 | `GET` | `/avatars/:aid/versions` | Instruction version history |
-| `GET` | `/avatar-templates` | Built-in templates (`engineer`, `security-reviewer`, `release-captain`, `health-tech-engineer`, `research-ops`) |
+| `GET` | `/avatar-templates` | Built-in templates (17 total; see [Built-in templates](#built-in-templates)) |
 | `POST` | `/avatars/:aid/usage` | Record spend against the Avatar; returns `409` when the amount would exceed a configured non-zero budget |
 | `GET/POST/PATCH/DELETE` | `/avatars/:aid/memories[/:mid]` | Avatar-scoped durable memory; writes append the signed `memory.write` trace |
-| `GET/POST` | `/avatars/:aid/computers` | List/register computers for an Avatar |
-| `POST` | `/avatars/:aid/computers/:cid/heartbeat` | Refresh liveness and status (`ready`, `busy`, `offline`) |
-| `POST` | `/avatars/:aid/computers/:cid/takeover` | Record a human taking control of the computer |
-| `POST` | `/avatars/:aid/computers/:cid/release` | Release takeover and mark the computer ready |
+| `GET/POST` | `/avatars/:aid/computers` | List/register devices for an Avatar; `capabilities` accepts the legacy string array or `{ arch, gpu, tools }`, plus top-level `arch`, `gpu`, `tools` and a sanitized `connection` ref |
+| `POST` | `/avatars/:aid/computers/:cid/heartbeat` | Refresh liveness and status (`online` default, `busy`, `offline`); optional `leaseOwner` must match an active lease |
+| `POST` | `/avatars/:aid/computers/:cid/lease` | Acquire/renew a lease (`owner`, optional `ttlMs`); `409` when another owner holds an unexpired lease |
+| `POST` | `/avatars/:aid/computers/:cid/lease/release` | Release a lease (supplied `owner` must match; `409` otherwise) |
+| `POST` | `/avatars/:aid/computers/:cid/takeover` | Record a human taking control; holds a takeover lease until released or expired |
+| `POST` | `/avatars/:aid/computers/:cid/release` | Release takeover and lease, mark the device `online` |
+| `POST` | `/avatars/:aid/computers/:cid/revoke` | Revoke a device terminally; later heartbeats, leases, takeovers and releases return `409` |
+| `POST` | `/avatars/:aid/computers/ssh-import/preview` | Parse `~/.ssh/config`-style text (`configText` or `configPath`) into candidate devices without creating rows |
+| `POST` | `/avatars/:aid/computers/ssh-import/confirm` | Re-parse and import selected candidates only with explicit `confirm: true`; duplicates are skipped |
 | `DELETE` | `/avatars/:aid/computers/:cid` | Remove a computer registration |
+
+### Built-in templates
+
+The read-only catalogue exposes 17 templates. The original five cover general
+engineering (`engineer`), security review (`security-reviewer`), release gates
+(`release-captain`), regulated health-tech work (`health-tech-engineer`) and
+research operations (`research-ops`). Twelve engineering role templates are
+grouped into four pillars:
+
+| Pillar | Template ids |
+|---|---|
+| Ship & Verify | `code-review-lead`, `verification-engineer`, `ci-triage-engineer` |
+| Optimize & Research | `performance-engineer`, `data-infra-engineer`, `platform-optimizer` |
+| Secure & Test | `supply-chain-reviewer`, `appsec-tester`, `browser-qa-engineer` |
+| Operate & Coordinate | `oncall-monitor`, `migration-captain`, `chief-of-staff` (with `release-captain`) |
+
+Every template supplies a neutral name and role, clean-room instructions,
+thinking level, policy profile (`standard` or `strict`), memory scope, a
+capability list drawn from the shared vocabulary, and a warm colour token.
+Instructions carry the workspace governance discipline: never merge, push,
+deploy, publish or mutate production without explicit human approval, and
+verify before claiming a result (for example, a missing proof toolchain must
+be reported as unavailable, never as a pass). Clients (API, CLI, desktop and
+web pickers) read the same catalogue, so adding a template is a single registry
+change.
 
 ### Teams, group chat and Captain tools
 
@@ -98,9 +128,50 @@ The runner (`packages/control-plane/src/runner/`) is a lease-fenced worker:
 Executors in `runner/executors.ts` are pluggable: `CommandExecutor` runs a
 headless command with the prompt on stdin/arg, `HttpExecutor` calls an
 OpenAI-compatible chat-completions endpoint and uses the Avatar's model and
-instructions, and `MockExecutor` is for tests. The CLI entrypoint
+instructions, `RemoteCommandExecutor` runs the headless command on a remote
+device through the transport adapter in `runner/transport.ts`, and
+`MockExecutor` is for tests. The CLI entrypoint
 (`packages/control-plane/src/runner/cli.ts`) selects the executor with
-`--executor command|http` or `DIRGHA_RUNNER_EXECUTOR`.
+`--executor command|http|remote` or `DIRGHA_RUNNER_EXECUTOR`; remote runs use
+`--remote-host`, `--remote-port`, `--remote-user`, `--remote-identity-file`,
+`--remote-proxy-jump`, `--remote-command`, `--remote-allow` and `--ssh-binary`.
+
+### Connected devices (AV4)
+
+- **Registry.** Devices carry a kind, state, owner id, last-seen timestamp,
+  `arch` / `gpu` / `tools` capabilities, lease fields and a sanitized
+  `connection` reference (`protocol`, `host`, `port`, `user`, `identityFile`,
+  `proxyJump`, `knownHostsFile`, `alias`, `source`). Private key material is
+  rejected on input and never stored.
+- **Lifecycle.** Registering starts `offline`; heartbeat moves to `online` /
+  `busy` / `offline`; leases fence work per owner with TTL and reclaim expired
+  leases; human takeover holds a lease until release; revocation is terminal.
+- **SSH config import.** `ssh-config.ts` parses `Host` blocks (wildcards and
+  negations, first-value-wins, quotes, `HostName`, `Port`, `User`,
+  `IdentityFile`, `ProxyJump`). `Include` is reported and never followed;
+  command-executing or host-key-weakening options (`ProxyCommand`,
+  `LocalCommand`, `RemoteCommand`, `Match exec`, `StrictHostKeyChecking no`,
+  null `UserKnownHostsFile`) reject the affected host. Preview never writes;
+  confirm requires `confirm: true`. `configPath` is restricted to the home or
+  temporary directory and bounded in size; identity files are path references
+  only and are never read.
+- **Remote execution.** `SshTransport` spawns `ssh` with strict options
+  (ignores user ssh config, strict host-key checking, no password auth, no
+  agent forwarding, no local command), bounded output/timeout/abort and an
+  optional command allowlist/deny policy. Missing `ssh` is an honest
+  `transport_unavailable` failure. The loopback `dirgha-hostd` `host_exec`
+  path is unchanged.
+
+`CommandExecutor` honours a sandbox policy resolved from `--sandbox-mode`
+(`DIRGHA_SANDBOX_MODE`: `off` default, `auto`, `strict`) and
+`DIRGHA_SANDBOX_NETWORK` (network denied by default; `strict` always denies).
+In `auto`/`strict` it runs through the bwrap adapter with the working directory
+as the only writable path, read-only host FS, seccomp and cgroup caps where
+available, and a clean environment (ambient runner secrets are stripped;
+explicit executor `env` entries are kept). If no usable adapter is available
+or the adapter name is unknown, the run fails with `sandbox_unavailable` and
+the command is never spawned uncontained. `off` keeps the previous direct-spawn
+developer profile. See `docs/safety.md` for the capability matrix and limits.
 
 ## Relay and swarm mode
 
@@ -115,10 +186,13 @@ generic memory write-back, and the evaluator command never reaches the leg.
 The P0 single-slot relay contract (tables `avatar_relays`,
 `avatar_relay_legs`, `avatar_relay_events`, `automations.kind` and
 `automation_runs.relay_leg_id`; routes under `/avatar-relays` plus the
-runner's `relay-leg` and `relay-artifact` endpoints) is implemented. P1 adds multi-slot
-swarms with tiered targets, approval-gated start, budget raise and apply, and
-an optional stateless reviewer. See [AVATARS-RELAYS.md](AVATARS-RELAYS.md) for
-the state model, contracts, security boundaries and benchmark plan.
+runner's `relay-leg` and `relay-artifact` endpoints) is implemented, along with
+the P1 slices for runner-up promotion, approval-gated raise budget, and
+multi-slot swarms with tiered targets/directions, lane-isolated workspaces,
+deterministic fan-in, and approval-gated start and apply. An optional stateless
+reviewer and plateau gate remain roadmap. See
+[AVATARS-RELAYS.md](AVATARS-RELAYS.md) for the state model, contracts, security
+boundaries and benchmark plan.
 
 ## Client surfaces
 
@@ -142,7 +216,10 @@ the state model, contracts, security boundaries and benchmark plan.
 - Captain mutations require human approval and are signed into the existing
   approval record before application.
 - Memory writes use the existing signed trace path.
-- Computer registration records where work happens and who has taken over; a
-  fully interactive remote desktop/browser view is a separate capability and is
-  not implied by the registry.
+- Computer registration records where work happens, its capabilities and who
+  has taken over or leased it; a fully interactive remote desktop/browser view
+  is a separate capability and is not implied by the registry.
+- Remote execution is limited to the SSH transport adapter for runner
+  dispatch; remote relay artifact retrieval, host-key onboarding UI and key
+  rotation remain out of scope for this slice.
 - Voice conversation and native mobile push are not part of the Avatars module.

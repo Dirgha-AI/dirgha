@@ -92,6 +92,9 @@ export interface RelayLegContext {
   legId: string;
   legNumber: number;
   slotIndex: number;
+  tier?: string | null;
+  mode?: string;
+  slotCount?: number;
   goalPrompt: string;
   direction: "minimize" | "maximize";
   targetScore: number | null;
@@ -112,6 +115,7 @@ export interface RelayArtifactSubmission {
   bestScore: number | null;
   relayStatus: string;
   nextLegId: string | null;
+  nextLegIds?: string[];
 }
 
 export interface ExecutorInput {

@@ -100,8 +100,11 @@ describe("Avatars Wave 2 acceptance", () => {
       { cookie: owner.cookie },
     );
     assert.equal(templates.status, 200);
-    assert.ok(templates.body.templates.length >= 5);
+    assert.ok(templates.body.templates.length >= 17);
     assert.ok(templates.body.templates.some((tpl) => tpl.id === "release-captain"));
+    assert.ok(templates.body.templates.some((tpl) => tpl.id === "code-review-lead"));
+    assert.ok(templates.body.templates.some((tpl) => tpl.id === "verification-engineer"));
+    assert.ok(templates.body.templates.some((tpl) => tpl.id === "chief-of-staff"));
 
     const capRes = await api<{ avatar: AvatarDto }>(base, "POST", `/api/v1/workspaces/${wid}/avatars`, {
       body: { templateId: "release-captain", name: "Captain W2", model: "test/captain-w2" },
@@ -377,10 +380,10 @@ describe("Avatars Wave 2 acceptance", () => {
       base,
       "POST",
       `/api/v1/workspaces/${wid}/avatars/${engineer.id}/computers/${computer.id}/heartbeat`,
-      { body: { status: "ready" }, cookie: owner.cookie, csrf: owner.csrfToken },
+      { body: { status: "online" }, cookie: owner.cookie, csrf: owner.csrfToken },
     );
     assert.equal(compHb.status, 200);
-    assert.equal(compHb.body.computer.status, "ready");
+    assert.equal(compHb.body.computer.status, "online");
     assert.ok(compHb.body.computer.lastSeenAt);
     const compTakeover = await api<{ computer: ComputerDto }>(
       base,
@@ -398,7 +401,7 @@ describe("Avatars Wave 2 acceptance", () => {
       { cookie: owner.cookie, csrf: owner.csrfToken },
     );
     assert.equal(compRelease.status, 200);
-    assert.equal(compRelease.body.computer.status, "ready");
+    assert.equal(compRelease.body.computer.status, "online");
     assert.equal(compRelease.body.computer.takeoverBy, null);
     const compDel = await api<{ ok: boolean }>(
       base,

@@ -9,7 +9,7 @@
  * compared in constant time against the stored SHA-256.
  */
 
-import type { AppContext } from "../http/context.ts";
+import type { AppContext, RequestContext } from "../http/context.ts";
 import type { Repository } from "../db/repository.ts";
 import { isRecord, optionalString, requireString } from "../http/context.ts";
 import { ApiError, badRequest, notFound, unauthorized } from "../http/errors.ts";
@@ -18,6 +18,16 @@ import type { Router } from "../http/router.ts";
 import { newId, randomToken, sha256Hex } from "../lib/crypto.ts";
 import { avatarById } from "../avatars/store.ts";
 import { nextRunAt, validateSchedule, type AutomationTriggerType } from "./schedule.ts";
+import {
+  IdempotencyInProgressError,
+  IdempotencyValidationError,
+  OutboxLeaseConflictError,
+  OutboxNotFoundError,
+  OutboxValidationError,
+  outboxDto,
+  runIdempotentSync,
+  validateIdempotencyKey,
+} from "./outbox.ts";
 import {
   AutomationRunNotFoundError,
   CheckpointConflictError,
@@ -51,12 +61,14 @@ import {
   createAutomation,
   createAutomationRun,
   deleteAutomation,
+  enqueueAutomationRunSideEffect,
   heartbeatAutomationRun,
   listAutomationRunEvents,
   listAutomationRunSignals,
   listAutomationRunWaits,
   listAutomationRuns,
   listAutomations,
+  recordAutomationRunStep,
   updateAutomation,
 } from "./store.ts";
 
@@ -136,6 +148,23 @@ function checkpointStateOf(body: unknown): unknown {
   return state;
 }
 
+/**
+ * Read and validate an optional `Idempotency-Key` header. The raw key never
+ * leaves this function; callers store only its workspace-scoped SHA-256.
+ */
+function idempotencyKeyOf(request: RequestContext): string | null {
+  const raw = request.req.headers["idempotency-key"];
+  if (raw === undefined) return null;
+  if (typeof raw !== "string") throw badRequest('Header "Idempotency-Key" must be sent once');
+  const value = raw.trim();
+  try {
+    validateIdempotencyKey(value);
+  } catch (error) {
+    throw badRequest(error instanceof Error ? error.message : String(error));
+  }
+  return value;
+}
+
 function mapDurableError(error: unknown): never {
   if (error instanceof AutomationRunNotFoundError) throw notFound("Automation run not found");
   if (error instanceof LeaseConflictError) throw new ApiError(409, "lease_conflict", error.message);
@@ -147,6 +176,13 @@ function mapDurableError(error: unknown): never {
   }
   if (error instanceof SignalConflictError) throw new ApiError(409, "signal_conflict", error.message);
   if (error instanceof RunConflictError) throw new ApiError(409, "run_conflict", error.message);
+  if (error instanceof IdempotencyInProgressError) {
+    throw new ApiError(409, "idempotency_in_progress", error.message);
+  }
+  if (error instanceof IdempotencyValidationError) throw badRequest(error.message);
+  if (error instanceof OutboxLeaseConflictError) throw new ApiError(409, "lease_conflict", error.message);
+  if (error instanceof OutboxNotFoundError) throw notFound("Outbox item not found");
+  if (error instanceof OutboxValidationError) throw badRequest(error.message);
   if (error instanceof RunValidationError) throw badRequest(error.message);
   throw error;
 }
@@ -293,7 +329,8 @@ export function registerAutomationRoutes(router: Router, _ctx: AppContext): void
     if (!automation) throw notFound("Automation not found");
 
     const nowIso = request.now().toISOString();
-    const run = request.repo.transaction(() => {
+    const idempotencyKey = idempotencyKeyOf(request);
+    const createRows = () => {
       // Queue the durable run-log row through the existing helper, then clear
       // the completion stamp it defaults to: a queued run has not finished.
       const agentRun = request.repo.createRun({
@@ -315,8 +352,30 @@ export function registerAutomationRoutes(router: Router, _ctx: AppContext): void
         runId: agentRun.id,
         createdAt: nowIso,
       });
-    });
-    return { status: 202, body: { run: automationRunDto(run) } };
+    };
+
+    if (!idempotencyKey) {
+      const run = request.repo.transaction(createRows);
+      return { status: 202, body: { run: automationRunDto(run) } };
+    }
+
+    const result = durable(() =>
+      runIdempotentSync(request.repo, {
+        workspaceId,
+        scope: "automation_run",
+        key: idempotencyKey,
+        requestFingerprint: sha256Hex(automation.id),
+        nowIso,
+        work: () => ({ runId: createRows().id }),
+      }),
+    );
+    const run = automationRunByIdInWorkspace(request.repo, workspaceId, result.result.runId);
+    if (!run) throw notFound("Automation run not found");
+    return {
+      status: result.replayed ? 200 : 202,
+      ...(result.replayed ? { headers: { "idempotent-replay": "true" } } : {}),
+      body: { run: automationRunDto(run) },
+    };
   });
 
   router.get("/api/v1/workspaces/:wid/automations/:aid/runs", async (request) => {
@@ -340,16 +399,39 @@ export function registerAutomationRoutes(router: Router, _ctx: AppContext): void
     if (!token || !automation.hookTokenHash || !safeEqualHex(sha256Hex(token), automation.hookTokenHash)) {
       throw unauthorized("Invalid hook token");
     }
-    const run = createAutomationRun(request.repo, {
-      id: newId("arun"),
-      automationId: automation.id,
-      workspaceId: automation.workspaceId,
-      status: "queued",
-      trigger: "webhook",
-      runId: null,
-      createdAt: request.now().toISOString(),
-    });
-    return { status: 202, body: { run: automationRunDto(run) } };
+    const nowIso = request.now().toISOString();
+    const idempotencyKey = idempotencyKeyOf(request);
+    const createHookRun = () =>
+      createAutomationRun(request.repo, {
+        id: newId("arun"),
+        automationId: automation.id,
+        workspaceId: automation.workspaceId,
+        status: "queued",
+        trigger: "webhook",
+        runId: null,
+        createdAt: nowIso,
+      });
+    if (!idempotencyKey) {
+      const run = createHookRun();
+      return { status: 202, body: { run: automationRunDto(run) } };
+    }
+    const result = durable(() =>
+      runIdempotentSync(request.repo, {
+        workspaceId: automation.workspaceId,
+        scope: "automation_hook_run",
+        key: idempotencyKey,
+        requestFingerprint: sha256Hex(automation.id),
+        nowIso,
+        work: () => ({ runId: createHookRun().id }),
+      }),
+    );
+    const run = automationRunByIdInWorkspace(request.repo, automation.workspaceId, result.result.runId);
+    if (!run) throw notFound("Automation run not found");
+    return {
+      status: result.replayed ? 200 : 202,
+      ...(result.replayed ? { headers: { "idempotent-replay": "true" } } : {}),
+      body: { run: automationRunDto(run) },
+    };
   });
 
   // ── durable runs: claim, heartbeat, checkpoint, complete, events ─────────
@@ -452,6 +534,65 @@ export function registerAutomationRoutes(router: Router, _ctx: AppContext): void
       }),
     );
     return { body: { run: automationRunDto(run) } };
+  });
+
+  // Idempotent step memoization: a duplicate Idempotency-Key returns the prior
+  // result without appending a second `step` event.
+  router.post("/api/v1/workspaces/:wid/automation-runs/:rid/steps", async (request) => {
+    const identity = requireIdentity(request);
+    requireCsrf(request, identity);
+    const workspaceId = request.params.wid as string;
+    requireWorkspaceRole(request, identity, workspaceId, "approver");
+    const leaseToken = requireString(request.body, "leaseToken", { maxLength: 512 });
+    const idempotencyKey = idempotencyKeyOf(request);
+    if (!idempotencyKey) throw badRequest('Header "Idempotency-Key" is required');
+    const body = request.body;
+    if (!isRecord(body) || !("result" in body)) {
+      throw badRequest('Field "result" is required');
+    }
+    const stepResult = body.result;
+    const outcome = durable(() =>
+      recordAutomationRunStep(request.repo, workspaceId, request.params.rid as string, {
+        leaseToken,
+        idempotencyKey,
+        result: stepResult,
+        nowIso: request.now().toISOString(),
+      }),
+    );
+    return {
+      status: 200,
+      ...(outcome.replayed ? { headers: { "idempotent-replay": "true" } } : {}),
+      body: { result: outcome.result, replayed: outcome.replayed },
+    };
+  });
+
+  // Durable side-effect enqueue: writes the outbox row under the run's fenced
+  // lease. A duplicate Idempotency-Key returns the existing row (and its prior
+  // result once delivered) instead of enqueueing a second effect.
+  router.post("/api/v1/workspaces/:wid/automation-runs/:rid/side-effects", async (request) => {
+    const identity = requireIdentity(request);
+    requireCsrf(request, identity);
+    const workspaceId = request.params.wid as string;
+    requireWorkspaceRole(request, identity, workspaceId, "approver");
+    const leaseToken = requireString(request.body, "leaseToken", { maxLength: 512 });
+    const idempotencyKey = idempotencyKeyOf(request);
+    if (!idempotencyKey) throw badRequest('Header "Idempotency-Key" is required');
+    const kind = requireString(request.body, "kind", { maxLength: 80 });
+    const payload = isRecord(request.body) ? request.body.payload ?? {} : {};
+    const outcome = durable(() =>
+      enqueueAutomationRunSideEffect(request.repo, workspaceId, request.params.rid as string, {
+        leaseToken,
+        kind,
+        idempotencyKey,
+        payload,
+        nowIso: request.now().toISOString(),
+      }),
+    );
+    return {
+      status: outcome.created ? 202 : 200,
+      ...(outcome.created ? {} : { headers: { "idempotent-replay": "true" } }),
+      body: { outbox: outboxDto(outcome.item), replayed: !outcome.created },
+    };
   });
 
   router.get("/api/v1/workspaces/:wid/automation-runs/:rid/events", async (request) => {
