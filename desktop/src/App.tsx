@@ -48,6 +48,7 @@ import { ConversationSplitter } from "./features/thread/ConversationSplitter";
 import { ThreadConversation } from "./features/thread/ThreadConversation";
 import { ThreadHeader } from "./features/thread/ThreadHeader";
 import { TrustFolderDialog } from "./features/thread/TrustFolderDialog";
+import { OnboardingChecklist } from "./features/onboarding/OnboardingChecklist";
 import { OnboardingLaunchpad } from "./features/onboarding/OnboardingLaunchpad";
 import { useTranscriptMode } from "./features/thread/transcriptMode";
 import { useRecommendations } from "./features/recommendations/useRecommendations";
@@ -580,6 +581,52 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
   const recentThreads = [...state.threads]
     .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
     .slice(0, 5);
+  // First-run checklist signals come from live app state, so opening a
+  // workspace or sending a Turn completes a step without a second click.
+  // Settings being null means we have not read the provider list yet: never
+  // count that as a configured provider.
+  const onboardingSignals = useMemo(
+    () => ({
+      "provider-key": state.settings !== null && hasConfiguredModel,
+      workspace: Boolean(selectedProject),
+      "first-message": state.turns.some(
+        (turn) => turn.prompt.trim().length > 0,
+      ),
+    }),
+    [hasConfiguredModel, selectedProject, state.settings, state.turns],
+  );
+  const focusComposer = () => {
+    const input = document.getElementById("turn-prompt");
+    if (input instanceof HTMLTextAreaElement) {
+      input.focus();
+      input.scrollIntoView?.({ block: "nearest" });
+    }
+  };
+  const composeFirstMessage = () => {
+    if (document.getElementById("turn-prompt")) {
+      focusComposer();
+      return;
+    }
+    if (!selectedProject || !projectCanExecute(selectedProject)) return;
+    void (async () => {
+      if (!(await ui.confirmDiscardInspectorDraft())) return;
+      const created = await controller.createThread();
+      if (!created) return;
+      window.requestAnimationFrame(() => focusComposer());
+    })();
+  };
+  const openWorkspaceFromChecklist = () => {
+    closeNavigation();
+    void (async () => {
+      if (await ui.confirmDiscardInspectorDraft()) {
+        await controller.openProject();
+      }
+    })();
+  };
+  const configureProviderFromChecklist = () => {
+    closeNavigation();
+    ui.openSettings("agent-config");
+  };
   // On a narrower window the review panel floats over the page: it holds the
   // keyboard and Escape until it is closed, like a dialog. Its Escape layer
   // exists while the panel is open, so a dialog opened later stays above it
@@ -766,6 +813,22 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
             />
 
             <section className={styles.threadViewport}>
+              {!startupConnecting && state.runtime.phase === "ready" ? (
+                <div className={styles.onboardingDock}>
+                  <OnboardingChecklist
+                    signals={onboardingSignals}
+                    onConfigureProvider={configureProviderFromChecklist}
+                    onChooseWorkspace={openWorkspaceFromChecklist}
+                    onComposeFirstMessage={
+                      selectedThread ||
+                      (selectedProject && projectCanExecute(selectedProject))
+                        ? composeFirstMessage
+                        : undefined
+                    }
+                  />
+                </div>
+              ) : null}
+              <div className={styles.threadViewportBody}>
               {!selectedProject ? (
                 <OnboardingLaunchpad
                   hasConfiguredModel={hasConfiguredModel}
@@ -866,6 +929,7 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
                   />
                 </SessionFolderContext.Provider>
               )}
+              </div>
             </section>
 
             {selectedProject && selectedProject.trustState !== "trusted" ? (

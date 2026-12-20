@@ -4,6 +4,18 @@
 
 ### Added
 
+- Desktop App shell now mounts the first-run onboarding checklist as an
+  in-flow, non-blocking dock with persisted progress/skip driven by live
+  provider, workspace and first-turn signals; the Updates card stays reachable
+  through the Settings dialog with an App-shell test.
+- Desktop rendered screenshot harness (`desktop/scripts/desktop-screenshots.mjs`)
+  mounts the real `App` against a deterministic fake runtime in headless
+  Chromium via Playwright and writes 24 PNGs at 320x800, 768x1024 and 1440x900
+  under `docs/validation/screenshots/desktop/` (onboarding, chat/thread, plan
+  review, artifacts, notifications settings, settings/updates, control plane,
+  offline evidence), plus `docs/desktop/VISUAL-EVIDENCE.md` and a PNG
+  validation test. The script skips cleanly when Chromium is missing.
+
 - **Desktop task/agent manager (DESK-14):** a Task manager destination lists
   agent tasks across all open workspace roots, grouped by root, with status,
   target worktree/branch, model, token total and last activity; spawn, stop and
