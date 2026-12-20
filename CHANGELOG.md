@@ -4,6 +4,20 @@
 
 ### Added
 
+- **Desktop multi-window lifecycle (DESK-27):** `WindowLifecycle` opens one
+  window per Session/file and focuses the window already showing that target
+  instead of duplicating it, confirms unsaved state before closing, and
+  quits or keeps Dirgha running when the last window closes (setting,
+  default keep). Window layout — target, bounds, maximized, display, active
+  window — is persisted as one versioned snapshot and restored against the
+  current displays, falling back to a fresh home window on missing or corrupt
+  state. OS/window/dialog/quit operations sit behind an injected
+  `WindowPlatform`: a Tauri v2 adapter with lazy imports and a single-window
+  web adapter that degrades with an explicit reason. Settings > General
+  gains a Windows card (open/focus/close, new window, last-window behavior)
+  tested at 320/768/1440. No new runtime dependencies; details in
+  `docs/release/desktop-window-lifecycle.md`.
+
 - **Desktop telemetry consent (DESK-31):** the shell can report a closed,
   anonymous event list — off by default, opt-in only, and revocable at any
   time. A first-run dialog and a Settings → General "Usage data" card list
