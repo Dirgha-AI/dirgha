@@ -179,6 +179,22 @@
   stands. The reported `policyReason` names the `appsec-loopback` rule, and
   non-local targets keep the normal ask + allowlist + approval path.
   `src/appsec/target-policy.ts`, `src/safety/policy.ts`.
+- **Mobile MASVS sweep: deny-all WebView allowlist no longer reports as a
+  failure.** `runMasvsChecks` treated an empty `server.allowNavigation` as an
+  unsafe policy ("at least one allowed origin is required"), so the shipped
+  deny-all configuration failed MASVS-NETWORK-2. An empty allowlist is the
+  strictest posture: Capacitor sends unlisted hosts to the system browser, so
+  no remote origin can load in the WebView that carries the native bridge.
+  `summarizeNavigationPolicy` in `mobile/src/security/webview-navigation.ts`
+  now classifies deny-all as valid while wildcards, cleartext and credentialed
+  origins still fail. `docs/SECURITY-HARDENING.md` said the shell allowlisted
+  `dirgha.ai`, contradicting `scripts/verify-config.test.mjs`, the README and
+  `NATIVE-DEEPLINKS.md`; the doc now matches the shipped `[]`.
+  The two `node:test`-style runner families are also separated: `mobile`
+  vitest now excludes `src/{a11y,approvals,observability,push}/**` (those
+  files import `node:test`, which Vite cannot bundle), and `npm run test:vitest`
+  runs the vitest half explicitly. 20 previously-erroring files now resolve to
+  their proper runner.
 - **Spend CLI honours the global dry-run switch:** `dirgha spend` was already
   dry-run by default, but `--apply` bypassed `DRY_RUN`. Live ledger writes now
   go through `assertRealDispatchAllowed("spend", { override: true })` before the
