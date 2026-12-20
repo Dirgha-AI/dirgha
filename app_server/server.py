@@ -14,7 +14,7 @@ from .checkpoints import (
     read_checkpoint,
     restore_checkpoint,
 )
-from . import savvy
+from . import savvy, telemetry_consent, worktree_list
 from .browser_proof import list_proofs, read_proof
 from .errors import UNSUPPORTED_METHOD_CODE, RpcError
 from .git_hunk import apply_hunk
@@ -329,6 +329,117 @@ class AppServer:
             "file": written_file,
         }
 
+    # -- local desktop handlers ------------------------------------------
+
+    def _worktree_list(self, params: dict[str, Any]) -> dict[str, Any]:
+        workspace: Any = params.get("workspacePath")
+        if workspace is None:
+            workspace = params.get("workspaceRoot")
+        if workspace is None:
+            workspace = params.get("root")
+        if workspace is None:
+            workspace = params.get("path")
+        if workspace is None:
+            thread_id = params.get("threadId")
+            project_id = params.get("projectId")
+            if thread_id is not None or project_id is not None:
+                if not self._enable_upstream:
+                    raise self._typed_error(
+                        "INVALID_REQUEST",
+                        "git/worktree/list requires workspacePath when upstream is disabled",
+                        -32602,
+                    )
+                runtime = self._runtime()
+                runtime._load()
+                application = runtime._application
+                from ._upstream.core.application.errors import ApplicationError
+
+                try:
+                    if thread_id is not None:
+                        if not isinstance(thread_id, str) or not thread_id.strip():
+                            raise self._typed_error(
+                                "INVALID_REQUEST",
+                                "threadId must be a non-empty string",
+                                -32602,
+                            )
+                        workspace = str(
+                            application.workspaces.resolve(thread_id).root
+                        )
+                    else:
+                        if not isinstance(project_id, str) or not project_id.strip():
+                            raise self._typed_error(
+                                "INVALID_REQUEST",
+                                "projectId must be a non-empty string",
+                                -32602,
+                            )
+                        workspace = str(
+                            application.projects.read(project_id).canonical_path
+                        )
+                except ApplicationError as exc:
+                    raise RpcError(
+                        -32000,
+                        exc.user_message,
+                        {
+                            "code": exc.code,
+                            "retryable": exc.retryable,
+                            "details": exc.details,
+                        },
+                    ) from exc
+            else:
+                raise self._typed_error(
+                    "INVALID_REQUEST",
+                    "git/worktree/list requires workspacePath, threadId or projectId",
+                    -32602,
+                )
+        if not isinstance(workspace, str) or not workspace.strip():
+            raise self._typed_error(
+                "INVALID_REQUEST",
+                "workspacePath must be a non-empty string",
+                -32602,
+            )
+        return worktree_list.worktree_list_result(
+            workspace, base_branch=params.get("baseBranch")
+        )
+
+    def _telemetry_consent_get(self, _params: dict[str, Any]) -> dict[str, Any]:
+        return telemetry_consent.get_telemetry_consent(root=self._state_dir)
+
+    def _telemetry_consent_set(self, params: dict[str, Any]) -> dict[str, Any]:
+        unknown = set(params) - {"enabled", "payloadVersion"}
+        if unknown:
+            raise self._typed_error(
+                "INVALID_REQUEST",
+                "unsupported telemetry/consent/set field(s): "
+                + ", ".join(sorted(unknown)),
+                -32602,
+            )
+        enabled = params.get("enabled")
+        if not isinstance(enabled, bool):
+            raise self._typed_error(
+                "INVALID_REQUEST",
+                "telemetry/consent/set requires a boolean enabled",
+                -32602,
+            )
+        payload_version = params.get("payloadVersion")
+        if payload_version is not None and (
+            not isinstance(payload_version, str) or not payload_version.strip()
+        ):
+            raise self._typed_error(
+                "INVALID_REQUEST",
+                "payloadVersion must be a non-empty string",
+                -32602,
+            )
+        try:
+            return telemetry_consent.set_telemetry_consent(
+                enabled,
+                payload_version=payload_version,
+                root=self._state_dir,
+            )
+        except RpcError as exc:
+            if exc.data is None:
+                exc.data = {"code": "INVALID_REQUEST", "retryable": False}
+            raise
+
     # -- dispatch ---------------------------------------------------------
 
     def handle_request(self, request: dict[str, Any]) -> dict[str, Any] | None:
@@ -441,6 +552,12 @@ class AppServer:
             return delete_checkpoint(params["id"])
         if method == "git/apply-hunk":
             return self._apply_hunk(params)
+        if method == "git/worktree/list":
+            return self._worktree_list(params)
+        if method == "telemetry/consent/get":
+            return self._telemetry_consent_get(params)
+        if method == "telemetry/consent/set":
+            return self._telemetry_consent_set(params)
         if isinstance(method, str) and (
             method in UPSTREAM_METHODS or method in UNSUPPORTED_METHODS
         ):

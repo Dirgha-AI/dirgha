@@ -191,6 +191,7 @@ export interface MethodParams {
   "git/apply-hunk": GitApplyHunkParams;
   "git/worktree/create": ThreadReadParams;
   "git/worktree/remove": WorktreeRemoveParams;
+  "git/worktree/list": GitWorktreeListParams;
   "terminal/list": TerminalListParams;
   "terminal/read": TerminalReadParams;
   "terminal/create": TerminalCreateParams;
@@ -214,6 +215,8 @@ export interface MethodParams {
   "dictation/transcribe": DictationTranscribeParams;
   "savvy/status": EmptyParams;
   "savvy/set-enabled": SavvySetEnabledParams;
+  "telemetry/consent/get": EmptyParams;
+  "telemetry/consent/set": TelemetryConsentSetParams;
 }
 export interface InitializeParams {
   protocolVersion: "1.0";
@@ -810,6 +813,15 @@ export interface WorktreeRemoveParams {
   force?: boolean;
   deleteBranch?: boolean;
 }
+export interface GitWorktreeListParams {
+  workspacePath?: string;
+  workspaceRoot?: string;
+  root?: string;
+  path?: string;
+  threadId?: string;
+  projectId?: string;
+  baseBranch?: string;
+}
 export interface TerminalListParams {
   threadId: string;
 }
@@ -883,6 +895,10 @@ export interface DictationTranscribeParams {
 }
 export interface SavvySetEnabledParams {
   enabled: boolean;
+}
+export interface TelemetryConsentSetParams {
+  enabled: boolean;
+  payloadVersion?: string;
 }
 export interface MethodResults {
   initialize: InitializeResult;
@@ -1114,6 +1130,7 @@ export interface MethodResults {
   "git/apply-hunk": GitApplyHunkResult;
   "git/worktree/create": WorktreeResult;
   "git/worktree/remove": WorktreeResult;
+  "git/worktree/list": GitWorktreeListResult;
   "terminal/list": TerminalListResult;
   "terminal/read": TerminalReadResult;
   "terminal/create": {
@@ -1158,6 +1175,8 @@ export interface MethodResults {
   "dictation/transcribe": DictationTranscribeResult;
   "savvy/status": SavvyStatusResult;
   "savvy/set-enabled": SavvyStatusResult;
+  "telemetry/consent/get": TelemetryConsentResult;
+  "telemetry/consent/set": TelemetryConsentResult;
 }
 export interface InitializeResult {
   protocolVersion: "1.0";
@@ -1335,6 +1354,21 @@ export interface SettingsSnapshot {
    * Security settings the project's config file asks for but cannot set: Full access, or the sandbox off.
    */
   ignoredProjectSecurity: ("accessPreset" | "sandbox")[];
+  /**
+   * Desktop editor preferences, default off.
+   */
+  editor: {
+    inlineCompletions: {
+      enabled: boolean;
+      debounceMs: number;
+      latencyBudgetMs: number;
+      maxTokens: number;
+    };
+    nextEdit: {
+      enabled: boolean;
+      latencyBudgetMs: number;
+    };
+  };
   providers: SettingsProvider[];
   models: SettingsModel[];
 }
@@ -2590,6 +2624,19 @@ export interface WorktreeResult {
   disposition: "cleaned" | "created" | "kept" | "reclaimed";
   dirty: boolean;
 }
+export interface GitWorktreeListResult {
+  worktrees: GitWorktreeInfo[];
+}
+export interface GitWorktreeInfo {
+  path: string;
+  branch: null | string;
+  base: null | string;
+  baseBranch: null | string;
+  ahead: number;
+  behind: number;
+  detached: boolean;
+  dirty: boolean;
+}
 export interface TerminalListResult {
   terminals: {
     terminal: TerminalInfo;
@@ -2673,6 +2720,22 @@ export interface SavvyStatusResult {
   configPath: string;
   hint: null | string;
   warning: null | string;
+}
+export interface TelemetryConsentResult {
+  version: number;
+  enabled: boolean;
+  payloadVersion: string;
+  timestamp: null | string;
+  consent: TelemetryConsentRecord;
+}
+/**
+ * Versioned machine-local telemetry consent record; default OFF. The desktop owns any sender.
+ */
+export interface TelemetryConsentRecord {
+  version: number;
+  enabled: boolean;
+  payloadVersion: string;
+  timestamp: null | string;
 }
 export interface Notifications {
   "thread.updated": Event;

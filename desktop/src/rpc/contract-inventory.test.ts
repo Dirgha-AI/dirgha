@@ -46,6 +46,7 @@ const EXPECTED_DECLARED: readonly string[] = [
   "git/apply-hunk",
   "git/status",
   "git/worktree/create",
+  "git/worktree/list",
   "git/worktree/remove",
   "hooks/approve",
   "hooks/list",
@@ -92,6 +93,8 @@ const EXPECTED_DECLARED: readonly string[] = [
   "skills/list",
   "skills/reload",
   "skills/set-enabled",
+  "telemetry/consent/get",
+  "telemetry/consent/set",
   "terminal/close",
   "terminal/create",
   "terminal/list",
@@ -140,10 +143,10 @@ const EXPECTED_DECLARED: readonly string[] = [
 
 /** Declared methods the desktop UI does not call yet (sorted). */
 const EXPECTED_UNCALLED: readonly string[] = [
-  "artifact/list",
   "browser/proof/list",
   "browser/proof/read",
   "git/worktree/create",
+  "git/worktree/list",
   "git/worktree/remove",
   "hooks/approve",
   "mcp/oauth/cancel",
@@ -168,6 +171,8 @@ const EXPECTED_UNCALLED: readonly string[] = [
   "thread/goal/get",
   "thread/goal/pause",
   "thread/goal/resume",
+  "telemetry/consent/get",
+  "telemetry/consent/set",
   "thread/goal/set",
   "thread/permission/update",
   "thread/read",

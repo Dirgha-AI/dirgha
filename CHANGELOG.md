@@ -4,6 +4,19 @@
 
 ### Added
 
+- **Desktop app-server additions for merged desktop features:** local
+  `git/worktree/list` lists every registered worktree of a workspace (path,
+  branch, base branch, ahead/behind, dirty flag), including worktrees without
+  sessions; git runs argv-only with `safe_git_options`, timeouts, workspace
+  root validation and typed errors. The `editor` settings root now accepts and
+  persists `editor.inlineCompletions` (enabled, debounceMs, latencyBudgetMs,
+  maxTokens) and `editor.nextEdit` (enabled, latencyBudgetMs), default off,
+  with strict schema validation and clear unknown-key errors. Local
+  `telemetry/consent/get` and `telemetry/consent/set` persist a versioned
+  machine-local telemetry consent record (enabled, payloadVersion, timestamp),
+  default off and fail-closed on malformed or stale records; the app server
+  sends no telemetry (the desktop owns the sender). Protocol schema and
+  generated types, method inventory, and `docs/PROTOCOL.md` updated.
 - **Desktop identity and device-session panel (DESK-01):** Settings →
   Identity & access now reads the signed-in account, organization memberships,
   paired devices and access tokens through an injectable `IdentityClient`,
