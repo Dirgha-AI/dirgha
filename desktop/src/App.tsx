@@ -1,5 +1,5 @@
 import { Menu, MessageSquarePlus, RotateCw } from "lucide-react";
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { modKey } from "./platform/modKey";
@@ -21,6 +21,7 @@ import {
   type ComposerLaunchIntent,
 } from "./features/execution/Composer";
 import { DesktopSidebar } from "./features/navigation/DesktopSidebar";
+import { createRuntimeLanesClient } from "./features/lanes/lanesClient";
 import {
   CommandPalette,
   isCommandPaletteShortcut,
@@ -71,6 +72,11 @@ const IssuesPage = lazy(() =>
     default: module.IssuesPage,
   })),
 );
+const LanesPage = lazy(() =>
+  import("./features/lanes/LanesPage").then((module) => ({
+    default: module.LanesPage,
+  })),
+);
 const SettingsDialog = lazy(() =>
   import("./features/settings/SettingsDialog").then((module) => ({
     default: module.SettingsDialog,
@@ -116,6 +122,12 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
   // and exposed so appearance commands in the palette share the same store.
   const appearance = useAppearance();
   const ui = useDesktopUi();
+  // One lanes client per runtime: a changed host is a new source, not a
+  // re-created client on every render.
+  const lanesClient = useMemo(
+    () => createRuntimeLanesClient(runtime),
+    [runtime],
+  );
   const {
     narrow,
     open: navigationOpen,
@@ -811,7 +823,18 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
               </LoadingSurface>
             }
           >
-            {ui.destination === "issues" ? (
+            {ui.destination === "lanes" ? (
+              <LanesPage
+                client={lanesClient}
+                onSwitchLane={(threadId) => {
+                  void (async () => {
+                    if (await ui.navigateTo("threads")) {
+                      await controller.selectThread(threadId);
+                    }
+                  })();
+                }}
+              />
+            ) : ui.destination === "issues" ? (
               <IssuesPage />
             ) : (
               <ManagementWorkspace
