@@ -17,6 +17,15 @@
   errors, and signed audit entries; explicit loopback/Origin/CORS negative
   coverage.
 
+### Fixed
+
+- Desktop artifact preview: the e2e journey for plain-text source fallback
+  now exercises a `text/plain` artifact instead of a markdown artifact.
+  Markdown artifacts render as markdown (with a Source tab for the raw text)
+  since the artifacts v2 renderer changelog entry, so the stale markdown
+  fixture was failing even though the plain-text fallback works. Added
+  focused ArtifactPreview tests for both paths.
+
 ### Added
 
 - **Desktop next-edit suggestions:** opt-in inline next-edit prediction on
