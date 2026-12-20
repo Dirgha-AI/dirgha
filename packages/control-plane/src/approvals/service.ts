@@ -16,6 +16,7 @@ import { canonicalizeJcs, newId, randomToken, safeEqual, sha256Hex, signCanonica
 import type { ApprovalNotify, ApprovalRow, ApprovalStatus, NotifyStatus, Role } from "../types.ts";
 import { ROLE_RANK } from "../types.ts";
 import { getOrCreateKey, loadPrivateKey } from "../policies/keys.ts";
+import { expireApprovalsAndWakeWaits, wakeApprovalWaits } from "../automations/store.ts";
 
 export interface ApprovalDto {
   id: string;
@@ -207,7 +208,7 @@ export function listApprovals(
   opts: { status?: ApprovalStatus; limit?: number },
   now: Date,
 ): ApprovalRow[] {
-  repo.expireApprovals(now.toISOString());
+  expireApprovalsAndWakeWaits(repo, now.toISOString());
   return repo.listApprovals(workspaceId, opts);
 }
 
@@ -237,12 +238,12 @@ export function decideApproval(
   if (!existing) throw notFound("Approval not found");
 
   const nowIso = now.toISOString();
-  repo.expireApprovals(nowIso);
+  expireApprovalsAndWakeWaits(repo, nowIso);
   const row = repo.approvalById(input.approvalId);
   if (!row) throw notFound("Approval not found");
 
   if (row.status === "expired" || row.status === "expired_unowned" || Date.parse(row.expiresAt) <= now.getTime()) {
-    repo.expireApprovals(nowIso);
+    expireApprovalsAndWakeWaits(repo, nowIso);
     return { kind: "expired", approval: repo.approvalById(input.approvalId) as ApprovalRow };
   }
   if (row.status !== "pending") {
@@ -294,6 +295,7 @@ export function decideApproval(
     decisionTicketJson: JSON.stringify(decisionTicket),
   });
   if (!updated || updated.status === "pending") throw conflict("Approval was decided by another request");
+  wakeApprovalWaits(repo, updated, nowIso);
   return { kind: "decided", approval: updated };
 }
 

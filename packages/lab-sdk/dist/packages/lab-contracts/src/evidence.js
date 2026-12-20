@@ -70,6 +70,8 @@ export function validateCampaignReceipt(raw) {
         errors.push("unsigned-dev signature must be null");
     if (!isTimestamp(raw.issued_at))
         errors.push("issued_at must be an ISO timestamp");
+    if (raw.key_id !== undefined && !isNonEmptyString(raw.key_id))
+        errors.push("key_id must be a non-empty string");
     return errors;
 }
 export function validateCampaignBundle(raw) {

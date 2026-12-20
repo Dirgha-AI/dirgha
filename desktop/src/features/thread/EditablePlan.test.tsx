@@ -1,8 +1,10 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { initI18n } from "../../app/i18n";
 import type { TurnPlanState } from "../../app/workspaceState";
+import { seedPlanReview } from "../plan/planReview";
+import type { PlanReviewController } from "../plan/usePlanReview";
 import type { StepGovernance } from "../governance/verdict";
 import { EditablePlan } from "./EditablePlan";
 
@@ -184,5 +186,29 @@ describe("EditablePlan", () => {
     );
 
     expect(stepInputs().map((input) => input.value)).toContain("My wording");
+  });
+
+  it("renders the plan-mode review when one is provided", () => {
+    const artifact = seedPlanReview(
+      "turn-1",
+      plan.steps.map((step) => ({ step: step.step, status: step.status })),
+      "2026-12-19T10:00:00Z",
+    );
+    const review: PlanReviewController = {
+      review: artifact,
+      canExecute: false,
+      gate: () => ({ action: "pause", code: "plan_pending", reason: null }),
+      addComment: vi.fn(),
+      editComment: vi.fn(),
+      deleteComment: vi.fn(),
+      approve: vi.fn(),
+      reject: vi.fn(),
+    };
+    render(<EditablePlan plan={plan} governance={allowed} review={review} />);
+
+    expect(screen.getByRole("region", { name: "Plan review" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Approve plan" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Reject plan" })).toBeTruthy();
+    expect(screen.getByText("Waiting for review")).toBeTruthy();
   });
 });

@@ -9,7 +9,7 @@
  * compared in constant time against the stored SHA-256.
  */
 
-import type { AppContext } from "../http/context.ts";
+import type { AppContext, RequestContext } from "../http/context.ts";
 import type { Repository } from "../db/repository.ts";
 import { isRecord, optionalString, requireString } from "../http/context.ts";
 import { ApiError, badRequest, forbidden, notFound, unauthorized } from "../http/errors.ts";
@@ -18,6 +18,7 @@ import type { Router } from "../http/router.ts";
 import { newId, randomToken, sha256Hex } from "../lib/crypto.ts";
 import { avatarById } from "../avatars/store.ts";
 import { ROLE_RANK } from "../types.ts";
+import { commitRelayLegSpendForRun, releaseRelayLegSpendForRun } from "../avatars/relay-store.ts";
 import { nextRunAt, validateSchedule, type AutomationTriggerType } from "./schedule.ts";
 import {
   SchedulerValidationError,
@@ -28,6 +29,16 @@ import {
   validatePriority,
 } from "./scheduler.ts";
 import {
+  IdempotencyInProgressError,
+  IdempotencyValidationError,
+  OutboxLeaseConflictError,
+  OutboxNotFoundError,
+  OutboxValidationError,
+  outboxDto,
+  runIdempotentSync,
+  validateIdempotencyKey,
+} from "./outbox.ts";
+import {
   AutomationRunNotFoundError,
   CheckpointConflictError,
   CheckpointTooLargeError,
@@ -36,25 +47,39 @@ import {
   RUN_LEASE_DEFAULT_MS,
   RUN_LEASE_MAX_MS,
   RUN_LEASE_MIN_MS,
+  RUN_WAIT_MAX_MS,
+  RUN_WAIT_MIN_MS,
+  RunConflictError,
   RunValidationError,
+  SignalConflictError,
+  WaitNotFoundError,
+  WaitResolvedError,
   automationById,
   automationByIdUnscoped,
   automationDto,
   automationRunByIdInWorkspace,
   automationRunDto,
+  automationRunSignalDto,
+  automationRunWaitDto,
   cancelAutomationRun,
   checkpointAutomationRun,
   claimAutomationRun,
   claimFairAutomationRun,
   completeAutomationRun,
   countAutomations,
+  createAutomationRunWait,
+  deliverAutomationRunSignal,
   createAutomation,
   createAutomationRun,
   deleteAutomation,
+  enqueueAutomationRunSideEffect,
   heartbeatAutomationRun,
   listAutomationRunEvents,
+  listAutomationRunSignals,
+  listAutomationRunWaits,
   listAutomationRuns,
   listAutomations,
+  recordAutomationRunStep,
   updateAutomation,
 } from "./store.ts";
 
@@ -134,11 +159,41 @@ function checkpointStateOf(body: unknown): unknown {
   return state;
 }
 
+/**
+ * Read and validate an optional `Idempotency-Key` header. The raw key never
+ * leaves this function; callers store only its workspace-scoped SHA-256.
+ */
+function idempotencyKeyOf(request: RequestContext): string | null {
+  const raw = request.req.headers["idempotency-key"];
+  if (raw === undefined) return null;
+  if (typeof raw !== "string") throw badRequest('Header "Idempotency-Key" must be sent once');
+  const value = raw.trim();
+  try {
+    validateIdempotencyKey(value);
+  } catch (error) {
+    throw badRequest(error instanceof Error ? error.message : String(error));
+  }
+  return value;
+}
+
 function mapDurableError(error: unknown): never {
   if (error instanceof AutomationRunNotFoundError) throw notFound("Automation run not found");
   if (error instanceof LeaseConflictError) throw new ApiError(409, "lease_conflict", error.message);
   if (error instanceof CheckpointConflictError) throw new ApiError(409, "checkpoint_conflict", error.message);
   if (error instanceof CheckpointTooLargeError) throw new ApiError(400, "checkpoint_too_large", error.message);
+  if (error instanceof WaitNotFoundError) throw new ApiError(404, "wait_not_found", error.message);
+  if (error instanceof WaitResolvedError) {
+    throw new ApiError(409, "wait_resolved", error.message, { status: error.waitStatus });
+  }
+  if (error instanceof SignalConflictError) throw new ApiError(409, "signal_conflict", error.message);
+  if (error instanceof RunConflictError) throw new ApiError(409, "run_conflict", error.message);
+  if (error instanceof IdempotencyInProgressError) {
+    throw new ApiError(409, "idempotency_in_progress", error.message);
+  }
+  if (error instanceof IdempotencyValidationError) throw badRequest(error.message);
+  if (error instanceof OutboxLeaseConflictError) throw new ApiError(409, "lease_conflict", error.message);
+  if (error instanceof OutboxNotFoundError) throw notFound("Outbox item not found");
+  if (error instanceof OutboxValidationError) throw badRequest(error.message);
   if (error instanceof RunValidationError) throw badRequest(error.message);
   if (error instanceof SchedulerValidationError) throw badRequest(error.message);
   throw error;
@@ -327,7 +382,8 @@ export function registerAutomationRoutes(router: Router, _ctx: AppContext): void
     const capabilitiesOverride = capabilitiesFieldOf(request.body, "requiredCapabilities");
 
     const nowIso = request.now().toISOString();
-    const run = request.repo.transaction(() => {
+    const idempotencyKey = idempotencyKeyOf(request);
+    const createRows = () => {
       // Queue the durable run-log row through the existing helper, then clear
       // the completion stamp it defaults to: a queued run has not finished.
       const agentRun = request.repo.createRun({
@@ -351,8 +407,30 @@ export function registerAutomationRoutes(router: Router, _ctx: AppContext): void
         requiredCapabilities: capabilitiesOverride ?? automation.requiredCapabilities,
         createdAt: nowIso,
       });
-    });
-    return { status: 202, body: { run: automationRunDto(run) } };
+    };
+
+    if (!idempotencyKey) {
+      const run = request.repo.transaction(createRows);
+      return { status: 202, body: { run: automationRunDto(run) } };
+    }
+
+    const result = durable(() =>
+      runIdempotentSync(request.repo, {
+        workspaceId,
+        scope: "automation_run",
+        key: idempotencyKey,
+        requestFingerprint: sha256Hex(automation.id),
+        nowIso,
+        work: () => ({ runId: createRows().id }),
+      }),
+    );
+    const run = automationRunByIdInWorkspace(request.repo, workspaceId, result.result.runId);
+    if (!run) throw notFound("Automation run not found");
+    return {
+      status: result.replayed ? 200 : 202,
+      ...(result.replayed ? { headers: { "idempotent-replay": "true" } } : {}),
+      body: { run: automationRunDto(run) },
+    };
   });
 
   router.get("/api/v1/workspaces/:wid/automations/:aid/runs", async (request) => {
@@ -376,18 +454,41 @@ export function registerAutomationRoutes(router: Router, _ctx: AppContext): void
     if (!token || !automation.hookTokenHash || !safeEqualHex(sha256Hex(token), automation.hookTokenHash)) {
       throw unauthorized("Invalid hook token");
     }
-    const run = createAutomationRun(request.repo, {
-      id: newId("arun"),
-      automationId: automation.id,
-      workspaceId: automation.workspaceId,
-      status: "queued",
-      trigger: "webhook",
-      runId: null,
-      priority: automation.priority,
-      requiredCapabilities: automation.requiredCapabilities,
-      createdAt: request.now().toISOString(),
-    });
-    return { status: 202, body: { run: automationRunDto(run) } };
+    const nowIso = request.now().toISOString();
+    const idempotencyKey = idempotencyKeyOf(request);
+    const createHookRun = () =>
+      createAutomationRun(request.repo, {
+        id: newId("arun"),
+        automationId: automation.id,
+        workspaceId: automation.workspaceId,
+        status: "queued",
+        trigger: "webhook",
+        runId: null,
+        priority: automation.priority,
+        requiredCapabilities: automation.requiredCapabilities,
+        createdAt: nowIso,
+      });
+    if (!idempotencyKey) {
+      const run = createHookRun();
+      return { status: 202, body: { run: automationRunDto(run) } };
+    }
+    const result = durable(() =>
+      runIdempotentSync(request.repo, {
+        workspaceId: automation.workspaceId,
+        scope: "automation_hook_run",
+        key: idempotencyKey,
+        requestFingerprint: sha256Hex(automation.id),
+        nowIso,
+        work: () => ({ runId: createHookRun().id }),
+      }),
+    );
+    const run = automationRunByIdInWorkspace(request.repo, automation.workspaceId, result.result.runId);
+    if (!run) throw notFound("Automation run not found");
+    return {
+      status: result.replayed ? 200 : 202,
+      ...(result.replayed ? { headers: { "idempotent-replay": "true" } } : {}),
+      body: { run: automationRunDto(run) },
+    };
   });
 
   // ── scheduler settings and cancellation ──────────────────────────────────
@@ -542,6 +643,7 @@ export function registerAutomationRoutes(router: Router, _ctx: AppContext): void
       }
       retryAfterMs = value;
     }
+    const nowIso = request.now().toISOString();
     const { run } = durable(() =>
       completeAutomationRun(request.repo, workspaceId, request.params.rid as string, {
         leaseToken,
@@ -550,21 +652,83 @@ export function registerAutomationRoutes(router: Router, _ctx: AppContext): void
         errorClass: record.errorClass as string | undefined,
         retryable: record.retryable as boolean | undefined,
         retryAfterMs,
-        nowIso: request.now().toISOString(),
+        nowIso,
       }),
     );
+    if (run.relayLegId) {
+      if (run.status === "succeeded") {
+        commitRelayLegSpendForRun(request.repo, request.config, workspaceId, run.relayLegId, nowIso);
+      } else if (run.status === "failed") {
+        releaseRelayLegSpendForRun(
+          request.repo,
+          request.config,
+          workspaceId,
+          run.relayLegId,
+          "relay_leg_failed",
+          nowIso,
+        );
+      }
+    }
     return { body: { run: automationRunDto(run) } };
   });
 
-  router.post("/api/v1/workspaces/:wid/automation-runs/:rid/cancel", async (request) => {
+  // Idempotent step memoization: a duplicate Idempotency-Key returns the prior
+  // result without appending a second `step` event.
+  router.post("/api/v1/workspaces/:wid/automation-runs/:rid/steps", async (request) => {
     const identity = requireIdentity(request);
     requireCsrf(request, identity);
     const workspaceId = request.params.wid as string;
     requireWorkspaceRole(request, identity, workspaceId, "approver");
-    const { run } = durable(() =>
-      cancelAutomationRun(request.repo, workspaceId, request.params.rid as string, request.now().toISOString()),
+    const leaseToken = requireString(request.body, "leaseToken", { maxLength: 512 });
+    const idempotencyKey = idempotencyKeyOf(request);
+    if (!idempotencyKey) throw badRequest('Header "Idempotency-Key" is required');
+    const body = request.body;
+    if (!isRecord(body) || !("result" in body)) {
+      throw badRequest('Field "result" is required');
+    }
+    const stepResult = body.result;
+    const outcome = durable(() =>
+      recordAutomationRunStep(request.repo, workspaceId, request.params.rid as string, {
+        leaseToken,
+        idempotencyKey,
+        result: stepResult,
+        nowIso: request.now().toISOString(),
+      }),
     );
-    return { body: { run: automationRunDto(run) } };
+    return {
+      status: 200,
+      ...(outcome.replayed ? { headers: { "idempotent-replay": "true" } } : {}),
+      body: { result: outcome.result, replayed: outcome.replayed },
+    };
+  });
+
+  // Durable side-effect enqueue: writes the outbox row under the run's fenced
+  // lease. A duplicate Idempotency-Key returns the existing row (and its prior
+  // result once delivered) instead of enqueueing a second effect.
+  router.post("/api/v1/workspaces/:wid/automation-runs/:rid/side-effects", async (request) => {
+    const identity = requireIdentity(request);
+    requireCsrf(request, identity);
+    const workspaceId = request.params.wid as string;
+    requireWorkspaceRole(request, identity, workspaceId, "approver");
+    const leaseToken = requireString(request.body, "leaseToken", { maxLength: 512 });
+    const idempotencyKey = idempotencyKeyOf(request);
+    if (!idempotencyKey) throw badRequest('Header "Idempotency-Key" is required');
+    const kind = requireString(request.body, "kind", { maxLength: 80 });
+    const payload = isRecord(request.body) ? request.body.payload ?? {} : {};
+    const outcome = durable(() =>
+      enqueueAutomationRunSideEffect(request.repo, workspaceId, request.params.rid as string, {
+        leaseToken,
+        kind,
+        idempotencyKey,
+        payload,
+        nowIso: request.now().toISOString(),
+      }),
+    );
+    return {
+      status: outcome.created ? 202 : 200,
+      ...(outcome.created ? {} : { headers: { "idempotent-replay": "true" } }),
+      body: { outbox: outboxDto(outcome.item), replayed: !outcome.created },
+    };
   });
 
   router.get("/api/v1/workspaces/:wid/automation-runs/:rid/events", async (request) => {
@@ -575,5 +739,129 @@ export function registerAutomationRoutes(router: Router, _ctx: AppContext): void
     if (!run) throw notFound("Automation run not found");
     const events = listAutomationRunEvents(request.repo, workspaceId, run.id);
     return { body: { run: automationRunDto(run), events } };
+  });
+
+  // ── durable waits: park, signal, cancel and inspect ──────────────────────
+
+  router.post("/api/v1/workspaces/:wid/automation-runs/:rid/wait", async (request) => {
+    const identity = requireIdentity(request);
+    requireCsrf(request, identity);
+    const workspaceId = request.params.wid as string;
+    requireWorkspaceRole(request, identity, workspaceId, "approver");
+    const body = isRecord(request.body) ? request.body : {};
+    const leaseToken = requireString(body, "leaseToken", { maxLength: 512 });
+    const signal = optionalString(body, "signal");
+    const approvalId = optionalString(body, "approvalId");
+    const kindRaw = optionalString(body, "kind");
+    if (kindRaw !== undefined && kindRaw !== "signal" && kindRaw !== "approval") {
+      throw badRequest('Field "kind" must be "signal" or "approval"');
+    }
+    if (!signal && !approvalId) throw badRequest('Field "signal" or "approvalId" is required');
+    let expiresInMs: number | undefined;
+    if (body.expiresInMs !== undefined) {
+      const value = body.expiresInMs;
+      if (
+        typeof value !== "number" ||
+        !Number.isInteger(value) ||
+        value < RUN_WAIT_MIN_MS ||
+        value > RUN_WAIT_MAX_MS
+      ) {
+        throw badRequest(
+          `Field "expiresInMs" must be an integer between ${RUN_WAIT_MIN_MS} and ${RUN_WAIT_MAX_MS}`,
+        );
+      }
+      expiresInMs = value;
+    }
+    const result = durable(() =>
+      createAutomationRunWait(request.repo, workspaceId, request.params.rid as string, {
+        leaseToken,
+        ...(signal !== undefined ? { signal } : {}),
+        ...(approvalId !== undefined ? { approvalId } : {}),
+        ...(kindRaw !== undefined ? { kind: kindRaw as "signal" | "approval" } : {}),
+        ...(expiresInMs !== undefined ? { expiresInMs } : {}),
+        ...(body.payload !== undefined ? { payload: body.payload } : {}),
+        nowIso: request.now().toISOString(),
+      }),
+    );
+    return {
+      status: 201,
+      body: {
+        run: automationRunDto(result.run),
+        wait: automationRunWaitDto(result.wait),
+      },
+    };
+  });
+
+  router.post("/api/v1/workspaces/:wid/automation-runs/:rid/signal", async (request) => {
+    const identity = requireIdentity(request);
+    requireCsrf(request, identity);
+    const workspaceId = request.params.wid as string;
+    requireWorkspaceRole(request, identity, workspaceId, "approver");
+    const body = isRecord(request.body) ? request.body : {};
+    const signal = requireString(body, "signal", { maxLength: 200 });
+    const idempotencyKey = requireString(body, "idempotencyKey", { maxLength: 200 });
+    const result = durable(() =>
+      deliverAutomationRunSignal(request.repo, workspaceId, request.params.rid as string, {
+        signal,
+        idempotencyKey,
+        ...(body.payload !== undefined ? { payload: body.payload } : {}),
+        nowIso: request.now().toISOString(),
+      }),
+    );
+    if (result.outcome === "expired") {
+      throw new ApiError(409, "wait_expired", "The wait deadline has passed", {
+        runId: result.run.id,
+        waitId: result.wait.id,
+        status: result.wait.status,
+      });
+    }
+    return {
+      body: {
+        delivered: !result.duplicate && result.outcome === "resumed",
+        duplicate: result.duplicate,
+        outcome: result.outcome,
+        run: automationRunDto(result.run),
+        wait: automationRunWaitDto(result.wait),
+        signal: automationRunSignalDto(result.signal),
+      },
+    };
+  });
+
+  router.post("/api/v1/workspaces/:wid/automation-runs/:rid/cancel", async (request) => {
+    const identity = requireIdentity(request);
+    requireCsrf(request, identity);
+    const workspaceId = request.params.wid as string;
+    requireWorkspaceRole(request, identity, workspaceId, "approver");
+    const body = isRecord(request.body) ? request.body : {};
+    if (body.reason !== undefined && typeof body.reason !== "string") {
+      throw badRequest('Field "reason" must be a string');
+    }
+    const result = durable(() =>
+      cancelAutomationRun(request.repo, workspaceId, request.params.rid as string, {
+        ...(typeof body.reason === "string" ? { reason: body.reason } : {}),
+        nowIso: request.now().toISOString(),
+      }),
+    );
+    return {
+      body: {
+        run: automationRunDto(result.run),
+        wait: result.wait ? automationRunWaitDto(result.wait) : null,
+      },
+    };
+  });
+
+  router.get("/api/v1/workspaces/:wid/automation-runs/:rid/waits", async (request) => {
+    const identity = requireIdentity(request);
+    const workspaceId = request.params.wid as string;
+    requireWorkspaceRole(request, identity, workspaceId, "viewer");
+    const run = automationRunByIdInWorkspace(request.repo, workspaceId, request.params.rid as string);
+    if (!run) throw notFound("Automation run not found");
+    return {
+      body: {
+        run: automationRunDto(run),
+        waits: listAutomationRunWaits(request.repo, workspaceId, run.id).map(automationRunWaitDto),
+        signals: listAutomationRunSignals(request.repo, workspaceId, run.id).map(automationRunSignalDto),
+      },
+    };
   });
 }

@@ -254,7 +254,7 @@ describe("priority and cancellation", () => {
       { cookie: fx.owner.cookie, csrf: fx.owner.csrfToken },
     );
     assert.equal(cancelled.status, 200, JSON.stringify(cancelled.body));
-    assert.equal(cancelled.body.run.status, "skipped");
+    assert.equal(cancelled.body.run.status, "cancelled");
     assert.equal(cancelled.body.run.error, "cancelled");
 
     const events = listAutomationRunEvents(fx.server.repo, fx.workspaceId, low.id);
@@ -548,7 +548,7 @@ describe("starvation protection", () => {
     assert.equal(effectivePriority(PRIORITY_LOW, t0, base + 600_000), 3);
   });
 
-  it("cancelAutomationRun refuses running runs rather than faking preemption", async (t) => {
+  it("cancelAutomationRun marks a running run cancelled without faking preemption", async (t) => {
     const fx = await fixture();
     t.after(() => fx.server.close());
     const automationId = await createAutomationViaApi(fx);
@@ -561,9 +561,7 @@ describe("starvation protection", () => {
     });
     assert.ok(claimed);
     assert.equal(claimed.run.id, queued.id);
-    assert.throws(
-      () => cancelAutomationRun(fx.server.repo, fx.workspaceId, queued.id, nowIso),
-      /Only queued runs can be cancelled/,
-    );
+    const cancelled = cancelAutomationRun(fx.server.repo, fx.workspaceId, queued.id, { nowIso });
+    assert.equal(cancelled.run.status, "cancelled");
   });
 });
