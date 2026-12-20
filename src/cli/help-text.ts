@@ -23,6 +23,9 @@ Subcommands:
   audit [list|tail|search <q>]        Local audit log
   init [path] [--force]               Scaffold DIRGHA.md
   keys <list|set|get|clear> ...       BYOK key store (~/.dirgha/keys.json)
+  identity <show|list|create|import|export|verify|rotate|revoke|attest>
+                                      Dirgha ID: did:key identity, trust store,
+                                      rotation/revocation, attestation hook
   models <list|default|info> ...      Model catalogue + default
   memory <list|show|add|remove> ...   Long-term memory in ~/.dirgha/memory
   avatar <list|create|show|...>       Local Avatars: versioned instructions,

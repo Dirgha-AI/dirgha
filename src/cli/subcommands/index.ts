@@ -64,6 +64,7 @@ export const SUBCOMMAND_MANIFEST: readonly SubcommandManifestEntry[] = [
   entry("status", async () => (await import("./status.js")).statusSubcommand),
   entry("init", async () => (await import("./init.js")).initSubcommand),
   entry("keys", async () => (await import("./keys.js")).keysSubcommand),
+  entry("identity", async () => (await import("./identity.js")).identitySubcommand),
   entry("models", async () => (await import("./models.js")).modelsSubcommand),
   entry("memory", async () => (await import("./memory.js")).memorySubcommand),
   entry("ledger", async () => (await import("./ledger.js")).ledgerSubcommand),

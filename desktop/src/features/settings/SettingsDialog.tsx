@@ -67,6 +67,11 @@ export function SettingsDialog({
   const [activeId, setActiveId] = useState<SettingsSectionId>(() =>
     normalizeSettingsSectionId(initialSection),
   );
+  // The dialog can stay mounted while the command palette selects another
+  // section over it; follow the new target instead of ignoring it.
+  useEffect(() => {
+    if (initialSection) setActiveId(normalizeSettingsSectionId(initialSection));
+  }, [initialSection]);
   const [scope, setScope] = useState<ConfigScope>("user");
   const [openError, setOpenError] = useState<string | null>(null);
   const canWriteProject = project?.trustState === "trusted";
