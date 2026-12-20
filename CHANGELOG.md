@@ -786,6 +786,22 @@ Permission-rule and mode-enforcement hardening slice.
 
 - Targeted memory/skill/curator suites and root `tsc --noEmit` pass.
 
+## [Unreleased] - 2026-12-19
+
+### Added
+
+- **Lab ops depth (LB7):** persistent campaign run state with atomic
+  temp-file/fsync/rename saves, schema v1→v2 migration, and crash-resume that
+  reproduces byte-identical state and report digests for seeded policies.
+- Constrained multi-objective optimization in `@dirgha/lab-optimize` (seeded
+  Halton design, explicit constraints, Pareto front, deterministic ordering).
+- `JobScheduler` atomic single-winner job claims in `@dirgha/lab-ops` with
+  ownership checks and concurrency race tests.
+- `runFleetRollbackDrill` in `@dirgha/lab-fleet`: deterministic unhealthy-node
+  drain and fail-closed rollback drill over fixture fleets, offline only.
+- `docs/lab/OPS-DEPTH.md` documenting APIs, guarantees, and verification
+  commands.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.
