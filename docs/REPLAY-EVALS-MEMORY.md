@@ -1,0 +1,165 @@
+# Deterministic replay, fixture evals and memory policy
+
+This slice covers three linked guarantees for offline agent verification:
+
+1. a recorded run can be replayed through the real agent loop with an
+   injected clock and RNG and produce byte-identical output;
+2. a small fixture eval suite turns replay results into a deterministic
+   pass/fail report usable as a prompt or agent-change gate;
+3. long-term memory writes are opt-in by default and redact secrets and PII
+   before anything reaches disk.
+
+Everything described here runs offline: no provider socket, model key or
+real tool execution is involved.
+
+## Deterministic runtime
+
+`src/kernel/runtime.ts` defines `RunRuntime` (`now()`, `iso()`, `random()`,
+`id(prefix?)`). `createSystemRuntime()` is the default used by interactive
+and daemon runs. `createDeterministicRuntime({ startMs, stepMs, seed })`
+advances the clock by `stepMs` on every read and draws random values/ids from
+a seeded PRNG.
+
+`runAgentLoop` and `createAgentLoopExecutor` accept `runtime?: RunRuntime`.
+All loop timestamps, turn ids, tool durations, trajectory step timestamps and
+the executor's run/session id go through that runtime, so the same fixture
+and seed replay byte-identically across runs.
+
+## Run-trace fixtures
+
+`src/eval/run-fixture.ts` records and replays one agent-loop run.
+
+Fixture shape (`schemaVersion: 1`):
+
+- `id`, `model`, `provider`
+- `runtime: { startMs, stepMs, seed }`
+- `task: { id, prompt, system?, maxTurns? }`
+- `turns`: one entry per provider call with the exact request snapshot
+  (`model`, `messages`, optional `tools`) and the provider events yielded
+- `toolResults`: recorded results in call order (`name`, `input`, `content`,
+  `isError`, optional `metadata`)
+- `expected`: recorded outcome (`ok`, `reason`, `usage`) and a canonical
+  SHA-256 digest of the result + trajectory
+
+API:
+
+- `recordRunFixture(input)` runs the real loop with a scripted provider/tool
+  executor and returns a validated fixture.
+- `saveRunFixture(path, fixture)` / `loadRunFixture(path)` persist and
+  validate JSON.
+- `replayRunFixture(fixture)` serves the recorded provider stream and tool
+  results through the loop with the fixture runtime and checks the request,
+  tool call and output digest.
+- `serializeReplayOutput(output)` gives deterministic JSON text.
+
+Failure modes use named errors:
+
+- `ReplayDriftError` (`kind: 'provider' | 'tool' | 'output'`) for provider
+  request/response drift, tool call drift, or output digest drift.
+- `ReplayFixtureError` for malformed fixtures, invalid recording input or
+  duplicate fixture task ids.
+
+Example:
+
+```ts
+const fixture = await recordRunFixture({
+  id: 'read-file',
+  model: 'fixture-model',
+  task: { id: 'task-1', prompt: 'read a.txt' },
+  turns: [
+    [
+      { type: 'toolcall_start', id: 'call-1', name: 'fs_read' },
+      { type: 'toolcall_end', id: 'call-1', name: 'fs_read', input: { path: 'a.txt' } },
+    ],
+    [{ type: 'text_delta', delta: 'read it' }, { type: 'text_end' }],
+  ],
+  toolResults: [
+    { name: 'fs_read', input: { path: 'a.txt' }, content: 'file body' },
+  ],
+});
+await saveRunFixture('fixtures/read-file.json', fixture);
+```
+
+## Fixture eval gate
+
+`src/eval/fixture-suite.ts` exposes `runFixtureEvalSuite(fixtures, options)`.
+It replays each fixture sequentially through the existing `runEvalSuite`
+runner, using a deterministic report clock (default: the first fixture's
+runtime start), and asserts that the replay matches the recorded
+`ok`/`reason`/`usage`. A drift makes that task fail with
+`replay drift: ...`; the report is deterministic JSON.
+
+Options:
+
+- `suiteName`, `model`
+- `baseline?: EvalReport` and/or `policy?: GatePolicy` to apply
+  `evaluateGate` over the fixture report (for example `{ minTotal: 1 }` or a
+  named preset)
+- `now?: () => number`
+
+The result contains `report`, `trajectories`, optional `gate`, `pass` and
+`reportJson`. `pass` is true only when every fixture matched and any gate
+passed.
+
+CLI:
+
+```sh
+dirgha eval fixtures fixtures/*.json --json
+dirgha eval fixtures fixtures/*.json --out report.json
+dirgha eval fixtures fixtures/*.json --baseline baseline-report.json --preset smoke
+```
+
+Exit code is `0` when all fixtures match and the gate passes, `1` otherwise,
+and `2` for bad usage. The command lazily imports the fixture modules so the
+pure `eval` commands stay light.
+
+## Memory policy
+
+Before this change every memory write path (`/memory add`,
+`dirgha memory add`, keyed store saves) wrote directly to
+`~/.dirgha/memory` with no gate and no scrubbing.
+
+`src/context/memory-policy.ts` changes the default:
+
+- `memory.writes` defaults to `false`; `DIRGHA_MEMORY_WRITES=1` (or
+  `true`/`yes`/`on`) opts in.
+- `memory.redact` defaults to `true`; `DIRGHA_MEMORY_REDACT=0` or
+  `memory.redact: false` explicitly disables scrubbing.
+- Environment variables take precedence over config, which takes precedence
+  over defaults.
+- Blocked writes throw `MemoryWriteBlockedError` (CLI prints the opt-in hint
+  and exits non-zero).
+- Redaction runs the shared secret redactor (`sk-` keys, GitHub/Slack/Stripe
+  tokens, JWTs, bearer/basic auth, URL credentials, cookies, AWS keys,
+  assignments such as `password=...`, PEM private keys) and then PII
+  patterns (email, SSN, card-like numbers, grouped 12-digit national ids,
+  phone numbers), replacing matches with `[REDACTED]`.
+
+The store gate applies to `upsert`, `remove`, `save` and `delete`; reads
+(`list`, `get`, `search`, `load`) still work without opting in. The CLI and
+slash command load config and resolve the policy before creating the store.
+
+## Tests and verification
+
+Targeted offline tests:
+
+```sh
+npx vitest run \
+  src/eval/__tests__/run-fixture.test.ts \
+  src/eval/__tests__/fixture-suite.test.ts \
+  src/context/__tests__/memory-policy.test.ts \
+  src/context/__tests__/memory.test.ts \
+  src/cli/subcommands/__tests__/eval-fixtures.test.ts \
+  src/cli/subcommands/__tests__/memory-policy.test.ts
+npx tsc --noEmit -p tsconfig.json
+```
+
+## Honest limits
+
+- Fixtures cover provider responses, tool results and loop/trajectory
+  timestamps; they do not snapshot arbitrary filesystem or network side
+  effects. Tools are replaced by recorded results during replay.
+- `ReplayDriftError` reports the first drift; it does not attempt to repair
+  or rebase a drifted fixture. Re-record the fixture intentionally.
+- Memory redaction is pattern-based and best-effort, not a guarantee against
+  arbitrary free-form personal data; opting out of redaction is explicit.

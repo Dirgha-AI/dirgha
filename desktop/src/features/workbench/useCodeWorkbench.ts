@@ -377,18 +377,24 @@ export function useCodeWorkbench(
           action,
         });
         if (activeThreadId.current !== threadId) return;
-        setState((current) => {
-          const matchesOpenFile = current.file?.path === result.file.path;
-          return {
-            ...current,
-            loading: false,
-            file: matchesOpenFile ? result.file : current.file,
-            draft:
-              matchesOpenFile && current.draft === current.file?.content
-                ? result.file.content
-                : current.draft,
-          };
-        });
+        setState((current) => ({
+          ...current,
+          loading: false,
+          // The multi-tab workbench keeps per-tab state: update the tab that
+          // holds this path and leave an unsaved draft in the user's hands.
+          tabs: current.tabs.map((candidate) =>
+            candidate.path === result.file.path
+              ? {
+                  ...candidate,
+                  file: result.file,
+                  draft:
+                    candidate.draft === candidate.file.content
+                      ? result.file.content
+                      : candidate.draft,
+                }
+              : candidate,
+          ),
+        }));
         await refresh();
       } catch (error) {
         if (activeThreadId.current !== threadId) return;

@@ -5,3 +5,4 @@ export * from './session-export.js';
 export * from './compaction.js';
 export * from './branch.js';
 export * from './knowledge.js';
+export * from './memory-policy.js';

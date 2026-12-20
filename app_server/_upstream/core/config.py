@@ -445,6 +445,28 @@ class GoalConfig(_Base):
     max_rejections: int = Field(default=3, ge=1)
 
 
+class EditorInlineCompletionsConfig(_Base):
+    """Opt-in editor ghost-text completions.
+
+    Disabled by default. When enabled, the desktop editor asks the daemon for
+    a short continuation of the text around the cursor using the configured
+    Agent model. No content is logged or telemetered.
+    """
+
+    enabled: bool = False
+    debounce_ms: int = Field(default=120, ge=0, le=2000)
+    latency_budget_ms: int = Field(default=800, ge=100, le=5000)
+    max_tokens: int = Field(default=64, ge=1, le=512)
+
+
+class EditorConfig(_Base):
+    """Editor preferences (currently inline ghost-text completions)."""
+
+    inline_completions: EditorInlineCompletionsConfig = Field(
+        default_factory=EditorInlineCompletionsConfig
+    )
+
+
 class DictationConfig(_Base):
     """Voice input for the prompt box, transcribed by a Parakeet-style server.
 
@@ -608,6 +630,7 @@ class DeepCodeConfig(BaseSettings):
     security: SecurityConfig = Field(default_factory=SecurityConfig)
     workspace: WorkspaceConfig = Field(default_factory=WorkspaceConfig)
     goal: GoalConfig = Field(default_factory=GoalConfig)
+    editor: EditorConfig = Field(default_factory=EditorConfig)
     # Absent means "voice input is off"; present means the user picked an
     # endpoint for it. A default *instance* could not tell those apart, and a
     # disabled microphone that still ships an endpoint would be a config that

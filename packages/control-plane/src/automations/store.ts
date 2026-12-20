@@ -17,7 +17,7 @@ import type { Repository } from "../db/repository.ts";
 import type { ApprovalRow } from "../types.ts";
 import { newId, randomToken, sha256Hex } from "../lib/crypto.ts";
 import { safeEqualHex } from "../http/guards.ts";
-import { nextRunAt, type AutomationTriggerType } from "./schedule.ts";
+import { CATCH_UP_GRACE_MS, nextRunAt, type AutomationTriggerType, type CatchUpPolicy } from "./schedule.ts";
 import {
   PRIORITY_DEFAULT,
   PRIORITY_MAX,
@@ -50,6 +50,7 @@ export type AutomationRunStatus =
   | "skipped"
   | "cancelled";
 export type AutomationRunTrigger = "schedule" | "manual" | "webhook";
+export type AutomationTimerStatus = "pending" | "fired" | "cancelled";
 
 export interface AutomationRow {
   id: string;
@@ -69,6 +70,7 @@ export interface AutomationRow {
   updatedAt: string;
   lastRunAt: string | null;
   nextRunAt: string | null;
+  catchUpPolicy: CatchUpPolicy;
 }
 
 export interface AutomationRunRow {
@@ -93,6 +95,9 @@ export interface AutomationRunRow {
   nextAttemptAt: string | null;
   checkpointSeq: number;
   checkpoint: unknown;
+  maxRuntimeMs: number;
+  deadlineAt: string | null;
+  scheduledFor: string | null;
   updatedAt: string;
   resumeWithoutAttempt: boolean;
   waitResult: unknown;
@@ -140,6 +145,20 @@ export interface AutomationRunEventRow {
   createdAt: string;
 }
 
+export interface AutomationTimerRow {
+  id: string;
+  workspaceId: string;
+  automationId: string;
+  fireAt: string;
+  status: AutomationTimerStatus;
+  firedAt: string | null;
+  payload: unknown;
+  idempotencyKey: string | null;
+  createdBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
 type Row = Record<string, unknown>;
 
 function str(value: unknown): string {
@@ -182,6 +201,10 @@ function toAutomation(row: Row): AutomationRow {
     updatedAt: str(row.updated_at),
     lastRunAt: nullableStr(row.last_run_at),
     nextRunAt: nullableStr(row.next_run_at),
+    catchUpPolicy: (() => {
+      const v = str(row.catch_up_policy);
+      return v === "skip" ? "skip" : "once";
+    })(),
   };
 }
 
@@ -209,6 +232,11 @@ function toAutomationRun(row: Row): AutomationRunRow {
     nextAttemptAt: nullableStr(row.next_attempt_at),
     checkpointSeq: num(row.checkpoint_seq),
     checkpoint: parseJsonValue(row.checkpoint_json),
+    maxRuntimeMs: row.max_runtime_ms === null || row.max_runtime_ms === undefined
+      ? RUN_MAX_RUNTIME_DEFAULT_MS
+      : num(row.max_runtime_ms),
+    deadlineAt: nullableStr(row.deadline_at),
+    scheduledFor: nullableStr(row.scheduled_for),
     updatedAt: nullableStr(row.updated_at) ?? createdAt,
     resumeWithoutAttempt: num(row.resume_without_attempt) === 1,
     waitResult: parseJsonValue(row.wait_result_json),
@@ -290,6 +318,22 @@ function toAutomationRunEvent(row: Row): AutomationRunEventRow {
   };
 }
 
+function toAutomationTimer(row: Row): AutomationTimerRow {
+  return {
+    id: str(row.id),
+    workspaceId: str(row.workspace_id),
+    automationId: str(row.automation_id),
+    fireAt: str(row.fire_at),
+    status: str(row.status) as AutomationTimerStatus,
+    firedAt: nullableStr(row.fired_at),
+    payload: parseJsonValue(row.payload_json),
+    idempotencyKey: nullableStr(row.idempotency_key),
+    createdBy: nullableStr(row.created_by),
+    createdAt: str(row.created_at),
+    updatedAt: str(row.updated_at),
+  };
+}
+
 /** The public shape: the hook hash is never serialised, only the token once. */
 export function automationDto(row: AutomationRow): Record<string, unknown> {
   return {
@@ -309,6 +353,7 @@ export function automationDto(row: AutomationRow): Record<string, unknown> {
     updatedAt: row.updatedAt,
     lastRunAt: row.lastRunAt,
     nextRunAt: row.nextRunAt,
+    catchUpPolicy: row.catchUpPolicy,
   };
 }
 
@@ -335,9 +380,28 @@ export function automationRunDto(row: AutomationRunRow): Record<string, unknown>
     nextAttemptAt: row.nextAttemptAt,
     checkpointSeq: row.checkpointSeq,
     checkpoint: row.checkpoint,
+    maxRuntimeMs: row.maxRuntimeMs,
+    deadlineAt: row.deadlineAt,
+    scheduledFor: row.scheduledFor,
     updatedAt: row.updatedAt,
     resumeWithoutAttempt: row.resumeWithoutAttempt,
     waitResult: row.waitResult,
+  };
+}
+
+export function automationTimerDto(row: AutomationTimerRow): Record<string, unknown> {
+  return {
+    id: row.id,
+    workspaceId: row.workspaceId,
+    automationId: row.automationId,
+    fireAt: row.fireAt,
+    status: row.status,
+    firedAt: row.firedAt,
+    payload: row.payload,
+    idempotencyKey: row.idempotencyKey,
+    createdBy: row.createdBy,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
   };
 }
 
@@ -387,6 +451,8 @@ export interface CreateAutomationInput {
   hookTokenHash: string | null;
   /** Avatar this routine runs as; null or omitted leaves it unbound. */
   avatarId?: string | null;
+  /** Overdue occurrence policy; defaults to `once`. */
+  catchUpPolicy?: CatchUpPolicy;
   priority?: number;
   requiredCapabilities?: string[];
   createdBy: string;
@@ -401,9 +467,9 @@ export function createAutomation(repo: Repository, input: CreateAutomationInput)
     .prepare(
       `INSERT INTO automations
          (id, workspace_id, name, prompt, trigger_type, schedule, timezone, enabled,
-          hook_token_hash, avatar_id, priority, required_capabilities_json,
+          hook_token_hash, avatar_id, catch_up_policy, priority, required_capabilities_json,
           created_by, created_at, updated_at, last_run_at, next_run_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
     )
     .run(
       input.id,
@@ -415,6 +481,7 @@ export function createAutomation(repo: Repository, input: CreateAutomationInput)
       input.timezone,
       input.hookTokenHash,
       input.avatarId ?? null,
+      input.catchUpPolicy ?? "once",
       priority,
       JSON.stringify(requiredCapabilities),
       input.createdBy,
@@ -433,6 +500,7 @@ export interface AutomationPatch {
   nextRunAt?: string | null;
   /** undefined keeps the current binding; null clears it. */
   avatarId?: string | null;
+  catchUpPolicy?: CatchUpPolicy;
   priority?: number;
   requiredCapabilities?: string[];
   updatedAt: string;
@@ -452,11 +520,13 @@ export function updateAutomation(
     patch.requiredCapabilities === undefined
       ? existing.requiredCapabilities
       : validateCapabilities(patch.requiredCapabilities, "requiredCapabilities");
+  const catchUpPolicy =
+    patch.catchUpPolicy === undefined ? existing.catchUpPolicy : patch.catchUpPolicy;
   repo.db
     .prepare(
       `UPDATE automations
           SET name = ?, prompt = ?, enabled = ?, schedule = ?, next_run_at = ?,
-              avatar_id = ?, priority = ?, required_capabilities_json = ?, updated_at = ?
+              avatar_id = ?, catch_up_policy = ?, priority = ?, required_capabilities_json = ?, updated_at = ?
         WHERE id = ? AND workspace_id = ?`,
     )
     .run(
@@ -466,6 +536,7 @@ export function updateAutomation(
       patch.schedule === undefined ? existing.schedule : patch.schedule,
       patch.nextRunAt === undefined ? existing.nextRunAt : patch.nextRunAt,
       patch.avatarId === undefined ? existing.avatarId : patch.avatarId,
+      catchUpPolicy,
       priority,
       JSON.stringify(requiredCapabilities),
       patch.updatedAt,
@@ -494,6 +565,8 @@ export interface CreateAutomationRunInput {
   relayLegId?: string | null;
   priority?: number;
   requiredCapabilities?: string[];
+  maxRuntimeMs?: number;
+  scheduledFor?: string | null;
   createdAt: string;
   startedAt?: string | null;
   finishedAt?: string | null;
@@ -506,8 +579,9 @@ export function createAutomationRun(repo: Repository, input: CreateAutomationRun
     .prepare(
       `INSERT INTO automation_runs
          (id, automation_id, workspace_id, status, "trigger", run_id, error, relay_leg_id,
-          priority, required_capabilities_json, created_at, started_at, finished_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          priority, required_capabilities_json, scheduled_for, max_runtime_ms,
+          created_at, started_at, finished_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       input.id,
@@ -520,6 +594,8 @@ export function createAutomationRun(repo: Repository, input: CreateAutomationRun
       input.relayLegId ?? null,
       priority,
       JSON.stringify(requiredCapabilities),
+      input.scheduledFor ?? null,
+      input.maxRuntimeMs ?? RUN_MAX_RUNTIME_DEFAULT_MS,
       input.createdAt,
       input.startedAt ?? null,
       input.finishedAt ?? null,
@@ -600,6 +676,13 @@ export class WaitNotFoundError extends Error {
   }
 }
 
+export class TimerConflictError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "TimerConflictError";
+  }
+}
+
 export class WaitResolvedError extends Error {
   readonly waitStatus: string;
   constructor(message: string, waitStatus: string) {
@@ -632,6 +715,11 @@ export const RUN_ERROR_CLASS_MAX_LENGTH = 80;
 export const RUN_WAIT_DEFAULT_MS = 3_600_000;
 export const RUN_WAIT_MIN_MS = 1_000;
 export const RUN_WAIT_MAX_MS = 604_800_000;
+export const RUN_MAX_RUNTIME_DEFAULT_MS = 900_000;
+export const RUN_MAX_RUNTIME_MIN_MS = 1_000;
+export const RUN_MAX_RUNTIME_MAX_MS = 86_400_000;
+export const TIMER_PAYLOAD_MAX_BYTES = 65_536;
+export const TIMER_IDEMPOTENCY_MAX_LENGTH = 200;
 const RUN_RETRY_BASE_MS = 30_000;
 const RUN_RETRY_MAX_MS = 3_600_000;
 
@@ -773,9 +861,68 @@ function reclaimExpiredRunTx(repo: Repository, runId: string, nowIso: string): "
   return "failed";
 }
 
+/**
+ * Reclaim one running row whose max-runtime deadline has passed, inside the
+ * caller's transaction. Mirrors lease reclamation: requeue while attempts
+ * remain, otherwise fail terminally, always with reason `max_runtime_exceeded`.
+ */
+function reclaimDeadlineExceededRunTx(
+  repo: Repository,
+  runId: string,
+  nowIso: string,
+): "requeued" | "failed" | null {
+  const raw = repo.db.prepare("SELECT * FROM automation_runs WHERE id = ?").get(runId) as Row | undefined;
+  if (!raw) return null;
+  const run = toAutomationRun(raw);
+  if (run.status !== "running" || !run.deadlineAt || run.deadlineAt > nowIso) return null;
+
+  appendRunEvent(
+    repo,
+    run.id,
+    run.workspaceId,
+    "deadline_exceeded",
+    { owner: run.leaseOwner, attempt: run.attempt, deadlineAt: run.deadlineAt },
+    nowIso,
+  );
+
+  if (run.attempt < run.maxAttempts) {
+    repo.db
+      .prepare(
+        `UPDATE automation_runs
+            SET status = 'queued', next_attempt_at = ?, finished_at = NULL,
+                lease_owner = NULL, lease_token_hash = NULL, lease_expires_at = NULL,
+                deadline_at = NULL, heartbeat_at = NULL, updated_at = ?
+          WHERE id = ?`,
+      )
+      .run(nowIso, nowIso, run.id);
+    appendRunEvent(
+      repo,
+      run.id,
+      run.workspaceId,
+      "retry",
+      { attempt: run.attempt, nextAttemptAt: nowIso, errorClass: "max_runtime_exceeded" },
+      nowIso,
+    );
+    return "requeued";
+  }
+
+  repo.db
+    .prepare(
+      `UPDATE automation_runs
+          SET status = 'failed', finished_at = ?, error = 'max_runtime_exceeded',
+              next_attempt_at = NULL, lease_owner = NULL, lease_token_hash = NULL,
+              lease_expires_at = NULL, deadline_at = NULL, heartbeat_at = NULL, updated_at = ?
+        WHERE id = ?`,
+    )
+    .run(nowIso, nowIso, run.id);
+  appendRunEvent(repo, run.id, run.workspaceId, "failed", { errorClass: "max_runtime_exceeded" }, nowIso);
+  return "failed";
+}
+
 export interface ClaimAutomationRunInput {
   owner: string;
   leaseMs: number;
+  maxRuntimeMs?: number;
   nowIso: string;
   /** Runner capabilities; jobs with required capabilities only match when all are declared. */
   capabilities?: string[];
@@ -913,6 +1060,16 @@ function validateClaimInput(input: ClaimAutomationRunInput): number {
   if (!Number.isInteger(input.leaseMs) || input.leaseMs < RUN_LEASE_MIN_MS || input.leaseMs > RUN_LEASE_MAX_MS) {
     throw new RunValidationError("leaseMs must be an integer between 1000 and 3600000");
   }
+  if (
+    input.maxRuntimeMs !== undefined &&
+    (!Number.isInteger(input.maxRuntimeMs) ||
+      input.maxRuntimeMs < RUN_MAX_RUNTIME_MIN_MS ||
+      input.maxRuntimeMs > RUN_MAX_RUNTIME_MAX_MS)
+  ) {
+    throw new RunValidationError(
+      `maxRuntimeMs must be an integer between ${RUN_MAX_RUNTIME_MIN_MS} and ${RUN_MAX_RUNTIME_MAX_MS}`,
+    );
+  }
   if (input.capabilities !== undefined) validateCapabilities(input.capabilities, "capabilities");
   if (input.runnerId !== undefined && (typeof input.runnerId !== "string" || input.runnerId.length > 120)) {
     throw new RunValidationError('Field "runnerId" must be at most 120 characters');
@@ -930,6 +1087,8 @@ function claimSelectedRunTx(
   const run = toAutomationRun(raw);
   const leaseToken = randomToken(32);
   const leaseExpiresAt = new Date(nowMs + input.leaseMs).toISOString();
+  const maxRuntimeMs = input.maxRuntimeMs ?? run.maxRuntimeMs ?? RUN_MAX_RUNTIME_DEFAULT_MS;
+  const deadlineAt = new Date(nowMs + maxRuntimeMs).toISOString();
   const resumed = run.resumeWithoutAttempt;
   const attempt = resumed ? run.attempt : run.attempt + 1;
   repo.db
@@ -937,6 +1096,7 @@ function claimSelectedRunTx(
       `UPDATE automation_runs
           SET attempt = ?, resume_without_attempt = 0, status = 'running', lease_owner = ?,
               lease_token_hash = ?, lease_expires_at = ?, heartbeat_at = ?,
+              max_runtime_ms = ?, deadline_at = ?,
               started_at = COALESCE(started_at, ?), error = NULL,
               next_attempt_at = NULL, updated_at = ?
         WHERE id = ? AND workspace_id = ?`,
@@ -947,6 +1107,8 @@ function claimSelectedRunTx(
       sha256Hex(leaseToken),
       leaseExpiresAt,
       input.nowIso,
+      maxRuntimeMs,
+      deadlineAt,
       input.nowIso,
       input.nowIso,
       run.id,
@@ -1349,6 +1511,274 @@ export function sweepExpiredAutomationRuns(repo: Repository, nowIso: string): { 
     else if (outcome === "failed") failed += 1;
   }
   return { requeued, failed };
+}
+
+/**
+ * Enforce max-runtime deadlines on running rows: a running execution whose
+ * `deadline_at <= nowIso` is requeued while attempts remain, otherwise failed
+ * terminally, always with reason `max_runtime_exceeded`.
+ */
+export function sweepDeadlineExceededRuns(repo: Repository, nowIso: string): { requeued: number; failed: number } {
+  validIsoNow(nowIso);
+  const candidates = repo.db
+    .prepare(
+      `SELECT id FROM automation_runs
+        WHERE status = 'running'
+          AND deadline_at IS NOT NULL
+          AND deadline_at <= ?
+        ORDER BY created_at ASC, rowid ASC`,
+    )
+    .all(nowIso) as Row[];
+
+  let requeued = 0;
+  let failed = 0;
+  for (const candidate of candidates) {
+    const outcome = repo.transaction(() => reclaimDeadlineExceededRunTx(repo, str(candidate.id), nowIso));
+    if (outcome === "requeued") requeued += 1;
+    else if (outcome === "failed") failed += 1;
+  }
+  return { requeued, failed };
+}
+
+// ── durable timers ─────────────────────────────────────────────────────────
+
+export interface CreateAutomationTimerInput {
+  id: string;
+  workspaceId: string;
+  automationId: string;
+  fireAt: string;
+  payload?: unknown;
+  idempotencyKey?: string | null;
+  createdBy: string | null;
+  nowIso: string;
+}
+
+export function automationTimerById(
+  repo: Repository,
+  workspaceId: string,
+  id: string,
+): AutomationTimerRow | undefined {
+  const row = repo.db
+    .prepare("SELECT * FROM automation_timers WHERE id = ? AND workspace_id = ?")
+    .get(id, workspaceId) as Row | undefined;
+  return row ? toAutomationTimer(row) : undefined;
+}
+
+export function listAutomationTimers(
+  repo: Repository,
+  workspaceId: string,
+  options: { automationId?: string } = {},
+): AutomationTimerRow[] {
+  const rows = options.automationId
+    ? (repo.db
+        .prepare(
+          `SELECT * FROM automation_timers
+            WHERE workspace_id = ? AND automation_id = ?
+            ORDER BY created_at DESC, rowid DESC`,
+        )
+        .all(workspaceId, options.automationId) as Row[])
+    : (repo.db
+        .prepare(
+          `SELECT * FROM automation_timers
+            WHERE workspace_id = ?
+            ORDER BY created_at DESC, rowid DESC`,
+        )
+        .all(workspaceId) as Row[]);
+  return rows.map(toAutomationTimer);
+}
+
+function serializeTimerPayload(payload: unknown): string {
+  if (payload === undefined) return "{}";
+  let serialized: string | undefined;
+  try {
+    serialized = JSON.stringify(payload);
+  } catch {
+    throw new RunValidationError('Field "payload" must be JSON-serializable');
+  }
+  if (serialized === undefined) throw new RunValidationError('Field "payload" must be JSON-serializable');
+  if (Buffer.byteLength(serialized, "utf8") > TIMER_PAYLOAD_MAX_BYTES) {
+    throw new RunValidationError(`Timer payload exceeds ${TIMER_PAYLOAD_MAX_BYTES} bytes`);
+  }
+  return serialized;
+}
+
+/**
+ * Persist a one-shot timer. The same workspace-scoped `idempotencyKey` returns
+ * the existing row (created=false) instead of inserting a duplicate, so a
+ * retried set call cannot schedule the same wake-up twice.
+ */
+export function createAutomationTimer(
+  repo: Repository,
+  input: CreateAutomationTimerInput,
+): { timer: AutomationTimerRow; created: boolean } {
+  validIsoNow(input.nowIso);
+  const fireMs = Date.parse(input.fireAt);
+  if (!Number.isFinite(fireMs)) throw new RunValidationError("fireAt must be an ISO date-time");
+  const fireAt = new Date(fireMs).toISOString();
+  const automation = automationById(repo, input.workspaceId, input.automationId);
+  if (!automation) throw new AutomationRunNotFoundError("Automation not found");
+  const payloadJson = serializeTimerPayload(input.payload);
+  let idempotencyKey: string | null = null;
+  if (input.idempotencyKey !== undefined && input.idempotencyKey !== null) {
+    if (typeof input.idempotencyKey !== "string") {
+      throw new RunValidationError('Field "idempotencyKey" must be a string');
+    }
+    const trimmed = input.idempotencyKey.trim();
+    if (trimmed.length > TIMER_IDEMPOTENCY_MAX_LENGTH) {
+      throw new RunValidationError(`Field "idempotencyKey" exceeds ${TIMER_IDEMPOTENCY_MAX_LENGTH} characters`);
+    }
+    idempotencyKey = trimmed.length > 0 ? trimmed : null;
+  }
+
+  return repo.transaction(() => {
+    if (idempotencyKey !== null) {
+      const existing = repo.db
+        .prepare("SELECT * FROM automation_timers WHERE workspace_id = ? AND idempotency_key = ?")
+        .get(input.workspaceId, idempotencyKey) as Row | undefined;
+      if (existing) return { timer: toAutomationTimer(existing), created: false };
+    }
+    repo.db
+      .prepare(
+        `INSERT INTO automation_timers
+           (id, workspace_id, automation_id, fire_at, status, fired_at, payload_json,
+            idempotency_key, created_by, created_at, updated_at)
+         VALUES (?, ?, ?, ?, 'pending', NULL, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        input.id,
+        input.workspaceId,
+        input.automationId,
+        fireAt,
+        payloadJson,
+        idempotencyKey,
+        input.createdBy,
+        input.nowIso,
+        input.nowIso,
+      );
+    return {
+      timer: automationTimerById(repo, input.workspaceId, input.id) as AutomationTimerRow,
+      created: true,
+    };
+  });
+}
+
+/** Cancel a pending timer. Cancelling an already-cancelled timer is a no-op. */
+export function cancelAutomationTimer(
+  repo: Repository,
+  workspaceId: string,
+  id: string,
+  nowIso: string,
+): AutomationTimerRow | undefined {
+  validIsoNow(nowIso);
+  return repo.transaction(() => {
+    const timer = automationTimerById(repo, workspaceId, id);
+    if (!timer) return undefined;
+    if (timer.status === "cancelled") return timer;
+    if (timer.status === "fired") throw new TimerConflictError("Timer has already fired");
+    repo.db
+      .prepare("UPDATE automation_timers SET status = 'cancelled', updated_at = ? WHERE id = ? AND workspace_id = ?")
+      .run(nowIso, id, workspaceId);
+    return automationTimerById(repo, workspaceId, id);
+  });
+}
+
+/** Fire one pending timer row inside the caller's transaction (idempotent). */
+function fireTimerTx(
+  repo: Repository,
+  workspaceId: string,
+  timerId: string,
+  nowIso: string,
+): AutomationTimerRow | null {
+  const timer = automationTimerById(repo, workspaceId, timerId);
+  if (!timer || timer.status !== "pending") return null;
+  const automation = automationByIdUnscoped(repo, timer.automationId);
+  if (!automation) return null;
+  const runId = newId("arun");
+  createAutomationRun(repo, {
+    id: runId,
+    automationId: timer.automationId,
+    workspaceId: timer.workspaceId,
+    status: "queued",
+    trigger: "schedule",
+    runId: null,
+    createdAt: nowIso,
+    scheduledFor: null,
+  });
+  appendRunEvent(
+    repo,
+    runId,
+    timer.workspaceId,
+    "timer_fired",
+    { timerId: timer.id, fireAt: timer.fireAt, payload: timer.payload },
+    nowIso,
+  );
+  const changed = repo.db
+    .prepare(
+      `UPDATE automation_timers
+          SET status = 'fired', fired_at = ?, updated_at = ?
+        WHERE id = ? AND workspace_id = ? AND status = 'pending'`,
+    )
+    .run(nowIso, nowIso, timer.id, timer.workspaceId);
+  if (Number(changed.changes) !== 1) throw new TimerConflictError("Timer state changed while firing");
+  return automationTimerById(repo, timer.workspaceId, timer.id) as AutomationTimerRow;
+}
+
+/**
+ * Fire every pending timer whose `fire_at <= nowIso` (optionally scoped to one
+ * workspace). Each row is re-read and flipped inside a transaction, so two
+ * ticks for the same time produce one run and one `fired` transition.
+ */
+export function fireDueTimers(
+  repo: Repository,
+  nowIso: string,
+  workspaceId?: string,
+): { fired: number; timers: AutomationTimerRow[] } {
+  validIsoNow(nowIso);
+  const rows = workspaceId
+    ? (repo.db
+        .prepare(
+          `SELECT id FROM automation_timers
+            WHERE workspace_id = ? AND status = 'pending' AND fire_at <= ?
+            ORDER BY fire_at ASC, created_at ASC, rowid ASC`,
+        )
+        .all(workspaceId, nowIso) as Row[])
+    : (repo.db
+        .prepare(
+          `SELECT id FROM automation_timers
+            WHERE status = 'pending' AND fire_at <= ?
+            ORDER BY fire_at ASC, created_at ASC, rowid ASC`,
+        )
+        .all(nowIso) as Row[]);
+  const timers: AutomationTimerRow[] = [];
+  for (const row of rows) {
+    const fired = repo.transaction(() => {
+      const raw = repo.db.prepare("SELECT workspace_id FROM automation_timers WHERE id = ?").get(str(row.id)) as
+        | Row
+        | undefined;
+      if (!raw) return null;
+      const timer = fireTimerTx(repo, str(raw.workspace_id), str(row.id), nowIso);
+      return timer;
+    });
+    if (fired) timers.push(fired);
+  }
+  return { fired: timers.length, timers };
+}
+
+/** Force-fire one pending timer immediately, regardless of its `fire_at`. */
+export function fireAutomationTimer(
+  repo: Repository,
+  workspaceId: string,
+  id: string,
+  nowIso: string,
+): AutomationTimerRow | undefined {
+  validIsoNow(nowIso);
+  return repo.transaction(() => {
+    const timer = automationTimerById(repo, workspaceId, id);
+    if (!timer) return undefined;
+    if (timer.status === "cancelled") throw new TimerConflictError("Timer is cancelled");
+    if (timer.status === "fired") return timer;
+    return fireTimerTx(repo, workspaceId, id, nowIso) ?? timer;
+  });
 }
 
 // ── durable waits and signals ──────────────────────────────────────────────
@@ -2015,11 +2445,20 @@ export function cancelAutomationRun(
 export const AUTOMATION_SCHEDULER_INTERVAL_MS = 60_000;
 
 /**
- * Queue one run for every enabled non-webhook automation whose `next_run_at`
- * is due, and advance its clock in the same transaction. The due row is
- * re-read under `BEGIN IMMEDIATE` and re-checked, so calling this twice for
- * the same due time (or from two ticks) creates exactly one run. Returns the
- * number of runs created.
+ * Queue at most one run for every enabled non-webhook automation whose
+ * `next_run_at` is due, and advance its clock in the same transaction.
+ *
+ * Catch-up policy (explicit, never a stampede):
+ *  - `once` (default): any overdue occurrence queues exactly one run for the
+ *    missed `next_run_at`, then jumps to the next occurrence strictly after
+ *    `now`; the run records `scheduled_for` so a duplicate tick is idempotent.
+ *  - `skip`: if more than one occurrence is overdue beyond `CATCH_UP_GRACE_MS`
+ *    (a missed batch), drop the batch and resume at the next future
+ *    occurrence; a single due occurrence inside the grace window still runs.
+ *
+ * The due row is re-read inside the transaction and re-checked, so a duplicate
+ * tick, two skewed schedulers, or a clock that jumps backwards cannot create a
+ * second run for the same occurrence.
  */
 export function runDueAutomations(ctx: AppContext, now: Date): number {
   const nowIso = now.toISOString();
@@ -2040,34 +2479,83 @@ export function runDueAutomations(ctx: AppContext, now: Date): number {
       if (!fresh || fresh.enabled !== 1 || fresh.triggerType === "webhook") return false;
       if (!fresh.nextRunAt || fresh.nextRunAt > nowIso) return false;
 
+      const occurrence = fresh.nextRunAt;
       let next: string | null = null;
+      let missedMultiple = false;
       try {
         next = nextRunAt(fresh.triggerType, fresh.schedule, now)?.toISOString() ?? null;
+        const following = nextRunAt(fresh.triggerType, fresh.schedule, new Date(occurrence));
+        missedMultiple =
+          following !== null && following.getTime() <= now.getTime() - CATCH_UP_GRACE_MS;
       } catch {
         // Stored rows are validated on write; a corrupt one stops scheduling
         // instead of spinning on the same due time forever.
         next = null;
       }
 
-      createAutomationRun(ctx.repo, {
-        id: newId("arun"),
-        automationId: fresh.id,
-        workspaceId: fresh.workspaceId,
-        status: "queued",
-        trigger: "schedule",
-        runId: null,
-        priority: fresh.priority,
-        requiredCapabilities: fresh.requiredCapabilities,
-        createdAt: nowIso,
-      });
+      if (fresh.catchUpPolicy === "skip" && missedMultiple) {
+        ctx.repo.db
+          .prepare("UPDATE automations SET next_run_at = ?, updated_at = ? WHERE id = ?")
+          .run(next, nowIso, fresh.id);
+        return false;
+      }
+
+      // A run for this exact occurrence may already exist if a previous tick
+      // committed the run but not the clock (or a manual repair replayed it).
+      const existing = ctx.repo.db
+        .prepare("SELECT id FROM automation_runs WHERE automation_id = ? AND scheduled_for = ? LIMIT 1")
+        .get(fresh.id, occurrence) as Row | undefined;
+      if (!existing) {
+        createAutomationRun(ctx.repo, {
+          id: newId("arun"),
+          automationId: fresh.id,
+          workspaceId: fresh.workspaceId,
+          status: "queued",
+          trigger: "schedule",
+          runId: null,
+          priority: fresh.priority,
+          requiredCapabilities: fresh.requiredCapabilities,
+          scheduledFor: occurrence,
+          createdAt: nowIso,
+        });
+      }
       ctx.repo.db
         .prepare("UPDATE automations SET last_run_at = ?, next_run_at = ?, updated_at = ? WHERE id = ?")
         .run(nowIso, next, nowIso, fresh.id);
-      return true;
+      return !existing;
     });
     if (queued) created += 1;
   }
   return created;
+}
+
+export interface AutomationTickResult {
+  deadlineRequeued: number;
+  deadlineFailed: number;
+  leaseRequeued: number;
+  leaseFailed: number;
+  timersFired: number;
+  runsCreated: number;
+}
+
+/**
+ * One deterministic scheduler tick for a supplied clock: enforce deadlines,
+ * reclaim expired leases, fire due durable timers, then queue due schedules.
+ */
+export function runAutomationTick(ctx: AppContext, now: Date): AutomationTickResult {
+  const nowIso = now.toISOString();
+  const deadlines = sweepDeadlineExceededRuns(ctx.repo, nowIso);
+  const leases = sweepExpiredAutomationRuns(ctx.repo, nowIso);
+  const timers = fireDueTimers(ctx.repo, nowIso);
+  const runsCreated = runDueAutomations(ctx, now);
+  return {
+    deadlineRequeued: deadlines.requeued,
+    deadlineFailed: deadlines.failed,
+    leaseRequeued: leases.requeued,
+    leaseFailed: leases.failed,
+    timersFired: timers.fired,
+    runsCreated,
+  };
 }
 
 let schedulerTimer: NodeJS.Timeout | null = null;
@@ -2095,9 +2583,7 @@ export function startAutomationScheduler(
   if (schedulerTimer !== null) return { intervalMs, stop: stopAutomationScheduler };
   schedulerTimer = setInterval(() => {
     try {
-      const now = new Date();
-      sweepExpiredAutomationRuns(ctx.repo, now.toISOString());
-      runDueAutomations(ctx, now);
+      runAutomationTick(ctx, new Date());
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       process.stderr.write(`[automations] due-run sweep failed: ${message}\n`);

@@ -162,6 +162,7 @@ describe("settings section registry (T-238 IA)", () => {
     ).toEqual([
       "General",
       "Notifications",
+      "Keyboard shortcuts",
       "Identity & access",
       "Policy",
       "Members",
@@ -249,6 +250,7 @@ describe("Settings dialog navigation", () => {
       "Agent config",
       "General",
       "Notifications",
+      "Keyboard shortcuts",
       "Identity & access",
       "Policy",
       "Members",

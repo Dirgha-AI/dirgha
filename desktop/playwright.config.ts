@@ -1,13 +1,22 @@
 import { defineConfig } from "@playwright/test";
 
+import { harnessEnv } from "./e2e/harnessEnv";
+
 export default defineConfig({
   testDir: "./e2e",
   workers: 1,
   reporter: [
     ["list"],
-    ["json", { outputFile: process.env.DEEPCODE_NATIVE_RESULTS_JSON ?? "test-results/results.json" }],
+    [
+      "json",
+      {
+        outputFile:
+          harnessEnv("DIRGHA_NATIVE_RESULTS_JSON") ??
+          "test-results/results.json",
+      },
+    ],
   ],
-  timeout: process.env.DEEPCODE_WEB_LIVE === "1" ? 360000 : 90000,
+  timeout: harnessEnv("DIRGHA_WEB_LIVE") === "1" ? 360000 : 90000,
   expect: { timeout: 15000 },
   use: {
     actionTimeout: 10000,
@@ -15,8 +24,8 @@ export default defineConfig({
     viewport: { width: 1440, height: 1000 },
     screenshot: "only-on-failure",
     trace: "retain-on-failure",
-    launchOptions: process.env.DEEPCODE_CHROME_PATH
-      ? { executablePath: process.env.DEEPCODE_CHROME_PATH }
+    launchOptions: harnessEnv("DIRGHA_CHROME_PATH")
+      ? { executablePath: harnessEnv("DIRGHA_CHROME_PATH") }
       : {},
   },
   projects: [

@@ -15,7 +15,7 @@
  * heavy dependency and it is imported lazily inside `run` only.
  */
 
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { stderr, stdout } from 'node:process';
 import { evaluateGate, type GateDecision, type GatePolicy } from '../../eval/gate.js';
@@ -50,13 +50,18 @@ Commands:
       Render a stored report as Markdown (or print its JSON).
   replay <trajectories.jsonl> [--json]
       Rebuild a report from stored trajectories without calling a model.
+  fixtures <fixture.json...> [--json] [--out report.json]
+           [--baseline report.json] [--preset smoke|release|rsi]
+      Replay recorded run-trace fixtures offline through the agent loop with
+      injected clock/RNG, assert deterministic outcomes, and gate the report.
 
 Options:
   --out <path>          Write the run report here (.json or .md).
   --trajectories <dir>  Write <dir>/trajectories.jsonl for the run.
   --budget-usd <n>      Stop the run once it spends n US dollars.
   --gate <preset>       Gate the run report against an empty baseline.
-  --preset <name>       Gate policy for \`gate\`: smoke, release or rsi.
+  --preset <name>       Gate policy for \`gate\` or \`fixtures\`: smoke, release or rsi.
+  --baseline <path>     Baseline report for \`fixtures\` gating.
   --json                Print machine-readable JSON.
   --help, -h            Show this help.
 `;
@@ -442,6 +447,48 @@ async function replayCommand(
   return 0;
 }
 
+async function fixturesCommand(
+  flags: ParsedFlags['flags'],
+  positionals: string[],
+  ctx: SubcommandCtx,
+): Promise<number> {
+  rejectUnknownFlags(flags, ['json', 'out', 'baseline', 'preset', 'help', 'h']);
+  if (positionals.length === 0) usage('fixtures requires at least one fixture path');
+  const cwd = ctx?.cwd ?? process.cwd();
+  const preset = stringFlag(flags, 'preset');
+  const policy = preset === undefined ? undefined : resolvePreset(preset);
+  const baselinePath = stringFlag(flags, 'baseline');
+
+  // Heavy imports stay lazy so the pure eval commands never load the kernel.
+  const { loadRunFixture } = await import('../../eval/run-fixture.js');
+  const { runFixtureEvalSuite } = await import('../../eval/fixture-suite.js');
+  const fixtures = await Promise.all(
+    positionals.map((path) => loadRunFixture(resolve(cwd, path))),
+  );
+  const baseline = baselinePath === undefined
+    ? undefined
+    : (await loadReport(resolve(cwd, baselinePath))).report;
+  const outcome = await runFixtureEvalSuite(fixtures, {
+    ...(baseline !== undefined ? { baseline } : {}),
+    ...(policy !== undefined ? { policy } : {}),
+  });
+
+  const out = stringFlag(flags, 'out');
+  if (out !== undefined) {
+    const outPath = resolve(cwd, out);
+    await writeFile(outPath, redactText(outcome.reportJson), 'utf8');
+    stdout.write(`report: ${outPath}\n`);
+  }
+  if (flags.json === true) {
+    writeStdout(outcome.reportJson);
+  } else {
+    writeStdout(
+      `${renderSummary(outcome.report, outcome.gate === undefined ? undefined : { gate: outcome.gate })}\n`,
+    );
+  }
+  return outcome.pass ? 0 : 1;
+}
+
 export const evalSubcommand: Subcommand = {
   name: 'eval',
   description: 'Run eval suites and gate, render or replay their reports',
@@ -467,6 +514,8 @@ export const evalSubcommand: Subcommand = {
           return await reportCommand(flags, rest, ctx);
         case 'replay':
           return await replayCommand(flags, rest, ctx);
+        case 'fixtures':
+          return await fixturesCommand(flags, rest, ctx);
         default:
           stderr.write(`Unknown eval command: ${command}\n${HELP}`);
           return 2;

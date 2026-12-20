@@ -1,13 +1,52 @@
-import { lazy, Suspense, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
+import type { editor as monacoEditor } from "monaco-editor";
 
 import { useSystemDarkMode } from "../../app/useSystemDarkMode";
+import type { SettingsSnapshot } from "../../generated/app-server";
 import { confirmAction } from "../../platform/confirmAction";
+import type { ClientRuntime } from "../../rpc/contracts";
+import { formatLocationSuffix, workspacePathFromUri } from "../lsp/locations";
+import { LspResultsPanel } from "../lsp/LspResultsPanel";
+import { LspSymbolPicker } from "../lsp/LspSymbolPicker";
+import {
+  unavailableLspProcessAdapter,
+  type ProcessAdapter,
+} from "../lsp/processAdapter";
+import { languageIdForPath, type LspServerRegistry } from "../lsp/registry";
+import { useLspNavigation } from "../lsp/useLspNavigation";
+import { useLspWorkbench } from "../lsp/useLspWorkbench";
+import { applySuggestedEdit } from "../nextEdit/applyEdit";
+import { NextEditGhost } from "../nextEdit/NextEditGhost";
+import {
+  candidateLocationsFromText,
+  createDeterministicNextEditProvider,
+  hunkFromTextEdit,
+  pushRecentEdit,
+} from "../nextEdit/provider";
+import { readNextEditSettings } from "../nextEdit/settings";
+import type { CursorContext, RecentEdit } from "../nextEdit/types";
+import { useNextEdit, type NextEditConfig } from "../nextEdit/useNextEdit";
 import type {
   CodeWorkbenchController,
   EditorTab,
 } from "../workbench/useCodeWorkbench";
 import { isTabDirty } from "../workbench/useCodeWorkbench";
+import type { GhostTextConfig } from "../workbench/ghostText";
+import {
+  InlineChatHost,
+  type InlineChatSurface,
+} from "../workbench/inlineChat/InlineChatHost";
+import { replaceRange } from "../workbench/inlineChat/lineDiff";
+import { createRuntimeInlineEditAdapter } from "../workbench/inlineChat/runtimeInlineEditAdapter";
 import { InspectorEmpty } from "./InspectorEmpty";
 import {
   baseNameOfPath,
@@ -19,28 +58,265 @@ import styles from "./Inspector.module.css";
 const LocalMonacoEditor = lazy(() => import("../workbench/LocalMonacoEditor"));
 
 interface FilesPanelProps {
+  runtime: ClientRuntime;
   trusted: boolean;
   hasActiveTurn: boolean;
   workbench: CodeWorkbenchController;
   onOpenFile(path: string): Promise<void>;
   onDownload?: (path: string) => Promise<void>;
+  settings?: SettingsSnapshot | null;
+  nextEdit?: NextEditConfig | null;
+  /** Inline chat runs one ephemeral Session under this project. */
+  projectId?: string | null;
+  workspacePath?: string | null;
+  /** Absolute workspace root; LSP needs it to resolve file URIs. */
+  workspaceRoot?: string | null;
+  /** Injected process host for language servers (tests use a fake server). */
+  lspAdapter?: ProcessAdapter;
+  lspRegistry?: LspServerRegistry;
+  ghostText?: GhostTextConfig;
+}
+
+function ghostTextNotice(ghostText: GhostTextConfig | undefined, t: ReturnType<typeof useTranslation>["t"]): string | null {
+  if (!ghostText?.settings.enabled) return null;
+  if (ghostText.availability.available && ghostText.endpoint) {
+    return t(
+      "inspector.files.ghostTextOn",
+      "Ghost text on · Tab accepts · Esc dismisses",
+    );
+  }
+  if (ghostText.availability.reason === "no_model") {
+    return t(
+      "inspector.files.ghostTextNoModel",
+      "Ghost text is on, but no Agent model is selected. Pick a model in Settings.",
+    );
+  }
+  return t(
+    "inspector.files.ghostTextNoProvider",
+    "Ghost text is on, but no model provider is configured. Connect a provider in Settings.",
+  );
 }
 
 export function FilesPanel({
+  runtime,
   trusted,
   hasActiveTurn,
   workbench,
   onOpenFile,
   onDownload,
+  settings,
+  nextEdit,
+  projectId = null,
+  workspacePath = null,
+  workspaceRoot = null,
+  lspAdapter,
+  lspRegistry,
+  ghostText,
 }: FilesPanelProps) {
   const { t } = useTranslation();
   const [downloadError, setDownloadError] = useState<string | null>(null);
   const darkMode = useSystemDarkMode();
+  const editorRef = useRef<monacoEditor.IStandaloneCodeEditor | null>(null);
   const activeTab =
     workbench.tabs.find((tab) => tab.path === workbench.activePath) ?? null;
   const dirty = activeTab ? isTabDirty(activeTab) : false;
   const readOnly =
     !trusted || hasActiveTurn || Boolean(workbench.file?.truncated);
+
+  const filePath = workbench.file?.path ?? null;
+  const languageId = filePath ? languageIdForPath(filePath) : null;
+
+  const lsp = useLspWorkbench({
+    workspaceRoot,
+    adapter: lspAdapter ?? unavailableLspProcessAdapter,
+    registry: lspRegistry,
+    document:
+      filePath && languageId
+        ? { path: filePath, languageId, text: workbench.draft }
+        : null,
+  });
+  const navigation = useLspNavigation({
+    lsp,
+    workspaceRoot,
+    activeFilePath: filePath,
+    openFile: onOpenFile,
+  });
+
+  const lspStatus =
+    lsp.state.status === "unavailable"
+      ? t("inspector.lsp.unavailable", "LSP unavailable: {{reason}}", {
+          reason: lsp.state.reason ?? "",
+        })
+      : lsp.state.status === "restarting"
+        ? t("inspector.lsp.restarting", "LSP server restarting…")
+        : lsp.state.status === "starting"
+          ? t("inspector.lsp.starting", "LSP server starting…")
+          : null;
+
+  const ghostNotice = ghostTextNotice(ghostText, t);
+
+  const inlineSurface = useMemo<InlineChatSurface>(
+    () => ({
+      readDocument: () =>
+        editorRef.current?.getModel()?.getValue() ?? workbench.draft,
+      readSelection: () => {
+        const editor = editorRef.current;
+        const model = editor?.getModel();
+        const selection = editor?.getSelection();
+        if (!editor || !model || !selection || selection.isEmpty()) return null;
+        return {
+          start: model.getOffsetAt(selection.getStartPosition()),
+          end: model.getOffsetAt(selection.getEndPosition()),
+        };
+      },
+      readCursor: () => {
+        const editor = editorRef.current;
+        const model = editor?.getModel();
+        const position = editor?.getPosition();
+        if (!editor || !model || !position) return workbench.draft.length;
+        return model.getOffsetAt(position);
+      },
+      readAnchor: () => {
+        const editor = editorRef.current;
+        const position =
+          editor?.getSelection()?.getPosition() ?? editor?.getPosition();
+        if (!editor || !position) return null;
+        const visible = editor.getScrolledVisiblePosition(position);
+        return visible ? { top: visible.top, left: visible.left } : null;
+      },
+      applyEdit: ({ range, text }) => {
+        const editor = editorRef.current;
+        const model = editor?.getModel();
+        if (!editor || !model) {
+          workbench.setDraft(
+            replaceRange(workbench.draft, range.start, range.end, text),
+          );
+          return;
+        }
+        const start = model.getPositionAt(range.start);
+        const end = model.getPositionAt(range.end);
+        editor.executeEdits("inline-chat", [
+          {
+            range: {
+              startLineNumber: start.lineNumber,
+              startColumn: start.column,
+              endLineNumber: end.lineNumber,
+              endColumn: end.column,
+            },
+            text,
+            forceMoveMarkers: true,
+          },
+        ]);
+        editor.focus();
+      },
+      focus: () => editorRef.current?.focus(),
+    }),
+    [workbench],
+  );
+
+  const inlineAdapter = useMemo(
+    () =>
+      projectId
+        ? createRuntimeInlineEditAdapter(runtime, {
+            projectId,
+            workspacePath,
+          })
+        : null,
+    [projectId, runtime, workspacePath],
+  );
+
+  const nextEditSettings = useMemo(
+    () => readNextEditSettings(settings),
+    [settings],
+  );
+  const fallbackProvider = useMemo(
+    () => createDeterministicNextEditProvider(),
+    [],
+  );
+  const provider = nextEdit?.provider ?? fallbackProvider;
+  const editorPath = workbench.file?.path ?? null;
+  const nextEditEnabled = Boolean(
+    nextEditSettings.enabled &&
+      editorPath &&
+      workbench.file &&
+      !workbench.file.truncated &&
+      trusted &&
+      !hasActiveTurn,
+  );
+  const cursorRef = useRef<CursorContext | null>(null);
+  const recentEditsRef = useRef<RecentEdit[]>([]);
+
+  const {
+    suggestion,
+    latencyMs,
+    requestPrediction,
+    accept,
+    dismiss,
+    reset,
+  } = useNextEdit({
+    provider,
+    enabled: nextEditEnabled,
+    budgetMs: nextEditSettings.latencyBudgetMs,
+    now: nextEdit?.now,
+    timers: nextEdit?.timers,
+    onAccept: (accepted) => {
+      if (!workbench.file) return;
+      workbench.setDraft(applySuggestedEdit(workbench.draft, accepted.edit));
+    },
+  });
+
+  useEffect(() => {
+    recentEditsRef.current = [];
+    cursorRef.current = null;
+    reset();
+  }, [editorPath, reset]);
+
+  const handleEditorChange = (value: string | undefined) => {
+    if (readOnly) return;
+    const next = value ?? "";
+    const previous = workbench.draft;
+    const file = workbench.file;
+    workbench.setDraft(next);
+    if (!nextEditEnabled || !file || next === previous) return;
+    const hunk = hunkFromTextEdit(previous, next);
+    if (!hunk) return;
+    recentEditsRef.current = pushRecentEdit(recentEditsRef.current, {
+      path: file.path,
+      hunks: [hunk],
+    });
+    const lastChangedLine = hunk.newText.split("\n").pop() ?? "";
+    const cursor: CursorContext =
+      cursorRef.current && cursorRef.current.path === file.path
+        ? cursorRef.current
+        : {
+            path: file.path,
+            line: hunk.endLine,
+            column: lastChangedLine.length + 1,
+          };
+    cursorRef.current = cursor;
+    requestPrediction({
+      recentEdits: recentEditsRef.current,
+      cursor,
+      candidates: candidateLocationsFromText(file.path, next),
+    });
+  };
+
+  const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (!suggestion) return;
+    if (
+      event.key === "Tab" &&
+      !event.altKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.shiftKey
+    ) {
+      event.preventDefault();
+      accept();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      dismiss();
+    }
+  };
 
   const requestClose = async (tab: EditorTab) => {
     if (isTabDirty(tab)) {
@@ -110,7 +386,10 @@ export function FilesPanel({
         ) : null}
       </div>
       {workbench.file ? (
-        <div className={styles.fileEditor}>
+        <div
+          className={styles.fileEditor}
+          onKeyDownCapture={handleKeyDown}
+        >
           <div
             className={styles.editorTabs}
             role="tablist"
@@ -182,6 +461,18 @@ export function FilesPanel({
               ))}
             </nav>
             <div>
+              {nextEditEnabled ? (
+                <small
+                  className={styles.nextEditIndicator}
+                  data-next-edit-indicator={
+                    suggestion ? "suggestion" : "idle"
+                  }
+                >
+                  {suggestion
+                    ? t("inspector.files.nextEditReady", "Next edit ready")
+                    : t("inspector.files.nextEditOn", "Next edit on")}
+                </small>
+              ) : null}
               {onDownload && (
                 <button
                   type="button"
@@ -233,7 +524,37 @@ export function FilesPanel({
             </p>
           ) : null}
           {downloadError && <p role="alert">{downloadError}</p>}
-          <div className={styles.editorBody}>
+          {lspStatus ? (
+            <p className={styles.lspStatus} role="status">
+              {lspStatus}
+            </p>
+          ) : null}
+          {navigation.definitionEmpty ? (
+            <p className={styles.lspStatus} role="status">
+              {t("inspector.lsp.noDefinition", "No definition found.")}
+            </p>
+          ) : null}
+          {navigation.definitionError ? (
+            <p className={styles.lspError} role="alert">
+              {navigation.definitionError}
+            </p>
+          ) : null}
+          {ghostNotice ? (
+            <p
+              className={styles.editorNotice}
+              data-ghost-text-status={
+                ghostText?.availability.available && ghostText.endpoint
+                  ? "available"
+                  : ghostText?.availability.reason ?? "disabled"
+              }
+            >
+              {ghostNotice}
+            </p>
+          ) : null}
+          <div
+            className={styles.editorBody}
+            data-next-edit-enabled={nextEditEnabled ? "true" : "false"}
+          >
             <Suspense
               fallback={
                 <div className={styles.editorLoading}>
@@ -241,28 +562,64 @@ export function FilesPanel({
                 </div>
               }
             >
-              <LocalMonacoEditor
-                height="100%"
-                path={workbench.file.path}
+              <InlineChatHost
+                surface={inlineSurface}
+                adapter={inlineAdapter}
+                filePath={workbench.file.path}
                 language={languageFor(workbench.file.path)}
-                value={workbench.draft}
-                onChange={(value) => {
-                  if (readOnly) return;
-                  workbench.setDraft(value ?? "");
-                }}
-                theme={darkMode ? "vs-dark" : "vs-light"}
-                options={{
-                  minimap: { enabled: false },
-                  readOnly,
-                  fontSize: 12,
-                  lineHeight: 20,
-                  renderLineHighlight: "line",
-                  scrollBeyondLastLine: false,
-                  wordWrap: "on",
-                  automaticLayout: true,
-                }}
-              />
+                disabled={
+                  !trusted || hasActiveTurn || workbench.file.truncated
+                }
+              >
+                <LocalMonacoEditor
+                  height="100%"
+                  path={workbench.file.path}
+                  language={languageFor(workbench.file.path)}
+                  value={workbench.draft}
+                  onChange={handleEditorChange}
+                  onCursorChange={(cursor) => {
+                    if (!editorPath) return;
+                    cursorRef.current = {
+                      path: editorPath,
+                      line: cursor.line,
+                      column: cursor.column,
+                    };
+                  }}
+                  onMount={(editor) => {
+                    editorRef.current = editor;
+                  }}
+                  modelPath={workbench.file.path}
+                  revealTarget={navigation.revealTarget}
+                  onGoToDefinition={(position) => {
+                    void navigation.goToDefinition(position);
+                  }}
+                  onFindReferences={(position) => {
+                    void navigation.findReferences(position);
+                  }}
+                  onOpenSymbols={() => navigation.openSymbols()}
+                  ghostText={ghostText}
+                  theme={darkMode ? "vs-dark" : "vs-light"}
+                  options={{
+                    minimap: { enabled: false },
+                    readOnly,
+                    fontSize: 12,
+                    lineHeight: 20,
+                    renderLineHighlight: "line",
+                    scrollBeyondLastLine: false,
+                    wordWrap: "on",
+                    automaticLayout: true,
+                  }}
+                />
+              </InlineChatHost>
             </Suspense>
+            {nextEditEnabled && suggestion ? (
+              <NextEditGhost
+                suggestion={suggestion}
+                latencyMs={latencyMs}
+                onAccept={accept}
+                onDismiss={dismiss}
+              />
+            ) : null}
             {hasActiveTurn ? (
               <p className={styles.editorNotice}>
                 {t(
@@ -272,6 +629,33 @@ export function FilesPanel({
               </p>
             ) : null}
           </div>
+          {navigation.references ? (
+            <LspResultsPanel
+              title={t("inspector.lsp.referencesTitle", "References")}
+              items={navigation.references.items}
+              loading={navigation.references.loading}
+              error={navigation.references.error}
+              emptyMessage={t(
+                "inspector.lsp.noReferences",
+                "No references found.",
+              )}
+              onSelect={navigation.selectReference}
+              onClose={navigation.closeReferences}
+            />
+          ) : null}
+          {navigation.symbolsOpen ? (
+            <LspSymbolPicker
+              documentSymbols={() => navigation.loadDocumentSymbols()}
+              workspaceSymbols={(query) =>
+                navigation.loadWorkspaceSymbols(query)
+              }
+              locationLabel={(symbol) =>
+                `${workspacePathFromUri(symbol.uri, workspaceRoot ?? "")}:${formatLocationSuffix(symbol.selectionRange)}`
+              }
+              onSelect={navigation.selectSymbol}
+              onClose={navigation.closeSymbols}
+            />
+          ) : null}
         </div>
       ) : (
         <InspectorEmpty

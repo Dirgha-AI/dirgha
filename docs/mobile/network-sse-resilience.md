@@ -20,7 +20,7 @@ and fall back to browser events when no native plugin is present.
 
 ## Reconnect and resume semantics
 
-- **Cursor.** `Last-Event-ID` is the event `id`, then an explicit `cursor`, then
+- **Resume cursor.** `Last-Event-ID` is the event `id`, then an explicit `cursor`, then
   a `cursor`/`id` field inside a JSON payload. The cursor survives pause,
   offline, backgrounding and reconnects.
 - **Backoff.** Exponential from 250 ms with factor 2, capped at

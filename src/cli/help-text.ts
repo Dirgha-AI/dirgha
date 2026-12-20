@@ -42,6 +42,8 @@ Subcommands:
   rules <validate|list|resolve>       Scoped rules in .dirgha/rules
   avatar <list|create|show|...>       Local Avatars: versioned instructions,
                                       role templates, portable export/import
+  release <plan|approve|execute>      Dry-run release plan, risk flags and
+                                      approval-gated tag/push/publish/deploy
   digest [--json] [--fixture|--file]  Engineering Chief of Staff digest: PRs,
                                       runs, approvals, budgets, open questions
   skills <list|show|where|install>    Loadable skill packs + security scan
@@ -59,6 +61,8 @@ cost [today|week|all|ledger] [--json] Token spend from the audit log; ledger
   triage ci <log> [--json] [--stage] Analyze CI failures; stage approval-gated fixups
   agent <send|inbox|read> ...        Durable messages between local sessions
   verify "<goal>" --accept "<cmd>"    Run goal then gate on shell exit 0
+  formal <check|counterexample|apply> Formal verifier: Lean proof tasks and
+                                      approval-gated counterexample drafts
   receipt verify --in <file> [--key <pem>] [--trust-store <json>]
                                       Offline-verify canonical receipts/ledgers
   eval <run|gate|report|replay>      Evaluate suites, gate reports, replay trajectories
@@ -73,6 +77,9 @@ cost [today|week|all|ledger] [--json] Token spend from the audit log; ledger
   update [--check] [--yes]            Check for + install latest @dirgha/code
   telemetry <status|enable|...>      Anonymous usage opt-in (default: OFF)
   savvy <status|enable|disable>      Opt-in Savvy computer-use MCP (default: OFF)
+  browser-qa <run|approve|apply|push>
+                                      Real-browser journey QA, evidence,
+                                      regression tests, approval-gated fixes
   lsp <status|diagnostics|definition|references|code-actions|enable|disable>
                                       Opt-in language-server diagnostics and navigation
   monitor <triage|propose|approve|apply>
@@ -125,15 +132,34 @@ Options:
       --debug-timing                  Print startup/first-draw timing to stderr
       --print                         Non-interactive; text output
       --json                          NDJSON event output
+      --theme <name>                  TUI theme: default, high-contrast-dark,
+                                      high-contrast-light, colorblind-safe,
+                                      monochrome, readable, dark, light, none,
+                                      or a catalogue palette name
+      --plain                         Screen-reader/plain mode: linear, no ANSI,
+                                      no spinner, no alternate screen
+      --clean                         Safe mode: ignore user config, keys,
+                                      memory, hooks, skills; isolated home
+      --offline                       Refuse all network calls (same as
+                                      DIRGHA_OFFLINE=1)
   -h, --help                          This help
+
+Accessibility:
+  NO_COLOR disables ANSI colour; TERM=dumb implies plain mode.
+  --plain (or config screenReaderMode) emits linear ASCII output with
+  [tool]/[error] labels, no animations and no alternate screen.
+  Keyboard: type + Enter sends, /help lists commands, Esc cancels a turn
+  in interactive mode, Ctrl+C twice exits.
 
 Environment:
   DIRGHA_MODEL, DIRGHA_MAX_TURNS, DIRGHA_SHOW_THINKING
   DIRGHA_ANIMATIONS (1|0), DIRGHA_REDUCE_MOTION (1), DIRGHA_DEBUG_TIMING (1)
   DIRGHA_PROFILE, DIRGHA_LOKAHI_MODE, DIRGHA_LOKAHI_MANIFEST, DIRGHA_ARNIKO,
-  DIRGHA_GPU_MARKET, DIRGHA_ORG_POLICY, DIRGHA_SANDBOX_MODE, DIRGHA_LSP,
-  DIRGHA_SANDBOX_NETWORK (allow|deny), DIRGHA_OBSERVABILITY (1 = local spans),
+  DIRGHA_GPU_MARKET, DIRGHA_ORG_POLICY, DIRGHA_SANDBOX_MODE,
+  DIRGHA_SANDBOX_NETWORK (allow|deny), DIRGHA_OFFLINE, DIRGHA_CLEAN,
+  DIRGHA_LSP, DIRGHA_OBSERVABILITY (1 = local spans),
   DIRGHA_OTEL_EXPORTER (file|console), DIRGHA_OTEL_SPANS_FILE
+  NO_COLOR, TERM, DIRGHA_THEME, DIRGHA_PLAIN, DIRGHA_REDUCED_MOTION
   NVIDIA_API_KEY, OPENROUTER_API_KEY, ANTHROPIC_API_KEY, OPENAI_API_KEY,
   GEMINI_API_KEY / GOOGLE_API_KEY
 `;

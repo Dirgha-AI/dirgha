@@ -8,7 +8,7 @@
  * Licensed under the Apache License, Version 2.0.
  */
 import { type Server } from "node:http";
-import { type Ed25519Key, type LabTrustStore } from "../../lab-evidence/src/index.js";
+import { type Ed25519Key, type HmacKey, type LabTrustStore } from "../../lab-evidence/src/index.js";
 import { type ScanLimits } from "./scan.js";
 export interface ConsoleServerOptions extends ScanLimits {
     /** Directory of Lab JSON artifacts to serve. */
@@ -21,6 +21,8 @@ export interface ConsoleServerOptions extends ScanLimits {
     readonly publicKey?: Ed25519Key;
     /** Ed25519 trust store used to verify signed evidence bundles. */
     readonly trustStore?: LabTrustStore;
+    /** Optional HMAC key for verifying hmac-sha256-dev campaign evidence. */
+    readonly hmacKey?: HmacKey;
     /** Explicit development-only opt-in to accept unsigned-dev evidence. Default: false. */
     readonly allowUnsigned?: boolean;
 }

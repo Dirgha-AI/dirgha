@@ -419,7 +419,7 @@ export function InputBox(props: InputBoxProps): React.JSX.Element {
       // Ctrl+C handling — highest priority.
       //   1. If the buffer has text → clear it (don't arm exit).
       //   2. If the buffer is empty → arm exit; second press within 1.5s exits.
-      // This matches the muscle memory most shells / Claude Code use.
+      // This matches the muscle memory most shells / agent CLIs use.
       if (key.ctrl && inputCh === "c") {
         if (props.value.length > 0) {
           props.onChange("");

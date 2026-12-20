@@ -12,11 +12,14 @@ export type DesktopDestination =
   | "extensions"
   | "mcp"
   | "agents"
+  | "tasks"
+  | "wiki"
   | "science"
   | "control-plane"
   | "enterprise"
   | "evidence"
   | "issues"
+  | "notifications"
   | "lanes";
 export type DesktopInspectorTab =
   | "changes"
@@ -24,10 +27,12 @@ export type DesktopInspectorTab =
   | "verify"
   | "artifacts"
   | "browser"
+  | "computer"
   | "tests"
   | "checkpoints"
   | "terminal"
-  | "details";
+  | "details"
+  | "git";
 /** The right side pane's own tabs (T-236); Overview hosts the inspector. */
 export type DesktopSidePaneTab = "overview" | "issues" | "file";
 

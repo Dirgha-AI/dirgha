@@ -2,6 +2,7 @@
   "name": "@dirgha/mobile",
   "version": "2.0.4",
   "private": true,
+  "type": "module",
   "description": "Capacitor 7 native wrapper for the Dirgha Mobile PWA, bundled locally",
   "scripts": {
     "sync": "cap sync",
@@ -10,7 +11,9 @@
     "android": "cap add android && cap sync android",
     "ios": "cap add ios && cap sync ios",
     "open:android": "cap open android",
-    "open:ios": "cap open ios"
+    "open:ios": "cap open ios",
+    "test": "node --test src/approvals/*.test.ts src/push/*.test.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
     "@capacitor/android": "^7.6.9",

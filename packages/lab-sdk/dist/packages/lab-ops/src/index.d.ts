@@ -5,6 +5,7 @@
  */
 export { CalibrationStore, type CalibrationInput } from "./calibration-store.js";
 export { ResourceScheduler, type ReserveResourceInput } from "./resource-scheduler.js";
+export { JobScheduler, type EnqueueJobInput, type JobRecord, type JobState, } from "./job-scheduler.js";
 export { InventoryStore, type InventoryKind, type InventoryRecord, type InventoryReservation, type SampleRegistration, type StockRegistration, } from "./inventory-store.js";
 export { WorkcellRegistry, type WorkcellReady } from "./workcell-registry.js";
 export { TenantRegistry, validateSiteRecord, validateTenantRecord, type InstrumentAssignment, type SiteRecord, type TenantRecord, } from "./tenancy.js";

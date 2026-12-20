@@ -8,10 +8,15 @@
 import type { SlashCommand } from "./types.js";
 
 import { accountCommand } from "./account.js";
+import { agentCommand, agentsCommand } from "./agents.js";
 import { clearCommand } from "./clear.js";
+import { commandsCommand } from "./commands.js";
 import { compactCommand } from "./compact.js";
+import { computerSlashCommand } from "./computer.js";
 import { configCommand } from "./config.js";
+import { connectCommand } from "./connect.js";
 import { costCommand } from "./cost.js";
+import { diffCommand } from "./diff.js";
 import { exitCommand } from "./exit.js";
 import { exportCommand } from "./export.js";
 import { fleetCommand } from "./fleet.js";
@@ -49,6 +54,9 @@ export const builtinSlashCommands: SlashCommand[] = [
   modelsCommand,
   helpCommand,
   clearCommand,
+  agentCommand,
+  agentsCommand,
+  commandsCommand,
   loginCommand,
   setupCommand,
   statusCommand,
@@ -57,6 +65,7 @@ export const builtinSlashCommands: SlashCommand[] = [
   curatorCommand,
   compactCommand,
   costCommand,
+  diffCommand,
   usageCommand,
   modeCommand,
   exitCommand,
@@ -75,10 +84,12 @@ export const builtinSlashCommands: SlashCommand[] = [
   updateCommand,
   upgradeCommand,
   configCommand,
+  connectCommand,
   exportCommand,
   fsCommand,
   mcpCommand,
   voiceSlashCommand,
+  computerSlashCommand,
 ];
 
 // Wire /help so it can introspect the full list without a circular import.
@@ -87,10 +98,16 @@ registerHelpSource(builtinSlashCommands);
 export type { SlashCommand } from "./types.js";
 export {
   accountCommand,
+  agentCommand,
+  agentsCommand,
   clearCommand,
+  commandsCommand,
   compactCommand,
+  computerSlashCommand,
   configCommand,
+  connectCommand,
   costCommand,
+  diffCommand,
   exitCommand,
   exportCommand,
   fleetCommand,
