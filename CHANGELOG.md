@@ -1649,6 +1649,28 @@ and sound alerts. Evidence artifacts live in `docs/validation/evidence/cli/`
   tree, `.git/index`, and `git status` are byte-for-byte unchanged after
   running all scopes.
 - Targeted vitest suites and root `tsc --noEmit` pass.
+- CLI accessibility and themes: named `default`, `high-contrast-light`,
+  `high-contrast-dark`, `colorblind-safe` and `monochrome` themes with
+  semantic colour tokens, selectable via `--theme`, `DIRGHA_THEME` or the
+  `theme` config key; `NO_COLOR` and `TERM=dumb` suppress ANSI colour.
+- Plain / screen-reader mode (`--plain`, `screenReaderMode`,
+  `DIRGHA_PLAIN`, `DIRGHA_SCREEN_READER`, `TERM=dumb`): linear ASCII
+  output with no ANSI escapes, spinner frames, box drawing or alternate
+  screen, and canonical line input for assistive technology.
+- Reduced motion (`reducedMotion`, `DIRGHA_REDUCED_MOTION`) stops spinner
+  frame animation; keyboard hints in interactive mode and `--help`.
+
+### Verified
+
+- WCAG contrast-ratio tests for every named accessibility theme (AAA for
+  high-contrast, AA elsewhere), colour-suppression tests for
+  `NO_COLOR` / `TERM=dumb` / plain mode, and plain-renderer tests asserting
+  no ANSI, braille spinner frames, box drawing or alternate-screen codes.
+
+### Docs
+
+- `docs/CLI-A11Y-THEMES.md` documents themes, colour suppression, plain
+  mode, reduced motion and the keyboard reference.
 
 ## [2.2.3] - 2026-12-19
 

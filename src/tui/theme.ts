@@ -60,7 +60,9 @@ export const lightTheme: Theme = {
 export const defaultTheme: Theme = darkTheme;
 
 export type ThemeName =
-  | 'readable' | 'dark' | 'light' | 'none'
+  | 'default' | 'readable' | 'dark' | 'light' | 'none'
+  | 'high-contrast-light' | 'high-contrast-dark'
+  | 'colorblind-safe' | 'monochrome'
   | 'midnight' | 'ocean' | 'solarized' | 'warm'
   | 'violet-storm' | 'cosmic' | 'nord' | 'ember'
   | 'sakura' | 'obsidian-gold' | 'crimson'
@@ -200,6 +202,58 @@ export const PALETTES: Record<ThemeName, Palette> = {
     ['#0F172A', '#15803D', '#991B1B'],
     ['#5EEAD4', '#A78BFA'],
     '#60A5FA',
+  ),
+  // Default semantic alias — same palette as `readable`, exposed under
+  // the neutral name users expect from `--theme default` / config.
+  default: buildPalette(
+    ['#F3F4F6', '#9CA3AF', '#FCD34D'],
+    ['#22C55E', '#FCD34D', '#F87171'],
+    ['#5EEAD4', '#6B7280', '#9CA3AF', '#5EEAD4', '#1F2937'],
+    '#374151',
+    ['#0F172A', '#15803D', '#991B1B'],
+    ['#5EEAD4', '#A78BFA'],
+    '#60A5FA',
+  ),
+  // WCAG AAA (>= 7:1) on a black terminal background.
+  'high-contrast-dark': buildPalette(
+    ['#FFFFFF', '#E6E6E6', '#FFFF00'],
+    ['#00FF7F', '#FFFF00', '#FF7A7A'],
+    ['#FFFF00', '#E6E6E6', '#FFFFFF', '#FFFF00', '#000000'],
+    '#FFFFFF',
+    ['#000000', '#003300', '#4D0000'],
+    ['#FFFF00', '#FFFFFF'],
+    '#00FFFF',
+  ),
+  // WCAG AAA (>= 7:1) on a white terminal background.
+  'high-contrast-light': buildPalette(
+    ['#000000', '#1A1A1A', '#0000CC'],
+    ['#005A00', '#7A4F00', '#A40000'],
+    ['#0000CC', '#1A1A1A', '#000000', '#0000CC', '#E6E6E6'],
+    '#000000',
+    ['#FFFFFF', '#CCFFCC', '#FFCCCC'],
+    ['#0000CC', '#000000'],
+    '#0000CC',
+  ),
+  // Okabe-Ito blue/orange/yellow palette — status colours stay
+  // distinguishable under the common red/green colour-vision deficiencies.
+  'colorblind-safe': buildPalette(
+    ['#F2F4F7', '#C7CDD6', '#FFB000'],
+    ['#56B4E9', '#F0E442', '#D55E00'],
+    ['#56B4E9', '#C7CDD6', '#F2F4F7', '#FFB000', '#1A222B'],
+    '#8A94A6',
+    ['#0B0F14', '#0E3B52', '#4A2400'],
+    ['#FFB000', '#56B4E9'],
+    '#56B4E9',
+  ),
+  // Achromatic: hierarchy comes from weight/underline/reverse, never hue.
+  monochrome: buildPalette(
+    ['#FFFFFF', '#CCCCCC', '#FFFFFF'],
+    ['#FFFFFF', '#FFFFFF', '#FFFFFF'],
+    ['#FFFFFF', '#CCCCCC', '#FFFFFF', '#FFFFFF', '#333333'],
+    '#CCCCCC',
+    ['#000000', '#1A1A1A', '#1A1A1A'],
+    ['#FFFFFF', '#CCCCCC'],
+    '#FFFFFF',
   ),
   dark: buildPalette(
     ['#E5E7EB', '#9CA3AF', '#F59E0B'],
@@ -412,14 +466,75 @@ export function paletteFor(name: string | undefined): Palette {
 
 /**
  * The 16-ANSI Theme each named theme maps to. `dark`/`light`/`none`
- * use their dedicated escape-code tables; everything else falls back
- * to dark — the visual differentiation lives in the hex palette and
- * is consumed by Ink components that opt into `paletteFor()`.
+ * use their dedicated escape-code tables; the accessibility themes
+ * define their own attribute/colour tables below. Every theme also has
+ * a hex Palette consumed by Ink components that opt into `paletteFor()`.
  */
+const monoTheme: Theme = {
+  userPrompt: '\x1b[1m',      // bold
+  assistant: '',
+  thinking: '\x1b[2m',        // dim
+  tool: '\x1b[4m',            // underline
+  toolError: '\x1b[1;4m',     // bold + underline (no colour)
+  systemNotice: '\x1b[1m',
+  muted: '\x1b[2m',
+  accent: '\x1b[1m',
+  warning: '\x1b[1;4m',
+  danger: '\x1b[1;4m',
+  success: '\x1b[1m',
+};
+
+const highContrastDarkTheme: Theme = {
+  userPrompt: '\x1b[1;93m',   // bold bright yellow
+  assistant: '\x1b[0m',
+  thinking: '\x1b[2;97m',
+  tool: '\x1b[96m',           // bright cyan
+  toolError: '\x1b[1;91m',
+  systemNotice: '\x1b[93m',
+  muted: '\x1b[2;97m',
+  accent: '\x1b[1;93m',
+  warning: '\x1b[93m',
+  danger: '\x1b[1;91m',
+  success: '\x1b[92m',
+};
+
+const highContrastLightTheme: Theme = {
+  userPrompt: '\x1b[1;34m',
+  assistant: '\x1b[0m',
+  thinking: '\x1b[2;30m',
+  tool: '\x1b[4;30m',
+  toolError: '\x1b[1;31m',
+  systemNotice: '\x1b[1;33m',
+  muted: '\x1b[2;30m',
+  accent: '\x1b[1;34m',
+  warning: '\x1b[1;33m',
+  danger: '\x1b[1;31m',
+  success: '\x1b[1;32m',
+};
+
+const colorblindSafeTheme: Theme = {
+  userPrompt: '\x1b[1;33m',
+  assistant: '\x1b[0m',
+  thinking: '\x1b[2;37m',
+  tool: '\x1b[36m',
+  toolError: '\x1b[38;5;208m', // orange, not red/green
+  systemNotice: '\x1b[33m',
+  muted: '\x1b[2m',
+  accent: '\x1b[1;33m',
+  warning: '\x1b[33m',
+  danger: '\x1b[38;5;208m',
+  success: '\x1b[36m',         // sky blue
+};
+
 export const themes: Record<ThemeName, Theme> = {
+  default: darkTheme,
   readable: darkTheme,
   dark: darkTheme,
   light: lightTheme,
+  'high-contrast-light': highContrastLightTheme,
+  'high-contrast-dark': highContrastDarkTheme,
+  'colorblind-safe': colorblindSafeTheme,
+  monochrome: monoTheme,
   none: Object.fromEntries(
     Object.keys(darkTheme).map(k => [k, '']),
   ) as unknown as Theme,
@@ -455,10 +570,64 @@ export function listThemes(): ThemeName[] {
   return Object.keys(themes) as ThemeName[];
 }
 
+export interface ColorEnv {
+  NO_COLOR?: string;
+  TERM?: string;
+  DIRGHA_PLAIN?: string;
+  DIRGHA_SCREEN_READER?: string;
+}
+
+function envTruthy(value: string | undefined): boolean {
+  if (value === undefined) return false;
+  const v = value.trim().toLowerCase();
+  return v === '1' || v === 'true' || v === 'yes' || v === 'on';
+}
+
+/**
+ * Colour is enabled only on a TTY and when the environment has not opted
+ * out. NO_COLOR (any presence), TERM=dumb, and plain/screen-reader mode
+ * all disable ANSI output.
+ */
+export function isColorEnabled(
+  env: ColorEnv | undefined = typeof process !== 'undefined' ? process.env : undefined,
+  isTTY: boolean | undefined = typeof process !== 'undefined' ? Boolean(process.stdout?.isTTY) : false,
+): boolean {
+  if (!env || !isTTY) return false;
+  if (env.NO_COLOR !== undefined) return false;
+  if (env.TERM === 'dumb') return false;
+  if (envTruthy(env.DIRGHA_PLAIN) || envTruthy(env.DIRGHA_SCREEN_READER)) return false;
+  return true;
+}
+
+/** True when the terminal/environment asks for linear, plain output. */
+export function isPlainEnv(
+  env: ColorEnv | undefined = typeof process !== 'undefined' ? process.env : undefined,
+): boolean {
+  if (!env) return false;
+  if (env.TERM === 'dumb') return true;
+  return envTruthy(env.DIRGHA_PLAIN) || envTruthy(env.DIRGHA_SCREEN_READER);
+}
+
+/**
+ * Resolve the theme name actually used for terminal output. Unknown names
+ * keep the historical `dark` fallback; colour suppression always resolves
+ * to `none` so no ANSI token can leak into plain output.
+ */
+export function effectiveThemeName(
+  name: string | undefined,
+  env: ColorEnv | undefined = typeof process !== 'undefined' ? process.env : undefined,
+  isTTY: boolean | undefined = typeof process !== 'undefined' ? Boolean(process.stdout?.isTTY) : false,
+): ThemeName {
+  if (!isColorEnabled(env, isTTY)) return 'none';
+  if (name && Object.hasOwn(themes, name)) return name as ThemeName;
+  return 'dark';
+}
+
 export function style(token: string, text: string): string {
-  // No ANSI off-TTY (pipes, files, agent harnesses) or under NO_COLOR:
-  // captured human output must stay parseable plain text (audit F11).
-  if (typeof process === "undefined" || process.env?.NO_COLOR !== undefined || !process.stdout?.isTTY) {
+  // No ANSI off-TTY (pipes, files, agent harnesses), under NO_COLOR,
+  // TERM=dumb, or plain/screen-reader mode: captured human output must
+  // stay parseable plain text (audit F11).
+  if (typeof process === "undefined" || !isColorEnabled(process.env, Boolean(process.stdout?.isTTY))) {
     return text;
   }
   return `${token}${text}${RESET}`;

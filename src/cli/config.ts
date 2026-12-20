@@ -63,14 +63,20 @@ export interface DirghaConfig {
   /**
    * TUI colour palette. Defaults to 'readable'. Users switch via /theme at
    * runtime; the preference is persisted to ~/.dirgha/config.json.
-   * Accepts the full 20-theme catalogue from `src/tui/theme.ts` (15 native
-   * + 5 ports from gemini-cli).
+   * Accepts every named palette from `src/tui/theme.ts` (native palettes
+   * plus ported palettes), including the accessibility themes
+   * high-contrast-light/dark, colorblind-safe and monochrome.
    */
   theme?:
+    | "default"
     | "readable"
     | "dark"
     | "light"
     | "none"
+    | "high-contrast-light"
+    | "high-contrast-dark"
+    | "colorblind-safe"
+    | "monochrome"
     | "midnight"
     | "ocean"
     | "solarized"
@@ -98,6 +104,17 @@ export interface DirghaConfig {
    * trade-off.
    */
   alternateBuffer?: boolean;
+  /**
+   * Screen-reader / plain mode. When true the CLI emits linear, ASCII-safe
+   * output with no ANSI escapes, no spinner animation and no alternate
+   * screen. Also enabled by `--plain`, DIRGHA_PLAIN=1 or TERM=dumb.
+   */
+  screenReaderMode?: boolean;
+  /**
+   * Suppress animated UI (spinners, blinking/elapsed tickers). Also enabled
+   * by DIRGHA_REDUCED_MOTION=1.
+   */
+  reducedMotion?: boolean;
   /**
    * Sandbox mode for tools that spawn external commands (shell, git).
    * Default `off` = current behaviour, no containment. `auto` and
@@ -298,6 +315,8 @@ export const DEFAULT_CONFIG: DirghaConfig = {
   autoMemory: false,
   animations: true,
   alternateBuffer: false,
+  screenReaderMode: false,
+  reducedMotion: false,
   sandbox: "off",
   sandboxNetworkAllowed: false,
   permissionMode: "default",
@@ -610,6 +629,20 @@ function readEnvOverrides(): Partial<DirghaConfig> {
   if (Object.keys(modOverrides).length > 0) {
     out.modules = modOverrides as ModulesConfig;
   }
+if (process.env.DIRGHA_THEME) {
+    out.theme = process.env.DIRGHA_THEME as DirghaConfig["theme"];
+  }
+  const plainEnv = (process.env.DIRGHA_PLAIN ?? process.env.DIRGHA_SCREEN_READER)?.trim().toLowerCase();
+  if (plainEnv === "1" || plainEnv === "true" || plainEnv === "yes" || plainEnv === "on") {
+    out.screenReaderMode = true;
+  }
+  const motionEnv = process.env.DIRGHA_REDUCED_MOTION?.trim().toLowerCase();
+  if (motionEnv === "1" || motionEnv === "true" || motionEnv === "yes" || motionEnv === "on") {
+    out.reducedMotion = true;
+  }
+  if (process.env.TERM === "dumb") {
+    out.screenReaderMode = true;
+  }
   const lspEnv = process.env.DIRGHA_LSP?.trim().toLowerCase();
   if (lspEnv === "1" || lspEnv === "true" || lspEnv === "yes") {
     out.lsp = { enabled: true };
@@ -700,7 +733,13 @@ function validate(cfg: DirghaConfig): void {
   if (typeof cfg.sandboxNetworkAllowed !== "boolean") {
     cfg.sandboxNetworkAllowed = false;
   }
-if (typeof cfg.autoMemory !== "boolean") {
+if (typeof cfg.screenReaderMode !== "boolean") {
+    cfg.screenReaderMode = false;
+  }
+  if (typeof cfg.reducedMotion !== "boolean") {
+    cfg.reducedMotion = false;
+  }
+  if (typeof cfg.autoMemory !== "boolean") {
     cfg.autoMemory = false;
   }
   if (cfg.roleModels !== undefined) {
