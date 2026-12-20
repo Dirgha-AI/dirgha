@@ -7,15 +7,18 @@
  * `engine_unavailable`, a non-zero exit is `command_failed` carrying the
  * engine's stderr, and a malformed JSON reply is `invalid_response`.
  *
- * CLI contract spoken here (documented in docs/savvy/SURFACES.md):
+ * CLI contract spoken here (Dirgha-AI/savvy `src/savvy/task_cli.py`):
  *   savvy doctor --json                      -> {ok, checks, summary}
  *   savvy task --help                        -> exit 0 when tasks exist
- *   savvy task start --json --intent <s> [--target <t>] [--task-id <id>]
- *   savvy task <status|pause|stop> --json --task <id>
- *   savvy task inject --json --task <id> --text <s>
- *   savvy task respond --json --task <id> --approval <id> --decision <d>
- *   savvy task events --json --task <id> [--after <seq>]
- *   savvy task screenshots --json --task <id>
+ *   savvy task start --goal <s> [--task-id <id>]
+ *   savvy task <status|pause|resume|stop> --task-id <id>
+ *   savvy task inject --task-id <id> --message <s>
+ *   savvy task respond --task-id <id> --request-id <id> --message <s>
+ *   savvy task events --task-id <id> [--after <seq>] [--limit <n>]
+ *   savvy task screenshots --task-id <id>
+ *
+ * The CLI always prints JSON on stdout (no --json flag) and structured errors
+ * `{"error": ..., "code": ...}` on stderr.
  */
 
 import { spawn } from "node:child_process";
@@ -27,6 +30,7 @@ import {
   parseTaskEvent,
   parseTaskScreenshot,
   parseTaskSnapshot,
+  type SavvyErrorCode,
   type SavvyHealth,
   type SavvyTaskClient,
 } from "./contract.js";
@@ -120,6 +124,44 @@ function excerpt(text: string, limit = 400): string {
   return cleaned.length > limit ? `${cleaned.slice(0, limit)}…` : cleaned;
 }
 
+const CLI_ERROR_CODES: ReadonlySet<string> = new Set<SavvyErrorCode>([
+  "unauthorized",
+  "invalid_token_file",
+  "task_not_found",
+  "task_exists",
+  "invalid_transition",
+  "invalid_action",
+  "invalid_request",
+  "invalid_json",
+  "approval_required",
+  "approval_denied",
+  "gate_block",
+  "unknown_request",
+  "request_already_answered",
+  "unsupported_action",
+  "screenshot_unsupported",
+  "not_found",
+  "cancelled",
+]);
+
+function parseCliError(stderr: string): { code: string | null; error: string | null } {
+  const trimmed = stderr.trim();
+  if (!trimmed.startsWith("{")) return { code: null, error: null };
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+      const record = parsed as Record<string, unknown>;
+      return {
+        code: typeof record.code === "string" ? record.code : null,
+        error: typeof record.error === "string" ? record.error : null,
+      };
+    }
+  } catch {
+    // fall through to raw stderr excerpt
+  }
+  return { code: null, error: null };
+}
+
 function requireZero(result: CommandResult, argv: readonly string[]): void {
   if (result.spawnError) {
     throw new SavvyBridgeError(
@@ -134,10 +176,16 @@ function requireZero(result: CommandResult, argv: readonly string[]): void {
     );
   }
   if (result.exitCode !== 0) {
-    const reason = excerpt(result.stderr || result.stdout);
+    const parsed = parseCliError(result.stderr);
+    const detail = parsed.error ?? excerpt(result.stderr || result.stdout);
+    const code: SavvyErrorCode =
+      parsed.code && CLI_ERROR_CODES.has(parsed.code)
+        ? (parsed.code as SavvyErrorCode)
+        : "command_failed";
     throw new SavvyBridgeError(
-      "command_failed",
-      `${argv.join(" ")} exited ${result.exitCode}${reason ? `: ${reason}` : ""}`,
+      code,
+      `${argv.join(" ")} exited ${result.exitCode}${detail ? `: ${detail}` : ""}`,
+      { status: result.exitCode, engineCode: parsed.code ?? undefined },
     );
   }
 }
@@ -169,7 +217,7 @@ export class SavvyProcessAdapter implements SavvyTaskClient {
   }
 
   private async taskOp(verb: string, args: readonly string[]): Promise<ReturnType<typeof parseTaskSnapshot>> {
-    const argv = ["task", verb, "--json", ...args];
+    const argv = ["task", verb, ...args];
     const result = await this.runCli(argv);
     requireZero(result, [this.binary, ...argv]);
     return parseTaskSnapshot(parseJson(result.stdout));
@@ -237,10 +285,8 @@ export class SavvyProcessAdapter implements SavvyTaskClient {
 
   async startTask(input: { intent: string; target?: string; taskId?: string }) {
     const intent = assertText(input.intent, "intent");
-    const args = ["--intent", intent];
-    if (input.target !== undefined) {
-      args.push("--target", assertIdentifier(input.target, "target"));
-    }
+    if (input.target !== undefined) assertIdentifier(input.target, "target");
+    const args = ["--goal", intent];
     if (input.taskId !== undefined) {
       args.push("--task-id", assertIdentifier(input.taskId, "taskId"));
     }
@@ -252,21 +298,21 @@ export class SavvyProcessAdapter implements SavvyTaskClient {
   }
 
   async pause(taskId: string) {
-    return this.taskOp("pause", ["--task", this.taskRef(taskId)]);
+    return this.taskOp("pause", ["--task-id", this.taskRef(taskId)]);
   }
 
   async stop(taskId: string) {
-    return this.taskOp("stop", ["--task", this.taskRef(taskId)]);
+    return this.taskOp("stop", ["--task-id", this.taskRef(taskId)]);
   }
 
   async status(taskId: string) {
-    return this.taskOp("status", ["--task", this.taskRef(taskId)]);
+    return this.taskOp("status", ["--task-id", this.taskRef(taskId)]);
   }
 
   async inject(input: { taskId: string; text: string }) {
     const taskId = this.taskRef(input.taskId);
     const text = assertText(input.text, "text");
-    return this.taskOp("inject", ["--task", taskId, "--text", text]);
+    return this.taskOp("inject", ["--task-id", taskId, "--message", text]);
   }
 
   async respond(input: { taskId: string; approvalId: string; decision: string }) {
@@ -279,43 +325,60 @@ export class SavvyProcessAdapter implements SavvyTaskClient {
       );
     }
     return this.taskOp("respond", [
-      "--task",
+      "--task-id",
       taskId,
-      "--approval",
+      "--request-id",
       approvalId,
-      "--decision",
+      "--message",
       input.decision,
     ]);
   }
 
-  async events(taskId: string, options: { after?: number } = {}) {
+  async events(taskId: string, options: { after?: number; limit?: number } = {}) {
     const id = this.taskRef(taskId);
-    const args = ["--task", id];
+    const args = ["--task-id", id];
     if (typeof options.after === "number" && Number.isFinite(options.after)) {
       args.push("--after", String(Math.trunc(options.after)));
     }
-    const argv = ["task", "events", "--json", ...args];
+    if (typeof options.limit === "number" && Number.isFinite(options.limit)) {
+      args.push("--limit", String(Math.trunc(options.limit)));
+    }
+    const argv = ["task", "events", ...args];
     const result = await this.runCli(argv);
     requireZero(result, [this.binary, ...argv]);
-    const parsed = parseJson(result.stdout) as { events?: unknown };
+    const parsed = parseJson(result.stdout) as { events?: unknown; task_id?: unknown };
     if (!Array.isArray(parsed.events)) {
       throw new SavvyBridgeError("invalid_response", "events reply has no events array");
     }
-    return redactTaskEvents(parsed.events.map((item) => parseTaskEvent(item)));
+    const resolvedTaskId =
+      typeof parsed.task_id === "string" && parsed.task_id.length > 0
+        ? parsed.task_id
+        : id;
+    return redactTaskEvents(
+      parsed.events.map((item) =>
+        parseTaskEvent(item, { taskId: resolvedTaskId }),
+      ),
+    );
   }
 
   async screenshots(taskId: string) {
     const id = this.taskRef(taskId);
-    const argv = ["task", "screenshots", "--json", "--task", id];
+    const argv = ["task", "screenshots", "--task-id", id];
     const result = await this.runCli(argv);
     requireZero(result, [this.binary, ...argv]);
-    const parsed = parseJson(result.stdout) as { screenshots?: unknown };
+    const parsed = parseJson(result.stdout) as { screenshots?: unknown; task_id?: unknown };
     if (!Array.isArray(parsed.screenshots)) {
       throw new SavvyBridgeError(
         "invalid_response",
         "screenshots reply has no screenshots array",
       );
     }
-    return parsed.screenshots.map((item) => parseTaskScreenshot(item));
+    const resolvedTaskId =
+      typeof parsed.task_id === "string" && parsed.task_id.length > 0
+        ? parsed.task_id
+        : id;
+    return parsed.screenshots.map((item) =>
+      parseTaskScreenshot(item, { taskId: resolvedTaskId }),
+    );
   }
 }

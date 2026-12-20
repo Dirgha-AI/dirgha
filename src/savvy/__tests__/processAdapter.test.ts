@@ -59,16 +59,15 @@ describe("SavvyProcessAdapter", () => {
       target: "desktop",
     });
     expect(snapshot.taskId).toBe("t-1");
+    // The engine CLI has `--goal` and no `--target`; the surface target is
+    // validated but not spoofed into an argv flag the engine would reject.
     expect(runner.calls).toEqual([
       [
         "/opt/savvy",
         "task",
         "start",
-        "--json",
-        "--intent",
+        "--goal",
         "open settings; rm -rf / --no-preserve-root",
-        "--target",
-        "desktop",
       ],
     ]);
   });
@@ -77,8 +76,8 @@ describe("SavvyProcessAdapter", () => {
     const runner = new ScriptedRunner();
     for (let i = 0; i < 6; i += 1) runner.reply({ stdout: SNAPSHOT });
     runner
-      .reply({ stdout: JSON.stringify({ events: [] }) })
-      .reply({ stdout: JSON.stringify({ screenshots: [] }) });
+      .reply({ stdout: JSON.stringify({ task_id: "t-1", events: [] }) })
+      .reply({ stdout: JSON.stringify({ task_id: "t-1", screenshots: [] }) });
     const adapter = new SavvyProcessAdapter({ binary: "savvy", runner });
 
     await adapter.status("t-1");
@@ -87,18 +86,18 @@ describe("SavvyProcessAdapter", () => {
     await adapter.inject({ taskId: "t-1", text: "click save" });
     await adapter.respond({ taskId: "t-1", approvalId: "a-1", decision: "approve" });
     await adapter.respond({ taskId: "t-1", approvalId: "a-1", decision: "deny" });
-    await adapter.events("t-1", { after: 7 });
+    await adapter.events("t-1", { after: 7, limit: 5 });
     await adapter.screenshots("t-1");
 
     expect(runner.calls.map((call) => call.slice(1))).toEqual([
-      ["task", "status", "--json", "--task", "t-1"],
-      ["task", "pause", "--json", "--task", "t-1"],
-      ["task", "stop", "--json", "--task", "t-1"],
-      ["task", "inject", "--json", "--task", "t-1", "--text", "click save"],
-      ["task", "respond", "--json", "--task", "t-1", "--approval", "a-1", "--decision", "approve"],
-      ["task", "respond", "--json", "--task", "t-1", "--approval", "a-1", "--decision", "deny"],
-      ["task", "events", "--json", "--task", "t-1", "--after", "7"],
-      ["task", "screenshots", "--json", "--task", "t-1"],
+      ["task", "status", "--task-id", "t-1"],
+      ["task", "pause", "--task-id", "t-1"],
+      ["task", "stop", "--task-id", "t-1"],
+      ["task", "inject", "--task-id", "t-1", "--message", "click save"],
+      ["task", "respond", "--task-id", "t-1", "--request-id", "a-1", "--message", "approve"],
+      ["task", "respond", "--task-id", "t-1", "--request-id", "a-1", "--message", "deny"],
+      ["task", "events", "--task-id", "t-1", "--after", "7", "--limit", "5"],
+      ["task", "screenshots", "--task-id", "t-1"],
     ]);
   });
 
@@ -121,10 +120,10 @@ describe("SavvyProcessAdapter", () => {
       return child;
     }) as unknown as typeof import("node:child_process").spawn;
     const runner = createSpawnRunner(fakeSpawn);
-    const result = await runner.run(["savvy", "task", "stop", "--json", "--task", "a;b"]);
+    const result = await runner.run(["savvy", "task", "stop", "--task-id", "a;b"]);
     expect(result).toEqual({ exitCode: 0, stdout: "ok", stderr: "" });
     expect(calls).toEqual([
-      { command: "savvy", args: ["task", "stop", "--json", "--task", "a;b"], shell: false },
+      { command: "savvy", args: ["task", "stop", "--task-id", "a;b"], shell: false },
     ]);
   });
 
@@ -178,6 +177,28 @@ describe("SavvyProcessAdapter", () => {
     expect((caught as SavvyBridgeError).code).toBe("command_failed");
     expect((caught as SavvyBridgeError).reason).not.toContain("abcdef123456");
     expect((caught as SavvyBridgeError).reason).toContain("exited 2");
+  });
+
+  it("maps the engine's structured stderr error codes", async () => {
+    const runner = new ScriptedRunner().reply({
+      exitCode: 1,
+      stderr: JSON.stringify({ error: "no task 't-1'", code: "task_not_found" }),
+    });
+    const adapter = new SavvyProcessAdapter({ runner });
+    await expect(adapter.status("t-1")).rejects.toMatchObject({
+      code: "task_not_found",
+      engineCode: "task_not_found",
+      status: 1,
+    });
+
+    const unknown = new ScriptedRunner().reply({
+      exitCode: 1,
+      stderr: JSON.stringify({ error: "future refusal", code: "some_future_code" }),
+    });
+    await expect(new SavvyProcessAdapter({ runner: unknown }).status("t-1")).rejects.toMatchObject({
+      code: "command_failed",
+      engineCode: "some_future_code",
+    });
   });
 
   it("fails closed on malformed JSON or unknown phase", async () => {

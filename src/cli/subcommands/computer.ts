@@ -101,12 +101,30 @@ function codeFor(error: unknown): JsonErrorCode {
       case "engine_unavailable":
         return "ENGINE_UNAVAILABLE";
       case "approval_denied":
+      case "gate_block":
         return "APPROVAL_DENIED";
       case "approval_required":
         return "APPROVAL_REQUIRED";
       case "not_found":
+      case "task_not_found":
         return "NOT_FOUND";
+      case "unauthorized":
+      case "invalid_token_file":
+        return "AUTH_REQUIRED";
+      case "conflict":
+      case "invalid_transition":
+      case "task_exists":
+      case "unknown_request":
+      case "request_already_answered":
+        return "CONFLICT";
       case "unsupported":
+      case "invalid_action":
+      case "invalid_request":
+      case "invalid_json":
+      case "invalid_body":
+      case "payload_too_large":
+      case "unsupported_action":
+      case "screenshot_unsupported":
         return "INVALID_ARGUMENT";
       default:
         return "INTERNAL";
@@ -303,6 +321,12 @@ export function createComputerSubcommand(
           if (!latest) {
             throw new SavvyBridgeError("not_found", `no screenshots for task ${taskId}`);
           }
+          if (latest.data.byteLength === 0) {
+            throw new SavvyBridgeError(
+              "screenshot_unsupported",
+              "the task API exposes screenshot artifact metadata only; raw bytes are not available for --out",
+            );
+          }
           writeFileSync(out, latest.data);
         }
         if (json) {
@@ -317,6 +341,12 @@ export function createComputerSubcommand(
                 height: shot.height,
                 capturedAt: shot.capturedAt,
                 bytes: shot.data.byteLength,
+                ...(shot.sha256 ? { sha256: shot.sha256 } : {}),
+                ...(shot.artifactSize !== undefined
+                  ? { artifactSize: shot.artifactSize }
+                  : {}),
+                ...(shot.artifactName ? { artifactName: shot.artifactName } : {}),
+                ...(shot.receiptHash ? { receiptHash: shot.receiptHash } : {}),
                 base64: Buffer.from(shot.data).toString("base64"),
               })),
             }),
@@ -325,8 +355,13 @@ export function createComputerSubcommand(
           stdout.write("(no screenshots)\n");
         } else {
           for (const shot of shots) {
+            const dims = shot.width > 0 && shot.height > 0
+              ? ` ${shot.width}×${shot.height}`
+              : "";
+            const size = shot.artifactSize ?? shot.data.byteLength;
+            const digest = shot.sha256 ? ` sha256=${shot.sha256.slice(0, 12)}` : "";
             stdout.write(
-              `${shot.id} ${shot.width}×${shot.height} ${shot.data.byteLength} B${
+              `${shot.id}${dims} ${size} B${digest}${
                 shot.capturedAt ? ` · ${shot.capturedAt}` : ""
               }\n`,
             );
