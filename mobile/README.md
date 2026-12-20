@@ -77,6 +77,32 @@ npm run open:ios
 Signing material stays in Android Studio / Xcode (or your CI secrets); nothing
 is committed here.
 
+## Observability, GA gates and tests
+
+`src/observability/` holds the release instrumentation, dependency-free and
+transport-agnostic:
+
+- `crash-reporter.ts` — injectable crash/error adapter with consent, PII
+  redaction, bounded breadcrumbs and an event budget. The default sink is
+  honestly unavailable; nothing is sent unless the app injects a sink and the
+  person granted consent.
+- `funnel.ts` — activation funnel counters keyed by opaque session ids (no PII
+  in snapshots).
+- `reliability.ts` / `push-slo.ts` / `rollout.ts` — crash-free (>= 99.5%) and
+  ANR (< 0.5%) gates, push delivery -> ack p95, and staged-rollout decisions
+  that halt on a crash-gate breach.
+
+`src/a11y/` models the accessible label/role tree so TalkBack and Switch
+Access expectations are unit-tested without a device.
+
+```bash
+npm test          # node --test (no extra dependencies)
+npm run typecheck # tsc -p tsconfig.json --noEmit
+```
+
+The full release checklist (Play staging, data safety, privacy, device pass)
+is `docs/GA-CHECKLIST.md` at the repository root.
+
 ## Voice, share and files
 
 `src/` holds the mobile capability layer as framework-free TypeScript with
@@ -104,7 +130,6 @@ Run the mobile checks from the repository root:
 npx vitest run --config mobile/vitest.config.ts
 npx tsc -p mobile/tsconfig.json --noEmit
 ```
-
 ## Notes
 
 - Security hardening: see `docs/SECURITY-HARDENING.md` (cert pinning and
