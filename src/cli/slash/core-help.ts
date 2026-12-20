@@ -24,6 +24,7 @@ export const CORE_REPL_HELP: readonly CoreHelpEntry[] = [
   { names: ["skills"], description: "List skills available for this turn" },
   { names: ["learn"], description: "Distill a reusable skill from this session" },
   { names: ["cost"], description: "Show cumulative usage" },
+  { names: ["diff"], description: "Review diffs (working|branch|last-turn; read-only)" },
   { names: ["login"], description: "Sign in via device-code flow" },
   { names: ["account"], description: "Show billing tier, balance, limits" },
   { names: ["upgrade"], description: "Upgrade to a paid tier" },
