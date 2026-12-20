@@ -257,6 +257,15 @@
   state with no calls and disabled actions. Modules in
   `desktop/src/features/automations/workspace/` stay under 400 lines each.
 
+- **Desktop local session handoff (DESK-15):** "Continue on another device"
+  exports the open Session and workspace metadata as a versioned
+  `dirgha.session-handoff/1` JSON bundle (conversation, model and execution
+  choices, workspace path), copies it to the clipboard or saves it, and
+  validates an arriving bundle before offering a local continuation. Credential-
+  like values are redacted on export and re-checked on import; malformed,
+  oversized, secret-bearing and unknown-version documents fail closed with a
+  named error. Protocol and runtime calls are not involved.
+
 - CLI project knowledge surfaces under `<repo>/.dirgha/`:
   - `dirgha wiki build [--json]` writes a deterministic `.dirgha/wiki/`
     module map, architecture summary (entry points + static import edges),

@@ -61,6 +61,8 @@ export interface CommandContext {
   setFontSize(size: number): void;
   copyText(text: string): void;
   openConfigFile(): void;
+  /** Opens the "Continue on another device" handoff dialog. */
+  openHandoff(): void;
 }
 
 export interface CommandDefinition {
@@ -414,6 +416,16 @@ export const COMMANDS: readonly CommandDefinition[] = [
     },
     when: canCopySession,
     disabledReason: copySessionReason,
+  },
+  {
+    id: "action.handoff-session",
+    title: "Continue on another device",
+    group: "actions",
+    keywords: ["handoff", "another device", "export", "import", "transfer"],
+    run: (context) => context.openHandoff(),
+    when: (context) => Boolean(context.thread && !context.busy),
+    disabledReason: (context) =>
+      context.busy ? busyReason() : sessionReason(),
   },
   {
     id: "action.copy-workspace-path",
