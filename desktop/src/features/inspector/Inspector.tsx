@@ -222,6 +222,9 @@ export function InspectorView({
         ) : null}
         {tab === "files" ? (
           <FilesPanel
+            runtime={runtime}
+            projectId={thread?.projectId ?? null}
+            workspacePath={thread?.workspacePath ?? null}
             onDownload={runtime.downloadFile && thread ? (path) => runtime.downloadFile!(thread.id, path) : undefined}
             trusted={trusted}
             hasActiveTurn={hasActiveTurn}
