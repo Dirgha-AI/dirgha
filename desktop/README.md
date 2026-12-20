@@ -89,8 +89,11 @@ npm run tauri:build   # Build standalone native installer (.msi / .exe)
 
 ## Release builds (Tauri)
 
-Releases are cut from a `desktop-v*` tag by `.github/workflows/release-desktop.yml`.
+Releases are cut from a `desktop-v*` tag by `.github/workflows/desktop-release.yml`.
 The pipeline **fails closed**: a tag build never produces an unsigned installer.
+The full runbook (manifest/update-feed format, exact offline dry-run commands,
+secrets, proven-vs-unproven matrix and gap list) is in
+[`docs/desktop/RELEASE.md`](../docs/desktop/RELEASE.md).
 
 ### Production prerequisites (exact secrets)
 

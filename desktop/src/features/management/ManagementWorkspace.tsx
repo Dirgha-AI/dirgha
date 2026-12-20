@@ -1,3 +1,5 @@
+import { useMemo } from "react";
+
 import type { Project, SkillInfo, Thread } from "../../generated/app-server";
 import type { DesktopDestination } from "../../app/useDesktopUi";
 import type { ClientRuntime } from "../../rpc/contracts";
@@ -11,26 +13,37 @@ import { SciencePanelPage } from "../science/SciencePanelPage";
 import { ControlPlanePage } from "../controlplane/ControlPlanePage";
 import { EnterpriseSurfacesPage } from "../enterprise/EnterpriseSurfacesPage";
 import { EvidencePage } from "../evidence/EvidencePage";
+import { WikiPanelPage } from "../wiki/WikiPanelPage";
+import { createAppServerWikiClient } from "../wiki/wikiClient";
 
 interface ManagementWorkspaceProps {
   destination: DesktopDestination;
   runtime: ClientRuntime;
   project: Project | null;
+  /** The active session; the wiki is read from its workspace. */
+  threadId?: string | null;
   onThreadCreated(thread: Thread): void;
   onOpenThread(threadId: string): void;
   onOpenReview?(): void;
   onCreateSkill(skill: SkillInfo): Promise<void>;
+  onOpenSource?(path: string): void;
 }
 
 export function ManagementWorkspace({
   destination,
   runtime,
   project,
+  threadId = null,
   onThreadCreated,
   onOpenThread,
   onOpenReview,
   onCreateSkill,
+  onOpenSource,
 }: ManagementWorkspaceProps) {
+  const wikiClient = useMemo(
+    () => createAppServerWikiClient({ runtime, threadId }),
+    [runtime, threadId],
+  );
   if (destination === "automations") {
     return (
       <AutomationsPage
@@ -59,6 +72,15 @@ export function ManagementWorkspace({
   }
   if (destination === "agents") {
     return <AgentPanelPage onOpenReview={onOpenReview} />;
+  }
+  if (destination === "wiki") {
+    return (
+      <WikiPanelPage
+        client={wikiClient}
+        projectName={project?.displayName ?? null}
+        onOpenSource={onOpenSource}
+      />
+    );
   }
   if (destination === "science") {
     return <SciencePanelPage />;

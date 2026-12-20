@@ -20,6 +20,7 @@ import {
   Composer,
   type ComposerLaunchIntent,
 } from "./features/execution/Composer";
+import { runtimeAdvertisesSteer } from "./features/execution/queue/queueModel";
 import { DesktopSidebar } from "./features/navigation/DesktopSidebar";
 import { createRuntimeLanesClient } from "./features/lanes/lanesClient";
 import {
@@ -45,6 +46,7 @@ import { useTranscriptMode } from "./features/thread/transcriptMode";
 import { SessionFolderContext } from "./features/thread/sessionFolder";
 import type { SkillInfo, ThreadMode } from "./generated/app-server";
 import type { ClientRuntime } from "./rpc/contracts";
+import { resolveSourcePath } from "./features/wiki/wikiModel";
 import { initI18n } from "./app/i18n";
 import {
   getStartupTimingFile,
@@ -193,6 +195,9 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
     }
   }, [state.runtime.phase]);
   const activeTurn = latestExecutingTurn(state.turns, selectedThread?.id);
+  // Steering a queued message is only offered when the app server says it
+  // takes mid-Turn input; the queue explains the disabled state otherwise.
+  const steerSupported = runtimeAdvertisesSteer(state.runtime.serverInfo);
   const queuedTurns = state.turns
     .filter(
       (turn) =>
@@ -842,7 +847,7 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
                   onPickContextFiles={controller.pickContextFiles}
                   onCommand={runComposerCommand}
                   onSend={controller.sendTurn}
-                  onQueue={controller.queueTurn}
+                  steerSupported={steerSupported}
                   onInterrupt={() => void controller.interrupt()}
                   launchIntent={composerIntent}
                   onLaunchIntentConsumed={() => setComposerIntent(null)}
@@ -876,6 +881,7 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
                 destination={ui.destination}
                 runtime={runtime}
                 project={selectedProject}
+                threadId={selectedThread?.id ?? null}
                 onThreadCreated={controller.registerThread}
                 onOpenThread={(threadId) => {
                   void (async () => {
@@ -885,6 +891,15 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
                   })();
                 }}
                 onCreateSkill={createSkillThread}
+                onOpenSource={(path) => {
+                  const root =
+                    selectedThread?.workspacePath ??
+                    selectedProject?.canonicalPath;
+                  if (!root) return;
+                  void runtime
+                    .openPath(resolveSourcePath(root, path))
+                    .catch(() => undefined);
+                }}
                 onOpenReview={() => {
                   void (async () => {
                     if (await ui.navigateTo("threads")) {

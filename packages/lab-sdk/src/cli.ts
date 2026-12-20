@@ -1,5 +1,6 @@
 /** JSON-only command-line interface for the Dirgha Lab SDK. */
 
+import { readFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import {
   validateCapability,
@@ -53,6 +54,9 @@ import {
   reviewProtocolPack,
   verifyDriverRegistry,
   verifyEvidenceFile,
+  validateElnArchive,
+  verifyElnAuditExport,
+  type AuditExportManifest,
   type DriverConformanceReport,
   type DriverRegistry,
   type OptimizationCampaignRequest,
@@ -66,7 +70,7 @@ export interface CliOutput {
 }
 
 const USAGE = {
-  commands: ["init <dir>", "demo <dir>", "check <workcell.json> [protocol.json]", "compile <workcell.json> <protocol.json>", "simulate <workcell.json> <protocol.json>", "shadow <request.json>", "supervise <request.json>", "assay <request.json>", "campaign <request.json>", "verify <evidence.json> [--public-key <pem|file>] [--trust-store <file>] [--key-id <id>] [--allow-unsigned] [--hmac-key <key>]", "conformance <simulated-liquid-handler|simulated-plate-reader>", "schedule <workcell.json> <plan.json>", "fleet health <registry.json> <health.json>", "fleet calibration <registry.json> <calibration.json> [horizonDays]", "fleet seal <release.json> [--private-key <pem|file>] [--key-id <id>]", "fleet verify <sealed-release.json> [--public-key <pem|file>] [--trust-store <file>] [--key-id <id>]", "fleet rollback <current-release.json> <previous-release.json>", "fleet apply <sealed-release.json> <state.json> [--public-key <pem|file>] [--trust-store <file>] [--key-id <id>]", "fleet restore <backup.json> <state.json>", "bench [generated_for]", "protocols list [family]", "protocols show <protocol_id> [version]", "pack review <manifest.json>", "pack bundle <manifest.json>", "certify <conformance-report.json>", "registry verify <registry.json>"],
+  commands: ["init <dir>", "demo <dir>", "check <workcell.json> [protocol.json]", "compile <workcell.json> <protocol.json>", "simulate <workcell.json> <protocol.json>", "shadow <request.json>", "supervise <request.json>", "assay <request.json>", "campaign <request.json>", "verify <evidence.json> [--public-key <pem|file>] [--trust-store <file>] [--key-id <id>] [--allow-unsigned] [--hmac-key <key>]", "conformance <simulated-liquid-handler|simulated-plate-reader>", "schedule <workcell.json> <plan.json>", "fleet health <registry.json> <health.json>", "fleet calibration <registry.json> <calibration.json> [horizonDays]", "fleet seal <release.json> [--private-key <pem|file>] [--key-id <id>]", "fleet verify <sealed-release.json> [--public-key <pem|file>] [--trust-store <file>] [--key-id <id>]", "fleet rollback <current-release.json> <previous-release.json>", "fleet apply <sealed-release.json> <state.json> [--public-key <pem|file>] [--trust-store <file>] [--key-id <id>]", "fleet restore <backup.json> <state.json>", "bench [generated_for]", "protocols list [family]", "protocols show <protocol_id> [version]", "pack review <manifest.json>", "pack bundle <manifest.json>", "certify <conformance-report.json>", "registry verify <registry.json>", "eln validate <archive.eln> [--allow-unsigned]", "audit verify <audit.jsonl> <audit-manifest.json> [--allow-unsigned]"],
 };
 
 interface ParsedCliOptions {
@@ -424,6 +428,37 @@ export async function runCli(argv: readonly string[], output: CliOutput = consol
         const result = await createProtocolPackSubmission(manifest);
         emit(output, result);
         return result.status === "ready-for-review" ? 0 : 1;
+      }
+      case "eln": {
+        const parsed = parseCliOptions("eln", args, [], ["--allow-unsigned"]);
+        if (parsed.positional.length !== 2 || parsed.positional[0] !== "validate") {
+          throw new LabSdkError("USAGE", "eln expects validate <archive.eln> [--allow-unsigned]");
+        }
+        let bytes: Buffer;
+        try {
+          bytes = await readFile(parsed.positional[1]!);
+        } catch (error) {
+          throw new LabSdkError("FILE_READ_FAILED", `Cannot read ${parsed.positional[1]!}: ${error instanceof Error ? error.message : String(error)}`);
+        }
+        const result = validateElnArchive(new Uint8Array(bytes), { allowUnsigned: parsed.flags.has("--allow-unsigned") });
+        emit(output, result);
+        return result.valid ? 0 : 1;
+      }
+      case "audit": {
+        const parsed = parseCliOptions("audit", args, [], ["--allow-unsigned"]);
+        if (parsed.positional.length !== 3 || parsed.positional[0] !== "verify") {
+          throw new LabSdkError("USAGE", "audit expects verify <audit.jsonl> <audit-manifest.json> [--allow-unsigned]");
+        }
+        let jsonl: string;
+        try {
+          jsonl = await readFile(parsed.positional[1]!, "utf8");
+        } catch (error) {
+          throw new LabSdkError("FILE_READ_FAILED", `Cannot read ${parsed.positional[1]!}: ${error instanceof Error ? error.message : String(error)}`);
+        }
+        const manifest = await readJsonFile(parsed.positional[2]!) as AuditExportManifest;
+        const result = verifyElnAuditExport(jsonl, manifest, { allowUnsigned: parsed.flags.has("--allow-unsigned") });
+        emit(output, result);
+        return result.valid ? 0 : 1;
       }
       case "certify": {
         requireArity(command, args, 1);

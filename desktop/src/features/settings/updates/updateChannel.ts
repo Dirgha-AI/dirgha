@@ -11,6 +11,10 @@
  * - installation never runs without explicit consent.
  */
 
+import {
+  validateReleaseManifest,
+  type ReleaseManifest,
+} from "./releaseManifest";
 import { compareSemver, isNewerVersion, parseSemver } from "./semver";
 
 export type UpdateChannel = "stable" | "beta";
@@ -21,6 +25,8 @@ export interface ReleaseEntry {
   /** 0-100. 100 means the release is fully rolled out. */
   rolloutPercent: number;
   notes?: string | null;
+  /** Verified manifest for releases that came from the manifest feed. */
+  manifest?: ReleaseManifest;
 }
 
 export type ReleaseFetchResult =
@@ -156,6 +162,97 @@ export async function checkForUpdate(
   return release
     ? { ...base, kind: "available", release }
     : { ...base, kind: "up-to-date" };
+}
+
+export type ManifestFetchResult =
+  | { kind: "ok"; body: unknown }
+  | { kind: "offline"; message?: string }
+  | { kind: "error"; message: string };
+
+export interface ManifestUpdateCheckOptions {
+  currentVersion: string;
+  channel: UpdateChannel;
+  installId: string;
+  /** Injected fetcher; tests pass a fake and no network is ever touched. */
+  fetchManifest(): Promise<ManifestFetchResult>;
+}
+
+/**
+ * Manifest-backed update check. The fetched feed is validated first (hashes,
+ * sizes, signatures, channel, downgrade refusal), then handed to the same
+ * channel/rollout/version policy as the plain release feed. Consent still
+ * gates installation through `installUpdate`.
+ */
+export async function checkForUpdateFromManifest(
+  options: ManifestUpdateCheckOptions,
+): Promise<UpdateCheckResult> {
+  const base = {
+    currentVersion: options.currentVersion,
+    channel: options.channel,
+  };
+  if (!parseSemver(options.currentVersion)) {
+    return {
+      ...base,
+      kind: "error",
+      message: `The installed version (${options.currentVersion}) is not a semantic version.`,
+    };
+  }
+  let fetched: ManifestFetchResult;
+  try {
+    fetched = await options.fetchManifest();
+  } catch (cause) {
+    return {
+      ...base,
+      kind: "error",
+      message: cause instanceof Error ? cause.message : String(cause),
+    };
+  }
+  if (fetched.kind === "offline") {
+    return {
+      ...base,
+      kind: "offline",
+      message:
+        fetched.message ??
+        "The update service is unreachable. Check your connection and try again.",
+    };
+  }
+  if (fetched.kind === "error") {
+    return { ...base, kind: "error", message: fetched.message };
+  }
+  const validation = validateReleaseManifest(fetched.body, {
+    currentVersion: options.currentVersion,
+  });
+  if (!validation.ok) {
+    const detail = validation.issues
+      .map((issue) => `${issue.field || "manifest"}: ${issue.message}`)
+      .join("; ");
+    return {
+      ...base,
+      kind: "error",
+      message: `The release manifest was rejected: ${detail}`,
+    };
+  }
+  const manifest = validation.manifest;
+  if (!channelAccepts(options.channel, manifest.channel)) {
+    return {
+      ...base,
+      kind: "error",
+      message: `The release manifest targets the ${manifest.channel} channel, which a ${options.channel} installation does not accept.`,
+    };
+  }
+  const release: ReleaseEntry = {
+    version: manifest.version,
+    channel: manifest.channel,
+    rolloutPercent: 100,
+    notes: manifest.notesUrl,
+    manifest,
+  };
+  return checkForUpdate({
+    currentVersion: options.currentVersion,
+    channel: options.channel,
+    installId: options.installId,
+    fetchReleases: async () => ({ kind: "ok", releases: [release] }),
+  });
 }
 
 export type UpdateConsent = "accepted" | "declined" | "pending";

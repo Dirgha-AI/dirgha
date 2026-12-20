@@ -12,6 +12,7 @@ export type DesktopDestination =
   | "extensions"
   | "mcp"
   | "agents"
+  | "wiki"
   | "science"
   | "control-plane"
   | "enterprise"

@@ -13,6 +13,7 @@ import { isAbsolute, relative, resolve } from "node:path";
 import { verifyCampaignBundle, } from "../../lab-evidence/src/index.js";
 import { renderConsolePage } from "./page.js";
 import { resolveArtifactPath } from "./paths.js";
+import { buildReportView } from "./report.js";
 import { buildInventory, resolveScanLimits, scanArtifacts } from "./scan.js";
 import { CONSOLE_NAME, CONSOLE_VERSION } from "./version.js";
 const LOOPBACK_HOSTS = ["127.0.0.1", "::1"];
@@ -147,6 +148,32 @@ function respondEvidence(response, url, context) {
         errors: verification.errors,
     });
 }
+function respondReport(response, url, context) {
+    const resolution = resolveArtifactPath(url.searchParams.get("path"));
+    if (!resolution.ok) {
+        sendPathError(response, resolution);
+        return;
+    }
+    const artifact = findArtifact(context.root, context.limits, resolution.path);
+    if (artifact === null) {
+        sendJson(response, 404, errorPayload("not_found", "No recognized Lab artifact at that path."));
+        return;
+    }
+    const read = readArtifact(context.root, artifact);
+    if (!read.ok) {
+        sendJson(response, 404, errorPayload("not_found", "The artifact could not be read as JSON."));
+        return;
+    }
+    const verification = artifact.category === "campaign-bundle" ? verifyCampaignBundle(read.value, context.verification) : null;
+    const report = buildReportView(artifact, read.value, verification);
+    sendJson(response, 200, {
+        ok: true,
+        path: artifact.path,
+        category: artifact.category,
+        schema: artifact.schema,
+        report,
+    });
+}
 function route(request, response, context) {
     if (!isLoopbackHostHeader(request.headers.host)) {
         sendJson(response, 403, errorPayload("forbidden_host", "The Lab console only answers requests addressed to loopback."));
@@ -179,6 +206,9 @@ function route(request, response, context) {
             return;
         case "/api/evidence":
             respondEvidence(response, url, context);
+            return;
+        case "/api/report":
+            respondReport(response, url, context);
             return;
         default:
             sendJson(response, 404, errorPayload("not_found", `Unknown route: ${url.pathname}`));
@@ -242,6 +272,7 @@ export async function createConsoleServer(options) {
         verification: {
             ...(options.publicKey === undefined ? {} : { publicKey: options.publicKey }),
             ...(options.trustStore === undefined ? {} : { trustStore: options.trustStore }),
+            ...(options.hmacKey === undefined ? {} : { hmacKey: options.hmacKey }),
             allowUnsigned: options.allowUnsigned === true,
         },
     };
