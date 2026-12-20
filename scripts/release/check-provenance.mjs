@@ -22,6 +22,8 @@
  *   node scripts/release/check-provenance.mjs [options]
  *     --root <dir>          project root (default: repository root)
  *     --allowlist <file>    allowlist JSON (default: scripts/release/licence-allowlist.json)
+ *     --evidence <file>     licence evidence ledger (default: scripts/release/licence-evidence.json)
+ *     --no-evidence         ignore the evidence ledger (fail closed on unknowns)
  *     --format <fmt>        markdown (default) | json | summary
  *     --sbom <file>         write CycloneDX-ish JSON SBOM to file
  *     --markdown <file>     write Markdown inventory table to file
@@ -30,8 +32,16 @@
  *
  * Cargo.lock carries no licence metadata. Local workspace crates resolve from
  * their Cargo.toml; registry crates resolve offline from an already-populated
- * CARGO_HOME/registry/src cache if present. If neither is available the
- * licence is recorded as unknown (fail-closed) — no network is ever used.
+ * CARGO_HOME/registry/src cache if present. If neither is available the licence
+ * is recorded as unknown (fail-closed) — no network is ever used.
+ *
+ * Licences that no local source can supply are resolved from the committed
+ * evidence ledger (default `scripts/release/licence-evidence.json`), which
+ * records, per component, the licence, the raw registry answer, the URL it was
+ * read from, and the retrieval date. The ledger is produced by
+ * `scripts/release/resolve-licences.mjs`; this script only reads it. A ledger
+ * entry without an evidence URL is rejected, and an entry never overrides a
+ * licence the lockfile already states.
  */
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -42,6 +52,7 @@ import { fileURLToPath } from "node:url";
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(SCRIPT_DIR, "..", "..");
 export const DEFAULT_ALLOWLIST = path.join(SCRIPT_DIR, "licence-allowlist.json");
+export const DEFAULT_EVIDENCE = path.join(SCRIPT_DIR, "licence-evidence.json");
 const TOOL_VERSION = "1.0.0";
 
 // ---------------------------------------------------------------------------
@@ -79,6 +90,14 @@ const PERMISSIVE_IDS = new Map(
     "Artistic-2.0",
     "AFL-3.0",
     "CC-BY-SA-3.0",
+    // Standard SPDX ids that are permissive but rarely seen in lockfiles:
+    // CDLA-Permissive-2.0 is a data licence with attribution duties only (used
+    // by the bundled CA-root set); CNRI-Python is the permissive Python 1.6
+    // heritage licence carried by CPython-derived test code. Both are listed by
+    // SPDX and impose no copyleft, so they classify as permissive rather than
+    // being pushed through the allowlist as if they were exceptions.
+    "CDLA-Permissive-2.0",
+    "CNRI-Python",
   ].map((id) => [id.toLowerCase(), id]),
 );
 
@@ -658,19 +677,111 @@ function matchAllowlist(component, entries) {
 }
 
 // ---------------------------------------------------------------------------
+// Licence evidence ledger
+// ---------------------------------------------------------------------------
+
+/**
+ * Loads the committed licence evidence ledger.
+ *
+ * Every row must name the ecosystem, component, version, licence and the URL
+ * the licence was read from. Rows missing any of those are reported as
+ * problems rather than applied: the ledger exists to make an offline
+ * resolution auditable, not to assert licences by assertion.
+ */
+export function loadEvidence(file) {
+  if (!file || !fs.existsSync(file)) return { entries: [], problems: [], present: false, byKey: new Map() };
+  const text = readText(file);
+  if (typeof text !== "string") {
+    return { entries: [], problems: [`evidence ledger unreadable: ${text.error}`], present: true, byKey: new Map() };
+  }
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch (err) {
+    return {
+      entries: [],
+      problems: [`evidence ledger is not valid JSON: ${err instanceof Error ? err.message : String(err)}`],
+      present: true,
+      byKey: new Map(),
+    };
+  }
+  const list = Array.isArray(data) ? data : data && Array.isArray(data.entries) ? data.entries : null;
+  if (!list) {
+    return {
+      entries: [],
+      problems: ['evidence ledger must be a JSON array or { "entries": [...] }'],
+      present: true,
+      byKey: new Map(),
+    };
+  }
+  const entries = [];
+  const problems = [];
+  const byKey = new Map();
+  list.forEach((raw, i) => {
+    const row = raw && typeof raw === "object" ? raw : {};
+    const ecosystem = typeof row.ecosystem === "string" ? row.ecosystem.trim() : "";
+    const name = typeof row.name === "string" ? row.name.trim() : "";
+    const version = typeof row.version === "string" ? row.version.trim() : "";
+    const license = typeof row.license === "string" ? row.license.trim() : "";
+    const evidence = typeof row.evidence === "string" ? row.evidence.trim() : "";
+    const missing = [
+      ecosystem ? "" : "ecosystem",
+      name ? "" : "name",
+      version ? "" : "version",
+      license ? "" : "license",
+      evidence ? "" : "evidence URL",
+    ].filter(Boolean);
+    if (missing.length > 0) {
+      problems.push(`evidence row ${i + 1} (${name || "unnamed"}): missing ${missing.join(", ")}`);
+      return;
+    }
+    if (!/^https?:\/\//.test(evidence)) {
+      problems.push(`evidence row ${i + 1} (${name}): evidence must be an http(s) URL`);
+      return;
+    }
+    const entry = {
+      ecosystem,
+      name,
+      version,
+      license,
+      evidence,
+      raw: typeof row.raw === "string" ? row.raw.trim() : "",
+      retrieved: typeof row.retrieved === "string" ? row.retrieved.trim() : "",
+    };
+    entries.push(entry);
+    byKey.set(evidenceKey(ecosystem, name, version), entry);
+  });
+  return { entries, problems, present: true, byKey };
+}
+
+function evidenceKey(ecosystem, name, version) {
+  return `${ecosystem}\u0000${name.toLowerCase()}\u0000${version}`;
+}
+
+/** Finds ledger evidence for a component, or null. Exact ecosystem+name+version only. */
+function matchEvidence(component, evidence) {
+  if (!evidence || !evidence.byKey || evidence.byKey.size === 0) return null;
+  return evidence.byKey.get(evidenceKey(component.ecosystem, component.name, component.version)) ?? null;
+}
+
+// ---------------------------------------------------------------------------
 // Analysis
 // ---------------------------------------------------------------------------
 
-export function analyzeProject({ root = REPO_ROOT, allowlistPath = null } = {}) {
+export function analyzeProject({ root = REPO_ROOT, allowlistPath = null, evidencePath = null } = {}) {
   const resolvedRoot = path.resolve(root);
   const effectiveAllowlist =
     allowlistPath === null ? path.join(resolvedRoot, "scripts", "release", "licence-allowlist.json") : allowlistPath;
+  const effectiveEvidence =
+    evidencePath === null ? path.join(resolvedRoot, "scripts", "release", "licence-evidence.json") : evidencePath;
   const allowlist = loadAllowlist(effectiveAllowlist);
+  const evidence = effectiveEvidence === "" ? { entries: [], problems: [], present: false, byKey: new Map() } : loadEvidence(effectiveEvidence);
   const sources = discoverSources(resolvedRoot);
   const sourceReports = [];
   const missing = [];
   const allComponents = [];
-  const problems = [...allowlist.problems];
+  const problems = [...allowlist.problems, ...evidence.problems];
+  let evidenceApplied = 0;
 
   for (const { path: rel, kind } of sources) {
     const abs = path.join(resolvedRoot, rel);
@@ -697,15 +808,31 @@ export function analyzeProject({ root = REPO_ROOT, allowlistPath = null } = {}) 
       note: parsed.note || "",
     });
     for (const comp of parsed.components) {
-      const classified = classifyLicence(comp.license);
-      const allow = classified.category === "permissive" ? null : matchAllowlist(comp, allowlist.entries);
+      let resolved = comp;
+      const stated = classifyLicence(comp.license);
+      // Evidence only fills gaps in the metadata: a licence the lockfile already
+      // states is never overridden, so a GPL component cannot be "resolved" into
+      // a permissive one by editing the ledger.
+      if (stated.category === "unknown") {
+        const found = matchEvidence(comp, evidence);
+        if (found) {
+          evidenceApplied += 1;
+          resolved = {
+            ...comp,
+            license: found.license,
+            resolvedFrom: `licence evidence: ${found.evidence}`,
+          };
+        }
+      }
+      const classified = classifyLicence(resolved.license);
+      const allow = classified.category === "permissive" ? null : matchAllowlist(resolved, allowlist.entries);
       let status;
       if (classified.category === "permissive") status = "permissive";
       else if (allow) status = "allowlisted";
       else status = "blocked";
       allComponents.push({
-        ...comp,
-        license: comp.license || "",
+        ...resolved,
+        license: resolved.license || "",
         expression: classified.expression,
         classification: classified.category,
         status,
@@ -764,6 +891,11 @@ export function analyzeProject({ root = REPO_ROOT, allowlistPath = null } = {}) 
       present: allowlist.present,
       entries: allowlist.entries.length,
       problems: allowlist.problems,
+    },
+    evidence: {
+      present: evidence.present,
+      entries: evidence.entries.length,
+      applied: evidenceApplied,
     },
     sources: sourceReports,
     missingLockfiles: missing,
@@ -906,12 +1038,14 @@ export function renderProvenanceDoc(result) {
   const referenceOnly = result.components.filter((c) => c.classification === "reference-only");
   const unknown = result.components.filter((c) => c.classification === "unknown");
   const permissive = result.components.filter((c) => c.classification === "permissive");
+  const fromEvidence = result.components.filter((c) => (c.resolvedFrom || "").startsWith("licence evidence: "));
   const lines = [
     "# Dependency provenance and licence summary",
     "",
     "Generated by `node scripts/release/check-provenance.mjs --provenance docs/release/PROVENANCE.md`.",
-    "The script is deterministic and offline: it reads the committed lockfiles",
-    "and any already-populated local Cargo registry cache, never the network.",
+    "The script is deterministic and offline: it reads the committed lockfiles,",
+    "the committed licence evidence ledger, and any already-populated local Cargo",
+    "registry cache, never the network.",
     "Full machine-readable output is the CycloneDX-ish SBOM produced with",
     "`--sbom <file>` or `--format json` (attach it to the release; it is not",
     "committed).",
@@ -921,6 +1055,10 @@ export function renderProvenanceDoc(result) {
     "LGPL/SSPL are reference-only and unknown/missing licences fail closed.",
     "A non-permissive component passes only when listed in",
     "`scripts/release/licence-allowlist.json` with a written rationale.",
+    "Licence metadata that no local lockfile or registry cache can supply is",
+    "resolved from the committed evidence ledger",
+    "`scripts/release/licence-evidence.json` (registry URL and retrieval date per",
+    "component), so the gate stays offline without guessing.",
     "",
     "## Current scan",
     "",
@@ -928,6 +1066,7 @@ export function renderProvenanceDoc(result) {
     `- Permissive: **${result.counts.permissive}**`,
     `- Reference-only: **${result.counts["reference-only"]}** (allowlisted ${referenceOnly.filter((c) => c.status === "allowlisted").length}, blocked ${referenceOnly.filter((c) => c.status === "blocked").length})`,
     `- Unknown/missing licence: **${result.counts.unknown}** (allowlisted ${unknown.filter((c) => c.status === "allowlisted").length}, blocked ${unknown.filter((c) => c.status === "blocked").length})`,
+    `- Licence evidence ledger: **${result.evidence?.entries ?? 0}** entr(ies), applied to ${result.evidence?.applied ?? 0} component(s)`,
     `- Gate result: **${result.counts.blocked === 0 && result.problems.length === 0 ? "PASS" : "FAIL"}** (${result.counts.blocked} blocked component(s), ${result.problems.length} problem(s))`,
     "",
     "## Sources",
@@ -994,6 +1133,27 @@ export function renderProvenanceDoc(result) {
     lines.push("");
   }
   lines.push(
+    "## Resolved from committed licence evidence",
+    "",
+    "These components carried no licence metadata in any lockfile or local",
+    "registry cache. Their licence is taken from",
+    "`scripts/release/licence-evidence.json`, which records the registry URL and",
+    "retrieval date for each. Re-run `node scripts/release/resolve-licences.mjs`",
+    "after a lockfile change; unresolved components stay blocked.",
+    "",
+  );
+  if (fromEvidence.length === 0) {
+    lines.push("None.", "");
+  } else {
+    lines.push("| Component | Version | Licence | Evidence |", "|---|---|---|---|");
+    for (const comp of fromEvidence) {
+      lines.push(
+        `| ${cell(comp.name)} | ${cell(comp.version)} | ${cell(comp.license)} | ${cell((comp.resolvedFrom || "").replace(/^licence evidence: /, ""))} |`,
+      );
+    }
+    lines.push("");
+  }
+  lines.push(
     "## Allowlist",
     "",
     "`scripts/release/licence-allowlist.json` holds explicit exceptions. Each",
@@ -1047,6 +1207,8 @@ export function renderProvenanceDoc(result) {
 const USAGE = `Usage: node scripts/release/check-provenance.mjs [options]
   --root <dir>          project root (default: repository root)
   --allowlist <file>    allowlist JSON (default: scripts/release/licence-allowlist.json)
+  --evidence <file>     licence evidence ledger (default: scripts/release/licence-evidence.json)
+  --no-evidence         ignore the evidence ledger (fail closed on unknowns)
   --format <fmt>        markdown (default) | json | summary
   --sbom <file>         write CycloneDX-ish JSON SBOM to file
   --markdown <file>     write Markdown inventory table to file
@@ -1060,6 +1222,7 @@ function parseArgs(argv) {
   const args = {
     root: REPO_ROOT,
     allowlistPath: null,
+    evidencePath: null,
     format: "markdown",
     sbom: null,
     markdown: null,
@@ -1069,11 +1232,22 @@ function parseArgs(argv) {
     const arg = argv[i];
     if (arg === "--help" || arg === "-h") {
       args.help = true;
-    } else if (arg === "--root" || arg === "--allowlist" || arg === "--format" || arg === "--sbom" || arg === "--markdown" || arg === "--provenance") {
+    } else if (arg === "--no-evidence") {
+      args.evidencePath = "";
+    } else if (
+      arg === "--root" ||
+      arg === "--allowlist" ||
+      arg === "--evidence" ||
+      arg === "--format" ||
+      arg === "--sbom" ||
+      arg === "--markdown" ||
+      arg === "--provenance"
+    ) {
       const value = argv[++i];
       if (value === undefined) throw new Error(`${arg} requires a value`);
       if (arg === "--root") args.root = path.resolve(value);
       else if (arg === "--allowlist") args.allowlistPath = path.resolve(value);
+      else if (arg === "--evidence") args.evidencePath = path.resolve(value);
       else if (arg === "--format") args.format = value;
       else if (arg === "--sbom") args.sbom = path.resolve(value);
       else if (arg === "--markdown") args.markdown = path.resolve(value);
@@ -1100,7 +1274,7 @@ function main(argv) {
     console.log(USAGE);
     return 0;
   }
-  const result = analyzeProject({ root: args.root, allowlistPath: args.allowlistPath });
+  const result = analyzeProject({ root: args.root, allowlistPath: args.allowlistPath, evidencePath: args.evidencePath });
   const sbom = toSbom(result);
   if (args.sbom) {
     fs.mkdirSync(path.dirname(args.sbom), { recursive: true });

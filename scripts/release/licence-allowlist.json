@@ -1,1 +1,107 @@
-[]
+[
+  {
+    "name": "pyinstaller",
+    "version": "6.21.0",
+    "license": "GPL-2.0-or-later",
+    "source": "desktop/sidecar-requirements.lock",
+    "rationale": "Build tool only, not linked into Dirgha code and not imported at runtime: PyInstaller freezes the desktop sidecar into a onedir bundle (desktop/scripts/build-sidecar.py) and is listed as build-only in desktop/scripts/audit-licenses.py. Its COPYING.txt grants a Bootloader Exception: unlimited permission to link or embed the compiled bootloader and related files into combinations with other programs and to distribute those combinations without restriction from those files; we run it unmodified at the pinned version and publish our own source. The stricter reading (plain GPL-2.0-or-later) is recorded deliberately. Licence and exception text: https://pypi.org/pypi/pyinstaller/6.21.0/json and https://files.pythonhosted.org/packages/d5/4d/ec706c3fcf39e26888c35b39615ff4d5865d184069666c47492cff1fbe50/pyinstaller-6.21.0.tar.gz (COPYING.txt)."
+  },
+  {
+    "name": "@img/sharp-libvips-darwin-arm64",
+    "version": "1.3.4",
+    "license": "LGPL-3.0-or-later",
+    "source": "package-lock.json",
+    "rationale": "Optional transitive dependency, not distributed by Dirgha (darwin-arm64 libvips binary). Reached only through root optionalDependencies: @xenova/transformers (local text embeddings) and kokoro-js -> @huggingface/transformers (local TTS) each declare sharp as an OPTIONAL dependency, and sharp itself is Apache-2.0; no file under src/, bin/ or packages/ imports sharp, and both call sites degrade when the optional package is absent. Verified not shipped in any Dirgha artifact: npm pack --dry-run on the published package emits 856 files, 0 node_modules entries and 0 sharp/libvips entries (package.json files allowlist plus no bundleDependencies), and desktop/package-lock.json contains zero reference-only components, so the desktop installers carry no libvips. When an end user installs optional dependencies for their own platform, npm fetches the unmodified libvips binary from the public registry under its own licence (relinking path intact); omitting optional dependencies removes it entirely. Licence text: https://registry.npmjs.org/@img/sharp-libvips-darwin-arm64/1.3.4."
+  },
+  {
+    "name": "@img/sharp-libvips-darwin-x64",
+    "version": "1.3.4",
+    "license": "LGPL-3.0-or-later",
+    "source": "package-lock.json",
+    "rationale": "Optional transitive dependency, not distributed by Dirgha (darwin-x64 libvips binary). Reached only through root optionalDependencies: @xenova/transformers (local text embeddings) and kokoro-js -> @huggingface/transformers (local TTS) each declare sharp as an OPTIONAL dependency, and sharp itself is Apache-2.0; no file under src/, bin/ or packages/ imports sharp, and both call sites degrade when the optional package is absent. Verified not shipped in any Dirgha artifact: npm pack --dry-run on the published package emits 856 files, 0 node_modules entries and 0 sharp/libvips entries (package.json files allowlist plus no bundleDependencies), and desktop/package-lock.json contains zero reference-only components, so the desktop installers carry no libvips. When an end user installs optional dependencies for their own platform, npm fetches the unmodified libvips binary from the public registry under its own licence (relinking path intact); omitting optional dependencies removes it entirely. Licence text: https://registry.npmjs.org/@img/sharp-libvips-darwin-x64/1.3.4."
+  },
+  {
+    "name": "@img/sharp-libvips-linux-arm",
+    "version": "1.3.4",
+    "license": "LGPL-3.0-or-later",
+    "source": "package-lock.json",
+    "rationale": "Optional transitive dependency, not distributed by Dirgha (linux-arm libvips binary). Reached only through root optionalDependencies: @xenova/transformers (local text embeddings) and kokoro-js -> @huggingface/transformers (local TTS) each declare sharp as an OPTIONAL dependency, and sharp itself is Apache-2.0; no file under src/, bin/ or packages/ imports sharp, and both call sites degrade when the optional package is absent. Verified not shipped in any Dirgha artifact: npm pack --dry-run on the published package emits 856 files, 0 node_modules entries and 0 sharp/libvips entries (package.json files allowlist plus no bundleDependencies), and desktop/package-lock.json contains zero reference-only components, so the desktop installers carry no libvips. When an end user installs optional dependencies for their own platform, npm fetches the unmodified libvips binary from the public registry under its own licence (relinking path intact); omitting optional dependencies removes it entirely. Licence text: https://registry.npmjs.org/@img/sharp-libvips-linux-arm/1.3.4."
+  },
+  {
+    "name": "@img/sharp-libvips-linux-arm64",
+    "version": "1.3.4",
+    "license": "LGPL-3.0-or-later",
+    "source": "package-lock.json",
+    "rationale": "Optional transitive dependency, not distributed by Dirgha (linux-arm64 libvips binary). Reached only through root optionalDependencies: @xenova/transformers (local text embeddings) and kokoro-js -> @huggingface/transformers (local TTS) each declare sharp as an OPTIONAL dependency, and sharp itself is Apache-2.0; no file under src/, bin/ or packages/ imports sharp, and both call sites degrade when the optional package is absent. Verified not shipped in any Dirgha artifact: npm pack --dry-run on the published package emits 856 files, 0 node_modules entries and 0 sharp/libvips entries (package.json files allowlist plus no bundleDependencies), and desktop/package-lock.json contains zero reference-only components, so the desktop installers carry no libvips. When an end user installs optional dependencies for their own platform, npm fetches the unmodified libvips binary from the public registry under its own licence (relinking path intact); omitting optional dependencies removes it entirely. Licence text: https://registry.npmjs.org/@img/sharp-libvips-linux-arm64/1.3.4."
+  },
+  {
+    "name": "@img/sharp-libvips-linux-ppc64",
+    "version": "1.3.4",
+    "license": "LGPL-3.0-or-later",
+    "source": "package-lock.json",
+    "rationale": "Optional transitive dependency, not distributed by Dirgha (linux-ppc64 libvips binary). Reached only through root optionalDependencies: @xenova/transformers (local text embeddings) and kokoro-js -> @huggingface/transformers (local TTS) each declare sharp as an OPTIONAL dependency, and sharp itself is Apache-2.0; no file under src/, bin/ or packages/ imports sharp, and both call sites degrade when the optional package is absent. Verified not shipped in any Dirgha artifact: npm pack --dry-run on the published package emits 856 files, 0 node_modules entries and 0 sharp/libvips entries (package.json files allowlist plus no bundleDependencies), and desktop/package-lock.json contains zero reference-only components, so the desktop installers carry no libvips. When an end user installs optional dependencies for their own platform, npm fetches the unmodified libvips binary from the public registry under its own licence (relinking path intact); omitting optional dependencies removes it entirely. Licence text: https://registry.npmjs.org/@img/sharp-libvips-linux-ppc64/1.3.4."
+  },
+  {
+    "name": "@img/sharp-libvips-linux-riscv64",
+    "version": "1.3.4",
+    "license": "LGPL-3.0-or-later",
+    "source": "package-lock.json",
+    "rationale": "Optional transitive dependency, not distributed by Dirgha (linux-riscv64 libvips binary). Reached only through root optionalDependencies: @xenova/transformers (local text embeddings) and kokoro-js -> @huggingface/transformers (local TTS) each declare sharp as an OPTIONAL dependency, and sharp itself is Apache-2.0; no file under src/, bin/ or packages/ imports sharp, and both call sites degrade when the optional package is absent. Verified not shipped in any Dirgha artifact: npm pack --dry-run on the published package emits 856 files, 0 node_modules entries and 0 sharp/libvips entries (package.json files allowlist plus no bundleDependencies), and desktop/package-lock.json contains zero reference-only components, so the desktop installers carry no libvips. When an end user installs optional dependencies for their own platform, npm fetches the unmodified libvips binary from the public registry under its own licence (relinking path intact); omitting optional dependencies removes it entirely. Licence text: https://registry.npmjs.org/@img/sharp-libvips-linux-riscv64/1.3.4."
+  },
+  {
+    "name": "@img/sharp-libvips-linux-s390x",
+    "version": "1.3.4",
+    "license": "LGPL-3.0-or-later",
+    "source": "package-lock.json",
+    "rationale": "Optional transitive dependency, not distributed by Dirgha (linux-s390x libvips binary). Reached only through root optionalDependencies: @xenova/transformers (local text embeddings) and kokoro-js -> @huggingface/transformers (local TTS) each declare sharp as an OPTIONAL dependency, and sharp itself is Apache-2.0; no file under src/, bin/ or packages/ imports sharp, and both call sites degrade when the optional package is absent. Verified not shipped in any Dirgha artifact: npm pack --dry-run on the published package emits 856 files, 0 node_modules entries and 0 sharp/libvips entries (package.json files allowlist plus no bundleDependencies), and desktop/package-lock.json contains zero reference-only components, so the desktop installers carry no libvips. When an end user installs optional dependencies for their own platform, npm fetches the unmodified libvips binary from the public registry under its own licence (relinking path intact); omitting optional dependencies removes it entirely. Licence text: https://registry.npmjs.org/@img/sharp-libvips-linux-s390x/1.3.4."
+  },
+  {
+    "name": "@img/sharp-libvips-linux-x64",
+    "version": "1.3.4",
+    "license": "LGPL-3.0-or-later",
+    "source": "package-lock.json",
+    "rationale": "Optional transitive dependency, not distributed by Dirgha (linux-x64 libvips binary). Reached only through root optionalDependencies: @xenova/transformers (local text embeddings) and kokoro-js -> @huggingface/transformers (local TTS) each declare sharp as an OPTIONAL dependency, and sharp itself is Apache-2.0; no file under src/, bin/ or packages/ imports sharp, and both call sites degrade when the optional package is absent. Verified not shipped in any Dirgha artifact: npm pack --dry-run on the published package emits 856 files, 0 node_modules entries and 0 sharp/libvips entries (package.json files allowlist plus no bundleDependencies), and desktop/package-lock.json contains zero reference-only components, so the desktop installers carry no libvips. When an end user installs optional dependencies for their own platform, npm fetches the unmodified libvips binary from the public registry under its own licence (relinking path intact); omitting optional dependencies removes it entirely. Licence text: https://registry.npmjs.org/@img/sharp-libvips-linux-x64/1.3.4."
+  },
+  {
+    "name": "@img/sharp-libvips-linuxmusl-arm64",
+    "version": "1.3.4",
+    "license": "LGPL-3.0-or-later",
+    "source": "package-lock.json",
+    "rationale": "Optional transitive dependency, not distributed by Dirgha (linuxmusl-arm64 libvips binary). Reached only through root optionalDependencies: @xenova/transformers (local text embeddings) and kokoro-js -> @huggingface/transformers (local TTS) each declare sharp as an OPTIONAL dependency, and sharp itself is Apache-2.0; no file under src/, bin/ or packages/ imports sharp, and both call sites degrade when the optional package is absent. Verified not shipped in any Dirgha artifact: npm pack --dry-run on the published package emits 856 files, 0 node_modules entries and 0 sharp/libvips entries (package.json files allowlist plus no bundleDependencies), and desktop/package-lock.json contains zero reference-only components, so the desktop installers carry no libvips. When an end user installs optional dependencies for their own platform, npm fetches the unmodified libvips binary from the public registry under its own licence (relinking path intact); omitting optional dependencies removes it entirely. Licence text: https://registry.npmjs.org/@img/sharp-libvips-linuxmusl-arm64/1.3.4."
+  },
+  {
+    "name": "@img/sharp-libvips-linuxmusl-x64",
+    "version": "1.3.4",
+    "license": "LGPL-3.0-or-later",
+    "source": "package-lock.json",
+    "rationale": "Optional transitive dependency, not distributed by Dirgha (linuxmusl-x64 libvips binary). Reached only through root optionalDependencies: @xenova/transformers (local text embeddings) and kokoro-js -> @huggingface/transformers (local TTS) each declare sharp as an OPTIONAL dependency, and sharp itself is Apache-2.0; no file under src/, bin/ or packages/ imports sharp, and both call sites degrade when the optional package is absent. Verified not shipped in any Dirgha artifact: npm pack --dry-run on the published package emits 856 files, 0 node_modules entries and 0 sharp/libvips entries (package.json files allowlist plus no bundleDependencies), and desktop/package-lock.json contains zero reference-only components, so the desktop installers carry no libvips. When an end user installs optional dependencies for their own platform, npm fetches the unmodified libvips binary from the public registry under its own licence (relinking path intact); omitting optional dependencies removes it entirely. Licence text: https://registry.npmjs.org/@img/sharp-libvips-linuxmusl-x64/1.3.4."
+  },
+  {
+    "name": "@img/sharp-wasm32",
+    "version": "0.35.5",
+    "license": "Apache-2.0 AND LGPL-3.0-or-later AND MIT",
+    "source": "package-lock.json",
+    "rationale": "Optional transitive dependency, not distributed by Dirgha (wasm32 sharp binary, prebuilt for a platform we do not ship). Reached only through root optionalDependencies (@xenova/transformers and kokoro-js -> @huggingface/transformers, each declaring sharp as OPTIONAL); no file under src/, bin/ or packages/ imports sharp. Verified absent from the published package tarball (npm pack --dry-run: 0 node_modules, 0 sharp entries) and from desktop artifacts (desktop/package-lock.json has zero reference-only components). Installed only if an end user opts into optional dependencies for that platform, fetched unmodified from the public registry. Licence text: https://registry.npmjs.org/@img/sharp-wasm32/0.35.5."
+  },
+  {
+    "name": "@img/sharp-win32-arm64",
+    "version": "0.35.5",
+    "license": "Apache-2.0 AND LGPL-3.0-or-later",
+    "source": "package-lock.json",
+    "rationale": "Optional transitive dependency, not distributed by Dirgha (win32-arm64 sharp binary, prebuilt for a platform we do not ship). Reached only through root optionalDependencies (@xenova/transformers and kokoro-js -> @huggingface/transformers, each declaring sharp as OPTIONAL); no file under src/, bin/ or packages/ imports sharp. Verified absent from the published package tarball (npm pack --dry-run: 0 node_modules, 0 sharp entries) and from desktop artifacts (desktop/package-lock.json has zero reference-only components). Installed only if an end user opts into optional dependencies for that platform, fetched unmodified from the public registry. Licence text: https://registry.npmjs.org/@img/sharp-win32-arm64/0.35.5."
+  },
+  {
+    "name": "@img/sharp-win32-ia32",
+    "version": "0.35.5",
+    "license": "Apache-2.0 AND LGPL-3.0-or-later",
+    "source": "package-lock.json",
+    "rationale": "Optional transitive dependency, not distributed by Dirgha (win32-ia32 sharp binary, prebuilt for a platform we do not ship). Reached only through root optionalDependencies (@xenova/transformers and kokoro-js -> @huggingface/transformers, each declaring sharp as OPTIONAL); no file under src/, bin/ or packages/ imports sharp. Verified absent from the published package tarball (npm pack --dry-run: 0 node_modules, 0 sharp entries) and from desktop artifacts (desktop/package-lock.json has zero reference-only components). Installed only if an end user opts into optional dependencies for that platform, fetched unmodified from the public registry. Licence text: https://registry.npmjs.org/@img/sharp-win32-ia32/0.35.5."
+  },
+  {
+    "name": "@img/sharp-win32-x64",
+    "version": "0.35.5",
+    "license": "Apache-2.0 AND LGPL-3.0-or-later",
+    "source": "package-lock.json",
+    "rationale": "Optional transitive dependency, not distributed by Dirgha (win32-x64 sharp binary, prebuilt for a platform we do not ship). Reached only through root optionalDependencies (@xenova/transformers and kokoro-js -> @huggingface/transformers, each declaring sharp as OPTIONAL); no file under src/, bin/ or packages/ imports sharp. Verified absent from the published package tarball (npm pack --dry-run: 0 node_modules, 0 sharp entries) and from desktop artifacts (desktop/package-lock.json has zero reference-only components). Installed only if an end user opts into optional dependencies for that platform, fetched unmodified from the public registry. Licence text: https://registry.npmjs.org/@img/sharp-win32-x64/0.35.5."
+  }
+]
