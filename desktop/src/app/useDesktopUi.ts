@@ -9,21 +9,29 @@ export type DesktopDestination =
   | "automations"
   | "skills"
   | "plugins"
+  | "extensions"
   | "mcp"
   | "agents"
+  | "tasks"
+  | "wiki"
   | "science"
   | "control-plane"
+  | "enterprise"
   | "evidence"
-  | "issues";
+  | "issues"
+  | "lanes";
 export type DesktopInspectorTab =
   | "changes"
   | "files"
   | "verify"
   | "artifacts"
+  | "browser"
+  | "computer"
   | "tests"
   | "checkpoints"
   | "terminal"
-  | "details";
+  | "details"
+  | "git";
 /** The right side pane's own tabs (T-236); Overview hosts the inspector. */
 export type DesktopSidePaneTab = "overview" | "issues" | "file";
 

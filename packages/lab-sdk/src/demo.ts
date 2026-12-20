@@ -3,8 +3,10 @@
  *
  * Every stage runs against deterministic simulated instruments in a local
  * directory. Nothing here contacts hardware, the network, or a payment system.
+ * Evidence is sealed with an ephemeral Ed25519 key generated for the demo.
  */
 
+import { generateKeyPairSync } from "node:crypto";
 import { join } from "node:path";
 import { mkdir, writeFile } from "node:fs/promises";
 import { runSimulatedDriverConformance } from "../../lab-conformance/src/index.js";
@@ -56,12 +58,17 @@ export async function runOfflineDemo(directory: string): Promise<LabDemoReport> 
   const simulation = simulateProtocol(protocol, workcell);
   add("simulate", simulation.ok, simulation.ok ? `state ${simulation.state?.status ?? "unknown"}` : simulation.errors.join("; "));
 
+  const keys = generateKeyPairSync("ed25519");
+  const privateKey = keys.privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+  const publicKey = keys.publicKey.export({ type: "spki", format: "pem" }).toString();
+  const seal = { scheme: "ed25519-v1" as const, key: privateKey, keyId: "demo-ephemeral-key" };
+
   const shadow = await runShadowRequest({
     campaign_id: "demo-shadow",
     workcell,
     protocol,
     agent: "dirgha-lab-demo",
-    seal: { scheme: "unsigned-dev" },
+    seal,
   });
   add("shadow", shadow.ok, shadow.ok ? `evidence ${shadow.evidence?.receipt.scheme ?? "none"}` : shadow.errors.join("; "));
 
@@ -70,7 +77,7 @@ export async function runOfflineDemo(directory: string): Promise<LabDemoReport> 
   } else {
     const evidencePath = join(directory, "shadow-evidence.json");
     await writeFile(evidencePath, `${JSON.stringify(shadow.evidence, null, 2)}\n`, "utf8");
-    const verified = await verifyEvidenceFile(evidencePath);
+    const verified = await verifyEvidenceFile(evidencePath, { publicKey });
     add("verify", verified.ok, verified.ok ? `trust ${verified.trust}` : verified.errors.join("; "));
   }
 
@@ -83,7 +90,7 @@ export async function runOfflineDemo(directory: string): Promise<LabDemoReport> 
       { sample_id: "sample-1", kind: "protein", quantity: 1, unit: "vial" },
     ],
     agent: "dirgha-lab-demo",
-    seal: { scheme: "unsigned-dev" },
+    seal,
   });
   add(
     "supervise",
@@ -103,7 +110,7 @@ export async function runOfflineDemo(directory: string): Promise<LabDemoReport> 
     },
     policy: "grid",
     seed: 7,
-    seal: { scheme: "unsigned-dev" },
+    seal,
   });
   add("campaign", campaign.ok, campaign.ok ? `best ${campaign.report.best_value}` : "campaign failed");
 

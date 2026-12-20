@@ -7,6 +7,7 @@ import type { EventBus } from "../events/bus.ts";
 import type { Identity } from "../types.ts";
 import type { AlertEvaluator } from "../observability/alerts.ts";
 import type { MetricsRegistry } from "../observability/metrics.ts";
+import type { PushTokenStore } from "../push/store.ts";
 import type { Router } from "./router.ts";
 import type { PairingDeps } from "../pairing/service.ts";
 
@@ -18,6 +19,11 @@ export interface AppContext {
   now(): Date;
   /** Mobile-pairing overrides (store, session port, push adapter, logger). */
   pairing?: PairingDeps;
+  /**
+   * Device push-token registry. Defaults to a process-local in-memory store
+   * when a deployment does not inject a durable one.
+   */
+  pushTokens?: PushTokenStore;
   /**
    * Per-process observability state, created by `createApp`. Optional so a
    * hand-built context (tests, probes) stays valid; `ensureObservability`

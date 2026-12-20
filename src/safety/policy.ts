@@ -13,6 +13,19 @@ import type {
   PermissionDecision,
 } from "../tools/permission.js";
 import { canonicalizePath } from "../utils/fs.js";
+import {
+  BUILTIN_PERMISSION_RULES,
+  DEFAULT_DENY_REASON,
+  evaluatePermissionRules,
+  isAuditCredentialTarget,
+  normalizePermissionRule,
+  type PermissionAction,
+  type PermissionConditions,
+  type LoadedPermissionRules,
+  type PermissionRule,
+  type RuleLoadError,
+  type RuleSource,
+} from "./permission-rules.js";
 
 // Minimal WebAssembly types. tsconfig uses lib es2022 without DOM, so the
 // global WebAssembly namespace is not typed; Node provides it at runtime.
@@ -120,6 +133,8 @@ export interface PolicyCondition {
 export interface PolicyEngineOptions {
   cwd: string;
   rules?: PolicyRule[];
+  /** Canonical loaded rule set (builtins + user/project/session). */
+  loadedRules?: LoadedPermissionRules;
 }
 
 export interface PolicyEngine {
@@ -186,22 +201,86 @@ export const DEFAULT_RULES: PolicyRule[] = [
   },
 ];
 
+function adaptPolicyRule(
+  rule: PolicyRule,
+  index: number,
+  source: RuleSource,
+  origin: string,
+): PermissionRule[] {
+  const actions: PermissionAction[] =
+    rule.applies.actions && rule.applies.actions.length > 0
+      ? (rule.applies.actions as PermissionAction[])
+      : ["*"];
+  const conditions: PermissionConditions = {};
+  if (rule.when?.outsideCwd !== undefined) {
+    conditions.outsideCwd = rule.when.outsideCwd;
+  }
+  if (rule.when?.commandMatches !== undefined) {
+    conditions.commandMatches = rule.when.commandMatches;
+  }
+  if (rule.when?.startsWith !== undefined) {
+    conditions.startsWith = rule.when.startsWith;
+  }
+  let resource = "**";
+  if (rule.when?.pathMatches !== undefined) resource = rule.when.pathMatches;
+  else if (rule.when?.outsideCwd === true) resource = "../**";
+  const effect = rule.effect === "require_approval" ? "ask" : rule.effect;
+  return actions.map((action) =>
+    normalizePermissionRule(
+      {
+        id: rule.id,
+        action,
+        resource,
+        effect,
+        reason: rule.reason,
+        ...(rule.applies.tools ? { tools: rule.applies.tools } : {}),
+        ...(Object.keys(conditions).length > 0 ? { conditions } : {}),
+      },
+      source,
+      origin,
+    ),
+  );
+}
+
 export function createPolicyEngine(opts: PolicyEngineOptions): PolicyEngine {
   const cwd = canonicalizePath(resolve(opts.cwd));
-  const rules = [...(opts.rules ?? []), ...DEFAULT_RULES];
+  const rules: PermissionRule[] = [];
+  const errors: RuleLoadError[] = [];
+  if (opts.loadedRules) {
+    rules.push(...opts.loadedRules.rules);
+    errors.push(...opts.loadedRules.errors);
+  } else {
+    for (let i = 0; i < (opts.rules ?? []).length; i++) {
+      const rule = opts.rules![i]!;
+      try {
+        rules.push(...adaptPolicyRule(rule, i, "user", "policy-options"));
+      } catch (err) {
+        errors.push({
+          source: "user",
+          origin: "policy-options",
+          message: `rule[${i}] (${rule.id ?? "?"}): ${err instanceof Error ? err.message : String(err)}`,
+        });
+      }
+    }
+    for (const builtin of BUILTIN_PERMISSION_RULES) {
+      rules.push({ ...builtin });
+    }
+  }
 
   const evaluate = (req: PermissionCheck): PermissionDecision => {
-    if (isAuditCredentialPath(req, cwd)) {
+    if (isAuditCredentialTarget(req, cwd)) {
       return {
         allowed: false,
         requiresApproval: false,
-        reason: "audit-credential-protected: Gateway signing keys are inaccessible to tool calls",
+        reason:
+          "audit-credential-protected: Gateway signing keys are inaccessible to tool calls",
       };
     }
     // The WASM capability firewall is mandatory unless the explicit local-development opt-out is set.
     // Keep the S2-critical flag in step with the interceptor: destructive edits
     // and shell execution both get the stricter gate, not deletion alone.
-    const isS2Critical = req.critical ?? (req.action === "delete" || req.action === "exec");
+    const isS2Critical =
+      req.critical ?? (req.action === "delete" || req.action === "exec");
     const gate = evaluateLokahiGateSync(req.target, isS2Critical);
     if (!gate.allowed && gate.reason !== "lokahi_gate_denied") {
       return { allowed: false, reason: gate.reason, requiresApproval: false };
@@ -213,94 +292,21 @@ export function createPolicyEngine(opts: PolicyEngineOptions): PolicyEngine {
         requiresApproval: false,
       };
     }
-    for (const rule of rules) {
-      if (!appliesTo(rule, req)) continue;
-      if (!conditionMatches(rule.when, req, cwd)) continue;
-      return decisionFor(rule);
+    const decision = evaluatePermissionRules(rules, req, { cwd, errors });
+    if (decision.reason === DEFAULT_DENY_REASON) {
+      return {
+        allowed: false,
+        requiresApproval: false,
+        reason: DEFAULT_DENY_REASON,
+      };
     }
-    // Strict fail-closed default: any action or tool not explicitly permitted by a policy rule is denied.
     return {
-      allowed: false,
-      reason: "default-deny: unrecognized tool or action without explicit policy permit",
-      requiresApproval: false,
+      allowed: decision.allowed,
+      requiresApproval: decision.requiresApproval,
+      reason: decision.reason,
+      ...(decision.ruleIds.length > 0 ? { ruleIds: decision.ruleIds } : {}),
     };
   };
 
   return { evaluate };
-}
-
-function appliesTo(rule: PolicyRule, req: PermissionCheck): boolean {
-  if (rule.applies.tools && !rule.applies.tools.includes(req.tool))
-    return false;
-  if (rule.applies.actions && !rule.applies.actions.includes(req.action))
-    return false;
-  return true;
-}
-
-function conditionMatches(
-  cond: PolicyCondition | undefined,
-  req: PermissionCheck,
-  cwd: string,
-): boolean {
-  if (!cond) return true;
-  if (cond.outsideCwd !== undefined) {
-    const inside = isInside(cwd, req.target, cwd);
-    if (cond.outsideCwd && inside) return false;
-    if (!cond.outsideCwd && !inside) return false;
-  }
-  if (cond.commandMatches) {
-    try {
-      const rx = new RegExp(cond.commandMatches);
-      if (!rx.test(req.target)) return false;
-    } catch {
-      return false;
-    }
-  }
-  if (cond.startsWith && !req.target.startsWith(cond.startsWith)) return false;
-  return true;
-}
-
-function decisionFor(rule: PolicyRule): PermissionDecision {
-  switch (rule.effect) {
-    case "allow":
-      return {
-        allowed: true,
-        reason: `${rule.id}: ${rule.reason}`,
-        requiresApproval: false,
-      };
-    case "deny":
-      return {
-        allowed: false,
-        reason: `${rule.id}: ${rule.reason}`,
-        requiresApproval: false,
-      };
-    case "require_approval":
-      return {
-        allowed: true,
-        reason: `${rule.id}: ${rule.reason}`,
-        requiresApproval: true,
-      };
-  }
-}
-
-function isAuditCredentialPath(req: PermissionCheck, cwd: string): boolean {
-  if (!req.target) return false;
-  if (req.action === "exec") {
-    return /(?:^|[^a-z0-9_-])data[\\/]keys(?:[\\/]|$|[\s"'`);,])/i.test(req.target) ||
-      /lokahi_ed25519\.(?:key|pub)/i.test(req.target);
-  }
-  const action = req.action as string;
-  if (action !== "read" && action !== "write" && action !== "delete" && action !== "unknown") return false;
-  const keysDir = canonicalizePath(join(cwd, "data", "keys"));
-  const target = canonicalizePath(resolve(cwd, req.target));
-  const prefix = keysDir.endsWith(sep) ? keysDir : keysDir + sep;
-  return target === keysDir || target.startsWith(prefix);
-}
-
-function isInside(root: string, target: string, cwd: string): boolean {
-  if (!target) return false;
-  const resolved = canonicalizePath(resolve(cwd, target));
-  const normRoot = canonicalizePath(root);
-  const baseSep = normRoot.endsWith(sep) ? normRoot : normRoot + sep;
-  return resolved === normRoot || resolved.startsWith(baseSep);
 }

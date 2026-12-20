@@ -51,7 +51,7 @@ function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
 }
 
-/** Claude Code: `~/.claude/projects/<slug>/<sessionId>.jsonl`. */
+/** CLI import source: sessions live at `~/.claude/projects/<slug>/<sessionId>.jsonl`. */
 export function parseClaudeSession(text: string, path: string): ImportedThread {
   const { records, broken } = parseJsonl(text, "claude-code");
   const messages: ImportedMessage[] = [];
@@ -126,7 +126,7 @@ export function parseClaudeSession(text: string, path: string): ImportedThread {
   return buildImportedThread({ agent: "claude-code", sessionId, path, title, project, createdAt, updatedAt, messages, unsupported });
 }
 
-/** Codex: `~/.codex/sessions/YYYY/MM/DD/rollout-<ts>-<uuid>.jsonl[.zst]`. */
+/** CLI import source: sessions live at `~/.codex/sessions/YYYY/MM/DD/rollout-<ts>-<uuid>.jsonl[.zst]`. */
 export function parseCodexSession(input: Buffer | string, path: string): ImportedThread {
   const raw = Buffer.isBuffer(input) ? input : readFileSync(input);
   const text = /\.zst$/i.test(path) ? zstdDecompressSync(raw).toString("utf8") : raw.toString("utf8");

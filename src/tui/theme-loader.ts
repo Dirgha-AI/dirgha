@@ -22,13 +22,13 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import type { Theme } from './theme.js';
-import { darkTheme, lightTheme, noColour, themes } from './theme.js';
+import { darkTheme, lightTheme, listThemes, noColour, themes } from './theme.js';
 
-const BAKED_IN = new Set(['readable', 'dark', 'light', 'none']);
+const BAKED_IN = new Set<string>(listThemes());
 
 /** All theme names visible to the user (baked-in + user-defined). */
 export function listAvailableThemes(home: string = homedir()): string[] {
-  const out: string[] = ['readable', 'dark', 'light', 'none'];
+  const out: string[] = [...listThemes()];
   try {
     const dir = join(home, '.dirgha', 'themes');
     const entries = readdirSync(dir, { withFileTypes: true });
