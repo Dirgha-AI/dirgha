@@ -20,6 +20,8 @@ import { lspGoToDefinitionTool } from "./lsp-definition.js";
 import { lspFindReferencesTool } from "./lsp-references.js";
 import { lspHoverTool } from "./lsp-hover.js";
 import { lspDocumentSymbolsTool } from "./lsp-symbols.js";
+import { lspDiagnosticsTool } from "./lsp-diagnostics.js";
+import { lspCodeActionsTool } from "./lsp-code-actions.js";
 import { rtkTool } from "./rtk.js";
 import { qmdTool } from "./qmd.js";
 import { githubTool } from "./github.js";
@@ -59,6 +61,8 @@ export * from "./lsp-definition.js";
 export * from "./lsp-references.js";
 export * from "./lsp-hover.js";
 export * from "./lsp-symbols.js";
+export * from "./lsp-diagnostics.js";
+export * from "./lsp-code-actions.js";
 
 export const builtInTools: Tool[] = [
   hostExecTool,
@@ -78,6 +82,8 @@ export const builtInTools: Tool[] = [
   lspFindReferencesTool,
   lspHoverTool,
   lspDocumentSymbolsTool,
+  lspDiagnosticsTool,
+  lspCodeActionsTool,
   rtkTool,
   qmdTool,
   kbSearchTool,
@@ -110,6 +116,8 @@ export {
   lspFindReferencesTool,
   lspHoverTool,
   lspDocumentSymbolsTool,
+  lspDiagnosticsTool,
+  lspCodeActionsTool,
   rtkTool,
   qmdTool,
   kbSearchTool,

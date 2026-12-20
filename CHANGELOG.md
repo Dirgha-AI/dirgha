@@ -766,6 +766,135 @@ Permission-rule and mode-enforcement hardening slice.
   for offline audit log export.
 - `docs/OBSERVABILITY.md` documenting caps, ledger, spans, opt-in rules and
   audit export.
+- **Lifecycle hooks:** config-driven `session_start`, `session_end`,
+  `turn_end`, `pre_tool`, and `post_tool` hooks with per-hook timeout
+  (`timeout` / `timeoutMs`), tool matchers, deterministic failure policy
+  (`fail_closed` / `warn` / `ignore`, strict profiles always fail closed),
+  JSON stdin payloads, and `kind: "hook"` audit entries. Legacy
+  `before_turn`/`after_turn`/`before_tool_call`/`after_tool_call` keys remain
+  accepted.
+- **Headless `dirgha run`:** `--output-format text|json|stream-json` with a
+  versioned, schema-validated JSONL event stream (`src/cli/run-stream.ts`),
+  validated single-document JSON results, and stable exit codes (`0` ok,
+  `2` usage, `3` run failure, `4` fail-closed hook blocked, `75` max turns).
+- **Shell completion installer:** `scripts/install-completions.sh` installs
+  bash, zsh, and fish completions to standard user paths with `--home` and
+  `--bin` overrides.
+- Docs: `docs/CLI-HOOKS-HEADLESS.md`; `docs/EXIT-CODES.md` updated for the
+  `run` contract.
+
+## [Unreleased]
+
+### Added
+
+- Project memory file support compatible with `DIRGHA.md` / `CLAUDE.md` /
+  `AGENTS.md` precedence, with `dirgha memory project` and `/memory project`
+  read/path/append commands.
+- Opt-in cross-session auto-memory (`autoMemory`, default `false`,
+  `DIRGHA_AUTO_MEMORY` override) that records compact turn notes under
+  `~/.dirgha/auto-memory/` and recalls them in fresh sessions; opt-out writes
+  zero files.
+- `/learn` slash command to distill a session or fixture into a valid
+  `.dirgha/skills/<name>/SKILL.md` loadable by the skill loader, with an
+  offline eval fixture (`datasets/eval/skill-learn.json`).
+- `/curator` slash command to prune empty memory entries and merge duplicates
+  across long-term memory and auto-memory, dry-run preview by default and
+  `--apply` to write.
+
+### Verified
+
+- Targeted memory/skill/curator suites and root `tsc --noEmit` pass.
+
+## [Unreleased] - 2026-12-19
+
+### Added
+
+- **Lab ops depth (LB7):** persistent campaign run state with atomic
+  temp-file/fsync/rename saves, schema v1→v2 migration, and crash-resume that
+  reproduces byte-identical state and report digests for seeded policies.
+- Constrained multi-objective optimization in `@dirgha/lab-optimize` (seeded
+  Halton design, explicit constraints, Pareto front, deterministic ordering).
+- `JobScheduler` atomic single-winner job claims in `@dirgha/lab-ops` with
+  ownership checks and concurrency race tests.
+- `runFleetRollbackDrill` in `@dirgha/lab-fleet`: deterministic unhealthy-node
+  drain and fail-closed rollback drill over fixture fleets, offline only.
+- `docs/lab/OPS-DEPTH.md` documenting APIs, guarantees, and verification
+  commands.
+
+## [Unreleased]
+
+### Added
+
+- **Opt-in language-server integration (C9):** config-driven language-server
+  manager (default off; `--lsp` / `lsp.enabled` / `DIRGHA_LSP=1`) with
+  TypeScript and Python defaults and injectable launcher/transport. Stdio
+  JSON-RPC client with Content-Length framing, initialize/initialized,
+  didOpen/didChange, bounded request/startup/shutdown timeouts, restart cap,
+  and capability capture.
+- Diagnostics collected into agent context as bounded, deduped
+  `file:line:severity:message` lines inside `<lsp_diagnostics>`.
+- New read-only tools `lsp_diagnostics` and `code_actions` alongside the
+  existing definition/references/hover/symbol tools, plus `dirgha lsp`
+  subcommands (`status`, `diagnostics`, `definition`, `references`,
+  `code-actions`, `enable`, `disable`).
+- Missing-server path degrades in under 1s with a single honest unavailable
+  notice and no repeated stderr output; server stderr is captured, not
+  forwarded.
+- `docs/CLI-LSP.md` documenting configuration, lifecycle, tools and commands.
+- Tests with an in-repo fake stdio LSP fixture covering TypeScript/Python
+  diagnostics, timeouts, crash restarts/cap, missing-server degradation and
+  bounded context formatting.
+- Desktop browser-use panel in the inspector: an embedded preview with an
+  injectable renderer, agent-control banner (target + current step) with
+  Stop and Take over / Resume, page console capture, and screenshot
+  artifacts carrying the console log and last error. Loopback-only by
+  default, with an explicit origin allowlist; refused origins are reported
+  instead of failing silently. The page bridge is an interface
+  (`desktop/src/features/browser/browserBridge.ts`) so the flows run under
+  vitest without Electron.
+
+## Unreleased
+
+### Added
+
+- Desktop artifacts & media browser v2: artifacts grouped by turn (newest
+  first, collapsible), an in-place Refresh that merges new rows without
+  losing scroll, collapsed groups or the open preview, and dedicated
+  renderers for Markdown, images, PDF (embed with fallback), video and
+  sandboxed HTML (`allow-scripts` only, never with `allow-same-origin`).
+- Per-artifact Download with the artifact's MIME type and a sanitized
+  filename, plus a Copy path action.
+- Bounded artifact previews (128 KiB) that stop paging a huge artifact
+  instead of pulling its whole body into the renderer.
+
+### Verified
+
+- Desktop: targeted vitest for the artifacts browser, preview, media helpers
+  and inspector suites green; `tsc --noEmit` clean.
+
+## [Unreleased]
+
+### Added
+
+- Desktop notification service behind an injectable `OsNotifier` port:
+  browser Notification API, an injected native desktop bridge, and an
+  in-memory adapter for tests and previews.
+- In-app notification center with unread counts, mark-read, dismiss and
+  clear; it records every signal even when the OS refuses to show one.
+- Approval notifications that deep-link back to the exact thread, turn, item
+  and approval request, with an honest `thread-missing` outcome instead of a
+  guess. Denied and unsupported OS permission states are reported in the UI.
+- Notification preferences for approvals, finished runs and errors, plus
+  quiet hours (overnight windows supported), persisted on the machine only.
+- Tray menu model (show, new Session, quit) and background-session
+  coordination, tested against an in-memory tray host; hiding the window
+  never stops a running Session.
+- `docs/desktop-notifications.md` describing the host contracts and limits.
+
+### Verified
+
+- Desktop targeted suites: notifications feature + notification settings
+  tests green; `npx tsc --noEmit -p desktop/tsconfig.json` reports 0 errors.
 
 ## [2.2.3] - 2026-12-19
 

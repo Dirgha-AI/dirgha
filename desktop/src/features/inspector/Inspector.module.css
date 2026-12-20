@@ -684,6 +684,96 @@
   padding: 0 10px 10px;
 }
 
+.headingActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Artifacts grouped by the turn that produced them. */
+.artifactGroups {
+  display: grid;
+  gap: 10px;
+}
+
+.artifactGroup {
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+}
+
+.artifactGroupHeader {
+  display: flex;
+  width: 100%;
+  min-height: 38px;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  color: var(--text-secondary);
+  text-align: left;
+}
+
+.artifactGroupHeader:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.artifactGroupHeader strong {
+  flex: 1;
+  overflow: hidden;
+  font: var(--text-xs) var(--font-ui);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.artifactGroupHeader small {
+  color: var(--text-tertiary);
+  font: var(--text-2xs) var(--font-ui);
+}
+
+.artifactGroupBody {
+  padding: 0 10px 10px;
+}
+
+.artifactMarkdown {
+  max-height: 480px;
+  padding: 14px;
+  overflow: auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+}
+
+.artifactEmbed {
+  display: grid;
+  gap: 8px;
+}
+
+.artifactEmbedFrame {
+  display: block;
+  width: 100%;
+  min-height: 360px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+}
+
+/* Narrow panes: actions wrap instead of squeezing the preview bar. */
+@media (max-width: 480px) {
+  .artifactPreviewActions {
+    flex-wrap: wrap;
+  }
+
+  .artifactGroupBody {
+    padding: 0 8px 8px;
+  }
+
+  .artifactList button {
+    grid-template-columns: 52px minmax(0, 1fr) auto;
+  }
+}
+
 .testList {
   display: grid;
   gap: 9px;

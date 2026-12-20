@@ -13,9 +13,14 @@ Usage:
   dirgha "prompt"                     One-shot non-interactive (equivalent to dirgha ask)
   echo prompt | dirgha --print        Stdin prompt → stdout answer
   dirgha --json "prompt"              NDJSON event stream
+  dirgha run "prompt" --output-format stream-json
+                                      Headless JSONL stream (schema-validated)
 
 Subcommands:
   ask "<prompt>"                      Headless agent (tools, --max-turns 30 default)
+  run "<prompt>" [--output-format text|json|stream-json]
+                                      Headless agent with schema-validated JSON/JSONL
+                                      output and stable exit codes (--json = stream-json)
   chat "<prompt>"                     Pure LLM call, no tools
   doctor [--json]                     Environment diagnostics
   status [--json]                     Account / model / providers / sessions
@@ -65,6 +70,8 @@ cost [today|week|all|ledger] [--json] Token spend from the audit log; ledger
   update [--check] [--yes]            Check for + install latest @dirgha/code
   telemetry <status|enable|...>      Anonymous usage opt-in (default: OFF)
   savvy <status|enable|disable>      Opt-in Savvy computer-use MCP (default: OFF)
+  lsp <status|diagnostics|definition|references|code-actions|enable|disable>
+                                      Opt-in language-server diagnostics and navigation
   monitor <triage|propose|approve|apply>
                                       On-call log triage, PII redaction,
                                       root-cause grouping, approval-gated fixes
@@ -103,6 +110,7 @@ Options:
       --lokahi-mode <mode>            Lokahi mode: off | advisory | enforce
       --arniko / --no-arniko          Enable/disable Arniko security scanner
       --no-gpu                        Disable GPU Cloud Market tools for this run
+      --lsp / --no-lsp                Enable/disable opt-in language servers (default off)
       --sandbox <mode>                Tool sandbox: off | auto | strict (default off).
                                       Enabled modes confine shell/git to the cwd via the
                                       OS sandbox and fail closed where none is available.
@@ -120,7 +128,7 @@ Environment:
   DIRGHA_MODEL, DIRGHA_MAX_TURNS, DIRGHA_SHOW_THINKING
   DIRGHA_ANIMATIONS (1|0), DIRGHA_REDUCE_MOTION (1), DIRGHA_DEBUG_TIMING (1)
   DIRGHA_PROFILE, DIRGHA_LOKAHI_MODE, DIRGHA_LOKAHI_MANIFEST, DIRGHA_ARNIKO,
-  DIRGHA_GPU_MARKET, DIRGHA_ORG_POLICY, DIRGHA_SANDBOX_MODE,
+  DIRGHA_GPU_MARKET, DIRGHA_ORG_POLICY, DIRGHA_SANDBOX_MODE, DIRGHA_LSP,
   DIRGHA_SANDBOX_NETWORK (allow|deny), DIRGHA_OBSERVABILITY (1 = local spans),
   DIRGHA_OTEL_EXPORTER (file|console), DIRGHA_OTEL_SPANS_FILE
   NVIDIA_API_KEY, OPENROUTER_API_KEY, ANTHROPIC_API_KEY, OPENAI_API_KEY,

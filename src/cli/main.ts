@@ -503,6 +503,8 @@ if (flags.otel === true) {
   const { routeModel } = await import("../providers/dispatch.js");
   const { loadProjectPrimer, composeSystemPrompt } =
     await import("../context/primer.js");
+  const { loadAutoMemoryContext, makeTurnMemoryNote, recordAutoMemory } =
+    await import("../context/auto-memory.js");
   const { loadSoul } = await import("../context/soul.js");
   const { ledgerScope, renderLedgerContext } =
     await import("../context/ledger.js");
@@ -537,6 +539,22 @@ if (flags.otel === true) {
   }
   config.profile = moduleRes.profile;
   config.modules = moduleRes.modules;
+
+  // Opt-in LSP: --lsp / --no-lsp override config; manager is disabled unless
+  // config.lsp.enabled is true. Notices are printed at most once per server.
+  if (flags.lsp === true) {
+    config.lsp = { ...(config.lsp ?? {}), enabled: true };
+  }
+  if (flags["no-lsp"] === true) {
+    config.lsp = { ...(config.lsp ?? {}), enabled: false };
+  }
+  const { configureLsp, renderLspContext, getLspManager } = await import(
+    "../lsp/index.js"
+  );
+  configureLsp(config.lsp, {
+    cwd: cwd(),
+    onNotice: (msg) => process.stderr.write(`${msg}\n`),
+  });
 
   const permissionEngine = createRuntimePermissionEngine({
     cwd: cwd(),
@@ -828,6 +846,11 @@ if (flags.otel === true) {
       const inkLedgerPromise = renderLedgerContext(ledgerScope("default"))
         .then((ctx) => ctx ?? undefined)
         .catch(() => undefined);
+      const inkLspPromise = renderLspContext(cwd(), {
+        ...(config.lsp?.maxFiles !== undefined
+          ? { maxFiles: config.lsp.maxFiles }
+          : {}),
+      }).catch(() => "");
       // Fire Ink mount immediately with a pending ledger promise.
       // runInkTUI resolves it inline before composing the system prompt.
       const { runInkTUI } = await import("../tui/ink/index.js");
@@ -840,8 +863,13 @@ if (flags.otel === true) {
         systemPrompt: system,
         slashCommands,
         ledgerContext: inkLedgerPromise,
+        lspContext: inkLspPromise,
       });
       await inkPromise;
+      await Promise.race([
+        getLspManager().shutdown(),
+        new Promise((r) => setTimeout(r, 1500)),
+      ]).catch(() => {});
     } else {
       taskDelegatorRef.current = new SubagentDelegator({
         registry,
@@ -859,6 +887,10 @@ if (flags.otel === true) {
         systemPrompt: system,
         taskDelegatorRef,
       });
+      await Promise.race([
+        getLspManager().shutdown(),
+        new Promise((r) => setTimeout(r, 1500)),
+      ]).catch(() => {});
     }
     return;
   }
@@ -1056,11 +1088,22 @@ if (flags.otel === true) {
   // the user's prompt. Interactive sessions still inject it because
   // the conversation context anchors the model on the actual goal.
   const ledgerCtx = await renderLedgerContext(ledgerScope("default"));
+  const lspCtx = await renderLspContext(cwd(), {
+    ...(config.lsp?.maxFiles !== undefined
+      ? { maxFiles: config.lsp.maxFiles }
+      : {}),
+  }).catch(() => "");
+  const autoMemoryCtx = await loadAutoMemoryContext({
+    enabled: config.autoMemory === true,
+    cwd: cwd(),
+  });
   const composedSystem = composeSystemPrompt({
     soul: soul.text,
     modePreamble: modePreamble(mode),
     primer: primer.primer,
+    autoMemoryContext: autoMemoryCtx,
     ledgerContext: ledgerCtx,
+    lspContext: lspCtx,
     userSystem: system,
   });
 
@@ -1241,6 +1284,16 @@ if (flags.otel === true) {
       /* swallow */
     }
   }
+  if (result.stopReason !== "error") {
+    try {
+      await recordAutoMemory(
+        { enabled: config.autoMemory === true, cwd: cwd() },
+        makeTurnMemoryNote(prompt, result.stopReason),
+      );
+    } catch {
+      /* auto-memory write failures must not break the turn */
+    }
+  }
   try {
     session.close();
     // Awaited, bounded teardown — then return and let the event loop drain.
@@ -1254,6 +1307,10 @@ if (flags.otel === true) {
     await Promise.race([
       mcpShutdown(),
       new Promise((r) => setTimeout(r, 2000)),
+    ]);
+    await Promise.race([
+      getLspManager().shutdown(),
+      new Promise((r) => setTimeout(r, 1500)),
     ]);
   } catch {
     /* best-effort */

@@ -26,6 +26,8 @@ import { loginCommand } from "./login.js";
 import { mcpCommand } from "./mcp.js";
 import { voiceSlashCommand } from "./voice.js";
 import { memoryCommand } from "./memory.js";
+import { learnCommand } from "./learn.js";
+import { curatorCommand } from "./curator.js";
 import { modeCommand } from "./mode.js";
 import { modelsCommand } from "./models.js";
 import { pasteCommand } from "./paste.js";
@@ -51,6 +53,8 @@ export const builtinSlashCommands: SlashCommand[] = [
   setupCommand,
   statusCommand,
   memoryCommand,
+  learnCommand,
+  curatorCommand,
   compactCommand,
   costCommand,
   usageCommand,
@@ -99,6 +103,8 @@ export {
   loginCommand,
   mcpCommand,
   memoryCommand,
+  learnCommand,
+  curatorCommand,
   modeCommand,
   modelsCommand,
   providerCommand,

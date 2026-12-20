@@ -54,6 +54,8 @@ const BOOLEAN_FLAGS = new Set<string>([
   "keep-pack",
   // Opt-in local span export (off by default).
   "otel",
+  "lsp",
+  "no-lsp",
   "animations",
   "no-animations",
   "debug-timing",
@@ -136,6 +138,8 @@ const VALUE_FLAGS = new Set<string>([
   "name",
   "org",
   "out",
+  "output-format",
+  "format",
   "path",
   "policy",
   "policy-version",

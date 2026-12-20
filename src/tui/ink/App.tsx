@@ -32,6 +32,11 @@ import {
   loadProjectPrimer,
   composeSystemPrompt,
 } from "../../context/primer.js";
+import {
+  loadAutoMemoryContextSync,
+  makeTurnMemoryNote,
+  recordAutoMemory,
+} from "../../context/auto-memory.js";
 import { queryKb } from "../../context/kb-query.js";
 import { probeGitState, renderGitState } from "../../context/git-state.js";
 import { loadSoul } from "../../context/soul.js";
@@ -189,6 +194,8 @@ export interface AppProps {
   slashRegistry: SlashRegistry;
   /** Cross-session memory/ledger context injected into system prompt. */
   ledgerContext?: string;
+  /** Bounded LSP diagnostics context injected into system prompt. */
+  lspContext?: string;
   /** Mutable ref — write the active session here so runInkTUI can flush on exit. */
   sessionHandle?: { session: Session | null };
 }
@@ -714,7 +721,12 @@ export function App(props: AppProps): React.JSX.Element {
               soul: soul.text,
               modePreamble: modePreamble(mode),
               primer: primer.primer,
+              autoMemoryContext: loadAutoMemoryContextSync({
+                enabled: props.config.autoMemory === true,
+                cwd: props.cwd,
+              }),
               ledgerContext: props.ledgerContext,
+              lspContext: props.lspContext,
               gitState: renderGitState(probeGitState(props.cwd)),
               userSystem: props.systemPrompt,
               firstTurn: false,
@@ -1180,8 +1192,13 @@ export function App(props: AppProps): React.JSX.Element {
                 soul: soul.text,
                 modePreamble: modePreamble(mode),
                 primer: primer.primer,
+                autoMemoryContext: loadAutoMemoryContextSync({
+                  enabled: props.config.autoMemory === true,
+                  cwd: props.cwd,
+                }),
                 ledgerContext: props.ledgerContext,
                 kbContext: kbCtx,
+                lspContext: props.lspContext,
                 gitState: renderGitState(probeGitState(props.cwd)),
                 userSystem: props.systemPrompt,
               });
@@ -1305,6 +1322,16 @@ export function App(props: AppProps): React.JSX.Element {
           });
         } catch {
           /* swallow — session write failures must not crash the loop */
+        }
+      }
+      if (result.stopReason !== "error") {
+        try {
+          await recordAutoMemory(
+            { enabled: props.config.autoMemory === true, cwd: props.cwd },
+            makeTurnMemoryNote(lastUserPromptRef.current, result.stopReason),
+          );
+        } catch {
+          /* auto-memory write failures must not crash the loop */
         }
       }
     } catch (err) {
@@ -2290,7 +2317,12 @@ function initialHistory(props: AppProps): Message[] {
     soul: soul.text,
     modePreamble: modePreamble(props.config.mode ?? "act"),
     primer: primer.primer,
+    autoMemoryContext: loadAutoMemoryContextSync({
+      enabled: props.config.autoMemory === true,
+      cwd: props.cwd,
+    }),
     ledgerContext: props.ledgerContext,
+    lspContext: props.lspContext,
     gitState: renderGitState(probeGitState(props.cwd)),
     userSystem: props.systemPrompt,
     firstTurn: isFreshSession,

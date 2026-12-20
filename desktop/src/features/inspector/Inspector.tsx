@@ -11,6 +11,8 @@ import type {
 } from "../../generated/app-server";
 import type { ClientRuntime } from "../../rpc/contracts";
 import type { DesktopInspectorTab } from "../../app/useDesktopUi";
+import { confirmAction } from "../../platform/confirmAction";
+import { BrowserUsePanel } from "../browser/BrowserUsePanel";
 import type {
   CodeWorkbenchController,
 } from "../workbench/useCodeWorkbench";
@@ -48,6 +50,7 @@ const tabs: DesktopInspectorTab[] = [
   "files",
   "verify",
   "artifacts",
+  "browser",
   "tests",
   "checkpoints",
   "terminal",
@@ -147,6 +150,7 @@ export function InspectorView({
     files: t("inspector.tab.files", "files"),
     verify: t("inspector.tab.verify", "verify"),
     artifacts: t("inspector.tab.artifacts", "artifacts"),
+    browser: t("inspector.tab.browser", "browser"),
     tests: t("inspector.tab.tests", "tests"),
     checkpoints: t("inspector.tab.checkpoints", "checkpoints"),
     terminal: t("inspector.tab.terminal", "terminal"),
@@ -207,10 +211,13 @@ export function InspectorView({
           <ArtifactsPanel
             key={`artifacts:${thread?.id ?? "no-thread"}`}
             runtime={runtime}
+            threadId={thread?.id ?? null}
+            turns={turns}
             workflow={latestWorkflow}
             artifacts={artifacts}
           />
         ) : null}
+        {tab === "browser" ? <BrowserUsePanel /> : null}
         {tab === "tests" ? (
           <TestsPanel
             trusted={trusted}

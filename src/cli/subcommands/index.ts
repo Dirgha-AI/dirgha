@@ -83,6 +83,7 @@ export const SUBCOMMAND_MANIFEST: readonly SubcommandManifestEntry[] = [
   entry("verify", async () => (await import("./verify.js")).verifySubcommand),
   entry("chat", async () => (await import("./chat.js")).chatSubcommand),
   entry("ask", async () => (await import("./ask.js")).askSubcommand),
+  entry("run", async () => (await import("./run.js")).runSubcommand),
   entry("compact", async () => (await import("./compact.js")).compactSubcommand),
   entry("export-session", async () => (await import("./export-session.js")).exportSessionSubcommand, ["export"]),
   entry("import-session", async () => (await import("./import-session.js")).importSessionSubcommand, ["import"]),
@@ -119,6 +120,7 @@ export const SUBCOMMAND_MANIFEST: readonly SubcommandManifestEntry[] = [
   entry("avatar", async () => (await import("./avatar.js")).avatarSubcommand),
   entry("digest", async () => (await import("./digest.js")).digestSubcommand, ["chief-of-staff"]),
   entry("savvy", async () => (await import("./savvy.js")).savvySubcommand),
+  entry("lsp", async () => (await import("./lsp.js")).lspSubcommand),
   entry("modules", async () => (await import("./modules.js")).modulesSubcommand, ["module"]),
   entry("monitor", async () => (await import("./monitor.js")).monitorSubcommand),
 ];

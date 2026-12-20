@@ -9,6 +9,10 @@
 
 import { stdout, stderr } from 'node:process';
 import { createMemoryStore, type MemoryType } from '../../context/memory.js';
+import {
+  locateProjectMemoryFile,
+  readProjectMemory,
+} from '../../context/project-memory.js';
 import { style, defaultTheme } from '../../tui/theme.js';
 import { emitJson, fail, ok } from '../json.js';
 import {
@@ -28,11 +32,15 @@ const HELP = [
   '  dirgha memory add <id> <description>   Add a note',
   '  dirgha memory remove <id>              Delete a memory',
   '  dirgha memory type <id> <type>         Set type (user|feedback|project|reference)',
-  '',
+'',
   'Project memory (.dirgha/memory/project-memory.jsonl, bounded, path-scoped):',
   '  dirgha memory project list [--path <p>] [--limit <n>] [--json]',
   '  dirgha memory project add <text...> [--path <p>] [--tag <t>] [--json]',
   '  dirgha memory project clear [--json]',
+  '',
+  'Project primer file (DIRGHA.md/CLAUDE.md/AGENTS.md, nearest wins):',
+  '  dirgha memory project show [<path>]        Dump the project primer file',
+  '  dirgha memory project path                 Print the project primer file path',
 ].join('\n');
 
 interface ProjectArgs {
@@ -70,6 +78,23 @@ async function runProjectMemory(args: string[], cwd: string): Promise<number> {
   const parsed = parseProjectArgs(args.slice(1));
   const store = createProjectMemoryStore({ cwd });
   try {
+    // Project primer file (DIRGHA.md/CLAUDE.md/AGENTS.md) inspection.
+    if (op === 'path') {
+      const loc = locateProjectMemoryFile(cwd);
+      stdout.write((loc ? loc.path : '(no project memory file)') + '\n');
+      return 0;
+    }
+    if (op === 'show') {
+      const startDir = parsed.positionals[0] ?? cwd;
+      const found = await readProjectMemory(startDir);
+      if (!found) {
+        stdout.write('(no project memory file)\n');
+        return 1;
+      }
+      stdout.write(`# ${found.path}\n\n${found.content.trimEnd()}\n`);
+      return 0;
+    }
+
     if (op === 'list' || op === 'read') {
       const entries = await store.read({
         path: parsed.paths[0],
