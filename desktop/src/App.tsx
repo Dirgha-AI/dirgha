@@ -43,6 +43,7 @@ import { deriveSidePaneIssues } from "./features/shell/sidePaneIssues";
 import { StatusBar } from "./features/shell/StatusBar";
 import { TabStrip } from "./features/shell/TabStrip";
 import { ConversationSplitter } from "./features/thread/ConversationSplitter";
+import { ThreadConversation } from "./features/thread/ThreadConversation";
 import { ThreadHeader } from "./features/thread/ThreadHeader";
 import { TrustFolderDialog } from "./features/thread/TrustFolderDialog";
 import { OnboardingLaunchpad } from "./features/onboarding/OnboardingLaunchpad";
@@ -92,11 +93,6 @@ const LanesPage = lazy(() =>
 const SettingsDialog = lazy(() =>
   import("./features/settings/SettingsDialog").then((module) => ({
     default: module.SettingsDialog,
-  })),
-);
-const ThreadConversation = lazy(() =>
-  import("./features/thread/ThreadConversation").then((module) => ({
-    default: module.ThreadConversation,
   })),
 );
 const WorkflowComposer = lazy(() =>
@@ -768,40 +764,32 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
                   </div>
                 </div>
               ) : (
-                <Suspense
-                  fallback={
-                    <LoadingSurface>
-                      {t("app.loading.session", "Loading Session…")}
-                    </LoadingSurface>
-                  }
-                >
-                  <SessionFolderContext.Provider value={selectedThread.workspacePath}>
-                    <ThreadConversation
-                      key={selectedThread.id}
-                      turns={state.turns}
-                      items={state.items}
-                      approvals={state.approvals}
-                      plansByTurnId={state.plansByTurnId}
-                      goalOutcome={state.goalOutcome}
-                      historyLoaded={state.historyLoaded}
-                      selectedItemId={state.selectedItemId}
-                      transcriptMode={transcript.mode}
-                      busy={state.busy}
-                      runtime={runtime}
-                      artifacts={state.artifacts}
-                      onSelectItem={controller.selectItem}
-                      onOpenInspector={ui.openInspector}
-                      onRespondToApproval={(approvalId, decision) =>
-                        void controller.respondToApproval(approvalId, decision)
-                      }
-                      onRetryTurn={(turnId) => void controller.retryTurn(turnId)}
-                      onCancelQueuedTurn={(turnId) =>
-                        void controller.interruptTurn(turnId)
-                      }
-                      onConfigureModel={() => ui.openSettings("agent-config")}
-                    />
-                  </SessionFolderContext.Provider>
-                </Suspense>
+                <SessionFolderContext.Provider value={selectedThread.workspacePath}>
+                  <ThreadConversation
+                    key={selectedThread.id}
+                    turns={state.turns}
+                    items={state.items}
+                    approvals={state.approvals}
+                    plansByTurnId={state.plansByTurnId}
+                    goalOutcome={state.goalOutcome}
+                    historyLoaded={state.historyLoaded}
+                    selectedItemId={state.selectedItemId}
+                    transcriptMode={transcript.mode}
+                    busy={state.busy}
+                    runtime={runtime}
+                    artifacts={state.artifacts}
+                    onSelectItem={controller.selectItem}
+                    onOpenInspector={ui.openInspector}
+                    onRespondToApproval={(approvalId, decision) =>
+                      void controller.respondToApproval(approvalId, decision)
+                    }
+                    onRetryTurn={(turnId) => void controller.retryTurn(turnId)}
+                    onCancelQueuedTurn={(turnId) =>
+                      void controller.interruptTurn(turnId)
+                    }
+                    onConfigureModel={() => ui.openSettings("agent-config")}
+                  />
+                </SessionFolderContext.Provider>
               )}
             </section>
 

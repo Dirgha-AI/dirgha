@@ -38,6 +38,14 @@
 
 ### Fixed
 
+- Desktop Session resume: the conversation transcript and its deciding Turn's
+  `Goal complete` outcome now render synchronously with the restored Session
+  instead of waiting behind a lazy-loaded Suspense fallback. The Goal rail
+  could already show the completed Goal while the transcript still displayed
+  "Loading Session…", and an isolated resume could miss the outcome region.
+  `ThreadConversation` is now imported eagerly in `App`, and a focused
+  TurnBlock test asserts the completed outcome's region name and
+  `data-status="complete"`.
 - Desktop artifact preview: the e2e journey for plain-text source fallback
   now exercises a `text/plain` artifact instead of a markdown artifact.
   Markdown artifacts render as markdown (with a Source tab for the raw text)

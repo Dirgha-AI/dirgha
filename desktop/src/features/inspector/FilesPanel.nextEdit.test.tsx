@@ -11,6 +11,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 
 import { __setLocaleForTests, initI18n } from "../../app/i18n";
 import type { SettingsSnapshot } from "../../generated/app-server";
+import type { ClientRuntime } from "../../rpc/contracts";
 import type { TimerApi } from "../nextEdit/latency";
 import type {
   NextEditProvider,
@@ -95,16 +96,26 @@ function baseWorkbench(draft: string): CodeWorkbenchController {
       truncated: false,
     },
     draft,
+    tabs: [],
+    activePath: null,
+    activeTab: null,
     loading: false,
     error: null,
     gitError: null,
     testError: null,
     refresh: vi.fn(async () => {}),
     openFile: vi.fn(async () => {}),
+    selectTab: vi.fn(),
+    closeTab: vi.fn(),
     setDraft: vi.fn(),
+    revertDraft: vi.fn(),
     saveFile: vi.fn(async () => {}),
     runTest: vi.fn(async () => {}),
     discardChange: vi.fn(async () => {}),
+    applyHunk: vi.fn(async () => {}),
+    readFileForContext: vi.fn(async () => {
+      throw new Error("offline in test");
+    }),
     createWorktree: vi.fn(async () => {}),
     resolveWorktree: vi.fn(async () => {}),
   };
@@ -141,8 +152,15 @@ function Harness({
     }),
     [draft, initialDraft, onSetDraft],
   );
+  const runtime = {
+    request: vi.fn(async () => {
+      throw new Error("offline in test");
+    }),
+    onNotification: vi.fn(async () => () => undefined),
+  } as unknown as ClientRuntime;
   return (
     <FilesPanel
+      runtime={runtime}
       trusted
       hasActiveTurn={false}
       workbench={workbench}
