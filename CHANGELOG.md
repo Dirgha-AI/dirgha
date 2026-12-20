@@ -26,6 +26,13 @@
     filters and a bounded queue that drops the oldest event and counts it under
     backpressure. Tested against a real `McpServer` over the in-process loopback
     transport.
+  - **CLI-18/36 wiring**: `src/tui/ink/components/__tests__/inputbox-vim.integration.test.ts`
+    drives the rendered `InputBox` (not the reducer) with real terminal bytes —
+    INSERT typing, Esc to NORMAL, `h` cursor move proved by `x`, `dd`, `u`, and
+    submit equals the on-screen value. `src/mcp/session-events.ts` is the
+    production consumer `/mcp connect` now attaches when a session exists: it
+    appends notifications to the transcript, bounds its own async queue (drops
+    oldest, reports the count) and unsubscribes on session end.
 
 - Gateway hardening modules (`src/gateway/hardening/`): inbound prompt-injection
   scanning on the OpenAI and Anthropic wires (instruction overrides, role

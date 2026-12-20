@@ -10,11 +10,17 @@ import {
   removeMcpServer,
   loadMcpConfig,
 } from "../../mcp/mcp-config.js";
+import { McpEventChannel } from "../../mcp/events.js";
+import { McpSessionConsumer } from "../../mcp/session-events.js";
 
 interface McpConnection {
   name: string;
   client: McpClient;
   tools: McpTool[];
+  /** Receives this server's pushes into the live session (CLI-36). */
+  consumer?: McpSessionConsumer;
+  /** Detaches the client notification handler on disconnect. */
+  detach?: () => void;
 }
 
 const connections = new Map<string, McpConnection>();
@@ -23,7 +29,7 @@ export const mcpCommand: SlashCommand = {
   name: "mcp",
   description:
     "Manage MCP connections: /mcp connect | /mcp list | /mcp disconnect | /mcp saved",
-  async execute(args, _ctx) {
+  async execute(args, ctx) {
     const sub = args[0];
 
     if (!sub) {
@@ -71,7 +77,29 @@ export const mcpCommand: SlashCommand = {
 
         await client.initialize();
         const tools = await client.listTools();
-        connections.set(name, { name, client, tools });
+
+        // CLI-36: a connected server's pushes belong in the running session,
+        // not in a dropped handler. Headless contexts have no session, so the
+        // connection still works but nothing is subscribed.
+        const session = ctx.getSession();
+        let consumer: McpSessionConsumer | undefined;
+        let detach: (() => void) | undefined;
+        if (session) {
+          consumer = new McpSessionConsumer({
+            channel: new McpEventChannel(),
+            session,
+          });
+          const onNotification = client.onNotification;
+          if (onNotification) {
+            const channelSink = consumer;
+            detach = onNotification.call(client, (event) => {
+              channelSink.push(event);
+            });
+          }
+          consumer.start();
+        }
+
+        connections.set(name, { name, client, tools, consumer, detach });
 
         // Persist to ~/.dirgha/mcp.json so the server reconnects on next boot.
         if (type === "http") {
@@ -113,6 +141,10 @@ export const mcpCommand: SlashCommand = {
       if (name) {
         const conn = connections.get(name);
         if (!conn) return `No MCP server connected with name "${name}".`;
+        // Drop the session listener before the client so no push can arrive
+        // after the consumer is closed.
+        conn.detach?.();
+        conn.consumer?.close();
         await conn.client.close();
         connections.delete(name);
         // Remove from persistent config.
@@ -122,6 +154,8 @@ export const mcpCommand: SlashCommand = {
       const count = connections.size;
       const names = [...connections.keys()];
       for (const [, c] of connections) {
+        c.detach?.();
+        c.consumer?.close();
         await c.client.close();
       }
       connections.clear();
