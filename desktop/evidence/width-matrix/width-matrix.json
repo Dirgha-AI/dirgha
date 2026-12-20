@@ -1,0 +1,121 @@
+{
+  "generatedAt": "2026-12-20T11:40:19.008Z",
+  "suite": "src/qa/widthMatrix.test.tsx",
+  "widths": [
+    {
+      "width": 320,
+      "exitCode": 0,
+      "durationMs": 673.82958984375,
+      "error": null,
+      "passed": 5,
+      "failed": 0,
+      "tests": [
+        {
+          "name": "desktop DOM at 320px > runs at a matrix width",
+          "status": "passed",
+          "durationMs": 8.840299999999843
+        },
+        {
+          "name": "desktop DOM at 320px > resolves the narrow and floating media queries for this width",
+          "status": "passed",
+          "durationMs": 53.64089999999851
+        },
+        {
+          "name": "desktop DOM at 320px > keeps the navigation drawer available only on narrow windows",
+          "status": "passed",
+          "durationMs": 13.002700000000914
+        },
+        {
+          "name": "desktop DOM at 320px > keeps both onboarding launch paths reachable",
+          "status": "passed",
+          "durationMs": 521.0283000000018
+        },
+        {
+          "name": "desktop DOM at 320px > keeps checklist progress and skip reachable",
+          "status": "passed",
+          "durationMs": 76.82969999999841
+        }
+      ]
+    },
+    {
+      "width": 768,
+      "exitCode": 0,
+      "durationMs": 430.83251953125,
+      "error": null,
+      "passed": 5,
+      "failed": 0,
+      "tests": [
+        {
+          "name": "desktop DOM at 768px > runs at a matrix width",
+          "status": "passed",
+          "durationMs": 12.41780000000017
+        },
+        {
+          "name": "desktop DOM at 768px > resolves the narrow and floating media queries for this width",
+          "status": "passed",
+          "durationMs": 60.46470000000045
+        },
+        {
+          "name": "desktop DOM at 768px > keeps the navigation drawer available only on narrow windows",
+          "status": "passed",
+          "durationMs": 15.781500000000051
+        },
+        {
+          "name": "desktop DOM at 768px > keeps both onboarding launch paths reachable",
+          "status": "passed",
+          "durationMs": 267.2013999999999
+        },
+        {
+          "name": "desktop DOM at 768px > keeps checklist progress and skip reachable",
+          "status": "passed",
+          "durationMs": 73.83250000000044
+        }
+      ]
+    },
+    {
+      "width": 1440,
+      "exitCode": 0,
+      "durationMs": 1386.752685546875,
+      "error": null,
+      "passed": 5,
+      "failed": 0,
+      "tests": [
+        {
+          "name": "desktop DOM at 1440px > runs at a matrix width",
+          "status": "passed",
+          "durationMs": 12.724900000001071
+        },
+        {
+          "name": "desktop DOM at 1440px > resolves the narrow and floating media queries for this width",
+          "status": "passed",
+          "durationMs": 185.42259999999987
+        },
+        {
+          "name": "desktop DOM at 1440px > keeps the navigation drawer available only on narrow windows",
+          "status": "passed",
+          "durationMs": 57.279099999999744
+        },
+        {
+          "name": "desktop DOM at 1440px > keeps both onboarding launch paths reachable",
+          "status": "passed",
+          "durationMs": 959.2630000000008
+        },
+        {
+          "name": "desktop DOM at 1440px > keeps checklist progress and skip reachable",
+          "status": "passed",
+          "durationMs": 171.7525999999998
+        }
+      ]
+    }
+  ],
+  "totals": {
+    "tests": 15,
+    "passed": 15,
+    "failed": 0,
+    "errors": 0
+  },
+  "visualEvidence": {
+    "screenshots": false,
+    "reason": "No browser or Electron harness is available in this environment; jsdom cannot render pixels. DOM assertions and JUnit/JSON results are recorded instead."
+  }
+}

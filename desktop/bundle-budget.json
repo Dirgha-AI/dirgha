@@ -1,0 +1,401 @@
+{
+  "schema_version": 1,
+  "generated_by": "node scripts/check-bundle-budget.mjs measure",
+  "build_mode": "desktop",
+  "dist": "dist",
+  "method": "zlib.gzipSync(file, { level: 9 }).length over every file under desktop/dist; js_css_gz covers *.js/*.mjs/*.cjs/*.css; assets aggregate by Vite-hash-stripped logical name",
+  "thresholds": {
+    "warnPct": 5,
+    "failPct": 10
+  },
+  "totals": {
+    "total_gz_bytes": 1552032,
+    "total_raw_bytes": 5641552,
+    "file_count": 49,
+    "js_css_gz_bytes": 1455749,
+    "js_css_raw_bytes": 5538921,
+    "js_css_file_count": 43,
+    "asset_count": 42
+  },
+  "assets": [
+    {
+      "logical": "assets/LocalMonacoEditor.js",
+      "kind": "js",
+      "raw_bytes": 2522682,
+      "gz_bytes": 639279,
+      "files": [
+        "assets/LocalMonacoEditor-C-YzsxWP.js"
+      ]
+    },
+    {
+      "logical": "assets/tokens.js",
+      "kind": "js",
+      "raw_bytes": 1251776,
+      "gz_bytes": 372281,
+      "files": [
+        "assets/tokens-BFX1f7TU.js"
+      ]
+    },
+    {
+      "logical": "assets/editor.worker.js",
+      "kind": "js",
+      "raw_bytes": 281032,
+      "gz_bytes": 85731,
+      "files": [
+        "assets/editor.worker-CNAXFOzz.js"
+      ]
+    },
+    {
+      "logical": "assets/ManagementWorkspace.js",
+      "kind": "js",
+      "raw_bytes": 335021,
+      "gz_bytes": 83141,
+      "files": [
+        "assets/ManagementWorkspace-2KcZiLiT.js"
+      ]
+    },
+    {
+      "logical": "assets/xterm.js",
+      "kind": "js",
+      "raw_bytes": 330721,
+      "gz_bytes": 81914,
+      "files": [
+        "assets/xterm-2Ri7-2Zo.js"
+      ]
+    },
+    {
+      "logical": "assets/SidePane.js",
+      "kind": "js",
+      "raw_bytes": 229832,
+      "gz_bytes": 69433,
+      "files": [
+        "assets/SidePane-Ap3oO5NN.js"
+      ]
+    },
+    {
+      "logical": "assets/tokens.css",
+      "kind": "css",
+      "raw_bytes": 227119,
+      "gz_bytes": 35623,
+      "files": [
+        "assets/tokens-CI2cEWLe.css"
+      ]
+    },
+    {
+      "logical": "assets/LocalMonacoEditor.css",
+      "kind": "css",
+      "raw_bytes": 74223,
+      "gz_bytes": 11605,
+      "files": [
+        "assets/LocalMonacoEditor-CJEeZjoM.css"
+      ]
+    },
+    {
+      "logical": "assets/ManagementWorkspace.css",
+      "kind": "css",
+      "raw_bytes": 65892,
+      "gz_bytes": 10297,
+      "files": [
+        "assets/ManagementWorkspace-wP0_iLYZ.css"
+      ]
+    },
+    {
+      "logical": "assets/HandoffDialog.js",
+      "kind": "js",
+      "raw_bytes": 23587,
+      "gz_bytes": 7687,
+      "files": [
+        "assets/HandoffDialog-CjuxwUZJ.js"
+      ]
+    },
+    {
+      "logical": "assets/SidePane.css",
+      "kind": "css",
+      "raw_bytes": 38374,
+      "gz_bytes": 6967,
+      "files": [
+        "assets/SidePane-BINyLYZ_.css"
+      ]
+    },
+    {
+      "logical": "assets/SettingsDialog.js",
+      "kind": "js",
+      "raw_bytes": 20982,
+      "gz_bytes": 6756,
+      "files": [
+        "assets/SettingsDialog-B1LcDx15.js"
+      ]
+    },
+    {
+      "logical": "assets/NotificationInboxPage.js",
+      "kind": "js",
+      "raw_bytes": 13514,
+      "gz_bytes": 4277,
+      "files": [
+        "assets/NotificationInboxPage-DELoBMhM.js"
+      ]
+    },
+    {
+      "logical": "assets/LanesPage.js",
+      "kind": "js",
+      "raw_bytes": 13251,
+      "gz_bytes": 4243,
+      "files": [
+        "assets/LanesPage-BiYFHWhF.js"
+      ]
+    },
+    {
+      "logical": "assets/window.js",
+      "kind": "js",
+      "raw_bytes": 13531,
+      "gz_bytes": 3236,
+      "files": [
+        "assets/window-CO6tFViI.js"
+      ]
+    },
+    {
+      "logical": "assets/WorkflowComposer.js",
+      "kind": "js",
+      "raw_bytes": 6050,
+      "gz_bytes": 2249,
+      "files": [
+        "assets/WorkflowComposer-Bs5NYwyP.js"
+      ]
+    },
+    {
+      "logical": "assets/webMain.js",
+      "kind": "js",
+      "raw_bytes": 5030,
+      "gz_bytes": 2126,
+      "files": [
+        "assets/webMain-Cb_Lbrbw.js"
+      ]
+    },
+    {
+      "logical": "assets/typescript.js",
+      "kind": "js",
+      "raw_bytes": 5078,
+      "gz_bytes": 2125,
+      "files": [
+        "assets/typescript-Dwu7VtE5.js"
+      ]
+    },
+    {
+      "logical": "assets/rust.js",
+      "kind": "js",
+      "raw_bytes": 3661,
+      "gz_bytes": 1802,
+      "files": [
+        "assets/rust-DdL9SqIa.js"
+      ]
+    },
+    {
+      "logical": "assets/NotificationInboxPage.css",
+      "kind": "css",
+      "raw_bytes": 7752,
+      "gz_bytes": 1760,
+      "files": [
+        "assets/NotificationInboxPage-DYhwwVhx.css"
+      ]
+    },
+    {
+      "logical": "assets/SettingsDialog.css",
+      "kind": "css",
+      "raw_bytes": 6708,
+      "gz_bytes": 1627,
+      "files": [
+        "assets/SettingsDialog-C7mAy71m.css"
+      ]
+    },
+    {
+      "logical": "assets/python.js",
+      "kind": "js",
+      "raw_bytes": 3828,
+      "gz_bytes": 1619,
+      "files": [
+        "assets/python-CEstMT24.js"
+      ]
+    },
+    {
+      "logical": "assets/IssuesPage.js",
+      "kind": "js",
+      "raw_bytes": 4240,
+      "gz_bytes": 1593,
+      "files": [
+        "assets/IssuesPage-TTMk0Lz-.js"
+      ]
+    },
+    {
+      "logical": "assets/LanesPage.css",
+      "kind": "css",
+      "raw_bytes": 6817,
+      "gz_bytes": 1514,
+      "files": [
+        "assets/LanesPage-DI7ZyDKT.css"
+      ]
+    },
+    {
+      "logical": "assets/yaml.js",
+      "kind": "js",
+      "raw_bytes": 3916,
+      "gz_bytes": 1496,
+      "files": [
+        "assets/yaml-CGegVphc.js"
+      ]
+    },
+    {
+      "logical": "assets/HandoffDialog.css",
+      "kind": "css",
+      "raw_bytes": 5462,
+      "gz_bytes": 1442,
+      "files": [
+        "assets/HandoffDialog-Dgb2vAvl.css"
+      ]
+    },
+    {
+      "logical": "assets/index.js",
+      "kind": "js",
+      "raw_bytes": 2911,
+      "gz_bytes": 1415,
+      "files": [
+        "assets/index-DO7NAyri.js"
+      ]
+    },
+    {
+      "logical": "assets/webviewWindow.js",
+      "kind": "js",
+      "raw_bytes": 4713,
+      "gz_bytes": 1381,
+      "files": [
+        "assets/webviewWindow-BHwApOwR.js"
+      ]
+    },
+    {
+      "logical": "assets/html.js",
+      "kind": "js",
+      "raw_bytes": 4899,
+      "gz_bytes": 1359,
+      "files": [
+        "assets/html-CIsuIzIs.js"
+      ]
+    },
+    {
+      "logical": "assets/markdown.js",
+      "kind": "js",
+      "raw_bytes": 3639,
+      "gz_bytes": 1344,
+      "files": [
+        "assets/markdown-Cimd5fb3.js"
+      ]
+    },
+    {
+      "logical": "assets/css.js",
+      "kind": "js",
+      "raw_bytes": 4361,
+      "gz_bytes": 1326,
+      "files": [
+        "assets/css-DIMkf-bt.js"
+      ]
+    },
+    {
+      "logical": "assets/WorkflowComposer.css",
+      "kind": "css",
+      "raw_bytes": 4541,
+      "gz_bytes": 1314,
+      "files": [
+        "assets/WorkflowComposer-Bpp_F2Cg.css"
+      ]
+    },
+    {
+      "logical": "assets/desktopMain.js",
+      "kind": "js",
+      "raw_bytes": 2676,
+      "gz_bytes": 1295,
+      "files": [
+        "assets/desktopMain-lBWWItlB.js"
+      ]
+    },
+    {
+      "logical": "assets/xterm.css",
+      "kind": "css",
+      "raw_bytes": 3939,
+      "gz_bytes": 1003,
+      "files": [
+        "assets/xterm-BrP-ENHg.css"
+      ]
+    },
+    {
+      "logical": "assets/webMain.css",
+      "kind": "css",
+      "raw_bytes": 2057,
+      "gz_bytes": 714,
+      "files": [
+        "assets/webMain-_kpcxMMH.css"
+      ]
+    },
+    {
+      "logical": "assets/dist-js.js",
+      "kind": "js",
+      "raw_bytes": 1308,
+      "gz_bytes": 684,
+      "files": [
+        "assets/dist-js-C4GtcPTp.js",
+        "assets/dist-js-NUyx_rEv.js"
+      ]
+    },
+    {
+      "logical": "assets/addon-fit.js",
+      "kind": "js",
+      "raw_bytes": 1205,
+      "gz_bytes": 494,
+      "files": [
+        "assets/addon-fit-DIOBYJe3.js"
+      ]
+    },
+    {
+      "logical": "assets/ini.js",
+      "kind": "js",
+      "raw_bytes": 960,
+      "gz_bytes": 490,
+      "files": [
+        "assets/ini-sBoK_t0W.js"
+      ]
+    },
+    {
+      "logical": "assets/javascript.js",
+      "kind": "js",
+      "raw_bytes": 688,
+      "gz_bytes": 411,
+      "files": [
+        "assets/javascript-Nw9gZMwN.js"
+      ]
+    },
+    {
+      "logical": "assets/shield-question.js",
+      "kind": "js",
+      "raw_bytes": 374,
+      "gz_bytes": 272,
+      "files": [
+        "assets/shield-question-CB_wmuWa.js"
+      ]
+    },
+    {
+      "logical": "assets/upload.js",
+      "kind": "js",
+      "raw_bytes": 248,
+      "gz_bytes": 213,
+      "files": [
+        "assets/upload-BMDxdvL_.js"
+      ]
+    },
+    {
+      "logical": "assets/file-text.js",
+      "kind": "js",
+      "raw_bytes": 323,
+      "gz_bytes": 211,
+      "files": [
+        "assets/file-text-BV_bs2Zg.js"
+      ]
+    }
+  ]
+}

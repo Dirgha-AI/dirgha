@@ -31,6 +31,11 @@ baked in.
 | `SignInPanel.tsx` + `.module.css` | The view; identity fields only. |
 | `messages.ts` | One sentence per error code. |
 | `testing/*` | Fake provider over real sockets, browser adapter, test platform. |
+| `testing/fakeIdp.ts` | Provider lifecycle: socket, routes, key ring, request logs. |
+| `testing/providerHandlers.ts` | Authorize and token endpoints, mode-driven failures. |
+| `testing/providerWire.ts` | Redirect-URI registration and authorize request rules. |
+| `testing/keyRing.ts` | Publish/rotate/retire signing keys; `kid` lookup is real. |
+| `testing/e2eHarness.ts` | Client + loopback + vault + clock, shared by both e2e suites. |
 
 ## Invariants (tests enforce them; do not weaken them)
 

@@ -1,0 +1,13 @@
+Baseline written: bundle-budget.json
+Dist: dist (build mode: desktop; 49 files, 5,509.3 KB raw)
+Total gzip: 1,515.7 KB gz across 49 files
+JS + CSS gzip: 1,421.6 KB gz across 43 files (42 logical assets)
+
+Top 5 assets by gzip:
+  1. assets/LocalMonacoEditor.js                 624.3 KB gz  (assets/LocalMonacoEditor-C-YzsxWP.js)
+  2. assets/tokens.js                            363.6 KB gz  (assets/tokens-BFX1f7TU.js)
+  3. assets/editor.worker.js                      83.7 KB gz  (assets/editor.worker-CNAXFOzz.js)
+  4. assets/ManagementWorkspace.js                81.2 KB gz  (assets/ManagementWorkspace-2KcZiLiT.js)
+  5. assets/xterm.js                              80.0 KB gz  (assets/xterm-2Ri7-2Zo.js)
+
+Refresh intentionally with: node scripts/check-bundle-budget.mjs measure
