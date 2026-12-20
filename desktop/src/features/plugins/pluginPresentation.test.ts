@@ -19,9 +19,9 @@ const COMPONENT_STATUSES = Object.keys({ ready: 1, unsupported: 1, invalid: 1 } 
 type Severity = PluginInfo["diagnostics"][number]["severity"];
 const SEVERITIES = Object.keys({ warning: 1, error: 1 } satisfies Record<Severity, 1>) as Severity[];
 
-beforeEach(() => {
+beforeEach(async () => {
   initI18n();
-  __setLocaleForTests("zh-CN");
+  await __setLocaleForTests("zh-CN");
 });
 afterEach(() => {
   __setLocaleForTests("en");

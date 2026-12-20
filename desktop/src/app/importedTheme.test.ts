@@ -26,8 +26,8 @@ beforeEach(() => {
 });
 
 describe("parseVsCodeTheme", () => {
-  it("accepts JSONC, infers a dark base, and fills every token", () => {
-    const theme = parseVsCodeTheme(SOURCE, "night-color-theme.jsonc");
+  it("accepts JSONC, infers a dark base, and fills every token", async () => {
+    const theme = await parseVsCodeTheme(SOURCE, "night-color-theme.jsonc");
 
     expect(theme.name).toBe("Night Test");
     expect(theme.base).toBe("dark");
@@ -42,20 +42,20 @@ describe("parseVsCodeTheme", () => {
     );
   });
 
-  it("rejects invalid colors and unsupported include chains visibly", () => {
-    expect(() =>
+  it("rejects invalid colors and unsupported include chains visibly", async () => {
+    await expect(
       parseVsCodeTheme('{"colors":{"editor.background":"red"}}', "bad.json"),
-    ).toThrow(ThemeImportError);
-    expect(() =>
+    ).rejects.toThrow(ThemeImportError);
+    await expect(
       parseVsCodeTheme(
         '{"include":"./base.json","colors":{"editor.background":"#fff"}}',
         "included.json",
       ),
-    ).toThrow(/include chains are not supported/i);
+    ).rejects.toThrow(/include chains are not supported/i);
   });
 
-  it("derives a useful name from the file without persisting its path", () => {
-    const theme = parseVsCodeTheme(
+  it("derives a useful name from the file without persisting its path", async () => {
+    const theme = await parseVsCodeTheme(
       '{"colors":{"editor.background":"#ffffff"}}',
       "Quiet-Light-color-theme.json",
     );
@@ -77,8 +77,8 @@ describe("stored and applied themes", () => {
     );
   });
 
-  it("writes every imported token and clears them together", () => {
-    const theme = parseVsCodeTheme(SOURCE, "night.jsonc");
+  it("writes every imported token and clears them together", async () => {
+    const theme = await parseVsCodeTheme(SOURCE, "night.jsonc");
     const root = document.documentElement;
 
     applyImportedTheme(theme, root);

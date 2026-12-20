@@ -26,3 +26,13 @@ tauri-plugin-notification = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-process = "2.4.0"
 tauri-plugin-updater = "2.14.1"
+
+# Release profile: smaller, faster shipping binary at the cost of build time.
+# panic = "abort" follows Tauri's documented release profile; Tauri/wry do not
+# depend on unwinding for normal operation (a panic aborts instead of unwinding).
+[profile.release]
+lto = "thin"       # cross-crate inlining without the cost of full LTO
+codegen-units = 1  # one LLVM module: better optimization, slower compile
+strip = true       # drop symbols and debuginfo from shipped binaries
+panic = "abort"    # no unwinding tables
+opt-level = 3      # optimize for speed

@@ -51,8 +51,8 @@ describe("WorkflowComposer", () => {
     __setLocaleForTests("en");
   });
 
-  it("shows the Paper2Code controls in the interface language", () => {
-    __setLocaleForTests("zh-CN");
+  it("shows the Paper2Code controls in the interface language", async () => {
+    await __setLocaleForTests("zh-CN");
     const { unmount } = render(composer(null));
     expect(screen.getByRole("tablist", { name: "输入来源" })).toBeTruthy();
     expect(screen.getByRole("tab", { name: "文档" })).toBeTruthy();

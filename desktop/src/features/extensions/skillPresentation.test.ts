@@ -14,9 +14,9 @@ function skill(overrides: Partial<SkillInfo>): SkillInfo {
   return { originKind: "local", originLabel: "project:agents", scope: "project", sourceRoot: "agents", ...overrides } as SkillInfo;
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   initI18n();
-  __setLocaleForTests("zh-CN");
+  await __setLocaleForTests("zh-CN");
 });
 afterEach(() => {
   __setLocaleForTests("en");

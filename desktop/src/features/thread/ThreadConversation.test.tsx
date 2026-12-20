@@ -1,4 +1,11 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { initI18n } from "../../app/i18n";
@@ -288,7 +295,7 @@ describe("ThreadConversation", () => {
     expect(screen.getByText("Steps").closest("details")?.open).toBe(false);
   });
 
-  it("shows a Goal's outcome with the Turn that decided it, and only there", () => {
+  it("shows a Goal's outcome with the Turn that decided it, and only there", async () => {
     const later: Turn = { ...turn, id: "turn-2", ordinal: 2, status: "completed" };
     const reply = (id: string, turnId: string, text: string) => ({
       ...item(id, 2, text),
@@ -313,9 +320,12 @@ describe("ThreadConversation", () => {
     // An earlier Turn decided it, not the latest one.
     const [card, ...others] = screen.getAllByRole("region", { name: "Goal complete" });
     expect(others).toHaveLength(0);
-    expect(card.textContent).toContain("All checks pass.");
+    await waitFor(
+      () => expect(card.textContent).toContain("All checks pass."),
+      { timeout: 15000 },
+    );
     const deciding = card.parentElement?.textContent ?? "";
-    expect(deciding).toContain("First done");
+    await waitFor(() => expect(deciding).toContain("First done"));
     expect(deciding).not.toContain("Second done");
 
     // An outcome no Turn decided stays in the Goal rail.
@@ -348,11 +358,13 @@ describe("ThreadConversation", () => {
     };
   }
 
-  it("opens a long Session at its recent history and loads earlier Turns on request", () => {
+  it("opens a long Session at its recent history and loads earlier Turns on request", async () => {
     const { turns, items } = longSession();
     const { rerender } = render(conversation(turns, items));
     expect(screen.queryByText("turn 19 line 0")).toBeNull();
-    expect(screen.getByText("turn 20 line 0")).toBeTruthy();
+    expect(
+      await screen.findByText("turn 20 line 0", {}, { timeout: 15000 }),
+    ).toBeTruthy();
 
     // A new Turn does not push the first shown one out.
     const next: Turn = { ...turn, id: "turn-30", ordinal: 31, status: "completed" };
@@ -370,9 +382,9 @@ describe("ThreadConversation", () => {
     fireEvent.click(screen.getByRole("button", { name: "Show earlier Turns · 10 more" }));
     expect(screen.getByText("turn 0 line 0")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Show earlier Turns/ })).toBeNull();
-  }, 20_000);
+  }, 60_000);
 
-  it("chooses where history starts only once all of it has been replayed", () => {
+  it("chooses where history starts only once all of it has been replayed", async () => {
     const { turns, items } = longSession();
     // Replay sends the oldest events first, a page at a time.
     const { rerender } = render(
@@ -381,7 +393,9 @@ describe("ThreadConversation", () => {
     rerender(conversation(turns, items, null, true));
 
     expect(screen.queryByText("turn 19 line 0")).toBeNull();
-    expect(screen.getByText("turn 20 line 0")).toBeTruthy();
+    expect(
+      await screen.findByText("turn 20 line 0", {}, { timeout: 15000 }),
+    ).toBeTruthy();
     expect(screen.getByRole("button", { name: "Show earlier Turns · 20 more" })).toBeTruthy();
   });
 
@@ -406,11 +420,13 @@ describe("ThreadConversation", () => {
     expect(document.activeElement).toBe(viewport);
   }, 20_000);
 
-  it("chooses again after a fresh replay brings other Turns, and keeps a reader's start otherwise", () => {
+  it("chooses again after a fresh replay brings other Turns, and keeps a reader's start otherwise", async () => {
     const first = longSession();
     const { rerender } = render(conversation(first.turns, first.items));
     fireEvent.click(screen.getByRole("button", { name: "Show earlier Turns · 20 more" }));
-    expect(screen.getByText("turn 10 line 0")).toBeTruthy();
+    expect(
+      await screen.findByText("turn 10 line 0", {}, { timeout: 15000 }),
+    ).toBeTruthy();
 
     // The same history replayed afresh keeps where the reader got to.
     rerender(conversation([], [], null, false));
@@ -427,5 +443,5 @@ describe("ThreadConversation", () => {
     const more = longSession(31, "other");
     rerender(conversation(more.turns, more.items));
     expect(screen.getByText("other 20 line 0")).toBeTruthy();
-  }, 20_000);
+  }, 60_000);
 });

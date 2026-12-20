@@ -12,11 +12,11 @@ const PHASES: SidecarStatus["phase"][] = [
   "crashed",
 ];
 
-afterEach(() => __setLocaleForTests("en"));
+afterEach(async () => { await __setLocaleForTests("en"); });
 
-it("names every service phase in the interface language", () => {
+it("names every service phase in the interface language", async () => {
   const i18n = initI18n();
-  __setLocaleForTests("zh-CN");
+  await __setLocaleForTests("zh-CN");
   const labels = PHASES.map((phase) => runtimePhaseLabel(phase, i18n.t));
 
   // The sidebar used to show the raw phase ("stopped") outside English.

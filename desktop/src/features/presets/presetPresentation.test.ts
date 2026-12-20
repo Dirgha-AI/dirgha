@@ -4,9 +4,9 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import { __setLocaleForTests, initI18n } from "../../app/i18n";
 import { presetTrustLabel } from "./presetPresentation";
 
-beforeEach(() => {
+beforeEach(async () => {
   initI18n();
-  __setLocaleForTests("zh-CN");
+  await __setLocaleForTests("zh-CN");
 });
 afterEach(() => {
   __setLocaleForTests("en");

@@ -2658,7 +2658,7 @@ describe("desktop command center", () => {
   });
 
   it("renders the main surfaces in Chinese", async () => {
-    __setLocaleForTests("zh-CN");
+    await __setLocaleForTests("zh-CN");
     const runtime = new TestRuntime([project], [thread], []);
     render(<App runtime={runtime} />);
 

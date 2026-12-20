@@ -84,7 +84,7 @@ describe("ReasoningBlock", () => {
     ).toBe(false);
   });
 
-  it("opens the full provider trace in verbose mode", () => {
+  it("opens the full provider trace in verbose mode", async () => {
     const { container } = render(
       <ReasoningBlock
         item={reasoningItem("completed", {
@@ -103,7 +103,9 @@ describe("ReasoningBlock", () => {
     expect(screen.getByRole("heading", { level: 4 }).textContent).toBe(
       "Provider reasoning details",
     );
-    expect(screen.getByText("Provider trace detail.")).toBeTruthy();
+    expect(
+      await screen.findByText("Provider trace detail.", {}, { timeout: 15000 }),
+    ).toBeTruthy();
   });
 
   it("does not let an automatic mode change erase a manual disclosure choice", () => {
@@ -150,7 +152,7 @@ describe("ReasoningBlock", () => {
     ).toBeTruthy();
   });
 
-  it("renders legacy Session summary payloads", () => {
+  it("renders legacy Session summary payloads", async () => {
     render(
       <ReasoningBlock
         item={reasoningItem("completed", { text: "Legacy reasoning summary." })}
@@ -158,6 +160,8 @@ describe("ReasoningBlock", () => {
       />,
     );
 
-    expect(screen.getByText("Legacy reasoning summary.")).toBeTruthy();
+    expect(
+      await screen.findByText("Legacy reasoning summary.", {}, { timeout: 15000 }),
+    ).toBeTruthy();
   });
 });

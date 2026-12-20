@@ -3,7 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
-import { ZH_CN } from "./i18n";
+import { ZH_CN } from "./i18n.zh-CN";
 
 /**
  * English lives inline at each call site (see i18n.ts), so this test builds the

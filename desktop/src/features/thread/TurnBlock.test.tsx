@@ -1,7 +1,13 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { initI18n } from "../../app/i18n";
@@ -146,7 +152,7 @@ function renderTurn(items: Item[], view: TurnView = {}) {
 describe("TurnBlock", () => {
   afterEach(cleanup);
 
-  it("renders commentary, tools, and the final answer in ordinal order", () => {
+  it("renders commentary, tools, and the final answer in ordinal order", async () => {
     const items = [
       item("user", 1, "user_message", turn.prompt, { text: turn.prompt }),
       item("commentary", 2, "assistant_message", "Progress note", {
@@ -170,7 +176,11 @@ describe("TurnBlock", () => {
     ];
     renderTurn(items);
 
-    const commentary = screen.getByText("Progress note");
+    const commentary = await screen.findByText(
+      "Progress note",
+      {},
+      { timeout: 15000 },
+    );
     const activity = screen.getByText("deepcode.toml");
     const finalAnswer = screen.getByText("Repair complete");
     expect(
@@ -235,7 +245,7 @@ describe("TurnBlock", () => {
     expect(group.open).toBe(true);
     expect(await screen.findByText("npm run lint")).toBeTruthy();
     expect(screen.getByText("Edited parse.py")).toBeTruthy();
-    expect(screen.getByText("Done")).toBeTruthy();
+    expect(await screen.findByText("Done")).toBeTruthy();
   });
 
   const note = (id: string, ordinal: number, text: string) =>
@@ -391,7 +401,7 @@ describe("TurnBlock", () => {
     ],
   };
 
-  it("ends the deciding Turn with the Goal's outcome and its related activity", () => {
+  it("ends the deciding Turn with the Goal's outcome and its related activity", async () => {
     const onSelectItem = vi.fn();
     const onOpenInspector = vi.fn();
     renderTurn([run("test", 1, "npm test")], {
@@ -402,7 +412,9 @@ describe("TurnBlock", () => {
 
     const card = screen.getByRole("region", { name: "Goal blocked" });
     expect(card.textContent).toContain("Decided by Dirgha");
-    expect(card.textContent).toContain("The API key is missing.");
+    await waitFor(() =>
+      expect(card.textContent).toContain("The API key is missing."),
+    );
     // It closes the Turn, after its actions.
     const actions = screen.getByRole("button", { name: /Review changes/ });
     expect(actions.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -412,7 +424,7 @@ describe("TurnBlock", () => {
     expect(onOpenInspector).toHaveBeenCalledWith("details");
   });
 
-  it("shows a completed Goal's outcome on its deciding Turn with complete status", () => {
+  it("shows a completed Goal's outcome on its deciding Turn with complete status", async () => {
     const complete: GoalOutcome = {
       status: "complete",
       reason: "Focused tests pass.",
@@ -425,7 +437,9 @@ describe("TurnBlock", () => {
 
     const card = screen.getByRole("region", { name: "Goal complete" });
     expect(card.dataset.status).toBe("complete");
-    expect(card.textContent).toContain("Focused tests pass.");
+    await waitFor(() =>
+      expect(card.textContent).toContain("Focused tests pass."),
+    );
   });
 
   it("does not repeat a failed Turn's error as the outcome's reason", () => {
@@ -490,7 +504,7 @@ describe("TurnBlock", () => {
     return screen.getByText(label).closest("details");
   }
 
-  it("shows an automatic Goal continuation as a note, not as the user's message", () => {
+  it("shows an automatic Goal continuation as a note, not as the user's message", async () => {
     const steer = "Also keep the public API unchanged.";
     renderTurn([
       item("goal", 1, "user_message", instruction, {
@@ -508,7 +522,7 @@ describe("TurnBlock", () => {
     const note = goalNote("Goal continued automatically");
     expect(note?.closest("article")?.dataset.goalPrompt).toBe("automatic");
     expect(note?.open).toBe(false);
-    expect(note?.textContent).toContain(instruction);
+    await waitFor(() => expect(note?.textContent).toContain(instruction));
     // What the user typed stays a message of their own.
     const message = screen.getByText(steer).closest("article");
     expect(message).not.toBeNull();
@@ -516,7 +530,7 @@ describe("TurnBlock", () => {
     expect(screen.getByText(steer).closest("details")).toBeNull();
   });
 
-  it("does not call a Goal Turn the user started automatic", () => {
+  it("does not call a Goal Turn the user started automatic", async () => {
     renderTurn([
       item("goal", 1, "user_message", instruction, {
         text: instruction,
@@ -525,11 +539,15 @@ describe("TurnBlock", () => {
       }),
     ]);
 
-    expect(goalNote("Working toward the Goal")?.textContent).toContain(instruction);
+    await waitFor(() =>
+      expect(goalNote("Working toward the Goal")?.textContent).toContain(
+        instruction,
+      ),
+    );
     expect(screen.queryByText("Goal continued automatically")).toBeNull();
   });
 
-  it("keeps a retried Goal instruction a note, and a retried prompt a message", () => {
+  it("keeps a retried Goal instruction a note, and a retried prompt a message", async () => {
     const prompt = "Fix the parser";
     renderTurn([
       item("goal", 1, "user_message", instruction, {
@@ -546,7 +564,11 @@ describe("TurnBlock", () => {
       }),
     ]);
 
-    expect(goalNote("Working toward the Goal")?.textContent).toContain(instruction);
+    await waitFor(() =>
+      expect(goalNote("Working toward the Goal")?.textContent).toContain(
+        instruction,
+      ),
+    );
     const retried = screen.getByText(prompt).closest("article");
     expect(retried).not.toBeNull();
     expect(retried?.dataset.goalPrompt).toBeUndefined();

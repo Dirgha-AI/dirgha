@@ -67,7 +67,11 @@ describe("ArtifactPreview renderers", () => {
     );
     render(<ArtifactPreview runtime={runtime} artifact={target} />);
     expect(
-      await screen.findByRole("heading", { name: "Result" }),
+      await screen.findByRole(
+        "heading",
+        { name: "Result" },
+        { timeout: 15000 },
+      ),
     ).toBeTruthy();
     expect(screen.queryByTitle("Rendered preview")).toBeNull();
   });

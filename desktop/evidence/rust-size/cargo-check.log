@@ -1,0 +1,19 @@
+   Compiling dirgha-desktop v2.2.3 (D:\Programs\Capy\workspace\worktrees\avatars-w3-integration\desktop\src-tauri)
+warning: constant `KILL_GRACE_MS` is never used
+  --> src\lsp.rs:34:7
+   |
+34 | const KILL_GRACE_MS: u64 = 300;
+   |       ^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: associated constant `ALL` is never used
+  --> src\science_runs.rs:88:11
+   |
+87 | impl RunFile {
+   | ------------ associated constant in this implementation
+88 |     const ALL: [RunFile; 3] = [RunFile::Manifest, RunFile::Receipt, RunFile::Events];
+   |           ^^^
+
+warning: `dirgha-desktop` (lib) generated 2 warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1m 12s

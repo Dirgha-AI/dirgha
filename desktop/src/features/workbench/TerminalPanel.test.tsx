@@ -250,7 +250,7 @@ describe("TerminalPanel recovery", () => {
   });
 
   it("labels the terminal and its own notes in the interface language", async () => {
-    __setLocaleForTests("zh-CN");
+    await __setLocaleForTests("zh-CN");
     const fresh = harness(false);
     const view = render(<TerminalPanel {...fresh.props} />);
     expect(await screen.findByText("启动终端")).toBeTruthy();

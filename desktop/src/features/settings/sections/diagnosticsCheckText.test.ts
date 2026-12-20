@@ -12,12 +12,12 @@ const check = (id: string, status: DiagnosticsCheck["status"], detail: string): 
   detail,
 });
 
-beforeEach(() => {
+beforeEach(async () => {
   initI18n();
-  __setLocaleForTests("zh-CN");
+  await __setLocaleForTests("zh-CN");
 });
-afterEach(() => {
-  __setLocaleForTests("en");
+afterEach(async () => {
+  await __setLocaleForTests("en");
 });
 
 it("words the service's checks, keeping what is specific to the machine", () => {

@@ -1,4 +1,4 @@
-import { parse, printParseErrorCode, type ParseError } from "jsonc-parser";
+import type { ParseError } from "jsonc-parser";
 
 export const IMPORTED_THEME_TOKEN_NAMES = [
   "--surface-shell",
@@ -173,10 +173,14 @@ const DIRECT_MAPPINGS: Partial<
 
 const HEX_COLOR = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 
-export function parseVsCodeTheme(
+export async function parseVsCodeTheme(
   source: string,
   sourceLabel: string,
-): ImportedTheme {
+): Promise<ImportedTheme> {
+  // jsonc-parser is only needed when a user actually imports a theme file, so
+  // it stays out of the eager startup chunk and loads on demand. Same parser,
+  // same error codes and messages — only the timing is deferred.
+  const { parse, printParseErrorCode } = await import("jsonc-parser");
   const errors: ParseError[] = [];
   const decoded = parse(source, errors, {
     allowTrailingComma: true,
