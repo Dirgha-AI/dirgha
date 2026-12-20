@@ -43,6 +43,8 @@ Subcommands:
   hunks [patch-file]                  Review a diff hunk by hunk, apply a subset
   undo [n] [--session <id>]           Roll back the last N turns of a session
   cost [today|week|all] [--json]      Token spend from the audit log
+  spend <status|authorize|commit|release|verify|...>
+                                      Shared spend ledger (dry-run default)
   orchestra <up|list|attach|kill>     Multi-agent task orchestration
   cluster <init|join|status|run>      P2P distributed inference / VRAM pooling
   fleet <launch|list|merge|...> ...   Parallel agents in git worktrees

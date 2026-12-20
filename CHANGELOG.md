@@ -541,6 +541,32 @@ Desktop agentic-IDE parity: per-hunk diff review.
 - `docs/architecture/MODEL-ROUTING-AND-COST.md` documents contracts, honoured
   role call sites and honest limits.
 
+## [Unreleased]
+
+### Added
+
+- Shared Spend Authority core (`src/spend/`): durable local ledger with
+  envelopes, reservations, hash-chained entries, signed receipts, and a signed
+  audit chain over `node:sqlite` (no new dependencies). Atomic
+  reserve/commit/release with idempotency keys, fail-closed per-transaction,
+  UTC-day, lifetime, and cumulative caps, zero/missing-cap rejection, and an
+  in-memory dry-run backend that leaves zero file mutations.
+- Offline `verifySpendExport` verifier covering Ed25519 signatures, hash
+  chains, policy hashes, state transitions, and cap conservation.
+- `dirgha spend` CLI (`status`, `create-envelope`, `authorize`/`reserve`,
+  `commit`, `release`, `export`, `verify`, `keygen`) with dry-run default,
+  explicit `--apply` for live mutations, and JSON output.
+- Tests for conservation properties, UTC day rollover, idempotency conflicts,
+  concurrent reservations, crash/in-flight fail-closed behavior, dry-run zero
+  mutations, and tamper detection. Docs in `docs/SPEND.md`.
+- Control-plane Spend wiring: avatar usage and team/relay budgets now use the
+  shared ledger with idempotent reserve/commit/release, hierarchical team
+  envelopes, relay leg release on failure and parking at cap, approval-gated
+  avatar/team/relay budget raises applied once, and signed ledger audit/receipt
+  links on usage, raise events and relay events. `updateEnvelopeCaps` appends
+  approval-bound `envelope.caps_updated` events; the offline verifier checks
+  the cap timeline and historical receipts.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.

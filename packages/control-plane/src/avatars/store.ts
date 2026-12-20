@@ -420,6 +420,32 @@ export function recordAvatarUsage(
 }
 
 /**
+ * Record already-authorized metered usage on the avatar row without repeating
+ * the budget check: the shared spend ledger enforced the caps atomically
+ * before this row is touched. Used for ledger-backed usage commits only.
+ */
+export function applyMeteredUsage(
+  repo: Repository,
+  workspaceId: string,
+  avatarId: string,
+  cents: number,
+  nowIso: string,
+): { ok: true; avatar: AvatarRow } | { ok: false; reason: "not_found" } {
+  return repo.transaction(() => {
+    const existing = avatarById(repo, workspaceId, avatarId);
+    if (!existing) return { ok: false, reason: "not_found" };
+    repo.db
+      .prepare(
+        `UPDATE avatars
+            SET spent_cents = spent_cents + ?, last_active_at = ?, updated_at = ?
+          WHERE id = ? AND workspace_id = ?`,
+      )
+      .run(cents, nowIso, nowIso, avatarId, workspaceId);
+    return { ok: true, avatar: avatarById(repo, workspaceId, avatarId) as AvatarRow };
+  });
+}
+
+/**
  * Seed the three Dirgha-native agents as Avatars the first time a workspace is
  * read with zero avatar rows. The count is re-checked under the write lock so
  * two concurrent first reads cannot seed twice.

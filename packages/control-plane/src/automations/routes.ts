@@ -17,6 +17,7 @@ import { requireCsrf, requireIdentity, requireWorkspaceRole, safeEqualHex } from
 import type { Router } from "../http/router.ts";
 import { newId, randomToken, sha256Hex } from "../lib/crypto.ts";
 import { avatarById } from "../avatars/store.ts";
+import { commitRelayLegSpendForRun, releaseRelayLegSpendForRun } from "../avatars/relay-store.ts";
 import { nextRunAt, validateSchedule, type AutomationTriggerType } from "./schedule.ts";
 import {
   IdempotencyInProgressError,
@@ -522,6 +523,7 @@ export function registerAutomationRoutes(router: Router, _ctx: AppContext): void
       }
       retryAfterMs = value;
     }
+    const nowIso = request.now().toISOString();
     const { run } = durable(() =>
       completeAutomationRun(request.repo, workspaceId, request.params.rid as string, {
         leaseToken,
@@ -530,9 +532,23 @@ export function registerAutomationRoutes(router: Router, _ctx: AppContext): void
         errorClass: record.errorClass as string | undefined,
         retryable: record.retryable as boolean | undefined,
         retryAfterMs,
-        nowIso: request.now().toISOString(),
+        nowIso,
       }),
     );
+    if (run.relayLegId) {
+      if (run.status === "succeeded") {
+        commitRelayLegSpendForRun(request.repo, request.config, workspaceId, run.relayLegId, nowIso);
+      } else if (run.status === "failed") {
+        releaseRelayLegSpendForRun(
+          request.repo,
+          request.config,
+          workspaceId,
+          run.relayLegId,
+          "relay_leg_failed",
+          nowIso,
+        );
+      }
+    }
     return { body: { run: automationRunDto(run) } };
   });
 
