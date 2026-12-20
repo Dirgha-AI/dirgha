@@ -107,6 +107,7 @@ export const SUBCOMMAND_MANIFEST: readonly SubcommandManifestEntry[] = [
   entry("support", async () => (await import("./support.js")).supportSubcommand),
   entry("avatar", async () => (await import("./avatar.js")).avatarSubcommand),
   entry("savvy", async () => (await import("./savvy.js")).savvySubcommand),
+  entry("pr", async () => (await import("./pr.js")).prSubcommand),
 ];
 
 /** Sync manifest lookup by name or alias. Loads no subcommand module. */

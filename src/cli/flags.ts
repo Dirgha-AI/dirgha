@@ -52,6 +52,8 @@ const BOOLEAN_FLAGS = new Set<string>([
   "require-revocation-list",
   "open-pr",
   "keep-pack",
+  "step",
+  "apply",
 ]);
 
 /**
@@ -65,7 +67,9 @@ const VALUE_FLAGS = new Set<string>([
   "amount",
   "api-base",
   "approver",
+  "annotations",
   "ask-timeout",
+  "base",
   "budget-usd",
   "bundle-id",
   "color",
@@ -73,6 +77,7 @@ const VALUE_FLAGS = new Set<string>([
   "compliance",
   "concurrency",
   "days",
+  "diff",
   "email",
   "endpoint",
   "file",
@@ -88,7 +93,9 @@ const VALUE_FLAGS = new Set<string>([
   "jurisdictions",
   "key",
   "lokahi-mode",
+  "head",
   "manifest-path",
+  "md",
   "max-attempts",
   "max-bytes",
   "max-price",
