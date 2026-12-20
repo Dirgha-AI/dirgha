@@ -1,5 +1,5 @@
 /**
- * `dirgha import-session <path>` — load a session into the store.
+ * `dirgha import-session <path>` — load a session JSON or JSONL into the store.
  *
  * Accepts the native export format (`{ id, entries, messages }` from
  * `dirgha export-session`), a bare array of messages (legacy v1
@@ -13,11 +13,46 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { stdout, stderr } from 'node:process';
-import { createSessionStore } from '../../context/session.js';
-import { parseSessionImportText } from '../../context/session-export.js';
+import { createSessionStore, type SessionEntry } from '../../context/session.js';
+import { importSessionJsonl } from '../../observability/session-export.js';
+import type { Message } from '../../kernel/types.js';
 import { style, defaultTheme } from '../../tui/theme.js';
 import { runImportAgent } from './import-agent.js';
 import type { Subcommand } from './index.js';
+
+interface NativeExport {
+  id?: string;
+  entries?: SessionEntry[];
+  messages?: Message[];
+}
+
+function isEntry(value: unknown): value is SessionEntry {
+  return !!value && typeof value === 'object' && typeof (value as { type: unknown }).type === 'string';
+}
+
+function parse(raw: unknown): { entries: SessionEntry[] } {
+  if (Array.isArray(raw)) {
+    // Legacy: bare message array.
+    const entries: SessionEntry[] = [];
+    const ts = new Date().toISOString();
+    for (const message of raw as Message[]) {
+      if (message && typeof message === 'object' && 'role' in message && 'content' in message) {
+        entries.push({ type: 'message', ts, message });
+      }
+    }
+    return { entries };
+  }
+  const obj = raw as NativeExport;
+  if (Array.isArray(obj.entries) && obj.entries.every(isEntry)) {
+    return { entries: obj.entries };
+  }
+  if (Array.isArray(obj.messages)) {
+    const ts = new Date().toISOString();
+    const entries: SessionEntry[] = obj.messages.map(m => ({ type: 'message', ts, message: m }));
+    return { entries };
+  }
+  return { entries: [] };
+}
 
 export const importSessionSubcommand: Subcommand = {
   name: 'import-session',
@@ -42,7 +77,19 @@ export const importSessionSubcommand: Subcommand = {
       return 1;
     }
 
-    const { entries } = parseSessionImportText(text);
+    let entries: SessionEntry[];
+    try {
+      entries = parse(JSON.parse(text) as unknown).entries;
+    } catch {
+      // Not a single JSON document: try the JSONL export format
+      // (one session entry per line).
+      try {
+        entries = importSessionJsonl(text);
+      } catch (err) {
+        stderr.write(`cannot parse ${path}: ${err instanceof Error ? err.message : String(err)}\n`);
+        return 1;
+      }
+    }
     if (entries.length === 0) {
       stderr.write('no entries found — expected { id?, entries|messages }, a bare message array, or JSONL\n');
       return 1;

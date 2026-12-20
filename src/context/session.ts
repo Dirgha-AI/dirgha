@@ -10,13 +10,24 @@ import { join } from "node:path";
 import { homedir } from "node:os";
 import { createReadStream } from "node:fs";
 import type { Message, UsageTotal } from "../kernel/types.js";
+import type { ProgressLedger } from "./progress-ledger.js";
 import { dbOpenSession, dbAppendMessage, dbCloseSession, dbReadSnapshot } from "../state/db.js";
 
 export type SessionEntry =
   | { type: "message"; ts: string; message: Message }
   | { type: "usage"; ts: string; usage: UsageTotal }
   | { type: "model_change"; ts: string; from: string; to: string }
-  | { type: "compaction"; ts: string; keptFrom: string; summary: string }
+  | {
+      type: "compaction";
+      ts: string;
+      keptFrom: string;
+      summary: string;
+      trigger?: "threshold" | "overflow" | "manual";
+      tokensBefore?: number;
+      tokensAfter?: number;
+      toolSchemaDigest?: string;
+      ledger?: ProgressLedger;
+    }
   | { type: "branch"; ts: string; parentId: string; name: string }
   // Session label used in the terminal title (OSC 0), the future
   // `/sessions` list, and the JSONL filename's display name. The

@@ -1,0 +1,482 @@
+{
+  "gitlab": {
+    "secret": "glpat-fixture-token-0001",
+    "actions": [
+      {
+        "toolId": "merge_requests.list",
+        "args": {
+          "pathParams": {
+            "project_id": "42"
+          },
+          "query": {
+            "state": "opened",
+            "per_page": 5
+          }
+        },
+        "expect": {
+          "method": "GET",
+          "path": "/api/v4/projects/42/merge_requests",
+          "query": "state=opened",
+          "auth": "Bearer glpat-fixture-token-0001"
+        },
+        "response": {
+          "status": 200,
+          "body": [
+            {
+              "id": 101,
+              "iid": 7,
+              "title": "Add connector adapters",
+              "state": "opened"
+            }
+          ]
+        }
+      },
+      {
+        "toolId": "issues.create",
+        "approved": true,
+        "args": {
+          "pathParams": {
+            "project_id": "42"
+          },
+          "body": {
+            "title": "Document webhook setup",
+            "description": "Add connector docs"
+          }
+        },
+        "expect": {
+          "method": "POST",
+          "path": "/api/v4/projects/42/issues",
+          "auth": "Bearer glpat-fixture-token-0001",
+          "body": {
+            "title": "Document webhook setup",
+            "description": "Add connector docs"
+          }
+        },
+        "response": {
+          "status": 201,
+          "body": {
+            "id": 9001,
+            "iid": 12,
+            "title": "Document webhook setup"
+          }
+        }
+      },
+      {
+        "toolId": "pipelines.get",
+        "args": {
+          "pathParams": {
+            "project_id": "42",
+            "pipeline_id": "555"
+          }
+        },
+        "expect": {
+          "method": "GET",
+          "path": "/api/v4/projects/42/pipelines/555",
+          "auth": "Bearer glpat-fixture-token-0001"
+        },
+        "response": {
+          "status": 200,
+          "body": {
+            "id": 555,
+            "status": "success",
+            "ref": "main"
+          }
+        }
+      }
+    ]
+  },
+  "linear": {
+    "secret": "lin_api_fixture_token_0002",
+    "actions": [
+      {
+        "toolId": "issues.search",
+        "args": {
+          "body": {
+            "query": "query Issues($filter: IssueFilter) { issues(filter: $filter) { nodes { id identifier title } } }",
+            "variables": {
+              "filter": {
+                "state": {
+                  "name": {
+                    "eq": "Todo"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "expect": {
+          "method": "POST",
+          "path": "/graphql",
+          "auth": "lin_api_fixture_token_0002"
+        },
+        "response": {
+          "status": 200,
+          "body": {
+            "data": {
+              "issues": {
+                "nodes": [
+                  {
+                    "id": "iss-1",
+                    "identifier": "ENG-12",
+                    "title": "Triage alert"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      },
+      {
+        "toolId": "comments.create",
+        "approved": true,
+        "args": {
+          "body": {
+            "query": "mutation Comment($issueId: String!, $body: String!) { commentCreate(input: { issueId: $issueId, body: $body }) { success comment { id } } }",
+            "variables": {
+              "issueId": "iss-1",
+              "body": "Routine picked this up"
+            }
+          }
+        },
+        "expect": {
+          "method": "POST",
+          "path": "/graphql",
+          "auth": "lin_api_fixture_token_0002"
+        },
+        "response": {
+          "status": 200,
+          "body": {
+            "data": {
+              "commentCreate": {
+                "success": true,
+                "comment": {
+                  "id": "cmt-1"
+                }
+              }
+            }
+          }
+        }
+      }
+    ]
+  },
+  "jira": {
+    "secret": "jira-oauth-fixture-token-0003",
+    "actions": [
+      {
+        "toolId": "issues.search",
+        "args": {
+          "pathParams": {
+            "cloudId": "cloud-1"
+          },
+          "query": {
+            "jql": "assignee = currentUser()",
+            "maxResults": 10
+          }
+        },
+        "expect": {
+          "method": "GET",
+          "path": "/ex/jira/cloud-1/rest/api/3/search",
+          "query": "jql=assignee+%3D+currentUser%28%29",
+          "auth": "Bearer jira-oauth-fixture-token-0003"
+        },
+        "response": {
+          "status": 200,
+          "body": {
+            "issues": [
+              {
+                "key": "OPS-4",
+                "fields": {
+                  "summary": "Investigate monitor"
+                }
+              }
+            ]
+          }
+        }
+      },
+      {
+        "toolId": "issues.comment",
+        "approved": true,
+        "args": {
+          "pathParams": {
+            "cloudId": "cloud-1",
+            "issueKey": "OPS-4"
+          },
+          "body": {
+            "body": {
+              "type": "doc",
+              "version": 1,
+              "content": []
+            }
+          }
+        },
+        "expect": {
+          "method": "POST",
+          "path": "/ex/jira/cloud-1/rest/api/3/issue/OPS-4/comment",
+          "auth": "Bearer jira-oauth-fixture-token-0003"
+        },
+        "response": {
+          "status": 201,
+          "body": {
+            "id": "10001",
+            "body": {
+              "type": "doc"
+            }
+          }
+        }
+      }
+    ]
+  },
+  "datadog": {
+    "secret": "dd-api-key-fixture-0004",
+    "actions": [
+      {
+        "toolId": "monitors.list",
+        "args": {
+          "query": {
+            "group_states": "alert",
+            "tags": "env:prod"
+          }
+        },
+        "expect": {
+          "method": "GET",
+          "path": "/api/v1/monitor",
+          "query": "group_states=alert",
+          "auth": "dd-api-key-fixture-0004"
+        },
+        "response": {
+          "status": 200,
+          "body": [
+            {
+              "id": 77,
+              "name": "Checkout error rate",
+              "overall_state": "Alert"
+            }
+          ]
+        }
+      },
+      {
+        "toolId": "logs.query",
+        "args": {
+          "body": {
+            "filter": {
+              "query": "service:checkout status:error",
+              "from": "now-15m",
+              "to": "now"
+            },
+            "page": {
+              "limit": 5
+            }
+          }
+        },
+        "expect": {
+          "method": "POST",
+          "path": "/api/v2/logs/events/search",
+          "auth": "dd-api-key-fixture-0004"
+        },
+        "response": {
+          "status": 200,
+          "body": {
+            "data": [
+              {
+                "id": "log-1",
+                "attributes": {
+                  "message": "upstream timeout"
+                }
+              }
+            ]
+          }
+        }
+      },
+      {
+        "toolId": "monitors.mute",
+        "approved": true,
+        "args": {
+          "pathParams": {
+            "monitor_id": "77"
+          },
+          "body": {
+            "scope": "env:prod",
+            "end": 1760000000
+          }
+        },
+        "expect": {
+          "method": "POST",
+          "path": "/api/v1/monitor/77/mute",
+          "auth": "dd-api-key-fixture-0004"
+        },
+        "response": {
+          "status": 200,
+          "body": {
+            "muted": true
+          }
+        }
+      }
+    ]
+  },
+  "sentry": {
+    "secret": "sntrys-fixture-token-0005",
+    "actions": [
+      {
+        "toolId": "issues.list",
+        "args": {
+          "pathParams": {
+            "organization_slug": "acme",
+            "project_slug": "api"
+          },
+          "query": {
+            "query": "is:unresolved"
+          }
+        },
+        "expect": {
+          "method": "GET",
+          "path": "/api/0/projects/acme/api/issues/",
+          "query": "query=is%3Aunresolved",
+          "auth": "Bearer sntrys-fixture-token-0005"
+        },
+        "response": {
+          "status": 200,
+          "body": [
+            {
+              "id": "5001",
+              "title": "TypeError: undefined is not a function",
+              "status": "unresolved"
+            }
+          ]
+        }
+      },
+      {
+        "toolId": "events.list",
+        "args": {
+          "pathParams": {
+            "organization_slug": "acme",
+            "project_slug": "api"
+          },
+          "query": {
+            "full": "true"
+          }
+        },
+        "expect": {
+          "method": "GET",
+          "path": "/api/0/projects/acme/api/events/",
+          "auth": "Bearer sntrys-fixture-token-0005"
+        },
+        "response": {
+          "status": 200,
+          "body": [
+            {
+              "eventID": "abc123",
+              "message": "TypeError"
+            }
+          ]
+        }
+      },
+      {
+        "toolId": "issues.update",
+        "approved": true,
+        "args": {
+          "pathParams": {
+            "issue_id": "5001"
+          },
+          "body": {
+            "status": "resolved"
+          }
+        },
+        "expect": {
+          "method": "PUT",
+          "path": "/api/0/issues/5001/",
+          "auth": "Bearer sntrys-fixture-token-0005"
+        },
+        "response": {
+          "status": 200,
+          "body": {
+            "id": "5001",
+            "status": "resolved"
+          }
+        }
+      }
+    ]
+  },
+  "grafana": {
+    "secret": "glsa-fixture-token-0006",
+    "actions": [
+      {
+        "toolId": "alerts.list",
+        "args": {
+          "query": {
+            "active": "true"
+          }
+        },
+        "expect": {
+          "method": "GET",
+          "path": "/api/alertmanager/grafana/api/v2/alerts",
+          "query": "active=true",
+          "auth": "Bearer glsa-fixture-token-0006"
+        },
+        "response": {
+          "status": 200,
+          "body": [
+            {
+              "fingerprint": "fp-1",
+              "labels": {
+                "alertname": "HighLatency"
+              },
+              "status": {
+                "state": "active"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "toolId": "dashboards.get",
+        "args": {
+          "pathParams": {
+            "uid": "checkout-overview"
+          }
+        },
+        "expect": {
+          "method": "GET",
+          "path": "/api/dashboards/uid/checkout-overview",
+          "auth": "Bearer glsa-fixture-token-0006"
+        },
+        "response": {
+          "status": 200,
+          "body": {
+            "dashboard": {
+              "uid": "checkout-overview",
+              "title": "Checkout overview"
+            }
+          }
+        }
+      },
+      {
+        "toolId": "silences.create",
+        "approved": true,
+        "args": {
+          "body": {
+            "matchers": [
+              {
+                "name": "alertname",
+                "value": "HighLatency",
+                "isRegex": false
+              }
+            ],
+            "createdBy": "routine",
+            "comment": "maintenance window"
+          }
+        },
+        "expect": {
+          "method": "POST",
+          "path": "/api/alertmanager/grafana/api/v2/silences",
+          "auth": "Bearer glsa-fixture-token-0006"
+        },
+        "response": {
+          "status": 200,
+          "body": {
+            "silenceID": "sil-1"
+          }
+        }
+      }
+    ]
+  }
+}

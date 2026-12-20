@@ -1,11 +1,13 @@
 import {
   ChevronRight,
   Cable,
+  Building2,
   FlaskConical,
   Folder,
   FolderClock,
   FolderOpen,
   FileJson,
+  GitBranch,
   Inbox,
   ListChecks,
   MessageSquare,
@@ -354,6 +356,14 @@ export function DesktopSidebar({
         </button>
         <button
           type="button"
+          data-active={destination === "enterprise"}
+          onClick={() => onDestination("enterprise")}
+        >
+          <Building2 size={16} />
+          {t("sidebar.enterprise", "Enterprise")}
+        </button>
+        <button
+          type="button"
           data-active={destination === "evidence"}
           onClick={() => onDestination("evidence")}
         >
@@ -367,6 +377,14 @@ export function DesktopSidebar({
         >
           <ListChecks size={16} />
           {t("sidebar.issues", "Issues")}
+        </button>
+        <button
+          type="button"
+          data-active={destination === "lanes"}
+          onClick={() => onDestination("lanes")}
+        >
+          <GitBranch size={16} />
+          {t("sidebar.lanes", "Worktree lanes")}
         </button>
         {onOpenCommandPalette ? (
           <button
