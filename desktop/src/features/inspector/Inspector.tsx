@@ -25,6 +25,7 @@ import { DetailsPanel } from "./DetailsPanel";
 import { FilesPanel } from "./FilesPanel";
 import { TestsPanel } from "./TestsPanel";
 import { VerifyPanel } from "./VerifyPanel";
+import { GitPanel, useGitPanelClient } from "../gitprs/GitPanel";
 import styles from "./Inspector.module.css";
 
 export interface InspectorProps {
@@ -55,6 +56,7 @@ const tabs: DesktopInspectorTab[] = [
   "checkpoints",
   "terminal",
   "details",
+  "git",
 ];
 
 export function Inspector(props: InspectorProps) {
@@ -112,6 +114,7 @@ export function InspectorView({
   const hasActiveTurn = turns.some((turn) =>
     ["queued", "running", "waiting_approval"].includes(turn.status),
   );
+  const gitClient = useGitPanelClient(runtime, thread?.id ?? null);
 
   useEffect(() => {
     if (!dirty) return;
@@ -155,6 +158,7 @@ export function InspectorView({
     checkpoints: t("inspector.tab.checkpoints", "checkpoints"),
     terminal: t("inspector.tab.terminal", "terminal"),
     details: t("inspector.tab.details", "details"),
+    git: t("inspector.tab.git", "git"),
   };
 
   return (
@@ -245,6 +249,9 @@ export function InspectorView({
             folder={thread?.workspacePath ?? null}
             onSelectItem={onSelectItem}
           />
+        ) : null}
+        {tab === "git" ? (
+          <GitPanel client={gitClient} workspaceKey={thread?.id ?? null} />
         ) : null}
       </div>
     </aside>
