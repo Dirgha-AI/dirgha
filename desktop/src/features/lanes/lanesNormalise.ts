@@ -15,6 +15,7 @@ import type {
   LaneSessionRecord,
   LaneSnapshot,
   LaneWorktreeRecord,
+  LaneWorktreeSource,
 } from "./lanesTypes";
 
 export interface NormalisedLanes {
@@ -22,6 +23,7 @@ export interface NormalisedLanes {
   worktrees: Map<string, LaneWorktreeRecord>;
   worktreeConflicts: Map<string, string[]>;
   pullRequests: LanePullRequestRecord[] | null;
+  worktreeSource: LaneWorktreeSource;
   discarded: number;
 }
 
@@ -203,6 +205,7 @@ export function normaliseSnapshot(snapshot: LaneSnapshot): NormalisedLanes {
     worktrees: new Map(),
     worktreeConflicts: new Map(),
     pullRequests: null,
+    worktreeSource: snapshot?.worktreeSource ?? "rpc",
     discarded: 0,
   };
   normaliseSessions(snapshot?.sessions, state);

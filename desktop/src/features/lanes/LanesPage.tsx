@@ -25,6 +25,7 @@ import {
   LANE_MEDIUM_QUERY,
   type Lane,
   type LaneLayout,
+  type LaneWorktreeSource,
 } from "./lanesTypes";
 import styles from "./LanesPage.module.css";
 
@@ -50,6 +51,8 @@ export function LanesPage({
   const [lanes, setLanes] = useState<Lane[]>([]);
   const [conflicts, setConflicts] = useState<string[]>([]);
   const [discarded, setDiscarded] = useState(0);
+  const [worktreeSource, setWorktreeSource] =
+    useState<LaneWorktreeSource>("rpc");
   const [refreshing, setRefreshing] = useState(false);
   const controller = useRef<AbortController | null>(null);
 
@@ -74,6 +77,7 @@ export function LanesPage({
       const built = buildLanes(result.snapshot);
       setLanes(built.lanes);
       setConflicts(built.conflicts);
+      setWorktreeSource(built.worktreeSource);
       setDiscarded(built.discarded);
       setPhase("ready");
     } catch (error) {
@@ -133,6 +137,15 @@ export function LanesPage({
             defaultValue:
               "{{count}} malformed record was ignored instead of shown as fact.",
           })}
+        </p>
+      ) : null}
+
+      {phase === "ready" && worktreeSource === "sessions" ? (
+        <p className={styles.note} role="status" data-testid="lanes-source-fallback">
+          {t(
+            "lanes.worktreeSourceFallback",
+            "The app server did not report a worktree list, so lanes are grouped from sessions only; worktrees without sessions are not listed.",
+          )}
         </p>
       ) : null}
 

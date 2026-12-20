@@ -122,8 +122,14 @@ function worktreeLane(
 
 /** Build the lanes a view renders. Pure: same snapshot, same lanes. */
 export function buildLanes(snapshot: LaneSnapshot): LaneBuild {
-  const { sessions, worktrees, worktreeConflicts, pullRequests, discarded } =
-    normaliseSnapshot(snapshot);
+  const {
+    sessions,
+    worktrees,
+    worktreeConflicts,
+    pullRequests,
+    worktreeSource,
+    discarded,
+  } = normaliseSnapshot(snapshot);
   const byKey = new Map<string, Lane>();
 
   for (const session of sessions) {
@@ -148,6 +154,16 @@ export function buildLanes(snapshot: LaneSnapshot): LaneBuild {
       byKey.set(key, lane);
     }
     lane.sessions.push(session);
+  }
+
+  // Every reported worktree gets a lane, including ones with no sessions:
+  // hiding them would imply the worktree does not exist.
+  for (const [path, record] of worktrees) {
+    if (byKey.has(path)) continue;
+    byKey.set(
+      path,
+      worktreeLane(path, record, worktreeConflicts.get(path) ?? []),
+    );
   }
 
   const lanes = [...byKey.values()];
@@ -238,7 +254,7 @@ export function buildLanes(snapshot: LaneSnapshot): LaneBuild {
   }
 
   const conflicts = [...new Set(lanes.flatMap((lane) => lane.conflicts))];
-  return { lanes, conflicts, discarded };
+  return { lanes, conflicts, worktreeSource, discarded };
 }
 
 /** The session a switch action should open: the most recently updated one. */

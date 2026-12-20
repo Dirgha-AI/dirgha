@@ -14,7 +14,7 @@
  * has a first run and must not cover every embedded render of App.
  */
 
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Dialog } from "../../components/Dialog";
@@ -44,7 +44,14 @@ export function TelemetryConsentPrompt({
   const [telemetry] = useState(() => client ?? createTelemetryClient());
   const [state, setState] = useState(() => telemetry.consent());
 
+  useEffect(() => {
+    setState(telemetry.consent());
+    return telemetry.subscribe(setState);
+  }, [telemetry]);
+
+  if (!telemetry.hydrated()) return null;
   if (state.status !== "needs-consent") return null;
+  const persistence = telemetry.persistence();
 
   const decide = (optedIn: boolean) => {
     const record = telemetry.setOptIn(optedIn);
@@ -79,6 +86,19 @@ export function TelemetryConsentPrompt({
             "This build has no telemetry endpoint configured, so answering records your choice only — nothing leaves your machine yet.",
           )}
         </p>
+        {persistence.kind === "memory" ? (
+          <p
+            className={styles.note}
+            role="note"
+            data-testid="telemetry-consent-fallback"
+          >
+            {t("settings.telemetry.consentFallback", {
+              defaultValue:
+                persistence.message ??
+                "The app server is unavailable, so this answer lasts only for this session.",
+            })}
+          </p>
+        ) : null}
         <TelemetryEventList />
         <TelemetryExclusionList />
       </div>

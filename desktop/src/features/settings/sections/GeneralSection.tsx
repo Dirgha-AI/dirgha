@@ -25,7 +25,8 @@ import { TelemetrySettingsCard } from "../../telemetry/TelemetrySettingsCard";
 import { WindowsCard } from "../../windows/WindowsCard";
 
 export function GeneralSection(props: SettingsSectionProps) {
-  const { runtime, project, settings, busy, scope, onUpdate } = props;
+  const { runtime, project, settings, busy, scope, onUpdate, telemetryClient } =
+    props;
   const { t } = useTranslation();
   return (
     <div className={styles.settingsGrid}>
@@ -53,7 +54,7 @@ export function GeneralSection(props: SettingsSectionProps) {
       <ServiceCard runtime={runtime} />
       <WindowsCard />
       <UpdatesCard runtime={runtime} />
-      <TelemetrySettingsCard />
+      <TelemetrySettingsCard client={telemetryClient} />
       <DiagnosticsCard runtime={runtime} project={project} />
       <aside
         className={styles.credits}

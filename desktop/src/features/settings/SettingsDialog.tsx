@@ -28,10 +28,13 @@ import {
   settingsSectionsForGroup,
   type SettingsSectionId,
 } from "./settingsSections";
+import type { TelemetryClient } from "../telemetry/telemetryClient";
 import styles from "./SettingsDialog.module.css";
 
 interface SettingsDialogProps {
   runtime: ClientRuntime;
+  /** Shared RPC-backed consent client; omitted in isolated tests. */
+  telemetryClient?: TelemetryClient;
   project: Project | null;
   settings: SettingsSnapshot | null;
   busy: boolean;
@@ -51,6 +54,7 @@ interface SettingsDialogProps {
 
 export function SettingsDialog({
   runtime,
+  telemetryClient,
   project,
   settings,
   busy,
@@ -197,6 +201,7 @@ export function SettingsDialog({
         <div className={styles.content}>
           <ActiveSection
             runtime={runtime}
+            telemetryClient={telemetryClient}
             project={project}
             settings={settings}
             busy={busy}

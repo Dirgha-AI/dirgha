@@ -72,12 +72,19 @@ export interface LanePullRequestRecord {
   baseRef: string | null;
 }
 
+/** Where the worktree list came from. `sessions` is the honest fallback
+ *  used only when `git/worktree/list` is unavailable; it cannot see
+ *  worktrees that have no sessions. */
+export type LaneWorktreeSource = "rpc" | "sessions";
+
 /** What a lanes client reports. `pullRequests: null` means the source could
  *  not report pull requests at all — not that there are none. */
 export interface LaneSnapshot {
   sessions: LaneSessionRecord[];
   worktrees: LaneWorktreeRecord[];
   pullRequests: LanePullRequestRecord[] | null;
+  /** Absent on legacy/fake snapshots; treated as the primary RPC source. */
+  worktreeSource?: LaneWorktreeSource;
 }
 
 export type LaneLoadResult =
@@ -110,6 +117,8 @@ export interface Lane {
 export interface LaneBuild {
   lanes: Lane[];
   conflicts: string[];
+  /** Where worktree records came from, surfaced honestly by the view. */
+  worktreeSource: LaneWorktreeSource;
   /** Records dropped because they were malformed, never rendered as fact. */
   discarded: number;
 }

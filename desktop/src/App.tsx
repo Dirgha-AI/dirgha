@@ -23,6 +23,7 @@ import {
 import { runtimeAdvertisesSteer } from "./features/execution/queue/queueModel";
 import { DesktopSidebar } from "./features/navigation/DesktopSidebar";
 import { createRuntimeLanesClient } from "./features/lanes/lanesClient";
+import type { TelemetryClient } from "./features/telemetry/telemetryClient";
 import {
   CommandPalette,
   isCommandPaletteShortcut,
@@ -129,7 +130,13 @@ const NAVIGATION_ID = "app-navigation";
 const REVIEW_PANEL_ID = "review-panel";
 const REVIEW_TOGGLE_ID = "review-toggle";
 
-export function App({ runtime }: { runtime: ClientRuntime }) {
+export function App({
+  runtime,
+  telemetryClient,
+}: {
+  runtime: ClientRuntime;
+  telemetryClient?: TelemetryClient;
+}) {
   const { t } = useTranslation();
   const controller = useWorkspaceController(runtime);
   // Mounted for its effect: paints saved appearance preferences at startup,
@@ -1124,6 +1131,7 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
         <Suspense fallback={null}>
           <SettingsDialog
             runtime={runtime}
+            telemetryClient={telemetryClient}
             project={selectedProject}
             settings={state.settings}
             busy={state.busy}

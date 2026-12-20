@@ -47,6 +47,7 @@ import type {
   SkillInfo,
 } from "../../generated/app-server";
 import type { ClientRuntime } from "../../rpc/contracts";
+import type { TelemetryClient } from "../telemetry/telemetryClient";
 import { IdentitySection } from "../identity/IdentitySection";
 import { GeneralSection } from "./sections/GeneralSection";
 import { InstructionsSection } from "./sections/InstructionsSection";
@@ -102,6 +103,8 @@ export const DEFAULT_SETTINGS_SECTION_ID: SettingsSectionId = "general";
 /** Everything a section may need; each uses the subset it cares about. */
 export interface SettingsSectionProps {
   runtime: ClientRuntime;
+  /** Shared RPC-backed consent client, when the shell has one. */
+  telemetryClient?: TelemetryClient;
   project: Project | null;
   settings: SettingsSnapshot | null;
   busy: boolean;

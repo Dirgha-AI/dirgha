@@ -1,14 +1,15 @@
 /**
  * The lanes client: one injectable seam between the view and its sources.
  *
- * The runtime-backed client reads sessions from `thread/list` and each
- * worktree's branch/upstream status from `git/status` (thread-scoped, so one
- * representative session per worktree is used). There is no pull request or
- * worktree-list method in this protocol build, so the client reports
- * `pullRequests: null` — "the source cannot report pull requests", which the
- * view states plainly instead of showing an empty stack as fact. A whole-load
- * failure is classified as offline or error; one worktree's failed status read
- * only marks that lane's branch facts unknown.
+ * The runtime-backed client reads sessions from `thread/list` and worktrees
+ * from `git/worktree/list` as its primary source, so worktrees without
+ * sessions still appear. Only when that RPC is unavailable does it fall back
+ * to grouping from sessions and reading branch/upstream status with one
+ * thread-scoped `git/status` per worktree; the snapshot carries an honest
+ * `worktreeSource: "sessions"` state so the view can say so. Pull requests
+ * still have no source in this build (`pullRequests: null`). A whole-load
+ * failure is classified as offline or error; one worktree's failed status
+ * read only marks that lane's branch facts unknown.
  *
  * Tests inject a fake client; nothing here invents a branch, a base or a PR.
  */
@@ -22,6 +23,11 @@ import {
   type LaneSnapshot,
   type LaneWorktreeRecord,
 } from "./lanesTypes";
+import {
+  isUnavailableWorktreeRpc,
+  listRuntimeWorktrees,
+  type LaneWorktreeQuery,
+} from "./lanesWorktreeRpc";
 
 export interface LanesClient {
   load(signal?: AbortSignal): Promise<LaneLoadResult>;
@@ -30,8 +36,10 @@ export interface LanesClient {
 export interface RuntimeLanesOptions {
   /** Session page size; the view lists lanes, not an unbounded history. */
   limit?: number;
-  /** Concurrent `git/status` reads. */
+  /** Concurrent worktree/status reads. */
   concurrency?: number;
+  /** Explicit repository root; otherwise derived from session workspaces. */
+  workspacePath?: string;
 }
 
 /** Fail closed when no client was supplied (e.g. a surface without a host). */
@@ -125,6 +133,52 @@ export function createRuntimeLanesClient(
           };
         }
 
+        const workspacePaths = [
+          ...new Set(
+            sessions
+              .map((session) => session.workspacePath)
+              .filter((path): path is string => path !== null),
+          ),
+        ];
+        if (options.workspacePath && !workspacePaths.includes(options.workspacePath)) {
+          workspacePaths.push(options.workspacePath);
+        }
+        const queries: LaneWorktreeQuery[] = workspacePaths.length
+          ? workspacePaths.map((workspacePath) => ({ workspacePath }))
+          : sessions[0]
+            ? [{ threadId: sessions[0].id }]
+            : [];
+
+        let listedWorktrees: LaneWorktreeRecord[] | null = null;
+        if (queries.length > 0) {
+          try {
+            const results = await mapLimit(queries, concurrency, (query) =>
+              listRuntimeWorktrees(runtime, query),
+            );
+            if (signal?.aborted) throw abortError();
+            listedWorktrees = results.every((result) => result !== null)
+              ? results.flatMap((result) => result as LaneWorktreeRecord[])
+              : null;
+          } catch (error) {
+            if (signal?.aborted) throw error;
+            // Only "this server has no such method" falls back; an offline or
+            // failed repository read is still reported as such.
+            if (!isUnavailableWorktreeRpc(error)) throw error;
+            listedWorktrees = null;
+          }
+        }
+
+        if (listedWorktrees !== null) {
+          const snapshot: LaneSnapshot = {
+            sessions,
+            worktrees: listedWorktrees,
+            pullRequests: null,
+            worktreeSource: "rpc",
+          };
+          return { kind: "ok", snapshot };
+        }
+
+        // Fallback: one representative session per worktree supplies git/status.
         const representative = new Map<string, string>();
         for (const session of sessions) {
           if (session.worktreePath && !representative.has(session.worktreePath)) {
@@ -145,8 +199,11 @@ export function createRuntimeLanesClient(
         if (signal?.aborted) throw abortError();
 
         const worktrees: LaneWorktreeRecord[] = paths.map((path, index) => {
-          const status = statuses[index];
-          if (!status) {
+          const status = statuses[index] as
+            | { status?: { branch?: unknown; ahead?: unknown; behind?: unknown; detached?: unknown } }
+            | null
+            | undefined;
+          if (!status || !status.status) {
             return {
               path,
               branch: null,
@@ -160,13 +217,13 @@ export function createRuntimeLanesClient(
           const git = status.status;
           return {
             path,
-            branch: git.branch,
+            branch: typeof git.branch === "string" ? git.branch : null,
             // git/status reports the upstream, not a stack base. Left null
             // rather than guessed; the PR stack's bottom baseRef is shown.
             base: null,
-            ahead: git.ahead,
-            behind: git.behind,
-            detached: git.detached,
+            ahead: typeof git.ahead === "number" ? git.ahead : null,
+            behind: typeof git.behind === "number" ? git.behind : null,
+            detached: git.detached === true,
             statusKnown: true,
           };
         });
@@ -175,6 +232,7 @@ export function createRuntimeLanesClient(
           sessions,
           worktrees,
           pullRequests: null,
+          worktreeSource: "sessions",
         };
         return { kind: "ok", snapshot };
       } catch (error) {

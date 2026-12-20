@@ -13,7 +13,7 @@
  * preview is what proves the payload shape.
  */
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import styles from "../management/ManagementWorkspace.module.css";
@@ -43,6 +43,13 @@ export function TelemetrySettingsCard({ client }: TelemetrySettingsCardProps) {
   const [state, setState] = useState(() => telemetry.consent());
   const [previewOpen, setPreviewOpen] = useState(false);
 
+  useEffect(() => {
+    setState(telemetry.consent());
+    return telemetry.subscribe(setState);
+  }, [telemetry]);
+
+  const hydrated = telemetry.hydrated();
+  const persistence = telemetry.persistence();
   const enabled = state.status === "opted-in";
   const decidedAt =
     state.status === "needs-consent"
@@ -73,6 +80,7 @@ export function TelemetrySettingsCard({ client }: TelemetrySettingsCardProps) {
           <input
             type="checkbox"
             checked={enabled}
+            disabled={!hydrated}
             onChange={(event) => setOptIn(event.target.checked)}
           />
           <span>
@@ -90,7 +98,12 @@ export function TelemetrySettingsCard({ client }: TelemetrySettingsCardProps) {
         </label>
 
         <p className={viewStyles.intro}>
-          {state.status === "needs-consent"
+          {!hydrated
+            ? t(
+                "settings.telemetry.checking",
+                "Checking the saved consent record with the app server…",
+              )
+            : state.status === "needs-consent"
             ? state.record
               ? t(
                   "settings.telemetry.stale",
@@ -113,6 +126,20 @@ export function TelemetrySettingsCard({ client }: TelemetrySettingsCardProps) {
             "This build has no telemetry endpoint configured: even with this on, nothing leaves your machine yet. The preview shows the exact payload a sender would produce.",
           )}
         </p>
+
+        {persistence.kind === "memory" ? (
+          <p
+            className={viewStyles.note}
+            role="note"
+            data-testid="telemetry-persistence-fallback"
+          >
+            {t("settings.telemetry.persistenceFallback", {
+              defaultValue:
+                persistence.message ??
+                "This answer lasts for this session only.",
+            })}
+          </p>
+        ) : null}
 
         <p className={viewStyles.note}>
           {t(

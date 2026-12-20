@@ -6363,8 +6363,7 @@
             }
           },
           "required": [
-            "inlineCompletions",
-            "nextEdit"
+            "inlineCompletions"
           ],
           "description": "Desktop editor preferences, default off."
         },
@@ -6393,8 +6392,7 @@
         "resolvedDefaultSecurityProfile",
         "resolvedDefaultSecuritySource",
         "security",
-        "userAccessPreset",
-        "editor"
+        "userAccessPreset"
       ]
     },
     "ExecutionSecurityProfile": {

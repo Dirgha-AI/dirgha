@@ -1388,14 +1388,14 @@ export interface SettingsSnapshot {
   /**
    * Desktop editor preferences, default off.
    */
-  editor: {
+  editor?: {
     inlineCompletions: {
       enabled: boolean;
       debounceMs: number;
       latencyBudgetMs: number;
       maxTokens: number;
     };
-    nextEdit: {
+    nextEdit?: {
       enabled: boolean;
       latencyBudgetMs: number;
     };

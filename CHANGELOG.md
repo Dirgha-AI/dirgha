@@ -108,6 +108,14 @@
   English source defaults for these surfaces: identical key sets, placeholder
   parity, no empty values, and no untranslated copies outside a documented
   proper-noun allowlist.
+- **Desktop worktree lanes and telemetry consent on app-server RPCs:** the
+  lanes client now reads `git/worktree/list` as its primary source, so
+  worktrees without sessions appear as lanes, with a fail-closed parser and an
+  honest session-derived fallback state only when the method is unavailable.
+  Telemetry consent now reads and writes `telemetry/consent/get|set` through
+  an injectable client with the same versioned, default-off, stale-version
+  re-ask semantics and a disclosed in-memory fallback when the app server is
+  unreachable; localStorage is no longer the production consent store.
 - **Desktop next-edit suggestions:** opt-in inline next-edit prediction on
   top of the editor workbench. A pure deterministic ranker scores candidate
   locations from recent diff hunks (identifier matches, renames, import ->

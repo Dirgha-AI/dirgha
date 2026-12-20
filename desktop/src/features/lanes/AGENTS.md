@@ -12,6 +12,7 @@ shows each lane's branch facts and pull request stack.
 | `lanesModel.ts` | `buildLanes` grouping and `orderPullRequestStack` base/head chain ordering |
 | `lanePresentation.ts` | Display labels for branch, base source, ahead/behind, PR state and review |
 | `lanesClient.ts` | `LanesClient` seam, runtime-backed client, offline/error classification, fail-closed default |
+| `lanesWorktreeRpc.ts` | `git/worktree/list` request seam, typed fail-closed parser, unavailable-method classification |
 | `LanesPage.tsx` | Page states (loading/ready/offline/error/empty), width attribute, refresh |
 | `LaneCard.tsx` | One lane: facts, conflicts, sessions, ordered PR stack |
 | `LanesPage.module.css` | Token-only styles; grid keyed off `data-layout` |
@@ -31,6 +32,10 @@ shows each lane's branch facts and pull request stack.
 4. **Fail closed.** PR links render only for http(s) URLs. Malformed records
    are dropped and counted. A whole-load failure is offline (known transport
    codes) or error; a single status failure only marks that lane unknown.
+   `git/worktree/list` is the primary worktree source (worktrees without
+   sessions still get a lane); only an unavailable method falls back to
+   session-derived grouping and the view states `worktreeSource: "sessions"`
+   honestly.
 5. **Read-only unless the protocol grows a write.** Switching lanes opens a
    session; opening a PR is a link. Stack reordering is not implemented because
    the app server has no such method — say so, do not fake it.

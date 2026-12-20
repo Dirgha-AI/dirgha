@@ -131,14 +131,20 @@ export function LaneCard({ lane, onSwitchLane }: LaneCardProps) {
           <h3 className={styles.sectionTitle}>
             {t("lanes.sessions", "Sessions")} ({lane.sessions.length})
           </h3>
-          <ul className={styles.sessions}>
-            {lane.sessions.map((item) => (
-              <li key={item.id} className={styles.session}>
-                <span className={styles.sessionTitle}>{item.title}</span>
-                <span className={styles.sessionStatus}>{item.status}</span>
-              </li>
-            ))}
-          </ul>
+          {lane.sessions.length === 0 ? (
+            <p className={styles.note}>
+              {t("lanes.noSessions", "No sessions in this worktree yet.")}
+            </p>
+          ) : (
+            <ul className={styles.sessions}>
+              {lane.sessions.map((item) => (
+                <li key={item.id} className={styles.session}>
+                  <span className={styles.sessionTitle}>{item.title}</span>
+                  <span className={styles.sessionStatus}>{item.status}</span>
+                </li>
+              ))}
+            </ul>
+          )}
         </section>
 
         <section
