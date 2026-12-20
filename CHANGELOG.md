@@ -802,7 +802,7 @@ Permission-rule and mode-enforcement hardening slice.
 - `docs/lab/OPS-DEPTH.md` documenting APIs, guarantees, and verification
   commands.
 
-## [Unreleased] - 2026-12-19
+## [Unreleased]
 
 ### Added
 
@@ -825,6 +825,14 @@ Permission-rule and mode-enforcement hardening slice.
 - Tests with an in-repo fake stdio LSP fixture covering TypeScript/Python
   diagnostics, timeouts, crash restarts/cap, missing-server degradation and
   bounded context formatting.
+- Desktop browser-use panel in the inspector: an embedded preview with an
+  injectable renderer, agent-control banner (target + current step) with
+  Stop and Take over / Resume, page console capture, and screenshot
+  artifacts carrying the console log and last error. Loopback-only by
+  default, with an explicit origin allowlist; refused origins are reported
+  instead of failing silently. The page bridge is an interface
+  (`desktop/src/features/browser/browserBridge.ts`) so the flows run under
+  vitest without Electron.
 
 ## [2.2.3] - 2026-12-19
 
