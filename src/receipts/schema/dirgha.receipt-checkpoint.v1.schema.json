@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dirgha.ai/schema/receipt-checkpoint.v1.schema.json",
+  "title": "Dirgha receipt ledger checkpoint v1",
+  "description": "Signed epoch head binding a receipt-ledger prefix count, RFC 6962 Merkle root and previous checkpoint digest.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "epoch",
+    "tree_size",
+    "merkle_root",
+    "issued_at",
+    "previous_checkpoint_sha256",
+    "key_id",
+    "algorithm",
+    "signature"
+  ],
+  "properties": {
+    "schema": { "const": "dirgha.receipt-checkpoint/v1" },
+    "epoch": { "type": "integer", "minimum": 0 },
+    "tree_size": { "type": "integer", "minimum": 0 },
+    "merkle_root": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "issued_at": { "type": "string", "minLength": 1 },
+    "previous_checkpoint_sha256": {
+      "anyOf": [
+        { "type": "null" },
+        { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+      ]
+    },
+    "key_id": { "type": "string", "minLength": 1 },
+    "algorithm": { "const": "Ed25519" },
+    "anchor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["scheme", "reference"],
+      "properties": {
+        "scheme": { "type": "string", "minLength": 1 },
+        "reference": { "type": "string", "minLength": 1 },
+        "anchored_at": { "type": "string", "minLength": 1 }
+      }
+    },
+    "signature": {
+      "type": "string",
+      "minLength": 88,
+      "maxLength": 88,
+      "pattern": "^[A-Za-z0-9+/]{86}==$"
+    }
+  }
+}

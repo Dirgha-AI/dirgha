@@ -1,0 +1,389 @@
+/* Plan review artifact (desktop D9): steps with per-step comments, then the
+   approve / reject decision. The layout follows data-layout, set by the
+   component from the viewport width, so the 320 / 768 / 1440 shapes are the
+   same DOM and only the grid changes. */
+
+.root {
+  display: grid;
+  gap: 8px;
+  margin: 10px 0 0;
+  padding: 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--surface-raised) 72%, transparent);
+  color: var(--text-primary);
+}
+
+.header {
+  display: flex;
+  min-height: 24px;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+}
+
+.heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-bold);
+}
+
+.heading svg {
+  color: var(--signal);
+}
+
+.meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-tertiary);
+  font: var(--text-2xs) var(--font-ui);
+}
+
+.revision {
+  padding: 1px 7px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  font-weight: var(--weight-semibold);
+  white-space: nowrap;
+}
+
+.counts {
+  white-space: nowrap;
+}
+
+.decision {
+  margin: 0;
+  padding: 3px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-inset);
+  color: var(--text-secondary);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-medium);
+}
+
+.decision[data-plan-decision="approved"] {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.decision[data-plan-decision="rejected"] {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.empty {
+  margin: 2px 4px;
+  color: var(--text-tertiary);
+  font-size: var(--text-2xs);
+}
+
+.steps {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.step {
+  display: grid;
+  gap: 5px;
+  padding: 7px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--surface-overlay) 55%, transparent);
+}
+
+.stepRow {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 7px;
+}
+
+.stepIcon {
+  display: grid;
+  height: 18px;
+  place-items: center;
+  color: var(--text-tertiary);
+}
+
+.step[data-status="in_progress"] .stepIcon {
+  color: var(--signal);
+}
+
+.step[data-status="completed"] .stepIcon {
+  color: var(--success);
+}
+
+.stepText {
+  min-width: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-medium);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.step[data-status="completed"] .stepText {
+  color: var(--text-tertiary);
+}
+
+.stepStatus {
+  color: var(--text-tertiary);
+  font: var(--text-2xs) var(--font-ui);
+  white-space: nowrap;
+}
+
+.comments {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0 0 0 25px;
+  list-style: none;
+}
+
+.comments > li {
+  min-width: 0;
+}
+
+.comment {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 4px 6px;
+  border-left: 2px solid var(--border-emphasis);
+  border-radius: 0 var(--radius-xs) var(--radius-xs) 0;
+  background: var(--surface-inset);
+}
+
+.comment > p {
+  min-width: 0;
+  flex: 1;
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-2xs);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.commentActions {
+  display: inline-flex;
+  flex: 0 0 auto;
+  gap: 2px;
+}
+
+.commentActions button {
+  display: inline-flex;
+  width: 21px;
+  height: 21px;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+}
+
+.commentActions button:hover,
+.commentActions button:focus-visible {
+  border-color: var(--border-subtle);
+  color: var(--text-primary);
+  outline: none;
+}
+
+.commentEditor {
+  display: flex;
+  gap: 4px;
+}
+
+.commentEditor input {
+  min-width: 0;
+  flex: 1;
+}
+
+.commentEditor button {
+  flex: 0 0 auto;
+  padding: 2px 7px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--text-2xs);
+  cursor: pointer;
+}
+
+.commentEditor button:hover:not(:disabled) {
+  border-color: var(--border-emphasis);
+  color: var(--text-primary);
+}
+
+.commentEditor button:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+
+.commentComposer {
+  display: flex;
+  gap: 4px;
+  padding-left: 25px;
+}
+
+.commentComposer input {
+  min-width: 0;
+  flex: 1;
+  padding: 4px 7px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-xs);
+  background: var(--surface-code);
+  color: var(--text-primary);
+  font: var(--text-2xs) var(--font-ui);
+}
+
+.commentComposer input:focus-visible {
+  border-color: var(--border-emphasis);
+  outline: none;
+}
+
+.commentComposer button {
+  display: inline-flex;
+  width: 26px;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.commentComposer button:hover:not(:disabled) {
+  border-color: var(--border-emphasis);
+  color: var(--text-primary);
+}
+
+.commentComposer button:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+
+.gateNote {
+  margin: 0;
+  color: var(--text-tertiary);
+  font-size: var(--text-2xs);
+  line-height: 1.55;
+}
+
+.gateNote[data-plan-gate-note="approved"] {
+  color: var(--success);
+}
+
+.gateNote[data-plan-gate-note="rejected"] {
+  color: var(--danger);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.actions button {
+  display: inline-flex;
+  min-height: 28px;
+  align-items: center;
+  gap: 5px;
+  padding: 0 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+
+.actions button:hover:not(:disabled) {
+  border-color: var(--border-emphasis);
+  color: var(--text-primary);
+}
+
+.actions button:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+
+.actions .approve {
+  border-color: color-mix(in srgb, var(--success) 40%, var(--border-subtle));
+  color: var(--success);
+}
+
+.actions .reject {
+  color: var(--danger);
+}
+
+.actions .continue {
+  border-color: color-mix(in srgb, var(--signal) 42%, var(--border-subtle));
+  background: var(--signal-faint);
+  color: var(--signal);
+}
+
+/* 320: one column; each control gets the full row. */
+.root[data-layout="compact"] {
+  padding: 9px;
+}
+
+.root[data-layout="compact"] .header {
+  align-items: flex-start;
+  flex-direction: column;
+}
+
+.root[data-layout="compact"] .stepRow {
+  grid-template-columns: 18px minmax(0, 1fr);
+}
+
+.root[data-layout="compact"] .stepStatus {
+  grid-column: 2;
+}
+
+.root[data-layout="compact"] .comments,
+.root[data-layout="compact"] .commentComposer {
+  padding-left: 0;
+}
+
+.root[data-layout="compact"] .actions {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.root[data-layout="compact"] .actions button {
+  justify-content: center;
+}
+
+/* 768: the step status stays on the row, comments keep their indent. */
+.root[data-layout="medium"] .stepRow {
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+}
+
+/* 1440: steps get room; comments sit beside the step text on wide rows. */
+.root[data-layout="wide"] .step {
+  padding: 8px 10px;
+}
+
+.root[data-layout="wide"] .comments {
+  padding-left: 32px;
+}
+
+.root[data-layout="wide"] .commentComposer {
+  padding-left: 32px;
+}

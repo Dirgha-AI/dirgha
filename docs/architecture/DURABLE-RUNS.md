@@ -148,6 +148,14 @@ Run DTOs carry `attempt`, `maxAttempts`, `leaseOwner` (null unless running),
 `leaseExpiresAt`, `heartbeatAt`, `nextAttemptAt`, `checkpointSeq`,
 `checkpoint` and `updatedAt`, alongside the existing fields.
 
+## Outbox and idempotency keys
+
+Side effects and idempotent run/step creation build on this lease/journal
+contract in [`OUTBOX-IDEMPOTENCY.md`](OUTBOX-IDEMPOTENCY.md): a durable outbox
+with fenced drain leases, workspace-scoped hashed idempotency keys with TTL
+cleanup, and the `Idempotency-Key` routes for manual/webhook runs, run steps
+and side-effect enqueue.
+
 ## Relation to the runner and fleet work
 
 E4's remote runner is expected to claim automation runs through this contract,
@@ -156,9 +164,15 @@ terminal failure. E12's fleet durability work adds durable waits and a web
 dashboard on top of the same journal and lease rules; the database schema
 stays forward-only.
 
+The typed workflow/step contract and versioned checkpoint envelope live in
+`src/workflow/` (see `WORKFLOW-CHECKPOINTS.md`); a runner can persist that
+envelope in `checkpoint` without changing the durable-run store or wire shape.
+
 ## Non-goals in this slice
 
-- No workflow DSL, graph execution, scheduling language or conditional steps.
+- No workflow DSL, graph execution, scheduling language or conditional steps
+  in this control-plane slice (the separate `src/workflow/` contract covers
+  typed steps, dependencies and memoization only).
 - No agent execution runtime is wired here; runs are not actually executed.
 - No new run statuses or changes to the existing status CHECK.
 - No event backfill for runs created before this migration.

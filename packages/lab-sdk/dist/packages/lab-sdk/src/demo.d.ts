@@ -3,6 +3,7 @@
  *
  * Every stage runs against deterministic simulated instruments in a local
  * directory. Nothing here contacts hardware, the network, or a payment system.
+ * Evidence is sealed with an ephemeral Ed25519 key generated for the demo.
  */
 export declare const LAB_DEMO_SCHEMA: "dirgha.lab.demo/1";
 export interface LabDemoStage {

@@ -1397,6 +1397,140 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX IF NOT EXISTS avatar_relay_events_relay_idx
     ON avatar_relay_events(relay_id, seq);
   `,
+  `-- @foreign-keys-off
+  -- Avatars Wave 4 (AV2): multi-slot swarm relays. Adds lane slots, tiered
+  -- targets/directions, per-lane best artifact tracking, approval-gated start
+  -- state and deterministic fan-in pointers. The relay table is rebuilt to
+  -- widen the status CHECK; foreign keys are disabled by the migration runner
+  -- for this rebuild only and re-validated before commit. Forward-only.
+  CREATE TABLE avatar_relays_next (
+    id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    avatar_id TEXT,
+    name TEXT NOT NULL,
+    goal_prompt TEXT NOT NULL,
+    direction TEXT NOT NULL DEFAULT 'minimize' CHECK (direction IN ('minimize','maximize')),
+    evaluator_cmd TEXT NOT NULL,
+    evaluator_args_json TEXT NOT NULL DEFAULT '[]',
+    artifact_path TEXT NOT NULL DEFAULT 'artifact.txt',
+    target_score REAL,
+    best_score REAL,
+    best_artifact TEXT,
+    best_sha256 TEXT,
+    best_leg_id TEXT,
+    best_slot_index INTEGER,
+    budget_cents INTEGER NOT NULL DEFAULT 0,
+    spent_cents INTEGER NOT NULL DEFAULT 0,
+    leg_budget_cents INTEGER NOT NULL DEFAULT 0,
+    max_legs INTEGER NOT NULL DEFAULT 6,
+    legs_used INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'active'
+      CHECK (status IN ('active','awaiting_approval','paused','target_hit','completed','parked','failed','cancelled')),
+    mode TEXT NOT NULL DEFAULT 'single' CHECK (mode IN ('single','swarm')),
+    slot_count INTEGER NOT NULL DEFAULT 1,
+    max_concurrent_legs INTEGER NOT NULL DEFAULT 0,
+    created_by TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    started_at TEXT,
+    applied_at TEXT
+  );
+  INSERT INTO avatar_relays_next
+    (id, workspace_id, avatar_id, name, goal_prompt, direction,
+     evaluator_cmd, evaluator_args_json, artifact_path,
+     target_score, best_score, best_artifact, best_sha256,
+     budget_cents, spent_cents, leg_budget_cents, max_legs, legs_used,
+     status, created_by, created_at, updated_at, started_at)
+  SELECT
+     id, workspace_id, avatar_id, name, goal_prompt, direction,
+     evaluator_cmd, evaluator_args_json, artifact_path,
+     target_score, best_score, best_artifact, best_sha256,
+     budget_cents, spent_cents, leg_budget_cents, max_legs, legs_used,
+     status, created_by, created_at, updated_at, created_at
+  FROM avatar_relays;
+  DROP TABLE avatar_relays;
+  ALTER TABLE avatar_relays_next RENAME TO avatar_relays;
+  CREATE INDEX IF NOT EXISTS avatar_relays_workspace_idx
+    ON avatar_relays(workspace_id, created_at DESC);
+
+  ALTER TABLE avatar_relay_legs ADD COLUMN tier TEXT;
+
+  CREATE TABLE IF NOT EXISTS avatar_relay_slots (
+    id TEXT PRIMARY KEY,
+    relay_id TEXT NOT NULL REFERENCES avatar_relays(id) ON DELETE CASCADE,
+    workspace_id TEXT NOT NULL,
+    slot_index INTEGER NOT NULL,
+    tier TEXT NOT NULL DEFAULT 'medium' CHECK (tier IN ('tight','medium','bold')),
+    direction TEXT NOT NULL DEFAULT 'minimize' CHECK (direction IN ('minimize','maximize')),
+    target_score REAL,
+    status TEXT NOT NULL DEFAULT 'pending'
+      CHECK (status IN ('pending','active','completed','failed','cancelled')),
+    legs_used INTEGER NOT NULL DEFAULT 0,
+    best_score REAL,
+    best_artifact TEXT,
+    best_sha256 TEXT,
+    last_leg_id TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    finished_at TEXT,
+    UNIQUE (relay_id, slot_index)
+  );
+  CREATE INDEX IF NOT EXISTS avatar_relay_slots_relay_idx
+    ON avatar_relay_slots(relay_id, slot_index);
+  CREATE INDEX IF NOT EXISTS avatar_relay_slots_workspace_idx
+    ON avatar_relay_slots(workspace_id, relay_id);
+  `,
+  `
+  -- Durable side-effect outbox and idempotency keys. Additive and forward-only.
+  --
+  -- Idempotency keys are stored only as SHA-256 hashes scoped to the workspace
+  -- (never the raw caller key). A completed row carries the prior result until
+  -- expires_at; a pending row carries a lease so a crashed worker's claim can
+  -- be taken over after lease_expires_at. The statements use portable SQL
+  -- (composite PRIMARY KEY, UNIQUE, ON CONFLICT DO NOTHING, ISO-8601 TEXT
+  -- timestamps) so a Postgres adapter can reuse the same shape with $n binds.
+  CREATE TABLE IF NOT EXISTS idempotency_keys (
+    workspace_id     TEXT NOT NULL,
+    scope            TEXT NOT NULL,
+    key_hash         TEXT NOT NULL,
+    request_hash     TEXT NOT NULL,
+    status           TEXT NOT NULL CHECK (status IN ('pending','completed')),
+    lease_expires_at TEXT,
+    response_json    TEXT,
+    expires_at       TEXT NOT NULL,
+    created_at       TEXT NOT NULL,
+    updated_at       TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, scope, key_hash)
+  );
+  CREATE INDEX IF NOT EXISTS idempotency_keys_expires_idx ON idempotency_keys(expires_at);
+
+  CREATE TABLE IF NOT EXISTS durable_outbox (
+    id                   TEXT PRIMARY KEY,
+    workspace_id         TEXT NOT NULL,
+    run_id               TEXT REFERENCES automation_runs(id) ON DELETE SET NULL,
+    kind                 TEXT NOT NULL,
+    idempotency_key_hash TEXT NOT NULL,
+    payload_json         TEXT NOT NULL DEFAULT '{}',
+    status               TEXT NOT NULL DEFAULT 'pending'
+      CHECK (status IN ('pending','processing','delivered','failed')),
+    attempts             INTEGER NOT NULL DEFAULT 0,
+    max_attempts         INTEGER NOT NULL DEFAULT 5,
+    available_at         TEXT NOT NULL,
+    lease_owner          TEXT,
+    lease_token_hash     TEXT,
+    lease_expires_at     TEXT,
+    last_error           TEXT,
+    result_json          TEXT,
+    created_at           TEXT NOT NULL,
+    updated_at           TEXT NOT NULL,
+    delivered_at         TEXT,
+    UNIQUE (workspace_id, idempotency_key_hash)
+  );
+  CREATE INDEX IF NOT EXISTS durable_outbox_claim_idx
+    ON durable_outbox(status, available_at, created_at);
+  CREATE INDEX IF NOT EXISTS durable_outbox_workspace_idx
+    ON durable_outbox(workspace_id, status, created_at);
+  `,
   `
   -- Avatars Wave 4 (connected devices): widen the computer registry into a
   -- device registry with device kinds, canonical states, structured
@@ -1447,15 +1581,32 @@ export const MIGRATIONS: string[] = [
 export function migrate(db: DatabaseSync): void {
   const row = db.prepare("PRAGMA user_version").get() as { user_version?: number } | undefined;
   const current = Number(row?.user_version ?? 0);
+  const fkRow = db.prepare("PRAGMA foreign_keys").get() as { foreign_keys?: number } | undefined;
+  const fkWasOn = Number(fkRow?.foreign_keys ?? 0) === 1;
   for (let version = current; version < MIGRATIONS.length; version += 1) {
+    const sql = MIGRATIONS[version] as string;
+    const foreignKeysOff = sql.startsWith("-- @foreign-keys-off");
+    if (foreignKeysOff) db.exec("PRAGMA foreign_keys = OFF");
     db.exec("BEGIN");
     try {
-      db.exec(MIGRATIONS[version] as string);
+      db.exec(sql);
+      if (foreignKeysOff) {
+        const violations = db.prepare("PRAGMA foreign_key_check").all();
+        if (violations.length > 0) {
+          throw new Error(`Migration ${version + 1} left ${violations.length} foreign key violation(s)`);
+        }
+      }
       db.exec(`PRAGMA user_version = ${version + 1}`);
       db.exec("COMMIT");
     } catch (error) {
-      db.exec("ROLLBACK");
+      try {
+        db.exec("ROLLBACK");
+      } catch {
+        // transaction already closed
+      }
       throw error;
+    } finally {
+      if (foreignKeysOff) db.exec(`PRAGMA foreign_keys = ${fkWasOn ? "ON" : "OFF"}`);
     }
   }
 }
