@@ -29,6 +29,27 @@ import type {
 import { useDebouncedValue } from "./useDebouncedValue";
 import styles from "./CommandPalette.module.css";
 
+interface DestinationEntry {
+  id: DesktopDestination;
+  labelKey: string;
+  label: string;
+  hint: string;
+}
+
+const DESTINATIONS: readonly DestinationEntry[] = [
+  { id: "threads", labelKey: "sidebar.threads", label: "Threads", hint: "Sessions" },
+  { id: "automations", labelKey: "sidebar.automations", label: "Automations", hint: "Routines" },
+  { id: "skills", labelKey: "sidebar.skills", label: "Skills", hint: "Reusable capabilities" },
+  { id: "plugins", labelKey: "sidebar.plugins", label: "Plugins", hint: "Extensions" },
+  { id: "mcp", labelKey: "sidebar.mcp", label: "MCP", hint: "Servers & tools" },
+  { id: "agents", labelKey: "sidebar.agents", label: "Agents", hint: "Avatars & teams" },
+  { id: "tasks", labelKey: "sidebar.tasks", label: "Task manager", hint: "Agents across roots" },
+  { id: "science", labelKey: "sidebar.science", label: "Science", hint: "Workbench" },
+  { id: "control-plane", labelKey: "sidebar.controlPlane", label: "Control Plane", hint: "Workspace API" },
+  { id: "evidence", labelKey: "sidebar.evidence", label: "Evidence", hint: "Receipts & bundles" },
+  { id: "issues", labelKey: "sidebar.issues", label: "Issues", hint: "Workspace findings" },
+];
+
 export function isCommandPaletteShortcut(
   event: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "altKey">,
 ): boolean {

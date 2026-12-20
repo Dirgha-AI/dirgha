@@ -15,6 +15,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+_SCRIPTS_ROOT = Path(__file__).resolve().parent
+if str(_SCRIPTS_ROOT) not in sys.path:
+    sys.path.insert(0, str(_SCRIPTS_ROOT))
+from harness_env import read_harness_env
+
 DESKTOP_ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY_ROOT = DESKTOP_ROOT.parent
 UPSTREAM_ROOT = REPOSITORY_ROOT / "app_server" / "_upstream"
@@ -119,7 +124,7 @@ EXCLUDED_MODULES = (
 
 
 def target_triple() -> str:
-    configured = os.environ.get("DEEPCODE_TARGET_TRIPLE") or os.environ.get(
+    configured = read_harness_env("DIRGHA_TARGET_TRIPLE") or os.environ.get(
         "CARGO_BUILD_TARGET"
     )
     if configured:
@@ -137,7 +142,7 @@ def target_triple() -> str:
 
 
 def builder_python() -> Path:
-    configured = os.environ.get("DEEPCODE_SIDECAR_PYTHON")
+    configured = read_harness_env("DIRGHA_SIDECAR_PYTHON")
     if configured:
         candidate = Path(configured).expanduser()
         # Do not resolve symlinks here: on POSIX a venv's bin/python is a
@@ -147,7 +152,7 @@ def builder_python() -> Path:
         candidate = candidate.absolute()
         reason = _invalid_builder_reason(candidate)
         if reason is not None:
-            raise RuntimeError(f"invalid DEEPCODE_SIDECAR_PYTHON: {reason}")
+            raise RuntimeError(f"invalid DIRGHA_SIDECAR_PYTHON: {reason}")
         return candidate
 
     relative_python = "Scripts/python.exe" if os.name == "nt" else "bin/python"
@@ -166,7 +171,7 @@ def builder_python() -> Path:
     raise RuntimeError(
         "no complete Python 3.12 sidecar environment was found.\n"
         "Run `npm run setup:sidecar` from desktop or set "
-        "DEEPCODE_SIDECAR_PYTHON.\n"
+        "DIRGHA_SIDECAR_PYTHON.\n"
         f"{detail}"
     )
 
@@ -325,6 +330,7 @@ def _verify_bundle(binary: Path) -> None:
     home = smoke_root / "home"
     artifacts = smoke_root / "artifacts"
     environment = dict(os.environ)
+    # App-server runtime home contract (upstream names), not harness config.
     environment["DEEPCODE_HOME"] = str(home)
     environment["DEEPCODE_SESSIONS_DIR"] = str(home / "sessions")
     environment["DIRGHA_ARTIFACT_DIR"] = str(artifacts)
