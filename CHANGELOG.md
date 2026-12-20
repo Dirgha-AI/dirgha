@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+### Added
+
+- Gateway observability (`src/gateway/observability/`): per-tenant rate limits
+  and token/USD budgets (fixed window with cleanup, injectable clock, fail
+  closed on unconfigured tenants, `429` + `Retry-After`, `usage()` snapshots); a
+  hash-chained, bounded and rotatable usage ledger (one record per completed
+  request through an injectable sink, unknown-model cost recorded as `"unknown"`
+  and never guessed as zero); and redacted structured metrics (counters and
+  histograms for requests, errors by class, latency, tokens and cost per
+  tenant/model) exposed on a `/metrics` Prometheus endpoint plus a propagated
+  `X-Request-Id` correlation id. Budgets and the persisted ledger are opt-in
+  via options or `DIRGHA_TENANT_BUDGETS` / `DIRGHA_MODEL_PRICES`; the proxy
+  records usage for completed non-streaming responses and metering-only entries
+  (unknown token counts) for streaming.
+
 ### Changed
 
 - Neutralised competitor names in shipped Dirgha-authored paths to satisfy the
