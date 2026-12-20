@@ -2,6 +2,25 @@
 
 ## [Unreleased]
 
+### Added
+
+- CLI project knowledge surfaces under `<repo>/.dirgha/`:
+  - `dirgha wiki build [--json]` writes a deterministic `.dirgha/wiki/`
+    module map, architecture summary (entry points + static import edges),
+    and manifest-based tech stack, with SHA-256 incremental rebuilds that
+    re-parse only changed files and report unknown values honestly.
+  - `dirgha knowledge <validate|list|search|show|attach>` validates and
+    queries `.dirgha/knowledge/*.md` cards (`id`, `scope`, `tags`, `updated`,
+    `source`) and attaches cards by path-scope globs.
+  - `dirgha rules <validate|list|show|resolve>` validates `.dirgha/rules/*.md`
+    (`globs`, `activation: always|manual|model-decided`) and resolves
+    applicable rules for a file path under the activation gate.
+  - `dirgha memory project <add|list|clear>` adds a bounded, path-scoped
+    project-memory JSONL store at `.dirgha/memory/project-memory.jsonl`.
+  - New dependency-free modules in `src/project/` (injected fs, no model
+    calls, no new runtime deps) with targeted tests and docs in
+    `docs/repo-wiki.md`.
+
 ### Fixed
 
 - Desktop Settings Savvy card now reads and writes the CLI's real
