@@ -28,7 +28,8 @@ export type DesktopInspectorTab =
   | "tests"
   | "checkpoints"
   | "terminal"
-  | "details";
+  | "details"
+  | "git";
 /** The right side pane's own tabs (T-236); Overview hosts the inspector. */
 export type DesktopSidePaneTab = "overview" | "issues" | "file";
 

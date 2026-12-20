@@ -138,6 +138,19 @@
   unsupported schema. Checked at 320/768/1440 px. Contract and limits in
   `docs/release/desktop-repo-wiki-panel.md`.
 
+- **Desktop Git panel:** a new `gitprs` inspector tab lists branches, working-tree
+  status, and pull requests for the current workspace, with refresh, branch
+  checkout, open-in-browser, and changed-files actions. It is backed by four new
+  local app-server RPC methods — `git/branch/list`, `git/branch/checkout`
+  (run with `safe_git` hardening; checkout requires a trusted workspace),
+  `git/pull-request/list`, and `git/pull-request/files` (read from the
+  repository's GitHub `origin` remote). A repository with no GitHub remote, a
+  missing Git binary, or a disconnected server reports an explicit
+  "Git unavailable" state — never fabricated data. New dependency-free module
+  `app_server/git_panel.py` with an injectable fetch/run seam and targeted
+  tests; the desktop surface (`desktop/src/features/gitprs/`) consumes an
+  injectable `GitWorkspaceClient` and fails closed.
+
 - CLI project knowledge surfaces under `<repo>/.dirgha/`:
   - `dirgha wiki build [--json]` writes a deterministic `.dirgha/wiki/`
     module map, architecture summary (entry points + static import edges),
