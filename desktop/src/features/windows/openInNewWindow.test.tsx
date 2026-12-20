@@ -136,6 +136,7 @@ const NOOPS = {
   setFontSize: noop,
   copyText: noop,
   openConfigFile: noop,
+  openHandoff: noop,
 };
 
 function paletteContext(

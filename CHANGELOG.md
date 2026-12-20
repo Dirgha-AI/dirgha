@@ -123,6 +123,13 @@
   since the artifacts v2 renderer changelog entry, so the stale markdown
   fixture was failing even though the plain-text fallback works. Added
   focused ArtifactPreview tests for both paths.
+- Desktop side pane: opening another file from the palette or the path bar over
+  an unsaved draft now asks for confirmation (`confirmAction`) instead of
+  discarding the draft silently — `SidePane` referenced `confirmAction` without
+  importing it, so that branch threw instead of prompting. Test-fake typing
+  regressions that broke `tsc` after recent merges are repaired too
+  (`ChangesPanel` workbench fake completed against `CodeWorkbenchController`,
+  and the palette `CommandContext` fake gained `openHandoff`).
 
 ### Added
 
