@@ -1,5 +1,25 @@
 # Dirgha CLI - Changelog
 
+## [Unreleased]
+
+### Added
+
+- CLI message queue: input typed while a turn runs is queued and shown as
+  pending, then delivered in order. The queue can be reordered, edited,
+  cleared and inspected before delivery (`/queue`, `/queue clear`, `/queue
+  edit|rm|up|down|steer|queue <n>`, `Alt+↑/↓`, `↑` to edit the last item).
+- Steer mode: `Ctrl+T` (or `/queue steer <n>`) marks a message for injection
+  at the running turn's next step boundary instead of after it, delivered
+  through an injectable transport (`src/tui/steer.ts`).
+- Nested session tree: subagent and branch sessions record their parent in
+  the state index and render grouped under it with a tree renderer in
+  `/sessions` and `dirgha state` (`src/state/session-tree.ts`; the model also
+  supports compaction children).
+- Next-step recommendation cards after each turn, computed deterministically
+  from the transcript (run tests, review diff, commit, fix failures) and
+  selectable with Tab/Enter/Esc (`src/tui/recommendations.ts`).
+- Docs: `docs/cli-message-queue.md`.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.

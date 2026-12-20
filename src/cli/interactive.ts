@@ -551,6 +551,9 @@ function buildSlashCtx(a: SlashCtxArgs): SlashContext {
       const { stat: fstat } = await import("node:fs/promises");
       const { join: pjoin } = await import("node:path");
       const { homedir: hd } = await import("node:os");
+      const { listSessions: listIndexed } = await import("../state/index.js");
+      const { buildSessionTree, flattenSessionTree, limitSessionTree, renderSessionTree } =
+        await import("../state/session-tree.js");
 
       const sessDir = pjoin(hd(), ".dirgha", "sessions");
       const withMtime = await Promise.all(
@@ -564,17 +567,29 @@ function buildSlashCtx(a: SlashCtxArgs): SlashContext {
         }),
       );
 
-      withMtime.sort((x, y) => y.mtime.getTime() - x.mtime.getTime());
-      const shown = withMtime.slice(0, 20);
+      // Start from the state index so parent/child links drive the tree,
+      // then add JSONL sessions the index has never seen as roots so no
+      // saved session disappears from the list.
+      const indexed = await listIndexed(Number.MAX_SAFE_INTEGER);
+      const known = new Set(indexed.map((e) => e.sessionId));
+      const extras = withMtime
+        .filter(({ id }) => !known.has(id))
+        .map(({ id, mtime }) => ({
+          sessionId: id,
+          startedAt: mtime.toISOString(),
+          checkpointIds: [],
+          cronJobIds: [],
+        }));
 
-      const lines = shown.map(({ id, mtime }) => {
-        const d = mtime.toISOString().slice(0, 16).replace("T", " ");
-        return `  ${d}  ${id.slice(0, 8)}…`;
-      });
-
-      if (ids.length > 20) {
+      const tree = limitSessionTree(
+        buildSessionTree([...indexed, ...extras]),
+        20,
+      );
+      const lines = renderSessionTree(tree);
+      const shown = flattenSessionTree(tree).length;
+      if (shown < ids.length) {
         lines.push(
-          `  (showing 20 of ${ids.length} — use /session load <full-id> to restore)`,
+          `  (showing ${shown} of ${ids.length} sessions as a tree — use /session load <full-id> to restore)`,
         );
       }
       return lines.join("\n");
