@@ -46,6 +46,31 @@ browser adapter otherwise.
 5. A target whose thread no longer exists resolves to `thread-missing` and
    does nothing rather than guessing a nearby thread.
 
+## Run finished / run failed events
+
+The workspace controller publishes live runtime events through
+`controller.subscribeEvents`. `useInboxRunSignals` wires a small subscriber
+(`inbox/inboxSignalsSubscriber.ts`) that maps each terminal `turn.completed`
+outcome with the pure mapper (`inbox/inboxSignals.ts`) and records it through
+the same notifications controller/store as approvals:
+
+- completed turn → category `runFinished`, id `run:<turnId>`, title
+  "Run finished";
+- failed turn → category `error`, id `run:<turnId>`, title "Run failed" and
+  the sanitized machine error code only (an unsafe or overlong code fails
+  closed to `UNKNOWN_ERROR`; raw `errorMessage`, prompts, message bodies and
+  thread titles are never copied into the entry).
+
+Targets carry the session (`threadId`) and turn (`turnId`), plus a
+repo-relative `filePath` when a matching artifact with a safe relative
+`storagePath` is known. Repeat deliveries with the same outcome id are
+deduped in a bounded FIFO set (200 ids) and the stored list stays capped at
+`MAX_CENTER_ENTRIES` (50) through the existing inbox reducer/store. A disabled
+category preference (`taskComplete` / `errors`) suppresses entry creation at
+the time the event arrives; quiet hours still only gate OS delivery. Opening a
+new entry marks it read through the same `open` / inbox mark-read path as
+approvals.
+
 ## Standalone notification inbox
 
 The Notifications destination (`desktop/src/features/notifications/inbox/`)

@@ -47,6 +47,16 @@
 
 ### Added
 
+- **Desktop notification inbox run outcomes:** live shell `turn.completed`
+  events now produce inbox entries for finished runs (`runFinished`) and
+  failed runs (`error`) through a pure event-to-entry mapper and a small
+  subscriber on the workspace controller's event stream, recorded through the
+  same notification reducer/store as approvals. Entries carry the session and
+  turn ids (plus a safe repo-relative artifact path when a matching artifact is
+  known), fail closed to a sanitized error code for failures, never include
+  prompts, message bodies or raw error text, dedupe by `run:<turnId>` with a
+  bounded 200-id FIFO set, respect per-category notification preferences and
+  stay within the inbox's 50-entry bound; opening an entry marks it read.
 - **Mobile shell wiring:** `mobile/www/adapters.ts` and `mobile/www/shell.ts`
   wire the deep-link, share-sheet and offline-queue modules into the plain DOM
   console shell without adding a framework or native dependency. Deep links
