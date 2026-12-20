@@ -108,6 +108,43 @@ test("--check fails when the index is missing or stale and passes after --write"
   assert.match(stale.stderr, /stale/);
 });
 
+test("broken evidence pointers are reported and fail --check", (t) => {
+  const root = makeRepo(t, {
+    "docs/feature.md": [
+      "# Feature",
+      "<!-- evidence: src/gone.test.ts src/not-a-test.ts -->",
+    ].join("\n"),
+  });
+  const { problems } = buildEvidenceIndex({ root, useGit: false });
+  assert.deepEqual(problems, [
+    { doc: "docs/feature.md", value: "src/gone.test.ts", reason: "test file does not exist" },
+    { doc: "docs/feature.md", value: "src/not-a-test.ts", reason: "not a test file path" },
+  ]);
+  const check = runCli(root, ["--check"]);
+  assert.equal(check.status, 1);
+  assert.match(check.stderr, /broken pointer: docs\/feature\.md: src\/gone\.test\.ts/);
+});
+
+test("evidence examples inside code fences are not pointers", (t) => {
+  const root = makeRepo(t, {
+    "docs/feature.md": "# Feature\n\n```md\n<!-- evidence: src/gone.test.ts -->\n```\n",
+  });
+  const { problems } = buildEvidenceIndex({ root, useGit: false });
+  assert.deepEqual(problems, []);
+});
+
+test("the orphan budget ratchets the orphan count", (t) => {
+  const root = makeRepo(t, {
+    "docs/alpha.md": "# Alpha\n",
+    "docs/beta.md": "# Beta\n",
+    "docs/evidence-index.config.json": JSON.stringify({ maxOrphans: 1 }),
+  });
+  assert.equal(runCli(root, ["--write"]).status, 0);
+  const check = runCli(root, ["--check"]);
+  assert.equal(check.status, 1);
+  assert.match(check.stderr, /2 orphans exceed the budget of 1/);
+});
+
 test("unknown arguments exit 2", (t) => {
   const root = makeRepo(t, FIXTURE);
   assert.equal(runCli(root, ["--bogus"]).status, 2);

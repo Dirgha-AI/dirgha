@@ -13,6 +13,10 @@
  * as a working module yet. A module with no docs or no tests and no gate is an
  * error: the manifest must not advertise more than evidence supports.
  *
+ * The manifest itself must be honest: duplicate module names are rejected,
+ * every explicitly listed doc/test path must exist (a missing path is a
+ * problem, not silently dropped), and a gated module must say why.
+ *
  * Usage:
  *   node scripts/module-manifest-check.mjs [--root <dir>] [--manifest <path>] [--json]
  *
@@ -54,9 +58,19 @@ function namePattern(name) {
   return new RegExp(`(^|[^A-Za-z0-9_-])${escaped}([^A-Za-z0-9_-]|$)`, "i");
 }
 
+/** Existing files from an explicit list; the rest are returned as missing. */
+function splitListed(root, listed) {
+  const present = [];
+  const missing = [];
+  for (const file of listed) {
+    (fs.existsSync(path.join(root, String(file))) ? present : missing).push(String(file));
+  }
+  return { present: present.sort(), missing: missing.sort() };
+}
+
 /**
  * Check every module in the manifest.
- * @returns {{ manifest: string, modules: Array<{name: string, docs: string[], tests: string[], gated: boolean, gatedReason?: string, ok: boolean}> }}
+ * @returns {{ manifest: string, modules: Array<{name: string, docs: string[], tests: string[], gated: boolean, gatedReason?: string, problems: string[], ok: boolean}> }}
  */
 export function checkModuleManifest({ root = DEFAULT_ROOT, manifestPath = DEFAULT_MANIFEST } = {}) {
   const absoluteManifest = path.resolve(root, manifestPath);
@@ -64,6 +78,14 @@ export function checkModuleManifest({ root = DEFAULT_ROOT, manifestPath = DEFAUL
   const modules = Array.isArray(parsed) ? parsed : parsed.modules;
   if (!Array.isArray(modules)) {
     throw new Error(`${manifestPath}: expected an array or { "modules": [...] }`);
+  }
+  const seen = new Set();
+  for (const entry of modules) {
+    const name = String(entry?.name ?? "");
+    if (name !== "" && seen.has(name)) {
+      throw new Error(`${manifestPath}: duplicate module name: ${name}`);
+    }
+    seen.add(name);
   }
 
   const docFiles = [
@@ -80,21 +102,33 @@ export function checkModuleManifest({ root = DEFAULT_ROOT, manifestPath = DEFAUL
     const pattern = namePattern(name);
     const gated = entry.gated === true || entry.status === "gated";
     const gatedReason = entry.gatedReason ?? entry.statusReason;
+    const problems = [];
 
-    const docs = Array.isArray(entry.docs)
-      ? entry.docs.filter((file) => fs.existsSync(path.join(root, file)))
+    const listedDocs = Array.isArray(entry.docs) ? splitListed(root, entry.docs) : null;
+    const listedTests = Array.isArray(entry.tests) ? splitListed(root, entry.tests) : null;
+    if (listedDocs) {
+      for (const file of listedDocs.missing) problems.push(`listed docs path does not exist: ${file}`);
+    }
+    if (listedTests) {
+      for (const file of listedTests.missing) problems.push(`listed tests path does not exist: ${file}`);
+    }
+    const docs = listedDocs
+      ? listedDocs.present
       : docFiles.filter((file) => pattern.test(docTexts.get(file) ?? ""));
-    const tests = Array.isArray(entry.tests)
-      ? entry.tests.filter((file) => fs.existsSync(path.join(root, file)))
+    const tests = listedTests
+      ? listedTests.present
       : testFiles.filter((file) => pattern.test(file) || pattern.test(testTexts.get(file) ?? ""));
+
+    if (gated && !gatedReason) problems.push("gated module without a gatedReason");
 
     return {
       name,
       docs: [...docs].sort(),
       tests: [...tests].sort(),
       gated,
-      ...(gated && gatedReason ? { gatedReason: String(gatedReason) } : {}),
-      ok: gated || (docs.length > 0 && tests.length > 0),
+      ...(gatedReason ? { gatedReason: String(gatedReason) } : {}),
+      problems,
+      ok: problems.length === 0 && (gated || (docs.length > 0 && tests.length > 0)),
     };
   });
 
@@ -134,16 +168,16 @@ function main(argv) {
   } else {
     process.stdout.write(`module-manifest: ${report.manifest} (${report.modules.length} modules)\n`);
     for (const module of report.modules) {
-      if (module.gated) {
-        process.stdout.write(`gated  ${module.name}  ${module.gatedReason ?? "no reason recorded"}\n`);
-      } else if (module.ok) {
-        process.stdout.write(`ok     ${module.name}  docs=${module.docs.length} tests=${module.tests.length}\n`);
+      if (!module.ok) {
+        const reasons = [];
+        if (module.docs.length === 0) reasons.push("missing docs");
+        if (module.tests.length === 0) reasons.push("missing tests");
+        reasons.push(...module.problems);
+        process.stdout.write(`FAIL   ${module.name}  ${reasons.join("; ")}\n`);
+      } else if (module.gated) {
+        process.stdout.write(`gated  ${module.name}  ${module.gatedReason}\n`);
       } else {
-        const missing = [
-          module.docs.length === 0 ? "docs" : null,
-          module.tests.length === 0 ? "tests" : null,
-        ].filter(Boolean);
-        process.stdout.write(`FAIL   ${module.name}  missing ${missing.join("+")}\n`);
+        process.stdout.write(`ok     ${module.name}  docs=${module.docs.length} tests=${module.tests.length}\n`);
       }
     }
   }

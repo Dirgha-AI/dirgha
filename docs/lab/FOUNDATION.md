@@ -100,6 +100,7 @@ The offline lab gate is `npm run test:lab`; the type gate is `npm run typecheck:
 - Second workcell image with a different instrument mix, executing shadow, supervised and scheduling paths through the same compiler and offline drivers.
 - `lab schedule`: deterministic per-instrument reservations with explicit conflict reporting.
 - SDK/CLI protocol listing and fleet health, calibration, seal, verify and rollback commands.
+<!-- evidence: packages/lab-fleet/tests/fleet.test.ts -->
 - Fleet release signing uses Ed25519 by default (trust store/key rotation supported; legacy HMAC only with explicit opt-in). Keys come from local files, flags or environment variables; no key is stored in the repository.
 
 ## One-command demo

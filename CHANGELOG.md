@@ -4,6 +4,29 @@
 
 ### Added
 
+- **CLI parity: OS sandbox, vim editing mode, MCP event channels (CLI-07/18/36).**
+  - **CLI-07** `src/safety/sandbox/`: a **container** containment tier
+    (`container.ts`, docker/podman, opt-in via `DIRGHA_SANDBOX=container` and an
+    image — never auto-selected, never pulls or builds), a **profile policy**
+    (`profile.ts`: `read-only` writes only to a scratch dir, `workspace-write`
+    writes to the workspace) that every adapter binds instead of re-deriving, an
+    **argv-only contract** (`argv.ts`) that rejects string commands and
+    `sh -c` / `cmd /c` / `pwsh -Command` wrappers before spawn, and honest
+    unavailability: a missing runtime or image means `available() === false` with a
+    reason and `exec()` throws rather than running uncontained. Tests use injected
+    probes/runners, so no real sandbox is spawned.
+  - **CLI-18** `src/tui/ink/components/vim-bindings.ts`: vim editing mode for the
+    prompt composer — NORMAL/INSERT/VISUAL, `hjkl`, `w/b/e`, `0/$`, `x`, `dd`,
+    `dw`, `yy`, `p`, `i/a/o`, `u` (bounded undo) and visual `d/y`, with a
+    documented `VIM_KEY_TABLE`. Opt-in only (`config.vimMode`, default off); the
+    ordinary composer path is unchanged.
+  - **CLI-36** `src/mcp/events.ts`: MCP event channels — `McpServer.notify()`
+    pushes a server-initiated notification, `DefaultMcpClient.onNotification()`
+    streams it, and `McpEventChannel` routes it to live-session sinks with topic
+    filters and a bounded queue that drops the oldest event and counts it under
+    backpressure. Tested against a real `McpServer` over the in-process loopback
+    transport.
+
 - Gateway hardening modules (`src/gateway/hardening/`): inbound prompt-injection
   scanning on the OpenAI and Anthropic wires (instruction overrides, role
   spoofing, chat-template delimiter escapes, exfiltration, hidden/zero-width
@@ -167,6 +190,16 @@
   regressions that broke `tsc` after recent merges are repaired too
   (`ChangesPanel` workbench fake completed against `CodeWorkbenchController`,
   and the palette `CommandContext` fake gained `openHandoff`).
+- **UN11 freeze gates:** `docs-truth` is green again (evidence markers for the
+  supported-capability lines it flags, one allowlisted desktop release-limit
+  statement) and `docs/EVIDENCE-INDEX.md` is regenerated. The index gate no
+  longer writes merge-fragile commit SHAs by default (`--with-commits` for
+  local triage), ignores evidence examples inside code fences, fails on broken
+  evidence pointers and ratchets the orphan count with `maxOrphans`. The
+  module manifest gate now fails on duplicate module names, gated modules
+  without a reason and explicitly listed docs/tests paths that do not exist.
+  `npm run docs:gates` combines all four and runs in the new `docs-freeze` CI
+  job.
 
 ### Added
 
@@ -2102,10 +2135,6 @@ Mobile observability and Android GA gates (M11).
   `node scripts/module-manifest-check.mjs` and
   `npx tsc --noEmit -p tsconfig.json`.
 
-## [Unreleased]
-
-### Added
-
 - Goal loop kernel slice (`src/kernel/goal-loop.ts`): runs one objective across
   continuations with cumulative budgets, persisted `goal_state` entries,
   completion checks, stall detection, and resumable state.
@@ -2126,6 +2155,29 @@ Mobile observability and Android GA gates (M11).
 - Targeted vitest: `src/kernel/__tests__/goal-loop.test.ts` (11 tests) plus
   existing agent-loop, loop-guard, smoke, regression, and eval executor suites
   green; root `tsc --noEmit` clean.
+
+## [Unreleased] - 2026-12-19
+
+### Added
+
+- **Lab protocol authoring/compile v2 (LB2 slice):**
+  - `dirgha.lab.protocol-authoring/1` JSON authoring schema and fail-closed
+    validator in `@dirgha/lab-contracts` with typed parameters, unit validation
+    for volume/temperature/time (`nL/uL/mL/L`, `C/K/F`, `ms/s/min/h`),
+    preconditions, stop conditions, and named error codes.
+  - Deterministic `compileProtocolAuthoring` in `@dirgha/lab-compiler` producing
+    canonical `dirgha.lab.compiled-protocol/2` plans with `plan_sha256`,
+    `verifyCompiledProtocolV2`, golden snapshot, and determinism tests.
+  - Ed25519-signed, versioned protocol pack envelopes
+    (`dirgha.lab.protocol-pack-signed/1`) in `@dirgha/lab-packs` reusing shared
+    signing helpers in `@dirgha/lab-evidence`; tampered manifests, version
+    metadata, signatures, and wrong keys fail closed.
+  - Optional clean-room minimal AnIML-style XML and ASM-style JSON interchange
+    adapters behind `ProtocolInterchangeAdapter` in `@dirgha/lab-protocols`
+    with committed fixture round-trip tests (no external schema text vendored).
+  - Verified reference catalog remains 60 protocols (12 per family).
+  - Docs: `docs/lab/PROTOCOLS.md`.
+
 
 ## [2.2.3] - 2026-12-19
 

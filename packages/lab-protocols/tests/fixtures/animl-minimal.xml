@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<animl-minimal version="1">
+  <protocol id="interchange-minimal-v1" version="1.0.0">
+    <name>Minimal interchange fixture</name>
+    <parameters>{"replicates":3,"sample_id":"sample-a"}</parameters>
+    <hazards>
+      <hazard>low</hazard>
+      <hazard>moderate</hazard>
+    </hazards>
+    <stop-conditions>
+      <condition>operator_stop</condition>
+      <condition>instrument_fault</condition>
+    </stop-conditions>
+    <steps>
+      <step id="dispense" action="dispense" instrument="simulated-liquid-handler" max-duration-s="60" hazard="moderate">
+        <parameters>{"sample_id":"sample-a","volume_ul":20}</parameters>
+        <preconditions>
+          <precondition>liquid handler is healthy</precondition>
+        </preconditions>
+        <postconditions>
+          <postcondition>sample-a dispensed</postcondition>
+        </postconditions>
+      </step>
+      <step id="measure" action="measure" instrument="simulated-plate-reader" max-duration-s="30" hazard="low">
+        <parameters>{"nested":{"a":1,"b":2},"replicate":3,"sample_id":"sample-a"}</parameters>
+        <preconditions>
+          <precondition>dispense succeeded</precondition>
+        </preconditions>
+      </step>
+    </steps>
+    <metadata>{"fixture":true,"safety_boundary":"simulation-only"}</metadata>
+  </protocol>
+</animl-minimal>

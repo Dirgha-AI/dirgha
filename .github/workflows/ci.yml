@@ -70,6 +70,22 @@ jobs:
       - name: Packaged-install smoke test
         run: npm run test:pack
 
+  docs-freeze:
+    name: Docs truth and freeze gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # docs-truth checks "Latest tag vX" claims against real tags
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      # No npm ci: the gate scripts use node builtins only.
+      - name: Docs and freeze gates
+        run: npm run docs:gates
+
   receipt-conformance:
     name: Receipt conformance (617 vectors, draft-gruszka-12)
     runs-on: ubuntu-latest

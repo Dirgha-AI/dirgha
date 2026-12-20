@@ -23,6 +23,7 @@ What is collected:
   dependencies), and package manager (from lockfiles). Missing values are
   `unknown`.
 
+<!-- evidence: src/project/__tests__/wiki.test.ts -->
 Supported source extraction today is TypeScript/JavaScript and Python. Rust and
 Go files are detected for language reporting but are not symbol-parsed. The
 parser is line-oriented regex over comment-stripped source, not a full AST:

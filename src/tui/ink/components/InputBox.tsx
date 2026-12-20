@@ -124,7 +124,10 @@ export function InputBox(props: InputBoxProps): React.JSX.Element {
   const [textInputKey, setTextInputKey] = React.useState(0);
 
   const focus = props.inputFocus ?? !props.busy;
-  const vimActive = props.vimMode === true && vimState.mode === "NORMAL";
+  // NORMAL and VISUAL both take keys directly; only INSERT hands off to
+  // TextInput. VISUAL extends the NORMAL handler (selection motions).
+  const vimActive =
+    props.vimMode === true && vimState.mode !== "INSERT";
 
   React.useEffect(() => {
     return (): void => {
@@ -476,10 +479,12 @@ export function InputBox(props: InputBoxProps): React.JSX.Element {
       // Vim mode transitions + NORMAL key handling.
       if (props.vimMode === true) {
         if (key.escape) {
-          setVimState((s) => ({ ...s, mode: "NORMAL", pending: "" }));
+          // Esc from INSERT or VISUAL returns to NORMAL; anchor is cleared so
+          // a later `v` starts a fresh selection.
+          setVimState((s) => ({ ...s, mode: "NORMAL", pending: "", anchor: s.cursor }));
           return;
         }
-        if (vimState.mode === "NORMAL" && !key.ctrl && !key.meta) {
+        if (vimState.mode !== "INSERT" && !key.ctrl && !key.meta) {
           // key.return covers \r; ch === '\n' covers LF-Enter terminals.
           if (key.return || inputCh === "\n") {
             // In NORMAL mode, Enter still submits.
@@ -576,5 +581,7 @@ export function InputBox(props: InputBoxProps): React.JSX.Element {
 }
 
 function vimModeLabel(m: VimMode): string {
-  return m === "NORMAL" ? "NORMAL" : "INSERT";
+  if (m === "NORMAL") return "NORMAL";
+  if (m === "VISUAL") return "VISUAL";
+  return "INSERT";
 }

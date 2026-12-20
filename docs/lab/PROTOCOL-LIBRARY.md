@@ -151,6 +151,12 @@ Messages are not stable; codes and diagnostics are.
 8. Do not rename or remove a published `catalog_id`; deprecate it in a new
    catalog version instead.
 
+## Authoring v2 and interchange
+
+For typed authoring documents with units, preconditions, stop conditions,
+deterministic compile v2 plans, and the optional minimal AnIML/ASM-style
+interchange adapters, see [`PROTOCOLS.md`](PROTOCOLS.md).
+
 ## Boundary: compiling is not scientific validation
 
 Catalog validation is structural: it checks the frozen protocol contract,

@@ -95,13 +95,14 @@ describe("sandbox barrel (index.ts)", () => {
     expect(barrel.SANDBOX_NAMES).toBe(barrel.SANDBOX_NAMES);
   });
 
-  it("SANDBOX_NAMES is exactly the five selector names, in order", () => {
+  it("SANDBOX_NAMES is exactly the six selector names, in order", () => {
     expect([...barrel.SANDBOX_NAMES]).toEqual([
       "noop",
       "seatbelt",
       "landlock",
       "bwrap",
       "windows",
+      "container",
     ]);
   });
 });
