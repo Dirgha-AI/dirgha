@@ -72,6 +72,18 @@ describe("parseFlags", () => {
     expect(parsed.unknownFlags).toEqual([]);
   });
 
+  it("--step consumes a value for release and stays boolean before another flag", () => {
+    const release = parseFlags(["execute", "--step", "tag", "--json"]);
+    expect(release.flags.step).toBe("tag");
+    expect(release.positionals).toEqual(["execute"]);
+    expect(release.unknownFlags).toEqual([]);
+
+    const prReview = parseFlags(["review", "--step", "--json"]);
+    expect(prReview.flags.step).toBe(true);
+    expect(prReview.positionals).toEqual(["review"]);
+    expect(prReview.unknownFlags).toEqual([]);
+  });
+
   it("enumerated switch flags are boolean, not value carriers", () => {
     for (const flag of ["--dry-run", "--open-pr", "--keep-pack", "--require-revocation-list"]) {
       const parsed = parseFlags([flag, "prompt"]);

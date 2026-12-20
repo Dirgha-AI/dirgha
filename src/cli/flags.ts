@@ -59,7 +59,6 @@ const BOOLEAN_FLAGS = new Set<string>([
   "offline",
   "fixture",
   "keep-worktree",
-  "step",
   "apply",
   // Opt-in local span export (off by default).
   "otel",

@@ -168,6 +168,13 @@
 
 ### Fixed
 
+- **`dirgha release execute --step <id>` parses the step id again:** `step` was
+  listed in both `BOOLEAN_FLAGS` and `VALUE_FLAGS`, and the boolean branch wins,
+  so `--step tag` set `step: true`, left `tag` as an unexpected positional and
+  exited 2 instead of reaching the approval gate (exit 3). Removed it from
+  `BOOLEAN_FLAGS`; a bare `--step` before another flag (as `dirgha pr review
+  --step --diff=...` uses) still degrades to `true` through the value-flag
+  branch. `src/cli/flags.ts`; tests in `src/cli/__tests__/flags.test.ts`.
 - **CLI-23 compaction is verified end-to-end and overflow recovery is
   bounded:** the REPL now prints a `[context compacted]` notice when the
   75 %-threshold transform fires, keeps its mutable history on the compacted
