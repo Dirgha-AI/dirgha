@@ -1,7 +1,7 @@
 /**
  * The neutral, versioned thread document every importer produces.
  *
- * One shape for Claude Code, Codex and OpenCode sessions, so a thread imported
+ * One shape for sessions from any supported agent CLI, so a thread imported
  * from any of them can be read, compared and re-emitted without knowing which
  * agent wrote it. Anything an importer cannot map goes to `unsupported` with a
  * reason — never silently dropped, because a transcript with a quiet hole is

@@ -77,6 +77,9 @@ cost [today|week|all|ledger] [--json] Token spend from the audit log; ledger
   update [--check] [--yes]            Check for + install latest @dirgha/code
   telemetry <status|enable|...>      Anonymous usage opt-in (default: OFF)
   savvy <status|enable|disable>      Opt-in Savvy computer-use MCP (default: OFF)
+  browser-qa <run|approve|apply|push>
+                                      Real-browser journey QA, evidence,
+                                      regression tests, approval-gated fixes
   lsp <status|diagnostics|definition|references|code-actions|enable|disable>
                                       Opt-in language-server diagnostics and navigation
   monitor <triage|propose|approve|apply>

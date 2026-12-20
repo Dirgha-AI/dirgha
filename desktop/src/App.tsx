@@ -104,6 +104,11 @@ const WorkflowComposer = lazy(() =>
     default: module.WorkflowComposer,
   })),
 );
+const HandoffDialog = lazy(() =>
+  import("./features/handoff/HandoffDialog").then((module) => ({
+    default: module.HandoffDialog,
+  })),
+);
 
 function LoadingSurface({
   children,
@@ -157,6 +162,7 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
     path: string;
     nonce: number;
   } | null>(null);
+  const [handoffOpen, setHandoffOpen] = useState(false);
   const [renameTarget, setRenameTarget] = useState<{ id: string; title: string } | null>(null);
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -498,6 +504,11 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
       if (!path) return;
       void runtime.openPath(path).catch(() => undefined);
     },
+    openHandoff: () => {
+      closeNavigation();
+      setCommandPaletteOpen(false);
+      setHandoffOpen(true);
+    },
   };
   const recentThreads = [...state.threads]
     .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
@@ -679,6 +690,7 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
                 })();
               }}
               onToggleInspector={() => void ui.toggleInspector()}
+              onHandoff={() => setHandoffOpen(true)}
               reviewButtonId={REVIEW_TOGGLE_ID}
             />
 
@@ -1050,6 +1062,44 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
             await controller.renameThread(target.id, title);
           }}
         />
+      ) : null}
+
+      {handoffOpen ? (
+        <Suspense fallback={null}>
+          <HandoffDialog
+            project={selectedProject}
+            thread={selectedThread}
+            turns={state.turns}
+            items={state.items}
+            onClose={() => setHandoffOpen(false)}
+            onContinue={
+              selectedProject
+                ? async (bundle) => {
+                    setHandoffOpen(false);
+                    if (!(await ui.navigateTo("threads"))) return;
+                    const title = `${bundle.session.title || "Handoff"} (continued)`.slice(
+                      0,
+                      160,
+                    );
+                    const created = await controller.createThread("code", title);
+                    if (!created) return;
+                    // The bundle's conversation is shown in the dialog; the new
+                    // Session starts from the last request that was carried.
+                    const lastPrompt = [...bundle.messages]
+                      .reverse()
+                      .find((message) => message.role === "user")?.text;
+                    if (lastPrompt) {
+                      setComposerIntent({
+                        threadId: created.id,
+                        prompt: lastPrompt,
+                        skillIds: [],
+                      });
+                    }
+                  }
+                : undefined
+            }
+          />
+        </Suspense>
       ) : null}
 
       {ui.settingsOpen ? (

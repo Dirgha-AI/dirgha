@@ -4,3 +4,4 @@
 // remains supported.
 import "./check-provenance.test.mjs";
 import "./check-competitor-names.test.mjs";
+import "./licence-evidence.test.mjs";

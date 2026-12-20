@@ -66,6 +66,19 @@
   and keybinding hints are unchanged.
 - Docs: `docs/release/desktop-review-palette.md`.
 
+- **Mobile shell wiring:** `mobile/www/adapters.ts` and `mobile/www/shell.ts`
+  wire the deep-link, share-sheet and offline-queue modules into the plain DOM
+  console shell without adding a framework or native dependency. Deep links
+  use a Capacitor `App` plugin adapter when present and a `window.location` /
+  `dirgha:appUrlOpen` custom-event fallback in the browser; cold-start links
+  wait for `start()` to mark the shell ready, warm links route immediately,
+  repeats dedupe and invalid links render the honest accessible alert. Session
+  and artifact views probe Web Share then clipboard, always pass through
+  redaction, keep artifact content off unless explicitly chosen and treat
+  cancellation as a no-op. The message composer queues through the persisted
+  offline queue, drains on `online` reconnect with bounded backoff, dedupes
+  client ids and renders pending/failed items with edit, cancel and retry
+  controls plus live status regions. Tests: 17 integration/adapter tests.
 - **Desktop next-edit suggestions:** opt-in inline next-edit prediction on
   top of the editor workbench. A pure deterministic ranker scores candidate
   locations from recent diff hunks (identifier matches, renames, import ->
@@ -263,6 +276,27 @@
   from the keyboard. Missing parents, self-parents and loops are indexed
   before the forest is built, so a bad `parentThreadId` renders that
   Session once as a detached root instead of recursing forever.
+
+- **Desktop workspace automations (parity):** a new Automations tab in the
+  desktop control-plane surface lists and edits the workspace's saved
+  automations end to end — name, cron or interval schedule, prompt, enabled
+  toggle, last and next run, Run now and confirmed delete. The editor validates
+  required fields and five-field cron syntax (`packages/control-plane/src/automations/schedule.ts`
+  semantics: numeric fields, lists, ranges, steps, UTC) before any request.
+  Reads and writes go through an injectable `WorkspaceAutomationsClient`
+  adapter over `ControlPlaneClient`; the renderer never executes an automation,
+  and an unconfigured or unreachable control plane renders an honest offline
+  state with no calls and disabled actions. Modules in
+  `desktop/src/features/automations/workspace/` stay under 400 lines each.
+
+- **Desktop local session handoff (DESK-15):** "Continue on another device"
+  exports the open Session and workspace metadata as a versioned
+  `dirgha.session-handoff/1` JSON bundle (conversation, model and execution
+  choices, workspace path), copies it to the clipboard or saves it, and
+  validates an arriving bundle before offering a local continuation. Credential-
+  like values are redacted on export and re-checked on import; malformed,
+  oversized, secret-bearing and unknown-version documents fail closed with a
+  named error. Protocol and runtime calls are not involved.
 
 - CLI project knowledge surfaces under `<repo>/.dirgha/`:
   - `dirgha wiki build [--json]` writes a deterministic `.dirgha/wiki/`
@@ -1394,6 +1428,25 @@ and sound alerts. Evidence artifacts live in `docs/validation/evidence/cli/`
 - CLI evidence suites (7 files, 34 tests) and the existing TUI suites
   (approval, theme, render, jitter, smoke) pass; `tsc --noEmit` is clean.
 
+## [Unreleased] - 2026-12-19
+
+### Added
+
+- Durable automation timers (`automation_timers` table and workspace API
+  `set` / `cancel` / `fire`): one-shot timers persist in SQLite across server
+  and runner restarts, support workspace-scoped idempotency keys, fire at most
+  once under duplicate ticks, queue a scheduled run with a `timer_fired`
+  journal event, and are pumped by the opt-in scheduler tick.
+- Max-runtime deadlines for automation runs: claims stamp `max_runtime_ms` and
+  `deadline_at` (default 15 minutes, claim override `maxRuntimeMs`); the runner
+  aborts a runaway executor (killing a spawned child process) at the deadline
+  and completes `max_runtime_exceeded` with the normal retry policy, while the
+  server deadline sweep reclaims overdue running rows even if the lease is live
+  (requeue while attempts remain, terminal fail at `max_attempts`).
+- Explicit cron catch-up policy (`catchUpPolicy`: `once` default, `skip`)
+  with a 60 s skew grace window and `scheduled_for` unique occurrence guard:
+  a missed batch queues at most one catch-up run (never a stampede), and
+  duplicate ticks or backward/forward clock skew are idempotent.
 ## [Unreleased]
 
 ### Added
@@ -1407,6 +1460,41 @@ and sound alerts. Evidence artifacts live in `docs/validation/evidence/cli/`
   read-only Session and a Monaco-backed editor surface, with the full flow
   covered by DOM tests at 320/768/1440 widths and a fake streaming adapter.
   Docs: `docs/desktop-inline-chat.md`.
+
+## [Unreleased]
+
+### Added
+
+- **Browser QA journey loop (`dirgha browser-qa`):** in-repo loopback fixture
+  web app (login -> add item -> checkout) with one seeded defect; headless
+  Chromium runner driven over CDP with Node 22 built-ins (no new runtime
+  dependency) capturing per-step results, console/page errors, hashed
+  screenshot/console/DOM evidence, and a standalone failing `node:test`
+  regression test; draft fix staged in an isolated git worktree with
+  worktree verification; approval record bound to the proposal id and patch
+  SHA-256 required before apply; explicit refusal to auto-push with a git
+  command allowlist; honest `unavailable` state when Chromium is missing;
+  process-group cleanup with no orphan browser. Docs: `docs/BROWSER-QA.md`.
+  Fixtures: `fixtures/browser-qa/`.
+
+### Verified
+
+- Targeted browser-qa module tests (4), CLI tests (2), subcommand
+  manifest/completion drift tests, and root `tsc --noEmit -p tsconfig.json`
+  pass.
+
+## [Unreleased]
+
+### Added
+
+- **Swarm observability & spend:** `GET /api/v1/workspaces/:wid/avatar-observability`
+  snapshot and admin-only `/export?format=json|csv` cost ledger/audit export,
+  with per-swarm/team/Avatar/step cost, budget status (cap/used/remaining/
+  exceeded), stop reasons (budget, target, max legs), latency/SLA summary,
+  exact ledger reconciliation, and recursive secret redaction. See
+  `docs/SWARM-OBSERVABILITY.md`.
+- Targeted tests for ledger reconciliation, budget math, stop reasons,
+  JSON/CSV export, redaction/no secret leakage, RBAC and workspace scoping.
 
 ## [2.2.3] - 2026-12-19
 

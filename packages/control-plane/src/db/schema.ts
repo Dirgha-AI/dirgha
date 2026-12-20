@@ -1898,6 +1898,40 @@ export const MIGRATIONS: string[] = [
     SELECT RAISE(ABORT, 'shared project audit is append-only');
   END;
   `,
+  `
+  -- Durable timers, run deadlines/max-runtime and explicit cron catch-up.
+  -- Timers are one-shot rows persisted in SQLite so a restart cannot lose a
+  -- pending fire; a duplicate tick or idempotency key fires exactly once.
+  -- Additive and forward-only.
+  ALTER TABLE automations ADD COLUMN catch_up_policy TEXT NOT NULL DEFAULT 'once';
+  ALTER TABLE automation_runs ADD COLUMN max_runtime_ms INTEGER NOT NULL DEFAULT 900000;
+  ALTER TABLE automation_runs ADD COLUMN deadline_at TEXT;
+  ALTER TABLE automation_runs ADD COLUMN scheduled_for TEXT;
+  CREATE INDEX IF NOT EXISTS automation_runs_deadline_idx
+    ON automation_runs(status, deadline_at);
+  CREATE UNIQUE INDEX IF NOT EXISTS automation_runs_scheduled_idx
+    ON automation_runs(automation_id, scheduled_for) WHERE scheduled_for IS NOT NULL;
+
+  CREATE TABLE IF NOT EXISTS automation_timers (
+    id              TEXT PRIMARY KEY,
+    workspace_id    TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    automation_id   TEXT NOT NULL REFERENCES automations(id) ON DELETE CASCADE,
+    fire_at         TEXT NOT NULL,
+    status          TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','fired','cancelled')),
+    fired_at        TEXT,
+    payload_json    TEXT NOT NULL DEFAULT '{}',
+    idempotency_key TEXT,
+    created_by      TEXT,
+    created_at      TEXT NOT NULL,
+    updated_at      TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS automation_timers_due_idx
+    ON automation_timers(status, fire_at);
+  CREATE INDEX IF NOT EXISTS automation_timers_workspace_idx
+    ON automation_timers(workspace_id, created_at DESC);
+  CREATE UNIQUE INDEX IF NOT EXISTS automation_timers_idempotency_idx
+    ON automation_timers(workspace_id, idempotency_key) WHERE idempotency_key IS NOT NULL;
+  `,
 ];
 
 export function migrate(db: DatabaseSync): void {

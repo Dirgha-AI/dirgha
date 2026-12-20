@@ -76,6 +76,7 @@ function makeContext(overrides: Partial<CommandContext> = {}): CommandContext {
     setFontSize: vi.fn(),
     copyText: vi.fn(),
     openConfigFile: vi.fn(),
+    openHandoff: vi.fn(),
     ...overrides,
   };
 }
@@ -195,6 +196,8 @@ describe("command registry", () => {
     expect(context.copyText).toHaveBeenCalledWith("/tmp/dirgha-config.json");
     run("action.open-config-file");
     expect(context.openConfigFile).toHaveBeenCalledTimes(1);
+    run("action.handoff-session");
+    expect(context.openHandoff).toHaveBeenCalledTimes(1);
     run("view.inspector.changes");
     expect(context.openInspector).toHaveBeenCalledWith("changes");
     run("appearance.theme.dark");

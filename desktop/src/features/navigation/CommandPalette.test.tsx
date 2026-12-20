@@ -94,6 +94,7 @@ function makeContext(overrides: Partial<CommandContext> = {}): CommandContext {
     setFontSize: vi.fn(),
     copyText: vi.fn(),
     openConfigFile: vi.fn(),
+    openHandoff: vi.fn(),
     ...overrides,
   };
 }
