@@ -10,7 +10,7 @@
 import { readFileSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import { isAbsolute, relative, resolve } from "node:path";
-import { verifyCampaignBundle } from "../../lab-evidence/src/index.js";
+import { verifyCampaignBundle, } from "../../lab-evidence/src/index.js";
 import { renderConsolePage } from "./page.js";
 import { resolveArtifactPath } from "./paths.js";
 import { buildInventory, resolveScanLimits, scanArtifacts } from "./scan.js";
@@ -138,7 +138,7 @@ function respondEvidence(response, url, context) {
         sendJson(response, 404, errorPayload("not_found", "The campaign evidence bundle could not be read as JSON."));
         return;
     }
-    const verification = verifyCampaignBundle(read.value, { allowUnsigned: true });
+    const verification = verifyCampaignBundle(read.value, context.verification);
     sendJson(response, 200, {
         ok: true,
         path: resolution.path,
@@ -233,9 +233,17 @@ export async function createConsoleServer(options) {
     const port = normalizePort(options.port);
     // Validate limits eagerly so a bad value fails at startup, not on first request.
     resolveScanLimits({ maxDepth: options.maxDepth, maxFileBytes: options.maxFileBytes });
+    if (options.allowUnsigned !== undefined && typeof options.allowUnsigned !== "boolean") {
+        throw new TypeError("allowUnsigned must be a boolean");
+    }
     const context = {
         root,
         limits: { maxDepth: options.maxDepth, maxFileBytes: options.maxFileBytes },
+        verification: {
+            ...(options.publicKey === undefined ? {} : { publicKey: options.publicKey }),
+            ...(options.trustStore === undefined ? {} : { trustStore: options.trustStore }),
+            allowUnsigned: options.allowUnsigned === true,
+        },
     };
     const server = createServer((request, response) => {
         try {

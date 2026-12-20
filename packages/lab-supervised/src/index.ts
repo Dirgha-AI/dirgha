@@ -17,7 +17,7 @@ import {
 } from "../../lab-contracts/src/index.js";
 import { runThermostabilityAssay, type ThermostabilityControlInput } from "../../lab-assay/src/index.js";
 import { compileProtocol } from "../../lab-compiler/src/index.js";
-import { CampaignEvidence, verifyCampaignBundle, type CampaignSealOptions } from "../../lab-evidence/src/index.js";
+import { CampaignEvidence, verificationKeyForSeal, verifyCampaignBundle, type CampaignSealOptions } from "../../lab-evidence/src/index.js";
 import { InventoryStore, ResourceScheduler, WorkcellRegistry } from "../../lab-ops/src/index.js";
 import { simulateCompiledProtocol, type SimulationReport } from "../../lab-sim/src/index.js";
 
@@ -172,13 +172,14 @@ export class SupervisedWorkcell {
       validateAssayResult(assay).forEach((error) => errors.push(`assay: ${error}`));
       evidence.append("assay_completed", { assay_id: assay.assay_id, qc_passed: assay.qc.passed });
       evidence.attachArtifact({ sha256: digest(assay), media_type: "application/json" });
-      const seal = input.seal ?? { scheme: "unsigned-dev" as CampaignSignatureScheme };
+      const seal = input.seal ?? { scheme: "ed25519-v1" as CampaignSignatureScheme };
       evidence.seal(seal);
       const bundle = evidence.toBundle();
+      const verificationKey = verificationKeyForSeal(seal);
       const verification = verifyCampaignBundle(bundle, {
         allowUnsigned: seal.scheme === "unsigned-dev",
         ...(seal.scheme === "hmac-sha256-dev" ? { hmacKey: seal.key as string | Uint8Array } : {}),
-        ...(seal.scheme === "ed25519-v1" ? { publicKey: seal.key as string } : {}),
+        ...(seal.scheme === "ed25519-v1" && verificationKey !== undefined ? { publicKey: verificationKey } : {}),
       });
       if (!verification.ok) errors.push(...verification.errors.map((error) => `evidence: ${error}`));
       return {
