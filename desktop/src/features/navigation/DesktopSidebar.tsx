@@ -34,6 +34,7 @@ import { modKey } from "../../platform/modKey";
 import { runtimePhaseLabel } from "./runtimePhaseLabel";
 import { SessionRow } from "./SessionRow";
 import { useProjectDisclosure } from "./useProjectDisclosure";
+import { ScopeSelector } from "../scope/ScopeSelector";
 import { useTranslation } from "react-i18next";
 
 import styles from "./DesktopSidebar.module.css";
@@ -288,6 +289,12 @@ export function DesktopSidebar({
           </label>
         </>
       ) : null}
+
+      <ScopeSelector
+        projects={projects}
+        selectedProjectId={selectedProjectId}
+        onSelectProject={onSelectProject}
+      />
 
       <nav className={styles.destinations} aria-label={t("sidebar.destinations", "Dirgha destinations")}>
         <button

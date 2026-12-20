@@ -45,6 +45,16 @@
     calls, no new runtime deps) with targeted tests and docs in
     `docs/repo-wiki.md`.
 
+- **Desktop scope selector (DESK-03):** the sidebar now carries an
+  organization → project → workspace switcher. The organization is the
+  control-plane account, the project is the local project, and the workspace
+  is a control-plane membership; the choice is remembered per workspace in the
+  desktop settings store. With no connection, or an unreachable one, the
+  selector states that phase and still switches the local project. The catalog
+  client is injectable and reads the existing `/api/v1/auth/me` endpoint; the
+  control plane has no organization or project entity yet, which the copy says
+  rather than inventing one.
+
 - **Engineering Chief of Staff digest:** `dirgha digest` (alias
   `dirgha chief-of-staff`) builds a deterministic digest of open PRs, agent
   runs, approvals, Avatar budgets and open questions from structured source
