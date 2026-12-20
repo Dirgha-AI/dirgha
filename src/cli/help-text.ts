@@ -27,6 +27,8 @@ Subcommands:
                                       Dirgha ID: did:key identity, trust store,
                                       rotation/revocation, attestation hook
   models <list|default|info> ...      Model catalogue + default
+  modules [list|show <id>] [--json]   Dirgha module map, versions, licences
+                                      and local presence (alias: --modules)
   memory <list|show|add|remove> ...   Long-term memory in ~/.dirgha/memory
                                       (project subcommands use .dirgha/memory)
   wiki build [--json]                 Static repo wiki in .dirgha/wiki

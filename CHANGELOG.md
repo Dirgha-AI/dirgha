@@ -660,6 +660,33 @@ Permission-rule and mode-enforcement hardening slice.
   round-trips, fail-closed log/audit) and
   `src/cli/subcommands/__tests__/guard.test.ts` (CLI check/explain/verify-log).
 
+## [Unreleased]
+
+### Added
+
+- Canonical module manifest (`modules.manifest.json`) with JSON Schema
+  (`design/modules.schema.json`) covering Dirgha, Avatars, Guard, Witness,
+  Receipts, Pay, Mail, Scan, Computer Use, Health, Science and Lab: ids,
+  Dirgha display names, repository aliases, status, version/source/verifiedAt,
+  licences and install hints. Unknown versions are recorded as `null`.
+- `dirgha modules [list|show <id>] [--json]` (alias `dirgha --modules`) with
+  honest local presence from file and PATH checks only — never executes a
+  detected binary.
+- Drift/consistency gate `scripts/check-modules-manifest.mjs`
+  (`npm run modules:check`, `npm run test:modules`) validating structure,
+  unique ids, licence/alias presence, Dirgha-first naming, known-version drift
+  against `package.json`, the latest compatibility manifest and the
+  `packages/lab-*` packages, and docs coverage; wired into `prepublishOnly`.
+- `docs/MODULES.md` (module map, naming/alias policy, deprecation policy for
+  old repository and brand names) and `docs/RELEASES.md` (one release train,
+  compatibility pointer, how module versions are recorded).
+
+### Changed
+
+- Compatibility README and top-level README now point at the canonical module
+  map and release train; the npm package ships `modules.manifest.json` and the
+  module schema.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.
