@@ -37,6 +37,8 @@ describe('commit helpers', () => {
     repo = join(dir, 'repo');
     await mkdir(repo, { recursive: true });
     git(repo, 'init', '-b', 'main');
+    git(repo, 'config', 'user.name', identity.name);
+    git(repo, 'config', 'user.email', identity.email);
     await writeFile(join(repo, 'base.txt'), 'base\n', 'utf8');
     git(repo, 'add', '.');
     git(repo, 'commit', '-m', 'init');

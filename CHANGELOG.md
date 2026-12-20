@@ -175,6 +175,15 @@
 
 ### Fixed
 
+- **CLI tests are deterministic across CI runners and match the shipped
+  contracts:** `commit.test.ts` sets a repo-local git identity (CI runners have
+  no global one); `curator.test.ts` opts in with `DIRGHA_MEMORY_WRITES=1` for
+  its `--apply` case because memory writes are fail-closed by default;
+  `integrations.test.ts` expects the shipped 19-provider catalog (matching
+  `packages/integrations` tests); and `adapter-conformance.test.ts` /
+  `materialize.test.ts` canonicalize temp dirs so macOS `/var` →
+  `/private/var` matches the documented canonical-path contract.
+
 - **Hard tool-call budget caps now record a violation and audit entry for
   non-sandbox tools:** `executeToolCalls` only ran the post-tool
   `budget.check("post_tool")` inside the `if (sandboxCall)` branch, so a plain
