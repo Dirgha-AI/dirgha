@@ -77,6 +77,20 @@ const VALUE_FLAGS = new Set<string>([
   "amount",
   "api-base",
   "approver",
+  "kind",
+  "requester",
+  "requester-kind",
+  "risk",
+  "summary",
+  "target",
+  "action",
+  "idempotency-key",
+  "step-up",
+  "diff-ref",
+  "context-ref",
+  "decider",
+  "url",
+  "status",
   "ask-timeout",
   "budget-usd",
   "bundle-id",
@@ -142,6 +156,7 @@ const VALUE_FLAGS = new Set<string>([
   "ttl",
   "vram",
   "wait",
+  "workspace",
 ]);
 
 /**

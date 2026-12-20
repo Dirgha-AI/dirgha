@@ -75,6 +75,9 @@ Subcommands:
   policy <keygen|init|sign|verify|approve|evidence>
                                       Sign, verify and approve Lokahi/Ahimsa
                                       policy manifests; run 'dirgha policy --help'
+  approvals <list|show|request|approve|deny|cancel|verify>
+                                      One approval center: inspect, decide and
+                                      verify the queue (--json supported)
   guard <check|explain|verify-log>    Dirgha Guard deny-wins policy check,
                                       explain trace and decision-log verify
   demo [--keep] [--json]              Zero-key proof: signed Lokahi manifest,

@@ -1,21 +1,84 @@
 /**
- * S2 approval service: intake, truthful listing (stale rows are expired before
- * they are reported) and decisions that fail closed.
+ * S2 / canonical approval service: intake, truthful listing (stale rows are
+ * expired before they are reported), idempotent decisions that fail closed,
+ * deny-wins, expiry, step-up hooks, cancellation, append-only audit and
+ * tamper-evident record digests.
  *
  * A decision is signed with the workspace Ed25519 key over the canonical form
  * of `{approvalId, decision, decidedAt, decidedBy, tool, action, target,
  * actionHash}`, so a verifier can prove which action was approved by whom and
- * that the action never changed between request and decision.
+ * that the action never changed between request and decision. The legacy
+ * `status` column keeps its historical wire values (`refused`, `expired_unowned`)
+ * while the canonical UN4 status (`denied`, `expired`, `cancelled`) is exposed
+ * alongside it.
  */
 
 import type { AppConfig } from "../config.ts";
 import type { Repository } from "../db/repository.ts";
 import type { AppContext } from "../http/context.ts";
-import { badRequest, conflict, forbidden, gone, notFound } from "../http/errors.ts";
+import { ApiError, badRequest, conflict, forbidden, gone, notFound } from "../http/errors.ts";
 import { canonicalizeJcs, newId, randomToken, safeEqual, sha256Hex, signCanonical } from "../lib/crypto.ts";
-import type { ApprovalNotify, ApprovalRow, ApprovalStatus, NotifyStatus, Role } from "../types.ts";
+import type {
+  ApprovalNotify,
+  ApprovalRow,
+  ApprovalStatus,
+  CanonicalApprovalStatus,
+  NotifyStatus,
+  Role,
+} from "../types.ts";
 import { ROLE_RANK } from "../types.ts";
 import { getOrCreateKey, loadPrivateKey } from "../policies/keys.ts";
+import { redactSecrets, redactText } from "./redact.ts";
+
+export const APPROVAL_KINDS = [
+  "tool_action",
+  "spend",
+  "mail_send",
+  "release",
+  "policy_override",
+  "data_export",
+  "other",
+] as const;
+export type ApprovalKind = (typeof APPROVAL_KINDS)[number];
+
+export const APPROVAL_RISK_LEVELS = ["low", "medium", "high", "critical"] as const;
+export type ApprovalRiskLevel = (typeof APPROVAL_RISK_LEVELS)[number];
+
+export const APPROVAL_REQUESTER_KINDS = ["agent", "avatar", "user", "module"] as const;
+
+export interface ApprovalRequesterDto {
+  id: string;
+  kind: string;
+  label?: string;
+}
+
+export interface ApprovalResourceDto {
+  summary: string;
+  diffRef: string | null;
+  contextRef: string | null;
+}
+
+export interface ApprovalStepUpDto {
+  required: boolean;
+  methods: string[];
+}
+
+export interface ApprovalDecisionDto {
+  outcome: "approve" | "deny";
+  decidedBy: string;
+  decidedAt: string;
+  reason: string | null;
+  idempotencyKey: string;
+  stepUp: { verified: boolean; method: string | null; proofDigest: string | null } | null;
+  signature: string | null;
+}
+
+export interface ApprovalCancellationDto {
+  cancelledBy: string;
+  cancelledAt: string;
+  reason: string | null;
+  idempotencyKey: string;
+}
 import { expireApprovalsAndWakeWaits, wakeApprovalWaits } from "../automations/store.ts";
 
 export interface ApprovalDto {
@@ -41,6 +104,17 @@ export interface ApprovalDto {
   notify: ApprovalNotify;
   notifyStatus: NotifyStatus | null;
   notifyReason: string | null;
+  // Canonical UN4 fields
+  kind: string;
+  riskLevel: string;
+  canonicalStatus: CanonicalApprovalStatus;
+  requester: ApprovalRequesterDto;
+  resource: ApprovalResourceDto;
+  stepUp: ApprovalStepUpDto;
+  decision: ApprovalDecisionDto | null;
+  cancelled: ApprovalCancellationDto | null;
+  auditRef: string | null;
+  receiptRef: string | null;
 }
 
 const MAX_TTL_SECONDS = 3600;
@@ -54,6 +128,27 @@ function parseJson(json: string): unknown {
   }
 }
 
+function parseStepUpJson(json: string | null): ApprovalDecisionDto["stepUp"] {
+  if (!json) return null;
+  try {
+    const parsed = JSON.parse(json) as Record<string, unknown>;
+    return {
+      verified: parsed.verified === true,
+      method: typeof parsed.method === "string" ? parsed.method : null,
+      proofDigest: typeof parsed.proofDigest === "string" ? parsed.proofDigest : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function canonicalStatusOf(row: ApprovalRow): CanonicalApprovalStatus {
+  if (row.cancelledAt) return "cancelled";
+  if (row.status === "refused") return "denied";
+  if (row.status === "expired" || row.status === "expired_unowned") return "expired";
+  return row.status;
+}
+
 export function secondsRemaining(row: ApprovalRow, now: Date): number {
   if (row.status !== "pending") return 0;
   const remaining = Math.floor((Date.parse(row.expiresAt) - now.getTime()) / 1000);
@@ -61,6 +156,27 @@ export function secondsRemaining(row: ApprovalRow, now: Date): number {
 }
 
 export function toApprovalDto(row: ApprovalRow, now: Date): ApprovalDto {
+  const canonicalStatus = canonicalStatusOf(row);
+  const stepUp = parseStepUpJson(row.decisionStepUpJson ?? null);
+  const decision: ApprovalDecisionDto | null = row.decidedAt
+    ? {
+        outcome: row.status === "approved" ? "approve" : "deny",
+        decidedBy: row.decidedBy ?? "",
+        decidedAt: row.decidedAt,
+        reason: row.decisionNote,
+        idempotencyKey: row.decisionIdempotencyKey ?? "",
+        stepUp,
+        signature: row.decisionSignature,
+      }
+    : null;
+  const cancelled: ApprovalCancellationDto | null = row.cancelledAt
+    ? {
+        cancelledBy: row.cancelledBy ?? "",
+        cancelledAt: row.cancelledAt,
+        reason: row.cancelReason ?? null,
+        idempotencyKey: row.cancelIdempotencyKey ?? "",
+      }
+    : null;
   return {
     id: row.id,
     workspaceId: row.workspaceId,
@@ -84,6 +200,24 @@ export function toApprovalDto(row: ApprovalRow, now: Date): ApprovalDto {
     notify: row.notify,
     notifyStatus: row.notifyStatus,
     notifyReason: row.notifyReason,
+    kind: row.kind ?? "tool_action",
+    riskLevel: row.riskLevel ?? "medium",
+    canonicalStatus,
+    requester: {
+      id: row.requestedBy ?? "unknown",
+      kind: row.requesterKind ?? "agent",
+      ...(row.requesterLabel ? { label: row.requesterLabel } : {}),
+    },
+    resource: {
+      summary: row.resourceSummary ?? `${row.action} ${row.target}`.trim(),
+      diffRef: row.diffRef ?? null,
+      contextRef: row.contextRef ?? null,
+    },
+    stepUp: { required: row.stepUpRequired === true, methods: row.stepUpMethods ?? [] },
+    decision,
+    cancelled,
+    auditRef: row.auditRef ?? null,
+    receiptRef: row.receiptRef ?? null,
   };
 }
 
@@ -95,6 +229,52 @@ export function actionHashOf(action: { tool: string; action: string; target: str
       action: action.action,
       target: action.target,
       input: action.input ?? null,
+    }),
+  );
+}
+
+/** Tamper-evident digest over every mutable field of an approval row. */
+export function approvalRecordDigest(row: ApprovalRow): string {
+  return sha256Hex(
+    canonicalizeJcs({
+      id: row.id,
+      workspaceId: row.workspaceId,
+      tool: row.tool,
+      action: row.action,
+      target: row.target,
+      inputJson: row.inputJson,
+      hostDigest: row.hostDigest,
+      ruleId: row.ruleId,
+      ttlSeconds: row.ttlSeconds,
+      requestedAt: row.requestedAt,
+      expiresAt: row.expiresAt,
+      status: row.status,
+      decidedAt: row.decidedAt,
+      decidedBy: row.decidedBy,
+      decisionNote: row.decisionNote,
+      decisionSignature: row.decisionSignature,
+      decisionTicketJson: row.decisionTicketJson,
+      requestedBy: row.requestedBy,
+      assigneeUserId: row.assigneeUserId,
+      assigneeRole: row.assigneeRole,
+      notify: row.notify,
+      kind: row.kind,
+      riskLevel: row.riskLevel,
+      resourceSummary: row.resourceSummary,
+      diffRef: row.diffRef,
+      contextRef: row.contextRef,
+      requesterKind: row.requesterKind,
+      requesterLabel: row.requesterLabel,
+      stepUpRequired: row.stepUpRequired,
+      stepUpMethods: row.stepUpMethods,
+      decisionIdempotencyKey: row.decisionIdempotencyKey,
+      decisionStepUpJson: row.decisionStepUpJson,
+      cancelledAt: row.cancelledAt,
+      cancelledBy: row.cancelledBy,
+      cancelReason: row.cancelReason,
+      cancelIdempotencyKey: row.cancelIdempotencyKey,
+      auditRef: row.auditRef,
+      receiptRef: row.receiptRef,
     }),
   );
 }
@@ -121,6 +301,14 @@ export interface CreateApprovalInput {
   assigneeUserId?: string | null;
   assigneeRole?: string | null;
   notify?: ApprovalNotify;
+  kind?: string;
+  riskLevel?: string;
+  resourceSummary?: string | null;
+  diffRef?: string | null;
+  contextRef?: string | null;
+  requesterKind?: string;
+  requesterLabel?: string | null;
+  stepUp?: boolean | { required?: boolean; methods?: string[] } | null;
 }
 
 /**
@@ -162,7 +350,31 @@ export function createApproval(
   }
   const notify = input.notify ?? "none";
 
-  return repo.createApproval({
+  const kind = input.kind ?? "tool_action";
+  if (!(APPROVAL_KINDS as readonly string[]).includes(kind)) {
+    throw badRequest(`Field "kind" must be one of ${APPROVAL_KINDS.join(", ")}`);
+  }
+  const riskLevel = input.riskLevel ?? "medium";
+  if (!(APPROVAL_RISK_LEVELS as readonly string[]).includes(riskLevel)) {
+    throw badRequest(`Field "riskLevel" must be one of ${APPROVAL_RISK_LEVELS.join(", ")}`);
+  }
+  const requesterKind = input.requesterKind ?? "agent";
+  if (!(APPROVAL_REQUESTER_KINDS as readonly string[]).includes(requesterKind)) {
+    throw badRequest(`Field "requesterKind" must be one of ${APPROVAL_REQUESTER_KINDS.join(", ")}`);
+  }
+  const stepUpRaw = input.stepUp;
+  const stepUpRequired = typeof stepUpRaw === "boolean" ? stepUpRaw : Boolean(stepUpRaw?.required);
+  const methodsRaw = typeof stepUpRaw === "object" && stepUpRaw !== null ? stepUpRaw.methods : undefined;
+  const stepUpMethods = Array.isArray(methodsRaw)
+    ? methodsRaw.filter((m): m is string => typeof m === "string" && m.trim().length > 0).map((m) => m.trim())
+    : stepUpRequired
+      ? ["webauthn"]
+      : [];
+  if (stepUpRequired && stepUpMethods.length === 0) {
+    throw badRequest('Field "stepUp.methods" must name at least one method when step-up is required');
+  }
+
+  const created = repo.createApproval({
     id: newId("apr"),
     workspaceId: input.workspaceId,
     tool: input.tool,
@@ -178,7 +390,19 @@ export function createApproval(
     assigneeUserId,
     assigneeRole,
     notify,
+    kind,
+    riskLevel,
+    resourceSummary: input.resourceSummary ?? `${input.action} ${input.target}`.trim(),
+    diffRef: input.diffRef ?? null,
+    contextRef: input.contextRef ?? null,
+    requesterKind,
+    requesterLabel: input.requesterLabel ?? null,
+    stepUpRequired,
+    stepUpMethods,
   });
+  const digest = approvalRecordDigest(created);
+  repo.setApprovalDigest(created.id, digest);
+  return repo.approvalById(created.id) as ApprovalRow;
 }
 
 /**
@@ -205,35 +429,81 @@ export function assertMayDecide(row: ApprovalRow, identity: { userId: string }, 
 export function listApprovals(
   repo: Repository,
   workspaceId: string,
-  opts: { status?: ApprovalStatus; limit?: number },
+  opts: { status?: ApprovalStatus | CanonicalApprovalStatus; kind?: string; limit?: number },
   now: Date,
 ): ApprovalRow[] {
   expireApprovalsAndWakeWaits(repo, now.toISOString());
-  return repo.listApprovals(workspaceId, opts);
+  const rawStatus = opts.status;
+  if (rawStatus === "denied") {
+    return repo.listApprovals(workspaceId, { status: "refused", kind: opts.kind, cancelled: false, limit: opts.limit });
+  }
+  if (rawStatus === "cancelled") {
+    return repo.listApprovals(workspaceId, { status: "refused", kind: opts.kind, cancelled: true, limit: opts.limit });
+  }
+  if (rawStatus === "expired") {
+    const expired = repo.listApprovals(workspaceId, { status: "expired", kind: opts.kind, limit: opts.limit });
+    const unowned = repo.listApprovals(workspaceId, { status: "expired_unowned", kind: opts.kind, limit: opts.limit });
+    return [...expired, ...unowned].sort((a, b) => (a.requestedAt < b.requestedAt ? 1 : -1));
+  }
+  return repo.listApprovals(workspaceId, {
+    status: rawStatus as ApprovalStatus | undefined,
+    kind: opts.kind,
+    cancelled: rawStatus === "refused" ? false : undefined,
+    limit: opts.limit,
+  });
 }
+
+export interface StepUpProof {
+  method: string;
+  proof: string;
+}
+
+export interface StepUpVerifyInput {
+  approval: ApprovalRow;
+  proof: StepUpProof;
+  deciderId: string;
+  now: Date;
+}
+
+/** Pluggable step-up hook; deployments replace this with WebAuthn/TOTP/signed
+ * ticket verification. */
+export type StepUpVerifier = (input: StepUpVerifyInput) => boolean | Promise<boolean>;
+
+export const defaultStepUpVerifier: StepUpVerifier = ({ approval, proof }) => {
+  if (!approval.stepUpRequired) return true;
+  if (!proof || typeof proof.method !== "string" || typeof proof.proof !== "string") return false;
+  if (!(approval.stepUpMethods ?? []).includes(proof.method)) return false;
+  return proof.proof.trim().length >= 8;
+};
 
 export interface DecideApprovalInput {
   approvalId: string;
-  decision: "approve" | "refuse";
+  decision: "approve" | "refuse" | "deny";
   note?: string | null;
+  reason?: string | null;
+  idempotencyKey?: string | null;
+  stepUp?: StepUpProof | null;
   decidedBy: string;
 }
 
 export type DecideOutcome =
-  | { kind: "decided"; approval: ApprovalRow }
+  | { kind: "decided"; approval: ApprovalRow; idempotent: boolean }
   | { kind: "expired"; approval: ApprovalRow };
 
 /**
  * Decide an approval inside its window. Unknown id is 404, a closed window is
- * 410 (the row is marked expired first), an already decided row is 409, and a
- * deployment without a master key is 503 — never an unsigned decision.
+ * 410 (the row is marked expired first), an already decided row is 409 unless
+ * the same decider replays the same idempotency key (returns the prior result
+ * with `idempotent: true`), and a deployment without a master key is 503 —
+ * never an unsigned decision. A deny decision is final (deny wins).
  */
-export function decideApproval(
+export async function decideApproval(
   repo: Repository,
   config: AppConfig,
   input: DecideApprovalInput,
   now: Date,
-): DecideOutcome {
+  opts: { verifyStepUp?: StepUpVerifier } = {},
+): Promise<DecideOutcome> {
   const existing = repo.approvalById(input.approvalId);
   if (!existing) throw notFound("Approval not found");
 
@@ -246,8 +516,53 @@ export function decideApproval(
     expireApprovalsAndWakeWaits(repo, nowIso);
     return { kind: "expired", approval: repo.approvalById(input.approvalId) as ApprovalRow };
   }
+
+  const outcome: "approve" | "deny" = input.decision === "approve" ? "approve" : "deny";
+  const idempotencyKey = (input.idempotencyKey ?? "").trim() || newId("dec");
   if (row.status !== "pending") {
+    const priorKey = row.decisionIdempotencyKey ?? null;
+    if (
+      priorKey === idempotencyKey &&
+      row.decidedBy === input.decidedBy &&
+      ((outcome === "approve" && row.status === "approved") ||
+        (outcome === "deny" && row.status === "refused" && !row.cancelledAt))
+    ) {
+      return { kind: "decided", approval: row, idempotent: true };
+    }
+    if (row.cancelledAt) throw conflict("Approval is already cancelled");
+    if (row.status === "refused") {
+      throw conflict(
+        outcome === "approve" ? "Approval was denied; a deny decision is final" : "Approval is already denied",
+      );
+    }
+    if (row.status === "approved") throw conflict("Approval is already approved");
     throw conflict(`Approval is already ${row.status}`);
+  }
+
+  let stepUpJson: string | null = null;
+  if (outcome === "approve" && row.stepUpRequired === true) {
+    const proof = input.stepUp;
+    const verifier = opts.verifyStepUp ?? defaultStepUpVerifier;
+    let verified = false;
+    if (proof && typeof proof.method === "string" && typeof proof.proof === "string") {
+      try {
+        verified = await verifier({ approval: row, proof, deciderId: input.decidedBy, now });
+      } catch {
+        verified = false;
+      }
+    }
+    if (!verified) {
+      throw new ApiError(
+        403,
+        "step_up_required",
+        proof ? "Step-up verification was rejected" : "Step-up verification is required for this approval",
+      );
+    }
+    stepUpJson = JSON.stringify({
+      verified: true,
+      method: proof!.method,
+      proofDigest: sha256Hex(proof!.proof),
+    });
   }
 
   const key = getOrCreateKey(repo, config, row.workspaceId, now);
@@ -261,9 +576,10 @@ export function decideApproval(
     target: row.target,
     input: parseJson(row.inputJson),
   });
+  const signedDecision = outcome === "approve" ? "approve" : "refuse";
   const signedPayload = {
     approvalId: row.id,
-    decision: input.decision,
+    decision: signedDecision,
     decidedAt,
     decidedBy: input.decidedBy,
     tool: row.tool,
@@ -284,19 +600,154 @@ export function decideApproval(
     alg: "ed25519",
     signature: decisionSignature,
   };
+  const rawNote = input.reason ?? input.note ?? null;
+  const safeNote = rawNote === null ? null : redactText(rawNote);
+  const auditId = newId("aud");
+  const receiptRef = `approval_receipt:${row.id}:${sha256Hex(decisionSignature).slice(0, 16)}`;
 
-  const updated = repo.decideApproval({
-    id: row.id,
-    status: input.decision === "approve" ? "approved" : "refused",
-    decidedAt,
-    decidedBy: input.decidedBy,
-    decisionNote: input.note ?? null,
-    decisionSignature,
-    decisionTicketJson: JSON.stringify(decisionTicket),
+  const updated = repo.transaction(() => {
+    const decided = repo.decideApproval({
+      id: row.id,
+      status: outcome === "approve" ? "approved" : "refused",
+      decidedAt,
+      decidedBy: input.decidedBy,
+      decisionNote: safeNote,
+      decisionSignature,
+      decisionTicketJson: JSON.stringify(decisionTicket),
+      decisionIdempotencyKey: idempotencyKey,
+      decisionStepUpJson: stepUpJson,
+      auditRef: auditId,
+      receiptRef,
+    });
+    if (!decided || decided.status === "pending") throw conflict("Approval was decided by another request");
+    const digest = approvalRecordDigest(decided);
+    repo.setApprovalDigest(row.id, digest);
+    const finalRow = repo.approvalById(row.id) as ApprovalRow;
+    const dto = redactSecrets(toApprovalDto(finalRow, now));
+    repo.appendApprovalAudit({
+      id: auditId,
+      workspaceId: row.workspaceId,
+      approvalId: row.id,
+      action: outcome === "approve" ? "approve" : "deny",
+      actor: input.decidedBy,
+      decisionStatus: canonicalStatusOf(finalRow),
+      reason: safeNote,
+      idempotencyKey,
+      auditRef: auditId,
+      receiptRef,
+      payloadJson: JSON.stringify(dto),
+      createdAt: decidedAt,
+    });
+    return finalRow;
   });
-  if (!updated || updated.status === "pending") throw conflict("Approval was decided by another request");
   wakeApprovalWaits(repo, updated, nowIso);
-  return { kind: "decided", approval: updated };
+  return { kind: "decided", approval: updated, idempotent: false };
+}
+
+export interface CancelApprovalInput {
+  approvalId: string;
+  cancelledBy: string;
+  reason?: string | null;
+  idempotencyKey?: string | null;
+}
+
+export type CancelOutcome =
+  | { kind: "cancelled"; approval: ApprovalRow; idempotent: boolean }
+  | { kind: "expired"; approval: ApprovalRow };
+
+export function cancelApproval(repo: Repository, input: CancelApprovalInput, now: Date): CancelOutcome {
+  const existing = repo.approvalById(input.approvalId);
+  if (!existing) throw notFound("Approval not found");
+  const nowIso = now.toISOString();
+  repo.expireApprovals(nowIso);
+  const row = repo.approvalById(input.approvalId);
+  if (!row) throw notFound("Approval not found");
+  if (row.status === "expired" || row.status === "expired_unowned" || Date.parse(row.expiresAt) <= now.getTime()) {
+    return { kind: "expired", approval: row };
+  }
+  const key = (input.idempotencyKey ?? "").trim() || newId("can");
+  if (row.cancelledAt) {
+    if (row.cancelIdempotencyKey === key && row.cancelledBy === input.cancelledBy) {
+      return { kind: "cancelled", approval: row, idempotent: true };
+    }
+    throw conflict("Approval is already cancelled");
+  }
+  if (row.status !== "pending") {
+    throw conflict(`Approval is already ${canonicalStatusOf(row)}`);
+  }
+  const safeReason = input.reason ? redactText(input.reason) : null;
+  const auditId = newId("aud");
+  const receiptRef = `approval_receipt:${row.id}:${sha256Hex(canonicalizeJcs({ id: row.id, cancelledAt: nowIso, key })).slice(0, 16)}`;
+  const updated = repo.transaction(() => {
+    const cancelled = repo.cancelApproval({
+      id: row.id,
+      cancelledAt: nowIso,
+      cancelledBy: input.cancelledBy,
+      cancelReason: safeReason,
+      cancelIdempotencyKey: key,
+      auditRef: auditId,
+      receiptRef,
+      recordDigest: "",
+    });
+    if (!cancelled) throw conflict("Approval was decided by another request");
+    const digest = approvalRecordDigest(cancelled);
+    repo.setApprovalDigest(row.id, digest);
+    const finalRow = repo.approvalById(row.id) as ApprovalRow;
+    const dto = redactSecrets(toApprovalDto(finalRow, now));
+    repo.appendApprovalAudit({
+      id: auditId,
+      workspaceId: row.workspaceId,
+      approvalId: row.id,
+      action: "cancel",
+      actor: input.cancelledBy,
+      decisionStatus: "cancelled",
+      reason: safeReason,
+      idempotencyKey: key,
+      auditRef: auditId,
+      receiptRef,
+      payloadJson: JSON.stringify(dto),
+      createdAt: nowIso,
+    });
+    return finalRow;
+  });
+  return { kind: "cancelled", approval: updated, idempotent: false };
+}
+
+export interface ApprovalVerifyReport {
+  valid: boolean;
+  recordsChecked: number;
+  recordsBrokenAt: string | null;
+  recordsReason: string | null;
+  auditValid: boolean;
+  auditCount: number;
+  auditBrokenAt: string | null;
+  auditReason: string | null;
+}
+
+/** Verify record digests and the append-only audit hash chain for a workspace. */
+export function verifyApprovals(repo: Repository, workspaceId: string): ApprovalVerifyReport {
+  const rows = repo.listApprovals(workspaceId, { limit: 500 });
+  let recordsBrokenAt: string | null = null;
+  let recordsReason: string | null = null;
+  for (const row of rows) {
+    if (!row.recordDigest) continue;
+    if (row.recordDigest !== approvalRecordDigest(row)) {
+      recordsBrokenAt = row.id;
+      recordsReason = "record_digest_mismatch";
+      break;
+    }
+  }
+  const audit = repo.verifyApprovalAudit(workspaceId);
+  return {
+    valid: recordsBrokenAt === null && audit.valid,
+    recordsChecked: rows.length,
+    recordsBrokenAt,
+    recordsReason,
+    auditValid: audit.valid,
+    auditCount: audit.count,
+    auditBrokenAt: audit.brokenAt ?? null,
+    auditReason: audit.reason ?? null,
+  };
 }
 
 /** Record an approval event durably and fan it out to connected SSE clients. */

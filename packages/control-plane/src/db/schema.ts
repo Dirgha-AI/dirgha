@@ -1766,6 +1766,60 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX IF NOT EXISTS automation_event_deliveries_workspace_idx
     ON automation_event_deliveries(workspace_id, received_at);
   `,
+  `
+  -- UN4: canonical approval fields, idempotent decisions, step-up metadata,
+  -- cancellation, and the append-only approval audit chain. Additive only.
+  ALTER TABLE approvals ADD COLUMN kind TEXT NOT NULL DEFAULT 'tool_action';
+  ALTER TABLE approvals ADD COLUMN risk_level TEXT NOT NULL DEFAULT 'medium';
+  ALTER TABLE approvals ADD COLUMN resource_summary TEXT;
+  ALTER TABLE approvals ADD COLUMN diff_ref TEXT;
+  ALTER TABLE approvals ADD COLUMN context_ref TEXT;
+  ALTER TABLE approvals ADD COLUMN requester_kind TEXT NOT NULL DEFAULT 'agent';
+  ALTER TABLE approvals ADD COLUMN requester_label TEXT;
+  ALTER TABLE approvals ADD COLUMN step_up_required INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE approvals ADD COLUMN step_up_methods_json TEXT;
+  ALTER TABLE approvals ADD COLUMN decision_idempotency_key TEXT;
+  ALTER TABLE approvals ADD COLUMN decision_step_up_json TEXT;
+  ALTER TABLE approvals ADD COLUMN cancelled_at TEXT;
+  ALTER TABLE approvals ADD COLUMN cancelled_by TEXT;
+  ALTER TABLE approvals ADD COLUMN cancel_reason TEXT;
+  ALTER TABLE approvals ADD COLUMN cancel_idempotency_key TEXT;
+  ALTER TABLE approvals ADD COLUMN audit_ref TEXT;
+  ALTER TABLE approvals ADD COLUMN receipt_ref TEXT;
+  ALTER TABLE approvals ADD COLUMN record_digest TEXT;
+  CREATE INDEX IF NOT EXISTS approvals_workspace_kind_idx ON approvals(workspace_id, kind);
+
+  CREATE TABLE IF NOT EXISTS approval_audit (
+    id              TEXT PRIMARY KEY,
+    workspace_id    TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    approval_id     TEXT NOT NULL,
+    action          TEXT NOT NULL CHECK (action IN ('approve','deny','cancel','expire')),
+    actor           TEXT NOT NULL,
+    decision_status TEXT NOT NULL,
+    reason          TEXT,
+    idempotency_key TEXT,
+    audit_ref       TEXT NOT NULL,
+    receipt_ref     TEXT,
+    payload_json    TEXT NOT NULL,
+    prev_hash       TEXT NOT NULL,
+    entry_hash      TEXT NOT NULL,
+    created_at      TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS approval_audit_workspace_idx
+    ON approval_audit(workspace_id, created_at);
+  CREATE INDEX IF NOT EXISTS approval_audit_approval_idx
+    ON approval_audit(approval_id, created_at);
+  CREATE TRIGGER IF NOT EXISTS approval_audit_append_only_update
+  BEFORE UPDATE ON approval_audit
+  BEGIN
+    SELECT RAISE(ABORT, 'approval audit is append-only');
+  END;
+  CREATE TRIGGER IF NOT EXISTS approval_audit_append_only_delete
+  BEFORE DELETE ON approval_audit
+  BEGIN
+    SELECT RAISE(ABORT, 'approval audit is append-only');
+  END;
+  `,
 ];
 
 export function migrate(db: DatabaseSync): void {

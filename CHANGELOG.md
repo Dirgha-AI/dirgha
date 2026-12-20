@@ -728,6 +728,21 @@ Permission-rule and mode-enforcement hardening slice.
   avatar automation binding, route coverage) pass; root `tsc --noEmit` and
   control-plane typecheck pass.
 
+## [Unreleased]
+
+### Added
+
+- UN4 Dirgha Approvals: canonical `dirgha.approval/v1` model (kind,
+  requester, action digest, resource/diff/context refs, risk, step-up, expiry,
+  decision/cancellation, audit/receipt refs) with a local hash-chained JSONL
+  store, a clean `ApprovalWaiter` interface, and one `ApprovalQueueAdapter`
+  contract shared by desktop, web, CLI, Mail and Sancho surfaces. Control-plane
+  approvals gain canonical fields, idempotent double-decide, deny-wins,
+  cancellation, step-up hooks, redacted append-only audit chain, record
+  digests and a verify endpoint. New `dirgha approvals
+  list|show|request|approve|deny|cancel|verify` subcommand with `--json` and
+  remote control-plane mode; docs in `docs/APPROVALS.md`.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.
