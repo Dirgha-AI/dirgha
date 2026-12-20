@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import Editor, {
   loader,
   type EditorProps,
@@ -14,8 +15,8 @@ import "monaco-editor/esm/vs/basic-languages/python/python.contribution.js";
 import "monaco-editor/esm/vs/basic-languages/rust/rust.contribution.js";
 import "monaco-editor/esm/vs/basic-languages/typescript/typescript.contribution.js";
 import "monaco-editor/esm/vs/basic-languages/yaml/yaml.contribution.js";
-import { useEffect, useRef } from "react";
 
+import { installGhostTextProvider, type GhostTextConfig } from "./ghostText";
 import { isGoToDefinitionClick } from "../lsp/editorNavigation";
 import type { Position, Range } from "../lsp/protocol";
 
@@ -32,6 +33,11 @@ const workerEnvironment: monaco.Environment = {
 
 loader.config({ monaco });
 
+export interface EditorCursor {
+  line: number;
+  column: number;
+}
+
 export interface LspRevealTarget {
   path: string;
   range: Range;
@@ -40,22 +46,26 @@ export interface LspRevealTarget {
 }
 
 export interface LocalMonacoEditorProps extends EditorProps {
+  ghostText?: GhostTextConfig;
   /** Workbench-relative path of the open model (used to match reveals). */
   modelPath?: string;
   revealTarget?: LspRevealTarget | null;
   onGoToDefinition?: (position: Position) => void;
   onFindReferences?: (position: Position) => void;
   onOpenSymbols?: () => void;
+  onCursorChange?(cursor: EditorCursor): void;
 }
 
 type MonacoEditor = Parameters<OnMount>[0];
 
 export default function LocalMonacoEditor({
+  ghostText,
   modelPath,
   revealTarget,
   onGoToDefinition,
   onFindReferences,
   onOpenSymbols,
+  onCursorChange,
   onMount,
   ...editorProps
 }: LocalMonacoEditorProps) {
@@ -65,8 +75,43 @@ export default function LocalMonacoEditor({
     onGoToDefinition,
     onFindReferences,
     onOpenSymbols,
+    onCursorChange,
   });
-  callbacksRef.current = { onGoToDefinition, onFindReferences, onOpenSymbols };
+  callbacksRef.current = {
+    onGoToDefinition,
+    onFindReferences,
+    onOpenSymbols,
+    onCursorChange,
+  };
+
+  const enabled = Boolean(
+    ghostText?.settings.enabled &&
+      ghostText.availability.available &&
+      ghostText.endpoint,
+  );
+  const endpoint = ghostText?.endpoint ?? null;
+  const debounceMs = ghostText?.settings.debounceMs ?? 120;
+  const latencyBudgetMs = ghostText?.settings.latencyBudgetMs ?? 800;
+  const maxTokens = ghostText?.settings.maxTokens ?? 64;
+  const workspacePath = ghostText?.workspacePath;
+
+  useEffect(() => {
+    if (!enabled || !endpoint) return;
+    const installed = installGhostTextProvider(monaco.languages, {
+      settings: { enabled, debounceMs, latencyBudgetMs, maxTokens },
+      availability: { available: true, reason: null },
+      endpoint,
+      workspacePath,
+    });
+    return () => installed?.dispose();
+  }, [
+    debounceMs,
+    enabled,
+    endpoint,
+    latencyBudgetMs,
+    maxTokens,
+    workspacePath,
+  ]);
 
   useEffect(
     () => () => {
@@ -103,6 +148,23 @@ export default function LocalMonacoEditor({
           }
         : null;
     };
+    const cursor = (): EditorCursor | null => {
+      const current = editor.getPosition();
+      return current
+        ? {
+            line: current.lineNumber,
+            column: current.column,
+          }
+        : null;
+    };
+    const emitCursor = (): void => {
+      const current = cursor();
+      if (current) callbacksRef.current.onCursorChange?.(current);
+    };
+    emitCursor();
+    disposablesRef.current.push(
+      editor.onDidChangeCursorPosition(() => emitCursor()),
+    );
     const register = (action: Parameters<MonacoEditor["addAction"]>[0]) => {
       disposablesRef.current.push(editor.addAction(action));
     };

@@ -20,6 +20,7 @@ interface AvatarDto {
   instructions: string;
   instructionsVersion: number;
   model: string;
+  roleModels: Record<string, string>;
   thinkingLevel: string;
   status: string;
   avatarColor: string;
@@ -66,6 +67,7 @@ const AVATAR_DTO_KEYS = [
   "instructions",
   "instructionsVersion",
   "model",
+  "roleModels",
   "thinkingLevel",
   "status",
   "avatarColor",

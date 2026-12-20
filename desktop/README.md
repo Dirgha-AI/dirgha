@@ -13,12 +13,65 @@ Desktop is a visual client that connects directly to the Dirgha daemon and nativ
 ## Capabilities
 
 * **Interactive Coding & Chat:** Run agents in one-shot, iterative chat, or fleet worktree mode.
-* **Monaco Editor Integration:** In-window code inspection, diffing, and editing powered by Monaco Editor (`@monaco-editor/react`).
+* **Opt-in Editor Ghost Text:** Settings → General → Editor ghost text enables a Monaco `InlineCompletionsProvider` backed by the app-server `editor/complete` endpoint and your configured Agent model (BYOK or local). Off by default; debounced, cancellation-safe, bounded to an 800 ms latency budget, persisted via `settings/update`, and sends no telemetry. Tab accepts a suggestion, Esc dismisses it.
+* **Artifacts & Media Browser:** Workflow outputs grouped by the turn that produced them (newest first, collapsible, refreshable in place) with dedicated renderers for Markdown, images, PDF, video and sandboxed HTML, plus per-artifact download and copy-path actions.
+* **Monaco Editor Integration:** Lazy-loaded Monaco workbench with multi-tab editing (per-tab dirty dots and confirm-on-close), a breadcrumb path, an Inspector file tree, Save/Discard via `file/write`, and a read-only banner that disables edits for untrusted folders.
 * **Editor LSP Navigation:** Go-to-definition (`F12` / `Cmd`-click), references (`Shift+F12`) and document/workspace symbol quick pick (`Ctrl/Cmd+Shift+O`) over an argv-only language-server manager; see `docs/DESKTOP-LSP.md` for the process-adapter requirement.
 * **Streaming Terminal:** Embedded xterm emulator (`@xterm/xterm`) for command execution and live agent output.
 * **Lokahi Gate & Human Approvals:** Visual popups for human-in-the-loop `S2` approval tickets and irreversible action confirmations from one configured trusted approver.
+* **Notifications & Tray:** Local notification center for approvals, finished runs and errors, with per-category switches, quiet hours and deep links back to the exact thread; the native tray coordinates background Sessions while the window is hidden.
 * **Provider Switcher:** Switch between supported LLM providers, BYOK endpoints, or local Ollama / GGUF models.
-* **Command Palette:** `Ctrl/Cmd+K` searches actions, destinations, settings and recent Sessions with keybinding hints; backed by a typed command registry with explicit disabled reasons.
+* **Browser-use preview:** Inspect a localhost page in the inspector, watch the agent drive it step by step, take over or stop, and keep the console log and a screenshot artifact.
+* **Command Palette:** `Ctrl/Cmd+K` searches actions, destinations, settings, workspace files and Sessions with keybinding hints; backed by a typed command registry with explicit disabled reasons, plus debounced, ranked file and Session providers (bounded results; selecting a file opens it in the workbench, selecting a Session switches to it).
+* **Unified Review Surface:** the Changes tab renders every changed file in one scrollable multibuffer with sticky file headers, collapsible sections, persisted split/unified diff view, per-hunk Accept/Reject, context expansion, and Next/Previous change navigation with full keyboard support.
+
+---
+
+## Browser use (inspector ▸ browser)
+
+The browser tab embeds a page preview and, when a page bridge is connected,
+lets the agent drive it while you watch.
+
+* **Preview:** an iframe in the web build. The renderer is a prop
+  (`BrowserPreviewRenderer`), so tests mount a fake page and a native build can
+  swap in a webview without touching the panel.
+* **Origin policy:** only `localhost`, `*.localhost`, `127.0.0.1` and `[::1]`
+  load by default. Anything else must be named in the allowlist; a refused URL
+  shows the origin and the reason instead of a blank frame.
+* **Agent control:** while the agent is driving, a banner names the target and
+  the current step. **Take over** pauses the loop and hands you the page;
+  **Resume agent** continues. **Stop** ends the run and leaves the page loaded.
+* **Console:** messages stream from the bridge with their level; the newest
+  200 are kept.
+* **Artifacts:** Stop or Capture screenshot saves a PNG (inline base64) with the
+  URL, title, time, size, dimensions, steps run, console log and last error.
+
+The bridge contract is `BrowserBridge` in
+`src/features/browser/browserBridge.ts`. The desktop shell does not ship a
+webview bridge yet, so the tab is preview-only there and says so; the panel's
+control, console and artifact flows are exercised against a fake bridge in
+`src/features/browser/BrowserUsePanel.test.tsx`.
+
+### Artifacts & media browser
+
+The Artifacts inspector tab lists a thread's generated outputs grouped by
+turn (newest group first, each group collapsible). **Refresh** re-reads
+`artifact/list` and merges new rows in place, so scroll position, collapsed
+groups and the open preview survive it; live thread events merge the same way.
+
+Previews are chosen by media type: Markdown renders as Markdown, images as
+`<img>` data URLs, PDF as an `<embed>` with an honest fallback link, video as a
+`<video>` element, and HTML inside an `<iframe sandbox="allow-scripts">`.
+The sandbox deliberately never includes `allow-same-origin` (the combination
+with `allow-scripts` would let the frame remove its own sandbox), so generated
+HTML cannot reach the app's window, node bridge, storage or RPC runtime.
+Unknown types fall back to a notice naming the media type plus their text
+content when there is one, never a blank pane. Reads are bounded at 128 KiB,
+so a huge artifact stops paging instead of being pulled into the renderer.
+
+**Download** produces the artifact's own MIME type with a sanitized filename
+(directory components, control characters and Windows-reserved names are
+neutralised), and **Copy path** puts `storagePath` on the clipboard.
 
 ---
 
@@ -39,8 +92,11 @@ npm run tauri:build   # Build standalone native installer (.msi / .exe)
 
 ## Release builds (Tauri)
 
-Releases are cut from a `desktop-v*` tag by `.github/workflows/release-desktop.yml`.
+Releases are cut from a `desktop-v*` tag by `.github/workflows/desktop-release.yml`.
 The pipeline **fails closed**: a tag build never produces an unsigned installer.
+The full runbook (manifest/update-feed format, exact offline dry-run commands,
+secrets, proven-vs-unproven matrix and gap list) is in
+[`docs/desktop/RELEASE.md`](../docs/desktop/RELEASE.md).
 
 ### Production prerequisites (exact secrets)
 
@@ -89,3 +145,13 @@ gh release edit "$RELEASE_TAG" --draft=false
 ```
 
 No workflow publishes a final desktop release automatically.
+
+## Editor next-edit suggestions
+
+The file editor supports opt-in next-edit suggestions: after an edit, a pure
+deterministic ranker scores likely next locations (renames, symbol matches,
+import -> usage, test <-> implementation pairs) and shows a ghost diff that
+applies only on Tab/Accept. The shared
+`editor.inlineCompletions.enabled` setting gates it alongside inline ghost
+text, and every prediction is aborted after the latency budget (800 ms
+default). See `docs/desktop-next-edit.md` for what works and what remains.

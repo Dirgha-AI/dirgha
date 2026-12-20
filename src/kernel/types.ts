@@ -53,7 +53,8 @@ export type StopReason =
   | "stop_sequence"
   | "error"
   | "aborted"
-  | "loop";
+  | "loop"
+  | "budget";
 
 export interface UsageTotal {
   inputTokens: number;
@@ -91,6 +92,20 @@ export type AgentEvent =
       cachedTokens?: number;
     }
   | { type: "turn_end"; turnId: string; stopReason: StopReason }
+  | {
+      /** One successful provider call, priced honestly (costUsd null = unknown pricing). */
+      type: "step_cost";
+      sessionId: string;
+      turnIndex: number;
+      role: string;
+      model: string;
+      provider: string;
+      inputTokens: number;
+      outputTokens: number;
+      cachedTokens: number;
+      costUsd: number | null;
+      pricing: "known" | "free" | "estimated" | "unknown";
+    }
   | {
       type: "agent_end";
       sessionId: string;
@@ -319,4 +334,13 @@ export interface AgentResult {
   stopReason: StopReason;
   turnCount: number;
   sessionId: string;
+  /** Present when stopReason === "budget": the cap that killed the run. */
+  budgetExceeded?: {
+    kind: string;
+    cap: string;
+    limit: number;
+    used: number;
+    phase: string;
+    message: string;
+  };
 }

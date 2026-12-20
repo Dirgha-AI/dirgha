@@ -710,6 +710,119 @@ function decisionForEffect(
   };
 }
 
+export interface RuleEvaluationStep {
+  rule: PermissionRule;
+  /** 0-based position in the loaded rule list (display order only). */
+  index: number;
+  matched: boolean;
+}
+
+export type RuleDecisionSpecial =
+  | "invalid_rules"
+  | "audit_credential"
+  | "default_deny"
+  | "rule";
+
+export interface DetailedRuleDecision {
+  decision: RuleDecision;
+  /** Every evaluated rule in loaded order, matched or not. */
+  steps: RuleEvaluationStep[];
+  /** Decisive rule id selected deterministically, or null for default-deny. */
+  primaryRuleId: string | null;
+  special: RuleDecisionSpecial;
+}
+
+/**
+ * Detailed evaluation for explain traces. Same deny-wins semantics as
+ * `evaluatePermissionRules`, plus the ordered per-rule match steps and the
+ * deterministic decisive rule id. Order only affects which matching rule's
+ * reason is displayed; it can never weaken deny > ask > allow.
+ */
+export function evaluatePermissionRulesDetailed(
+  rules: PermissionRule[],
+  req: PermissionCheck,
+  opts: { cwd: string; errors?: RuleLoadError[] },
+): DetailedRuleDecision {
+  if (opts.errors && opts.errors.length > 0) {
+    const first = opts.errors[0]!;
+    return {
+      decision: {
+        allowed: false,
+        requiresApproval: false,
+        effect: "deny",
+        reason: `${INVALID_RULE_REASON}: ${first.source} (${first.origin}): ${first.message}`,
+        ruleIds: [],
+      },
+      steps: [],
+      primaryRuleId: null,
+      special: "invalid_rules",
+    };
+  }
+  if (isAuditCredentialTarget(req, opts.cwd)) {
+    return {
+      decision: {
+        allowed: false,
+        requiresApproval: false,
+        effect: "deny",
+        reason: AUDIT_KEY_DENY_REASON,
+        ruleIds: ["audit-credential-protected"],
+      },
+      steps: [],
+      primaryRuleId: "audit-credential-protected",
+      special: "audit_credential",
+    };
+  }
+  const steps: RuleEvaluationStep[] = [];
+  const denies: Array<{ rule: PermissionRule; index: number }> = [];
+  const asks: Array<{ rule: PermissionRule; index: number }> = [];
+  const allows: Array<{ rule: PermissionRule; index: number }> = [];
+  for (let index = 0; index < rules.length; index++) {
+    const rule = rules[index]!;
+    const matched = ruleMatches(rule, req, opts.cwd);
+    steps.push({ rule, index, matched });
+    if (!matched) continue;
+    if (rule.effect === "deny") denies.push({ rule, index });
+    else if (rule.effect === "ask") asks.push({ rule, index });
+    else allows.push({ rule, index });
+  }
+  if (denies.length > 0) {
+    return {
+      decision: decisionForEffect("deny", denies),
+      steps,
+      primaryRuleId: primaryRule(denies).rule.id,
+      special: "rule",
+    };
+  }
+  if (asks.length > 0) {
+    return {
+      decision: decisionForEffect("ask", asks),
+      steps,
+      primaryRuleId: primaryRule(asks).rule.id,
+      special: "rule",
+    };
+  }
+  if (allows.length > 0) {
+    return {
+      decision: decisionForEffect("allow", allows),
+      steps,
+      primaryRuleId: primaryRule(allows).rule.id,
+      special: "rule",
+    };
+  }
+  return {
+    decision: {
+      allowed: false,
+      requiresApproval: false,
+      effect: "deny",
+      reason: DEFAULT_DENY_REASON,
+      ruleIds: [],
+    },
+    steps,
+    primaryRuleId: null,
+    special: "default_deny",
+  };
+}
+
 /**
  * Evaluate rules with deny-wins precedence:
  * any matching deny -> deny; else any ask -> ask; else any allow -> allow;
@@ -720,45 +833,7 @@ export function evaluatePermissionRules(
   req: PermissionCheck,
   opts: { cwd: string; errors?: RuleLoadError[] },
 ): RuleDecision {
-  if (opts.errors && opts.errors.length > 0) {
-    const first = opts.errors[0]!;
-    return {
-      allowed: false,
-      requiresApproval: false,
-      effect: "deny",
-      reason: `${INVALID_RULE_REASON}: ${first.source} (${first.origin}): ${first.message}`,
-      ruleIds: [],
-    };
-  }
-  if (isAuditCredentialTarget(req, opts.cwd)) {
-    return {
-      allowed: false,
-      requiresApproval: false,
-      effect: "deny",
-      reason: AUDIT_KEY_DENY_REASON,
-      ruleIds: ["audit-credential-protected"],
-    };
-  }
-  const denies: Array<{ rule: PermissionRule; index: number }> = [];
-  const asks: Array<{ rule: PermissionRule; index: number }> = [];
-  const allows: Array<{ rule: PermissionRule; index: number }> = [];
-  for (let index = 0; index < rules.length; index++) {
-    const rule = rules[index]!;
-    if (!ruleMatches(rule, req, opts.cwd)) continue;
-    if (rule.effect === "deny") denies.push({ rule, index });
-    else if (rule.effect === "ask") asks.push({ rule, index });
-    else allows.push({ rule, index });
-  }
-  if (denies.length > 0) return decisionForEffect("deny", denies);
-  if (asks.length > 0) return decisionForEffect("ask", asks);
-  if (allows.length > 0) return decisionForEffect("allow", allows);
-  return {
-    allowed: false,
-    requiresApproval: false,
-    effect: "deny",
-    reason: DEFAULT_DENY_REASON,
-    ruleIds: [],
-  };
+  return evaluatePermissionRulesDetailed(rules, req, opts).decision;
 }
 
 export function evaluateLoadedRules(

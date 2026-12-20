@@ -2,13 +2,13 @@
 //!
 //! # Where the shape comes from
 //!
-//! The action/observation split is assimilated from OpenHands' runtime contract
+//! The action/observation split is assimilated from a prior open-source agent-runtime contract
 //! (`openhands/runtime/client/runtime.py` and
 //! `openhands/runtime/impl/action_execution/action_execution_client.py`): a backend sends an
 //! `Action` — `{"action": "run", "args": {"command": ...}}` — to an Action Execution Server
 //! co-located with the target, and receives an `Observation` back over REST. Dirgha keeps that
 //! shape verbatim (`ActionEnvelope` is the Action plus an identity, `Observation` is the
-//! Observation) and adds the two guarantees OpenHands leaves to the transport:
+//! Observation) and adds the two guarantees that runtime leaves to the transport:
 //!
 //! 1. an Ed25519 signature over the envelope, checked against the key the host registered, and
 //! 2. a hash-chained `Receipt` for every action that actually ran, verifiable offline by a
@@ -303,7 +303,7 @@ impl HostManifest {
     }
 }
 
-/// The Action half of the OpenHands contract, with an identity and a signature attached.
+/// The Action half of the runtime contract, with an identity and a signature attached.
 /// Built by the kernel, verified by `hostd` before anything runs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ActionEnvelope {
@@ -599,7 +599,7 @@ impl Receipt {
     }
 }
 
-/// The Observation half of the OpenHands contract: what the host saw when it ran the Action,
+/// The Observation half of the runtime contract: what the host saw when it ran the Action,
 /// carrying the receipt that proves it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Observation {

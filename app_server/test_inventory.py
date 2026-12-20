@@ -175,9 +175,9 @@ class RealRepositoryInventoryTests(unittest.TestCase):
         self.assertEqual(
             inventory["explicitly_unsupported"], explicitly_unsupported
         )
-        self.assertEqual(len(declared), 117)
-        self.assertEqual(len(called), 82)
-        self.assertEqual(len(implemented), 17)
+        self.assertEqual(len(declared), 123)
+        self.assertEqual(len(called), 85)
+        self.assertEqual(len(implemented), 23)
         self.assertEqual(len(upstream_delegated), 70)
         self.assertEqual(explicitly_unsupported, [])
         self.assertEqual(

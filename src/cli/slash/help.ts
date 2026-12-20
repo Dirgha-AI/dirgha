@@ -14,6 +14,12 @@ export function registerHelpSource(commands: SlashCommand[]): void {
   registry = commands;
 }
 
+/** Append commands discovered later (user-defined commands from disk). */
+export function addHelpSource(commands: SlashCommand[]): void {
+  if (commands.length === 0) return;
+  registry = [...(registry ?? []), ...commands];
+}
+
 export const helpCommand: SlashCommand = {
   name: 'help',
   description: 'Show every slash command',

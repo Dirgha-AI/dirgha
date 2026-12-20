@@ -82,6 +82,15 @@ export interface ApprovalRecord {
   decisionSignature: string | null;
   /** Computed by the server at read time; still re-derived against a synced clock. */
   secondsRemaining: number;
+  /** Canonical UN4 fields, present when the control plane exposes them. */
+  kind?: string;
+  riskLevel?: string;
+  canonicalStatus?: "pending" | "approved" | "denied" | "expired" | "cancelled";
+  resource?: { summary: string; diffRef: string | null; contextRef: string | null };
+  requester?: { id: string; kind: string; label?: string };
+  stepUp?: { required: boolean; methods: string[] };
+  auditRef?: string | null;
+  receiptRef?: string | null;
 }
 
 export interface ApprovalQueue {
@@ -147,6 +156,29 @@ export interface ControlPlaneWorkspace {
 export interface ControlPlaneIdentity {
   user: ControlPlaneUser;
   workspaces: ControlPlaneWorkspace[];
+}
+
+/** One paired device from `GET /api/v1/workspaces/:id/devices`. */
+export interface ControlPlaneDevice {
+  id: string;
+  workspaceId: string;
+  hostname: string;
+  platform: string;
+  repo: string | null;
+  branch: string | null;
+  lastSeenAt: string | null;
+}
+
+/** One API token from `GET /api/v1/workspaces/:id/tokens`; never the hash. */
+export interface ControlPlaneApiToken {
+  id: string;
+  workspaceId: string;
+  name: string;
+  tokenPrefix: string;
+  role: string;
+  createdAt: string;
+  lastUsedAt: string | null;
+  revokedAt: string | null;
 }
 
 export interface HealthResponse {
@@ -235,6 +267,41 @@ export function asApproval(value: unknown): ApprovalRecord | null {
       typeof value.decisionSignature === "string" ? value.decisionSignature : null,
     secondsRemaining:
       typeof value.secondsRemaining === "number" ? value.secondsRemaining : 0,
+    ...(typeof value.kind === "string" ? { kind: value.kind } : {}),
+    ...(typeof value.riskLevel === "string" ? { riskLevel: value.riskLevel } : {}),
+    ...(typeof value.canonicalStatus === "string"
+      ? { canonicalStatus: value.canonicalStatus as NonNullable<ApprovalRecord["canonicalStatus"]> }
+      : {}),
+    ...(isRecord(value.resource)
+      ? {
+          resource: {
+            summary: asString(value.resource.summary),
+            diffRef: typeof value.resource.diffRef === "string" ? value.resource.diffRef : null,
+            contextRef: typeof value.resource.contextRef === "string" ? value.resource.contextRef : null,
+          },
+        }
+      : {}),
+    ...(isRecord(value.requester)
+      ? {
+          requester: {
+            id: asString(value.requester.id),
+            kind: asString(value.requester.kind),
+            ...(typeof value.requester.label === "string" ? { label: value.requester.label } : {}),
+          },
+        }
+      : {}),
+    ...(isRecord(value.stepUp)
+      ? {
+          stepUp: {
+            required: value.stepUp.required === true,
+            methods: Array.isArray(value.stepUp.methods)
+              ? value.stepUp.methods.filter((m): m is string => typeof m === "string")
+              : [],
+          },
+        }
+      : {}),
+    ...(typeof value.auditRef === "string" ? { auditRef: value.auditRef } : {}),
+    ...(typeof value.receiptRef === "string" ? { receiptRef: value.receiptRef } : {}),
   };
 }
 
@@ -713,18 +780,49 @@ export type AvatarTaskStatus = (typeof AVATAR_TASK_STATUSES)[number];
 export const AVATAR_MEMORY_CATEGORIES = ["fact", "decision", "preference", "constraint"] as const;
 export type AvatarMemoryCategory = (typeof AVATAR_MEMORY_CATEGORIES)[number];
 
-export const AVATAR_COMPUTER_KINDS = ["worktree", "local", "docker", "remote"] as const;
+export const AVATAR_COMPUTER_KINDS = [
+  "worktree",
+  "local",
+  "docker",
+  "remote",
+  "laptop",
+  "workstation",
+  "server",
+  "gpu",
+  "robot",
+] as const;
 export type AvatarComputerKind = (typeof AVATAR_COMPUTER_KINDS)[number];
 
-export const AVATAR_COMPUTER_STATUSES = ["offline", "ready", "busy", "takeover"] as const;
+export const AVATAR_COMPUTER_STATUSES = [
+  "offline",
+  "ready",
+  "busy",
+  "takeover",
+  "online",
+  "revoked",
+] as const;
 export type AvatarComputerStatus = (typeof AVATAR_COMPUTER_STATUSES)[number];
 
-export const AVATAR_COMPUTER_HEARTBEAT_STATUSES = ["ready", "busy", "offline"] as const;
+export const AVATAR_COMPUTER_HEARTBEAT_STATUSES = ["online", "ready", "busy", "offline"] as const;
 export type AvatarComputerHeartbeatStatus =
   (typeof AVATAR_COMPUTER_HEARTBEAT_STATUSES)[number];
 
 export const AUTOMATION_TRIGGER_TYPES = ["interval", "cron", "webhook"] as const;
 export type AutomationTriggerType = (typeof AUTOMATION_TRIGGER_TYPES)[number];
+
+export const AUTOMATION_RUN_STATUSES = [
+  "queued",
+  "running",
+  "waiting",
+  "succeeded",
+  "failed",
+  "skipped",
+  "cancelled",
+] as const;
+export type AutomationRunStatus = (typeof AUTOMATION_RUN_STATUSES)[number];
+
+export const AUTOMATION_RUN_TRIGGERS = ["schedule", "manual", "webhook"] as const;
+export type AutomationRunTrigger = (typeof AUTOMATION_RUN_TRIGGERS)[number];
 
 export const CAPTAIN_TOOLS = ["set_child_instructions", "set_child_model", "archive_child"] as const;
 export type CaptainTool = (typeof CAPTAIN_TOOLS)[number];
@@ -921,14 +1019,22 @@ export interface AvatarComputerDto {
   id: string;
   workspaceId: string;
   avatarId: string;
+  ownerId?: string | null;
   label: string;
   kind: AvatarComputerKind;
   status: AvatarComputerStatus;
   rootPath: string | null;
   capabilities: string[];
+  arch?: string | null;
+  gpu?: string | null;
+  tools?: string[];
   lastSeenAt: string | null;
+  leaseOwner?: string | null;
+  leaseExpiresAt?: string | null;
   takeoverBy: string | null;
   takeoverAt: string | null;
+  revokedAt?: string | null;
+  connection?: Record<string, unknown> | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -942,7 +1048,11 @@ export interface CreateAvatarComputerRequest {
   label: string;
   kind?: AvatarComputerKind;
   rootPath?: string | null;
-  capabilities?: string[];
+  capabilities?: string[] | { arch?: string | null; gpu?: string | null; tools?: string[] };
+  arch?: string | null;
+  gpu?: string | null;
+  tools?: string[];
+  connection?: Record<string, unknown> | null;
 }
 
 export interface HeartbeatAvatarComputerRequest {
@@ -977,6 +1087,45 @@ export interface AutomationDto {
 
 export interface AutomationList {
   automations: AutomationDto[];
+}
+
+/**
+ * Create/update bodies mirror `packages/control-plane/src/automations/routes.ts`.
+ * A webhook trigger has no schedule; interval and cron triggers require one.
+ * The plaintext hook token exists only in the create response.
+ */
+export interface CreateAutomationRequest {
+  name: string;
+  prompt: string;
+  triggerType: AutomationTriggerType;
+  schedule?: string;
+  timezone?: string;
+}
+
+export interface CreateAutomationResult {
+  automation: AutomationDto;
+  hookToken: string | null;
+}
+
+export interface UpdateAutomationRequest {
+  name?: string;
+  prompt?: string;
+  schedule?: string;
+  enabled?: boolean;
+}
+
+/** One queued run row, as `automationRunDto` returns it. */
+export interface AutomationRunDto {
+  id: string;
+  automationId: string;
+  workspaceId: string;
+  status: AutomationRunStatus;
+  trigger: AutomationRunTrigger;
+  runId: string | null;
+  error: string | null;
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
 }
 
 export function asTeamDto(value: unknown): TeamDto | null {
@@ -1174,5 +1323,58 @@ export function asAutomationDto(value: unknown): AutomationDto | null {
       typeof value.lastRunAt === "string" && value.lastRunAt.length > 0 ? value.lastRunAt : null,
     nextRunAt:
       typeof value.nextRunAt === "string" && value.nextRunAt.length > 0 ? value.nextRunAt : null,
+  };
+}
+
+export function asDevice(value: unknown): ControlPlaneDevice | null {
+  if (!isRecord(value)) return null;
+  if (typeof value.id !== "string" || value.id.length === 0) return null;
+  if (typeof value.hostname !== "string" || value.hostname.length === 0) return null;
+  return {
+    id: value.id,
+    workspaceId: asString(value.workspaceId),
+    hostname: value.hostname,
+    platform: asString(value.platform),
+    repo: typeof value.repo === "string" ? value.repo : null,
+    branch: typeof value.branch === "string" ? value.branch : null,
+    lastSeenAt: typeof value.lastSeenAt === "string" ? value.lastSeenAt : null,
+  };
+}
+
+export function asApiToken(value: unknown): ControlPlaneApiToken | null {
+  if (!isRecord(value)) return null;
+  if (typeof value.id !== "string" || value.id.length === 0) return null;
+  if (typeof value.name !== "string" || value.name.length === 0) return null;
+  if (typeof value.tokenPrefix !== "string" || value.tokenPrefix.length === 0) return null;
+  return {
+    id: value.id,
+    workspaceId: asString(value.workspaceId),
+    name: value.name,
+    tokenPrefix: value.tokenPrefix,
+    role: asString(value.role),
+    createdAt: asString(value.createdAt),
+    lastUsedAt: typeof value.lastUsedAt === "string" ? value.lastUsedAt : null,
+    revokedAt: typeof value.revokedAt === "string" ? value.revokedAt : null,
+  };
+}
+
+/** Refuse a run row without its ids/statuses instead of rendering it half-known. */
+export function asAutomationRunDto(value: unknown): AutomationRunDto | null {
+  if (!isRecord(value)) return null;
+  if (typeof value.id !== "string" || value.id.length === 0) return null;
+  if (typeof value.automationId !== "string" || value.automationId.length === 0) return null;
+  if (!oneOf(value.status, AUTOMATION_RUN_STATUSES)) return null;
+  if (!oneOf(value.trigger, AUTOMATION_RUN_TRIGGERS)) return null;
+  return {
+    id: value.id,
+    automationId: value.automationId,
+    workspaceId: asString(value.workspaceId),
+    status: value.status,
+    trigger: value.trigger,
+    runId: typeof value.runId === "string" && value.runId.length > 0 ? value.runId : null,
+    error: typeof value.error === "string" && value.error.length > 0 ? value.error : null,
+    createdAt: asString(value.createdAt),
+    startedAt: typeof value.startedAt === "string" ? value.startedAt : null,
+    finishedAt: typeof value.finishedAt === "string" ? value.finishedAt : null,
   };
 }

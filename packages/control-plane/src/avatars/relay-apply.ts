@@ -18,9 +18,11 @@
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, resolve, sep } from "node:path";
+import type { AppConfig } from "../config.ts";
 import type { Repository } from "../db/repository.ts";
 import { isRecord } from "../http/context.ts";
 import type { ApprovalRow } from "../types.ts";
+import { raiseScopeEnvelope, scopeForRelay } from "../spend/service.ts";
 import { isValidArtifactPath } from "./relay-evaluator.ts";
 import {
   RELAY_BUDGET_MAX_CENTS,
@@ -37,6 +39,10 @@ export interface RelayApplyResult {
   targetRelayId?: string;
   approvalId?: string;
   budgetCents?: number;
+  spendEnvelopeId?: string;
+  spendAuditId?: string;
+  spendAuditHash?: string;
+  policyVersionHash?: string;
   relayStatus?: string;
   startedLegIds?: string[];
   computerId?: string;
@@ -119,6 +125,7 @@ function applyRaiseBudget(
   input: Record<string, unknown>,
   relayId: string,
   nowIso: string,
+  config?: AppConfig,
 ): RelayApplyResult {
   const action = "raise_budget";
   const additionalCents = input.additionalCents;
@@ -155,6 +162,34 @@ function applyRaiseBudget(
       return { applied: false, tool: RELAY_APPROVAL_TOOL, action, targetRelayId: relayId, error: "budget_cap_exceeded" };
     }
 
+    let spendRaise: ReturnType<typeof raiseScopeEnvelope> | null = null;
+    if (config) {
+      spendRaise = raiseScopeEnvelope({
+        repo,
+        config,
+        workspaceId: approval.workspaceId,
+        scope: scopeForRelay(relay.id),
+        oldBudgetCents: relay.budgetCents,
+        additionalCents,
+        approvalId: approval.id,
+        reason: "approval.raise_budget",
+        now: new Date(nowIso),
+      });
+      if (!spendRaise.ok) {
+        const mapped = spendRaise.reasonCode === "APPROVAL_ALREADY_APPLIED"
+          ? "already_applied"
+          : (spendRaise.reasonCode ?? "spend_raise_failed").toLowerCase();
+        return {
+          applied: false,
+          tool: RELAY_APPROVAL_TOOL,
+          action,
+          targetRelayId: relayId,
+          approvalId: approval.id,
+          error: mapped,
+        };
+      }
+    }
+
     const updated = repo.db
       .prepare(
         `UPDATE avatar_relays
@@ -166,6 +201,25 @@ function applyRaiseBudget(
       return { applied: false, tool: RELAY_APPROVAL_TOOL, action, targetRelayId: relayId, error: "not_parked" };
     }
 
+    if (spendRaise?.ok) {
+      appendRelayEvent(
+        repo,
+        relay.id,
+        approval.workspaceId,
+        "spend_caps_raised",
+        {
+          approvalId: approval.id,
+          envelopeId: spendRaise.envelope?.id ?? null,
+          auditId: spendRaise.auditId ?? null,
+          auditHash: spendRaise.auditHash ?? null,
+          policyVersionHash: spendRaise.policyVersionHash ?? null,
+          previousBudgetCents: relay.budgetCents,
+          additionalCents,
+          budgetCents,
+        },
+        nowIso,
+      );
+    }
     appendRelayEvent(
       repo,
       relay.id,
@@ -185,6 +239,14 @@ function applyRaiseBudget(
       targetRelayId: relayId,
       approvalId: approval.id,
       budgetCents,
+      ...(spendRaise?.ok
+        ? {
+            spendEnvelopeId: spendRaise.envelope?.id,
+            spendAuditId: spendRaise.auditId,
+            spendAuditHash: spendRaise.auditHash,
+            policyVersionHash: spendRaise.policyVersionHash,
+          }
+        : {}),
     };
   });
 }
@@ -371,6 +433,7 @@ export function applyApprovedRelayAction(
   repo: Repository,
   approval: ApprovalRow,
   nowIso: string,
+  config?: AppConfig,
 ): RelayApplyResult {
   if (approval.tool !== RELAY_APPROVAL_TOOL) {
     return { applied: false, error: "not_relay_action" };
@@ -386,7 +449,7 @@ export function applyApprovedRelayAction(
   if (!parsed.ok) return parsed.result;
 
   if (action === "raise_budget") {
-    return applyRaiseBudget(repo, approval, parsed.input, parsed.relayId, nowIso);
+    return applyRaiseBudget(repo, approval, parsed.input, parsed.relayId, nowIso, config);
   }
   if (action === "start") {
     return applyStart(repo, approval, parsed.input, parsed.relayId, nowIso);

@@ -100,3 +100,10 @@ export {
   type FleetUpdateAgentOptions,
   type FleetUpdateAgentReport,
 } from "./agent.js";
+export {
+  FLEET_ROLLBACK_DRILL_SCHEMA,
+  runFleetRollbackDrill,
+  type FleetRollbackDrillChecks,
+  type FleetRollbackDrillInput,
+  type FleetRollbackDrillReport,
+} from "./drill.js";

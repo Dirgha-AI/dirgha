@@ -1,4 +1,4 @@
-"""Contract tests for .github/workflows/release-desktop.yml.
+"""Contract tests for .github/workflows/desktop-release.yml.
 
 These guard the fail-closed desktop release pipeline: production tag builds
 must require signing credentials, the environment validator and bundle
@@ -18,7 +18,7 @@ except ImportError:  # pragma: no cover
 
 SCRIPTS = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPTS.parents[1]
-WORKFLOW_PATH = REPO_ROOT / ".github" / "workflows" / "release-desktop.yml"
+WORKFLOW_PATH = REPO_ROOT / ".github" / "workflows" / "desktop-release.yml"
 
 # Secrets validate-release-environment.py requires per platform.
 REQUIRED_SECRETS = {

@@ -8,6 +8,12 @@ import { readFile, writeFile, mkdir, rename } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import {
+  buildSessionTree,
+  limitSessionTree,
+  type SessionKind,
+  type SessionTreeNode,
+} from './session-tree.js';
 
 const STATE_DIR = join(homedir(), '.dirgha');
 const INDEX_PATH = join(STATE_DIR, 'state-index.json');
@@ -20,6 +26,11 @@ export interface StateEntry {
   checkpointIds: string[];
   cronJobIds: string[];
   endedAt?: string;
+  // Nested-session links: a subagent/branch/compaction session points at the
+  // session that spawned it. Absent = top-level session. The session tree
+  // renderer groups children under their parent.
+  parentSessionId?: string;
+  kind?: SessionKind;
 }
 
 export interface StateIndex {
@@ -148,4 +159,58 @@ export async function listSessions(limit = 20): Promise<StateEntry[]> {
   } catch {
     return [];
   }
+}
+
+/**
+ * Persist a parent→child session link. Returns false when either session is
+ * unknown, the ids match, or the link would create a cycle.
+ */
+export async function linkSession(
+  childSessionId: string,
+  parentSessionId: string,
+  kind: SessionKind = 'subagent',
+): Promise<boolean> {
+  if (childSessionId === parentSessionId) return false;
+  try {
+    const index = await readIndex();
+    const child = index.sessions[childSessionId];
+    if (!child || !index.sessions[parentSessionId]) return false;
+    // Reject cycles: walking up from the parent must never reach the child.
+    let cursor: string | undefined = parentSessionId;
+    const seen = new Set<string>();
+    while (cursor !== undefined && !seen.has(cursor)) {
+      if (cursor === childSessionId) return false;
+      seen.add(cursor);
+      cursor = index.sessions[cursor]?.parentSessionId;
+    }
+    child.parentSessionId = parentSessionId;
+    child.kind = kind;
+    await writeIndex(index);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Register a session and, in one call, link it under its parent. */
+export async function registerChildSession(
+  childSessionId: string,
+  parentSessionId: string,
+  kind: SessionKind = 'subagent',
+  model?: string,
+): Promise<boolean> {
+  await registerSession(childSessionId, model);
+  return linkSession(childSessionId, parentSessionId, kind);
+}
+
+/**
+ * Recent sessions grouped as a tree (roots newest-first, `limit` roots with
+ * all descendants included). Used by `/sessions`, `/session list` and
+ * `dirgha state`.
+ */
+export async function listSessionTree(
+  limit = 20,
+): Promise<SessionTreeNode[]> {
+  const entries = await listSessions(Number.MAX_SAFE_INTEGER);
+  return limitSessionTree(buildSessionTree(entries), limit);
 }

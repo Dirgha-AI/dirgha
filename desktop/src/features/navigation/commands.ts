@@ -61,6 +61,8 @@ export interface CommandContext {
   setFontSize(size: number): void;
   copyText(text: string): void;
   openConfigFile(): void;
+  /** Opens the "Continue on another device" handoff dialog. */
+  openHandoff(): void;
 }
 
 export interface CommandDefinition {
@@ -101,10 +103,13 @@ const DESTINATIONS: readonly {
   { id: "automations", labelKey: "sidebar.automations", label: "Automations", keywords: ["routines", "schedules"] },
   { id: "skills", labelKey: "sidebar.skills", label: "Skills", keywords: ["capabilities"] },
   { id: "plugins", labelKey: "sidebar.plugins", label: "Plugins", keywords: ["extensions"] },
+  { id: "extensions", labelKey: "sidebar.extensions", label: "Extensions", keywords: ["install", "permissions", "capabilities"] },
   { id: "mcp", labelKey: "sidebar.mcp", label: "MCP", keywords: ["servers", "tools"] },
   { id: "agents", labelKey: "sidebar.agents", label: "Agents", keywords: ["avatars", "teams", "inbox"] },
+  { id: "wiki", labelKey: "sidebar.wiki", label: "Repo wiki", keywords: ["docs", "documentation", "modules"] },
   { id: "science", labelKey: "sidebar.science", label: "Science", keywords: ["workbench", "runs"] },
   { id: "control-plane", labelKey: "sidebar.controlPlane", label: "Control Plane", keywords: ["workspace", "api"] },
+  { id: "enterprise", labelKey: "sidebar.enterprise", label: "Enterprise", keywords: ["identity", "policy", "members", "billing", "audit"] },
   { id: "evidence", labelKey: "sidebar.evidence", label: "Evidence", keywords: ["receipts", "bundles"] },
   { id: "issues", labelKey: "sidebar.issues", label: "Issues", keywords: ["findings"] },
 ];
@@ -411,6 +416,16 @@ export const COMMANDS: readonly CommandDefinition[] = [
     },
     when: canCopySession,
     disabledReason: copySessionReason,
+  },
+  {
+    id: "action.handoff-session",
+    title: "Continue on another device",
+    group: "actions",
+    keywords: ["handoff", "another device", "export", "import", "transfer"],
+    run: (context) => context.openHandoff(),
+    when: (context) => Boolean(context.thread && !context.busy),
+    disabledReason: (context) =>
+      context.busy ? busyReason() : sessionReason(),
   },
   {
     id: "action.copy-workspace-path",

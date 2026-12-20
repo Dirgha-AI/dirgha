@@ -2,8 +2,15 @@
 
 import { describe, expect, it } from "vitest";
 import {
+  LAB_CAPABILITY_SCHEMA,
   LAB_PROTOCOL_SCHEMA,
   WORKCELL_SCHEMA,
+  type CalibrationRecord,
+  type CompiledAction,
+  type DriverExecuteContext,
+  type DriverExecuteResult,
+  type LabCapability,
+  type LabDriver,
   type LabProtocol,
   type LabWorkcell,
 } from "../../lab-contracts/src/index.js";
@@ -51,6 +58,108 @@ async function setup() {
   inventory.registerSample({ sample_id: "sample-1", kind: "protein", quantity: 1, unit: "vial" });
   const supervised = new SupervisedWorkcell(registry, scheduler, inventory, () => NOW);
   return { liquid, reader, workcell, registry, scheduler, inventory, supervised };
+}
+
+class RealInstrumentDriver implements LabDriver {
+  readonly name = "real-instrument-driver";
+  readonly mode = "supervised" as const;
+  readonly executeCalls: Array<{ action: CompiledAction; context?: DriverExecuteContext }> = [];
+
+  capabilities(): LabCapability {
+    return {
+      schema: LAB_CAPABILITY_SCHEMA,
+      instrument_id: "real-instrument",
+      kind: "real-liquid-handler",
+      actions: [
+        { name: "dispense", effect: "physical", risk: "moderate", reversible: false },
+        { name: "measure", effect: "read", risk: "low", reversible: true },
+      ],
+      limits: {},
+      health: "healthy",
+      provenance: "real",
+    };
+  }
+
+  async identify() {
+    return { instrument_id: "real-instrument", kind: "real-liquid-handler" };
+  }
+
+  async health() {
+    return { state: "healthy" as const, checked_at: NOW.toISOString(), message: "fixture ready" };
+  }
+
+  async calibration(): Promise<CalibrationRecord> {
+    return {
+      instrument_id: "real-instrument",
+      status: "valid",
+      calibrated_at: "2026-12-01T00:00:00.000Z",
+      valid_until: "2027-01-01T00:00:00.000Z",
+    };
+  }
+
+  async read() {
+    return { observations: [], artifacts: [] };
+  }
+
+  async execute(action: CompiledAction, context?: DriverExecuteContext): Promise<DriverExecuteResult> {
+    this.executeCalls.push({ action: structuredClone(action), ...(context === undefined ? {} : { context }) });
+    if (action.capability === "dispense") {
+      return { status: "succeeded", observations: [], artifacts: [{ sha256: "e".repeat(64), media_type: "application/json" }] };
+    }
+    const artifact = { sha256: "f".repeat(64), media_type: "application/json" };
+    return {
+      status: "succeeded",
+      observations: [1, 2].map((index) => ({
+        schema: "dirgha.lab.observation/1",
+        observation_id: `real-measure-${index}`,
+        experiment_id: "campaign-1",
+        sample_id: "sample-1",
+        instrument_id: "real-instrument",
+        occurred_at: NOW.toISOString(),
+        unit: "C",
+        value: 62.4,
+        raw_artifact: artifact,
+        qc: "pass",
+        provenance: "real",
+      })),
+      artifacts: [artifact],
+    };
+  }
+
+  async stop(): Promise<void> {}
+}
+
+function realProtocol(): LabProtocol {
+  return {
+    schema: LAB_PROTOCOL_SCHEMA,
+    protocol_id: "real-assay-v1",
+    version: "1.0.0",
+    name: "Real-driver fixture assay",
+    steps: [
+      { id: "dispense-1", action: "dispense", instrument: "real-instrument", parameters: { sample_id: "sample-1", volume_ul: 10 }, max_duration_s: 1, hazard: "moderate" },
+      { id: "measure-1", action: "measure", instrument: "real-instrument", parameters: { sample_id: "sample-1", replicate: 2 }, max_duration_s: 1 },
+    ],
+    parameters: {},
+    hazards: ["moderate"],
+    stop_conditions: ["operator_stop", "instrument_fault"],
+  };
+}
+
+async function realSetup() {
+  const driver = new RealInstrumentDriver();
+  const workcell: LabWorkcell = {
+    schema: WORKCELL_SCHEMA,
+    workcell_id: "real-cell-1",
+    instruments: [driver.capabilities()],
+    provenance: "real",
+  };
+  const registry = new WorkcellRegistry();
+  await registry.register(driver);
+  const scheduler = new ResourceScheduler();
+  const inventory = new InventoryStore();
+  inventory.registerSample({ sample_id: "sample-1", kind: "protein", quantity: 1, unit: "vial" });
+  const supervised = new SupervisedWorkcell(registry, scheduler, inventory, () => NOW);
+  return { driver, workcell, supervised };
 }
 
 describe("SupervisedWorkcell", () => {
@@ -167,5 +276,33 @@ describe("SupervisedWorkcell", () => {
     expect(report.ok).toBe(false);
     expect(report.assay?.qc.passed).toBe(false);
     expect(report.verification?.ok).toBe(true);
+  });
+
+  it("fails closed for physical actions on a real driver without explicit opt-in", async () => {
+    const { driver, workcell, supervised } = await realSetup();
+    const report = await supervised.run({
+      campaign_id: "campaign-real-1",
+      approval_ref: "approval-1",
+      protocol: realProtocol(),
+      workcell,
+    });
+    expect(report.ok).toBe(false);
+    expect(report.errors.join(" ")).toContain("allow_physical_execution opt-in");
+    expect(driver.executeCalls).toEqual([]);
+  });
+
+  it("passes approval_ref through to an opted-in real driver", async () => {
+    const { driver, workcell, supervised } = await realSetup();
+    const report = await supervised.run({
+      campaign_id: "campaign-real-1",
+      approval_ref: "approval-1",
+      protocol: realProtocol(),
+      workcell,
+      allow_physical_execution: true,
+    });
+    expect(report.ok).toBe(true);
+    expect(report.observations).toHaveLength(2);
+    expect(driver.executeCalls.map((call) => call.action.capability)).toEqual(["dispense", "measure"]);
+    expect(driver.executeCalls.every((call) => call.context?.approval_ref === "approval-1")).toBe(true);
   });
 });
