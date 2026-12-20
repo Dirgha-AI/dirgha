@@ -1,5 +1,42 @@
 # Dirgha CLI - Changelog
 
+## [Unreleased] - 2026-12-20
+
+### Added
+
+- **Session tree view:** `dirgha sessions tree` (plus `--json`) and
+  `/session tree` render the parent/child lineage persisted in session JSONL
+  by fork/branch, with branch glyphs, derived status, age, message counts,
+  token totals and cost. Ordering is deterministic (creation time, then id);
+  missing parents are flagged `orphan` and parent cycles are cut and flagged
+  `cycle`. `dirgha sessions jump <#n|id|prefix>` and `/session jump` resolve a
+  tree entry (exact id, unambiguous prefix or 1-based index).
+- **Export matrix:** `dirgha sessions export` writes a bundle with raw JSONL
+  (byte-for-byte), a self-contained escaped HTML transcript (tool calls,
+  results and thinking folded with native `<details>`; no scripts or external
+  assets) and a manifest for single, subtree or all selections. Single
+  sessions can stream to stdout as `html`, `jsonl` or the native `json`.
+- **Manifest fidelity + verification:** per-file SHA-256 and a canonical
+  entry-stream hash (`entriesSha256`) assert that JSONL export -> import
+  reproduces identical state; `dirgha sessions verify <dir|file>` checks
+  sizes, hashes, entry counts and the canonical entry hash.
+- **Share bundle:** `dirgha sessions share` writes one local JSON file
+  embedding the HTML, JSONL and hashed manifest for handoff to another
+  machine. Upload/distribution stays owner-gated infrastructure; the command
+  performs no network I/O.
+- `import-session` now accepts raw JSONL in addition to native JSON exports.
+
+### Verified
+
+- Targeted vitest: session tree (lineage chains, deterministic ordering,
+  orphan/cycle handling, reference resolution, subtree order), export matrix
+  (HTML escaping of hostile content, no script/attribute injection,
+  JSONL round-trip through the import parser and store, subtree/all selection,
+  manifest tamper detection, share-file verification, byte determinism),
+  `sessions` subcommand end-to-end, `/session tree|jump`, lazy manifest and
+  completion drift guards, session store suite.
+- Root `tsc --noEmit -p tsconfig.json` clean.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.

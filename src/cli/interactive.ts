@@ -522,6 +522,8 @@ function buildSlashCtx(a: SlashCtxArgs): SlashContext {
         "  /compact           Manually compact history",
         "  /clear             Clear transcript (keeps session on disk)",
         "  /session list      List saved sessions",
+        "  /session tree      Show the session lineage tree",
+        "  /session jump <n|id>  Load a session from the tree",
         "  /session load <id> Load a session",
         "  /session branch <name>  Branch current session with a summary",
         "  /skills            List skills available for this turn",
