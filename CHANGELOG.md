@@ -498,6 +498,25 @@ Desktop agentic-IDE parity: per-hunk diff review.
   config parser edge cases, fake-ssh loopback-pair transport/executor e2e and
   security boundaries; OpenAPI SDK types regenerated (198 paths).
 
+## [Unreleased] - 2026-12-19
+
+### Added
+
+- Durable wait/signal support for automation runs: `waiting` and `cancelled`
+  run states, `automation_run_waits` and `automation_run_signals` tables
+  (forward-only migration), `POST …/automation-runs/:rid/wait`,
+  `POST …/signal` (idempotent by key), `POST …/cancel` and
+  `GET …/waits`. Waiting clears the lease and never consumes an attempt;
+  resuming keeps the attempt count unchanged.
+- Approval decision wake path: approve resumes the bound run without an attempt
+  burn, refuse terminates it as `approval_refused`, and expiry wakes the run
+  with an expired decision. The runner parks `approval_required` results
+  instead of failing/retrying, and passes the preserved checkpoint plus resume
+  result to the executor.
+- Deterministic fake-clock tests for idempotent/duplicate signals, unknown and
+  expired signals, approval approve/refuse/expiry, cancellation while waiting,
+  and SIGKILL/restart resume with zero duplicate side effects.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.

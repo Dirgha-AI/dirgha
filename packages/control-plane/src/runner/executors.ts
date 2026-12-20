@@ -9,7 +9,7 @@
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
-import type { RelayLegContext } from "./types.ts";
+import type { RelayLegContext, WaitResume } from "./types.ts";
 import { SshTransport, type RemoteCommandPolicy, type RemoteTarget } from "./transport.ts";
 import {
   buildCommandBrief,
@@ -47,6 +47,8 @@ export interface ExecutorInput {
   checkpoint: unknown;
   onCheckpoint: CheckpointCallback;
   signal?: AbortSignal;
+  /** Present when this attempt resumes a run that was parked on a wait. */
+  resume?: WaitResume | null;
   /** Present only when this run executes a relay leg. */
   relay?: RelayLegContext | null;
   /** Clean per-leg workspace directory created by the runner for relay legs. */

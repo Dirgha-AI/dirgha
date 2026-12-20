@@ -37,22 +37,35 @@ import {
   RUN_LEASE_DEFAULT_MS,
   RUN_LEASE_MAX_MS,
   RUN_LEASE_MIN_MS,
+  RUN_WAIT_MAX_MS,
+  RUN_WAIT_MIN_MS,
+  RunConflictError,
   RunValidationError,
+  SignalConflictError,
+  WaitNotFoundError,
+  WaitResolvedError,
   automationById,
   automationByIdUnscoped,
   automationDto,
   automationRunByIdInWorkspace,
   automationRunDto,
+  automationRunSignalDto,
+  automationRunWaitDto,
+  cancelAutomationRun,
   checkpointAutomationRun,
   claimAutomationRun,
   completeAutomationRun,
   countAutomations,
+  createAutomationRunWait,
+  deliverAutomationRunSignal,
   createAutomation,
   createAutomationRun,
   deleteAutomation,
   enqueueAutomationRunSideEffect,
   heartbeatAutomationRun,
   listAutomationRunEvents,
+  listAutomationRunSignals,
+  listAutomationRunWaits,
   listAutomationRuns,
   listAutomations,
   recordAutomationRunStep,
@@ -157,6 +170,12 @@ function mapDurableError(error: unknown): never {
   if (error instanceof LeaseConflictError) throw new ApiError(409, "lease_conflict", error.message);
   if (error instanceof CheckpointConflictError) throw new ApiError(409, "checkpoint_conflict", error.message);
   if (error instanceof CheckpointTooLargeError) throw new ApiError(400, "checkpoint_too_large", error.message);
+  if (error instanceof WaitNotFoundError) throw new ApiError(404, "wait_not_found", error.message);
+  if (error instanceof WaitResolvedError) {
+    throw new ApiError(409, "wait_resolved", error.message, { status: error.waitStatus });
+  }
+  if (error instanceof SignalConflictError) throw new ApiError(409, "signal_conflict", error.message);
+  if (error instanceof RunConflictError) throw new ApiError(409, "run_conflict", error.message);
   if (error instanceof IdempotencyInProgressError) {
     throw new ApiError(409, "idempotency_in_progress", error.message);
   }
@@ -584,5 +603,129 @@ export function registerAutomationRoutes(router: Router, _ctx: AppContext): void
     if (!run) throw notFound("Automation run not found");
     const events = listAutomationRunEvents(request.repo, workspaceId, run.id);
     return { body: { run: automationRunDto(run), events } };
+  });
+
+  // ── durable waits: park, signal, cancel and inspect ──────────────────────
+
+  router.post("/api/v1/workspaces/:wid/automation-runs/:rid/wait", async (request) => {
+    const identity = requireIdentity(request);
+    requireCsrf(request, identity);
+    const workspaceId = request.params.wid as string;
+    requireWorkspaceRole(request, identity, workspaceId, "approver");
+    const body = isRecord(request.body) ? request.body : {};
+    const leaseToken = requireString(body, "leaseToken", { maxLength: 512 });
+    const signal = optionalString(body, "signal");
+    const approvalId = optionalString(body, "approvalId");
+    const kindRaw = optionalString(body, "kind");
+    if (kindRaw !== undefined && kindRaw !== "signal" && kindRaw !== "approval") {
+      throw badRequest('Field "kind" must be "signal" or "approval"');
+    }
+    if (!signal && !approvalId) throw badRequest('Field "signal" or "approvalId" is required');
+    let expiresInMs: number | undefined;
+    if (body.expiresInMs !== undefined) {
+      const value = body.expiresInMs;
+      if (
+        typeof value !== "number" ||
+        !Number.isInteger(value) ||
+        value < RUN_WAIT_MIN_MS ||
+        value > RUN_WAIT_MAX_MS
+      ) {
+        throw badRequest(
+          `Field "expiresInMs" must be an integer between ${RUN_WAIT_MIN_MS} and ${RUN_WAIT_MAX_MS}`,
+        );
+      }
+      expiresInMs = value;
+    }
+    const result = durable(() =>
+      createAutomationRunWait(request.repo, workspaceId, request.params.rid as string, {
+        leaseToken,
+        ...(signal !== undefined ? { signal } : {}),
+        ...(approvalId !== undefined ? { approvalId } : {}),
+        ...(kindRaw !== undefined ? { kind: kindRaw as "signal" | "approval" } : {}),
+        ...(expiresInMs !== undefined ? { expiresInMs } : {}),
+        ...(body.payload !== undefined ? { payload: body.payload } : {}),
+        nowIso: request.now().toISOString(),
+      }),
+    );
+    return {
+      status: 201,
+      body: {
+        run: automationRunDto(result.run),
+        wait: automationRunWaitDto(result.wait),
+      },
+    };
+  });
+
+  router.post("/api/v1/workspaces/:wid/automation-runs/:rid/signal", async (request) => {
+    const identity = requireIdentity(request);
+    requireCsrf(request, identity);
+    const workspaceId = request.params.wid as string;
+    requireWorkspaceRole(request, identity, workspaceId, "approver");
+    const body = isRecord(request.body) ? request.body : {};
+    const signal = requireString(body, "signal", { maxLength: 200 });
+    const idempotencyKey = requireString(body, "idempotencyKey", { maxLength: 200 });
+    const result = durable(() =>
+      deliverAutomationRunSignal(request.repo, workspaceId, request.params.rid as string, {
+        signal,
+        idempotencyKey,
+        ...(body.payload !== undefined ? { payload: body.payload } : {}),
+        nowIso: request.now().toISOString(),
+      }),
+    );
+    if (result.outcome === "expired") {
+      throw new ApiError(409, "wait_expired", "The wait deadline has passed", {
+        runId: result.run.id,
+        waitId: result.wait.id,
+        status: result.wait.status,
+      });
+    }
+    return {
+      body: {
+        delivered: !result.duplicate && result.outcome === "resumed",
+        duplicate: result.duplicate,
+        outcome: result.outcome,
+        run: automationRunDto(result.run),
+        wait: automationRunWaitDto(result.wait),
+        signal: automationRunSignalDto(result.signal),
+      },
+    };
+  });
+
+  router.post("/api/v1/workspaces/:wid/automation-runs/:rid/cancel", async (request) => {
+    const identity = requireIdentity(request);
+    requireCsrf(request, identity);
+    const workspaceId = request.params.wid as string;
+    requireWorkspaceRole(request, identity, workspaceId, "approver");
+    const body = isRecord(request.body) ? request.body : {};
+    if (body.reason !== undefined && typeof body.reason !== "string") {
+      throw badRequest('Field "reason" must be a string');
+    }
+    const result = durable(() =>
+      cancelAutomationRun(request.repo, workspaceId, request.params.rid as string, {
+        ...(typeof body.reason === "string" ? { reason: body.reason } : {}),
+        nowIso: request.now().toISOString(),
+      }),
+    );
+    return {
+      body: {
+        run: automationRunDto(result.run),
+        wait: result.wait ? automationRunWaitDto(result.wait) : null,
+      },
+    };
+  });
+
+  router.get("/api/v1/workspaces/:wid/automation-runs/:rid/waits", async (request) => {
+    const identity = requireIdentity(request);
+    const workspaceId = request.params.wid as string;
+    requireWorkspaceRole(request, identity, workspaceId, "viewer");
+    const run = automationRunByIdInWorkspace(request.repo, workspaceId, request.params.rid as string);
+    if (!run) throw notFound("Automation run not found");
+    return {
+      body: {
+        run: automationRunDto(run),
+        waits: listAutomationRunWaits(request.repo, workspaceId, run.id).map(automationRunWaitDto),
+        signals: listAutomationRunSignals(request.repo, workspaceId, run.id).map(automationRunSignalDto),
+      },
+    };
   });
 }

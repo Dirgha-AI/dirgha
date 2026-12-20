@@ -1576,37 +1576,127 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX IF NOT EXISTS avatar_computers_avatar_idx
     ON avatar_computers(workspace_id, avatar_id, created_at);
   `,
+  `
+  -- Durable waits and signals for automation runs: a run can park in a
+  -- waiting state with a named signal or approval wait, resume without
+  -- consuming an attempt, and receive idempotent signals. The run table is
+  -- rebuilt because SQLite cannot widen a CHECK constraint in place; the
+  -- migration runner disables foreign keys with legacy ALTER semantics so
+  -- dependent tables keep pointing at the rebuilt table.
+  ALTER TABLE automation_runs RENAME TO automation_runs_legacy;
+
+  CREATE TABLE automation_runs (
+    id            TEXT PRIMARY KEY,
+    automation_id TEXT NOT NULL REFERENCES automations(id) ON DELETE CASCADE,
+    workspace_id  TEXT NOT NULL,
+    status        TEXT NOT NULL CHECK (status IN ('queued','running','waiting','succeeded','failed','skipped','cancelled')),
+    "trigger"     TEXT NOT NULL CHECK ("trigger" IN ('schedule','manual','webhook')),
+    run_id        TEXT,
+    error         TEXT,
+    created_at    TEXT NOT NULL,
+    started_at    TEXT,
+    finished_at   TEXT,
+    attempt       INTEGER NOT NULL DEFAULT 0,
+    max_attempts  INTEGER NOT NULL DEFAULT 3,
+    lease_owner   TEXT,
+    lease_token_hash TEXT,
+    lease_expires_at TEXT,
+    heartbeat_at  TEXT,
+    next_attempt_at TEXT,
+    checkpoint_json TEXT,
+    checkpoint_seq INTEGER NOT NULL DEFAULT 0,
+    updated_at    TEXT,
+    relay_leg_id  TEXT,
+    resume_without_attempt INTEGER NOT NULL DEFAULT 0,
+    wait_result_json TEXT
+  );
+
+  INSERT INTO automation_runs (
+    id, automation_id, workspace_id, status, "trigger", run_id, error,
+    created_at, started_at, finished_at, attempt, max_attempts, lease_owner,
+    lease_token_hash, lease_expires_at, heartbeat_at, next_attempt_at,
+    checkpoint_json, checkpoint_seq, updated_at, relay_leg_id
+  )
+  SELECT
+    id, automation_id, workspace_id, status, "trigger", run_id, error,
+    created_at, started_at, finished_at, attempt, max_attempts, lease_owner,
+    lease_token_hash, lease_expires_at, heartbeat_at, next_attempt_at,
+    checkpoint_json, checkpoint_seq, updated_at, relay_leg_id
+  FROM automation_runs_legacy;
+
+  DROP TABLE automation_runs_legacy;
+
+  CREATE INDEX IF NOT EXISTS automation_runs_workspace_created_idx ON automation_runs(workspace_id, created_at);
+  CREATE INDEX IF NOT EXISTS automation_runs_automation_created_idx ON automation_runs(automation_id, created_at);
+  CREATE INDEX IF NOT EXISTS automation_runs_claim_idx ON automation_runs(workspace_id, status, next_attempt_at);
+  CREATE INDEX IF NOT EXISTS automation_runs_relay_leg_idx ON automation_runs(workspace_id, relay_leg_id);
+
+  CREATE TABLE IF NOT EXISTS automation_run_waits (
+    id            TEXT PRIMARY KEY,
+    run_id        TEXT NOT NULL REFERENCES automation_runs(id) ON DELETE CASCADE,
+    workspace_id  TEXT NOT NULL,
+    signal        TEXT NOT NULL,
+    kind          TEXT NOT NULL DEFAULT 'signal' CHECK (kind IN ('signal','approval')),
+    approval_id   TEXT,
+    status        TEXT NOT NULL DEFAULT 'waiting' CHECK (status IN ('waiting','resumed','expired','cancelled','refused')),
+    resolution    TEXT,
+    payload_json  TEXT NOT NULL DEFAULT '{}',
+    result_json   TEXT,
+    expires_at    TEXT NOT NULL,
+    created_at    TEXT NOT NULL,
+    resolved_at   TEXT
+  );
+  CREATE INDEX IF NOT EXISTS automation_run_waits_run_idx ON automation_run_waits(run_id, created_at);
+  CREATE INDEX IF NOT EXISTS automation_run_waits_workspace_idx ON automation_run_waits(workspace_id, status);
+  CREATE INDEX IF NOT EXISTS automation_run_waits_expiry_idx ON automation_run_waits(status, expires_at);
+  CREATE INDEX IF NOT EXISTS automation_run_waits_approval_idx ON automation_run_waits(workspace_id, approval_id);
+  CREATE UNIQUE INDEX IF NOT EXISTS automation_run_waits_active_idx ON automation_run_waits(run_id) WHERE status = 'waiting';
+
+  CREATE TABLE IF NOT EXISTS automation_run_signals (
+    id              TEXT PRIMARY KEY,
+    workspace_id    TEXT NOT NULL,
+    run_id          TEXT NOT NULL REFERENCES automation_runs(id) ON DELETE CASCADE,
+    wait_id         TEXT NOT NULL REFERENCES automation_run_waits(id) ON DELETE CASCADE,
+    signal          TEXT NOT NULL,
+    idempotency_key TEXT NOT NULL,
+    payload_json    TEXT NOT NULL DEFAULT '{}',
+    outcome         TEXT NOT NULL CHECK (outcome IN ('resumed','terminated','expired')),
+    created_at      TEXT NOT NULL,
+    UNIQUE (workspace_id, idempotency_key)
+  );
+  CREATE INDEX IF NOT EXISTS automation_run_signals_run_idx ON automation_run_signals(run_id, created_at);
+  `,
 ];
 
 export function migrate(db: DatabaseSync): void {
   const row = db.prepare("PRAGMA user_version").get() as { user_version?: number } | undefined;
   const current = Number(row?.user_version ?? 0);
+  if (current >= MIGRATIONS.length) return;
   const fkRow = db.prepare("PRAGMA foreign_keys").get() as { foreign_keys?: number } | undefined;
   const fkWasOn = Number(fkRow?.foreign_keys ?? 0) === 1;
-  for (let version = current; version < MIGRATIONS.length; version += 1) {
-    const sql = MIGRATIONS[version] as string;
-    const foreignKeysOff = sql.startsWith("-- @foreign-keys-off");
-    if (foreignKeysOff) db.exec("PRAGMA foreign_keys = OFF");
-    db.exec("BEGIN");
-    try {
-      db.exec(sql);
-      if (foreignKeysOff) {
+  // Table-rebuild migrations rename and drop tables; foreign keys must be off
+  // outside the transaction and legacy ALTER semantics keep dependent tables
+  // pointing at the final table name. `PRAGMA foreign_key_check` guards commit.
+  if (fkWasOn) db.exec("PRAGMA foreign_keys = OFF");
+  db.exec("PRAGMA legacy_alter_table = ON");
+  try {
+    for (let version = current; version < MIGRATIONS.length; version += 1) {
+      db.exec("BEGIN");
+      try {
+        db.exec(MIGRATIONS[version] as string);
         const violations = db.prepare("PRAGMA foreign_key_check").all();
         if (violations.length > 0) {
-          throw new Error(`Migration ${version + 1} left ${violations.length} foreign key violation(s)`);
+          throw new Error(`migration ${version + 1} failed foreign_key_check`);
         }
-      }
-      db.exec(`PRAGMA user_version = ${version + 1}`);
-      db.exec("COMMIT");
-    } catch (error) {
-      try {
+        db.exec(`PRAGMA user_version = ${version + 1}`);
+        db.exec("COMMIT");
+      } catch (error) {
         db.exec("ROLLBACK");
-      } catch {
-        // transaction already closed
+        throw error;
       }
-      throw error;
-    } finally {
-      if (foreignKeysOff) db.exec(`PRAGMA foreign_keys = ${fkWasOn ? "ON" : "OFF"}`);
     }
+  } finally {
+    db.exec("PRAGMA legacy_alter_table = OFF");
+    if (fkWasOn) db.exec("PRAGMA foreign_keys = ON");
   }
 }

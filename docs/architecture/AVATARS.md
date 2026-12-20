@@ -103,8 +103,11 @@ second decision never applies it.
 Automations accept and return `avatarId` (or `null`). Binding a routine to an
 Avatar lets the runner load that Avatar's instructions and model for the run,
 update its working/idle status, and write a short memory note when a run
-succeeds with output. Approval-required outcomes are checkpointed as waiting
-work and retried with backoff by the durable lease engine.
+succeeds with output. Approval-required outcomes park the run in the durable
+`waiting` state on a named signal or approval id (deadline recorded in
+`automation_run_waits`) without consuming an attempt; approve resumes the run,
+refuse terminates it as `approval_refused`, and expiry wakes the run so the
+executor fails closed.
 
 ## Durable runner
 
@@ -116,9 +119,11 @@ The runner (`packages/control-plane/src/runner/`) is a lease-fenced worker:
    token and loads the automation and, when bound, the Avatar.
 3. Marks a bound Avatar `working`, executes through the configured executor,
    checkpoints progress and beats the lease while running.
-4. Completes `succeeded`, retryable `failed` (including `approval_required`
-   waits), or terminal `failed`; best-effort memory write-back on success.
-5. Marks the Avatar `idle` and heartbeats the runner `online`.
+4. Completes `succeeded`, retryable or terminal `failed`, or parks the run in
+   durable `waiting` for an `approval_required` outcome (no attempt burn);
+   best-effort memory write-back on success.
+5. Marks the Avatar `idle` and heartbeats the runner `online`. Resumed waits
+   pass the signal/approval result and preserved checkpoint to the executor.
 
 Executors in `runner/executors.ts` are pluggable: `CommandExecutor` runs a
 headless command with the prompt on stdin/arg, `HttpExecutor` calls an
