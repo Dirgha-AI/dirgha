@@ -10,7 +10,13 @@
  * seatbelt) share the host kernel and are NOT VM-grade isolation.
  */
 
-export type SandboxPlatform = 'macos' | 'linux' | 'linux-bwrap' | 'windows' | 'noop';
+export type SandboxPlatform =
+  | 'macos'
+  | 'linux'
+  | 'linux-bwrap'
+  | 'windows'
+  | 'container'
+  | 'noop';
 
 /** Containment tiers exposed by the v2 capability matrix. */
 export type SandboxTier =
@@ -18,7 +24,8 @@ export type SandboxTier =
   | 'bwrap'
   | 'seatbelt'
   | 'landlock-stub'
-  | 'windows-unavailable';
+  | 'windows-unavailable'
+  | 'container';
 
 export const SANDBOX_TIERS: readonly SandboxTier[] = [
   'off',
@@ -26,6 +33,7 @@ export const SANDBOX_TIERS: readonly SandboxTier[] = [
   'seatbelt',
   'landlock-stub',
   'windows-unavailable',
+  'container',
 ];
 
 /** What a sandbox tier can enforce. False means "not provided", never "maybe". */
@@ -90,6 +98,14 @@ export const SANDBOX_CAPABILITY_MATRIX: Record<SandboxTier, SandboxCapabilities>
     seccomp: false,
     snapshot: false,
   },
+  container: {
+    fsIsolation: true,
+    networkDeny: true,
+    pidsCap: true,
+    memoryCap: true,
+    seccomp: false,
+    snapshot: false,
+  },
 };
 
 export interface SandboxDescriptor {
@@ -142,6 +158,7 @@ export function isKnownSandboxPlatform(value: unknown): value is SandboxPlatform
     value === 'linux' ||
     value === 'linux-bwrap' ||
     value === 'windows' ||
+    value === 'container' ||
     value === 'noop'
   );
 }
@@ -169,6 +186,8 @@ export function adapterTier(adapter: SandboxAdapter): SandboxTier {
       return 'landlock-stub';
     case 'windows':
       return 'windows-unavailable';
+    case 'container':
+      return 'container';
     case 'noop':
       return 'off';
   }

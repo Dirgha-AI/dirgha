@@ -14,6 +14,7 @@ import {
   type SandboxTier,
 } from './iface.js';
 import { BwrapSandbox } from './bwrap.js';
+import { ContainerSandbox } from './container.js';
 import { LandlockSandbox } from './landlock.js';
 import { NoopSandbox } from './noop.js';
 import { SeatbeltSandbox } from './seatbelt.js';
@@ -71,6 +72,8 @@ export function sandboxAdapterForTier(tier: SandboxTier): SandboxAdapter {
       return new LandlockSandbox();
     case 'windows-unavailable':
       return new WindowsSandbox();
+    case 'container':
+      return new ContainerSandbox();
     default:
       throw new Error(`Unknown sandbox tier: ${String(tier)}`);
   }

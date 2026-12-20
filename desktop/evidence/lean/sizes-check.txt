@@ -1,0 +1,8 @@
+js+css gz bytes 1455749
+LocalMonacoEditor LocalMonacoEditor-C-YzsxWP.js 2522682 639279 624.3 KB 41.2% total
+tokens tokens-BFX1f7TU.js 1251776 372281 363.6 KB 24.0% total
+editor.worker editor.worker-CNAXFOzz.js 281032 85731 83.7 KB 5.5% total
+ManagementWorkspace ManagementWorkspace-2KcZiLiT.js 335021 83141 81.2 KB 5.4% total
+xterm xterm-2Ri7-2Zo.js 330721 81914 80.0 KB 5.3% total
+SidePane SidePane-Ap3oO5NN.js 229832 69433 67.8 KB 4.5% total
+monaco basic-language split chunks: 9 raw 31030 gz 11972 11.69 KB

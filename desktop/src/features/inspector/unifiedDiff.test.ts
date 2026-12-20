@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { ChangeData } from "react-diff-view";
 
 import type { DiffHunk, DiffLine, FileDiff } from "../../generated/app-server";
 import {
@@ -97,7 +98,7 @@ describe("unifiedDiff", () => {
     expect(first?.newStart).toBe(3);
     expect(first?.newLines).toBe(7);
     expect(first?.content).toContain("function example()");
-    expect(first?.changes.map((change) => change.type)).toEqual([
+    expect(first?.changes.map((change: ChangeData) => change.type)).toEqual([
       "normal",
       "normal",
       "normal",
@@ -108,7 +109,7 @@ describe("unifiedDiff", () => {
       "normal",
     ]);
     const second = parsed?.hunks[1];
-    expect(second?.changes.map((change) => change.type)).toEqual([
+    expect(second?.changes.map((change: ChangeData) => change.type)).toEqual([
       "normal",
       "insert",
     ]);
@@ -192,18 +193,30 @@ describe("unifiedDiff", () => {
     const expanded = expandContext(file, NEW, OLD, 10);
     expect(expanded).not.toBeNull();
     const changes = expanded?.hunks[0]?.changes ?? [];
-    expect(changes.some((change) => change.type === "normal" && change.content === "line 1")).toBe(
-      true,
-    );
-    expect(changes.some((change) => change.type === "normal" && change.content === "line 12")).toBe(
-      true,
-    );
-    expect(changes.some((change) => change.type === "delete" && change.content === "line 6")).toBe(
-      true,
-    );
-    expect(changes.some((change) => change.type === "insert" && change.content === "LINE 6")).toBe(
-      true,
-    );
+    expect(
+      changes.some(
+        (change: ChangeData) =>
+          change.type === "normal" && change.content === "line 1",
+      ),
+    ).toBe(true);
+    expect(
+      changes.some(
+        (change: ChangeData) =>
+          change.type === "normal" && change.content === "line 12",
+      ),
+    ).toBe(true);
+    expect(
+      changes.some(
+        (change: ChangeData) =>
+          change.type === "delete" && change.content === "line 6",
+      ),
+    ).toBe(true);
+    expect(
+      changes.some(
+        (change: ChangeData) =>
+          change.type === "insert" && change.content === "LINE 6",
+      ),
+    ).toBe(true);
 
     const capped = expandContext(file, NEW, OLD, 500);
     const cappedHunk = capped?.hunks[0];
@@ -226,7 +239,8 @@ describe("unifiedDiff", () => {
     expect(key).toBe("D6");
     expect(
       parsed!.hunks[0]?.changes.some(
-        (change) => "lineNumber" in change && change.lineNumber === 6,
+        (change: ChangeData) =>
+          "lineNumber" in change && change.lineNumber === 6,
       ),
     ).toBe(true);
   });

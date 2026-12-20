@@ -151,13 +151,32 @@ function gatedStep(payload: Item["payload"]): Item {
   };
 }
 
+/**
+ * The review surface lists one section per changed file, so "Open in editor"
+ * appears once per file: the query must be scoped to the section for the path
+ * under test, or it matches several files' actions.
+ */
+async function clickOpenInEditor(path: string) {
+  const section = await waitFor(() => {
+    const found = document.querySelector<HTMLElement>(
+      `[data-file-path="${path}"]`,
+    );
+    expect(found).not.toBeNull();
+    return found as HTMLElement;
+  }, { timeout: 15000 });
+  fireEvent.click(
+    within(section).getByRole("button", { name: "Open in editor" }),
+  );
+}
+
 describe("Inspector", () => {
   it("keeps an unsaved draft in its own tab when another change opens", async () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     const { request, runtime } = workbenchRuntime();
     render(<TestInspector runtime={runtime} />);
 
-    fireEvent.click(await screen.findByRole("button", { name: /main\.ts/ }));
+    const filesTree = await screen.findByLabelText("Workspace files");
+    fireEvent.click(within(filesTree).getByRole("button", { name: "main.ts" }));
     const editor = (await screen.findByLabelText(
       "File editor",
     )) as HTMLTextAreaElement;
@@ -166,9 +185,7 @@ describe("Inspector", () => {
 
     // The open file itself: back to its tab and draft.
     fireEvent.click(screen.getByRole("tab", { name: /changes/ }));
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Open in editor" }),
-    );
+    await clickOpenInEditor("main.ts");
     expect(
       ((await screen.findByLabelText("File editor")) as HTMLTextAreaElement)
         .value,
@@ -177,10 +194,7 @@ describe("Inspector", () => {
 
     // Another file opens its own tab and leaves the first draft intact.
     fireEvent.click(screen.getByRole("tab", { name: /changes/ }));
-    fireEvent.click(await screen.findByRole("button", { name: /other\.ts/ }));
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Open in editor" }),
-    );
+    await clickOpenInEditor("other.ts");
     await waitFor(() =>
       expect(
         ((screen.getByLabelText("File editor")) as HTMLTextAreaElement).value,
@@ -220,7 +234,8 @@ describe("Inspector", () => {
   it("opens inline chat from the file editor and dismisses it with Escape", async () => {
     const { runtime } = workbenchRuntime();
     render(<TestInspector runtime={runtime} />);
-    fireEvent.click(await screen.findByRole("button", { name: /main\.ts/ }));
+    const filesTree = await screen.findByLabelText("Workspace files");
+    fireEvent.click(within(filesTree).getByRole("button", { name: "main.ts" }));
     const editor = await screen.findByLabelText("File editor");
     editor.focus();
     fireEvent.keyDown(editor, { key: "k", ctrlKey: true });

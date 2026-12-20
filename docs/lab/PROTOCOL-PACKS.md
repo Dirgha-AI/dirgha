@@ -145,6 +145,13 @@ must:
 6. Require a separate explicit action and approval before any external upload,
    registration, or publication. This package does not implement that action.
 
+## Signed, versioned packs
+
+Signed envelopes (`dirgha.lab.protocol-pack-signed/1`) bind the canonical
+manifest hash and version metadata with Ed25519. See
+[`PROTOCOLS.md`](PROTOCOLS.md) for `signProtocolPack`,
+`verifySignedProtocolPack`, and fail-closed tamper diagnostics.
+
 ## Licensing, review, and safety boundaries
 
 A passing automated review establishes only that the manifest is structurally

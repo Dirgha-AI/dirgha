@@ -318,7 +318,7 @@ impl LspHost {
                             status.signal()
                         };
                         #[cfg(not(unix))]
-                        let signal = None;
+                        let signal: Option<i32> = None;
                         (status.code(), signal)
                     }
                     None => (None, None),

@@ -10,7 +10,7 @@
 import type {
   NotificationCenterAction,
   NotificationEntry,
-} from "../notificationCenter";
+} from "../notificationCenter.logic";
 import type { NotificationCategory } from "../types";
 
 /** Below this width the inbox collapses to one compact column. */

@@ -20,7 +20,7 @@ import {
   sessionTreeIndent,
   statusTone,
   type SessionStatusTone,
-} from "./sessionTree";
+} from "./sessionTree.logic";
 import {
   collapseSessionBranch,
   expandSessionBranch,

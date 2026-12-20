@@ -6,6 +6,7 @@ import type { ClientRuntime } from "../../rpc/contracts";
 import { AutomationsPage } from "../automations/AutomationsPage";
 import { SkillsPage } from "../extensions/SkillsPage";
 import { ExtensionsManagerPage } from "../extensions/manager/ExtensionsManagerPage";
+import { MarketplacePanel } from "../extensions/marketplace";
 import { PluginsPage } from "../plugins/PluginsPage";
 import { McpPage } from "../mcp/McpPage";
 import { AgentPanelPage } from "../agents/AgentPanelPage";
@@ -73,7 +74,12 @@ export function ManagementWorkspace({
     return <PluginsPage runtime={runtime} />;
   }
   if (destination === "extensions") {
-    return <ExtensionsManagerPage runtime={runtime} />;
+    return (
+      <>
+        <ExtensionsManagerPage runtime={runtime} />
+        <MarketplacePanel />
+      </>
+    );
   }
   if (destination === "agents") {
     return <AgentPanelPage onOpenReview={onOpenReview} />;

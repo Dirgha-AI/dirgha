@@ -38,6 +38,10 @@ export interface RunBudgetCaps {
   maxSandboxCalls?: number;
   /** Cumulative sandbox execution time in milliseconds. */
   maxSandboxMs?: number;
+  /** Model steps executed by the loop (enforced by the kernel loop caps). */
+  maxSteps?: number;
+  /** Wall-clock milliseconds since the loop started (kernel loop caps). */
+  maxWallClockMs?: number;
 }
 
 export interface BudgetViolation {

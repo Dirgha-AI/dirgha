@@ -168,10 +168,9 @@ export function createPushController(options: PushControllerOptions): PushContro
       return unavailable("push permission unavailable");
     }
 
-    let channels: PushChannelId[] = [];
-    if (platform === "android") {
-      channels = await setupAndroidChannels(adapter, platform);
-    }
+    // Channel setup owns the platform decision (it is a no-op off Android);
+    // the controller itself never branches on platform identity.
+    const channels = await setupAndroidChannels(adapter, platform);
 
     if (permission !== "granted") {
       const denied = permission === "denied";

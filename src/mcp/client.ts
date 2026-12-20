@@ -8,6 +8,8 @@ import { Transport } from "./transport.js";
 
 export interface McpClient {
   initialize(): Promise<InitializeResult>;
+  /** Subscribe to server-initiated notifications (CLI-36). Returns an unsubscribe fn. */
+  onNotification?(handler: (event: { method: string; params?: unknown }) => void): () => void;
   listTools(): Promise<McpTool[]>;
   callTool(name: string, arguments_: unknown): Promise<McpToolCallResult>;
   listResources(): Promise<McpResource[]>;
@@ -91,6 +93,9 @@ export class DefaultMcpClient implements McpClient {
     }
   >();
   private requestTimeoutMs: number;
+  private notificationHandlers: Array<
+    (event: { method: string; params?: unknown }) => void
+  > = [];
 
   constructor(
     private transport: Transport,
@@ -103,6 +108,22 @@ export class DefaultMcpClient implements McpClient {
       opts.requestTimeoutMs ?? DEFAULT_MCP_REQUEST_TIMEOUT_MS;
     this.transport.onMessage((msg) => this.handle(msg));
     this.transport.onClose?.(() => this.failPending("transport closed"));
+  }
+
+  /**
+   * Subscribe to server-initiated notifications. Any message that is a
+   * well-formed JSON-RPC notification (jsonrpc 2.0, string method, no id) is
+   * fanned out here in arrival order. Returns an unsubscribe function.
+   */
+  onNotification(
+    handler: (event: { method: string; params?: unknown }) => void,
+  ): () => void {
+    this.notificationHandlers.push(handler);
+    return () => {
+      this.notificationHandlers = this.notificationHandlers.filter(
+        (h) => h !== handler,
+      );
+    };
   }
 
   private failPending(reason: string): void {
@@ -189,6 +210,18 @@ export class DefaultMcpClient implements McpClient {
   }
 
   private handle(raw: unknown): void {
+    if (isNotification(raw)) {
+      const event = { method: raw.method, params: raw.params };
+      for (const handler of this.notificationHandlers) {
+        try {
+          handler(event);
+        } catch {
+          // A subscriber throwing must not break the transport read loop or
+          // starve other subscribers; skip just this handler.
+        }
+      }
+      return;
+    }
     if (!isResponse(raw)) return;
     const pending = this.pending.get(raw.id);
     if (!pending) return;
@@ -198,6 +231,23 @@ export class DefaultMcpClient implements McpClient {
       pending.reject(new Error(`${raw.error.code}: ${raw.error.message}`));
     else pending.resolve(raw.result);
   }
+}
+
+interface JsonRpcNotification {
+  jsonrpc: "2.0";
+  method: string;
+  params?: unknown;
+}
+
+function isNotification(v: unknown): v is JsonRpcNotification {
+  if (typeof v !== "object" || v === null) return false;
+  const msg = v as { jsonrpc?: unknown; method?: unknown; id?: unknown };
+  return (
+    msg.jsonrpc === "2.0" &&
+    typeof msg.method === "string" &&
+    msg.method.length > 0 &&
+    msg.id === undefined
+  );
 }
 
 function isResponse(v: unknown): v is JsonRpcResponse {

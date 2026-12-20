@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="desktop-width-matrix" tests="15" failures="0" errors="0">
+  <testsuite name="desktop DOM @ 320px" tests="5" failures="0" errors="0" time="0.674">
+    <testcase classname="desktop-dom-320" name="desktop DOM at 320px &gt; runs at a matrix width" time="0.009" />
+    <testcase classname="desktop-dom-320" name="desktop DOM at 320px &gt; resolves the narrow and floating media queries for this width" time="0.054" />
+    <testcase classname="desktop-dom-320" name="desktop DOM at 320px &gt; keeps the navigation drawer available only on narrow windows" time="0.013" />
+    <testcase classname="desktop-dom-320" name="desktop DOM at 320px &gt; keeps both onboarding launch paths reachable" time="0.521" />
+    <testcase classname="desktop-dom-320" name="desktop DOM at 320px &gt; keeps checklist progress and skip reachable" time="0.077" />
+  </testsuite>
+  <testsuite name="desktop DOM @ 768px" tests="5" failures="0" errors="0" time="0.431">
+    <testcase classname="desktop-dom-768" name="desktop DOM at 768px &gt; runs at a matrix width" time="0.012" />
+    <testcase classname="desktop-dom-768" name="desktop DOM at 768px &gt; resolves the narrow and floating media queries for this width" time="0.060" />
+    <testcase classname="desktop-dom-768" name="desktop DOM at 768px &gt; keeps the navigation drawer available only on narrow windows" time="0.016" />
+    <testcase classname="desktop-dom-768" name="desktop DOM at 768px &gt; keeps both onboarding launch paths reachable" time="0.267" />
+    <testcase classname="desktop-dom-768" name="desktop DOM at 768px &gt; keeps checklist progress and skip reachable" time="0.074" />
+  </testsuite>
+  <testsuite name="desktop DOM @ 1440px" tests="5" failures="0" errors="0" time="1.387">
+    <testcase classname="desktop-dom-1440" name="desktop DOM at 1440px &gt; runs at a matrix width" time="0.013" />
+    <testcase classname="desktop-dom-1440" name="desktop DOM at 1440px &gt; resolves the narrow and floating media queries for this width" time="0.185" />
+    <testcase classname="desktop-dom-1440" name="desktop DOM at 1440px &gt; keeps the navigation drawer available only on narrow windows" time="0.057" />
+    <testcase classname="desktop-dom-1440" name="desktop DOM at 1440px &gt; keeps both onboarding launch paths reachable" time="0.959" />
+    <testcase classname="desktop-dom-1440" name="desktop DOM at 1440px &gt; keeps checklist progress and skip reachable" time="0.172" />
+  </testsuite>
+</testsuites>

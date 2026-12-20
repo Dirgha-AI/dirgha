@@ -164,17 +164,20 @@ const SECTION_SEARCH_META: Record<SettingsSectionId, SectionSearchMeta> = {
   },
   keybindings: {
     description:
-      "Rebind keyboard shortcuts, detect conflicts, and persist the keymap.",
+      "Keyboard shortcuts for navigation, Sessions, and view commands; change, reset, or clear each chord.",
     keywords: [
       "keybindings",
-      "keyboard",
+      "keyboard shortcuts",
       "shortcuts",
       "hotkeys",
-      "keymap",
       "chords",
+      "commands",
+      "command palette",
+      "key map",
+      "keymap",
       "conflicts",
     ],
-    keys: ["keybindings"],
+    keys: ["keybindings.map"],
   },
   "identity-access": {
     description:

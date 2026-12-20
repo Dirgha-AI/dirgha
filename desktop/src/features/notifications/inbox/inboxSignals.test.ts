@@ -6,7 +6,7 @@ import {
   MAX_CENTER_ENTRIES,
   notificationCenterReducer,
   type NotificationEntry,
-} from "../notificationCenter";
+} from "../notificationCenter.logic";
 import { DEFAULT_NOTIFICATION_PREFS, type NotificationPrefs } from "../prefs";
 import {
   eventToInboxEntry,

@@ -1,0 +1,61 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-20T12:04:22.786Z",
+  "platform": "win32 x64",
+  "node": "v24.12.0",
+  "launch": {
+    "source": "development fallback (--python python -m app_server)",
+    "command": "C:\\Users\\ABC\\AppData\\Roaming\\uv\\python\\cpython-3.12.6-windows-x86_64-none\\python.exe -m app_server",
+    "program": "C:\\Users\\ABC\\AppData\\Roaming\\uv\\python\\cpython-3.12.6-windows-x86_64-none\\python.exe",
+    "args": [
+      "-m",
+      "app_server"
+    ],
+    "cwd": "D:\\Programs\\Capy\\workspace\\worktrees\\avatars-w3-integration"
+  },
+  "sidecar": {
+    "appServerPackagePresent": true,
+    "sourceVirtualenvPresent": false,
+    "sidecarBuildPresent": false,
+    "fallbackUsed": true,
+    "note": "sidecar build and source virtualenv are absent; measuring the source package with C:\\Users\\ABC\\AppData\\Roaming\\uv\\python\\cpython-3.12.6-windows-x86_64-none\\python.exe  (Python 3.12)"
+  },
+  "initializeRequest": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "initialize",
+    "params": {
+      "protocolVersion": "1.0",
+      "clientInfo": {
+        "name": "sidecar-start-measure",
+        "version": "0.1.0",
+        "surface": "desktop"
+      }
+    }
+  },
+  "runs": {
+    "requested": 1,
+    "completed": 0,
+    "failed": 1
+  },
+  "summary": {
+    "spawnToFirstByteMs": null,
+    "initializeRoundTripMs": null,
+    "spawnToInitializeResponseMs": null,
+    "peakRssMb": null,
+    "rssAtReadyMb": null
+  },
+  "perRun": [
+    {
+      "index": 1,
+      "ok": false,
+      "peakRssMb": 21.5,
+      "exit": {
+        "code": 1,
+        "signal": null
+      },
+      "reason": "process exited before answering initialize (code 1, signal none)",
+      "stderrTail": "Traceback (most recent call last):\r\n  File \"<frozen runpy>\", line 198, in _run_module_as_main\r\n  File \"<frozen runpy>\", line 88, in _run_code\r\n  File \"D:\\Programs\\Capy\\workspace\\worktrees\\avatars-w3-integration\\app_server\\__main__.py\", line 6, in <module>\r\n    raise SystemExit(main())\r\n                     ^^^^^^\r\n  File \"D:\\Programs\\Capy\\workspace\\worktrees\\avatars-w3-integration\\app_server\\server.py\", line 616, in main\r\n    server.serve()\r\n  File \"D:\\Programs\\Capy\\workspace\\worktrees\\avatars-w3-integration\\app_server\\server.py\", line 550, in serve\r\n    self._serve_upstream(input)\r\n  File \"D:\\Programs\\Capy\\workspace\\worktrees\\avatars-w3-integration\\app_server\\server.py\", line 587, in _serve_upstream\r\n    peer = runtime.connect(send, self._dispatch)\r\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\r\n  File \"D:\\Programs\\Capy\\workspace\\worktrees\\avatars-w3-integration\\app_server\\upstream.py\", line 144, in connect\r\n    self._load()\r\n  File \"D:\\Programs\\Capy\\workspace\\worktrees\\avatars-w3-integration\\app_server\\upstream.py\", line 83, in _load\r\n    from app_server._upstream.app_server.connection import ConnectionState\r\n  File \"D:\\Programs\\Capy\\workspace\\worktrees\\avatars-w3-integration\\app_server\\_upstream\\app_server\\connection.py\", line 7, in <module>\r\n    from app_server._upstream.core.application.event_service import EventBroker\r\n  File \"D:\\Programs\\Capy\\workspace\\worktrees\\avatars-w3-integration\\app_server\\_upstream\\core\\application\\__init__.py\", line 3, in <module>\r\n    from app_server._upstream.core.application.application import DeepCodeApplication\r\n  File \"D:\\Programs\\Capy\\workspace\\worktrees\\avatars-w3-integration\\app_server\\_upstream\\core\\application\\application.py\", line 9, in <module>\r\n    from app_server._upstream.core.application.agent_adapter import (\r\n  File \"D:\\Programs\\Capy\\workspace\\worktrees\\avatars-w3-integration\\app_server\\_upstream\\core\\application\\agent_adapter.py\", line 9, in <module>\r\n    from app_server._upstream.core.agent_presets import AgentPresetSnapshot\r\n  File \"D:\\Programs\\Capy\\workspace\\worktrees\\avatars-w3-integration\\app_server\\_upstream\\core\\agent_presets\\__init__.py\", line 45, in <module>\r\n    from app_server._upstream.core.config import deepcode_home\r\n  File \"D:\\Programs\\Capy\\workspace\\worktrees\\avatars-w3-integration\\app_server\\_upstream\\core\\config.py\", line 39, in <module>\r\n    from loguru import logger\r\nModuleNotFoundError: No module named 'loguru'"
+    }
+  ]
+}

@@ -50,7 +50,7 @@ import {
   evaluatePlanGate,
   isPlanModeTurn,
   type PlanGateDecision,
-} from "../plan/planReview";
+} from "../plan/planReview.logic";
 import { usePlanReview } from "../plan/usePlanReview";
 import {
   activityLabel,

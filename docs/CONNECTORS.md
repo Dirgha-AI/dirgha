@@ -90,6 +90,7 @@ never stored in events or run journals, only a SHA-256 `payloadDigest`.
 }
 ```
 
+<!-- evidence: packages/control-plane/test/connector-event-triggers.test.ts -->
 Supported internal event types:
 
 - GitLab: `merge_request.opened`, `merge_request.merged`, `issue.created`,

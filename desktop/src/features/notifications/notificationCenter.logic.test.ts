@@ -9,7 +9,7 @@ import {
   unreadCounts,
   type NotificationCenterState,
   type NotificationEntry,
-} from "./notificationCenter";
+} from "./notificationCenter.logic";
 
 function entry(id: string, patch: Partial<NotificationEntry> = {}): NotificationEntry {
   return {

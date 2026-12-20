@@ -60,6 +60,22 @@ test("platform-specific config blocks are violations", () => {
   assert.ok(checkBundleContract(input).violations.includes("platform-override:android"));
 });
 
+test("native hardening blocks are allowed; bundle-forking platform blocks are not", () => {
+  const hardened = realInput();
+  hardened.capacitorConfig = {
+    ...realConfig(),
+    android: { allowMixedContent: false, webContentsDebuggingEnabled: false },
+  };
+  assert.deepEqual(checkBundleContract(hardened).violations, []);
+
+  const forkedServer = realInput();
+  forkedServer.capacitorConfig = {
+    ...realConfig(),
+    ios: { server: { url: "https://dirgha.ai/app" } },
+  };
+  assert.ok(checkBundleContract(forkedServer).violations.includes("platform-override:ios"));
+});
+
 test("a divergent or missing entry is a violation", () => {
   const divergent = realInput();
   divergent.entry = { android: "www/index.html", ios: "ios/www/index.html", exists: true };

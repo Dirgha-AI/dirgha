@@ -1,0 +1,18 @@
+{
+ "xterm-5JeTYoGi.js": {
+  "total": 330614,
+  "fileBytes": 330764,
+  "bySource": [
+   [
+    "../../../../node_modules/@xterm/xterm/lib/xterm.mjs",
+    330614
+   ]
+  ],
+  "byPkg": [
+   [
+    "@xterm/xterm",
+    330614
+   ]
+  ]
+ }
+}

@@ -13,6 +13,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { builtinSlashCommands } from "../index.js";
+import { builtinSlashCommandManifest } from "../manifest.js";
 import { helpCommand } from "../help.js";
 import { CORE_REPL_HELP, renderCoreReplHelp } from "../core-help.js";
 import {
@@ -48,7 +49,9 @@ describe("CLI-09 slash registry evidence", () => {
       .sort();
     expect(files.length).toBeGreaterThan(20);
 
-    const registered = new Set(builtinSlashCommands);
+    // Entries are lazy wrappers, so compare by command name rather than
+    // object identity: every command exported by a module must be registered.
+    const registered = new Set(builtinSlashCommands.map((c) => c.name));
     const orphans: string[] = [];
     const discovered: string[] = [];
     for (const file of files) {
@@ -59,11 +62,20 @@ describe("CLI-09 slash registry evidence", () => {
       for (const [exportName, value] of Object.entries(mod)) {
         if (!looksLikeCommand(value)) continue;
         discovered.push(`${file}#${exportName}=/${value.name}`);
-        if (!registered.has(value)) orphans.push(`${file}#${exportName}=/${value.name}`);
+        if (!registered.has(value.name)) orphans.push(`${file}#${exportName}=/${value.name}`);
       }
     }
     expect(orphans).toEqual([]);
     expect(discovered.length).toBeGreaterThan(20);
+  });
+
+  it("lazy manifest metadata matches the command modules", async () => {
+    for (const entry of builtinSlashCommandManifest) {
+      const cmd = await entry.load();
+      expect(cmd.name, `manifest entry ${entry.name}`).toBe(entry.name);
+      expect(cmd.description, `manifest entry ${entry.name}`).toBe(entry.description);
+      expect(cmd.aliases ?? [], `manifest entry ${entry.name}`).toEqual(entry.aliases ?? []);
+    }
   });
 
   it("has unique names, unique aliases, no alias shadowing a name", () => {

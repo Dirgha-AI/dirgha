@@ -11,7 +11,7 @@ import type { Approval, Thread } from "../../generated/app-server";
 import {
   approvalEntry,
   type NotificationEntry,
-} from "./notificationCenter";
+} from "./notificationCenter.logic";
 import {
   shouldDeliver,
   type DeliverySuppression,

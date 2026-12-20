@@ -11,19 +11,21 @@ this branch, not a promise about future trees.
 
 | Gate | Command | Status |
 |---|---|---|
-| Typecheck (TypeScript) | `npx tsc --noEmit -p tsconfig.json` | green (2026-12-19, UN11 branch) |
-| Docs truth pass | `node scripts/docs-truth.mjs` | green: 103 files, 0 unsupported claims (2026-12-19) |
-| Evidence index current | `node scripts/evidence-index.mjs --check` | green (2026-12-19) |
-| Module manifest backed | `node scripts/module-manifest-check.mjs` | green: 2 modules, docs + tests each (2026-12-19) |
-| Doc tooling tests | `node --test scripts/docs-truth.test.mjs scripts/evidence-index.test.mjs scripts/module-manifest-check.test.mjs` | green: 16 tests (2026-12-19) |
+| Typecheck (TypeScript) | `npx tsc --noEmit -p tsconfig.json` | green (2026-12-20, UN11 branch) |
+| Docs truth pass | `node scripts/docs-truth.mjs` | green: 200 files, 0 unsupported claims, 28 allowlisted (2026-12-20) |
+| Evidence index current | `node scripts/evidence-index.mjs --check` | green: 198 docs, 111 orphans (budget 111), 0 broken pointers (2026-12-20) |
+| Module manifest backed | `node scripts/module-manifest-check.mjs` | green: 2 modules, docs + tests each (2026-12-20) |
+| Doc tooling tests | `node --test scripts/docs-truth.test.mjs scripts/evidence-index.test.mjs scripts/module-manifest-check.test.mjs` | green: 22 tests (2026-12-20) |
+| Docs gates in CI | `npm run docs:gates` | wired: `docs-freeze` job in `.github/workflows/ci.yml` |
 | Offline test suite | `npm test` | not run in UN11 on this host; CI gate |
 | SBOM | `npm run sbom` and `npm run lab:sbom:check` | owner/CI gate |
 | Licence registers | `npm run licences:reference` plus the npm licence register in `docs/licences.md` | owner/CI gate |
 | No new surface area | review: no new module, brand, command or dependency without an owner decision | owner gate |
 
 The full suite and the packaging gates are listed for completeness because
-they need CI or a bigger host than the 2-core/8 GB worker that produced this
-file. The four local gates above are the ones this branch can prove.
+they need CI or a bigger host than the worker that produced this file. The
+docs gates above are combined in `npm run docs:gates` and run on every push
+and pull request; the remaining rows are owner or CI gates.
 
 ## What "no new surface" means
 
@@ -58,11 +60,14 @@ them explicitly when the text is not self-evident:
 
 ## Evidence pointers
 
-`docs/EVIDENCE-INDEX.md` maps each doc to the test files that reference it and
-the last commit that touched it. Docs without a test are listed as orphans;
-`docs/evidence-index.config.json` records which docs are records rather than
-feature docs and why. In a shallow clone the last-commit column is only as
-accurate as the available history.
+`docs/EVIDENCE-INDEX.md` maps each doc to the test files that reference it.
+Docs without a test are listed as orphans; `docs/evidence-index.config.json`
+records which docs are records rather than feature docs and why, and sets the
+orphan budget (`maxOrphans`): the count may fall but not grow. An evidence
+pointer that names a missing file or a non-test path fails `--check`, and
+examples inside code fences are ignored. `--with-commits` adds a last-commit
+column for local triage; it is not written to the index because commit SHAs
+change on every merge and would make the gate fail after each one.
 
 ## Owner actions (not automatable)
 

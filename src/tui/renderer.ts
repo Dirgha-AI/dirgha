@@ -71,6 +71,18 @@ export function renderStreamingEvents(opts: StreamRendererOptions = {}) {
       case 'error':
         write(style(theme.danger, `\n[error] ${event.message}\n`));
         return;
+      case 'loop_detected':
+        write(style(theme.danger, `\n[loop] ${event.pattern}: ${event.reason}\n`));
+        return;
+      case 'budget_exceeded':
+        write(style(theme.danger, `\n[budget] ${event.message}\n`));
+        return;
+      case 'checkpoint_saved':
+        write(style(theme.muted, `\n[checkpoint] ${event.checkpointId} (${event.reason}/${event.trigger})\n`));
+        return;
+      case 'escalation':
+        write(style(theme.danger, `\n[escalation] ${event.artifact.message}\n  ${event.artifact.resumeHint}\n`));
+        return;
       case 'turn_end':
         write('\n');
         return;

@@ -1,0 +1,236 @@
+total 1225436 mapped file tokens-CzXBbRNY.js
+
+ALL PACKAGES:
+   177910 14.52% react-dom
+   102680 8.38% src/app/i18n.ts
+    93925 7.66% src/features/settings
+    84990 6.94% prism-react-renderer
+    49159 4.01% src/features/execution
+    42684 3.48% src/features/navigation
+    42560 3.47% i18next
+    42517 3.47% src/features/thread
+    38405 3.13% src/features/controlplane
+    27308 2.23% micromark-core-commonmark
+    25338 2.07% lucide-react
+    19551 1.60% src/App.tsx
+    19261 1.57% src/app/workspace
+    18211 1.49% property-information
+    16731 1.37% src/app/settings
+    16421 1.34% src/features/goal
+    15626 1.28% src/features/notifications
+    13335 1.09% src/features/identity
+    12770 1.04% src/features/scope
+    11997 0.98% src/app/window
+    11759 0.96% src/features/plan
+    11400 0.93% mdast-util-to-markdown
+    11200 0.91% cmdk
+    10666 0.87% mdast-util-to-hast
+    10297 0.84% jsonc-parser
+    10041 0.82% mdast-util-from-markdown
+     9190 0.75% src/rpc/browserRuntime.ts
+     9111 0.74% micromark
+     9069 0.74% src/features/inspector
+     8629 0.70% src/features/extensions
+     8592 0.70% src/features/telemetry
+     7805 0.64% @radix-ui/utils
+     7773 0.63% react
+     7733 0.63% src/app/workspaceState.ts
+     7469 0.61% src/features/windows
+     7300 0.60% src/features/plugins
+     7278 0.59% src/app/importedTheme.ts
+     7237 0.59% src/features/recommendations
+     6923 0.56% @radix-ui/react-dismissable-layer
+     5988 0.49% src/features/shell
+     5883 0.48% src/features/onboarding
+     5807 0.47% hast-util-to-jsx-runtime
+     5689 0.46% src/features/workbench
+     5685 0.46% react-remove-scroll
+     5613 0.46% micromark-extension-gfm-table
+     5530 0.45% @radix-ui/react-focus-scope
+     5295 0.43% src/features/governance
+     5086 0.42% vfile
+     4923 0.40% react-i18next
+     4866 0.40% src/features/lanes
+     4449 0.36% @radix-ui/react-dialog
+     4078 0.33% unified
+     4034 0.33% micromark-extension-gfm-footnote
+     3969 0.32% src/features/wiki
+     3788 0.31% src/app/useWorkspaceController.ts
+     3746 0.31% micromark-extension-gfm-autolink-literal
+     3457 0.28% scheduler
+     3378 0.28% src/features/presets
+     3361 0.27% micromark-util-subtokenize
+     3222 0.26% @tauri-apps/api
+     2963 0.24% src/app/appearance.ts
+     2929 0.24% src/rpc/tauriRuntime.ts
+     2865 0.23% @radix-ui/react-presence
+     2839 0.23% @ungap/structured-clone
+     2663 0.22% react-markdown
+     2564 0.21% src/features/skills
+     2277 0.19% @radix-ui/react-slot
+     2097 0.17% mdast-util-gfm-autolink-literal
+     2024 0.17% src/app/interactiveTurnRouter.ts
+     1947 0.16% src/components/Dialog.tsx
+     1851 0.15% src/components/runtimeNoticeText.ts
+     1765 0.14% mdast-util-gfm-table
+     1691 0.14% @radix-ui/react-context
+     1644 0.13% mdast-util-gfm-footnote
+     1565 0.13% markdown-table
+     1547 0.13% micromark-extension-gfm-strikethrough
+     1539 0.13% react-remove-scroll-bar
+     1530 0.12% inline-style-parser
+     1508 0.12% src/rpc/errors.ts
+     1469 0.12% src/app/accessPreset.ts
+     1446 0.12% src/app/useDesktopUi.ts
+     1352 0.11% vfile-message
+     1333 0.11% @radix-ui/react-portal
+     1301 0.11% src/app/fontCandidates.ts
+     1237 0.10% @radix-ui/react-use-controllable-state
+     1224 0.10% src/app/liveText.ts
+     1170 0.10% mdast-util-find-and-replace
+     1152 0.09% src/app/replayThreadHistory.ts
+     1147 0.09% mdast-util-gfm-task-list-item
+     1142 0.09% use-sidecar
+     1129 0.09% extend
+     1083 0.09% src/app/startupTiming.ts
+     1079 0.09% src/components/RuntimeNotice.tsx
+     1076 0.09% src/app/threadEventStream.ts
+      916 0.07% src/components/dialogStack.ts
+      905 0.07% micromark-factory-destination
+      829 0.07% micromark-extension-gfm-task-list-item
+      824 0.07% unist-util-visit-parents
+      767 0.06% @radix-ui/react-focus-guards
+      757 0.06% unist-util-is
+      757 0.06% trough
+      743 0.06% tslib
+      735 0.06% src/app/reasoningPayload.ts
+      726 0.06% use-sync-external-store
+      702 0.06% react-style-singleton
+      699 0.06% @tauri-apps/plugin-dialog
+      660 0.05% style-to-js
+      654 0.05% src/components/ConfirmDialog.tsx
+      639 0.05% use-callback-ref
+      632 0.05% micromark-factory-label
+      624 0.05% src/app/useCommandKeybindings.ts
+      606 0.05% mdast-util-gfm-strikethrough
+      602 0.05% src/app/useAppearance.ts
+      597 0.05% src/app/useComposerCommands.ts
+      596 0.05% micromark-factory-title
+      519 0.04% @radix-ui/react-primitive
+      484 0.04% mdast-util-to-string
+      484 0.04% micromark-util-sanitize-uri
+      483 0.04% src/app/composerBehavior.ts
+      471 0.04% @radix-ui/react-compose-refs
+      468 0.04% src/app/escapeLayer.ts
+      446 0.04% src/features/nextEdit
+      436 0.04% micromark-util-character
+      429 0.04% trim-lines
+      415 0.03% micromark-util-html-tag-name
+      397 0.03% @radix-ui/react-use-effect-event
+      375 0.03% style-to-object
+      370 0.03% micromark-util-combine-extensions
+      363 0.03% clsx
+      345 0.03% unist-util-position
+      338 0.03% src/app/useFocusHandoff.ts
+      328 0.03% @radix-ui/react-id
+      322 0.03% src/app/useMediaQuery.ts
+      310 0.03% unist-util-stringify-position
+      301 0.02% html-url-attributes
+      300 0.02% micromark-util-chunked
+      278 0.02% @radix-ui/react-use-callback-ref
+      262 0.02% micromark-util-decode-string
+      250 0.02% src/app/useNavigationDrawer.ts
+      218 0.02% mdast-util-phrasing
+      213 0.02% src/platform/modKey.ts
+      206 0.02% is-plain-obj
+      205 0.02% unist-util-visit
+      202 0.02% micromark-util-decode-numeric-character-reference
+      195 0.02% longest-streak
+      192 0.02% remark-parse
+      190 0.02% src/app/projectPresentation.ts
+      187 0.02% remark-gfm
+      184 0.02% estree-util-is-identifier-name
+      173 0.01% micromark-factory-whitespace
+      168 0.01% ccount
+      167 0.01% micromark-factory-space
+      163 0.01% decode-named-character-reference
+      152 0.01% src/rpc/adapter.ts
+      146 0.01% remark-rehype
+      144 0.01% src/app/layout.ts
+      143 0.01% escape-string-regexp
+      142 0.01% hast-util-whitespace
+      129 0.01% comma-separated-tokens
+      124 0.01% micromark-util-resolve-all
+      113 0.01% src/platform/confirmAction.ts
+      110 0.01% mdast-util-gfm
+      104 0.01% src/app/configScope.ts
+      100 0.01% micromark-util-normalize-identifier
+       76 0.01% get-nonce
+       68 0.01% micromark-util-classify-character
+       56 0.00% src/app/useSystemDarkMode.ts
+       54 0.00% micromark-extension-gfm
+       53 0.00% @radix-ui/react-use-layout-effect
+       41 0.00% space-separated-tokens
+       28 0.00% bail
+
+TOP SRC FILES:
+  102680 ../../../../src/app/i18n.ts
+   19551 ../../../../src/App.tsx
+   19447 ../../../../src/features/controlplane/controlPlaneClient.ts
+   17476 ../../../../src/features/settings/ConnectionSettings.tsx
+   16042 ../../../../src/features/thread/TurnBlock.tsx
+   14578 ../../../../src/features/controlplane/controlPlaneContract.ts
+   13613 ../../../../src/features/execution/Composer.tsx
+   10593 ../../../../src/features/navigation/commands.ts
+    9386 ../../../../src/features/navigation/DesktopSidebar.tsx
+    9190 ../../../../src/rpc/browserRuntime.ts
+    8639 ../../../../src/features/settings/sections/AgentModelCard.tsx
+    8244 ../../../../src/features/goal/GoalRail.tsx
+    7733 ../../../../src/app/workspaceState.ts
+    7470 ../../../../src/features/execution/ModelPicker.tsx
+    7278 ../../../../src/app/importedTheme.ts
+    5973 ../../../../src/features/extensions/SkillsPage.tsx
+    5803 ../../../../src/app/settings/schema.ts
+    5601 ../../../../src/features/windows/WindowsCard.tsx
+    5526 ../../../../src/features/inspector/ArtifactPreview.tsx
+    5490 ../../../../src/features/goal/GoalChecksView.tsx
+    5244 ../../../../src/features/plan/PlanReview.tsx
+    5238 ../../../../src/features/navigation/CommandPalette.tsx
+    5218 ../../../../src/app/workspace/threads.ts
+    5138 ../../../../src/features/navigation/SessionRow.tsx
+    4988 ../../../../src/features/plugins/PluginsPage.tsx
+    4861 ../../../../src/features/settings/SavvySettings.tsx
+    4797 ../../../../src/features/plan/planReview.logic.ts
+    4538 ../../../../src/features/settings/AppearanceSettings.tsx
+    4511 ../../../../src/app/settings/chords.ts
+    4468 ../../../../src/features/settings/sections/KeybindingsSection.tsx
+    4423 ../../../../src/app/window/lifecycle.ts
+    4387 ../../../../src/features/identity/IdentityAccount.tsx
+    4370 ../../../../src/features/workbench/ghostText.ts
+    4240 ../../../../src/features/scope/ScopeSelector.tsx
+    4210 ../../../../src/features/execution/itemPresentation.ts
+    4003 ../../../../src/features/settings/settingsSections.tsx
+    3969 ../../../../src/features/wiki/wikiModel.ts
+    3874 ../../../../src/features/thread/EditablePlan.tsx
+    3828 ../../../../src/features/thread/ThreadConversation.tsx
+    3788 ../../../../src/app/useWorkspaceController.ts
+    3685 ../../../../src/features/navigation/SessionTree.tsx
+    3671 ../../../../src/features/execution/useDictation.ts
+    3651 ../../../../src/features/identity/IdentityPanel.tsx
+    3644 ../../../../src/features/notifications/NotificationCenter.tsx
+    3499 ../../../../src/app/workspace/goals.ts
+    3497 ../../../../src/features/governance/verdict.ts
+    3427 ../../../../src/features/execution/queue/PendingQueueRow.tsx
+    3380 ../../../../src/app/settings/keybindings.ts
+    3323 ../../../../src/features/telemetry/telemetryCatalog.ts
+    3280 ../../../../src/features/navigation/sessionTree.logic.ts
+    3234 ../../../../src/features/settings/ProtocolSettings.tsx
+    3121 ../../../../src/features/settings/ModelListEditor.tsx
+    3113 ../../../../src/features/execution/ApprovalCard.tsx
+    3110 ../../../../src/features/thread/conversationModel.ts
+    3103 ../../../../src/features/identity/identityClient.ts
+    3082 ../../../../src/features/settings/sections/PermissionCard.tsx
+    2995 ../../../../src/features/inspector/artifactMedia.ts
+    2963 ../../../../src/app/appearance.ts
+    2929 ../../../../src/rpc/tauriRuntime.ts
+    2923 ../../../../src/app/workspace/projects.ts

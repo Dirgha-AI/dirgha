@@ -1,0 +1,17 @@
+CHANGELOG.md
+app_server/_upstream/PROVENANCE.json
+app_server/_upstream/core/application/settings_service.py
+app_server/_upstream/core/config.py
+app_server/editor_settings.py
+app_server/server.py
+app_server/telemetry_consent.py
+app_server/test_editor_settings.py
+app_server/test_inventory.py
+app_server/test_telemetry_consent.py
+app_server/test_worktree_list.py
+app_server/upstream.py
+app_server/worktree_list.py
+desktop/src/generated/app-server.ts
+desktop/src/rpc/contract-inventory.test.ts
+docs/PROTOCOL.md
+protocol/app-server.schema.json

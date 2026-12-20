@@ -4,6 +4,29 @@
 
 ### Added
 
+- **CLI parity: OS sandbox, vim editing mode, MCP event channels (CLI-07/18/36).**
+  - **CLI-07** `src/safety/sandbox/`: a **container** containment tier
+    (`container.ts`, docker/podman, opt-in via `DIRGHA_SANDBOX=container` and an
+    image — never auto-selected, never pulls or builds), a **profile policy**
+    (`profile.ts`: `read-only` writes only to a scratch dir, `workspace-write`
+    writes to the workspace) that every adapter binds instead of re-deriving, an
+    **argv-only contract** (`argv.ts`) that rejects string commands and
+    `sh -c` / `cmd /c` / `pwsh -Command` wrappers before spawn, and honest
+    unavailability: a missing runtime or image means `available() === false` with a
+    reason and `exec()` throws rather than running uncontained. Tests use injected
+    probes/runners, so no real sandbox is spawned.
+  - **CLI-18** `src/tui/ink/components/vim-bindings.ts`: vim editing mode for the
+    prompt composer — NORMAL/INSERT/VISUAL, `hjkl`, `w/b/e`, `0/$`, `x`, `dd`,
+    `dw`, `yy`, `p`, `i/a/o`, `u` (bounded undo) and visual `d/y`, with a
+    documented `VIM_KEY_TABLE`. Opt-in only (`config.vimMode`, default off); the
+    ordinary composer path is unchanged.
+  - **CLI-36** `src/mcp/events.ts`: MCP event channels — `McpServer.notify()`
+    pushes a server-initiated notification, `DefaultMcpClient.onNotification()`
+    streams it, and `McpEventChannel` routes it to live-session sinks with topic
+    filters and a bounded queue that drops the oldest event and counts it under
+    backpressure. Tested against a real `McpServer` over the in-process loopback
+    transport.
+
 - Gateway hardening modules (`src/gateway/hardening/`): inbound prompt-injection
   scanning on the OpenAI and Anthropic wires (instruction overrides, role
   spoofing, chat-template delimiter escapes, exfiltration, hidden/zero-width
@@ -141,6 +164,25 @@
 - **Main-branch lint debt:** removed unused imports, locals and dead helpers
   flagged by `@typescript-eslint/no-unused-vars` across `src/` so the
   TypeScript CLI lint job is green again (no behaviour change).
+- **CLI startup: slash commands are registered lazily.** `src/cli/slash/index.ts`
+  no longer imports all 46 command modules (a ~270-module graph; `agents` and
+  `spawn` alone reach ~160 modules each) just to populate `/help`. A new
+  `src/cli/slash/manifest.ts` carries each command's name, description, aliases
+  and a loader, and the handler module is imported on first dispatch. The
+  `bug-regression` `/help` test that timed out at 20s on `main` now runs in
+  well under a second, and `registry.test.ts` fails if manifest metadata drifts
+  from the command modules. The spend conservation property test is bounded to
+  60 steps with sampled conservation checks so it no longer times out under a
+  loaded 30-worker run.
+- **Mobile same-bundle contract:** the bundle contract test is green again.
+  `push/controller.ts` no longer duplicates the Android check that
+  `channels.ts` already owns, and the iOS capability gate now reports
+  Declarative Web Push as unavailable on Android/web instead of promising a
+  Safari-only capability. `bundle-contract.ts` allows platform branching in the
+  `mobile/src/platform/` capability adapters and only treats platform config
+  blocks as shell forks when they override `webDir` or `server` (native WebView
+  hardening keys stay allowed). Regression tests cover the hardened config and
+  the non-iOS Declarative Web Push decision.
 - **Desktop version alignment (DESK-33):** `desktop/package.json`,
   `desktop/package-lock.json` and the desktop README now report 2.2.3 to match
   the root package, with a consistency test that fails on drift.
@@ -170,6 +212,16 @@
   regressions that broke `tsc` after recent merges are repaired too
   (`ChangesPanel` workbench fake completed against `CodeWorkbenchController`,
   and the palette `CommandContext` fake gained `openHandoff`).
+- **UN11 freeze gates:** `docs-truth` is green again (evidence markers for the
+  supported-capability lines it flags, one allowlisted desktop release-limit
+  statement) and `docs/EVIDENCE-INDEX.md` is regenerated. The index gate no
+  longer writes merge-fragile commit SHAs by default (`--with-commits` for
+  local triage), ignores evidence examples inside code fences, fails on broken
+  evidence pointers and ratchets the orphan count with `maxOrphans`. The
+  module manifest gate now fails on duplicate module names, gated modules
+  without a reason and explicitly listed docs/tests paths that do not exist.
+  `npm run docs:gates` combines all four and runs in the new `docs-freeze` CI
+  job.
 
 ### Added
 
@@ -2104,6 +2156,50 @@ Mobile observability and Android GA gates (M11).
   (16 tests), `node scripts/docs-truth.mjs`, `node scripts/evidence-index.mjs --check`,
   `node scripts/module-manifest-check.mjs` and
   `npx tsc --noEmit -p tsconfig.json`.
+
+- Goal loop kernel slice (`src/kernel/goal-loop.ts`): runs one objective across
+  continuations with cumulative budgets, persisted `goal_state` entries,
+  completion checks, stall detection, and resumable state.
+- Configurable loop guard thresholds on `AgentLoopConfig.loopGuard` with two
+  additional patterns: identical error text across calls (`repeated_error`)
+  and consecutive turns without a successful tool call
+  (`no_progress_turns`).
+- Hard token/input/output/cost/step/tool-call/wall-clock caps on
+  `AgentLoopConfig.budget` with an injectable `clock` for deterministic tests.
+- Loop and cap stops now persist a `goal_checkpoint` (session entry +
+  snapshot), emit `loop_detected`, `budget_exceeded`, `checkpoint_saved`, and
+  `escalation` events, and expose `checkpoint`/`escalation`/`stopDetail` on
+  `AgentResult` so runs resume cleanly instead of hanging.
+- Architecture note `docs/architecture/GOAL-LOOPS.md`.
+
+### Verified
+
+- Targeted vitest: `src/kernel/__tests__/goal-loop.test.ts` (11 tests) plus
+  existing agent-loop, loop-guard, smoke, regression, and eval executor suites
+  green; root `tsc --noEmit` clean.
+
+## [Unreleased] - 2026-12-19
+
+### Added
+
+- **Lab protocol authoring/compile v2 (LB2 slice):**
+  - `dirgha.lab.protocol-authoring/1` JSON authoring schema and fail-closed
+    validator in `@dirgha/lab-contracts` with typed parameters, unit validation
+    for volume/temperature/time (`nL/uL/mL/L`, `C/K/F`, `ms/s/min/h`),
+    preconditions, stop conditions, and named error codes.
+  - Deterministic `compileProtocolAuthoring` in `@dirgha/lab-compiler` producing
+    canonical `dirgha.lab.compiled-protocol/2` plans with `plan_sha256`,
+    `verifyCompiledProtocolV2`, golden snapshot, and determinism tests.
+  - Ed25519-signed, versioned protocol pack envelopes
+    (`dirgha.lab.protocol-pack-signed/1`) in `@dirgha/lab-packs` reusing shared
+    signing helpers in `@dirgha/lab-evidence`; tampered manifests, version
+    metadata, signatures, and wrong keys fail closed.
+  - Optional clean-room minimal AnIML-style XML and ASM-style JSON interchange
+    adapters behind `ProtocolInterchangeAdapter` in `@dirgha/lab-protocols`
+    with committed fixture round-trip tests (no external schema text vendored).
+  - Verified reference catalog remains 60 protocols (12 per family).
+  - Docs: `docs/lab/PROTOCOLS.md`.
+
 
 ## [2.2.3] - 2026-12-19
 

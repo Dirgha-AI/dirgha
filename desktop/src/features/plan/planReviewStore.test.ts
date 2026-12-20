@@ -6,7 +6,7 @@ import {
   planStepId,
   seedPlanReview,
   serializePlanReview,
-} from "./planReview";
+} from "./planReview.logic";
 import {
   clearPlanReview,
   loadPlanReview,

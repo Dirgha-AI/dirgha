@@ -248,6 +248,23 @@
   font-size: var(--text-xs);
 }
 
+/* Cloud leg: separated from the local actions so an unconfigured build reads
+ * as its own honest state rather than a hidden option. */
+.cloud {
+  display: grid;
+  gap: 8px;
+  margin-top: 4px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.cloudHeading {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+}
+
 .hint {
   margin: 0;
   color: var(--text-tertiary);

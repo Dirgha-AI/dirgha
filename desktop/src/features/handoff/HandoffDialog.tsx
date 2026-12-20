@@ -20,6 +20,11 @@ import {
   serializeSessionHandoff,
   type SessionHandoffBundle,
 } from "./handoffBundle";
+import { CloudHandoffPanel } from "./CloudHandoffPanel";
+import type {
+  CloudHandoffTarget,
+  CloudHandoffTransport,
+} from "./cloudHandoff";
 import { HandoffReceivePanel } from "./HandoffReceivePanel";
 import { HandoffSendPanel } from "./HandoffSendPanel";
 import { messageOf } from "./handoffActions";
@@ -39,6 +44,10 @@ export interface HandoffDialogProps {
   onContinue?: (bundle: SessionHandoffBundle) => void | Promise<void>;
   /** Injected in tests so exports are deterministic. */
   now?: () => Date;
+  /** Absent or null: no cloud target is configured, so the cloud leg says so. */
+  cloudTarget?: CloudHandoffTarget | null;
+  /** Absent or null: this build has no cloud transport. */
+  cloudTransport?: CloudHandoffTransport | null;
 }
 
 type Tab = "send" | "receive";
@@ -53,6 +62,8 @@ export function HandoffDialog({
   saveText,
   onContinue,
   now,
+  cloudTarget,
+  cloudTransport,
 }: HandoffDialogProps) {
   const { t } = useTranslation();
   const [tab, setTab] = useState<Tab>("send");
@@ -137,13 +148,21 @@ export function HandoffDialog({
               {t("handoff.noSession", "Open a Session to hand off.")}
             </p>
           ) : (
-            <HandoffSendPanel
-              bundle={exported.bundle}
-              text={exported.text}
-              error={exported.error}
-              copyText={copyText}
-              saveText={saveText}
-            />
+            <>
+              <HandoffSendPanel
+                bundle={exported.bundle}
+                text={exported.text}
+                error={exported.error}
+                copyText={copyText}
+                saveText={saveText}
+              />
+              <CloudHandoffPanel
+                bundle={exported.bundle}
+                target={cloudTarget}
+                transport={cloudTransport}
+                now={now}
+              />
+            </>
           )
         ) : (          <HandoffReceivePanel
             copyText={copyText}

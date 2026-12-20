@@ -11,7 +11,7 @@ import { Check, Circle, ExternalLink, X } from "lucide-react";
 import type { KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 
-import type { NotificationEntry } from "../notificationCenter";
+import type { NotificationEntry } from "../notificationCenter.logic";
 import {
   bodyPreview,
   formatInboxTimestamp,

@@ -9,7 +9,7 @@ import {
   MAX_CENTER_ENTRIES,
   unreadCounts,
   type NotificationEntry,
-} from "../notificationCenter";
+} from "../notificationCenter.logic";
 import type { NotificationCategory } from "../types";
 import {
   INBOX_FILTERS,

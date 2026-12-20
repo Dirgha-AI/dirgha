@@ -1,0 +1,158 @@
+
+===== LocalMonacoEditor (2503594 mapped raw, file 2522737) =====
+-- top 28 sources by raw bytes (mapped, top100 only) --
+   97571 node_modules/monaco-editor/esm/vs/editor/common/config/editorOptions.js
+   59010 node_modules/monaco-editor/esm/vs/base/common/strings.js
+   45284 node_modules/monaco-editor/esm/vs/editor/browser/widget/codeEditor/codeEditorWidget.js
+   44617 node_modules/monaco-editor/esm/vs/base/browser/ui/tree/abstractTree.js
+   43260 node_modules/monaco-editor/esm/vs/editor/common/model/textModel.js
+   34725 node_modules/monaco-editor/esm/vs/base/common/marked/marked.js
+   31207 node_modules/monaco-editor/esm/vs/editor/browser/viewParts/minimap/minimap.js
+   30991 node_modules/monaco-editor/esm/vs/base/browser/ui/list/listWidget.js
+   26897 node_modules/monaco-editor/esm/vs/base/browser/ui/list/listView.js
+   26538 node_modules/monaco-editor/esm/vs/editor/browser/coreCommands.js
+   25528 node_modules/monaco-editor/esm/vs/editor/common/viewModel/viewModelImpl.js
+   24299 node_modules/monaco-editor/esm/vs/platform/list/browser/listService.js
+   23821 node_modules/monaco-editor/esm/vs/editor/common/model/pieceTreeTextBuffer/pieceTreeBase.js
+   23817 node_modules/monaco-editor/esm/vs/platform/quickinput/browser/quickInputList.js
+   21406 node_modules/monaco-editor/esm/vs/base/common/codiconsLibrary.js
+   20110 node_modules/monaco-editor/esm/vs/base/browser/ui/selectBox/selectBoxCustom.js
+   20017 node_modules/monaco-editor/esm/vs/base/browser/dompurify/dompurify.js
+   20015 node_modules/monaco-editor/esm/vs/editor/browser/controller/mouseTarget.js
+   19977 node_modules/monaco-editor/esm/vs/platform/quickinput/browser/quickInputController.js
+   19419 node_modules/monaco-editor/esm/vs/base/browser/dom.js
+   19062 node_modules/monaco-editor/esm/vs/editor/common/viewModel/viewModelLines.js
+   19015 node_modules/monaco-editor/esm/vs/platform/quickinput/browser/quickInput.js
+   18955 node_modules/monaco-editor/esm/vs/platform/contextkey/common/contextkey.js
+   18404 node_modules/monaco-editor/esm/vs/base/browser/ui/tree/asyncDataTree.js
+   18209 node_modules/monaco-editor/esm/vs/editor/common/standalone/standaloneEnums.js
+   17488 node_modules/monaco-editor/esm/vs/platform/undoRedo/common/undoRedoService.js
+   16549 node_modules/monaco-editor/esm/vs/platform/actions/common/actions.js
+   16268 node_modules/monaco-editor/esm/vs/editor/browser/view.js
+-- packages --
+ 2487373 99.4% monaco-editor
+    6158 0.2% @monaco-editor/react
+    4891 0.2% @monaco-editor/loader
+    2832 0.1% state-local
+    2278 0.1% src/features/workbench
+      62 0.0% src/features/lsp
+
+===== editor.worker (280569 mapped raw, file 281083) =====
+-- top 28 sources by raw bytes (mapped, top100 only) --
+   53733 node_modules/monaco-editor/esm/vs/base/common/strings.js
+   21406 node_modules/monaco-editor/esm/vs/base/common/codiconsLibrary.js
+   18213 node_modules/monaco-editor/esm/vs/editor/common/standalone/standaloneEnums.js
+   14857 node_modules/monaco-editor/esm/vs/base/common/color.js
+   11381 node_modules/monaco-editor/esm/vs/base/common/keyCodes.js
+   11014 node_modules/monaco-editor/esm/vs/base/common/diff/diff.js
+   10816 node_modules/monaco-editor/esm/vs/base/common/path.js
+    8890 node_modules/monaco-editor/esm/vs/base/common/event.js
+    8464 node_modules/monaco-editor/esm/vs/editor/common/diff/legacyLinesDiffComputer.js
+    5846 node_modules/monaco-editor/esm/vs/editor/common/languages.js
+    5755 node_modules/monaco-editor/esm/vs/base/common/map.js
+    5563 node_modules/monaco-editor/esm/vs/base/common/uri.js
+    5272 node_modules/monaco-editor/esm/vs/editor/common/diff/defaultLinesDiffComputer/heuristicSequenceOptimizations.js
+    5260 node_modules/monaco-editor/esm/vs/editor/common/core/range.js
+    5215 node_modules/monaco-editor/esm/vs/editor/common/diff/rangeMapping.js
+    5102 node_modules/monaco-editor/esm/vs/base/common/async.js
+    4873 node_modules/monaco-editor/esm/vs/editor/common/core/ranges/lineRange.js
+    4816 node_modules/monaco-editor/esm/vs/editor/common/services/editorWebWorker.js
+    4734 node_modules/monaco-editor/esm/vs/editor/common/diff/defaultLinesDiffComputer/computeMovedLines.js
+    4676 node_modules/monaco-editor/esm/vs/base/common/worker/webWorker.js
+    2964 node_modules/monaco-editor/esm/vs/editor/common/services/textModelSync/textModelSync.impl.js
+    2908 node_modules/monaco-editor/esm/vs/editor/common/diff/defaultLinesDiffComputer/defaultLinesDiffComputer.js
+    2853 node_modules/monaco-editor/esm/vs/editor/common/diff/defaultLinesDiffComputer/linesSliceCharSequence.js
+    2619 node_modules/monaco-editor/esm/vs/base/common/hash.js
+    2388 node_modules/monaco-editor/esm/vs/editor/common/services/unicodeTextModelHighlighter.js
+    2381 node_modules/monaco-editor/esm/vs/editor/common/core/ranges/offsetRange.js
+    2347 node_modules/monaco-editor/esm/vs/editor/common/languages/defaultDocumentColorsComputer.js
+    2237 node_modules/monaco-editor/esm/vs/editor/common/languages/linkComputer.js
+-- packages --
+  280569 100.0% monaco-editor
+
+===== ManagementWorkspace (334796 mapped raw, file 346439) =====
+-- top 28 sources by raw bytes (mapped, top100 only) --
+   36331 src/features/agents/AvatarsPage.tsx
+   21540 src/features/enterprise/EnterpriseSurfacesPage.tsx
+   21476 src/features/agents/AvatarTeamsSection.tsx
+   20661 src/features/agents/AvatarHub.tsx
+   16264 src/features/mcp/McpPage.tsx
+   15845 src/features/science/SciencePanelPage.tsx
+   13973 src/features/agents/AgentPanelPage.tsx
+   12260 src/features/agents/MultiAgentBoard.tsx
+   11400 src/features/tasks/TaskManagerPage.tsx
+   10610 src/features/automations/AutomationsPage.tsx
+    7261 src/features/evidence/evidenceBundle.ts
+    7209 src/features/enterprise/enterpriseClient.ts
+    7102 src/features/evidence/EvidencePage.tsx
+    6948 src/features/controlplane/ControlPlanePage.tsx
+    6470 src/features/controlplane/TraceDrawer.tsx
+    6360 src/features/extensions/manager/ExtensionsManagerPage.tsx
+    6284 src/features/science/scienceTransport.ts
+    5552 src/features/controlplane/ApprovalDrawer.tsx
+    5451 src/features/agents/agentPanelTransport.ts
+    5311 src/features/automations/workspace/WorkspaceAutomationsPanel.tsx
+    4905 src/features/wiki/wikiClient.ts
+    4627 src/features/controlplane/useControlPlane.ts
+    4557 src/features/extensions/marketplace/MarketplacePanel.tsx
+    4448 src/features/wiki/WikiPanelPage.tsx
+    4159 src/features/controlplane/ConnectionPanel.tsx
+    3758 src/features/controlplane/PoliciesPanel.tsx
+    3698 src/features/automations/useAutomations.ts
+    3569 src/features/automations/workspace/AutomationEditorForm.tsx
+-- packages --
+  112507 33.6% src/features/agents
+   42256 12.6% src/features/controlplane
+   31303 9.3% src/features/enterprise
+   30949 9.2% src/features/automations
+   28733 8.6% src/features/extensions
+   22129 6.6% src/features/science
+   21473 6.4% src/features/mcp
+   15923 4.8% src/features/tasks
+   14363 4.3% src/features/evidence
+   10652 3.2% src/features/wiki
+    3648 1.1% lucide-react
+     860 0.3% src/features/management
+
+===== SidePane (222700 mapped raw, file 229878) =====
+-- top 28 sources by raw bytes (mapped, top100 only) --
+   53015 node_modules/react-diff-view/es/index.js
+    9128 src/features/inspector/FilesPanel.tsx
+    7215 src/features/browser/BrowserUsePanel.tsx
+    6077 src/features/gitprs/GitPanel.tsx
+    5629 src/features/inspector/BrowserProofPanel.tsx
+    5532 src/features/inspector/CheckpointsPanel.tsx
+    5451 src/features/workbench/TerminalPanel.tsx
+    5413 src/features/computer/ComputerUsePanel.tsx
+    5386 src/features/workbench/useCodeWorkbench.ts
+    5307 src/features/inspector/VerifyPanel.tsx
+    4667 src/features/lsp/serverManager.ts
+    4606 src/features/inspector/HunkReview.tsx
+    4494 src/features/lsp/LspSymbolPicker.tsx
+    4220 src/features/workbench/inlineChat/InlineChatPopover.tsx
+    3616 src/features/lsp/client.ts
+    3613 src/features/inspector/Inspector.tsx
+    3392 src/features/shell/SidePane.tsx
+    3192 src/features/inspector/ArtifactsPanel.tsx
+    3142 src/features/inspector/FileReviewSection.tsx
+    3118 src/features/browser/useBrowserRun.ts
+    2895 src/features/lsp/jsonRpc.ts
+    2840 src/features/nextEdit/ranking.ts
+    2740 node_modules/diff/libesm/diff/base.js
+    2690 src/features/lsp/useLspNavigation.ts
+    2365 src/features/computer/useComputerTask.ts
+    2310 src/features/lsp/locations.ts
+    2257 src/features/inspector/ChangesPanel.tsx
+    2215 src/features/computer/savvyBrowserAdapter.ts
+-- packages --
+   57084 25.6% src/features/inspector
+   53015 23.8% react-diff-view
+   31267 14.0% src/features/lsp
+   25316 11.4% src/features/workbench
+   12230 5.5% src/features/browser
+   10843 4.9% src/features/computer
+    9614 4.3% diff
+    8927 4.0% src/features/gitprs
+    7396 3.3% src/features/nextEdit
+    6584 3.0% src/features/shell
+     424 0.2% lucide-react

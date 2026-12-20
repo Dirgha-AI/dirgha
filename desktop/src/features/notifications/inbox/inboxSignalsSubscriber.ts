@@ -8,7 +8,7 @@
  */
 
 import type { Event } from "../../../generated/app-server";
-import type { NotificationEntry } from "../notificationCenter";
+import type { NotificationEntry } from "../notificationCenter.logic";
 import type { NotificationPrefs } from "../prefs";
 import {
   eventToInboxEntry,

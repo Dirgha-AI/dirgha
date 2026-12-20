@@ -141,7 +141,17 @@ function declarativeWebPushCapability(
   env: PlatformEnvironment,
   webPush: Capability,
 ): Capability {
-  if (env.platform === "ios" && !isVersionAtLeast(env.iosVersion, "18.4")) {
+  if (env.platform !== "ios") {
+    // Declarative Web Push is a Safari feature (iOS 18.4+ Home Screen web
+    // apps, macOS 18.5+). Android and other engines still need the service
+    // worker path, so never promise it there.
+    return {
+      status: "unavailable",
+      reason:
+        "Declarative Web Push is not supported on this platform; use Web Push instead",
+    };
+  }
+  if (!isVersionAtLeast(env.iosVersion, "18.4")) {
     return {
       status: "unavailable",
       reason: "Declarative Web Push needs iOS 18.4 or later",

@@ -1,0 +1,3 @@
+editor.worker-DWu0G2EZ.js <-> LocalMonacoEditor-CccrJoXT.js: shared sources=75 bytesA=280044 bytesB=318160
+  top: common/strings.js(53733/59010), common/codiconsLibrary.js(21406/21406), standalone/standaloneEnums.js(18213/18209), common/color.js(14857/14871), common/keyCodes.js(11381/11377), diff/diff.js(11014/11046), common/path.js(10816/11005), common/event.js(8890/11705)
+worker file raw 281083 gz 85767

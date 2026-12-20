@@ -2,6 +2,7 @@ mod agent_mailbox;
 mod diagnostics;
 mod extensions;
 mod lsp;
+mod notifications;
 mod science_runs;
 mod sidecar;
 mod sso;
@@ -283,6 +284,8 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+    .plugin(tauri_plugin_notification::init())
+    .plugin(notifications::init_script_plugin())
         .invoke_handler(tauri::generate_handler![
             rpc_request,
             agent_cli,
@@ -302,7 +305,12 @@ pub fn run() {
             sso_open_external,
             sso_listen,
             sso_wait,
-            sso_cancel
+            sso_cancel,
+            notifications::os_notifications_permission,
+            notifications::os_notifications_request_permission,
+            notifications::os_notifications_show,
+            notifications::os_notifications_dismiss,
+            notifications::os_tray_apply
         ])
         .setup(|app| {
             let bridge = Arc::new(RpcBridge::new(app.handle().clone()));

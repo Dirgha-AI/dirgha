@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { NotificationEntry } from "../notificationCenter";
+import type { NotificationEntry } from "../notificationCenter.logic";
 import {
   bodyPreview,
   deepLinkFor,

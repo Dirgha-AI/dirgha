@@ -23,6 +23,8 @@ def home(tmp_path, monkeypatch):
     home_dir = tmp_path / "home"
     home_dir.mkdir()
     monkeypatch.setenv("HOME", str(home_dir))
+    # Windows resolves ~ from USERPROFILE, not HOME (Path.home()).
+    monkeypatch.setenv("USERPROFILE", str(home_dir))
     monkeypatch.delenv("SAVVY_BIN", raising=False)
     monkeypatch.setenv("PATH", str(tmp_path / "empty-bin"))
     return home_dir

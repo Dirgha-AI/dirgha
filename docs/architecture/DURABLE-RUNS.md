@@ -353,6 +353,7 @@ Claim also accepts optional `maxRuntimeMs` (1000..86,400,000; default 900,000).
 Run DTOs carry `attempt`, `maxAttempts`, `leaseOwner` (null unless running),
 `leaseExpiresAt`, `heartbeatAt`, `nextAttemptAt`, `checkpointSeq`,
 `checkpoint`, `maxRuntimeMs`, `deadlineAt`, `scheduledFor` and `updatedAt`,
+<!-- evidence: src/runner/__tests__/durable-runner.test.ts -->
 alongside the existing fields. Automations expose `catchUpPolicy` (`once` by
 default; `skip` supported) and accept it on create and patch.
 
