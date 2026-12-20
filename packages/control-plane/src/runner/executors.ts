@@ -202,6 +202,8 @@ function relayBriefFrom(relay: RelayLegContext): RelayBriefLeg {
     baseScore: relay.baseScore,
     baseArtifact: relay.baseArtifact,
     artifactPath: relay.artifactPath,
+    ...(relay.slotIndex !== undefined ? { slotIndex: relay.slotIndex } : {}),
+    ...(relay.tier !== undefined ? { tier: relay.tier } : {}),
   };
 }
 

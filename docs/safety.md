@@ -183,3 +183,41 @@ or restore, and no microVM tier yet; those remain separate work.
 For additional team-authored policy and external evidence tooling, see [Lokahi](https://github.com/Dirgha-AI/lokahi). That project's deployment and approval controls are separate from the built-in runtime described here.
 
 Report vulnerabilities to hello@dirgha.ai ([SECURITY.md](../SECURITY.md)).
+
+## Permission rules, modes, and decision audit
+
+Permission evaluation uses a canonical `action` / `resource` / `effect` rule
+model (`allow` | `ask` | `deny`) with **deny-wins** precedence: every matching
+rule from every source is collected, and any deny wins over ask, ask wins over
+allow, and no match defaults to deny. Rule order only affects which reason is
+displayed (higher priority, then built-in > project > user > session); it can
+never turn a deny into an allow or an ask.
+
+Resources are matched by action: canonicalised cwd-relative path globs for
+filesystem actions (`**`, `*`, `?`, `{a,b}`, resolving `..` and symlinks before
+matching), command globs or `/regex/flags` for `exec`, URL/domain globs for
+`network`, and tool-name/target globs otherwise. Built-in rules protect Gateway
+signing keys and deny writes outside the working directory; user rules
+(`~/.dirgha/permissions.json`) and project rules (`.dirgha/permissions.json`)
+are additive and cannot weaken built-in denies. Invalid rules or malformed
+rule files fail closed with `invalid_permission_rule`.
+
+Plan, verify, and ask modes hard-deny mutating tools (`fs_write`, `fs_edit`,
+`transactional_write`, `shell`, `git`, `checkpoint`, `cron`, mutating browser/
+GitHub/GPU actions, and similar) inside the permission/executor path as well
+as in agent-loop hooks, so direct executor callers cannot bypass read-only
+modes. Reads remain allowed per policy.
+
+Every executor permission decision appends one redacted, length-capped JSONL
+entry (`kind: "permission_decision"`) to `~/.dirgha/audit/events.jsonl` via the
+strict audit writer, including tool, action, resource, decision, resolution
+(`policy`, `plan_mode`, `hard_deny`, `prompt`, `auto_accept`, `yolo`), matching
+rule ids, mode, approval mode, sandbox policy, and writable roots. If the audit
+append fails on an allow/ask decision the executor fails closed
+(`audit_unavailable`); a deny stays deny.
+
+Approval prompts unify on `approve_once` / `approve_session` / `deny_once` /
+`deny_always`. `approve_once` is never cached, `approve_session` is in-memory
+session-only, deny wins over any later session allow, and timeout, abort, EOF,
+or unrecognised input resolves deny. The Ink prompt defaults to deny (Enter and
+Escape deny) and the Ink bus bounds pending prompts with a timeout.

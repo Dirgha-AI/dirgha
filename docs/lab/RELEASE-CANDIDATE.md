@@ -34,7 +34,7 @@ Counts are from the Waves 12–19 verification. Re-run the full matrix at the re
 Read `SECURITY-REVIEW.md` before announcing. Summary:
 
 - Internal self-audit only; no external review yet.
-- Open medium findings, including unsigned-by-default development evidence and a shared fleet HMAC key.
+- LB4 trust hardening landed: Ed25519 is the default for evidence, fleet releases and audit exports; unsigned evidence requires explicit opt-in; trust store rotation/revocation and an offline verifier CLI are available. Remaining limitations: no external review/fuzzing, no production hardware drivers, no external anchoring service integration (anchor hook only).
 - No production instrument driver. Every driver is simulated, shadow, or supervised-only.
 - No wet-lab or clinical evidence. Simulated data only.
 - Console is loopback-only, read-only, and has no authentication; do not expose it beyond the host.

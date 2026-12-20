@@ -996,12 +996,15 @@ export function App(props: AppProps): React.JSX.Element {
       const permission = createRuntimePermissionEngine({
         cwd: props.cwd,
         modules: props.config.modules,
+        executionMode: mode,
       });
       const executor = createToolExecutor({
         registry: props.registry,
         cwd: props.cwd,
         sessionId: sessionIdRef.current,
         permission,
+        executionMode: mode,
+        approvalMode: isAutoApprove(mode) ? "yolo" : "ask",
         sandboxPolicy: resolveSandboxPolicy({
           mode: sandboxModeRef.current,
           networkAllowed: props.config.sandboxNetworkAllowed,
