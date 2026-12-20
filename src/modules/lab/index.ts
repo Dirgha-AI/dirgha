@@ -38,6 +38,8 @@ export interface LabModuleOptions {
   readonly artifactDigest?: string;
   readonly signatureRef?: string;
   readonly platforms?: readonly string[];
+  /** Explicit development-only opt-in to accept unsigned-dev campaign evidence. Default: false. */
+  readonly allowUnsigned?: boolean;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -237,7 +239,7 @@ function valid(reasonCode: string, checks: readonly unknown[]): VerificationResu
   return { valid: true, reasonCode, checks };
 }
 
-function verifyCampaignBundle(bundle: unknown): VerificationResult {
+function verifyCampaignBundle(bundle: unknown, allowUnsigned = false): VerificationResult {
   try {
     if (!isRecord(bundle)) return invalid("LAB_BUNDLE_MALFORMED", "bundle must be an object");
     if (bundle.schema !== LAB_CAMPAIGN_BUNDLE_SCHEMA) {
@@ -277,6 +279,9 @@ function verifyCampaignBundle(bundle: unknown): VerificationResult {
     }
     if (receipt.scheme === "unsigned-dev" ? receipt.signature !== null : !isNonEmptyString(receipt.signature)) {
       return invalid("LAB_RECEIPT_INVALID", "receipt signature does not match its scheme");
+    }
+    if (receipt.scheme === "unsigned-dev" && !allowUnsigned) {
+      return invalid("LAB_UNSIGNED_EVIDENCE_REJECTED", "unsigned-dev evidence requires explicit allowUnsigned acceptance");
     }
     if (manifest.campaign_id !== receipt.campaign_id) {
       return invalid("LAB_CAMPAIGN_MISMATCH", "manifest and receipt campaign_id must match");
@@ -369,7 +374,7 @@ export function createLabModule(options: LabModuleOptions = {}): DirghaModule {
     beforeAction,
     afterAction: (_context, result) => afterAction(result),
     verifyEvidence: async (bundle, call): Promise<VerificationResult> => {
-      if (!options.verifyBundle) return verifyCampaignBundle(bundle);
+      if (!options.verifyBundle) return verifyCampaignBundle(bundle, options.allowUnsigned === true);
       try {
         const result = await options.verifyBundle(bundle, call?.signal);
         return typeof result === "boolean"

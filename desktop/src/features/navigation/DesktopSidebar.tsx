@@ -7,6 +7,7 @@ import {
   FolderClock,
   FolderOpen,
   FileJson,
+  GitBranch,
   Inbox,
   ListChecks,
   MessageSquare,
@@ -376,6 +377,14 @@ export function DesktopSidebar({
         >
           <ListChecks size={16} />
           {t("sidebar.issues", "Issues")}
+        </button>
+        <button
+          type="button"
+          data-active={destination === "lanes"}
+          onClick={() => onDestination("lanes")}
+        >
+          <GitBranch size={16} />
+          {t("sidebar.lanes", "Worktree lanes")}
         </button>
         {onOpenCommandPalette ? (
           <button

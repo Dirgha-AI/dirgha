@@ -4,6 +4,10 @@ This directory records the tested combination of Dirgha products for a release.
 It is a release artefact, not a live status page; the website links here instead
 of copying version numbers into marketing pages.
 
+The canonical module map is [`../MODULES.md`](../MODULES.md) (backed by
+[`modules.manifest.json`](../../modules.manifest.json) and `dirgha modules`),
+and the release train is described in [`../RELEASES.md`](../RELEASES.md).
+
 ## Current matrix
 
 See [`manifest-2026-12-19.json`](manifest-2026-12-19.json).

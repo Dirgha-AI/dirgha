@@ -1,0 +1,29 @@
+{
+  "feature": {
+    "identifier": "ThermoMixer",
+    "display_name": "ThermoMixer",
+    "originator": "offline-fixture",
+    "category": "temperature",
+    "commands": [
+      {
+        "identifier": "SetTemperature",
+        "description": "Set the target temperature.",
+        "parameters": [
+          { "identifier": "TargetTemperature", "value": 37, "unit": "°C" },
+          { "identifier": "Tolerance", "value": 0.5, "unit": "°C" }
+        ]
+      },
+      {
+        "identifier": "Mix",
+        "parameters": [
+          { "identifier": "Speed", "value": 300, "unit": "rpm" },
+          { "identifier": "Duration", "value": 10, "unit": "s" }
+        ]
+      }
+    ],
+    "properties": [
+      { "identifier": "CurrentTemperature", "observable": true },
+      { "identifier": "Status", "observable": true }
+    ]
+  }
+}

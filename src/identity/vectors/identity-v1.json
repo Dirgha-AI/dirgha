@@ -1,0 +1,92 @@
+{
+  "schema": "dirgha.identity.vectors/v1",
+  "didKey": [
+    {
+      "name": "w3c-ed25519-example",
+      "did": "did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK",
+      "publicKeyMultibase": "z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK",
+      "publicKeyHex": "2e6fcce36701dc791488e0d0b1745cc1e33a4c1c9fcc41c63bd343dbbe0970e6",
+      "multicodec": "0xed"
+    },
+    {
+      "name": "w3c-ed25519-test-vector",
+      "did": "did:key:z6Mkf5rGMoatrSj1f4CyvuHBeXJELe9RPdzo2PKGNCKVtZxP",
+      "publicKeyMultibase": "z6Mkf5rGMoatrSj1f4CyvuHBeXJELe9RPdzo2PKGNCKVtZxP",
+      "publicKeyHex": "095f9a1a595dde755d82786864ad03dfa5a4fbd68832566364e2b65e13cc9e44",
+      "multicodec": "0xed"
+    },
+    {
+      "name": "science-fixed-key-seed-11",
+      "seedHex": "1111111111111111111111111111111111111111111111111111111111111111",
+      "did": "did:key:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S",
+      "publicKeyMultibase": "z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S",
+      "publicKeyHex": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+      "publicKeyBase64": "0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=",
+      "keyId": "ed25519-10ba682c8ad13513",
+      "fingerprint": "sha256:10ba682c8ad13513971e8b56881aab8bd702bb807796eca81932c735a94d6e6d",
+      "multicodec": "0xed"
+    }
+  ],
+  "didKeyReject": [
+    {
+      "name": "x25519-multicodec-not-ed25519",
+      "did": "did:key:z6LSj72tK8brWgZja8NLRwPigth2T9QRiG1uH9oKZuKjdh9p",
+      "error": "unsupported_multicodec"
+    }
+  ],
+  "trustStore": {
+    "schema": "dirgha.trust-store/v1",
+    "keys": [
+      {
+        "algorithm": "Ed25519",
+        "key_id": "canonical-2026-01",
+        "public_key": "0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=",
+        "status": "active"
+      },
+      {
+        "algorithm": "Ed25519",
+        "key_id": "labs-2026-01",
+        "public_key": "oJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=",
+        "status": "active"
+      },
+      {
+        "algorithm": "Ed25519",
+        "key_id": "contextdesk-2026-01",
+        "public_key": "F8t5+ytBIPKx7GXkGY1uCLKOgT/rAeSkAIObheGAgM4=",
+        "status": "active"
+      },
+      {
+        "algorithm": "Ed25519",
+        "key_id": "core-2026-01",
+        "public_key": "11l5O7wTooGagnx2rbb7qKSa7gB/SfLQmS2ZuCWtLEg=",
+        "status": "active"
+      },
+      {
+        "algorithm": "Ed25519",
+        "key_id": "revoked-2026-01",
+        "public_key": "xoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=",
+        "revocation_reason": "compromised",
+        "revoked_at": "2026-12-18T00:00:00Z",
+        "status": "revoked"
+      }
+    ]
+  },
+  "identityDocument": {
+    "schema": "dirgha.identity.document/v1",
+    "id": "did:key:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S",
+    "key_id": "ed25519-10ba682c8ad13513",
+    "controller": "did:key:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S",
+    "algorithm": "Ed25519",
+    "public_key": "0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=",
+    "created_at": "2026-12-19T00:00:00.000Z",
+    "claims": {
+      "module": "dirgha",
+      "purpose": "identity-conformance"
+    },
+    "signature": {
+      "alg": "Ed25519",
+      "key_id": "ed25519-10ba682c8ad13513",
+      "value": "ed25519:MKAbe96lNlbk8qKl6EpkplbKmxICCkguL03GJsOuTu+/pDcm82uQI5GCzDEgtGy3Sn4eLHNpl7bABsehQGqZCw=="
+    }
+  }
+}
