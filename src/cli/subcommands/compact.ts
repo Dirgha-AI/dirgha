@@ -16,6 +16,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { stdout, stderr } from 'node:process';
 import { createSessionStore, type SessionEntry } from '../../context/session.js';
+import { ProgressLedgerTracker } from '../../context/progress-ledger.js';
 import type { Message, ContentPart } from '../../kernel/types.js';
 import { style, defaultTheme } from '../../tui/theme.js';
 import type { Subcommand } from './index.js';
@@ -77,6 +78,16 @@ export const compactSubcommand: Subcommand = {
     const session = await store.open(sessionId);
     if (!session) { stderr.write(`session "${sessionId}" not found\n`); return 1; }
 
+    // Load or create the anchored progress ledger. Malformed/unknown
+    // versions fail closed instead of silently discarding the anchor.
+    let progressLedger: ProgressLedgerTracker;
+    try {
+      progressLedger = await ProgressLedgerTracker.open({ sessionId });
+    } catch (err) {
+      stderr.write(`invalid progress ledger for ${sessionId}: ${err instanceof Error ? err.message : String(err)}\n`);
+      return 1;
+    }
+
     const entries: SessionEntry[] = [];
     for await (const entry of session.replay()) entries.push(entry);
 
@@ -97,11 +108,16 @@ export const compactSubcommand: Subcommand = {
     }
 
     const saved = Math.max(0, beforeTokens - afterTokens);
+    const ledger = progressLedger.snapshot();
     await session.append({
       type: 'compaction',
       ts: new Date().toISOString(),
       keptFrom: String(keepFrom),
-      summary: `offline compact: ${saved} tokens elided`,
+      summary: `offline compact: ${saved} tokens elided; ledger revision ${ledger.revision}`,
+      trigger: 'manual',
+      tokensBefore: beforeTokens,
+      tokensAfter: afterTokens,
+      ledger,
     });
 
     stdout.write(`${style(defaultTheme.success, '✓')} compacted ${sessionId}\n`);

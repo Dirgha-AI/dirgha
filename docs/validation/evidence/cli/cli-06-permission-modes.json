@@ -1,0 +1,143 @@
+{
+  "row": "CLI-06",
+  "modes": [
+    "default",
+    "plan",
+    "auto-accept",
+    "classifier",
+    "yolo"
+  ],
+  "matrix": {
+    "default": {
+      "read": {
+        "decision": "allow",
+        "reason": "default:read-allowed"
+      },
+      "workspaceWrite": {
+        "decision": "ask",
+        "reason": "default:workspace-write-needs-approval"
+      },
+      "outsideWrite": {
+        "decision": "ask",
+        "reason": "default:outside-workspace-needs-approval"
+      },
+      "shell": {
+        "decision": "ask",
+        "reason": "default:shell-needs-approval"
+      },
+      "destructive": {
+        "decision": "ask",
+        "reason": "default:destructive-needs-approval"
+      },
+      "network": {
+        "decision": "ask",
+        "reason": "default:network-needs-approval"
+      }
+    },
+    "plan": {
+      "read": {
+        "decision": "allow",
+        "reason": "plan:read-only-allowed"
+      },
+      "workspaceWrite": {
+        "decision": "deny",
+        "reason": "plan:read-only-workspace-write-blocked"
+      },
+      "outsideWrite": {
+        "decision": "deny",
+        "reason": "plan:read-only-outside-workspace-blocked"
+      },
+      "shell": {
+        "decision": "deny",
+        "reason": "plan:read-only-shell-blocked"
+      },
+      "destructive": {
+        "decision": "deny",
+        "reason": "plan:read-only-destructive-blocked"
+      },
+      "network": {
+        "decision": "deny",
+        "reason": "plan:read-only-network-blocked"
+      }
+    },
+    "auto-accept": {
+      "read": {
+        "decision": "allow",
+        "reason": "auto-accept:read-allowed"
+      },
+      "workspaceWrite": {
+        "decision": "allow",
+        "reason": "auto-accept:workspace-write-allowed"
+      },
+      "outsideWrite": {
+        "decision": "ask",
+        "reason": "auto-accept:outside-workspace-needs-approval"
+      },
+      "shell": {
+        "decision": "ask",
+        "reason": "auto-accept:shell-needs-approval"
+      },
+      "destructive": {
+        "decision": "ask",
+        "reason": "auto-accept:destructive-needs-approval"
+      },
+      "network": {
+        "decision": "ask",
+        "reason": "auto-accept:network-needs-approval"
+      }
+    },
+    "classifier": {
+      "read": {
+        "decision": "allow",
+        "reason": "classifier:read-allowed"
+      },
+      "workspaceWrite": {
+        "decision": "allow",
+        "reason": "classifier:workspace-write-allowed"
+      },
+      "outsideWrite": {
+        "decision": "ask",
+        "reason": "classifier:write-outside-needs-approval"
+      },
+      "shell": {
+        "decision": "ask",
+        "reason": "classifier:shell-needs-approval"
+      },
+      "destructive": {
+        "decision": "deny",
+        "reason": "classifier:destructive-blocked"
+      },
+      "network": {
+        "decision": "ask",
+        "reason": "classifier:network-needs-approval"
+      }
+    },
+    "yolo": {
+      "read": {
+        "decision": "allow",
+        "reason": "yolo:read-allowed"
+      },
+      "workspaceWrite": {
+        "decision": "allow",
+        "reason": "yolo:auto-approved"
+      },
+      "outsideWrite": {
+        "decision": "allow",
+        "reason": "yolo:auto-approved"
+      },
+      "shell": {
+        "decision": "allow",
+        "reason": "yolo:auto-approved"
+      },
+      "destructive": {
+        "decision": "allow",
+        "reason": "yolo:auto-approved"
+      },
+      "network": {
+        "decision": "allow",
+        "reason": "yolo:auto-approved"
+      }
+    }
+  },
+  "yoloWarning": "YOLO mode: every tool call is auto-approved for this session. Destructive commands run without a prompt."
+}

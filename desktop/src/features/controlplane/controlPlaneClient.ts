@@ -33,6 +33,8 @@ import type {
   CaptainActResult,
   CaptainFleetList,
   CaptainListFleetRequest,
+  ControlPlaneApiToken,
+  ControlPlaneDevice,
   ControlPlaneEvent,
   ControlPlaneIdentity,
   CreateAvatarComputerRequest,
@@ -67,6 +69,7 @@ import type {
   UpdateAvatarTeamPatch,
 } from "./controlPlaneContract";
 import {
+  asApiToken,
   asApproval,
   asAutomationDto,
   asAvatarComputerDto,
@@ -75,6 +78,7 @@ import {
   asAvatarTemplateDto,
   asAvatarVersionDto,
   asCaptainActResult,
+  asDevice,
   asEvidenceBundleDetail,
   asEvidenceBundleSummary,
   asFleetAvatarDto,
@@ -318,6 +322,58 @@ export class ControlPlaneClient {
       throw new ControlPlaneError("invalid_response", "The session response has no workspaces.");
     }
     return body;
+  }
+
+  /**
+   * End the cookie session on the server. Bearer callers have no server-side
+   * session to end; the identity surface clears only its local credential.
+   */
+  async logout(signal?: AbortSignal): Promise<void> {
+    await this.request<unknown>("/api/v1/auth/logout", { method: "POST", signal });
+  }
+
+  /** Paired devices for an organization (viewer role or above). */
+  async devices(workspaceId: string, signal?: AbortSignal): Promise<ControlPlaneDevice[]> {
+    const body = await this.request<unknown>(
+      `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/devices`,
+      { signal },
+    );
+    if (!isRecord(body) || !Array.isArray(body.devices)) {
+      throw new ControlPlaneError("invalid_response", "The device list has no devices array.");
+    }
+    const devices = body.devices.map(asDevice);
+    if (devices.some((device) => device === null)) {
+      throw new ControlPlaneError("invalid_response", "The device list has a malformed entry.");
+    }
+    return devices as ControlPlaneDevice[];
+  }
+
+  /** Active API tokens for an organization (admin role). */
+  async apiTokens(workspaceId: string, signal?: AbortSignal): Promise<ControlPlaneApiToken[]> {
+    const body = await this.request<unknown>(
+      `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/tokens`,
+      { signal },
+    );
+    if (!isRecord(body) || !Array.isArray(body.tokens)) {
+      throw new ControlPlaneError("invalid_response", "The token list has no tokens array.");
+    }
+    const tokens = body.tokens.map(asApiToken);
+    if (tokens.some((token) => token === null)) {
+      throw new ControlPlaneError("invalid_response", "The token list has a malformed entry.");
+    }
+    return tokens as ControlPlaneApiToken[];
+  }
+
+  /** Revoke one API token; the server answers 204 and the token never returns. */
+  async revokeApiToken(
+    workspaceId: string,
+    tokenId: string,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    await this.request<unknown>(
+      `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/tokens/${encodeURIComponent(tokenId)}`,
+      { method: "DELETE", signal },
+    );
   }
 
   async chatQuota(workspaceId: string, signal?: AbortSignal): Promise<ChatQuota> {

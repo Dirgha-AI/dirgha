@@ -47,6 +47,7 @@ describe("dirgha completion", () => {
   it("completes representative verbs, generated from one list", () => {
     for (const verb of [
       "ask",
+      "run",
       "chat",
       "doctor",
       "status",

@@ -6,6 +6,8 @@
  * Licensed under the Apache License, Version 2.0.
  */
 import { type CompiledProtocol, type LabCapability, type LabWorkcell } from "../../lab-contracts/src/index.js";
+export { canonicalJson } from "./canonical.js";
+export * from "./twin.js";
 export declare const SIMULATION_FAULT_TYPES: readonly ["timeout", "unavailable", "parameter_out_of_range"];
 export type SimulationFaultType = (typeof SIMULATION_FAULT_TYPES)[number];
 export interface SimulationFault {
@@ -60,8 +62,6 @@ export interface SimulationReport {
     readonly estimated_duration_s: number;
     readonly observed_duration_s: number;
 }
-/** Recursively sort object keys; arrays retain their protocol order. */
-export declare function canonicalJson(value: unknown): string;
 /** Verify both the embedded hashes and the previous-hash links of a trace. */
 export declare function verifyEventTrace(events: readonly SimulationEvent[]): string[];
 /**

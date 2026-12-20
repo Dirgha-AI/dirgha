@@ -147,4 +147,50 @@ describe("ApprovalCard", () => {
     );
     expect(screen.getByRole("button", { name: "Allow for Session" })).toBeTruthy();
   });
+
+  it("holds allow actions behind a paused plan, but never the deny", () => {
+    const onRespond = vi.fn();
+    render(
+      <ApprovalCard
+        approval={approval({ toolName: "bash" })}
+        busy={false}
+        onRespond={onRespond}
+        planGate={{
+          action: "pause",
+          code: "plan_pending",
+          reason: "Approve the plan before this call can run.",
+        }}
+      />,
+    );
+
+    const allow = screen.getByRole("button", { name: "Allow once" }) as HTMLButtonElement;
+    const allowSession = screen.getByRole("button", {
+      name: "Allow for Session",
+    }) as HTMLButtonElement;
+    expect(allow.disabled).toBe(true);
+    expect(allowSession.disabled).toBe(true);
+    fireEvent.click(allow);
+    fireEvent.click(allowSession);
+    expect(onRespond).not.toHaveBeenCalled();
+    expect(screen.getByText("Approve the plan before this call can run.")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Deny" }));
+    expect(onRespond).toHaveBeenCalledExactlyOnceWith("apr-1", "denied");
+  });
+
+  it("keeps allow actions when the plan gate allows the call", () => {
+    const onRespond = vi.fn();
+    render(
+      <ApprovalCard
+        approval={approval({ toolName: "read_file" })}
+        busy={false}
+        onRespond={onRespond}
+        planGate={{ action: "allow", code: "read_only_tool", reason: null }}
+      />,
+    );
+    const allow = screen.getByRole("button", { name: "Allow once" }) as HTMLButtonElement;
+    expect(allow.disabled).toBe(false);
+    fireEvent.click(allow);
+    expect(onRespond).toHaveBeenCalledExactlyOnceWith("apr-1", "approved_once");
+  });
 });
