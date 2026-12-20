@@ -15,6 +15,11 @@ import {
   type NotificationCenterState,
   type NotificationEntry,
 } from "./notificationCenter";
+import {
+  loadInboxFromStorage,
+  saveInboxToStorage,
+  type InboxStorage,
+} from "./inbox/inboxStore";
 import { loadNotificationPrefs } from "./prefs";
 import { resolveOsNotifier } from "./osNotifier";
 import type {
@@ -25,7 +30,7 @@ import type {
 
 type StorageLike = Pick<Storage, "getItem" | "setItem">;
 
-function browserStorage(): StorageLike | null {
+function browserStorage(): InboxStorage | null {
   try {
     return typeof window === "undefined" ? null : window.localStorage;
   } catch {
@@ -48,7 +53,12 @@ export interface ApprovalNotificationController {
   center: NotificationCenterState;
   unread: number;
   permission: OsNotificationPermission;
+  /** Corrupt records dropped when the persisted list was read at startup. */
+  inboxDropped: number;
+  /** True when the local inbox store could not be read or written. */
+  storageOffline: boolean;
   markRead(id: string): void;
+  markUnread(id: string): void;
   markAllRead(): void;
   dismiss(id: string): void;
   clear(): void;
@@ -64,10 +74,19 @@ export function useApprovalNotifications(
     () => options.notifier ?? resolveOsNotifier(),
     [options.notifier],
   );
+  const storage =
+    options.storage === undefined ? browserStorage() : options.storage;
+  // Hydrate once from the persisted inbox (validated, bounded, corrupt
+  // records dropped and counted). A storage-less host still works in memory.
+  const [initial] = useState(() => loadInboxFromStorage(storage));
   const [center, dispatch] = useReducer(
     notificationCenterReducer,
-    EMPTY_NOTIFICATION_CENTER,
+    initial.kind === "ok"
+      ? { entries: initial.entries }
+      : EMPTY_NOTIFICATION_CENTER,
   );
+  const [storageOffline, setStorageOffline] = useState(initial.kind === "offline");
+  const [inboxDropped] = useState(initial.kind === "ok" ? initial.dropped : 0);
   const [permission, setPermission] = useState<OsNotificationPermission>(
     "default",
   );
@@ -77,8 +96,17 @@ export function useApprovalNotifications(
   onOpenRef.current = options.onOpen;
   const nowRef = useRef(options.now);
   nowRef.current = options.now;
-  const storage =
-    options.storage === undefined ? browserStorage() : options.storage;
+
+  // Persist the bounded list whenever it changes. Dropping the oldest read
+  // entries first keeps unread signals in the store as long as possible.
+  useEffect(() => {
+    if (!storage) {
+      setStorageOffline(true);
+      return;
+    }
+    const saved = saveInboxToStorage(storage, center.entries);
+    setStorageOffline(!saved);
+  }, [center.entries, storage]);
 
   useEffect(() => {
     let disposed = false;
@@ -143,13 +171,24 @@ export function useApprovalNotifications(
       center,
       unread,
       permission,
+      inboxDropped,
+      storageOffline,
       markRead: (id: string) => dispatch({ type: "mark-read", id }),
+      markUnread: (id: string) => dispatch({ type: "mark-unread", id }),
       markAllRead: () => dispatch({ type: "mark-all-read" }),
       dismiss: (id: string) => dispatch({ type: "dismiss", id }),
       clear: () => dispatch({ type: "clear" }),
       open,
       requestPermission,
     }),
-    [center, open, permission, requestPermission, unread],
+    [
+      center,
+      inboxDropped,
+      open,
+      permission,
+      requestPermission,
+      storageOffline,
+      unread,
+    ],
   );
 }

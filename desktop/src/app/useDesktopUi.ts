@@ -19,6 +19,7 @@ export type DesktopDestination =
   | "enterprise"
   | "evidence"
   | "issues"
+  | "notifications"
   | "lanes";
 export type DesktopInspectorTab =
   | "changes"

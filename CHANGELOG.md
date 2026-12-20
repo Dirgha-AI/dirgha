@@ -4,6 +4,18 @@
 
 ### Added
 
+- Desktop App shell now mounts the first-run onboarding checklist as an
+  in-flow, non-blocking dock with persisted progress/skip driven by live
+  provider, workspace and first-turn signals; the Updates card stays reachable
+  through the Settings dialog with an App-shell test.
+- Desktop rendered screenshot harness (`desktop/scripts/desktop-screenshots.mjs`)
+  mounts the real `App` against a deterministic fake runtime in headless
+  Chromium via Playwright and writes 24 PNGs at 320x800, 768x1024 and 1440x900
+  under `docs/validation/screenshots/desktop/` (onboarding, chat/thread, plan
+  review, artifacts, notifications settings, settings/updates, control plane,
+  offline evidence), plus `docs/desktop/VISUAL-EVIDENCE.md` and a PNG
+  validation test. The script skips cleanly when Chromium is missing.
+
 - **Desktop task/agent manager (DESK-14):** a Task manager destination lists
   agent tasks across all open workspace roots, grouped by root, with status,
   target worktree/branch, model, token total and last activity; spawn, stop and
@@ -27,6 +39,22 @@
 
 ### Changed
 
+- Aligned the Savvy surface bridge (`src/savvy/`) with the engine's real local
+  task API (Dirgha-AI/savvy#21, `docs/task-api.md`). The HTTP adapter now
+  speaks the documented `/task/...` routes (`start`, `status`, `pause`,
+  `resume`, `stop`, `inject`, `respond`, `request-input`, `events`,
+  `events/stream`, `screenshots`, `action`, `approval`) with strict
+  snake_case request bodies, tolerant reads, 0600 token-file auth re-read per
+  request, loopback-only binding, `Last-Event-ID` SSE resume and typed engine
+  error codes (`unauthorized`, `invalid_token_file`, `task_not_found`,
+  `task_exists`, `invalid_transition`, `approval_required`, `gate_block`,
+  `screenshot_unsupported`, …). The process adapter uses the real CLI flags
+  (`task start --goal`, `--task-id`, `--message`, `--request-id`) and maps
+  the engine's JSON stderr codes. `src/savvy/__tests__/contract.test.ts` pins
+  the TS route table and error-code union to a fixture copied from
+  `docs/task-api.md`, and `docs/savvy/SURFACES.md` now states the honest
+  limits (dry-run default, metadata-only screenshots, process-local
+  approvals, `target` validated locally).
 - Neutralised competitor names in shipped Dirgha-authored paths to satisfy the
   neutral-name release gate (`scripts/release/check-competitor-names.mjs`):
   rewrote product references in Rust doc comments (`crates/dirgha-core/src/host.rs`,
@@ -98,6 +126,19 @@
 
 ### Added
 
+- **Desktop notification inbox:** a standalone Notifications destination lists
+  the local notification records with kind, read/unread state, timestamp and
+  body preview, plus filters (all, unread, approvals, run finished, errors),
+  search, mark read/unread, dismiss one, and clear-all behind a confirmation.
+  The view reads and mutates through an injectable `NotificationInboxClient`;
+  the app adapter wraps the existing notifications controller, and the
+  durable store validates each record on read (corrupt entries are dropped and
+  counted), caps the persisted list at 50 entries dropping the oldest read
+  entries first, and reports an honest offline state when storage is
+  unavailable. Rows are keyboard navigable (arrows, Home/End, Enter opens,
+  Delete dismisses) and deep-link to the related session or file when the
+  payload carries one. New modules under
+  `desktop/src/features/notifications/inbox/`.
 - **Desktop editor LSP client:** go-to-definition (F12 / Cmd-click),
   references panel (Shift+F12) and document/workspace symbol quick pick
   (Ctrl/Cmd+Shift+O) in the desktop Files editor. JSON-RPC 2.0 client over an
@@ -412,6 +453,18 @@
   are computed from a previous digest baseline. Includes an opt-in interval
   schedule hook (off by default; `dirgha digest schedule status|enable|disable`)
   and `docs/CHIEF-OF-STAFF.md`.
+
+- **Desktop keyboard shortcuts and one settings schema.** Settings now has a
+  Keyboard shortcuts page: a searchable command list, the chord currently in
+  force, key capture (press the combination rather than typing it), duplicate
+  detection that warns and refuses to store, an explicit refusal of chords the
+  operating system owns, and per-command and global reset. Remaps are honoured
+  by the palette, the sidebar, transcript cycling and the new shell dispatcher.
+  Every desktop preference (appearance, locale, composer, transcript, agent
+  polling, notifications including quiet hours, keybindings) is now declared
+  once in `desktop/src/app/settings/schema.ts` — key, type, default,
+  validation, section and legacy key — and is persisted through one validated
+  envelope; pre-schema storage keys are migrated on first read.
 
 - **Desktop SSO (DESK-28):** an OpenID Connect authorization-code flow with
   PKCE, state and nonce validation, a single-use loopback redirect listener
@@ -1733,6 +1786,30 @@ and sound alerts. Evidence artifacts live in `docs/validation/evidence/cli/`
   pass; `cd desktop && npx tsc --noEmit` passes.
 - Settings search responsive screenshots at 320 / 768 / 1440 widths remain
   for the evidence pass.
+## [Unreleased]
+
+Mobile pairing and device management (M8): a QR/deep-link pairing flow with a
+single-use, TTL-bound server-side code, trusted-device naming, and revoke that
+ends the device session and its push registration.
+
+### Added
+
+- Control plane `src/pairing`: `POST /api/v1/pairing/codes` (authenticated,
+  CSRF-protected) mints a 120-second single-use code and returns the deep link
+  once; `POST /api/v1/pairing/redeem` spends it into a session and a paired
+  device; `GET/PATCH/DELETE /api/v1/mobile/devices` list, rename and revoke.
+  Only the SHA-256 of the code's secret half is stored, the secret is compared
+  in constant time, replays and races are rejected, and redeem is rate-limited
+  per client with a per-code attempt lock.
+- `PairingStore` and `PushRegistrationPort` interfaces (`RepositoryPairingStore`
+  is the shipped store, push defaults to an honest no-op until the push slice
+  lands `unregister`), with a SQLite migration for `pairing_codes` and
+  `paired_devices`.
+- Mobile `src/pairing`: deep-link protocol, QR-display port, injectable
+  barcode-scanner flow with instrumentation that never carries the code,
+  redeem/list/rename/revoke client with failure mapping, secure-session vault
+  port, and trusted-device naming.
+- Docs: `docs/architecture/MOBILE-PAIRING.md`.
 
 ## [2.2.3] - 2026-12-19
 

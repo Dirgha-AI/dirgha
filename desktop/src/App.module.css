@@ -61,8 +61,37 @@
 }
 
 .threadViewport {
+  display: flex;
+  min-width: 0;
   min-height: 0;
+  flex-direction: column;
   overflow: hidden;
+}
+
+/* First-run checklist sits in flow above the viewport content so it never
+   covers the launchpad or conversation, and unmounts itself once skipped or
+   done (an empty wrapper takes no space). */
+.onboardingDock {
+  display: flex;
+  flex: none;
+  justify-content: center;
+  max-height: 72%;
+  /* The thread header overlays the top of the viewport (58px tall), so the
+     dock starts below it instead of sliding under the header controls. */
+  padding: 70px 12px 0;
+  overflow-y: auto;
+}
+
+.onboardingDock:empty {
+  display: none;
+}
+
+.threadViewportBody {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
 .loadingSurface {

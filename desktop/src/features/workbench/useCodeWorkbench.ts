@@ -380,17 +380,19 @@ export function useCodeWorkbench(
         setState((current) => ({
           ...current,
           loading: false,
-          tabs: current.tabs.map((tab) =>
-tab.path === result.file.path && tab.path === current.activePath
+          // The multi-tab workbench keeps per-tab state: update the tab that
+          // holds this path and leave an unsaved draft in the user's hands.
+          tabs: current.tabs.map((candidate) =>
+            candidate.path === result.file.path
               ? {
-                  ...tab,
+                  ...candidate,
                   file: result.file,
                   draft:
-                    tab.draft === tab.file.content
+                    candidate.draft === candidate.file.content
                       ? result.file.content
-                      : tab.draft,
+                      : candidate.draft,
                 }
-              : tab,
+              : candidate,
           ),
         }));
         await refresh();
