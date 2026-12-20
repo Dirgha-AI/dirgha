@@ -4,6 +4,22 @@
 
 ### Added
 
+- Gateway hardening modules (`src/gateway/hardening/`): inbound prompt-injection
+  scanning on the OpenAI and Anthropic wires (instruction overrides, role
+  spoofing, chat-template delimiter escapes, exfiltration, hidden/zero-width
+  text, encoded payloads; structured findings with redacted snippets only;
+  configurable `log` default, `block` 400, or `sanitise` action via
+  `DIRGHA_GATEWAY_INJECTION_ACTION`); per-provider named credential maps with
+  documented tenant/environment/default selection and fail-closed unknown names
+  or missing secrets (`DIRGHA_PROVIDER_CREDENTIALS`); model-aware routing tables
+  with exact/prefix/default entries and an explicit unknown-model policy
+  (fail closed by default or a named fallback, `DIRGHA_MODEL_ROUTING`); and
+  streaming token-usage capture that records real prompt/completion tokens from
+  provider-reported usage (OpenAI final `usage` chunk under
+  `stream_options.include_usage`, Anthropic `message_start`/`message_delta`)
+  instead of `"unknown"`, staying honestly unknown when usage is not reported.
+  `requestStreamUsage` / `DIRGHA_GATEWAY_REQUEST_STREAM_USAGE` optionally asks
+  OpenAI streaming upstreams for usage.
 - **Desktop app-server additions for merged desktop features:** local
   `git/worktree/list` lists every registered worktree of a workspace (path,
   branch, base branch, ahead/behind, dirty flag), including worktrees without
@@ -1981,6 +1997,86 @@ Mobile observability and Android GA gates (M11).
 ### Verified
 
 - `cd mobile && npm test` -> 61/61 pass; `npm run typecheck` -> 0 errors.
+
+## [Unreleased] - 2026-12-19
+
+### Added
+
+- **Turn checkpoints and `/rewind`:** each interactive turn snapshots the
+  workspace (files, directories, symlinks, modes and mtimes) under
+  `~/.dirgha/checkpoints/workspace/` and records a `checkpoint` entry in the
+  session JSONL. `/rewind [turn|id]` restores the workspace byte-for-byte,
+  removes files added after the checkpoint, and truncates the transcript back
+  to that turn boundary (original log kept as `<session>.rewind.bak`).
+- **Resume picker and session naming:** `dirgha resume` with no id and
+  `/resume` with no id list sessions by updated time, name and id; `/rename`
+  (and `/session rename`) persist a session title in the JSONL log.
+- **`/fork` and `/clone`:** create a child session from the current transcript
+  without modifying the parent log; forks record a `branch` link to the parent.
+- **Crash-safe JSONL appends:** session writes are single-write + `fsync` and
+  repair a truncated trailing line before appending the next entry, so a
+  process killed mid-turn resumes cleanly.
+
+### Verified
+
+- Targeted tests: byte-identical workspace restore, truncated-JSONL crash
+  resume, fork parent-intact, resume picker/naming, slash command suite.
+- Root `tsc --noEmit -p tsconfig.json` clean.
+## [Unreleased]
+
+### Added
+
+- `/loop` schedules a prompt in the current session on an interval or a
+  five-field cron expression, with `list` / `stop <id|all>`, bounded
+  iterations (`--max`, default 100, hard cap 1000), queueing while a turn is
+  busy, and an injectable clock for deterministic tests.
+- Notification boundary (`src/tui/notifications.ts`) with terminal OSC 777 and
+  opt-in desktop sinks, `notifications` config switches and event filters,
+  credential/secret redaction, and approval/agent-end/error bridges.
+- Session tab state machine (`src/tui/session-tabs.ts`): open/switch/close/
+  rename with unique names, active-tab fallback, atomic persistence to
+  `~/.dirgha/session-tabs.json`, and versioned snapshot restore.
+- Declarative plugin manifests (`src/extensions/manifest.ts`) with strict
+  validation, local-manifest install/disable/uninstall, permission gating,
+  and `dirgha plugin <install|list|enable|disable|uninstall|tools>`.
+- MCP server mode (`src/mcp/server.ts`, `dirgha mcp serve`) exposing Dirgha
+  tools over stdio JSON-RPC with tools and resources support, plus client
+  `resources/list` / `resources/read`.
+- Docs: `docs/agent-features.md`.
+
+### Verified
+
+- Agent-feature suites green (loops, notifications, session tabs, plugin
+  manifest/CLI, MCP server fixture and CLI serving); `tsc --noEmit` clean.
+
+## [Unreleased]
+
+### Added
+
+- Freeze-gate tooling (UN11): `scripts/docs-truth.mjs` checks version
+  mentions, local links, tag claims and qualitative claims against the repo
+  (claim/evidence markers plus `docs/claims-allowlist.json`);
+  `scripts/evidence-index.mjs` generates `docs/EVIDENCE-INDEX.md` mapping
+  each doc to its tests and last commit, with an orphan list;
+  `scripts/module-manifest-check.mjs` verifies every module in
+  `profiles/modules.json` has docs and tests or is gated; `docs/FREEZE.md`
+  records the gates and the open owner actions.
+
+### Fixed
+
+- Stale version claims removed: the enterprise stack status line, the GPU
+  market and robotics scope notes no longer pin an old release, and the
+  security disclosure now names the current release (checked by a claim
+  marker).
+- Two tutorial links pointed at `architecture.md` instead of
+  `ARCHITECTURE.md` on case-sensitive filesystems.
+
+### Verified
+
+- `node --test scripts/docs-truth.test.mjs scripts/evidence-index.test.mjs scripts/module-manifest-check.test.mjs`
+  (16 tests), `node scripts/docs-truth.mjs`, `node scripts/evidence-index.mjs --check`,
+  `node scripts/module-manifest-check.mjs` and
+  `npx tsc --noEmit -p tsconfig.json`.
 
 ## [2.2.3] - 2026-12-19
 

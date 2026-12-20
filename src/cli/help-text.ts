@@ -77,6 +77,8 @@ cost [today|week|all|ledger] [--json] Token spend from the audit log; ledger
   update [--check] [--yes]            Check for + install latest @dirgha/code
   telemetry <status|enable|...>      Anonymous usage opt-in (default: OFF)
   savvy <status|enable|disable>      Opt-in Savvy computer-use MCP (default: OFF)
+  plugin <install|list|enable|...>    Install and manage declarative plugins
+  mcp serve                           Expose Dirgha tools as an MCP stdio server
   browser-qa <run|approve|apply|push>
                                       Real-browser journey QA, evidence,
                                       regression tests, approval-gated fixes

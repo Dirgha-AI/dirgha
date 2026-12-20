@@ -92,3 +92,68 @@ What the tests cover:
   rebuilt in this pass; this pass focused on `src/gateway/` verification and
   hardening.
 - Live network probes are intentionally excluded by the offline Vitest config.
+
+## 5. Gateway hardening pass (injection scan, credential maps, model routing, streaming usage)
+
+Environment: Linux, Node.js v22.23.5, worktree
+`/tmp/opencode/work/gw-hardening2` (branch `feat/gateway-injection-routing`,
+base `6a23d545`). `node_modules` is a symlink to
+`/tmp/opencode/work/cli-compact/node_modules`.
+
+Commands and results:
+
+```bash
+npx vitest run src/gateway --config vitest.config.ts
+# Test Files  15 passed (15)
+#      Tests  294 passed | 4 skipped (298)
+
+npx vitest run \
+  src/gateway/__tests__/injection.test.ts \
+  src/gateway/__tests__/credentials.test.ts \
+  src/gateway/__tests__/model-routing.test.ts \
+  src/gateway/__tests__/stream-usage.test.ts \
+  src/gateway/__tests__/gateway-hardening2.test.ts \
+  --config vitest.config.ts
+# Test Files  5 passed (5)
+#      Tests  83 passed (83)
+
+npx tsc --noEmit -p tsconfig.json
+# exit code 0, no diagnostics
+```
+
+What the new tests cover (83 tests across 5 files):
+
+- `injection.test.ts` — true positives for each rule (instruction override,
+  role spoofing, chat-template delimiter escape, exfiltration, hidden
+  zero-width/bidi text, base64-encoded payloads), false-positive tolerance for
+  code fences, markdown, quoted/blockquoted text, benign base64, and a leading
+  BOM, snippet redaction/escaping/bounds, `log`/`block`/`sanitise` actions,
+  delimiter neutralisation, and fail-closed action parsing.
+- `credentials.test.ts` — config parsing/validation, tenant/environment/default
+  and strict selection modes, explicit credential selection, unknown-name and
+  malformed-name fail-closed behaviour, tenant allowlists, missing-secret
+  fail-closed behaviour, secret non-leakage in error messages, env parsing.
+- `model-routing.test.ts` — exact-over-prefix precedence, longest-prefix match,
+  default entries, fail-closed unknown models, named fallback policy, table
+  validation errors, provider/wire validation, env parsing.
+- `stream-usage.test.ts` — OpenAI final `usage` chunk capture vs honest
+  `"unknown"`, malformed/negative usage ignored, Anthropic
+  `message_start`/`message_delta` capture, and `withOpenAIStreamUsageRequest`
+  behaviour.
+- `gateway-hardening2.test.ts` — end-to-end through `startGatewayServer`:
+  injection block/log/sanitise modes on OpenAI and Anthropic wires, exact/
+  prefix/default/fallback/fail-closed/wire-mismatch model routing, named
+  provider selection, tenant/environment/explicit credential selection and
+  fail-closed 503s without key leakage, browser-origin auth requirement with
+  credential maps, and streaming usage ledger records (OpenAI real tokens vs
+  `"unknown"`, `requestStreamUsage`, Anthropic real tokens).
+
+Lint note: scoped `npx eslint` over the new and changed files reports 0 errors.
+Repo-wide `npx eslint src/gateway` reports 18 pre-existing unused-variable
+errors in untouched files (`src/gateway/audit/*`, `src/gateway/interceptor.ts`,
+`src/gateway/__tests__/gateway-observability.test.ts`); those were left as-is.
+
+File sizes: new modules are 93–410 lines; `src/gateway/upstream-proxy.ts` was
+split down to 749 lines by extracting `hardening/wire-policy.ts`. Pre-existing
+`src/gateway/streaming.ts` remains over 800 lines (924 before this pass, 933
+after adding the optional stream observer parameter).

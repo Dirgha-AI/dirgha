@@ -28,6 +28,7 @@ import { hunksCommand } from "./hunks.js";
 import { initCommand } from "./init.js";
 import { keysCommand } from "./keys.js";
 import { loginCommand } from "./login.js";
+import { loopCommand } from "./loop.js";
 import { mcpCommand } from "./mcp.js";
 import { voiceSlashCommand } from "./voice.js";
 import { memoryCommand } from "./memory.js";
@@ -38,6 +39,9 @@ import { modelsCommand } from "./models.js";
 import { pasteCommand } from "./paste.js";
 import { providerCommand } from "./provider.js";
 import { resumeCommand } from "./resume.js";
+import { rewindCommand } from "./rewind.js";
+import { forkCommand, cloneCommand } from "./fork.js";
+import { renameCommand } from "./rename.js";
 import { reviewCommand } from "./review.js";
 import { sandboxCommand } from "./sandbox.js";
 import { sessionCommand } from "./session.js";
@@ -72,6 +76,10 @@ export const builtinSlashCommands: SlashCommand[] = [
   historyCommand,
   hunksCommand,
   resumeCommand,
+  rewindCommand,
+  forkCommand,
+  cloneCommand,
+  renameCommand,
   reviewCommand,
   sandboxCommand,
   sessionCommand,
@@ -88,6 +96,7 @@ export const builtinSlashCommands: SlashCommand[] = [
   exportCommand,
   fsCommand,
   mcpCommand,
+  loopCommand,
   voiceSlashCommand,
   computerSlashCommand,
 ];
@@ -118,6 +127,7 @@ export {
   initCommand,
   keysCommand,
   loginCommand,
+  loopCommand,
   mcpCommand,
   memoryCommand,
   learnCommand,
@@ -126,6 +136,10 @@ export {
   modelsCommand,
   providerCommand,
   resumeCommand,
+  rewindCommand,
+  forkCommand,
+  cloneCommand,
+  renameCommand,
   reviewCommand,
   sandboxCommand,
   sessionCommand,

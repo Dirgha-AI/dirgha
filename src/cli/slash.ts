@@ -9,7 +9,8 @@ import type { Token } from "../integrations/device-auth.js";
 import type { Mode } from "../context/mode.js";
 import type { ThemeName } from "../tui/theme.js";
 import type { Session, SessionStore } from "../context/session.js";
-import type { ApprovalBus, Provider } from "../kernel/types.js";
+import type { Message, Provider, ApprovalBus } from "../kernel/types.js";
+import type { LoopScheduler } from "./loop.js";
 import { PRICES } from "../intelligence/prices.js";
 import type { RoleModelMap } from "../intelligence/role-models.js";
 
@@ -69,14 +70,23 @@ export interface SlashContext {
   getRoleModels?(): RoleModelMap;
   /** Model used for background summaries (e.g. branch summarisation). */
   getSummaryModel(): string;
-
+  /** Workspace directory used for turn checkpoints / rewind. */
+  cwd?: string;
+  /** Replace the live REPL history after /rewind or session switch. */
+  reloadHistory?(messages: Message[]): void;
+  /** Switch the active session in the REPL (used by /fork, /clone, /resume). */
+  switchSession?(id: string): Promise<string>;
+  /**
+   * Session-owned loop scheduler for /loop. Headless contexts omit it;
+   * the command then reports that loops are unavailable instead of
+   * silently doing nothing.
+   */
+  getLoopScheduler?(): LoopScheduler | null;
   /** Unified diff patch of file edits recorded in the previous turn
    *  (null/undefined when no edits were recorded). Used by /diff last-turn. */
   getLastTurnDiff?(): string | null | undefined;
-
   /** Working directory of the interactive session. Used by /diff. */
   getCwd?(): string;
-
   /**
    * Approval bus for slash commands that dispatch mutating actions
    * (e.g. /computer start). Optional: commands must fail closed when

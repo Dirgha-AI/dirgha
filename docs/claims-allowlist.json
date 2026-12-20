@@ -1,0 +1,131 @@
+{
+  "entries": [
+    {
+      "file": "docs/ARCHITECTURE.md",
+      "contains": "The only supported shape for the pilot scope",
+      "reason": "scope limitation, not a capability claim"
+    },
+    {
+      "file": "docs/KNOWN-LIMITS.md",
+      "contains": "no HA claim and no failover claim",
+      "reason": "scope limitation, not a capability claim"
+    },
+    {
+      "file": "docs/KNOWN-LIMITS.md",
+      "contains": "one host is the supported shape",
+      "reason": "scope limitation, not a capability claim"
+    },
+    {
+      "file": "docs/PQC-KEM-ASSESSMENT.md",
+      "contains": "experimental and is not production-supported",
+      "reason": "quoted upstream wording in an assessment, not a Dirgha claim"
+    },
+    {
+      "file": "docs/PQC-KEM-ASSESSMENT.md",
+      "contains": "one of the supported Kems",
+      "reason": "quoted upstream wording in an assessment, not a Dirgha claim"
+    },
+    {
+      "file": "docs/PROTOCOL.md",
+      "contains": "supported platform and record native end-to-end evidence",
+      "reason": "instruction to testers, not a capability claim"
+    },
+    {
+      "file": "docs/TRANSPORT.md",
+      "contains": "`supported` — does the same thing on both hosts",
+      "reason": "defines a status field value, not a capability claim"
+    },
+    {
+      "file": "docs/adr/0001-single-writer-sqlite.md",
+      "contains": "The reference Compose topology remains the supported deployment.",
+      "reason": "architecture decision record describing one deployment shape"
+    },
+    {
+      "file": "docs/community/GOOD-FIRST-ISSUES.md",
+      "contains": "recommends a supported LTS line",
+      "reason": "forward-looking issue text, not a shipped capability claim",
+      "expires": "2027-06-30"
+    },
+    {
+      "file": "docs/community/GOOD-FIRST-ISSUES.md",
+      "contains": "enables each supported hosted provider",
+      "reason": "forward-looking issue text, not a shipped capability claim",
+      "expires": "2027-06-30"
+    },
+    {
+      "file": "docs/community/GOOD-FIRST-ISSUES.md",
+      "contains": "lists supported hosted providers",
+      "reason": "forward-looking issue text, not a shipped capability claim",
+      "expires": "2027-06-30"
+    },
+    {
+      "file": "docs/gpu-cloud-market.md",
+      "contains": "excluded from the supported scope",
+      "reason": "experimental-feature scope exclusion"
+    },
+    {
+      "file": "docs/gpu-routing.md",
+      "contains": "not part of the supported 2.x scope",
+      "reason": "experimental-feature scope exclusion"
+    },
+    {
+      "file": "docs/robotics.md",
+      "contains": "excluded from the supported scope",
+      "reason": "experimental-feature scope exclusion"
+    },
+    {
+      "file": "docs/lab/ERROR-CATALOG.md",
+      "contains": "not supported in the supervised MVP",
+      "reason": "documents a deliberate error code, not a capability claim"
+    },
+    {
+      "file": "docs/safety.md",
+      "contains": "exported and reloaded by supported tooling",
+      "reason": "operational caveat about trace export, not a capability claim"
+    },
+    {
+      "file": "docs/security/DISCLOSURE.md",
+      "contains": "## 2. Supported versions",
+      "reason": "security policy section heading",
+      "expires": "2027-06-30"
+    },
+    {
+      "file": "docs/security/DISCLOSURE.md",
+      "contains": "**Supported.** Security fixes ship here",
+      "reason": "security support policy, version checked by claim marker",
+      "expires": "2027-06-30"
+    },
+    {
+      "file": "docs/security/DISCLOSURE.md",
+      "contains": "Supported **only** at a tagged release commit",
+      "reason": "security support policy",
+      "expires": "2027-06-30"
+    },
+    {
+      "file": "docs/security/DISCLOSURE.md",
+      "contains": "release as supported and confirm older-version support",
+      "reason": "security support policy",
+      "expires": "2027-06-30"
+    },
+    {
+      "file": "docs/security/OVERVIEW.md",
+      "contains": "The only supported shape for the pilot scope",
+      "reason": "scope limitation, not a capability claim"
+    },
+    {
+      "file": "docs/release/2.1.5-verification.md",
+      "contains": "2.1.5",
+      "reason": "historical release record; must not be rewritten"
+    },
+    {
+      "file": "docs/release/2.1.6-verification.md",
+      "contains": "2.1.6",
+      "reason": "historical release record; must not be rewritten"
+    },
+    {
+      "file": "docs/release/2.1.7-verification.md",
+      "contains": "2.1.7",
+      "reason": "historical release record; must not be rewritten"
+    }
+  ]
+}

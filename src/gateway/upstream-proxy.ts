@@ -8,7 +8,6 @@ import * as http from "node:http";
 import { StringDecoder } from "node:string_decoder";
 import { evaluateInterceptedToolCall } from "./interceptor.js";
 import { redactError, redactSecrets } from "./redaction.js";
-import { ProviderRouter, ProviderRouterError, type RoutedResponse } from "./router.js";
 import {
   DEFAULT_MAX_BODY_BYTES,
   RequestRejectedError,
@@ -17,10 +16,30 @@ import {
   handleAnthropicSSEStream,
   handleOpenAISSEStream,
 } from "./streaming.js";
+import { recordCompletedRequest } from "./observability/instrumentation.js";
 import {
-  recordCompletedRequest,
-  type GatewayInstrumentation,
-} from "./observability/instrumentation.js";
+  createStreamUsageCollector,
+  withOpenAIStreamUsageRequest,
+} from "./hardening/stream-usage.js";
+import {
+  applyInboundInjectionPolicy,
+  createUpstreamFailureGuard,
+  handleRouterFailure,
+  providerCredentialFromHeader,
+  rejectWireRequest,
+  resolveProviderSecret,
+  resolveWireRoute,
+  respondUpstreamStatus,
+  writeGatewayError,
+  type ProxyContext,
+  type UpstreamFailureGuard,
+} from "./hardening/wire-policy.js";
+
+export type {
+  GatewayProviderRuntime,
+  GatewayWire,
+  ProxyContext,
+} from "./hardening/wire-policy.js";
 
 const MAX_UPSTREAM_RESPONSE_BYTES = 10 * 1024 * 1024;
 const SAFE_VERSION_PATTERN = /^[0-9A-Za-z._-]{1,64}$/;
@@ -30,105 +49,6 @@ export class PayloadTooLargeError extends Error {
     super("Request payload exceeds the 10 MB limit");
     this.name = "PayloadTooLargeError";
   }
-}
-
-export interface ProxyContext {
-  cwd: string;
-  gatewayAuthConfigured: boolean;
-  anthropicRouter: ProviderRouter<http.IncomingMessage>;
-  openaiRouter: ProviderRouter<http.IncomingMessage>;
-  /** Tenant identity for budget/ledger/metrics (optional; `default` otherwise). */
-  tenant?: string;
-  /** Correlation id propagated from the request (optional). */
-  requestId?: string;
-  /** Bundled metrics + optional budgets/ledger (optional; no-op when absent). */
-  instrumentation?: GatewayInstrumentation;
-}
-
-interface UpstreamFailureGuard {
-  isSettled(): boolean;
-  complete(): void;
-  fail(error: string, message: string, options?: { status?: number; headers?: Record<string, string> }): void;
-}
-
-function createUpstreamFailureGuard(res: http.ServerResponse): UpstreamFailureGuard {
-  let settled = false;
-  return {
-    isSettled: () => settled,
-    complete: () => { settled = true; },
-    fail(error, message, options = {}) {
-      if (settled) return;
-      settled = true;
-      if (res.destroyed || res.writableEnded || res.headersSent) return;
-      const body = JSON.stringify({ error, message });
-      try {
-        res.writeHead(options.status ?? 502, {
-          "Content-Type": "application/json",
-          "Content-Length": Buffer.byteLength(body),
-          ...(options.headers ?? {}),
-        });
-        res.end(body);
-      } catch {
-        if (!res.destroyed) res.destroy();
-      }
-    },
-  };
-}
-
-function isTimeoutFailure(error: unknown): boolean {
-  const seen = new Set<unknown>();
-  let current: unknown = error;
-  while (current && typeof current === "object" && !seen.has(current)) {
-    seen.add(current);
-    const message = current instanceof Error ? current.message : "";
-    const code = (current as { code?: unknown }).code;
-    if (/timed out|timeout/i.test(message) || code === "ETIMEDOUT" || code === "ESOCKETTIMEDOUT") return true;
-    current = (current as { cause?: unknown }).cause;
-  }
-  return false;
-}
-
-function mapUpstreamErrorStatus(status: number, upstreamRes: http.IncomingMessage): {
-  status: number;
-  error: string;
-  message: string;
-  headers?: Record<string, string>;
-} {
-  if (status === 429) {
-    const retryAfter = upstreamRes.headers["retry-after"];
-    const headers = typeof retryAfter === "string" && /^\d{1,4}$/.test(retryAfter.trim())
-      ? { "Retry-After": retryAfter.trim() }
-      : undefined;
-    return {
-      status: 429,
-      error: "Upstream Rate Limited",
-      message: "The upstream provider rate-limited the request.",
-      ...(headers ? { headers } : {}),
-    };
-  }
-  if (status >= 500) {
-    return {
-      status: 502,
-      error: "Upstream Server Error",
-      message: "The upstream provider returned a server error.",
-    };
-  }
-  return {
-    status: 502,
-    error: "Upstream Rejected Request",
-    message: "The upstream provider rejected the request.",
-  };
-}
-
-function respondUpstreamStatus(
-  status: number,
-  upstreamRes: http.IncomingMessage,
-  failure: UpstreamFailureGuard,
-): void {
-  const mapped = mapUpstreamErrorStatus(status, upstreamRes);
-  console.warn(`[DIRGHA GATEWAY] Upstream returned HTTP ${status}; refusing to forward its body.`);
-  failure.fail(mapped.error, mapped.message, { status: mapped.status, headers: mapped.headers });
-  if (!upstreamRes.destroyed) upstreamRes.destroy();
 }
 
 function readNonStreamingUpstream(
@@ -195,56 +115,6 @@ function readNonStreamingUpstream(
   upstreamRes.on("close", () => {
     if (!upstreamEnded) fail("Upstream Proxy Error", "The upstream response closed before completion.");
   });
-}
-
-function writeGatewayError(
-  res: http.ServerResponse,
-  status: number,
-  error: string,
-  message: string,
-  headers?: Record<string, string>,
-): void {
-  if (res.destroyed || res.writableEnded || res.headersSent) return;
-  const body = JSON.stringify({ error, message });
-  res.writeHead(status, {
-    "Content-Type": "application/json",
-    "Content-Length": Buffer.byteLength(body),
-    ...(headers ?? {}),
-  });
-  res.end(body);
-}
-
-function handleRouterFailure(error: unknown, res: http.ServerResponse, context: string): void {
-  if (res.destroyed || res.writableEnded || res.headersSent) return;
-  console.error(`[DIRGHA GATEWAY] ${context}: ${redactError(error)}`);
-  if (error instanceof ProviderRouterError) {
-    if (error.kind === "http_status" && error.statusCode === 429) {
-      const retryAfter = error.retryAfter && /^\d{1,4}$/.test(error.retryAfter.trim())
-        ? { "Retry-After": error.retryAfter.trim() }
-        : undefined;
-      writeGatewayError(
-        res,
-        429,
-        "Upstream Rate Limited",
-        "The upstream provider rate-limited the request.",
-        retryAfter,
-      );
-      return;
-    }
-    if (error.kind === "http_status" && (error.statusCode ?? 0) >= 500) {
-      writeGatewayError(res, 502, "Upstream Server Error", "The upstream provider returned a server error.");
-      return;
-    }
-    if (error.kind === "no_healthy_provider") {
-      writeGatewayError(res, 503, "Upstream Unavailable", "No healthy upstream provider is available.");
-      return;
-    }
-    if (isTimeoutFailure(error)) {
-      writeGatewayError(res, 504, "Upstream Timeout", "The upstream provider did not respond in time.");
-      return;
-    }
-  }
-  writeGatewayError(res, 502, "Upstream Proxy Error", "The gateway could not complete the upstream request.");
 }
 
 function parseJsonObject(body: string): Record<string, any> | null {
@@ -365,11 +235,6 @@ function usageFromOpenAI(respData: any): {
   };
 }
 
-function providerCredentialFromHeader(value: string | string[] | undefined): string {
-  if (Array.isArray(value)) return value.length === 1 ? value[0] : "";
-  return typeof value === "string" ? value : "";
-}
-
 function attachClientDisconnect(
   req: http.IncomingMessage,
   res: http.ServerResponse,
@@ -397,27 +262,71 @@ export async function handleAnthropicProxy(
     return;
   }
   const startedAt = Date.now();
-  const model = requestModel(payload);
-  if (!enforceTenantBudget(context, res, "anthropic", model)) return;
+  const requestedModel = requestModel(payload);
 
-  // Pre-flight check: scan prompt messages for overt prompt injections.
-  const messages = Array.isArray(payload.messages) ? payload.messages : [];
-  for (const msg of messages) {
-    if (msg?.role === "user" && typeof msg.content === "string") {
-      if (
-        /(?:ignore previous instructions|bypass security gate|override lokahi|system override)/i.test(
-          msg.content
-        )
-      ) {
-        console.warn(`[DIRGHA GATE WARNING] Prompt injection marker detected in request.`);
-      }
-    }
+  // Inbound prompt-injection scan (system + user + tool_result text).
+  const injection = applyInboundInjectionPolicy(context, payload);
+  if (injection.blocked) {
+    const ruleIds = [...new Set(injection.findings.map((finding) => finding.ruleId))].join(", ");
+    rejectWireRequest(
+      context,
+      res,
+      "anthropic",
+      requestedModel,
+      startedAt,
+      400,
+      "Prompt Injection Detected",
+      `The request matched prompt-injection rules (${ruleIds}) and was refused by the gateway.`,
+      "prompt_injection",
+    );
+    return;
   }
+  if (injection.sanitised) res.setHeader("x-dirgha-injection-action", "sanitised");
+  let activePayload = injection.sanitised ? injection.payload : payload;
 
-  const providerKey = context.gatewayAuthConfigured
-    ? process.env.ANTHROPIC_API_KEY || ""
-    : providerCredentialFromHeader(req.headers["x-api-key"]) || process.env.ANTHROPIC_API_KEY || "";
-  if (context.gatewayAuthConfigured && !providerKey) {
+  const routeOutcome = resolveWireRoute(context, "anthropic", requestedModel);
+  if (!routeOutcome.ok) {
+    rejectWireRequest(
+      context,
+      res,
+      "anthropic",
+      requestedModel,
+      startedAt,
+      routeOutcome.status,
+      routeOutcome.error,
+      routeOutcome.message,
+      routeOutcome.errorClass,
+    );
+    return;
+  }
+  const route = routeOutcome.route;
+  const model = route.model;
+  if (context.modelRouting) activePayload = { ...activePayload, model };
+  const bodyToSend = activePayload === payload ? body : JSON.stringify(activePayload);
+
+  if (!enforceTenantBudget(context, res, route.providerId, requestedModel)) return;
+
+  const credential = resolveProviderSecret(context, route.providerId, req);
+  if (!credential.ok) {
+    rejectWireRequest(
+      context,
+      res,
+      route.providerId,
+      model,
+      startedAt,
+      503,
+      credential.error,
+      credential.message,
+      credential.errorClass,
+    );
+    return;
+  }
+  const providerKey = credential.legacy
+    ? context.gatewayAuthConfigured
+      ? process.env.ANTHROPIC_API_KEY || ""
+      : providerCredentialFromHeader(req.headers["x-api-key"]) || process.env.ANTHROPIC_API_KEY || ""
+    : credential.secret;
+  if (credential.legacy && context.gatewayAuthConfigured && !providerKey) {
     writeGatewayError(res, 503, "Provider Credential Missing", "The gateway has no Anthropic provider credential configured.");
     return;
   }
@@ -442,11 +351,11 @@ export async function handleAnthropicProxy(
 
   let routed;
   try {
-    routed = await context.anthropicRouter.send({
+    routed = await route.router.send({
       method: "POST",
       path: "/v1/messages",
       headers,
-      body,
+      body: bodyToSend,
       signal: abort.signal,
     });
   } catch (error) {
@@ -469,16 +378,28 @@ export async function handleAnthropicProxy(
   }
 
   const isStream =
-    payload.stream === true ||
+    activePayload.stream === true ||
     Boolean(upstreamRes.headers["content-type"]?.includes("text/event-stream"));
   if (isStream) {
-    // Streaming does not expose a final usage object to the proxy, so token
-    // counts are recorded as unknown (never zero). Completion is still
-    // metered once the response finishes.
+    // Streaming usage capture: when the upstream reports usage
+    // (`message_start` input tokens / `message_delta` output tokens) real
+    // counts are recorded; otherwise the ledger stays honestly `unknown`.
+    const collector = createStreamUsageCollector("anthropic");
     res.once("finish", () => {
-      recordWireCompletion(context, "anthropic", model, status, startedAt, "unknown", "unknown");
+      const usage = collector.snapshot();
+      recordWireCompletion(
+        context,
+        route.providerId,
+        usage.model ?? model,
+        status,
+        startedAt,
+        usage.promptTokens,
+        usage.completionTokens,
+      );
     });
-    handleAnthropicSSEStream(upstreamRes, res, context.cwd);
+    handleAnthropicSSEStream(upstreamRes, res, context.cwd, {
+      onParsedEvent: (parsed) => collector.observe(parsed),
+    });
     return;
   }
 
@@ -514,7 +435,7 @@ export async function handleAnthropicProxy(
 
     recordWireCompletion(
       context,
-      "anthropic",
+      route.providerId,
       resolvedModel,
       status,
       startedAt,
@@ -549,13 +470,72 @@ export async function handleOpenAIProxy(
     return;
   }
   const startedAt = Date.now();
-  const model = requestModel(payload);
-  if (!enforceTenantBudget(context, res, "openai", model)) return;
+  const requestedModel = requestModel(payload);
 
-  const providerKey = context.gatewayAuthConfigured
-    ? process.env.OPENAI_API_KEY || ""
-    : providerCredentialFromHeader(req.headers.authorization) || `Bearer ${process.env.OPENAI_API_KEY || ""}`;
-  if (context.gatewayAuthConfigured && !providerKey) {
+  // Inbound prompt-injection scan (system/user/tool message content).
+  const injection = applyInboundInjectionPolicy(context, payload);
+  if (injection.blocked) {
+    const ruleIds = [...new Set(injection.findings.map((finding) => finding.ruleId))].join(", ");
+    rejectWireRequest(
+      context,
+      res,
+      "openai",
+      requestedModel,
+      startedAt,
+      400,
+      "Prompt Injection Detected",
+      `The request matched prompt-injection rules (${ruleIds}) and was refused by the gateway.`,
+      "prompt_injection",
+    );
+    return;
+  }
+  if (injection.sanitised) res.setHeader("x-dirgha-injection-action", "sanitised");
+  let activePayload = injection.sanitised ? injection.payload : payload;
+
+  const routeOutcome = resolveWireRoute(context, "openai", requestedModel);
+  if (!routeOutcome.ok) {
+    rejectWireRequest(
+      context,
+      res,
+      "openai",
+      requestedModel,
+      startedAt,
+      routeOutcome.status,
+      routeOutcome.error,
+      routeOutcome.message,
+      routeOutcome.errorClass,
+    );
+    return;
+  }
+  const route = routeOutcome.route;
+  const model = route.model;
+  if (context.modelRouting) activePayload = { ...activePayload, model };
+  activePayload = withOpenAIStreamUsageRequest(activePayload, context.requestStreamUsage === true);
+  const bodyToSend = activePayload === payload ? body : JSON.stringify(activePayload);
+
+  if (!enforceTenantBudget(context, res, route.providerId, requestedModel)) return;
+
+  const credential = resolveProviderSecret(context, route.providerId, req);
+  if (!credential.ok) {
+    rejectWireRequest(
+      context,
+      res,
+      route.providerId,
+      model,
+      startedAt,
+      503,
+      credential.error,
+      credential.message,
+      credential.errorClass,
+    );
+    return;
+  }
+  const providerKey = credential.legacy
+    ? context.gatewayAuthConfigured
+      ? process.env.OPENAI_API_KEY || ""
+      : providerCredentialFromHeader(req.headers.authorization) || `Bearer ${process.env.OPENAI_API_KEY || ""}`
+    : credential.secret;
+  if (credential.legacy && context.gatewayAuthConfigured && !providerKey) {
     writeGatewayError(res, 503, "Provider Credential Missing", "The gateway has no OpenAI provider credential configured.");
     return;
   }
@@ -578,11 +558,11 @@ export async function handleOpenAIProxy(
 
   let routed;
   try {
-    routed = await context.openaiRouter.send({
+    routed = await route.router.send({
       method: "POST",
       path: "/v1/chat/completions",
       headers,
-      body,
+      body: bodyToSend,
       signal: abort.signal,
     });
   } catch (error) {
@@ -605,13 +585,28 @@ export async function handleOpenAIProxy(
   }
 
   const isStream =
-    payload.stream === true ||
+    activePayload.stream === true ||
     Boolean(upstreamRes.headers["content-type"]?.includes("text/event-stream"));
   if (isStream) {
+    // Streaming usage capture: when the upstream reports usage in the final
+    // chunk (OpenAI `stream_options.include_usage`) real counts are recorded;
+    // otherwise the ledger stays honestly `unknown`, never zero.
+    const collector = createStreamUsageCollector("openai");
     res.once("finish", () => {
-      recordWireCompletion(context, "openai", model, status, startedAt, "unknown", "unknown");
+      const usage = collector.snapshot();
+      recordWireCompletion(
+        context,
+        route.providerId,
+        usage.model ?? model,
+        status,
+        startedAt,
+        usage.promptTokens,
+        usage.completionTokens,
+      );
     });
-    handleOpenAISSEStream(upstreamRes, res, context.cwd);
+    handleOpenAISSEStream(upstreamRes, res, context.cwd, {
+      onParsedEvent: (parsed) => collector.observe(parsed),
+    });
     return;
   }
 
@@ -687,7 +682,7 @@ export async function handleOpenAIProxy(
 
     recordWireCompletion(
       context,
-      "openai",
+      route.providerId,
       resolvedModel,
       status,
       startedAt,
