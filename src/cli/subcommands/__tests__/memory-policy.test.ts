@@ -13,7 +13,6 @@ import { memorySubcommand } from '../memory.js';
 
 let home: string;
 let cwd: string;
-let stdout: ReturnType<typeof vi.spyOn>;
 let stderr: ReturnType<typeof vi.spyOn>;
 const savedEnv = {
   HOME: process.env.HOME,
@@ -27,7 +26,7 @@ beforeEach(async () => {
   process.env.HOME = home;
   delete process.env.DIRGHA_MEMORY_WRITES;
   delete process.env.DIRGHA_MEMORY_REDACT;
-  stdout = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+  vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
   stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
 });
 

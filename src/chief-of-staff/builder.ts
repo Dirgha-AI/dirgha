@@ -540,7 +540,7 @@ export async function buildDigest(
 
   const { section: pullRequests, items: prItems } = buildPullRequestSection(pullResult, since);
   const { section: agentRuns, items: runItems } = buildAgentRunSection(runResult, since);
-  const { section: approvals, pending: pendingApprovals, decided: decidedApprovals } =
+  const { section: approvals, pending: pendingApprovals } =
     buildApprovalSection(approvalResult, since);
   const { section: usage, items: usageItems } = buildUsageSection(usageResult);
   const { section: questions, openItems: openQuestions } = buildQuestionSection(questionResult, since);

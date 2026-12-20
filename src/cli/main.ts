@@ -536,7 +536,6 @@ if (flags.otel === true) {
     await import("../context/compaction.js");
   const { ProgressLedgerTracker } =
     await import("../context/progress-ledger.js");
-  const { routeModel } = await import("../providers/dispatch.js");
   const { loadProjectPrimer, composeSystemPrompt } =
     await import("../context/primer.js");
   const { loadAutoMemoryContext, makeTurnMemoryNote, recordAutoMemory } =

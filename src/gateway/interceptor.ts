@@ -4,7 +4,6 @@
  * and declarative policy engine before execution.
  */
 
-import * as crypto from "node:crypto";
 import {
   createPolicyEngine,
   evaluateLokahiGateSync,

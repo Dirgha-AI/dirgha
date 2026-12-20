@@ -30,11 +30,10 @@ import { recordTurnCheckpoint } from "../context/workspace-checkpoints.js";
 import { maybeCompact, manualCompact } from "../context/compaction.js";
 import { createModeAwareApprovalBus } from "../safety/permission-modes.js";
 import { ProgressLedgerTracker } from "../context/progress-ledger.js";
-import { contextWindowFor, findPrice } from "../intelligence/prices.js";
+import { contextWindowFor } from "../intelligence/prices.js";
 import { resolveRoleModel } from "../intelligence/role-models.js";
 import { appendStepCost } from "../intelligence/cost-ledger.js";
 import { persistModelSwitch } from "../context/model-switch.js";
-import { routeModel } from "../providers/dispatch.js";
 import { buildAgentHooksFromConfig } from "../hooks/config-bridge.js";
 import { enforceMode, composeHooks } from "../context/mode-enforcement.js";
 import {

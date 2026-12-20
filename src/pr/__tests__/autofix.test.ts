@@ -7,7 +7,6 @@ import {
   applyPatchWithGit,
   formatProposalDiff,
   runAutofixLoop,
-  type FixProposal,
   type PatchApplier,
 } from '../autofix.js';
 import { buildReviewArtifact } from '../review.js';

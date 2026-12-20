@@ -1,14 +1,12 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { mkdtempSync, readFileSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   createLifecycleHookRunner,
   normalizeHookDefinitions,
   resolveHookFailurePolicy,
-  type HookDefinition,
-  type HooksConfig,
 } from "../lifecycle.js";
 import { buildAgentHooksFromConfig } from "../config-bridge.js";
 import { runAgentLoop } from "../../kernel/agent-loop.js";

@@ -138,6 +138,9 @@
 
 ### Fixed
 
+- **Main-branch lint debt:** removed unused imports, locals and dead helpers
+  flagged by `@typescript-eslint/no-unused-vars` across `src/` so the
+  TypeScript CLI lint job is green again (no behaviour change).
 - **Desktop version alignment (DESK-33):** `desktop/package.json`,
   `desktop/package-lock.json` and the desktop README now report 2.2.3 to match
   the root package, with a consistency test that fails on drift.

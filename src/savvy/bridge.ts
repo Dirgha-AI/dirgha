@@ -21,20 +21,7 @@ import {
   type SavvyTaskClient,
 } from "./contract.js";
 import { SAVVY_INSTALL_HINT, detectSavvy } from "../mcp/savvy-mcp.js";
-import {
-  SavvyHttpAdapter,
-  SAVVY_HTTP_ROUTES,
-  SAVVY_HTTP_ROUTE_TABLE,
-  loadSavvyTokenFile,
-  parseSseText,
-  SseParser,
-  validateActionInput,
-  type FetchLike,
-  type FetchResponseLike,
-  type HttpAdapterOptions,
-  type SavvyHttpRouteName,
-  type SseFrame,
-} from "./httpAdapter.js";
+import { SavvyHttpAdapter, type FetchLike } from "./httpAdapter.js";
 import { SavvyProcessAdapter, type CommandRunner } from "./processAdapter.js";
 
 export * from "./contract.js";
@@ -73,15 +60,6 @@ export {
 export function createUnavailableSavvyClient(reason: string): SavvyTaskClient {
   const unavailable = (): never => {
     throw new SavvyBridgeError("engine_unavailable", reason);
-  };
-  const capabilities: SavvyCapabilities = {
-    engine: "savvy",
-    version: null,
-    dryRunDefault: true,
-    taskControl: false,
-    approvals: true,
-    screenshots: false,
-    surfaces: [],
   };
   return {
     async health(): Promise<SavvyHealth> {
