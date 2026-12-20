@@ -12,6 +12,11 @@ import { InventoryStore, ResourceScheduler, WorkcellRegistry } from "../../lab-o
 import { SupervisedWorkcell } from "../src/index.js";
 
 const NOW = new Date("2026-12-15T00:00:00Z");
+const TEST_PRIVATE_KEY = `-----BEGIN PRIVATE KEY-----
+MC4CAQAwBQYDK2VwBCIEIJz7YxUaUx1Ii6222Q1wZydruuf2HRT6szqY9eZQUK1A
+-----END PRIVATE KEY-----
+`;
+const SEAL = { scheme: "ed25519-v1" as const, key: TEST_PRIVATE_KEY, keyId: "test-key" };
 
 function protocol(volume = 20, includeMeasure = true): LabProtocol {
   return {
@@ -57,11 +62,13 @@ describe("SupervisedWorkcell", () => {
       protocol: protocol(),
       workcell,
       controls: [{ control_id: "control-1", expected: "pass", observed: "pass", passed: true }],
+      seal: SEAL,
     });
     expect(report.ok).toBe(true);
     expect(report.assay?.qc.passed).toBe(true);
     expect(report.observations).toHaveLength(3);
-    expect(report.verification).toMatchObject({ ok: true, trust: "unsigned-dev" });
+    expect(report.verification).toMatchObject({ ok: true, trust: "ed25519-v1" });
+    expect(report.evidence?.receipt.key_id).toBe("test-key");
     expect(liquid.commands).toHaveLength(1);
     expect(scheduler.listForInstrument("simulated-liquid-handler")[0]?.state).toBe("released");
     expect(inventory.available("sample-1")).toBe(1);
@@ -76,7 +83,7 @@ describe("SupervisedWorkcell", () => {
 
   it("refuses unknown samples before actuation", async () => {
     const { liquid, workcell, supervised } = await setup();
-    const report = await supervised.run({ campaign_id: "campaign-1", approval_ref: "approval-1", protocol: protocol(), workcell });
+    const report = await supervised.run({ campaign_id: "campaign-1", approval_ref: "approval-1", protocol: protocol(), workcell, seal: SEAL });
     expect(report.ok).toBe(true);
     const bad = protocol();
     const steps = [{ ...bad.steps[0]!, parameters: { sample_id: "missing", volume_ul: 20 } }, bad.steps[1]!];
@@ -115,6 +122,29 @@ describe("SupervisedWorkcell", () => {
     expect(report.verification).toMatchObject({ ok: true, trust: "hmac-sha256-dev" });
   });
 
+  it("defaults to Ed25519 and accepts explicit unsigned-dev development opt-in", async () => {
+    const { workcell, supervised } = await setup();
+    const missingKey = await supervised.run({
+      campaign_id: "campaign-1",
+      approval_ref: "approval-1",
+      protocol: protocol(),
+      workcell,
+      controls: [{ control_id: "control-1", expected: "pass", observed: "pass", passed: true }],
+    });
+    expect(missingKey.ok).toBe(false);
+    expect(missingKey.errors.join(" ")).toMatch(/Ed25519 sealing requires/);
+    const explicit = await supervised.run({
+      campaign_id: "campaign-2",
+      approval_ref: "approval-1",
+      protocol: protocol(),
+      workcell,
+      controls: [{ control_id: "control-1", expected: "pass", observed: "pass", passed: true }],
+      seal: { scheme: "unsigned-dev" },
+    });
+    expect(explicit.ok).toBe(true);
+    expect(explicit.verification).toMatchObject({ ok: true, trust: "unsigned-dev" });
+  });
+
   it("refuses scheduler conflicts before actuation", async () => {
     const { workcell, supervised, scheduler, liquid } = await setup();
     scheduler.reserve({ campaign_id: "other", instrument_id: "simulated-liquid-handler", starts_at: NOW.toISOString(), ends_at: "2026-12-15T00:01:00Z" });
@@ -132,6 +162,7 @@ describe("SupervisedWorkcell", () => {
       protocol: protocol(),
       workcell,
       controls: [{ control_id: "control-1", expected: "pass", observed: "fail", passed: false }],
+      seal: SEAL,
     });
     expect(report.ok).toBe(false);
     expect(report.assay?.qc.passed).toBe(false);

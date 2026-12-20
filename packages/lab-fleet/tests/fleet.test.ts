@@ -29,6 +29,18 @@ import {
 
 const NOW = "2026-12-16T00:00:00.000Z";
 const LATER = "2026-12-17T01:02:03.000Z";
+const PRIVATE_KEY = `-----BEGIN PRIVATE KEY-----
+MC4CAQAwBQYDK2VwBCIEIJz7YxUaUx1Ii6222Q1wZydruuf2HRT6szqY9eZQUK1A
+-----END PRIVATE KEY-----
+`;
+const PUBLIC_KEY = `-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEAAfTpXg0XAsCv4esHYITaxXvTRMHjOFTippcdcOPfDyM=
+-----END PUBLIC KEY-----
+`;
+const OTHER_PUBLIC_KEY = `-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEAJbYeS8E9uqKXmORQmGA/vjs4xWPB1NemFhcir9VTDGc=
+-----END PUBLIC KEY-----
+`;
 const KEY = "fleet-test-hmac-key";
 
 function member(overrides: Partial<FleetMember> = {}): FleetMember {
@@ -358,26 +370,36 @@ describe("semver", () => {
 });
 
 describe("fleet release sealing", () => {
-  it("round-trips a sealed release through verification", () => {
-    const sealed = sealFleetRelease(release(), { hmacKey: KEY });
+  it("round-trips an Ed25519-sealed release through verification", () => {
+    const sealed = sealFleetRelease(release(), { privateKey: PRIVATE_KEY, keyId: "fleet-key-1" });
     expect(sealed.scheme).toBe(FLEET_RELEASE_SIGNATURE_SCHEME);
-    expect(sealed.signature).toMatch(/^[a-f0-9]{64}$/);
+    expect(sealed.scheme).toBe("ed25519-v1");
+    expect(sealed.key_id).toBe("fleet-key-1");
+    expect(sealed.signature).toMatch(/^[A-Za-z0-9+/]{86}==$/);
     expect(sealed.manifest).toEqual(release());
-    expect(verifyFleetRelease(sealed, { hmacKey: KEY })).toEqual({ ok: true, errors: [] });
-    expect(verifyFleetRelease(sealed, { hmacKey: Buffer.from(KEY, "utf8") })).toEqual({ ok: true, errors: [] });
+    expect(verifyFleetRelease(sealed, { publicKey: PUBLIC_KEY })).toEqual({ ok: true, errors: [] });
+    expect(verifyFleetRelease(sealed, { trustStore: {
+      schema: "dirgha.lab.trust-store/1",
+      keys: [{ key_id: "fleet-key-1", public_key: PUBLIC_KEY, status: "active" }],
+    }, keyId: "fleet-key-1" })).toEqual({ ok: true, errors: [] });
   });
 
-  it("fails verification with the wrong key", () => {
-    const sealed = sealFleetRelease(release(), { hmacKey: KEY });
-    const result = verifyFleetRelease(sealed, { hmacKey: "another-key" });
+  it("fails verification with the wrong public key or unknown trust key", () => {
+    const sealed = sealFleetRelease(release(), { privateKey: PRIVATE_KEY, keyId: "fleet-key-1" });
+    const result = verifyFleetRelease(sealed, { publicKey: OTHER_PUBLIC_KEY });
     expect(result.ok).toBe(false);
-    expect(result.errors).toContain("HMAC signature verification failed");
+    expect(result.errors).toContain("Ed25519 signature verification failed");
+    const unknown = verifyFleetRelease(sealed, {
+      trustStore: { schema: "dirgha.lab.trust-store/1", keys: [{ key_id: "other", public_key: OTHER_PUBLIC_KEY }] },
+      keyId: "other",
+    });
+    expect(unknown.ok).toBe(false);
   });
 
-  it("rejects a tampered manifest", () => {
-    const sealed = sealFleetRelease(release(), { hmacKey: KEY });
+  it("rejects a tampered manifest, member or key id", () => {
+    const sealed = sealFleetRelease(release(), { privateKey: PRIVATE_KEY, keyId: "fleet-key-1" });
     const tampered = { ...sealed, manifest: { ...sealed.manifest, version: "1.2.1" } };
-    expect(verifyFleetRelease(tampered, { hmacKey: KEY }).ok).toBe(false);
+    expect(verifyFleetRelease(tampered, { publicKey: PUBLIC_KEY }).ok).toBe(false);
     const memberTampered = {
       ...sealed,
       manifest: {
@@ -385,31 +407,44 @@ describe("fleet release sealing", () => {
         members: sealed.manifest.members.map((entry) => ({ ...entry, to_version: "9.9.9" })),
       },
     };
-    expect(verifyFleetRelease(memberTampered, { hmacKey: KEY }).ok).toBe(false);
+    expect(verifyFleetRelease(memberTampered, { publicKey: PUBLIC_KEY }).ok).toBe(false);
+    expect(verifyFleetRelease({ ...sealed, key_id: "fleet-key-2" }, { publicKey: PUBLIC_KEY }).ok).toBe(false);
   });
 
-  it("rejects a tampered signature or scheme", () => {
-    const sealed = sealFleetRelease(release(), { hmacKey: KEY });
-    const last = sealed.signature.at(-1) === "0" ? "1" : "0";
+  it("rejects a tampered signature or scheme downgrade", () => {
+    const sealed = sealFleetRelease(release(), { privateKey: PRIVATE_KEY });
+    const last = sealed.signature.at(-1) === "A" ? "B" : "A";
     const badSignature = { ...sealed, signature: `${sealed.signature.slice(0, -1)}${last}` };
-    expect(verifyFleetRelease(badSignature, { hmacKey: KEY }).ok).toBe(false);
-    expect(verifyFleetRelease({ ...sealed, scheme: "unsigned-dev" }, { hmacKey: KEY }).ok).toBe(false);
+    expect(verifyFleetRelease(badSignature, { publicKey: PUBLIC_KEY }).ok).toBe(false);
+    expect(verifyFleetRelease({ ...sealed, scheme: "unsigned-dev" }, { publicKey: PUBLIC_KEY }).ok).toBe(false);
+  });
+
+  it("requires Ed25519 by default and gates legacy HMAC behind explicit opt-in", () => {
+    expectFleetError(() => sealFleetRelease(release(), { hmacKey: KEY }), "INVALID_INPUT");
+    expectFleetError(() => sealFleetRelease(release(), { hmacKey: KEY, scheme: "hmac-sha256-dev" }), "INVALID_INPUT");
+    const legacy = sealFleetRelease(release(), { scheme: "hmac-sha256-dev", hmacKey: KEY, allowLegacyHmac: true });
+    expect(legacy.scheme).toBe("hmac-sha256-dev");
+    expect(verifyFleetRelease(legacy, { hmacKey: KEY }).ok).toBe(false);
+    expect(verifyFleetRelease(legacy, { hmacKey: KEY, allowLegacyHmac: true })).toEqual({ ok: true, errors: [] });
+    expect(verifyFleetRelease(legacy, { hmacKey: "another-key", allowLegacyHmac: true }).errors)
+      .toContain("HMAC signature verification failed");
   });
 
   it("returns structured errors for malformed envelopes instead of throwing", () => {
     expect(verifyFleetRelease(null).ok).toBe(false);
-    const empty = verifyFleetRelease({}, { hmacKey: KEY });
+    const empty = verifyFleetRelease({}, { publicKey: PUBLIC_KEY });
     expect(empty.ok).toBe(false);
     expect(empty.errors.length).toBeGreaterThan(0);
-    expect(verifyFleetRelease(sealFleetRelease(release(), { hmacKey: KEY })).errors).toContain(
-      "HMAC verification requires a non-empty hmacKey",
+    expect(verifyFleetRelease(sealFleetRelease(release(), { privateKey: PRIVATE_KEY })).errors).toContain(
+      "Ed25519 verification requires a valid public CryptoKey or PEM",
     );
-    expect(verifyFleetRelease(sealFleetRelease(release(), { hmacKey: KEY }), { hmacKey: "" }).ok).toBe(false);
+    expect(verifyFleetRelease(sealFleetRelease(release(), { privateKey: PRIVATE_KEY }), { publicKey: "" }).ok).toBe(false);
   });
 
-  it("refuses to seal an invalid manifest or an empty key", () => {
-    expectFleetError(() => sealFleetRelease(release({ artifact_sha256: "xyz" }), { hmacKey: KEY }), "INVALID_RELEASE");
-    expectFleetError(() => sealFleetRelease(release(), { hmacKey: "" }), "INVALID_INPUT");
+  it("refuses to seal an invalid manifest or missing/invalid private key", () => {
+    expectFleetError(() => sealFleetRelease(release({ artifact_sha256: "xyz" }), { privateKey: PRIVATE_KEY }), "INVALID_RELEASE");
+    expectFleetError(() => sealFleetRelease(release(), {}), "INVALID_INPUT");
+    expectFleetError(() => sealFleetRelease(release(), { privateKey: "bad" }), "INVALID_INPUT");
   });
 
   it("validates release manifests: semver, artifact hash, unique members and notes", () => {

@@ -4,16 +4,16 @@
  *
  * This is transport only. It reads local files and never contacts a network,
  * a member or a hardware target. Releases returned here are still untrusted:
- * the fleet update agent verifies the HMAC and manifest before applying one.
+ * the fleet update agent verifies the Ed25519 signature and manifest before applying one.
  */
 import { readFileSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { isCanonicalEd25519Signature } from "../../lab-evidence/src/crypto.js";
 import { FleetError } from "./errors.js";
 import { compareStrings, errorMessage, isNonEmptyString, isRecord, snapshot } from "./internal.js";
 import { FLEET_RELEASE_SIGNATURE_SCHEME, validateFleetReleaseManifest, } from "./release.js";
 import { compareSemver, isSemver } from "./semver.js";
 export const FLEET_UPDATE_CHANNEL_SCHEMA = "dirgha.lab.fleet-update-channel/1";
-const SHA256_HEX = /^[a-f0-9]{64}$/;
 /**
  * A release file must be a plain relative path that stays inside the channel
  * directory. Returns an error description, or null when the path is safe.
@@ -152,8 +152,11 @@ export class FileUpdateChannel {
         const errors = [];
         if (parsed.scheme !== FLEET_RELEASE_SIGNATURE_SCHEME)
             errors.push(`scheme must be ${FLEET_RELEASE_SIGNATURE_SCHEME}`);
-        if (typeof parsed.signature !== "string" || !SHA256_HEX.test(parsed.signature)) {
-            errors.push("signature must be lowercase sha256 hex");
+        if (!isCanonicalEd25519Signature(parsed.signature)) {
+            errors.push("signature must be canonical base64 for 64 bytes");
+        }
+        if (parsed.key_id !== undefined && !isNonEmptyString(parsed.key_id)) {
+            errors.push("key_id must be a non-empty string");
         }
         errors.push(...validateFleetReleaseManifest(parsed.manifest).map((error) => `manifest: ${error}`));
         if (errors.length === 0) {
@@ -175,6 +178,7 @@ export class FileUpdateChannel {
         return {
             manifest: snapshot(parsed.manifest),
             scheme: FLEET_RELEASE_SIGNATURE_SCHEME,
+            ...(parsed.key_id === undefined ? {} : { key_id: parsed.key_id }),
             signature: parsed.signature,
         };
     }

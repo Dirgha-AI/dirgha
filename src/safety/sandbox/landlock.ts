@@ -10,11 +10,35 @@
  * sprint.
  */
 
-import type { SandboxAdapter, SandboxExecOptions, SandboxResult } from './iface.js';
+import type { SandboxAdapter, SandboxCapabilities, SandboxDescriptor, SandboxExecOptions, SandboxResult } from './iface.js';
 import { BwrapSandbox } from './bwrap.js';
+
+const LANDLOCK_STUB_CAPABILITIES: SandboxCapabilities = {
+  fsIsolation: false,
+  networkDeny: false,
+  pidsCap: false,
+  memoryCap: false,
+  seccomp: false,
+  snapshot: false,
+};
 
 export class LandlockSandbox implements SandboxAdapter {
   readonly platform = 'linux' as const;
+  readonly tier = 'landlock-stub' as const;
+
+  capabilities(): SandboxCapabilities {
+    return { ...LANDLOCK_STUB_CAPABILITIES };
+  }
+
+  async describe(): Promise<SandboxDescriptor> {
+    return {
+      tier: 'landlock-stub',
+      available: false,
+      reason:
+        'native Landlock helper not shipped; stub only delegates exec to bwrap and refuses when bwrap is absent',
+      capabilities: this.capabilities(),
+    };
+  }
 
   async available(): Promise<boolean> {
     return false;
