@@ -162,6 +162,7 @@ describe("settings section registry (T-238 IA)", () => {
     ).toEqual([
       "General",
       "Notifications",
+      "Keyboard shortcuts",
       "Identity & access",
       "Policy",
       "Members",
@@ -172,14 +173,13 @@ describe("settings section registry (T-238 IA)", () => {
     ]);
   });
 
-  it("marks only Git & PRs and the unbacked Organization sections unavailable", () => {
+  it("marks only the unbacked sections unavailable", () => {
     expect(
       SETTINGS_SECTIONS.filter(
         (section) => section.availability === "unavailable",
       ).map((section) => section.id),
     ).toEqual([
       "git-prs",
-      "identity-access",
       "policy",
       "members",
       "billing",
@@ -250,6 +250,7 @@ describe("Settings dialog navigation", () => {
       "Agent config",
       "General",
       "Notifications",
+      "Keyboard shortcuts",
       "Identity & access",
       "Policy",
       "Members",

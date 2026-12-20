@@ -16,6 +16,7 @@
 import type { AgentEvent, UsageTotal, Message, StopReason } from '../kernel/types.js';
 import type { EventStream } from '../kernel/event-stream.js';
 import type { HostGrant } from "./host-client.js";
+import type { DryRunPlan } from "../safety/dry-run.js";
 
 export type FleetAgentStatus =
   | 'pending'
@@ -151,6 +152,8 @@ export interface FleetConfig {
    * set, runFleet() expands the template into subtasks instead of calling
    * the LLM decomposer. */
   template?: string;
+  /** Print the dispatch plan without worktrees, model calls or writes. */
+  dryRun?: boolean;
 }
 
 /** Result of a fleet run. */
@@ -163,6 +166,10 @@ export interface FleetResult {
   durationMs: number;
   totalTokens: UsageTotal;
   failed: FleetAgent[];
+  /** Set when the run was a dry-run; nothing was dispatched. */
+  dryRun?: true;
+  /** The plan a dry-run produced. */
+  plan?: DryRunPlan;
 }
 
 /** Apply-back strategy. */
@@ -183,6 +190,8 @@ export interface ApplyOptions {
   paths?: string[];
   /** Repo root. Default: auto-detected from worktree. */
   repoRoot?: string;
+  /** Print the plan; perform no commit, diff, patch write or apply. */
+  dryRun?: boolean;
 }
 
 /** Result of an applyBack() call. */
@@ -192,6 +201,10 @@ export interface ApplyResult {
   appliedFiles: string[];
   conflicts: string[];
   error?: string;
+  /** Set when the call only planned; nothing was committed or applied. */
+  dryRun?: true;
+  /** The plan a dry-run produced. */
+  plan?: DryRunPlan;
 }
 
 /** A single tripleshot variant. */

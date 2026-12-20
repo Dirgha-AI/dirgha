@@ -1,0 +1,29 @@
+{
+  "header": {
+    "document_id": "DOC-2026-0001",
+    "title": "Absorbance run",
+    "instrument": "simulated-plate-reader",
+    "operator": "offline-fixture",
+    "created_at": "2026-01-01T00:00:00Z"
+  },
+  "samples": [{ "sample_id": "sample-1", "kind": "dye" }],
+  "measurements": [
+    {
+      "id": "M-1",
+      "sample_id": "sample-1",
+      "technique": "UV-Vis",
+      "wavelength_nm": 600,
+      "absorbance": 0.42,
+      "unit": "AU",
+      "temperature_c": 25
+    },
+    {
+      "id": "M-2",
+      "sample_id": "sample-1",
+      "technique": "UV-Vis",
+      "wavelength_nm": 450,
+      "absorbance": 0.11,
+      "unit": "AU"
+    }
+  ]
+}

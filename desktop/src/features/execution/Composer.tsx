@@ -43,6 +43,8 @@ import {
 } from "../../app/accessPreset";
 import type { ClientRuntime } from "../../rpc/contracts";
 import type { TranscriptMode } from "../thread/transcriptMode";
+import { RecommendationCards } from "../recommendations/RecommendationCards";
+import type { Recommendation } from "../recommendations/types";
 import { PresetPicker } from "../presets/PresetPicker";
 import { usePresetCatalog } from "../presets/usePresetCatalog";
 import { useSkillCatalog } from "../skills/useSkillCatalog";
@@ -60,6 +62,8 @@ import { useDictation } from "./useDictation";
 import { usePromptDraft } from "./usePromptDraft";
 import { ModelPicker } from "./ModelPicker";
 import { TranscriptModePicker } from "./TranscriptModePicker";
+import { PendingQueue } from "./queue/PendingQueue";
+import { useComposerQueue } from "./queue/useComposerQueue";
 
 interface ComposerProps {
   editable: boolean;
@@ -100,11 +104,17 @@ interface ComposerProps {
   onSend(
     prompt: string,
     skillIds?: string[],
+    messageId?: string,
   ): Promise<InteractiveDelivery | null>;
-  onQueue(prompt: string, skillIds?: string[]): Promise<boolean>;
+  /** The runtime advertises mid-Turn input (`turn/steer`). */
+  steerSupported: boolean;
   onInterrupt(): void;
   launchIntent: ComposerLaunchIntent | null;
   onLaunchIntentConsumed(): void;
+  /** Follow-up prompts for the finished Turn, if any (see useRecommendations). */
+  recommendations?: readonly Recommendation[];
+  onAcceptRecommendation?(recommendation: Recommendation): void;
+  onDismissRecommendation?(recommendation: Recommendation): void;
 }
 
 export interface ComposerLaunchIntent {
@@ -144,10 +154,13 @@ export function Composer({
   onPickContextFiles,
   onCommand,
   onSend,
-  onQueue,
+  steerSupported,
   onInterrupt,
   launchIntent,
   onLaunchIntentConsumed,
+  recommendations,
+  onAcceptRecommendation,
+  onDismissRecommendation,
 }: ComposerProps) {
   const active = executingTurn !== null;
   const { busyEnter } = useComposerBehavior();
@@ -184,7 +197,7 @@ export function Composer({
   useEscapeLayer(() => setSkillPickerOpen(false), skillPickerOpen && !active);
   const dictation = useDictation({
     runtime,
-    onTranscript: insertDictation,
+    onTranscript: insertAtCaret,
   });
   const skillCatalog = useSkillCatalog(runtime, project?.id ?? null);
   const presetCatalog = usePresetCatalog(
@@ -192,6 +205,17 @@ export function Composer({
     project?.id ?? null,
     thread?.id ?? null,
   );
+  // Messages queued while this Turn runs. The queue is local to the
+  // composer and per Session; a delivery the runtime accepts hands the
+  // message over to the service and removes it from the pending list.
+  const queue = useComposerQueue({
+    threadId: thread?.id ?? "unselected",
+    runningTurnId: executingTurn?.id ?? null,
+    canExecute,
+    busy,
+    steerAdvertised: steerSupported,
+    send: onSend,
+  });
   const availableSkills = useMemo(() => {
     const query = skillQuery.trim().toLocaleLowerCase();
     return skillCatalog.activeSkills.filter(
@@ -274,12 +298,12 @@ export function Composer({
   }, [initialLaunch, onLaunchIntentConsumed]);
 
   /**
-   * Insert a transcript at the caret.
+   * Insert text at the caret: dictation, or an accepted follow-up prompt.
    *
    * Function declaration (not a const) because `useDictation` is constructed
    * above it and only calls back after the user speaks.
    */
-  function insertDictation(text: string): void {
+  function insertAtCaret(text: string): void {
     const textarea = textareaRef.current;
     const start = textarea ? textarea.selectionStart : prompt.length;
     const end = textarea ? textarea.selectionEnd : prompt.length;
@@ -293,6 +317,13 @@ export function Composer({
     setDeliveryNotice(null);
     textarea?.focus();
   }
+
+  // Accepting a card is a prompt, not a send: the text lands in the draft and
+  // the reader decides whether to submit it.
+  const acceptRecommendation = (recommendation: Recommendation) => {
+    insertAtCaret(recommendation.prompt);
+    onAcceptRecommendation?.(recommendation);
+  };
 
   const submit = async () => {
     const value = prompt.trim();
@@ -350,9 +381,10 @@ export function Composer({
     const selectedIds = selectedSkillIds.filter((skillId) =>
       selectable.has(skillId),
     );
-    if (!(await onQueue(executionPrompt, selectedIds))) return;
+    // Queuing is optimistic and local: the message appears in the pending
+    // list at once and is only handed to the service when its turn comes.
     record(value);
-    setDeliveryNotice(t("composer.notice.queued", "Queued for the next Turn."));
+    if (!queue.enqueue(executionPrompt, selectedIds)) return;
     setPrompt("");
     clearAttachments();
     setSelectedSkillIds([]);
@@ -434,6 +466,16 @@ export function Composer({
 
   return (
     <footer className={styles.region} ref={regionRef}>
+      {recommendations && recommendations.length > 0 ? (
+        <RecommendationCards
+          recommendations={recommendations}
+          busy={busy}
+          onAccept={acceptRecommendation}
+          onDismiss={(recommendation) =>
+            onDismissRecommendation?.(recommendation)
+          }
+        />
+      ) : null}
       <GoalRail
         goal={goal}
         outcome={goalOutcome}
@@ -450,6 +492,19 @@ export function Composer({
         onConfirmChecks={onConfirmGoalChecks}
         onDismissChecks={onDismissGoalChecks}
         onSelectEvidence={onSelectGoalEvidence}
+      />
+      <PendingQueue
+        items={queue.items}
+        running={active}
+        availability={queue.availability}
+        busy={busy}
+        disabledReason={canExecute ? null : disabledReason}
+        onEdit={queue.edit}
+        onRemove={queue.remove}
+        onMove={queue.move}
+        onSteer={queue.steer}
+        onSendNow={queue.sendNow}
+        onRetry={queue.retry}
       />
       <div className={styles.composer}>
         <label className={styles.promptLabel} htmlFor="turn-prompt">
@@ -858,6 +913,7 @@ export function Composer({
         {commandError ??
           contextError ??
           dictation.error ??
+          queue.notice?.text ??
           deliveryNotice ??
           dictationStatus ??
           disabledReason ??

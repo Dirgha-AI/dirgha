@@ -18,6 +18,10 @@
       "path": "core/application/terminal_service.py",
       "reason": "Add a Windows ConPTY backend using pywinpty while preserving the POSIX PTY implementation and upstream RPC semantics.",
       "runtimeDependency": "pywinpty==2.0.15 (Windows only; 3.1.2 is incompatible with the frozen ConPTY child process)"
+    },
+    {
+      "path": "core/config.py, core/application/settings_service.py",
+      "reason": "Add the opt-in editor.inlineCompletions settings block (default off) to the config model and validated settings projection for the desktop ghost-text feature."
     }
   ]
 }

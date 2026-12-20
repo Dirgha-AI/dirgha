@@ -17,6 +17,7 @@ import { canonicalizeJcs, sha256Hex } from "../lib/crypto.ts";
 import { appendSignedTrace } from "../workspaces/files.ts";
 import { createApproval } from "../approvals/service.ts";
 import type { ApprovalRow } from "../types.ts";
+import { expireApprovalsAndWakeWaits } from "../automations/store.ts";
 import type { McpStdioClient, McpToolDefinition } from "./client.ts";
 import { McpError, errorMessage } from "./errors.ts";
 import { applyFileRules, classifyTool, type McpRiskClass, type McpToolRisk, type McpVerdict } from "./risk.ts";
@@ -107,7 +108,7 @@ function redeemApprovedExecution(
   detail: Record<string, unknown> & { argsDigest: string },
   now: Date,
 ): ApprovalRow {
-  ctx.repo.expireApprovals(now.toISOString());
+  expireApprovalsAndWakeWaits(ctx.repo, now.toISOString());
   const approval = ctx.repo.approvalById(input.approvalId as string);
   if (!approval || approval.workspaceId !== input.workspaceId) {
     refuseApprovalAndThrow(

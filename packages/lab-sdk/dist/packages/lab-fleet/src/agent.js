@@ -10,6 +10,8 @@
  */
 import { existsSync, rmSync } from "node:fs";
 import { FleetError } from "./errors.js";
+import { publicEd25519Key } from "../../lab-evidence/src/crypto.js";
+import { validateTrustStore } from "../../lab-evidence/src/trust-store.js";
 import { compareStrings, errorMessage, isNonEmptyString, isRecord, isTimestamp, toIsoTimestamp } from "./internal.js";
 import { verifyFleetRelease, } from "./release.js";
 import { compareSemver, isSemver } from "./semver.js";
@@ -38,7 +40,8 @@ function versionMap(applied, field) {
 }
 export class FleetUpdateAgent {
     channel;
-    hmacKey;
+    verification;
+    verificationNow;
     statePath;
     healthCheck;
     now;
@@ -53,8 +56,34 @@ export class FleetUpdateAgent {
             typeof channel.fetch !== "function") {
             throw new FleetError("INVALID_INPUT", "channel must implement UpdateChannel", { field: "channel" });
         }
-        if (!isValidHmacKey(options.hmacKey)) {
+        if (options.publicKey !== undefined && publicEd25519Key(options.publicKey) === null) {
+            throw new FleetError("INVALID_INPUT", "publicKey must be a valid Ed25519 public CryptoKey or PEM", { field: "publicKey" });
+        }
+        if (options.trustStore !== undefined) {
+            const storeErrors = validateTrustStore(options.trustStore);
+            if (storeErrors.length > 0) {
+                throw new FleetError("INVALID_INPUT", `trustStore is invalid: ${storeErrors.join("; ")}`, { field: "trustStore" });
+            }
+        }
+        if (options.keyId !== undefined && !isNonEmptyString(options.keyId)) {
+            throw new FleetError("INVALID_INPUT", "keyId must be a non-empty string", { field: "keyId" });
+        }
+        if (options.allowLegacyHmac !== undefined && typeof options.allowLegacyHmac !== "boolean") {
+            throw new FleetError("INVALID_INPUT", "allowLegacyHmac must be a boolean", { field: "allowLegacyHmac" });
+        }
+        if (options.hmacKey !== undefined && options.allowLegacyHmac !== true) {
+            throw new FleetError("INVALID_INPUT", "legacy hmacKey requires explicit allowLegacyHmac acceptance; use publicKey or trustStore", { field: "hmacKey" });
+        }
+        if (options.allowLegacyHmac === true && !isValidHmacKey(options.hmacKey)) {
             throw new FleetError("INVALID_INPUT", "hmacKey must be a non-empty string or byte array", { field: "hmacKey" });
+        }
+        if (options.publicKey === undefined &&
+            options.trustStore === undefined &&
+            !(options.allowLegacyHmac === true && isValidHmacKey(options.hmacKey))) {
+            throw new FleetError("INVALID_INPUT", "FleetUpdateAgent requires publicKey, trustStore, or allowLegacyHmac with hmacKey");
+        }
+        if (options.verificationNow !== undefined && typeof options.verificationNow !== "function") {
+            throw new FleetError("INVALID_INPUT", "verificationNow must be a function returning a timestamp", { field: "verificationNow" });
         }
         if (!isNonEmptyString(options.statePath)) {
             throw new FleetError("INVALID_INPUT", "statePath must be a non-empty string", { field: "statePath" });
@@ -66,7 +95,14 @@ export class FleetUpdateAgent {
             throw new FleetError("INVALID_INPUT", "now must be a function returning a Date", { field: "now" });
         }
         this.channel = options.channel;
-        this.hmacKey = options.hmacKey;
+        this.verification = {
+            ...(options.publicKey === undefined ? {} : { publicKey: options.publicKey }),
+            ...(options.trustStore === undefined ? {} : { trustStore: options.trustStore }),
+            ...(options.keyId === undefined ? {} : { keyId: options.keyId }),
+            ...(options.allowLegacyHmac === undefined ? {} : { allowLegacyHmac: options.allowLegacyHmac }),
+            ...(options.hmacKey === undefined ? {} : { hmacKey: options.hmacKey }),
+        };
+        this.verificationNow = options.verificationNow;
         this.statePath = options.statePath;
         this.healthCheck = options.healthCheck;
         this.now = options.now ?? (() => new Date());
@@ -127,7 +163,7 @@ export class FleetUpdateAgent {
      *
      * 1. List the channel and select the highest semver release.
      * 2. No-op when that release is already applied.
-     * 3. Fetch, verify the HMAC and manifest, and refuse tampered or downgrade
+     * 3. Fetch, verify the Ed25519 signature and manifest, and refuse tampered or downgrade
      *    releases before any state is touched.
      * 4. Back up the previous state, apply, health-check, and restore the
      *    backup if the check returns false or throws.
@@ -163,7 +199,10 @@ export class FleetUpdateAgent {
         catch (error) {
             return this.refused(entry.release_id, `release ${entry.release_id} could not be fetched: ${errorMessage(error)}`);
         }
-        const verification = verifyFleetRelease(sealed, { hmacKey: this.hmacKey });
+        const verification = verifyFleetRelease(sealed, {
+            ...this.verification,
+            ...(this.verificationNow === undefined ? {} : { now: this.verificationNow() }),
+        });
         if (!verification.ok) {
             return this.refused(entry.release_id, `release ${entry.release_id} failed verification: ${verification.errors.join("; ")}`);
         }
@@ -186,7 +225,8 @@ export class FleetUpdateAgent {
         let result;
         try {
             result = applyFleetRelease(sealed, {
-                hmacKey: this.hmacKey,
+                ...this.verification,
+                ...(this.verificationNow === undefined ? {} : { now: this.verificationNow() }),
                 state: current,
                 appliedAt: toIsoTimestamp(this.now()),
             });

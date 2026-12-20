@@ -1,30 +1,59 @@
 # Dirgha Mobile (Capacitor 7)
 
-A thin native shell around the **same live Dirgha Mobile PWA** at
-`https://dirgha.ai/app`. There is no separate mobile codebase: the WebView loads
-the hosted app from `server.url` in `capacitor.config.json`, and `cap sync`
-regenerates the native projects from that one config. An update to the PWA is
-live in the installed app on next launch — no app resubmission needed.
+A native shell around a **locally bundled** Dirgha Console PWA. The WebView
+loads `www/index.html` from the app package; remote `server.url` is forbidden
+so remote content can never load at the app origin.
 
 The shell carries only native identity and chrome:
 
 - App id `ai.dirgha.console`, display name **Dirgha**
 - Splash and status bar in the locked warm-parchment `#F5F2EB`
 - Dark status-bar icons (`style: "LIGHT"`) so they read on that light ground
+- `allowNavigation: []`, `androidScheme: "https"`, no cleartext
 
-`www/index.html` is a connectivity fallback; it is not the app.
+`www/index.html` in the repository is a connectivity fallback. A real build
+replaces `www/` with the built web console (`dirgha-web` tag `v0.1.24` or
+later).
 
-## Two commands to scaffold
+## Approval round-trip
+
+`src/approvals/` implements the deep link → approval sheet → biometric step-up
+→ idempotent decide → SSE ack flow, with an offline outbox and honest
+unavailable states. It is platform-free: Capacitor capabilities are injected
+adapters. See `docs/mobile-approvals.md`; run `npm test` and
+`npm run typecheck`.
+
+## Build the local web bundle first
 
 ```bash
-cd mobile
+# 1. Build the console from a dirgha-web checkout
+cd ../dirgha-web && npm ci && npm run build
+
+# 2. Bundle it into mobile/www (generated files are git-ignored)
+cd ../dirgha/mobile && npm run sync:web
+# or: DIRGHA_WEB_DIST=/path/to/dirgha-web/dist npm run sync:web
+
+# 3. Scaffold/sync the native project
 npm install && npm run android   # or: npm run ios
 ```
 
 `npm run android` / `npm run ios` add the native platform if missing and sync
-the web assets and plugins. Re-run `npm run sync` after changing
-`capacitor.config.json` or updating Capacitor; never hand-edit `android/` or
-`ios/` config that `cap sync` owns.
+the web assets and plugins. Re-run `npm run sync:web && npm run sync` after a
+web console change. Never hand-edit `android/` or `ios/` config that
+`cap sync` owns.
+
+## Security contract
+
+Capacitor packages are pinned at or above the patched `7.6.9` release
+(GHSA-rvm3-566m-v7fv / CVE-2026-103922 covers `7.0.0`–`7.6.8`). Run the config
+guard in CI and before a release:
+
+```bash
+npm run verify:config
+```
+
+It fails if a remote `server.url` returns, `allowNavigation` is non-empty,
+cleartext is enabled, or a Capacitor core package drops below `7.6.9`.
 
 ## Build the distributables
 
@@ -48,6 +77,34 @@ npm run open:ios
 Signing material stays in Android Studio / Xcode (or your CI secrets); nothing
 is committed here.
 
+## Voice, share and files
+
+`src/` holds the mobile capability layer as framework-free TypeScript with
+injectable native adapters (no runtime dependency is added by this code):
+
+- `voice/` — hold-to-talk dictation over a speech adapter (native plugin, Web
+  Speech, or honest unavailable), with permission/denied/offline states,
+  one-shot transcript delivery, cancel, composer insertion and an accessible
+  mic control. The keyboard microphone stays the zero-permission baseline.
+- `share/` — share-out validation (text, http(s) URL, files up to 20 MiB) with
+  Web Share / Capacitor adapters, plus the inbound Android share-intent
+  boundary that validates text/url/file payloads before they reach the
+  composer.
+- `files/` — attachment validation (20 MiB, accepted types) and an injectable
+  picker/read flow with progress and abort, backed by `<input type="file">`
+  or a native picker plugin.
+
+Native plugins are passed in at the edge when they are added to
+`package.json`; nothing is imported at module load. See
+`../docs/mobile/voice-share-files.md` for the contracts and privacy notes.
+
+Run the mobile checks from the repository root:
+
+```bash
+npx vitest run --config mobile/vitest.config.ts
+npx tsc -p mobile/tsconfig.json --noEmit
+```
+
 ## Notes
 
 - Security hardening: see `docs/SECURITY-HARDENING.md` (cert pinning and
@@ -56,7 +113,7 @@ is committed here.
   `mobile/src/__tests__/` and run with
   `cd mobile && vitest run --config vitest.config.ts`; typecheck with
   `tsc -p mobile/tsconfig.json --noEmit`.
-- The WebView needs network access at launch because it loads the hosted PWA.
-  Point `server.url` at a local dev server if you need an offline build.
+- The WebView needs no network at launch for its shell; the console talks to
+  the control plane it is configured with.
 - The palette here mirrors `desktop/src/styles/tokens.css` and the desktop
   Tauri config so the native shells and the PWA read as one product.

@@ -2,6 +2,7 @@ import { test, expect } from "@playwright/test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { requiredHarnessEnv } from "./harnessEnv";
 import {
   actionDigest,
   NATIVE_ARTIFACT_NAME,
@@ -10,20 +11,18 @@ import {
   WebDriverClient,
 } from "./nativeHarness";
 
-function requiredEnv(name: string): string {
-  const value = process.env[name]?.trim();
-  if (!value) throw new Error(`${name} is required; run scripts/run-native-e2e.mjs`);
-  return value;
+function requiredEnv(name: Parameters<typeof requiredHarnessEnv>[0]): string {
+  return requiredHarnessEnv(name, process.env, "run scripts/run-native-e2e.mjs");
 }
 
 test("native launch to approved receipt", async ({}, testInfo) => {
   test.setTimeout(120_000);
   const driver = new WebDriverClient({
-    baseUrl: requiredEnv("DEEPCODE_NATIVE_DRIVER_URL"),
-    application: requiredEnv("DEEPCODE_NATIVE_APP_BINARY"),
+    baseUrl: requiredEnv("DIRGHA_NATIVE_DRIVER_URL"),
+    application: requiredEnv("DIRGHA_NATIVE_APP_BINARY"),
   });
-  const statePath = requiredEnv("DEEPCODE_NATIVE_STUB_STATE");
-  const workspace = requiredEnv("DEEPCODE_NATIVE_WORKSPACE");
+  const statePath = requiredEnv("DIRGHA_NATIVE_STUB_STATE");
+  const workspace = requiredEnv("DIRGHA_NATIVE_WORKSPACE");
 
   try {
     await driver.createSession();
@@ -103,7 +102,7 @@ test("native launch to approved receipt", async ({}, testInfo) => {
     expect(state.artifacts).toHaveLength(1);
     expect(state.artifacts[0].name).toBe(NATIVE_ARTIFACT_NAME);
     expect(state.receiptPath).toBe(
-      join(requiredEnv("DEEPCODE_NATIVE_STUB_ARTIFACT_DIR"), NATIVE_ARTIFACT_NAME),
+      join(requiredEnv("DIRGHA_NATIVE_STUB_ARTIFACT_DIR"), NATIVE_ARTIFACT_NAME),
     );
 
     const receipt = JSON.parse(readFileSync(state.receiptPath, "utf8"));
