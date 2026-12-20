@@ -15,6 +15,10 @@ import type {
   ApprovalRecord,
   AutomationDto,
   AutomationList,
+  AutomationRunDto,
+  CreateAutomationRequest,
+  CreateAutomationResult,
+  UpdateAutomationRequest,
   AvatarComputerDto,
   AvatarComputerList,
   AvatarDetail,
@@ -72,6 +76,7 @@ import {
   asApiToken,
   asApproval,
   asAutomationDto,
+  asAutomationRunDto,
   asAvatarComputerDto,
   asAvatarDto,
   asAvatarMemoryDto,
@@ -1330,6 +1335,87 @@ export class ControlPlaneClient {
         .map(asAutomationDto)
         .filter((automation): automation is AutomationDto => automation !== null),
     };
+  }
+
+  /**
+   * Create a workspace automation. A webhook trigger returns its one-time
+   * hook token here and nowhere else.
+   */
+  async createAutomation(
+    workspaceId: string,
+    body: CreateAutomationRequest,
+    signal?: AbortSignal,
+  ): Promise<CreateAutomationResult> {
+    const response = await this.request<unknown>(this.workspacePath(workspaceId, "/automations"), {
+      method: "POST",
+      body,
+      signal,
+    });
+    const automation = isRecord(response) ? asAutomationDto(response.automation) : null;
+    if (!automation) {
+      throw new ControlPlaneError(
+        "invalid_response",
+        "The automation create response is unreadable.",
+      );
+    }
+    return {
+      automation,
+      hookToken:
+        isRecord(response) && typeof response.hookToken === "string" && response.hookToken.length > 0
+          ? response.hookToken
+          : null,
+    };
+  }
+
+  async updateAutomation(
+    workspaceId: string,
+    automationId: string,
+    patch: UpdateAutomationRequest,
+    signal?: AbortSignal,
+  ): Promise<AutomationDto> {
+    const response = await this.request<unknown>(
+      `${this.workspacePath(workspaceId, "/automations")}/${encodeURIComponent(automationId)}`,
+      { method: "PATCH", body: patch, signal },
+    );
+    const automation = isRecord(response) ? asAutomationDto(response.automation) : null;
+    if (!automation) {
+      throw new ControlPlaneError(
+        "invalid_response",
+        "The automation update response is unreadable.",
+      );
+    }
+    return automation;
+  }
+
+  async deleteAutomation(
+    workspaceId: string,
+    automationId: string,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    await this.request<unknown>(
+      `${this.workspacePath(workspaceId, "/automations")}/${encodeURIComponent(automationId)}`,
+      { method: "DELETE", signal },
+    );
+  }
+
+  /** Queue one durable run row. The control plane executes; the renderer never does. */
+  async runAutomation(
+    workspaceId: string,
+    automationId: string,
+    signal?: AbortSignal,
+  ): Promise<AutomationRunDto> {
+    const response = await this.request<unknown>(
+      `${this.workspacePath(workspaceId, "/automations")}/${encodeURIComponent(automationId)}/run`,
+      { method: "POST", body: {}, signal },
+    );
+    const run = isRecord(response) ? asAutomationRunDto(response.run) : null;
+    if (!run) {
+      throw new ControlPlaneError(
+        "invalid_response",
+        "The automation run response is unreadable.",
+      );
+    }
+    return run;
   }
 
   /** Subscribe to `/api/v1/events`; the returned function stops it. */

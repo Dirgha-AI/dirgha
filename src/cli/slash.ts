@@ -9,7 +9,7 @@ import type { Token } from "../integrations/device-auth.js";
 import type { Mode } from "../context/mode.js";
 import type { ThemeName } from "../tui/theme.js";
 import type { Session, SessionStore } from "../context/session.js";
-import type { Provider } from "../kernel/types.js";
+import type { ApprovalBus, Provider } from "../kernel/types.js";
 import { PRICES } from "../intelligence/prices.js";
 import type { RoleModelMap } from "../intelligence/role-models.js";
 
@@ -70,6 +70,12 @@ export interface SlashContext {
   /** Model used for background summaries (e.g. branch summarisation). */
   getSummaryModel(): string;
 
+/**
+   * Approval bus for slash commands that dispatch mutating actions
+   * (e.g. /computer start). Optional: commands must fail closed when
+   * absent instead of auto-approving.
+   */
+  getApprovalBus?(): ApprovalBus;
   /** Queue a prompt to run as the next agent turn (custom commands). */
   submitPrompt?(prompt: string): void;
 }

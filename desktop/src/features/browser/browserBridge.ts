@@ -54,6 +54,11 @@ export interface BrowserBridge {
   onConsole(listener: (entry: BrowserConsoleEntry) => void): () => void;
   /** Agent overlay / input lock in the page, when the bridge supports it. */
   setAgentControl?(active: boolean): void;
+  /**
+   * End the driving session entirely (engine task stop), when the bridge
+   * has a real backend. Optional so the webbuild renderer stays valid.
+   */
+  stop?(): Promise<void>;
 }
 
 /** Base64 for raw bytes without pulling in a runtime dependency. */

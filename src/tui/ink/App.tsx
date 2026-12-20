@@ -2280,7 +2280,7 @@ function TranscriptRow({
  * ActivityIndicator — verb-based status line above the Divider.
  *
  * Shows what the agent is doing right now in a single line, following
- * the Claude Code pattern (Thinking…, Reading file…, Running shell…).
+ * the agent-CLI status pattern (Thinking…, Reading file…, Running shell…).
  *
  * States:
  *   - Warming up (busy, no output, no tools) → "Thinking… · 8s"

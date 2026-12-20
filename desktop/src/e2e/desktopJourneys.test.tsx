@@ -557,7 +557,7 @@ describe("desktop e2e journeys", () => {
   });
 
   scenario("artifacts: text falls back to the source view", async () => {
-    const preview = artifact({ name: "notes.md", mediaType: "text/markdown" });
+    const preview = artifact({ name: "notes.txt", mediaType: "text/plain" });
     const runtime = {
       request: vi.fn(async () => ({
         artifact: preview,
