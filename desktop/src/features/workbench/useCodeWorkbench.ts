@@ -381,7 +381,7 @@ export function useCodeWorkbench(
           ...current,
           loading: false,
           tabs: current.tabs.map((tab) =>
-            tab.path === result.file.path
+tab.path === result.file.path && tab.path === current.activePath
               ? {
                   ...tab,
                   file: result.file,

@@ -245,6 +245,18 @@
   before the forest is built, so a bad `parentThreadId` renders that
   Session once as a detached root instead of recursing forever.
 
+- **Desktop workspace automations (parity):** a new Automations tab in the
+  desktop control-plane surface lists and edits the workspace's saved
+  automations end to end — name, cron or interval schedule, prompt, enabled
+  toggle, last and next run, Run now and confirmed delete. The editor validates
+  required fields and five-field cron syntax (`packages/control-plane/src/automations/schedule.ts`
+  semantics: numeric fields, lists, ranges, steps, UTC) before any request.
+  Reads and writes go through an injectable `WorkspaceAutomationsClient`
+  adapter over `ControlPlaneClient`; the renderer never executes an automation,
+  and an unconfigured or unreachable control plane renders an honest offline
+  state with no calls and disabled actions. Modules in
+  `desktop/src/features/automations/workspace/` stay under 400 lines each.
+
 - CLI project knowledge surfaces under `<repo>/.dirgha/`:
   - `dirgha wiki build [--json]` writes a deterministic `.dirgha/wiki/`
     module map, architecture summary (entry points + static import edges),
