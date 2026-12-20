@@ -21,6 +21,7 @@ import type { Tool, ToolRegistry } from "../tools/registry.js";
 import { createToolExecutor } from "../tools/exec.js";
 import { LoopDetector } from "../subagents/loop-detector.js";
 import { createSessionStore } from "../context/session.js";
+import { registerChildSession, registerSession } from "../state/index.js";
 import type { ProviderRegistry } from "../providers/index.js";
 
 /**
@@ -119,6 +120,24 @@ export class SubagentDelegator {
     const subSession = await sessions.create(sessionId);
     // Append the initial user prompt so the session has a recoverable prefix.
     void subSession.append({ type: "message", ts: new Date().toISOString(), message: messages[messages.length - 1]! });
+    // Persist the parent link both in the child's JSONL (durable even if the
+    // state index is rebuilt) and in the state index (drives the session tree).
+    void subSession.append({
+      type: "system",
+      ts: new Date().toISOString(),
+      event: "parent_session",
+      data: { parentId: this.opts.parentSessionId, kind: "subagent" },
+    });
+    // Register the parent so the child link below always persists, then the
+    // child itself (state-index writes are atomic but sequential here to
+    // avoid a read-before-write race).
+    await registerSession(this.opts.parentSessionId);
+    await registerChildSession(
+      sessionId,
+      this.opts.parentSessionId,
+      "subagent",
+      req.model ?? this.opts.defaultModel,
+    );
 
     const loopDetector = new LoopDetector();
 

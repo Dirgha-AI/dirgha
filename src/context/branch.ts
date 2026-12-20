@@ -8,6 +8,7 @@
 import type { Provider, Message } from "../kernel/types.js";
 import { randomUUID } from "node:crypto";
 import type { Session, SessionStore } from "./session.js";
+import { registerChildSession, registerSession } from "../state/index.js";
 
 export interface BranchOptions {
   name: string;
@@ -34,6 +35,10 @@ export async function branchSession(
 
   const childId = `${parent.id}-${opts.name}-${randomUUID().slice(0, 8)}`;
   const child = await store.create(childId);
+  // Make the parent known to the state index (older sessions predate it) so
+  // the branch link below is persisted and the child groups under it.
+  await registerSession(parent.id);
+  await registerChildSession(child.id, parent.id, "branch");
 
   const ts = new Date().toISOString();
   await child.append({
