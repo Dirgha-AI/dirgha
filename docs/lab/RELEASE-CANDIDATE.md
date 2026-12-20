@@ -19,7 +19,9 @@ All commands run on `dirgha-server` (Linux) at the verified tip unless noted.
 | Types | `npm run typecheck` | pass |
 | Lab suite | `npm run test:lab` | 801 passed, 41 files |
 | Reference packs | `npx vitest run ... examples/lab-workcell examples/lab-workcell-second examples/lab-protocol-pack examples/lab-driver-template` | 22 passed |
-| SBOM | `npm run lab:sbom && npm run lab:sbom:check` | 20 components |
+| SBOM | `npm run lab:sbom && npm run lab:sbom:check` | 20 components, 0 copyleft runtime |
+| Release | `npm run lab:release:dry-run` | plan `publish: false`, notes + SBOM written |
+| SDK surface | `npm run lab:surface` | exports match declarations, consumer compiles |
 | Science Kit | `python3 -m pytest packages/science-kit/tests -q` | 27 passed |
 | Full suite | `npm test` | 2151 passed, 18 skipped |
 | Bin tests | included in `npm test` | 18 passed |

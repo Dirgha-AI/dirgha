@@ -204,6 +204,26 @@
 
 See [docs/git-ide-bridge.md](docs/git-ide-bridge.md).
 
+## [Unreleased]
+
+### Added
+
+- **Dirgha Lab LB8 standards/SDK/release surface:** standards-shaped import
+  adapters for SiLA 2 / OPC UA / LADS JSON fixtures (clean-room, fixtures only,
+  conformance explicitly not claimed), versioned artifact and artifact-index
+  JSON schemas with validators, a local content-addressed artifact store and an
+  ELN record model in the Lab SDK, and stable re-exports for the
+  sim/ops/fleet/campaign/console key APIs.
+- Lab public-surface extraction check (`npm run lab:surface`): compares source
+  exports with the committed declaration surface and compiles a consumer
+  against the emitted d.ts.
+- Deterministic Lab SBOM copyleft gate (`npm run lab:sbom:check`, 0 copyleft
+  runtime licenses), CHANGELOG-driven release notes
+  (`npm run lab:release-notes`) and an offline dry-run release planner
+  (`npm run lab:release:dry-run`) that never publishes.
+- Docs: `docs/lab/SDK-SURFACE.md`, `docs/lab/STANDARDS-ADAPTERS.md`,
+  `docs/lab/RELEASE-PROCESS.md`.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.
