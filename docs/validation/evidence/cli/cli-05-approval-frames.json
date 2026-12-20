@@ -1,0 +1,122 @@
+{
+  "row": "CLI-05",
+  "scenarios": [
+    {
+      "tool": "fs_write",
+      "summary": "write src/new.ts",
+      "diff": "+ export const answer = 42;\n- export const answer = 41;"
+    },
+    {
+      "tool": "shell",
+      "summary": "npm test -- --runInBand"
+    },
+    {
+      "tool": "browser",
+      "summary": "open https://example.test/docs"
+    }
+  ],
+  "answers": [
+    {
+      "key": "y",
+      "expected": "approve_once"
+    },
+    {
+      "key": "n",
+      "expected": "deny"
+    },
+    {
+      "key": "a",
+      "expected": "approve_once"
+    },
+    {
+      "key": "d",
+      "expected": "deny_always"
+    }
+  ],
+  "captures": [
+    {
+      "tool": "fs_write",
+      "summary": "write src/new.ts",
+      "answer": "y",
+      "decision": "approve_once",
+      "frame": "\n⚠ Approve fs_write? (y/n/a=always/d=deny-all) [n]\n  write src/new.ts\n+ export const answer = 42;\n- export const answer = 41;\n> "
+    },
+    {
+      "tool": "fs_write",
+      "summary": "write src/new.ts",
+      "answer": "n",
+      "decision": "deny",
+      "frame": "\n⚠ Approve fs_write? (y/n/a=always/d=deny-all) [n]\n  write src/new.ts\n+ export const answer = 42;\n- export const answer = 41;\n> "
+    },
+    {
+      "tool": "fs_write",
+      "summary": "write src/new.ts",
+      "answer": "a",
+      "decision": "approve_once",
+      "frame": "\n⚠ Approve fs_write? (y/n/a=always/d=deny-all) [n]\n  write src/new.ts\n+ export const answer = 42;\n- export const answer = 41;\n> "
+    },
+    {
+      "tool": "fs_write",
+      "summary": "write src/new.ts",
+      "answer": "d",
+      "decision": "deny_always",
+      "frame": "\n⚠ Approve fs_write? (y/n/a=always/d=deny-all) [n]\n  write src/new.ts\n+ export const answer = 42;\n- export const answer = 41;\n> "
+    },
+    {
+      "tool": "shell",
+      "summary": "npm test -- --runInBand",
+      "answer": "y",
+      "decision": "approve_once",
+      "frame": "\n⚠ Approve shell? (y/n/a=always/d=deny-all) [n]\n  npm test -- --runInBand\n> "
+    },
+    {
+      "tool": "shell",
+      "summary": "npm test -- --runInBand",
+      "answer": "n",
+      "decision": "deny",
+      "frame": "\n⚠ Approve shell? (y/n/a=always/d=deny-all) [n]\n  npm test -- --runInBand\n> "
+    },
+    {
+      "tool": "shell",
+      "summary": "npm test -- --runInBand",
+      "answer": "a",
+      "decision": "approve_once",
+      "frame": "\n⚠ Approve shell? (y/n/a=always/d=deny-all) [n]\n  npm test -- --runInBand\n> "
+    },
+    {
+      "tool": "shell",
+      "summary": "npm test -- --runInBand",
+      "answer": "d",
+      "decision": "deny_always",
+      "frame": "\n⚠ Approve shell? (y/n/a=always/d=deny-all) [n]\n  npm test -- --runInBand\n> "
+    },
+    {
+      "tool": "browser",
+      "summary": "open https://example.test/docs",
+      "answer": "y",
+      "decision": "approve_once",
+      "frame": "\n⚠ Approve browser? (y/n/a=always/d=deny-all) [n]\n  open https://example.test/docs\n> "
+    },
+    {
+      "tool": "browser",
+      "summary": "open https://example.test/docs",
+      "answer": "n",
+      "decision": "deny",
+      "frame": "\n⚠ Approve browser? (y/n/a=always/d=deny-all) [n]\n  open https://example.test/docs\n> "
+    },
+    {
+      "tool": "browser",
+      "summary": "open https://example.test/docs",
+      "answer": "a",
+      "decision": "approve_once",
+      "frame": "\n⚠ Approve browser? (y/n/a=always/d=deny-all) [n]\n  open https://example.test/docs\n> "
+    },
+    {
+      "tool": "browser",
+      "summary": "open https://example.test/docs",
+      "answer": "d",
+      "decision": "deny_always",
+      "frame": "\n⚠ Approve browser? (y/n/a=always/d=deny-all) [n]\n  open https://example.test/docs\n> "
+    }
+  ]
+}

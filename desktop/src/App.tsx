@@ -1,8 +1,9 @@
 import { Menu, MessageSquarePlus, RotateCw } from "lucide-react";
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { modKey } from "./platform/modKey";
+import { confirmAction } from "./platform/confirmAction";
 import { projectCanExecute } from "./app/projectPresentation";
 import { latestExecutingTurn } from "./app/interactiveTurnRouter";
 import { useAppearance } from "./app/useAppearance";
@@ -19,12 +20,21 @@ import {
   Composer,
   type ComposerLaunchIntent,
 } from "./features/execution/Composer";
+import { runtimeAdvertisesSteer } from "./features/execution/queue/queueModel";
 import { DesktopSidebar } from "./features/navigation/DesktopSidebar";
+import { createRuntimeLanesClient } from "./features/lanes/lanesClient";
 import {
   CommandPalette,
   isCommandPaletteShortcut,
 } from "./features/navigation/CommandPalette";
+import { RenameThreadDialog } from "./features/navigation/RenameThreadDialog";
+import type { CommandContext } from "./features/navigation/commands";
 import { PaneControls } from "./features/shell/PaneControls";
+import { NotificationCenter } from "./features/notifications/NotificationCenter";
+import { applyDeepLink, resolveDeepLink } from "./features/notifications/deepLink";
+import { resolveTrayHost } from "./features/notifications/tray";
+import { useApprovalNotifications } from "./features/notifications/useApprovalNotifications";
+import { useDesktopTray } from "./features/notifications/useDesktopTray";
 import { deriveSidePaneIssues } from "./features/shell/sidePaneIssues";
 import { StatusBar } from "./features/shell/StatusBar";
 import { TabStrip } from "./features/shell/TabStrip";
@@ -34,8 +44,9 @@ import { TrustFolderDialog } from "./features/thread/TrustFolderDialog";
 import { OnboardingLaunchpad } from "./features/onboarding/OnboardingLaunchpad";
 import { useTranscriptMode } from "./features/thread/transcriptMode";
 import { SessionFolderContext } from "./features/thread/sessionFolder";
-import type { SkillInfo } from "./generated/app-server";
+import type { SkillInfo, ThreadMode } from "./generated/app-server";
 import type { ClientRuntime } from "./rpc/contracts";
+import { resolveSourcePath } from "./features/wiki/wikiModel";
 import { initI18n } from "./app/i18n";
 import {
   getStartupTimingFile,
@@ -66,6 +77,11 @@ const ManagementWorkspace = lazy(() =>
 const IssuesPage = lazy(() =>
   import("./features/issues/IssuesPage").then((module) => ({
     default: module.IssuesPage,
+  })),
+);
+const LanesPage = lazy(() =>
+  import("./features/lanes/LanesPage").then((module) => ({
+    default: module.LanesPage,
   })),
 );
 const SettingsDialog = lazy(() =>
@@ -109,9 +125,16 @@ const REVIEW_TOGGLE_ID = "review-toggle";
 export function App({ runtime }: { runtime: ClientRuntime }) {
   const { t } = useTranslation();
   const controller = useWorkspaceController(runtime);
-  // Mounted for its effect: paints saved appearance preferences at startup.
-  useAppearance();
+  // Mounted for its effect: paints saved appearance preferences at startup,
+  // and exposed so appearance commands in the palette share the same store.
+  const appearance = useAppearance();
   const ui = useDesktopUi();
+  // One lanes client per runtime: a changed host is a new source, not a
+  // re-created client on every render.
+  const lanesClient = useMemo(
+    () => createRuntimeLanesClient(runtime),
+    [runtime],
+  );
   const {
     narrow,
     open: navigationOpen,
@@ -125,6 +148,7 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
   const [composerIntent, setComposerIntent] =
     useState<ComposerLaunchIntent | null>(null);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [renameTarget, setRenameTarget] = useState<{ id: string; title: string } | null>(null);
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (!isCommandPaletteShortcut(event)) return;
@@ -171,6 +195,9 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
     }
   }, [state.runtime.phase]);
   const activeTurn = latestExecutingTurn(state.turns, selectedThread?.id);
+  // Steering a queued message is only offered when the app server says it
+  // takes mid-Turn input; the queue explains the disabled state otherwise.
+  const steerSupported = runtimeAdvertisesSteer(state.runtime.serverInfo);
   const queuedTurns = state.turns
     .filter(
       (turn) =>
@@ -261,13 +288,183 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
       }
     })();
   };
-  const createThreadWithGuard = () => {
+  const createThreadWithGuard = (mode?: ThreadMode) => {
     void (async () => {
       if (await ui.confirmDiscardInspectorDraft()) {
-        await controller.createThread();
+        await controller.createThread(mode);
       }
     })();
   };
+  // Notifications (D12): an approval raises one in-app entry and one OS
+  // attempt; a click resolves back to its exact thread/approval. Tray and
+  // background-session state ride the same shell state.
+  const notifications = useApprovalNotifications({
+    approvals: state.approvals,
+    threads: state.threads,
+    onOpen: async (target) => {
+      const plan = resolveDeepLink(target, {
+        threads: state.threads,
+        selectedThreadId: state.selectedThreadId,
+        destination: ui.destination,
+      });
+      await applyDeepLink(plan, {
+        navigateToThreads: () => ui.navigateTo("threads"),
+        focusThread: (threadId) => controller.selectThread(threadId),
+        focusItem: (itemId) => controller.selectItem(itemId),
+        openApproval: () => ui.openInspector("details"),
+      });
+    },
+  });
+  const trayHost = useMemo(() => resolveTrayHost(), []);
+  useDesktopTray({
+    host: trayHost,
+    activeSessions: activeTurnCount,
+    unread: notifications.unread,
+    canCreateSession: Boolean(selectedProject) && !state.busy,
+    onShowWindow: () => window.focus(),
+    onNewSession: createThreadWithGuard,
+    onQuit: () => window.close(),
+  });
+  const selectThreadFromPalette = (threadId: string) => {
+    closeNavigation();
+    if (threadId === state.selectedThreadId && ui.destination === "threads") return;
+    void (async () => {
+      if (!(await ui.confirmDiscardInspectorDraft())) return;
+      if (ui.destination !== "threads" && !(await ui.navigateTo("threads"))) return;
+      await controller.selectThread(threadId);
+    })();
+  };
+  const commandContext: CommandContext = {
+    destination: ui.destination,
+    narrow,
+    busy: state.busy,
+    settingsOpen: ui.settingsOpen,
+    configPath: state.settings?.configPath ?? null,
+    project: selectedProject,
+    thread: selectedThread,
+    transcriptMode: transcript.mode,
+    theme: appearance.appearance.theme,
+    hasImportedTheme: Boolean(appearance.appearance.importedTheme),
+    fontSize: appearance.appearance.fontSize,
+    clipboardAvailable:
+      typeof navigator !== "undefined" &&
+      Boolean(navigator.clipboard?.writeText),
+    navigate: (destination) => {
+      closeNavigation();
+      void ui.navigateTo(destination);
+    },
+    openSettings: (section) => {
+      closeNavigation();
+      ui.openSettings(section);
+    },
+    closeSettings: ui.closeSettings,
+    createThread: (mode) => {
+      closeNavigation();
+      createThreadWithGuard(mode);
+    },
+    forkThread: () => {
+      void (async () => {
+        if (await ui.confirmDiscardInspectorDraft()) {
+          await controller.forkThread();
+        }
+      })();
+    },
+    renameThread: () => {
+      if (selectedThread) {
+        setRenameTarget({ id: selectedThread.id, title: selectedThread.title });
+      }
+    },
+    archiveThread: () => {
+      if (!selectedThread) return;
+      const target = selectedThread;
+      void (async () => {
+        const confirmed = await confirmAction(
+          t(
+            "confirm.archiveThread",
+            "Archive this Session? Its canonical history is preserved.",
+          ),
+          {
+            title: t("session.archiveTitle", "Archive {{title}}", {
+              title: target.title,
+            }),
+            confirmLabel: t("session.archive", "Archive"),
+            destructive: true,
+          },
+        );
+        if (!confirmed) return;
+        if (
+          target.id === state.selectedThreadId &&
+          !(await ui.confirmDiscardInspectorDraft())
+        ) {
+          return;
+        }
+        await controller.archiveThread(target.id);
+      })();
+    },
+    deleteThread: () => {
+      if (!selectedThread) return;
+      const target = selectedThread;
+      void (async () => {
+        const confirmed = await confirmAction(
+          t(
+            "confirm.deleteThread",
+            "Permanently delete this Session? Conversation and Goal history will be removed. Workspace files stay untouched.",
+          ),
+          {
+            title: t("session.deleteTitle", "Delete {{title}}", {
+              title: target.title,
+            }),
+            confirmLabel: t("session.delete", "Delete permanently"),
+            destructive: true,
+          },
+        );
+        if (!confirmed) return;
+        if (
+          target.id === state.selectedThreadId &&
+          !(await ui.confirmDiscardInspectorDraft())
+        ) {
+          return;
+        }
+        await controller.deleteThread(target.id);
+      })();
+    },
+    openProject: () => {
+      void (async () => {
+        if (await ui.confirmDiscardInspectorDraft()) {
+          await controller.openProject();
+        }
+      })();
+    },
+    trustProject: () => {
+      void controller.trustProject();
+    },
+    restartRuntime: () => {
+      void controller.restartRuntime();
+    },
+    toggleInspector: () => {
+      void ui.toggleInspector();
+    },
+    openInspector: (tab) => ui.openInspector(tab),
+    toggleSidebar: ui.toggleSidebar,
+    toggleThreadExpanded: ui.toggleThreadExpanded,
+    setTranscriptMode: transcript.selectMode,
+    setTheme: (theme) => appearance.set("theme", theme),
+    resetAppearance: appearance.reset,
+    setFontSize: (size) => appearance.set("fontSize", size),
+    copyText: (text) => {
+      const clipboard = navigator.clipboard;
+      if (!clipboard?.writeText) return;
+      void clipboard.writeText(text).catch(() => undefined);
+    },
+    openConfigFile: () => {
+      const path = state.settings?.configPath;
+      if (!path) return;
+      void runtime.openPath(path).catch(() => undefined);
+    },
+  };
+  const recentThreads = [...state.threads]
+    .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
+    .slice(0, 5);
   // On a narrower window the review panel floats over the page: it holds the
   // keyboard and Escape until it is closed, like a dialog. Its Escape layer
   // exists while the panel is open, so a dialog opened later stays above it
@@ -650,7 +847,7 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
                   onPickContextFiles={controller.pickContextFiles}
                   onCommand={runComposerCommand}
                   onSend={controller.sendTurn}
-                  onQueue={controller.queueTurn}
+                  steerSupported={steerSupported}
                   onInterrupt={() => void controller.interrupt()}
                   launchIntent={composerIntent}
                   onLaunchIntentConsumed={() => setComposerIntent(null)}
@@ -666,13 +863,25 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
               </LoadingSurface>
             }
           >
-            {ui.destination === "issues" ? (
+            {ui.destination === "lanes" ? (
+              <LanesPage
+                client={lanesClient}
+                onSwitchLane={(threadId) => {
+                  void (async () => {
+                    if (await ui.navigateTo("threads")) {
+                      await controller.selectThread(threadId);
+                    }
+                  })();
+                }}
+              />
+            ) : ui.destination === "issues" ? (
               <IssuesPage />
             ) : (
               <ManagementWorkspace
                 destination={ui.destination}
                 runtime={runtime}
                 project={selectedProject}
+                threadId={selectedThread?.id ?? null}
                 onThreadCreated={controller.registerThread}
                 onOpenThread={(threadId) => {
                   void (async () => {
@@ -682,6 +891,15 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
                   })();
                 }}
                 onCreateSkill={createSkillThread}
+                onOpenSource={(path) => {
+                  const root =
+                    selectedThread?.workspacePath ??
+                    selectedProject?.canonicalPath;
+                  if (!root) return;
+                  void runtime
+                    .openPath(resolveSourcePath(root, path))
+                    .catch(() => undefined);
+                }}
                 onOpenReview={() => {
                   void (async () => {
                     if (await ui.navigateTo("threads")) {
@@ -746,21 +964,40 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
         thread={selectedThread}
         activeTurns={activeTurnCount}
         queuedTurns={queuedTurns.length}
+        trailing={
+          <NotificationCenter
+            center={notifications.center}
+            permission={notifications.permission}
+            onMarkRead={notifications.markRead}
+            onMarkAllRead={notifications.markAllRead}
+            onDismiss={notifications.dismiss}
+            onClear={notifications.clear}
+            onOpen={notifications.open}
+            onRequestPermission={notifications.requestPermission}
+          />
+        }
       />
 
       <CommandPalette
         open={commandPaletteOpen}
         onClose={() => setCommandPaletteOpen(false)}
-        onNavigate={(destination) => {
-          closeNavigation();
-          void ui.navigateTo(destination);
-        }}
-        onOpenSettings={(section) => {
-          closeNavigation();
-          ui.openSettings(section);
-        }}
-        onCreateThread={createThreadWithGuard}
+        context={commandContext}
+        recentThreads={recentThreads}
+        onSelectThread={selectThreadFromPalette}
       />
+
+      {renameTarget ? (
+        <RenameThreadDialog
+          currentTitle={renameTarget.title}
+          busy={state.busy}
+          onCancel={() => setRenameTarget(null)}
+          onSubmit={async (title) => {
+            const target = renameTarget;
+            setRenameTarget(null);
+            await controller.renameThread(target.id, title);
+          }}
+        />
+      ) : null}
 
       {ui.settingsOpen ? (
         <Suspense fallback={null}>

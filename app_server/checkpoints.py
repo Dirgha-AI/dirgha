@@ -13,7 +13,9 @@ invalid, so a bad id can never address a different file.
 
 from __future__ import annotations
 
+import hashlib
 import json
+import math
 import os
 import re
 from datetime import datetime, timezone
@@ -23,7 +25,75 @@ from typing import Any
 from .errors import RpcError
 
 _ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+_CHECKSUM_PATTERN = re.compile(r"^sha256:[a-f0-9]{64}$")
+_CHECKPOINT_SCHEMA = "dirgha.checkpoint"
+_CHECKPOINT_VERSION = 2
 _INVALID = -32602
+
+
+def _canonical_json(value: Any) -> str:
+    """RFC 8785-compatible canonical JSON for checkpoint checksums."""
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError("non-finite number")
+        if value == 0:
+            return "0"
+        if value.is_integer() and abs(value) < 1e21:
+            return str(int(value))
+        return json.dumps(value, allow_nan=False)
+    if isinstance(value, str):
+        return json.dumps(value, ensure_ascii=False)
+    if isinstance(value, list):
+        return "[" + ",".join(_canonical_json(item) for item in value) + "]"
+    if isinstance(value, dict):
+        keys = sorted(value.keys())
+        return "{" + ",".join(
+            json.dumps(key, ensure_ascii=False) + ":" + _canonical_json(value[key])
+            for key in keys
+        ) + "}"
+    raise ValueError("unsupported JSON value")
+
+
+def _unwrap_checkpoint(data: dict[str, Any]) -> dict[str, Any] | None:
+    """Decode a versioned checkpoint envelope, migrating legacy flat v1 files.
+
+    Unknown/newer versions, malformed envelopes and checksum mismatches fail
+    closed (return None, which callers surface as corrupt/missing).
+    """
+    if "schema" not in data and "version" not in data:
+        return data  # legacy flat checkpoint (v1)
+    if data.get("schema") != _CHECKPOINT_SCHEMA:
+        return None
+    version = data.get("version")
+    if isinstance(version, bool) or not isinstance(version, int):
+        return None
+    if version == 1:
+        payload = data.get("payload")
+        return payload if isinstance(payload, dict) else None
+    if version != _CHECKPOINT_VERSION:
+        return None
+    checksum = data.get("checksum")
+    if not isinstance(checksum, str) or not _CHECKSUM_PATTERN.match(checksum):
+        return None
+    payload = data.get("payload")
+    if not isinstance(payload, dict):
+        return None
+    try:
+        canonical = _canonical_json(
+            {"schema": _CHECKPOINT_SCHEMA, "version": _CHECKPOINT_VERSION, "payload": payload}
+        )
+    except (ValueError, TypeError):
+        return None
+    expected = "sha256:" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    if checksum != expected:
+        return None
+    return payload
 
 
 def _safe_id(value: Any, field: str) -> str:
@@ -94,6 +164,9 @@ def _load_checkpoint_file(path: Path) -> dict[str, Any] | None:
     except (json.JSONDecodeError, ValueError):
         return None
     if not isinstance(data, dict):
+        return None
+    data = _unwrap_checkpoint(data)
+    if data is None:
         return None
     # Required snapshot fields (mirrors CheckpointFile in
     # src/tools/checkpoint.ts). Anything missing makes the entry corrupt.

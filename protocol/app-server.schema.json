@@ -738,6 +738,9 @@
         "git/discard": {
           "$ref": "#/definitions/GitDiscardParams"
         },
+        "git/apply-hunk": {
+          "$ref": "#/definitions/GitApplyHunkParams"
+        },
         "git/worktree/create": {
           "$ref": "#/definitions/ThreadReadParams"
         },
@@ -838,6 +841,7 @@
         "file/list",
         "file/read",
         "file/write",
+        "git/apply-hunk",
         "git/diff",
         "git/discard",
         "git/status",
@@ -3599,6 +3603,61 @@
         "threadId"
       ]
     },
+    "GitApplyHunkParams": {
+      "type": "object",
+      "properties": {
+        "threadId": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "expectedRevision": {
+          "type": "string"
+        },
+        "hunkIndex": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "action": {
+          "enum": [
+            "accept",
+            "reject"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "threadId",
+        "path",
+        "expectedRevision",
+        "hunkIndex",
+        "action"
+      ]
+    },
+    "GitApplyHunkResult": {
+      "type": "object",
+      "properties": {
+        "applied": {
+          "type": "boolean"
+        },
+        "changed": {
+          "type": "boolean"
+        },
+        "path": {
+          "type": "string"
+        },
+        "file": {
+          "$ref": "#/definitions/FileContent"
+        }
+      },
+      "required": [
+        "applied",
+        "changed",
+        "path",
+        "file"
+      ]
+    },
     "WorktreeRemoveParams": {
       "type": "object",
       "properties": {
@@ -4763,6 +4822,9 @@
             "path"
           ]
         },
+        "git/apply-hunk": {
+          "$ref": "#/definitions/GitApplyHunkResult"
+        },
         "git/worktree/create": {
           "$ref": "#/definitions/WorktreeResult"
         },
@@ -4953,6 +5015,7 @@
         "file/list",
         "file/read",
         "file/write",
+        "git/apply-hunk",
         "git/diff",
         "git/discard",
         "git/status",

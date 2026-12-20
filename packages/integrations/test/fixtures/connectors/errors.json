@@ -1,0 +1,8 @@
+{
+  "gitlab": { "status": 401, "body": { "message": "401 Unauthorized" }, "expectedCode": "AUTH_FAILED" },
+  "linear": { "status": 200, "body": { "errors": [{ "message": "Invalid authentication" }] }, "expectedCode": "VALIDATION" },
+  "jira": { "status": 403, "body": { "errorMessages": ["You do not have permission to view this issue"], "errors": {} }, "expectedCode": "FORBIDDEN" },
+  "datadog": { "status": 429, "body": { "errors": ["Rate limit exceeded"] }, "expectedCode": "RATE_LIMITED" },
+  "sentry": { "status": 404, "body": { "detail": "Not found." }, "expectedCode": "NOT_FOUND" },
+  "grafana": { "status": 500, "body": { "message": "Internal server error" }, "expectedCode": "SERVER_ERROR" }
+}

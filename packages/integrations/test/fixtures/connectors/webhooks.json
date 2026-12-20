@@ -1,0 +1,102 @@
+{
+  "gitlab": {
+    "merge_request_opened": {
+      "secret": "gitlab-webhook-secret",
+      "headers": { "x-gitlab-event": "Merge Request Hook", "x-gitlab-event-uuid": "evt-gitlab-mr-1", "x-gitlab-token": "gitlab-webhook-secret" },
+      "body": {
+        "object_kind": "merge_request",
+        "user": { "id": 3, "name": "Riya Rao", "username": "riya" },
+        "project": { "id": 42, "name": "widgets" },
+        "object_attributes": { "id": 101, "iid": 7, "action": "open", "title": "Add connector adapters", "url": "https://gitlab.example/acme/widgets/-/merge_requests/7", "updated_at": "2026-12-19T10:00:00Z" }
+      },
+      "expected": { "type": "merge_request.opened", "dedupeKey": "evt-gitlab-mr-1", "resourceId": "42!7" }
+    },
+    "issue_assigned": {
+      "secret": "gitlab-webhook-secret",
+      "headers": { "x-gitlab-event": "Issue Hook", "x-gitlab-event-uuid": "evt-gitlab-issue-1", "x-gitlab-token": "gitlab-webhook-secret" },
+      "body": {
+        "object_kind": "issue",
+        "user": { "id": 3, "name": "Riya Rao" },
+        "project": { "id": 42, "name": "widgets" },
+        "object_attributes": { "id": 201, "iid": 12, "action": "update", "title": "Document webhook setup", "url": "https://gitlab.example/acme/widgets/-/issues/12", "updated_at": "2026-12-19T10:05:00Z" },
+        "assignees": [{ "id": 9, "name": "Dev One" }],
+        "changes": { "assignees": { "previous": [], "current": [{ "id": 9, "name": "Dev One" }] } }
+      },
+      "expected": { "type": "issue.assigned", "dedupeKey": "evt-gitlab-issue-1", "resourceId": "42#12" }
+    }
+  },
+  "linear": {
+    "issue_assigned": {
+      "secret": "linear-webhook-secret",
+      "headers": { "linear-delivery": "del-linear-1", "linear-event": "Issue" },
+      "body": {
+        "action": "update",
+        "type": "Issue",
+        "createdAt": "2026-12-19T10:10:00Z",
+        "actor": { "id": "user-1", "name": "Riya Rao" },
+        "updatedFrom": { "assigneeId": null },
+        "data": { "id": "iss-1", "identifier": "ENG-12", "title": "Triage alert", "assigneeId": "user-9", "url": "https://linear.example/ENG-12" }
+      },
+      "expected": { "type": "issue.assigned", "dedupeKey": "del-linear-1", "resourceId": "ENG-12" }
+    }
+  },
+  "jira": {
+    "issue_assigned": {
+      "secret": "jira-webhook-secret",
+      "headers": { "x-atlassian-webhook-identifier": "del-jira-1" },
+      "body": {
+        "webhookEvent": "jira:issue_updated",
+        "timestamp": 1766139000000,
+        "user": { "accountId": "acc-1", "displayName": "Riya Rao" },
+        "changelog": { "id": "ch-1", "items": [{ "field": "assignee", "from": null, "to": "acc-9" }] },
+        "issue": { "id": "10001", "key": "OPS-4", "self": "https://acme.atlassian.net/rest/api/3/issue/10001", "fields": { "summary": "Investigate monitor", "assignee": { "accountId": "acc-9" }, "updated": "2026-12-19T10:15:00Z" } }
+      },
+      "expected": { "type": "issue.assigned", "dedupeKey": "del-jira-1", "resourceId": "OPS-4" }
+    }
+  },
+  "datadog": {
+    "monitor_alert": {
+      "secret": "datadog-webhook-secret",
+      "headers": { "x-datadog-delivery-id": "del-dd-1", "x-datadog-webhook-token": "datadog-webhook-secret" },
+      "body": {
+        "id": 88001,
+        "event_type": "monitor_alert",
+        "alert_type": "error",
+        "monitor_id": 77,
+        "title": "Checkout error rate is high",
+        "url": "https://app.datadoghq.com/monitors/77",
+        "date_happened": 1766139300
+      },
+      "expected": { "type": "monitor.alert", "dedupeKey": "del-dd-1", "resourceId": "77" }
+    }
+  },
+  "sentry": {
+    "issue_created": {
+      "secret": "sentry-webhook-secret",
+      "headers": { "sentry-hook-resource": "issue" },
+      "body": {
+        "action": "created",
+        "actor": { "id": "u-1", "name": "Sentry" },
+        "data": {
+          "issue": { "id": "5001", "shortId": "API-1", "title": "TypeError: undefined is not a function", "webUrl": "https://sentry.example/issues/5001/", "firstSeen": "2026-12-19T10:20:00Z" },
+          "event": { "event_id": "evt-sentry-1" }
+        }
+      },
+      "expected": { "type": "error.issue.created", "dedupeKey": "sentry:5001:created:evt-sentry-1", "resourceId": "5001" }
+    }
+  },
+  "grafana": {
+    "alert_firing": {
+      "secret": "grafana-webhook-secret",
+      "headers": { "authorization": "Bearer grafana-webhook-secret", "x-grafana-delivery-id": "del-grafana-1" },
+      "body": {
+        "receiver": "dirgha-routines",
+        "status": "firing",
+        "alerts": [
+          { "status": "firing", "fingerprint": "fp-1", "labels": { "alertname": "HighLatency" }, "annotations": { "summary": "p99 above threshold" }, "startsAt": "2026-12-19T10:25:00Z", "panelURL": "https://grafana.example/d/checkout" }
+        ]
+      },
+      "expected": { "type": "alert.firing", "dedupeKey": "del-grafana-1", "resourceId": "fp-1" }
+    }
+  }
+}

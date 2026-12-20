@@ -42,6 +42,17 @@ and its exact scope are documented in
 The pilot pack (`dirgha demo --offline`) exercises the CLI governed path and
 the canonical receipt layer, not the full desktop surface.
 
+## Desktop notifications and tray
+
+Notifications, the in-app center, quiet hours and the tray menu model are
+implemented and tested in `desktop/src/features/notifications/`. The native
+tray icon and OS notification plugin are **host capabilities the shell must
+provide**: this web bundle talks to them only through injected bridges
+(`window.__DIRGHA_DESKTOP__.notifications` / `.tray`). Without those bridges
+the app falls back to the browser Notification API where it exists, and to the
+in-app center everywhere else. No approval is ever auto-decided by a
+notification. See [`docs/desktop-notifications.md`](desktop-notifications.md).
+
 ## Desktop terminal scope
 
 The vendored upstream app-server terminal service supports Windows through a
