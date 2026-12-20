@@ -620,6 +620,26 @@ export function useEventProjection(
             },
           ]);
           return;
+        case "budget_exceeded":
+          setLive((prev) => [
+            ...prev,
+            {
+              kind: "error",
+              id: randomUUID(),
+              message: `[budget] ${event.message}`,
+            },
+          ]);
+          return;
+        case "escalation":
+          setLive((prev) => [
+            ...prev,
+            {
+              kind: "error",
+              id: randomUUID(),
+              message: `[escalation] ${event.artifact.message}`,
+            },
+          ]);
+          return;
         case "turn_end":
           flushPending();
           flushPendingThinking();

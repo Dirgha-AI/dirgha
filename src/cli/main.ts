@@ -1400,9 +1400,14 @@ if (flags.otel === true) {
     process.exitCode = 75;
     return;
   }
-  if (result.stopReason === "budget") {
+  if (result.stopReason === "loop" || result.stopReason === "budget") {
+    const detail =
+      result.escalation?.message ??
+      result.stopDetail?.reason ??
+      result.budgetExceeded?.message ??
+      result.stopReason;
     process.stderr.write(
-      `\n[budget] ${result.budgetExceeded?.message ?? "Run budget cap exceeded"} · checkpoint saved: dirgha --resume ${sessionId} "<prompt>"\n`,
+      `\n[${result.stopReason}] ${detail} · checkpoint saved: dirgha --resume ${sessionId} "<prompt>"\n`,
     );
     process.exitCode = 75;
     return;
