@@ -11,19 +11,24 @@
  */
 
 import { createHash } from "node:crypto";
-import { createServer } from "node:http";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { type SsoClient, createSsoClient } from "./oidcClient";
-import type { SsoStatus } from "./snapshot";
-import { createUnconfiguredPlatform } from "./ports";
-import type { SessionVault, SsoSession } from "./session";
-import { SSO_SESSION_KEY, createMemoryVault } from "./session";
-import { discoverEndpoints, type SsoEndpoints } from "./discovery";
+import { discoverEndpoints } from "./discovery";
 import { createFetchHttpClient, type HttpClient } from "./httpClient";
+import { createSsoClient } from "./oidcClient";
+import { createUnconfiguredPlatform } from "./ports";
+import { createMemoryVault } from "./session";
 import { createFakeBrowser, type FakeBrowser } from "./testing/browser";
+import {
+  type HarnessOptions,
+  deadPort,
+  endpointsOf as sharedEndpoints,
+  harnessFor,
+  storedSession,
+  waitForStatus,
+} from "./testing/e2eHarness";
 import { type FakeIdp, startFakeIdp } from "./testing/fakeIdp";
-import { createTestPlatform, type TestPlatform } from "./testing/platform";
+import { createTestPlatform } from "./testing/platform";
 
 const CLIENT_ID = "dirgha-desktop-test";
 
@@ -37,81 +42,10 @@ afterEach(async () => {
   await idp.close();
 });
 
-interface Harness {
-  client: SsoClient;
-  vault: SessionVault;
-  browser: FakeBrowser;
-  platform: TestPlatform;
-  endpoints: SsoEndpoints;
-  advance(ms: number): void;
-}
-
-async function endpointsOf(http: HttpClient = createFetchHttpClient()): Promise<SsoEndpoints> {
-  return discoverEndpoints(http, { issuer: idp.issuer });
-}
-
-async function harness(
-  options: {
-    browser?: FakeBrowser;
-    http?: HttpClient;
-    vault?: SessionVault;
-    endpoints?: SsoEndpoints;
-  } = {},
-): Promise<Harness> {
-  const http = options.http ?? createFetchHttpClient();
-  const endpoints = options.endpoints ?? (await endpointsOf(http));
-  const browser = options.browser ?? createFakeBrowser();
-  const vault = options.vault ?? createMemoryVault();
-  const platform = createTestPlatform({ browser, vault });
-  let now = Date.now();
-  const client = createSsoClient({
-    endpoints,
-    clientId: CLIENT_ID,
-    platform,
-    http,
-    clock: () => now,
-  });
-  return {
-    client,
-    vault,
-    browser,
-    platform,
-    endpoints,
-    advance(ms) {
-      now += ms;
-    },
-  };
-}
-
-async function storedSession(vault: SessionVault): Promise<SsoSession | null> {
-  const raw = await vault.read(SSO_SESSION_KEY);
-  return raw ? (JSON.parse(raw) as SsoSession) : null;
-}
-
-async function waitForStatus(
-  client: SsoClient,
-  status: SsoStatus,
-  timeoutMs = 3_000,
-): Promise<void> {
-  const started = Date.now();
-  while (client.snapshot().status !== status) {
-    if (Date.now() - started > timeoutMs) {
-      throw new Error(`status stayed ${client.snapshot().status}`);
-    }
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-}
-
-function deadPort(): Promise<number> {
-  return new Promise((resolve) => {
-    const server = createServer();
-    server.listen(0, "127.0.0.1", () => {
-      const address = server.address();
-      const port = typeof address === "object" && address ? address.port : 0;
-      server.close(() => resolve(port));
-    });
-  });
-}
+// The harness lives in `testing/e2eHarness.ts`; these bind it to the provider
+// this suite started, so each scenario below reads as one line.
+const endpointsOf = (http?: HttpClient) => sharedEndpoints(idp, http);
+const harness = (options: HarnessOptions = {}) => harnessFor(idp, options);
 
 describe("desktop SSO end to end", () => {
   it("signs in through the loopback listener and stores nothing in web storage", async () => {

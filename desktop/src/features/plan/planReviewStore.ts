@@ -11,7 +11,7 @@ import {
   parsePlanReview,
   serializePlanReview,
   type PlanReview,
-} from "./planReview";
+} from "./planReview.logic";
 
 /** The small slice of the Web Storage API a review needs. */
 export interface PlanReviewStorage {

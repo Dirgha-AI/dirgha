@@ -9,7 +9,12 @@ no app-server method is called on either side.
 |---|---|
 | `handoffBundle.ts` | `dirgha.session-handoff/1` types, build from Session state, secret redaction, serialise, size/format/version validation |
 | `HandoffDialog.tsx` | Send/Receive dialog: summary, clipboard, file save/open, validation errors, continuation |
+| `cloudHandoff.ts` | Optional cloud leg: https-only endpoint validation, `idle → requesting → handed_off \| unavailable \| error` machine, injectable transport |
+| `CloudHandoffPanel.tsx` | Cloud section of the send tab: honest "not configured" state, handoff id, errors |
 | `handoffBundle.test.ts` | Round-trip, redaction, malformed/oversize/unknown-version rejection |
+| `handoffValidate.test.ts` | Fail-closed import: format, version, shape, cap, secrets |
+| `cloudHandoff.test.ts` | Endpoint validation, transition table, unavailable/error states, no fabricated success |
+| `CloudHandoffPanel.test.tsx` | Unconfigured state, handoff id shown, transport failure and bad receipt surfacing |
 | `HandoffDialog.test.tsx` | 320/768/1440 DOM flow, copy/save seams, import validation |
 
 Invariants:
@@ -30,6 +35,12 @@ Invariants:
   injected so tests do not depend on browser permissions.
 - **Bounded.** `HANDOFF_MAX_BYTES` (512 KiB) is enforced before parse on import
   and before return on export; `HANDOFF_MAX_MESSAGES` bounds the transcript.
+- **Cloud leg is optional and honest.** With no `cloudTarget` or no
+  `cloudTransport` the state is `unavailable` and names what is missing; the
+  endpoint must be absolute https (no credentials, query or fragment) before any
+  request, and `handed_off` is entered only from a receipt carrying a non-empty
+  `handoffId`. A transport failure or a receipt without an id is an `error`, never
+  a success. The bundle is serialised (secret scan + size cap) before the request.
 
 Extending the format:
 

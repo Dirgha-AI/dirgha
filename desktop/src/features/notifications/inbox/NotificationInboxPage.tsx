@@ -21,7 +21,7 @@ import { ConfirmDialog } from "../../../components/ConfirmDialog";
 import type {
   NotificationCenterAction,
   NotificationEntry,
-} from "../notificationCenter";
+} from "../notificationCenter.logic";
 import { unavailableNotificationInboxClient } from "./inboxClient";
 import { deepLinkFor, filterInboxEntries, inboxUnreadTotal } from "./inboxModel";
 import {

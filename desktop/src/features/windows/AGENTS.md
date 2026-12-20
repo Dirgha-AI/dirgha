@@ -27,4 +27,4 @@ Invariants:
   as a non-blocking status notice.
 
 Test command (from `desktop/`):
-`npx vitest run src/features/windows/WindowsCard.test.tsx src/features/windows/openInNewWindow.test.tsx`
+`npx vitest run src/features/windows/WindowsCard.test.tsx src/features/windows/openInNewWindow.test.tsx src/features/windows/multiWindowLifecycle.test.tsx`

@@ -1,0 +1,16 @@
+node:internal/modules/run_main:107
+    triggerUncaughtException(
+    ^
+
+locator.click: Error: strict mode violation: getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'General', exact: true }) resolved to 2 elements:
+    1) <button type="button" data-active="true" class="_railButton_1dvhq_150">ΓÇª</button> aka getByLabel('Settings sections').getByRole('button', { name: 'General' })
+    2) <button type="button" aria-current="page" class="_crumbLink_1dvhq_361">General</button> aka getByLabel('Breadcrumbs').getByRole('button', { name: 'General' })
+
+Call log:
+  - waiting for getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'General', exact: true })
+
+    at prepareScene (D:\Programs\Capy\workspace\worktrees\avatars-w3-integration\desktop\scripts\desktop-screenshots.mjs:252:72)
+    at async main (D:\Programs\Capy\workspace\worktrees\avatars-w3-integration\desktop\scripts\desktop-screenshots.mjs:412:11)
+    at async file:///D:/Programs/Capy/workspace/worktrees/avatars-w3-integration/desktop/scripts/desktop-screenshots.mjs:470:1
+
+Node.js v24.12.0

@@ -23,7 +23,7 @@ import {
   type PlanGateDecision,
   type PlanReview,
   type ToolCallLike,
-} from "./planReview";
+} from "./planReview.logic";
 import {
   browserPlanReviewStorage,
   loadPlanReview,

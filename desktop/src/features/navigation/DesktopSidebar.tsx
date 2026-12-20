@@ -38,7 +38,7 @@ import type { SidecarStatus } from "../../rpc/contracts";
 import { modKey } from "../../platform/modKey";
 import { runtimePhaseLabel } from "./runtimePhaseLabel";
 import { SessionTree } from "./SessionTree";
-import { matchesThreadQuery } from "./sessionTree";
+import { matchesThreadQuery } from "./sessionTree.logic";
 import { useProjectDisclosure } from "./useProjectDisclosure";
 import { ScopeSelector } from "../scope/ScopeSelector";
 import { useTranslation } from "react-i18next";

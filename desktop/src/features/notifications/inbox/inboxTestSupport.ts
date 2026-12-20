@@ -5,7 +5,7 @@ import {
   notificationCenterReducer,
   type NotificationCenterAction,
   type NotificationEntry,
-} from "../notificationCenter";
+} from "../notificationCenter.logic";
 import {
   NOTIFICATION_INBOX_KEY,
   NOTIFICATION_INBOX_VERSION,

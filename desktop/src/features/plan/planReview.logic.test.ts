@@ -17,7 +17,7 @@ import {
   syncPlanReview,
   type PlanReview,
   type PlanStepSource,
-} from "./planReview";
+} from "./planReview.logic";
 
 const at = "2026-12-19T10:00:00Z";
 const later = "2026-12-19T10:05:00Z";

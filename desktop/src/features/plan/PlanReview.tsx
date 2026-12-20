@@ -12,7 +12,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useMediaQuery } from "../../app/useMediaQuery";
-import type { PlanComment, PlanReview as PlanReviewArtifact } from "./planReview";
+import type { PlanComment, PlanReview as PlanReviewArtifact } from "./planReview.logic";
 import styles from "./PlanReview.module.css";
 
 export type PlanReviewLayout = "compact" | "medium" | "wide";

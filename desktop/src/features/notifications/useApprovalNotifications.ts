@@ -14,7 +14,7 @@ import {
   unreadCounts,
   type NotificationCenterState,
   type NotificationEntry,
-} from "./notificationCenter";
+} from "./notificationCenter.logic";
 import {
   loadInboxFromStorage,
   saveInboxToStorage,

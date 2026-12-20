@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { notificationCenterReducer, type NotificationEntry } from "../notificationCenter";
+import { notificationCenterReducer, type NotificationEntry } from "../notificationCenter.logic";
 import {
   createRuntimeNotificationInboxClient,
   unavailableNotificationInboxClient,

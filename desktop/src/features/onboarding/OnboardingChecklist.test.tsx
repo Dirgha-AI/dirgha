@@ -7,7 +7,7 @@ import {
   ONBOARDING_STATE_KEY,
   type OnboardingStorage,
   parseOnboardingState,
-} from "./onboardingChecklist";
+} from "./onboardingChecklist.logic";
 
 beforeAll(() => {
   initI18n();

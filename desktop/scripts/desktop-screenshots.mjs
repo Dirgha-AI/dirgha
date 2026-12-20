@@ -6,11 +6,17 @@
  * deterministic fake runtime, drives the shell in headless Chromium via
  * Playwright, and writes PNGs at 320x800, 768x1024 and 1440x900.
  *
+ * Themes are forced through the real appearance store (the same localStorage
+ * envelope the app reads at startup), so a light/dark capture shows exactly
+ * what a user choosing that theme sees.
+ *
  * Usage:
  *   node scripts/desktop-screenshots.mjs
  *   node scripts/desktop-screenshots.mjs --widths=320,1440 --scenes=onboarding
  *   node scripts/desktop-screenshots.mjs --out=../docs/validation/screenshots/desktop
  *   node scripts/desktop-screenshots.mjs --chromium=/path/to/chrome
+ *   node scripts/desktop-screenshots.mjs --themes=light,dark --flat \
+ *     --label=shell --scenes=chat-thread --out=evidence/screenshots
  *
  * If Chromium is not installed the script exits 0 with a clear SKIP message
  * instead of pretending screenshots were captured.
@@ -40,18 +46,26 @@ const SCENES = [
   "enterprise-control-plane",
   "enterprise-evidence",
 ];
+const THEMES = ["light", "dark"];
 const HEIGHTS = { 320: 800, 768: 1024, 1440: 900 };
 const MAX_BYTES = 200 * 1024;
+/** The localStorage envelope `src/app/settings/store.ts` owns. */
+const DESKTOP_SETTINGS_KEY = "dirgha.desktop.settings.v1";
 
 function parseArgs(argv) {
   const options = {
     widths: [320, 768, 1440],
     scenes: [...SCENES],
+    // null means "leave the theme alone" (the app's own default).
+    themes: [null],
     out: resolve(
       import.meta.dirname,
       "../../docs/validation/screenshots/desktop",
     ),
     chromium: null,
+    // Flat, theme-suffixed filenames instead of <width>/<scene>.png.
+    flat: false,
+    label: null,
   };
   for (const argument of argv) {
     if (argument.startsWith("--widths=")) {
@@ -66,6 +80,16 @@ function parseArgs(argv) {
         .split(",")
         .map((value) => value.trim())
         .filter((value) => SCENES.includes(value));
+    } else if (argument.startsWith("--themes=")) {
+      options.themes = argument
+        .slice("--themes=".length)
+        .split(",")
+        .map((value) => value.trim())
+        .filter((value) => THEMES.includes(value));
+    } else if (argument === "--flat") {
+      options.flat = true;
+    } else if (argument.startsWith("--label=")) {
+      options.label = argument.slice("--label=".length).trim() || null;
     } else if (argument.startsWith("--out=")) {
       options.out = resolve(argument.slice("--out=".length));
     } else if (argument.startsWith("--chromium=")) {
@@ -76,28 +100,47 @@ function parseArgs(argv) {
   }
   if (options.widths.length === 0) throw new Error("No valid widths given.");
   if (options.scenes.length === 0) throw new Error("No valid scenes given.");
+  if (options.themes.length === 0) throw new Error("No valid themes given.");
   return options;
 }
 
 function cachedPlaywrightChromium() {
-  const cache = join(homedir(), ".cache", "ms-playwright");
-  if (!existsSync(cache)) return [];
+  // Playwright's browser cache is ~/.cache/ms-playwright on Linux and
+  // %LOCALAPPDATA%\ms-playwright on Windows; check both so the script works
+  // regardless of which host runs it.
+  const caches = [
+    join(homedir(), ".cache", "ms-playwright"),
+    process.env.LOCALAPPDATA
+      ? join(process.env.LOCALAPPDATA, "ms-playwright")
+      : null,
+  ].filter((cache) => typeof cache === "string" && existsSync(cache));
   const candidates = [];
-  for (const entry of readdirSync(cache).sort().reverse()) {
-    if (entry.startsWith("chromium-")) {
-      for (const folder of ["chrome-linux64", "chrome-linux"]) {
-        candidates.push(join(cache, entry, folder, "chrome"));
+  for (const cache of caches) {
+    for (const entry of readdirSync(cache).sort().reverse()) {
+      if (entry.startsWith("chromium-")) {
+        for (const folder of ["chrome-linux64", "chrome-linux", "chrome-win64"]) {
+          candidates.push(
+            join(cache, entry, folder, folder === "chrome-win64" ? "chrome.exe" : "chrome"),
+          );
+        }
       }
-    }
-    if (entry.startsWith("chromium_headless_shell-")) {
-      candidates.push(
-        join(
-          cache,
-          entry,
+      if (entry.startsWith("chromium_headless_shell-")) {
+        for (const folder of [
           "chrome-headless-shell-linux64",
-          "chrome-headless-shell",
-        ),
-      );
+          "chrome-headless-shell-win64",
+        ]) {
+          candidates.push(
+            join(
+              cache,
+              entry,
+              folder,
+              folder.endsWith("win64")
+                ? "chrome-headless-shell.exe"
+                : "chrome-headless-shell",
+            ),
+          );
+        }
+      }
     }
   }
   return candidates;
@@ -245,12 +288,14 @@ img.save(path, optimize=True)
 if __import__('os').path.getsize(path) > ${MAX_BYTES}:
     img.convert('P', palette=Image.ADAPTIVE, colors=256).save(path, optimize=True)
 `;
-  const result = spawnSync("python3", ["-c", script, file], {
-    encoding: "utf8",
-  });
-  if (result.status !== 0) {
+  // `python3` on POSIX, `python` on Windows.
+  let result = spawnSync("python3", ["-c", script, file], { encoding: "utf8" });
+  if (result.error || result.status !== 0) {
+    result = spawnSync("python", ["-c", script, file], { encoding: "utf8" });
+  }
+  if (result.error || result.status !== 0) {
     console.warn(
-      `[desktop-screenshots] PNG optimizer skipped: ${result.stderr.trim()}`,
+      `[desktop-screenshots] PNG optimizer skipped: ${(result.stderr ?? result.error?.message ?? "").trim()}`,
     );
   }
   size = statSync(file).size;
@@ -275,13 +320,13 @@ function writeIndex(outDir, captures) {
     "cd desktop && node scripts/desktop-screenshots.mjs",
     "```",
     "",
-    "| Screen | Width | Viewport | PNG | Bytes |",
-    "|---|---:|---|---|---:|",
+    "| Screen | Theme | Width | Viewport | PNG | Bytes |",
+    "|---|---|---:|---|---|---:|",
   ];
   for (const [scene, entries] of byScene) {
     for (const entry of entries) {
       lines.push(
-        `| ${scene} | ${entry.width} | ${entry.width}x${entry.height} | [${entry.width}/${scene}.png](${entry.width}/${scene}.png) | ${entry.bytes} |`,
+        `| ${scene} | ${entry.theme ?? "system"} | ${entry.width} | ${entry.width}x${entry.height} | [${entry.name}](${entry.name}) | ${entry.bytes} |`,
       );
     }
   }
@@ -324,39 +369,86 @@ async function main() {
   try {
     for (const width of options.widths) {
       const height = HEIGHTS[width];
-      const widthDir = join(options.out, String(width));
-      mkdirSync(widthDir, { recursive: true });
-      for (const scene of options.scenes) {
-        const context = await browser.newContext({
-          viewport: { width, height },
-          deviceScaleFactor: 1,
-          reducedMotion: "reduce",
-        });
-        const page = await context.newPage();
-        page.on("pageerror", (error) =>
-          pageErrors.push(`${scene}@${width}: ${error.message}`),
-        );
-        await page.goto(`${baseUrl}/screenshot.html?screen=${scene}`, {
-          waitUntil: "domcontentloaded",
-        });
-        await prepareScene(page, scene, width);
-        await page.evaluate(() => document.fonts.ready);
-        await page.addStyleTag({
-          content:
-            "*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important}",
-        });
-        const file = join(widthDir, `${scene}.png`);
-        await page.screenshot({ path: file, type: "png", fullPage: false });
-        const bytes = optimizePng(file);
-        const size = readFileSync(file).subarray(0, 8).toString("hex");
-        if (size !== "89504e470d0a1a0a") {
-          throw new Error(`Not a PNG: ${file}`);
+      if (!options.flat) {
+        mkdirSync(join(options.out, String(width)), { recursive: true });
+      }
+      for (const theme of options.themes) {
+        for (const scene of options.scenes) {
+          const context = await browser.newContext({
+            viewport: { width, height },
+            deviceScaleFactor: 1,
+            reducedMotion: "reduce",
+            ...(theme ? { colorScheme: theme } : {}),
+          });
+          if (theme) {
+            // Seed the real appearance store before app modules load, so the
+            // capture shows the same theme a user choosing it would see.
+            await context.addInitScript(
+              ({ key, themeName }) => {
+                try {
+                  window.localStorage.setItem(
+                    key,
+                    JSON.stringify({
+                      version: 1,
+                      values: { "appearance.theme": themeName },
+                    }),
+                  );
+                } catch {
+                  // Private mode / quota: the capture keeps the default theme.
+                }
+              },
+              { key: DESKTOP_SETTINGS_KEY, themeName: theme },
+            );
+          }
+          const page = await context.newPage();
+          page.on("pageerror", (error) =>
+            pageErrors.push(
+              `${scene}@${width}${theme ? `/${theme}` : ""}: ${error.message}`,
+            ),
+          );
+          await page.goto(`${baseUrl}/screenshot.html?screen=${scene}`, {
+            waitUntil: "domcontentloaded",
+          });
+          await prepareScene(page, scene, width);
+          await page.evaluate(() => document.fonts.ready);
+          await page.addStyleTag({
+            content:
+              "*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important}",
+          });
+          const name = options.flat
+            ? `${options.label ?? scene}-${width}${theme ? `-${theme}` : ""}.png`
+            : `${width}/${scene}.png`;
+          const file = join(options.out, ...name.split("/"));
+          await page.screenshot({ path: file, type: "png", fullPage: false });
+          const bytes = optimizePng(file);
+          const header = readFileSync(file);
+          if (header.subarray(0, 8).toString("hex") !== "89504e470d0a1a0a") {
+            throw new Error(`Not a PNG: ${file}`);
+          }
+          if (header.subarray(12, 16).toString("ascii") !== "IHDR") {
+            throw new Error(`PNG has no IHDR header: ${file}`);
+          }
+          const actualWidth = header.readUInt32BE(16);
+          const actualHeight = header.readUInt32BE(20);
+          if (actualWidth !== width || actualHeight !== height) {
+            throw new Error(
+              `Wrong PNG dimensions for ${file}: ${actualWidth}x${actualHeight}, expected ${width}x${height}`,
+            );
+          }
+          captures.push({
+            scene,
+            theme,
+            width,
+            height,
+            name,
+            file,
+            bytes,
+          });
+          console.log(
+            `[desktop-screenshots] ${width}x${height}${theme ? ` ${theme}` : ""} ${scene} -> ${file} (${Math.round(bytes / 1024)} KB)`,
+          );
+          await context.close();
         }
-        captures.push({ scene, width, height, file, bytes });
-        console.log(
-          `[desktop-screenshots] ${width}x${height} ${scene} -> ${file} (${Math.round(bytes / 1024)} KB)`,
-        );
-        await context.close();
       }
     }
   } finally {

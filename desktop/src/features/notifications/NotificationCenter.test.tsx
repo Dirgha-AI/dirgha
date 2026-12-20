@@ -11,7 +11,7 @@ import { __resetEscapeLayersForTests } from "../../app/escapeLayer";
 import { initI18n } from "../../app/i18n";
 import { __resetDialogsForTests } from "../../components/dialogStack";
 import { NotificationCenter, type NotificationCenterProps } from "./NotificationCenter";
-import type { NotificationEntry } from "./notificationCenter";
+import type { NotificationEntry } from "./notificationCenter.logic";
 
 beforeAll(() => {
   initI18n();

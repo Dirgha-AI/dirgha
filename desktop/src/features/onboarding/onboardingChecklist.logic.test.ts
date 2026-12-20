@@ -14,7 +14,7 @@ import {
   resetOnboardingState,
   saveOnboardingState,
   skipOnboarding,
-} from "./onboardingChecklist";
+} from "./onboardingChecklist.logic";
 
 function memoryStorage(initial: Record<string, string> = {}): OnboardingStorage & {
   data: Map<string, string>;

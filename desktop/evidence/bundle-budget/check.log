@@ -1,0 +1,25 @@
+Desktop bundle budget vs bundle-budget.json
+Dist: dist (build mode: desktop; baseline mode: desktop)
+
+Gated totals
+Metric                  Baseline       Current        Delta  Threshold           Status
+----------------------  -------------  -------------  -----  ------------------  ------
+Total gzip (all files)  1,515.7 KB gz  1,515.7 KB gz  +0.0%  warn 5% / fail 10%  pass
+JS + CSS gzip           1,421.6 KB gz  1,421.6 KB gz  +0.0%  warn 5% / fail 10%  pass
+
+Assets (JS/CSS by logical name; showing 10 of 42, use --all for every asset)
+Asset                           Baseline     Current      Delta  Status
+------------------------------  -----------  -----------  -----  ------
+assets/LocalMonacoEditor.js     624.3 KB gz  624.3 KB gz  +0.0%  pass
+assets/tokens.js                363.6 KB gz  363.6 KB gz  +0.0%  pass
+assets/editor.worker.js         83.7 KB gz   83.7 KB gz   +0.0%  pass
+assets/ManagementWorkspace.js   81.2 KB gz   81.2 KB gz   +0.0%  pass
+assets/xterm.js                 80.0 KB gz   80.0 KB gz   +0.0%  pass
+assets/SidePane.js              67.8 KB gz   67.8 KB gz   +0.0%  pass
+assets/tokens.css               34.8 KB gz   34.8 KB gz   +0.0%  pass
+assets/LocalMonacoEditor.css    11.3 KB gz   11.3 KB gz   +0.0%  pass
+assets/ManagementWorkspace.css  10.1 KB gz   10.1 KB gz   +0.0%  pass
+assets/HandoffDialog.js         7.5 KB gz    7.5 KB gz    +0.0%  pass
+
+Summary: 44 pass, 0 warn, 0 fail, 0 new, 0 removed
+Overall: PASS

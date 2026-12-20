@@ -14,7 +14,7 @@ import {
   onboardingProgress,
   saveOnboardingState,
   skipOnboarding,
-} from "./onboardingChecklist";
+} from "./onboardingChecklist.logic";
 import styles from "./OnboardingChecklist.module.css";
 
 export interface OnboardingChecklistProps {

@@ -134,15 +134,24 @@ def write_savvy_enabled(
         suffix=".tmp",
         dir=str(path.parent),
     )
+    handle: Any | None = None
     try:
-        os.fchmod(descriptor, 0o600)
-        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+        # fchmod is POSIX-only; Windows has no equivalent and must skip it.
+        if hasattr(os, "fchmod"):
+            os.fchmod(descriptor, 0o600)
+        handle = os.fdopen(descriptor, "w", encoding="utf-8")
+        with handle:
             json.dump(raw, handle, indent=2)
             handle.write("\n")
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(tmp_name, path)
     except BaseException:
+        if handle is None:
+            try:
+                os.close(descriptor)
+            except OSError:
+                pass
         try:
             os.unlink(tmp_name)
         except OSError:

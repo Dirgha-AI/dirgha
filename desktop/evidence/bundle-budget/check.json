@@ -1,0 +1,681 @@
+{
+  "schema_version": 1,
+  "status": "pass",
+  "dist": "dist",
+  "build_mode": "desktop",
+  "baseline_build_mode": "desktop",
+  "thresholds": {
+    "warnPct": 5,
+    "failPct": 10
+  },
+  "metrics": [
+    {
+      "id": "total_gz",
+      "label": "Total gzip (all files)",
+      "baseline_bytes": 1552032,
+      "current_bytes": 1552032,
+      "baseline_kb_gz": 1515.7,
+      "current_kb_gz": 1515.7,
+      "delta_bytes": 0,
+      "delta_pct": 0,
+      "warn_pct": 5,
+      "fail_pct": 10,
+      "status": "pass"
+    },
+    {
+      "id": "js_css_gz",
+      "label": "JS + CSS gzip",
+      "baseline_bytes": 1455749,
+      "current_bytes": 1455749,
+      "baseline_kb_gz": 1421.6,
+      "current_kb_gz": 1421.6,
+      "delta_bytes": 0,
+      "delta_pct": 0,
+      "warn_pct": 5,
+      "fail_pct": 10,
+      "status": "pass"
+    }
+  ],
+  "assets": [
+    {
+      "logical": "assets/LocalMonacoEditor.js",
+      "kind": "js",
+      "status": "pass",
+      "baseline_gz_bytes": 639279,
+      "current_gz_bytes": 639279,
+      "delta_bytes": 0,
+      "delta_pct": 0,
+      "baseline_files": [
+        "assets/LocalMonacoEditor-C-YzsxWP.js"
+      ],
+      "current_files": [
+        "assets/LocalMonacoEditor-C-YzsxWP.js"
+      ]
+    },
+    {
+      "logical": "assets/tokens.js",
+      "kind": "js",
+      "status": "pass",
+      "baseline_gz_bytes": 372281,
+      "current_gz_bytes": 372281,
+      "delta_bytes": 0,
+      "delta_pct": 0,
+      "baseline_files": [
+        "assets/tokens-BFX1f7TU.js"
+      ],
+      "current_files": [
+        "assets/tokens-BFX1f7TU.js"
+      ]
+    },
+    {
+      "logical": "assets/editor.worker.js",
+      "kind": "js",
+      "status": "pass",
+      "baseline_gz_bytes": 85731,
+      "current_gz_bytes": 85731,
+      "delta_bytes": 0,
+      "delta_pct": 0,
+      "baseline_files": [
+        "assets/editor.worker-CNAXFOzz.js"
+      ],
+      "current_files": [
+        "assets/editor.worker-CNAXFOzz.js"
+      ]
+    },
+    {
+      "logical": "assets/ManagementWorkspace.js",
+      "kind": "js",
+      "status": "pass",
+      "baseline_gz_bytes": 83141,
+      "current_gz_bytes": 83141,
+      "delta_bytes": 0,
+      "delta_pct": 0,
+      "baseline_files": [
+        "assets/ManagementWorkspace-2KcZiLiT.js"
+      ],
+      "current_files": [
+        "assets/ManagementWorkspace-2KcZiLiT.js"
+      ]
+    },
+    {
+      "logical": "assets/xterm.js",
+      "kind": "js",
+      "status": "pass",
+      "baseline_gz_bytes": 81914,
+      "current_gz_bytes": 81914,
+      "delta_bytes": 0,
+      "delta_pct": 0,
+      "baseline_files": [
+        "assets/xterm-2Ri7-2Zo.js"
+      ],
+      "current_files": [
+        "assets/xterm-2Ri7-2Zo.js"
+      ]
+    },
+    {
+      "logical": "assets/SidePane.js",
+      "kind": "js",
+      "status": "pass",
+      "baseline_gz_bytes": 69433,
+      "current_gz_bytes": 69433,
+      "delta_bytes": 0,
+      "delta_pct": 0,
+      "baseline_files": [
+        "assets/SidePane-Ap3oO5NN.js"
+      ],
+      "current_files": [
+        "assets/SidePane-Ap3oO5NN.js"
+      ]
+    },
+    {
+      "logical": "assets/tokens.css",
+      "kind": "css",
+      "status": "pass",
+      "baseline_gz_bytes": 35623,
+      "current_gz_bytes": 35623,
+      "delta_bytes": 0,
+      "delta_pct": 0,
+      "baseline_files": [
+        "assets/tokens-CI2cEWLe.css"
+      ],
+      "current_files": [
+        "assets/tokens-CI2cEWLe.css"
+      ]
+    },
+    {
+      "logical": "assets/LocalMonacoEditor.css",
+      "kind": "css",
+      "status": "pass",
+      "baseline_gz_bytes": 11605,
+      "current_gz_bytes": 11605,
+      "delta_bytes": 0,
+      "delta_pct": 0,
+      "baseline_files": [
+        "assets/LocalMonacoEditor-CJEeZjoM.css"
+      ],
+      "current_files": [
+        "assets/LocalMonacoEditor-CJEeZjoM.css"
+      ]
+    },
+    {
+      "logical": "assets/ManagementWorkspace.css",
+      "kind": "css",
+      "status": "pass",
+      "baseline_gz_bytes": 10297,
+      "current_gz_bytes": 10297,
+      "delta_bytes": 0,
+      "delta_pct": 0,
+      "baseline_files": [
+        "assets/ManagementWorkspace-wP0_iLYZ.css"
+      ],
+      "current_files": [
+        "assets/ManagementWorkspace-wP0_iLYZ.css"
+      ]
+    },
+    {
+      "logical": "assets/HandoffDialog.js",
+      "kind": "js",
+      "status": "pass",
+      "baseline_gz_bytes": 7687,
+      "current_gz_bytes": 7687,
+      "delta_bytes": 0,
+      "delta_pct": 0,
+      "baseline_files": [
+        "assets/HandoffDialog-CjuxwUZJ.js"
+      ],
+      "current_files": [
+        "assets/HandoffDialog-CjuxwUZJ.js"
+      ]
+    },
+    {
+      "logical": "assets/SidePane.css",
+      "kind": "css",
+      "status": "pass",
+      "baseline_gz_bytes": 6967,
+      "current_gz_bytes": 6967,
+      "delta_bytes": 0,
+      "delta_pct": 0,
+      "baseline_files": [
+        "assets/SidePane-BINyLYZ_.css"
+      ],
+      "current_files": [
+        "assets/SidePane-BINyLYZ_.css"
+      ]
+    },
+    {
+      "logical": "assets/SettingsDialog.js",
+      "kind": "js",
+      "status": "pass",
+      "baseline_gz_bytes": 6756,
+      "current_gz_bytes": 6756,
+      "delta_bytes": 0,
+      "delta_pct": 0,
+      "baseline_files": [
+        "assets/SettingsDialog-B1LcDx15.js"
+      ],
+      "current_files": [
+        "assets/SettingsDialog-B1LcDx15.js"
+      ]
+    },
+    {
+      "logical": "assets/NotificationInboxPage.js",
+      "kind": "js",
+      "status": "pass",
+      "baseline_gz_bytes": 4277,
+      "current_gz_bytes": 4277,
+      "delta_bytes": 0,
+      "delta_pct": 0,
+      "baseline_files": [
+        "assets/NotificationInboxPage-DELoBMhM.js"
+      ],
+      "current_files": [
+        "assets/NotificationInboxPage-DELoBMhM.js"
+      ]
+    },
+    {
+      "logical": "assets/LanesPage.js",
+      "kind": "js",
+      "status": "pass",
+      "baseline_gz_bytes": 4243,
+      "current_gz_bytes": 4243,
+      "delta_bytes": 0,
+      "delta_pct": 0,
+      "baseline_files": [
+        "assets/LanesPage-BiYFHWhF.js"
+      ],
+      "current_files": [
+        "assets/LanesPage-BiYFHWhF.js"
+      ]
+    },
+    {
+      "logical": "assets/window.js",
+      "kind": "js",
+      "status": "pass",
+      "baseline_gz_bytes": 3236,
+      "current_gz_bytes": 3236,
+      "delta_bytes": 0,
+      "delta_pct": 0,
+      "baseline_files": [
+        "assets/window-CO6tFViI.js"
+      ],
+      "current_files": [
+        "assets/window-CO6tFViI.js"
+      ]
+    },
+    {
+      "logical": "assets/WorkflowComposer.js",
+      "kind": "js",
+      "status": "pass",
+      "baseline_gz_bytes": 2249,
+      "current_gz_bytes": 2249,
+      "delta_bytes": 0,
+      "delta_pct": 0,
+      "baseline_files": [
+        "assets/WorkflowComposer-Bs5NYwyP.js"
+      ],
+      "current_files": [
+        "assets/WorkflowComposer-Bs5NYwyP.js"
+      ]
+    },
+    {
+      "logical": "assets/webMain.js",
+      "kind": "js",
+      "status": "pass",
+      "baseline_gz_bytes": 2126,
+      "current_gz_bytes": 2126,
+      "delta_bytes": 0,
+      "delta_pct": 0,
+      "baseline_files": [
+        "assets/webMain-Cb_Lbrbw.js"
+      ],
+      "current_files": [
+        "assets/webMain-Cb_Lbrbw.js"
+      ]
+    },
+    {
+      "logical": "assets/typescript.js",
+      "kind": "js",
+      "status": "pass",
+      "baseline_gz_bytes": 2125,
+      "current_gz_bytes": 2125,
+      "delta_bytes": 0,
+      "delta_pct": 0,
+      "baseline_files": [
+        "assets/typescript-Dwu7VtE5.js"
+      ],
+      "current_files": [
+        "assets/typescript-Dwu7VtE5.js"
+      ]
+    },
+    {
+      "logical": "assets/rust.js",
+      "kind": "js",
+      "status": "pass",
+      "baseline_gz_bytes": 1802,
+      "current_gz_bytes": 1802,
+      "delta_bytes": 0,
+      "delta_pct": 0,
+      "baseline_files": [
+        "assets/rust-DdL9SqIa.js"
+      ],
+      "current_files": [
+        "assets/rust-DdL9SqIa.js"
+      ]
+    },
+    {
+      "logical": "assets/NotificationInboxPage.css",
+      "kind": "css",
+      "status": "pass",
+      "baseline_gz_bytes": 1760,
+      "current_gz_bytes": 1760,
+      "delta_bytes": 0,
+      "delta_pct": 0,
+      "baseline_files": [
+        "assets/NotificationInboxPage-DYhwwVhx.css"
+      ],
+      "current_files": [
+        "assets/NotificationInboxPage-DYhwwVhx.css"
+      ]
+    },
+    {
+      "logical": "assets/SettingsDialog.css",
+      "kind": "css",
+      "status": "pass",
+      "baseline_gz_bytes": 1627,
+      "current_gz_bytes": 1627,
+      "delta_bytes": 0,
+      "delta_pct": 0,
+      "baseline_files": [
+        "assets/SettingsDialog-C7mAy71m.css"
+      ],
+      "current_files": [
+        "assets/SettingsDialog-C7mAy71m.css"
+      ]
+    },
+    {
+      "logical": "assets/python.js",
+      "kind": "js",
+      "status": "pass",
+      "baseline_gz_bytes": 1619,
+      "current_gz_bytes": 1619,
+      "delta_bytes": 0,
+      "delta_pct": 0,
+      "baseline_files": [
+        "assets/python-CEstMT24.js"
+      ],
+      "current_files": [
+        "assets/python-CEstMT24.js"
+      ]
+    },
+    {
+      "logical": "assets/IssuesPage.js",
+      "kind": "js",
+      "status": "pass",
+      "baseline_gz_bytes": 1593,
+      "current_gz_bytes": 1593,
+      "delta_bytes": 0,
+      "delta_pct": 0,
+      "baseline_files": [
+        "assets/IssuesPage-TTMk0Lz-.js"
+      ],
+      "current_files": [
+        "assets/IssuesPage-TTMk0Lz-.js"
+      ]
+    },
+    {
+      "logical": "assets/LanesPage.css",
+      "kind": "css",
+      "status": "pass",
+      "baseline_gz_bytes": 1514,
+      "current_gz_bytes": 1514,
+      "delta_bytes": 0,
+      "delta_pct": 0,
+      "baseline_files": [
+        "assets/LanesPage-DI7ZyDKT.css"
+      ],
+      "current_files": [
+        "assets/LanesPage-DI7ZyDKT.css"
+      ]
+    },
+    {
+      "logical": "assets/yaml.js",
+      "kind": "js",
+      "status": "pass",
+      "baseline_gz_bytes": 1496,
+      "current_gz_bytes": 1496,
+      "delta_bytes": 0,
+      "delta_pct": 0,
+      "baseline_files": [
+        "assets/yaml-CGegVphc.js"
+      ],
+      "current_files": [
+        "assets/yaml-CGegVphc.js"
+      ]
+    },
+    {
+      "logical": "assets/HandoffDialog.css",
+      "kind": "css",
+      "status": "pass",
+      "baseline_gz_bytes": 1442,
+      "current_gz_bytes": 1442,
+      "delta_bytes": 0,
+      "delta_pct": 0,
+      "baseline_files": [
+        "assets/HandoffDialog-Dgb2vAvl.css"
+      ],
+      "current_files": [
+        "assets/HandoffDialog-Dgb2vAvl.css"
+      ]
+    },
+    {
+      "logical": "assets/index.js",
+      "kind": "js",
+      "status": "pass",
+      "baseline_gz_bytes": 1415,
+      "current_gz_bytes": 1415,
+      "delta_bytes": 0,
+      "delta_pct": 0,
+      "baseline_files": [
+        "assets/index-DO7NAyri.js"
+      ],
+      "current_files": [
+        "assets/index-DO7NAyri.js"
+      ]
+    },
+    {
+      "logical": "assets/webviewWindow.js",
+      "kind": "js",
+      "status": "pass",
+      "baseline_gz_bytes": 1381,
+      "current_gz_bytes": 1381,
+      "delta_bytes": 0,
+      "delta_pct": 0,
+      "baseline_files": [
+        "assets/webviewWindow-BHwApOwR.js"
+      ],
+      "current_files": [
+        "assets/webviewWindow-BHwApOwR.js"
+      ]
+    },
+    {
+      "logical": "assets/html.js",
+      "kind": "js",
+      "status": "pass",
+      "baseline_gz_bytes": 1359,
+      "current_gz_bytes": 1359,
+      "delta_bytes": 0,
+      "delta_pct": 0,
+      "baseline_files": [
+        "assets/html-CIsuIzIs.js"
+      ],
+      "current_files": [
+        "assets/html-CIsuIzIs.js"
+      ]
+    },
+    {
+      "logical": "assets/markdown.js",
+      "kind": "js",
+      "status": "pass",
+      "baseline_gz_bytes": 1344,
+      "current_gz_bytes": 1344,
+      "delta_bytes": 0,
+      "delta_pct": 0,
+      "baseline_files": [
+        "assets/markdown-Cimd5fb3.js"
+      ],
+      "current_files": [
+        "assets/markdown-Cimd5fb3.js"
+      ]
+    },
+    {
+      "logical": "assets/css.js",
+      "kind": "js",
+      "status": "pass",
+      "baseline_gz_bytes": 1326,
+      "current_gz_bytes": 1326,
+      "delta_bytes": 0,
+      "delta_pct": 0,
+      "baseline_files": [
+        "assets/css-DIMkf-bt.js"
+      ],
+      "current_files": [
+        "assets/css-DIMkf-bt.js"
+      ]
+    },
+    {
+      "logical": "assets/WorkflowComposer.css",
+      "kind": "css",
+      "status": "pass",
+      "baseline_gz_bytes": 1314,
+      "current_gz_bytes": 1314,
+      "delta_bytes": 0,
+      "delta_pct": 0,
+      "baseline_files": [
+        "assets/WorkflowComposer-Bpp_F2Cg.css"
+      ],
+      "current_files": [
+        "assets/WorkflowComposer-Bpp_F2Cg.css"
+      ]
+    },
+    {
+      "logical": "assets/desktopMain.js",
+      "kind": "js",
+      "status": "pass",
+      "baseline_gz_bytes": 1295,
+      "current_gz_bytes": 1295,
+      "delta_bytes": 0,
+      "delta_pct": 0,
+      "baseline_files": [
+        "assets/desktopMain-lBWWItlB.js"
+      ],
+      "current_files": [
+        "assets/desktopMain-lBWWItlB.js"
+      ]
+    },
+    {
+      "logical": "assets/xterm.css",
+      "kind": "css",
+      "status": "pass",
+      "baseline_gz_bytes": 1003,
+      "current_gz_bytes": 1003,
+      "delta_bytes": 0,
+      "delta_pct": 0,
+      "baseline_files": [
+        "assets/xterm-BrP-ENHg.css"
+      ],
+      "current_files": [
+        "assets/xterm-BrP-ENHg.css"
+      ]
+    },
+    {
+      "logical": "assets/webMain.css",
+      "kind": "css",
+      "status": "pass",
+      "baseline_gz_bytes": 714,
+      "current_gz_bytes": 714,
+      "delta_bytes": 0,
+      "delta_pct": 0,
+      "baseline_files": [
+        "assets/webMain-_kpcxMMH.css"
+      ],
+      "current_files": [
+        "assets/webMain-_kpcxMMH.css"
+      ]
+    },
+    {
+      "logical": "assets/dist-js.js",
+      "kind": "js",
+      "status": "pass",
+      "baseline_gz_bytes": 684,
+      "current_gz_bytes": 684,
+      "delta_bytes": 0,
+      "delta_pct": 0,
+      "baseline_files": [
+        "assets/dist-js-C4GtcPTp.js",
+        "assets/dist-js-NUyx_rEv.js"
+      ],
+      "current_files": [
+        "assets/dist-js-C4GtcPTp.js",
+        "assets/dist-js-NUyx_rEv.js"
+      ]
+    },
+    {
+      "logical": "assets/addon-fit.js",
+      "kind": "js",
+      "status": "pass",
+      "baseline_gz_bytes": 494,
+      "current_gz_bytes": 494,
+      "delta_bytes": 0,
+      "delta_pct": 0,
+      "baseline_files": [
+        "assets/addon-fit-DIOBYJe3.js"
+      ],
+      "current_files": [
+        "assets/addon-fit-DIOBYJe3.js"
+      ]
+    },
+    {
+      "logical": "assets/ini.js",
+      "kind": "js",
+      "status": "pass",
+      "baseline_gz_bytes": 490,
+      "current_gz_bytes": 490,
+      "delta_bytes": 0,
+      "delta_pct": 0,
+      "baseline_files": [
+        "assets/ini-sBoK_t0W.js"
+      ],
+      "current_files": [
+        "assets/ini-sBoK_t0W.js"
+      ]
+    },
+    {
+      "logical": "assets/javascript.js",
+      "kind": "js",
+      "status": "pass",
+      "baseline_gz_bytes": 411,
+      "current_gz_bytes": 411,
+      "delta_bytes": 0,
+      "delta_pct": 0,
+      "baseline_files": [
+        "assets/javascript-Nw9gZMwN.js"
+      ],
+      "current_files": [
+        "assets/javascript-Nw9gZMwN.js"
+      ]
+    },
+    {
+      "logical": "assets/shield-question.js",
+      "kind": "js",
+      "status": "pass",
+      "baseline_gz_bytes": 272,
+      "current_gz_bytes": 272,
+      "delta_bytes": 0,
+      "delta_pct": 0,
+      "baseline_files": [
+        "assets/shield-question-CB_wmuWa.js"
+      ],
+      "current_files": [
+        "assets/shield-question-CB_wmuWa.js"
+      ]
+    },
+    {
+      "logical": "assets/upload.js",
+      "kind": "js",
+      "status": "pass",
+      "baseline_gz_bytes": 213,
+      "current_gz_bytes": 213,
+      "delta_bytes": 0,
+      "delta_pct": 0,
+      "baseline_files": [
+        "assets/upload-BMDxdvL_.js"
+      ],
+      "current_files": [
+        "assets/upload-BMDxdvL_.js"
+      ]
+    },
+    {
+      "logical": "assets/file-text.js",
+      "kind": "js",
+      "status": "pass",
+      "baseline_gz_bytes": 211,
+      "current_gz_bytes": 211,
+      "delta_bytes": 0,
+      "delta_pct": 0,
+      "baseline_files": [
+        "assets/file-text-BV_bs2Zg.js"
+      ],
+      "current_files": [
+        "assets/file-text-BV_bs2Zg.js"
+      ]
+    }
+  ],
+  "summary": {
+    "pass": 44,
+    "warn": 0,
+    "fail": 0,
+    "new_assets": 0,
+    "removed_assets": 0,
+    "overall": "pass"
+  }
+}

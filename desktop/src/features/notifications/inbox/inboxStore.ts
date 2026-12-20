@@ -15,7 +15,7 @@ import {
   notificationCenterReducer,
   type NotificationCenterAction,
   type NotificationEntry,
-} from "../notificationCenter";
+} from "../notificationCenter.logic";
 import type { NotificationCategory, NotificationTarget } from "../types";
 import type {
   NotificationInboxActionResult,

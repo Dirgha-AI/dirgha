@@ -19,7 +19,7 @@ import {
   unreadCounts,
   type NotificationCenterState,
   type NotificationEntry,
-} from "./notificationCenter";
+} from "./notificationCenter.logic";
 import type { OsNotificationPermission } from "./types";
 import styles from "./NotificationCenter.module.css";
 

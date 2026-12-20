@@ -14,7 +14,7 @@ import {
   type NotificationCenterAction,
   type NotificationCenterState,
   type NotificationEntry,
-} from "../notificationCenter";
+} from "../notificationCenter.logic";
 import type {
   NotificationInboxActionResult,
   NotificationInboxClient,
