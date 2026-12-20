@@ -3,8 +3,17 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { initWorkcell, loadProtocol, loadWorkcell, runCli, runOptimizationCampaign, runShadowRequest, runSimulatedDriverConformance, runSupervisedRequest, validateDriverConformanceReport, certifyDriverReport, createDriverRegistry, createFleetRegistry, createFleetUpdateState, loadFleetUpdateState, saveFleetUpdateState, createProtocolPackSubmission, loadProtocolPack, reviewProtocolPack, scheduleAssays, validateAssaySchedulePlan, verifyDriverRegistry, verifyEvidenceFile, } from "../src/index.js";
+import { initWorkcell, loadProtocol, loadWorkcell, runCli, runOptimizationCampaign, runShadowRequest, runSimulatedDriverConformance, runSupervisedRequest, runVerifierCli, validateDriverConformanceReport, certifyDriverReport, createDriverRegistry, createFleetRegistry, createFleetUpdateState, loadFleetUpdateState, saveFleetUpdateState, sealFleetRelease, exportAuditLog, createProtocolPackSubmission, loadProtocolPack, reviewProtocolPack, scheduleAssays, validateAssaySchedulePlan, verifyDriverRegistry, verifyEvidenceFile, } from "../src/index.js";
 import { protocolTemplate, supervisedRequestTemplate, workcellTemplate } from "../src/templates.js";
+const PRIVATE_KEY = `-----BEGIN PRIVATE KEY-----
+MC4CAQAwBQYDK2VwBCIEIJz7YxUaUx1Ii6222Q1wZydruuf2HRT6szqY9eZQUK1A
+-----END PRIVATE KEY-----
+`;
+const PUBLIC_KEY = `-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEAAfTpXg0XAsCv4esHYITaxXvTRMHjOFTippcdcOPfDyM=
+-----END PUBLIC KEY-----
+`;
+const SEAL = { scheme: "ed25519-v1", key: PRIVATE_KEY, keyId: "sdk-test-key" };
 const testsDir = fileURLToPath(new URL(".", import.meta.url));
 let scratch;
 beforeEach(async () => {
@@ -42,6 +51,7 @@ function campaignRequest(overrides = {}) {
         },
         policy: "grid",
         seed: 7,
+        seal: SEAL,
         ...overrides,
     };
 }
@@ -82,11 +92,11 @@ describe("init and loaders", () => {
 });
 describe("high-level execution", () => {
     it("runs a shadow request and returns verifiable evidence", async () => {
-        const result = await runShadowRequest({ campaign_id: "shadow-api", workcell: workcellTemplate(), protocol: protocolTemplate() });
+        const result = await runShadowRequest({ campaign_id: "shadow-api", workcell: workcellTemplate(), protocol: protocolTemplate(), seal: SEAL });
         expect(result.ok).toBe(true);
         expect(result.simulation?.simulated).toBe(true);
         expect(result.compiled?.actions).toHaveLength(2);
-        expect(result.verification).toMatchObject({ ok: true, trust: "unsigned-dev" });
+        expect(result.verification).toMatchObject({ ok: true, trust: "ed25519-v1" });
         expect(result.reservation_ids).toHaveLength(2);
     });
     it("returns a failed shadow report for an unknown action", async () => {
@@ -206,9 +216,14 @@ describe("CLI", () => {
         expect(result.stdout).toMatchObject({ ok: true, simulated: true, state: { status: "succeeded" } });
     });
     it("runs shadow through the CLI", async () => {
-        const result = await cli(["shadow", await json("shadow.json", { campaign_id: "cli-shadow", workcell: workcellTemplate(), protocol: protocolTemplate() })]);
+        const result = await cli(["shadow", await json("shadow.json", { campaign_id: "cli-shadow", workcell: workcellTemplate(), protocol: protocolTemplate(), seal: SEAL })]);
         expect(result.code).toBe(0);
-        expect(result.stdout).toMatchObject({ ok: true, campaign_id: "cli-shadow", verification: { ok: true } });
+        expect(result.stdout).toMatchObject({ ok: true, campaign_id: "cli-shadow", verification: { ok: true, trust: "ed25519-v1" } });
+    });
+    it("rejects unsigned shadow evidence unless explicitly opted in", async () => {
+        const result = await cli(["shadow", await json("shadow.json", { campaign_id: "cli-unsigned", workcell: workcellTemplate(), protocol: protocolTemplate() })]);
+        expect(result.code).toBe(1);
+        expect(result.stdout).toMatchObject({ ok: false, errors: [expect.stringContaining("Ed25519 sealing requires")] });
     });
     it("returns nonzero for a failed shadow CLI request", async () => {
         const result = await cli(["shadow", await json("shadow.json", { campaign_id: "", workcell: workcellTemplate(), protocol: protocolTemplate() })]);
@@ -249,17 +264,44 @@ describe("CLI", () => {
         expect(result.code).toBe(1);
         expect(result.stderr).toMatchObject({ ok: false });
     });
-    it("verifies generated unsigned evidence through the CLI", async () => {
-        const shadow = await runShadowRequest({ campaign_id: "verify-shadow", workcell: workcellTemplate(), protocol: protocolTemplate() });
-        const result = await cli(["verify", await json("evidence.json", shadow.evidence)]);
-        expect(result.code).toBe(0);
-        expect(result.stdout).toMatchObject({ ok: true, trust: "unsigned-dev" });
+    it("rejects unsigned evidence by default and accepts it only with --allow-unsigned", async () => {
+        const shadow = await runShadowRequest({
+            campaign_id: "verify-shadow",
+            workcell: workcellTemplate(),
+            protocol: protocolTemplate(),
+            seal: { scheme: "unsigned-dev" },
+        });
+        const path = await json("evidence.json", shadow.evidence);
+        const rejected = await cli(["verify", path]);
+        expect(rejected.code).toBe(1);
+        expect(rejected.stdout).toMatchObject({ ok: false, trust: null });
+        expect(rejected.stdout.errors.join(" ")).toContain("allowUnsigned");
+        const accepted = await cli(["verify", path, "--allow-unsigned"]);
+        expect(accepted.code).toBe(0);
+        expect(accepted.stdout).toMatchObject({ ok: true, trust: "unsigned-dev" });
+    });
+    it("verifies Ed25519 evidence through the CLI with a public key or trust store", async () => {
+        const shadow = await runShadowRequest({ campaign_id: "verify-signed", workcell: workcellTemplate(), protocol: protocolTemplate(), seal: SEAL });
+        const path = await json("evidence.json", shadow.evidence);
+        expect((await cli(["verify", path])).code).toBe(1);
+        const publicKeyPath = join(scratch, "public.pem");
+        await writeFile(publicKeyPath, PUBLIC_KEY, "utf8");
+        const verified = await cli(["verify", path, "--public-key", publicKeyPath]);
+        expect(verified.code).toBe(0);
+        expect(verified.stdout).toMatchObject({ ok: true, trust: "ed25519-v1" });
+        const trustStorePath = await json("trust-store.json", {
+            schema: "dirgha.lab.trust-store/1",
+            keys: [{ key_id: "sdk-test-key", public_key: PUBLIC_KEY, status: "active" }],
+        });
+        const stored = await cli(["verify", path, "--trust-store", trustStorePath, "--key-id", "sdk-test-key"]);
+        expect(stored.code).toBe(0);
+        expect(stored.stdout).toMatchObject({ ok: true, trust: "ed25519-v1" });
     });
     it("returns nonzero for tampered evidence", async () => {
-        const shadow = await runShadowRequest({ campaign_id: "tamper-shadow", workcell: workcellTemplate(), protocol: protocolTemplate() });
+        const shadow = await runShadowRequest({ campaign_id: "tamper-shadow", workcell: workcellTemplate(), protocol: protocolTemplate(), seal: { scheme: "unsigned-dev" } });
         const evidence = structuredClone(shadow.evidence);
         evidence.events[0].payload.tampered = true;
-        const result = await cli(["verify", await json("evidence.json", evidence)]);
+        const result = await cli(["verify", await json("evidence.json", evidence), "--allow-unsigned"]);
         expect(result.code).toBe(1);
         expect(result.stdout).toMatchObject({ ok: false });
     });
@@ -349,43 +391,82 @@ describe("fleet operations and protocol library", () => {
         expect(result.code).toBe(0);
         expect(result.stdout).toMatchObject({ valid: 1, expired: 0, expiring: 0, missing: 0 });
     });
-    it("seals and verifies a fleet release through the CLI with an environment key", async () => {
-        const previous = process.env.DIRGHA_FLEET_HMAC_KEY;
-        process.env.DIRGHA_FLEET_HMAC_KEY = "test-only-fleet-key";
+    it("seals and verifies an Ed25519 fleet release through the CLI with environment keys", async () => {
+        const previousPrivate = process.env.DIRGHA_FLEET_PRIVATE_KEY;
+        const previousPublic = process.env.DIRGHA_FLEET_PUBLIC_KEY;
+        process.env.DIRGHA_FLEET_PRIVATE_KEY = PRIVATE_KEY;
+        process.env.DIRGHA_FLEET_PUBLIC_KEY = PUBLIC_KEY;
         try {
-            const sealed = await cli(["fleet", "seal", await json("release.json", release("1.0.1"))]);
+            const sealed = await cli(["fleet", "seal", await json("release.json", release("1.0.1")), "--key-id", "fleet-cli-key"]);
             expect(sealed.code).toBe(0);
+            expect(sealed.stdout).toMatchObject({ scheme: "ed25519-v1", key_id: "fleet-cli-key" });
             const verified = await cli(["fleet", "verify", await json("sealed.json", sealed.stdout)]);
             expect(verified.code).toBe(0);
             expect(verified.stdout).toMatchObject({ ok: true });
-            const tampered = { ...sealed.stdout, signature: "0".repeat(64) };
+            const chars = sealed.stdout.signature.split("");
+            chars[10] = chars[10] === "A" ? "B" : "A";
+            const tampered = { ...sealed.stdout, signature: chars.join("") };
             const rejected = await cli(["fleet", "verify", await json("tampered.json", tampered)]);
             expect(rejected.code).toBe(1);
             expect(rejected.stdout).toMatchObject({ ok: false });
         }
         finally {
-            if (previous === undefined)
-                delete process.env.DIRGHA_FLEET_HMAC_KEY;
+            if (previousPrivate === undefined)
+                delete process.env.DIRGHA_FLEET_PRIVATE_KEY;
             else
-                process.env.DIRGHA_FLEET_HMAC_KEY = previous;
+                process.env.DIRGHA_FLEET_PRIVATE_KEY = previousPrivate;
+            if (previousPublic === undefined)
+                delete process.env.DIRGHA_FLEET_PUBLIC_KEY;
+            else
+                process.env.DIRGHA_FLEET_PUBLIC_KEY = previousPublic;
         }
     });
-    it("refuses to seal without a key", async () => {
-        const previous = process.env.DIRGHA_FLEET_HMAC_KEY;
-        delete process.env.DIRGHA_FLEET_HMAC_KEY;
+    it("gates legacy HMAC fleet sealing and verification behind explicit opt-in", async () => {
+        const previousPrivate = process.env.DIRGHA_FLEET_PRIVATE_KEY;
+        const previousPublic = process.env.DIRGHA_FLEET_PUBLIC_KEY;
+        delete process.env.DIRGHA_FLEET_PRIVATE_KEY;
+        delete process.env.DIRGHA_FLEET_PUBLIC_KEY;
+        try {
+            const refused = await cli(["fleet", "seal", await json("release.json", release("1.0.1")), "--hmac-key", "legacy-key"]);
+            expect(refused.code).toBe(2);
+            const legacy = await cli(["fleet", "seal", await json("release.json", release("1.0.1")), "--allow-legacy-hmac", "--hmac-key", "legacy-key"]);
+            expect(legacy.code).toBe(0);
+            expect(legacy.stdout).toMatchObject({ scheme: "hmac-sha256-dev" });
+            const legacyPath = await json("legacy.json", legacy.stdout);
+            expect((await cli(["fleet", "verify", legacyPath, "--hmac-key", "legacy-key"])).code).toBe(1);
+            const verified = await cli(["fleet", "verify", legacyPath, "--allow-legacy-hmac", "--hmac-key", "legacy-key"]);
+            expect(verified.code).toBe(0);
+            expect(verified.stdout).toMatchObject({ ok: true });
+        }
+        finally {
+            if (previousPrivate !== undefined)
+                process.env.DIRGHA_FLEET_PRIVATE_KEY = previousPrivate;
+            if (previousPublic !== undefined)
+                process.env.DIRGHA_FLEET_PUBLIC_KEY = previousPublic;
+        }
+    });
+    it("refuses to seal without a private key", async () => {
+        const previousPrivate = process.env.DIRGHA_FLEET_PRIVATE_KEY;
+        const previousPrivateFile = process.env.DIRGHA_FLEET_PRIVATE_KEY_FILE;
+        delete process.env.DIRGHA_FLEET_PRIVATE_KEY;
+        delete process.env.DIRGHA_FLEET_PRIVATE_KEY_FILE;
         try {
             const result = await cli(["fleet", "seal", await json("release.json", release("1.0.1"))]);
             expect(result.code).toBe(2);
             expect(result.stderr).toMatchObject({ ok: false, error: { code: "USAGE" } });
         }
         finally {
-            if (previous !== undefined)
-                process.env.DIRGHA_FLEET_HMAC_KEY = previous;
+            if (previousPrivate !== undefined)
+                process.env.DIRGHA_FLEET_PRIVATE_KEY = previousPrivate;
+            if (previousPrivateFile !== undefined)
+                process.env.DIRGHA_FLEET_PRIVATE_KEY_FILE = previousPrivateFile;
         }
     });
     it("applies a sealed release to a local state file and restores a backup", async () => {
-        const previous = process.env.DIRGHA_FLEET_HMAC_KEY;
-        process.env.DIRGHA_FLEET_HMAC_KEY = "test-only-fleet-key";
+        const previousPrivate = process.env.DIRGHA_FLEET_PRIVATE_KEY;
+        const previousPublic = process.env.DIRGHA_FLEET_PUBLIC_KEY;
+        process.env.DIRGHA_FLEET_PRIVATE_KEY = PRIVATE_KEY;
+        process.env.DIRGHA_FLEET_PUBLIC_KEY = PUBLIC_KEY;
         try {
             const statePath = join(scratch, "state.json");
             const backupPath = join(scratch, "state.backup.json");
@@ -408,10 +489,14 @@ describe("fleet operations and protocol library", () => {
             expect(loadFleetUpdateState(statePath).members[0]?.version).toBe("1.0.0");
         }
         finally {
-            if (previous === undefined)
-                delete process.env.DIRGHA_FLEET_HMAC_KEY;
+            if (previousPrivate === undefined)
+                delete process.env.DIRGHA_FLEET_PRIVATE_KEY;
             else
-                process.env.DIRGHA_FLEET_HMAC_KEY = previous;
+                process.env.DIRGHA_FLEET_PRIVATE_KEY = previousPrivate;
+            if (previousPublic === undefined)
+                delete process.env.DIRGHA_FLEET_PUBLIC_KEY;
+            else
+                process.env.DIRGHA_FLEET_PUBLIC_KEY = previousPublic;
         }
     });
     it("plans a rollback through the CLI", async () => {
@@ -567,19 +652,78 @@ describe("protocol pack and driver certification", () => {
     });
 });
 describe("evidence verification API", () => {
-    it("loads and verifies a bundle file", async () => {
+    it("loads and verifies a signed bundle file with a public key", async () => {
         const campaign = await runOptimizationCampaign(campaignRequest());
         const path = await json("campaign-evidence.json", campaign.evidence);
-        await expect(verifyEvidenceFile(path)).resolves.toMatchObject({ ok: true, trust: "unsigned-dev" });
+        await expect(verifyEvidenceFile(path, { publicKey: PUBLIC_KEY })).resolves.toMatchObject({ ok: true, trust: "ed25519-v1" });
+        const missingKey = await verifyEvidenceFile(path);
+        expect(missingKey.ok).toBe(false);
+        expect(missingKey.errors.join(" ")).toContain("requires a valid public");
     });
-    it("can reject unsigned evidence by policy", async () => {
-        const campaign = await runOptimizationCampaign(campaignRequest());
+    it("rejects unsigned evidence by default and accepts it with explicit opt-in", async () => {
+        const campaign = await runOptimizationCampaign(campaignRequest({ seal: { scheme: "unsigned-dev" } }));
         const path = await json("campaign-evidence.json", campaign.evidence);
-        const result = await verifyEvidenceFile(path, { allowUnsigned: false });
-        expect(result.ok).toBe(false);
-        expect(result.errors.join(" ")).toContain("allowUnsigned");
+        const rejected = await verifyEvidenceFile(path);
+        expect(rejected.ok).toBe(false);
+        expect(rejected.errors.join(" ")).toContain("allowUnsigned");
+        await expect(verifyEvidenceFile(path, { allowUnsigned: true })).resolves.toMatchObject({ ok: true, trust: "unsigned-dev" });
     });
     it("reports malformed evidence files", async () => {
         await expect(verifyEvidenceFile(await json("bad-evidence.json", {}))).resolves.toMatchObject({ ok: false });
+    });
+});
+describe("offline verifier CLI", () => {
+    async function verifier(args) {
+        const lines = [];
+        const errors = [];
+        const code = await runVerifierCli(args, { log: (line) => lines.push(line), error: (line) => errors.push(line) });
+        return {
+            code,
+            stdout: lines.length === 0 ? undefined : JSON.parse(lines.at(-1)),
+            stderr: errors.length === 0 ? undefined : JSON.parse(errors.at(-1)),
+        };
+    }
+    it("cross-verifies evidence, fleet releases and signed audit exports from files", async () => {
+        const publicKeyPath = join(scratch, "public.pem");
+        await writeFile(publicKeyPath, PUBLIC_KEY, "utf8");
+        const trustStorePath = await json("trust-store.json", {
+            schema: "dirgha.lab.trust-store/1",
+            keys: [{ key_id: "verify-key-1", public_key: PUBLIC_KEY, status: "active" }],
+        });
+        const shadow = await runShadowRequest({
+            campaign_id: "verify-cli",
+            workcell: workcellTemplate(),
+            protocol: protocolTemplate(),
+            seal: { scheme: "ed25519-v1", key: PRIVATE_KEY, keyId: "verify-key-1" },
+        });
+        const evidencePath = await json("evidence.json", shadow.evidence);
+        const evidenceResult = await verifier(["auto", evidencePath, "--trust-store", trustStorePath, "--key-id", "verify-key-1"]);
+        expect(evidenceResult.code).toBe(0);
+        expect(evidenceResult.stdout).toMatchObject({ ok: true, kind: "evidence", trust: "ed25519-v1" });
+        expect((await verifier(["evidence", evidencePath])).code).toBe(1);
+        const manifest = {
+            schema: "dirgha.lab.fleet-release/1",
+            release_id: "release-1.0.1",
+            version: "1.0.1",
+            created_at: "2026-01-01T00:00:00.000Z",
+            members: [{ member_id: "member-1", workcell_id: "cell-1", from_version: "1.0.0", to_version: "1.0.1" }],
+            artifact_sha256: "c".repeat(64),
+        };
+        const sealed = sealFleetRelease(manifest, { privateKey: PRIVATE_KEY, keyId: "verify-key-1" });
+        const fleetPath = await json("sealed.json", sealed);
+        const fleetResult = await verifier(["fleet", fleetPath, "--trust-store", trustStorePath, "--key-id", "verify-key-1"]);
+        expect(fleetResult.code).toBe(0);
+        expect(fleetResult.stdout).toMatchObject({ ok: true, kind: "fleet" });
+        // Domain separation: a fleet envelope is not accepted as evidence.
+        expect((await verifier(["evidence", fleetPath, "--public-key", publicKeyPath])).code).toBe(1);
+        const audit = exportAuditLog([{ event: "run.started", seq: 1 }], { signingKey: PRIVATE_KEY, keyId: "verify-key-1" });
+        const auditPath = await json("audit-export.json", audit);
+        const auditResult = await verifier(["audit", auditPath, "--public-key", publicKeyPath]);
+        expect(auditResult.code).toBe(0);
+        expect(auditResult.stdout).toMatchObject({ ok: true, kind: "audit" });
+        const unsignedAudit = exportAuditLog([{ event: "run.started", seq: 1 }], { allowUnsigned: true });
+        const unsignedAuditPath = await json("unsigned-audit.json", unsignedAudit);
+        expect((await verifier(["audit", unsignedAuditPath])).code).toBe(1);
+        expect((await verifier(["audit", unsignedAuditPath, "--allow-unsigned"])).code).toBe(0);
     });
 });

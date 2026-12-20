@@ -13,13 +13,14 @@ import { WorkcellSimulator } from "../../lab-sim/src/index.js";
 import { ShadowWorkcell } from "../../lab-shadow/src/index.js";
 import { SupervisedWorkcell } from "../../lab-supervised/src/index.js";
 import { runCampaign } from "../../lab-campaign/src/index.js";
-import { verifyCampaignBundle } from "../../lab-evidence/src/index.js";
+import { verifyCampaignBundle, } from "../../lab-evidence/src/index.js";
 import { InventoryStore, ResourceScheduler, WorkcellRegistry } from "../../lab-ops/src/index.js";
 import { OfflineDriver } from "./offline-driver.js";
 import { LabSdkError, readJsonFile } from "./io.js";
 import { quadraticInstrument } from "./campaign.js";
 import { protocolTemplate, shadowRequestTemplate, supervisedRequestTemplate, workcellTemplate, } from "./templates.js";
 export { runCli } from "./cli.js";
+export { runVerifierCli } from "./verifier-cli.js";
 export { LAB_DEMO_SCHEMA, runOfflineDemo, runOfflineDemoIn, } from "./demo.js";
 export { ASSAY_SCHEDULE_SCHEMA, scheduleAssays, validateAssaySchedulePlan, validateAssayScheduleRequest, } from "./schedule.js";
 export { LabSdkError } from "./io.js";
@@ -31,9 +32,10 @@ export { buildFluorescenceTemplate, buildThermostabilityTemplate, getAssayTempla
 export { SCHEDULE_OPTIMIZATION_SCHEMA, optimizeSchedule, validateScheduleOptimization, } from "../../lab-optimize/src/index.js";
 export { assertLabBenchmarkReport, runLabBenchmarks, validateLabBenchmarkReport, } from "../../lab-bench/src/index.js";
 export { CONSOLE_NAME, CONSOLE_VERSION, buildInventory, createConsoleServer, renderConsolePage, scanArtifacts, } from "../../lab-console/src/index.js";
-export { LAB_PERMISSIONS, LAB_ROLES, LAB_ROLE_PERMISSIONS, TenantRegistry, authorize, exportAuditLog, permissionsFor, StaticEntitlementProvider, verifyAuditExport, } from "../../lab-ops/src/index.js";
+export { AUDIT_EXPORT_SCHEMES, AUDIT_EXPORT_SIGNATURE_DOMAIN, LAB_PERMISSIONS, LAB_ROLES, LAB_ROLE_PERMISSIONS, TenantRegistry, authorize, exportAuditLog, permissionsFor, StaticEntitlementProvider, verifyAuditExport, } from "../../lab-ops/src/index.js";
+export { TRUST_KEY_STATUSES, TRUST_STORE_SCHEMA, resolveTrustedEd25519Keys, validateTrustStore, } from "../../lab-evidence/src/index.js";
 export { ASSAY_FAMILIES, REFERENCE_PROTOCOL_CATALOG, ProtocolCatalogError, compileProtocolEntry, createProtocolCatalog, getProtocol, listProtocols, } from "../../lab-protocols/src/index.js";
-export { FLEET_REGISTRY_SCHEMA, FLEET_HEALTH_SCHEMA, FLEET_CALIBRATION_SCHEMA, FLEET_RELEASE_SCHEMA, FLEET_ROLLBACK_SCHEMA, addFleetMember, aggregateFleetHealth, calibrationExpirySweep, compareSemver, createFleetRegistry, isSemver, parseSemver, planRollback, removeFleetMember, sealFleetRelease, validateFleetMember, validateFleetRegistry, validateFleetReleaseManifest, verifyFleetRelease, applyFleetRelease, rollbackFleetRelease, FileUpdateChannel, FleetUpdateAgent, createFleetUpdateState, loadFleetUpdateState, saveFleetUpdateState, restoreFleetUpdateState, validateFleetUpdateState, validateFleetRollbackPlan, } from "../../lab-fleet/src/index.js";
+export { FLEET_REGISTRY_SCHEMA, FLEET_HEALTH_SCHEMA, FLEET_CALIBRATION_SCHEMA, FLEET_RELEASE_LEGACY_HMAC_SCHEME, FLEET_RELEASE_SCHEMA, FLEET_RELEASE_SIGNATURE_SCHEME, FLEET_ROLLBACK_SCHEMA, addFleetMember, aggregateFleetHealth, calibrationExpirySweep, compareSemver, createFleetRegistry, isSemver, parseSemver, planRollback, removeFleetMember, sealFleetRelease, validateFleetMember, validateFleetRegistry, validateFleetReleaseManifest, verifyFleetRelease, applyFleetRelease, rollbackFleetRelease, FileUpdateChannel, FleetUpdateAgent, createFleetUpdateState, loadFleetUpdateState, saveFleetUpdateState, restoreFleetUpdateState, validateFleetUpdateState, validateFleetRollbackPlan, } from "../../lab-fleet/src/index.js";
 function validationFailure(kind, errors) {
     throw new LabSdkError("INVALID_INPUT", `Invalid ${kind}: ${errors.join("; ")}`);
 }
@@ -51,7 +53,7 @@ export async function loadProtocol(path) {
         validationFailure("protocol", errors);
     return value;
 }
-export async function verifyEvidenceFile(path, options = { allowUnsigned: true }) {
+export async function verifyEvidenceFile(path, options = {}) {
     const bundle = await readJsonFile(path);
     return verifyCampaignBundle(bundle, options);
 }

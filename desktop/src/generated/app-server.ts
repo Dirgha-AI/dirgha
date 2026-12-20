@@ -211,6 +211,8 @@ export interface MethodParams {
   "provider/logout": ProviderLogoutParams;
   "dictation/status": OptionalProjectParams;
   "dictation/transcribe": DictationTranscribeParams;
+  "savvy/status": EmptyParams;
+  "savvy/set-enabled": SavvySetEnabledParams;
 }
 export interface InitializeParams {
   protocolVersion: "1.0";
@@ -871,6 +873,9 @@ export interface DictationTranscribeParams {
   language?: null | string;
   projectId?: string;
 }
+export interface SavvySetEnabledParams {
+  enabled: boolean;
+}
 export interface MethodResults {
   initialize: InitializeResult;
   shutdown: {
@@ -1142,6 +1147,8 @@ export interface MethodResults {
   "provider/logout": ProviderLogoutResult;
   "dictation/status": DictationStatusResult;
   "dictation/transcribe": DictationTranscribeResult;
+  "savvy/status": SavvyStatusResult;
+  "savvy/set-enabled": SavvyStatusResult;
 }
 export interface InitializeResult {
   protocolVersion: "1.0";
@@ -2639,6 +2646,18 @@ export interface DictationStatusResult {
 export interface DictationTranscribeResult {
   text: string;
   model: string;
+}
+/**
+ * Savvy opt-in status read from the CLI user config (~/.dirgha/config.json). Desktop never installs, probes or starts Savvy.
+ */
+export interface SavvyStatusResult {
+  enabled: boolean;
+  installed: boolean;
+  command: null | string;
+  source: ("env" | "path") | null;
+  configPath: string;
+  hint: null | string;
+  warning: null | string;
 }
 export interface Notifications {
   "thread.updated": Event;
