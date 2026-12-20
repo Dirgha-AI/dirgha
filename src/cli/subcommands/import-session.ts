@@ -1,9 +1,10 @@
 /**
- * `dirgha import-session <path>` — load a session JSON into the store.
+ * `dirgha import-session <path>` — load a session JSON or JSONL into the store.
  *
- * Accepts both the native export format (`{ id, entries, messages }`
- * from `dirgha export-session`) and a bare array of messages (legacy
- * v1 exports). Writes a fresh session file under
+ * Accepts the native export format (`{ id, entries, messages }` from
+ * `dirgha export-session`), a bare array of messages (legacy v1
+ * exports), or raw JSONL (a session log or a `sessions export` bundle
+ * file). Writes a fresh session file under
  * `~/.dirgha/sessions/<new-uuid>.jsonl` and prints the new id so the
  * caller can `/session load <id>` from the REPL.
  */
@@ -13,6 +14,7 @@ import { resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { stdout, stderr } from 'node:process';
 import { createSessionStore, type SessionEntry } from '../../context/session.js';
+import { importSessionJsonl } from '../../observability/session-export.js';
 import type { Message } from '../../kernel/types.js';
 import { style, defaultTheme } from '../../tui/theme.js';
 import { runImportAgent } from './import-agent.js';
@@ -55,7 +57,7 @@ function parse(raw: unknown): { entries: SessionEntry[] } {
 export const importSessionSubcommand: Subcommand = {
   name: 'import-session',
   aliases: ['import'],
-  description: 'Load a session JSON file, or an on-disk Claude Code / Codex / OpenCode session (--from)',
+  description: 'Load a session JSON or JSONL file, or an on-disk Claude Code / Codex / OpenCode session (--from)',
   async run(argv, ctx): Promise<number> {
     if (argv.includes('--help') || argv.includes('-h')) {
       stdout.write('usage: dirgha import-session <path> [--from claude-code|codex|opencode] [--max-bytes <n>]\n');
@@ -67,18 +69,29 @@ export const importSessionSubcommand: Subcommand = {
     if (!pathArg) { stderr.write('usage: dirgha import-session <path>\n'); return 1; }
 
     const path = resolve(ctx.cwd, pathArg);
-    let raw: unknown;
+    let text: string;
     try {
-      const text = await readFile(path, 'utf8');
-      raw = JSON.parse(text);
+      text = await readFile(path, 'utf8');
     } catch (err) {
       stderr.write(`cannot read ${path}: ${err instanceof Error ? err.message : String(err)}\n`);
       return 1;
     }
 
-    const { entries } = parse(raw);
+    let entries: SessionEntry[];
+    try {
+      entries = parse(JSON.parse(text) as unknown).entries;
+    } catch {
+      // Not a single JSON document: try the JSONL export format
+      // (one session entry per line).
+      try {
+        entries = importSessionJsonl(text);
+      } catch (err) {
+        stderr.write(`cannot parse ${path}: ${err instanceof Error ? err.message : String(err)}\n`);
+        return 1;
+      }
+    }
     if (entries.length === 0) {
-      stderr.write('no entries found — expected { id?, entries|messages } or a bare message array\n');
+      stderr.write('no entries found — expected { id?, entries|messages }, a bare message array, or JSONL\n');
       return 1;
     }
 

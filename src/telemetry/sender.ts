@@ -25,8 +25,8 @@ import { createHash } from 'node:crypto';
 import {
   DEFAULT_ENDPOINT,
   readTelemetryConfig,
-  telemetryHardDisabled,
 } from '../cli/subcommands/telemetry.js';
+import { createTelemetryClient } from '../observability/telemetry.js';
 import { assertSafeFetchUrlAsync } from '../utils/url-guard.js';
 
 // Public project capture key — provided by the project owner. This is
@@ -140,7 +140,7 @@ export async function sendEvent(ev: TelemetryEvent): Promise<boolean> {
     if (ev.event !== 'cli_command' && ev.event !== 'cli_error') return false;
 
     const cfg = readTelemetryConfig();
-    if (!cfg.enabled || telemetryHardDisabled()) return false;
+    // No anonymous id means the user never opted in: nothing to send.
     if (!cfg.sessionId) return false;
 
     const endpoint =
@@ -156,19 +156,34 @@ export async function sendEvent(ev: TelemetryEvent): Promise<boolean> {
       timestamp: new Date().toISOString(),
     };
 
-    // AbortSignal.timeout() is the Node 20+ idiomatic way; behaves better
-    // than manual setTimeout+AbortController (which was firing prematurely
-    // in observed runs — the modern helper handles edge cases like the
-    // signal already being aborted at fetch-init time).
-    await assertSafeFetchUrlAsync(endpoint);
-    const r = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-      redirect: 'manual',
-      signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
-    });
-    return r.ok;
+    // The opt-in gate lives in observability/telemetry.ts: when telemetry
+    // is off the injected sender below is never invoked, so there is zero
+    // network activity. The sender is a dependency, not a global, which is
+    // what makes that boundary testable.
+    const client = createTelemetryClient(
+      {
+        enabled: cfg.enabled,
+        hardDisabled: cfg.hardDisabled,
+        endpoint,
+        sessionId: cfg.sessionId,
+      },
+      async (payload, url) => {
+        // AbortSignal.timeout() is the Node 20+ idiomatic way; behaves better
+        // than manual setTimeout+AbortController (which was firing prematurely
+        // in observed runs — the modern helper handles edge cases like the
+        // signal already being aborted at fetch-init time).
+        await assertSafeFetchUrlAsync(url);
+        const r = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+          redirect: 'manual',
+          signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
+        });
+        return r.ok;
+      },
+    );
+    return await client.emit(body);
   } catch (e) {
     // Swallow EVERY error. Network drop, DNS fail, malformed config —
     // none of it should bubble up to the user. Telemetry is non-essential.
