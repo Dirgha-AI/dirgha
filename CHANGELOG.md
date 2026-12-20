@@ -29,6 +29,28 @@
   schema + generated types updated; inventory counts 117 declared / 82 called
   / 17 implemented.
 
+## [Unreleased]
+
+### Added
+
+- **Optimizer loops (AV10)** — benchmark hill-climb, DB/schema migration audit,
+  and Kubernetes/Terraform right-sizing audit (`src/optimize/`), plus
+  `dirgha optimize` CLI (`perf` alias).
+  - Benchmark runs repetitions, reports median/p50 and MAD, accepts only
+    measured improvements above the noise floor, rejects unverified claims
+    with named reasons (`below_noise_threshold`, `regressed`,
+    `correctness_mismatch`, …), and stages draft patches in isolated git
+    worktrees.
+  - DB audit flags missing indexes, full-table scans, destructive migrations
+    without safety markers, and unbounded writes; emits a deterministic draft
+    migration.
+  - Infra audit flags missing K8s resource limits, `:latest` tags, open
+    `0.0.0.0/0` CIDRs, missing replicas/PDB, public/unencrypted Terraform
+    storage, and oversized instance classes; emits a deterministic draft patch.
+  - All drafts require an explicit approval decision bound to a payload digest;
+    applying never pushes, tags, or publishes.
+  - Docs: `docs/OPTIMIZER-LOOPS.md`.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.
