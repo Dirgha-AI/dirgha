@@ -224,6 +224,22 @@ See [docs/git-ide-bridge.md](docs/git-ide-bridge.md).
 - Docs: `docs/lab/SDK-SURFACE.md`, `docs/lab/STANDARDS-ADAPTERS.md`,
   `docs/lab/RELEASE-PROCESS.md`.
 
+## [Unreleased]
+
+### Added
+
+- Mobile voice, share and files (M9) in `mobile/src/`: a hold-to-talk
+  dictation controller over an injectable speech adapter (native Capacitor
+  plugin, Web Speech, or an honest unavailable state) with permission,
+  denied, offline and error handling, one-shot transcript delivery, cancel,
+  and accessible composer insertion; share-out with payload validation and
+  Web Share/Capacitor adapters; an inbound Android share-intent boundary that
+  validates text, URLs and files (http(s) only, 20 MiB cap, mime match,
+  basename-only names) with pending-intent drain, id dedupe and ordered
+  delivery; and an injectable file picker/read flow with 20 MiB validation,
+  monotonic progress and abort. No new runtime dependencies
+  (`docs/mobile/voice-share-files.md`).
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.
