@@ -104,6 +104,7 @@ const DESTINATIONS: readonly {
   { id: "extensions", labelKey: "sidebar.extensions", label: "Extensions", keywords: ["install", "permissions", "capabilities"] },
   { id: "mcp", labelKey: "sidebar.mcp", label: "MCP", keywords: ["servers", "tools"] },
   { id: "agents", labelKey: "sidebar.agents", label: "Agents", keywords: ["avatars", "teams", "inbox"] },
+  { id: "wiki", labelKey: "sidebar.wiki", label: "Repo wiki", keywords: ["docs", "documentation", "modules"] },
   { id: "science", labelKey: "sidebar.science", label: "Science", keywords: ["workbench", "runs"] },
   { id: "control-plane", labelKey: "sidebar.controlPlane", label: "Control Plane", keywords: ["workspace", "api"] },
   { id: "enterprise", labelKey: "sidebar.enterprise", label: "Enterprise", keywords: ["identity", "policy", "members", "billing", "audit"] },

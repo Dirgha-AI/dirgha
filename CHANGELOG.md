@@ -62,6 +62,19 @@
   shows the reason and disables the controls. The renderer never installs,
   imports or executes extension code.
 
+- Desktop Repo Wiki panel: a new "Repo wiki" destination renders the
+  documentation written by `dirgha wiki build` (`.dirgha/wiki/wiki.json`,
+  schema version 1) as a navigable tree of pages, directories and headings,
+  with search over pages/headings/source paths, sanitized markdown
+  (`react-markdown` with `skipHtml`, no raw HTML, unsafe URL schemes and remote
+  images dropped) and source-file links that open through the platform file
+  opener. The panel reads the artifact through the existing `file/read`
+  app-server method via an injectable `WikiClient`; it fails closed with an
+  honest `missing` state when no wiki exists and an `offline` state (with
+  reason, code and retry) when the artifact is unreadable, oversized or from an
+  unsupported schema. Checked at 320/768/1440 px. Contract and limits in
+  `docs/release/desktop-repo-wiki-panel.md`.
+
 - CLI project knowledge surfaces under `<repo>/.dirgha/`:
   - `dirgha wiki build [--json]` writes a deterministic `.dirgha/wiki/`
     module map, architecture summary (entry points + static import edges),
