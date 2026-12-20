@@ -42,6 +42,8 @@ Subcommands:
   rules <validate|list|resolve>       Scoped rules in .dirgha/rules
   avatar <list|create|show|...>       Local Avatars: versioned instructions,
                                       role templates, portable export/import
+  release <plan|approve|execute>      Dry-run release plan, risk flags and
+                                      approval-gated tag/push/publish/deploy
   digest [--json] [--fixture|--file]  Engineering Chief of Staff digest: PRs,
                                       runs, approvals, budgets, open questions
   skills <list|show|where|install>    Loadable skill packs + security scan
