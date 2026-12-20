@@ -26,6 +26,9 @@ export function parsePrivateEd25519Key(key: Ed25519Key | undefined): KeyObject |
       const parsed = createPrivateKey(key);
       return parsed.asymmetricKeyType === "ed25519" ? parsed : null;
     }
+    if (key instanceof KeyObject) {
+      return key.type === "private" && key.asymmetricKeyType === "ed25519" ? key : null;
+    }
     if (key?.algorithm.name !== "Ed25519" || key.type !== "private" || !key.usages.includes("sign")) return null;
     const parsed = KeyObject.from(key);
     return parsed.type === "private" && parsed.asymmetricKeyType === "ed25519" ? parsed : null;
@@ -40,6 +43,9 @@ export function parsePublicEd25519Key(key: Ed25519Key | undefined): KeyObject | 
       if (!key.startsWith("-----BEGIN PUBLIC KEY-----")) return null;
       const parsed = createPublicKey(key);
       return parsed.asymmetricKeyType === "ed25519" ? parsed : null;
+    }
+    if (key instanceof KeyObject) {
+      return key.type === "public" && key.asymmetricKeyType === "ed25519" ? key : null;
     }
     if (key?.algorithm.name !== "Ed25519" || key.type !== "public" || !key.usages.includes("verify")) return null;
     const parsed = KeyObject.from(key);
