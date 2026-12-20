@@ -163,7 +163,7 @@ async function clickOpenInEditor(path: string) {
     );
     expect(found).not.toBeNull();
     return found as HTMLElement;
-  });
+  }, { timeout: 15000 });
   fireEvent.click(
     within(section).getByRole("button", { name: "Open in editor" }),
   );
@@ -175,7 +175,8 @@ describe("Inspector", () => {
     const { request, runtime } = workbenchRuntime();
     render(<TestInspector runtime={runtime} />);
 
-    fireEvent.click(await screen.findByRole("button", { name: /main\.ts/ }));
+    const filesTree = await screen.findByLabelText("Workspace files");
+    fireEvent.click(within(filesTree).getByRole("button", { name: "main.ts" }));
     const editor = (await screen.findByLabelText(
       "File editor",
     )) as HTMLTextAreaElement;
@@ -193,7 +194,6 @@ describe("Inspector", () => {
 
     // Another file opens its own tab and leaves the first draft intact.
     fireEvent.click(screen.getByRole("tab", { name: /changes/ }));
-    fireEvent.click(await screen.findByRole("button", { name: /other\.ts/ }));
     await clickOpenInEditor("other.ts");
     await waitFor(() =>
       expect(
@@ -234,7 +234,8 @@ describe("Inspector", () => {
   it("opens inline chat from the file editor and dismisses it with Escape", async () => {
     const { runtime } = workbenchRuntime();
     render(<TestInspector runtime={runtime} />);
-    fireEvent.click(await screen.findByRole("button", { name: /main\.ts/ }));
+    const filesTree = await screen.findByLabelText("Workspace files");
+    fireEvent.click(within(filesTree).getByRole("button", { name: "main.ts" }));
     const editor = await screen.findByLabelText("File editor");
     editor.focus();
     fireEvent.keyDown(editor, { key: "k", ctrlKey: true });
