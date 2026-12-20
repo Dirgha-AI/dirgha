@@ -2,25 +2,30 @@
   "name": "@dirgha/mobile",
   "version": "2.0.4",
   "private": true,
-  "description": "Capacitor 7 native wrapper for the live Dirgha Mobile PWA",
+  "type": "module",
+"description": "Capacitor 7 native wrapper for the Dirgha Mobile PWA, bundled locally",
   "scripts": {
     "sync": "cap sync",
+    "sync:web": "node scripts/sync-web.mjs",
+    "verify:config": "node --test scripts/verify-config.test.mjs",
     "android": "cap add android && cap sync android",
     "ios": "cap add ios && cap sync ios",
     "open:android": "cap open android",
     "open:ios": "cap open ios",
-    "test": "node --test src/observability/*.test.ts src/a11y/*.test.ts",
+"test": "node --test src/approvals/*.test.ts src/push/*.test.ts src/observability/*.test.ts src/a11y/*.test.ts && node --experimental-strip-types --test test/*.test.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@capacitor/android": "^7.0.0",
-    "@capacitor/core": "^7.0.0",
-    "@capacitor/ios": "^7.0.0",
-    "@capacitor/splash-screen": "^7.0.0",
-    "@capacitor/status-bar": "^7.0.0"
+    "@capacitor/android": "^7.6.9",
+    "@capacitor/app": "^7.1.2",
+    "@capacitor/core": "^7.6.9",
+    "@capacitor/ios": "^7.6.9",
+    "@capacitor/splash-screen": "^7.0.5",
+    "@capacitor/status-bar": "^7.0.6"
   },
   "devDependencies": {
-    "@capacitor/cli": "^7.0.0"
-  },
-  "type": "module"
+"@capacitor/cli": "^7.6.9",
+    "@types/node": "^22.20.5",
+    "typescript": "^5.9.3"
+  }
 }

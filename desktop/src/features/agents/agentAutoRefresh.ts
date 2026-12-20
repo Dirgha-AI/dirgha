@@ -35,6 +35,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { readSetting, writeSetting } from "../../app/settings/store";
+
 /** The user-selectable poll intervals, in milliseconds. `0` means off. */
 export const REFRESH_INTERVAL_OPTIONS = [5_000, 15_000, 60_000, 0] as const;
 
@@ -45,8 +47,8 @@ export const DEFAULT_REFRESH_INTERVAL_MS: RefreshIntervalMs = 15_000;
 /** Failure backoff never waits longer than this. */
 export const BACKOFF_CAP_MS = 5 * 60_000;
 
-/** Per-machine preference, following the `composerBehavior` house pattern. */
-const STORAGE_KEY = "deepcode.desktop.agents.refresh.v1";
+/** Per-machine preference, declared once in the desktop settings schema. */
+const REFRESH_SETTING_KEY = "agents.refreshInterval";
 
 export function isRefreshInterval(value: unknown): value is RefreshIntervalMs {
   return (
@@ -57,20 +59,17 @@ export function isRefreshInterval(value: unknown): value is RefreshIntervalMs {
 
 export function readRefreshInterval(): RefreshIntervalMs {
   try {
-    const raw: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "{}");
-    if (typeof raw === "object" && raw !== null) {
-      const stored = (raw as { intervalMs?: unknown }).intervalMs;
-      if (isRefreshInterval(stored)) return stored;
-    }
+    const stored = readSetting<number>(REFRESH_SETTING_KEY);
+    return isRefreshInterval(stored) ? stored : DEFAULT_REFRESH_INTERVAL_MS;
   } catch {
     // A preference must never block the panel; fall through to the default.
+    return DEFAULT_REFRESH_INTERVAL_MS;
   }
-  return DEFAULT_REFRESH_INTERVAL_MS;
 }
 
 export function writeRefreshInterval(intervalMs: RefreshIntervalMs): void {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ intervalMs }));
+    writeSetting(REFRESH_SETTING_KEY, intervalMs);
   } catch {
     // Quota or private mode: the choice still applies for this session.
   }

@@ -112,8 +112,8 @@
 }
 
 .dialog footer .confirm[data-tone="danger"]:hover {
-  border-color: color-mix(in srgb, var(--danger) 85%, black);
-  background: color-mix(in srgb, var(--danger) 85%, black);
+  border-color: color-mix(in srgb, var(--danger) 85%, var(--text-primary));
+  background: color-mix(in srgb, var(--danger) 85%, var(--text-primary));
 }
 
 @media (prefers-reduced-transparency: reduce) {

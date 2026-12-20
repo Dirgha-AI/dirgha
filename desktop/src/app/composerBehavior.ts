@@ -11,36 +11,31 @@
 
 import { useCallback, useSyncExternalStore } from "react";
 
-export type BusyEnterBehavior = "steer" | "queue";
+import {
+  BUSY_ENTER_BEHAVIORS,
+  settingDefault,
+  type BusyEnterBehavior,
+} from "./settings/schema";
+import { readSettingGroup, writeSetting } from "./settings/store";
 
-export const BUSY_ENTER_BEHAVIORS: readonly BusyEnterBehavior[] = [
-  "steer",
-  "queue",
-];
+export type { BusyEnterBehavior };
 
-export const BUSY_ENTER_DEFAULT: BusyEnterBehavior = "steer";
+export { BUSY_ENTER_BEHAVIORS };
 
-const STORAGE_KEY = "deepcode.desktop.composer.v1";
+export const BUSY_ENTER_DEFAULT: BusyEnterBehavior =
+  settingDefault<BusyEnterBehavior>("composer.busyEnter");
 
 interface ComposerBehaviorState {
   busyEnter: BusyEnterBehavior;
 }
 
-function sanitize(value: unknown): ComposerBehaviorState {
-  const raw =
-    typeof value === "object" && value !== null
-      ? (value as Record<string, unknown>)
-      : {};
-  return {
-    busyEnter: BUSY_ENTER_BEHAVIORS.includes(raw.busyEnter as BusyEnterBehavior)
-      ? (raw.busyEnter as BusyEnterBehavior)
-      : BUSY_ENTER_DEFAULT,
-  };
-}
-
 function read(): ComposerBehaviorState {
   try {
-    return sanitize(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "{}"));
+    // The schema validated this value on the way in and on the way out.
+    return {
+      busyEnter: readSettingGroup("composer")
+        .busyEnter as BusyEnterBehavior,
+    };
   } catch {
     // A preference must never block startup.
     return { busyEnter: BUSY_ENTER_DEFAULT };
@@ -49,7 +44,7 @@ function read(): ComposerBehaviorState {
 
 function write(state: ComposerBehaviorState): void {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    writeSetting("composer.busyEnter", state.busyEnter);
   } catch {
     // Quota or private mode: the session still honours the choice.
   }

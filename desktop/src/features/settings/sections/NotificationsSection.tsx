@@ -3,67 +3,41 @@
  * taxonomy's reference-only "Notifications settings" row). Toggles apply
  * immediately and persist on this machine only, like Language; they steer
  * which in-app/desktop signals the shell may raise, and never reach the
- * server or another workspace. Corrupt stored values fall back to the
- * defaults instead of breaking the settings dialog.
+ * server or another workspace.
+ *
+ * Each preference is a declared row in the desktop settings schema
+ * (`settingsForSection("notifications")`); this component reads and writes
+ * through `notifications/prefs` — the same adapter the approval flow uses — so
+ * the toggles here, the quiet-hours window, and the approval-flow's
+ * `shouldDeliver` all observe one envelope. The label, default, validation and
+ * legacy key therefore live in the schema, not here.
  */
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { SETTINGS_ANCHORS } from "../settingsAnchors";
+import {
+  loadNotificationPrefs,
+  saveNotificationPrefs,
+  type NotificationPrefs,
+  type QuietHours,
+} from "../../notifications/prefs";
 import styles from "../../management/ManagementWorkspace.module.css";
 
-export const NOTIFICATION_PREFS_KEY = "dirgha.notificationPrefs.v1";
-
-export interface NotificationPrefs {
-  /** A tool/action is waiting for this user's approval. */
-  approvals: boolean;
-  /** An agent task finished (success or failure summary available). */
-  taskComplete: boolean;
-  /** A run or connection failed and needs attention. */
-  errors: boolean;
-  /** Play a sound with notifications that allow it. */
-  sound: boolean;
-}
-
-export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
-  approvals: true,
-  taskComplete: true,
-  errors: true,
-  sound: false,
-};
+export {
+  DEFAULT_NOTIFICATION_PREFS,
+  DEFAULT_QUIET_HOURS,
+  isWithinQuietHours,
+  loadNotificationPrefs,
+  NOTIFICATION_PREFS_KEY,
+  saveNotificationPrefs,
+  shouldDeliver,
+  type NotificationPrefs,
+  type QuietHours,
+} from "../../notifications/prefs";
 
 type StorageLike = Pick<Storage, "getItem" | "setItem">;
-
-export function loadNotificationPrefs(
-  storage: StorageLike | null | undefined,
-): NotificationPrefs {
-  try {
-    const raw = storage?.getItem(NOTIFICATION_PREFS_KEY);
-    if (!raw) return { ...DEFAULT_NOTIFICATION_PREFS };
-    const parsed = JSON.parse(raw) as Partial<NotificationPrefs>;
-    return {
-      approvals: typeof parsed.approvals === "boolean" ? parsed.approvals : DEFAULT_NOTIFICATION_PREFS.approvals,
-      taskComplete:
-        typeof parsed.taskComplete === "boolean" ? parsed.taskComplete : DEFAULT_NOTIFICATION_PREFS.taskComplete,
-      errors: typeof parsed.errors === "boolean" ? parsed.errors : DEFAULT_NOTIFICATION_PREFS.errors,
-      sound: typeof parsed.sound === "boolean" ? parsed.sound : DEFAULT_NOTIFICATION_PREFS.sound,
-    };
-  } catch {
-    return { ...DEFAULT_NOTIFICATION_PREFS };
-  }
-}
-
-export function saveNotificationPrefs(
-  storage: StorageLike | null | undefined,
-  prefs: NotificationPrefs,
-): void {
-  try {
-    storage?.setItem(NOTIFICATION_PREFS_KEY, JSON.stringify(prefs));
-  } catch {
-    // Storage can be unavailable (private mode, quota). The toggle still
-    // applies for this session; failing the click would be worse.
-  }
-}
 
 function browserStorage(): StorageLike | null {
   try {
@@ -75,18 +49,27 @@ function browserStorage(): StorageLike | null {
 
 export function NotificationsSection() {
   const { t } = useTranslation();
-  const [prefs, setPrefs] = useState<NotificationPrefs>(() => loadNotificationPrefs(browserStorage()));
+  const [prefs, setPrefs] = useState<NotificationPrefs>(() =>
+    loadNotificationPrefs(browserStorage()),
+  );
 
-  const update = (patch: Partial<NotificationPrefs>) => {
+  const apply = (updater: (current: NotificationPrefs) => NotificationPrefs) => {
     setPrefs((current) => {
-      const next = { ...current, ...patch };
+      const next = updater(current);
       saveNotificationPrefs(browserStorage(), next);
       return next;
     });
   };
+  const update = (patch: Partial<NotificationPrefs>) =>
+    apply((current) => ({ ...current, ...patch }));
+  const updateQuietHours = (patch: Partial<QuietHours>) =>
+    apply((current) => ({
+      ...current,
+      quietHours: { ...current.quietHours, ...patch },
+    }));
 
   return (
-    <section className={styles.formCard}>
+    <section id={SETTINGS_ANCHORS.notifications} className={styles.formCard}>
       <header>
         <div>
           <h2>{t("settings.notifications.title", "Notifications")}</h2>
@@ -107,7 +90,7 @@ export function NotificationsSection() {
             checked={prefs.taskComplete}
             onChange={(event) => update({ taskComplete: event.target.checked })}
           />{" "}
-          {t("settings.notifications.taskComplete", "Task completion")}
+          {t("settings.notifications.taskComplete", "Run finished")}
         </label>
         <label>
           <input
@@ -126,10 +109,47 @@ export function NotificationsSection() {
           {t("settings.notifications.sound", "Sound")}
         </label>
       </div>
+      <fieldset className={styles.formGrid}>
+        <legend>
+          {t("settings.notifications.quietHours", "Quiet hours")}
+        </legend>
+        <label>
+          <input
+            type="checkbox"
+            checked={prefs.quietHours.enabled}
+            onChange={(event) =>
+              updateQuietHours({ enabled: event.target.checked })
+            }
+          />{" "}
+          {t(
+            "settings.notifications.quietHoursEnable",
+            "Silence desktop alerts between",
+          )}
+        </label>
+        <label>
+          {t("settings.notifications.quietHoursFrom", "From")}{" "}
+          <input
+            type="time"
+            value={prefs.quietHours.start}
+            disabled={!prefs.quietHours.enabled}
+            onChange={(event) => updateQuietHours({ start: event.target.value })}
+          />
+        </label>
+        <label>
+          {t("settings.notifications.quietHoursTo", "To")}{" "}
+          <input
+            type="time"
+            value={prefs.quietHours.end}
+            disabled={!prefs.quietHours.enabled}
+            onChange={(event) => updateQuietHours({ end: event.target.value })}
+          />
+        </label>
+      </fieldset>
       <p className={styles.note}>
         {t(
           "settings.notifications.note",
           "Applies immediately and is saved on this machine only. " +
+            "Quiet hours silence desktop alerts but keep them in the in-app list. " +
             "Approval requests still block the gated action until decided, " +
             "whether or not this signal is on.",
         )}

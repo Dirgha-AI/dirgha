@@ -33,6 +33,10 @@ export function buildEntry(seq, prevHash, fields) {
     decision: fields.decision,
     reason: fields.reason ?? null,
     status: fields.status ?? null,
+    // Upstream taxonomy code when the call reached the provider and failed,
+    // or null on policy denials and successful calls. Older entries lack the
+    // key and still verify (verifyChain hashes whatever keys are stored).
+    errorCode: fields.errorCode ?? null,
     // T-317/T-318: spend amount + who requested / who approved, when the
     // decision carries them. Older entries lack these keys entirely and
     // still verify: verifyChain hashes whatever keys are stored.

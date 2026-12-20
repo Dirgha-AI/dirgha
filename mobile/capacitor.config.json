@@ -4,8 +4,12 @@
   "webDir": "www",
   "backgroundColor": "#F5F2EB",
   "server": {
-    "url": "https://dirgha.ai/app",
-    "androidScheme": "https"
+    "androidScheme": "https",
+    "allowNavigation": []
+  },
+  "android": {
+    "allowMixedContent": false,
+    "webContentsDebuggingEnabled": false
   },
   "plugins": {
     "SplashScreen": {

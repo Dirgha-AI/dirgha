@@ -17,6 +17,7 @@ import type {
   SettingsSnapshot,
 } from "../../../generated/app-server";
 import { ConnectionVerification } from "../ConnectionVerification";
+import { SETTINGS_ANCHORS } from "../settingsAnchors";
 import type { ConnectionCatalogController } from "../useConnectionCatalog";
 import styles from "../../management/ManagementWorkspace.module.css";
 
@@ -162,7 +163,10 @@ export function AgentModelCard({
   };
 
   return (
-    <section className={`${styles.formCard} ${styles.fullWidthCard}`}>
+    <section
+      id={SETTINGS_ANCHORS.agentModel}
+      className={`${styles.formCard} ${styles.fullWidthCard}`}
+    >
       <header>
         <div>
           <h2>{t("settings.agentModel.title", "Agent model")}</h2>

@@ -1,0 +1,2087 @@
+{
+  "schema": "dirgha-licence-evidence/1",
+  "generatedBy": "node scripts/release/resolve-licences.mjs",
+  "note": "Licence metadata read from the public package registry for the exact locked version. check-provenance.mjs reads this offline and only applies an entry where the lockfile states no licence; it never resolves anything by inference. An entry is only written when the registry names a licence for that version. Entries for components whose licence the lockfile already states (reference-only binaries that need an allowlist decision) are kept as the licence-text evidence behind those allowlist rationales.",
+  "retrieved": "2026-12-20",
+  "entries": [
+    {
+      "ecosystem": "cargo",
+      "name": "aes-gcm",
+      "version": "0.11.1",
+      "license": "Apache-2.0 OR MIT",
+      "raw": "Apache-2.0 OR MIT",
+      "evidence": "https://crates.io/api/v1/crates/aes-gcm/0.11.1",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "aes",
+      "version": "0.9.4",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/aes/0.9.4",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "android_system_properties",
+      "version": "0.1.5",
+      "license": "MIT/Apache-2.0",
+      "raw": "MIT/Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/android_system_properties/0.1.5",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "base64",
+      "version": "0.21.7",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/base64/0.21.7",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "bit-set",
+      "version": "0.11.1",
+      "license": "Apache-2.0 OR MIT",
+      "raw": "Apache-2.0 OR MIT",
+      "evidence": "https://crates.io/api/v1/crates/bit-set/0.11.1",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "bit-vec",
+      "version": "0.10.2",
+      "license": "Apache-2.0 OR MIT",
+      "raw": "Apache-2.0 OR MIT",
+      "evidence": "https://crates.io/api/v1/crates/bit-vec/0.10.2",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "block2",
+      "version": "0.6.2",
+      "license": "MIT",
+      "raw": "MIT",
+      "evidence": "https://crates.io/api/v1/crates/block2/0.6.2",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "bumpalo",
+      "version": "3.20.3",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/bumpalo/3.20.3",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "bytemuck",
+      "version": "1.25.1",
+      "license": "Zlib OR Apache-2.0 OR MIT",
+      "raw": "Zlib OR Apache-2.0 OR MIT",
+      "evidence": "https://crates.io/api/v1/crates/bytemuck/1.25.1",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "cesu8",
+      "version": "1.1.0",
+      "license": "Apache-2.0/MIT",
+      "raw": "Apache-2.0/MIT",
+      "evidence": "https://crates.io/api/v1/crates/cesu8/1.1.0",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "combine",
+      "version": "4.6.7",
+      "license": "MIT",
+      "raw": "MIT",
+      "evidence": "https://crates.io/api/v1/crates/combine/4.6.7",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "constant_time_eq",
+      "version": "0.6.1",
+      "license": "CC0-1.0 OR MIT-0 OR Apache-2.0",
+      "raw": "CC0-1.0 OR MIT-0 OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/constant_time_eq/0.6.1",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "core-foundation-sys",
+      "version": "0.8.7",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/core-foundation-sys/0.8.7",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "core-foundation",
+      "version": "0.10.1",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/core-foundation/0.10.1",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "core-foundation",
+      "version": "0.9.4",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/core-foundation/0.9.4",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "core-graphics-types",
+      "version": "0.2.0",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/core-graphics-types/0.2.0",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "core-graphics",
+      "version": "0.25.0",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/core-graphics/0.25.0",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "cpubits",
+      "version": "0.1.1",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/cpubits/0.1.1",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "cssparser",
+      "version": "0.38.0",
+      "license": "MPL-2.0",
+      "raw": "MPL-2.0",
+      "evidence": "https://crates.io/api/v1/crates/cssparser/0.38.0",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "ctr",
+      "version": "0.10.1",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/ctr/0.10.1",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "dispatch2",
+      "version": "0.3.1",
+      "license": "Zlib OR Apache-2.0 OR MIT",
+      "raw": "Zlib OR Apache-2.0 OR MIT",
+      "evidence": "https://crates.io/api/v1/crates/dispatch2/0.3.1",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "dom_query",
+      "version": "0.29.0",
+      "license": "MIT",
+      "raw": "MIT",
+      "evidence": "https://crates.io/api/v1/crates/dom_query/0.29.0",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "embed_plist",
+      "version": "1.2.2",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/embed_plist/1.2.2",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "foreign-types-macros",
+      "version": "0.2.3",
+      "license": "MIT/Apache-2.0",
+      "raw": "MIT/Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/foreign-types-macros/0.2.3",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "foreign-types-shared",
+      "version": "0.3.1",
+      "license": "MIT/Apache-2.0",
+      "raw": "MIT/Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/foreign-types-shared/0.3.1",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "foreign-types",
+      "version": "0.5.0",
+      "license": "MIT/Apache-2.0",
+      "raw": "MIT/Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/foreign-types/0.5.0",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "ghash",
+      "version": "0.6.0",
+      "license": "Apache-2.0 OR MIT",
+      "raw": "Apache-2.0 OR MIT",
+      "evidence": "https://crates.io/api/v1/crates/ghash/0.6.0",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "hermit-abi",
+      "version": "0.5.2",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/hermit-abi/0.5.2",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "html5ever",
+      "version": "0.40.1",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/html5ever/0.40.1",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "iana-time-zone-haiku",
+      "version": "0.1.2",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/iana-time-zone-haiku/0.1.2",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "jni-macros",
+      "version": "0.22.4",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/jni-macros/0.22.4",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "jni-sys-macros",
+      "version": "0.4.1",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/jni-sys-macros/0.4.1",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "jni-sys",
+      "version": "0.3.1",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/jni-sys/0.3.1",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "jni-sys",
+      "version": "0.4.1",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/jni-sys/0.4.1",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "jni",
+      "version": "0.21.1",
+      "license": "MIT/Apache-2.0",
+      "raw": "MIT/Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/jni/0.21.1",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "jni",
+      "version": "0.22.4",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/jni/0.22.4",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "js-sys",
+      "version": "0.3.103",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/js-sys/0.3.103",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "libredox",
+      "version": "0.1.18",
+      "license": "MIT",
+      "raw": "MIT",
+      "evidence": "https://crates.io/api/v1/crates/libredox/0.1.18",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "link-section",
+      "version": "0.19.4",
+      "license": "Apache-2.0 OR MIT",
+      "raw": "Apache-2.0 OR MIT",
+      "evidence": "https://crates.io/api/v1/crates/link-section/0.19.4",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "markup5ever",
+      "version": "0.40.0",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/markup5ever/0.40.0",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "ndk-context",
+      "version": "0.1.1",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/ndk-context/0.1.1",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "ndk-sys",
+      "version": "0.6.0+11769913",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/ndk-sys/0.6.0%2B11769913",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "ndk",
+      "version": "0.9.0",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/ndk/0.9.0",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "nix",
+      "version": "0.32.0",
+      "license": "MIT",
+      "raw": "MIT",
+      "evidence": "https://crates.io/api/v1/crates/nix/0.32.0",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "num_enum_derive",
+      "version": "0.7.6",
+      "license": "BSD-3-Clause OR MIT OR Apache-2.0",
+      "raw": "BSD-3-Clause OR MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/num_enum_derive/0.7.6",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "num_enum",
+      "version": "0.7.6",
+      "license": "BSD-3-Clause OR MIT OR Apache-2.0",
+      "raw": "BSD-3-Clause OR MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/num_enum/0.7.6",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "objc2-app-kit",
+      "version": "0.3.2",
+      "license": "Zlib OR Apache-2.0 OR MIT",
+      "raw": "Zlib OR Apache-2.0 OR MIT",
+      "evidence": "https://crates.io/api/v1/crates/objc2-app-kit/0.3.2",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "objc2-cloud-kit",
+      "version": "0.3.2",
+      "license": "Zlib OR Apache-2.0 OR MIT",
+      "raw": "Zlib OR Apache-2.0 OR MIT",
+      "evidence": "https://crates.io/api/v1/crates/objc2-cloud-kit/0.3.2",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "objc2-core-data",
+      "version": "0.3.2",
+      "license": "Zlib OR Apache-2.0 OR MIT",
+      "raw": "Zlib OR Apache-2.0 OR MIT",
+      "evidence": "https://crates.io/api/v1/crates/objc2-core-data/0.3.2",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "objc2-core-foundation",
+      "version": "0.3.2",
+      "license": "Zlib OR Apache-2.0 OR MIT",
+      "raw": "Zlib OR Apache-2.0 OR MIT",
+      "evidence": "https://crates.io/api/v1/crates/objc2-core-foundation/0.3.2",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "objc2-core-graphics",
+      "version": "0.3.2",
+      "license": "Zlib OR Apache-2.0 OR MIT",
+      "raw": "Zlib OR Apache-2.0 OR MIT",
+      "evidence": "https://crates.io/api/v1/crates/objc2-core-graphics/0.3.2",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "objc2-core-image",
+      "version": "0.3.2",
+      "license": "Zlib OR Apache-2.0 OR MIT",
+      "raw": "Zlib OR Apache-2.0 OR MIT",
+      "evidence": "https://crates.io/api/v1/crates/objc2-core-image/0.3.2",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "objc2-core-location",
+      "version": "0.3.2",
+      "license": "Zlib OR Apache-2.0 OR MIT",
+      "raw": "Zlib OR Apache-2.0 OR MIT",
+      "evidence": "https://crates.io/api/v1/crates/objc2-core-location/0.3.2",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "objc2-core-text",
+      "version": "0.3.2",
+      "license": "Zlib OR Apache-2.0 OR MIT",
+      "raw": "Zlib OR Apache-2.0 OR MIT",
+      "evidence": "https://crates.io/api/v1/crates/objc2-core-text/0.3.2",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "objc2-encode",
+      "version": "4.1.0",
+      "license": "MIT",
+      "raw": "MIT",
+      "evidence": "https://crates.io/api/v1/crates/objc2-encode/4.1.0",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "objc2-exception-helper",
+      "version": "0.1.1",
+      "license": "Zlib OR Apache-2.0 OR MIT",
+      "raw": "Zlib OR Apache-2.0 OR MIT",
+      "evidence": "https://crates.io/api/v1/crates/objc2-exception-helper/0.1.1",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "objc2-foundation",
+      "version": "0.3.2",
+      "license": "MIT",
+      "raw": "MIT",
+      "evidence": "https://crates.io/api/v1/crates/objc2-foundation/0.3.2",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "objc2-io-surface",
+      "version": "0.3.2",
+      "license": "Zlib OR Apache-2.0 OR MIT",
+      "raw": "Zlib OR Apache-2.0 OR MIT",
+      "evidence": "https://crates.io/api/v1/crates/objc2-io-surface/0.3.2",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "objc2-osa-kit",
+      "version": "0.3.2",
+      "license": "Zlib OR Apache-2.0 OR MIT",
+      "raw": "Zlib OR Apache-2.0 OR MIT",
+      "evidence": "https://crates.io/api/v1/crates/objc2-osa-kit/0.3.2",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "objc2-quartz-core",
+      "version": "0.3.2",
+      "license": "Zlib OR Apache-2.0 OR MIT",
+      "raw": "Zlib OR Apache-2.0 OR MIT",
+      "evidence": "https://crates.io/api/v1/crates/objc2-quartz-core/0.3.2",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "objc2-ui-kit",
+      "version": "0.3.2",
+      "license": "Zlib OR Apache-2.0 OR MIT",
+      "raw": "Zlib OR Apache-2.0 OR MIT",
+      "evidence": "https://crates.io/api/v1/crates/objc2-ui-kit/0.3.2",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "objc2-user-notifications",
+      "version": "0.3.2",
+      "license": "Zlib OR Apache-2.0 OR MIT",
+      "raw": "Zlib OR Apache-2.0 OR MIT",
+      "evidence": "https://crates.io/api/v1/crates/objc2-user-notifications/0.3.2",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "objc2-web-kit",
+      "version": "0.3.2",
+      "license": "Zlib OR Apache-2.0 OR MIT",
+      "raw": "Zlib OR Apache-2.0 OR MIT",
+      "evidence": "https://crates.io/api/v1/crates/objc2-web-kit/0.3.2",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "objc2",
+      "version": "0.6.4",
+      "license": "MIT",
+      "raw": "MIT",
+      "evidence": "https://crates.io/api/v1/crates/objc2/0.6.4",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "osakit",
+      "version": "0.3.1",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/osakit/0.3.1",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "phf_codegen",
+      "version": "0.14.0",
+      "license": "MIT",
+      "raw": "MIT",
+      "evidence": "https://crates.io/api/v1/crates/phf_codegen/0.14.0",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "phf_generator",
+      "version": "0.14.0",
+      "license": "MIT",
+      "raw": "MIT",
+      "evidence": "https://crates.io/api/v1/crates/phf_generator/0.14.0",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "phf_macros",
+      "version": "0.14.0",
+      "license": "MIT",
+      "raw": "MIT",
+      "evidence": "https://crates.io/api/v1/crates/phf_macros/0.14.0",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "phf_shared",
+      "version": "0.14.0",
+      "license": "MIT",
+      "raw": "MIT",
+      "evidence": "https://crates.io/api/v1/crates/phf_shared/0.14.0",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "phf",
+      "version": "0.14.0",
+      "license": "MIT",
+      "raw": "MIT",
+      "evidence": "https://crates.io/api/v1/crates/phf/0.14.0",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "polyval",
+      "version": "0.7.3",
+      "license": "Apache-2.0 OR MIT",
+      "raw": "Apache-2.0 OR MIT",
+      "evidence": "https://crates.io/api/v1/crates/polyval/0.7.3",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "r-efi",
+      "version": "5.3.0",
+      "license": "MIT OR Apache-2.0 OR LGPL-2.1-or-later",
+      "raw": "MIT OR Apache-2.0 OR LGPL-2.1-or-later",
+      "evidence": "https://crates.io/api/v1/crates/r-efi/5.3.0",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "r-efi",
+      "version": "6.0.0",
+      "license": "MIT OR Apache-2.0 OR LGPL-2.1-or-later",
+      "raw": "MIT OR Apache-2.0 OR LGPL-2.1-or-later",
+      "evidence": "https://crates.io/api/v1/crates/r-efi/6.0.0",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "redox_syscall",
+      "version": "0.5.18",
+      "license": "MIT",
+      "raw": "MIT",
+      "evidence": "https://crates.io/api/v1/crates/redox_syscall/0.5.18",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "redox_users",
+      "version": "0.5.2",
+      "license": "MIT",
+      "raw": "MIT",
+      "evidence": "https://crates.io/api/v1/crates/redox_users/0.5.2",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "rustls-platform-verifier-android",
+      "version": "0.1.1",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/rustls-platform-verifier-android/0.1.1",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "schannel",
+      "version": "0.1.29",
+      "license": "MIT",
+      "raw": "MIT",
+      "evidence": "https://crates.io/api/v1/crates/schannel/0.1.29",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "security-framework-sys",
+      "version": "2.17.0",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/security-framework-sys/2.17.0",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "security-framework",
+      "version": "3.7.0",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/security-framework/3.7.0",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "selectors",
+      "version": "0.41.0",
+      "license": "MPL-2.0",
+      "raw": "MPL-2.0",
+      "evidence": "https://crates.io/api/v1/crates/selectors/0.41.0",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "servo_arc",
+      "version": "0.5.0",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/servo_arc/0.5.0",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "simd_cesu8",
+      "version": "1.2.0",
+      "license": "Apache-2.0 OR MIT",
+      "raw": "Apache-2.0 OR MIT",
+      "evidence": "https://crates.io/api/v1/crates/simd_cesu8/1.2.0",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "snow",
+      "version": "0.10.3",
+      "license": "Apache-2.0 OR MIT",
+      "raw": "Apache-2.0 OR MIT",
+      "evidence": "https://crates.io/api/v1/crates/snow/0.10.3",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "softbuffer",
+      "version": "0.4.8",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/softbuffer/0.4.8",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "string_cache_codegen",
+      "version": "0.11.2",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/string_cache_codegen/0.11.2",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "string_cache",
+      "version": "0.11.0",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/string_cache/0.11.0",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "swift-rs",
+      "version": "1.0.9",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/swift-rs/1.0.9",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "system-configuration-sys",
+      "version": "0.6.0",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/system-configuration-sys/0.6.0",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "system-configuration",
+      "version": "0.7.0",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/system-configuration/0.7.0",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "tao-macros",
+      "version": "0.1.4",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/tao-macros/0.1.4",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "typed-path",
+      "version": "0.13.0",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/typed-path/0.13.0",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "uds_windows",
+      "version": "1.2.1",
+      "license": "MIT",
+      "raw": "MIT",
+      "evidence": "https://crates.io/api/v1/crates/uds_windows/1.2.1",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "vswhom-sys",
+      "version": "0.1.3",
+      "license": "MIT",
+      "raw": "MIT",
+      "evidence": "https://crates.io/api/v1/crates/vswhom-sys/0.1.3",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "vswhom",
+      "version": "0.1.0",
+      "license": "MIT",
+      "raw": "MIT",
+      "evidence": "https://crates.io/api/v1/crates/vswhom/0.1.0",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "wasip2",
+      "version": "1.0.4+wasi-0.2.12",
+      "license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
+      "raw": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
+      "evidence": "https://crates.io/api/v1/crates/wasip2/1.0.4%2Bwasi-0.2.12",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "wasm-bindgen-futures",
+      "version": "0.4.76",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/wasm-bindgen-futures/0.4.76",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "wasm-bindgen-macro-support",
+      "version": "0.2.126",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/wasm-bindgen-macro-support/0.2.126",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "wasm-bindgen-macro",
+      "version": "0.2.126",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/wasm-bindgen-macro/0.2.126",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "wasm-bindgen-shared",
+      "version": "0.2.126",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/wasm-bindgen-shared/0.2.126",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "wasm-bindgen",
+      "version": "0.2.126",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/wasm-bindgen/0.2.126",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "wasm-streams",
+      "version": "0.5.0",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/wasm-streams/0.5.0",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "web_atoms",
+      "version": "0.3.0",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/web_atoms/0.3.0",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "web-sys",
+      "version": "0.3.103",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/web-sys/0.3.103",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "webpki-root-certs",
+      "version": "1.0.12",
+      "license": "CDLA-Permissive-2.0",
+      "raw": "CDLA-Permissive-2.0",
+      "evidence": "https://crates.io/api/v1/crates/webpki-root-certs/1.0.12",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "webview2-com-macros",
+      "version": "0.8.1",
+      "license": "MIT",
+      "raw": "MIT",
+      "evidence": "https://crates.io/api/v1/crates/webview2-com-macros/0.8.1",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "webview2-com-sys",
+      "version": "0.39.1",
+      "license": "MIT",
+      "raw": "MIT",
+      "evidence": "https://crates.io/api/v1/crates/webview2-com-sys/0.39.1",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "webview2-com",
+      "version": "0.39.1",
+      "license": "MIT",
+      "raw": "MIT",
+      "evidence": "https://crates.io/api/v1/crates/webview2-com/0.39.1",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "winapi-i686-pc-windows-gnu",
+      "version": "0.4.0",
+      "license": "MIT/Apache-2.0",
+      "raw": "MIT/Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/winapi-i686-pc-windows-gnu/0.4.0",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "winapi-util",
+      "version": "0.1.11",
+      "license": "Unlicense OR MIT",
+      "raw": "Unlicense OR MIT",
+      "evidence": "https://crates.io/api/v1/crates/winapi-util/0.1.11",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "winapi-x86_64-pc-windows-gnu",
+      "version": "0.4.0",
+      "license": "MIT/Apache-2.0",
+      "raw": "MIT/Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/winapi-x86_64-pc-windows-gnu/0.4.0",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "winapi",
+      "version": "0.3.9",
+      "license": "MIT/Apache-2.0",
+      "raw": "MIT/Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/winapi/0.3.9",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "window-vibrancy",
+      "version": "0.8.1",
+      "license": "Apache-2.0 OR MIT",
+      "raw": "Apache-2.0 OR MIT",
+      "evidence": "https://crates.io/api/v1/crates/window-vibrancy/0.8.1",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "windows_aarch64_gnullvm",
+      "version": "0.42.2",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/windows_aarch64_gnullvm/0.42.2",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "windows_aarch64_gnullvm",
+      "version": "0.52.6",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/windows_aarch64_gnullvm/0.52.6",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "windows_aarch64_msvc",
+      "version": "0.42.2",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/windows_aarch64_msvc/0.42.2",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "windows_aarch64_msvc",
+      "version": "0.52.6",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/windows_aarch64_msvc/0.52.6",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "windows_i686_gnu",
+      "version": "0.42.2",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/windows_i686_gnu/0.42.2",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "windows_i686_gnu",
+      "version": "0.52.6",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/windows_i686_gnu/0.52.6",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "windows_i686_gnullvm",
+      "version": "0.52.6",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/windows_i686_gnullvm/0.52.6",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "windows_i686_msvc",
+      "version": "0.42.2",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/windows_i686_msvc/0.42.2",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "windows_i686_msvc",
+      "version": "0.52.6",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/windows_i686_msvc/0.52.6",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "windows_x86_64_gnu",
+      "version": "0.42.2",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/windows_x86_64_gnu/0.42.2",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "windows_x86_64_gnu",
+      "version": "0.52.6",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/windows_x86_64_gnu/0.52.6",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "windows_x86_64_gnullvm",
+      "version": "0.42.2",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/windows_x86_64_gnullvm/0.42.2",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "windows_x86_64_gnullvm",
+      "version": "0.52.6",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/windows_x86_64_gnullvm/0.52.6",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "windows_x86_64_msvc",
+      "version": "0.42.2",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/windows_x86_64_msvc/0.42.2",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "windows_x86_64_msvc",
+      "version": "0.52.6",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/windows_x86_64_msvc/0.52.6",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "windows-collections",
+      "version": "0.3.2",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/windows-collections/0.3.2",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "windows-core",
+      "version": "0.62.2",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/windows-core/0.62.2",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "windows-future",
+      "version": "0.3.2",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/windows-future/0.3.2",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "windows-implement",
+      "version": "0.60.2",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/windows-implement/0.60.2",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "windows-interface",
+      "version": "0.59.3",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/windows-interface/0.59.3",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "windows-numerics",
+      "version": "0.3.1",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/windows-numerics/0.3.1",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "windows-registry",
+      "version": "0.6.1",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/windows-registry/0.6.1",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "windows-result",
+      "version": "0.4.1",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/windows-result/0.4.1",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "windows-strings",
+      "version": "0.5.1",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/windows-strings/0.5.1",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "windows-sys",
+      "version": "0.45.0",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/windows-sys/0.45.0",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "windows-sys",
+      "version": "0.52.0",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/windows-sys/0.52.0",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "windows-sys",
+      "version": "0.59.0",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/windows-sys/0.59.0",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "windows-sys",
+      "version": "0.61.2",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/windows-sys/0.61.2",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "windows-targets",
+      "version": "0.42.2",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/windows-targets/0.42.2",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "windows-targets",
+      "version": "0.52.6",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/windows-targets/0.52.6",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "windows-threading",
+      "version": "0.2.1",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/windows-threading/0.2.1",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "windows-version",
+      "version": "0.1.7",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/windows-version/0.1.7",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "windows",
+      "version": "0.62.2",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://crates.io/api/v1/crates/windows/0.62.2",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "winreg",
+      "version": "0.55.0",
+      "license": "MIT",
+      "raw": "MIT",
+      "evidence": "https://crates.io/api/v1/crates/winreg/0.55.0",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "wit-bindgen",
+      "version": "0.57.1",
+      "license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
+      "raw": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
+      "evidence": "https://crates.io/api/v1/crates/wit-bindgen/0.57.1",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "zip",
+      "version": "9.6.0",
+      "license": "MIT",
+      "raw": "MIT",
+      "evidence": "https://crates.io/api/v1/crates/zip/9.6.0",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@img/sharp-libvips-darwin-arm64",
+      "version": "1.3.4",
+      "license": "LGPL-3.0-or-later",
+      "raw": "LGPL-3.0-or-later",
+      "evidence": "https://registry.npmjs.org/@img/sharp-libvips-darwin-arm64/1.3.4",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@img/sharp-libvips-darwin-x64",
+      "version": "1.3.4",
+      "license": "LGPL-3.0-or-later",
+      "raw": "LGPL-3.0-or-later",
+      "evidence": "https://registry.npmjs.org/@img/sharp-libvips-darwin-x64/1.3.4",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@img/sharp-libvips-linux-arm",
+      "version": "1.3.4",
+      "license": "LGPL-3.0-or-later",
+      "raw": "LGPL-3.0-or-later",
+      "evidence": "https://registry.npmjs.org/@img/sharp-libvips-linux-arm/1.3.4",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@img/sharp-libvips-linux-arm64",
+      "version": "1.3.4",
+      "license": "LGPL-3.0-or-later",
+      "raw": "LGPL-3.0-or-later",
+      "evidence": "https://registry.npmjs.org/@img/sharp-libvips-linux-arm64/1.3.4",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@img/sharp-libvips-linux-ppc64",
+      "version": "1.3.4",
+      "license": "LGPL-3.0-or-later",
+      "raw": "LGPL-3.0-or-later",
+      "evidence": "https://registry.npmjs.org/@img/sharp-libvips-linux-ppc64/1.3.4",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@img/sharp-libvips-linux-riscv64",
+      "version": "1.3.4",
+      "license": "LGPL-3.0-or-later",
+      "raw": "LGPL-3.0-or-later",
+      "evidence": "https://registry.npmjs.org/@img/sharp-libvips-linux-riscv64/1.3.4",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@img/sharp-libvips-linux-s390x",
+      "version": "1.3.4",
+      "license": "LGPL-3.0-or-later",
+      "raw": "LGPL-3.0-or-later",
+      "evidence": "https://registry.npmjs.org/@img/sharp-libvips-linux-s390x/1.3.4",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@img/sharp-libvips-linux-x64",
+      "version": "1.3.4",
+      "license": "LGPL-3.0-or-later",
+      "raw": "LGPL-3.0-or-later",
+      "evidence": "https://registry.npmjs.org/@img/sharp-libvips-linux-x64/1.3.4",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@img/sharp-libvips-linuxmusl-arm64",
+      "version": "1.3.4",
+      "license": "LGPL-3.0-or-later",
+      "raw": "LGPL-3.0-or-later",
+      "evidence": "https://registry.npmjs.org/@img/sharp-libvips-linuxmusl-arm64/1.3.4",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@img/sharp-libvips-linuxmusl-x64",
+      "version": "1.3.4",
+      "license": "LGPL-3.0-or-later",
+      "raw": "LGPL-3.0-or-later",
+      "evidence": "https://registry.npmjs.org/@img/sharp-libvips-linuxmusl-x64/1.3.4",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@img/sharp-wasm32",
+      "version": "0.35.5",
+      "license": "Apache-2.0 AND LGPL-3.0-or-later AND MIT",
+      "raw": "Apache-2.0 AND LGPL-3.0-or-later AND MIT",
+      "evidence": "https://registry.npmjs.org/@img/sharp-wasm32/0.35.5",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@img/sharp-win32-arm64",
+      "version": "0.35.5",
+      "license": "Apache-2.0 AND LGPL-3.0-or-later",
+      "raw": "Apache-2.0 AND LGPL-3.0-or-later",
+      "evidence": "https://registry.npmjs.org/@img/sharp-win32-arm64/0.35.5",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@img/sharp-win32-ia32",
+      "version": "0.35.5",
+      "license": "Apache-2.0 AND LGPL-3.0-or-later",
+      "raw": "Apache-2.0 AND LGPL-3.0-or-later",
+      "evidence": "https://registry.npmjs.org/@img/sharp-win32-ia32/0.35.5",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@img/sharp-win32-x64",
+      "version": "0.35.5",
+      "license": "Apache-2.0 AND LGPL-3.0-or-later",
+      "raw": "Apache-2.0 AND LGPL-3.0-or-later",
+      "evidence": "https://registry.npmjs.org/@img/sharp-win32-x64/0.35.5",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "npm",
+      "name": "flatbuffers",
+      "version": "1.12.0",
+      "license": "Apache-2.0",
+      "raw": "LICENSE.txt: Apache-2.0",
+      "evidence": "https://unpkg.com/flatbuffers@1.12.0/LICENSE.txt",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "aiofiles",
+      "version": "25.1.0",
+      "license": "Apache-2.0",
+      "raw": "Apache-2.0",
+      "evidence": "https://pypi.org/pypi/aiofiles/25.1.0/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "aiohappyeyeballs",
+      "version": "2.7.1",
+      "license": "PSF-2.0",
+      "raw": "PSF-2.0",
+      "evidence": "https://pypi.org/pypi/aiohappyeyeballs/2.7.1/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "aiohttp",
+      "version": "3.14.4",
+      "license": "Apache-2.0 AND MIT",
+      "raw": "Apache-2.0 AND MIT",
+      "evidence": "https://pypi.org/pypi/aiohttp/3.14.4/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "aiosignal",
+      "version": "1.4.0",
+      "license": "Apache-2.0",
+      "raw": "Apache 2.0",
+      "evidence": "https://pypi.org/pypi/aiosignal/1.4.0/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "altgraph",
+      "version": "0.17.5",
+      "license": "MIT",
+      "raw": "MIT",
+      "evidence": "https://pypi.org/pypi/altgraph/0.17.5/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "annotated-types",
+      "version": "0.7.0",
+      "license": "MIT",
+      "raw": "classifier: MIT License",
+      "evidence": "https://pypi.org/pypi/annotated-types/0.7.0/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "anthropic",
+      "version": "0.116.0",
+      "license": "MIT",
+      "raw": "MIT",
+      "evidence": "https://pypi.org/pypi/anthropic/0.116.0/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "anyio",
+      "version": "4.14.2",
+      "license": "MIT",
+      "raw": "MIT",
+      "evidence": "https://pypi.org/pypi/anyio/4.14.2/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "attrs",
+      "version": "26.1.0",
+      "license": "MIT",
+      "raw": "MIT",
+      "evidence": "https://pypi.org/pypi/attrs/26.1.0/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "certifi",
+      "version": "2026.10.23",
+      "license": "MPL-2.0",
+      "raw": "MPL-2.0",
+      "evidence": "https://pypi.org/pypi/certifi/2026.10.23/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "cffi",
+      "version": "2.1.0",
+      "license": "MIT-0",
+      "raw": "MIT-0",
+      "evidence": "https://pypi.org/pypi/cffi/2.1.0/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "charset-normalizer",
+      "version": "3.4.9",
+      "license": "MIT",
+      "raw": "MIT",
+      "evidence": "https://pypi.org/pypi/charset-normalizer/3.4.9/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "click",
+      "version": "8.4.2",
+      "license": "BSD-3-Clause",
+      "raw": "BSD-3-Clause",
+      "evidence": "https://pypi.org/pypi/click/8.4.2/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "colorama",
+      "version": "0.4.6",
+      "license": "BSD-3-Clause",
+      "raw": "classifier: BSD License",
+      "evidence": "https://pypi.org/pypi/colorama/0.4.6/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "cryptography",
+      "version": "50.0.0",
+      "license": "Apache-2.0 OR BSD-3-Clause",
+      "raw": "Apache-2.0 OR BSD-3-Clause",
+      "evidence": "https://pypi.org/pypi/cryptography/50.0.0/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "distro",
+      "version": "1.9.0",
+      "license": "Apache-2.0",
+      "raw": "Apache License, Version 2.0",
+      "evidence": "https://pypi.org/pypi/distro/1.9.0/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "docstring-parser",
+      "version": "0.18.0",
+      "license": "MIT",
+      "raw": "MIT",
+      "evidence": "https://pypi.org/pypi/docstring-parser/0.18.0/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "frozenlist",
+      "version": "1.8.0",
+      "license": "Apache-2.0",
+      "raw": "Apache-2.0",
+      "evidence": "https://pypi.org/pypi/frozenlist/1.8.0/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "h11",
+      "version": "0.16.0",
+      "license": "MIT",
+      "raw": "MIT",
+      "evidence": "https://pypi.org/pypi/h11/0.16.0/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "httpcore",
+      "version": "1.0.9",
+      "license": "BSD-3-Clause",
+      "raw": "BSD-3-Clause",
+      "evidence": "https://pypi.org/pypi/httpcore/1.0.9/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "httpx-sse",
+      "version": "0.4.3",
+      "license": "MIT",
+      "raw": "MIT",
+      "evidence": "https://pypi.org/pypi/httpx-sse/0.4.3/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "httpx",
+      "version": "0.28.1",
+      "license": "BSD-3-Clause",
+      "raw": "BSD-3-Clause",
+      "evidence": "https://pypi.org/pypi/httpx/0.28.1/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "idna",
+      "version": "3.18",
+      "license": "BSD-3-Clause",
+      "raw": "BSD-3-Clause",
+      "evidence": "https://pypi.org/pypi/idna/3.18/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "jiter",
+      "version": "0.16.0",
+      "license": "MIT",
+      "raw": "MIT",
+      "evidence": "https://pypi.org/pypi/jiter/0.16.0/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "json-repair",
+      "version": "0.61.4",
+      "license": "MIT",
+      "raw": "MIT",
+      "evidence": "https://pypi.org/pypi/json-repair/0.61.4/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "jsonschema-specifications",
+      "version": "2025.9.1",
+      "license": "MIT",
+      "raw": "MIT",
+      "evidence": "https://pypi.org/pypi/jsonschema-specifications/2025.9.1/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "jsonschema",
+      "version": "4.26.0",
+      "license": "MIT",
+      "raw": "MIT",
+      "evidence": "https://pypi.org/pypi/jsonschema/4.26.0/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "loguru",
+      "version": "0.7.3",
+      "license": "MIT",
+      "raw": "classifier: MIT License",
+      "evidence": "https://pypi.org/pypi/loguru/0.7.3/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "macholib",
+      "version": "1.16.4",
+      "license": "MIT",
+      "raw": "MIT",
+      "evidence": "https://pypi.org/pypi/macholib/1.16.4/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "mcp",
+      "version": "1.30.0",
+      "license": "MIT",
+      "raw": "MIT",
+      "evidence": "https://pypi.org/pypi/mcp/1.30.0/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "multidict",
+      "version": "6.9.1",
+      "license": "Apache-2.0",
+      "raw": "Apache License 2.0",
+      "evidence": "https://pypi.org/pypi/multidict/6.9.1/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "openai",
+      "version": "2.29.0",
+      "license": "Apache-2.0",
+      "raw": "Apache-2.0",
+      "evidence": "https://pypi.org/pypi/openai/2.29.0/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "packaging",
+      "version": "26.2",
+      "license": "Apache-2.0 OR BSD-2-Clause",
+      "raw": "Apache-2.0 OR BSD-2-Clause",
+      "evidence": "https://pypi.org/pypi/packaging/26.2/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "pefile",
+      "version": "2024.8.26",
+      "license": "MIT",
+      "raw": "MIT",
+      "evidence": "https://pypi.org/pypi/pefile/2024.8.26/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "pip",
+      "version": "26.2",
+      "license": "MIT",
+      "raw": "MIT",
+      "evidence": "https://pypi.org/pypi/pip/26.2/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "prompt-toolkit",
+      "version": "3.0.52",
+      "license": "BSD-3-Clause",
+      "raw": "classifier: BSD License",
+      "evidence": "https://pypi.org/pypi/prompt-toolkit/3.0.52/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "propcache",
+      "version": "0.5.2",
+      "license": "Apache-2.0",
+      "raw": "Apache-2.0",
+      "evidence": "https://pypi.org/pypi/propcache/0.5.2/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "pycparser",
+      "version": "3.0",
+      "license": "BSD-3-Clause",
+      "raw": "BSD-3-Clause",
+      "evidence": "https://pypi.org/pypi/pycparser/3.0/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "pydantic-core",
+      "version": "2.41.5",
+      "license": "MIT",
+      "raw": "MIT",
+      "evidence": "https://pypi.org/pypi/pydantic-core/2.41.5/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "pydantic-settings",
+      "version": "2.14.2",
+      "license": "MIT",
+      "raw": "MIT",
+      "evidence": "https://pypi.org/pypi/pydantic-settings/2.14.2/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "pydantic",
+      "version": "2.12.5",
+      "license": "MIT",
+      "raw": "MIT",
+      "evidence": "https://pypi.org/pypi/pydantic/2.12.5/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "pyinstaller-hooks-contrib",
+      "version": "2026.6",
+      "license": "Apache-2.0",
+      "raw": "classifier: Apache Software License",
+      "evidence": "https://pypi.org/pypi/pyinstaller-hooks-contrib/2026.6/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "pyinstaller",
+      "version": "6.21.0",
+      "license": "GPL-2.0-or-later",
+      "raw": "GPLv2-or-later with a special exception which allows to use PyInstaller to build and distribute non-free programs (including commercial ones)",
+      "evidence": "https://pypi.org/pypi/pyinstaller/6.21.0/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "pyjwt",
+      "version": "2.15.1",
+      "license": "MIT",
+      "raw": "MIT",
+      "evidence": "https://pypi.org/pypi/pyjwt/2.15.1/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "pypdf",
+      "version": "6.21.4",
+      "license": "BSD-3-Clause",
+      "raw": "BSD-3-Clause",
+      "evidence": "https://pypi.org/pypi/pypdf/6.21.4/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "python-dotenv",
+      "version": "1.2.2",
+      "license": "BSD-3-Clause",
+      "raw": "BSD-3-Clause",
+      "evidence": "https://pypi.org/pypi/python-dotenv/1.2.2/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "python-multipart",
+      "version": "0.0.32",
+      "license": "Apache-2.0",
+      "raw": "Apache-2.0",
+      "evidence": "https://pypi.org/pypi/python-multipart/0.0.32/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "pywin32-ctypes",
+      "version": "0.2.3",
+      "license": "BSD-3-Clause",
+      "raw": "BSD-3-Clause",
+      "evidence": "https://pypi.org/pypi/pywin32-ctypes/0.2.3/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "pywin32",
+      "version": "312",
+      "license": "PSF-2.0",
+      "raw": "PSF",
+      "evidence": "https://pypi.org/pypi/pywin32/312/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "pywinpty",
+      "version": "2.0.15",
+      "license": "MIT",
+      "raw": "MIT",
+      "evidence": "https://pypi.org/pypi/pywinpty/2.0.15/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "pyyaml",
+      "version": "6.0.3",
+      "license": "MIT",
+      "raw": "MIT",
+      "evidence": "https://pypi.org/pypi/pyyaml/6.0.3/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "referencing",
+      "version": "0.37.0",
+      "license": "MIT",
+      "raw": "MIT",
+      "evidence": "https://pypi.org/pypi/referencing/0.37.0/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "regex",
+      "version": "2026.7.10",
+      "license": "Apache-2.0 AND CNRI-Python",
+      "raw": "Apache-2.0 AND CNRI-Python",
+      "evidence": "https://pypi.org/pypi/regex/2026.7.10/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "requests",
+      "version": "2.34.2",
+      "license": "Apache-2.0",
+      "raw": "Apache-2.0",
+      "evidence": "https://pypi.org/pypi/requests/2.34.2/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "rpds-py",
+      "version": "2026.6.3",
+      "license": "MIT",
+      "raw": "MIT",
+      "evidence": "https://pypi.org/pypi/rpds-py/2026.6.3/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "setuptools",
+      "version": "84.2.1",
+      "license": "MIT",
+      "raw": "MIT",
+      "evidence": "https://pypi.org/pypi/setuptools/84.2.1/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "sniffio",
+      "version": "1.3.1",
+      "license": "MIT OR Apache-2.0",
+      "raw": "MIT OR Apache-2.0",
+      "evidence": "https://pypi.org/pypi/sniffio/1.3.1/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "sse-starlette",
+      "version": "3.4.5",
+      "license": "BSD-3-Clause",
+      "raw": "BSD-3-Clause",
+      "evidence": "https://pypi.org/pypi/sse-starlette/3.4.5/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "starlette",
+      "version": "1.3.1",
+      "license": "BSD-3-Clause",
+      "raw": "BSD-3-Clause",
+      "evidence": "https://pypi.org/pypi/starlette/1.3.1/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "tiktoken",
+      "version": "0.12.0",
+      "license": "MIT",
+      "raw": "MIT License\n        \n        Copyright (c) 2022 OpenAI, Shantanu Jain\n        \n        Permission is hereby granted, free of charge, to any person obtaining a copy\n        of this software and associated documentation files (the \"Software\"), to deal\n        in the Software without restriction, including without limitation the rights\n        to use, copy, modify, merge, publish, distribute, sublicense, and/or sell\n        copies of the Software, and to permit persons to whom the Software is\n        furnished to do so, subject to the following conditions:\n        \n        The above copyright notice and this permission notice shall be included in all\n        copies or substantial portions of the Software.\n        \n        THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\n        IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\n        FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\n        AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\n        LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\n        OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\n        SOFTWARE.",
+      "evidence": "https://pypi.org/pypi/tiktoken/0.12.0/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "tqdm",
+      "version": "4.68.4",
+      "license": "MPL-2.0 AND MIT",
+      "raw": "MPL-2.0 AND MIT",
+      "evidence": "https://pypi.org/pypi/tqdm/4.68.4/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "typing-extensions",
+      "version": "4.16.0",
+      "license": "PSF-2.0",
+      "raw": "PSF-2.0",
+      "evidence": "https://pypi.org/pypi/typing-extensions/4.16.0/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "typing-inspection",
+      "version": "0.4.2",
+      "license": "MIT",
+      "raw": "MIT",
+      "evidence": "https://pypi.org/pypi/typing-inspection/0.4.2/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "urllib3",
+      "version": "2.8.0",
+      "license": "MIT",
+      "raw": "MIT",
+      "evidence": "https://pypi.org/pypi/urllib3/2.8.0/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "uvicorn",
+      "version": "0.51.0",
+      "license": "BSD-3-Clause",
+      "raw": "BSD-3-Clause",
+      "evidence": "https://pypi.org/pypi/uvicorn/0.51.0/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "wcwidth",
+      "version": "0.8.2",
+      "license": "MIT",
+      "raw": "MIT",
+      "evidence": "https://pypi.org/pypi/wcwidth/0.8.2/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "win32-setctime",
+      "version": "1.2.0",
+      "license": "MIT",
+      "raw": "MIT license",
+      "evidence": "https://pypi.org/pypi/win32-setctime/1.2.0/json",
+      "retrieved": "2026-12-20"
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "yarl",
+      "version": "1.25.1",
+      "license": "Apache-2.0",
+      "raw": "Apache-2.0",
+      "evidence": "https://pypi.org/pypi/yarl/1.25.1/json",
+      "retrieved": "2026-12-20"
+    }
+  ]
+}

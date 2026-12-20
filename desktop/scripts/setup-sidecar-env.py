@@ -9,6 +9,10 @@ import subprocess
 import sys
 from pathlib import Path
 
+_SCRIPTS_ROOT = Path(__file__).resolve().parent
+if str(_SCRIPTS_ROOT) not in sys.path:
+    sys.path.insert(0, str(_SCRIPTS_ROOT))
+from harness_env import read_harness_env
 
 DESKTOP_ROOT = Path(__file__).resolve().parents[1]
 ENV_ROOT = DESKTOP_ROOT / "build" / "sidecar" / ".venv"
@@ -21,7 +25,7 @@ def _python_executable(environment: Path) -> Path:
 
 
 def _find_python312() -> Path:
-    configured = os.environ.get("DEEPCODE_SIDECAR_BOOTSTRAP_PYTHON")
+    configured = read_harness_env("DIRGHA_SIDECAR_BOOTSTRAP_PYTHON")
     if configured:
         return Path(configured).expanduser().resolve()
     candidate = shutil.which("python3.12")
@@ -53,7 +57,7 @@ def _find_python312() -> Path:
             return Path(resolved).resolve()
     raise RuntimeError(
         "Python 3.12 was not found. Install it or set "
-        "DEEPCODE_SIDECAR_BOOTSTRAP_PYTHON."
+        "DIRGHA_SIDECAR_BOOTSTRAP_PYTHON."
     )
 
 

@@ -10,6 +10,7 @@ import type {
   JsonObject,
   SettingsSnapshot,
 } from "../../../generated/app-server";
+import { SETTINGS_ANCHORS } from "../settingsAnchors";
 import styles from "../../management/ManagementWorkspace.module.css";
 
 type Verifier = "off" | "rule" | "reviewer";
@@ -49,7 +50,7 @@ export function GoalCheckingCard({
   const current = settings?.goal?.completionVerifier ?? "off";
   const selected = OPTIONS.find((option) => option.value === current) ?? OPTIONS[0];
   return (
-    <section className={styles.formCard}>
+    <section id={SETTINGS_ANCHORS.goalChecking} className={styles.formCard}>
       <header>
         <div>
           <h2>{t("settings.goalChecking.title", "Goal completion checks")}</h2>

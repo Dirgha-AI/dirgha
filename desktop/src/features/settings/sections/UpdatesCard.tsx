@@ -9,7 +9,12 @@ import type {
   DesktopUpdateInfo,
   DesktopUpdateProgress,
 } from "../../../rpc/contracts";
+import { SETTINGS_ANCHORS } from "../settingsAnchors";
 import styles from "../../management/ManagementWorkspace.module.css";
+import {
+  classifyUpdateError,
+  downloadPercent,
+} from "../updates/updateChannel";
 
 type UpdateState = "idle" | "checking" | "current" | "available" | "installing";
 
@@ -21,7 +26,7 @@ export function UpdatesCard({ runtime }: { runtime: ClientRuntime }) {
     useState<DesktopUpdateProgress | null>(null);
   const [updateError, setUpdateError] = useState<string | null>(null);
 
-  if (runtime.host?.updates === false) return <section className={styles.section}>
+  if (runtime.host?.updates === false) return <section id={SETTINGS_ANCHORS.updates} className={styles.section}>
     <h2>{t("settings.updates.serviceTitle", "Service updates")}</h2><p>{t("settings.updates.serviceBefore", "Update Dirgha on the service machine, then open a fresh link with")} <code>dirgha web</code>{t("settings.updates.serviceAfter", ". Reload this page after updating.")}</p>
   </section>;
 
@@ -36,7 +41,7 @@ export function UpdatesCard({ runtime }: { runtime: ClientRuntime }) {
       setUpdateState(update ? "available" : "current");
     } catch (cause) {
       setUpdateState("idle");
-      setUpdateError(cause instanceof Error ? cause.message : String(cause));
+      setUpdateError(classifyUpdateError(cause).message);
     }
   };
 
@@ -48,12 +53,12 @@ export function UpdatesCard({ runtime }: { runtime: ClientRuntime }) {
       await runtime.installUpdate(setUpdateProgress);
     } catch (cause) {
       setUpdateState("available");
-      setUpdateError(cause instanceof Error ? cause.message : String(cause));
+      setUpdateError(classifyUpdateError(cause).message);
     }
   };
 
   return (
-    <section className={styles.section}>
+    <section id={SETTINGS_ANCHORS.updates} className={styles.section}>
       <header className={styles.sectionHeader}>
         <div>
           <h2>{t("settings.updates.title", "Application updates")}</h2>
@@ -98,11 +103,8 @@ function updateProgressLabel(
 ): string {
   if (!progress || progress.phase === "started") return t("settings.updates.preparing", "Preparing…");
   if (progress.phase === "finished") return t("settings.updates.installing", "Installing…");
-  if (!progress.totalBytes) return t("settings.updates.downloading", "Downloading…");
-  const percentage = Math.min(
-    100,
-    Math.round((progress.downloadedBytes / progress.totalBytes) * 100),
-  );
+  const percentage = downloadPercent(progress);
+  if (percentage === null) return t("settings.updates.downloading", "Downloading…");
   return `${t("settings.updates.downloading", "Downloading…").replace("…", "")} ${percentage}%`;
 }
 

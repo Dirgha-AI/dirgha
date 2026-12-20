@@ -1,7 +1,10 @@
 mod agent_mailbox;
 mod diagnostics;
+mod extensions;
+mod lsp;
 mod science_runs;
 mod sidecar;
+mod sso;
 
 use agent_mailbox::run_agent_cli;
 use diagnostics::export_report;
@@ -156,6 +159,123 @@ async fn open_path(app: tauri::AppHandle, path: String) -> Result<(), BridgeErro
     })
 }
 
+/// The `extension_registry` bridge (DESK-22). One command, one action per
+/// call; see `extensions.rs` for the registry confinement and validation.
+#[tauri::command]
+async fn extension_registry(
+    app: tauri::AppHandle,
+    action: String,
+    source: Option<String>,
+    manifest: Option<Value>,
+    path: Option<String>,
+    extension_id: Option<String>,
+    enabled: Option<bool>,
+    acknowledged_capabilities: Option<Vec<String>>,
+) -> Result<Value, BridgeError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        extensions::dispatch(
+            &app,
+            &action,
+            source.as_deref(),
+            manifest.as_ref(),
+            path.as_deref(),
+            extension_id.as_deref(),
+            enabled,
+            acknowledged_capabilities,
+        )
+    })
+    .await
+    .map_err(|error| BridgeError::new("BRIDGE_TASK_FAILED", format!("extension registry task failed: {error}"), true))?
+}
+
+/// Spawn an allowlisted language server (argv-only, no shell). The renderer
+/// names a `(command, args)` pair; anything outside the table in `lsp.rs` is
+/// refused before a process is started.
+#[tauri::command]
+async fn lsp_spawn(
+    lsp: State<'_, Arc<lsp::LspHost>>,
+    command: String,
+    args: Vec<String>,
+    cwd: String,
+) -> Result<lsp::LspSpawned, BridgeError> {
+    let host = Arc::clone(lsp.inner());
+    tauri::async_runtime::spawn_blocking(move || host.spawn(command, args, cwd))
+        .await
+        .map_err(|error| BridgeError::new("BRIDGE_TASK_FAILED", format!("LSP spawn task failed: {error}"), true))?
+}
+
+#[tauri::command]
+async fn lsp_write(
+    lsp: State<'_, Arc<lsp::LspHost>>,
+    handle: u64,
+    data: String,
+) -> Result<(), BridgeError> {
+    let host = Arc::clone(lsp.inner());
+    tauri::async_runtime::spawn_blocking(move || host.write(handle, &data))
+        .await
+        .map_err(|error| BridgeError::new("BRIDGE_TASK_FAILED", format!("LSP write task failed: {error}"), true))?
+}
+
+#[tauri::command]
+async fn lsp_kill(
+    lsp: State<'_, Arc<lsp::LspHost>>,
+    handle: u64,
+) -> Result<(), BridgeError> {
+    let host = Arc::clone(lsp.inner());
+    tauri::async_runtime::spawn_blocking(move || host.kill(handle))
+        .await
+        .map_err(|error| BridgeError::new("BRIDGE_TASK_FAILED", format!("LSP kill task failed: {error}"), true))?
+}
+
+#[tauri::command]
+fn lsp_shutdown_all(lsp: State<'_, Arc<lsp::LspHost>>) {
+    lsp.kill_all();
+}
+
+/// Open the SSO authorization URL in the OS browser (DESK-28).
+#[tauri::command]
+async fn sso_open_external(app: tauri::AppHandle, url: String) -> Result<(), BridgeError> {
+    tauri::async_runtime::spawn_blocking(move || sso::open_external(&app, &url))
+        .await
+        .map_err(|error| BridgeError::new("BRIDGE_TASK_FAILED", format!("SSO open task failed: {error}"), true))?
+}
+
+#[tauri::command]
+async fn sso_listen(
+    broker: State<'_, Arc<sso::SsoBroker>>,
+    timeout_ms: Option<u64>,
+) -> Result<sso::SsoListenerInfo, BridgeError> {
+    let broker = Arc::clone(broker.inner());
+    let timeout = sso::effective_timeout(timeout_ms);
+    tauri::async_runtime::spawn_blocking(move || broker.listen(timeout))
+        .await
+        .map_err(|error| BridgeError::new("BRIDGE_TASK_FAILED", format!("SSO listen task failed: {error}"), true))?
+}
+
+#[tauri::command]
+async fn sso_wait(
+    broker: State<'_, Arc<sso::SsoBroker>>,
+    handle: u64,
+    timeout_ms: Option<u64>,
+) -> Result<String, BridgeError> {
+    let broker = Arc::clone(broker.inner());
+    let timeout = sso::effective_timeout(timeout_ms);
+    tauri::async_runtime::spawn_blocking(move || broker.wait(handle, timeout))
+        .await
+        .map_err(|error| BridgeError::new("BRIDGE_TASK_FAILED", format!("SSO wait task failed: {error}"), true))?
+}
+
+#[tauri::command]
+async fn sso_cancel(
+    broker: State<'_, Arc<sso::SsoBroker>>,
+    handle: u64,
+) -> Result<(), BridgeError> {
+    let broker = Arc::clone(broker.inner());
+    tauri::async_runtime::spawn_blocking(move || broker.cancel(handle))
+        .await
+        .map_err(|error| BridgeError::new("BRIDGE_TASK_FAILED", format!("SSO cancel task failed: {error}"), true))?
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
@@ -173,11 +293,33 @@ pub fn run() {
             sidecar_status,
             sidecar_restart,
             export_diagnostics,
-            open_path
+            open_path,
+            extension_registry,
+            lsp_spawn,
+            lsp_write,
+            lsp_kill,
+            lsp_shutdown_all,
+            sso_open_external,
+            sso_listen,
+            sso_wait,
+            sso_cancel
         ])
         .setup(|app| {
             let bridge = Arc::new(RpcBridge::new(app.handle().clone()));
             app.manage(Arc::clone(&bridge));
+            let lsp = Arc::new(lsp::LspHost::new(app.handle().clone()));
+            app.manage(Arc::clone(&lsp));
+            app.manage(Arc::new(sso::SsoBroker::new()));
+            // Reap language servers when the main window closes (an app may
+            // keep running with other windows open).
+            if let Some(window) = app.get_webview_window("main") {
+                let lsp = Arc::clone(&lsp);
+                window.on_window_event(move |event| {
+                    if matches!(event, tauri::WindowEvent::Destroyed) {
+                        lsp.kill_all();
+                    }
+                });
+            }
             tauri::async_runtime::spawn_blocking(move || {
                 if let Err(error) = bridge.start() {
                     eprintln!("failed to start DeepCode App Server: {error}");
@@ -192,6 +334,9 @@ pub fn run() {
         if matches!(event, tauri::RunEvent::Exit) {
             if let Some(bridge) = app_handle.try_state::<Arc<RpcBridge>>() {
                 bridge.shutdown();
+            }
+            if let Some(lsp) = app_handle.try_state::<Arc<lsp::LspHost>>() {
+                lsp.kill_all();
             }
         }
     });
