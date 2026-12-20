@@ -69,6 +69,9 @@ export interface SlashContext {
   getRoleModels?(): RoleModelMap;
   /** Model used for background summaries (e.g. branch summarisation). */
   getSummaryModel(): string;
+
+  /** Queue a prompt to run as the next agent turn (custom commands). */
+  submitPrompt?(prompt: string): void;
 }
 
 export type SlashHandler = (
@@ -232,4 +235,8 @@ export async function registerBuiltinSlashCommands(
       }
     }
   }
+  // User-defined commands from .dirgha/commands/ register last so they can
+  // never shadow a built-in; conflicts surface through /commands.
+  const { registerCustomSlashCommands } = await import("./slash/custom.js");
+  await registerCustomSlashCommands(registry);
 }

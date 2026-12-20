@@ -28,6 +28,17 @@
   stack ordering, empty and offline states. See
   `docs/release/desktop-worktree-lanes.md`.
 
+- **Desktop extensions manager (DESK-22):** a new Extensions destination lists
+  installed extensions with name, version, enable toggle and update
+  availability; installs from a local `dirgha.extension/1` manifest (file or
+  pasted JSON) or a host-picked package; enables, disables, updates and removes
+  with confirmation. Enabling always opens a consent dialog for the manifest's
+  declared capabilities, and the acknowledged list travels with the request so
+  the host can refuse a mismatch. The page is backed by an injectable
+  `ExtensionRegistryClient`: with no native bridge or registry it fails closed,
+  shows the reason and disables the controls. The renderer never installs,
+  imports or executes extension code.
+
 - CLI project knowledge surfaces under `<repo>/.dirgha/`:
   - `dirgha wiki build [--json]` writes a deterministic `.dirgha/wiki/`
     module map, architecture summary (entry points + static import edges),
@@ -963,6 +974,60 @@ Permission-rule and mode-enforcement hardening slice.
   git/release command allowlist that rejects tag/push/publish/deploy
   without approval. Never auto-tags, pushes, publishes or deploys.
   See `docs/RELEASE-CAPTAIN.md`.
+## [Unreleased] - 2026-12-20
+
+### Added
+
+- **Session tree view:** `dirgha sessions tree` (plus `--json`) and
+  `/session tree` render the parent/child lineage persisted in session JSONL
+  by fork/branch, with branch glyphs, derived status, age, message counts,
+  token totals and cost. Ordering is deterministic (creation time, then id);
+  missing parents are flagged `orphan` and parent cycles are cut and flagged
+  `cycle`. `dirgha sessions jump <#n|id|prefix>` and `/session jump` resolve a
+  tree entry (exact id, unambiguous prefix or 1-based index).
+- **Export matrix:** `dirgha sessions export` writes a bundle with raw JSONL
+  (byte-for-byte), a self-contained escaped HTML transcript (tool calls,
+  results and thinking folded with native `<details>`; no scripts or external
+  assets) and a manifest for single, subtree or all selections. Single
+  sessions can stream to stdout as `html`, `jsonl` or the native `json`.
+- **Manifest fidelity + verification:** per-file SHA-256 and a canonical
+  entry-stream hash (`entriesSha256`) assert that JSONL export -> import
+  reproduces identical state; `dirgha sessions verify <dir|file>` checks
+  sizes, hashes, entry counts and the canonical entry hash.
+- **Share bundle:** `dirgha sessions share` writes one local JSON file
+  embedding the HTML, JSONL and hashed manifest for handoff to another
+  machine. Upload/distribution stays owner-gated infrastructure; the command
+  performs no network I/O.
+- `import-session` now accepts raw JSONL in addition to native JSON exports.
+
+### Verified
+
+- Targeted vitest: session tree (lineage chains, deterministic ordering,
+  orphan/cycle handling, reference resolution, subtree order), export matrix
+  (HTML escaping of hostile content, no script/attribute injection,
+  JSONL round-trip through the import parser and store, subtree/all selection,
+  manifest tamper detection, share-file verification, byte determinism),
+  `sessions` subcommand end-to-end, `/session tree|jump`, lazy manifest and
+  completion drift guards, session store suite.
+- Root `tsc --noEmit -p tsconfig.json` clean.
+
+## [Unreleased]
+
+### Added
+
+- Markdown-defined custom agents (`.dirgha/agents/*.md`,
+  `~/.dirgha/agents/*.md`) with frontmatter for name, description, model and
+  tool allow/deny policy. Tool access is deny-by-default; unknown tool names
+  and malformed files are refused with file-scoped errors. `/agents` lists and
+  manages them, `/agent <name> <task>` runs one in the foreground.
+- Markdown/TOML custom slash commands (`.dirgha/commands/`) with argument
+  substitution (`$ARGUMENTS`, `$1`..`$9`, `$name`, `{{name}}`), registered
+  into slash discovery and listed by `/commands`.
+- Background/parallel agent runs with `/agents spawn`, a `/agents status`
+  dashboard (state, tokens, last output line, attach/stop) and the
+  `dirgha agents status|list|commands|stop|validate` verbs. Write-capable
+  runs are isolated in git worktrees; each run enforces its definition's tool
+  policy through a scoped registry.
 
 ## [2.2.3] - 2026-12-19
 

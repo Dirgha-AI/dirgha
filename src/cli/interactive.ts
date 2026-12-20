@@ -402,6 +402,13 @@ export async function runInteractive(opts: InteractiveOptions): Promise<void> {
           roleModels: opts.config.roleModels,
           stepStats,
           summaryModel: opts.config.summaryModel,
+          submit: (prompt: string) => {
+            // Queue as the next turn instead of recursing into handleLine
+            // while this dispatch is still on the stack.
+            setImmediate(() => {
+              if (!(rl as { closed?: boolean }).closed) void handleLine(prompt);
+            });
+          },
           compactHistory,
         });
         try {
@@ -591,6 +598,7 @@ interface SlashCtxArgs {
   roleModels?: import("../intelligence/role-models.js").RoleModelMap;
   stepStats: { steps: number; unknownCostSteps: number };
   summaryModel: string;
+  submit: (prompt: string) => void;
   compactHistory: () => Promise<string>;
 }
 
@@ -624,6 +632,8 @@ function buildSlashCtx(a: SlashCtxArgs): SlashContext {
         "  /compact           Manually compact history",
         "  /clear             Clear transcript (keeps session on disk)",
         "  /session list      List saved sessions",
+        "  /session tree      Show the session lineage tree",
+        "  /session jump <n|id>  Load a session from the tree",
         "  /session load <id> Load a session",
         "  /session branch <name>  Branch current session with a summary",
         "  /skills            List skills available for this turn",
@@ -761,6 +771,9 @@ function buildSlashCtx(a: SlashCtxArgs): SlashContext {
     },
     getSummaryModel(): string {
       return a.summaryModel;
+    },
+    submitPrompt(prompt: string): void {
+      a.submit(prompt);
     },
     requestKey(keyName: string): void {
       process.stdout.write(
