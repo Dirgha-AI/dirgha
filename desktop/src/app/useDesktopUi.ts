@@ -13,6 +13,7 @@ export type DesktopDestination =
   | "agents"
   | "science"
   | "control-plane"
+  | "enterprise"
   | "evidence"
   | "issues"
   | "lanes";

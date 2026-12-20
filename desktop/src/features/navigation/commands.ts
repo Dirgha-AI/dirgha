@@ -105,6 +105,7 @@ const DESTINATIONS: readonly {
   { id: "agents", labelKey: "sidebar.agents", label: "Agents", keywords: ["avatars", "teams", "inbox"] },
   { id: "science", labelKey: "sidebar.science", label: "Science", keywords: ["workbench", "runs"] },
   { id: "control-plane", labelKey: "sidebar.controlPlane", label: "Control Plane", keywords: ["workspace", "api"] },
+  { id: "enterprise", labelKey: "sidebar.enterprise", label: "Enterprise", keywords: ["identity", "policy", "members", "billing", "audit"] },
   { id: "evidence", labelKey: "sidebar.evidence", label: "Evidence", keywords: ["receipts", "bundles"] },
   { id: "issues", labelKey: "sidebar.issues", label: "Issues", keywords: ["findings"] },
 ];

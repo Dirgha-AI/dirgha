@@ -1,6 +1,7 @@
 import {
   ChevronRight,
   Cable,
+  Building2,
   FlaskConical,
   Folder,
   FolderClock,
@@ -352,6 +353,14 @@ export function DesktopSidebar({
         >
           <ShieldCheck size={16} />
           {t("sidebar.controlPlane", "Control plane")}
+        </button>
+        <button
+          type="button"
+          data-active={destination === "enterprise"}
+          onClick={() => onDestination("enterprise")}
+        >
+          <Building2 size={16} />
+          {t("sidebar.enterprise", "Enterprise")}
         </button>
         <button
           type="button"
