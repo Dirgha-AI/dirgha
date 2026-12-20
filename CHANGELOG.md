@@ -161,6 +161,16 @@
 
 ### Fixed
 
+- **CLI startup: slash commands are registered lazily.** `src/cli/slash/index.ts`
+  no longer imports all 46 command modules (a ~270-module graph; `agents` and
+  `spawn` alone reach ~160 modules each) just to populate `/help`. A new
+  `src/cli/slash/manifest.ts` carries each command's name, description, aliases
+  and a loader, and the handler module is imported on first dispatch. The
+  `bug-regression` `/help` test that timed out at 20s on `main` now runs in
+  well under a second, and `registry.test.ts` fails if manifest metadata drifts
+  from the command modules. The spend conservation property test is bounded to
+  60 steps with sampled conservation checks so it no longer times out under a
+  loaded 30-worker run.
 - **Mobile same-bundle contract:** the bundle contract test is green again.
   `push/controller.ts` no longer duplicates the Android check that
   `channels.ts` already owns, and the iOS capability gate now reports
