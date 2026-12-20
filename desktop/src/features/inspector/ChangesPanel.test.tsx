@@ -116,7 +116,7 @@ function fileContent(path: string, truncated = false): FileContent {
 function workbench(
   overrides: Partial<CodeWorkbenchController> = {},
 ): CodeWorkbenchController {
-  return {
+  const controller: CodeWorkbenchController = {
     entries: [],
     entriesTruncated: false,
     git: {
@@ -131,15 +131,21 @@ function workbench(
     diffs: [fileA, fileB],
     tests: [],
     lastTestRun: null,
+    tabs: [],
+    activePath: null,
     file: null,
     draft: "",
+    activeTab: null,
     loading: false,
     error: null,
     gitError: null,
     testError: null,
     refresh: vi.fn(async () => undefined),
     openFile: vi.fn(async () => undefined),
+    selectTab: vi.fn(),
+    closeTab: vi.fn(),
     setDraft: vi.fn(),
+    revertDraft: vi.fn(),
     saveFile: vi.fn(async () => undefined),
     runTest: vi.fn(async () => undefined),
     discardChange: vi.fn(async () => undefined),
@@ -147,8 +153,8 @@ function workbench(
     readFileForContext: vi.fn(async (path: string) => fileContent(path)),
     createWorktree: vi.fn(async () => undefined),
     resolveWorktree: vi.fn(async () => undefined),
-    ...overrides,
   };
+  return Object.assign(controller, overrides);
 }
 
 function renderPanel(

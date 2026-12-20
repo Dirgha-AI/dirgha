@@ -16,6 +16,7 @@ import type {
   DesktopSidePaneTab,
 } from "../../app/useDesktopUi";
 import type { ClientRuntime } from "../../rpc/contracts";
+import { confirmAction } from "../../platform/confirmAction";
 import { InspectorView } from "../inspector/Inspector";
 import type { NextEditConfig } from "../nextEdit/useNextEdit";
 import { useCodeWorkbench } from "../workbench/useCodeWorkbench";
@@ -145,7 +146,7 @@ export function SidePane({
     [workbench.entries, zoomPath],
   );
 
-const openFile = async (path: string): Promise<boolean> => {
+  const openFile = async (path: string): Promise<boolean> => {
     if (dirty && workbench.file?.path === path) return true;
     if (
       dirty &&
