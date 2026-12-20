@@ -1,0 +1,8 @@
+CHANGELOG.md
+desktop/src/e2e/automationsWikiJourney.test.tsx
+desktop/src/e2e/extensionsJourney.test.tsx
+desktop/src/e2e/lanesJourney.test.tsx
+desktop/src/e2e/scopeIdentityJourney.test.tsx
+desktop/src/e2e/shellHarness.ts
+desktop/src/e2e/shellRuntime.ts
+desktop/src/e2e/telemetryJourney.test.tsx

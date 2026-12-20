@@ -1,0 +1,59 @@
+[36mvite v8.4.0 [32mbuilding client environment for production...[36m[39m
+transforming...
+Γ£ô 3113 modules transformed.
+rendering chunks...
+computing gzip size...
+evidence/lean/tmp-map/index.html                                        0.37 kB Γöé gzip:   0.25 kB
+evidence/lean/tmp-map/assets/robot-aTY9e0LG.png                         7.43 kB
+evidence/lean/tmp-map/assets/google-sans-code-latin-DhKOxK6V.woff2     34.94 kB
+evidence/lean/tmp-map/assets/google-sans-flex-latin-CFz2m1zz.woff2     51.08 kB
+evidence/lean/tmp-map/assets/editor.worker-DWu0G2EZ.js                281.08 kB
+evidence/lean/tmp-map/assets/webMain-_kpcxMMH.css                       2.05 kB Γöé gzip:   0.71 kB
+evidence/lean/tmp-map/assets/xterm-BrP-ENHg.css                         3.93 kB Γöé gzip:   1.01 kB
+evidence/lean/tmp-map/assets/WorkflowComposer-Bpp_F2Cg.css              4.54 kB Γöé gzip:   1.32 kB
+evidence/lean/tmp-map/assets/HandoffDialog-Dgb2vAvl.css                 5.46 kB Γöé gzip:   1.44 kB
+evidence/lean/tmp-map/assets/SettingsDialog-C7mAy71m.css                6.70 kB Γöé gzip:   1.63 kB
+evidence/lean/tmp-map/assets/LanesPage-DI7ZyDKT.css                     6.81 kB Γöé gzip:   1.52 kB
+evidence/lean/tmp-map/assets/NotificationInboxPage-DYhwwVhx.css         7.75 kB Γöé gzip:   1.76 kB
+evidence/lean/tmp-map/assets/SidePane-BINyLYZ_.css                     38.37 kB Γöé gzip:   7.02 kB
+evidence/lean/tmp-map/assets/ManagementWorkspace-CRZSQLND.css          68.25 kB Γöé gzip:  10.74 kB
+evidence/lean/tmp-map/assets/LocalMonacoEditor-CJEeZjoM.css            74.22 kB Γöé gzip:  11.68 kB
+evidence/lean/tmp-map/assets/tokens-CI2cEWLe.css                      227.11 kB Γöé gzip:  36.06 kB
+evidence/lean/tmp-map/assets/dist-js-CPgvUxde.js                        0.23 kB Γöé gzip:   0.19 kB Γöé map:     1.40 kB
+evidence/lean/tmp-map/assets/upload-BOu0HMQc.js                         0.29 kB Γöé gzip:   0.25 kB Γöé map:     1.01 kB
+evidence/lean/tmp-map/assets/file-text-DkGjUws-.js                      0.37 kB Γöé gzip:   0.25 kB Γöé map:     1.19 kB
+evidence/lean/tmp-map/assets/shield-question-DZCWDkWs.js                0.42 kB Γöé gzip:   0.31 kB Γöé map:     1.18 kB
+evidence/lean/tmp-map/assets/javascript-CpQOWqRE.js                     0.73 kB Γöé gzip:   0.45 kB Γöé map:     3.18 kB
+evidence/lean/tmp-map/assets/ini-CATmb0Ap.js                            1.00 kB Γöé gzip:   0.52 kB Γöé map:     3.48 kB
+evidence/lean/tmp-map/assets/dist-js-CnFOL2jI.js                        1.16 kB Γöé gzip:   0.56 kB Γöé map:     8.54 kB
+evidence/lean/tmp-map/assets/addon-fit-CxfUA1Dy.js                      1.25 kB Γöé gzip:   0.53 kB Γöé map:     3.40 kB
+evidence/lean/tmp-map/assets/desktopMain-DzEEVr33.js                    2.72 kB Γöé gzip:   1.33 kB Γöé map:    12.40 kB
+evidence/lean/tmp-map/assets/index-CoRSvy-K.js                          2.95 kB Γöé gzip:   1.45 kB Γöé map:     0.79 kB
+evidence/lean/tmp-map/assets/markdown-CL6Qwr70.js                       3.68 kB Γöé gzip:   1.39 kB Γöé map:    10.94 kB
+evidence/lean/tmp-map/assets/rust-C3TCthqy.js                           3.70 kB Γöé gzip:   1.84 kB Γöé map:    13.20 kB
+evidence/lean/tmp-map/assets/python-D0BoDINX.js                         3.87 kB Γöé gzip:   1.66 kB Γöé map:    14.21 kB
+evidence/lean/tmp-map/assets/yaml-Cj3dGvai.js                           3.95 kB Γöé gzip:   1.53 kB Γöé map:    11.45 kB
+evidence/lean/tmp-map/assets/IssuesPage-CEz3MevC.js                     4.28 kB Γöé gzip:   1.63 kB Γöé map:    14.94 kB
+evidence/lean/tmp-map/assets/css-CSu095gB.js                            4.40 kB Γöé gzip:   1.37 kB Γöé map:    11.23 kB
+evidence/lean/tmp-map/assets/webviewWindow-CdMHim97.js                  4.76 kB Γöé gzip:   1.42 kB Γöé map:    44.27 kB
+evidence/lean/tmp-map/assets/html-xsEUQBy3.js                           4.94 kB Γöé gzip:   1.39 kB Γöé map:    14.49 kB
+evidence/lean/tmp-map/assets/webMain-CXXQuDvD.js                        5.07 kB Γöé gzip:   2.17 kB Γöé map:    19.48 kB
+evidence/lean/tmp-map/assets/typescript-kU-WCha_.js                     5.12 kB Γöé gzip:   2.17 kB Γöé map:    16.12 kB
+evidence/lean/tmp-map/assets/WorkflowComposer-D1AKAXoI.js               6.10 kB Γöé gzip:   2.28 kB Γöé map:    18.95 kB
+evidence/lean/tmp-map/assets/LanesPage-DvYAJoD9.js                     13.29 kB Γöé gzip:   4.29 kB Γöé map:    43.41 kB
+evidence/lean/tmp-map/assets/NotificationInboxPage-B75eEIaO.js         13.57 kB Γöé gzip:   4.32 kB Γöé map:    50.14 kB
+evidence/lean/tmp-map/assets/window-DtgEBizh.js                        13.57 kB Γöé gzip:   3.29 kB Γöé map:   124.66 kB
+evidence/lean/tmp-map/assets/SettingsDialog-BgEOyOU2.js                21.17 kB Γöé gzip:   6.88 kB Γöé map:    66.10 kB
+evidence/lean/tmp-map/assets/HandoffDialog-Cjve6dCv.js                 23.63 kB Γöé gzip:   7.77 kB Γöé map:    88.86 kB
+evidence/lean/tmp-map/assets/SidePane-DSkG3W6y.js                     229.87 kB Γöé gzip:  70.14 kB Γöé map:   929.59 kB
+evidence/lean/tmp-map/assets/xterm-5JeTYoGi.js                        330.76 kB Γöé gzip:  82.86 kB Γöé map:   693.65 kB
+evidence/lean/tmp-map/assets/ManagementWorkspace-DG4o-AIY.js          346.43 kB Γöé gzip:  86.23 kB Γöé map: 1,131.26 kB
+evidence/lean/tmp-map/assets/tokens-CzXBbRNY.js                     1,251.82 kB Γöé gzip: 375.96 kB Γöé map: 5,075.47 kB
+evidence/lean/tmp-map/assets/LocalMonacoEditor-CccrJoXT.js          2,522.73 kB Γöé gzip: 647.39 kB Γöé map: 9,938.09 kB
+
+[plugin builtin:vite-reporter] 
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+[32mΓ£ô built in 9.65s[39m

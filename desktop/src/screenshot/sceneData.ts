@@ -25,6 +25,7 @@ export const SCREENSHOT_SCENES = [
   "artifacts",
   "notifications",
   "settings-updates",
+  "settings-search",
   "enterprise-control-plane",
   "enterprise-evidence",
 ] as const;

@@ -1,0 +1,16 @@
+"Warning: " 1 LocalMonacoEditor-C-YzsxWP.js
+"127.0.0.1" 3 ManagementWorkspace-2KcZiLiT.js, SidePane-Ap3oO5NN.js, tokens-BFX1f7TU.js
+"componentStack" 1 tokens-BFX1f7TU.js
+"WARNING:" 1 xterm-2Ri7-2Zo.js
+
+all dist files: 49
+map files: 0 ts/tsx: 0 json: 0
+non-asset files: [
+  'dist/index.html',
+  'dist/licenses/OFL-Google-Sans-Code.txt',
+  'dist/licenses/OFL-Google-Sans-Flex.txt'
+]
+marker "ZH_CN" in tokens: false also in: (no other chunk)
+marker "prism-react-renderer" in tokens: false also in: (no other chunk)
+marker "react-stack-bottom-frame" in tokens: false also in: (no other chunk)
+marker "functions are not valid as a React child" in tokens: false also in: (no other chunk)

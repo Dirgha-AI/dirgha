@@ -232,6 +232,9 @@ export function SettingsDialog({
 
   // Scroll/focus/highlight the landed card, or the content top for a
   // section-level result. Highlight stays until the next navigation.
+  // A card can mount after this effect runs (some cards load their own
+  // state first, like Savvy's CLI preference), so a missing target is
+  // watched until it appears instead of being silently dropped.
   useEffect(() => {
     const root = contentRef.current;
     if (!root) return;
@@ -247,18 +250,28 @@ export function SettingsDialog({
       }
       return;
     }
+    const reveal = (target: HTMLElement) => {
+      target.setAttribute("data-settings-highlight", "true");
+      if (navigationTick > 0) {
+        if (typeof target.scrollIntoView === "function") {
+          target.scrollIntoView({ block: "start", behavior: "smooth" });
+        }
+        target.focus({ preventScroll: true });
+      }
+    };
     const target = root.querySelector<HTMLElement>(`#${targetAnchor}`);
-    if (!target) {
-      if (navigationTick > 0) root.focus({ preventScroll: true });
+    if (target) {
+      reveal(target);
       return;
     }
-    target.setAttribute("data-settings-highlight", "true");
-    if (navigationTick > 0) {
-      if (typeof target.scrollIntoView === "function") {
-        target.scrollIntoView({ block: "start", behavior: "smooth" });
-      }
-      target.focus({ preventScroll: true });
-    }
+    const observer = new MutationObserver(() => {
+      const landed = root.querySelector<HTMLElement>(`#${targetAnchor}`);
+      if (!landed) return;
+      observer.disconnect();
+      reveal(landed);
+    });
+    observer.observe(root, { childList: true, subtree: true });
+    return () => observer.disconnect();
   }, [activeId, targetAnchor, navigationTick]);
 
   // `/` focuses search unless the user is already typing in a control;

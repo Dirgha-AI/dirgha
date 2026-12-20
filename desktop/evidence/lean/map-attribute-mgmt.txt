@@ -1,0 +1,14 @@
+
+=== ManagementWorkspace-DG4o-AIY.js mappedBytes=334796 fileBytes=346439
+     112507 33.6%  src/features/agents
+      42256 12.6%  src/features/controlplane
+      31303 9.3%  src/features/enterprise
+      30949 9.2%  src/features/automations
+      28733 8.6%  src/features/extensions
+      22129 6.6%  src/features/science
+      21473 6.4%  src/features/mcp
+      15923 4.8%  src/features/tasks
+      14363 4.3%  src/features/evidence
+      10652 3.2%  src/features/wiki
+       3648 1.1%  lucide-react
+        860 0.3%  src/features/management

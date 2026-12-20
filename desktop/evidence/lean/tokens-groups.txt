@@ -1,0 +1,36 @@
+
+React runtime (react + react-dom + scheduler): 189140 raw, est gz 0 raw
+  est gz 56.1 KB (pro-rata)
+
+i18n runtime (i18next + react-i18next): 47483 raw, est gz 0 raw
+  est gz 14.1 KB (pro-rata)
+
+markdown stack (react-markdown+remark-gfm+micromark+mdast+hast+unified+vfile+property-information+... ): 153332 raw, est gz 0 raw
+  est gz 45.5 KB (pro-rata)
+
+radix-ui packages: 36923 raw, est gz 0 raw
+  est gz 11.0 KB (pro-rata)
+  @radix-ui/utils:7805, @radix-ui/react-dismissable-layer:6923, @radix-ui/react-focus-scope:5530, @radix-ui/react-dialog:4449, @radix-ui/react-presence:2865, @radix-ui/react-slot:2277, @radix-ui/react-context:1691, @radix-ui/react-portal:1333, @radix-ui/react-use-controllable-state:1237, @radix-ui/react-focus-guards:767, @radix-ui/react-primitive:519, @radix-ui/react-compose-refs:471, @radix-ui/react-use-effect-event:397, @radix-ui/react-id:328, @radix-ui/react-use-callback-ref:278, @radix-ui/react-use-layout-effect:53
+
+lucide-react: 25338 raw, est gz 0 raw
+  est gz 7.5 KB (pro-rata)
+
+prism-react-renderer: 84990 raw, est gz 0 raw
+  est gz 25.2 KB (pro-rata)
+
+cmdk: 11200 raw, est gz 0 raw
+  est gz 3.3 KB (pro-rata)
+
+jsonc-parser: 10297 raw, est gz 0 raw
+  est gz 3.1 KB (pro-rata)
+
+@tauri-apps: 3921 raw, est gz 0 raw
+  est gz 1.2 KB (pro-rata)
+
+src/app (all app code incl i18n.ts separate): 188119 raw, est gz 0 raw
+  est gz 55.8 KB (pro-rata)
+
+src/features/settings: 93925 raw, est gz 0 raw
+  est gz 27.9 KB (pro-rata)
+
+total src raw 651197 total node_modules raw 574239 sum 1225436 mapped 1225436
