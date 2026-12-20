@@ -36,6 +36,14 @@
   via options or `DIRGHA_TENANT_BUDGETS` / `DIRGHA_MODEL_PRICES`; the proxy
   records usage for completed non-streaming responses and metering-only entries
   (unknown token counts) for streaming.
+- **Desktop shell integration journeys:** added five end-to-end jsdom journeys
+  under `desktop/src/e2e/` that drive the real `<App>` shell and routing over
+  fake app-server/control-plane/native-host clients: scope → identity → local
+  sign-out, extension manifest install → capability prompt → enable/disable,
+  worktree lanes → session switch → nested session tree, automation create/run
+  → repo wiki read, and telemetry opt-in/preview/opt-out → handoff export/import
+  → continuation Session. Widths vary across 320/768/1440px. The SSO journey is
+  left out until its sign-in panel is mounted in the shell.
 
 ### Changed
 
