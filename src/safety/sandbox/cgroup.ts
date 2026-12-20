@@ -125,6 +125,12 @@ export function createCgroupLease(
         join(dir, 'memory.max'),
         String(Math.max(1, Math.floor(memoryMaxMb)) * 1024 * 1024),
       );
+      // Do not let the workload escape the memory cap by swapping.
+      try {
+        writeFileSync(join(dir, 'memory.swap.max'), '0');
+      } catch {
+        /* swap controller may be unavailable; memory.max still applies */
+      }
     }
     let destroyed = false;
     return {

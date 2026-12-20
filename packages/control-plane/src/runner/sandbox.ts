@@ -13,6 +13,11 @@
  * Policy: explicit option > DIRGHA_SANDBOX_MODE/DIRGHA_SANDBOX_NETWORK >
  * default "off" (developer profile, unchanged direct spawn). Strict always
  * denies network; auto denies network unless explicitly opted in.
+ *
+ * Filesystem containment starts from an empty tmpfs root with only a minimal
+ * read-only runtime (`/usr`, `/bin`, `/lib`, `/lib64`, `/etc/ld.so.cache`,
+ * `/etc/alternatives`) plus private `/tmp`, `/proc` and `/dev`; host paths
+ * such as `/etc/passwd`, `/root`, `/sys` and host `/tmp` are absent.
  */
 
 import { spawn, spawnSync } from "node:child_process";
@@ -312,6 +317,11 @@ function createCgroupLease(
         join(dir, "memory.max"),
         String(Math.max(1, Math.floor(limits.memoryMaxMb)) * 1024 * 1024),
       );
+      try {
+        writeFileSync(join(dir, "memory.swap.max"), "0");
+      } catch {
+        /* swap controller may be unavailable; memory.max still applies */
+      }
     }
     let destroyed = false;
     return {
@@ -435,17 +445,38 @@ export class BwrapRunnerSandbox implements RunnerSandboxAdapter {
       const args = [
         "--die-with-parent",
         "--new-session",
-        "--ro-bind", "/", "/",
+        "--cap-drop", "ALL",
+        "--tmpfs", "/",
+        "--ro-bind", "/usr", "/usr",
+        "--ro-bind-try", "/bin", "/bin",
+        "--ro-bind-try", "/lib", "/lib",
+        "--ro-bind-try", "/lib64", "/lib64",
+        "--dir", "/etc",
+        "--ro-bind-try", "/etc/ld.so.cache", "/etc/ld.so.cache",
+        "--ro-bind-try", "/etc/alternatives", "/etc/alternatives",
+      ];
+      if (opts.networkAllowed) {
+        args.push(
+          "--ro-bind-try", "/etc/resolv.conf", "/etc/resolv.conf",
+          "--ro-bind-try", "/etc/hosts", "/etc/hosts",
+          "--ro-bind-try", "/etc/nsswitch.conf", "/etc/nsswitch.conf",
+          "--ro-bind-try", "/etc/ssl/certs", "/etc/ssl/certs",
+        );
+      }
+      args.push(
         "--proc", "/proc",
         "--dev", "/dev",
         "--tmpfs", "/tmp",
         cwdWritable ? "--bind" : "--ro-bind", opts.cwd, opts.cwd,
         "--chdir", opts.cwd,
-      ];
+      );
       for (const path of writable) {
         if (path === opts.cwd) continue;
         args.push("--bind", path, path);
       }
+      // Freeze the root mount read-only after creating bind destinations so
+      // the ephemeral root directories cannot be written either.
+      args.push("--remount-ro", "/");
       if (!opts.networkAllowed) args.push("--unshare-net");
       args.push("--unshare-ipc", "--unshare-pid", "--unshare-uts", "--unshare-cgroup-try");
       if (seccompChildFd !== undefined) args.push("--seccomp", String(seccompChildFd));
@@ -490,7 +521,25 @@ export class BwrapRunnerSandbox implements RunnerSandboxAdapter {
 
       let child: ReturnType<typeof spawn>;
       try {
-        child = spawn(BWRAP_BINARY, args, {
+        let file: string = BWRAP_BINARY;
+        let spawnArgs = args;
+        if (lease) {
+          // bubblewrap forks its inner process before honoring --block-fd, so
+          // attaching the directly-spawned pid races with that fork. Move a
+          // shell trampoline into the capped cgroup synchronously, then exec
+          // bwrap so every descendant inherits the pids/memory caps.
+          const procsPath = join(lease.dir, "cgroup.procs");
+          spawnArgs = [
+            "-c",
+            'echo "$$" > "$1" || exit 125; shift; exec "$@"',
+            "dirgha-runner-cgroup",
+            procsPath,
+            BWRAP_BINARY,
+            ...args,
+          ];
+          file = "/bin/sh";
+        }
+        child = spawn(file, spawnArgs, {
           cwd: opts.cwd,
           env: opts.env,
           stdio: stdio as never,
@@ -538,7 +587,8 @@ export class BwrapRunnerSandbox implements RunnerSandboxAdapter {
       };
 
       try {
-        lease?.attach(child.pid);
+        // Cgroup membership is established by the shell trampoline above
+        // before bwrap starts; no post-spawn attach race remains.
       } finally {
         if (gateFd !== undefined) {
           const gate = (child as unknown as {
