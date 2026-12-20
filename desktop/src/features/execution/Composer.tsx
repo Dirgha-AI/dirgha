@@ -43,6 +43,8 @@ import {
 } from "../../app/accessPreset";
 import type { ClientRuntime } from "../../rpc/contracts";
 import type { TranscriptMode } from "../thread/transcriptMode";
+import { RecommendationCards } from "../recommendations/RecommendationCards";
+import type { Recommendation } from "../recommendations/types";
 import { PresetPicker } from "../presets/PresetPicker";
 import { usePresetCatalog } from "../presets/usePresetCatalog";
 import { useSkillCatalog } from "../skills/useSkillCatalog";
@@ -105,6 +107,10 @@ interface ComposerProps {
   onInterrupt(): void;
   launchIntent: ComposerLaunchIntent | null;
   onLaunchIntentConsumed(): void;
+  /** Follow-up prompts for the finished Turn, if any (see useRecommendations). */
+  recommendations?: readonly Recommendation[];
+  onAcceptRecommendation?(recommendation: Recommendation): void;
+  onDismissRecommendation?(recommendation: Recommendation): void;
 }
 
 export interface ComposerLaunchIntent {
@@ -148,6 +154,9 @@ export function Composer({
   onInterrupt,
   launchIntent,
   onLaunchIntentConsumed,
+  recommendations,
+  onAcceptRecommendation,
+  onDismissRecommendation,
 }: ComposerProps) {
   const active = executingTurn !== null;
   const { busyEnter } = useComposerBehavior();
@@ -184,7 +193,7 @@ export function Composer({
   useEscapeLayer(() => setSkillPickerOpen(false), skillPickerOpen && !active);
   const dictation = useDictation({
     runtime,
-    onTranscript: insertDictation,
+    onTranscript: insertAtCaret,
   });
   const skillCatalog = useSkillCatalog(runtime, project?.id ?? null);
   const presetCatalog = usePresetCatalog(
@@ -274,12 +283,12 @@ export function Composer({
   }, [initialLaunch, onLaunchIntentConsumed]);
 
   /**
-   * Insert a transcript at the caret.
+   * Insert text at the caret: dictation, or an accepted follow-up prompt.
    *
    * Function declaration (not a const) because `useDictation` is constructed
    * above it and only calls back after the user speaks.
    */
-  function insertDictation(text: string): void {
+  function insertAtCaret(text: string): void {
     const textarea = textareaRef.current;
     const start = textarea ? textarea.selectionStart : prompt.length;
     const end = textarea ? textarea.selectionEnd : prompt.length;
@@ -293,6 +302,13 @@ export function Composer({
     setDeliveryNotice(null);
     textarea?.focus();
   }
+
+  // Accepting a card is a prompt, not a send: the text lands in the draft and
+  // the reader decides whether to submit it.
+  const acceptRecommendation = (recommendation: Recommendation) => {
+    insertAtCaret(recommendation.prompt);
+    onAcceptRecommendation?.(recommendation);
+  };
 
   const submit = async () => {
     const value = prompt.trim();
@@ -434,6 +450,16 @@ export function Composer({
 
   return (
     <footer className={styles.region} ref={regionRef}>
+      {recommendations && recommendations.length > 0 ? (
+        <RecommendationCards
+          recommendations={recommendations}
+          busy={busy}
+          onAccept={acceptRecommendation}
+          onDismiss={(recommendation) =>
+            onDismissRecommendation?.(recommendation)
+          }
+        />
+      ) : null}
       <GoalRail
         goal={goal}
         outcome={goalOutcome}

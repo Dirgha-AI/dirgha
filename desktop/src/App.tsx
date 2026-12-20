@@ -42,6 +42,7 @@ import { ThreadHeader } from "./features/thread/ThreadHeader";
 import { TrustFolderDialog } from "./features/thread/TrustFolderDialog";
 import { OnboardingLaunchpad } from "./features/onboarding/OnboardingLaunchpad";
 import { useTranscriptMode } from "./features/thread/transcriptMode";
+import { useRecommendations } from "./features/recommendations/useRecommendations";
 import { SessionFolderContext } from "./features/thread/sessionFolder";
 import type { SkillInfo, ThreadMode } from "./generated/app-server";
 import type { ClientRuntime } from "./rpc/contracts";
@@ -205,6 +206,14 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
       turn.threadId === selectedThread?.id &&
       ["queued", "running", "waiting_approval"].includes(turn.status),
   );
+  // Follow-up cards for the newest finished Turn. Local rules by default; a
+  // failure or a streaming Turn simply shows nothing.
+  const recommendationSession = useRecommendations({
+    threadId: selectedThread?.id ?? null,
+    turns: state.turns,
+    items: state.items,
+    busy: state.busy || hasPendingTurn,
+  });
   const latestWorkflow =
     [...state.workflows].sort((left, right) =>
       right.updatedAt.localeCompare(left.updatedAt),
@@ -841,6 +850,16 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
                     ui.openInspector("details");
                   }}
                   onPickContextFiles={controller.pickContextFiles}
+                  recommendations={recommendationSession.recommendations}
+                  onAcceptRecommendation={(recommendation) => {
+                    recommendationSession.accept(recommendation);
+                    // "Open changed file" also reveals the changes surface;
+                    // its prompt is already in the draft.
+                    if (recommendation.kind === "open-file") {
+                      ui.openInspector("changes");
+                    }
+                  }}
+                  onDismissRecommendation={recommendationSession.dismiss}
                   onCommand={runComposerCommand}
                   onSend={controller.sendTurn}
                   onQueue={controller.queueTurn}
