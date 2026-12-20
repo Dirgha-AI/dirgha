@@ -1704,6 +1704,28 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX IF NOT EXISTS avatar_relay_legs_spend_idx
     ON avatar_relay_legs(workspace_id, spend_reservation_id);
   `,
+  `
+  -- Priority/fairness scheduler (DI3): per-run priority and required runner
+  -- capabilities, per-automation defaults, and per-workspace scheduler
+  -- settings (weight, concurrency cap, weighted-fair virtual runtime and
+  -- starvation streak). Additive and forward-only.
+  ALTER TABLE automations ADD COLUMN priority INTEGER NOT NULL DEFAULT 1;
+  ALTER TABLE automations ADD COLUMN required_capabilities_json TEXT NOT NULL DEFAULT '[]';
+  ALTER TABLE automation_runs ADD COLUMN priority INTEGER NOT NULL DEFAULT 1;
+  ALTER TABLE automation_runs ADD COLUMN required_capabilities_json TEXT NOT NULL DEFAULT '[]';
+
+  CREATE INDEX IF NOT EXISTS automation_runs_scheduler_idx
+    ON automation_runs(workspace_id, status, priority DESC, created_at ASC);
+
+  CREATE TABLE IF NOT EXISTS workspace_scheduler_settings (
+    workspace_id          TEXT PRIMARY KEY REFERENCES workspaces(id) ON DELETE CASCADE,
+    weight                INTEGER NOT NULL DEFAULT 1 CHECK (weight >= 1),
+    max_concurrent_runs   INTEGER NOT NULL DEFAULT 0 CHECK (max_concurrent_runs >= 0),
+    virtual_runtime       REAL NOT NULL DEFAULT 0,
+    priority_streak       INTEGER NOT NULL DEFAULT 0 CHECK (priority_streak >= 0),
+    updated_at            TEXT NOT NULL
+  );
+  `,
 ];
 
 export function migrate(db: DatabaseSync): void {

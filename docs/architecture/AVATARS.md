@@ -116,10 +116,12 @@ executor fails closed.
 
 The runner (`packages/control-plane/src/runner/`) is a lease-fenced worker:
 
-1. Registers itself in the workspace runner registry and heartbeats `busy` /
-   `online`.
-2. Claims the oldest eligible queued `automation_runs` row with a fenced lease
-   token and loads the automation and, when bound, the Avatar.
+1. Registers itself in the workspace runner registry with its declared
+   capabilities and heartbeats `busy` / `online`.
+2. Claims the highest-priority eligible queued `automation_runs` row whose
+   required capabilities it matches (weighted fairness and per-workspace caps
+   apply across workspaces) with a fenced lease token, then loads the
+   automation and, when bound, the Avatar.
 3. Marks a bound Avatar `working`, executes through the configured executor,
    checkpoints progress and beats the lease while running.
 4. Completes `succeeded`, retryable or terminal `failed`, or parks the run in
@@ -140,7 +142,9 @@ entrypoint
 (`packages/control-plane/src/runner/cli.ts`) selects the executor with
 `--executor command|http|remote` or `DIRGHA_RUNNER_EXECUTOR`; remote runs use
 `--remote-host`, `--remote-port`, `--remote-user`, `--remote-identity-file`,
-`--remote-proxy-jump`, `--remote-command`, `--remote-allow` and `--ssh-binary`.
+`--remote-proxy-jump`, `--remote-command`, `--remote-allow` and `--ssh-binary`,
+and declares runner capabilities with `--capabilities` or
+`DIRGHA_RUNNER_CAPABILITIES` (default `automations`).
 
 ### Connected devices (AV4)
 

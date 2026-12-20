@@ -567,6 +567,27 @@ Desktop agentic-IDE parity: per-hunk diff review.
   approval-bound `envelope.caps_updated` events; the offline verifier checks
   the cap timeline and historical receipts.
 
+## [Unreleased] - 2026-12-19
+
+### Added
+
+- Durable-run scheduler: run/automation priority levels (`0..3`), per-workspace
+  weighted fair scheduling across tenants, per-workspace concurrency caps,
+  priority aging plus streak-based starvation protection, and explicit
+  cancellation of queued runs.
+- Runner capability matching: jobs declare `requiredCapabilities`; runners
+  declare capabilities at registration (worker config and CLI `--capabilities`
+  / `DIRGHA_RUNNER_CAPABILITIES`) and claims only match jobs they satisfy.
+- Workspace scheduler settings API (`GET/PUT /api/v1/workspaces/:wid/scheduler`)
+  and cross-workspace fair claim (`POST /api/v1/automation-runs/claim`), with
+  forward-only schema additions for priorities, capabilities and scheduler
+  settings.
+
+### Verified
+
+- Targeted control-plane scheduler/fairness/capability tests plus durable-run,
+  runner, automation and route-coverage suites pass; control-plane typecheck 0.
+
 ## [2.2.3] - 2026-12-19
 
 Patch release. Design polish and SDK type resync.

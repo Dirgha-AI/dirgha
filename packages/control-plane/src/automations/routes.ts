@@ -12,13 +12,22 @@
 import type { AppContext, RequestContext } from "../http/context.ts";
 import type { Repository } from "../db/repository.ts";
 import { isRecord, optionalString, requireString } from "../http/context.ts";
-import { ApiError, badRequest, notFound, unauthorized } from "../http/errors.ts";
+import { ApiError, badRequest, forbidden, notFound, unauthorized } from "../http/errors.ts";
 import { requireCsrf, requireIdentity, requireWorkspaceRole, safeEqualHex } from "../http/guards.ts";
 import type { Router } from "../http/router.ts";
 import { newId, randomToken, sha256Hex } from "../lib/crypto.ts";
 import { avatarById } from "../avatars/store.ts";
+import { ROLE_RANK } from "../types.ts";
 import { commitRelayLegSpendForRun, releaseRelayLegSpendForRun } from "../avatars/relay-store.ts";
 import { nextRunAt, validateSchedule, type AutomationTriggerType } from "./schedule.ts";
+import {
+  SchedulerValidationError,
+  schedulerSettingsDto,
+  schedulerSettingsForWorkspace,
+  updateSchedulerSettings,
+  validateCapabilities,
+  validatePriority,
+} from "./scheduler.ts";
 import {
   IdempotencyInProgressError,
   IdempotencyValidationError,
@@ -55,6 +64,7 @@ import {
   cancelAutomationRun,
   checkpointAutomationRun,
   claimAutomationRun,
+  claimFairAutomationRun,
   completeAutomationRun,
   countAutomations,
   createAutomationRunWait,
@@ -185,7 +195,37 @@ function mapDurableError(error: unknown): never {
   if (error instanceof OutboxNotFoundError) throw notFound("Outbox item not found");
   if (error instanceof OutboxValidationError) throw badRequest(error.message);
   if (error instanceof RunValidationError) throw badRequest(error.message);
+  if (error instanceof SchedulerValidationError) throw badRequest(error.message);
   throw error;
+}
+
+function priorityFieldOf(body: unknown): number | undefined {
+  if (!isRecord(body) || body.priority === undefined) return undefined;
+  try {
+    return validatePriority(body.priority);
+  } catch (error) {
+    throw badRequest(error instanceof Error ? error.message : String(error));
+  }
+}
+
+function capabilitiesFieldOf(body: unknown, field: string): string[] | undefined {
+  if (!isRecord(body) || body[field] === undefined) return undefined;
+  try {
+    return validateCapabilities(body[field], field);
+  } catch (error) {
+    throw badRequest(error instanceof Error ? error.message : String(error));
+  }
+}
+
+function runnerIdFieldOf(body: unknown): string | undefined {
+  if (!isRecord(body) || body.runnerId === undefined) return undefined;
+  const value = body.runnerId;
+  if (typeof value !== "string" || value.trim().length === 0) {
+    throw badRequest('Field "runnerId" must be a non-empty string');
+  }
+  const trimmed = value.trim();
+  if (trimmed.length > 120) throw badRequest('Field "runnerId" exceeds 120 characters');
+  return trimmed;
 }
 
 function durable<T>(work: () => T): T {
@@ -216,6 +256,8 @@ export function registerAutomationRoutes(router: Router, _ctx: AppContext): void
     const schedule = scheduleOf(request.body, triggerType, true);
     const timezone = optionalString(request.body, "timezone")?.slice(0, MAX_TIMEZONE_LENGTH) ?? null;
     const avatarId = avatarIdOf(request.body, request.repo, workspaceId);
+    const priority = priorityFieldOf(request.body);
+    const requiredCapabilities = capabilitiesFieldOf(request.body, "requiredCapabilities");
 
     if (countAutomations(request.repo, workspaceId) >= MAX_AUTOMATIONS_PER_WORKSPACE) {
       throw badRequest(`A workspace can have at most ${MAX_AUTOMATIONS_PER_WORKSPACE} automations`);
@@ -235,6 +277,8 @@ export function registerAutomationRoutes(router: Router, _ctx: AppContext): void
       timezone,
       hookTokenHash: hookToken ? sha256Hex(hookToken) : null,
       avatarId: avatarId ?? null,
+      ...(priority !== undefined ? { priority } : {}),
+      ...(requiredCapabilities !== undefined ? { requiredCapabilities } : {}),
       createdBy: identity.userId,
       createdAt: nowIso,
       nextRunAt: nextRunAt(triggerType, schedule, now)?.toISOString() ?? null,
@@ -273,6 +317,8 @@ export function registerAutomationRoutes(router: Router, _ctx: AppContext): void
       schedule?: string | null;
       nextRunAt?: string | null;
       avatarId?: string | null;
+      priority?: number;
+      requiredCapabilities?: string[];
       updatedAt: string;
     } = { updatedAt: now.toISOString() };
 
@@ -304,6 +350,10 @@ export function registerAutomationRoutes(router: Router, _ctx: AppContext): void
     }
 
     if (avatarId !== undefined) patch.avatarId = avatarId;
+    const priority = priorityFieldOf(body);
+    if (priority !== undefined) patch.priority = priority;
+    const requiredCapabilities = capabilitiesFieldOf(body, "requiredCapabilities");
+    if (requiredCapabilities !== undefined) patch.requiredCapabilities = requiredCapabilities;
 
     const row = updateAutomation(request.repo, workspaceId, existing.id, patch);
     if (!row) throw notFound("Automation not found");
@@ -328,6 +378,8 @@ export function registerAutomationRoutes(router: Router, _ctx: AppContext): void
     requireWorkspaceRole(request, identity, workspaceId, "approver");
     const automation = automationById(request.repo, workspaceId, request.params.aid as string);
     if (!automation) throw notFound("Automation not found");
+    const priorityOverride = priorityFieldOf(request.body);
+    const capabilitiesOverride = capabilitiesFieldOf(request.body, "requiredCapabilities");
 
     const nowIso = request.now().toISOString();
     const idempotencyKey = idempotencyKeyOf(request);
@@ -351,6 +403,8 @@ export function registerAutomationRoutes(router: Router, _ctx: AppContext): void
         status: "queued",
         trigger: "manual",
         runId: agentRun.id,
+        priority: priorityOverride ?? automation.priority,
+        requiredCapabilities: capabilitiesOverride ?? automation.requiredCapabilities,
         createdAt: nowIso,
       });
     };
@@ -410,6 +464,8 @@ export function registerAutomationRoutes(router: Router, _ctx: AppContext): void
         status: "queued",
         trigger: "webhook",
         runId: null,
+        priority: automation.priority,
+        requiredCapabilities: automation.requiredCapabilities,
         createdAt: nowIso,
       });
     if (!idempotencyKey) {
@@ -435,7 +491,67 @@ export function registerAutomationRoutes(router: Router, _ctx: AppContext): void
     };
   });
 
+  // ── scheduler settings and cancellation ──────────────────────────────────
+
+  router.get("/api/v1/workspaces/:wid/scheduler", async (request) => {
+    const identity = requireIdentity(request);
+    const workspaceId = request.params.wid as string;
+    requireWorkspaceRole(request, identity, workspaceId, "viewer");
+    const settings = durable(() => schedulerSettingsForWorkspace(request.repo, workspaceId));
+    return { body: { settings: schedulerSettingsDto(settings) } };
+  });
+
+  router.put("/api/v1/workspaces/:wid/scheduler", async (request) => {
+    const identity = requireIdentity(request);
+    requireCsrf(request, identity);
+    const workspaceId = request.params.wid as string;
+    requireWorkspaceRole(request, identity, workspaceId, "approver");
+    const body = isRecord(request.body) ? request.body : {};
+    const settings = durable(() =>
+      updateSchedulerSettings(request.repo, workspaceId, {
+        ...(body.weight !== undefined ? { weight: body.weight as number } : {}),
+        ...(body.maxConcurrentRuns !== undefined ? { maxConcurrentRuns: body.maxConcurrentRuns as number } : {}),
+        nowIso: request.now().toISOString(),
+      }),
+    );
+    return { body: { settings: schedulerSettingsDto(settings) } };
+  });
+
   // ── durable runs: claim, heartbeat, checkpoint, complete, events ─────────
+
+  // Cross-workspace fair claim: a session may claim across workspaces where it
+  // holds approver+, while a workspace-bound token sees only its own workspace.
+  router.post("/api/v1/automation-runs/claim", async (request) => {
+    const identity = requireIdentity(request);
+    requireCsrf(request, identity);
+    let workspaceIds: string[];
+    if (identity.kind === "token") {
+      if (!identity.workspaceId || !identity.role || ROLE_RANK[identity.role] < ROLE_RANK.approver) {
+        throw forbidden("Requires role approver or higher");
+      }
+      workspaceIds = [identity.workspaceId];
+    } else {
+      workspaceIds = request.repo
+        .listWorkspacesForUser(identity.userId)
+        .filter((workspace) => ROLE_RANK[workspace.role] >= ROLE_RANK.approver)
+        .map((workspace) => workspace.id);
+    }
+    const owner = requireString(request.body, "owner", { maxLength: 120 });
+    const leaseMs = leaseDurationOf(request.body, "leaseMs");
+    const capabilities = capabilitiesFieldOf(request.body, "capabilities");
+    const runnerId = runnerIdFieldOf(request.body);
+    const result = durable(() =>
+      claimFairAutomationRun(request.repo, workspaceIds, {
+        owner,
+        leaseMs,
+        nowIso: request.now().toISOString(),
+        ...(capabilities !== undefined ? { capabilities } : {}),
+        ...(runnerId !== undefined ? { runnerId } : {}),
+      }),
+    );
+    if (!result) return { body: { run: null } };
+    return { body: { run: automationRunDto(result.run), leaseToken: result.leaseToken } };
+  });
 
   router.post("/api/v1/workspaces/:wid/automation-runs/claim", async (request) => {
     const identity = requireIdentity(request);
@@ -444,11 +560,15 @@ export function registerAutomationRoutes(router: Router, _ctx: AppContext): void
     requireWorkspaceRole(request, identity, workspaceId, "approver");
     const owner = requireString(request.body, "owner", { maxLength: 120 });
     const leaseMs = leaseDurationOf(request.body, "leaseMs");
+    const capabilities = capabilitiesFieldOf(request.body, "capabilities");
+    const runnerId = runnerIdFieldOf(request.body);
     const result = durable(() =>
       claimAutomationRun(request.repo, workspaceId, {
         owner,
         leaseMs,
         nowIso: request.now().toISOString(),
+        ...(capabilities !== undefined ? { capabilities } : {}),
+        ...(runnerId !== undefined ? { runnerId } : {}),
       }),
     );
     if (!result) return { body: { run: null } };

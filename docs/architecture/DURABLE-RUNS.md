@@ -36,8 +36,8 @@ Cancellation from `queued`, `running` or `waiting` enters the terminal
 `cancelled` status. `attempt` starts at 0, increments on the first claim of a
 work attempt and is retained across a reclaim and across durable waits;
 resuming from `waiting` does not increment it. `max_attempts` defaults to 3. A
-new queued row has `checkpoint_seq = 0`, `checkpoint = null` and lease fields
-null.
+new queued row has `checkpoint_seq = 0`, `checkpoint = null`, `priority = 1`,
+`required_capabilities_json = '[]'` and lease fields null.
 
 ## Lease fencing
 
@@ -55,9 +55,47 @@ null.
   run. Attempts are fenced by the token, not by wall-clock luck.
 - Claim skips `running` rows whose lease is still live. It first reclaims any
   expired running rows in the same workspace inside its transaction, then
-  selects the oldest eligible queued row (`created_at ASC, rowid ASC`) with
-  `next_attempt_at` null or due. Claiming returns `200 { run: null }` when
-  nothing is eligible.
+  selects the highest-priority eligible queued row (`priority DESC,
+  created_at ASC, rowid ASC`) whose `next_attempt_at` is null or due and whose
+  required capabilities match the runner. Claiming returns `200 { run: null }`
+  when nothing is eligible.
+
+## Priority, fairness, quotas and capability matching
+
+Each automation and run carries a `priority` integer from `0` (low) to `3`
+(critical), defaulting to `1` (normal), and a `requiredCapabilities` string
+list (default `[]`). Manual runs may override both; scheduled and webhook runs
+inherit the automation's defaults. A run with no required capabilities matches
+any runner; otherwise every required capability must be declared by the runner.
+
+Runners declare capabilities when they register (`POST .../runners/register`,
+also configurable on the worker through `RunnerConfig.capabilities` or the CLI
+`--capabilities` flag / `DIRGHA_RUNNER_CAPABILITIES`). A claim may pass
+`capabilities` directly or a `runnerId`, in which case the registered runner's
+stored capabilities are used. Mismatched runs are left queued for a matching
+runner.
+
+Per-workspace scheduler settings live in `workspace_scheduler_settings`:
+
+- `weight` (integer `1..100`, default `1`) controls the workspace's share of
+  cross-workspace claim slots. The cross-workspace claim compares eligible
+  workspaces by highest effective priority, then lowest weighted virtual
+  runtime (advanced by `1 / weight` per claimed slot), so long-run slot shares
+  follow the weights.
+- `maxConcurrentRuns` (integer `0..1000`, default `0` meaning unlimited) caps
+  how many live `running` leases a workspace may hold. A workspace at its cap
+  is skipped by both workspace and cross-workspace claims until a lease
+  completes or expires and is reclaimed.
+
+Starvation protection has two layers: weights are always at least `1`, so a
+backlogged low-weight workspace still receives slots, and queued runs age one
+priority level per minute of waiting (capped at `3`) while a per-workspace
+streak counter promotes the oldest lower-priority queued run after a bounded
+run of higher-priority claims. `priority` is used to order the queue, not to
+evict running work. Queued low-priority runs can be cancelled explicitly
+through `POST .../automation-runs/:rid/cancel` (status becomes `skipped`,
+`error = "cancelled"`, event kind `cancelled`); running runs are never
+force-preempted because an executor may already hold side effects.
 
 ## Checkpoints
 
@@ -175,9 +213,32 @@ other-workspace runs are `404`, and lease conflicts are `409`.
 
 ```http
 POST /api/v1/workspaces/:wid/automation-runs/claim
-{ "owner": "runner-1", "leaseMs": 60000 }
+{ "owner": "runner-1", "leaseMs": 60000,
+  "capabilities": ["gpu"], "runnerId": "rtr_..." }
 → 200 { "run": { ... }, "leaseToken": "<shown once>" }
 → 200 { "run": null }
+
+POST /api/v1/automation-runs/claim
+{ "owner": "scheduler-1", "leaseMs": 60000 }
+→ 200 { "run": { ... }, "leaseToken": "<shown once>" }
+→ 200 { "run": null }
+```
+
+The workspace claim is scoped to `:wid`. The global claim is authenticated and
+schedules across the workspaces where the caller holds `approver` or higher (a
+workspace-bound token sees only its own workspace), applying priority,
+weighted fairness and concurrency caps.
+
+```http
+GET /api/v1/workspaces/:wid/scheduler
+→ 200 { "settings": { "workspaceId", "weight", "maxConcurrentRuns", "updatedAt" } }
+
+PUT /api/v1/workspaces/:wid/scheduler
+{ "weight": 3, "maxConcurrentRuns": 2 }
+→ 200 { "settings": { ... } }
+
+POST /api/v1/workspaces/:wid/automation-runs/:rid/cancel
+→ 200 { "run": { "status": "skipped", "error": "cancelled", ... } }
 ```
 
 ```http
@@ -219,8 +280,8 @@ GET /api/v1/workspaces/:wid/automation-runs/:rid/waits
 3,600,000, defaulting to 60,000. `complete.status` is `succeeded` or `failed`.
 Run DTOs carry `attempt`, `maxAttempts`, `leaseOwner` (null unless running),
 `leaseExpiresAt`, `heartbeatAt`, `nextAttemptAt`, `checkpointSeq`,
-`checkpoint`, `updatedAt`, `resumeWithoutAttempt` and `waitResult`, alongside
-the existing fields. `expiresInMs` on wait is an integer from 1,000 to
+`checkpoint`, `priority`, `requiredCapabilities`, `updatedAt`,
+`resumeWithoutAttempt` and `waitResult`, alongside the existing fields. `expiresInMs` on wait is an integer from 1,000 to
 604,800,000 (default 3,600,000).
 
 ## Outbox and idempotency keys
@@ -254,5 +315,7 @@ envelope in `checkpoint` without changing the durable-run store or wire shape.
 - No agent execution runtime is wired here; runs are not actually executed.
 - No new run statuses or changes to the existing status CHECK.
 - No event backfill for runs created before this migration.
-- No cross-workspace claiming, no lease stealing before expiry and no
-  multi-writer coordination beyond SQLite's single-writer transaction.
+- No lease stealing before expiry, no forced preemption of running work, and
+  no multi-writer coordination beyond SQLite's single-writer transaction.
+- No Postgres backend or multi-region scheduler; the cross-workspace claim is
+  still bounded by the single SQLite writer.

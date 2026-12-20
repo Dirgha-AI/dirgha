@@ -12,6 +12,8 @@ export interface AutomationRunDto {
   runId: string | null;
   error: string | null;
   relayLegId?: string | null;
+  priority?: number;
+  requiredCapabilities?: string[];
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
@@ -174,7 +176,12 @@ export interface RunnerExecutor {
 }
 
 export interface RunnerApi {
-  claim(req: { owner: string; leaseMs: number }): Promise<{ run: AutomationRunDto | null; leaseToken?: string }>;
+  claim(req: {
+    owner: string;
+    leaseMs: number;
+    capabilities?: string[];
+    runnerId?: string;
+  }): Promise<{ run: AutomationRunDto | null; leaseToken?: string }>;
   getAutomation(automationId: string): Promise<AutomationDto | null>;
   heartbeat(runId: string, leaseToken: string, extendMs: number): Promise<void>;
   checkpoint(runId: string, leaseToken: string, seq: number, state: unknown): Promise<void>;
@@ -235,6 +242,8 @@ export interface RunnerConfig {
   pollIntervalMs?: number;
   autoRegister?: boolean;
   signal?: AbortSignal;
+  /** Capabilities this runner declares for registration and claim matching (default `["automations"]`). */
+  capabilities?: string[];
   /** Root directory for per-leg relay workspaces (default OS temp dir). */
   relayWorkspaceRoot?: string;
 }
