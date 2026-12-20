@@ -2102,9 +2102,12 @@ async function executeToolCalls(
     const durationMs = runtime.now() - started;
     if (sandboxCall) {
       budget?.recordSandboxMs(durationMs);
-      const postToolViolation = budget?.check("post_tool") ?? null;
-      if (postToolViolation) violation = violation ?? postToolViolation;
     }
+    // Post-tool caps (tool calls, tokens, cost, sandbox time) apply to every
+    // tool, not only sandboxed ones; skipping this let non-sandbox calls hit
+    // the loop-level stop without a BudgetViolation, escalation, or audit.
+    const postToolViolation = budget?.check("post_tool") ?? null;
+    if (postToolViolation) violation = violation ?? postToolViolation;
     let afterResult: ToolResult = result!;
     try {
       afterResult =

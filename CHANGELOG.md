@@ -175,6 +175,15 @@
 
 ### Fixed
 
+- **Hard tool-call budget caps now record a violation and audit entry for
+  non-sandbox tools:** `executeToolCalls` only ran the post-tool
+  `budget.check("post_tool")` inside the `if (sandboxCall)` branch, so a plain
+  `fs_read` crossing `maxToolCalls` fell through to the loop-level budget stop
+  with `stopReason: "budget"` but no `budgetExceeded` object and no escalation
+  audit entry. The check now runs for every tool; sandbox timing is still
+  recorded only for sandbox calls. `src/kernel/agent-loop.ts`; covered by
+  `src/observability/__tests__/budget-caps.test.ts`.
+
 - **The agent loop adopts the compacted history:** a `contextTransform` that
   compacts can now report the replacement view (`compacted` outcome), and
   `runAgentLoop` adopts it as its working history for every later turn of the
