@@ -57,6 +57,12 @@ export interface CodeWorkbenchController extends CodeWorkbenchState {
   saveFile(): Promise<void>;
   runTest(turnId: string, commandId: string): Promise<void>;
   discardChange(file: FileDiff): Promise<void>;
+  applyHunk(
+    file: FileDiff,
+    hunkIndex: number,
+    action: "accept" | "reject",
+  ): Promise<void>;
+  readFileForContext(path: string): Promise<FileContent>;
   createWorktree(): Promise<void>;
   resolveWorktree(disposition: "keep" | "clean", force?: boolean): Promise<void>;
 }
@@ -354,6 +360,67 @@ export function useCodeWorkbench(
     [refresh, runtime, threadId],
   );
 
+  const applyHunk = useCallback(
+    async (
+      file: FileDiff,
+      hunkIndex: number,
+      action: "accept" | "reject",
+    ) => {
+      if (!threadId) return;
+      setState((current) => ({ ...current, loading: true, error: null }));
+      try {
+        const result = await runtime.request("git/apply-hunk", {
+          threadId,
+          path: file.path,
+          expectedRevision: file.revision,
+          hunkIndex,
+          action,
+        });
+        if (activeThreadId.current !== threadId) return;
+        setState((current) => {
+          const matchesOpenFile = current.file?.path === result.file.path;
+          return {
+            ...current,
+            loading: false,
+            file: matchesOpenFile ? result.file : current.file,
+            draft:
+              matchesOpenFile && current.draft === current.file?.content
+                ? result.file.content
+                : current.draft,
+          };
+        });
+        await refresh();
+      } catch (error) {
+        if (activeThreadId.current !== threadId) return;
+        const message = errorMessage(error);
+        await refresh();
+        if (activeThreadId.current !== threadId) return;
+        setState((current) => ({
+          ...current,
+          loading: false,
+          error: message,
+        }));
+      }
+    },
+    [refresh, runtime, threadId],
+  );
+
+  const readFileForContext = useCallback(
+    async (path: string) => {
+      if (!threadId) throw new Error("No active thread");
+      const result = await runtime.request("file/read", {
+        threadId,
+        path,
+        maxBytes: 128 * 1024,
+      });
+      if (activeThreadId.current !== threadId) {
+        throw new Error("Thread changed");
+      }
+      return result.file;
+    },
+    [runtime, threadId],
+  );
+
   const createWorktree = useCallback(async () => {
     if (!threadId) return;
     setState((current) => ({ ...current, loading: true, error: null }));
@@ -416,15 +483,19 @@ export function useCodeWorkbench(
       saveFile,
       runTest,
       discardChange,
+      applyHunk,
+      readFileForContext,
       createWorktree,
       resolveWorktree,
     }),
     [
       activeTab,
+      applyHunk,
       closeTab,
       createWorktree,
       discardChange,
       openFile,
+      readFileForContext,
       refresh,
       resolveWorktree,
       revertDraft,
