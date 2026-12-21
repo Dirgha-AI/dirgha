@@ -4,6 +4,13 @@
 
 ### Fixed
 
+- **Browser QA timeouts sized for a loaded CI host.** Under the parallel
+  full-suite run Chrome's cold start exceeded the 15 s launch budget (the run
+  degraded to `unavailable`) and a browser journey hit the default 20 s test
+  timeout. Launch is now 30 s, CDP command/navigation 15 s, and the
+  browser-driven journey tests carry explicit 60 s budgets; no assertion
+  changed.
+
 - **TUI resize-replay tests no longer race the hook's effect.** The shrink
   and scrollback tests emitted `resize` after a fixed 80 ms sleep; under load
   the hook's `useEffect` subscription was not attached yet and the event was

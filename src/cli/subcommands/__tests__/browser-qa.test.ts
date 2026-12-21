@@ -175,5 +175,5 @@ describe("dirgha browser-qa CLI", () => {
     expect(unavailable.status).toBe("unavailable");
     expect(unavailable.browser.available).toBe(false);
     expect(unavailable.browser.reason).toBe("chromium_not_found");
-  });
+  }, 60_000);
 });
