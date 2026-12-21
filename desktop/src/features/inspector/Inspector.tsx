@@ -1,4 +1,6 @@
 import {
+  lazy,
+  Suspense,
   useEffect,
   useMemo,
   useRef,
@@ -45,7 +47,11 @@ import { DetailsPanel } from "./DetailsPanel";
 import { FilesPanel } from "./FilesPanel";
 import { TestsPanel } from "./TestsPanel";
 import { VerifyPanel } from "./VerifyPanel";
-import { GitPanel, useGitPanelClient } from "../gitprs/GitPanel";
+import { useGitPanelClient } from "../gitprs/useGitPanelClient";
+
+const GitPanel = lazy(() =>
+  import("../gitprs/GitPanel").then((module) => ({ default: module.GitPanel })),
+);
 import styles from "./Inspector.module.css";
 
 export interface InspectorProps {
@@ -400,7 +406,9 @@ export function InspectorView({
           />
         ) : null}
         {tab === "git" ? (
-          <GitPanel client={gitClient} workspaceKey={thread?.id ?? null} />
+          <Suspense fallback={null}>
+            <GitPanel client={gitClient} workspaceKey={thread?.id ?? null} />
+          </Suspense>
         ) : null}
       </div>
     </aside>

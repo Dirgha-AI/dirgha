@@ -294,16 +294,18 @@ mod tests {
             Some("C:/Program Files/Dirgha/bin;C:/Windows/System32")
         );
 
-        // Split on ':' the whole value is one entry; because it starts with
-        // appdir + '/', the scrub drops it and removes PATH instead of
-        // rewriting it. The separator, not the platform, decides the split.
+        // With ':' the same-looking value is two entries: the bundled
+        // appdir entry is dropped and PATH is rewritten to the rest. The
+        // separator, not the platform, decides the split (a var is removed
+        // only when every entry is bundled - see
+        // removes_path_list_vars_when_all_entries_are_bundled).
         let colon_env = env_of(&[
             ("PATH", "/app.AppDir/bin:/usr/bin"),
             ("PYTHONHOME", "/app.AppDir/python"),
         ]);
         let posix = scrub_launcher_env(&colon_env, Some("/app.AppDir"), ':');
-        assert!(posix.remove.iter().any(|name| name == "PATH"));
-        assert!(posix.set.is_empty());
+        assert!(!posix.remove.iter().any(|name| name == "PATH"));
+        assert_eq!(posix.set.get("PATH").map(String::as_str), Some("/usr/bin"));
     }
 
     #[test]

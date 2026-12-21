@@ -17,7 +17,7 @@
  * dead button, and never a disabled control that looks usable.
  */
 
-import type { ComponentType } from "react";
+import { lazy, Suspense, type ComponentType } from "react";
 import type { LucideIcon } from "lucide-react";
 import {
   Activity,
@@ -48,7 +48,11 @@ import type {
   SkillInfo,
 } from "../../generated/app-server";
 import type { ClientRuntime } from "../../rpc/contracts";
-import { GitPanel, useGitPanelClient } from "../gitprs/GitPanel";
+import { useGitPanelClient } from "../gitprs/useGitPanelClient";
+
+const GitPanel = lazy(() =>
+  import("../gitprs/GitPanel").then((module) => ({ default: module.GitPanel })),
+);
 import { IdentitySection } from "../identity/IdentitySection";
 import { GeneralSection } from "./sections/GeneralSection";
 import { InstructionsSection } from "./sections/InstructionsSection";
@@ -135,7 +139,9 @@ function GitPrsSection({ runtime, threadId }: SettingsSectionProps) {
         </div>
       </header>
       {threadId ? (
-        <GitPanel client={client} workspaceKey={threadId} />
+        <Suspense fallback={null}>
+          <GitPanel client={client} workspaceKey={threadId} />
+        </Suspense>
       ) : (
         <p className={styles.note} data-settings-git-prs-no-session="">
           {t(
