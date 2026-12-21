@@ -44,6 +44,11 @@ Scan's package (0.2.3), Cargo workspace (0.2.0) and latest tag (v0.3.0-pilot.1)
 do not agree. The tested combination lives in
 [`docs/compatibility/README.md`](compatibility/README.md).
 
+How these modules compose is a separate question from what is installed:
+[`architecture/SECURITY-ARCHITECTURE.md`](architecture/SECURITY-ARCHITECTURE.md)
+records the one security plane they plug into as adapters (design goal, with
+the implemented-vs-planned gaps listed honestly).
+
 ## Naming and alias policy
 
 - Public surfaces (READMEs, websites, CLI banners, release notes, grants and

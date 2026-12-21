@@ -94,3 +94,29 @@ this repository, so no status file ships here; native mobile has no live RPC; MC
 exposes a tool bridge, not the full 128-method contract; surface-wide parity ratios are
 re-derived from committed artifacts only (see
 [`../validation/desktop-gap-matrix.json`](../validation/desktop-gap-matrix.json)).
+
+## 6. Security plane
+
+One plane, modules as adapters: Dirgha aims at one policy decision model, one approval
+model, one evidence/receipt format, one sandbox capability contract and one verification
+path; Guard (Lokahi), Scan (Arniko), Witness (Hetu), TwinSight, Receipts, Approvals,
+Sandbox/exec, Pay (Abundance), Mail (Machine Mail), Health (Sancho) and the remaining
+primitives plug into it instead of running separate security products with separate rules
+or ledgers ([`SECURITY-ARCHITECTURE.md`](SECURITY-ARCHITECTURE.md)).
+
+Where the plane's parts run, relative to §1:
+
+| Part | Location today | State |
+|---|---|---|
+| TS kernel | `src/safety/guard/` (Guard engine, decision log), `src/approvals/`, `src/receipts/`, `src/safety/sandbox/` | Canonical TS path; a canonical receipt from every gate decision is planned |
+| WASM gate | `extensions/firefox-mv3/lokahi_gate.wasm` loaded by `src/safety/policy.ts` | Pinned gate; fails closed as `lokahi_gate_unavailable` |
+| Rust crates | `crates/lokahi-gate/` (gate, host policy/grant store), `crates/dirgha-core/` (host receipt chain, segment anchors), `crates/dirgha-hostd/` (host ledger, `CONTAINMENT_NONE`), `crates/arniko-audit/` (scanner normalizer) | Parallel implementations; parity with the canonical TS receipt/approval formats is planned |
+| Python sidecar | `app_server/_upstream/core/application/execution_security_policy.py`, `app_server/_upstream/core/harness/policy.py`, `app_server/_upstream/core/harness/sandbox.py`, `app_server/_upstream/core/application/approval_service.py` | Second policy/approval implementation; unification is planned |
+| External module repos | Hetu, Arniko, TwinSight, Abundance, Machine Mail, Sancho (see [`../MODULES.md`](../MODULES.md)) | Separate repositories/processes, installed independently; adapter contracts only |
+
+Enforcement (gate, approval check, sandbox) runs in the action path and fails closed;
+evidence (receipts, ledgers, checkpoints, witness anchors) is produced alongside and is
+verified offline by a third party. A module's result is evidence until a policy rule
+consumes it, and adding a module grants no new authority. Today the primitives are still
+separate across TS, Python and Rust; §8 of the security document and
+[`RUST-CONVERSION.md`](RUST-CONVERSION.md) §1 record the gaps.

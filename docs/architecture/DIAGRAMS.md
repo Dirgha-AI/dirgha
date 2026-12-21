@@ -281,6 +281,58 @@ receipts and revoked keys fail closed.* Sources: `docs/receipts.md`, `src/receip
 
 ---
 
+## 6b. Unified security plane (modules as adapters)
+
+*One plane, modules as adapters: one policy decision model, one approval model, one
+evidence format, one sandbox capability contract, one verification path
+(`SECURITY-ARCHITECTURE.md` §1–§4). Enforcement fails closed in the action path; evidence
+is produced alongside and verified offline.*
+
+```mermaid
+flowchart TB
+    PROP["Action proposal<br/>GuardCall · ActionProposal<br/>inputs masked before trace"]
+
+    subgraph PLANE["Unified security plane"]
+        GATE["Guard / Lokahi policy gate<br/>deny-wins rules<br/>+ pinned WASM gate"]
+        APPR["Approvals quorum<br/>digest-bound decision<br/>expiry · step-up · m-of-n"]
+        SBOX["Sandbox / exec<br/>bwrap · seatbelt · Job Object<br/>capability matrix"]
+        RCPT["Receipts<br/>dirgha.receipt/v1<br/>Ed25519 over RFC 8785 JCS"]
+        LEDGER[("Receipts ledger<br/>hash chain + Merkle checkpoint<br/>signed epoch checkpoints")]
+        VERIFY["Offline verify<br/>TrustStore + public key<br/>no running service"]
+        ANCHOR["Anchor hook<br/>Witness / Hetu<br/>anchor reference in checkpoint"]
+
+        subgraph ADAPTERS["Modules as adapters"]
+            SCAN["Scan / Arniko<br/>SARIF · VEX · secret hooks"]
+            TWIN["TwinSight<br/>honesty verification"]
+            PMH["Pay / Mail / Health<br/>spend · machine-mail · sancho"]
+        end
+    end
+
+    PROP --> GATE
+    GATE -->|"deny / fail closed"| RCPT
+    GATE -->|"ask"| APPR
+    APPR -->|"refused · expired · no quorum"| RCPT
+    APPR -->|"approved"| SBOX
+    GATE -->|"allow"| SBOX
+    SBOX --> RCPT
+    RCPT --> LEDGER
+    LEDGER --> VERIFY
+    LEDGER --> ANCHOR
+    ANCHOR -.->|"anchorVerifier"| VERIFY
+    SCAN -.->|"findings, planned policy input"| GATE
+    TWIN -.->|"honesty evidence, planned"| GATE
+    PMH -.->|"documented adapters, planned wiring"| APPR
+```
+
+*The request path runs proposal → gate → approval → sandbox → receipt → ledger → offline
+verify, with the anchor hook beside verification (the anchor reference is checked by
+`verifyLedger`'s optional `anchorVerifier`). Dashed module feeds are documented inputs whose
+policy wiring is planned, not shipped.* Sources: `docs/architecture/SECURITY-ARCHITECTURE.md`
+§2–§4, `docs/MODULES.md`, `src/safety/guard/`, `src/approvals/`, `src/receipts/`,
+`src/safety/sandbox/`.
+
+---
+
 ## 7. Deployment shapes
 
 *Grounded in `docs/ARCHITECTURE.md` §Deployment shapes and the `deploy/` tree; the
