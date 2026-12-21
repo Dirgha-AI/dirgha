@@ -5,6 +5,8 @@ listed here as covered by a proof-backed claim (checked by
 `dirgha demo --check`) should be read as out of scope until a proof ID says
 otherwise. [proof:G16.C7]
 
+Last reviewed against the repository: 21 December 2026.
+
 ## Desktop RPC surface
 
 The desktop contract is larger than the local Python app-server. Production
@@ -66,6 +68,21 @@ implementation. Windows ConPTY and POSIX PTY lifecycles are covered by focused
 integration tests, and the frozen Windows executable passed a packaged ConPTY
 smoke. Release CI must retain that smoke.
 
+## Command sandbox
+
+On Linux the command sandbox uses bubblewrap (`bwrap`). The app-server probes
+once at first use whether `bwrap` can actually create the mount and pid
+namespaces it needs (`app_server/_upstream/core/harness/sandbox.py`,
+`_bwrap_usable`); nested VMs and locked-down containers can deny this even
+when the binary is installed. If the probe fails, commands run approval-first
+without the command sandbox instead of every command failing, and the
+degradation is logged. `app_server/test_sandbox_probe.py` pins the probe with
+mocks and runs in CI (`.github/workflows/ci.yml`).
+
+The probe is a heuristic with a five-second timeout, cached for the process
+lifetime, and no test exercises a real `bwrap`. When namespaces are denied,
+write-fencing comes from approvals, not from the sandbox.
+
 ## SCITT / DSSE profile scope
 
 The pilot exports one receipt as a DSSE envelope
@@ -85,6 +102,80 @@ Multi-tenant authorization is covered by focused control-plane tests, not a
 claim of complete tenant or data-residency certification. Running the pilot on
 one host is the supported shape; anything larger needs the HA implementation
 described in the ADR.
+
+## Backup and restore
+
+The control-plane backup is a SQLite snapshot bundle with a manifest, and the
+restore drill is documented in
+[`docs/operations/BACKUP-RESTORE-DRILL.md`](operations/BACKUP-RESTORE-DRILL.md)
+(day-to-day procedure: `deploy/compose/BACKUP-RESTORE.md`).
+`scripts/backup-restore-drill.mjs` (`npm run backup:drill`) automates steps
+1-4: seed or stage a database, take a real bundle with
+`scripts/backup-control-plane.mjs`, restore it with
+`scripts/restore-control-plane.mjs` into a scratch directory, then re-check
+integrity, schema version, row counts and SHA256 against the manifest; both
+scratch directories are deleted.
+
+The script stops after the restore. Starting the service, the health check,
+evidence verification and a recorded RTO remain manual, and there is no
+scheduled drill automation or recorded measured RTO. Workspace files and the
+master key are not in the bundle, off-host copies and retention are operator
+duties, and the bundle is plaintext SQLite that must be protected like the
+database. A restore is not a failover path.
+
+## Durable runs and crash recovery
+
+`packages/control-plane/test/runner-crash-recovery.test.ts` now covers the
+durable runner's lease-expiry path deterministically: a `DurableRunner`
+against the durable-run store with an injected fake clock (no sleeps),
+covering an abandoned lease, inline reclaim, checkpoint reuse and a completed
+step that runs exactly once. It is picked up by the
+`npm run test:control-plane` glob.
+
+No CI workflow runs `npm run test:control-plane` yet, so the test is committed
+but not gated. There is no chaos or fault-injection test against a real process
+kill, and no multi-host failover: recovery is lease expiry on one host with one
+SQLite writer.
+
+## Observability and the SLO window
+
+The SLO snapshot window is measured, not guessed: the control-plane metrics
+registry records `startedAt`, and `windowSeconds` is derived from it
+(`packages/control-plane/src/observability/metrics.ts`,
+`packages/control-plane/src/observability/slo.ts`). The `window_unknown`
+reason code is gone, and `packages/control-plane/test/slo.test.ts` asserts it
+is never emitted. `null` still means unknown and is never substituted with
+zero ([`docs/operations/SLO.md`](operations/SLO.md)).
+
+What remains: HTTP request counts, error rate and availability are
+process-wide, not per-workspace; latency quantiles cover the bounded retained
+window, which can be shorter than `windowSeconds`; and no live SLO deployment,
+dashboard or alerting record is in this repository. The endpoint is a
+snapshot, not a tenant SLA report.
+
+## Host transport
+
+`dirgha-hostd` binds `127.0.0.1` and nothing else ([`docs/host-exec.md`](host-exec.md)).
+This slice has no remote transport, relay deployment, reconnect or queueing,
+key rotation or revocation; one action runs at a time, and a dropped connection
+exits the daemon for the operator to restart. There is no mesh, discovery, peer
+registry, NAT traversal, fleet scheduler or cluster transport. Off-machine
+transport is not deployed.
+
+## Browser, voice and computer use
+
+- **Browser:** the browser tool is headless, one page per process, and needs
+  Playwright browsers installed; it is not a visible or multi-tab browser
+  ([`docs/product/AGENT-GUIDE.md`](product/AGENT-GUIDE.md)).
+- **Voice:** voice is one-shot transcription, not a realtime conversation.
+  [`docs/voice-spike.md`](voice-spike.md) describes a spike that ships no
+  provider integration, captures no audio and claims no realtime latency.
+- **Computer use:** the Savvy module is separate and opt-in, disabled by
+  default. Its engine default adapter is dry-run (actions are gated and
+  receipted but not dispatched) and screenshot capture fails closed with
+  `screenshot_unsupported`. No native desktop-control tool ships enabled by
+  default ([`docs/computer-use-spike.md`](computer-use-spike.md),
+  [`docs/savvy/SURFACES.md`](savvy/SURFACES.md)).
 
 ## Robotics
 
@@ -107,11 +198,48 @@ Dirgha produces evidence a customer's auditor can check offline:
 compliance; a valid receipt proves what was decided and recorded, not that a
 decision was wise.
 
+Dirgha is pre-audit: SOC 2 Type I and II, ISO 27001 and an independent
+penetration test are roadmap items, not obtained, and this page does not claim
+any certification. The control-family gap reading is in
+[`docs/security/SOC2-GAP.md`](security/SOC2-GAP.md).
+
 ## Performance
 
 Budgets are measured on named hardware with published raw samples. The demo
 is timed on the host it runs on (see the pilot transcript); there is no
 universal SLA behind these numbers.
+
+## Evaluation and benchmarks
+
+The eval harness is a foundation for benchmark adapters, not a benchmark
+result: the SWE-Bench Lite and Terminal-Bench loaders exist behind an injected
+executor, harness modules fetch no datasets and open no sockets, and no
+benchmark numbers are claimed ([`docs/eval-harness.md`](eval-harness.md)).
+[`docs/eval-ci.md`](eval-ci.md) gates regressions with a deterministic fixture
+executor, not a model, so it proves the comparison and gate logic, not model
+quality. Safety-path micro-benchmarks are single-host snapshots with no
+regression threshold.
+
+## Desktop accessibility
+
+Two S7 fixes are in the desktop UI:
+
+- Icon-only buttons have a 24×24 CSS px floor
+  (`desktop/src/styles/tokens.css`, `--target-size-min`). The rule is
+  CSS-only: `design/tokens.json` does not carry the token yet, no test or
+  browser measurement asserts the floor, and text-labelled buttons, selects
+  and inputs are intentionally outside the selector.
+- The settings rail becomes a horizontal scrollable strip at ≤560 px
+  (`desktop/src/features/settings/SettingsDialog.module.css`), and the
+  eleven-tab inspector strip scrolls horizontally with an edge fade, a
+  `prefers-reduced-motion` override, and a selected-tab reveal
+  (`desktop/src/features/inspector/Inspector.module.css`,
+  `desktop/src/features/inspector/Inspector.tsx`).
+
+These are unit and CSS-text checks, not a browser-rendered keyboard or
+target-size audit: `SettingsDialog.test.tsx` asserts the CSS text, and no
+dedicated test asserts the inspector reveal. No axe JSON is committed for the
+desktop or the web console.
 
 ## Desktop release signing
 
@@ -135,6 +263,21 @@ The workflow now imports the Windows PFX and generates/validates the updater
 overlay, but those paths also need a credentialed tag run to prove them. Do not
 claim desktop signing or notarization works
 until a credentialed tag run succeeds and its bundles verify.
+
+The Linux AppImage launcher exports launcher-scoped variables (`PATH`,
+`LD_LIBRARY_PATH`, `GTK_*`, `GDK_PIXBUF_MODULE_FILE`, `GSETTINGS_SCHEMA_DIR`,
+`GI_TYPELIB_PATH`, `GIO_MODULE_DIR`) that point into the mounted
+`squashfs-root` and break host tools the sidecar spawns. The Tauri host strips
+those, plus `PYTHONHOME`/`PYTHONPATH`/`PYTHONSTARTUP`, before spawning the
+sidecar (`desktop/src-tauri/src/sidecar.rs`, `scrub_launcher_env`), mirroring
+`app_server/env_scrub.py`; `app_server/test_env_scrub.py` runs in CI. That
+fixes environment leakage, not signing: the AppImage signing path is still
+unproven.
+
+The release SBOM covers the locked desktop npm dependency graph only. Rust
+crate SBOMs are not generated (no `cargo-cyclonedx` on the runner), so the
+Rust/Tauri dependency set remains a supply-chain gap
+([`docs/desktop/RELEASE.md`](desktop/RELEASE.md)).
 
 ## Demo signing key
 
