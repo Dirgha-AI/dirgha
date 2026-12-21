@@ -121,8 +121,18 @@ export function HunkReview({
   }, []);
 
   const chooseView = useCallback((mode: DiffViewMode) => {
+    // Switching view rebuilds the diff table, which remounts every hunk
+    // widget and drops focus to <body>. When the reviewer was on a change,
+    // put focus back on it so keyboard review keeps its place; when the toggle
+    // itself was focused it keeps focus, so repeated activation still works.
+    const active = document.activeElement;
+    const focusedHunkKey =
+      active instanceof HTMLElement && rootRef.current?.contains(active)
+        ? active.getAttribute("data-hunk-key")
+        : null;
     setStoredView(mode);
     writeStoredDiffView(mode);
+    if (focusedHunkKey) setPendingFocus(focusedHunkKey);
   }, []);
 
   const focusChange = useCallback(

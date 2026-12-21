@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -183,6 +184,31 @@ function sectionFor(path: string): HTMLElement {
   );
   if (!section) throw new Error(`missing section ${path}`);
   return section;
+}
+
+/**
+ * react-diff-view stamps the selected view on its table (`diff-split` /
+ * `diff-unified`), so the toggle can be asserted on rendered output rather
+ * than only on `aria-pressed`.
+ */
+function renderedView(path: string): "split" | "unified" {
+  const table = sectionFor(path).querySelector("table.diff");
+  if (!table) throw new Error(`missing diff table for ${path}`);
+  if (table.classList.contains("diff-split")) return "split";
+  if (table.classList.contains("diff-unified")) return "unified";
+  throw new Error(`no view class for ${path}`);
+}
+
+function hunkButton(
+  path: string,
+  index: number,
+  action: "accept" | "reject",
+): HTMLButtonElement {
+  const button = sectionFor(path).querySelector<HTMLButtonElement>(
+    `button[data-hunk-action="${action}"][data-hunk-index="${index}"]`,
+  );
+  if (!button) throw new Error(`missing ${action} button ${path}:${index}`);
+  return button;
 }
 
 beforeEach(() => {
@@ -559,5 +585,172 @@ describe("ChangesPanel unified review surface", () => {
     await waitFor(() =>
       expect(controller.discardChange).toHaveBeenCalledWith(fileA),
     );
+  });
+});
+
+describe("ChangesPanel split/unified rendering and hunk edge cases", () => {
+  it("renders every file in the selected view, not just a pressed toggle", () => {
+    renderPanel();
+
+    expect(renderedView("src/a.ts")).toBe("split");
+    expect(renderedView("src/b.ts")).toBe("split");
+
+    fireEvent.click(screen.getByRole("button", { name: "Unified" }));
+    expect(renderedView("src/a.ts")).toBe("unified");
+    expect(renderedView("src/b.ts")).toBe("unified");
+
+    fireEvent.click(screen.getByRole("button", { name: "Split" }));
+    expect(renderedView("src/a.ts")).toBe("split");
+    expect(renderedView("src/b.ts")).toBe("split");
+  });
+
+  it("keeps the reviewer's hunk focused when the view mode changes", async () => {
+    renderPanel();
+    fireEvent.keyDown(window, { key: "j" });
+    await waitFor(() =>
+      expect(document.activeElement?.getAttribute("data-hunk-key")).toBe(
+        "src/a.ts:0",
+      ),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Unified" }));
+    await waitFor(() => expect(renderedView("src/a.ts")).toBe("unified"));
+    await waitFor(() =>
+      expect(document.activeElement?.getAttribute("data-hunk-key")).toBe(
+        "src/a.ts:0",
+      ),
+    );
+
+    // Re-toggling keeps focus on the same change instead of dropping to body.
+    fireEvent.click(screen.getByRole("button", { name: "Split" }));
+    await waitFor(() =>
+      expect(document.activeElement?.getAttribute("data-hunk-key")).toBe(
+        "src/a.ts:0",
+      ),
+    );
+  });
+
+  it("honours a stored view choice over the width default", () => {
+    window.innerWidth = 320;
+    localStorage.setItem("dirgha.diffView.v1", "split");
+    const narrow = renderPanel();
+    expect(
+      screen.getByRole("button", { name: "Split" }).getAttribute("aria-pressed"),
+    ).toBe("true");
+    expect(renderedView("src/a.ts")).toBe("split");
+    narrow.unmount();
+
+    window.innerWidth = 1440;
+    localStorage.setItem("dirgha.diffView.v1", "unified");
+    renderPanel();
+    expect(
+      screen
+        .getByRole("button", { name: "Unified" })
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
+    expect(renderedView("src/a.ts")).toBe("unified");
+  });
+
+  it("counts files and reviewable changes, excluding binary and meta-only hunks", () => {
+    const metaOnly: FileDiff = {
+      ...fileA,
+      path: "src/renamed.ts",
+      status: "renamed",
+      originalPath: "src/old.ts",
+      hunks: [hunk({ heading: "rename", lines: [line("meta", "rename only")] })],
+    };
+    const binary: FileDiff = {
+      ...fileA,
+      path: "assets/logo.png",
+      binary: true,
+      hunks: [],
+    };
+
+    renderPanel(workbench({ diffs: [fileA, fileB, metaOnly, binary] }));
+
+    expect(screen.getByText("4 files · 3 changes")).toBeTruthy();
+    expect(renderedView("src/a.ts")).toBe("split");
+    expect(screen.getByText("Binary file changed")).toBeTruthy();
+  });
+
+  it("leaves meta-only hunks unreviewable and skips them in navigation", async () => {
+    const mixed: FileDiff = {
+      ...fileA,
+      path: "src/renamed.ts",
+      status: "renamed",
+      hunks: [
+        hunk({ heading: "rename", lines: [line("meta", "rename only")] }),
+        fileA.hunks[0],
+      ],
+    };
+
+    renderPanel(workbench({ diffs: [mixed] }));
+
+    expect(hunkButton("src/renamed.ts", 0, "accept").disabled).toBe(true);
+    expect(hunkButton("src/renamed.ts", 0, "reject").disabled).toBe(true);
+    expect(hunkButton("src/renamed.ts", 1, "accept").disabled).toBe(false);
+
+    fireEvent.click(screen.getByRole("button", { name: "Next change" }));
+    await waitFor(() =>
+      expect(document.activeElement?.getAttribute("data-hunk-key")).toBe(
+        "src/renamed.ts:1",
+      ),
+    );
+  });
+
+  it("disables hunk actions for a deleted file but still lists it", () => {
+    const deleted: FileDiff = {
+      ...fileA,
+      path: "src/gone.ts",
+      status: "deleted",
+      additions: 0,
+    };
+
+    renderPanel(workbench({ diffs: [deleted] }));
+
+    expect(within(sectionFor("src/gone.ts")).getByText("src/gone.ts")).toBeTruthy();
+    expect(sectionFor("src/gone.ts").textContent).toContain("deleted");
+    for (const action of ["accept", "reject"] as const) {
+      expect(hunkButton("src/gone.ts", 0, action).disabled).toBe(true);
+      expect(hunkButton("src/gone.ts", 1, action).disabled).toBe(true);
+    }
+  });
+
+  it("shows a busy hunk while its action is in flight and ignores a second action", async () => {
+    let settle: (() => void) | undefined;
+    const applyHunk = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          settle = resolve;
+        }),
+    );
+    const controller = workbench({ applyHunk });
+    renderPanel(controller);
+
+    fireEvent.click(hunkButton("src/a.ts", 0, "accept"));
+    await waitFor(() =>
+      expect(screen.getByRole("status").textContent).toBe("Accepting hunk 1…"),
+    );
+
+    const accept = hunkButton("src/a.ts", 0, "accept");
+    expect(accept.disabled).toBe(true);
+    expect(accept.textContent).toBe("Working…");
+    expect(hunkButton("src/a.ts", 0, "reject").disabled).toBe(true);
+    // Only the hunk being applied is busy; the rest of the surface still works.
+    expect(hunkButton("src/a.ts", 1, "accept").disabled).toBe(false);
+    expect(hunkButton("src/b.ts", 0, "accept").disabled).toBe(false);
+
+    // A second action while the first is in flight is dropped, not queued.
+    fireEvent.keyDown(window, { key: "a" });
+    fireEvent.click(hunkButton("src/a.ts", 1, "accept"));
+    expect(applyHunk).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      settle?.();
+    });
+    await waitFor(() =>
+      expect(screen.getByRole("status").textContent).toBe("Hunk 1 accepted"),
+    );
+    expect(hunkButton("src/a.ts", 0, "accept").disabled).toBe(false);
   });
 });
