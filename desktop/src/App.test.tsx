@@ -2612,7 +2612,7 @@ describe("desktop command center", () => {
     expect(
       within(nav)
         .getAllByRole("button")
-        .map((button) => button.textContent),
+        .map((button) => button.textContent?.replace(/(Not available yet|尚未提供)$/, "")),
     ).toEqual([
       "指令",
       "技能",
@@ -2735,7 +2735,7 @@ describe("desktop command center", () => {
     expect(
       within(nav)
         .getAllByRole("button")
-        .map((button) => button.textContent),
+        .map((button) => button.textContent?.replace(/(Not available yet|尚未提供)$/, "")),
     ).toEqual([
       "Instructions",
       "Skills",

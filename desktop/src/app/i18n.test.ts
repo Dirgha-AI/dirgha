@@ -303,8 +303,8 @@ describe("desktop i18n catalog contract (partial by design)", () => {
       // English source to compare against; their shape is covered by the
       // surface tests above and by the runtime assertions below.
       if (typeof en !== "string") continue;
-      const enPlaceholders = placeholders(en);
-      const zhPlaceholders = placeholders(zh);
+      const enPlaceholders = [...placeholders(en)].sort();
+      const zhPlaceholders = [...placeholders(zh)].sort();
       if (JSON.stringify(enPlaceholders) !== JSON.stringify(zhPlaceholders)) {
         mismatches.push({ key, en: enPlaceholders, zh: zhPlaceholders });
       }

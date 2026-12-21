@@ -306,7 +306,7 @@ fn scrub_env_fail(message: &str) -> ! {
 
 fn usage() {
     eprintln!(
-        "usage:\n  dirgha-hostd init  [--state <dir>] [--port <n>]\n  dirgha-hostd serve [--state <dir>] [--port <n>]\n  dirgha-hostd host  [--state <dir>]\n  dirgha-hostd fingerprint [--state <dir>]\n  dirgha-hostd pair  [--state <dir>] --fingerprint <orch-fingerprint> [--label <name>]\n  dirgha-hostd connect [--state <dir>] --relay <host:port> --slot <hex> [--pair] [--expect <fingerprint>] [--allow-remote] [--reconnect-attempts <n>] [--queue <n>] [--backoff-ms <n>]\n  dirgha-hostd rotate-key [--state <dir>]\n  dirgha-hostd revoke [--state <dir>] --fingerprint <peer-fingerprint> [--reason <text>]\n  dirgha-hostd scrub-env  # read {env, appdir?, pathSeparator?} JSON on stdin, write {remove, set} delta on stdout"
+        "usage:\n  dirgha-hostd init  [--state <dir>] [--port <n>]\n  dirgha-hostd serve [--state <dir>] [--port <n>]\n  dirgha-hostd host  [--state <dir>]\n  dirgha-hostd fingerprint [--state <dir>]\n  dirgha-hostd pair  [--state <dir>] --fingerprint <orch-fingerprint> [--label <name>]\n  dirgha-hostd connect [--state <dir>] --relay <host:port> --slot <hex> [--pair] [--expect <fingerprint>] [--allow-remote] [--reconnect-attempts <n>] [--queue <n>] [--backoff-ms <n>]\n  dirgha-hostd rotate-key [--state <dir>]\n  dirgha-hostd revoke [--state <dir>] --fingerprint <peer-fingerprint> [--reason <text>]\n  dirgha-hostd scrub-env  # read {{env, appdir?, pathSeparator?}} JSON on stdin, write {{remove, set}} delta on stdout"
     );
 }
 
