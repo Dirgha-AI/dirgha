@@ -3,7 +3,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
+import { __setLocaleForTests, initI18n } from "./i18n";
 import { ZH_CN } from "./i18n.zh-CN";
+
+const i18n = initI18n();
 
 /**
  * English lives inline at each call site (see i18n.ts), so this test builds the
@@ -62,6 +65,19 @@ function unescapeQuoted(raw: string): string {
   return JSON.parse(`"${raw}"`) as string;
 }
 
+/**
+ * Read the string literal at the start of `text`, joining `+`-concatenated
+ * pieces. Call sites wrap long copy that way, and reading only the first piece
+ * silently drops the placeholders that live in the later ones.
+ */
+function literalAt(text: string): string | null {
+  const run = /^\s*((?:"(?:[^"\\]|\\.)*"\s*(?:\+\s*)?)+)/.exec(text);
+  if (!run) return null;
+  return [...run[1].matchAll(/"((?:[^"\\]|\\.)*)"/g)]
+    .map((part) => unescapeQuoted(part[1]))
+    .join("");
+}
+
 /** Extract `t("key", "English")` and `t("key", { defaultValue: "English" })`. */
 function sourceEnglish(): Record<string, string> {
   const dictionary: Record<string, string> = {};
@@ -73,13 +89,16 @@ function sourceEnglish(): Record<string, string> {
     while ((match = call.exec(text)) !== null) {
       const key = unescapeQuoted(match[1]);
       const rest = text.slice(match.index + match[0].length, match.index + match[0].length + 4000);
-      const direct = /^\s*"((?:[^"\\]|\\.)*)"/.exec(rest);
-      if (direct) {
-        dictionary[key] = unescapeQuoted(direct[1]);
+      const direct = literalAt(rest);
+      if (direct !== null) {
+        dictionary[key] = direct;
         continue;
       }
-      const fallback = /\bdefaultValue\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(rest.slice(0, 1500));
-      if (fallback) dictionary[key] = unescapeQuoted(fallback[1]);
+      const tail = rest.slice(0, 1500);
+      const named = /\bdefaultValue\s*:\s*/.exec(tail);
+      if (!named) continue;
+      const value = literalAt(tail.slice(named.index + named[0].length));
+      if (value !== null) dictionary[key] = value;
     }
   }
   return dictionary;
@@ -173,10 +192,18 @@ const EXTRA_EN: Record<string, string> = {
  * their English source. Keep this list small and documented.
  */
 const IDENTICAL_TO_EN_ALLOWLIST = new Set<string>([
-  // Protocol proper noun used verbatim in the sidebar.
+  // Protocol proper nouns used verbatim.
   "sidebar.mcp",
+  "mcp.category.api",
+  "mcp.transport.http",
+  "mcp.transport.sse",
   // Webhook is the standard technical term shown as a form label.
   "automations.workspace.webhook",
+  // "Turn" is kept verbatim throughout the zh-CN copy as the product term.
+  "inspector.details.turn",
+  // Same identifier the shell prints, with the pid interpolated.
+  "inspector.browserProof.url",
+  "terminal.pid",
 ]);
 
 const EN_ALL = { ...sourceEnglish(), ...EXTRA_EN };
@@ -233,5 +260,91 @@ describe("desktop i18n zh-CN dictionary", () => {
       )
       .map(([key]) => key);
     expect(identical).toEqual([]);
+  });
+});
+
+/**
+ * Keys that have no zh-CN entry as of this commit. English is the source of
+ * truth and each `t()` call carries its English string as the defaultValue, so
+ * an untranslated key renders English instead of a key name (see i18n.ts) —
+ * zh-CN is partial by design, never a release blocker.
+ *
+ * This number may only go down: translate a batch, confirm with
+ * `npx vitest run src/app/i18n.test.ts`, then lower it. A surface that ships
+ * without translations raises the count and fails here, which is the point.
+ *
+ * Backlog on 21 Dec 2026, by surface: avatars 277, controlPlane 148,
+ * enterprise 110, science 70, agents 58, tasks 48, settings 46, inspector 41,
+ * browser 35, windows 35, git 32, verify 27, evidence 26, computer 23, plan 22,
+ * inlineChat 18, issues 18, governance 15, marketplace 15, app 10, approval 8,
+ * commandPalette 7 (palette chrome; the footer's `↑↓ navigate` / `↵ select` /
+ * `esc close` are still hard-coded in CommandPalette.tsx, not in a catalog),
+ * onboarding 7, recommendations 4, turn 3, confirm 2, thread 2.
+ */
+const KNOWN_UNTRANSLATED_KEYS = 1100;
+
+/**
+ * The contract above, applied to the whole catalog rather than a surface list.
+ */
+describe("desktop i18n catalog contract (partial by design)", () => {
+  it("never ships an empty zh-CN value", () => {
+    expect(
+      Object.entries(ZH_CN)
+        .filter(([, value]) => value.trim().length === 0)
+        .map(([key]) => key),
+    ).toEqual([]);
+  });
+
+  it("preserves placeholders for every key translated so far", () => {
+    const mismatches: Array<{ key: string; en: string[]; zh: string[] }> = [];
+    for (const [key, zh] of Object.entries(ZH_CN)) {
+      const en = EN_ALL[key];
+      // Table-driven keys (built from a variable, not a literal) have no
+      // English source to compare against; their shape is covered by the
+      // surface tests above and by the runtime assertions below.
+      if (typeof en !== "string") continue;
+      const enPlaceholders = placeholders(en);
+      const zhPlaceholders = placeholders(zh);
+      if (JSON.stringify(enPlaceholders) !== JSON.stringify(zhPlaceholders)) {
+        mismatches.push({ key, en: enPlaceholders, zh: zhPlaceholders });
+      }
+    }
+    expect(mismatches).toEqual([]);
+  });
+
+  it("leaves no zh-CN value in English", () => {
+    expect(
+      Object.entries(ZH_CN)
+        .filter(
+          ([key, value]) =>
+            value === EN_ALL[key] && !IDENTICAL_TO_EN_ALLOWLIST.has(key),
+        )
+        .map(([key]) => key),
+    ).toEqual([]);
+  });
+
+  it("keeps the untranslated backlog from growing", () => {
+    const untranslated = Object.keys(EN_ALL)
+      .filter((key) => !(key in ZH_CN))
+      .sort();
+    expect(
+      untranslated.length,
+      `new untranslated keys:\n${untranslated.slice(0, 40).join("\n")}`,
+    ).toBeLessThanOrEqual(KNOWN_UNTRANSLATED_KEYS);
+  });
+
+  it("renders zh-CN, falls back to English, and interpolates the same tokens", async () => {
+    await __setLocaleForTests("zh-CN");
+    expect(i18n.language).toBe("zh-CN");
+    // Translated keys render their zh-CN string.
+    expect(i18n.t("settings.title")).toBe("设置");
+    expect(i18n.t("commandPalette.label")).toBe("命令面板");
+    // A key with no translation in any catalog renders its English default,
+    // never the key name.
+    expect(i18n.t("__absent.key", "English default")).toBe("English default");
+    // Interpolation tokens survive translation, so the value is still filled in.
+    expect(i18n.t("scope.trigger", "Scope: {{scope}}", { scope: "Acme" })).toBe(
+      "范围：Acme",
+    );
   });
 });
