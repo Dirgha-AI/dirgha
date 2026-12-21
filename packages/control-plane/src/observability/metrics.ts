@@ -4,9 +4,10 @@
  * No new dependency: counters, gauges and histograms live in plain maps, and
  * `exposePrometheus` renders the text format directly. The registry is
  * per-process state on purpose — it answers "what has this process done since
- * it started", which is what a scrape or an SLO check wants. Durable audit
- * facts (the trace ledger's last entry) are refreshed from the database on
- * scrape by `routes.ts`, never stored only here.
+ * it started", which is what a scrape or an SLO check wants. It also retains
+ * when counting began, so a snapshot states its window instead of leaving it
+ * unknown. Durable audit facts (the trace ledger's last entry) are refreshed
+ * from the database on scrape by `routes.ts`, never stored only here.
  *
  * Cardinality guardrails, deliberate:
  *   - HTTP series are labelled by the matched route *pattern*
@@ -94,6 +95,10 @@ export interface BillingSnapshot {
 
 export interface MetricsSnapshot {
   schemaVersion: 1;
+  /** When this registry began counting; counters cover [startedAt, generatedAt]. */
+  startedAt: string;
+  /** Whole seconds from `startedAt` to `generatedAt`; 0 if the clock went backwards. */
+  windowSeconds: number;
   generatedAt: string;
   requests: {
     total: number;
@@ -205,10 +210,21 @@ function toTimeMs(value: Date | string): number | null {
   return Number.isFinite(ms) ? ms : null;
 }
 
+export interface MetricsRegistryOptions {
+  /** When counting starts; defaults to construction time. Tests pin it. */
+  startedAt?: Date | string;
+}
+
 export class MetricsRegistry {
   private readonly counters = new Map<string, Map<string, Series>>();
   private readonly gauges = new Map<string, Map<string, Series>>();
   private readonly histograms = new Map<string, Map<string, { labels: MetricLabels; histogram: Histogram }>>();
+  /**
+   * Epoch ms when this registry began counting. One registry lives per
+   * process, so in the server this is process start; `reset` re-bases it so a
+   * cleared registry never claims a window older than its data.
+   */
+  private startMs: number;
   private audit: Required<AuditContinuityInput> = { lastEntryAt: null, lastEntryHash: null, entries: null };
   private billing: {
     runsTotal: number;
@@ -228,10 +244,25 @@ export class MetricsRegistry {
     entitlementStalestLastSyncedAt: null,
   };
 
-  reset(): void {
+  constructor(options: MetricsRegistryOptions = {}) {
+    this.startMs = options.startedAt === undefined ? Date.now() : toTimeMs(options.startedAt) ?? Date.now();
+  }
+
+  /** ISO timestamp of the start of the window this registry's counters cover. */
+  get startedAt(): string {
+    return new Date(this.startMs).toISOString();
+  }
+
+  /** Whole seconds of that window at `now`; clamped at 0 when `now` predates the start. */
+  windowSeconds(now: Date = new Date()): number {
+    return Math.max(0, Math.floor((now.getTime() - this.startMs) / 1000));
+  }
+
+  reset(now: Date = new Date()): void {
     this.counters.clear();
     this.gauges.clear();
     this.histograms.clear();
+    this.startMs = now.getTime();
     this.audit = { lastEntryAt: null, lastEntryHash: null, entries: null };
     this.billing = {
       runsTotal: 0,
@@ -443,6 +474,8 @@ export class MetricsRegistry {
 
     return {
       schemaVersion: 1,
+      startedAt: this.startedAt,
+      windowSeconds: this.windowSeconds(now),
       generatedAt: now.toISOString(),
       requests: {
         total,

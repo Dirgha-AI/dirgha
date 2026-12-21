@@ -233,7 +233,6 @@ export type OperatorSloStatus = "healthy" | "degraded" | "unknown";
 export interface SloSnapshotReason {
   code:
     | "metrics_process_scope"
-    | "window_unknown"
     | "requests_unavailable"
     | "availability_unavailable"
     | "latency_unavailable"
@@ -277,8 +276,11 @@ export interface OperatorSloSpend {
 }
 
 export interface OperatorSloSnapshot extends OperatorSloMeasurements {
-  /** Null: the registry does not retain a first-observation/start timestamp. */
-  windowSeconds: number | null;
+  /**
+   * Whole seconds since the metrics registry started counting (process
+   * scope). Latency quantiles can cover less: their histogram is bounded.
+   */
+  windowSeconds: number;
   p50LatencyMs: number | null;
   quota: QuotaView;
   spend: OperatorSloSpend;
@@ -447,10 +449,6 @@ export function buildOperatorSloSnapshot(input: {
       code: "metrics_process_scope",
       message: "HTTP metrics are process-wide, not scoped to this workspace.",
     },
-    {
-      code: "window_unknown",
-      message: "The metrics registry does not retain a start timestamp; counts are process-lifetime and latency is a retained window.",
-    },
     ...evaluation.reasons,
     ...spend.reasons,
   ];
@@ -461,7 +459,7 @@ export function buildOperatorSloSnapshot(input: {
     });
   }
   return {
-    windowSeconds: null,
+    windowSeconds: input.metrics.windowSeconds,
     ...measurements,
     p50LatencyMs: secondsToMs(input.metrics.latency.p50Seconds),
     quota: { ...input.quota },

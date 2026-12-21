@@ -16,7 +16,7 @@ That aggregate contains no workspace quota or billing data.
 
 ```json
 {
-  "windowSeconds": null,
+  "windowSeconds": 3600,
   "requests": 1000,
   "errorRate": 0.001,
   "p50LatencyMs": 1000,
@@ -47,10 +47,6 @@ That aggregate contains no workspace quota or billing data.
     {
       "code": "metrics_process_scope",
       "message": "HTTP metrics are process-wide, not scoped to this workspace."
-    },
-    {
-      "code": "window_unknown",
-      "message": "The metrics registry does not retain a start timestamp; counts are process-lifetime and latency is a retained window."
     }
   ]
 }
@@ -98,11 +94,13 @@ degraded. Quota enforcement remains the chat route's existing HTTP 402 refusal.
   metrics.
 - Request counters cover process lifetime. Latency quantiles cover only the
   bounded retained observation window, not process lifetime.
-- The registry does not retain a first-observation timestamp, so
-  `windowSeconds` is `null` with a `window_unknown` reason. Do not infer a
-  fixed five-minute or hourly window.
+- The registry records when it started counting (`startedAt`, also present in
+  the aggregate metrics snapshot), so `windowSeconds` is the whole-second age
+  of that window at request time. It is `0` if the clock moved backwards, and
+  it is never a fixed five-minute or hourly window.
 - p50 and p95 are nearest-rank quantiles over retained observations. Old
-  observations are dropped when the bounded histogram fills.
+  observations are dropped when the bounded histogram fills, so latency
+  quantiles can cover less than `windowSeconds`.
 - Quota is the **caller's** persisted hosted-message quota, not a workspace-wide
   counter. Paid workspaces are exempt from the free hosted-message cap.
 - Spend is the sum of `paid` billing orders whose `created_at` falls in the UTC

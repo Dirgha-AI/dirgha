@@ -77,6 +77,20 @@ describe("metrics registry", () => {
     });
   });
 
+  it("retains its start timestamp and reports the elapsed window", () => {
+    const startedAt = secondsAgo(3600);
+    const registry = new MetricsRegistry({ startedAt });
+    const snapshot = registry.snapshot(NOW);
+    assert.equal(snapshot.startedAt, startedAt.toISOString());
+    assert.equal(snapshot.windowSeconds, 3600);
+    // A clock that predates the start never yields a negative window.
+    assert.equal(registry.snapshot(secondsAgo(7200)).windowSeconds, 0);
+    // reset re-bases the window so it never outlives the cleared counters.
+    registry.reset(NOW);
+    assert.equal(registry.startedAt, NOW.toISOString());
+    assert.equal(registry.windowSeconds(NOW), 0);
+  });
+
   it("renders hand-written Prometheus exposition in the text format", () => {
     const registry = new MetricsRegistry();
     registry.recordRequest({ method: "GET", route: "/api/health", status: 200, durationMs: 10 });

@@ -140,20 +140,21 @@ describe("operator SLO evaluator", () => {
 
 describe("operator snapshot construction", () => {
   test("an empty registry returns null measurements and explicit reasons", () => {
+    const registry = new MetricsRegistry({ startedAt: new Date(NOW.getTime() - 3_600_000) });
     const snapshot = buildOperatorSloSnapshot({
-      metrics: new MetricsRegistry().snapshot(NOW),
+      metrics: registry.snapshot(NOW),
       quota: QUOTA,
       orders: [],
       now: NOW,
     });
-    assert.equal(snapshot.windowSeconds, null);
+    assert.equal(snapshot.windowSeconds, 3600);
     assert.equal(snapshot.requests, null);
     assert.equal(snapshot.availability, null);
     assert.equal(snapshot.errorRate, null);
     assert.equal(snapshot.p50LatencyMs, null);
     assert.equal(snapshot.p95LatencyMs, null);
     assert.equal(snapshot.status, "unknown");
-    assert.ok(reasonCodes(snapshot).includes("window_unknown"));
+    assert.ok(!reasonCodes(snapshot).includes("window_unknown"));
     assert.ok(reasonCodes(snapshot).includes("metrics_process_scope"));
     assert.ok(reasonCodes(snapshot).includes("spend_no_paid_orders"));
     assert.equal(snapshot.spend.amount, null);
@@ -292,7 +293,10 @@ describe("operator SLO endpoint", () => {
 
       const response = await api<OperatorSloSnapshot>(server.baseUrl, "GET", path, { cookie: viewer.cookie });
       assert.equal(response.status, 200, JSON.stringify(response.body));
-      assert.equal(response.body.windowSeconds, null);
+      assert.equal(typeof response.body.windowSeconds, "number");
+      assert.ok(response.body.windowSeconds >= 0);
+      assert.ok(!reasonCodes(response.body).includes("window_unknown"));
+      assert.ok(reasonCodes(response.body).includes("metrics_process_scope"));
       assert.deepEqual(response.body.targets, OPERATOR_SLO_TARGETS);
       assert.deepEqual(response.body.quota, QUOTA);
       assert.equal(response.body.spend.amount, null);
