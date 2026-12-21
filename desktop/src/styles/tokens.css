@@ -104,6 +104,26 @@ button:disabled {
   opacity: 0.46;
 }
 
+/* WCAG 2.2 AA 2.5.8 Target Size (Minimum): a pointer target is at least
+   24×24 CSS px, or spaced so a 24 px circle around it clears its neighbours.
+   Icon-only buttons are the controls that actually fall below the floor
+   (notification bell, composer chip removes, plan row actions); any button
+   carrying a text label already exceeds it. `:has(> svg)` is the only
+   icon-only signal CSS offers, and scoping to a direct icon child leaves
+   inline text buttons, selects and inputs untouched. `:where()` keeps the
+   rule at zero specificity and it sets only `min-*`, so a component that
+   sizes itself larger keeps its own size. */
+:root {
+  /* Not in generated-tokens.css: design/tokens.json does not carry a target
+     size yet. When it does, delete this and let the generator emit it. */
+  --target-size-min: 24px;
+}
+
+:where(button:has(> svg)) {
+  min-width: var(--target-size-min);
+  min-height: var(--target-size-min);
+}
+
 /* The default focus ring, for controls that have no focus treatment of their
    own. `:where()` drops the element list to zero specificity, so any component
    rule outranks it — which is the point.
