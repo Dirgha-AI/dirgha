@@ -156,20 +156,31 @@ npm run build && node scripts/bench-safety.mjs --json --out docs/validation/benc
 
 and commit the resulting file together with the host metadata it contains.
 
-## Wiring into CI later
+## CI wiring
 
-Suggested CI shape (not yet wired):
+The bench and the regression gate run in `.github/workflows/ci.yml`, in the
+`typescript` job (`TypeScript CLI (ubuntu-latest|macos-latest)`) on the Linux
+leg only:
 
-1. After the existing build step (`npm run build`), run
-   `node scripts/bench-safety.mjs --json --out bench-safety.json` on a pinned
-   Linux runner.
-2. Upload `bench-safety.json` as a build artifact for trend tracking.
-3. Only once a baseline from the same runner class is committed, add a
-   comparison step (for example a future `--check <baseline>` mode) that fails
-   on a p95 regression band. Until then, treat the output as informational:
-   the script exits 0 on success and on a missing `dist/` build.
-4. Keep it out of `npm test`; it needs `dist/` and is a measurement, not a unit
-   test.
+1. `Build` (`npm run build`) produces `dist/`.
+2. `Safety and receipts micro-benchmark`:
+   `node scripts/bench-safety.mjs --json --out bench-safety.json`.
+3. `Safety benchmark regression gate`:
+   `node scripts/check-bench-regression.mjs --candidate bench-safety.json`
+   with the default thresholds (2.0× p50 / 3.0× p95 ratios and the
+   25 µs / 100 µs noise floors; the floors were added in `2c6a2109`).
+4. `Upload safety benchmark report` uploads `bench-safety.json` as the
+   `bench-safety` artifact (`if-no-files-found: warn`).
+
+The bench stays out of `npm test`: it needs `dist/` and is a measurement, not a
+unit test. Because the committed baseline was measured on a different Linux
+host from the CI runner, the bands are wide and the gate catches only
+order-of-magnitude regressions, not small drift.
+
+What is still **not** wired: a real memory soak. The `smoke-scripts` job runs
+`node scripts/soak-memory.mjs --self-test` only, no soak report is committed
+under this directory, and `desktop/scripts/measure-memory.mjs` is not run in
+CI, so the desktop memory budgets remain ungated.
 
 ## Memory soak / leak sampler
 
@@ -239,8 +250,9 @@ JSON schema id: `dirgha.desktop.soak-memory/v1`. Each sample carries
 ## Regression check against the baseline
 
 `scripts/check-bench-regression.mjs` compares a fresh bench report with the
-committed baseline and fails on a regression. Stdlib-only Node ESM. This
-replaces the "future `--check <baseline>` mode" suggestion above.
+committed baseline and fails on a regression. Stdlib-only Node ESM. This is
+the comparison step the earlier CI sketch suggested, now wired (see "CI
+wiring" above).
 
 ```sh
 # 1. produce a fresh report (needs `npm run build` first)
@@ -279,7 +291,8 @@ node --check scripts/check-bench-regression.mjs
 For each result id the check compares `p50_us` and `p95_us` as
 `candidate / baseline`. A ratio breach alone does not fail: the absolute
 increase (`candidate - baseline`) must also exceed the noise floor
-(`--min-p50-delta-us`, default 25 µs; `--min-p95-delta-us`, default 100 µs).
+(`--min-p50-delta-us`, default 25 µs; `--min-p95-delta-us`, default 100 µs;
+both floors added in commit `2c6a2109`).
 Sub-10 µs benchmarks on shared CI runners swing by several microseconds from
 scheduler jitter, so a 2x ratio there is noise, not a regression; millisecond
 measurements such as chain verification still fail because their absolute

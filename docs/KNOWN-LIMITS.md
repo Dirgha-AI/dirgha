@@ -129,12 +129,15 @@ database. A restore is not a failover path.
 durable runner's lease-expiry path deterministically: a `DurableRunner`
 against the durable-run store with an injected fake clock (no sleeps),
 covering an abandoned lease, inline reclaim, checkpoint reuse and a completed
-step that runs exactly once. It is picked up by the
-`npm run test:control-plane` glob.
+step that runs exactly once. `packages/control-plane/package.json` exposes it
+as `test:runner`, and the `.github/workflows/ci.yml` `control-plane-runner-tests`
+job runs `npm run test:runner` plus `test/slo.test.ts` and
+`test/observability.test.ts` (commits `a56b6fcd`, `6d69af8d`).
 
-No CI workflow runs `npm run test:control-plane` yet, so the test is committed
-but not gated. There is no chaos or fault-injection test against a real process
-kill, and no multi-host failover: recovery is lease expiry on one host with one
+The full `npm run test:control-plane` glob (~100 test files) is still not run
+by any CI workflow, so most of the control-plane suite is committed but not
+gated. There is no chaos or fault-injection test against a real process kill,
+and no multi-host failover: recovery is lease expiry on one host with one
 SQLite writer.
 
 ## Observability and the SLO window
@@ -152,6 +155,25 @@ process-wide, not per-workspace; latency quantiles cover the bounded retained
 window, which can be shorter than `windowSeconds`; and no live SLO deployment,
 dashboard or alerting record is in this repository. The endpoint is a
 snapshot, not a tenant SLA report.
+
+## Runtime conversion to Rust
+
+[`docs/architecture/RUST-CONVERSION.md`](architecture/RUST-CONVERSION.md)
+(commit `7e220f13`) is a phase-1 **plan** for moving hot runtime primitives to
+Rust, grounded in the current boundary map. The runtime boundary it describes
+is unchanged: a Python sidecar owns the desktop runtime and a TypeScript
+kernel owns the CLI/TUI runtime, while the Rust crates exist mostly as
+parallel implementations and host/MCP tools. Planned artifacts in that
+document are marked planned; this section records that no hot-path conversion
+has shipped, so the two-runtime shape (and its duplicated policy/approval
+implementations) remains.
+
+The Rust `lokahi-gate` and the TypeScript safety adapter share decision
+vectors: `crates/lokahi-gate/tests/parity_vectors.rs` runs
+`tests/fixtures/parity-vectors.json` against both the native decision surface
+and the C-ABI shape the TypeScript adapter injects (`7e220f13`). Its own scope
+note excludes S2 signature verification, the Rule-14 clock and the audit
+ledger, so parity is proven for the content-rule decisions only.
 
 ## Host transport
 
@@ -201,13 +223,24 @@ decision was wise.
 Dirgha is pre-audit: SOC 2 Type I and II, ISO 27001 and an independent
 penetration test are roadmap items, not obtained, and this page does not claim
 any certification. The control-family gap reading is in
-[`docs/security/SOC2-GAP.md`](security/SOC2-GAP.md).
+[`docs/security/SOC2-GAP.md`](security/SOC2-GAP.md). The security answer pack
+([`docs/security/SECURITY-QUESTIONNAIRE.md`](security/SECURITY-QUESTIONNAIRE.md),
+commit `bdea9998`) is reviewer-facing evidence with verified/partial/gap
+statuses per answer - it is not an audit, a certification or an independent
+assessment.
 
 ## Performance
 
 Budgets are measured on named hardware with published raw samples. The demo
 is timed on the host it runs on (see the pilot transcript); there is no
 universal SLA behind these numbers.
+
+Memory is a known miss, not a met budget: `desktop/evidence/perf/README.md`
+records roughly 471 MB idle and 520–576 MB active against targets of 250 MB
+idle / 350 MB active. `scripts/soak-memory.mjs` can sample the desktop process
+tree for drift, but CI runs only its `--self-test`
+(`.github/workflows/ci.yml` `smoke-scripts`), no soak report is committed and
+`measure-memory.mjs` is not wired into CI, so both budgets stay ungated.
 
 ## Evaluation and benchmarks
 
@@ -217,12 +250,19 @@ executor, harness modules fetch no datasets and open no sockets, and no
 benchmark numbers are claimed ([`docs/eval-harness.md`](eval-harness.md)).
 [`docs/eval-ci.md`](eval-ci.md) gates regressions with a deterministic fixture
 executor, not a model, so it proves the comparison and gate logic, not model
-quality. Safety-path micro-benchmarks are single-host snapshots with no
-regression threshold.
+quality; the governed-workflows suite (`datasets/eval/governed-workflows.json`)
+is part of that deterministic gating. Safety-path micro-benchmarks are
+single-host snapshots: the committed baseline was measured on a different
+Linux host from CI, and the regression gate
+(`scripts/check-bench-regression.mjs`) only fails above 2.0× p50 / 3.0× p95
+when the absolute delta also clears a 25 µs / 100 µs noise floor
+(`--min-p50-delta-us` / `--min-p95-delta-us`, commit `2c6a2109`). It therefore
+catches order-of-magnitude regressions, not small drift
+([`docs/validation/benchmarks/README.md`](validation/benchmarks/README.md)).
 
 ## Desktop accessibility
 
-Two S7 fixes are in the desktop UI:
+Keyboard and ARIA fixes in the desktop UI now span S7–S11:
 
 - Icon-only buttons have a 24×24 CSS px floor
   (`desktop/src/styles/tokens.css`, `--target-size-min`). The rule is
@@ -235,11 +275,31 @@ Two S7 fixes are in the desktop UI:
   `prefers-reduced-motion` override, and a selected-tab reveal
   (`desktop/src/features/inspector/Inspector.module.css`,
   `desktop/src/features/inspector/Inspector.tsx`).
+- The LSP symbol picker uses ARIA tabs with a roving tabindex (arrow/Home/End
+  on the source tabs) and a listbox with arrow/Home/End and
+  `aria-activedescendant` (`desktop/src/features/lsp/LspSymbolPicker.tsx`,
+  tests in `desktop/src/features/lsp/__tests__/LspOverlay.test.tsx`, S9
+  `d5d547b7`).
+- Sidebar actions (New thread, Command palette, Settings) expose
+  `aria-keyshortcuts` resolved from the live binding registry, so a remap is
+  reflected in the attribute (`desktop/src/features/navigation/DesktopSidebar.tsx`
+  + test, S9 `cc5e59ba`). Five production attributes exist in total, counting
+  the two Inspector ones; palette rows and menu triggers still have none.
+- Mobile approval-sheet buttons declare a 48px minimum height
+  (`mobile/src/approvals/sheet.ts`, asserted by
+  `mobile/src/approvals/sheet-states.test.ts`, S10 `46ae4cd0`) - a CSS
+  assertion, not a device measurement.
 
 These are unit and CSS-text checks, not a browser-rendered keyboard or
 target-size audit: `SettingsDialog.test.tsx` asserts the CSS text, and no
 dedicated test asserts the inspector reveal. No axe JSON is committed for the
-desktop or the web console.
+desktop or the web console. `docs/experience/A11Y-AXE-PLAN.md` is the plan and
+`desktop/src/features/__tests__/a11y-semantics.test.tsx` is dependency-free
+role/name coverage, not an axe sweep; `desktop/package.json` has no axe
+library. `docs/experience/HIG-CHECKLIST.md` inventories macOS/Windows
+platform conventions but records that no HIG review was performed (no macOS or
+Windows host was available), and the native smoke is Linux-only
+(`docs/release/desktop-native-e2e.md`).
 
 ## Desktop release signing
 
