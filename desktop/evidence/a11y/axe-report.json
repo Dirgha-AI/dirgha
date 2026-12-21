@@ -1,0 +1,58 @@
+{
+  "schema": "dirgha.desktop.a11y.axe-report/1",
+  "generator": "desktop/src/features/__tests__/a11y-axe.test.tsx",
+  "axeCoreVersion": "4.14.1",
+  "environment": "jsdom",
+  "disabledRules": [
+    {
+      "id": "color-contrast",
+      "reason": "jsdom has no layout or canvas; contrast is covered by the token gate and the real-browser audit"
+    }
+  ],
+  "components": [
+    {
+      "component": "CommandPalette",
+      "root": "command palette dialog",
+      "violations": {
+        "critical": 0,
+        "serious": 0,
+        "moderate": 0,
+        "minor": 0,
+        "total": 0
+      },
+      "seriousOrCritical": 0,
+      "violationIds": [],
+      "incompleteIds": [],
+      "passes": 21,
+      "incomplete": 0,
+      "inapplicable": 67,
+      "details": []
+    },
+    {
+      "component": "SettingsDialog",
+      "root": "settings dialog",
+      "violations": {
+        "critical": 0,
+        "serious": 0,
+        "moderate": 0,
+        "minor": 0,
+        "total": 0
+      },
+      "seriousOrCritical": 0,
+      "violationIds": [],
+      "incompleteIds": [],
+      "passes": 28,
+      "incomplete": 0,
+      "inapplicable": 60,
+      "details": []
+    }
+  ],
+  "totals": {
+    "critical": 0,
+    "serious": 0,
+    "moderate": 0,
+    "minor": 0,
+    "total": 0
+  },
+  "seriousOrCritical": 0
+}
