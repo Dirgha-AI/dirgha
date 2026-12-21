@@ -401,8 +401,13 @@ export function Composer({
     setSkillPickerOpen(false);
   };
   const commandSuggestions = matchingCommands(prompt);
+  const trimmedPrompt = prompt.trim();
+  // Suggestions are for the command name only: once the user starts typing an
+  // argument (`/rename Title`), the menu closes and Enter submits the command.
   const commandMenuOpen =
-    commandSuggestions.length > 0 && dismissedCommandPrompt !== prompt;
+    commandSuggestions.length > 0 &&
+    dismissedCommandPrompt !== prompt &&
+    !/\s/.test(trimmedPrompt);
   const resolvedCommandIndex = commandMenuOpen
     ? Math.min(activeCommandIndex, commandSuggestions.length - 1)
     : 0;
@@ -505,9 +510,17 @@ export function Composer({
         !event.shiftKey &&
         !event.nativeEvent.isComposing
       ) {
-        event.preventDefault();
-        if (activeCommand) selectCommand(activeCommand);
-        return;
+        // A fully typed command (`/review`, `/rename`) is meant to run (or
+        // report its usage error), not to be re-completed. Only a partial
+        // command name is accepted from the menu on Enter.
+        const exactCommand = commandSuggestions.some(
+          (command) => command.usage.trim() === trimmedPrompt,
+        );
+        if (!exactCommand) {
+          event.preventDefault();
+          if (activeCommand) selectCommand(activeCommand);
+          return;
+        }
       }
     }
     if (

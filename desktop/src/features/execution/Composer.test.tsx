@@ -4,6 +4,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -220,9 +221,10 @@ describe("Composer slash command keyboard navigation", () => {
 
     // Editing the prompt again brings the matching suggestions back.
     fireEvent.change(prompt, { target: { value: "/n" } });
-    expect(screen.getByRole("listbox", { name: "Commands" })).toBeTruthy();
-    expect(screen.getAllByRole("option")).toHaveLength(1);
-    expect(screen.getAllByRole("option")[0]?.textContent).toContain("/new");
+    const escapedMenu = screen.getByRole("listbox", { name: "Commands" });
+    const escapedOptions = within(escapedMenu).getAllByRole("option");
+    expect(escapedOptions).toHaveLength(1);
+    expect(escapedOptions[0]?.textContent).toContain("/new");
   });
 
   it("completes the active command with Tab and closes the menu", () => {
@@ -231,7 +233,8 @@ describe("Composer slash command keyboard navigation", () => {
       "Task instruction",
     ) as HTMLTextAreaElement;
     fireEvent.change(prompt, { target: { value: "/rev" } });
-    const options = screen.getAllByRole("option");
+    const menu = screen.getByRole("listbox", { name: "Commands" });
+    const options = within(menu).getAllByRole("option");
     expect(options).toHaveLength(1);
     expect(options[0]?.textContent).toContain("/review");
 
