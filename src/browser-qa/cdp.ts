@@ -24,12 +24,48 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ConsoleEntry } from "./types.js";
 
-const CHROMIUM_CANDIDATES = [
+/**
+ * Well-known Chromium-family executable paths per host platform.
+ *
+ * Resolution must not be Linux-shaped: on macOS the stock GitHub runner ships
+ * Chrome as an `.app` bundle, so a Linux-only list reports a perfectly usable
+ * browser as "not found" and the run degrades to an honest-but-wrong
+ * `unavailable`. Each entry is still gated on a real executable check.
+ */
+const LINUX_CHROMIUM_CANDIDATES = [
   "/usr/bin/chromium-browser",
   "/usr/bin/chromium",
   "/usr/bin/google-chrome",
   "/usr/bin/google-chrome-stable",
 ] as const;
+
+const DARWIN_CHROMIUM_CANDIDATES = [
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  "/Applications/Chromium.app/Contents/MacOS/Chromium",
+  "/Applications/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
+  "/Applications/Google Chrome Beta.app/Contents/MacOS/Google Chrome Beta",
+  "/Applications/Google Chrome Dev.app/Contents/MacOS/Google Chrome Dev",
+  "/Applications/Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary",
+  "/opt/homebrew/bin/chromium",
+  "/opt/homebrew/bin/google-chrome",
+  "/usr/local/bin/chromium",
+  "/usr/local/bin/google-chrome",
+] as const;
+
+const WIN32_CHROMIUM_CANDIDATES = [
+  "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+  "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
+  "C:\\Program Files\\Chromium\\Application\\chrome.exe",
+] as const;
+
+/** Chromium executable candidates for a host platform (default: this host). */
+export function chromiumCandidatesForPlatform(
+  platform: NodeJS.Platform = process.platform,
+): readonly string[] {
+  if (platform === "darwin") return DARWIN_CHROMIUM_CANDIDATES;
+  if (platform === "win32") return WIN32_CHROMIUM_CANDIDATES;
+  return LINUX_CHROMIUM_CANDIDATES;
+}
 
 const LAUNCH_TIMEOUT_MS = 15_000;
 const COMMAND_TIMEOUT_MS = 8_000;
@@ -58,12 +94,47 @@ function isRealExecutable(path: string): boolean {
   }
 }
 
-function playwrightChromiumCandidates(env: NodeJS.ProcessEnv): string[] {
+/** Layouts a Playwright browser build uses, per host platform. */
+function playwrightLayouts(platform: NodeJS.Platform): { chromium: string[]; headlessShell: string[] } {
+  if (platform === "darwin") {
+    return {
+      chromium: [
+        join("chrome-mac-arm64", "Chromium.app", "Contents", "MacOS", "Chromium"),
+        join("chrome-mac-x64", "Chromium.app", "Contents", "MacOS", "Chromium"),
+        join("chrome-mac", "Chromium.app", "Contents", "MacOS", "Chromium"),
+      ],
+      headlessShell: [
+        join("chrome-headless-shell-mac-arm64", "chrome-headless-shell"),
+        join("chrome-headless-shell-mac-x64", "chrome-headless-shell"),
+      ],
+    };
+  }
+  if (platform === "win32") {
+    return {
+      chromium: [join("chrome-win64", "chrome.exe"), join("chrome-win", "chrome.exe")],
+      headlessShell: [join("chrome-headless-shell-win64", "chrome-headless-shell.exe")],
+    };
+  }
+  return {
+    chromium: [join("chrome-linux64", "chrome"), join("chrome-linux", "chrome")],
+    headlessShell: [
+      join("chrome-headless-shell-linux64", "chrome-headless-shell"),
+      join("chrome-headless-shell-linux", "chrome-headless-shell"),
+    ],
+  };
+}
+
+export function playwrightChromiumCandidates(
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform = process.platform,
+): string[] {
   const roots = new Set<string>();
   const configured = env.PLAYWRIGHT_BROWSERS_PATH?.trim();
   if (configured) roots.add(configured);
   roots.add(join(homedir(), ".cache", "ms-playwright"));
   roots.add("/root/.cache/ms-playwright");
+  roots.add(join(homedir(), "Library", "Caches", "ms-playwright"));
+  const layouts = playwrightLayouts(platform);
   const found: string[] = [];
   for (const root of roots) {
     let entries: string[];
@@ -75,15 +146,9 @@ function playwrightChromiumCandidates(env: NodeJS.ProcessEnv): string[] {
     entries.sort().reverse();
     for (const entry of entries) {
       if (/^chromium-\d+$/.test(entry)) {
-        found.push(
-          join(root, entry, "chrome-linux64", "chrome"),
-          join(root, entry, "chrome-linux", "chrome"),
-        );
+        for (const layout of layouts.chromium) found.push(join(root, entry, layout));
       } else if (/^chromium_headless_shell-\d+$/.test(entry)) {
-        found.push(
-          join(root, entry, "chrome-headless-shell-linux64", "chrome-headless-shell"),
-          join(root, entry, "chrome-headless-shell-linux", "chrome-headless-shell"),
-        );
+        for (const layout of layouts.headlessShell) found.push(join(root, entry, layout));
       }
     }
   }
@@ -94,6 +159,7 @@ function playwrightChromiumCandidates(env: NodeJS.ProcessEnv): string[] {
 export function findChromium(
   env: NodeJS.ProcessEnv = process.env,
   explicitPath?: string,
+  platform: NodeJS.Platform = process.platform,
 ): string | undefined {
   if (explicitPath !== undefined) {
     return isExecutable(explicitPath) ? explicitPath : undefined;
@@ -102,10 +168,10 @@ export function findChromium(
   if (override) {
     return isExecutable(override) ? override : undefined;
   }
-  for (const candidate of playwrightChromiumCandidates(env)) {
+  for (const candidate of playwrightChromiumCandidates(env, platform)) {
     if (isRealExecutable(candidate)) return candidate;
   }
-  for (const candidate of CHROMIUM_CANDIDATES) {
+  for (const candidate of chromiumCandidatesForPlatform(platform)) {
     if (isRealExecutable(candidate)) return candidate;
   }
   return undefined;

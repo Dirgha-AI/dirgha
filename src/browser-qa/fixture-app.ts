@@ -46,10 +46,13 @@ async function loadAsset(
 
 export async function startFixtureApp(options: FixtureAppOptions = {}): Promise<FixtureApp> {
   const fixtureDir = options.fixtureDir ?? DEFAULT_FIXTURE_DIR;
-  const [indexHtml, appJs, cartJs] = await Promise.all([
+  const [indexHtml, appJs, cartJs, faviconSvg] = await Promise.all([
     loadAsset(fixtureDir, "index.html"),
     loadAsset(fixtureDir, "app.js", options.appJs),
     loadAsset(fixtureDir, "cart.js", options.cartJs),
+    // Optional so a caller-supplied fixture directory without an icon still
+    // starts; the served index.html links /favicon.svg.
+    loadAsset(fixtureDir, "favicon.svg").catch(() => undefined),
   ]);
 
   const requests: string[] = [];
@@ -77,6 +80,21 @@ export async function startFixtureApp(options: FixtureAppOptions = {}): Promise<
     }
     if (url.pathname === "/cart.js") {
       send(200, "text/javascript; charset=utf-8", cartJs);
+      return;
+    }
+    // A real browser fetches the icon referenced by index.html, and older
+    // engines still probe /favicon.ico even when a <link rel="icon"> exists.
+    // Both are answered here so a page load logs no spurious resource error
+    // (a 404 would be reported as a console error and the journey's clean
+    // console invariant would depend on which CI Chromium build ran).
+    if (url.pathname === "/favicon.svg" && faviconSvg !== undefined) {
+      send(200, "image/svg+xml; charset=utf-8", faviconSvg);
+      return;
+    }
+    if (url.pathname === "/favicon.ico" || url.pathname === "/favicon.svg") {
+      // No icon served: "no icon", not "missing resource".
+      res.writeHead(204, { "cache-control": "no-store" });
+      res.end();
       return;
     }
     if (
