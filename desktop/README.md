@@ -39,8 +39,9 @@ Desktop is a visual client that connects directly to the Dirgha daemon and nativ
 * Unavailable sections (Policy, Identity & access, Members, Billing,
   Activity, Audit log, Git & PRs) are still searchable and resolve to the
   "Not available yet" placeholder rather than a dead end.
-* Responsive screenshots of Settings search at 320 / 768 / 1440 widths
-  remain to be captured in the evidence pass.
+* Responsive captures of Settings search exist at 320 / 768 / 1440 widths
+  (light and dark): see `desktop/evidence/responsive-matrix/INDEX.md` and
+  `desktop/evidence/settings-search/README.md`.
 * **Browser-use preview:** Inspect a localhost page in the inspector, watch the agent drive it step by step, take over or stop, and keep the console log and a screenshot artifact.
 * **Command Palette:** `Ctrl/Cmd+K` searches actions, destinations, settings, workspace files and Sessions with keybinding hints; backed by a typed command registry with explicit disabled reasons, plus debounced, ranked file and Session providers (bounded results; selecting a file opens it in the workbench, selecting a Session switches to it).
 * **Unified Review Surface:** the Changes tab renders every changed file in one scrollable multibuffer with sticky file headers, collapsible sections, persisted split/unified diff view, per-hunk Accept/Reject, context expansion, and Next/Previous change navigation with full keyboard support.
