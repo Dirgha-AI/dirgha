@@ -109,6 +109,25 @@ ids `models` and `agent-presets` are normalized to `agent-config` and
 | Notification center + tray | `features/notifications/NotificationCenter.tsx`, `useDesktopTray` | approval/run deep links resolve to thread/item/inspector tab |
 | Update notice, runtime notice, startup skeleton | `features/shell/*` | `RuntimeNotice`, `StartupSkeleton` |
 
+**Keyboard and accessibility** — shell-level chords are dispatched by one
+window listener in `app/useCommandKeybindings.ts`; the chord chart is the
+keybindings registry in `app/settings/keybindings.ts` (with
+`app/settings/chords.ts`), so a remap in Settings is honoured by the very next
+press. `nav.command-palette` (Ctrl/Cmd+K) is owned by that dispatcher and
+nowhere else — the sidebar does not listen for it (`useCommandKeybindings.ts`
+header comment; `useCommandKeybindings.test.tsx`). The composer's slash menu is
+keyboard-navigable (ArrowUp/ArrowDown selection, Enter accept, Escape
+dismisses: `features/execution/Composer.tsx` key handling, covered in
+`Composer.test.tsx`). Inspector tabs use roving tabindex (active tab
+`tabIndex={0}`, others `-1`: `features/inspector/Inspector.tsx`, covered by
+`features/inspector/InspectorKeyboard.test.tsx`). Minimum interactive target
+size is a token: `--target-size-min: 24px` with `min-width`/`min-height`
+applied to interactive controls in `desktop/src/styles/tokens.css`. The
+transcript-mode picker advertises the *effective* chord from the registry via
+`effectiveKeybinding` (`features/execution/TranscriptModePicker.tsx`,
+`TranscriptModePicker.test.tsx`: default chord, remapped chord, live remap
+while mounted, translated label with the real chord).
+
 Desktop e2e journeys live in `desktop/src/e2e/` (`desktopJourneys.test.tsx`
 with 27 named scenarios, plus `automationsWikiJourney`, `extensionsJourney`,
 `lanesJourney`, `scopeIdentityJourney`, `telemetryJourney`).
@@ -138,7 +157,13 @@ only the API sections above and the route contract are verifiable here.
 
 Route coverage is guarded by `packages/control-plane/test/route-coverage.test.ts`
 among ~50 test files (`settings.test.ts`, `runs.test.ts`, `runners.test.ts`,
-`scim-routes.test.ts`, `tenant-isolation.test.ts`, …).
+`runner-crash-recovery.test.ts`, `scim-routes.test.ts`,
+`tenant-isolation.test.ts`, `slo.test.ts`, `observability.test.ts`, …). The
+observability slice (`packages/control-plane/src/observability/` — `slo.ts`,
+`slo.json`, `metrics.ts`, `otel.ts`, `alerts.ts`, `routes.ts`) backs the
+operator SLO/quota/spend endpoint documented in
+`docs/operations/SLO.md`, including the `windowSeconds` semantics (the age of
+the bounded retained observation window, not a fixed window).
 
 ### 1.3 Mobile (`mobile/src/`)
 
@@ -334,10 +359,17 @@ routes / Lokahi manifests instead.
 |---|---|---|---|
 | Desktop | Automations destination | create/edit automation (`AutomationEditorForm`), run, open resulting session | V: `AutomationsPage.test.tsx`, `automationsWikiJourney.test.tsx` ("creates and runs an automation") |
 | Desktop | Control plane → Automations tab | workspace automations panel from control-plane contract | V: `WorkspaceAutomationsPanel.tsx` + tests |
-| Web console | `registerAutomationRoutes`, `registerRunRoutes`, `registerRunnerRoutes` | automations, runs (+ comments), runner fleet (executors, SSH transport, sandbox, relay) | V: `packages/control-plane/test/runner-*.test.ts`, `runs.test.ts`, `automations` slice |
+| Web console | `registerAutomationRoutes`, `registerRunRoutes`, `registerRunnerRoutes` | automations, runs (+ comments), runner fleet (executors, SSH transport, sandbox, relay); durable runner lease expiry / crash recovery (expired lease reclaimed, persisted checkpoint resumed, completed step not re-run) | V: `packages/control-plane/test/runner-*.test.ts`, `runs.test.ts`, `automations` slice; crash recovery: `packages/control-plane/test/runner-crash-recovery.test.ts` (real `DurableRunner` against the real durable-run store, injected fake clock) |
 | CLI | no dedicated automation verb | orchestration verbs only (`fleet`, `orchestra`, `cluster`) | GAP (verb parity) |
 | TUI | — | — | GAP |
 | Mobile | run list consumes run events | read-only view of automation runs | Partial: `runs.ts` + SSE tests; no automation-management UI |
+
+### (i) Operator operations (backup / restore, SLO)
+
+| Flow | Key states | Evidence |
+|---|---|---|
+| Backup and restore drill | take a backup, restore it into a clean target, start the stack, verify data + receipts; run quarterly and after every schema migration or key-custody change; backup/restore is a release gate for the single-writer SQLite design | V: `docs/operations/BACKUP-RESTORE-DRILL.md` (drill runbook; day-to-day procedure in `deploy/compose/BACKUP-RESTORE.md`, decision in `docs/adr/0001-single-writer-sqlite.md`) |
+| SLO / quota / spend snapshot | `GET /api/v1/observability/slo` — public aggregate (SLO definitions, evaluations, alerts, process metrics) or workspace-scoped response (quota, spend, targets) with session/API-token auth and viewer role; `windowSeconds` is the age of the bounded retained observation window | V: `docs/operations/SLO.md`, `packages/control-plane/src/observability/` (`slo.ts`, `slo.json`, `metrics.ts`, `otel.ts`, `alerts.ts`, `routes.ts`), `packages/control-plane/test/slo.test.ts`, `packages/control-plane/test/observability.test.ts` |
 
 ### Diagrams (the four most important flows)
 
