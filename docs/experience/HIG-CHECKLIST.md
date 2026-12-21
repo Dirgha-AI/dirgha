@@ -12,6 +12,14 @@ available, and no HIG review was performed. A row can be
 `verified-with-file` for the code and still leave the platform experience
 unverified; the last column says which.
 
+**Refresh (2026-12-21).** The palette, sidebar, LSP and mobile rows were
+re-checked against commits `fbde433f`, `a18c50d1`, `d5d547b7`, `cc5e59ba` and
+`46ae4cd0` (all ancestors of this worktree's HEAD) and against
+`docs/validation/desktop-gap-matrix.json`. Every cited path exists in this
+worktree, but no test was executed while refreshing - execution is restricted
+to the Linux host - so test citations are file-and-test-name claims, not run
+results.
+
 **Status legend** (the same legend as `docs/experience/INDUSTRY-STANDARDS.md`):
 
 - **verified-with-file** - a file, config key or test in this worktree proves
@@ -31,7 +39,9 @@ unverified; the last column says which.
 | Platform chord labels | `desktop/src/platform/modKey.ts:10-23` (`⌘` on macOS, `Ctrl+` elsewhere); `docs/experience/KEYBOARD-AND-A11Y.md:33-36` | verified-with-file | Labels depend on `navigator.platform` inside the webview; not checked on a real macOS, Windows or Linux webview |
 | Reserved OS chords | `desktop/src/app/settings/chords.ts:231-266`; `desktop/src/app/settings/keybindings.ts:214-219` | verified-with-file (policy) | The list is product policy, not proof the OS reserves each chord |
 | Settings shortcut | `Mod+,` in `desktop/src/app/settings/keybindings.ts`; `docs/experience/KEYBOARD-AND-A11Y.md:50` | verified-with-file | The macOS convention is met in-app, but there is no native Preferences menu item |
-| Command palette | `desktop/src/app/useCommandKeybindings.ts`; `desktop/src/features/navigation/CommandPalette.tsx`; `CommandPalette.test.tsx` | verified-with-file (jsdom) | No real-browser or screen-reader pass |
+| Command palette | `desktop/src/app/useCommandKeybindings.ts`; `desktop/src/features/navigation/CommandPalette.tsx:91-109,154-166,273-275` (rows expose `aria-keyshortcuts` from the effective binding; opening leaves selection to cmdk so the first available option is active); `desktop/src/features/navigation/CommandPalette.test.tsx:187-279` (bound rows only, remap, disabled rows, first option active, active kept after filtering) | verified-with-file (jsdom) | No real-browser or screen-reader pass; `aria-keyshortcuts` announcement in each platform's webview/AT is unverified |
+| Sidebar shortcut hints | `desktop/src/features/navigation/DesktopSidebar.tsx:115-119,163-165,313,485,496` (New Session, palette and Settings carry the effective chord; Sessions search deliberately does not); `desktop/src/features/navigation/DesktopSidebar.test.tsx:171-191` | verified-with-file (jsdom) | jsdom only; no screen reader announces the attributes, and a remap is tested in unit code, not in a live app |
+| LSP symbol picker keyboard model | `desktop/src/features/lsp/LspSymbolPicker.tsx:30-32,154-190,252-314` (roving tabindex on source tabs, Home/End on the listbox, `aria-activedescendant`); `desktop/src/features/lsp/__tests__/LspOverlay.test.tsx:240-335` | verified-with-file (jsdom) | No real-browser or screen-reader pass; the ARIA tabs/listbox semantics have not been checked with an assistive technology |
 | Dialog focus trap, Escape, focus return | `desktop/src/components/Dialog.tsx:99-155`; `desktop/src/components/Dialog.test.tsx` | verified-with-file (jsdom) | No native webview or screen-reader test |
 | Native open, confirm and save dialogs | `desktop/src/rpc/tauriRuntime.ts:52-61,134-160`; `desktop/src-tauri/src/diagnostics.rs:45-54`; `desktop/src-tauri/capabilities/main.json:8-9` | verified-with-file (code) | Dialog appearance and behaviour on each OS not audited |
 | Tray model and adapter | `desktop/src/features/notifications/tray.ts`; `os/trayModel.ts`; `os/trayAdapter.ts`; `useDesktopTray.ts`; `desktop/src-tauri/src/notifications.rs` | verified-with-file (unit/adapter) | The native tray is not part of the Linux smoke (`docs/experience/INDUSTRY-STANDARDS.md:54`) |
@@ -100,6 +110,7 @@ unverified; the last column says which.
 | P1 | Single instance and deep links are pure logic only | `desktop/src-tauri/Cargo.toml:23-28`; `docs/release/desktop-multiwindow-recovery.md:64-72` | Add the plugins and a two-launch test |
 | P1 | Secondary windows have no declared capability | `desktop/src-tauri/capabilities/main.json:5` | Add a capability for `win-*` (or widen the main one), then a native multi-window test |
 | P1 | No forced-colors handling | No `forced-colors` query in `desktop/src/styles` | Add a `forced-colors` block and a Windows high-contrast check |
+| P1 | Keyboard accessibility evidence is jsdom-only: no screen-reader or real-browser pass for shortcut hints or LSP roving | `desktop/src/features/navigation/CommandPalette.test.tsx:187-279`; `desktop/src/features/navigation/DesktopSidebar.test.tsx:171-191`; `desktop/src/features/lsp/__tests__/LspOverlay.test.tsx:240-335`; `docs/validation/desktop-gap-matrix.json` (A11Y-06/07/09) | Run the app under Narrator, VoiceOver and Orca and record what each announces |
 | P1 | Tray icon likely not a macOS template image | `desktop/src-tauri/src/notifications.rs` (no `icon_as_template`) | Set template mode where appropriate and check both menu-bar appearances |
 | P1 | No app context menus or file drag-and-drop | No handlers in `desktop/src` (scoped grep) | Add native context menus and a file-drop target, or document their absence |
 | P2 | No About panel | No About command in `desktop/src/features/navigation/commands.ts` | Add About with version, licence and notices |
@@ -117,9 +128,16 @@ unverified; the last column says which.
 - The native tray is not covered by the Linux smoke.
 - No real-browser focus, keyboard-trap or target-size audit exists
   (`docs/experience/KEYBOARD-AND-A11Y.md:315`).
+- No screen-reader test covers the `aria-keyshortcuts` hints on sidebar or
+  palette rows, or the LSP source-tab/listbox roving model; those are jsdom
+  assertions only.
 - No Windows High Contrast / forced-colors test exists.
 - No mixed-DPI or multi-monitor native test exists.
 - No screen-reader test exists on any platform.
+- The mobile surface is outside this desktop checklist. Its approval-sheet
+  buttons declare a 48dp minimum (`mobile/src/approvals/sheet.ts:277-285`;
+  `mobile/src/approvals/sheet-states.test.ts:398-410`), but no device
+  measurement or TalkBack/Switch Access pass exists.
 - No signed/notarized macOS or Windows build exists in this worktree, so
   installer and update HIG cannot be assessed.
 - The Tauri adapters for windows, single instance, deep links and window state
@@ -132,16 +150,24 @@ Run on 2026-12-21 from the worktree root:
 - `node scripts/docs-truth.mjs`:
 
 ```text
-docs-truth: 213 files, 0 unsupported claim(s), 29 allowlisted
+docs-truth: 218 files, 0 unsupported claim(s), 29 allowlisted
 ```
 
-- Cited-path check: a PowerShell pass extracted every backticked repository
-  path in this file and ran `Test-Path` on each one:
+- `node scripts/check-doc-paths.mjs`:
 
 ```text
-Checked 48 unique cited paths.
-All cited paths exist.
+check-doc-paths: 30 file(s) scanned, 722 path(s) checked, 0 missing, 53 imprecise, 6 exempt (build-output/planned/historical)
 ```
+
+- `node scripts/check-public-docs.mjs`:
+
+```text
+check-public-docs: 217 files, 0 finding(s), 0 allowlisted, 2 exempt
+```
+
+- `node scripts/evidence-index.mjs --check` currently fails because the index
+  is stale (126 orphans against a budget of 125). The index was not regenerated
+  in this change.
 
 No native run was performed for this document; every row is a static evidence
 row plus the caveat in its last column.
@@ -150,4 +176,5 @@ Related documents: `docs/experience/INDUSTRY-STANDARDS.md`,
 `docs/experience/KEYBOARD-AND-A11Y.md`, `docs/desktop-notifications.md`,
 `docs/release/desktop-window-lifecycle.md`,
 `docs/release/desktop-multiwindow-recovery.md`,
-`docs/release/desktop-native-e2e.md`, `docs/desktop/RELEASE.md`.
+`docs/release/desktop-native-e2e.md`, `docs/desktop/RELEASE.md`,
+`docs/validation/desktop-gap-matrix.json`.
