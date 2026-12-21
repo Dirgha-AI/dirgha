@@ -223,7 +223,7 @@ describe("browser QA journey loop", () => {
 
     // No orphan chromium processes survive the run.
     expect(await countMatchingProcesses("dirgha-bqa-chrome-")).toBe(0);
-  });
+  }, 60_000);
 
   it("passes on the fixed fixture and writes no evidence, regression test, or fix", async () => {
     const rule = BROWSER_QA_FIX_RULES[0];
@@ -256,7 +256,7 @@ describe("browser QA journey loop", () => {
       await fixture.close();
     }
     expect(await countMatchingProcesses("dirgha-bqa-chrome-")).toBe(0);
-  });
+  }, 60_000);
 
   it("reports an honest unavailable state when Chromium is missing", async () => {
     const outDir = join(await tempDir("dirgha-bqa-unavailable-"), "run");

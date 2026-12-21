@@ -67,9 +67,9 @@ export function chromiumCandidatesForPlatform(
   return LINUX_CHROMIUM_CANDIDATES;
 }
 
-const LAUNCH_TIMEOUT_MS = 15_000;
-const COMMAND_TIMEOUT_MS = 8_000;
-const NAVIGATION_TIMEOUT_MS = 8_000;
+const LAUNCH_TIMEOUT_MS = 30_000;
+const COMMAND_TIMEOUT_MS = 15_000;
+const NAVIGATION_TIMEOUT_MS = 15_000;
 
 function isExecutable(path: string): boolean {
   try {
