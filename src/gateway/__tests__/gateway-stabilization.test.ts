@@ -296,6 +296,52 @@ describe("gateway stabilization", () => {
     expect(JSON.parse(response.body)).toMatchObject({ error: "Payload Too Large" });
   }, 20_000);
 
+  it("answers 413 without resetting a client that is still uploading", async () => {
+    const server = startGatewayServer({ port: 0, cwd: makeTempDir() });
+    servers.push(server);
+    await once(server, "listening");
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Expected a TCP server address");
+
+    const total = 10 * 1024 * 1024 + 1;
+    const response = await new Promise<{ statusCode?: number; body: string }>((resolve, reject) => {
+      const request = http.request(
+        {
+          host: "127.0.0.1",
+          port: address.port,
+          path: "/v1/messages",
+          method: "POST",
+          headers: { "Content-Length": total },
+        },
+        (res) => {
+          let body = "";
+          res.setEncoding("utf8");
+          res.on("data", (chunk: string) => (body += chunk));
+          res.on("end", () => resolve({ statusCode: res.statusCode, body }));
+        }
+      );
+      request.on("error", reject);
+      // Write in chunks so the server's early 413 lands mid-upload, the
+      // timing that used to surface as EPIPE/ECONNRESET on the client.
+      const chunk = Buffer.alloc(64 * 1024, 0x61);
+      let sent = 0;
+      const pump = () => {
+        if (sent >= total) {
+          request.end();
+          return;
+        }
+        const piece = chunk.subarray(0, Math.min(chunk.length, total - sent));
+        sent += piece.length;
+        request.write(piece);
+        setTimeout(pump, 2);
+      };
+      pump();
+    });
+
+    expect(response.statusCode).toBe(413);
+    expect(JSON.parse(response.body)).toMatchObject({ error: "Payload Too Large" });
+  }, 30_000);
+
   it("resumes from a final audit record larger than 8 KB", async () => {
     const cwd = makeTempDir();
     const keyPair = getOrCreateAuditKeyPair(cwd);

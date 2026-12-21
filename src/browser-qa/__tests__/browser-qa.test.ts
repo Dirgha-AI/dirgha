@@ -21,6 +21,7 @@ import {
   chromiumCandidatesForPlatform,
   createApprovalRecord,
   findChromium,
+  pickPageTarget,
   isGitCommandAllowed,
   playwrightChromiumCandidates,
   pushFix,
@@ -288,6 +289,37 @@ describe("browser QA journey loop", () => {
     expect(
       chromiumCandidatesForPlatform("win32").some((path) => path.endsWith("chrome.exe")),
     ).toBe(true);
+  });
+
+  it("picks the blank page target over a Chrome WebUI tab", () => {
+    const webui = {
+      type: "page",
+      url: "chrome://newtab/",
+      webSocketDebuggerUrl: "ws://127.0.0.1:1/devtools/page/webui",
+    };
+    const blank = {
+      type: "page",
+      url: "about:blank",
+      webSocketDebuggerUrl: "ws://127.0.0.1:1/devtools/page/blank",
+    };
+    const worker = { type: "service_worker", url: "https://example.test/sw.js" };
+    expect(pickPageTarget([webui, worker, blank])?.webSocketDebuggerUrl).toBe(
+      blank.webSocketDebuggerUrl,
+    );
+    // Without a blank page, any non-WebUI page beats an internal tab.
+    const app = {
+      type: "page",
+      url: "http://127.0.0.1:9000/login",
+      webSocketDebuggerUrl: "ws://127.0.0.1:1/devtools/page/app",
+    };
+    expect(pickPageTarget([webui, app])?.webSocketDebuggerUrl).toBe(
+      app.webSocketDebuggerUrl,
+    );
+    // A lone WebUI tab is still better than failing to find a target.
+    expect(pickPageTarget([webui])?.webSocketDebuggerUrl).toBe(
+      webui.webSocketDebuggerUrl,
+    );
+    expect(pickPageTarget([worker])).toBeUndefined();
   });
 
   it("finds a Playwright Chromium build in the host platform's layout", async () => {

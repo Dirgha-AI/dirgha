@@ -45,5 +45,6 @@ export {
 export {
   chromiumCandidatesForPlatform,
   findChromium,
+  pickPageTarget,
   playwrightChromiumCandidates,
 } from "./cdp.js";
