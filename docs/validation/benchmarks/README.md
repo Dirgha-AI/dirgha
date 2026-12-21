@@ -252,8 +252,9 @@ node scripts/check-bench-regression.mjs
 # machine-readable report, also written to a file
 node scripts/check-bench-regression.mjs --json --out bench-regression.json
 
-# custom thresholds or files
+# custom thresholds, noise floors or files
 node scripts/check-bench-regression.mjs --max-p50-ratio 1.5 --max-p95-ratio 2.0 \
+  --min-p50-delta-us 10 --min-p95-delta-us 50 \
   --baseline docs/validation/benchmarks/bench-safety-2026-12-21.json \
   --candidate bench-safety.json
 
@@ -269,14 +270,22 @@ node --check scripts/check-bench-regression.mjs
 | `--candidate <path>` | `bench-safety.json` | Fresh report from `scripts/bench-safety.mjs` |
 | `--max-p50-ratio <n>` | 2.0 | Fail when candidate `p50_us` / baseline `p50_us` exceeds `n` |
 | `--max-p95-ratio <n>` | 3.0 | Fail when candidate `p95_us` / baseline `p95_us` exceeds `n` |
+| `--min-p50-delta-us <n>` | 25 | Noise floor: a p50 ratio breach only fails when the absolute increase also exceeds `n` microseconds |
+| `--min-p95-delta-us <n>` | 100 | Noise floor for p95 |
 | `--json` | off | Print the JSON report to stdout |
 | `--out <file>` | none | Also write the JSON report to `<file>` (parent dirs created; not written on SKIP) |
 | `-h`, `--help` | — | Usage text |
 
 For each result id the check compares `p50_us` and `p95_us` as
-`candidate / baseline`. It also fails when a result id is missing from the
-candidate or newly added, because the benchmark set then no longer matches the
-baseline. A baseline metric of 0 is reported as not comparable instead of
+`candidate / baseline`. A ratio breach alone does not fail: the absolute
+increase (`candidate - baseline`) must also exceed the noise floor
+(`--min-p50-delta-us`, default 25 µs; `--min-p95-delta-us`, default 100 µs).
+Sub-10 µs benchmarks on shared CI runners swing by several microseconds from
+scheduler jitter, so a 2x ratio there is noise, not a regression; millisecond
+measurements such as chain verification still fail because their absolute
+deltas are far above the floor. It also fails when a result id is missing from
+the candidate or newly added, because the benchmark set then no longer matches
+the baseline. A baseline metric of 0 is reported as not comparable instead of
 dividing by zero. Paths passed on the command line resolve from the current
 directory; the defaults resolve from the repository root.
 
@@ -288,8 +297,39 @@ exits 0, so CI can run it before a bench artifact exists.
 
 | Code | Meaning |
 |---|---|
-| 0 | All ratios within thresholds, or SKIP (candidate missing) |
-| 1 | At least one ratio exceeded its threshold, or a result id was missing/added |
+| 0 | Every ratio breach is within the noise floor and no mismatch, or SKIP (candidate missing) |
+| 1 | At least one ratio exceeded its threshold beyond the noise floor, or a result id was missing/added |
 | 2 | Usage error, or baseline/candidate unreadable or malformed |
 
-JSON schema id: `dirgha.bench-regression/v1`.
+JSON schema id: `dirgha.bench-regression/v1`. Each result row carries
+`baseline`, `candidate`, `deltas`, `ratios`, per-metric `checks`
+(`ratio_exceeded`, `delta_exceeded`, `verdict` of `ok`, `noise`, `exceeded` or
+`not_comparable`), a pass/fail `status`, `floored` reasons and `failures`; the
+summary counts `passed`, `failed`, `missing`, `added` and `floored`, and the
+report-level `status` stays `pass`/`fail`.
+
+## Related checkers and drills
+
+Companion scripts that validate the benchmarks above, plus the parity, backup and
+doc-hygiene drills. All are stdlib-only Node ESM and exit 0 on pass or an honest
+SKIP.
+
+| Command | What it checks |
+|---|---|
+| `node scripts/parity-smoke.mjs --json` | Cross-surface approval/receipt parity: one governed flow through the policy engine and pinned Lokahi gate probe, the cli/desktop/web approval adapters on one hash-chained queue, a canonical receipt, then offline verification. SKIPs without `dist/`. See `docs/experience/PARITY-PROOF.md`. |
+| `node scripts/check-bench-regression.mjs` | Baseline-vs-candidate `p50_us`/`p95_us` ratios per result id; defaults fail above 2x (p50) / 3x (p95) only when the absolute delta also exceeds 25 µs / 100 µs. See the section above. |
+| `node scripts/backup-restore-drill.mjs --json` | End-to-end control-plane backup/restore: seed SQLite, back up, restore, re-check integrity, schema version, row counts and SHA256 against the bundle manifest. Manual steps stay in `docs/operations/BACKUP-RESTORE-DRILL.md`. |
+| `node scripts/check-doc-paths.mjs` | Every backticked repo-relative file path in `docs/{architecture,experience,product,operations}/*.md` still exists. |
+| `node scripts/check-public-docs.mjs` | Public/private hygiene for `docs/**/*.md`, root `README.md` and `AGENTS.md`: no private workspace paths, pricing, unbacked status ratios or competitor names. |
+
+npm aliases:
+
+```sh
+npm run bench:safety       # node scripts/bench-safety.mjs
+npm run bench:regression   # node scripts/check-bench-regression.mjs
+npm run parity:smoke       # node scripts/parity-smoke.mjs
+npm run backup:drill       # node scripts/backup-restore-drill.mjs
+npm run soak:memory        # node scripts/soak-memory.mjs
+npm run check:doc-paths    # node scripts/check-doc-paths.mjs
+npm run check:public-docs  # node scripts/check-public-docs.mjs
+```
