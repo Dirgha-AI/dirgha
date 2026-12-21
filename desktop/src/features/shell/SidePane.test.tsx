@@ -459,7 +459,9 @@ describe("deriveSidePaneIssues", () => {
 
 describe("SidePane in zh-CN", () => {
   it("localizes the tab labels and the minimap", async () => {
-    __setLocaleForTests("zh-CN");
+    // zh-CN ships as its own chunk: the switch resolves only after the table
+    // is registered, so the first render already sees Chinese.
+    await __setLocaleForTests("zh-CN");
     const { runtime } = workbenchRuntime();
     render(<Harness runtime={runtime} />);
     expect(screen.getByRole("tab", { name: "概览" })).toBeTruthy();
