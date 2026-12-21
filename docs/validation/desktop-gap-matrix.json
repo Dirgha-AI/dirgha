@@ -1,8 +1,8 @@
 {
   "schema": "dirgha.desktop-gap-matrix/v1",
   "date": "2026-12-21",
-  "revision": "2026-12-21 S7-S14 evidence refresh",
-  "source": "Dated status (2026-12-21); row statuses are not re-derived per row here. Every evidence path below is a repository-relative file present in this worktree. `rows` keeps the 34 desktop feature gaps carried from the internal dated status; `crossCutting` records the accessibility, performance and CI-gate items no feature row covers, refreshed against S7-S14 commits. No test suite was executed while refreshing this artifact (execution is restricted to the Linux host), so every test claim here is a file-and-commit claim, not a run result.",
+  "revision": "2026-12-21 S7-S16 evidence refresh",
+  "source": "Dated status (2026-12-21); row statuses are not re-derived per row here. Every evidence path below is a repository-relative file present in this worktree. `rows` keeps the 34 desktop feature gaps carried from the internal dated status; `crossCutting` records the accessibility, performance and CI-gate items no feature row covers, refreshed against S7-S16 commits. No test suite was executed while refreshing this artifact (execution is restricted to the Linux host), so every test claim here is a file-and-commit claim, not a run result.",
   "statusLegend": {
     "verified": "Class IMPLEMENTED+VERIFIED (test-level or rendered evidence cited in the row).",
     "unverified": "Class IMPLEMENTED-UNVERIFIED (code or partial evidence exists; a named check is outstanding).",
@@ -138,10 +138,12 @@
       "status": "unverified",
       "evidence": [
         "docs/experience/A11Y-AXE-PLAN.md",
+        "desktop/src/features/__tests__/a11y-axe.test.tsx",
+        "desktop/evidence/a11y/axe-report.json",
         "desktop/src/features/__tests__/a11y-semantics.test.tsx",
         "docs/experience/INDUSTRY-STANDARDS.md"
       ],
-      "note": "S11 `bdea9998` added the plan and a dependency-free role/name semantics test. At the commits reviewed there is no `axe-core`/`vitest-axe`/`jest-axe` in the Desktop graph, no `desktop/evidence/a11y/` artifact, and no sweep of Desktop or the web build. A concurrent lane has an uncommitted working-tree change adding `axe-core` 4.14.1 and `desktop/src/features/__tests__/a11y-axe.test.tsx`; that is in-flight work, not evidence, and no axe JSON has been committed. The ARIA-pattern standard row remains claimed-unverified until a committed artifact exists."
+      "note": "S11 `bdea9998` added the plan and a dependency-free role/name semantics test. S15 `dc2ac7af` implemented the plan's jsdom stage: `axe-core` `4.14.1` is an exact `devDependencies` entry in `desktop/package.json`, `desktop/src/features/__tests__/a11y-axe.test.tsx` calls `axe.run` directly on `SettingsDialog` (28 passes) and `CommandPalette` (21 passes) with 0 violations and `color-contrast` disabled, and the committed `desktop/evidence/a11y/axe-report.json` (`dirgha.desktop.a11y.axe-report/1`) confirms it. That covers two overlay components in jsdom only, not the built Desktop web shell or the lab console. Still open: a Chromium/Playwright axe pass over the built shell and lab console at 320/768/1440 with contrast enabled, the committed browser JSON, and making `scripts/capture-lab-console-screens.mjs` fail instead of logging `axe skipped` when axe is absent. The row stays `unverified` because the item is a sweep of the Desktop and web build; two jsdom overlays are partial evidence for it, not the sweep."
     },
     {
       "id": "A11Y-12",
@@ -174,7 +176,7 @@
         "packages/control-plane/package.json",
         "packages/control-plane/test/runner-crash-recovery.test.ts"
       ],
-      "note": "`app-server-python` and `control-plane-runner-tests` jobs are wired in `.github/workflows/ci.yml` (S8 `9b82d79c`, S11 `6d69af8d`), with `test:runner` added for the crash-recovery/SLO gate. Wiring plus committed tests are the evidence; a green run on the hosted runner is not recorded in this artifact."
+      "note": "`app-server-python` and `control-plane-runner-tests` jobs are wired in `.github/workflows/ci.yml` (S8 `9b82d79c`, S11 `6d69af8d`), with `test:runner` added for the crash-recovery/SLO gate. S16 `528c19b9` added the `desktop-rust-tests` job (the sidecar launcher env-scrub parity test on Linux) and a `governed-workflows` offline eval step in the TypeScript job; both are additional gate coverage on the same workflow. Wiring plus committed tests are the evidence; a green run on the hosted runner is not recorded in this artifact."
     },
     {
       "id": "GATE-02",
@@ -455,7 +457,7 @@
         "desktop/src/App.tsx",
         "docs/release/desktop-review-palette.md"
       ],
-      "note": "Outstanding: file/session search evidence and a packaged-app screenshot. Landed since the artifact was written: S10 (`8d47e344`) lazy-loads the palette out of the eager startup graph and S11 (`fbde433f`) exposes `aria-keyshortcuts` on bound rows with tests. Neither proves search depth, so the row stays open."
+      "note": "Outstanding: file/session search evidence and a packaged-app screenshot. Landed since the artifact was written: S10 (`8d47e344`) lazy-loads the palette out of the eager startup graph and S11 (`fbde433f`) exposes `aria-keyshortcuts` on bound rows with tests; S15 (`a18c50d1`) opens the palette with the first available option active and keeps an active option while filtering, covered by `CommandPalette.test.tsx`. Keyboard focus behaviour is not search depth, so the row stays open."
     },
     {
       "id": "DESK-20",
