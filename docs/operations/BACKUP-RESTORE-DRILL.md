@@ -227,3 +227,47 @@ explicit SKIP with the reason instead of pretending to pass. The script stops
 after step 4: starting the service, the health check, evidence verification and
 the recorded RTO (steps 5-7) remain manual, and scheduling the drill is still an
 operator duty.
+
+## Measured drill (2026-12-21)
+
+Environment: `dirgha-server` (Linux, 2 vCPU), Node v22.23.5 with `node:sqlite`.
+Command: `node scripts/backup-restore-drill.mjs --json`, using
+`scripts/backup-control-plane.mjs` and `scripts/restore-control-plane.mjs` from
+this tree. `durationMs` is the wall-clock time of the whole drill (seed or
+stage, take the bundle, restore, verify integrity/schema/row counts/SHA256,
+delete the scratch directories). It is **not** an RTO: no service is started
+and no health check is made.
+
+| Source | Database measured | Result | `durationMs` |
+|---|---|---|---|
+| Seeded tiny DB | 5 tables, 1 row each | pass | 977, 699, 603, 703 |
+| Staged control-plane backup | 573,440 B source, 41 tables, 106 rows; 581,632 B staged copy, 42 tables | pass | 721, 989, 706, 706 |
+
+Every passing run reported `integrityCheck: "ok"`, `schemaVersionMatch: true`,
+`rowCountsMatch: true`, `checksumMatch: true`, `configMetadata: true`, and exit
+codes 0 for both the backup and restore children. The seeded bundle had schema
+version 7, SHA256 `cc3d2ac9…c6454`, `keyRequired: false`. The staged bundle had
+schema version 13, SHA256 `7c2e24ba…27aa`, `keyRequired: true` (the deployed
+database holds encrypted values, so the master key is needed to *use* a
+restore, not to restore it).
+
+What the larger database is: `/root/db-backups/control-plane-20261221-030002.sqlite`,
+the 2026-12-21 03:00 daily backup of the deployed control plane (573,440 bytes,
+41 tables, 106 rows, `user_version` 13, `PRAGMA integrity_check` = ok). The
+deployed schema predates the `evidence_bundles` table that the current backup
+script requires, so the drill on the unmodified backup fails at the backup stage
+(`missing tables: evidence_bundles`, 213 ms). The measured run used a staged
+copy with an empty `evidence_bundles` table added; nothing else was changed.
+
+Scope limits:
+
+- Not a production deployment database and not a bundle fetched from off-host
+  storage.
+- No service start and no `/api/v1/health` check, so steps 5-7 stay manual.
+- The RTO target above (under 60 minutes including service start and health
+  check) is **not** validated by these numbers; the drill duration is only a
+  lower-bound component of RTO.
+- Single host, local disk, no concurrent writers, no master-key re-provisioning
+  and no signing/decryption smoke test.
+- One host and one Node version; durations range 603-989 ms across runs, which
+  is Node and child-process startup noise rather than database size.

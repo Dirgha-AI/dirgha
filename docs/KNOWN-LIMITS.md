@@ -117,8 +117,9 @@ integrity, schema version, row counts and SHA256 against the manifest; both
 scratch directories are deleted.
 
 The script stops after the restore. Starting the service, the health check,
-evidence verification and a recorded RTO remain manual, and there is no
-scheduled drill automation or recorded measured RTO. Workspace files and the
+evidence verification and an end-to-end RTO remain manual, and there is no
+scheduled drill automation; a measured drill duration (not an RTO) is recorded
+in the drill page (2026-12-21). Workspace files and the
 master key are not in the bundle, off-host copies and retention are operator
 duties, and the bundle is plaintext SQLite that must be protected like the
 database. A restore is not a failover path.
